@@ -21,8 +21,13 @@
 
 ## 手机配置状态
 
-Fold6 经现有 ADB 5038 连接。已打开 Melo，随后手机自动锁屏；操作系统 Keyguard 阻止继续 UI 设置，已请求用户解锁。当前尚未新增/选中 Bedrock 连接，不能宣称手机已切换，也没有为此安装 APK 或修改应用数据库。
+Fold6 经现有 ADB 5038 连接。用户两次解锁后，通过现有 Melo 设置页新增并保存连接，Key 进入既有本地 Keystore；没有直接修改应用数据库，也没有安装 APK。
 
-解锁后通过现有设置保存本地 Keystore 凭证并设为默认，核对当前 Chat 没有旧 Model / Connection Override，发送不含私人内容的连接测试。现有最近 Chat 继承全局连接、Agent 未固定模型，Smart Routing 未配置；需保存后复核实际手机状态。原 Modal 连接保留，不删除历史或改动 Search 设置。
+- 手机内“发送测试请求”成功，UI 明确显示服务返回模型 `claude-opus-5-5`，使用 stream=true。
+- 保存后只读 DB 快照核对：Bedrock 连接为 active，Protocol anthropic，stream=true，Context 400000（当前 App 可配置上限）。这不声称供应商模型容量只有 400000。
+- 当前新 Chat 没有 Connection / Model / Mode Override，显示 `us.anthropic.claude-opus-5-5`；Agent 没有固定旧模型，Smart Routing 未配置。
+- 原 Modal 连接保留且不是 active；没有删除历史或改动 Search 设置。旧 Chat 如果显式固定旧 Connection，仍保留其独立选择。
+- 原输入法处理 ADB 字符时丢弃标点，填写公开字段核对失败，未保存错误值；临时改用系统 Samsung 输入法后各字段精确核对通过。Key 通过 stdin 进入已确认的掩码字段，没有进入主机命令参数或 Clipboard。
+- 为避免自动锁屏，配置期间临时启用充电保持亮屏；完成后已读回确认原输入法与保持亮屏设置均恢复。
 
-此次为配置任务，不改 Loop / Adapter，不为此重复产品完整 Gate。文档单独执行 task plan 与同范围 Gate；手机切换待解锁。
+此次为配置任务，不改 Loop / Adapter，不为此重复产品完整 Gate。文档单独执行 task plan 与同范围 Gate；API 与手机连接验收均通过，不延伸成真实餐厅 Research / Navigation 全任务验收。

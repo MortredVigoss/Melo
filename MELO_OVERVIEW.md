@@ -19,7 +19,7 @@
 
 11-10 Agent 全链路审计分两轮：第一轮接上 Android 的回复延迟修复、修掉"停止回复会带崩内核沙箱"、修 43 处（[记录与审计](docs/agent-audit-20261110.md)）；第二轮把留下的约 50 条未核实报告、4 条未改问题和 6 项待决定逐条处理，再修 97 处，8 条不成立，16 条没改并写明原因（[第二轮记录](docs/agent-fixall-20261110.md)）。两轮都只有模拟器、离线测试与门禁，没有真实模型验收。**第二轮没有推送**：`git pp` 的推送前评级是 C，三条发现已修复并验证，推送等用户再说一次。**桌面真实数据目录仍是 11-10 中午受损的状态**：恢复脚本两次被 Claude 的权限系统拦下，要用户自己执行第二轮记录第 5 节的那条命令；恢复前不要启动正式安装的桌面应用。
 
-10-29 用户要求切换Bedrock Opus5.5，沿用us-west-2与原本地Key。最小请求HTTP200/1.787秒；13Tools+user/assistant/user→web_search→合成结果→Final，两次HTTP200（2.091/1.949秒），无设备/真实Search操作、未发送私人Trace。Fold6已连接但当前锁屏，已请求解锁，尚未保存/选中手机连接；不能称已切换。无需改Adapter或安装APK；[配置与验证状态](docs/android-bedrock-switch-20261029.md)。
+10-29 用户要求切换Bedrock Opus5.5，沿用us-west-2与原本地Key。最小请求HTTP200/1.787秒；13Tools+user/assistant/user→web_search→合成结果→Final，两次HTTP200（2.091/1.949秒），未发送私人Trace。Fold6经解锁后已保存并默认选择Bedrock，手机Streaming连接测试成功返回claude-opus-5-5；只读DB核对active/anthropic/stream=true/Context400000，当前Chat无旧覆盖项。原Modal/Search/历史保留，临时输入法与亮屏设置均恢复。未改Adapter或安装APK；[配置与验证状态](docs/android-bedrock-switch-20261029.md)。
 
 10-28/29 用户要求读取 Fold6 最新记录：0.10.8 同会话首条成功、Follow-up 模型阶段HTTP400，13Tools Schema一致且History为system/user/assistant/user，没有Tool执行；上午截图实为Modal HTTP500/ServerDisconnectedError。原始DB两份一致、匹配Trace仅保留本机；不能认定History格式是根因。已补非2xx限时/限量安全字段诊断与多轮回归，详细错误仅本地Trace、无凭证/后续模型上下文；JVM205/Native8通过，快速档run-SZ1Jty（含Lint/Debug/Release、JS11）通过；真实合成多轮请求被自动审批阻止，未执行。未操作用户任务、未覆盖安装、未推送或发布；[记录与修补边界](docs/android-model-followup-debug-20261028.md)。
 
