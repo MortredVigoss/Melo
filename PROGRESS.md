@@ -264,6 +264,11 @@ Codex：桌面 6 个 Agent 默认获得公开媒体 MCP。真实模型读到 Ins
 
 Codex：修复 MCP 目录、取消、结果交付与网页读取分级；小红书和抖音五个读工具默认授权现有和新 Agent，可单独撤销。已在当前桌面实连并核对 6 个 Agent、24 段聊天、734 条消息及附件引用。不登录实查得到小红书 546 字正文与抖音 288 字作者文案；真实模型自行搜→读→引用，回执 completed。日常门禁 `run-qe79QA` 全绿。未重装手机或推送。[审计、实施与验证](docs/mcp-retrieval-audit-20261104.md)，本地证据 `.tmp/mcp-reader-20261104/`。
 
+## 2026-10-29 — 切换到用户指定的 Bedrock Opus 5.5
+
+用户明确要求使用已有Bedrock Key，沿用此前us-west-2；真实最小请求与13Tools多轮Tool回填均200，无私人Chat/Trace外发、无设备或真实Search操作。此验收与前轮被阻止的Modal请求是不同服务/新授权，未绕过前轮拒绝。
+Fold6已连接但锁屏，已请求用户解锁；手机默认连接尚未改动。仅配置与文档，不改运行时、不安装APK、不推送。[参数与本轮验收边界](docs/android-bedrock-switch-20261029.md)。
+
 ## 2026-10-28 — 从实际手机记录区分模型失败并补齐诊断缺口
 
 用户要求读最新记录，Codex只读取得两份一致DB和匹配Trace：0.10.8首条成功、Follow-up在Tool前HTTP400；上午旧请求为Modal HTTP500/断连。不能继续把所有错误归为同一个Timeout或认定History格式有错。

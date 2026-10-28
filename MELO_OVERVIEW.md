@@ -19,6 +19,8 @@
 
 11-10 Agent 全链路审计分两轮：第一轮接上 Android 的回复延迟修复、修掉"停止回复会带崩内核沙箱"、修 43 处（[记录与审计](docs/agent-audit-20261110.md)）；第二轮把留下的约 50 条未核实报告、4 条未改问题和 6 项待决定逐条处理，再修 97 处，8 条不成立，16 条没改并写明原因（[第二轮记录](docs/agent-fixall-20261110.md)）。两轮都只有模拟器、离线测试与门禁，没有真实模型验收。**第二轮没有推送**：`git pp` 的推送前评级是 C，三条发现已修复并验证，推送等用户再说一次。**桌面真实数据目录仍是 11-10 中午受损的状态**：恢复脚本两次被 Claude 的权限系统拦下，要用户自己执行第二轮记录第 5 节的那条命令；恢复前不要启动正式安装的桌面应用。
 
+10-29 用户要求切换Bedrock Opus5.5，沿用us-west-2与原本地Key。最小请求HTTP200/1.787秒；13Tools+user/assistant/user→web_search→合成结果→Final，两次HTTP200（2.091/1.949秒），无设备/真实Search操作、未发送私人Trace。Fold6已连接但当前锁屏，已请求解锁，尚未保存/选中手机连接；不能称已切换。无需改Adapter或安装APK；[配置与验证状态](docs/android-bedrock-switch-20261029.md)。
+
 10-28/29 用户要求读取 Fold6 最新记录：0.10.8 同会话首条成功、Follow-up 模型阶段HTTP400，13Tools Schema一致且History为system/user/assistant/user，没有Tool执行；上午截图实为Modal HTTP500/ServerDisconnectedError。原始DB两份一致、匹配Trace仅保留本机；不能认定History格式是根因。已补非2xx限时/限量安全字段诊断与多轮回归，详细错误仅本地Trace、无凭证/后续模型上下文；JVM205/Native8通过，快速档run-SZ1Jty（含Lint/Debug/Release、JS11）通过；真实合成多轮请求被自动审批阻止，未执行。未操作用户任务、未覆盖安装、未推送或发布；[记录与修补边界](docs/android-model-followup-debug-20261028.md)。
 
 10-28 用户反馈0.10.7首个模型请求76秒失败，截图证明13工具已注册而非Tool缺失。确认Android Tool Transport强制stream=false、错误步骤/Chat卡不显示实际原因；现修复连接Stream配置与三协议SSE完整回执、分片/断流安全、HTTP/Timeout诊断和折叠错误展示。201项JVM、Native29（含折叠错误展示/重启与SSE主Loop）已过；视觉截图已核对。用此前授权Proxy Key做单次公开合成GPT/Modal请求，13Tools+Streaming返回200/15.692秒/web_search参数校验过，未执行工具、未发送私人Trace；不等于手机全任务验收。快速/集成档均仅2素材失败；完整test:full的Android/Browser/Runtime Smoke过，素材/macOS环境仍红、Swift跳过；[0.10.8（32）Pre-release](https://github.com/MortredVigoss/Melo/releases/tag/android-v0.10.8-organizer-preview.1)已发布并匿名下载200，Tag固定8d76036，不合主线。此次用户GPT/Modal实际失败原因尚无原始记录，不能声称已证明是504或已实机修复。私人Trace仅本地、未操作手机，实际请求仅上述公开合成检查。[Transport专项](docs/android-model-transport-fix-20261028.md)。
