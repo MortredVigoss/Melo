@@ -276,4 +276,49 @@ class ChatPhoneUseFlowTest {
             assertEquals(1, saved.chats.first { it.id == id }.messages.size)
         }
     }
+    @Test fun followupValidationFailurePreservesHistoryCatalogAndSafeDiagnostic() = runBlocking {
+        MockWebServer().use { server ->
+            val previousTraceIds = java.io.File(app.filesDir, "traces").listFiles().orEmpty().map { it.name }.toSet()
+            server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"可以，请告诉我要搜索的区域。"}}]}"""))
+            server.enqueue(review(true, conversational = true))
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"type":"invalid_request_error","code":"unsupported_parameter","param":"messages[1].content","message":"private-provider-echo local-fixture-key"}}""")); server.start()
+            val id = chat(server, stream = true)
+            app.repository.change { state -> state.copy(settings = state.settings.copy(agentRuntime = buildJsonObject {
+                put("search", buildJsonObject { put("backend", "http"); put("endpoint", server.url("/unused-search").toString()) })
+            })) }
+            withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "你能帮我解释上一次的操作吗")) }; complete(id)
+            assertEquals("completed", app.repository.data.value.runs.last { it.chatId == id }.status)
+            withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "请搜索 Surry Hills brunch")) }; complete(id)
+            val saved = app.repository.data.value
+            val run = saved.runs.last { it.chatId == id }
+            assertEquals("MODEL_HTTP_400", run.sharedScene!!.text("stopReason"))
+            assertTrue(run.error.orEmpty().contains("messages[1].content")); assertTrue(run.error.orEmpty().contains("unsupported_parameter"))
+            assertFalse(run.error.orEmpty().contains("private-provider-echo")); assertFalse(run.error.orEmpty().contains("local-fixture-key"))
+            assertEquals(listOf("user", "assistant", "user"), saved.chats.first { it.id == id }.messages.map { it.role })
+            val requests = (1..3).map { withContext(Dispatchers.IO) { server.takeRequest(2, TimeUnit.SECONDS)!! } }
+            val first = MeloJson.parseToJsonElement(requests.first().body.readUtf8()).jsonObject
+            val followup = MeloJson.parseToJsonElement(requests.last().body.readUtf8()).jsonObject
+            assertEquals(first["tools"], followup["tools"])
+            val catalog = followup["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
+            assertTrue(catalog.containsAll(listOf("web_search", "fetch_url", "phone_action", "todo_list", "calendar_list_events")))
+            assertEquals(listOf("system", "user", "assistant", "user"), followup["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
+            assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id }); assertEquals(3, server.requestCount)
+            val trace = java.io.File(app.filesDir, "traces").listFiles()!!.filter { it.name !in previousTraceIds }.single { directory ->
+                val manifest = java.io.File(directory, "manifest.json")
+                manifest.exists() && MeloJson.parseToJsonElement(manifest.readText()).jsonObject.text("runId") == run.id
+            }
+            val events = java.io.File(trace, "events.jsonl").readLines().map { MeloJson.parseToJsonElement(it).jsonObject }
+            val ref = events.single { it.text("type") == "model.provider.receipt" }.getValue("data").jsonObject.text("contentRef")
+            val receipt = MeloJson.parseToJsonElement(java.io.File(trace, ref).readText()).jsonObject
+            assertEquals("messages[1].content", receipt["diagnostic"]!!.jsonObject.text("param"))
+            assertTrue(receipt["diagnostic"]!!.jsonObject.text("providerMessageLocalOnly").contains("private-provider-echo"))
+            assertTrue(receipt["errorBodyOmitted"]!!.jsonPrimitive.boolean)
+            val captured = trace.walkTopDown().filter { it.isFile }.joinToString("\n") { it.readText() }
+            assertFalse(captured.contains("local-fixture-key"))
+            // The provider's detailed reason exists only in Trace, never the persisted
+            // conversation/scene (which can later be sent as model context).
+            assertFalse(saved.chats.first { it.id == id }.toString().contains("private-provider-echo"))
+            assertFalse(run.sharedScene.toString().contains("private-provider-echo"))
+        }
+    }
 }

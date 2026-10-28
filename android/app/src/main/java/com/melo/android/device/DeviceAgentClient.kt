@@ -37,9 +37,11 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     try {
                         val result = response.use {
                             if (!it.isSuccessful) {
-                                val failure = ModelRequestFailure.http(it.code, it.header("x-request-id")?.takeUnless { id -> id.contains(key) })
-                                // Status is already definitive; never wait for an error body or expose it.
-                                providerReceipt = buildJsonObject { put("httpStatus", it.code); put("code", failure.code); failure.requestId?.let { id -> put("requestId", id) }; put("errorBodyOmitted", true) }
+                                val diagnostic = ProviderErrorDiagnostic.read(it.body, key)
+                                val failure = ModelRequestFailure.http(it.code, it.header("x-request-id")?.takeUnless { id -> id.contains(key) }, diagnostic)
+                                // Only safe identifiers enter UI. Bounded redacted error.message
+                                // is retained in local Trace for unknown provider validation failures.
+                                providerReceipt = buildJsonObject { put("httpStatus", it.code); put("code", failure.code); failure.requestId?.let { id -> put("requestId", id) }; put("errorBodyOmitted", true); put("diagnostic", diagnostic.traceJson()) }
                                 throw failure
                             }
                             onProgress("模型已连接，正在等待完整回执…")

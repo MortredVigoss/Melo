@@ -4,9 +4,12 @@ import com.melo.android.data.*
 import com.melo.android.device.*
 import com.melo.android.network.ModelRequestFailure
 import com.melo.android.network.SharedSearchAdapter
+import com.melo.android.network.ProviderErrorDiagnostic
+import com.melo.android.chat.ChatPhoneUse
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.*
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.TimeUnit
@@ -303,6 +306,68 @@ class DeviceAgentClientTest {
             val http = okhttp3.OkHttpClient.Builder().readTimeout(100, TimeUnit.MILLISECONDS).build()
             val error = runCatching { DeviceAgentClient(true, http).next(Connection(endpoint = server.url("/model").toString(), model = "fixture"), "fixture", emptyList()) }.exceptionOrNull() as ModelRequestFailure
             assertEquals("MODEL_HTTP_504", error.code); assertEquals("http-response", error.phase)
+        }
+    }
+    @Test fun validationErrorsExposeOnlySafeProtocolFieldsAndNeverEchoPrivateMessages() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"type":"invalid_request_error","code":"unsupported_parameter","param":"messages[1].content","message":"private-user-text fixture-secret"}}""")); server.start()
+            val error = runCatching { DeviceAgentClient(true).next(Connection(endpoint = server.url("/model").toString(), model = "fixture"), "fixture-secret", emptyList()) }.exceptionOrNull() as ModelRequestFailure
+            assertEquals("MODEL_HTTP_400", error.code)
+            assertTrue(error.message!!.contains("unsupported_parameter")); assertTrue(error.message!!.contains("messages[1].content"))
+            assertFalse(error.message!!.contains("private-user-text")); assertFalse(error.message!!.contains("fixture-secret"))
+            assertEquals(1, server.requestCount)
+        }
+    }
+    @Test fun diagnosticLimitsRejectOversizedUnknownAndCredentialFields() {
+        fun read(raw: String) = ProviderErrorDiagnostic.read(raw.toResponseBody(), "fixture-secret")
+        val unknown = read("""{"error":{"code":"private-user-text","type":"fixture-secret","param":"messages.fixture-secret","message":"private-user-text"}}""").json().toString()
+        assertFalse(unknown.contains("private-user-text")); assertFalse(unknown.contains("fixture-secret"))
+        val diagnostic = read("""{"error":{"code":"unknown_future_code","message":"private-local-reason fixture-secret"}}""")
+        assertFalse(diagnostic.summary().contains("private-local-reason")); assertFalse(diagnostic.json().toString().contains("private-local-reason"))
+        assertTrue(diagnostic.traceJson().text("providerMessageLocalOnly").contains("private-local-reason"))
+        assertFalse(diagnostic.traceJson().toString().contains("fixture-secret"))
+        assertEquals("oversized", read("x".repeat(16_385)).state)
+        assertEquals("unstructured", read("<html>private-user-text</html>").state)
+        assertEquals("upstream_disconnected", read("modal-http: ServerDisconnectedError('private-value')").code)
+        assertFalse(read("modal-http: ServerDisconnectedError('private-value')").json().toString().contains("private-value"))
+    }
+    @Test fun slowTrickledErrorBodyKeepsHttpStatusWithinADiagnosticDeadline() = runBlocking {
+        MockWebServer().use { server ->
+            // QueueDispatcher.peek also throttles request upload. Return the response
+            // only after dispatch so this fixture measures error-body reading alone.
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(400).setBody("x".repeat(80)).throttleBody(1, 80, TimeUnit.MILLISECONDS)
+            }
+            server.start()
+            val start = System.nanoTime()
+            val error = runCatching { withTimeout(2000) { DeviceAgentClient(true).next(Connection(endpoint = server.url("/model").toString(), model = "fixture"), "fixture", emptyList()) } }.exceptionOrNull() as ModelRequestFailure
+            assertEquals("MODEL_HTTP_400", error.code)
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1800)
+            assertEquals(1, server.requestCount)
+        }
+    }
+    @Test fun multiTurnStreamKeepsPriorAssistantAndContinuesThroughToolReceipt() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                "data: " + """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"search-1","function":{"name":"web_search","arguments":"{\"query\":\"synthetic brunch\"}"}}]},"finish_reason":null}]}""" + "\n\n" +
+                "data: " + """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""" + "\n\ndata: [DONE]\n\n"))
+            server.enqueue(MockResponse().setBody(final("chat-completions"))); server.start()
+            val c = Connection(endpoint = server.url("/model").toString(), model = "fixture", stream = true)
+            val messages = listOf(Message(role = "user", content = "Find brunch"), Message(role = "assistant", content = "Which suburb?"), Message(role = "user", content = "Surry Hills"))
+            val history = ChatPhoneUse.history(messages, c.protocol) { error("No images") }
+            val specs = listOf(buildJsonObject { put("name", "web_search"); put("description", "Search fixture"); put("parameters", buildJsonObject { put("type", "object") }) })
+            val client = DeviceAgentClient(true)
+            val turn = client.next(c, "fixture", history, chatTools = true, toolSpecs = specs)
+            assertEquals("web_search", turn.calls.single().name); history += turn.wire
+            DeviceAgentClient.appendResult(history, c.protocol, turn.calls.single(), DeviceToolResult(buildJsonObject { put("ok", true); put("results", JsonArray(emptyList())) }))
+            assertEquals("已完成", client.next(c, "fixture", history, chatTools = true, toolSpecs = specs).text)
+            val first = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+            val second = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+            assertEquals(listOf("system", "user", "assistant", "user"), first["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
+            assertEquals("Which suburb?", first["messages"]!!.jsonArray[2].jsonObject.text("content"))
+            assertEquals(listOf("system", "user", "assistant", "user", "assistant", "tool"), second["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
+            assertEquals("search-1", second["messages"]!!.jsonArray.last().jsonObject.text("tool_call_id"))
+            assertEquals(first["tools"], second["tools"]); assertTrue(first["stream"]!!.jsonPrimitive.boolean); assertEquals(2, server.requestCount)
         }
     }
 }
