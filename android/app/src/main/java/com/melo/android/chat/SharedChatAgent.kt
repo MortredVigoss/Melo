@@ -435,18 +435,24 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     return false
                 }
             }
-            if (goalState!!.text("phase") != "checking") { turn.event("complete"); return true }
+            if (goalState!!.text("phase") != "checking") {
+                if (goalState!!.text("decision") == "complete") journal.event("goal-proof", "复用完成证据", output = "已复用本轮原生播放状态证据，未新增模型请求。", status = "completed")
+                turn.event("complete"); return true
+            }
             val request = runtime.value("goal", buildJsonObject { put("action", "request"); put("state", goalState!!); put("observations", JsonArray(observations)) }).jsonObject
             val reviewHistory = request.getValue("messages").jsonArray.map { it.jsonObject }
             val system = request.text("systemPrompt")
             turn.event("feedback"); turn.request(review = true)
+            val reviewId = "goal-check:${++modelSequence}"
+            val reviewStarted = SystemClock.elapsedRealtime()
+            journal.event(reviewId, "核对任务交付", model = connection.model)
             onPhase("正在核对回答是否完成…")
             val review = try { turn.budget.model(SharedRunBudget.estimateInput(reviewHistory, system), { it.inputTokens }) { transport.next(connection, key, reviewHistory, system, true, emptyList(), nativeWebSearch = false) } }
             catch (error: Exception) {
                 if (error is CancellationException || error is SharedBudgetExhausted || error is SharedTurnStopped) throw error
                 // The check was asked for and did not come back. Without a row the card showed an answer
                 // marked 受阻 and nothing that said why.
-                journal.event("goal-check:${++modelSequence}", "核对任务交付", output = "核对请求没有完成" + ((error as? ModelRequestFailure)?.let { "（${it.code}）" } ?: "") + "；回答按原样送达，未经核对。", status = "failed")
+                journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = "核对请求没有完成" + ((error as? ModelRequestFailure)?.let { "（${it.code}）" } ?: "") + "；回答按原样送达，未经核对。", status = "failed")
                 goalState = runtime.value("goal", buildJsonObject { put("action", "stop"); put("state", goalState!!) }).jsonObject
                 turn.event("complete")
                 return true
@@ -455,7 +461,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             LoopTrace.emit("goal.check", payload = JsonObject(goalState!!.filterKeys { it != "sentBack" }))
             // Read-only view of this check for the task space (review 2026-11-07); never sent to the model.
             val checkView = try { runtime.value("goal", buildJsonObject { put("action", "reviewSnapshot"); put("state", goalState!!) }) as? JsonObject } catch (error: Exception) { currentCoroutineContext().ensureActive(); null }
-            journal.event("goal-check:${++modelSequence}", "核对任务交付", output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = if (goalState!!.text("decision") in setOf("complete", "deliver")) "completed" else "failed", goalReview = checkView)
+            journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = if (goalState!!.text("decision") in setOf("complete", "deliver")) "completed" else "failed", goalReview = checkView)
             if (goalState!!.text("decision") == "continue") {
                 onDelta(""); onPhase("核对后继续补充…")
                 turn.event("feedback", buildJsonObject { put("repair", true) })

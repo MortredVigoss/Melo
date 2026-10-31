@@ -2,6 +2,7 @@ import { taskEvaluationOperation } from './taskEvaluation.js';
 import { calculateNumber } from './arithmetic.js';
 import { internalRouting } from './internalRouting.js';
 import { deliveryOperation } from './limitDelivery.js';
+import { mediaGoal } from './media/playback.js';
 import { getRequestNetworkPolicy, requestAllowsTool } from './retrieval/requestPolicy.js';
 import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { intentOperation } from './retrieval/intentRouter.js';
@@ -48,6 +49,7 @@ export function evaluate(input) {
       case 'tracedStart': value = tracedStart(input.turn); break;
       case 'tracedAdvance': value = tracedAdvance(input.state, input.event, input.now); break;
       case 'hello': value = { version: CORE_VERSION, runtime: 'melo-local-core', portable: true }; break;
+      case 'mediaGoal': value = mediaGoal(input.goal); break;
       case 'mediaLink': value = mediaAppLink(input.url, { sources: input.sources, requireSource: input.requireSource === true }); break;
       case 'mediaHandoff': value = mediaHandoffAction(input); break;
       case 'contextCost': value = contextCost(input.text); break;

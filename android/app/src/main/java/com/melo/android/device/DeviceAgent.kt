@@ -4,6 +4,7 @@ import com.melo.android.core.LoopTrace
 import com.melo.android.core.SharedCoreTurn
 import com.melo.android.core.SharedRunBudget
 import com.melo.android.core.SharedCoreRuntime
+import com.melo.android.core.value
 
 import android.content.Context
 import android.widget.Toast
@@ -57,7 +58,8 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         repository.change { it.copy(deviceRuns = (it.deviceRuns + run).takeLast(50)) }
         actionOwner = binding.parentRunId; job = owner
         mutable.value = DeviceRuntime(running = true, runId = run.id, chatId = current.id)
-        actionSession = DeviceActionSession(executor, cacheScope, run, persist = { updated ->
+        val playbackRequired = SharedCoreRuntime.open(context).use { it.value("mediaGoal", buildJsonObject { put("goal", run.goal) }).jsonObject["requiresPlayback"]?.jsonPrimitive?.booleanOrNull == true }
+        actionSession = DeviceActionSession(executor, cacheScope, run, playbackRequired = playbackRequired, persist = { updated ->
             val learned = repository.data.value.deviceRuns.find { it.id == updated.id }?.learnedScriptIds.orEmpty()
             save(updated.copy(learnedScriptIds = (updated.learnedScriptIds + learned).distinct()))
         },

@@ -75,6 +75,7 @@ class PetOverlayFlowTest {
             this.listener = listener; started++; listener.onReady()
         }
         fun finish() { Handler(Looper.getMainLooper()).post { listener?.let { it.onPartial("你好"); it.onResult(text) } } }
+        override fun stop() {}
         override fun cancel() { listener = null }
         override fun destroy() { listener = null }
     }
@@ -167,6 +168,8 @@ class PetOverlayFlowTest {
         doubleTap(dx, dy)
         waitFor(message = "double tap starts listening") { state.mode == PetMode.LISTEN && state.bubble == "我在听…" }
         assertEquals("我在听…", state.bubble)
+        bodyCenter().let { (x, y) -> tap(x, y) }
+        waitFor(message = "manual finish before final result") { state.bubble == "正在识别…" }
         FixtureSpeech.finish()
         waitFor(message = "transcript handed to Melo") { state.transcript == FixtureSpeech.text }
         waitFor(message = "reply delivered") { state.reply.contains("这是本地 Fixture 回复") }
@@ -190,6 +193,8 @@ class PetOverlayFlowTest {
         val (ex, ey) = bodyCenter()
         doubleTap(ex, ey)
         waitFor(message = "second recognizer listening") { FixtureSpeech.started == 2 && state.microphone }
+        bodyCenter().let { (x, y) -> tap(x, y) }
+        waitFor(message = "manual finish before final result") { state.bubble == "正在识别…" }
         FixtureSpeech.finish()
         waitFor(message = "second reply") { state.reply.contains("第二个问题") }
         assertEquals(chatId, app.petPreferences.value.chatId)

@@ -72,7 +72,7 @@ private fun Context.ignoringBatteryOptimizations() = getSystemService(PowerManag
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("pet-settings"), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("桌宠", style = MaterialTheme.typography.headlineSmall, color = MeloGold)
-            Text("桌宠常驻在其他 App 上面，可选内置动画或自己的静态图片：拖动移动，单击换动作，双击直接说话（不弹窗），录音时单击结束、双击取消，识别结束自动交给 Melo 执行，长按打开菜单。Melo 退到后台也会留在屏幕上，直到你在这里关闭。", color = MeloMuted)
+            Text("桌宠常驻在其他 App 上面，可选内置动画或自己的静态图片：拖动移动，单击换动作，双击直接说话（不弹窗），录音时单击结束、双击取消，系统识别分段后继续听，单击结束后整段交给 Melo 执行，长按打开菜单。Melo 退到后台也会留在屏幕上，直到你在这里关闭。", color = MeloMuted)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("显示桌宠", Modifier.weight(1f))
                 Switch(settings.enabled, { selected -> if (selected) requestEnable() else { preferences.update { it.copy(enabled = false) }; PetOverlayService.stop(context) } }, Modifier.testTag("pet-enabled"), enabled = catalog != null)
@@ -119,6 +119,13 @@ private fun Context.ignoringBatteryOptimizations() = getSystemService(PowerManag
                 PetSettings.LANGUAGES.forEach { (tag, label) -> FilterChip(selected = settings.speechLanguage == tag, onClick = { preferences.update { it.copy(speechLanguage = tag) } }, label = { Text(label) }) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) { Text("朗读 Melo 的回复", Modifier.weight(1f)); Switch(settings.speakReplies, { selected -> preferences.update { it.copy(speakReplies = selected) } }, Modifier.testTag("pet-speak")) }
+            Text("连续听写，单击结束并发送。短暂停顿不会提交；语音服务出错会保留已识别文字。中文指令建议选择中文，避免系统语言识别错误。", color = MeloMuted)
+            val recognizer = remember(overlayGranted, microphoneGranted) { runCatching {
+                val name = android.content.ComponentName.unflattenFromString(Settings.Secure.getString(context.contentResolver, "voice_recognition_service").orEmpty())
+                name?.let { context.packageManager.getServiceInfo(it, 0).loadLabel(context.packageManager).toString() }
+            }.getOrNull() }
+            Text("识别服务：${recognizer ?: "系统默认"}。准确率由系统识别引擎和所选语言决定。", color = MeloMuted)
+            TextButton(onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) } }) { Text("系统语音输入设置") }
             Text("使用系统语音识别与系统朗读；识别结果发到专用的「桌宠」对话，用当前默认模型连接。长回复只在气泡显示开头，全文在对话里。朗读时再单击可停止。", color = MeloMuted)
             val chat = PetChat.existing(data, settings.chatId)
             if (chat != null) TextButton(onClick = { onChat(chat.id) }) { Text("打开桌宠对话 · ${chat.messages.size} 条消息") }

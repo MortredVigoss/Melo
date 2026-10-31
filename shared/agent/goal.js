@@ -1,6 +1,7 @@
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS } from './evidence.js';
 import { isStandaloneGreeting } from './retrieval/intentRouter.js';
+import { playbackGoalReceipt } from './media/playback.js';
 import { getRequestNetworkPolicy } from './retrieval/requestPolicy.js';
 import { resolvedRequestGoal, planRequest } from './search.js';
 import { goalReviewOf } from './goalReview.js';
@@ -92,6 +93,8 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
     !isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages });
   if (!evidenceRequired && !taskCandidate) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
   if (next.goalTruncated || next.candidateTruncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
+  const terminal = playbackGoalReceipt(goalText(state), observations);
+  if (terminal) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], explanation: 'Native playback state supports the complete requested media goal.' };
   const checking = { ...next, phase: 'checking', availableTools: [...new Set(tools.filter(name => typeof name === 'string'))].slice(0, 256), research: !!research, evidenceRequired };
   // The verdict is applied again in full: it counts against the correction allowance and ends the turn at
   // its limit, exactly as a second check with the same answer would.

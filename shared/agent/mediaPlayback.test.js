@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mediaGoal, playbackGoalReceipt } from './media/playback.js';
+import { goalCandidate, startGoal } from './goal.js';
+import { completionObservation, completionResult } from './completion.js';
+import { evaluate } from './index.js';
+const goal = 'Play Episode 2';
+const proof = { version: 1, checked: true, predicate: 'media.playing', goal, title: 'Episode 2', artist: 'Creator', packageName: 'media.app', screenId: 'fresh', source: 'media_session' };
+const receipt = (changes = {}, options = {}) => completionObservation({ id: 'played', name: 'phone_action', arguments: { action: 'finish' }, ok: true, executed: true, data: { ok: true, native_completion: { ...proof, ...changes } }, ...options });
+const candidate = (g = goal, rows = receipt()) => goalCandidate(startGoal(g), { reply: 'Episode 2 is playing.', roundsLeft: 10, tools: ['phone_action'], observations: rows });
+test('verified native playback closes a simple whole goal without a second model review on every host', () => {
+  const state = candidate();
+  assert.equal(state.phase, 'finished'); assert.equal(state.decision, 'complete');
+  assert.equal(completionResult({ goal, reply: state.candidate, task: state, observations: receipt() }).outcome, 'completed');
+  assert.equal(evaluate({version: 1, op: 'goal', action: 'candidate', state: startGoal(goal), observations: receipt(), candidate: {reply: 'Playing.', tools: ['phone_action'], roundsLeft: 5}}).value.decision, 'complete');
+});
+test('title only, Intent dispatch, global audio and failed or unexecuted results never take the fast path', () => {
+  for (const rows of [receipt({ predicate: 'media.opened' }), receipt({source: 'audio_active'}), receipt({}, {ok: false}), receipt({}, {executed: false}), completionObservation({id: 'open', name: 'phone_action', arguments: {action: 'open_link'}, ok: true, executed: true, data: {title: 'Episode 2', audio_active: true, native_completion: proof}})]) {
+    assert.equal(candidate(goal, rows).phase, 'checking');
+  }
+});
+test('another title, creator, goal, missing native fields or later device mutation require review', () => {
+  for (const change of [{title: 'Episode 3'}, {goal: 'Play Episode 3'}, {checked: false}, {screenId: ''}, {packageName: ''}]) assert.equal(candidate(goal, receipt(change)).phase, 'checking');
+  assert.equal(candidate('播放周杰伦的晴天', receipt({goal: '播放周杰伦的晴天', title: '晴天', artist: 'Other artist'})).phase, 'checking');
+  const changed = [...receipt(), ...completionObservation({id: 'pause', name: 'phone_action', arguments:{action: 'tap'}, ok: true, executed: true, data:{ok:true}})];
+  assert.equal(candidate(goal, changed).phase, 'checking');
+});
+test('compound goals and amendments cannot lose remaining deliverables', () => {
+  for (const g of ['Play Episode 2 and check the weather', '播放品金庸然后导航回家', '播放品金庸并且告诉我评分', 'Play Episode 2; send a message']) {
+    assert.equal(playbackGoalReceipt(g, receipt({goal:g})), null); assert.equal(candidate(g, receipt({goal:g})).phase, 'checking');
+  }
+});
+test('questions and prohibitions are not playback commands; unresolved ASR names stay on semantic review', () => {
+  for (const g of ['不要播放品金庸', '为什么播放不了', 'How do I play Episode 2?', '解释“播放品金庸”']) assert.equal(mediaGoal(g).requiresPlayback, false);
+  assert.equal(candidate('播放那个玫瑰树的品金庸', receipt({goal:'播放那个玫瑰树的品金庸', title:'玫瑰叔品金庸', artist:'玫瑰叔'})).phase, 'checking');
+});
+test('native playback evidence is preserved before long UI output for fallback review', () => {
+  const rows = completionObservation({id:'proof',name:'phone_action',arguments:{action:'finish'},ok:true,executed:true,data:{native_completion:proof,media_playback:{state:'playing',title:'Episode 2'}},output:'x'.repeat(9000)});
+  assert.match(rows[0].output.slice(0,1500), /media.playing/);
+  assert.deepEqual(rows[0].nativeCompletion, proof);
+});

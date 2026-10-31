@@ -13,6 +13,7 @@ class DeviceActionSessionTest {
         var begun = 0; var ended = 0; var page = "Saved home"; var sequence = 0
         val actions = mutableListOf<String>()
         var entered = ""; var capturedQuery = ""
+        var playback: JsonObject? = null
         override fun cacheEnvironment(displayId: Int, packages: Set<String>) = CacheEnvironment("folded", packages.associateWith { 1L })
         override suspend fun begin(displayId: Int, screenshots: Boolean) { begun++ }
         override fun end() { ended++ }
@@ -24,6 +25,7 @@ class DeviceActionSessionTest {
                 "submit_input" -> { capturedQuery = entered; page = "Results for $entered" }
             }
             return DeviceToolResult(buildJsonObject {
+                playback?.let { put("media_playback", it) }
                 put("ok", true); put("screen_id", "screen-${++sequence}"); put("package_name", "fixture.app"); put("window_title", "Main"); put("stable", true)
                 if (action == "open_app") put("target_package", "fixture.app")
                 put("nodes", buildJsonArray {
@@ -42,16 +44,45 @@ class DeviceActionSessionTest {
         assertTrue(started.data["applied_effects"].toString().contains("Saved home"))
         val finish = session.execute(args("finish", "outcome" to "achieved", "summary" to "Navigation started", "screen_id" to started.data.text("screen_id"), "expected_package" to "fixture.app", "visible_text" to "Navigation active"))
         assertTrue(finish.ok); assertEquals("visible_facts", finish.data.text("verification"))
+        assertEquals("running", saved.last().status)
+        assertTrue(finish.data["pending_root_acceptance"]!!.jsonPrimitive.boolean)
+        assertTrue(session.execute(args("observe")).ok)
+        session.close(rootCompleted = true)
         val count = native.actions.size
         assertFalse(session.execute(args("back", "screen_id" to started.data.text("screen_id"))).ok)
         assertEquals(count, native.actions.size)
-        assertTrue(session.execute(args("observe")).ok)
-        session.close()
         assertEquals(1, native.begun); assertEquals(1, native.ended)
         assertEquals("achieved", saved.last().status); assertEquals(0, saved.last().modelRequests)
         assertEquals("action", recipes.single { it.cacheKind == "action" }.cacheKind)
         assertTrue(recipes.single { it.cacheKind == "subflow" }.goalTemplate.contains("Saved home"))
         assertFalse(session.execute(args("observe")).ok)
+    }
+    @Test fun goalCorrectionAfterFinishUsesTheSameLeaseAndRootRejectionCannotPublishWholeTask() = runBlocking {
+        val native = Native(); val saved = mutableListOf<DeviceRun>(); val recipes = mutableListOf<DeviceScript>()
+        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Open and continue", connectionName = "root"), { saved += it }, { recipes += it })
+        var screen = session.execute(args("open_app", "package_name" to "fixture.app"))
+        assertTrue(session.execute(args("finish", "outcome" to "achieved", "summary" to "App opened", "screen_id" to screen.data.text("screen_id"), "expected_package" to "fixture.app", "visible_text" to "Saved home")).ok)
+        screen = session.execute(args("observe"))
+        assertTrue(session.execute(args("tap", "screen_id" to screen.data.text("screen_id"), "node_id" to "page")).ok)
+        session.close(rootCompleted = false)
+        assertEquals(1, native.begun); assertEquals(1, native.ended)
+        assertEquals("partial", saved.last().status)
+        assertTrue(recipes.none { it.cacheKind == "subflow" })
+        assertTrue(recipes.any { it.cacheKind == "action" })
+    }
+    @Test fun titleOnlyCannotFinishPlaybackAndPlaybackEvidenceCanBeAddedWithoutReopening() = runBlocking {
+        val native = Native(); val saved = mutableListOf<DeviceRun>()
+        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Play Saved home", connectionName = "root"), { saved += it }, {}, playbackRequired = true)
+        var screen = session.execute(args("open_app", "package_name" to "fixture.app"))
+        fun finish(id: String) = args("finish", "outcome" to "achieved", "summary" to "Playing Saved home", "screen_id" to id, "expected_package" to "fixture.app", "visible_text" to "Saved home")
+        val rejected = session.execute(finish(screen.data.text("screen_id")))
+        assertFalse(rejected.ok); assertEquals("playback_unverified", rejected.data.text("code")); assertEquals("running", saved.last().status)
+        native.playback = buildJsonObject { put("source", "media_session"); put("state", "playing"); put("title", "Saved home"); put("package_name", "fixture.app") }
+        screen = session.execute(args("observe"))
+        val accepted = session.execute(finish(screen.data.text("screen_id")))
+        assertTrue(accepted.ok); assertEquals("media.playing", accepted.data["native_completion"]!!.jsonObject.text("predicate"))
+        assertEquals(1, native.actions.count { it == "open_app" })
+        session.close(rootCompleted = true); assertEquals("achieved", saved.last().status)
     }
     @Test fun partialTaskRetainsVerifiedSearchAndReplaysWithNewParameter() = runBlocking {
         val native = Native(); val recipes = mutableListOf<DeviceScript>()

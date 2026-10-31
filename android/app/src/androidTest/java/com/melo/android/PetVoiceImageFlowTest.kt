@@ -89,7 +89,10 @@ class PetVoiceImageFlowTest {
         coords.x = x; coords.y = y; coords.pressure = 1f; coords.size = 1f
         val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
         assertEquals(x, event.rawX, 0.01f); assertEquals(y, event.rawY, 0.01f)
-        assertTrue(ui.injectInputEvent(event, false)); event.recycle()
+        // Do not insert the system window-transition barrier between DOWN/UP.
+        // Its wait stretches a 35ms finger tap into a long press on the Emulator.
+        val send = UiAutomation::class.java.getMethod("injectInputEvent", android.view.InputEvent::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+        assertTrue(send.invoke(ui, event, false, false) as Boolean); event.recycle()
     }
     private fun doubleTap() {
         SystemClock.sleep(350) // Separate successive double-tap gestures, not a three/four-tap stream.
@@ -98,6 +101,7 @@ class PetVoiceImageFlowTest {
         repeat(2) { val down = SystemClock.uptimeMillis(); finger(MotionEvent.ACTION_DOWN, x, y, down); SystemClock.sleep(35); finger(MotionEvent.ACTION_UP, x, y, down); SystemClock.sleep(65) }
     }
     private fun tapPet() {
+        SystemClock.sleep(350) // A separate tap, not the third touch of the preceding double tap.
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         val body = state.body; val down = SystemClock.uptimeMillis()
         finger(MotionEvent.ACTION_DOWN, body.exactCenterX(), body.exactCenterY(), down)
@@ -189,6 +193,7 @@ class PetVoiceImageFlowTest {
             app.repository.saveConnection(connection, "fixture-key")
             app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
             doubleTap(); waitFor("recording") { inputs.size == 1 && state.microphone }
+            tapPet(); waitFor("manual finish") { inputs[0].stops == 1 }
             inputs[0].listener.onResult("Open Android Settings")
             inputs[0].listener.onResult("Open Android Settings")
             waitFor("native settings and delivered reply", 60_000) { state.reply.contains("Settings") && app.repository.data.value.runs.lastOrNull()?.status == "completed" }
@@ -205,6 +210,7 @@ class PetVoiceImageFlowTest {
             app.startActivity(Intent(app, DeviceFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             waitFor("original fixture foreground") { findText("Target button") != null }
             doubleTap(); waitFor("second recording") { inputs.size == 2 && state.microphone }
+            tapPet(); waitFor("second manual finish") { inputs[1].stops == 1 }
             inputs[1].listener.onResult("Open Android Settings again")
             waitFor("second voice turn complete", 60_000) { app.repository.data.value.runs.size == 2 && app.repository.data.value.runs.last().status == "completed" && !PetOverlayService.taskActive() }
             val second = app.repository.data.value.deviceRuns.last()
@@ -227,6 +233,7 @@ class PetVoiceImageFlowTest {
             app.repository.saveConnection(connection, "fixture-key"); app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
             try {
                 doubleTap(); waitFor("recording") { inputs.size == 1 && state.microphone }
+                tapPet(); waitFor("manual finish before model") { inputs[0].stops == 1 }
                 inputs[0].listener.onResult("Wait for the model response")
                 waitFor("model request is in flight") { requested.count == 0L && PetOverlayService.taskActive() }
                 longPressPet(); click("停止当前任务")
@@ -237,6 +244,54 @@ class PetVoiceImageFlowTest {
                 assertTrue(app.repository.data.value.deviceRuns.isEmpty())
             } finally { release.countDown() }
         }
+    }
+    @Test fun providerSegmentsAccumulateUntilManualSendAndOldCallbacksAreIgnored() = runBlocking {
+        val connection = Connection(id = "pet-continuous-fixture", name = "Local speech fixture", model = "local-fixture", protocol = "fixture")
+        app.repository.saveConnection(connection, null)
+        app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
+        doubleTap(); waitFor("first segment ready") { inputs.size == 1 && state.microphone && state.bubble == "我在听…" }
+        inputs[0].listener.onPartial("解释一下")
+        inputs[0].listener.onSpeechEnd()
+        inputs[0].listener.onResult("解释一下 B站")
+        waitFor("provider final starts another segment without sending") { inputs.size == 2 && state.transcript == "解释一下 B站" }
+        assertTrue(app.repository.data.value.runs.isEmpty()); assertTrue(state.microphone)
+        inputs[0].listener.onResult("旧结果不能重复提交")
+        inputs[0].listener.onError("旧错误不能停止当前识别")
+        inputs[1].listener.onPartial("和 YouTube 的区别")
+        waitFor("both parts visible") { state.transcript == "解释一下 B站 和 YouTube 的区别" }
+        inputs[1].listener.onRecognitionError(android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT, "Provider ended a silent segment")
+        waitFor("a provider timeout preserves draft and resumes") { inputs.size == 3 && state.microphone }
+        assertTrue(app.repository.data.value.runs.isEmpty())
+        // Real wall-clock regression for the old 30s absolute cutoff.
+        repeat(8) { inputs[2].listener.onSpeechActivity(); SystemClock.sleep(4000) }
+        assertTrue("ongoing speech must survive the former 30s limit", state.microphone)
+        assertTrue(app.repository.data.value.runs.isEmpty())
+        inputs[2].listener.onPartial("简短回答")
+        tapPet(); waitFor("user ends dictation") { inputs[2].stops == 1 }
+        inputs[2].listener.onResult("简短回答")
+        waitFor("one whole turn delivered", 60_000) { app.repository.data.value.runs.singleOrNull()?.status == "completed" && !PetOverlayService.taskActive() }
+        assertFalse(state.microphone)
+        assertEquals("解释一下 B站 和 YouTube 的区别 简短回答", app.repository.data.value.chats.single().messages.first().content)
+        assertEquals(3, inputs.size)
+    }
+    @Test fun recognitionFailurePreservesDraftUntilUserSendsIt() = runBlocking {
+        val connection = Connection(id = "pet-draft-fixture", name = "Local speech fixture", model = "local-fixture", protocol = "fixture")
+        app.repository.saveConnection(connection, null)
+        app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
+        doubleTap(); waitFor("ready") { inputs.size == 1 && state.microphone }
+        inputs[0].listener.onPartial("解释一个 Kotlin 概念")
+        inputs[0].listener.onRecognitionError(android.speech.SpeechRecognizer.ERROR_NETWORK, "Fixture network unavailable")
+        waitFor("draft retained after failure") { !state.microphone && state.transcript == "解释一个 Kotlin 概念" && state.bubble.contains("单击发送") }
+        assertTrue(app.repository.data.value.runs.isEmpty())
+        longPressPet(); click("继续录音")
+        waitFor("resume the same draft") { inputs.size == 2 && state.microphone }
+        inputs[0].listener.onResult("late result from failed provider")
+        inputs[1].listener.onPartial("用简单例子")
+        waitFor("resumed draft contains both segments") { state.transcript == "解释一个 Kotlin 概念 用简单例子" }
+        tapPet(); waitFor("manual finish resumed draft") { inputs[1].stops == 1 }
+        inputs[1].listener.onResult("用简单例子")
+        waitFor("retained draft sent once", 60_000) { app.repository.data.value.runs.singleOrNull()?.status == "completed" }
+        assertEquals("解释一个 Kotlin 概念 用简单例子", app.repository.data.value.chats.single().messages.first().content)
     }
     @Test fun imageImportEnforcesByteBoundsAndScalesLargeStaticFormats() {
         val store = PetImageStore(app)

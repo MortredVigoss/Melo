@@ -124,11 +124,13 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   const effect = toolEffect(name, args, declaration);
   const effects = ['phone_action', 'phone_workflow'].includes(name) && Array.isArray(data.applied_effects) ? JSON.stringify(data.applied_effects).slice(0, 2400) : '';
   const native = ['phone_action', 'phone_workflow', 'phone_use'].includes(name);
-  const receipt = native ? Object.fromEntries(['status', 'verification', 'run_id', 'screen_id', 'package_name', 'action', 'code', 'error'].filter(key => data[key] != null).map(key => [key, data[key]])) : null;
+  const receipt = native ? Object.fromEntries(['status', 'verification', 'run_id', 'screen_id', 'package_name', 'action', 'code', 'error', 'media_playback', 'native_completion', 'completion_scope', 'pending_root_acceptance'].filter(key => data[key] != null).map(key => [key, data[key]])) : null;
   if (receipt && data.verification === 'visible_facts' && args.visible_text) receipt.checked_claim = { expected_package: args.expected_package, visible_text: args.visible_text };
   if (receipt && Array.isArray(data.nodes)) receipt.observed_texts = [...new Set(data.nodes.flatMap(row => [row.text, row.description]).filter(value => typeof value === 'string' && value.trim()))].slice(0, 64).map(value => value.slice(0, 300));
   const prefix = (receipt ? `Native receipt: ${JSON.stringify(receipt).slice(0, 6000)}\n` : '') + (effects ? `Cumulative native applied effects (not proof of the whole task): ${effects}\n` : '');
   const rows = [{ id: String(id || '').slice(0, 256), name, type: 'tool', effect, ok: ok === true, executed: executed === true, output: prefix + String(output || data.text || '').slice(0, Math.max(0, (native ? 8000 : 4000) - prefix.length)) }];
+  if (native) rows[0].nativeAction = args.action;
+  if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
   if (ok !== true || executed !== true) return rows;
   let page = data;
   if (name === 'open_url') {

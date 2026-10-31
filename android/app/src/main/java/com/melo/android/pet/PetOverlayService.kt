@@ -119,7 +119,11 @@ class PetOverlayService : Service() {
     private var recordingId: String? = null
     private var captureReady = false
     private var endingCapture = false
-    private val recognitionTimeout = Runnable { cancelRecording("语音识别没有返回结果，请双击重试。") }
+    private var dictation: PetDictation? = null
+    private var busyRetries = 0
+    private val recognitionTimeout = Runnable { pauseRecording("语音服务没有及时返回，已保留文字。") }
+    private val dictationIdleTimeout = Runnable { pauseRecording("长时间没有检测到语音，已保留文字。") }
+    private val restartRecognition = Runnable { if (recordingId != null && dictation?.finishing == false && state.value.microphone) startRecognitionSegment() }
     private val safeScreen = Rect()
     private var layoutHeld = false
     private var deferredLayout = false
@@ -455,13 +459,13 @@ class PetOverlayService : Service() {
 
     private fun onTap() {
         hideMenu()
-        if (state.value.microphone) { stopRecording(); return }
+        if (recordingId != null) { stopRecording(); return }
         if (scheduler.mode == PetMode.SPEAK) { stopSpeaking(); return }
         scheduler.tap()?.let(::play)
     }
     private fun onDoubleTap() {
         hideMenu()
-        if (state.value.microphone) cancelRecording("已取消录音。") else beginListening()
+        if (recordingId != null) cancelRecording("已取消录音。") else beginListening()
     }
 
     // ----- bubble -----
@@ -508,6 +512,10 @@ class PetOverlayService : Service() {
             add("关闭桌宠" to { preferences.update { it.copy(enabled = false) } })
             if (state.value.microphone) {
                 add("结束录音" to { stopRecording() })
+                add("取消录音" to { cancelRecording("已取消录音。") })
+            } else if (recordingId != null) {
+                add("发送已识别文字" to { stopRecording() })
+                add("继续录音" to { beginListening() })
                 add("取消录音" to { cancelRecording("已取消录音。") })
             } else add("语音指令" to { beginListening() })
             if (isTaskActive()) add("停止当前任务" to { cancelCurrentTask() })
@@ -569,33 +577,105 @@ class PetOverlayService : Service() {
     /** Called only by the resumed user-gesture bootstrap, never a background timer. */
     private fun recordVoice(): Boolean {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { bubble("需要麦克风权限，请到桌宠设置授权。", 5000); return false }
-        val id = startVoiceSession() ?: return false
-        recordingId = id; captureReady = false; endingCapture = false
-        handler.postDelayed(recognitionTimeout, 30_000)
-        val input = (speechInputFactory?.invoke(this) ?: SystemSpeechInput(this)).also { voiceInput = it }
-        input.start(preferences.value.speechLanguage, object : PetSpeechListener {
-            override fun onReady() { handler.post { if (recordingId == id && !endingCapture) { captureReady = true; voicePartial(id, "我在听…") } } }
-            override fun onSpeechEnd() { handler.post { if (recordingId == id) awaitRecognition() } }
-            override fun onPartial(text: String) { handler.post { if (recordingId == id) { captureReady = true; voicePartial(id, text) } } }
-            override fun onResult(text: String) { handler.post {
-                if (recordingId != id) return@post
-                if (text.isBlank()) { cancelRecording("没听清，请双击重试。"); return@post }
-                releaseVoiceInput()
-                if (!submitVoice(id, text.trim())) { cancelVoice(id); bubble("当前请求未发送，请双击重试。", 5000) }
-            } }
-            override fun onError(message: String) { handler.post { if (recordingId == id) cancelRecording(message) } }
-        })
+        if (recordingId != null) {
+            if (state.value.microphone) return true
+            if (!ensureForeground(true)) return false
+            dictation?.resume()
+        } else {
+            recordingId = startVoiceSession() ?: return false
+            dictation = PetDictation()
+        }
+        busyRetries = 0; touchDictation(); startRecognitionSegment()
         return true
     }
+    private fun touchDictation() {
+        handler.removeCallbacks(dictationIdleTimeout)
+        handler.postDelayed(dictationIdleTimeout, 90_000)
+    }
+    private fun showDictation() {
+        val text = dictation?.text.orEmpty()
+        setState { it.copy(transcript = text) }
+        bubble(text.ifBlank { "我在听…" }, 0)
+    }
+    private fun startRecognitionSegment() {
+        val id = recordingId ?: return
+        val draft = dictation ?: return
+        val generation = draft.begin() ?: return
+        captureReady = false; endingCapture = false
+        val input = (speechInputFactory?.invoke(this) ?: SystemSpeechInput(this)).also { voiceInput = it }
+        fun valid() = recordingId == id && dictation === draft && draft.accepts(generation)
+        fun ended(text: String) {
+            if (!valid()) return
+            draft.end(generation, text); closeSegmentInput(); showDictation()
+            if (draft.finishing) sendDictation() else handler.postDelayed(restartRecognition, 250)
+        }
+        handler.removeCallbacks(recognitionTimeout); handler.postDelayed(recognitionTimeout, 15_000)
+        input.start(preferences.value.speechLanguage, object : PetSpeechListener {
+            override fun onReady() { handler.post {
+                if (!valid()) return@post
+                captureReady = true; handler.removeCallbacks(recognitionTimeout)
+                if (draft.finishing) { awaitRecognition(); input.stop() } else showDictation()
+            } }
+            override fun onSpeechActivity() { handler.post { if (valid() && !draft.finishing) touchDictation() } }
+            // A provider's end-of-speech is a segment boundary, never the user's send gesture.
+            override fun onSpeechEnd() {}
+            override fun onPartial(text: String) { handler.post {
+                if (valid()) {
+                    draft.partial(generation, text); if (!draft.finishing) touchDictation()
+                    setState { it.copy(transcript = draft.text) }; if (!draft.finishing) showDictation()
+                }
+            } }
+            override fun onSegment(text: String) { handler.post {
+                if (valid()) { draft.segment(generation, text); busyRetries = 0; if (!draft.finishing) touchDictation(); showDictation() }
+            } }
+            override fun onResult(text: String) { handler.post { if (valid()) { busyRetries = 0; if (text.isNotBlank() && !draft.finishing) touchDictation(); ended(text) } } }
+            override fun onSessionEnd() { handler.post { ended("") } }
+            override fun onRecognitionError(code: Int, message: String) { handler.post {
+                if (!valid()) return@post
+                val retry = code == android.speech.SpeechRecognizer.ERROR_NO_MATCH || code == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    (code == android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY && busyRetries++ < 2)
+                if (retry) ended("") else pauseRecording(message)
+            } }
+            override fun onError(message: String) { handler.post { if (valid()) pauseRecording(message) } }
+        })
+    }
     private fun awaitRecognition() {
-        if (recordingId == null || endingCapture) return
-        endingCapture = true; recordingId?.let { voicePartial(it, "正在识别…") }
+        endingCapture = true; bubble("正在识别…", 0)
         handler.removeCallbacks(recognitionTimeout); handler.postDelayed(recognitionTimeout, 10_000)
     }
-    private fun stopRecording() { if (recordingId == null || !captureReady || endingCapture) return; awaitRecognition(); voiceInput?.stop() }
-    private fun releaseVoiceInput() {
-        recordingId = null; captureReady = false; endingCapture = false; handler.removeCallbacks(recognitionTimeout)
+    private fun stopRecording() {
+        val draft = dictation ?: return
+        if (endingCapture) return
+        draft.finish(); handler.removeCallbacks(restartRecognition); handler.removeCallbacks(dictationIdleTimeout)
+        if (draft.active == null || voiceInput == null) { sendDictation(); return }
+        awaitRecognition()
+        if (captureReady) voiceInput?.stop()
+    }
+    private fun sendDictation() {
+        val id = recordingId ?: return
+        val text = dictation?.text.orEmpty().trim()
+        releaseVoiceInput()
+        if (text.isBlank()) { cancelVoice(id); bubble("没有识别到文字，请双击重试。", 5000); return }
+        if (!submitVoice(id, text)) { cancelVoice(id); bubble("当前请求未发送，请双击重试。", 5000) }
+    }
+    private fun closeSegmentInput() {
+        captureReady = false; handler.removeCallbacks(recognitionTimeout)
         voiceInput?.cancel(); voiceInput?.destroy(); voiceInput = null
+    }
+    private fun pauseRecording(message: String) {
+        val draft = dictation ?: return
+        draft.active?.let { draft.end(it, "") }
+        closeSegmentInput(); endingCapture = false
+        handler.removeCallbacks(restartRecognition); handler.removeCallbacks(dictationIdleTimeout)
+        if (draft.text.isBlank()) { cancelRecording(message); return }
+        ensureForeground(false); play(scheduler.wait())
+        setState { it.copy(transcript = draft.text, error = message) }
+        bubble("$message\n${draft.text}\n单击发送 · 双击取消 · 长按继续录音", 0)
+    }
+    private fun releaseVoiceInput() {
+        recordingId = null; dictation = null; endingCapture = false
+        handler.removeCallbacks(restartRecognition); handler.removeCallbacks(dictationIdleTimeout)
+        closeSegmentInput()
     }
     private fun cancelRecording(message: String) {
         val old = recordingId; releaseVoiceInput()

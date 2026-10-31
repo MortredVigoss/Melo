@@ -64,6 +64,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private var sessionApps: AppCatalog? = null
     private var lastLaunchTarget = ""
     private var lastMediaUrl = ""
+    private val mediaState by lazy { DeviceMediaState(this) }
     private var posture = "unavailable"
     private var observedLayout: String? = null
     private val hingeListener = object : SensorEventListener {
@@ -85,8 +86,9 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         else registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     }
     override fun onServiceConnected() {
-        if (Build.VERSION.SDK_INT >= 33) serviceInfo = serviceInfo.apply {
-            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
+        serviceInfo = serviceInfo.apply {
+            eventTypes = eventTypes or AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+            if (Build.VERSION.SDK_INT >= 33) flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
         }
         DeviceAccess.service = this; DeviceAccess.connected.value = true
         if (Build.VERSION.SDK_INT >= 30) {
@@ -98,6 +100,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         }
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (authorized && event?.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) { mediaState.notification(event); return }
         // Background windows / our stop overlay must not invalidate the observed app.
         // Window identity and bounds are independently checked immediately before acting.
         if (event?.windowId == windowId && event.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) generation++
@@ -147,10 +150,10 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             title = "Melo device assistant stop"
         }
         wm.addView(stop, params); overlayManager = wm; overlay = stop
-        sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; authorized = true; invalidateObservation()
+        sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; authorized = true; mediaState.clear(); runCatching { mediaState.select(identity(activeWindow()).packageName) }; invalidateObservation()
     }
     override fun end() {
-        authorized = false; sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; invalidateObservation()
+        authorized = false; mediaState.clear(); sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; invalidateObservation()
         confirmationButton?.let { runCatching { overlayManager?.removeView(it) } }; confirmationButton = null
         overlay?.let { runCatching { overlayManager?.removeView(it) } }; overlay = null; overlayManager = null
     }
@@ -317,7 +320,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         runtime.value("mediaLink", buildJsonObject { put("url", arguments.text("url")) }).jsonObject
                     }
                     if (link["ok"]?.jsonPrimitive?.booleanOrNull != true) return@withContext DeviceToolResult(link)
-                    launchTarget = link.text("packageName")
+                    launchTarget = link.text("packageName"); mediaState.select(launchTarget)
                     if (arguments.text("package_name").isNotBlank() && arguments.text("package_name") != launchTarget)
                         return@withContext DeviceToolResult.error("视频来源与目标 App 不一致，未打开。", "media_package_mismatch")
                     if (lastLaunchTarget != launchTarget || lastMediaUrl != link.text("url") || identity(activeWindow()).packageName != launchTarget) {
@@ -344,7 +347,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     } else catalog()
                     val candidates = if (arguments.text("package_name").isNotBlank()) apps.exactPackage(arguments.text("package_name")) else apps.exactName(arguments.text("app_name"))
                     if (candidates.size != 1) return@withContext apps.openFailure(arguments.text("package_name"), arguments.text("app_name"), candidates.size > 1)
-                    launchTarget = candidates.single().packageName
+                    launchTarget = candidates.single().packageName; mediaState.select(launchTarget)
                     // A first launch may intentionally return from a detail page to the app entry.
                     // A repeated launch without navigation must not restart an already visible app.
                     if (lastLaunchTarget != launchTarget || identity(activeWindow()).packageName != launchTarget) {
@@ -473,6 +476,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         checkSession(); invalidateObservation()
         val layoutAtStart = layoutKey(selectedDisplay)
         val window = selectedWindow(requestedWindowId); val root = window.root ?: error("窗口内容不可读。")
+        mediaState.select(root.packageName?.toString().orEmpty())
         windowId = window.id; bounds = Rect().also(window::getBoundsInScreen)
         require(bounds.width() > 0 && bounds.height() > 0) { "窗口没有可见内容。" }
         val scale = minOf(1f, 1280f / maxOf(bounds.width(), bounds.height()))
@@ -525,6 +529,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 })
             })
             put("image_width", imageWidth); put("image_height", imageHeight); put("nodes", entries)
+            put("media_playback", mediaState.snapshot(root.packageName?.toString().orEmpty(), entries))
             put("screenshot_available", jpeg != null); screenshotError?.let { put("screenshot_error", it) }
             put("observation_mode", if (jpeg == null) "ui_tree" else "ui_tree_and_screenshot")
             if (screenshots && !needsImage) put("screenshot_hint", "UI tree provided first. If the target is not represented, request observe(include_screenshot=true); do not guess coordinates.")
