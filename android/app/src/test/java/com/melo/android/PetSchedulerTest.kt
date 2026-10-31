@@ -107,6 +107,19 @@ class PetSchedulerTest {
         assertEquals(PetMode.IDLE, pet.clipEnded(fail.token)!!.mode)
     }
 
+    @Test fun changingSkinRetainsWorkStateAndRejectsOldEndedTokens() {
+        val pet = scheduler(); pet.start()
+        val old = pet.listen()
+        val duck = PetAnimations(idle = listOf("duck.idle"), turn = listOf("duck.listen"), events = mapOf("workStatus" to listOf("duck.think"), "whisper" to listOf("duck.speak")))
+        val listening = pet.changeAnimations(duck)
+        assertEquals(PetMode.LISTEN, listening.mode); assertEquals("duck.listen", listening.clip)
+        assertTrue(listening.token > old.token); assertNull(pet.clipEnded(old.token))
+        pet.speak()
+        val restored = pet.changeAnimations(animations)
+        assertEquals(PetMode.SPEAK, restored.mode); assertEquals("碎碎念-对屏碎碎念", restored.clip)
+        assertTrue(restored.token > listening.token); assertNull(pet.clipEnded(listening.token))
+    }
+
     @Test fun catalogWeightsFallBackWhenPoolsAreEmpty() {
         val bare = PetScheduler(PetAnimations(idle = listOf("待机")), ScriptedRandom(99)) { clock }
         val idle = bare.start(); clock = 100_000

@@ -205,10 +205,10 @@ class PetOverlayService : Service() {
         catalog = PetCatalog.load(this)
         val saved = preferences.value
         skin = catalog.skin(saved.skin)
-        scheduler = PetScheduler(catalog.animations).apply { autoActions = saved.autoActions; restMinMs = saved.restMinMs; restMaxMs = saved.restMaxMs }
+        scheduler = PetScheduler(catalog.animationsFor(skin)).apply { autoActions = saved.autoActions; restMinMs = saved.restMinMs; restMaxMs = saved.restMaxMs }
         measureScreen()
         applySize(saved.sizeDp)
-        bodyBox = skin.clips[catalog.animations.idle.first()]?.box ?: PetBox(0, 0, catalog.stage.width, catalog.stage.height)
+        bodyBox = skin.clips[catalog.animationsFor(skin).idle.first()]?.box ?: PetBox(0, 0, catalog.stage.width, catalog.stage.height)
         anchor = if (saved.anchorX < 0 || saved.anchorY < 0) defaultAnchor() else clampAnchor(Point(saved.anchorX, saved.anchorY))
         val view = PetView(this)
         val web = WebView(this).apply {
@@ -256,9 +256,10 @@ class PetOverlayService : Service() {
         scheduler.autoActions = settings.autoActions; scheduler.restMinMs = settings.restMinMs; scheduler.restMaxMs = settings.restMaxMs
         var relayout = false
         if (settings.skin != skin.id && catalog.hasSkin(settings.skin)) {
-            skin = catalog.skin(settings.skin); bodyBox = skin.clips[catalog.animations.idle.first()]?.box ?: bodyBox
+            skin = catalog.skin(settings.skin); bodyBox = skin.clips[catalog.animationsFor(skin).idle.first()]?.box ?: bodyBox
             setState { it.copy(skin = skin.id) }; ensureForeground(state.value.microphone)
-            if (playerReady) { stopSpeaking(); play(scheduler.start()) }
+            val next = scheduler.changeAnimations(catalog.animationsFor(skin))
+            if (playerReady && !imageMode) play(next)
             relayout = true
         }
         if (settings.sizeDp.toFloat() != currentSizeDp) { applySize(settings.sizeDp); relayout = true }
@@ -396,7 +397,7 @@ class PetOverlayService : Service() {
         val type = event["type"]?.jsonPrimitive?.content ?: return
         val token = event["token"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1
         when (type) {
-            "ready" -> { playerReady = true; play(currentPlayback ?: scheduler.start()) }
+            "ready" -> { playerReady = true; play(scheduler.resume()) }
             "playing" -> if (token == currentPlayback?.token) setState { it.copy(playing = true, videoWidth = event["width"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0, videoHeight = event["height"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0) }
             "ended" -> scheduler.clipEnded(token)?.let(::play)
             "error" -> if (token == currentPlayback?.token) {

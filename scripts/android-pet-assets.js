@@ -105,9 +105,12 @@ export function buildCatalog({ animations, workStatusTexts = [], skins, stage = 
       clips[clip.name] = { file: clip.file, sha256: clip.sha256, bytes: clip.bytes, duration: clip.duration, fps: clip.fps, box: clip.box, sourceSha256: clip.sourceSha256 };
       totalBytes += clip.bytes;
     }
-    const missing = names.filter(name => !clips[name]);
+    const skinAnimations = skin.animations ?? animations;
+    const requiredNames = catalogActionNames(skinAnimations);
+    if (!requiredNames.length) throw new Error(`Skin ${id} lists no actions`);
+    const missing = requiredNames.filter(name => !clips[name]);
     if (missing.length) throw new Error(`Skin ${id} is missing ${missing.length} action clip(s): ${missing.slice(0, 5).join('、')}${missing.length > 5 ? '…' : ''}`);
-    packaged[id] = { id, name: skin.name, sourceRevision: skin.sourceRevision, sourceGeneratedAt: skin.sourceGeneratedAt ?? null, source: skin.source, license: skin.license ?? null, clipCount: Object.keys(clips).length, totalBytes, clips };
+    packaged[id] = { id, name: skin.name, sourceRevision: skin.sourceRevision, sourceGeneratedAt: skin.sourceGeneratedAt ?? null, source: skin.source, license: skin.license ?? null, clipCount: Object.keys(clips).length, totalBytes, clips, ...(skin.animations ? { animations: skin.animations } : {}) };
   }
   if (!Object.keys(packaged).length) throw new Error('No skins packaged');
   return { version: 1, generatedAt, stage: { width: stage.width, height: stage.height }, encode: { codec: 'libvpx-vp9', pixelFormat: 'yuva420p', crf }, actionCount: names.length,

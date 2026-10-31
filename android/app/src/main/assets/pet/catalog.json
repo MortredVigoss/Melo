@@ -3419,6 +3419,175 @@
      "sourceSha256": "25da448acdbba49c2d4b209d24053b6dd1b79e656273d1f3e659385dc2bc3759"
     }
    }
+  },
+  "duck": {
+   "id": "duck",
+   "name": "小黄鸭",
+   "sourceRevision": "rubber-duck-v1-fa3eaa8a707f",
+   "source": "assets/pets/rubber-duck/sprite-sheet.png",
+   "license": "Project-generated artwork; reference supplied by user",
+   "clipCount": 8,
+   "totalBytes": 869621,
+   "animations": {
+    "idle": [
+     "duck.idle"
+    ],
+    "turn": [
+     "duck.listen"
+    ],
+    "drag": [
+     "duck.drag"
+    ],
+    "clicks": [
+     "duck.click"
+    ],
+    "categories": [
+     {
+      "id": "duck-fidgets",
+      "weight": 1,
+      "actions": [
+       "duck.click"
+      ]
+     }
+    ],
+    "events": {
+     "workStatus": [
+      "duck.think",
+      "duck.think",
+      "duck.think",
+      "duck.listen",
+      "duck.done",
+      "duck.fail"
+     ],
+     "whisper": [
+      "duck.speak",
+      "duck.speak",
+      "duck.speak"
+     ]
+    }
+   },
+   "clips": {
+    "duck.idle": {
+     "file": "builtin/duck/idle.webm",
+     "sha256": "e828412cde736e4852276e8f20a14282fe281aa68825e99750d8e8f15cff2b6c",
+     "bytes": 153421,
+     "duration": 4,
+     "fps": 24,
+     "box": {
+      "x": 134,
+      "y": 24,
+      "w": 212,
+      "h": 223,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    },
+    "duck.listen": {
+     "file": "builtin/duck/listen.webm",
+     "sha256": "6c827dc8914d1891912074d3c3aa763326dd80bc976b7e1604e0b61f86605751",
+     "bytes": 101314,
+     "duration": 2,
+     "fps": 24,
+     "box": {
+      "x": 135,
+      "y": 23,
+      "w": 210,
+      "h": 224,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    },
+    "duck.think": {
+     "file": "builtin/duck/think.webm",
+     "sha256": "c8b8f4a594c31f6dfb93e23244d84582088da8e1f16c4821807faf02f0efdd2e",
+     "bytes": 110221,
+     "duration": 2.5,
+     "fps": 24,
+     "box": {
+      "x": 135,
+      "y": 22,
+      "w": 211,
+      "h": 226,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    },
+    "duck.speak": {
+     "file": "builtin/duck/speak.webm",
+     "sha256": "c1dc4c83a063db08906b1456ba5c9028bb739f8c430bec4866dfb4608da3bfbe",
+     "bytes": 97681,
+     "duration": 2,
+     "fps": 24,
+     "box": {
+      "x": 134,
+      "y": 23,
+      "w": 212,
+      "h": 224,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    },
+    "duck.done": {
+     "file": "builtin/duck/done.webm",
+     "sha256": "4b422516a8dc41a59297b134cb70b50d9a0ab2f00fc674ed5eb9d2ad60f786c6",
+     "bytes": 114575,
+     "duration": 1.75,
+     "fps": 24,
+     "box": {
+      "x": 125,
+      "y": 5,
+      "w": 230,
+      "h": 241,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    },
+    "duck.fail": {
+     "file": "builtin/duck/fail.webm",
+     "sha256": "60e4062662f995bad1629d4c8295c8995d9db9f4a882ef22541db0703b737d8c",
+     "bytes": 105814,
+     "duration": 2,
+     "fps": 24,
+     "box": {
+      "x": 130,
+      "y": 25,
+      "w": 220,
+      "h": 225,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    },
+    "duck.drag": {
+     "file": "builtin/duck/drag.webm",
+     "sha256": "1bc02a398c0ee4c2a1d7f98cae3b9b9a77b5b08513fe9876910b942432e6a5ec",
+     "bytes": 98242,
+     "duration": 1.5,
+     "fps": 24,
+     "box": {
+      "x": 118,
+      "y": 22,
+      "w": 244,
+      "h": 227,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    },
+    "duck.click": {
+     "file": "builtin/duck/click.webm",
+     "sha256": "0ec684f0d46e71defcba8cd476969cf4d6674c3997294757f47f7cc19206c970",
+     "bytes": 88353,
+     "duration": 1.25,
+     "fps": 24,
+     "box": {
+      "x": 125,
+      "y": 5,
+      "w": 230,
+      "h": 241,
+      "measured": true
+     },
+     "sourceSha256": "fa3eaa8a707fc61028c9c0a488ffca97043fc10c2d759a859b545e90a2d258d0"
+    }
+   }
   }
  },
  "bundle": {

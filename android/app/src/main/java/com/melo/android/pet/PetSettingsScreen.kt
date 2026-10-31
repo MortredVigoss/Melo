@@ -94,8 +94,8 @@ private fun Context.ignoringBatteryOptimizations() = getSystemService(PowerManag
         }
         item {
             Text("皮肤", style = MaterialTheme.typography.titleMedium, color = MeloGold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (catalog?.skins?.values?.sortedBy { it.id != "fish" } ?: emptyList()).forEach { skin ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                (catalog?.skins?.values?.sortedBy { it.id != "duck" } ?: emptyList()).forEach { skin ->
                     FilterChip(selected = settings.customImage.isBlank() && settings.skin == skin.id, onClick = { preferences.update { it.copy(skin = skin.id, customImage = "") } }, label = { Text(skin.name) }, modifier = Modifier.testTag("pet-skin-${skin.id}"))
                 }
             }

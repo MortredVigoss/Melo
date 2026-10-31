@@ -13,7 +13,7 @@ data class PetPlayback(val clip: String, val mirrored: Boolean, val mode: PetMod
  * idle plays, interactions respond immediately, and work states loop until the
  * caller moves on. No Android types so the gate can exercise it on the JVM.
  */
-class PetScheduler(private val animations: PetAnimations, private val random: Random = Random.Default, private val now: () -> Long = System::currentTimeMillis) {
+class PetScheduler(private var animations: PetAnimations, private val random: Random = Random.Default, private val now: () -> Long = System::currentTimeMillis) {
     var autoActions = true
     var restMinMs = 30_000L
     var restMaxMs = 60_000L
@@ -32,6 +32,18 @@ class PetScheduler(private val animations: PetAnimations, private val random: Ra
     private var dragging = false
     private var turning = false
 
+    /** Keep the token monotonic and the active work mode when a skin changes. */
+    fun changeAnimations(next: PetAnimations): PetPlayback { animations = next; turning = false; return resume() }
+    fun resume(): PetPlayback = when (mode) {
+        PetMode.LISTEN -> listen()
+        PetMode.THINK -> think()
+        PetMode.SPEAK -> speak()
+        PetMode.DRAG -> dragStart()
+        PetMode.DONE -> done()
+        PetMode.FAIL -> fail()
+        PetMode.CLICK -> tap() ?: idle()
+        else -> start()
+    }
     fun start(): PetPlayback { resetRest(); dragging = false; return idle() }
     fun idle(): PetPlayback = play(pick(animations.idle), PetMode.IDLE)
     fun tap(): PetPlayback? = when (mode) {
