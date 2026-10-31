@@ -72,14 +72,14 @@ private fun Context.ignoringBatteryOptimizations() = getSystemService(PowerManag
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("pet-settings"), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("桌宠", style = MaterialTheme.typography.headlineSmall, color = MeloGold)
-            Text("金冬天或大肥鱼常驻在其他 App 上面：拖动移动，单击换动作，双击说话（回复由 Melo 生成并朗读），长按打开菜单。Melo 退到后台也会留在屏幕上，直到你在这里关闭。", color = MeloMuted)
+            Text("桌宠常驻在其他 App 上面，可选内置动画或自己的静态图片：拖动移动，单击换动作，双击直接说话（不弹窗），录音时单击结束、双击取消，识别结束自动交给 Melo 执行，长按打开菜单。Melo 退到后台也会留在屏幕上，直到你在这里关闭。", color = MeloMuted)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("显示桌宠", Modifier.weight(1f))
                 Switch(settings.enabled, { selected -> if (selected) requestEnable() else { preferences.update { it.copy(enabled = false) }; PetOverlayService.stop(context) } }, Modifier.testTag("pet-enabled"), enabled = catalog != null)
             }
             if (catalog == null) Text("这个安装包没有打包桌宠素材。", color = MaterialTheme.colorScheme.error)
             Text(when {
-                settings.enabled && overlay.attached -> "${catalog?.skin(settings.skin)?.name ?: "桌宠"}已在屏幕上 · 当前动作「${overlay.clip}」"
+                settings.enabled && overlay.attached -> if (settings.customImage.isNotBlank()) "自定义形象已在屏幕上" else "${catalog?.skin(settings.skin)?.name ?: "桌宠"}已在屏幕上 · 当前动作「${overlay.clip}」"
                 settings.enabled -> "正在启动…"
                 else -> "已关闭"
             }, color = MeloGold)
@@ -89,21 +89,24 @@ private fun Context.ignoringBatteryOptimizations() = getSystemService(PowerManag
             Text("权限", style = MaterialTheme.typography.titleMedium, color = MeloGold)
             PermissionRow("显示在其他应用上层", overlayGranted, "必需；用于悬浮窗") { runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) } }
             PermissionRow("通知", notificationsGranted, "常驻服务的通知，可以静音") { if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }
-            PermissionRow("麦克风", microphoneGranted, "双击桌宠说话时使用系统语音识别") { microphone.launch(Manifest.permission.RECORD_AUDIO) }
+            PermissionRow("麦克风", microphoneGranted, "双击后录音时使用；桌宠气泡显示识别状态") { microphone.launch(Manifest.permission.RECORD_AUDIO) }
             Text("锁屏时系统不允许悬浮窗显示，解锁后桌宠会自动回来。", color = MeloMuted)
         }
         item {
             Text("皮肤", style = MaterialTheme.typography.titleMedium, color = MeloGold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 (catalog?.skins?.values?.sortedBy { it.id != "fish" } ?: emptyList()).forEach { skin ->
-                    FilterChip(selected = settings.skin == skin.id, onClick = { preferences.update { it.copy(skin = skin.id) } }, label = { Text(skin.name) }, modifier = Modifier.testTag("pet-skin-${skin.id}"))
+                    FilterChip(selected = settings.customImage.isBlank() && settings.skin == skin.id, onClick = { preferences.update { it.copy(skin = skin.id, customImage = "") } }, label = { Text(skin.name) }, modifier = Modifier.testTag("pet-skin-${skin.id}"))
                 }
             }
+            if (settings.customImage.isBlank()) {
             catalog?.let { Text("${it.skins.values.sumOf { skin -> skin.clipCount }} 段动作 · ${"%.0f".format(it.skins.values.sumOf { skin -> skin.totalBytes } / 1048576.0)} MB · ${it.stage.width}×${it.stage.height}", color = MeloMuted, style = MaterialTheme.typography.bodySmall) }
             Text("大小 ${sizeDp.toInt()} dp")
             Slider(value = sizeDp, onValueChange = { sizeDp = it }, onValueChangeFinished = { preferences.update { it.copy(sizeDp = sizeDp.toInt()) } }, valueRange = PetSettings.MIN_SIZE_DP.toFloat()..PetSettings.MAX_SIZE_DP.toFloat(), steps = 10, modifier = Modifier.testTag("pet-size"))
+            }
         }
-        item {
+        item { PetImageSettings(preferences, settings) }
+        if (settings.customImage.isBlank()) item {
             Text("自动动作", style = MaterialTheme.typography.titleMedium, color = MeloGold)
             Row(verticalAlignment = Alignment.CenterVertically) { Text("没人碰她时随机做动作", Modifier.weight(1f)); Switch(settings.autoActions, { selected -> preferences.update { it.copy(autoActions = selected) } }, Modifier.testTag("pet-auto")) }
             Text("每个动作之后休息 ${restSeconds.toInt()}–${restSeconds.toInt() * 2} 秒再抽下一个；休息期间只播待机。")

@@ -19,6 +19,8 @@
 
 11-10 Agent 全链路审计分两轮：第一轮接上 Android 的回复延迟修复、修掉"停止回复会带崩内核沙箱"、修 43 处（[记录与审计](docs/agent-audit-20261110.md)）；第二轮把留下的约 50 条未核实报告、4 条未改问题和 6 项待决定逐条处理，再修 97 处，8 条不成立，16 条没改并写明原因（[第二轮记录](docs/agent-fixall-20261110.md)）。两轮都只有模拟器、离线测试与门禁，没有真实模型验收。**第二轮没有推送**：`git pp` 的推送前评级是 C，三条发现已修复并验证，推送等用户再说一次。**桌面真实数据目录仍是 11-10 中午受损的状态**：恢复脚本两次被 Claude 的权限系统拦下，要用户自己执行第二轮记录第 5 节的那条命令；恢复前不要启动正式安装的桌面应用。
 
+10-31 桌宠语音/自定义形象：0.10.10（34）已装Fold6，真实ASR Ready/Mic running与取消释放已核对，41对话/133消息、Runs/设置/凭证保持，Bound=true；JVM210/Native8与系统Picker交互过。用户试用后要求取消面板、恢复桌面直接说话；0.10.11（35）已恢复桌面直接说话并装Fold6：Service持Mic FGS/Recognizer，交接Activity立即结束，无面板/Dim，实机ASR Ready时前台仍Launcher，双击取消释放Mic。41对话/133消息、Runs/设置/凭证与原桌宠启用状态保持；JVM210/Native9、Lint/Debug/Release/R8过，快速档run-XTQrM3 JS4644通过/2既有私有素材失败/15跳过，独立Browser通过，Swift Linux明确跳过，不称完整GREEN；实际人声命令/音乐播放未验证。Trace仅本地；[实施记录](docs/android-pet-voice-image-20261031.md)。
+
 10-31 网页预搜索→媒体App交接已实现，0.10.9（33）已装Fold6，原39对话/129消息、默认Bedrock/Brave与凭证保留。真实ChatEngine任务49.918秒完成，HTTP412后补搜，open_link3.216秒，仅open_link/finish；真实B站Tree核对作者/天龙2/合集正确，匹配本地Trace链接证据验收1/1过。Core248/JVM206/Emulator Native28+真实模型Fixture1过；首轮快速档JS4643过/3失败/15跳过（2私有素材、1未定位SQLite启动），Android全部/独立设置浏览器过，Swift Linux跳过；最终同范围run-TplhZF JS4644过/2素材失败/15跳过，首轮SQLite未复现仍留档；CI Fixture自动安装/清理已接入，Filtered Connected未交付完整Task Report，不能称全仓/Connected GREEN。手机实际Android17/OneUI9，非8.5实测；后台/自动回导航按批准范围未做，真实行车路线未测。测试组件已清理、亮屏恢复、助手Bound=true。Trace仅本地；[实施/证据与边界](docs/android-web-media-handoff-20261031.md)。
 
 10-30 用户要求安装：Fold6 已备份并覆盖安装0.10.8本地诊断修补版（62df206运行时、APK23a6c0ae…），adb返回Success，手机base.apk哈希一致，冷启动Status ok。原38段对话/126条消息逐ID保留，Bedrock Opus5.5仍为默认，凭证密文文件逐字节不变；私人备份仅本机。未清数据、未调用模型或继续操控Maps，不把安装成功称为全任务验收；[安装回执](docs/android-local-diagnostics-install-20261030.md)。

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Point
@@ -33,6 +34,7 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ImageView
 import com.melo.android.MainActivity
 import com.melo.android.MeloApplication
 import com.melo.android.R
@@ -43,7 +45,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -54,6 +58,7 @@ import kotlin.math.roundToInt
 data class PetOverlayState(
     val attached: Boolean = false, val skin: String = "", val clip: String = "", val mode: PetMode = PetMode.IDLE, val token: Int = 0,
     val playing: Boolean = false, val videoWidth: Int = 0, val videoHeight: Int = 0, val bubble: String = "", val menu: Boolean = false,
+    val viewportWidth: Int = 0, val viewportHeight: Int = 0,
     val window: Rect = Rect(), val body: Rect = Rect(), val transcript: String = "", val reply: String = "", val error: String = "", val microphone: Boolean = false,
 )
 
@@ -75,6 +80,19 @@ class PetOverlayService : Service() {
         val state = kotlinx.coroutines.flow.MutableStateFlow(PetOverlayState())
         /** Replaces the system recognizer (instrumentation on emulators without one). */
         @Volatile var speechInputFactory: ((Context) -> PetSpeechInput)? = null
+        private var instance: PetOverlayService? = null
+        fun taskActive() = instance?.isTaskActive() == true
+        fun beginRecording(): Boolean = instance?.recordVoice() == true
+        fun voiceNotice(message: String) { instance?.bubble(message, 5000) }
+        fun startVoice(): String? = instance?.startVoiceSession()
+        fun voicePartial(id: String, text: String) { instance?.let { if (it.voiceSession.accepts(id)) it.bubble(text, 0) } }
+        fun submitVoice(id: String, text: String): Boolean {
+            val service = instance ?: return false
+            if (service.isTaskActive() || !service.voiceSession.finish(id)) return false
+            service.ensureForeground(false); service.ask(text); return true
+        }
+        fun cancelVoice(id: String) { instance?.let { if (it.voiceSession.cancel(id)) { it.ensureForeground(false); it.play(it.scheduler.idle()); it.hideBubble() } } }
+        fun cancelTask() { instance?.cancelCurrentTask() }
         fun canDraw(context: Context) = Settings.canDrawOverlays(context)
         fun start(context: Context) { context.startForegroundService(Intent(context, PetOverlayService::class.java).setAction(ACTION_START)) }
         fun stop(context: Context) { context.stopService(Intent(context, PetOverlayService::class.java)) }
@@ -89,6 +107,23 @@ class PetOverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private var petView: PetView? = null
     private var webView: WebView? = null
+    private var imageView: ImageView? = null
+    private var imageBitmap: android.graphics.Bitmap? = null
+    private var imageMode = false
+    private var requestedImage = ""
+    private var imageLoad: Job? = null
+    private var imageWidth = 0
+    private var imageHeight = 0
+    private val voiceSession = PetVoiceSession()
+    private var voiceInput: PetSpeechInput? = null
+    private var recordingId: String? = null
+    private var captureReady = false
+    private var endingCapture = false
+    private val recognitionTimeout = Runnable { cancelRecording("语音识别没有返回结果，请双击重试。") }
+    private val safeScreen = Rect()
+    private var layoutHeld = false
+    private var deferredLayout = false
+    private val releaseLayout = Runnable { layoutHeld = false; if (deferredLayout) { deferredLayout = false; layoutFor(currentPlayback) } }
     private var petParams: WindowManager.LayoutParams? = null
     private var bubbleView: TextView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
@@ -102,7 +137,6 @@ class PetOverlayService : Service() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsLanguage: String? = null
-    private var speech: PetSpeechInput? = null
     private var conversation: Job? = null
     private var bubbleTimeout: Runnable? = null
     private var preferenceWatcher: Job? = null
@@ -111,6 +145,7 @@ class PetOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Melo 桌宠", NotificationManager.IMPORTANCE_LOW).apply { description = "桌宠常驻时的通知" })
         ensureForeground(microphone = false)
     }
@@ -125,34 +160,39 @@ class PetOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
+        releaseVoiceInput(); voiceSession.clear(); handler.removeCallbacks(releaseLayout); imageLoad?.cancel()
+        if (isTaskActive()) (application as MeloApplication).engine.cancel(preferences.value.chatId)
         preferenceWatcher?.cancel(); conversation?.cancel(); scope.cancel()
-        speech?.destroy(); speech = null
         tts?.stop(); tts?.shutdown(); tts = null; ttsReady = false
         hideMenu(); hideBubble()
         petView?.let { runCatching { windowManager.removeView(it) } }
         webView?.let { runCatching { it.loadUrl("about:blank"); it.destroy() } }
         petView = null; webView = null; petParams = null
+        imageView?.setImageDrawable(null); imageView = null; imageBitmap = null
         setState { PetOverlayState(error = it.error) }
         super.onDestroy()
     }
 
     // ----- foreground notification -----
-    private fun ensureForeground(microphone: Boolean) {
+    private fun ensureForeground(microphone: Boolean): Boolean {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val voice = PendingIntent.getActivity(this, 2, Intent(this, PetVoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 1, Intent(this, PetOverlayService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val name = if (::skin.isInitialized) skin.name else "桌宠"
+        val name = if (imageMode) "自定义桌宠" else if (::skin.isInitialized) skin.name else "桌宠"
         val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_melo).setContentTitle("$name 在屏幕上")
             .setContentText(if (microphone) "正在听你说话" else "单击换动作 · 双击说话 · 长按菜单 · 拖动移动").setContentIntent(open).setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "语音指令", voice).build())
             .addAction(Notification.Action.Builder(null, "关闭桌宠", stop).build()).build()
         val attempt = runCatching {
             when {
                 Build.VERSION.SDK_INT >= 34 -> startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or if (microphone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
-                Build.VERSION.SDK_INT >= 29 -> startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST)
+                Build.VERSION.SDK_INT >= 29 -> startForeground(NOTIFICATION_ID, notification, if (microphone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
                 else -> startForeground(NOTIFICATION_ID, notification)
             }
         }
-        if (attempt.isFailure && microphone && Build.VERSION.SDK_INT >= 34) runCatching { startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
-        setState { it.copy(microphone = microphone && attempt.isSuccess) }
+        setState { it.copy(microphone = microphone && attempt.isSuccess, error = if (attempt.isFailure) (if (microphone) "无法启动麦克风服务，请双击重试或检查麦克风权限。" else "无法启动桌宠常驻服务。") else it.error) }
+        return attempt.isSuccess
     }
 
     // ----- window setup -----
@@ -182,6 +222,8 @@ class PetOverlayService : Service() {
             webChromeClient = android.webkit.WebChromeClient()
         }
         view.addView(web, FrameLayout.LayoutParams(stageWidthPx(), stageHeightPx()))
+        imageView = ImageView(this).apply { visibility = View.GONE; scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "自定义桌宠" }
+            .also { view.addView(it, FrameLayout.LayoutParams(1, 1)) }
         val params = WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Melo desktop pet" }
@@ -205,6 +247,8 @@ class PetOverlayService : Service() {
     private fun applyPreferences(settings: PetSettings) {
         if (petView == null) return
         if (!settings.enabled) { stopSelf(); return }
+        if (settings.customImage != requestedImage) loadImage(settings.customImage)
+        if (imageMode) { anchor = clampAnchor(anchor); layoutFor(currentPlayback) }
         scheduler.autoActions = settings.autoActions; scheduler.restMinMs = settings.restMinMs; scheduler.restMaxMs = settings.restMaxMs
         var relayout = false
         if (settings.skin != skin.id && catalog.hasSkin(settings.skin)) {
@@ -217,6 +261,54 @@ class PetOverlayService : Service() {
         if (relayout) { anchor = clampAnchor(anchor); layoutFor(currentPlayback) }
     }
 
+    private fun loadImage(id: String) {
+        val previous = requestedImage
+        requestedImage = id; imageLoad?.cancel()
+        val store = PetImageStore(this)
+        if (id.isBlank()) {
+            if (imageMode) {
+                val old = bodyRect(); imageMode = false; imageBitmap = null
+                imageView?.setImageDrawable(null); imageView?.visibility = View.GONE
+                webView?.visibility = View.VISIBLE; playerReady = false
+                val box = bodyRect(Point(0, 0)); anchor = clampAnchor(Point(old.left - box.left, old.top - box.top))
+                webView?.loadUrl("file:///android_asset/${PetCatalog.ASSET_ROOT}/player.html")
+                setState { it.copy(skin = skin.id) }; layoutFor(currentPlayback); ensureForeground(state.value.microphone)
+            }
+            if (previous.isNotBlank()) store.delete(previous)
+            return
+        }
+        imageLoad = scope.launch {
+            val bitmap = withContext(Dispatchers.IO) { store.load(id) }
+            if (preferences.value.customImage != id || petView == null) return@launch
+            if (bitmap == null) {
+                preferences.update { it.copy(customImage = "") }
+                bubble("自定义图片不可用，已恢复内置形象。", 5000)
+                return@launch
+            }
+            val old = bodyRect()
+            imageBitmap = bitmap; imageWidth = bitmap.width; imageHeight = bitmap.height; imageMode = true
+            webView?.loadUrl("about:blank"); webView?.visibility = View.GONE; playerReady = false
+            imageView?.setImageBitmap(bitmap); imageView?.visibility = View.VISIBLE
+            anchor = clampAnchor(Point(old.left, old.top)); layoutFor(currentPlayback)
+            setState { it.copy(skin = "custom", clip = "static", playing = true, videoWidth = bitmap.width, videoHeight = bitmap.height) }
+            ensureForeground(state.value.microphone)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (petView == null) return
+        val old = Rect(state.value.body)
+        val x = (old.left - safeScreen.left).toFloat() / (safeScreen.width() - old.width()).coerceAtLeast(1)
+        val y = (old.top - safeScreen.top).toFloat() / (safeScreen.height() - old.height()).coerceAtLeast(1)
+        measureScreen(); applySize(preferences.value.sizeDp)
+        val box = bodyRect(Point(0, 0))
+        anchor = clampAnchor(Point(safeScreen.left + ((safeScreen.width() - box.width()).coerceAtLeast(0) * x.coerceIn(0f, 1f)).roundToInt() - box.left,
+            safeScreen.top + ((safeScreen.height() - box.height()).coerceAtLeast(0) * y.coerceIn(0f, 1f)).roundToInt() - box.top))
+        layoutHeld = false; deferredLayout = false; layoutFor(currentPlayback)
+        preferences.update { it.copy(anchorX = anchor.x, anchorY = anchor.y) }
+    }
+
     private var currentSizeDp = 0f
     private fun dp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics)
     private fun applySize(sizeDp: Int) {
@@ -227,28 +319,39 @@ class PetOverlayService : Service() {
     private fun stageWidthPx() = (catalog.stage.width * scale).roundToInt()
     private fun stageHeightPx() = (catalog.stage.height * scale).roundToInt()
     private fun measureScreen() {
-        if (Build.VERSION.SDK_INT >= 30) { val bounds = windowManager.currentWindowMetrics.bounds; screen.set(bounds.width(), bounds.height()) }
-        else { val metrics = resources.displayMetrics; screen.set(metrics.widthPixels, metrics.heightPixels) }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val metrics = windowManager.currentWindowMetrics; val bounds = metrics.bounds; screen.set(bounds.width(), bounds.height())
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            safeScreen.set(insets.left, insets.top, screen.x - insets.right, screen.y - insets.bottom)
+        } else { val metrics = resources.displayMetrics; screen.set(metrics.widthPixels, metrics.heightPixels); safeScreen.set(0, 0, screen.x, screen.y) }
     }
     private fun bodyRect(at: Point = anchor): Rect {
-        val left = at.x + (bodyBox.x * scale).roundToInt(); val top = at.y + (bodyBox.y * scale).roundToInt()
-        return Rect(left, top, left + (bodyBox.w * scale).roundToInt(), top + (bodyBox.h * scale).roundToInt())
+        if (imageMode) {
+            val width = dp(preferences.value.imageSizeDp.toFloat()).roundToInt().coerceAtLeast(1).coerceAtMost(safeScreen.width().coerceAtLeast(1))
+            val height = (width.toDouble() * imageHeight.coerceAtLeast(1) / imageWidth.coerceAtLeast(1)).roundToInt().coerceIn(dp(48f).roundToInt().coerceAtMost(safeScreen.height()).coerceAtLeast(1), minOf(dp(160f).roundToInt(), safeScreen.height()).coerceAtLeast(1))
+            return Rect(at.x, at.y, at.x + width, at.y + height)
+        }
+        val box = currentPlayback?.let { skin.clips[it.clip]?.box } ?: bodyBox
+        val originX = if (currentPlayback?.mirrored == true) catalog.stage.width - box.x - box.w else box.x
+        val left = at.x + (originX * scale).roundToInt(); val top = at.y + (box.y * scale).roundToInt()
+        return Rect(left, top, left + (box.w * scale).roundToInt(), top + (box.h * scale).roundToInt())
     }
+
     private fun defaultAnchor(): Point {
         val body = bodyRect(Point(0, 0))
         return clampAnchor(Point(screen.x - body.right, (screen.y * 0.55f).roundToInt() - body.top))
     }
     private fun clampAnchor(point: Point): Point {
         val body = bodyRect(Point(0, 0))
-        val x = point.x.coerceIn(-body.left, (screen.x - body.right).coerceAtLeast(-body.left))
-        val y = point.y.coerceIn(-body.top, (screen.y - body.bottom).coerceAtLeast(-body.top))
+        val x = point.x.coerceIn(safeScreen.left - body.left, (safeScreen.right - body.right).coerceAtLeast(safeScreen.left - body.left))
+        val y = point.y.coerceIn(safeScreen.top - body.top, (safeScreen.bottom - body.bottom).coerceAtLeast(safeScreen.top - body.top))
         return Point(x, y)
     }
     private fun snapToEdge() {
         measureScreen()
         val body = bodyRect()
         val left = body.centerX() < screen.x / 2
-        val target = Point(if (left) -bodyRect(Point(0, 0)).left else screen.x - bodyRect(Point(0, 0)).right, anchor.y)
+        val target = Point(if (left) safeScreen.left - bodyRect(Point(0, 0)).left else safeScreen.right - bodyRect(Point(0, 0)).right, anchor.y)
         anchor = clampAnchor(target)
         preferences.update { it.copy(anchorX = anchor.x, anchorY = anchor.y, edge = if (left) "left" else "right") }
         layoutFor(currentPlayback)
@@ -257,6 +360,13 @@ class PetOverlayService : Service() {
     /** The window covers only the opaque box of the clip (plus a small margin); the stage is offset inside it. */
     private fun layoutFor(playback: PetPlayback?, add: Boolean = false) {
         val view = petView ?: return; val web = webView ?: return; val params = petParams ?: return
+        if (layoutHeld && !add) { deferredLayout = true; return }
+        if (imageMode) {
+            val body = bodyRect(); params.x = body.left; params.y = body.top; params.width = body.width(); params.height = body.height()
+            imageView?.layoutParams = FrameLayout.LayoutParams(body.width(), body.height())
+            if (add) windowManager.addView(view, params) else windowManager.updateViewLayout(view, params)
+            setState { it.copy(viewportWidth = screen.x, viewportHeight = screen.y, window = Rect(body), body = Rect(body)) }; positionBubble(); return
+        }
         val clipBox = playback?.let { skin.clips[it.clip]?.box } ?: bodyBox
         val mirroredX = if (playback?.mirrored == true) catalog.stage.width - clipBox.x - clipBox.w else clipBox.x
         val margin = 6
@@ -267,7 +377,7 @@ class PetOverlayService : Service() {
         params.x = anchor.x + vx; params.y = anchor.y + vy
         web.translationX = -vx.toFloat(); web.translationY = -vy.toFloat()
         if (add) windowManager.addView(view, params) else windowManager.updateViewLayout(view, params)
-        setState { it.copy(window = Rect(params.x, params.y, params.x + params.width, params.y + params.height), body = bodyRect()) }
+        setState { it.copy(viewportWidth = screen.x, viewportHeight = screen.y, window = Rect(params.x, params.y, params.x + params.width, params.y + params.height), body = bodyRect()) }
         positionBubble()
     }
 
@@ -276,13 +386,13 @@ class PetOverlayService : Service() {
         @JavascriptInterface fun onEvent(json: String) { handler.post { handleWebEvent(json) } }
     }
     private fun handleWebEvent(json: String) {
-        if (petView == null) return
+        if (petView == null || imageMode) return
         val event = runCatching { MeloJson.parseToJsonElement(json).jsonObject }.getOrNull() ?: return
         if (event["type"]?.jsonPrimitive?.content != "playing") android.util.Log.d(TAG, "web event $json")
         val type = event["type"]?.jsonPrimitive?.content ?: return
         val token = event["token"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1
         when (type) {
-            "ready" -> { playerReady = true; play(scheduler.start()) }
+            "ready" -> { playerReady = true; play(currentPlayback ?: scheduler.start()) }
             "playing" -> if (token == currentPlayback?.token) setState { it.copy(playing = true, videoWidth = event["width"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0, videoHeight = event["height"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0) }
             "ended" -> scheduler.clipEnded(token)?.let(::play)
             "error" -> if (token == currentPlayback?.token) {
@@ -293,6 +403,15 @@ class PetOverlayService : Service() {
     }
     private fun play(playback: PetPlayback) {
         val web = webView ?: return
+        currentPlayback = playback
+        if (imageMode) {
+            layoutFor(playback)
+            setState { it.copy(clip = "static", skin = "custom", mode = playback.mode, token = playback.token, playing = true) }
+            if (playback.mode in setOf(PetMode.CLICK, PetMode.DONE, PetMode.FAIL, PetMode.ACTION)) handler.postDelayed({
+                if (imageMode && currentPlayback?.token == playback.token) play(scheduler.idle())
+            }, 900)
+            return
+        }
         val clip = skin.clips[playback.clip] ?: run { setState { it.copy(error = "缺少动作 ${playback.clip}") }; return }
         currentPlayback = playback
         layoutFor(playback)
@@ -312,6 +431,7 @@ class PetOverlayService : Service() {
             override fun onDoubleTap(e: MotionEvent): Boolean { android.util.Log.d(TAG, "double tap"); onDoubleTap(); return true }
             override fun onLongPress(e: MotionEvent) { android.util.Log.d(TAG, "long press dragging=$dragging"); if (!dragging) showMenu() }
             override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                layoutHeld = false
                 if (!dragging) { dragging = true; hideMenu(); if (scheduler.mode in setOf(PetMode.IDLE, PetMode.ACTION, PetMode.CLICK, PetMode.DONE, PetMode.FAIL)) play(scheduler.dragStart()) }
                 anchor = clampAnchor(Point(startAnchor.x + (e2.rawX - downX).roundToInt(), startAnchor.y + (e2.rawY - downY).roundToInt()))
                 layoutFor(currentPlayback)
@@ -321,23 +441,28 @@ class PetOverlayService : Service() {
         init { clipChildren = true; clipToPadding = true }
         override fun onInterceptTouchEvent(ev: MotionEvent) = true
         override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) { downX = event.rawX; downY = event.rawY; startAnchor = Point(anchor); dragging = false }
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) { handler.removeCallbacks(releaseLayout); layoutHeld = true; downX = event.rawX; downY = event.rawY; startAnchor = Point(anchor); dragging = false }
             detector.onTouchEvent(event)
             if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) && dragging) {
                 dragging = false
                 if (scheduler.mode == PetMode.DRAG) play(scheduler.dragEnd())
                 snapToEdge()
             }
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) handler.postDelayed(releaseLayout, android.view.ViewConfiguration.getDoubleTapTimeout().toLong() + 30)
             return true
         }
     }
 
     private fun onTap() {
         hideMenu()
+        if (state.value.microphone) { stopRecording(); return }
         if (scheduler.mode == PetMode.SPEAK) { stopSpeaking(); return }
         scheduler.tap()?.let(::play)
     }
-    private fun onDoubleTap() { hideMenu(); beginListening() }
+    private fun onDoubleTap() {
+        hideMenu()
+        if (state.value.microphone) cancelRecording("已取消录音。") else beginListening()
+    }
 
     // ----- bubble -----
     private fun bubble(text: String, durationMs: Long) {
@@ -350,7 +475,7 @@ class PetOverlayService : Service() {
             background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(0xF215171C.toInt()); setStroke(dp(1f).roundToInt(), 0x66D1B27D) }
         }.also { bubbleView = it }
         view.maxWidth = minOf((screen.x * 0.72f).roundToInt(), dp(300f).roundToInt())
-        view.text = text
+        view.text = if (state.value.microphone) "$text\n单击结束 · 双击取消" else text
         val params = bubbleParams ?: WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT)
             .apply { gravity = Gravity.TOP or Gravity.START; title = "Melo desktop pet bubble" }.also { bubbleParams = it }
@@ -381,8 +506,15 @@ class PetOverlayService : Service() {
         val other = catalog.skins.values.firstOrNull { it.id != skin.id }
         val items = buildList {
             add("关闭桌宠" to { preferences.update { it.copy(enabled = false) } })
-            if (other != null) add("换成${other.name}" to { preferences.update { it.copy(skin = other.id) } })
+            if (state.value.microphone) {
+                add("结束录音" to { stopRecording() })
+                add("取消录音" to { cancelRecording("已取消录音。") })
+            } else add("语音指令" to { beginListening() })
+            if (isTaskActive()) add("停止当前任务" to { cancelCurrentTask() })
+            if (imageMode) add("恢复内置形象" to { preferences.update { it.copy(customImage = "") } })
+            if (other != null) add("换成${other.name}" to { preferences.update { it.copy(skin = other.id, customImage = "") } })
             add("打开 Melo" to { openApp(null) })
+            add("桌宠设置" to { openApp("pet") })
             if (scheduler.mode == PetMode.SPEAK) add("停止朗读" to { stopSpeaking() })
         }
         val menu = object : LinearLayout(this) {
@@ -422,19 +554,58 @@ class PetOverlayService : Service() {
 
     // ----- speech -> Melo -> reading -----
     private fun beginListening() {
-        if (scheduler.mode == PetMode.LISTEN || scheduler.mode == PetMode.THINK) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            bubble("需要麦克风权限：到 Melo → 系统 → 桌宠 授权。", 6000); play(scheduler.fail()); openApp("pet"); return
-        }
-        stopSpeaking()
-        ensureForeground(microphone = true)
-        play(scheduler.listen()); bubble("我在听…", 0)
-        val input = speech ?: (speechInputFactory?.invoke(this) ?: SystemSpeechInput(this)).also { speech = it }
+        if (isTaskActive()) { bubble("任务正在执行，长按桌宠可停止当前任务。", 5000); return }
+        runCatching { PetVoiceActivity.open(this) }.onFailure { bubble("无法开始语音输入，请从 Melo 的桌宠设置重试。", 5000) }
+    }
+    private fun isTaskActive(): Boolean = conversation?.isActive == true || (application as MeloApplication).engine.runtime.value.turns.containsKey(preferences.value.chatId)
+    private fun startVoiceSession(): String? {
+        if (petView == null || isTaskActive() || recordingId != null) return null
+        val id = voiceSession.begin(); stopSpeaking()
+        if (!ensureForeground(true)) { voiceSession.clear(); bubble(state.value.error, 5000); return null }
+        setState { it.copy(transcript = "", reply = "", error = "") }
+        play(scheduler.listen()); bubble("正在启动语音识别…", 0)
+        return id
+    }
+    /** Called only by the resumed user-gesture bootstrap, never a background timer. */
+    private fun recordVoice(): Boolean {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { bubble("需要麦克风权限，请到桌宠设置授权。", 5000); return false }
+        val id = startVoiceSession() ?: return false
+        recordingId = id; captureReady = false; endingCapture = false
+        handler.postDelayed(recognitionTimeout, 30_000)
+        val input = (speechInputFactory?.invoke(this) ?: SystemSpeechInput(this)).also { voiceInput = it }
         input.start(preferences.value.speechLanguage, object : PetSpeechListener {
-            override fun onPartial(text: String) { handler.post { if (scheduler.mode == PetMode.LISTEN) bubble(text, 0) } }
-            override fun onResult(text: String) { handler.post { ensureForeground(microphone = false); if (scheduler.mode == PetMode.LISTEN) ask(text) } }
-            override fun onError(message: String) { handler.post { ensureForeground(microphone = false); if (scheduler.mode == PetMode.LISTEN) { play(scheduler.fail()); bubble(message, 5000) } } }
+            override fun onReady() { handler.post { if (recordingId == id && !endingCapture) { captureReady = true; voicePartial(id, "我在听…") } } }
+            override fun onSpeechEnd() { handler.post { if (recordingId == id) awaitRecognition() } }
+            override fun onPartial(text: String) { handler.post { if (recordingId == id) { captureReady = true; voicePartial(id, text) } } }
+            override fun onResult(text: String) { handler.post {
+                if (recordingId != id) return@post
+                if (text.isBlank()) { cancelRecording("没听清，请双击重试。"); return@post }
+                releaseVoiceInput()
+                if (!submitVoice(id, text.trim())) { cancelVoice(id); bubble("当前请求未发送，请双击重试。", 5000) }
+            } }
+            override fun onError(message: String) { handler.post { if (recordingId == id) cancelRecording(message) } }
         })
+        return true
+    }
+    private fun awaitRecognition() {
+        if (recordingId == null || endingCapture) return
+        endingCapture = true; recordingId?.let { voicePartial(it, "正在识别…") }
+        handler.removeCallbacks(recognitionTimeout); handler.postDelayed(recognitionTimeout, 10_000)
+    }
+    private fun stopRecording() { if (recordingId == null || !captureReady || endingCapture) return; awaitRecognition(); voiceInput?.stop() }
+    private fun releaseVoiceInput() {
+        recordingId = null; captureReady = false; endingCapture = false; handler.removeCallbacks(recognitionTimeout)
+        voiceInput?.cancel(); voiceInput?.destroy(); voiceInput = null
+    }
+    private fun cancelRecording(message: String) {
+        val old = recordingId; releaseVoiceInput()
+        if (old != null) cancelVoice(old)
+        if (message.isNotBlank()) bubble(message, 5000)
+    }
+    private fun cancelCurrentTask() {
+        releaseVoiceInput(); voiceSession.clear(); conversation?.cancel(); conversation = null
+        (application as MeloApplication).engine.cancel(preferences.value.chatId)
+        ensureForeground(false); stopSpeaking(); play(scheduler.idle()); bubble("已停止；已执行的步骤不会撤销。", 5000)
     }
     private fun ask(text: String) {
         conversation?.cancel()
@@ -458,10 +629,10 @@ class PetOverlayService : Service() {
                 val runId = PetDialogue.startedRunId(app.engine.runtime.value.turns[chatId]?.runId, app.repository.data.value, chatId, runsBefore)
                 if (runId == null) { fail(app.engine.runtime.value.error ?: "这次没收到回复，再试一次吧。"); return@launch }
                 var streaming = false
-                app.engine.runtime.first { runtime ->
+                combine(app.engine.runtime, app.repository.data) { runtime, data -> runtime to data }.first { (runtime, data) ->
                     val turn = runtime.turns[chatId]
-                    if (turn != null && turn.partial.isNotBlank() && !streaming) { streaming = true; play(scheduler.wait()) }
-                    turn == null
+                    if (turn?.runId == runId && turn.partial.isNotBlank() && !streaming) { streaming = true; play(scheduler.wait()) }
+                    data.runs.any { it.id == runId && it.status != "running" } && turn?.runId != runId
                 }
                 val reply = PetDialogue.replyOutcome(app.repository.data.value, chatId, runId)
                 PetChat.keepTitle(app.repository, chatId)

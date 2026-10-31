@@ -8,4 +8,12 @@
         <item name="android:colorAccent">#D1B27D</item>
         <item name="android:windowBackground">#07090D</item>
     </style>
+    <style name="Theme.Melo.Voice" parent="Theme.Melo">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

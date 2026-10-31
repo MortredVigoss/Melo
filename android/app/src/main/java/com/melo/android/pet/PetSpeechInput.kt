@@ -8,6 +8,8 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
 interface PetSpeechListener {
+    fun onReady() {}
+    fun onSpeechEnd() {}
     fun onPartial(text: String)
     fun onResult(text: String)
     fun onError(message: String)
@@ -16,6 +18,8 @@ interface PetSpeechListener {
 /** One listening session at a time; the Debug build can substitute a fixture for emulators without a recognizer. */
 interface PetSpeechInput {
     fun start(language: String, listener: PetSpeechListener)
+    fun stop() { cancel() }
+    fun cancel()
     fun destroy()
 }
 
@@ -26,11 +30,11 @@ class SystemSpeechInput(private val context: Context) : PetSpeechInput {
         val instance = recognizer ?: runCatching { SpeechRecognizer.createSpeechRecognizer(context) }.getOrNull()?.also { recognizer = it }
         if (instance == null) { listener.onError("无法启动系统语音识别。"); return }
         instance.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onReadyForSpeech(params: Bundle?) { listener.onReady() }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { listener.onSpeechEnd() }
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onError(error: Int) { listener.onError(describe(error)) }
             override fun onPartialResults(partialResults: Bundle?) {
@@ -48,6 +52,8 @@ class SystemSpeechInput(private val context: Context) : PetSpeechInput {
         if (language.isNotBlank()) intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
         runCatching { instance.startListening(intent) }.onFailure { listener.onError("无法启动系统语音识别：${it.message}") }
     }
+    override fun stop() { runCatching { recognizer?.stopListening() } }
+    override fun cancel() { runCatching { recognizer?.cancel() } }
     override fun destroy() { runCatching { recognizer?.destroy() }; recognizer = null }
 
     companion object {
