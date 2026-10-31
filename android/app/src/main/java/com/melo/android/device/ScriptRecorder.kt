@@ -30,6 +30,7 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
             if (action in setOf("tap", "type_text", "submit_input", "swipe", "back", "home") && result.data.text("code") !in setOf("stale_screen", "stale_target", "invalid_arguments", "user_declined", "input_not_focused", "submission_unavailable")) unsupported = "动作失败后无法证明没有产生效果，未缓存这次探索。"
         } else if (unsupported.isBlank()) try {
             when (action) {
+                "open_link" -> error("媒体链接通过原生 Intent 直接打开；不将具体视频误缓存为通用打开 App。")
                 "open_app" -> {
                     val pkg = result.data.text("target_package").ifBlank { arguments.text("package_name") }
                     require(pkg.isNotBlank()) { "无法确定启动目标 package。" }

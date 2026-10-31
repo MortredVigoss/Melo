@@ -15,6 +15,18 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class DeviceAgentClientTest {
+    @Test fun mediaLinkActionsNeedAConcreteHttpsUrlAndNeverCompileAsAnAppLaunchCache() {
+        val url = "https://www.bilibili.com/video/BV13U4y1s7zE/"
+        DeviceTools.validate(buildJsonObject { put("action", "open_link"); put("url", url) })
+        for (bad in listOf("", "bilibili://video/1", "https://" + "x".repeat(2048))) assertTrue(runCatching {
+            DeviceTools.validate(buildJsonObject { put("action", "open_link"); put("url", bad) })
+        }.isFailure)
+        val recorder = ScriptRecorder("Open sourced media")
+        recorder.record(buildJsonObject { put("action", "open_link"); put("url", url) }, DeviceToolResult(buildJsonObject {
+            put("ok", true); put("package_name", "tv.danmaku.bili"); put("screen_id", "fixture")
+        }))
+        assertTrue(recorder.unsupported.isNotBlank()); assertNull(recorder.compile("fixture", "run"))
+    }
     @Test fun oversizedAgentContextIsRejectedBeforeMakingAProviderRequest() {
         val error = runCatching { DeviceAgentClient.payload(Connection(model = "fixture"), DeviceAgentClient.initial("chat-completions", "goal"), "x".repeat(32_001)) }.exceptionOrNull()
         assertNotNull(error); assertTrue(error!!.message.orEmpty().contains("预算"))

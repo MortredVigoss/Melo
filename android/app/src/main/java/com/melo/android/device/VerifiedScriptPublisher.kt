@@ -33,6 +33,7 @@ internal class VerifiedScriptPublisher(
         val action = arguments.text("action")
         val before = latest
         if (result.ok && result.data.text("screen_id").isNotBlank()) latest = result.data
+        if (action == "open_link") { entered = null; segment = null; initialEnvironment = null; return }
         if (action in setOf("open_app", "back", "home")) entered = null
         if (action == "type_text" && result.ok) entered = arguments.text("text")
         if (action == "open_app" && result.ok) {

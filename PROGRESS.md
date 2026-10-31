@@ -264,6 +264,12 @@ Codex：桌面 6 个 Agent 默认获得公开媒体 MCP。真实模型读到 Ins
 
 Codex：修复 MCP 目录、取消、结果交付与网页读取分级；小红书和抖音五个读工具默认授权现有和新 Agent，可单独撤销。已在当前桌面实连并核对 6 个 Agent、24 段聊天、734 条消息及附件引用。不登录实查得到小红书 546 字正文与抖音 288 字作者文案；真实模型自行搜→读→引用，回执 completed。日常门禁 `run-qe79QA` 全绿。未重装手机或推送。[审计、实施与验证](docs/mcp-retrieval-audit-20261104.md)，本地证据 `.tmp/mcp-reader-20261104/`。
 
+## 2026-10-31 — 用网页先定位内容，减少导航中的屏幕占用
+
+用户确认共享Core媒体Skill/定向链接打开，不另建子Loop，暂不自动回导航或保证后台播放；Trace仅本地。真实模型自测发现并修复“不要App内搜索”误禁全部Web Search，初版Fixture漏检的失败证据保留。
+0.10.9已装Fold6，真实ChatEngine+Bedrock/Brave任务49.918秒完成，HTTP412后补搜并直达B站天龙2，UI Tree与本地分发Trace均独立核对。原数据/连接/凭证保持；测试组件清理、亮屏恢复、助手重新绑定。手机已是Android17/OneUI9，不冒充8.5或行车导航/后台播放实测。
+Core248/JVM206/Emulator Native29过；首轮快速档JS4643过/3失败/15跳过（含未定位SQLite），Android/独立设置浏览器过，Swift跳过。最终同范围run-TplhZF JS4644过/2素材失败/15跳过，SQLite首轮失败留档；Fixture自动构建/安装/清理已接入，Filtered Connected未交付完整Task Report，不称全仓/Connected GREEN。[证据与限制](docs/android-web-media-handoff-20261031.md)。未推送。
+
 ## 2026-10-30 — 将已验证的本地诊断修补交付到 Fold6
 
 用户明确要求安装。Codex仅使用运行时未变的已验收APK，先本机备份、再覆盖安装；安装包身份、启动与38段对话/126条消息保留已核对，Bedrock默认连接及凭证密文保持。原始备份不离开本机，没有模型请求、没有清数据或接管Maps；不以安装成功扩大既有任务验收。

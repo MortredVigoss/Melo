@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +30,7 @@ let server;
 let reversePort;
 let reportReversePort;
 let reportCollector;
+let mediaFixtureInstalled = false;
 const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
 const adb = sdk ? resolve(sdk, 'platform-tools', windows ? 'adb.exe' : 'adb') : 'adb';
 let status = 1;
@@ -39,6 +40,18 @@ try {
     const devices = spawnSync(adb, ['devices'], {env, encoding: 'utf8'});
     if (devices.status !== 0) throw new Error('Unable to inspect ADB targets; no runtime fixtures were launched.');
     env.ANDROID_SERIAL = fixtureEmulator(devices.stdout, env.ANDROID_SERIAL);
+    // This package deliberately shares Bilibili's name to exercise ACTION_VIEW.
+    // Only install after the existing guard has selected a single owned Emulator.
+    const localProperties = resolve(root, 'android/local.properties');
+    const localSdk = existsSync(localProperties) ? /^sdk\.dir\s*=\s*(.+)$/m.exec(readFileSync(localProperties, 'utf8'))?.[1]?.trim().replace(/\\([\\: ])/g, '$1') : undefined;
+    const fixtureSdk = sdk || localSdk;
+    if (!fixtureSdk) throw new Error('Set ANDROID_HOME or sdk.dir to build the isolated media-link fixture.');
+    const fixtureOutput = resolve(root, '.tmp/android-media-link-fixture');
+    const fixtureBuild = spawnSync(windows ? 'python' : 'python3', [resolve(root, 'android/test-fixtures/media-link/build.py'), '--sdk', fixtureSdk, '--output', fixtureOutput], { env, stdio: 'inherit' });
+    if (fixtureBuild.status !== 0) throw new Error('Unable to build the isolated media-link receiver; no media tests were launched.');
+    const fixtureInstall = spawnSync(adb, ['install', '-r', resolve(fixtureOutput, 'media-link-fixture.apk')], { env, stdio: 'inherit' });
+    if (fixtureInstall.status !== 0) throw new Error('Unable to install the media-link receiver on the selected Emulator.');
+    mediaFixtureInstalled = true;
     const { createSyncServer } = await import('../mobile-sync/server.js');
     const scratch = resolve(root, '.tmp');
     await mkdir(scratch, { recursive: true });
@@ -89,6 +102,7 @@ try {
   }
   if (reportReversePort) spawnSync(adb, ['reverse', '--remove', reportReversePort], { env, stdio: 'inherit' });
   if (reportCollector) await reportCollector.close();
+  if (mediaFixtureInstalled) spawnSync(adb, ['uninstall', 'tv.danmaku.bili'], { env, stdio: 'inherit' });
   if (reversePort) spawnSync(adb, ['reverse', '--remove', reversePort], { env, stdio: 'inherit' });
   if (server) await new Promise(accept => server.close(accept));
 }

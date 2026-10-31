@@ -14,6 +14,9 @@ export function maskQuotedText(value = '') {
 
 const NEGATED_ACTION = /(?:不要|不用|不必|无需|禁止|别|不需要)[^，,。！？;；\n]{0,20}(?:搜|查找|检索|运行|执行|调用|构建|联网|上网|打开|访问)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:\w+\s+){0,3}(?:search|find|grep|run|execute|call|build|browse|fetch|open|access)\b/iu;
 const SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)[^，,。！？;；\n]{0,20}(?:搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:\w+\s+){0,3}(?:search|find|google|look up)\b/iu;
+// A prohibition scoped to App UI is not revocation of public Web Search.
+// Mask only the scoped clause for denial checks; preserve the original instruction.
+const APP_SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|直接|去)?\s*(?:(?:在|用|使用|打开|进入)\s*)?(?:(?:这个|该|目标|手机)\s*)?(?:(?:(?:哔哩哔哩|B站|YouTube|抖音|小红书|微信)\s*)?(?:App|应用|软件)(?:程序)?\s*(?:内|里|中|内部)?|手机屏幕(?:上)?)\s*(?:进行|来|去|做)?\s*(?:搜索|搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:(?:search|find|look up)\s+(?:(?:in|inside|within|through|using|via)\s+(?:(?:the|this|target)\s+)?app\b|in-app\b)|(?:use|open|launch)\s+(?:(?:the|this|target|YouTube|Bilibili|Douyin)\s+)?app\s+to\s+(?:search|find|look up)\b)/giu;
 const NETWORK_DENIAL = /不联网|不上网|(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|去|调用)?\s*(?:联网|上网|浏览网页|访问网络|(?:打开|访问|读取)(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|网站)|\s*(?:https?:\/\/|www\.)))|\b(?:do not|don['’]t|never|without)\s+(?:browse|go online|access\s+(?:(?:the|any)\s+)?(?:internet|network|web)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|(?=[,.;!?]|$))))/iu;
 // A blanket tool prohibition also excludes hosted search and URL reads.
 // Match instructions only (quoted examples have already been masked).
@@ -33,13 +36,16 @@ export function getRequestNetworkPolicy(text = '') {
   const scopeText=instruction.replace(guestPattern,'');
   const contextOnly = CONTEXT_ONLY.test(instruction);
   const fetchForbidden = NETWORK_DENIAL.test(instruction) || TOOLS_DENIAL.test(instruction) || contextOnly;
+  let appSearchForbidden = false;
+  const publicSearchInstruction = instruction.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); });
   return {
     instruction,
     ...(scopeText!==instruction?{publicSocialOnly:true}:{}),
     contextOnly,
     toolsForbidden: TOOLS_DENIAL.test(instruction),
     fetchForbidden,
-    searchForbidden: fetchForbidden || SEARCH_DENIAL.test(scopeText),
+    searchForbidden: fetchForbidden || SEARCH_DENIAL.test(publicSearchInstruction.replace(guestPattern,'')),
+    appSearchForbidden,
     localSearch: isExplicitLocalSearch(text),
   };
 }

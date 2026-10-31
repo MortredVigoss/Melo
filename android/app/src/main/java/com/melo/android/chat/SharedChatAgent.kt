@@ -218,6 +218,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         private val organizerWrites = mutableMapOf<String, DeviceToolResult>()
         val goal = messages.lastOrNull { it.role == "user" }?.content.orEmpty()
         val observations = mutableListOf<JsonElement>()
+        private var mediaLinkOpened = false
         val verifiedActions = mutableListOf<JsonElement>()
         suspend fun receipt(reply: String, reason: String? = null, plan: JsonObject? = null, core: SharedCoreRuntime = runtime) = core.value("completion", buildJsonObject { put("completion", buildJsonObject {
             put("locale", replyLocale); put("goal", goal); put("reply", reply); put("observations", JsonArray(observations)); put("verifiedActions", JsonArray(verifiedActions))
@@ -628,7 +629,12 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                             search.page(runtime, call.arguments, prefetched.await())
                         } else withContext(LoopTrace.ToolScope(call.id)) { turn.budget.effect {
                             val validation = runtime.evaluate(buildJsonObject { put("version", 1); put("op", "validateTool"); put("name", call.name); put("arguments", call.arguments) })
-                            if (validation["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult.error("工具参数不符合注册契约；本步未执行，请修正参数。", "INVALID_TOOL_ARGUMENTS") else {
+                            val mediaLink = if (call.name in setOf("phone_action", "phone_workflow")) runtime.value("mediaHandoff", buildJsonObject {
+                                put("goal", plan.text("resolvedGoal").ifBlank { goal }); put("arguments", if (call.name == "phone_action") call.arguments else buildJsonObject { put("action", "workflow") })
+                                put("opened", mediaLinkOpened); put("sources", JsonArray(requestedUrls.map(::JsonPrimitive)))
+                            }).jsonObject else null
+                            if (validation["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult.error("工具参数不符合注册契约；本步未执行，请修正参数。", "INVALID_TOOL_ARGUMENTS")
+                            else if (mediaLink != null && mediaLink["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult(mediaLink) else {
                             executed = true
                             LoopTrace.emit("tool.dispatch.started", buildJsonObject { put("callId", call.id); put("name", call.name); put("effectState", "dispatched") }, call.arguments)
                             when (call.name) {
@@ -655,6 +661,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         }
                         if (call.name in organizerNames && call.name !in setOf("todo_list", "calendar_list_events") && result.ok) organizerWrites[organizerKey] = result
                         currentCoroutineContext().ensureActive()
+                        if (call.name == "phone_action" && call.arguments.text("action") == "open_link" && executed &&
+                            (result.ok && result.data.text("opened_url").isNotBlank() || result.data.text("effect_state") == "applied")) mediaLinkOpened = true
                         val newObservations = runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
                             put("id", call.id); put("name", call.name); put("arguments", call.arguments); put("ok", result.ok); put("executed", executed); put("data", result.data); put("output", result.data.toString().take(4000))
                         }) }).jsonArray

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 661,
-      "edges": 2205,
+      "modules": 662,
+      "edges": 2208,
       "roots": [
         "src",
         "desktop-ui",
@@ -735,7 +735,7 @@
       ],
       "modules": {
         "desktop-ui": 27,
-        "shared": 46,
+        "shared": 47,
         "src": 64
       },
       "entryModules": [
@@ -1288,6 +1288,7 @@
           "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
           "shared/agent/loopLimits.test.js",
+          "shared/agent/media/appLinks.test.js",
           "shared/agent/modelCapabilities.test.js",
           "shared/agent/portability.test.js",
           "shared/agent/research.test.js",

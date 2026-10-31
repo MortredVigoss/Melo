@@ -19,6 +19,8 @@ import android.view.*
 import android.view.accessibility.*
 import android.widget.Button
 import com.melo.android.MeloApplication
+import com.melo.android.core.SharedCoreRuntime
+import com.melo.android.core.value
 import com.melo.android.data.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +63,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private var confirmationButton: Button? = null
     private var sessionApps: AppCatalog? = null
     private var lastLaunchTarget = ""
+    private var lastMediaUrl = ""
     private var posture = "unavailable"
     private var observedLayout: String? = null
     private val hingeListener = object : SensorEventListener {
@@ -144,10 +147,10 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             title = "Melo device assistant stop"
         }
         wm.addView(stop, params); overlayManager = wm; overlay = stop
-        sessionApps = null; lastLaunchTarget = ""; authorized = true; invalidateObservation()
+        sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; authorized = true; invalidateObservation()
     }
     override fun end() {
-        authorized = false; sessionApps = null; lastLaunchTarget = ""; invalidateObservation()
+        authorized = false; sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; invalidateObservation()
         confirmationButton?.let { runCatching { overlayManager?.removeView(it) } }; confirmationButton = null
         overlay?.let { runCatching { overlayManager?.removeView(it) } }; overlay = null; overlayManager = null
     }
@@ -300,15 +303,37 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             val action = arguments.text("action")
             var launchTarget: String? = null
             var launchDispatched = false
+            var openedLink: JsonObject? = null
             require(action != "finish") { "finish 由任务循环校验，不能直接操作设备。" }
             if (action == "list_apps") return@withContext DeviceToolResult(catalog().page(arguments.text("query"), number(arguments, "offset", 0), number(arguments, "limit", AppCatalog.DEFAULT_PAGE_SIZE)))
             // Home never targets content. Melo's own progress updates must not
             // prevent leaving its window; keep screen identity/age/window checks.
             val contentSensitive = action == "swipe"
             if (action == "tap" && arguments.text("node_id").isBlank()) requireCoordinateFresh(arguments)
-            else if (action !in setOf("observe", "open_app", "wait")) requireFresh(arguments, contentSensitive)
+            else if (action !in setOf("observe", "open_app", "open_link", "wait")) requireFresh(arguments, contentSensitive)
             when (action) {
+                "open_link" -> {
+                    val link = SharedCoreRuntime.open(this@MeloAccessibilityService).use { runtime ->
+                        runtime.value("mediaLink", buildJsonObject { put("url", arguments.text("url")) }).jsonObject
+                    }
+                    if (link["ok"]?.jsonPrimitive?.booleanOrNull != true) return@withContext DeviceToolResult(link)
+                    launchTarget = link.text("packageName")
+                    if (arguments.text("package_name").isNotBlank() && arguments.text("package_name") != launchTarget)
+                        return@withContext DeviceToolResult.error("视频来源与目标 App 不一致，未打开。", "media_package_mismatch")
+                    if (lastLaunchTarget != launchTarget || lastMediaUrl != link.text("url") || identity(activeWindow()).packageName != launchTarget) {
+                        val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link.text("url")))
+                            .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(launchTarget).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        val options = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = selectedDisplay }
+                        try { startActivity(intent, options.toBundle()) }
+                        catch (_: android.content.ActivityNotFoundException) {
+                            return@withContext DeviceToolResult.error("指定媒体 App 未安装或不支持该视频链接；未打开浏览器或替代 App。", "media_app_unavailable")
+                        }
+                        launchDispatched = true
+                    }
+                    lastMediaUrl = link.text("url"); lastLaunchTarget = launchTarget; openedLink = link
+                }
                 "open_app" -> {
+                    lastMediaUrl = ""
                     val requestedPackage = arguments.text("package_name")
                     // An exact cached package needs only a scoped launcher query.
                     // Never store this subset as the session's full app catalog.
@@ -378,7 +403,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 }
                 "wait" -> delay(number(arguments, "duration_ms", 600).coerceIn(100, 3000).toLong())
             }
-            applied = action in setOf("open_app", "tap", "type_text", "submit_input", "swipe", "back", "home")
+            applied = if (action == "open_link") launchDispatched else action in setOf("open_app", "tap", "type_text", "submit_input", "swipe", "back", "home")
             if (action in setOf("tap", "type_text", "submit_input", "swipe", "back", "home")) lastLaunchTarget = ""
             if (action != "observe") { invalidateObservation(); delay(650); checkSession() }
             if (launchTarget != null) {
@@ -390,16 +415,17 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         current?.isFocused == true && current.type == AccessibilityWindowInfo.TYPE_SYSTEM)
                     foreground
                 })
-                if (!ready) return@withContext DeviceToolResult.error(
-                    "已请求打开 $launchTarget，但 Accessibility 未提供目标前台窗口；当前窗口为 ${foreground.packageName.ifBlank { "未知" }}。目标可能已经显示，不能据此认定未安装。已停止，不会操作替代窗口。", "foreground_window_unavailable")
+                if (!ready) return@withContext effectFailure(
+                    "已请求打开 $launchTarget，但 Accessibility 未提供目标前台窗口；当前窗口为 ${foreground.packageName.ifBlank { "未知" }}。目标可能已经显示，不能据此认定未安装。已停止，不会操作替代窗口。", "foreground_window_unavailable", applied)
             }
             val observation = observe(if (action == "observe") arguments["window_id"]?.jsonPrimitive?.intOrNull else null,
                 action == "observe" && arguments["include_screenshot"]?.jsonPrimitive?.booleanOrNull == true)
-            if (launchTarget != null && observation.data.text("package_name") != launchTarget) return@withContext DeviceToolResult.error(
-                "启动后窗口发生变化，当前为 ${observation.data.text("package_name")}，未取得目标 $launchTarget 的窗口。已停止，不会操作替代窗口。", "foreground_window_unavailable")
+            if (launchTarget != null && observation.data.text("package_name") != launchTarget) return@withContext effectFailure(
+                "启动后窗口发生变化，当前为 ${observation.data.text("package_name")}，未取得目标 $launchTarget 的窗口。已停止，不会操作替代窗口。", "foreground_window_unavailable", applied)
             DeviceToolResult(buildJsonObject {
                 observation.data.forEach { (key, value) -> put(key, value) }; put("ok", true); put("action", action)
                 put("effect_state", if (applied) "applied" else "read")
+                openedLink?.let { put("opened_url", it.text("url")); put("media_provider", it.text("provider")); put("content_id", it.text("contentId")); put("hint", "Intent dispatched; verify the actual video title. This is not proof of playback or background playback.") }
                 launchTarget?.let {
                     put("target_package", it); put("launch_dispatched", launchDispatched)
                     if (!launchDispatched) { put("code", "already_foreground"); put("hint", "The app is already visible. Inspect the current pane and related_windows. Finish if the requested visible goal is satisfied; otherwise navigate. Do not relaunch again.") }

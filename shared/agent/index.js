@@ -26,6 +26,7 @@ import { resolveLoopLimits } from './loopLimits.js';
 import { goalOperation } from './goal.js';
 import { toolEffect } from './toolEffects.js';
 import { PHONE_POLICY } from './phonePolicy.js';
+import { mediaAppLink, mediaHandoffAction } from './media/appLinks.js';
 import { organizerCommand, ORGANIZER_TOOLS } from './organizer.js';
 import { workflowCatalog, prepareWorkflowCall } from './workflows.js';
 import { traceOperation, tracedStart, tracedAdvance } from './trace.js';
@@ -47,6 +48,8 @@ export function evaluate(input) {
       case 'tracedStart': value = tracedStart(input.turn); break;
       case 'tracedAdvance': value = tracedAdvance(input.state, input.event, input.now); break;
       case 'hello': value = { version: CORE_VERSION, runtime: 'melo-local-core', portable: true }; break;
+      case 'mediaLink': value = mediaAppLink(input.url, { sources: input.sources, requireSource: input.requireSource === true }); break;
+      case 'mediaHandoff': value = mediaHandoffAction(input); break;
       case 'contextCost': value = contextCost(input.text); break;
       case 'contextPlan': value = contextPlan(input.context); break;
       case 'contextWirePlan': value = contextWirePlan(input.context); break;

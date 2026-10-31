@@ -37,17 +37,18 @@ internal class DeviceActionSession(
     private suspend fun native(args: JsonObject): DeviceToolResult {
         if (!validateCurrent()) return DeviceToolResult.error("所属对话、权限或设备连接已改变，未执行。", "device_scope_changed")
         if (initialLayout == null) initialLayout = executor.cacheEnvironment(0, emptySet())?.layout
-        if (args.text("action") in setOf("open_app", "tap", "type_text", "submit_input", "swipe", "back", "home")) verifiedSubgoal = null
+        if (args.text("action") in setOf("open_app", "open_link", "tap", "type_text", "submit_input", "swipe", "back", "home")) verifiedSubgoal = null
         val before = latest
         val result = executor.execute(args)
         val action = args.text("action")
-        if (action in setOf("open_app", "tap", "type_text", "submit_input", "swipe", "back", "home") && (result.ok || result.data.text("effect_state") == "applied")) {
+        if (action in setOf("open_app", "open_link", "tap", "type_text", "submit_input", "swipe", "back", "home") && (result.ok || result.data.text("effect_state") == "applied")) {
             val target = before?.data?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }.singleOrNull { it.text("node_id") == args.text("node_id") }
             effects += buildJsonObject {
                 put("action", action); put("package_name", before?.data?.text("package_name").orEmpty())
                 target?.let { put("target", buildJsonObject { for (key in listOf("view_id", "text", "description")) it[key]?.let { value -> put(key, value) } }) }
                 if (action == "type_text") put("input", args.text("text"))
-                if (action == "open_app") put("target_package", result.data.text("target_package"))
+                if (action in setOf("open_app", "open_link")) put("target_package", result.data.text("target_package"))
+                if (action == "open_link") put("opened_url", result.data.text("opened_url"))
                 put("effect_state", "applied")
             }
             while (effects.size > 30) effects.removeAt(0)
