@@ -179,7 +179,8 @@
 - 目标：用户的语音助手 App 通过 Melo 新增的 `PhoneTaskBridgeService`（exported、Messenger）交手机任务；Melo 以独立设备任务（全局连接）执行，approval / phase / result 回传，确认由用户口头回答后经同一 `confirmApproval` 完成。
 - 安全边界：调用方 allow-list（包名 + 签名证书 SHA-256，单签名者）；锁屏拒绝；调用方解绑/RemoteException 即取消；一次一个任务。语音侧另禁止读过网页的轮次发起或确认。
 - 验证：快速档 run-QKdYHB（Android JVM/Lint/Debug/Release，PhoneTaskBridgeTest 5/5）；语音侧服务器 + 模拟手机事件的端到端（含口头确认）已过。**未做**：真机（Fold6 未连接）、Emulator 交接、集成档。
-- 下一步：Fold6 连上后安装本分支 Melo + 语音 App 1.2，真机跑"打开设置搜索蓝牙"与一次需确认的发送；再按用户决定是否合入 Android 主分支。
+- 11-08 22:03 已装 Fold6（用户连 USB 后，Claude 按惯例执行）：本分支 Debug APK（0.10.13/37，同 debug 签名）`adb install -r` Success，手机 base.apk SHA256 `b6ee1151…` 与本地一致；安装前停 Melo 并只在本机 `.tmp/fold6-voice-bridge-install-20261108/` 备份 databases/shared_prefs（quick_check ok）。42 对话 / 147 消息 ID 全保留、deviceRuns 50、`melo.credentials.xml` 逐字节相同。**覆盖安装后 Melo 无障碍被系统从启用列表移除**，已用 adb 加回并确认 Bound；其他无障碍服务未动。语音 App 1.2 同时装好。
+- 仍未做：真机交接任务（"打开设置搜索蓝牙"、一次需确认的发送）——用户正在用手机，未接管屏幕；未调用模型。之后再按用户决定是否合入 Android 主分支。
 
 ### 2026-11-07（晚）— Melo 主线（Claude）— Agent 列表、任务空间改名、静止背景、无合同任务的核验展示
 
