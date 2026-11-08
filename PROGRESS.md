@@ -108,7 +108,7 @@ Android：一批网页并行读取（最多 3 个）、网页按窗口读取并�
 用户已授权实施；Claude（语音助手线程）实现，新分支 claude/voice-bridge-20261108，未合并、未推送、未装 Fold6。
 
 只服务按包名 + 签名证书 SHA-256 固定的调用方；敏感步骤的确认原样转给调用方，用户口头回答后完成的是同一个 approval（对话框 / 悬浮按钮那条），桥本身不能跳过确认。调用方解绑或消失即取消任务；锁屏直接拒绝。
-快速档 run-QKdYHB：Android JVM / Lint / Debug / Release 过（新增 PhoneTaskBridgeTest 5/5）；真机交接未验证。Final commit: `待提交`.
+快速档 run-QKdYHB：Android JVM / Lint / Debug / Release 过（新增 PhoneTaskBridgeTest 5/5）；真机交接未验证。Final commit: `7dd8f0c`.
 
 ## 2026-11-07 — Agent 列表只留默认与自定义、任务空间改名、背景静止、无合同任务显示核验（Claude）
 
