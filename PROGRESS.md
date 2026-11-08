@@ -102,6 +102,14 @@ Android：一批网页并行读取（最多 3 个）、网页按窗口读取并�
 [完整调用链、边界、优先序与验收指标](docs/response-latency-audit-20261109.md)；共享目标/路由测试 28/28 通过，脱敏证据在 `.tmp/response-latency-audit-20261109/`。
 没有新模型测速、产品修改、安装或推送；历史耗时不冒充当前版本验收。
 
+## 2026-11-08 — 让语音助手把手机操作交给 Melo，确认也用说的
+
+用户要求按方案把自己的语音助手（dev.andrewzhou.voice）和 Melo 的手机操作连起来：语音里说"去小红书搜一下"，Melo 用自己的全局模型与规则执行，结果回给语音念出。Melo 不复制进语音 App。
+用户已授权实施；Claude（语音助手线程）实现，新分支 claude/voice-bridge-20261108，未合并、未推送、未装 Fold6。
+
+只服务按包名 + 签名证书 SHA-256 固定的调用方；敏感步骤的确认原样转给调用方，用户口头回答后完成的是同一个 approval（对话框 / 悬浮按钮那条），桥本身不能跳过确认。调用方解绑或消失即取消任务；锁屏直接拒绝。
+快速档 run-QKdYHB：Android JVM / Lint / Debug / Release 过（新增 PhoneTaskBridgeTest 5/5）；真机交接未验证。Final commit: `待提交`.
+
 ## 2026-11-07 — Agent 列表只留默认与自定义、任务空间改名、背景静止、无合同任务显示核验（Claude）
 
 用户复看后提了四件事，并要求合并 Codex 的模型设置后执行 `git pp`。审查记录见 [war-room-routing-review-20261107](docs/war-room-routing-review-20261107.md) 的「用户复看后续」一节。

@@ -175,6 +175,12 @@
 用户确认两端都慢。基准 `84437476`，沿发送/上下文/路由成员/工具/核验/落盘与 UI 检查，仅读已有本地记录。iPhone 11-07 天气样本 85.506 秒、9 次模型请求，模型 60.754 秒、读页 23.877 秒；活动攻略 766.044 秒中活跃执行 337.168 秒，段间恢复等待 428.876 秒。记录属于 0.7.16/17，非当前新测速。当前源码仍有手机正文等整轮完成/API 非流式、成员与读页串行、重复核验和缺证据时空改写、手机模型阶段 ID 复用漏计后续请求。桌面成员另有独立完成检查；保留主 Agent 分派审核与固定选模决定。详见[审计、优先序与验收指标](docs/response-latency-audit-20261109.md)。28 项目标/路由回归通过；脱敏复算在 `.tmp/response-latency-audit-20261109/`。本轮仅文档，无产品改动、新模型请求、设备操作或推送；后续按方案实施并跑同模型双端对照。
 
 
+### 2026-11-08 — 语音助手交接（Claude，分支 `claude/voice-bridge-20261108`）
+- 目标：用户的语音助手 App 通过 Melo 新增的 `PhoneTaskBridgeService`（exported、Messenger）交手机任务；Melo 以独立设备任务（全局连接）执行，approval / phase / result 回传，确认由用户口头回答后经同一 `confirmApproval` 完成。
+- 安全边界：调用方 allow-list（包名 + 签名证书 SHA-256，单签名者）；锁屏拒绝；调用方解绑/RemoteException 即取消；一次一个任务。语音侧另禁止读过网页的轮次发起或确认。
+- 验证：快速档 run-QKdYHB（Android JVM/Lint/Debug/Release，PhoneTaskBridgeTest 5/5）；语音侧服务器 + 模拟手机事件的端到端（含口头确认）已过。**未做**：真机（Fold6 未连接）、Emulator 交接、集成档。
+- 下一步：Fold6 连上后安装本分支 Melo + 语音 App 1.2，真机跑"打开设置搜索蓝牙"与一次需确认的发送；再按用户决定是否合入 Android 主分支。
+
 ### 2026-11-07（晚）— Melo 主线（Claude）— Agent 列表、任务空间改名、静止背景、无合同任务的核验展示
 
 - 记录在 [war-room-routing-review-20261107](docs/war-room-routing-review-20261107.md) 的「用户复看后续」。分支 `claude/task-space-c-20261105`，已合并 Codex 的模型设置（`701e43f5`）。
