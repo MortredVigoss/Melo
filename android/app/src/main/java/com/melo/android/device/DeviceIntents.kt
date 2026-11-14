@@ -40,8 +40,10 @@ internal object DeviceIntents {
             "navigate" -> {
                 val destination = arguments.text("destination")
                 val mode = mapOf("drive" to "driving", "walk" to "walking", "bike" to "bicycling", "transit" to "transit")[arguments.text("mode").ifBlank { "drive" }]
+                // The route page, not navigation that starts at once: the app shows where it is going and waits
+                // for Start (dsh-Go SystemApi NavUris opens the same page: amapuri://route/plan, baidumap://map/direction).
                 val route = Uri.parse("https://www.google.com/maps/dir/?api=1").buildUpon().appendQueryParameter("destination", destination)
-                    .appendQueryParameter("travelmode", mode).appendQueryParameter("dir_action", "navigate").build()
+                    .appendQueryParameter("travelmode", mode).build()
                 // Google Maps when it is installed; otherwise whichever map app takes a place search.
                 listOf(Intent(Intent.ACTION_VIEW, route).setPackage(MAPS), Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination))))
             }

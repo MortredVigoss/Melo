@@ -158,4 +158,15 @@ class PhoneStepsTest {
             assertTrue(protocol, text.contains("compacted"))
         }
     }
+    @Test fun aFinishCarriesScreenProofOnlyWhenItNamedTheAppAndTheTextAndTheHostFoundBoth() {
+        fun screen(id: String, name: String = "com.android.settings") = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", id); put("package_name", name); put("stable", true); put("nodes", buildJsonArray { add(node("n1", "Bluetooth")) }) })
+        fun finish(vararg fields: Pair<String, Any>) = args("finish", "outcome" to "achieved", "screen_id" to "s1", *fields)
+        fun proof(arguments: JsonObject, current: DeviceToolResult = screen("s2")) = DeviceCompletion.shown("打开设置并停在蓝牙页", arguments, DeviceCompletion.verify(arguments, screen("s1"), current)).data["native_completion"] as? JsonObject
+        val named = proof(finish("expected_package" to "com.android.settings", "visible_text" to "Bluetooth"))!!
+        assertEquals(buildJsonObject { put("version", 1); put("predicate", "screen.shows"); put("checked", true); put("goal", "打开设置并停在蓝牙页"); put("source", "ui_tree"); put("packageName", "com.android.settings"); put("screenId", "s2"); put("text", "Bluetooth") }, named)
+        // Named nothing, named only one of the two, or what was named is not there.
+        assertNull(proof(finish())); assertNull(proof(finish("expected_package" to "com.android.settings"))); assertNull(proof(finish("visible_text" to "Bluetooth")))
+        assertNull(proof(finish("expected_package" to "com.android.settings", "visible_text" to "Wi-Fi")))
+        assertNull(proof(finish("expected_package" to "com.android.settings", "visible_text" to "Bluetooth"), screen("s2", "com.android.chrome")))
+    }
 }

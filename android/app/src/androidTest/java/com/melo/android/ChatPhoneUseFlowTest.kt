@@ -196,9 +196,13 @@ class ChatPhoneUseFlowTest {
                 assertTrue(body.contains("captured-model")); assertTrue(body.contains("captured-agent-marker")); assertTrue(body.contains("captured-project-marker"))
                 assertFalse(body.contains("local-fixture-key"))
             }
-            val checked = withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }!!.body.readUtf8()
-            assertTrue(checked.contains("task completion checker")); assertFalse(checked.contains("android_device"))
-            assertEquals(4, server.requestCount); assertFalse(app.deviceAgent.runtime.value.running)
+            // 2026-11-14: the finish named the app and a text the host found on the screen, and the turn did
+            // nothing else, so no check request is made; the task space says why.
+            assertNull(withContext(Dispatchers.IO) { server.takeRequest(1, TimeUnit.SECONDS) })
+            assertEquals(3, server.requestCount); assertFalse(app.deviceAgent.runtime.value.running)
+            val proof = saved.runs.last { it.chatId == id }.sharedScene!!["pipeline"]!!.jsonArray.map { it.jsonObject }.single { it.text("id") == "goal-proof" }
+            assertTrue(proof.text("output"), proof.text("output").contains("宿主已对照屏幕核实"))
+            assertTrue(saved.runs.last { it.chatId == id }.sharedScene!!["pipeline"]!!.jsonArray.none { it.jsonObject.text("id").startsWith("goal-check") })
             assertEquals("next-message-draft-must-survive", saved.drafts[id])
         }
     }

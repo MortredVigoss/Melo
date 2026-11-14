@@ -22,8 +22,8 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
         require(connection.modelCapabilities[connection.model]?.jsonObject?.get("vision")?.jsonPrimitive?.booleanOrNull != false || history.none { hasImage(it) }) { "此模型已设为不支持图片输入，请选择视觉模型或修改能力设置。" }
         ConnectionPolicy.validate(connection, key, debug)
         require(connection.protocol in setOf("chat-completions", "responses", "anthropic")) { "手机助手需要支持 Tool Calling 的真实模型连接；自动验证使用隔离 HTTP Fixture。" }
-        val payload = limited(connection, payload(connection, history, taskInstructions, chatTools, toolSpecs, nativeWebSearch), outputLimit)
-        return LoopTrace.model(payload, snapshot = { turn: DeviceTurn -> JsonArray(turn.wire) }) {
+        val full = limited(connection, payload(connection, history, taskInstructions, chatTools, toolSpecs, nativeWebSearch), outputLimit)
+        suspend fun send(payload: JsonObject): DeviceTurn = LoopTrace.model(payload, snapshot = { turn: DeviceTurn -> JsonArray(turn.wire) }) {
         var providerReceipt: JsonObject? = null
         val request = Request.Builder().url(EndpointPolicy.validate(connection.endpoint, debug))
             .post(payload.toString().toRequestBody("application/json".toMediaType())).header("Accept", if (connection.stream) "text/event-stream, application/json" else "application/json")
@@ -76,8 +76,48 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             providerReceipt?.let { receipt -> LoopTrace.emit("model.provider.receipt", buildJsonObject { put("usageOrigin", if (receipt["usage"] is JsonObject) "provider" else "unknown") }, receipt) }
         }
         }
+        // A service that does not know an optional field (prompt cache, thinking effort) refuses the
+        // request before reading it. Until this service has taken the field once, such a refusal is
+        // answered by sending the same request without it: effort first, then the cache fields. What
+        // made the difference is not sent to this service again in this process.
+        val service = connection.endpoint.trim() + "\n" + connection.model
+        fun known(feature: String, among: Set<String>) = "$service\n$feature" in among
+        val wanted = OPTIONAL_FIELDS.filter { without(full, setOf(it)) != full }
+        val included = wanted.filterNot { known(it, refusedFields) }
+        val first = without(full, wanted.toSet() - included.toSet())
+        return try { send(first).also { included.forEach { acceptedFields += "$service\n$it" } } } catch (refusal: ModelRequestFailure) {
+            val unproven = included.filterNot { known(it, acceptedFields) }
+            if (refusal.httpStatus !in setOf(400, 422) || unproven.isEmpty()) throw refusal
+            var dropped = wanted.toSet() - included.toSet()
+            for (feature in unproven) {
+                dropped = dropped + feature
+                try { return send(without(full, dropped)).also { refusedFields += "$service\n$feature" } }
+                catch (error: ModelRequestFailure) { if (error.httpStatus !in setOf(400, 422)) throw refusal }
+            }
+            throw refusal
+        }
     }
     companion object {
+        private val OPTIONAL_FIELDS = listOf("effort", "cache")
+        private val acceptedFields: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        private val refusedFields: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        /** The same request with none of the named optional fields ("effort", "cache") anywhere in it. */
+        internal fun without(payload: JsonObject, fields: Set<String>): JsonObject {
+            var result = payload
+            if ("effort" in fields) result = JsonObject(result.filterKeys { it !in setOf("output_config", "reasoning", "reasoning_effort") })
+            if ("cache" in fields) {
+                fun strip(value: JsonElement): JsonElement = when (value) {
+                    is JsonObject -> JsonObject(value.filterKeys { it != "cache_control" }.mapValues { strip(it.value) })
+                    is JsonArray -> JsonArray(value.map(::strip))
+                    else -> value
+                }
+                // Only the Anthropic request carries markers; its system text goes back to the plain string it was.
+                val system = result["system"] as? JsonArray
+                if (system != null && system.any { "cache_control" in it.jsonObject }) result = JsonObject(result + ("system" to JsonPrimitive(system.joinToString("") { it.jsonObject.text("text") })))
+                result = JsonObject(result.filterKeys { it != "prompt_cache_key" }.mapValues { (key, value) -> if (key in setOf("messages", "tools")) strip(value) else value })
+            }
+            return result
+        }
         fun initial(protocol: String, goal: String) = mutableListOf(buildJsonObject { put("role", "user"); put("content", goal) })
         /**
          * The name of the output-limit field on Chat Completions, by the desktop rule
@@ -134,6 +174,30 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             val prefix = listOf("prompt-v2", connection.protocol, connection.model, instructions, functions.joinToString(",") { it.text("name") }).joinToString("\n")
             return "melo-" + java.security.MessageDigest.getInstance("SHA-256").digest(prefix.toByteArray()).joinToString("") { "%02x".format(it) }.take(48)
         }
+        private val phoneSteps = PhoneTools.names + setOf("phone_action", "phone_workflow", "android_device")
+        /**
+         * The thinking effort for this request when the connection asks for less of it on phone steps
+         * (the model's setting `phoneEffort`, off unless the user turns it on). It applies to a request
+         * that answers the result of a phone step: what is asked is the next step on a screen the model
+         * has in front of it. Deciding to use the phone at all, and the answer written after
+         * phone_finish, keep the model's own effort.
+         */
+        internal fun phoneStepEffort(connection: Connection, history: List<JsonObject>): String? {
+            val chosen = (connection.modelCapabilities[connection.model] as? JsonObject)?.text("phoneEffort")?.takeIf { it == "low" } ?: return null
+            for (row in history.asReversed()) {
+                val blocks = row["content"] as? JsonArray
+                val calls = when {
+                    row.text("type") == "function_call" -> listOf(row.text("name"))
+                    row["tool_calls"] is JsonArray -> row.getValue("tool_calls").jsonArray.map { (it.jsonObject["function"] as? JsonObject)?.text("name").orEmpty() }
+                    row.text("role") == "assistant" && blocks != null -> blocks.filter { (it as? JsonObject)?.text("type") == "tool_use" }.map { it.jsonObject.text("name") }
+                    else -> emptyList()
+                }
+                if (calls.isNotEmpty()) return chosen.takeIf { calls.all { name -> name in phoneSteps && name != "phone_finish" } }
+                // Only results, and the pixels that came with one, may lie between that call and now.
+                if (row.text("type") != "function_call_output" && row.text("role") != "tool" && !(row.text("role") == "user" && blocks != null)) return null
+            }
+            return null
+        }
         fun payload(connection: Connection, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false): JsonObject = buildJsonObject {
             require(!nativeWebSearch || connection.protocol == "responses") { "当前 Adapter 尚未实现此协议的 Hosted Search。" }
             require(chatTools || taskInstructions.length <= 32_000) { "角色或项目指令超过手机任务预算，请减少资料后重试。" }
@@ -147,6 +211,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             // batch independent calls on every protocol: until 2026-11-10 only Anthropic could, so
             // on the two OpenAI protocols each page read cost its own model round trip.
             val serial = !chatTools || functions.any { it.text("name") in PhoneTools.names || it.text("name") in setOf("phone_action", "phone_workflow") }
+            val effort = phoneStepEffort(connection, history)
             // A request without tools (the completion check, a limit write-up) carries no tool
             // fields at all, as on desktop; some compatible servers reject `tools: []`.
             when (connection.protocol) {
@@ -157,6 +222,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     // answer; the request then failed as an invalid response.
                     put("instructions", instructions); if (!chatTools) put("max_output_tokens", minOf(8000, connection.contextTokens / 3)); put("store", false); put("input", JsonArray(history))
                     promptCacheKey(connection, instructions, functions)?.let { put("prompt_cache_key", it) }
+                    effort?.let { put("reasoning", buildJsonObject { put("effort", it) }) }
                     val tools = buildJsonArray { functions.forEach { add(JsonObject(it + ("type" to "function".jp()))) }; if (nativeWebSearch) add(buildJsonObject { put("type", "web_search") }) }
                     if (tools.isNotEmpty()) { put("parallel_tool_calls", !serial); put("tools", tools) }
                     // The loop is stateless (store: false) and sends reasoning items back with the tool
@@ -174,6 +240,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     // every earlier screen again in full.
                     put("system", if (instructions.isBlank()) JsonPrimitive(instructions) else buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", instructions); put("cache_control", CACHE_BREAKPOINT) }) })
                     put("max_tokens", minOf(if (chatTools) 8192 else 4096, connection.contextTokens / 3)); put("messages", JsonArray(cachedTail(history)))
+                    effort?.let { put("output_config", buildJsonObject { put("effort", it) }) }
                     if (serial && functions.isNotEmpty()) put("tool_choice", buildJsonObject { put("type", "auto"); put("disable_parallel_tool_use", true) })
                     if (functions.isNotEmpty()) put("tools", buildJsonArray { functions.forEachIndexed { index, spec -> add(buildJsonObject {
                         put("name", spec.getValue("name")); put("description", spec.getValue("description")); put("input_schema", spec.getValue("parameters"))
@@ -184,6 +251,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     put("messages", JsonArray(listOf(buildJsonObject { put("role", "system"); put("content", instructions) }) + history))
                     promptCacheKey(connection, instructions, functions)?.let { put("prompt_cache_key", it) }
                     if (functions.isNotEmpty()) { put("parallel_tool_calls", !serial); put("tools", buildJsonArray { functions.forEach { spec -> add(buildJsonObject { put("type", "function"); put("function", spec) }) } }) }
+                    effort?.let { put("reasoning_effort", it) }
                 }
             }
         }

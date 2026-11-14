@@ -40,7 +40,7 @@ object PhoneTools {
         tool("phone_intent", "Hand a standard request straight to the app that handles it, instead of tapping through its pages. Use it whenever the request fits: alarm(hour, minute, message?), timer(seconds, message?), navigate(destination, mode?), settings(page, app?), dial(number), sms(number, text), share(text, app?). It only opens the handling app with the request filled in; read the result to see what that app did.", listOf("kind"),
             "kind" to choice(intentKinds, "Which request."),
             "hour" to integer("0-23."), "minute" to integer("0-59."), "seconds" to integer("Timer length, 1-86400."), "message" to text("Label of the alarm or timer."),
-            "destination" to text("A place name or address. A saved place such as Home or Work goes in as that word."),
+            "destination" to text("A place name or address."),
             "mode" to choice(listOf("drive", "walk", "bike", "transit"), "How to travel. drive by default."),
             "page" to choice(listOf("home", "wifi", "bluetooth", "network", "airplane", "display", "sound", "battery", "location", "date", "storage", "nfc", "apps", "app_details", "app_notifications"), "Which settings page. app_details and app_notifications need app."),
             "number" to text("A phone number."), "text" to text("The message or the text to share."), "app" to text("An app name or package, for share and for the two app settings pages.")),

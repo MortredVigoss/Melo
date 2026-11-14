@@ -439,7 +439,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 }
             }
             if (goalState!!.text("phase") != "checking") {
-                if (goalState!!.text("decision") == "complete") journal.event("goal-proof", "复用完成证据", output = "已复用本轮原生播放状态证据，未新增模型请求。", status = "completed")
+                if (goalState!!.text("decision") == "complete") journal.event("goal-proof", "复用完成证据", output = if (goalState!!.text("nativeProof") != "screen.shows") "已复用本轮原生播放状态证据，未新增模型请求。" else "手机已显示所述结果，宿主已对照屏幕核实；没有另发核对请求。", status = "completed")
                 turn.event("complete"); return true
             }
             val request = runtime.value("goal", buildJsonObject { put("action", "request"); put("state", goalState!!); put("observations", JsonArray(observations)) }).jsonObject

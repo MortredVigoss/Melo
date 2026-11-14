@@ -42,6 +42,19 @@ object DeviceCompletion {
         return if (matches(previous.data) && matches(current.data)) DeviceToolResult(JsonObject(current.data + ("verification" to "visible_facts".jp())))
         else DeviceToolResult.error("最新画面不符合声明的完成证据，请调整操作或诚实报告受阻。", "unverified_goal")
     }
+    /**
+     * What [verify] established, in the form the shared goal check reads (goal.js shownGoalReceipt): the
+     * named text was on the screen of the named app when the host read it again. Only a finish that
+     * named both carries it; a finish that named neither was checked against nothing.
+     */
+    fun shown(goal: String, arguments: JsonObject, checked: DeviceToolResult): DeviceToolResult {
+        val text = arguments.text("visible_text"); val expectedPackage = arguments.text("expected_package")
+        if (!checked.ok || checked.data.text("verification") != "visible_facts" || text.isBlank() || expectedPackage.isBlank() || checked.data.text("package_name") != expectedPackage) return checked
+        return DeviceToolResult(JsonObject(checked.data + ("native_completion" to buildJsonObject {
+            put("version", 1); put("predicate", "screen.shows"); put("checked", true); put("goal", goal); put("source", "ui_tree")
+            put("packageName", expectedPackage); put("screenId", checked.data.text("screen_id")); put("text", text.take(300))
+        })), checked.jpeg)
+    }
 }
 
 /** Progress describes the observed page, not the transport used to capture it. */

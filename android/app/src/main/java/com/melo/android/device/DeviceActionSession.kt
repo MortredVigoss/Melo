@@ -82,7 +82,8 @@ internal class DeviceActionSession(
                 val previous = latest
                 val fresh = native(buildJsonObject { put("action", "observe"); previous?.data?.get("window_id")?.let { put("window_id", it) } })
                 val checked = DeviceCompletion.verify(args, previous, fresh)
-                if (checked.ok && action == "finish" && playbackRequired) DevicePlayback.verify(run.goal, args, checked) else checked
+                if (checked.ok && action == "finish" && playbackRequired) DevicePlayback.verify(run.goal, args, checked)
+                else if (action == "finish") DeviceCompletion.shown(run.goal, args, checked) else checked
             }
         } else if (action == "open_app" && launches.count(args) >= 2) DeviceToolResult.error("已反复请求打开同一 App；请根据已有结果改变策略。", "repeated_launch")
         else native(args)

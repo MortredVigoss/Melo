@@ -324,6 +324,14 @@ import com.melo.android.network.HostedSearchAdapter
                     }, label = { Text(title) })
                 } }
             }
+            Text("手机操作时的思考强度")
+            Row { listOf("" to "模型默认", "low" to "低（更快）").forEach { (value, title) ->
+                FilterChip(selected = (modelCapabilities[model]?.jsonObject?.get("phoneEffort")?.jsonPrimitive?.content ?: "") == value, modifier = Modifier.testTag("phone-effort-" + value.ifEmpty { "default" }), onClick = {
+                    val entry = modelCapabilities[model]?.jsonObject.orEmpty().toMutableMap(); if (value.isEmpty()) entry.remove("phoneEffort") else entry["phoneEffort"] = JsonPrimitive(value)
+                    modelCapabilities = JsonObject(modelCapabilities.toMutableMap().apply { put(model, JsonObject(entry)) })
+                }, label = { Text(title) })
+            } }
+            Text("只影响操作手机的中间步骤：每步等待更短，判断可能不如默认仔细。服务不接受这个参数时自动按默认强度发送。", color = MeloMuted)
             Field("此连接可用模型（每行一个，按服务商模型目录填写）", models, { models = it }, lines = 3)
             Field("模型上下文容量（tokens，4096–400000）", contextTokens, { contextTokens = it })
             Text("按服务商提供的模型容量填写；图片、工具与输出预留共同计入。", color = MeloMuted)

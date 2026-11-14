@@ -58,6 +58,24 @@ function checkInput(state, observations) {
   return value.length <= SENT_BACK_INPUT_CHARS ? value : null;
 }
 
+/**
+ * A turn that did nothing but phone steps and ended with a finish the host checked against the screen
+ * is delivered without a check request (user decision 2026-11-14: the check cost one more model round
+ * at the end of every phone task). The proof says that the text the model named was on the screen of
+ * the app it named, read again at that moment; it does not say that this is all the user asked for.
+ * So the check is kept whenever the turn used anything else, a later step followed the finish, the
+ * goal was amended, the answer flagged a doubt, or an earlier check already sent an answer back.
+ */
+export function shownGoalReceipt(goal, observations = []) {
+  const rows = observations.filter(row => row?.type === 'tool');
+  const row = rows.at(-1);
+  const proof = row?.nativeCompletion;
+  if (!rows.length || rows.some(each => !['phone_action', 'phone_workflow'].includes(each.name))) return null;
+  if (row.ok !== true || row.executed !== true || row.nativeAction !== 'finish' || proof?.version !== 1 || proof.predicate !== 'screen.shows' || proof.goal !== goal || proof.checked !== true ||
+      proof.source !== 'ui_tree' || !proof.packageName || !proof.screenId || !proof.text || !row.id) return null;
+  return { text: goal, kind: 'external_effect', status: 'met', evidenceIds: [row.id] };
+}
+
 export function goalCandidate(state, { reply = '', observations = [], tools = [], research = false, roundsLeft = 0, context = state.context || {}, uncertainClaim = '' } = {}) {
   // Context/catalog evidence can explain a conversation or a capability. It is
   // never admitted into the set of executed external-effect evidence IDs.
@@ -69,7 +87,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // A claim the answer itself flagged as uncertain is judged by the same check
   // when the turn has executed observations to judge it against (2026-11-10
   // latency audit L3); it belongs to this candidate only.
-  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, ...current } = state;
+  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, nativeProof: staleProof, ...current } = state;
   const claim = text(uncertainClaim, 300).trim();
   const next = { ...current, context: boundedContext, candidate: text(reply, GOAL_LIMITS.answerChars), candidateTruncated: reply.length > GOAL_LIMITS.answerChars,
     ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}) };
@@ -94,7 +112,9 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   if (!evidenceRequired && !taskCandidate) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
   if (next.goalTruncated || next.candidateTruncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
   const terminal = playbackGoalReceipt(goalText(state), observations);
-  if (terminal) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], explanation: 'Native playback state supports the complete requested media goal.' };
+  if (terminal) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], nativeProof: 'media.playing', explanation: 'Native playback state supports the complete requested media goal.' };
+  const shown = state.sentBack || next.uncertainClaim ? null : shownGoalReceipt(goalText(state), observations);
+  if (shown) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [shown], nativeProof: 'screen.shows', explanation: 'The phone showed the stated result when the host checked the screen; no check request was made.' };
   const checking = { ...next, phase: 'checking', availableTools: [...new Set(tools.filter(name => typeof name === 'string'))].slice(0, 256), research: !!research, evidenceRequired };
   // The verdict is applied again in full: it counts against the correction allowance and ends the turn at
   // its limit, exactly as a second check with the same answer would.

@@ -95,6 +95,8 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             if (Build.VERSION.SDK_INT >= 33) flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
         }
         DeviceAccess.service = this; DeviceAccess.connected.value = true
+        // Read the app labels now, off the main thread, so that the first task does not wait for them.
+        Thread({ runCatching { launchableApps() } }, "melo-app-labels").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
         if (Build.VERSION.SDK_INT >= 30) {
             val manager = getSystemService(SensorManager::class.java)
             manager.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE)?.let { sensor ->
@@ -638,9 +640,23 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         if (guarded) put("hint", "Leave this app with the home key. Its content is never read; ask the user for anything needed from it.")
         else if (applied) put("hint", "The action was applied but its post-action observation failed. Observe current state; never repeat the action blindly.")
     })
-    private fun catalog(): AppCatalog = sessionApps ?: AppCatalog(packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-        .map { LaunchableApp(it.activityInfo.packageName, it.loadLabel(packageManager).toString(), listOf(it.activityInfo.applicationInfo.loadLabel(packageManager).toString())) })
-        .also { sessionApps = it }
+    private fun catalog(): AppCatalog = sessionApps ?: launchableApps().also { sessionApps = it }
+    @Volatile private var knownApps: Triple<AppCatalog, Int, String>? = null
+    private val appsLock = Any()
+    /**
+     * Every launchable app with its label. Loading the labels takes seconds on a phone with hundreds of
+     * apps (about 7 s for 289 on the Fold6, 2026-11-14), and each phone task paid it again for the first
+     * app it opened by name. It is kept until an app is installed, removed or updated, or the language
+     * changes; the system's change counter says which.
+     */
+    private fun launchableApps(): AppCatalog = synchronized(appsLock) {
+        val locales = resources.configuration.locales.toLanguageTags()
+        knownApps?.let { (apps, sequence, language) -> if (language == locales && packageManager.getChangedPackages(sequence) == null) return apps }
+        val sequence = packageManager.getChangedPackages(0)?.sequenceNumber ?: 0
+        AppCatalog(packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { LaunchableApp(it.activityInfo.packageName, it.loadLabel(packageManager).toString(), listOf(it.activityInfo.applicationInfo.loadLabel(packageManager).toString())) })
+            .also { knownApps = Triple(it, sequence, locales) }
+    }
     private fun number(arguments: JsonObject, name: String, default: Int? = null): Int = arguments[name]?.jsonPrimitive?.intOrNull ?: default ?: error("缺少整数参数 $name。")
     private fun point(arguments: JsonObject, x: String, y: String): Pair<Float, Float> {
         val px = number(arguments, x); val py = number(arguments, y)

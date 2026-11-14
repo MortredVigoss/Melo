@@ -4,6 +4,8 @@ import { evaluate } from './index.js';
 import { startTurn, advanceTurn } from './turn.js';
 import { mediaHandoffAction } from './media/appLinks.js';
 import { toolEffect } from './toolEffects.js';
+import { goalCandidate, startGoal, amendGoal } from './goal.js';
+import { completionObservation, completionResult } from './completion.js';
 
 // The phone steps added on 2026-11-14. The model calls them through the host's phone_* tools; the
 // loop, the effect ledger and the receipts know each of them as phone_action with its action.
@@ -59,4 +61,34 @@ test('the catalog still offers one phone_action, which a host presents as its ph
   for (const action of ['scroll', 'collect', 'intent', 'handoff', 'recents', 'notifications', 'open_link']) assert.ok(tool.parameters.properties.action.enum.includes(action), action);
   const policy = evaluate({ version: 1, op: 'phonePolicy' }).value;
   assert.ok(policy.includes('phone_finish')); assert.ok(policy.includes('phone_workflow')); assert.ok(!policy.includes('phone_action'));
+});
+
+// 2026-11-14, user decision: the check request at the end of a phone task is left out when the host
+// itself read the stated result off the screen. Everything that weakens that proof keeps the check.
+const shownGoal = '打开设置并停在蓝牙页';
+const shownProof = { version: 1, checked: true, predicate: 'screen.shows', goal: shownGoal, source: 'ui_tree', packageName: 'com.android.settings', screenId: 's9', text: '蓝牙' };
+const phoneRow = (action, data = {}, options = {}) => completionObservation({ id: `row-${action}`, name: 'phone_action', arguments: { action }, ok: true, executed: true, data: { ok: true, ...data }, ...options });
+const finished = (changes = {}, options = {}) => phoneRow('finish', { verification: 'visible_facts', native_completion: { ...shownProof, ...changes } }, options);
+const shownCandidate = (rows, state = startGoal(shownGoal), extra = {}) => goalCandidate(state, { reply: '已停在蓝牙页。', roundsLeft: 10, tools: ['phone_action'], observations: rows, ...extra });
+
+test('a phone-only turn that ends with a finish the host checked on the screen is delivered without a check request', () => {
+  const rows = [...phoneRow('open_app'), ...phoneRow('tap'), ...finished()];
+  const state = shownCandidate(rows);
+  assert.equal(state.phase, 'finished'); assert.equal(state.decision, 'complete'); assert.equal(state.nativeProof, 'screen.shows');
+  assert.deepEqual(state.requirements, [{ text: shownGoal, kind: 'external_effect', status: 'met', evidenceIds: ['row-finish'] }]);
+  assert.equal(completionResult({ goal: shownGoal, reply: state.candidate, task: state, observations: rows }).outcome, 'completed');
+  assert.equal(evaluate({ version: 1, op: 'goal', action: 'candidate', state: startGoal(shownGoal), observations: rows, candidate: { reply: '已停在蓝牙页。', tools: ['phone_action'], roundsLeft: 5 } }).value.decision, 'complete');
+});
+
+test('the check is kept when the proof is weaker than that', () => {
+  // The proof itself: not checked, another goal, nothing named, another kind of proof, a failed or unexecuted finish.
+  for (const rows of [finished({ checked: false }), finished({ goal: '打开设置' }), finished({ text: '' }), finished({ packageName: '' }), finished({ screenId: '' }), finished({ source: 'screenshot' }),
+    finished({ predicate: 'app.opened' }), finished({}, { ok: false }), finished({}, { executed: false }), phoneRow('finish', { verification: 'visible_facts' })]) assert.equal(shownCandidate(rows).phase, 'checking');
+  // A step after the finish, or anything in the turn that was not a phone step.
+  assert.equal(shownCandidate([...finished(), ...phoneRow('tap')]).phase, 'checking');
+  assert.equal(shownCandidate([...completionObservation({ id: 'looked-up', name: 'web_search', ok: true, executed: true, output: 'result' }), ...finished()]).phase, 'checking');
+  // The user added to the goal after the phone run began; an answer that flags a doubt; an answer a check already sent back.
+  assert.equal(shownCandidate(finished(), amendGoal(startGoal(shownGoal), '顺便告诉我已配对的设备')).phase, 'checking');
+  assert.equal(shownCandidate(finished(), startGoal(shownGoal), { uncertainClaim: '不确定是否已连接' }).phase, 'checking');
+  assert.equal(shownCandidate(finished(), { ...startGoal(shownGoal), sentBack: { input: 'earlier', verdict: {} } }).phase, 'checking');
 });
