@@ -40,7 +40,7 @@ class DeviceAgentClientTest {
         assertNull(chat["tool_choice"])
     }
     @Test fun appDiscoveryToolSupportsSearchingAndCompletePagination() {
-        val properties = DeviceTools.schema["properties"]!!.jsonObject
+        val properties = PhoneTools.specs.single { it.text("name") == "phone_apps" }.getValue("parameters").jsonObject.getValue("properties").jsonObject
         for (name in listOf("query", "browse", "offset", "limit")) assertTrue("Missing discovery argument $name", name in properties)
         DeviceTools.validate(buildJsonObject { put("action", "list_apps"); put("query", "炉石"); put("offset", 200); put("limit", 10) })
         for (value in listOf(-1, 0, 201)) assertTrue(runCatching {
@@ -93,7 +93,9 @@ class DeviceAgentClientTest {
             assertEquals("已完成", client.next(connection, "fixture-not-a-real-key", history).text)
             val first = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
             assertEquals(connection.stream, first["stream"]!!.jsonPrimitive.boolean)
-            assertEquals(1, first["tools"]!!.jsonArray.size)
+            // 2026-11-14: a device task is offered one tool per kind of phone step instead of the single android_device.
+            val offered = first["tools"]!!.jsonArray.map { tool -> tool.jsonObject.let { it["function"]?.jsonObject ?: it }.text("name") }
+            assertEquals(PhoneTools.names, offered.toSet()); assertEquals(PhoneTools.names.size, offered.size)
             val second = server.takeRequest(1, TimeUnit.SECONDS)!!
             val body = second.body.readUtf8()
             assertTrue(body.contains("call_1")); assertTrue(body.contains("screen-fixture")); assertTrue(body.contains("aW1hZ2U="))
@@ -151,7 +153,10 @@ class DeviceAgentClientTest {
         }
     }
     @Test fun malformedMutationsNeedAnObservationAndUnknownParametersCannotReachExecutor() {
-        for (action in listOf("tap", "type_text", "swipe", "back", "home")) assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", action) }) }.isFailure)
+        for (action in listOf("tap", "type_text", "swipe", "scroll", "collect", "back")) assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", action) }) }.isFailure)
+        // 2026-11-14: a system key that leaves the app names no target on the screen, so it needs no observation.
+        // It is the way out of an app Melo does not read. back still leaves one particular page and needs its screen.
+        for (action in listOf("home", "recents", "notifications")) DeviceTools.validate(buildJsonObject { put("action", action) })
         assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "shell"); put("command", "rm") }) }.isFailure)
         assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "observe"); put("execute", "anything") }) }.isFailure)
         DeviceTools.validate(buildJsonObject { put("action", "type_text"); put("screen_id", "s"); put("node_id", "n1"); put("text", "中文输入") })

@@ -23,6 +23,6 @@ object DeviceTargetPolicy {
     // An active user-requested task authorizes ordinary navigation. Sensitive
     // native controls keep their confirmation even when addressed by coordinates.
     fun needsConfirmation(action: String, target: DeviceTarget?): Boolean = action == "tap" && target != null && !target.editable &&
-        Regex("(^|\\b)(send|submit|delete|remove|pay|purchase|buy|confirm payment|place order)(\\b|$)|发送|提交|删除|付款|支付|购买|下单", RegexOption.IGNORE_CASE)
+        Regex("(^|\\b)(send|submit|delete|remove|pay|purchase|buy|confirm payment|place order|transfer|withdraw|uninstall)(\\b|$)|发送|提交|删除|付款|支付|购买|下单|转账|汇款|提现|卸载", RegexOption.IGNORE_CASE)
             .containsMatchIn(listOf(target.text, target.description, target.viewId.substringAfterLast('/')).joinToString(" "))
 }

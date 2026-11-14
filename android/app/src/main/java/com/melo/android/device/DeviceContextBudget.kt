@@ -33,12 +33,14 @@ object DeviceContextBudget {
         // Do not erase selected destinations or applied effects merely because
         // another model round began. Compact only when an actual bound is hit.
         if (!force && originalWire.length <= MAX_WIRE_CHARS && textLength(originalWire) <= MAX_TEXT_CHARS) return
-        fun receipt(item: JsonObject): JsonObject? = when {
-            item.text("role") == "user" && item.text("content").startsWith(CARRIED_SCREEN) -> runCatching { MeloJson.parseToJsonElement(item.text("content").removePrefix(CARRIED_SCREEN)).jsonObject }.getOrNull()
-            item.text("type") == "function_call_output" -> runCatching { MeloJson.parseToJsonElement(item.text("output")).jsonObject }.getOrNull()
-            item.text("role") == "tool" -> runCatching { MeloJson.parseToJsonElement(item.text("content")).jsonObject }.getOrNull()
-            else -> (item["content"] as? JsonArray)?.firstOrNull { (it as? JsonObject)?.text("type") == "tool_result" }?.jsonObject?.let { runCatching { MeloJson.parseToJsonElement(it.text("content")).jsonObject }.getOrNull() }
+        // What a result said to the model: its receipt line and, when it showed a screen, the outline below it.
+        fun output(item: JsonObject): String? = when {
+            item.text("role") == "user" && item.text("content").startsWith(CARRIED_SCREEN) -> item.text("content").removePrefix(CARRIED_SCREEN)
+            item.text("type") == "function_call_output" -> item.text("output")
+            item.text("role") == "tool" -> item.text("content")
+            else -> (item["content"] as? JsonArray)?.firstOrNull { (it as? JsonObject)?.text("type") == "tool_result" }?.jsonObject?.text("content")
         }
+        fun receipt(item: JsonObject): JsonObject? = output(item)?.let(DeviceModelText::receipt)
         val latest = history.indexOfLast { receipt(it)?.text("screen_id")?.isNotBlank() == true }
         val latestData = history.getOrNull(latest)?.let(::receipt)
         val latestResult = history.indexOfLast { it.text("type") == "function_call_output" || it.text("role") == "tool" ||
@@ -52,7 +54,7 @@ object DeviceContextBudget {
         // If intervening catalog calls push the last observation out, carry that
         // immutable observation as untrusted context, not as an orphan tool result.
         val carried = if (latest in 1 until cut && latestData != null) buildJsonObject {
-            put("role", "user"); put("content", "$CARRIED_SCREEN$latestData")
+            put("role", "user"); put("content", CARRIED_SCREEN + output(history[latest]))
         } else null
         val carriedPixels = if (carried != null && latestPixels in 1 until cut) history[latestPixels] else null
         val kept = history.drop(cut).mapIndexed { offset, row ->

@@ -39,11 +39,12 @@ internal class DeviceActionSession(
     private suspend fun native(args: JsonObject): DeviceToolResult {
         if (!validateCurrent()) return DeviceToolResult.error("所属对话、权限或设备连接已改变，未执行。", "device_scope_changed")
         if (initialLayout == null) initialLayout = executor.cacheEnvironment(0, emptySet())?.layout
-        if (args.text("action") in setOf("open_app", "open_link", "tap", "type_text", "submit_input", "swipe", "back", "home")) { verifiedSubgoal = null; pendingScript = null }
+        // After the screen was moved, by Melo or by the user, an earlier proof no longer describes it.
+        if (args.text("action") in DeviceTools.effects + setOf("collect", "handoff")) { verifiedSubgoal = null; pendingScript = null }
         val before = latest
         val result = executor.execute(args)
         val action = args.text("action")
-        if (action in setOf("open_app", "open_link", "tap", "type_text", "submit_input", "swipe", "back", "home") && (result.ok || result.data.text("effect_state") == "applied")) {
+        if (action in DeviceTools.effects && (result.ok && result.data.text("effect_state") != "read" || result.data.text("effect_state") == "applied")) {
             val target = before?.data?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }.singleOrNull { it.text("node_id") == args.text("node_id") }
             effects += buildJsonObject {
                 put("action", action); put("package_name", before?.data?.text("package_name").orEmpty())
@@ -51,6 +52,9 @@ internal class DeviceActionSession(
                 if (action == "type_text") put("input", args.text("text"))
                 if (action in setOf("open_app", "open_link")) put("target_package", result.data.text("target_package"))
                 if (action == "open_link") put("opened_url", result.data.text("opened_url"))
+                if (action == "scroll") put("direction", args.text("direction"))
+                if (action == "intent") put("kind", args.text("kind"))
+                if (action == "type_text" && result.data["submitted"] == JsonPrimitive(true)) put("submitted", true)
                 put("effect_state", "applied")
             }
             while (effects.size > 30) effects.removeAt(0)

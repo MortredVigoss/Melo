@@ -175,13 +175,13 @@ class PetVoiceImageFlowTest {
             server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
                 if (body.toString().contains("You are Melo's task completion checker")) return reply("""{"decision":"complete","turnKind":"task","reasonType":"fulfilled","reason":"Settings visibly opened","requirements":[{"text":"Open Android Settings","kind":"action","status":"met","evidenceIds":["opened"]}]}""")
-                assertTrue(body.getValue("tools").jsonArray.any { it.jsonObject["function"]?.jsonObject?.text("name") == "phone_action" })
+                assertTrue(body.getValue("tools").jsonArray.any { it.jsonObject["function"]?.jsonObject?.text("name") == "phone_tap" })
                 return when (round.incrementAndGet()) {
                     1 -> if (workflow.get() == null) call("opened", "phone_action", buildJsonObject { put("action", "open_app"); put("package_name", "com.android.settings") })
                          else call("opened", "phone_workflow", workflow.get()!!)
                     2 -> if (workflow.get() != null) reply("Android Settings has been opened.") else {
                         val tool = body["messages"]!!.jsonArray.map { it.jsonObject }.last { it.text("role") == "tool" }
-                        val screen = MeloJson.parseToJsonElement(tool.text("content")).jsonObject
+                        val screen = ModelScreen.parse(tool.text("content"))
                         assertEquals("com.android.settings", screen.text("package_name"))
                         call("finished", "phone_action", buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("screen_id", screen.text("screen_id")); put("expected_package", "com.android.settings"); put("summary", "Settings opened") })
                     }

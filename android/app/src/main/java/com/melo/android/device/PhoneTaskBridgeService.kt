@@ -29,7 +29,8 @@ import kotlinx.coroutines.launch
  *
  * Messenger protocol (Bundle keys in brackets):
  *   in  START [goal, request]  APPROVE [approval, allow]  CANCEL
- *   out ACCEPTED [request]  PHASE [request, phase]  APPROVAL [request, approval, action]
+ *   out ACCEPTED [request]  PHASE [request, phase]  APPROVAL [request, approval, action, kind]
+ *       kind: confirm (allow this one step?) | handoff (the user does the step named in action, then answers allow to go on)
  *       RESULT [request, status, answer, error]   status: achieved | blocked | needs_user | failed | cancelled | rejected
  */
 class PhoneTaskBridgeService : Service() {
@@ -111,7 +112,7 @@ class PhoneTaskBridgeService : Service() {
                 rt.approval?.let { a ->
                     if (a.id != asked) {
                         asked = a.id
-                        reply(to, APPROVAL, Bundle().apply { putString("request", id); putString("approval", a.id); putString("action", a.action) })
+                        reply(to, APPROVAL, Bundle().apply { putString("request", id); putString("approval", a.id); putString("action", a.action); putString("kind", a.kind) })
                     }
                 }
                 if (rt.running && rt.phase.isNotBlank() && rt.phase != phase) {

@@ -1291,6 +1291,7 @@
           "shared/agent/media/appLinks.test.js",
           "shared/agent/mediaPlayback.test.js",
           "shared/agent/modelCapabilities.test.js",
+          "shared/agent/phoneSteps.test.js",
           "shared/agent/portability.test.js",
           "shared/agent/research.test.js",
           "shared/agent/taskContract.test.js",

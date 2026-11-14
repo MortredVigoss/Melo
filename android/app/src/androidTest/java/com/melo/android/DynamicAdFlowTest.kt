@@ -45,14 +45,15 @@ class DynamicAdFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.readUtf8()).jsonObject
-                    val previous = body.getValue("messages").jsonArray.map { it.jsonObject }.lastOrNull { it.text("role") == "tool" }?.text("content")?.let { MeloJson.parseToJsonElement(it).jsonObject }
-                    if (previous == null) return call("observe", buildJsonObject { put("action", "observe") })
+                    val previous = body.getValue("messages").jsonArray.map { it.jsonObject }.lastOrNull { it.text("role") == "tool" }?.text("content")?.let(ModelScreen::parse)
+                    // The model taps a spot inside the advertisement, so it reads the screen with each element's box.
+                    if (previous == null) return call("observe", buildJsonObject { put("action", "observe"); put("detail", true) })
                     if (previous["ok"]?.jsonPrimitive?.booleanOrNull == false) return call("blocked", buildJsonObject { put("action", "finish"); put("outcome", "blocked"); put("summary", "Fixture target changed; nothing clicked") })
-                    if (previous["nodes"]?.jsonArray.orEmpty().any { it.jsonObject.text("description") == "Ad closed" }) return call("done", buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("summary", "Offline fixture ad closed"); put("screen_id", previous.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", "Ad closed") })
+                    if (previous["nodes"]?.jsonArray.orEmpty().any { it.jsonObject.text("text") == "Ad closed" }) return call("done", buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("summary", "Offline fixture ad closed"); put("screen_id", previous.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", "Ad closed") })
                     if (changeTarget) scenario.onActivity { it.canvas.changed = true; it.canvas.invalidate() }
                     Thread.sleep(350) // Several unrelated ad refreshes occur after observation.
                     taps++
-                    val area = previous.getValue("nodes").jsonArray.first { it.jsonObject.text("description") == "Animated advertisement" }.jsonObject.getValue("bounds").jsonArray.map { it.jsonPrimitive.int }
+                    val area = previous.getValue("nodes").jsonArray.first { it.jsonObject.text("text") == "Animated advertisement" }.jsonObject.getValue("bounds").jsonArray.map { it.jsonPrimitive.int }
                     android.util.Log.i("DynamicAdFixture", "model bounds=$area image=${previous.text("image_width")}x${previous.text("image_height")}")
                     return call("tap-$taps", buildJsonObject { put("action", "tap"); put("screen_id", previous.text("screen_id")); put("x", (area[0] + (area[2]-area[0]) * .88).toInt()); put("y", (area[1] + (area[3]-area[1]) * .13).toInt()) })
                 }

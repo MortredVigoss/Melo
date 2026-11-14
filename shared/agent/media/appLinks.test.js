@@ -37,7 +37,8 @@ test('the shared Core exports media policy and open_link without a second loop',
   assert.equal(catalog[0].parameters.properties.url.maxLength, 2048);
   assert.equal(evaluate({ version: 1, op: 'validateTool', name: 'phone_action', arguments: { action: 'open_link', url: bili } }).ok, true);
   const policy = evaluate({ version: 1, op: 'phonePolicy' }).value;
-  assert.ok(policy.includes(MEDIA_HANDOFF_SKILL.id)); assert.ok(policy.includes('web_search/fetch_url first'));
+  // 2026-11-14: the lookup comes first either way; a lead that routes holds no web tool and assigns it with route_task.
+  assert.ok(policy.includes(MEDIA_HANDOFF_SKILL.id)); assert.ok(policy.includes('first resolve the real video URL')); assert.ok(policy.includes('web_search/fetch_url')); assert.ok(policy.includes('route_task'));
 });
 test('a successful content handoff resolves prior device errors in the common loop', () => {
   let state = startTurn({ runId: 'media', turnId: 'chat', allowedTools: ['phone_action'], now: 0 });

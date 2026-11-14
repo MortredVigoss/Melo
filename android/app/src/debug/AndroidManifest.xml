@@ -5,6 +5,7 @@
         <activity android:name=".DeviceFixtureActivity" android:exported="false" />
         <activity android:name=".DynamicAdFixtureActivity" android:exported="false" />
         <activity android:name=".NavigationFixtureActivity" android:exported="false" />
+        <activity android:name=".PhoneStepsFixtureActivity" android:exported="false" />
         <service android:name=".AgentCoreProbeService" android:exported="false" />
     </application>
 </manifest>

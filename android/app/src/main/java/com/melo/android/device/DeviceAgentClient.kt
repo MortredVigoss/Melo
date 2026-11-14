@@ -107,16 +107,15 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             require(!nativeWebSearch || connection.protocol == "responses") { "当前 Adapter 尚未实现此协议的 Hosted Search。" }
             require(chatTools || taskInstructions.length <= 32_000) { "角色或项目指令超过手机任务预算，请减少资料后重试。" }
             put("model", connection.model); put("stream", connection.stream)
-            val instructions = if (chatTools) taskInstructions else taskInstructions + "\n\n" + DeviceTools.instructions + "\n" + DeviceTools.completionInstructions + "\nSwipes must move at least 48 image pixels. Use tap for clicks; do not emulate clicks using stationary or tiny swipes."
-            val name = if (chatTools) ChatPhoneUse.name else "android_device"
-            val description = if (chatTools) ChatPhoneUse.description else DeviceTools.description
-            val schema = if (chatTools) ChatPhoneUse.schema else DeviceTools.schema
-            val function = buildJsonObject { put("name", name); put("description", description); put("parameters", schema); put("strict", false) }
-            val functions = toolSpecs?.map { JsonObject(it + ("strict" to JsonPrimitive(false))) } ?: listOf(function)
+            // A standalone device task is given the phone tools and their guide. It always ends through phone_finish.
+            val instructions = if (chatTools) taskInstructions else taskInstructions + "\n\nYou are Melo's Android device assistant.\n" + PhoneTools.GUIDE +
+                "\nEnd every task with phone_finish and a concise summary in the user's language; a plain final message is not a result. You have at most 30 tool calls."
+            val function = buildJsonObject { put("name", ChatPhoneUse.name); put("description", ChatPhoneUse.description); put("parameters", ChatPhoneUse.schema) }
+            val functions = (toolSpecs ?: if (chatTools) listOf(function) else PhoneTools.specs).map { JsonObject(it + ("strict" to JsonPrimitive(false))) }
             // Phone steps change the screen and stay one call per round. Any other chat round may
             // batch independent calls on every protocol: until 2026-11-10 only Anthropic could, so
             // on the two OpenAI protocols each page read cost its own model round trip.
-            val serial = !chatTools || functions.any { it.text("name") in setOf("phone_action", "phone_workflow") }
+            val serial = !chatTools || functions.any { it.text("name") in PhoneTools.names || it.text("name") in setOf("phone_action", "phone_workflow") }
             // A request without tools (the completion check, a limit write-up) carries no tool
             // fields at all, as on desktop; some compatible servers reject `tools: []`.
             when (connection.protocol) {
@@ -225,7 +224,8 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             // Device actions remain serial single-call steps. Generic chat may return
             // 32 siblings; the shared reducer pairs unknown names with errors.
             require(calls.size <= (if (toolNames == null) 1 else 32) && calls.all { it.id.isNotBlank() && it.id.length <= 256 } && calls.map { it.id }.toSet().size == calls.size) { "模型返回了无效或过多的工具调用。" }
-            if (toolNames == null) require(calls.all { it.name == toolName }) { "手机操作工具未注册。" }
+            // A standalone device task calls the phone tools; the loop knows each call by its canonical form.
+            if (toolNames == null) { calls = calls.map { PhoneTools.canonicalCall(it, toolName) }; require(calls.all { it.name == toolName }) { "手机操作工具未注册。" } }
             require(calls.isNotEmpty() || text.isNotBlank()) { "模型没有返回可执行工具或回答。" }
             val usage = value["usage"]?.takeIf { it is JsonObject }?.jsonObject
             val input = usage?.get(if (protocol == "chat-completions") "prompt_tokens" else "input_tokens")?.jsonPrimitive?.longOrNull
@@ -239,7 +239,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             return if (raw.isBlank()) buildJsonObject {} else MeloJson.parseToJsonElement(raw).jsonObject
         }
         fun appendResult(history: MutableList<JsonObject>, protocol: String, call: DeviceCall, result: DeviceToolResult) {
-            val text = result.data.toString()
+            val text = DeviceModelText.render(result.data)
             history += when (protocol) {
                 "responses" -> buildJsonObject { put("type", "function_call_output"); put("call_id", call.wireId); put("output", text) }
                 "anthropic" -> buildJsonObject { put("role", "user"); put("content", buildJsonArray { add(buildJsonObject { put("type", "tool_result"); put("tool_use_id", call.wireId); put("content", text); put("is_error", !result.ok) }) }) }

@@ -67,7 +67,7 @@ class PlaybackCompletionFlowTest {
         }
         return MockResponse().setBody(payload.toString())
     }
-    private fun result(body: JsonObject): JsonObject = MeloJson.parseToJsonElement(body["messages"]!!.jsonArray.map { it.jsonObject }.last { it.text("role") == "tool" }.text("content")).jsonObject
+    private fun result(body: JsonObject): JsonObject = ModelScreen.parse(body["messages"]!!.jsonArray.map { it.jsonObject }.last { it.text("role") == "tool" }.text("content"))
     private fun finish(screen: JsonObject, text: String = "Episode 2") = buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("summary", "Episode 2 is playing."); put("screen_id", screen.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", text) }
     private suspend fun run(server: MockWebServer, goal: String, playing: Boolean, controls: Boolean): Pair<RunRecord, DeviceRun> {
         val connection = Connection(name = "Local playback model fixture", endpoint = server.url("/chat").toString(), model = "fixture", stream = false)

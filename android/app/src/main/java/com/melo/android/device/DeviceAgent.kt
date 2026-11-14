@@ -17,7 +17,8 @@ import kotlinx.coroutines.flow.*
 import java.security.MessageDigest
 import kotlinx.serialization.json.*
 
-data class DeviceApproval(val id: String = newId(), val action: String)
+/** [kind] is "confirm" for one sensitive step, "handoff" when the user does a step himself and then lets Melo go on. */
+data class DeviceApproval(val id: String = newId(), val action: String, val kind: String = "confirm")
 data class DeviceRuntime(val running: Boolean = false, val runId: String? = null, val phase: String = "", val error: String? = null, val approval: DeviceApproval? = null, val chatId: String? = null, val scriptId: String? = null)
 internal data class ChatDeviceContext(val chat: Conversation, val connection: com.melo.android.data.Connection, val key: String, val instructions: String, val parentRunId: String, val budget: SharedRunBudget? = null, val scopeInstructions: String = instructions, val trace: LoopTrace.Scope? = null)
 
@@ -104,6 +105,19 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val reply = CompletableDeferred<Boolean>(); approvalReply = reply
         mutable.update { it.copy(approval = pending, phase = "等待本步操作确认…") }
         return try { withTimeout(120_000) { reply.await() } }
+        finally { approvalReply = null; mutable.update { it.copy(approval = null) } }
+    }
+    /**
+     * The user takes one step over (a login, a code, a payment). True to go on, false to stop, null when
+     * nobody answered: unlike a confirmation, a wait that runs out is an answer for the model, not the end
+     * of the task.
+     */
+    suspend fun requestHandoff(reason: String, timeoutMs: Long = 300_000): Boolean? {
+        check(job?.isActive == true && approvalReply == null) { "没有可交接的设备任务。" }
+        val pending = DeviceApproval(action = reason, kind = "handoff")
+        val reply = CompletableDeferred<Boolean>(); approvalReply = reply
+        mutable.update { it.copy(approval = pending, phase = "等你操作：$reason") }
+        return try { withTimeoutOrNull(timeoutMs) { reply.await() } }
         finally { approvalReply = null; mutable.update { it.copy(approval = null) } }
     }
     /** One device lease; bind context before the first asynchronous boundary. */

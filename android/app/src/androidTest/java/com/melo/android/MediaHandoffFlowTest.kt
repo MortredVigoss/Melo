@@ -140,22 +140,31 @@ class MediaHandoffFlowTest {
                 assertTrue(automation.rootInActiveWindow.findAccessibilityNodeInfosByText("Navigation active").isNotEmpty())
                 return MockResponse().setHeader("Content-Type", "application/json").setBody("""{"results":[{"title":"Fixture media content","url":"$url","snippet":"Synthetic creator and episode 2. No real search or playback."}]}""")
             } }
-            var round = 0
+            var round = 0; var lookup = 0
             model.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
                 if (body.toString().contains("You are Melo's task completion checker")) return review(true)
-                assertTrue(body.toString().contains("web-media-handoff")); assertTrue(body.toString().contains("open_link"))
-                assertTrue(body.getValue("tools").jsonArray.any { it.jsonObject["function"]?.jsonObject?.text("name") == "web_search" })
+                val offered = body.getValue("tools").jsonArray.mapNotNull { it.jsonObject["function"]?.jsonObject?.text("name") }
+                // Since 2026-11-07 the lead routes every lookup: the research member holds web_search, the lead route_task.
+                // This test was written before that rule, with the lead searching the web itself.
+                if (body.toString().contains("internal research specialist")) {
+                    assertTrue("web_search" in offered); assertTrue(offered.none { it.startsWith("phone_") })
+                    return if (++lookup == 1) call("web_search", "searched", buildJsonObject { put("query", "Bilibili fixture media episode 2") })
+                        else reply("Fixture media content episode 2: $url")
+                }
+                // 2026-11-14: the skill names the phone tool the model is offered (phone_open with a url), not the canonical open_link.
+                assertTrue(body.toString().contains("web-media-handoff")); assertTrue(body.toString().contains("phone_open(url="))
+                assertTrue("route_task" in offered); assertFalse("web_search" in offered)
                 return when (++round) {
                     1 -> call("phone_action", "forbidden-fallback", buildJsonObject { put("action", "open_app"); put("package_name", "com.android.chrome") })
                     2 -> {
                         assertTrue(body.toString().contains("MEDIA_LINK_REQUIRED"))
-                        call("web_search", "searched", buildJsonObject { put("query", "Bilibili fixture media episode 2") })
+                        call("route_task", "routed", buildJsonObject { put("role", "research"); put("task", "Find the Bilibili video Fixture media content episode 2") })
                     }
                     3 -> call("phone_action", "opened", buildJsonObject { put("action", "open_link"); put("url", url) })
                     4 -> {
                         val tool = body["messages"]!!.jsonArray.map { it.jsonObject }.last { it.text("role") == "tool" }
-                        val screen = MeloJson.parseToJsonElement(tool.text("content")).jsonObject
+                        val screen = ModelScreen.parse(tool.text("content"))
                         assertEquals(url, screen.text("opened_url")); assertEquals("tv.danmaku.bili", screen.text("package_name"))
                         call("phone_action", "finished", buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("summary", "Fixture media content opened; playback unverified"); put("screen_id", screen.text("screen_id")); put("expected_package", "tv.danmaku.bili"); put("visible_text", "Fixture media content") })
                     }
@@ -166,7 +175,8 @@ class MediaHandoffFlowTest {
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "在网页搜索 B站 Fixture media content 第2集，再打开具体视频，不要在 App 内搜索，暂不返回导航")) }; complete(id)
             val state = app.repository.data.value; val run = state.deviceRuns.single { it.taskContext?.chatId == id }
             assertEquals(listOf("open_link", "finish"), run.steps.map { it.action }); assertEquals("achieved", run.status); assertEquals(0, run.modelRequests)
-            assertEquals(1, backend.requestCount); assertEquals(6, model.requestCount)
+            // Five lead rounds, two of the research member, one completion check.
+            assertEquals(1, backend.requestCount); assertEquals(8, model.requestCount)
             assertEquals("completed", state.runs.last { it.chatId == id }.status)
             assertEquals("tv.danmaku.bili", automation.rootInActiveWindow.packageName.toString())
             val nav = app.getSharedPreferences("navigation-fixture", 0); assertTrue(nav.getBoolean("active", false)); assertEquals(0, nav.getInt("unexpected", -1))

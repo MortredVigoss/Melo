@@ -100,12 +100,12 @@ class DeviceTaskLoop(
                 core?.event("feedback")
                 if (previous?.data?.text("code") == "app_not_found" && !discoveryRecovery) {
                     discoveryRecovery = true; recovery++
-                    history += message("The last open_app failed. Before concluding the app is unavailable, search ALL apps with list_apps(query=shorter name/alternate language/package fragment), inspect candidates and pagination, or use home + observe and launcher search. Never repeat the same failing arguments or open unrelated candidates. Do not install apps or change permissions. Keep the user's goal.")
+                    history += message("The app could not be opened by that name. Before concluding the app is unavailable, search all apps with phone_apps (a shorter name, another language, part of the package) and look through the candidates, or go to the home screen and use the launcher's search. Never repeat the same failing arguments or open unrelated candidates. Do not install apps or change permissions. Keep the user's goal.")
                     continue
                 }
                 if (!finalRecovery) {
                     finalRecovery = true; recovery++
-                    history += message("A final text reply is not a verified outcome. Use android_device action=finish with outcome=achieved, blocked or needs_user and summary. achieved requires latest screen_id and expected_package and/or exact visible_text grounded in returned nodes. If the goal cannot be checked from visible facts, use needs_user. Do not invent evidence.")
+                    history += message("A final text reply is not a verified outcome. Call phone_finish with outcome achieved, blocked or needs_user and a summary. achieved requires the latest screen id and expected_package and/or one exact quoted text of that screen. If the goal cannot be checked from visible facts, use needs_user. Do not invent evidence.")
                     continue
                 }
                 return DeviceOutcome(if (previous?.ok == false) "blocked" else "needs_user", turn.text.take(2000), "模型未提交可校验结果，未标记为完成。")
@@ -123,7 +123,7 @@ class DeviceTaskLoop(
                 else if (action in setOf("finish", "checkpoint")) {
                     if (action == "finish" && call.arguments.text("outcome") != "achieved" && previous?.data?.text("code") == "app_not_found" && !discoveryRecovery) {
                         discoveryRecovery = true
-                        DeviceToolResult.error("Before concluding the app is unavailable, search ALL apps using list_apps(query=shorter name/alternate name/package fragment) and inspect candidates/pagination, or home + observe and launcher search. Do not repeat failing arguments, install apps or change permissions. If still blocked or ambiguous, finish honestly; this recovery is offered only once.", "discovery_required")
+                        DeviceToolResult.error("Before concluding the app is unavailable, search all apps with phone_apps (a shorter name, another name, part of the package) and look through the candidates, or go to the home screen and use the launcher's search. Do not repeat failing arguments, install apps or change permissions. If still blocked or ambiguous, finish honestly; this recovery is offered only once.", "discovery_required")
                     }
                     else if (action == "finish" && call.arguments.text("outcome") != "achieved") DeviceToolResult(buildJsonObject { put("ok", true) })
                     else if (latestScreen?.data?.text("screen_id") != call.arguments.text("screen_id")) DeviceToolResult.error("请使用最近 screen_id。", "stale_evidence")
@@ -152,7 +152,7 @@ class DeviceTaskLoop(
             launches.record(call.arguments, result)
             if (result.data.text("code") == "foreground_window_unavailable") return DeviceOutcome("needs_user", error = result.data.text("error"))
             if (repeatedLaunch) return DeviceOutcome("blocked", error = result.data.text("error"))
-            if (action == "open_app" && launches.count(call.arguments) >= 2) history += message("You have already requested this same app twice. Do not call open_app for it again without a meaningful navigation action. Inspect the returned package_name, window_title and related_windows. A foldable app can show a main navigation pane and a different detail pane simultaneously; use observe(window_id=...) for a related pane. If the requested visible goal is already satisfied, call finish with evidence now. Otherwise navigate toward the remaining goal or finish blocked; repeatedly launching is not progress.")
+            if (action == "open_app" && launches.count(call.arguments) >= 2) history += message("You have already requested this same app twice. Do not open it again without a meaningful navigation step. Inspect the returned package_name, window_title and related_windows. A foldable app can show a main navigation pane and a different detail pane simultaneously; use phone_screen with window_id for a related pane. If the requested visible goal is already satisfied, call phone_finish with evidence now. Otherwise navigate toward the remaining goal or finish blocked; repeatedly launching is not progress.")
             previous = result
             if (result.data.text("code") == "user_declined") return DeviceOutcome("needs_user", error = "本步操作未获允许；已停止，未自动重试。")
             if (result.data.text("screen_id").isNotBlank() && result.ok) latestScreen = result

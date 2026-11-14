@@ -156,19 +156,20 @@ class ChatPhoneUseFlowTest {
                     val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
                     if (body.toString().contains("You are Melo's task completion checker")) return review(true)
                     val offered = body["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
-                    assertTrue("phone_action" in offered); assertTrue("todo_list" in offered); assertTrue("calendar_list_events" in offered)
+                    // 2026-11-14: the model is offered one tool per kind of phone step; phone_action is what the loop calls each of them.
+                    assertTrue(offered.containsAll(PhoneTools.names)); assertFalse("phone_action" in offered); assertTrue("todo_list" in offered); assertTrue("calendar_list_events" in offered)
                     assertFalse("phone_use" in offered); assertFalse("android_device" in offered)
                     return when (++round) {
                         1 -> MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
-                            "data: " + """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"observed","function":{"name":"phone_action","arguments":"{\"action\":\"observe\"}"}}]},"finish_reason":null}]}""" + "\n\n" +
+                            "data: " + """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"observed","function":{"name":"phone_screen","arguments":"{}"}}]},"finish_reason":null}]}""" + "\n\n" +
                             "data: " + """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""" + "\n\ndata: [DONE]\n\n"
                         ).setBodyDelay(1, TimeUnit.SECONDS)
                         2 -> {
                             val receipt = body["messages"]!!.jsonArray.map { it.jsonObject }.last { it.text("role") == "tool" }
-                            val screen = MeloJson.parseToJsonElement(receipt.text("content")).jsonObject
+                            val screen = ModelScreen.parse(receipt.text("content"))
                             assertTrue(screen.toString().contains("Count 0"))
-                            device("finished", buildJsonObject { put("action", "finish"); put("outcome", "achieved"); put("summary", "Fixture Count 0")
-                                put("screen_id", screen.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", "Count 0") })
+                            call("phone_finish", "finished", buildJsonObject { put("outcome", "achieved"); put("summary", "Fixture Count 0")
+                                put("screen", screen.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", "Count 0") })
                         }
                         else -> final()
                     }
@@ -177,7 +178,7 @@ class ChatPhoneUseFlowTest {
             server.start(); val id = chat(server, stream = true)
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "请查看当前测试页面")) }
             val first = withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }!!
-            assertTrue(first.body.clone().readUtf8().contains("phone_action"))
+            assertTrue(first.body.clone().readUtf8().contains("phone_screen"))
             assertTrue(first.body.clone().readUtf8().contains("\"stream\":true"))
             app.repository.draft(id, "next-message-draft-must-survive")
             val moveError = runCatching { app.repository.editChat(id) { it.copy(projectId = null) } }.exceptionOrNull()
@@ -244,7 +245,7 @@ class ChatPhoneUseFlowTest {
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "普通问答")) }; complete(id)
             val body = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
             val names = MeloJson.parseToJsonElement(body).jsonObject.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
-            assertFalse(names.contains("phone_action")); assertFalse(names.contains("phone_use")); assertFalse(names.contains("android_device")); assertTrue(names.contains("todo_list"))
+            assertFalse(names.contains("phone_action")); assertTrue(names.none { it in PhoneTools.names }); assertFalse(names.contains("phone_use")); assertFalse(names.contains("android_device")); assertTrue(names.contains("todo_list"))
             assertEquals(2, server.requestCount); assertTrue(app.repository.data.value.deviceRuns.none { it.taskContext?.chatId == id })
         }
     }
@@ -300,7 +301,10 @@ class ChatPhoneUseFlowTest {
             val followup = MeloJson.parseToJsonElement(requests.last().body.readUtf8()).jsonObject
             assertEquals(first["tools"], followup["tools"])
             val catalog = followup["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
-            assertTrue(catalog.containsAll(listOf("web_search", "fetch_url", "phone_action", "todo_list", "calendar_list_events")))
+            // With a search backend configured the lead routes: since 2026-11-07 it holds route_task and no retrieval
+            // tool of its own. This test was written before that rule and listed web_search and fetch_url here.
+            assertTrue(catalog.toString(), catalog.containsAll(listOf("route_task", "todo_list", "calendar_list_events") + PhoneTools.names))
+            assertFalse("web_search" in catalog); assertFalse("fetch_url" in catalog)
             assertEquals(listOf("system", "user", "assistant", "user"), followup["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
             assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id }); assertEquals(3, server.requestCount)
             val trace = java.io.File(app.filesDir, "traces").listFiles()!!.filter { it.name !in previousTraceIds }.single { directory ->
