@@ -10,16 +10,19 @@ data class OutlineNode(
     val bounds: List<Int> = listOf(0, 0, 0, 0), val clickable: Boolean = false, val editable: Boolean = false, val scrollable: Boolean = false,
     val enabled: Boolean = true, val focused: Boolean = false, val checkable: Boolean = false, val checked: Boolean = false, val selected: Boolean = false,
     val sensitive: Boolean = false, val submit: Boolean = false,
+    /** Which ways a list says it can move now: "down", "up/down", "left/right"…; empty when it does not say. */
+    val scrolls: String = "",
 )
 
-class ScreenOutlineResult(val text: String, val keys: Set<String>, val shown: Int, val omitted: Int)
+/** [marks]: the number and box of every element that has a line of its own, for the numbers drawn on a screenshot. */
+class ScreenOutlineResult(val text: String, val keys: Set<String>, val shown: Int, val omitted: Int, val marks: List<Pair<Int, List<Int>>> = emptyList())
 
 /**
  * What the model reads of a screen: one line per element, not one JSON object per node.
  *
  *   [3] button "返回"
  *   [4] input "搜索" value="瑞幸" focused submit
- *   list [6] scrolls
+ *   list [6] scrolls down
  *     [7] item "瑞幸咖啡(科技园店)" "4.6分" "320m"
  *       [9] button "路线"
  *     +[12] item "星巴克" "1.2km"
@@ -65,7 +68,7 @@ object ScreenOutline {
         }
         nodes.forEachIndexed { index, node -> if (node.clickable && !node.editable && !node.scrollable && !absorbed[index]) absorb(index, index) }
 
-        class Line(val text: String, val control: Boolean, val key: String)
+        class Line(val text: String, val control: Boolean, val key: String, val mark: Pair<Int, List<Int>>?)
         val lines = mutableListOf<Line>()
         fun emit(index: Int, depth: Int) {
             val node = nodes[index]
@@ -85,7 +88,7 @@ object ScreenOutline {
                 val kind = role(node)
                 val state = inside[index].firstOrNull { it.checkable } ?: node
                 val parts = mutableListOf<String>()
-                if (node.scrollable) parts += "list [${node.id}] scrolls" else parts += "[${node.id}]" + if (kind.isEmpty()) "" else " $kind"
+                if (node.scrollable) parts += "list [${node.id}] scrolls" + (if (node.scrolls.isEmpty()) "" else " " + node.scrolls) else parts += "[${node.id}]" + if (kind.isEmpty()) "" else " $kind"
                 parts += strings.map(::quote)
                 if (node.editable) parts += if (node.text.isBlank()) "empty" else "value=" + quote(node.text)
                 if (strings.isEmpty() && !node.editable && !node.scrollable) {
@@ -103,7 +106,7 @@ object ScreenOutline {
                 val key = kind + "|" + strings.firstOrNull().orEmpty() + "|" + node.viewId.substringAfterLast('/')
                 val fresh = previousKeys != null && key !in previousKeys
                 lines += Line("  ".repeat(depth.coerceAtMost(MAX_DEPTH)) + (if (fresh) "+" else "") + (if (node.sensitive) "!" else "") + parts.joinToString(" "),
-                    node.clickable || node.editable || node.scrollable, key)
+                    node.clickable || node.editable || node.scrollable, key, if (node.scrollable) null else node.id to node.bounds)
             }
             for (child in children[index]) emit(child, if (printed) depth + 1 else depth)
         }
@@ -114,14 +117,15 @@ object ScreenOutline {
         val marked = previousKeys != null && lines.isNotEmpty() && lines.count { it.key !in previousKeys } * 10 <= lines.size * 6
         val out = StringBuilder()
         var used = 0; var shown = 0; var omittedText = 0; var omittedControls = 0
+        val marks = mutableListOf<Pair<Int, List<Int>>>()
         for (line in lines) {
             val text = if (marked) line.text else line.text.replaceFirst(Regex("^(\\s*)\\+"), "$1")
             val fits = used + text.length + 1 <= budget || line.control && used + text.length + 1 <= budget * 3 / 2
-            if (fits) { out.append(text).append('\n'); used += text.length + 1; shown++ }
+            if (fits) { out.append(text).append('\n'); used += text.length + 1; shown++; line.mark?.let(marks::add) }
             else if (line.control) omittedControls++ else omittedText++
         }
         if (lines.isEmpty()) out.append("(no readable elements; the screen may be drawn without accessibility data)\n")
         if (omittedText + omittedControls > 0) out.append("… not shown: $omittedText text lines, $omittedControls controls. Scroll to bring them up.\n")
-        return ScreenOutlineResult(out.toString().trimEnd('\n'), keys, shown, omittedText + omittedControls)
+        return ScreenOutlineResult(out.toString().trimEnd('\n'), keys, shown, omittedText + omittedControls, marks)
     }
 }

@@ -53,7 +53,7 @@ class PhoneToolsTest {
         val source = java.io.File("../../shared/agent/phonePolicy.js").readText()
         val listed = Regex("const PHONE_ACTIONS = \\[(.*?)]", RegexOption.DOT_MATCHES_ALL).find(source)!!.groupValues[1]
         assertEquals(DeviceTools.actions, Regex("'([a-z_]+)'").findAll(listed).map { it.groupValues[1] }.toSet())
-        val reachable = setOf("observe", "list_apps", "open_app", "open_link", "intent", "tap", "type_text", "submit_input", "scroll", "collect", "swipe", "wait", "handoff", "checkpoint", "finish") + PhoneTools.keys
+        val reachable = setOf("observe", "list_apps", "open_app", "open_link", "intent", "tap", "type_text", "submit_input", "scroll", "collect", "swipe", "wait", "handoff", "notify", "clipboard", "checkpoint", "finish") + PhoneTools.keys
         assertEquals(DeviceTools.actions, reachable)
     }
     @Test fun anElementNumberIsAcceptedHoweverTheModelWritesIt() {

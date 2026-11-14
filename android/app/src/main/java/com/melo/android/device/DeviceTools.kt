@@ -31,12 +31,15 @@ data class DeviceTurn(val text: String, val calls: List<DeviceCall>, val wire: L
  */
 object DeviceTools {
     val actions = setOf("observe", "list_apps", "open_app", "open_link", "intent", "tap", "type_text", "submit_input", "swipe", "scroll", "collect",
-        "back", "home", "recents", "notifications", "wait", "handoff", "checkpoint", "finish")
+        "back", "home", "recents", "notifications", "wait", "handoff", "notify", "clipboard", "checkpoint", "finish")
+    /** Steps that work beside the screen and return no screen of their own. */
+    val offScreen = setOf("notify", "clipboard")
     /** Steps that change what is on the screen or in an app. */
     val effects = setOf("open_app", "open_link", "intent", "tap", "type_text", "submit_input", "swipe", "scroll", "back", "home", "recents", "notifications")
     private val fields = setOf("action", "include_screenshot", "screen_id", "node_id", "text", "package_name", "app_name", "query", "browse", "offset", "limit", "x", "y", "end_x", "end_y",
         "duration_ms", "window_id", "outcome", "summary", "goal", "expected_package", "visible_text", "url", "detail",
-        "long", "submit", "direction", "max_pages", "until", "reason", "kind", "hour", "minute", "seconds", "message", "number", "destination", "mode", "page")
+        "long", "submit", "direction", "max_pages", "until", "reason", "kind", "hour", "minute", "seconds", "message", "number", "destination", "mode", "page",
+        "get", "title", "begin", "end", "location", "all_day", "days")
     private fun JsonObject.flag(name: String, only: String) = this[name]?.let { require(text("action") == only && it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "$name 仅用于 $only，且必须是 boolean。" } }
     private fun JsonObject.whole(name: String, range: IntRange): Int {
         val value = this[name] as? JsonPrimitive
@@ -50,6 +53,10 @@ object DeviceTools {
         require(arguments.toString().length <= 12_000) { "设备参数过长。" }
         arguments["window_id"]?.let { require(action == "observe" && it is JsonPrimitive && !it.isString && it.intOrNull != null && it.int >= 0) { "window_id 仅用于 observe，且必须是非负整数。" } }
         arguments.flag("include_screenshot", "observe"); arguments.flag("detail", "observe"); arguments.flag("browse", "list_apps"); arguments.flag("long", "tap"); arguments.flag("submit", "type_text")
+        arguments.flag("get", "clipboard"); arguments.flag("all_day", "intent")
+        // dsh-Go's limits: a title of 100, a text of 2000 characters.
+        if (action == "notify") require(arguments.text("title").isNotBlank() && arguments.text("title").length <= 100 && arguments.text("text").length <= 2000) { "notify 需要不超过 100 字的 title，正文不超过 2000 字。" }
+        if (action == "clipboard") require((arguments["get"]?.jsonPrimitive?.booleanOrNull == true) != (arguments["text"] != null)) { "clipboard 要么 text 写入，要么 get=true 读取，二选一。" }
         if (action == "checkpoint") {
             require(arguments.text("goal").isNotBlank() && arguments.text("goal").length <= 4000) { "checkpoint 需要明确的子流程 goal。" }
             require(arguments.text("screen_id").isNotBlank() && arguments.text("expected_package").isNotBlank() && arguments.text("expected_package").length <= 160 && arguments.text("visible_text").isNotBlank() && arguments.text("visible_text").length <= 300) { "checkpoint 需要当前 screen_id、expected_package 和精确 visible_text。" }
@@ -95,7 +102,7 @@ object DeviceTools {
         if (action == "scroll") require(arguments.text("direction") in PhoneTools.directions) { "scroll 需要方向 down / up / right / left。" }
         if (action == "collect") {
             require(arguments.text("node_id").isNotBlank()) { "collect 需要列表的 node_id。" }
-            arguments["max_pages"]?.let { arguments.whole("max_pages", 1..20) }
+            arguments["max_pages"]?.let { arguments.whole("max_pages", 1..30) }
             require(arguments.text("until").length <= 200) { "until 过长。" }
         }
         if (action == "handoff") require(arguments.text("reason").isNotBlank() && arguments.text("reason").length <= 300) { "handoff 需要一句不超过 300 字符的说明。" }
@@ -104,7 +111,15 @@ object DeviceTools {
             require(kind in PhoneTools.intentKinds) { "未知的系统请求。" }
             require(listOf("message", "number", "destination", "app_name", "package_name").all { arguments.text(it).length <= 300 } && arguments.text("text").length <= 4000) { "系统请求的参数过长。" }
             when (kind) {
-                "alarm" -> { arguments.whole("hour", 0..23); arguments.whole("minute", 0..59) }
+                "alarm" -> {
+                    arguments.whole("hour", 0..23); arguments.whole("minute", 0..59)
+                    arguments["days"]?.let { days -> require(days is JsonArray && days.size in 1..7 && days.all { (it as? JsonPrimitive)?.intOrNull in 1..7 }) { "days 是 1（周一）到 7（周日）的整数列表。" } }
+                }
+                "calendar" -> {
+                    require(arguments.text("title").isNotBlank() && arguments.text("title").length <= 300) { "calendar 需要日程标题。" }
+                    val begin = DeviceTimes.parse(arguments.text("begin")) ?: throw IllegalArgumentException("begin 需要时间，例如 2026-11-16T09:30、2026-11-16T09:30+11:00 或 2026-11-16。")
+                    if (arguments.text("end").isNotBlank()) { val end = DeviceTimes.parse(arguments.text("end")) ?: throw IllegalArgumentException("end 的时间格式不对。"); require(end.millis >= begin.millis) { "end 不能早于 begin。" } }
+                }
                 "timer" -> arguments.whole("seconds", 1..86_400)
                 "dial" -> require(arguments.text("number").matches(Regex("[+0-9][0-9 ()*#-]{1,30}"))) { "dial 需要电话号码。" }
                 "sms" -> require(arguments.text("number").matches(Regex("[+0-9][0-9 ()-]{1,30}")) && arguments.text("text").isNotBlank()) { "sms 需要号码和正文。" }
@@ -122,6 +137,22 @@ object DeviceTools {
             require(arguments.text("node_id").isNotBlank()) { "输入需要 editable node_id。" }
             require(arguments["text"] is JsonPrimitive && arguments.getValue("text").jsonPrimitive.isString && arguments.text("text").length <= 4000) { "请输入不超过 4000 字符的 text。" }
         }
+    }
+}
+
+/**
+ * A time the model gives for a calendar entry, read as dsh-Go reads it: with an offset; else a local date
+ * and time in the phone's zone; else a date alone, which makes the entry all-day.
+ */
+object DeviceTimes {
+    class Time(val millis: Long, val dateOnly: Boolean)
+    fun parse(value: String, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Time? {
+        val text = value.trim().replace(' ', 'T')
+        if (text.isEmpty()) return null
+        runCatching { return Time(java.time.OffsetDateTime.parse(text).toInstant().toEpochMilli(), false) }
+        runCatching { return Time(java.time.LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli(), false) }
+        runCatching { return Time(java.time.LocalDate.parse(text).atStartOfDay(zone).toInstant().toEpochMilli(), true) }
+        return null
     }
 }
 

@@ -28,7 +28,24 @@ internal object DeviceIntents {
         val message = arguments.text("message")
         return when (arguments.text("kind")) {
             "alarm" -> listOf(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, int("hour")).putExtra(AlarmClock.EXTRA_MINUTES, int("minute"))
-                .apply { if (message.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, message) })
+                .apply {
+                    if (message.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, message)
+                    // 1 is Monday … 7 is Sunday; the clock app wants java.util.Calendar's day numbers (Sunday is 1).
+                    (arguments["days"] as? JsonArray)?.let { days -> putExtra(AlarmClock.EXTRA_DAYS, ArrayList(days.map { it.jsonPrimitive.int % 7 + 1 }.distinct().sorted())) }
+                })
+            "calendar" -> {
+                val begin = DeviceTimes.parse(arguments.text("begin"))!!
+                val allDay = (arguments["all_day"] as? JsonPrimitive)?.booleanOrNull ?: begin.dateOnly
+                val end = DeviceTimes.parse(arguments.text("end"))?.millis ?: (begin.millis + if (allDay) 86_400_000L else 3_600_000L)
+                // Opens the calendar app's new-event page with the fields filled in; the user saves it there.
+                listOf(Intent(Intent.ACTION_INSERT, android.provider.CalendarContract.Events.CONTENT_URI)
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin.millis).putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, end)
+                    .putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY, allDay).putExtra(android.provider.CalendarContract.Events.TITLE, arguments.text("title"))
+                    .apply {
+                        if (arguments.text("location").isNotBlank()) putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, arguments.text("location"))
+                        if (arguments.text("text").isNotBlank()) putExtra(android.provider.CalendarContract.Events.DESCRIPTION, arguments.text("text"))
+                    })
+            }
             "timer" -> listOf(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, int("seconds"))
                 .apply { if (message.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, message) })
             "dial" -> listOf(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", arguments.text("number"), null)))

@@ -36,6 +36,8 @@ export function validateCommonTool(name, args) {
     if (rule.type === 'string' && (typeof value !== 'string' || (rule.minLength && (!value.trim() || value.length < rule.minLength)) || value.length > rule.maxLength)) reject();
     if (rule.type === 'integer' && (!Number.isInteger(value) || value < rule.minimum || value > rule.maximum)) reject();
     if (rule.type === 'boolean' && typeof value !== 'boolean') reject();
+    if (rule.type === 'array' && (!Array.isArray(value) || value.length < 1 || value.length > rule.maxItems ||
+      value.some(item => !Number.isInteger(item) || item < rule.items.minimum || item > rule.items.maximum))) reject();
     if (rule.enum && !rule.enum.includes(value)) reject();
   }
   if (name === 'fetch_url' && !/^https?:\/\/[^\s/]+/iu.test(args.url)) reject();

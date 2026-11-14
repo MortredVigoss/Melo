@@ -14,6 +14,9 @@ const valid = args => evaluate({ version: 1, op: 'validateTool', name: 'phone_ac
 test('reading, waiting and handing a step to the user are not effects; moving the screen is', () => {
   for (const action of ['observe', 'list_apps', 'wait', 'collect', 'handoff', 'checkpoint', 'finish']) assert.equal(toolEffect('phone_action', { action }), 'read', action);
   for (const action of ['open_app', 'open_link', 'intent', 'tap', 'type_text', 'submit_input', 'swipe', 'scroll', 'back', 'home', 'recents', 'notifications']) assert.equal(toolEffect('phone_action', { action }), 'write', action);
+  // Posting a notification and writing the clipboard are effects; reading the clipboard is not.
+  assert.equal(toolEffect('phone_action', { action: 'notify', title: 'x' }), 'write'); assert.equal(toolEffect('phone_action', { action: 'clipboard', text: 'x' }), 'write');
+  assert.equal(toolEffect('phone_action', { action: 'clipboard', get: true }), 'read');
 });
 
 test('the canonical step accepts the new actions with their own arguments and nothing out of range', () => {
@@ -21,7 +24,7 @@ test('the canonical step accepts the new actions with their own arguments and no
   for (const args of [
     { action: 'observe', detail: true },
     { action: 'scroll', ...screen, direction: 'down' }, { action: 'scroll', ...screen, direction: 'left', node_id: 'n6' },
-    { action: 'collect', ...screen, node_id: 'n6', max_pages: 20, until: 'Row 25' },
+    { action: 'collect', ...screen, node_id: 'n6', max_pages: 30, until: 'Row 25' },
     { action: 'tap', ...screen, node_id: 'n3', long: true },
     { action: 'type_text', ...screen, node_id: 'n4', text: '咖啡', submit: true },
     { action: 'recents' }, { action: 'notifications' }, { action: 'home' },
@@ -29,12 +32,16 @@ test('the canonical step accepts the new actions with their own arguments and no
     { action: 'intent', kind: 'alarm', hour: 7, minute: 30, message: '起床' }, { action: 'intent', kind: 'timer', seconds: 300 },
     { action: 'intent', kind: 'navigate', destination: 'Home', mode: 'drive' }, { action: 'intent', kind: 'settings', page: 'wifi' },
     { action: 'intent', kind: 'sms', number: '0400000000', text: 'On my way' }, { action: 'intent', kind: 'share', text: 'hello', app_name: '微信' },
+    { action: 'intent', kind: 'alarm', hour: 6, minute: 45, days: [1, 2, 3, 4, 5] },
+    { action: 'intent', kind: 'calendar', title: '牙医', begin: '2026-11-20T15:00+11:00', end: '2026-11-20T16:00+11:00', location: 'Sydney', all_day: false },
+    { action: 'notify', title: '记得带伞', text: '明天有雨' }, { action: 'clipboard', text: 'hello' }, { action: 'clipboard', get: true },
   ]) assert.equal(valid(args), true, JSON.stringify(args));
   for (const args of [
     { action: 'shell', command: 'rm' }, { action: 'observe', detail: 'yes' }, { action: 'scroll', ...screen, direction: 'sideways' },
-    { action: 'collect', ...screen, node_id: 'n6', max_pages: 21 }, { action: 'tap', ...screen, node_id: 'n3', long: 'true' },
+    { action: 'collect', ...screen, node_id: 'n6', max_pages: 31 }, { action: 'tap', ...screen, node_id: 'n3', long: 'true' },
     { action: 'intent', kind: 'pay' }, { action: 'intent', kind: 'alarm', hour: 24, minute: 0 }, { action: 'intent', kind: 'timer', seconds: 0 },
     { action: 'intent', kind: 'navigate', destination: 'Home', mode: 'teleport' }, { action: 'handoff', reason: 'x'.repeat(301) },
+    { action: 'intent', kind: 'alarm', hour: 6, minute: 0, days: [0] }, { action: 'intent', kind: 'alarm', hour: 6, minute: 0, days: [8] }, { action: 'clipboard', get: 'yes' },
   ]) assert.equal(valid(args), false, JSON.stringify(args));
 });
 
@@ -58,7 +65,7 @@ test('after a content link is opened a scoped media task may look further or han
 test('the catalog still offers one phone_action, which a host presents as its phone tools', () => {
   const tool = evaluate({ version: 1, op: 'catalog', names: ['phone_action'] }).value[0];
   assert.equal(tool.name, 'phone_action'); assert.deepEqual(tool.parameters.required, ['action']);
-  for (const action of ['scroll', 'collect', 'intent', 'handoff', 'recents', 'notifications', 'open_link']) assert.ok(tool.parameters.properties.action.enum.includes(action), action);
+  for (const action of ['scroll', 'collect', 'intent', 'handoff', 'recents', 'notifications', 'open_link', 'notify', 'clipboard']) assert.ok(tool.parameters.properties.action.enum.includes(action), action);
   const policy = evaluate({ version: 1, op: 'phonePolicy' }).value;
   assert.ok(policy.includes('phone_finish')); assert.ok(policy.includes('phone_workflow')); assert.ok(!policy.includes('phone_action'));
 });

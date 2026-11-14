@@ -72,7 +72,8 @@ class PhoneStepsFlowTest {
         assertTrue(line(screen, "Hold me").contains(" button \"Hold me\""))
         // The row and the switch inside it read as one control with its state.
         assertTrue(line(screen, "Night mode"), line(screen, "Night mode").trim().matches(Regex("\\[\\d+] item \"Night mode\" unchecked")))
-        assertTrue(outline(screen).any { it.matches(Regex("list \\[\\d+] scrolls")) })
+        // A list says which ways it can still move: at the top of its rows only down.
+        assertTrue(outline(screen).joinToString("\n"), outline(screen).any { it.matches(Regex("list \\[\\d+] scrolls down")) })
         assertTrue(outline(screen).joinToString("\n"), line(screen, "Row 1").startsWith("  [")); assertFalse(rows(screen).contains(60))
         // Every element number the model can name is a node the host holds for this screen.
         val known = screen.data.getValue("nodes").jsonArray.map { it.jsonObject.text("node_id") }.toSet()
@@ -90,8 +91,9 @@ class PhoneStepsFlowTest {
         val down = step(service, first, "scroll", "direction" to "down")
         assertTrue(down.data.toString(), down.ok); assertEquals("applied", down.data.text("effect_state")); assertEquals(listId(first), down.data.text("scrolled_node_id"))
         assertTrue(rows(down).max() > last)
-        // A whole page of new rows is another page: nothing is singled out as new.
-        assertTrue(outline(down).joinToString("\n"), outline(down).none { it.trimStart().startsWith("+") })
+        // Only rows that were not there before may be singled out as new; a page that is mostly new marks none (dsh-Go's 60 % rule).
+        val before = rows(first).toSet()
+        assertTrue(outline(down).joinToString("\n"), outline(down).filter { it.trimStart().startsWith("+") }.all { line -> Regex("\"Row (\\d+)\"").find(line)?.groupValues?.get(1)?.toInt()?.let { it !in before } == true })
         val up = step(service, down, "scroll", "direction" to "up", "node_id" to listId(down))
         assertTrue(up.ok); assertTrue(rows(up).contains(1))
         val top = step(service, up, "scroll", "direction" to "up", "node_id" to listId(up))
@@ -142,6 +144,72 @@ class PhoneStepsFlowTest {
         val on = step(service, tapped, "tap", "node_id" to id(tapped, "Night mode"))
         assertTrue(line(on, "Night mode"), line(on, "Night mode").trim().endsWith("\"Night mode\" checked"))
         service.end()
+    }
+    /** 2026-11-15, after dsh-Go: what a step reports about itself and the screen it leaves. */
+    @Test fun aStepSaysWhenNothingChangedARefusalBringsTheNewScreenAndTypingIsReadBack() = runBlocking {
+        val service = DeviceAccess.service!!; service.begin(0, false)
+        val screen = service.execute(args("observe"))
+        // A card number never reaches the model, and a screen that shows one goes without pixels.
+        assertTrue(outline(screen).joinToString("\n"), outline(screen).any { "«银行卡 ****1111»" in it }); assertFalse(screen.data.toString().contains("4111 1111"))
+        // A button that does nothing: the step says so.
+        val idle = step(service, screen, "tap", "node_id" to id(screen, "Does nothing"))
+        assertTrue(idle.data.toString(), idle.ok); assertEquals(true, idle.data["unchanged"]?.jsonPrimitive?.booleanOrNull)
+        assertTrue(idle.data.text("hint").contains("Nothing visible changed"))
+        // A step on a screen that is no longer the latest is refused, and the refusal brings the screen as it is now.
+        val tapped = step(service, idle, "tap", "node_id" to id(idle, "Hold me"))
+        assertTrue(tapped.ok); assertNull(tapped.data["unchanged"]); line(tapped, "Tapped")
+        val refused = step(service, idle, "tap", "node_id" to id(idle, "Hold me"))
+        assertFalse(refused.ok); assertEquals("stale_screen", refused.data.text("code")); assertEquals("not_started", refused.data.text("effect_state"))
+        assertEquals(true, refused.data["fresh_screen"]?.jsonPrimitive?.booleanOrNull); assertNotEquals(tapped.data.text("screen_id"), refused.data.text("screen_id"))
+        assertTrue(DeviceModelText.render(refused.data).contains("\nScreen:\n")); line(refused, "Tapped")
+        // The new screen can be acted on at once.
+        val again = step(service, refused, "tap", "node_id" to id(refused, "Hold me"))
+        assertTrue(again.data.toString(), again.ok)
+        // What was typed is read back from the field.
+        val typed = step(service, again, "type_text", "node_id" to id(again, "Search rows"), "text" to "Row 7")
+        assertTrue(typed.data.toString(), typed.ok); assertEquals("matches", typed.data.text("readback"))
+        service.end()
+    }
+    @Test fun aScreenshotCarriesTheElementNumbersAndAScreenWithACardNumberHasNone() = runBlocking {
+        val service = DeviceAccess.service!!; service.begin(0, true)
+        val shot = service.execute(args("observe", "include_screenshot" to true))
+        assertTrue(shot.data.toString(), shot.ok)
+        // The fixture shows a card number, so no pixels are attached and the receipt says why.
+        assertNull(shot.jpeg); assertEquals(false, shot.data["screenshot_available"]?.jsonPrimitive?.booleanOrNull)
+        assertTrue(shot.data.text("screenshot_error").contains("银行卡"))
+        // Settings has none: its screenshot comes with the note that the numbers are drawn on it.
+        val settings = service.execute(args("intent", "kind" to "settings", "page" to "home"))
+        val pixels = service.execute(args("observe", "include_screenshot" to true))
+        assertTrue(pixels.data.toString(), pixels.ok && pixels.jpeg != null); assertEquals("com.android.settings", pixels.data.text("package_name"))
+        assertTrue(pixels.data.text("image_marks").contains("number"))
+        val bitmap = android.util.Base64.decode(pixels.jpeg, android.util.Base64.NO_WRAP).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+        assertEquals(pixels.data.getValue("image_width").jsonPrimitive.int, bitmap.width)
+        // The frame colour of the marks is in the image.
+        var framed = 0
+        for (x in 0 until bitmap.width step 2) for (y in 0 until bitmap.height step 2) { val c = bitmap.getPixel(x, y); if (android.graphics.Color.blue(c) > 180 && android.graphics.Color.red(c) < 80 && android.graphics.Color.green(c) in 70..150) framed++ }
+        assertTrue("framed pixels: $framed", framed > 50)
+        assertTrue(settings.ok); service.execute(args("home")); service.end()
+    }
+    @Test fun aNotificationAndTheClipboardWorkBesideTheScreenAndACalendarEntryOpensFilledIn() = runBlocking {
+        shell("pm grant com.melo.android android.permission.POST_NOTIFICATIONS")
+        val service = DeviceAccess.service!!; service.begin(0, false)
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        val posted = service.execute(args("notify", "title" to "记得带伞", "text" to "明天有雨"))
+        assertTrue(posted.data.toString(), posted.ok); assertNull("no screen of its own", posted.data["screen_id"])
+        val shown = manager.activeNotifications.single { it.tag == "phone-notify" }
+        assertEquals("记得带伞", shown.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
+        // The fixture is Melo's own screen, so the clipboard can be read back.
+        assertTrue(service.execute(args("clipboard", "text" to "Melo 20261115")).ok)
+        assertEquals("Melo 20261115", service.execute(args("clipboard", "get" to true)).data.text("clipboard"))
+        // A calendar entry opens the calendar app's new-event page; nothing is saved by Melo.
+        val entry = service.execute(buildJsonObject { put("action", "intent"); put("kind", "calendar"); put("title", "牙医 20261115"); put("begin", "2026-11-20T15:00") })
+        assertTrue(entry.data.toString(), entry.ok); assertEquals("applied", entry.data.text("effect_state"))
+        // On this Emulator the calendar app first asks for a Google account (Play services in front); the result says that the
+        // app that takes the request is not the one showing, and sends nothing again.
+        val front = entry.data.text("package_name")
+        assertTrue(entry.data.toString(), front.contains("calendar") || entry.data.text("hint").contains("com.google.android.calendar"))
+        assertNotEquals("com.melo.android", front)
+        manager.cancelAll(); service.execute(args("home")); service.end()
     }
     @Test fun aSettingsPageOpensByRequestAndHomeNeedsNoScreen() = runBlocking {
         val service = DeviceAccess.service!!; service.begin(0, false)

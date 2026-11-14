@@ -226,7 +226,9 @@ class DeviceAgentTest {
             delay(700)
             val tap = service.execute(buildJsonObject { put("action", "tap"); put("screen_id", screen.data.text("screen_id")); put("x", 10); put("y", 10) })
             assertFalse("Coordinate tap must reject changed content", tap.ok)
-            val home = service.execute(buildJsonObject { put("action", "home"); put("screen_id", screen.data.text("screen_id")) })
+            // 2026-11-15 (dsh-Go PhoneCore.stale): the refusal brings the screen as it is now, and only that one is current.
+            assertEquals(true, tap.data["fresh_screen"]?.jsonPrimitive?.booleanOrNull); assertNotEquals(screen.data.text("screen_id"), tap.data.text("screen_id"))
+            val home = service.execute(buildJsonObject { put("action", "home"); put("screen_id", tap.data.text("screen_id")) })
             assertTrue(home.data.toString(), home.ok)
             assertNotEquals("com.melo.android", home.data.text("package_name"))
             service.end()

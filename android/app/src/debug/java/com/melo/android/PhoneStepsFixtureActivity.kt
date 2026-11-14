@@ -40,7 +40,11 @@ class PhoneStepsFixtureActivity : Activity() {
             adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, (1..60).map { "Row $it" })
             setOnItemClickListener { _, _, position, _ -> status.text = "Opened Row ${position + 1}" }
         }
-        column.addView(status); column.addView(search); column.addView(hold); column.addView(row); column.addView(code)
+        val idle = Button(this).apply { text = "Does nothing"; isAllCaps = false; setOnClickListener { } }
+        val send = Button(this).apply { text = "Send now"; isAllCaps = false; setOnClickListener { status.text = "Sent" } }
+        val pair = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(idle); addView(send) }
+        val card = TextView(this).apply { text = "Card 4111 1111 1111 1111"; textSize = 14f }
+        column.addView(status); column.addView(search); column.addView(hold); column.addView(row); column.addView(code); column.addView(pair); column.addView(card)
         column.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(column)
     }

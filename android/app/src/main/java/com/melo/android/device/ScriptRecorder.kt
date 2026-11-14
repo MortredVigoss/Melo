@@ -35,6 +35,8 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
                 "intent" -> error("系统请求由处理它的 App 决定后续页面，不能作为固定步骤重放。")
                 "handoff" -> error("这次任务有一步由用户亲自完成，不能无人重放。")
                 "recents", "notifications" -> error("系统界面按键没有可校验的目标页面，未缓存。")
+                "notify" -> error("这次任务发了通知，通知内容属于这一次，不能作为固定步骤重放。")
+                "clipboard" -> if (arguments["get"]?.jsonPrimitive?.booleanOrNull != true) error("这次任务写了剪贴板，内容属于这一次，不能作为固定步骤重放。")
                 // Reading a list leaves no step to replay, but the list no longer rests where a script would find it.
                 "collect" -> if (result.data.text("effect_state") == "applied") error("读取长列表时滚动了页面，后续步骤的位置无法重放。")
                 "scroll" -> if (result.data["scrolled"] != JsonPrimitive(false)) {

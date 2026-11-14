@@ -168,7 +168,9 @@ class DeviceTaskLoop(
             if (action == "open_app" && launches.count(call.arguments) >= 2) history += message("You have already requested this same app twice. Do not open it again without a meaningful navigation step. Inspect the returned package_name, window_title and related_windows. A foldable app can show a main navigation pane and a different detail pane simultaneously; use phone_screen with window_id for a related pane. If the requested visible goal is already satisfied, call phone_finish with evidence now. Otherwise navigate toward the remaining goal or finish blocked; repeatedly launching is not progress.")
             previous = result
             if (result.data.text("code") == "user_declined") return DeviceOutcome("needs_user", error = "本步操作未获允许；已停止，未自动重试。")
-            if (result.data.text("screen_id").isNotBlank() && result.ok) latestScreen = result
+            // A refused step comes back with the screen as it is now; that screen is the latest one either way.
+            if (result.data.text("screen_id").isNotBlank() && (result.ok || result.data["fresh_screen"] == JsonPrimitive(true)))
+                latestScreen = if (result.ok) result else DeviceToolResult(JsonObject(result.data + ("ok" to JsonPrimitive(true))), result.jpeg)
             if (core?.active == false) return DeviceOutcome("blocked", error = "共享 Agent 已停止（${core.reason}）。已有步骤保留。")
             if (action == "finish" && result.ok) return DeviceOutcome(call.arguments.text("outcome"), call.arguments.text("summary"), verification = result.data.text("verification").ifBlank { null })
             if (action != "checkpoint") core?.observeDevice(action, result.ok, DeviceProgress.fingerprint(result))

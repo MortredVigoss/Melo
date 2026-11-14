@@ -58,13 +58,15 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private var imageHeight = 0
     private val nodes = mutableMapOf<String, AccessibilityNodeInfo>()
     private val targets = mutableMapOf<String, DeviceTarget>()
-    private var overlay: Button? = null
-    private var overlayManager: WindowManager? = null
-    private var confirmationButton: Button? = null
+    // What the user sees while Melo works another app: status, pause, stop, and the cards that ask.
+    private var board: PhoneOverlay? = null
     private var sessionApps: AppCatalog? = null
     private var lastLaunchTarget = ""
     private var lastMediaUrl = ""
     private var observedPackage = ""
+    // The page in front is a permission, security or install surface: read it, never act on it.
+    private var observedReadOnly = false
+    private var keyboardShown = false
     // The elements of the previous screen of the same app, so that the next outline can mark what is new.
     private var outlinePackage = ""
     private var outlineKeys: Set<String>? = null
@@ -119,6 +121,44 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         unregisterReceiver(screenOff)
         super.onDestroy()
     }
+    private var notifications = 4100
+    /** A notification the model posts (dsh-Go's notify): its own channel, title up to 100 and text up to 2000 characters; tapping it opens Melo. */
+    private fun notify(arguments: JsonObject): DeviceToolResult {
+        val manager = getSystemService(android.app.NotificationManager::class.java)
+        manager.createNotificationChannel(android.app.NotificationChannel("phone-notify", "手机任务通知", android.app.NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Melo 操作手机时给你发的提醒" })
+        if (!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled() || manager.getNotificationChannel("phone-notify")?.importance == android.app.NotificationManager.IMPORTANCE_NONE)
+            return DeviceToolResult.error("Melo 的通知被关掉了，发不出通知；请用户在系统设置里打开 Melo 的通知。", "notifications_off")
+        val title = arguments.text("title").take(100); val body = arguments.text("text").take(2000)
+        val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, com.melo.android.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        manager.notify("phone-notify", notifications++, android.app.Notification.Builder(this, "phone-notify").setSmallIcon(com.melo.android.R.drawable.ic_melo)
+            .setContentTitle(title).setContentText(body.take(500)).setStyle(android.app.Notification.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true).build())
+        return DeviceToolResult(buildJsonObject { put("ok", true); put("action", "notify"); put("effect_state", "applied"); put("notified", title.take(30)) })
+    }
+    /** Writes the clipboard (up to what a call may carry), or reads it (up to 20 000 characters); Android lets only the app in front read it. */
+    private fun clipboard(arguments: JsonObject): DeviceToolResult {
+        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+        if (arguments["get"]?.jsonPrimitive?.booleanOrNull == true) {
+            val held = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            if (held.isEmpty()) return if ((application as MeloApplication).visible) DeviceToolResult(buildJsonObject { put("ok", true); put("action", "clipboard"); put("effect_state", "read"); put("clipboard", ""); put("hint", "The clipboard is empty.") })
+                else DeviceToolResult.error("读不到剪贴板：系统只允许前台的 App 读取，Melo 现在不在前台。", "clipboard_unreadable")
+            val cut = if (held.length > 20_000) (if (held[19_999].isHighSurrogate()) 19_999 else 20_000) else held.length
+            return DeviceToolResult(buildJsonObject {
+                put("ok", true); put("action", "clipboard"); put("effect_state", "read"); put("clipboard", ScreenMask.mask(held.take(cut)))
+                if (cut < held.length) put("hint", "Only the first $cut of ${held.length} characters are shown.")
+            })
+        }
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Melo", arguments.text("text")))
+        return DeviceToolResult(buildJsonObject { put("ok", true); put("action", "clipboard"); put("effect_state", "applied"); put("clipboard_set", arguments.text("text").length) })
+    }
+    /** A short notice over the app in front after a reply ended there; tapping it opens [chatId] in Melo. */
+    fun notice(title: String, body: String, chatId: String) {
+        val display = getSystemService(DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return
+        val context = createDisplayContext(display)
+        PhoneOverlay.notice(context, context.getSystemService(WindowManager::class.java), title, body) {
+            runCatching { startActivity(Intent(this, com.melo.android.MainActivity::class.java).putExtra("melo_chat_id", chatId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+        }
+    }
     fun displays(): List<Pair<Int, String>> = getSystemService(DisplayManager::class.java).displays.map { it.displayId to "Display ${it.displayId} · ${it.name}" }
     private fun layoutKey(displayId: Int): String? {
         val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return null
@@ -144,24 +184,12 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: error("所选 Display 已断开。")
         selectedDisplay = displayId; this@MeloAccessibilityService.screenshots = screenshots
         val displayContext = createDisplayContext(display)
-        val wm = displayContext.getSystemService(WindowManager::class.java)
-        val stop = Button(displayContext).apply {
-            text = "停止 Melo"; contentDescription = "停止手机助手"; isAllCaps = false
-            setTextColor(Color.WHITE); setBackgroundColor(Color.rgb(70, 53, 28))
-            setOnClickListener { (application as MeloApplication).deviceAgent.cancel() }
-        }
-        val params = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.TOP or Gravity.END; x = 8; y = (80 * resources.displayMetrics.density).toInt()
-            title = "Melo device assistant stop"
-        }
-        wm.addView(stop, params); overlayManager = wm; overlay = stop
+        board = PhoneOverlay(displayContext, displayContext.getSystemService(WindowManager::class.java)) { (application as MeloApplication).deviceAgent.cancel() }.also { it.show() }
         sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; outlinePackage = ""; outlineKeys = null; authorized = true; mediaState.clear(); runCatching { mediaState.select(identity(activeWindow()).packageName) }; invalidateObservation()
     }
     override fun end() {
         authorized = false; mediaState.clear(); sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; outlinePackage = ""; outlineKeys = null; invalidateObservation()
-        confirmationButton?.let { runCatching { overlayManager?.removeView(it) } }; confirmationButton = null
-        overlay?.let { runCatching { overlayManager?.removeView(it) } }; overlay = null; overlayManager = null
+        board?.close(); board = null
     }
     override fun configureScreenshots(enabled: Boolean) { checkSession(); screenshots = enabled; invalidateObservation() }
     private fun invalidateObservation() {
@@ -216,7 +244,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         }.minByOrNull { (_, target) -> val b = target.bounds; (b[2] - b[0]).toLong() * (b[3] - b[1]) }
         if (treeTarget != null && runCatching { freshNode(JsonObject(arguments + ("node_id" to JsonPrimitive(treeTarget.key)))) }.isSuccess) return
         val original = observedJpeg ?: throw DeviceExecutionException("stale_screen", "窗口持续变化且缺少截图，无法核对坐标目标。")
-        val current = try { screenshot(windowId) } catch (e: CancellationException) { throw e } catch (_: Exception) { throw DeviceExecutionException("stale_screen", "无法取得当前目标区域截图，请重新观察。") }
+        val current = try { screenshot(windowId).first } catch (e: CancellationException) { throw e } catch (_: Exception) { throw DeviceExecutionException("stale_screen", "无法取得当前目标区域截图，请重新观察。") }
         checkSession(); requireFresh(arguments, false)
         val same = withContext(Dispatchers.Default) {
             fun patch(encoded: String): IntArray? {
@@ -282,19 +310,15 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         return coroutineScope {
             val reply = async(start = CoroutineStart.UNDISPATCHED) { agent.requestApproval(actionDescription) }
             val pending = agent.runtime.value.approval ?: error("确认请求无法创建。")
-            val button = Button(overlay!!.context).apply {
-                text = "允许本步${pending.action}"; isAllCaps = false; maxLines = 2
-                setOnClickListener { agent.confirmApproval(pending.id, true) }
+            // Answered on the card over the app in front, or in Melo; 30 s without an answer is a no.
+            val card = launch {
+                when (board?.ask("Melo 需要你确认", "$actionDescription？\n30 秒内不选就算拒绝。", listOf("停止", "拒绝", "允许"), 30_000)) {
+                    2 -> agent.confirmApproval(pending.id, true)
+                    0 -> { agent.confirmApproval(pending.id, false); agent.cancel() }
+                    else -> agent.confirmApproval(pending.id, false)
+                }
             }
-            val manager = overlayManager!!
-            confirmationButton = button
-            try {
-                manager.addView(button, WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply {
-                    gravity = Gravity.TOP or Gravity.END; x = 8; y = (140 * resources.displayMetrics.density).toInt(); title = "Melo action confirmation"
-                })
-                reply.await()
-            } finally { runCatching { manager.removeView(button) }; if (confirmationButton === button) confirmationButton = null; reply.cancel() }
+            try { reply.await() } finally { card.cancel(); reply.cancel() }
         }
     }
     private fun coordinateCommitTarget(arguments: JsonObject): AccessibilityNodeInfo? {
@@ -342,6 +366,30 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         if (sideways || direction !in setOf("down", "up")) return null
         return (if (direction == "down") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD).takeIf { it in offered }
     }
+    /** Which ways a list says it can move now, as dsh-Go reads its scroll actions: "down", "up/down", "left/right"… */
+    private fun scrollWays(node: AccessibilityNodeInfo): String {
+        val offered = node.actionList.map { it.id }.toSet()
+        fun has(action: AccessibilityNodeInfo.AccessibilityAction) = action.id in offered
+        val sideways = has(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT) || has(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT) ||
+            node.className?.toString().orEmpty().let { "HorizontalScrollView" in it || "ViewPager" in it }
+        val forward = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in offered; val backward = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in offered
+        val ways = listOfNotNull(
+            "up".takeIf { has(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP) || backward && !sideways },
+            "down".takeIf { has(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN) || forward && !sideways },
+            "left".takeIf { has(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT) || backward && sideways },
+            "right".takeIf { has(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT) || forward && sideways })
+        return ways.joinToString("/")
+    }
+    /** Until the observed window has had no content event for [quietMs], waiting at most [firstMs] for the first one and [maxMs] in all. */
+    private suspend fun settle(firstMs: Long = 1200, quietMs: Long = 350, maxMs: Long = 3000) {
+        val start = SystemClock.elapsedRealtime(); val first = generation
+        while (generation == first && SystemClock.elapsedRealtime() - start < firstMs) delay(50)
+        var seen = generation; var quiet = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - start < maxMs) {
+            delay(50)
+            if (generation != seen) { seen = generation; quiet = SystemClock.elapsedRealtime() } else if (SystemClock.elapsedRealtime() - quiet >= quietMs) return
+        }
+    }
     /** Whether a list tells the system which ways it can scroll. One that does and offers no action for a direction is at its end there. */
     private fun reportsScrolling(node: AccessibilityNodeInfo): Boolean = node.actionList.any { it.id in setOf(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD,
         AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id, AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id,
@@ -376,36 +424,50 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         val agent = (application as MeloApplication).deviceAgent
         val clean = reason.filterNot(Char::isISOControl).take(120)
         return coroutineScope {
-            val reply = async(start = CoroutineStart.UNDISPATCHED) { agent.requestHandoff(clean) }
+            val reply = async(start = CoroutineStart.UNDISPATCHED) { agent.requestHandoff(clean, HANDOFF_MS) }
             val pending = agent.runtime.value.approval ?: error("交接请求无法创建。")
-            val button = Button(overlay!!.context).apply {
-                text = "我已完成，继续\n$clean"; isAllCaps = false; maxLines = 3
-                setOnClickListener { agent.confirmApproval(pending.id, true) }
+            val card = launch {
+                when (board?.ask("交给你操作", "$clean\n做完后点「继续」，Melo 接着做。", listOf("停止", "继续"), HANDOFF_MS)) {
+                    1 -> agent.confirmApproval(pending.id, true)
+                    0 -> agent.confirmApproval(pending.id, false)
+                    else -> Unit
+                }
             }
-            val manager = overlayManager!!
-            confirmationButton = button
-            try {
-                manager.addView(button, WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply {
-                    gravity = Gravity.TOP or Gravity.END; x = 8; y = (140 * resources.displayMetrics.density).toInt(); title = "Melo handoff"
-                })
-                reply.await()
-            } finally { runCatching { manager.removeView(button) }; if (confirmationButton === button) confirmationButton = null; reply.cancel() }
+            try { reply.await() } finally { card.cancel(); reply.cancel() }
         }
     }
     override suspend fun execute(arguments: JsonObject): DeviceToolResult = withContext(Dispatchers.Main.immediate) {
+        val action = arguments.text("action")
+        val label = targets[arguments.text("node_id")]?.let { it.text.ifBlank { it.description } }
+        val shown = board
+        if (shown != null) {
+            shown.awaitTypingIdle()
+            if (!shown.awaitRunning()) return@withContext DeviceToolResult.error("任务被暂停，10 分钟内没有继续；这一步没有执行。", "paused")
+            shown.status(PhoneOverlay.describe(action, arguments, label))
+        }
+        val result = perform(arguments)
+        if (shown != null && action !in setOf("observe", "wait")) shown.step(PhoneOverlay.describe(action, arguments, label) + if (result.ok) "" else " · 没有成功")
+        // What the user typed on the card reaches the model with this result, once.
+        val said = shown?.drainSaid().orEmpty()
+        if (said.isEmpty()) result else DeviceToolResult(JsonObject(result.data + ("user_said" to JsonArray(said.map(::JsonPrimitive)))), result.jpeg)
+    }
+    private suspend fun perform(arguments: JsonObject): DeviceToolResult = withContext(Dispatchers.Main.immediate) {
         var applied = false
         try {
             checkSession(); DeviceTools.validate(arguments)
             val action = arguments.text("action")
             var launchTarget: String? = null
             var launchDispatched = false
+            var intentFrom = ""; var intentHandler: String? = null; var intentAt = 0L
             var openedLink: JsonObject? = null
             // What this action adds to the receipt beside the fresh screen.
             val notes = mutableMapOf<String, JsonElement>()
             val keysBefore = outlineKeys
+            val packageBefore = observedPackage; val keyboardBefore = keyboardShown
             require(action != "finish") { "finish 由任务循环校验，不能直接操作设备。" }
             if (action == "list_apps") return@withContext DeviceToolResult(catalog().page(arguments.text("query"), number(arguments, "offset", 0), number(arguments, "limit", AppCatalog.DEFAULT_PAGE_SIZE)))
+            if (action == "notify") return@withContext notify(arguments)
+            if (action == "clipboard") return@withContext clipboard(arguments)
             // Home never targets content. Melo's own progress updates must not
             // prevent leaving its window; keep screen identity/age/window checks.
             val contentSensitive = action == "swipe"
@@ -413,7 +475,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             val untargeted = action in setOf("home", "recents", "notifications") && arguments.text("screen_id").isBlank()
             if (action == "tap" && arguments.text("node_id").isBlank()) requireCoordinateFresh(arguments)
             else if (!untargeted && action !in setOf("observe", "open_app", "open_link", "wait", "intent", "handoff")) requireFresh(arguments, contentSensitive)
-            if (action in setOf("tap", "type_text", "submit_input", "swipe", "scroll", "collect") && DeviceSafetyPolicy.readOnly(observedPackage))
+            if (action in setOf("tap", "type_text", "submit_input", "swipe", "scroll", "collect") && observedReadOnly)
                 return@withContext DeviceToolResult.error(DeviceSafetyPolicy.READ_ONLY, "protected_surface")
             when (action) {
                 "open_link" -> {
@@ -471,8 +533,14 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         request = JsonObject(arguments + ("package_name" to JsonPrimitive(matches.single().packageName)))
                     }
                     val options = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = selectedDisplay }
+                    intentFrom = runCatching { identity(activeWindow()).packageName }.getOrDefault("")
                     val started = DeviceIntents.build(request).any { intent ->
-                        try { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options.toBundle()); true }
+                        try {
+                            // The app the system routes it to; none when the system asks the user to choose.
+                            intentHandler = packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName?.takeUnless { it == "android" }
+                            intentHandler?.let { if (DeviceSafetyPolicy.protectedApp(it)) throw DeviceExecutionException("protected_app", DeviceSafetyPolicy.PROTECTED_APP) }
+                            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options.toBundle()); intentAt = SystemClock.elapsedRealtime(); true
+                        }
                         catch (_: android.content.ActivityNotFoundException) { false }
                         catch (_: SecurityException) { false }
                     }
@@ -494,10 +562,16 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         var node = freshNode(arguments)
                         if (!confirm(arguments, node)) return@withContext DeviceToolResult.error("本步操作未获允许，已停止。", "user_declined")
                         checkSession(); requireFresh(arguments, false); node = freshNode(arguments)
-                        if (!node.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK)) {
-                            val rect = Rect().also(node::getBoundsInScreen)
-                            require(rect.intersect(bounds)) { "节点不在当前窗口内。" }; gesture(rect.exactCenterX(), rect.exactCenterY(), duration = press, verify = { checkSession(); requireFresh(arguments, false); freshNode(arguments) })
-                        }
+                        // As dsh-Go's Actuator does: a node that takes the click gets it, and a refusal is reported,
+                        // not followed by a second tap by gesture; a text inside a tappable row gives the click to
+                        // that row; only what neither offers is tapped by a gesture at its centre.
+                        val click = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
+                        fun takes(candidate: AccessibilityNodeInfo) = candidate.isEnabled && if (long) candidate.isLongClickable else candidate.isClickable
+                        val rect = Rect().also(node::getBoundsInScreen)
+                        val row = if (takes(node)) node else generateSequence(node.parent) { it.parent }.take(4)
+                            .firstOrNull { takes(it) && Rect().also(it::getBoundsInScreen).contains(rect.centerX(), rect.centerY()) }
+                        if (row != null) { InjectGuard.mark(0); if (!row.performAction(click)) notes["confirmed"] = JsonPrimitive(false) }
+                        else { require(rect.intersect(bounds)) { "节点不在当前窗口内。" }; gesture(rect.exactCenterX(), rect.exactCenterY(), duration = press, verify = { checkSession(); requireFresh(arguments, false); freshNode(arguments) }) }
                     } else {
                         // Validate coordinates before asking; approval never bypasses freshness.
                         point(arguments, "x", "y")
@@ -514,7 +588,17 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     if (!node.isFocused && node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) { delay(200); node.refresh() }
                     if (!node.isFocused) return@withContext DeviceToolResult.error("输入框没有 Focus，未修改文字。请先 tap 此输入框并使用返回的新 screen_id 和 node_id。", "input_not_focused")
                     require(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, arguments.text("text")) })) { "此 App 不支持节点输入。" }
-                    if (arguments["submit"]?.jsonPrimitive?.booleanOrNull == true) {
+                    val wanted = arguments.text("text")
+                    var held = ""
+                    for (attempt in 0 until 15) {
+                        if (node.refresh()) held = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
+                        if (held == wanted) break
+                        delay(100)
+                    }
+                    val readBack = held == wanted
+                    notes["readback"] = JsonPrimitive(if (readBack) "matches" else ScreenMask.mask(held).take(40))
+                    if (!readBack) { applied = true; notes["hint"] = JsonPrimitive("The field does not read back what was typed; it holds the readback text now. Nothing was retried or submitted: look at the screen before going on.") }
+                    if (readBack && arguments["submit"]?.jsonPrimitive?.booleanOrNull == true) {
                         // The text is in from here on: whatever follows must not read as "nothing happened".
                         applied = true
                         delay(200)
@@ -556,27 +640,46 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 "collect" -> {
                     val list = freshNode(arguments)
                     require(list.isScrollable) { "该节点不是可滚动列表。" }
-                    val limit = number(arguments, "max_pages", 6).coerceIn(1, 20)
+                    val limit = number(arguments, "max_pages", 10).coerceIn(1, 30)
                     val until = arguments.text("until")
-                    val items = linkedSetOf<String>()
-                    var pages = 0; var chars = 0; var end = false; var found = false
+                    val horizontal = scrollWays(list).let { "left" in it || "right" in it } && !scrollWays(list).let { "down" in it || "up" in it }
+                    val items = mutableListOf<String>()
+                    var pages = 0; var chars = 0; var empty = 0; var stopped = ""
+                    val deadline = SystemClock.elapsedRealtime() + 100_000
                     while (true) {
                         currentCoroutineContext().ensureActive(); checkSession()
                         pages++
                         var added = 0
-                        for (row in rows(list)) if (chars < 12_000 && items.size < 300 && items.add(row)) { added++; chars += row.length }
-                        if (until.isNotBlank() && items.any { until in it }) { found = true; break }
-                        if (pages > 1 && added == 0) { end = true; break }
-                        if (pages >= limit || chars >= 12_000 || items.size >= 300) break
-                        val forward = scrollAction(list, "down")
-                        if (forward == null) { end = reportsScrolling(list); break }
-                        if (!list.performAction(forward)) { end = true; break }
+                        // A row cut at the edge of the list reads as some of its parts; on the next page it comes back whole and
+                        // replaces the cut one in place. Parts, not substrings: "Row 1" is not a cut "Row 10".
+                        for (row in rows(list).map(ScreenMask::mask)) {
+                            if (chars >= 12_000 || items.size >= 300) break
+                            val parts = row.split(" · ").toSet()
+                            fun cutOf(longer: String, shorter: Set<String>) = longer.split(" · ").toSet().let { whole -> whole.size > shorter.size && whole.containsAll(shorter) }
+                            if (row in items || items.any { cutOf(it, parts) }) continue
+                            val cut = items.indexOfFirst { cutOf(row, it.split(" · ").toSet()) }
+                            if (cut >= 0) { chars += row.length - items[cut].length; items[cut] = row } else { items += row; chars += row.length; added++ }
+                        }
+                        empty = if (added == 0) empty + 1 else 0
+                        when {
+                            until.isNotBlank() && items.any { it.contains(until, ignoreCase = true) } -> stopped = "found"
+                            chars >= 12_000 || items.size >= 300 -> stopped = "too_much"
+                            empty >= 2 -> stopped = "no_more"
+                            pages >= limit -> stopped = "page_limit"
+                            SystemClock.elapsedRealtime() > deadline -> stopped = "timeout"
+                        }
+                        if (stopped.isNotEmpty()) break
+                        val forward = scrollAction(list, if (horizontal) "right" else "down")
+                        if (forward == null) { stopped = if (reportsScrolling(list)) "no_more" else "scroll_refused"; break }
+                        if (!list.performAction(forward)) { stopped = "no_more"; break }
                         applied = true
-                        delay(500)
-                        if (!list.refresh()) break
+                        // A list that loads its rows as they come gets longer to answer after a page that brought none.
+                        settle(); if (empty > 0) delay(800)
+                        if (!list.refresh()) { stopped = "list_gone"; break }
                     }
-                    notes["items"] = JsonArray(items.map(::JsonPrimitive)); notes["pages"] = JsonPrimitive(pages); notes["reached_end"] = JsonPrimitive(end)
-                    if (until.isNotBlank()) notes["until_found"] = JsonPrimitive(found)
+                    notes["items"] = JsonArray(items.map(::JsonPrimitive)); notes["pages"] = JsonPrimitive(pages); notes["stopped"] = JsonPrimitive(stopped)
+                    notes["reached_end"] = JsonPrimitive(stopped == "no_more")
+                    if (until.isNotBlank()) notes["until_found"] = JsonPrimitive(stopped == "found")
                     notes["hint"] = JsonPrimitive("items are the rows read while scrolling, in order, without repeats. The list now rests where reading stopped; the returned screen shows that position.")
                 }
                 "back", "home", "recents", "notifications" -> {
@@ -594,11 +697,18 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             }
             if (action in setOf("tap", "type_text", "submit_input", "swipe", "scroll", "collect", "back", "home", "recents", "notifications")) lastLaunchTarget = ""
             if (action != "observe") { invalidateObservation(); delay(650); checkSession() }
-            // Which app takes a system request is the system's choice, so there is no package to wait for:
-            // wait until an app window is in front. Read at once, the screen was the status bar alone.
-            if (action == "intent") for (attempt in 0 until 20) {
-                if (readableWindows().firstOrNull()?.type == AccessibilityWindowInfo.TYPE_APPLICATION) break
-                delay(150); checkSession()
+            // A request goes to the app the system picked, or to a chooser. Wait for that app, or for any other
+            // app than the one in front before, and let it settle as dsh-Go does (1.2 s after the launch). Read at
+            // once, the screen was the status bar, or the app that sent the request (Melo itself).
+            if (action == "intent") {
+                for (attempt in 0 until 20) {
+                    val front = readableWindows().firstOrNull()
+                    val name = front?.root?.packageName?.toString().orEmpty()
+                    if (front?.type == AccessibilityWindowInfo.TYPE_APPLICATION && name.isNotBlank() && (intentHandler?.let { name == it } ?: (name != intentFrom))) break
+                    delay(150); checkSession()
+                }
+                (1200 - (SystemClock.elapsedRealtime() - intentAt)).takeIf { it > 0 }?.let { delay(it) }
+                checkSession()
             }
             if (launchTarget != null) {
                 var foreground = DeviceForegroundWindow("")
@@ -618,6 +728,18 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             if (launchTarget != null && observation.data.text("package_name") != launchTarget) return@withContext effectFailure(
                 "启动后窗口发生变化，当前为 ${observation.data.text("package_name")}，未取得目标 $launchTarget 的窗口。已停止，不会操作替代窗口。", "foreground_window_unavailable", applied)
             if (action == "scroll" && (notes["scrolled"] == JsonPrimitive(false) || keysBefore != null && keysBefore == outlineKeys)) notes["hint"] = JsonPrimitive("Nothing new came into view: this is the end of the list in that direction.")
+            if (action == "intent" && intentHandler != null && observation.data.text("package_name") != intentHandler)
+                notes["hint"] = JsonPrimitive("The read after the request does not show $intentHandler in front. The request is not sent again: look at the screen.")
+            // After a step, what changed (dsh-Go ScreenVerdict): the same app showing the same elements means nothing visible happened.
+            if (action in setOf("tap", "type_text", "submit_input", "swipe", "back", "home", "recents", "notifications")) {
+                if (keyboardBefore != keyboardShown) notes["keyboard_change"] = JsonPrimitive(if (keyboardShown) "opened" else "closed")
+                else if (observation.data.text("package_name") == packageBefore && keysBefore != null && keysBefore == outlineKeys) {
+                    notes["unchanged"] = JsonPrimitive(true)
+                    if ("hint" !in notes) notes["hint"] = JsonPrimitive(if (notes["confirmed"] == JsonPrimitive(false))
+                        "The system did not confirm this step and nothing visible changed. Look at the screen; do not repeat the step automatically."
+                        else "Nothing visible changed after this step. Look at the screen before going on; do not repeat the step blindly.")
+                }
+            }
             DeviceToolResult(buildJsonObject {
                 observation.data.forEach { (key, value) -> put(key, value) }; put("ok", true); put("action", action)
                 put("effect_state", if (applied) "applied" else "read")
@@ -629,7 +751,18 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 }
             }, observation.jpeg)
         } catch (e: CancellationException) { throw e }
-        catch (e: DeviceExecutionException) { effectFailure(e.message.orEmpty(), e.code, applied) }
+        catch (e: DeviceExecutionException) {
+            if (e.code !in setOf("stale_screen", "stale_target") || applied) return@withContext effectFailure(e.message.orEmpty(), e.code, applied)
+            // Nothing was done. The screen as it is now comes with the refusal, so the model chooses again
+            // on it instead of spending a round on reading it.
+            val now = try { observe() } catch (inner: CancellationException) { throw inner } catch (_: Exception) { null }
+                ?: return@withContext effectFailure(e.message.orEmpty(), e.code, false)
+            DeviceToolResult(buildJsonObject {
+                now.data.forEach { (key, value) -> put(key, value) }
+                put("ok", false); put("action", arguments.text("action")); put("code", e.code); put("error", e.message.orEmpty().take(500)); put("effect_state", "not_started")
+                put("fresh_screen", true); put("hint", "The screen changed before the step, so nothing was done. The screen as it is now is below: choose again on it.")
+            }, now.jpeg)
+        }
         catch (e: Exception) { effectFailure(e.message ?: "设备操作失败。", "execution_error", applied) }
     }
     private fun effectFailure(message: String, code: String, applied: Boolean) = DeviceToolResult(buildJsonObject {
@@ -667,16 +800,15 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         val path = Path().apply { moveTo(x, y); lineTo(endX, endY) }
         val builder = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, duration))
         if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(selectedDisplay)
-        // The window screenshot excludes our overlay; let injected coordinates reach
-        // the underlying app even when its target is underneath the stop button.
-        overlay?.visibility = View.INVISIBLE
+        // Injected coordinates reach the app even under Melo's own capsule or card, and those refuse touches meanwhile.
+        board?.passThrough(true, duration)
         val success = try { delay(80); currentCoroutineContext().ensureActive(); verify(); suspendCancellableCoroutine { continuation ->
             val accepted = dispatchGesture(builder.build(), object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(true) }
                 override fun onCancelled(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(false) }
             }, null)
             if (!accepted && continuation.isActive) continuation.resume(false)
-        } } finally { overlay?.visibility = View.VISIBLE }
+        } } finally { board?.passThrough(false) }
         check(success) { "手势被取消或系统拒绝。" }
     }
     private suspend fun observe(requestedWindowId: Int? = null, requestedScreenshot: Boolean = false, places: Boolean = false): DeviceObservation {
@@ -697,19 +829,31 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         val before = generation
         val outline = mutableListOf<OutlineNode>()
         var passwordFields = 0
+        // Where the page names itself (dsh-Go ProtectedPages.titleTexts): headings in the top 30 %, and texts
+        // in the top 20 % outside a list, whose rows can scroll up under the toolbar.
+        val titles = mutableListOf(window.title?.toString().orEmpty())
+        var labelled = 0; var masked = false
+        val secretBoxes = mutableListOf<List<Int>>()
+        fun imageBox(rect: Rect) = listOf(((rect.left - bounds.left) * scale).toInt(), ((rect.top - bounds.top) * scale).toInt(), ((rect.right - bounds.left) * scale).toInt(), ((rect.bottom - bounds.top) * scale).toInt())
         val entries = buildJsonArray {
-            fun visit(node: AccessibilityNodeInfo, depth: Int, parent: Int?) {
-                if (++visited > 1000 || nodes.size >= 160 || depth > 24 || !node.isVisibleToUser) return
+            fun visit(node: AccessibilityNodeInfo, depth: Int, parent: Int?, inList: Boolean) {
+                if (++visited > MAX_VISITED || nodes.size >= MAX_EXPORTED || depth > MAX_DEPTH || !node.isVisibleToUser) return
                 // A password field is never exported; the outline only says that one is there.
-                if (node.isPassword) { passwordFields++; return }
+                if (node.isPassword) { passwordFields++; secretBoxes += imageBox(Rect().also(node::getBoundsInScreen)); return }
                 val rect = Rect().also(node::getBoundsInScreen)
                 if (!Rect.intersects(bounds, rect)) return
-                val label = node.text?.toString().orEmpty().take(300)
-                val description = accessibleDescription(node).take(200)
+                val label = ScreenMask.mask(node.text?.toString().orEmpty().take(300))
+                val description = ScreenMask.mask(accessibleDescription(node).take(200))
+                if (ScreenMask.masked(label) || ScreenMask.masked(description)) masked = true
+                if (label.isNotBlank() || description.isNotBlank()) labelled++
+                val named = label.ifBlank { description }
+                val top = rect.centerY() - bounds.top
+                if (named.isNotBlank() && !node.isEditable && titles.size < 9 && (Build.VERSION.SDK_INT >= 28 && node.isHeading && top < bounds.height() * 0.3 || !inList && top < bounds.height() * 0.2)) titles += named
                 var exported = parent
                 if (label.isNotBlank() || description.isNotBlank() || node.isClickable || node.isEditable || node.isScrollable || node.isCheckable) {
                     val id = "n${nodes.size + 1}"; nodes[id] = AccessibilityNodeInfo.obtain(node); targets[id] = target(node)
-                    val box = listOf(((rect.left - bounds.left) * scale).toInt(), ((rect.top - bounds.top) * scale).toInt(), ((rect.right - bounds.left) * scale).toInt(), ((rect.bottom - bounds.top) * scale).toInt())
+                    val box = imageBox(rect)
+                    if (node.isEditable && DeviceSafetyPolicy.secretField(targets.getValue(id))) secretBoxes += box
                     val submit = if (node.isEditable && Build.VERSION.SDK_INT >= 30) node.actionList.firstOrNull { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id } else null
                     add(buildJsonObject {
                         put("node_id", id); put("text", label); put("description", description); put("view_id", node.viewIdResourceName.orEmpty().take(200)); put("class_name", node.className?.toString().orEmpty().take(200))
@@ -727,24 +871,34 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     // An empty field reports its hint as its text. The hint is the field's name, not what is in it.
                     outline += OutlineNode(nodes.size, parent, if (node.isEditable && node.isShowingHintText) "" else label, description, node.viewIdResourceName.orEmpty(), node.className?.toString().orEmpty(), box,
                         node.isClickable, node.isEditable, node.isScrollable, node.isEnabled, node.isEditable && node.isFocused, node.isCheckable, node.isChecked, node.isSelected,
-                        DeviceTargetPolicy.needsConfirmation("tap", targets[id]), submit != null)
+                        DeviceTargetPolicy.needsConfirmation("tap", targets[id]), submit != null, if (node.isScrollable) scrollWays(node) else "")
                 }
                 for (i in 0 until minOf(node.childCount, 200)) {
-                    if (visited >= 1000 || nodes.size >= 160) break
-                    val child = node.getChild(i) ?: continue; try { visit(child, depth + 1, exported) } finally { @Suppress("DEPRECATION") child.recycle() }
+                    if (visited >= MAX_VISITED || nodes.size >= MAX_EXPORTED) break
+                    val child = node.getChild(i) ?: continue; try { visit(child, depth + 1, exported, inList || node.isScrollable) } finally { @Suppress("DEPRECATION") child.recycle() }
                 }
             }
-            visit(root, 0, null)
+            visit(root, 0, null, false)
         }
         val packageName = root.packageName?.toString().orEmpty()
         val rendered = ScreenOutline.render(outline, outlineKeys.takeIf { outlinePackage == packageName }, places = places)
         outlinePackage = packageName; outlineKeys = rendered.keys
-        val outlineText = rendered.text + if (passwordFields > 0) "\n($passwordFields password field(s) on this screen: not readable and never filled by Melo. Use handoff so the user enters it.)" else ""
+        val readOnly = DeviceSafetyPolicy.readOnly(packageName, titles)
+        val keyboard = (if (Build.VERSION.SDK_INT >= 30) windowsOnAllDisplays[selectedDisplay].orEmpty() else windows).any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        val outlineText = rendered.text +
+            (if (passwordFields > 0) "\n($passwordFields password field(s) on this screen: not readable and never filled by Melo. Use handoff so the user enters it.)" else "") +
+            (if (readOnly) "\n(A system permission, security or install page: Melo reads it and does not act on it. If something must be done here, use phone_handoff.)" else "") +
+            (if (labelled < 5 && entries.isNotEmpty()) "\n(Very little text on this screen, as in games and pages drawn without accessibility data. Ask for a screenshot with phone_screen image=true, or hand the step to the user.)" else "")
         var screenshotError: String? = null
         val needsImage = screenshots && ObservationPolicy.needsScreenshot(entries, requestedScreenshot)
-        val jpeg = if (needsImage) try { screenshot(windowId) } catch (e: CancellationException) { throw e } catch (e: Exception) { screenshotError = e.message ?: "截图不可用。"; null } else null
+        // A screen with a card or ID number goes without pixels: the number would be in them.
+        val shot = if (needsImage && masked) { screenshotError = "本屏有银行卡号或身份证号，没有附截图。"; null }
+            else if (needsImage) try { screenshot(windowId, rendered.marks, secretBoxes) } catch (e: CancellationException) { throw e } catch (e: Exception) { screenshotError = e.message ?: "截图不可用。"; null } else null
+        val jpeg = shot?.second
         if (layoutAtStart != layoutKey(selectedDisplay)) throw DeviceExecutionException("stale_screen", "观察期间显示布局已改变，请重新 observe。")
-        observedJpeg = jpeg
+        // Coordinates are checked against the pixels as they were, not the copy with numbers drawn on it.
+        observedJpeg = shot?.first
+        observedReadOnly = readOnly; keyboardShown = keyboard
         screenId = newId(); observedGeneration = before; observedAt = SystemClock.elapsedRealtime(); observedLayout = layoutAtStart; observedPackage = packageName
         return DeviceObservation(buildJsonObject {
             put("screen_id", screenId); put("display_id", selectedDisplay); put("window_id", windowId); put("package_name", root.packageName?.toString().orEmpty())
@@ -759,13 +913,17 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             put("image_width", imageWidth); put("image_height", imageHeight); put("nodes", entries); put("outline", outlineText)
             put("media_playback", mediaState.snapshot(packageName, entries))
             put("screenshot_available", jpeg != null); screenshotError?.let { put("screenshot_error", it) }
+            if (jpeg != null) put("image_marks", "Each listed element has its number drawn on the image in a blue box.")
+            if (keyboard) put("keyboard", "shown")
+            if (readOnly) put("read_only", true)
             put("observation_mode", if (jpeg == null) "ui_tree" else "ui_tree_and_screenshot")
             if (screenshots && !needsImage) put("screenshot_hint", "UI tree provided first. If the target is not represented, request observe(include_screenshot=true); do not guess coordinates.")
             put("stable", generation == before)
             put("coordinate_space", "window screenshot pixels; top-left=(0,0)")
         }, jpeg)
     }
-    private suspend fun screenshot(id: Int): String {
+    /** The window's pixels as they are, and a copy with each element's number drawn on it and secret fields covered. */
+    private suspend fun screenshot(id: Int, marks: List<Pair<Int, List<Int>>> = emptyList(), secrets: List<List<Int>> = emptyList()): Pair<String, String> {
         if (Build.VERSION.SDK_INT < 30) throw IllegalStateException("此 Android 版本只支持 UI tree，截图需要 Android 11 或更新。")
         val pause = 350 - (SystemClock.elapsedRealtime() - lastScreenshotStarted)
         if (pause > 0) delay(pause)
@@ -785,16 +943,30 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     if (continuation.isActive) continuation.resumeWith(Result.failure(IllegalStateException(if (errorCode == 6) "此窗口包含受保护内容，系统禁止截图。" else "系统暂时无法截图（$errorCode）；请使用 UI tree 或稍后重试。")))
                 }
             }
-            if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(id, mainExecutor, callback) else takeScreenshot(selectedDisplay, mainExecutor, callback)
+            if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(id, mainExecutor, callback)
+            else { board?.hidden(true); takeScreenshot(selectedDisplay, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(result: ScreenshotResult) { board?.hidden(false); callback.onSuccess(result) }
+                override fun onFailure(errorCode: Int) { board?.hidden(false); callback.onFailure(errorCode) }
+            }) }
         } }
         return try { withContext(Dispatchers.Default) {
                 val cropped = if (Build.VERSION.SDK_INT < 34) Bitmap.createBitmap(bitmap, bounds.left.coerceAtLeast(0), bounds.top.coerceAtLeast(0), bounds.width().coerceAtMost(bitmap.width - bounds.left.coerceAtLeast(0)), bounds.height().coerceAtMost(bitmap.height - bounds.top.coerceAtLeast(0))) else bitmap
                 val scaled = Bitmap.createScaledBitmap(cropped, imageWidth, imageHeight, true)
-                val buffer = ByteArrayOutputStream(); scaled.compress(Bitmap.CompressFormat.JPEG, 75, buffer)
+                fun encode(image: Bitmap) = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.JPEG, 75, it) }.toByteArray().let { Base64.encodeToString(it, Base64.NO_WRAP) }
+                val raw = encode(scaled)
+                val numbered = scaled.copy(Bitmap.Config.ARGB_8888, true)
+                ScreenMarks.draw(numbered, marks, secrets, resources.displayMetrics.density.coerceAtMost(2f))
+                val sent = encode(numbered); numbered.recycle()
                 if (scaled !== cropped) scaled.recycle(); if (cropped !== bitmap) cropped.recycle()
-                Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP)
+                raw to sent
         } } finally { bitmap.recycle() }
     }
 }
 
 private class DeviceExecutionException(val code: String, message: String) : IllegalStateException(message)
+
+// How much of a window is read (dsh-Go reads up to 2000 nodes at depth 80; the outline keeps its own text budget).
+private const val MAX_VISITED = 2000
+private const val MAX_EXPORTED = 400
+private const val MAX_DEPTH = 60
+private const val HANDOFF_MS = 600_000L

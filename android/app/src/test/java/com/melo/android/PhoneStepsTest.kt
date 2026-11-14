@@ -136,6 +136,57 @@ class PhoneStepsTest {
         for (text in listOf("转账", "确认转账", "提现", "卸载", "Transfer", "Withdraw", "Uninstall", "发送", "删除")) assertTrue(text, DeviceTargetPolicy.needsConfirmation("tap", button(text)))
         for (text in listOf("下一步", "搜索", "Settings", "Transferred files", "已安装")) assertFalse(text, DeviceTargetPolicy.needsConfirmation("tap", button(text)))
     }
+    /** 2026-11-15: dsh-Go's SensitiveWords, with the long-label rule and view-id words. */
+    @Test fun theConfirmationWordsAreDshGosAndALongLabelCountsOnlyAtItsEnds() {
+        for (text in listOf("发布", "发红包", "清空聊天记录", "注销账号", "退出登录", "授权", "同意并继续", "拨打电话", "Post", "Log out", "Sign out", "Call", "Clear all", "Place order"))
+            assertNotNull(text, DeviceTargetPolicy.sensitiveWord(text, ""))
+        for (text in listOf("Buyer protection", "Callback settings", "Postcode", "历史记录", "回顾那场发布会的长标题文章，标题里只是提到了这个词而已没有别的意思吧"))
+            assertNull(text, DeviceTargetPolicy.sensitiveWord(text, ""))
+        // A message that happens to hold the word is content; a long label that opens or closes with it is still a control.
+        assertNull(DeviceTargetPolicy.sensitiveWord("我已经把文件发送给你了，记得查收一下附件里的表格内容", ""))
+        assertEquals("发送", DeviceTargetPolicy.sensitiveWord("发送这条很长很长很长很长很长很长很长的消息给对方", ""))
+        // An icon button without words is known by its view id.
+        assertEquals("send", DeviceTargetPolicy.sensitiveWord("", "com.tencent.mm:id/btn_sendMsg"))
+        assertEquals("pay", DeviceTargetPolicy.sensitiveWord("", "shop:id/payButton"))
+        assertNull(DeviceTargetPolicy.sensitiveWord("", "app:id/sender_avatar"))
+        assertEquals(listOf("btn", "send", "msg", "btnsend", "sendmsg"), DeviceTargetPolicy.idWords("com.tencent.mm:id/btn_sendMsg"))
+    }
+    @Test fun cardAndIdNumbersAreMaskedAndOrderNumbersAreNot() {
+        assertEquals("Card «银行卡 ****1111»", ScreenMask.mask("Card 4111 1111 1111 1111"))
+        val nineteen = luhnCard("622202123456789000")
+        assertEquals("卡号«银行卡 ****${nineteen.takeLast(4)}»", ScreenMask.mask("卡号$nineteen"))
+        assertEquals("订单号 4111111111111111", ScreenMask.mask("订单号 4111111111111111"))
+        assertEquals("Tracking 4111111111111111", ScreenMask.mask("Tracking 4111111111111111"))
+        assertEquals("4111111111111112", ScreenMask.mask("4111111111111112"))
+        val id = idWithCheck("11010519491231002")
+        assertEquals("身份证 «身份证 ****${id.takeLast(4)}»", ScreenMask.mask("身份证 $id"))
+        val wrong = id.dropLast(1) + (if (id.last() == '0') '1' else '0')
+        assertEquals(wrong, ScreenMask.mask(wrong))
+        assertTrue(ScreenMask.masked(ScreenMask.mask("Card 4111111111111111"))); assertFalse(ScreenMask.masked("Card ending 1111"))
+    }
+    private fun luhnCard(prefix: String) = prefix + (0..9).first { ScreenMask.luhn(prefix + it) }
+    private fun idWithCheck(first17: String) = (('0'..'9') + 'X').map { first17 + it }.first(ScreenMask::idChecksum)
+    @Test fun settingsStaysOperableExceptOnItsPermissionAndSecurityPages() {
+        assertFalse(DeviceSafetyPolicy.readOnly("com.android.settings", listOf("设置", "WLAN")))
+        assertFalse(DeviceSafetyPolicy.readOnly("com.android.settings", listOf("Bluetooth", "Connected devices")))
+        for (title in listOf("无障碍", "开发者选项", "安全与隐私", "Accessibility", "Install unknown apps", "生物识别和安全性", "Privacy"))
+            assertTrue(title, DeviceSafetyPolicy.readOnly("com.android.settings", listOf(title)))
+        // A title word in an app that is not Settings means nothing; an install or permission app is read-only whatever it shows.
+        assertFalse(DeviceSafetyPolicy.readOnly("com.example.notes", listOf("Privacy policy")))
+        assertTrue(DeviceSafetyPolicy.readOnly("com.samsung.android.packageinstaller", emptyList()))
+        assertTrue(DeviceSafetyPolicy.readOnly("com.android.settings.intelligence", emptyList()))
+    }
+    @Test fun aListSaysWhichWaysItMovesAndTheScreenshotNumbersFollowTheLines() {
+        val nodes = listOf(
+            OutlineNode(1, null, text = "返回", className = "android.widget.Button", bounds = listOf(0, 0, 50, 50), clickable = true),
+            OutlineNode(2, null, className = "android.widget.ListView", bounds = listOf(0, 60, 500, 900), scrollable = true, scrolls = "up/down"),
+            OutlineNode(3, 1, text = "Row 1", className = "android.widget.TextView", bounds = listOf(0, 60, 500, 120), clickable = true),
+            OutlineNode(4, 1, text = "Row 2", className = "android.widget.TextView", bounds = listOf(0, 120, 500, 180), clickable = true))
+        val rendered = ScreenOutline.render(nodes)
+        assertTrue(rendered.text, rendered.text.lines().contains("list [2] scrolls up/down"))
+        assertEquals(listOf(1, 3, 4), rendered.marks.map { it.first }); assertEquals(listOf(0, 60, 500, 120), rendered.marks[1].second)
+        assertTrue(ScreenOutline.render(nodes.map { if (it.id == 2) it.copy(scrolls = "") else it }).text.lines().contains("list [2] scrolls"))
+    }
 
     @Test fun aScreenResultSurvivesCompactionAsReceiptAndOutlineOnEveryProtocol() {
         for (protocol in listOf("chat-completions", "responses", "anthropic")) {
@@ -168,5 +219,31 @@ class PhoneStepsTest {
         assertNull(proof(finish())); assertNull(proof(finish("expected_package" to "com.android.settings"))); assertNull(proof(finish("visible_text" to "Bluetooth")))
         assertNull(proof(finish("expected_package" to "com.android.settings", "visible_text" to "Wi-Fi")))
         assertNull(proof(finish("expected_package" to "com.android.settings", "visible_text" to "Bluetooth"), screen("s2", "com.android.chrome")))
+    }
+    @Test fun aNotificationAClipboardACalendarEntryAndARepeatingAlarmAreCheckedBeforeTheyRun() {
+        fun ok(vararg fields: Pair<String, Any>) = runCatching { DeviceTools.validate(args(fields.first().second.toString(), *fields.drop(1).toTypedArray())) }
+        assertTrue(ok("action" to "notify", "title" to "记得带伞", "text" to "明天有雨").isSuccess)
+        assertTrue(ok("action" to "notify", "title" to "").isFailure); assertTrue(ok("action" to "notify", "title" to "x".repeat(101)).isFailure)
+        assertTrue(ok("action" to "notify", "title" to "t", "text" to "x".repeat(2001)).isFailure)
+        assertTrue(ok("action" to "clipboard", "text" to "hello").isSuccess); assertTrue(ok("action" to "clipboard", "get" to true).isSuccess)
+        assertTrue(ok("action" to "clipboard").isFailure); assertTrue(ok("action" to "clipboard", "text" to "x", "get" to true).isFailure)
+        assertTrue(ok("action" to "intent", "kind" to "calendar", "title" to "牙医", "begin" to "2026-11-20T15:00").isSuccess)
+        assertTrue(ok("action" to "intent", "kind" to "calendar", "title" to "牙医", "begin" to "下周三").isFailure)
+        assertTrue(ok("action" to "intent", "kind" to "calendar", "title" to "牙医", "begin" to "2026-11-20T15:00", "end" to "2026-11-20T14:00").isFailure)
+        assertTrue(ok("action" to "intent", "kind" to "calendar", "begin" to "2026-11-20").isFailure)
+        val days = { list: List<Int> -> runCatching { DeviceTools.validate(buildJsonObject { put("action", "intent"); put("kind", "alarm"); put("hour", 7); put("minute", 0); put("days", JsonArray(list.map(::JsonPrimitive))) }) } }
+        assertTrue(days(listOf(1, 5, 7)).isSuccess); assertTrue(days(listOf(0)).isFailure); assertTrue(days(emptyList()).isFailure)
+        // Neither step is a fixed step a script could replay.
+        val recorder = ScriptRecorder("提醒")
+        recorder.record(args("notify", "title" to "x"), DeviceToolResult(buildJsonObject { put("ok", true); put("action", "notify") }))
+        assertTrue(recorder.unsupported.isNotBlank())
+    }
+    @Test fun aCalendarTimeIsReadWithItsOffsetElseInThePhonesZoneElseAsAWholeDay() {
+        val sydney = java.time.ZoneId.of("Australia/Sydney")
+        assertEquals(java.time.OffsetDateTime.parse("2026-11-20T15:00+11:00").toInstant().toEpochMilli(), DeviceTimes.parse("2026-11-20T15:00+11:00", sydney)!!.millis)
+        assertEquals(java.time.ZonedDateTime.of(2026, 11, 20, 15, 0, 0, 0, sydney).toInstant().toEpochMilli(), DeviceTimes.parse("2026-11-20 15:00", sydney)!!.millis)
+        val day = DeviceTimes.parse("2026-11-20", sydney)!!
+        assertTrue(day.dateOnly); assertEquals(java.time.ZonedDateTime.of(2026, 11, 20, 0, 0, 0, 0, sydney).toInstant().toEpochMilli(), day.millis)
+        assertNull(DeviceTimes.parse("tomorrow", sydney)); assertNull(DeviceTimes.parse("", sydney))
     }
 }

@@ -7,7 +7,7 @@ const WRITE = new Set(['file_write', 'file_edit', 'file_delete', 'file_move', 'f
 
 export function toolEffect(name, args = {}, declaration = {}) {
   // Reading, waiting, and passing the screen to the user or to the host's own checks change nothing by themselves.
-  if (name === 'phone_action') return ['observe', 'list_apps', 'wait', 'collect', 'handoff', 'finish', 'checkpoint'].includes(args.action) ? 'read' : 'write';
+  if (name === 'phone_action') return ['observe', 'list_apps', 'wait', 'collect', 'handoff', 'finish', 'checkpoint'].includes(args.action) || args.action === 'clipboard' && args.get === true ? 'read' : 'write';
   if (['read', 'compute', 'write'].includes(declaration.effect)) return declaration.effect;
   if (organizerEffect(name)) return organizerEffect(name);
   if (READ.has(name)) return 'read';

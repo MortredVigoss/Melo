@@ -59,7 +59,9 @@ internal class DeviceActionSession(
             }
             while (effects.size > 30) effects.removeAt(0)
         }
-        if (result.ok && result.data.text("screen_id").isNotBlank()) latest = result
+        if (result.data.text("screen_id").isNotBlank() && (result.ok || result.data["fresh_screen"] == JsonPrimitive(true)))
+            // A refused step comes back with the screen as it is now; that screen is the latest one either way.
+            latest = if (result.ok) result else DeviceToolResult(JsonObject(result.data + ("ok" to JsonPrimitive(true))), result.jpeg)
         val pkg = result.data.text("package_name")
         if (pkg.isNotBlank()) executor.cacheEnvironment(0, setOf(pkg))?.appVersions?.get(pkg)?.let { versions.putIfAbsent(pkg, it) }
         recorder.record(args, result)
