@@ -27,6 +27,47 @@ class DeviceAgentClientTest {
         }))
         assertTrue(recorder.unsupported.isNotBlank()); assertNull(recorder.compile("fixture", "run"))
     }
+    @Test fun everyAnthropicStepMarksItsStablePrefixAndItsEndForTheCacheAndNeverTheKeptHistory() {
+        val connection = Connection(endpoint = "https://api.anthropic.com/v1/messages", model = "fixture", protocol = "anthropic")
+        fun marked(value: JsonElement): Int = when (value) { is JsonObject -> (if ("cache_control" in value) 1 else 0) + value.values.sumOf(::marked); is JsonArray -> value.sumOf(::marked); else -> 0 }
+        val history = DeviceAgentClient.initial("anthropic", "打开设置")
+        val call = DeviceCall("call-1", "phone_screen", buildJsonObject {})
+        history += buildJsonObject { put("role", "assistant"); put("content", buildJsonArray { add(buildJsonObject { put("type", "tool_use"); put("id", "call-1"); put("name", "phone_screen"); put("input", buildJsonObject {}) }) }) }
+        // Several steps on: the request still carries three breakpoints, the last on the newest result.
+        repeat(6) { step ->
+            DeviceAgentClient.appendResult(history, "anthropic", call, DeviceToolResult(buildJsonObject { put("ok", true); put("action", "observe"); put("screen_id", "s$step"); put("outline", "[1] \"Row $step\"") }))
+            val kept = history.toString()
+            val body = DeviceAgentClient.payload(connection, history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)
+            assertEquals(3, marked(body))
+            assertEquals(JsonPrimitive("ephemeral"), body["system"]!!.jsonArray.single().jsonObject["cache_control"]!!.jsonObject["type"])
+            assertEquals("persona", body["system"]!!.jsonArray.single().jsonObject.text("text"))
+            val tools = body["tools"]!!.jsonArray
+            assertTrue("cache_control" in tools.last().jsonObject); assertEquals(1, marked(tools))
+            val last = body["messages"]!!.jsonArray.last().jsonObject["content"]!!.jsonArray.last().jsonObject
+            assertEquals("tool_result", last.text("type")); assertTrue(last.text("content").contains("s$step")); assertTrue("cache_control" in last)
+            assertEquals(kept, history.toString()); assertEquals(0, marked(JsonArray(history)))
+        }
+        // A plain first message is sent as one text block that carries the breakpoint; nothing empty is ever marked.
+        val first = DeviceAgentClient.payload(connection, DeviceAgentClient.initial("anthropic", "你好"), "persona", chatTools = true, toolSpecs = emptyList())
+        assertEquals("你好", first["messages"]!!.jsonArray.single().jsonObject["content"]!!.jsonArray.single().jsonObject.text("text")); assertEquals(2, marked(first)); assertNull(first["tools"])
+        assertEquals(0, marked(DeviceAgentClient.payload(connection, DeviceAgentClient.initial("anthropic", ""), "", chatTools = true, toolSpecs = emptyList())))
+        val thinking = listOf(buildJsonObject { put("role", "assistant"); put("content", buildJsonArray { add(buildJsonObject { put("type", "thinking"); put("thinking", "…"); put("signature", "sig") }) }) })
+        assertEquals(thinking, DeviceAgentClient.cachedTail(thinking))
+    }
+    @Test fun onlyAFirstPartyOpenAiHostIsSentACacheKeyAndItIsTheSameForEveryStepOfATask() {
+        val history = DeviceAgentClient.initial("responses", "打开设置")
+        for (protocol in listOf("responses", "chat-completions")) {
+            val own = Connection(endpoint = "https://api.openai.com/v1/" + if (protocol == "responses") "responses" else "chat/completions", model = "fixture", protocol = protocol)
+            val first = DeviceAgentClient.payload(own, history, "persona", chatTools = true, toolSpecs = PhoneTools.specs).text("prompt_cache_key")
+            assertTrue(first, first.matches(Regex("melo-[0-9a-f]{48}")))
+            val later = DeviceAgentClient.payload(own, history + buildJsonObject { put("role", "user"); put("content", "下一步") }, "persona", chatTools = true, toolSpecs = PhoneTools.specs).text("prompt_cache_key")
+            assertEquals(first, later)
+            assertNotEquals(first, DeviceAgentClient.payload(own, history, "another persona", chatTools = true, toolSpecs = PhoneTools.specs).text("prompt_cache_key"))
+            for (other in listOf("https://gateway.example.com/v1/chat/completions", "https://notopenai.com/v1/responses", "http://10.0.2.2:8080/chat"))
+                assertNull(other, DeviceAgentClient.payload(own.copy(endpoint = other), history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)["prompt_cache_key"])
+        }
+        assertNull(DeviceAgentClient.payload(Connection(endpoint = "https://api.anthropic.com/v1/messages", model = "fixture", protocol = "anthropic"), DeviceAgentClient.initial("anthropic", "打开设置"), "persona")["prompt_cache_key"])
+    }
     @Test fun oversizedAgentContextIsRejectedBeforeMakingAProviderRequest() {
         val error = runCatching { DeviceAgentClient.payload(Connection(model = "fixture"), DeviceAgentClient.initial("chat-completions", "goal"), "x".repeat(32_001)) }.exceptionOrNull()
         assertNotNull(error); assertTrue(error!!.message.orEmpty().contains("预算"))

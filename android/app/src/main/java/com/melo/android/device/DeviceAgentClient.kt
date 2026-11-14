@@ -103,6 +103,37 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             val ceiling = minOf(base[field]?.jsonPrimitive?.intOrNull ?: Int.MAX_VALUE, connection.contextTokens / 3)
             return JsonObject(base + (field to JsonPrimitive(minOf(outputLimit, ceiling).coerceAtLeast(1))))
         }
+        private val CACHE_BREAKPOINT = buildJsonObject { put("type", "ephemeral") }
+        /**
+         * The history as it is sent on the Anthropic protocol: a cache breakpoint on the last block of the
+         * last message, so the next step reads everything up to here from the cache. Only the copy that
+         * is sent is marked. A marker left in the kept history would be sent again on every later step,
+         * and a request may carry four.
+         */
+        internal fun cachedTail(history: List<JsonObject>): List<JsonObject> {
+            val last = history.lastOrNull() ?: return history
+            val blocks = when (val content = last["content"]) {
+                is JsonArray -> content.toList()
+                is JsonPrimitive -> if (content.isString && content.content.isNotEmpty()) listOf(buildJsonObject { put("type", "text"); put("text", content.content) }) else return history
+                else -> return history
+            }
+            val tail = blocks.lastOrNull() as? JsonObject ?: return history
+            // The service refuses a breakpoint on a thinking block and on empty text.
+            if (tail.text("type") in setOf("thinking", "redacted_thinking") || tail.text("type") == "text" && tail.text("text").isEmpty()) return history
+            return history.dropLast(1) + JsonObject(last + ("content" to JsonArray(blocks.dropLast(1) + JsonObject(tail + ("cache_control" to CACHE_BREAKPOINT)))))
+        }
+        /**
+         * OpenAI's routing hint for its automatic prompt cache, by the desktop rule (src/openai.js
+         * apiPromptCacheKey): only a first-party host is sent it, since a compatible server may refuse a
+         * field it does not know. The key names the stable start of the request (model, instructions,
+         * tools), so every step of a task, and the next task of the same Agent, lands on the same cache.
+         */
+        internal fun promptCacheKey(connection: Connection, instructions: String, functions: List<JsonObject>): String? {
+            val host = runCatching { java.net.URI(connection.endpoint.trim()).host }.getOrNull().orEmpty().lowercase()
+            if (host != "openai.com" && !host.endsWith(".openai.com")) return null
+            val prefix = listOf("prompt-v2", connection.protocol, connection.model, instructions, functions.joinToString(",") { it.text("name") }).joinToString("\n")
+            return "melo-" + java.security.MessageDigest.getInstance("SHA-256").digest(prefix.toByteArray()).joinToString("") { "%02x".format(it) }.take(48)
+        }
         fun payload(connection: Connection, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false): JsonObject = buildJsonObject {
             require(!nativeWebSearch || connection.protocol == "responses") { "当前 Adapter 尚未实现此协议的 Hosted Search。" }
             require(chatTools || taskInstructions.length <= 32_000) { "角色或项目指令超过手机任务预算，请减少资料后重试。" }
@@ -125,6 +156,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     // model's reasoning, and at 8000 a reasoning model ran out before it had written its
                     // answer; the request then failed as an invalid response.
                     put("instructions", instructions); if (!chatTools) put("max_output_tokens", minOf(8000, connection.contextTokens / 3)); put("store", false); put("input", JsonArray(history))
+                    promptCacheKey(connection, instructions, functions)?.let { put("prompt_cache_key", it) }
                     val tools = buildJsonArray { functions.forEach { add(JsonObject(it + ("type" to "function".jp()))) }; if (nativeWebSearch) add(buildJsonObject { put("type", "web_search") }) }
                     if (tools.isNotEmpty()) { put("parallel_tool_calls", !serial); put("tools", tools) }
                     // The loop is stateless (store: false) and sends reasoning items back with the tool
@@ -136,12 +168,21 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                 "anthropic" -> {
                     // A chat answer may be as long as on the other hosts (8192 on desktop); 4096 was sized for
                     // a single device action and cut long answers, which then failed as an invalid response.
-                    put("system", instructions); put("max_tokens", minOf(if (chatTools) 8192 else 4096, connection.contextTokens / 3)); put("messages", JsonArray(history))
+                    // Prompt caching, by the desktop rule (src/providers/anthropic.js): a breakpoint after the tool
+                    // definitions, one after the system text and one at the end of what is sent. Until 2026-11-14
+                    // Android set none, so every phone step had the service read the tools, the instructions and
+                    // every earlier screen again in full.
+                    put("system", if (instructions.isBlank()) JsonPrimitive(instructions) else buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", instructions); put("cache_control", CACHE_BREAKPOINT) }) })
+                    put("max_tokens", minOf(if (chatTools) 8192 else 4096, connection.contextTokens / 3)); put("messages", JsonArray(cachedTail(history)))
                     if (serial && functions.isNotEmpty()) put("tool_choice", buildJsonObject { put("type", "auto"); put("disable_parallel_tool_use", true) })
-                    if (functions.isNotEmpty()) put("tools", buildJsonArray { functions.forEach { spec -> add(buildJsonObject { put("name", spec.getValue("name")); put("description", spec.getValue("description")); put("input_schema", spec.getValue("parameters")) }) } })
+                    if (functions.isNotEmpty()) put("tools", buildJsonArray { functions.forEachIndexed { index, spec -> add(buildJsonObject {
+                        put("name", spec.getValue("name")); put("description", spec.getValue("description")); put("input_schema", spec.getValue("parameters"))
+                        if (index == functions.lastIndex) put("cache_control", CACHE_BREAKPOINT)
+                    }) } })
                 }
                 else -> {
                     put("messages", JsonArray(listOf(buildJsonObject { put("role", "system"); put("content", instructions) }) + history))
+                    promptCacheKey(connection, instructions, functions)?.let { put("prompt_cache_key", it) }
                     if (functions.isNotEmpty()) { put("parallel_tool_calls", !serial); put("tools", buildJsonArray { functions.forEach { spec -> add(buildJsonObject { put("type", "function"); put("function", spec) }) } }) }
                 }
             }
