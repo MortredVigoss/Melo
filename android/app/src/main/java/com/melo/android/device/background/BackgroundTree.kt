@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.melo.android.device.DeviceSafetyPolicy
 import com.melo.android.device.DeviceTarget
 import com.melo.android.device.ScreenMask
+import com.melo.android.device.NodeActions
 import com.melo.android.data.*
 import kotlinx.serialization.json.*
 import java.lang.reflect.Proxy
@@ -144,6 +145,8 @@ internal class BackgroundTree(private val context: Context) {
                     put("bounds", JsonArray(bounds.map(::JsonPrimitive))); parent?.let { put("parent", it) }; put("fingerprint", fingerprint)
                     put("clickable", node.isClickable); put("editable", node.isEditable); put("scrollable", node.isScrollable); put("enabled", node.isEnabled)
                     put("focused", node.isFocused); put("selected", node.isSelected); if (node.isCheckable) put("checked", node.isChecked)
+                    val actions = NodeActions.read(node, protected)
+                    put("actions", JsonArray(actions.map(::JsonPrimitive)))
                     if (node.isScrollable) {
                         val actions = node.actionList.map { it.id }.toSet()
                         val sideways = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id in actions || AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id in actions ||
@@ -156,7 +159,7 @@ internal class BackgroundTree(private val context: Context) {
                         ).map(::JsonPrimitive)))
                     }
                     if (protected) put("secret", true)
-                    put("submit_available", android.os.Build.VERSION.SDK_INT >= 30 && node.actionList.any { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id })
+                    put("submit_available", "submit" in actions)
                 }
                 val length = row.toString().length
                 // Bundle strings are UTF-16 on Binder. Leave headroom for a bounded JPEG and metadata under Binder's 1 MiB buffer.

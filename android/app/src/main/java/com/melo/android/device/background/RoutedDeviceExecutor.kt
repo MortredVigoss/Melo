@@ -234,7 +234,8 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
                 row["scrollable"] == JsonPrimitive(true), row["enabled"] != JsonPrimitive(false), row["focused"] == JsonPrimitive(true), row["checked"] != null,
                 row["checked"] == JsonPrimitive(true), row["selected"] == JsonPrimitive(true),
                 sensitive = row["clickable"] == JsonPrimitive(true) && DeviceTargetPolicy.sensitiveWord(row.text("text").ifBlank { row.text("description") }, row.text("view_id")) != null,
-                submit = row["submit_available"] == JsonPrimitive(true), scrolls = (row["scroll_directions"] as? JsonArray).orEmpty().joinToString("/") { it.jsonPrimitive.content })
+                submit = row["submit_available"] == JsonPrimitive(true), scrolls = (row["scroll_directions"] as? JsonArray).orEmpty().joinToString("/") { it.jsonPrimitive.content },
+                actions = (row["actions"] as? JsonArray)?.map { it.jsonPrimitive.content })
         }).text
         val result = JsonObject(data + buildJsonObject {
             put("ok", ok); put("action", action); put("outline", outline); put("background", true)

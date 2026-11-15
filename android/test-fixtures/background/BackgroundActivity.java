@@ -26,6 +26,21 @@ public class BackgroundActivity extends Activity {
                 counter.setText("Submitted " + view.getText().length()); return true;
             }
         }); root.addView(input);
+        final TextView attempts = new TextView(this); attempts.setText("Unsupported input attempts 0"); root.addView(attempts);
+        EditText inspectable = new EditText(this) {
+            private int unexpected = 0;
+            @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(info);
+                info.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+            }
+            @Override public boolean performAccessibilityAction(int action, Bundle arguments) {
+                if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT || action == android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) {
+                    attempts.setText("Unsupported input attempts " + (++unexpected));
+                }
+                return super.performAccessibilityAction(action, arguments);
+            }
+        };
+        inspectable.setSingleLine(true); inspectable.setContentDescription("Inspectable field"); inspectable.setText("Original field value"); root.addView(inspectable);
         // This view has no ACTION_CLICK: a real injected gesture must reach this display for the counter to change.
         View gesture = new View(this); gesture.setContentDescription("Gesture target"); gesture.setBackgroundColor(android.graphics.Color.CYAN);
         gesture.setOnTouchListener(new View.OnTouchListener() {

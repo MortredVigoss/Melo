@@ -51,6 +51,20 @@ object BackgroundRuntimeProbeMain {
                 check(focus == globalFocus()) { "focus_changed_after_launch" }
                 println("launch/tree/main continuity: PASS")
                 println("fixture labels: " + rows(screen).map { it.text("text").ifBlank { it.text("description") } })
+                val field = rows(screen).first { it["editable"] == JsonPrimitive(true) }
+                check(field.getValue("actions").jsonArray.contains(JsonPrimitive("set_text"))) { "input_capability_not_exported" }
+                val inspectable = rows(screen).first { it.text("description") == "Inspectable field" }
+                check(inspectable["editable"] == JsonPrimitive(true) && !inspectable.getValue("actions").jsonArray.contains(JsonPrimitive("set_text"))) { "editable_must_not_imply_set_text" }
+                val rejected = request("text") {
+                    putString("screen", screen.text("screen_id")); putString("node", inspectable.text("node_id")); putString("fingerprint", inspectable.text("fingerprint"))
+                    putString("text", "must not appear"); putBoolean("submit", true)
+                }
+                check(!rejected.getBoolean("ok") && rejected.getString("code") == "text_input_unavailable" && rejected.getString("effectState") == "not_started")
+                screen = MeloJson.parseToJsonElement(rejected.getString("data")!!).jsonObject
+                check(rows(screen).any { it.text("text") == "Unsupported input attempts 0" }) { "unsupported_input_dispatched" }
+                check(rows(screen).any { it.text("description") == "Inspectable field" && it.text("text") == "Original field value" })
+                check(rows(screen).none { it.text("text").contains("must not appear") })
+                println("offered input capabilities / unsupported input zero focus-write-submit: PASS")
                 screen = act("tap", screen, rows(screen).first { it.text("text") == "Increment" })
                 check(rows(screen).any { it.text("text") == "Counter 1" })
                 println("native node click: PASS")

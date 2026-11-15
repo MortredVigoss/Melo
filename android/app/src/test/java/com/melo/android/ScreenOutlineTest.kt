@@ -45,6 +45,17 @@ class ScreenOutlineTest {
             OutlineNode(2, null, description = "Email", className = "android.widget.EditText", editable = true)))
         assertEquals(listOf("[1] input \"搜索\" value=\"瑞幸\" focused submit", "[2] input \"Email\" empty"), out)
     }
+    @Test fun inputCapabilitiesDistinguishWholeTextInputUnsupportedAndUnknown() {
+        val nodes = listOf(
+            OutlineNode(1, description = "Query", editable = true, actions = listOf("focus", "set_text", "submit")),
+            OutlineNode(2, text = "Existing", description = "Inspectable", editable = true, actions = emptyList()),
+            OutlineNode(3, description = "Legacy", editable = true),
+        )
+        assertEquals(listOf("[1] input \"Query\" empty actions=focus,set_text,submit", "[2] input \"Inspectable\" value=\"Existing\" actions=none", "[3] input \"Legacy\" empty"), lines(nodes))
+        assertEquals(listOf("Query", "Inspectable", "Existing", "Legacy"), Regex("\"([^\"]*)\"").findAll(ScreenOutline.render(nodes).text).map { it.groupValues[1] }.toList())
+        val model = DeviceModelText.render(buildJsonObject { put("ok", true); put("screen_id", "s"); put("outline", ScreenOutline.render(nodes).text) })
+        assertTrue(model.contains("actions=focus,set_text,submit")); assertTrue(model.contains("actions=none"))
+    }
     @Test fun anUnlabeledBoxAroundOtherControlsIsNotATarget() {
         val out = lines(listOf(OutlineNode(1, null, clickable = true), OutlineNode(2, 0, text = "Open", className = "android.widget.Button", clickable = true)))
         assertEquals(listOf("[2] button \"Open\""), out)

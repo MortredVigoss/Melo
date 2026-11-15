@@ -165,8 +165,12 @@ internal class BackgroundDisplayRuntime(private val app: Context) {
                     }
                     val text = request.getString("text") ?: return@read "invalid_text"
                     if (text.length > 4000 || '\u0000' in text || !node.isEditable) return@read "invalid_text"
+                    if ("set_text" !in com.melo.android.device.NodeActions.read(node)) return@read "text_input_unavailable"
                     attempted = true
                     if (!node.isFocused && !node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) return@read "input_focus_missing"
+                    requireTarget()
+                    if (!node.refresh()) return@read "stale_target"
+                    if ("set_text" !in com.melo.android.device.NodeActions.read(node)) return@read "text_input_unavailable"
                     if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })) return@read "input_not_confirmed"
                     val until = SystemClock.uptimeMillis() + 1500
                     while (node.refresh() && node.text?.toString().orEmpty() != text && SystemClock.uptimeMillis() < until) Thread.sleep(100)

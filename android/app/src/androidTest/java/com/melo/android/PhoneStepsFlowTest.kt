@@ -71,7 +71,7 @@ class PhoneStepsFlowTest {
         assertTrue(line(screen, "Search rows").contains(" input \"Search rows\" empty"))
         assertTrue(line(screen, "Hold me").contains(" button \"Hold me\""))
         // The row and the switch inside it read as one control with its state.
-        assertTrue(line(screen, "Night mode"), line(screen, "Night mode").trim().matches(Regex("\\[\\d+] item \"Night mode\" unchecked")))
+        assertTrue(line(screen, "Night mode"), line(screen, "Night mode").trim().matches(Regex("\\[\\d+] item \"Night mode\" unchecked actions=click")))
         // A list says which ways it can still move: at the top of its rows only down.
         assertTrue(outline(screen).joinToString("\n"), outline(screen).any { it.matches(Regex("list \\[\\d+] scrolls down")) })
         assertTrue(outline(screen).joinToString("\n"), line(screen, "Row 1").startsWith("  [")); assertFalse(rows(screen).contains(60))
@@ -81,7 +81,7 @@ class PhoneStepsFlowTest {
         // The model text is a fraction of the node list it replaces.
         assertTrue("${text.length} vs ${screen.data.toString().length}", text.length * 3 < screen.data.getValue("nodes").toString().length)
         val placed = service.execute(args("observe", "detail" to true))
-        assertTrue(line(placed, "Hold me").matches(Regex(".*\"Hold me\" box=\\d+,\\d+,\\d+,\\d+")))
+        assertTrue(line(placed, "Hold me").matches(Regex(".*\"Hold me\" box=\\d+,\\d+,\\d+,\\d+ actions=click,long_click")))
         service.end()
     }
     @Test fun scrollingBringsRowsIntoViewMarksThemAndSaysWhenTheListEnds() = runBlocking {
@@ -132,6 +132,40 @@ class PhoneStepsFlowTest {
         assertFalse(service.execute(args("observe")).data.toString().contains("123456"))
         service.end()
     }
+    @Test fun wholeInputIsAdvertisedAndWrittenOnceWithoutImplicitSubmission() = runBlocking {
+        val service = DeviceAccess.service!!; service.begin(0, false)
+        var screen = service.execute(args("observe"))
+        assertTrue(line(screen, "Inspectable field").contains("set_text"))
+        for (value in listOf("alpha beta 42", "完整输入内容", "path/to/item?mode=fast")) {
+            screen = step(service, screen, "type_text", "node_id" to id(screen, "Inspectable field"), "text" to value)
+            assertTrue(screen.data.toString(), screen.ok); assertEquals("matches", screen.data.text("readback"))
+            assertTrue(line(screen, "Inspectable field").contains("value=\"$value\""))
+            assertNull(screen.data["submitted"]); line(screen, "Status idle")
+        }
+        instrumentation.runOnMainSync {
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).filterIsInstance<PhoneStepsFixtureActivity>().single()
+            assertEquals(3, fixture.writeActions)
+        }
+        service.end()
+    }
+    @Test fun aRemovedInputCapabilityIsRefusedBeforeFocusWriteOrSubmitAndReturnsANewScreen() = runBlocking {
+        val service = DeviceAccess.service!!; service.begin(0, false)
+        val first = service.execute(args("observe"))
+        assertTrue(line(first, "Inspectable field").contains("set_text"))
+        instrumentation.runOnMainSync {
+            androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).filterIsInstance<PhoneStepsFixtureActivity>().single().offersTextInput = false
+        }
+        val refused = step(service, first, "type_text", "node_id" to id(first, "Inspectable field"), "text" to "must not appear", "submit" to true)
+        assertFalse(refused.ok); assertEquals("text_input_unavailable", refused.data.text("code")); assertEquals("not_started", refused.data.text("effect_state"))
+        assertNotEquals(first.data.text("screen_id"), refused.data.text("screen_id"))
+        assertFalse(line(refused, "Inspectable field").contains("set_text")); assertTrue(line(refused, "Inspectable field").contains("Original field value"))
+        assertFalse(refused.data.toString().contains("must not appear")); line(refused, "Status idle")
+        instrumentation.runOnMainSync {
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).filterIsInstance<PhoneStepsFixtureActivity>().single()
+            assertEquals(0, fixture.writeActions); assertEquals(0, fixture.focusActions)
+        }
+        service.end()
+    }
     @Test fun aLongPressIsNotATapAndARowsSwitchStateFollowsIt() = runBlocking {
         val service = DeviceAccess.service!!; service.begin(0, false)
         val first = service.execute(args("observe"))
@@ -142,7 +176,7 @@ class PhoneStepsFlowTest {
         val tapped = step(service, held, "tap", "node_id" to id(held, "Hold me"))
         line(tapped, "Tapped")
         val on = step(service, tapped, "tap", "node_id" to id(tapped, "Night mode"))
-        assertTrue(line(on, "Night mode"), line(on, "Night mode").trim().endsWith("\"Night mode\" checked"))
+        assertTrue(line(on, "Night mode"), line(on, "Night mode").trim().endsWith("\"Night mode\" checked actions=click"))
         service.end()
     }
     /** 2026-11-15, after dsh-Go: what a step reports about itself and the screen it leaves. */

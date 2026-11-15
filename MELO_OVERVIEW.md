@@ -13,6 +13,10 @@
 
 ## 2. 当前事实
 
+11-15 UI通用优化：用户要求避免计算器specific补丁，前后台统一输出actionList能力并在outline交给模型，优先高粒度现有工具/整段输入，执行前复核且保留readback/确认。JVM341/341、Lint/Debug/Release、21项Emulator Native和shell-UID后台探针通过；**尚未安装，未验真实模型选择/耗时或三星整段输入**。没有新增Batch或voice入口，非可写控件仍可能逐步操作。[链路/边界/证据](docs/android-ui-capabilities-20261115.md)
+
+11-15 用户确认Fold6建屏自检通过。随后只读核对最新计算器任务trace：后台display11、UI Tree节点6次按键、可见391并完成，9次模型调用合计38.6s/总55.4s；证明该一次任务的后台节点链路成功，不替代其他App/主屏连续性独立验收。私人trace仅本机，不入Git。通用改进见上一条。
+
 11-15 诊断截图已定位到keyguard：UID2000、MainLooper=true、ApplicationSharedMemory not initialized，未到建屏。定向修复改为KeyguardManager同源只读IWindowManager查询，失败仍停止；release可绕过状态查询清理但保留UID/协议gate。JVM335/335、Lint/Debug/Release和快速档通过；API36真实Shizuku绑定/空屏/释放/解绑与Binder/路由9项通过（含两次服务启动），不再仅用直接app_process。**用户随后明确授权，23:30修复版bbabc4d6已覆盖安装Fold6，APK hash一致**；前后各2,339文件校验，48对话173消息/完整保存state/连接与凭证不变，无障碍保持并绑定。未自动自检或跑任务，API37/OneUI仍待用户一次自检；后台暂关。[证据与边界](docs/android-background-shizuku-20261115.md)
 
 11-15 Fold6 Shizuku 已授权且 probe 成功，但空屏自检失败 `system_api_unavailable / IllegalStateException`，根因未确认。诊断版 `9cc216ce` 补齐固定 API stage/cause/UID/Main Looper，cleanup 不覆盖首个错误；JVM330/330、Lint/Debug/Release及快速档通过。**用户随后明确授权，22:24已安装，APK hash一致**；前后完整容器2,339文件校验，48对话173消息/2连接/完整保存state/凭证不变，无障碍保持并绑定。未自动自检/任务/模型，等用户一次完整自检结果；后台暂关，无主屏降级/重放。[边界与证据](docs/android-background-shizuku-20261115.md)

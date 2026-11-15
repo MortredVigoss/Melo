@@ -12,6 +12,8 @@ data class OutlineNode(
     val sensitive: Boolean = false, val submit: Boolean = false,
     /** Which ways a list says it can move now: "down", "up/down", "left/right"…; empty when it does not say. */
     val scrolls: String = "",
+    /** null means an older/unknown observation; empty means no offered supported action. */
+    val actions: List<String>? = null,
 )
 
 /** [marks]: the number and box of every element that has a line of its own, for the numbers drawn on a screenshot. */
@@ -102,6 +104,7 @@ object ScreenOutline {
                 if (node.selected) parts += "selected"
                 if (node.focused) parts += "focused"
                 if (node.submit) parts += "submit"
+                node.actions?.takeIf { node.editable || it.isNotEmpty() }?.let { parts += "actions=" + if (it.isEmpty()) "none" else it.joinToString(",") }
                 if (!node.enabled) parts += "disabled"
                 val key = kind + "|" + strings.firstOrNull().orEmpty() + "|" + node.viewId.substringAfterLast('/')
                 val fresh = previousKeys != null && key !in previousKeys

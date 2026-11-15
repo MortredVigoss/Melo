@@ -604,10 +604,14 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     val node = freshNode(arguments)
                     require(node.isEditable) { "该节点不可编辑。" }
                     if (DeviceSafetyPolicy.secretField(targets.getValue(arguments.text("node_id")))) return@withContext DeviceToolResult.error(DeviceSafetyPolicy.SECRET_FIELD, "secret_field")
+                    if ("set_text" !in NodeActions.read(node)) throw DeviceExecutionException("text_input_unavailable", "当前控件未提供整段文字写入，未修改内容。请根据返回的新观察选择可用控件，不要重复输入。")
                     // Asking for input focus changes nothing on the page; it saves the model a tap and a round.
                     if (!node.isFocused && node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) { delay(200); node.refresh() }
                     if (!node.isFocused) return@withContext DeviceToolResult.error("输入框没有 Focus，未修改文字。请先 tap 此输入框并使用返回的新 screen_id 和 node_id。", "input_not_focused")
+                    checkSession(); requireFresh(arguments, false); freshNode(arguments)
+                    if ("set_text" !in NodeActions.read(node)) throw DeviceExecutionException("text_input_unavailable", "输入框能力已改变，未写入或提交。请根据新观察选择可用操作。")
                     require(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, arguments.text("text")) })) { "此 App 不支持节点输入。" }
+                    applied = true
                     val wanted = arguments.text("text")
                     var held = ""
                     for (attempt in 0 until 15) {
@@ -772,7 +776,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             }, observation.jpeg)
         } catch (e: CancellationException) { throw e }
         catch (e: DeviceExecutionException) {
-            if (e.code !in setOf("stale_screen", "stale_target") || applied) return@withContext effectFailure(e.message.orEmpty(), e.code, applied)
+            if (e.code !in setOf("stale_screen", "stale_target", "text_input_unavailable") || applied) return@withContext effectFailure(e.message.orEmpty(), e.code, applied)
             // Nothing was done. The screen as it is now comes with the refusal, so the model chooses again
             // on it instead of spending a round on reading it.
             val now = try { observe() } catch (inner: CancellationException) { throw inner } catch (_: Exception) { null }
@@ -780,7 +784,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             DeviceToolResult(buildJsonObject {
                 now.data.forEach { (key, value) -> put(key, value) }
                 put("ok", false); put("action", arguments.text("action")); put("code", e.code); put("error", e.message.orEmpty().take(500)); put("effect_state", "not_started")
-                put("fresh_screen", true); put("hint", "The screen changed before the step, so nothing was done. The screen as it is now is below: choose again on it.")
+                put("fresh_screen", true); put("hint", if (e.code == "text_input_unavailable") "This field does not offer whole-text input. Nothing was written or submitted. Use the supported controls on the returned screen; do not repeat the input." else "The screen changed before the step, so nothing was done. The screen as it is now is below: choose again on it.")
             }, now.jpeg)
         }
         catch (e: Exception) { effectFailure(e.message ?: "设备操作失败。", "execution_error", applied) }
@@ -789,7 +793,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         // A protected app is a reason of its own: reading again would be refused the same way.
         val guarded = code == "protected_app"
         put("ok", false); put("code", if (applied && !guarded) "post_action_observation_failed" else code); put("error", message.take(500))
-        put("effect_state", if (applied) "applied" else if (code in setOf("stale_screen", "stale_target", "invalid_arguments")) "not_started" else "unknown")
+        put("effect_state", if (applied) "applied" else if (code in setOf("stale_screen", "stale_target", "invalid_arguments", "text_input_unavailable")) "not_started" else "unknown")
         if (guarded) put("hint", "Leave this app with the home key. Its content is never read; ask the user for anything needed from it.")
         else if (applied) put("hint", "The action was applied but its post-action observation failed. Observe current state; never repeat the action blindly.")
     })
@@ -878,10 +882,12 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         secretBoxes += box
                         label = ""; description = "Secret input (user only)"
                     }
-                    val submit = if (node.isEditable && Build.VERSION.SDK_INT >= 30) node.actionList.firstOrNull { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id } else null
+                    val actions = NodeActions.read(node, DeviceSafetyPolicy.secretField(targets.getValue(id)))
+                    val submit = if (Build.VERSION.SDK_INT >= 30 && "submit" in actions) node.actionList.firstOrNull { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id } else null
                     add(buildJsonObject {
                         put("node_id", id); put("text", label); put("description", description); put("view_id", node.viewIdResourceName.orEmpty().take(200)); put("class_name", node.className?.toString().orEmpty().take(200))
                         put("clickable", node.isClickable); put("editable", node.isEditable); put("scrollable", node.isScrollable); put("enabled", node.isEnabled)
+                        put("actions", JsonArray(actions.map(::JsonPrimitive)))
                         if (node.isCheckable) put("checked", node.isChecked)
                         if (node.isEditable) {
                             put("focused", node.isFocused); put("submit_available", submit != null)
@@ -895,7 +901,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     // An empty field reports its hint as its text. The hint is the field's name, not what is in it.
                     outline += OutlineNode(nodes.size, parent, if (node.isEditable && node.isShowingHintText) "" else label, description, node.viewIdResourceName.orEmpty(), node.className?.toString().orEmpty(), box,
                         node.isClickable, node.isEditable, node.isScrollable, node.isEnabled, node.isEditable && node.isFocused, node.isCheckable, node.isChecked, node.isSelected,
-                        DeviceTargetPolicy.needsConfirmation("tap", targets[id]), submit != null, if (node.isScrollable) scrollWays(node) else "")
+                        DeviceTargetPolicy.needsConfirmation("tap", targets[id]), submit != null, if (node.isScrollable) scrollWays(node) else "", actions)
                 }
                 for (i in 0 until minOf(node.childCount, 200)) {
                     if (visited >= MAX_VISITED || nodes.size >= MAX_EXPORTED) break

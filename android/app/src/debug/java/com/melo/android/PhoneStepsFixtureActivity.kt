@@ -12,6 +12,9 @@ import android.widget.*
  * and a list of sixty rows of which only a few fit on the screen.
  */
 class PhoneStepsFixtureActivity : Activity() {
+    var offersTextInput = true
+    var writeActions = 0
+    var focusActions = 0
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -44,7 +47,19 @@ class PhoneStepsFixtureActivity : Activity() {
         val send = Button(this).apply { text = "Send now"; isAllCaps = false; setOnClickListener { status.text = "Sent" } }
         val pair = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(idle); addView(send) }
         val card = TextView(this).apply { text = "Card 4111 1111 1111 1111"; textSize = 14f }
+        val inspectable = object : EditText(this) {
+            override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(info)
+                if (!offersTextInput) info.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)
+            }
+            override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+                if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT) writeActions++
+                if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) focusActions++
+                return super.performAccessibilityAction(action, arguments)
+            }
+        }.apply { contentDescription = "Inspectable field"; setSingleLine(true); setText("Original field value") }
         column.addView(status); column.addView(search); column.addView(hold); column.addView(row); column.addView(code); column.addView(pair); column.addView(card)
+        column.addView(inspectable)
         column.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(column)
     }

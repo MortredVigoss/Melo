@@ -1,3 +1,10 @@
+## 2026-11-15 — Android UI capability-driven 整段输入（GPT-6.1 Sol）
+
+用户允许改且明确不得围绕计算器special-case。前后台统一导出原生actionList能力、outline交给模型，GUIDE优先最高粒度支持的工具与整段输入；editable不等于可写，不含App/表达式/关键词路由规则。
+写入前/Focus后复核能力，拒绝返回观察且不盲重试，accepted写入立即记applied；原secret/read-only/确认/身份/所有权规则保留，不新增canonical动作或权限。
+JVM341/341、Lint/Debug/Release/R8和21项Emulator Native通过；shell-UID后台探针覆盖unsupported零Focus/写入/提交及原操作/清理。初次APIguard Lint与并发Gradle缓存错误均保留日志，显式guard修复/串行验证后通过。
+快速档run-cCe6qv JS12/12与文档通过，证据[专项](docs/android-ui-capabilities-20261115.md)。未安装/碰真机/新模型/推送，未声称三星支持或速度已改善；未新增Batch，不能整段输入的控件仍可能逐步点击。voice入口未改。
+
 ## 2026-11-15 — 用户授权覆盖安装 Fold6 keyguard 修复版（GPT-6.1 Sol）
 
 用户明确“覆盖啊”，23:30覆盖安装 `bbabc4d6` Debug APK，版本仍0.10.13/37；install -r Success，手机base.apk SHA-256与已测试构建一致（14fa13b1…）。

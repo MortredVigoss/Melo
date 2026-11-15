@@ -111,4 +111,16 @@ class PhoneToolsTest {
         // Everything the guide names exists, so the model is never sent to a tool it does not have.
         assertTrue(Regex("phone_[a-z]+").findAll(PhoneTools.GUIDE).map { it.value }.toSet().all { it in PhoneTools.names })
     }
+    @Test fun guidanceChoosesCapabilitiesAndWholeValuesWithoutAppOrTaskSpecificRules() {
+        val type = PhoneTools.specs.single { it.text("name") == "phone_type" }.text("description")
+        assertTrue(type.contains("whole value")); assertTrue(type.contains("set_text")); assertTrue(type.contains("input role alone"))
+        assertTrue(PhoneTools.GUIDE.contains("highest-level supported tool"))
+        assertTrue(PhoneTools.GUIDE.contains("complete intended value"))
+        assertTrue(PhoneTools.GUIDE.contains("Capabilities never override permissions"))
+        assertTrue(PhoneTools.GUIDE.contains("missing actions field is unknown"))
+        assertTrue(PhoneTools.GUIDE.contains("do not repeat the step"))
+        for (specific in listOf("popupcalculator", "calc_edt_formula", "23×17", "23*17")) {
+            assertFalse(type.contains(specific)); assertFalse(PhoneTools.GUIDE.contains(specific))
+        }
+    }
 }

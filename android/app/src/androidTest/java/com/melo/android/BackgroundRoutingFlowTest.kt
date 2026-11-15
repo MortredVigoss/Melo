@@ -28,6 +28,7 @@ class BackgroundRoutingFlowTest {
         var failLaunch = false
         var failRelease = false
         var listMode = false
+        var inputMode = false
         override suspend fun connect() { connected = true; onConnect() }
         override suspend fun close() { closed = true }
         override suspend fun request(arguments: Bundle): Bundle {
@@ -41,6 +42,7 @@ class BackgroundRoutingFlowTest {
                     put("node_id", "n1"); put("fingerprint", "stable-node"); put("text", if (listMode) "" else "Next"); put("class_name", if (listMode) "android.widget.ScrollView" else "android.widget.Button")
                     if (listMode) { put("scrollable", true); put("description", "Test list"); put("scroll_directions", buildJsonArray { add("down") }) }
                     put("clickable", !listMode); put("enabled", true); put("bounds", buildJsonArray { add(0); add(0); add(100); add(100) })
+                    if (inputMode) { put("editable", true); put("actions", buildJsonArray { add("focus"); add("set_text") }) }
                 })
                     if (listMode) add(buildJsonObject { put("node_id", "n2"); put("parent", 0); put("text", "Row $sequence"); put("class_name", "android.widget.TextView"); put("fingerprint", "row-$sequence"); put("bounds", buildJsonArray { add(0); add(0); add(100); add(50) }) })
                 })
@@ -133,6 +135,18 @@ class BackgroundRoutingFlowTest {
             assertTrue(collected.data.toString(), collected.ok); assertEquals("found", collected.data.text("stopped"))
             assertEquals(listOf("Row 1", "Row 2", "Row 3"), collected.data.getValue("items").jsonArray.map { it.jsonPrimitive.content })
             assertEquals(2, peer.requests.count { it.getString("op") == "scroll" }); assertEquals(listOf("observe"), main.actions)
+            routed.close()
+        }
+    }
+    @Test fun offeredNodeCapabilitiesReachTheModelThroughTheBackgroundOutline() = runBlocking<Unit> {
+        withEnabled(true) {
+            val main = Main(); val peer = Peer().apply { inputMode = true }; val routed = RoutedDeviceExecutor(context, main) { peer }
+            routed.begin(0, false)
+            val opened = routed.execute(args("open_app", true))
+            assertTrue(opened.ok)
+            assertTrue(DeviceModelText.render(opened.data).contains("actions=focus,set_text"))
+            assertFalse(DeviceModelText.render(opened.data).contains("node_id"))
+            assertEquals(listOf("observe"), main.actions)
             routed.close()
         }
     }
