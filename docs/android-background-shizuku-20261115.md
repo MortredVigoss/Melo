@@ -56,6 +56,7 @@
 - shared core：473 / 473。所有 native 探测只指定 emulator-5554；未连接、操作或安装用户手机，未请求真实模型。
 - 快速档 `run-su1g8K`：3691 项，3649 pass、28 fail、13 skip。失败涉及 WSL 的桌面浏览器/PDF 路径、language 浏览器的 SQLite 启动，以及 `src/media/orchestratorAbort.test.js` 的时间预算断言（3474 ms > 2000 ms）；该文件未改，仍不把本轮门禁称全绿或擅自削弱断言。语法/文档链接/生成器预检通过，Android 已单独验证。
 - 手动 Emulator 全套：188 项、6 个 failure；包括既有 importedExecutionEvidence、设置凭证行定位、语音 second recording，以及因遗漏媒体 fixture 和 taskEvaluationId 的 3 个失败。不能据此把它们全部认定为已排除的基线问题。已启动官方隔离 connected 脚本补齐 fixture/sync/report 参数，结果待其完成通知。
+官方隔离结果（`background-official-connected.log`）：188 项，8 个报告为 failure，其中 6 个是未 opt-in 的真实模型/测速探测，实际失败为 importedExecutionEvidence 与 connectionEditorCredential。媒体/语音/task report 均通过。凭证行测试先等数据库就绪，但此时 LazyColumn 的新行可能不在 viewport，produceState 的凭证检查也未完成；调整为先滚到同一行、等待该行的凭证说明，再保留原断言，`background-credential-connected.log` 单项通过。产品的保存和凭证存储流程不改。测试修正后没有重跑全套，不声称新的全套绿灯；WebGL 失败沿用既有记录，不削弱渲染断言。
 
 证据副本：`.tmp/android-background-shizuku-20261115/`。可重复 native 探测（仅 owned Emulator）：先用 `android/test-fixtures/background/build.py --sdk <SDK> --output <OUT>` 构建 fixture，再运行 `probe.py --sdk <SDK> --apk <app-debug.apk> --fixture <background-fixture.apk> --serial emulator-5554`。脚本先验证 emulator serial 和 qemu 属性，拒绝手机 serial。
 

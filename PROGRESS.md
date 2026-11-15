@@ -1,3 +1,9 @@
+## 2026-11-15 — 官方后台回归结果与凭证行测试时序修正（GPT-6.1 Sol）
+
+官方隔离 connected 188 项，8 个报告 failure：6 个未 opt-in 的真实模型/测速探测，两个实际失败为既有 WebGL 渲染用例和设置页凭证行。先前漏 fixture/report 参数的媒体、task report、语音用例在官方脚本下均通过。
+凭证行用例只等数据库更新就断言 LazyColumn 的新行和异步 produceState 说明；改为先滚到该行并等待原凭证说明，再保留全部原断言。单项 Emulator 通过，产品保存/凭证逻辑不改。
+未改既有 WebGL 断言，修正后未重跑全套，不称全仓绿灯。软件核心提交 `6cb69305`；本轮无手机操作、无推送、无安装。[边界与证据](docs/android-background-shizuku-20261115.md)
+
 ## 2026-11-15 — 后台驱动与 Android Shell 核心链路接入（GPT-6.1 Sol）
 
 用户选定 Shizuku 后要求人在外面时继续做、不管其手机；本轮只开发和测试本机 Emulator，没有连接、操作或安装用户手机。
