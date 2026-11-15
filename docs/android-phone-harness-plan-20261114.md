@@ -190,14 +190,14 @@ S3 的验证：JVM 测试核对三种协议的请求（缓存标记恰好 3 个�
 - 门禁：快速档 run-DrD5nT：JS 3,691 项里 27 项失败，都在 20 个桌面浏览器测试文件和 PDF 测试里（WSL 没有 Chrome，前几次门禁同样）；Android JVM / Lint / Debug / Release 通过
 - 没有验证：Fold6 上的样子和手感（悬浮窗位置、Samsung 的通知样式），真实模型面对新提示的表现。
 
-## 6. 暂缓：后台虚拟屏与 `android_shell`
+## 6. 后台虚拟屏与 `android_shell`（11-15 恢复，先用 Shizuku）
 
-用户 2026-11-14 决定先不做。研读结论留作以后的起点：
+用户 2026-11-14 暂缓；11-15 要求继续后台操作并选定 Shizuku。实施与验证状态见 [Shizuku 接入](android-background-shizuku-20261115.md)。当前只做第一阶段通道/建屏自检，不声明模型已经能操作后台 App。下面保留研读结论：
 
 - 做法：用 `app_process` 从自己的 APK 启动一个 shell 权限的进程（经 Shizuku、自连 ADB 或 root），由它创建虚拟屏、把 App 启动到屏上、注入输入、用 UiAutomation 读界面树、用 ImageReader 截图。
 - 要求 Android 14 以上；十几个隐藏接口全靠反射；dsh-Go 只在一台 vivo（Android 16）上验证过，没有任何厂商适配代码。Samsung One UI 上能不能用只能上 Fold6 试。
 - 后台屏不能打开网址、只能按返回键、不显示键盘、交给用户前要先释放。
-- 通道建议先做 Shizuku，自连 ADB 其次。用户还没有选。
+- 通道已选 Shizuku；本次不接自连 ADB/root。用户决定任务结束不回 Melo，后台屏同样遵守。
 
 ## 7. Rebase 记录（2026-11-14）
 

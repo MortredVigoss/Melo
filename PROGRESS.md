@@ -1,3 +1,11 @@
+## 2026-11-15 — 后台操作恢复：Shizuku 通道与建屏自检第一阶段（GPT-6.1 Sol）
+
+用户要求继续参照 dsh-Go 完成后台操作，选定先用 Shizuku。只读参照其绑定/生命周期机制并独立重写，不复制 AGPL 或 Phase 派生源码。
+第一阶段：手机助手页提供 Shizuku 状态、用户授权和建屏自检；独立 Binder UserService 验证调用者身份、实际 UID 和固定协议，只支持 probe/self_check，不支持模型调用、启动其他 App 或任意命令。
+自检创建一块空 VirtualDisplay 后 finally 释放屏与 ImageReader，再解除非 daemon UserService；拒绝锁屏，失败给稳定 code，不静默转到主屏。原前台驱动不变，后台任务同样不返回 Melo。
+验证：快速档 `run-4EWWLD` 通过；Android JVM、Lint、Debug、Release、Android 测试编译通过。新增 Binder Android 测试尚未运行，Shizuku 真机授权与实际建屏尚未验证；不能把编译通过当成后台可用。
+后续：后台 App 的读屏/输入与清理验证 → phone_* 接入 → 独立 android_shell。没有推送，没有安装，没有操作用户 App。[执行链路与边界](docs/android-background-shizuku-20261115.md)
+
 ## 2026-11-15 — 按 dsh-Go 对齐的版本装到 Fold6（Claude）
 
 用户："先把当前的安装"。装的是 `e9e980db`（版本号仍 0.10.13 / 37），`adb install -r` 成功，手机上的 base.apk 与本机 APK 的 SHA-256 一致（`6953337e…`）。

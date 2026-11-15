@@ -1,4 +1,6 @@
 -keepattributes Signature,InnerClasses,EnclosingMethod
+# Shizuku loads this Binder class by name from the APK, outside the app process.
+-keep class com.melo.android.device.background.BackgroundService { *; }
 # iCal4j discovers factories via META-INF/services; retain providers, not unused Groovy DSLs.
 -keep class * implements net.fortuna.ical4j.model.PropertyFactory { public <init>(...); }
 -keep class * implements net.fortuna.ical4j.model.ParameterFactory { public <init>(...); }

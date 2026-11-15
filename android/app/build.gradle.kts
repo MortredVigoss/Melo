@@ -142,6 +142,8 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("org.mnode.ical4j:ical4j:3.2.19")
