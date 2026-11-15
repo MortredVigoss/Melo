@@ -13,7 +13,7 @@
 
 ## 2. 当前事实
 
-11-15 Fold6 Shizuku 已授权且 probe 成功，但空屏自检失败 `system_api_unavailable / IllegalStateException`，根因未确认。诊断版补齐固定 API stage/cause/UID/Main Looper，cleanup 不覆盖首个错误；JVM330/330、Lint/Debug/Release及快速档run-sqJbEj通过。**此诊断版未安装，须新授权与完整备份后取一次真机自检结果**；后台暂关，无主屏降级/重放。[边界与证据](docs/android-background-shizuku-20261115.md)
+11-15 Fold6 Shizuku 已授权且 probe 成功，但空屏自检失败 `system_api_unavailable / IllegalStateException`，根因未确认。诊断版 `9cc216ce` 补齐固定 API stage/cause/UID/Main Looper，cleanup 不覆盖首个错误；JVM330/330、Lint/Debug/Release及快速档通过。**用户随后明确授权，22:24已安装，APK hash一致**；前后完整容器2,339文件校验，48对话173消息/2连接/完整保存state/凭证不变，无障碍保持并绑定。未自动自检/任务/模型，等用户一次完整自检结果；后台暂关，无主屏降级/重放。[边界与证据](docs/android-background-shizuku-20261115.md)
 
 11-15 21:32 最新后台操作与中文提示版本 `a638fecb` 已按用户要求装到 Fold6，APK hash 一致；完整容器2,223文件备份/校验，47对话171消息/2连接/默认连接/凭证保持，无障碍恢复并绑定。未自动开启后台或 Shell、未请求 Shizuku 权限，未做实际手机任务；实验性限制与未验收项不变。
 

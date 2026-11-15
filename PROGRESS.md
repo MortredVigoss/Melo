@@ -1,3 +1,10 @@
+## 2026-11-15 — 用户授权安装 Fold6 自检诊断版（GPT-6.1 Sol）
+
+用户明确“安装”，22:24 覆盖安装 `9cc216ce` Debug APK，版本仍0.10.13/37；install -r Success，手机base.apk SHA-256与已检查构建一致（58ce4eae…）。
+重新完整备份内部容器，前后各2,339文件与手机逐个hash一致，两个数据库quick_check正常；48对话/173消息/50设备运行/2连接、默认连接、完整保存state与凭证文件不变。
+原无障碍启用列表与总开关保持，Melo已绑定；私人证据仅本机 `.tmp/fold6-diagnostic-install-20261115-9cc216ce/`。未清数据、未自动自检/开启后台或Shell、未跑任务/模型、未推送。
+安装不等于修复，下一步由用户点一次建屏自检，取完整stage/message/UID/Main Looper，后台保持关闭。[回执](docs/android-background-shizuku-20261115.md)
+
 ## 2026-11-15 — Fold6 Shizuku 自检补齐失败步骤与原因（GPT-6.1 Sol）
 
 用户截图确认 system_api_unavailable / IllegalStateException；授权和 probe 已通过，根因尚未确认。固定空屏自检返回 stage、限长纯文本 cause、实际 UID 和 Main Looper 状态，不输出任务输入或任意任务异常内容。
