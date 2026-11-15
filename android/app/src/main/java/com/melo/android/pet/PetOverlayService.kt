@@ -211,20 +211,7 @@ class PetOverlayService : Service() {
         bodyBox = skin.clips[catalog.animationsFor(skin).idle.first()]?.box ?: PetBox(0, 0, catalog.stage.width, catalog.stage.height)
         anchor = if (saved.anchorX < 0 || saved.anchorY < 0) defaultAnchor() else clampAnchor(Point(saved.anchorX, saved.anchorY))
         val view = PetView(this)
-        val web = WebView(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            settings.javaScriptEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.domStorageEnabled = false
-            settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-            isHorizontalScrollBarEnabled = false; isVerticalScrollBarEnabled = false
-            overScrollMode = View.OVER_SCROLL_NEVER
-            isFocusable = false; isFocusableInTouchMode = false; isClickable = false
-            addJavascriptInterface(Bridge(), "PetBridge")
-            webChromeClient = android.webkit.WebChromeClient()
-        }
+        val web = createPlayer()
         view.addView(web, FrameLayout.LayoutParams(stageWidthPx(), stageHeightPx()))
         imageView = ImageView(this).apply { visibility = View.GONE; scaleType = ImageView.ScaleType.FIT_CENTER; contentDescription = "自定义桌宠" }
             .also { view.addView(it, FrameLayout.LayoutParams(1, 1)) }
@@ -247,6 +234,21 @@ class PetOverlayService : Service() {
         }
         preferenceWatcher = scope.launch { preferences.settings.collect { applyPreferences(it) } }
     }
+
+    private fun createPlayer() = WebView(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            settings.javaScriptEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.domStorageEnabled = false
+            settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+            isHorizontalScrollBarEnabled = false; isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isFocusable = false; isFocusableInTouchMode = false; isClickable = false
+            addJavascriptInterface(Bridge(), "PetBridge")
+            webChromeClient = android.webkit.WebChromeClient()
+        }
 
     private fun applyPreferences(settings: PetSettings) {
         if (petView == null) return
