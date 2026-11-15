@@ -1,3 +1,9 @@
+## 2026-11-15 — 用户授权覆盖安装 Fold6 keyguard 修复版（GPT-6.1 Sol）
+
+用户明确“覆盖啊”，23:30覆盖安装 `bbabc4d6` Debug APK，版本仍0.10.13/37；install -r Success，手机base.apk SHA-256与已测试构建一致（14fa13b1…）。
+重新完整容器备份，前后各2,339文件与手机逐个hash一致，两个数据库quick_check正常；48对话173消息/50设备运行/2连接ID、默认连接、完整保存state及凭证文件不变，无障碍列表与总开关保持、Melo绑定。
+私人证据仅本机 `.tmp/fold6-keyguard-install-20261115-bbabc4d6/`；未清数据/跑任务/模型/自动自检/改实验开关，未推送。用户下一步点一次建屏自检，实际API37结果仍待确认。[回执](docs/android-background-shizuku-20261115.md)
+
 ## 2026-11-15 — 定向处理 keyguard 的 ApplicationSharedMemory 异常（GPT-6.1 Sol）
 
 用户诊断截图：keyguard / UID2000 / MainLooper=true / ApplicationSharedMemory not initialized，尚未到建屏。对照AOSP与Shizuku loader，改为直接读取KeyguardManager同源的IWindowManager.isKeyguardLocked，避开完整manager初始化依赖，不造共享内存、不禁用系统cache、不绕过锁屏。

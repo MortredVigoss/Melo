@@ -13,7 +13,7 @@
 
 ## 2. 当前事实
 
-11-15 诊断截图已定位到keyguard：UID2000、MainLooper=true、ApplicationSharedMemory not initialized，未到建屏。定向修复改为KeyguardManager同源只读IWindowManager查询，失败仍停止；release可绕过状态查询清理但保留UID/协议gate。JVM335/335、Lint/Debug/Release和快速档通过；API36真实Shizuku绑定/空屏/释放/解绑与Binder/路由9项通过（含两次服务启动），不再仅用直接app_process。**此修复版未安装到Fold6，API37/OneUI仍待新授权与一次自检**；后台暂关。[证据与边界](docs/android-background-shizuku-20261115.md)
+11-15 诊断截图已定位到keyguard：UID2000、MainLooper=true、ApplicationSharedMemory not initialized，未到建屏。定向修复改为KeyguardManager同源只读IWindowManager查询，失败仍停止；release可绕过状态查询清理但保留UID/协议gate。JVM335/335、Lint/Debug/Release和快速档通过；API36真实Shizuku绑定/空屏/释放/解绑与Binder/路由9项通过（含两次服务启动），不再仅用直接app_process。**用户随后明确授权，23:30修复版bbabc4d6已覆盖安装Fold6，APK hash一致**；前后各2,339文件校验，48对话173消息/完整保存state/连接与凭证不变，无障碍保持并绑定。未自动自检或跑任务，API37/OneUI仍待用户一次自检；后台暂关。[证据与边界](docs/android-background-shizuku-20261115.md)
 
 11-15 Fold6 Shizuku 已授权且 probe 成功，但空屏自检失败 `system_api_unavailable / IllegalStateException`，根因未确认。诊断版 `9cc216ce` 补齐固定 API stage/cause/UID/Main Looper，cleanup 不覆盖首个错误；JVM330/330、Lint/Debug/Release及快速档通过。**用户随后明确授权，22:24已安装，APK hash一致**；前后完整容器2,339文件校验，48对话173消息/2连接/完整保存state/凭证不变，无障碍保持并绑定。未自动自检/任务/模型，等用户一次完整自检结果；后台暂关，无主屏降级/重放。[边界与证据](docs/android-background-shizuku-20261115.md)
 

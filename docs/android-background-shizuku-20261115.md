@@ -118,6 +118,14 @@
 
 外部源码依据（读源码，不复制实现）：[AOSP KeyguardManager](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/master/core/java/android/app/KeyguardManager.java)、[ApplicationSharedMemory](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/master/core/java/com/android/internal/os/ApplicationSharedMemory.java)、[ActivityThread](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/master/core/java/android/app/ActivityThread.java)、[Shizuku UserService loader](https://raw.githubusercontent.com/RikkaApps/Shizuku-API/master/server-shared/src/main/java/rikka/shizuku/server/UserService.java)。OEM实际stack不在这些源文件中；采用相同Binder状态来源，不断言OEM缓存实现细节。
 
+## keyguard 修复版安装回执（用户随后明确“覆盖啊”）
+
+11-15 23:30 Fold6覆盖安装 `bbabc4d6` Debug APK，版本仍0.10.13/37；install -r Success，安装前本机副本与手机base.apk SHA-256均为 `14fa13b11082ab0c3f6ad0a59ff134830627d2672b7d8991ddc24499c3ecb392`。此前“未安装”指开发测试阶段，此回执之后已安装。
+
+私人 `.tmp/fold6-keyguard-install-20261115-bbabc4d6/` 保存新一轮前后完整内部容器，分别2,339文件与手机逐个hash一致、两个数据库quick_check正常；48对话173消息/50设备运行/2连接ID、默认连接、完整保存state的canonical hash及凭证文件保持。原Accessibility清单/总开关一致、Melo绑定，没有清数据或重设配置。
+
+未自动做self_check、未开启/关闭实验开关、未跑用户任务/Shell命令/模型、未推送。下一步用户一次建屏自检取实际API37结果；安装成功不等于Fold6后台功能验收。
+
 ## 验证边界
 
 11-15 用户补充：人在外面，本轮不连接/操作/安装其手机。后续开发与本机验证照常推进。
