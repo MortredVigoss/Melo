@@ -1,3 +1,10 @@
+## 2026-11-16 — 静态桌宠选项，复用原双击语音（GPT-6.1 Sol）
+
+用户最初要求按钮并授权完成后一并安装，随后要求复用桌宠/加静态选项并指出双击已有语音；最终不新增重复麦克风按钮或第二Service，原双击开始/单击发送/双击取消/长按保留。
+新增默认false静态显示偏好，内置皮肤提取一帧转ImageView并销毁自己的WebView，自定义图片保持；恢复动画不重建对话或重置原配置。语音/模型/确认链路不变。
+先byte-for-byte port原播放器初始化9aba77a6后改行为。冷启动暴露file-origin canvas taint，改本机AssetLoader同源并拒绝外部导航；保留首轮失败。透明合成截图的底层App色差断言改为实际可见drawable像素hash，不删核心稳定/无播放器断言。
+JVM344/344、Lint/Debug/Release/R8、30项Native及快速档run-Pti4Vy通过。ASR/耗电/实际Fold6静态待用户验收，不声称与纯按钮完全一样；授权安装随后执行，包含c45d001f UI capability。[链路/证据](docs/android-pet-static-20261116.md)
+
 ## 2026-11-15 — Android UI capability-driven 整段输入（GPT-6.1 Sol）
 
 用户允许改且明确不得围绕计算器special-case。前后台统一导出原生actionList能力、outline交给模型，GUIDE优先最高粒度支持的工具与整段输入；editable不等于可写，不含App/表达式/关键词路由规则。

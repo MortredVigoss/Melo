@@ -60,6 +60,7 @@ data class PetOverlayState(
     val playing: Boolean = false, val videoWidth: Int = 0, val videoHeight: Int = 0, val bubble: String = "", val menu: Boolean = false,
     val viewportWidth: Int = 0, val viewportHeight: Int = 0,
     val window: Rect = Rect(), val body: Rect = Rect(), val transcript: String = "", val reply: String = "", val error: String = "", val microphone: Boolean = false,
+    val staticDisplay: Boolean = false, val playerAllocated: Boolean = false,
 )
 
 /**
@@ -77,6 +78,7 @@ class PetOverlayService : Service() {
         private const val CHANNEL = "pet"
         private const val UTTERANCE = "pet-reply"
         private const val TAG = "MeloPet"
+        private const val PLAYER_URL = "https://appassets.androidplatform.net/assets/pet/player.html"
         val state = kotlinx.coroutines.flow.MutableStateFlow(PetOverlayState())
         /** Replaces the system recognizer (instrumentation on emulators without one). */
         @Volatile var speechInputFactory: ((Context) -> PetSpeechInput)? = null
@@ -93,6 +95,18 @@ class PetOverlayService : Service() {
         }
         fun cancelVoice(id: String) { instance?.let { if (it.voiceSession.cancel(id)) { it.ensureForeground(false); it.play(it.scheduler.idle()); it.hideBubble() } } }
         fun cancelTask() { instance?.cancelCurrentTask() }
+        /** Test-only observation of the displayed drawable, excluding changing pixels of the app behind its alpha plane. */
+        internal fun staticFrameHash(): String? {
+            val service = instance ?: return null
+            val view = service.imageView ?: return null
+            if (!service.imageMode || view.visibility != View.VISIBLE || view.parent == null) return null
+            val bitmap = (view.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val bytes = java.nio.ByteBuffer.allocate(pixels.size * 4 + 8).putInt(bitmap.width).putInt(bitmap.height)
+            pixels.forEach(bytes::putInt)
+            return java.security.MessageDigest.getInstance("SHA-256").digest(bytes.array()).joinToString("") { "%02x".format(it) }
+        }
         fun canDraw(context: Context) = Settings.canDrawOverlays(context)
         fun start(context: Context) { context.startForegroundService(Intent(context, PetOverlayService::class.java).setAction(ACTION_START)) }
         fun stop(context: Context) { context.stopService(Intent(context, PetOverlayService::class.java)) }
@@ -114,6 +128,9 @@ class PetOverlayService : Service() {
     private var imageLoad: Job? = null
     private var imageWidth = 0
     private var imageHeight = 0
+    private var renderKey = ""
+    private var staticSequence = 0
+    private var staticClip: PetClip? = null
     private val voiceSession = PetVoiceSession()
     private var voiceInput: PetSpeechInput? = null
     private var recordingId: String? = null
@@ -183,7 +200,7 @@ class PetOverlayService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val voice = PendingIntent.getActivity(this, 2, Intent(this, PetVoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 1, Intent(this, PetOverlayService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        val name = if (imageMode) "自定义桌宠" else if (::skin.isInitialized) skin.name else "桌宠"
+        val name = if (imageMode && preferences.value.customImage.isNotBlank()) "自定义桌宠" else if (::skin.isInitialized) skin.name else "桌宠"
         val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_melo).setContentTitle("$name 在屏幕上")
             .setContentText(if (microphone) "正在听你说话" else "单击换动作 · 双击说话 · 长按菜单 · 拖动移动").setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "语音指令", voice).build())
@@ -220,8 +237,8 @@ class PetOverlayService : Service() {
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; title = "Melo desktop pet" }
         petView = view; webView = web; petParams = params
         layoutFor(null, add = true)
-        web.loadUrl("file:///android_asset/${PetCatalog.ASSET_ROOT}/player.html")
-        setState { it.copy(attached = true, skin = skin.id, error = "") }
+        web.loadUrl(PLAYER_URL)
+        setState { it.copy(attached = true, skin = skin.id, error = "", playerAllocated = true) }
         ensureForeground(microphone = false)
         // Selecting the voice is a blocking call into the TTS service (slow on first use); do it once now, not when a reply arrives.
         tts = TextToSpeech(applicationContext) { status -> ttsReady = status == TextToSpeech.SUCCESS; if (ttsReady) handler.post { applyTtsLanguage() } }.apply {
@@ -248,24 +265,92 @@ class PetOverlayService : Service() {
             isFocusable = false; isFocusableInTouchMode = false; isClickable = false
             addJavascriptInterface(Bridge(), "PetBridge")
             webChromeClient = android.webkit.WebChromeClient()
+            val assets = androidx.webkit.WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", androidx.webkit.WebViewAssetLoader.AssetsPathHandler(this@PetOverlayService)).build()
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse =
+                    assets.shouldInterceptRequest(request.url) ?: android.webkit.WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", emptyMap(), java.io.ByteArrayInputStream(ByteArray(0)))
+                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean =
+                    request.url.scheme != "https" || request.url.host != "appassets.androidplatform.net" || !request.url.path.orEmpty().startsWith("/assets/pet/")
+            }
         }
 
     private fun applyPreferences(settings: PetSettings) {
         if (petView == null) return
         if (!settings.enabled) { stopSelf(); return }
-        if (settings.customImage != requestedImage) loadImage(settings.customImage)
         if (imageMode) { anchor = clampAnchor(anchor); layoutFor(currentPlayback) }
         scheduler.autoActions = settings.autoActions; scheduler.restMinMs = settings.restMinMs; scheduler.restMaxMs = settings.restMaxMs
         var relayout = false
         if (settings.skin != skin.id && catalog.hasSkin(settings.skin)) {
             skin = catalog.skin(settings.skin); bodyBox = skin.clips[catalog.animationsFor(skin).idle.first()]?.box ?: bodyBox
-            setState { it.copy(skin = skin.id) }; ensureForeground(state.value.microphone)
+            setState { it.copy(skin = skin.id, staticDisplay = if (settings.staticDisplay && settings.customImage.isBlank()) false else it.staticDisplay) }; ensureForeground(state.value.microphone)
             val next = scheduler.changeAnimations(catalog.animationsFor(skin))
             if (playerReady && !imageMode) play(next)
             relayout = true
         }
         if (settings.sizeDp.toFloat() != currentSizeDp) { applySize(settings.sizeDp); relayout = true }
+        val nextKey = PetRenderPolicy.key(settings)
+        if (nextKey != renderKey) {
+            renderKey = nextKey; staticSequence++; imageLoad?.cancel()
+            when {
+                settings.customImage.isNotBlank() -> loadImage(settings.customImage)
+                settings.staticDisplay -> prepareStaticFrame()
+                else -> loadImage("")
+            }
+        }
         if (relayout) { anchor = clampAnchor(anchor); layoutFor(currentPlayback) }
+    }
+
+    private fun restorePlayer() {
+        if (webView == null) {
+            val web = createPlayer()
+            petView?.addView(web, 0, FrameLayout.LayoutParams(stageWidthPx(), stageHeightPx()))
+            webView = web; playerReady = false
+            web.loadUrl(PLAYER_URL)
+            setState { it.copy(playerAllocated = true) }
+        }
+        webView?.visibility = View.VISIBLE
+    }
+    private fun destroyPlayer() {
+        val web = webView ?: return
+        webView = null; playerReady = false
+        petView?.removeView(web)
+        web.stopLoading(); web.removeJavascriptInterface("PetBridge"); web.loadUrl("about:blank"); web.destroy()
+        setState { it.copy(playerAllocated = false) }
+    }
+    private fun prepareStaticFrame() {
+        requestedImage = ""; imageMode = false
+        setState { it.copy(staticDisplay = false, playing = false) }
+        staticClip = skin.clips[catalog.animationsFor(skin).idle.first()] ?: return
+        restorePlayer()
+        if (playerReady) requestStaticFrame()
+    }
+    private fun requestStaticFrame() {
+        val clip = staticClip ?: return
+        val file = MeloJson.encodeToString(String.serializer(), clip.file)
+        webView?.evaluateJavascript("window.petPlayer && petPlayer.freeze($file, $staticSequence)", null)
+    }
+    private fun receiveStaticFrame(event: kotlinx.serialization.json.JsonObject) {
+        if (event["token"]?.jsonPrimitive?.content?.toIntOrNull() != staticSequence || !preferences.value.staticDisplay || preferences.value.customImage.isNotBlank()) return
+        val clip = staticClip ?: return
+        val encoded = event["png"]?.jsonPrimitive?.content ?: return
+        try {
+            require(encoded.length <= 1_000_000)
+            val bytes = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+            val frame = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("静态帧无法解码。")
+            var cropped: android.graphics.Bitmap? = null
+            try {
+                require(frame.width == catalog.stage.width && frame.height == catalog.stage.height)
+                cropped = android.graphics.Bitmap.createBitmap(frame, clip.box.x, clip.box.y, clip.box.w, clip.box.h)
+            } finally { if (cropped !== frame) frame.recycle() }
+            val image = cropped ?: error("静态帧不可用。")
+            val old = bodyRect()
+            imageBitmap = image; imageWidth = image.width; imageHeight = image.height; imageMode = true
+            imageView?.setImageBitmap(image); imageView?.visibility = View.VISIBLE
+            destroyPlayer()
+            anchor = clampAnchor(Point(old.left, old.top)); layoutFor(currentPlayback)
+            setState { it.copy(skin = skin.id, clip = "static", playing = true, staticDisplay = true, videoWidth = image.width, videoHeight = image.height, error = "") }
+        } catch (_: Exception) { destroyPlayer(); setState { it.copy(error = "无法生成静态图片，请关闭静态显示后重试。") } }
     }
 
     private fun loadImage(id: String) {
@@ -273,14 +358,17 @@ class PetOverlayService : Service() {
         requestedImage = id; imageLoad?.cancel()
         val store = PetImageStore(this)
         if (id.isBlank()) {
+            restorePlayer()
             if (imageMode) {
                 val old = bodyRect(); imageMode = false; imageBitmap = null
                 imageView?.setImageDrawable(null); imageView?.visibility = View.GONE
                 webView?.visibility = View.VISIBLE; playerReady = false
+                restorePlayer()
                 val box = bodyRect(Point(0, 0)); anchor = clampAnchor(Point(old.left - box.left, old.top - box.top))
-                webView?.loadUrl("file:///android_asset/${PetCatalog.ASSET_ROOT}/player.html")
+                webView?.loadUrl(PLAYER_URL)
                 setState { it.copy(skin = skin.id) }; layoutFor(currentPlayback); ensureForeground(state.value.microphone)
             }
+            setState { it.copy(staticDisplay = false) }
             if (previous.isNotBlank()) store.delete(previous)
             return
         }
@@ -294,10 +382,10 @@ class PetOverlayService : Service() {
             }
             val old = bodyRect()
             imageBitmap = bitmap; imageWidth = bitmap.width; imageHeight = bitmap.height; imageMode = true
-            webView?.loadUrl("about:blank"); webView?.visibility = View.GONE; playerReady = false
+            destroyPlayer()
             imageView?.setImageBitmap(bitmap); imageView?.visibility = View.VISIBLE
             anchor = clampAnchor(Point(old.left, old.top)); layoutFor(currentPlayback)
-            setState { it.copy(skin = "custom", clip = "static", playing = true, videoWidth = bitmap.width, videoHeight = bitmap.height) }
+            setState { it.copy(skin = "custom", clip = "static", playing = true, staticDisplay = true, videoWidth = bitmap.width, videoHeight = bitmap.height) }
             ensureForeground(state.value.microphone)
         }
     }
@@ -334,7 +422,7 @@ class PetOverlayService : Service() {
     }
     private fun bodyRect(at: Point = anchor): Rect {
         if (imageMode) {
-            val width = dp(preferences.value.imageSizeDp.toFloat()).roundToInt().coerceAtLeast(1).coerceAtMost(safeScreen.width().coerceAtLeast(1))
+            val width = dp(PetRenderPolicy.imageWidth(preferences.value, staticClip?.box?.w ?: bodyBox.w, catalog.stage.width)).roundToInt().coerceAtLeast(1).coerceAtMost(safeScreen.width().coerceAtLeast(1))
             val height = (width.toDouble() * imageHeight.coerceAtLeast(1) / imageWidth.coerceAtLeast(1)).roundToInt().coerceIn(dp(48f).roundToInt().coerceAtMost(safeScreen.height()).coerceAtLeast(1), minOf(dp(160f).roundToInt(), safeScreen.height()).coerceAtLeast(1))
             return Rect(at.x, at.y, at.x + width, at.y + height)
         }
@@ -366,7 +454,7 @@ class PetOverlayService : Service() {
 
     /** The window covers only the opaque box of the clip (plus a small margin); the stage is offset inside it. */
     private fun layoutFor(playback: PetPlayback?, add: Boolean = false) {
-        val view = petView ?: return; val web = webView ?: return; val params = petParams ?: return
+        val view = petView ?: return; val params = petParams ?: return
         if (layoutHeld && !add) { deferredLayout = true; return }
         if (imageMode) {
             val body = bodyRect(); params.x = body.left; params.y = body.top; params.width = body.width(); params.height = body.height()
@@ -374,6 +462,7 @@ class PetOverlayService : Service() {
             if (add) windowManager.addView(view, params) else windowManager.updateViewLayout(view, params)
             setState { it.copy(viewportWidth = screen.x, viewportHeight = screen.y, window = Rect(body), body = Rect(body)) }; positionBubble(); return
         }
+        val web = webView ?: return
         val clipBox = playback?.let { skin.clips[it.clip]?.box } ?: bodyBox
         val mirroredX = if (playback?.mirrored == true) catalog.stage.width - clipBox.x - clipBox.w else clipBox.x
         val margin = 6
@@ -395,11 +484,13 @@ class PetOverlayService : Service() {
     private fun handleWebEvent(json: String) {
         if (petView == null || imageMode) return
         val event = runCatching { MeloJson.parseToJsonElement(json).jsonObject }.getOrNull() ?: return
-        if (event["type"]?.jsonPrimitive?.content != "playing") android.util.Log.d(TAG, "web event $json")
+        if (event["type"]?.jsonPrimitive?.content !in setOf("playing", "static_frame")) android.util.Log.d(TAG, "web event $json")
         val type = event["type"]?.jsonPrimitive?.content ?: return
         val token = event["token"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1
         when (type) {
-            "ready" -> { playerReady = true; play(scheduler.resume()) }
+            "ready" -> { playerReady = true; if (preferences.value.staticDisplay && preferences.value.customImage.isBlank()) { staticClip = skin.clips[catalog.animationsFor(skin).idle.first()]; requestStaticFrame() } else play(scheduler.resume()) }
+            "static_frame" -> receiveStaticFrame(event)
+            "static_error" -> if (token == staticSequence) { destroyPlayer(); setState { it.copy(error = "静态图片解码失败，请关闭静态显示后重试。") } }
             "playing" -> if (token == currentPlayback?.token) setState { it.copy(playing = true, videoWidth = event["width"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0, videoHeight = event["height"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0) }
             "ended" -> scheduler.clipEnded(token)?.let(::play)
             "error" -> if (token == currentPlayback?.token) {
@@ -409,7 +500,6 @@ class PetOverlayService : Service() {
         }
     }
     private fun play(playback: PetPlayback) {
-        val web = webView ?: return
         currentPlayback = playback
         if (imageMode) {
             layoutFor(playback)
@@ -419,6 +509,8 @@ class PetOverlayService : Service() {
             }, 900)
             return
         }
+        if (preferences.value.staticDisplay && preferences.value.customImage.isBlank()) return
+        val web = webView ?: return
         val clip = skin.clips[playback.clip] ?: run { setState { it.copy(error = "缺少动作 ${playback.clip}") }; return }
         currentPlayback = playback
         layoutFor(playback)

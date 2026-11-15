@@ -29,6 +29,7 @@ data class PetSettings(
     val anchorX: Int = -1,
     val anchorY: Int = -1,
     val edge: String = "right",
+    val staticDisplay: Boolean = false,
 ) {
     val restMinMs get() = restSeconds.coerceIn(MIN_REST_SECONDS, MAX_REST_SECONDS) * 1000L
     val restMaxMs get() = restMinMs * 2
@@ -55,7 +56,7 @@ class PetPreferences(context: Context) {
         store.edit().putBoolean("enabled", next.enabled).putString("skin", next.skin).putInt("sizeDp", next.sizeDp).putBoolean("autoActions", next.autoActions)
             .putInt("restSeconds", next.restSeconds).putString("speechLanguage", next.speechLanguage).putBoolean("speakReplies", next.speakReplies)
             .putString("customImage", next.customImage).putInt("imageSizeDp", next.imageSizeDp)
-            .putString("chatId", next.chatId).putInt("anchorX", next.anchorX).putInt("anchorY", next.anchorY).putString("edge", next.edge).apply()
+            .putString("chatId", next.chatId).putInt("anchorX", next.anchorX).putInt("anchorY", next.anchorY).putString("edge", next.edge).putBoolean("staticDisplay", next.staticDisplay).apply()
         mutable.value = next
         return next
     }
@@ -69,6 +70,7 @@ class PetPreferences(context: Context) {
             restSeconds = store.getInt("restSeconds", defaults.restSeconds), speechLanguage = store.getString("speechLanguage", defaults.speechLanguage) ?: "",
             speakReplies = store.getBoolean("speakReplies", defaults.speakReplies), chatId = store.getString("chatId", "") ?: "",
             anchorX = store.getInt("anchorX", -1), anchorY = store.getInt("anchorY", -1), edge = store.getString("edge", defaults.edge) ?: defaults.edge,
+            staticDisplay = store.getBoolean("staticDisplay", false),
         ))
     }
 }

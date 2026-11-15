@@ -106,7 +106,14 @@ private fun Context.ignoringBatteryOptimizations() = getSystemService(PowerManag
             }
         }
         item { PetImageSettings(preferences, settings) }
-        if (settings.customImage.isBlank()) item {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("静态显示（减少动画开销）", Modifier.weight(1f))
+                Switch(settings.staticDisplay, { selected -> preferences.update { it.copy(staticDisplay = selected) } }, Modifier.testTag("pet-static"), enabled = !overlay.microphone && !PetOverlayService.taskActive())
+            }
+            Text("内置皮肤显示一张静态图片，不持续播放动画；自定义图片本来就是静态。双击开始语音、单击结束发送、双击取消和长按菜单保持不变。不影响识别或模型请求的开销。", color = MeloMuted)
+        }
+        if (settings.customImage.isBlank() && !settings.staticDisplay) item {
             Text("自动动作", style = MaterialTheme.typography.titleMedium, color = MeloGold)
             Row(verticalAlignment = Alignment.CenterVertically) { Text("没人碰她时随机做动作", Modifier.weight(1f)); Switch(settings.autoActions, { selected -> preferences.update { it.copy(autoActions = selected) } }, Modifier.testTag("pet-auto")) }
             Text("每个动作之后休息 ${restSeconds.toInt()}–${restSeconds.toInt() * 2} 秒再抽下一个；休息期间只播待机。")
@@ -151,4 +158,3 @@ private fun Context.ignoringBatteryOptimizations() = getSystemService(PowerManag
         if (granted) Text("已允许", color = MeloGold) else TextButton(onClick = request) { Text("去授权") }
     }
 }
-

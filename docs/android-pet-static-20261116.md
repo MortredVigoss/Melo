@@ -15,3 +15,13 @@ PetSettingsScreen Switch → PetPreferences.update（新增staticDisplay，默�
 覆盖：偏好持久化/默认值、设置入口、player bridge事件/取消清理、WebView与ImageView生命周期、静态尺寸与Fold布局、原手势/语音/模型mock/停止；原用户文件/credentials不迁移、不删除。止于Android WebView/ASR的厂商行为，实际语音准确率/电量未测不宣称省电百分比。静态主要去掉持续解码与动画，ASR/模型请求成本不变，也不保证与纯按钮内存完全相同。
 
 测试：JVM默认值/显示策略；播放器脚本与Native静态冷启动/切换/无播放器、原双击语音取消/迟到回调/停止/发送、本地模型fixture。Android JVM/Lint/Debug/Release与快速档；授权安装前完整容器校验，安装后回读验证并恢复原Accessibility/桌宠启用状态，不自动开启静态或录音。
+
+## 实现与检查
+
+先以byte-for-byte port抽取原WebView初始化体（9aba77a6），JVM与快速档通过，再添加静态策略。staticDisplay默认false，独立于autoActions/skin/customImage/language/speak/chatId；自定义图片继续优先。静态内置帧按当前皮肤idle clip提取、按其真实body box裁切，由原ImageView显示；销毁自己的WebView播放器。切回动画重建播放器，原单Service/ASR/PetDictation/ChatEngine语音和手势不变，没有新增麦克风按钮。
+
+真实冷启动测试发现file://视频导致canvas tainted，先前从自定义图片切换的状态不足以证明新帧到位；保留失败后改为AndroidX WebViewAssetLoader的本机同源HTTPS origin，file/content权限仍关闭，未匹配资源404、禁止外部导航，没有扩大本地访问权限或发网络请求。开始静态转换时清除旧完成标记，token隔离旧回调。另一次精确全屏composited截图断言把透明区域底层App的1级颜色变化误当动画；改为Main线程读取实际可见ImageView drawable的有界像素hash，仍严格断言不变、无播放器与无录音/模型，不跳过测试。
+
+最终JVM344/344（新策略3项）无失败/跳过；Lint/Debug/Release/R8和AndroidTest编译通过。Native30/30：桌宠/语音11（含静态冷启动、duck/winter/fish切换、drawable恒定、无WebView、静态时原开始/结束/取消手势、原custom图片/迟到识别/真实ChatEngine mock/停止等）、PhoneSteps12、BackgroundRouting7。原有语音测试先前单轮10项通过不能替代新增冷启动验证，以最终轮为准。日志（含两次真实失败与修正后结果）保存 `.tmp/android-pet-static-20261116/`。
+
+第一快速档run-Pti4Vy JS12/12，Android由显式Gradle与Native执行补齐；未跑全仓完整Gate，不掩盖既有全量JS/WebGL问题。APK包含c45d001f通用UI capability改动，Debug SHA-256 `1c3cde1c34bbbe8aaf8c8aa4f314421069988e66fc9f7e0570f72713a922bb14`。未请求新的真实模型/真人录音，ASR准确率、电量/RSS与Fold6静态画面尚未测；不能声称资源与纯按钮完全相同。

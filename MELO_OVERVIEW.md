@@ -13,6 +13,8 @@
 
 ## 2. 当前事实
 
+11-16 用户最新方向：不新增麦克风按钮，复用桌宠双击语音，只加“静态显示”选项。同一Service/ASR/ChatLoop，内置皮肤固定帧native ImageView并销毁自己的WebView，可恢复动画；原配置保留。JVM344/344、Lint/Debug/Release/R8、30项Native通过，静态冷启动/全部三皮肤与原语音一起验证。包含c45d001f通用UI能力优化，用户已授权一起安装，尚未执行该次安装；实际耗电/真人识别未测。[实现与边界](docs/android-pet-static-20261116.md)
+
 11-15 UI通用优化：用户要求避免计算器specific补丁，前后台统一输出actionList能力并在outline交给模型，优先高粒度现有工具/整段输入，执行前复核且保留readback/确认。JVM341/341、Lint/Debug/Release、21项Emulator Native和shell-UID后台探针通过；**尚未安装，未验真实模型选择/耗时或三星整段输入**。没有新增Batch或voice入口，非可写控件仍可能逐步操作。[链路/边界/证据](docs/android-ui-capabilities-20261115.md)
 
 11-15 用户确认Fold6建屏自检通过。随后只读核对最新计算器任务trace：后台display11、UI Tree节点6次按键、可见391并完成，9次模型调用合计38.6s/总55.4s；证明该一次任务的后台节点链路成功，不替代其他App/主屏连续性独立验收。私人trace仅本机，不入Git。通用改进见上一条。

@@ -60,7 +60,25 @@
     back.load();
   }
   function stop() { active = null; videos.forEach(function (video) { detach(video); video.pause(); }); }
-  window.petPlayer = { play: play, stop: stop };
+  function freeze(file, token) {
+    stop();
+    var video = videos[0];
+    active = { token: token, file: file };
+    video.onloadeddata = function () {
+      if (!active || active.token !== token) return;
+      detach(video); video.onloadeddata = null; video.pause();
+      try {
+        var w = video.videoWidth, h = video.videoHeight;
+        if (!w || !h || w > 1024 || h > 1024) throw new Error('Invalid static frame size');
+        var canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+        report('static_frame', { token: token, width: w, height: h, png: canvas.toDataURL('image/png').split(',')[1] });
+      } catch (error) { report('static_error', { token: token, message: String(error) }); }
+    };
+    video.onerror = function () { if (active && active.token === token) report('static_error', { token: token, message: 'Static frame decode failed' }); };
+    video.src = file; video.load();
+  }
+  window.petPlayer = { play: play, stop: stop, freeze: freeze };
   report('ready', { userAgent: navigator.userAgent });
 })();
 </script>

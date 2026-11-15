@@ -64,7 +64,7 @@ class PetVoiceImageFlowTest {
         app.engine.initialize().join(); withTimeout(15_000) { app.engine.runtime.first { it.initialized } }
         before = app.repository.data.value; prefs = app.petPreferences.value
         app.repository.change { AppData(settings = Settings()) }
-        app.petPreferences.update { it.copy(enabled = true, customImage = import(image(0xff628af0.toInt())), imageSizeDp = 80, chatId = "", autoActions = false, speakReplies = false, anchorX = -1, anchorY = -1) }
+        app.petPreferences.update { it.copy(enabled = true, customImage = import(image(0xff628af0.toInt())), imageSizeDp = 80, chatId = "", autoActions = false, speakReplies = false, anchorX = -1, anchorY = -1, staticDisplay = false) }
         PetOverlayService.speechInputFactory = { ControlledSpeech().also { inputs += it } }
         app.startActivity(Intent(app, DeviceFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         InstrumentationRegistry.getInstrumentation().runOnMainSync { PetOverlayService.start(app) }
@@ -149,6 +149,45 @@ class PetVoiceImageFlowTest {
         assertTrue(app.repository.data.value.runs.isEmpty())
         doubleTap(); waitFor("retry opens a fresh session") { inputs.size == 3 && state.microphone }
         doubleTap()
+    }
+    @Test fun builtInStaticDisplayDestroysPlayerAndKeepsTheExistingVoiceGestures() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            app.petPreferences.update { it.copy(skin = "duck", customImage = "", staticDisplay = true) }
+        }
+        waitFor("built-in static frame without a player", 30_000) { state.staticDisplay && state.skin == "duck" && state.clip == "static" && !state.playerAllocated }
+        assertNotNull("original app remains visible", findText("Target button"))
+        val body = state.body; assertTrue(body.width() > 0 && body.height() > 0)
+        doubleTap(); waitFor("same voice recognizer in static mode") { inputs.size == 1 && state.microphone }
+        assertFalse(state.playerAllocated)
+        tapPet(); waitFor("same single-tap finish") { inputs[0].stops == 1 }
+        doubleTap(); waitFor("same cancel without a model turn") { !state.microphone }
+        inputs[0].listener.onResult("late result must not send")
+        SystemClock.sleep(250); assertTrue(app.repository.data.value.runs.isEmpty())
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { app.petPreferences.update { it.copy(staticDisplay = false) } }
+        waitFor("animation player restored", 30_000) { state.playerAllocated && !state.staticDisplay && state.playing && state.clip != "static" }
+        assertEquals("duck", app.petPreferences.value.skin)
+    }
+    @Test fun staticColdStartAndEveryBuiltInSkinHaveStablePixelsWithoutAPlayer() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { PetOverlayService.stop(app) }
+        waitFor("previous overlay stopped") { !state.attached }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            app.petPreferences.update { it.copy(skin = "duck", customImage = "", staticDisplay = true) }
+            PetOverlayService.start(app)
+        }
+        for (skin in listOf("duck", "winter", "fish")) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { app.petPreferences.update { it.copy(skin = skin) } }
+            waitFor("$skin static without WebView", 30_000) { state.attached && state.skin == skin && state.staticDisplay && state.clip == "static" && !state.playerAllocated }
+            fun frame(): String? {
+                var value: String? = null
+                InstrumentationRegistry.getInstrumentation().runOnMainSync { value = PetOverlayService.staticFrameHash() }
+                return value
+            }
+            val beforeFrame = frame(); assertNotNull("$skin actually has a displayed image", beforeFrame)
+            SystemClock.sleep(1200)
+            assertEquals("$skin should not animate", beforeFrame, frame())
+            assertFalse(state.playerAllocated); assertTrue(app.repository.data.value.runs.isEmpty()); assertTrue(inputs.isEmpty())
+            assertTrue(PetPreferences(app).value.staticDisplay)
+        }
     }
     @Test fun singleTapEndsCaptureAndDoubleTapCancelsWithoutOpeningAPanel() {
         doubleTap(); waitFor("recording ready") { inputs.size == 1 && state.bubble == "我在听…" }
