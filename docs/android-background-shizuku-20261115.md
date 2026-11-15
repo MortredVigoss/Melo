@@ -72,6 +72,14 @@
 
 实现及验证：BackgroundStepText JVM 3 项；`background-status-check.log` 的 JVM/Lint/Debug/Release 通过；`background-status-connected.log` 9 项 Emulator 测试通过，包含实际状态条“正在后台点击「搜索」”与最近卡片的同一说明。测试 UI 调用在 Main dispatcher，和生产两条 Loop 的调用契约相同。没有操作或安装用户手机。
 
+## 11-15 安装回执（用户随后明确要求）
+
+`a638fecb` Debug APK 于 21:32 覆盖安装 Fold6（SM-F956B），install -r Success；base.apk hash 与本机一致（fc0dc8c6…），版本仍 0.10.13/37。此前“没有安装”描述的是开发测试阶段，不代表此回执之后的安装状态。
+
+本机 `.tmp/fold6-background-status-install-20261115-2129/` 保存完整容器前/后备份，2,223 文件逐个 hash 与手机一致、两个数据库 quick_check ok；47 对话、171 消息、50 设备运行、2 连接的 ID 和默认连接不变，凭证文件逐字节保持。按原顺序恢复 Accessibility 启用列表并确认 Melo 绑定。
+
+仅安装和只读校验，没有手机任务、命令或模型请求，没有开启后台/Shell、没有请求 Shizuku 授权；实际授权与 One UI 后台行为仍需用户后续验证。不推送。
+
 ## 验证边界
 
 11-15 用户补充：人在外面，本轮不连接/操作/安装其手机。后续开发与本机验证照常推进。
