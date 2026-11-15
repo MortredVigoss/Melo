@@ -23,11 +23,63 @@
 ## 阶段
 
 1. 通道和建屏自检：代码完成，构建通过；真实通道和建屏尚未验证。
-2.后台 App 打开、截图、树读取、输入及主屏不变验证：未开始。
-3. 接入 phone_open(background=true)、独立屏幕身份、任务取消与清理：未开始。
-4. 独立 android_shell，每条命令原生确认，超时/取消结束进程组：未开始。
+2. 后台 App 打开、截图、树读取、输入及主屏不变验证：核心实现完成；Android 16 Emulator 的真实 shell-UID 驱动探测通过。
+3. 接入 phone_open(background=true)、独立屏幕身份、任务取消与清理：实现完成，宿主路由的确定性测试通过。实际 Shizuku 绑定未在设备验收。
+4. 独立 android_shell，每条命令原生确认，超时/取消结束进程组：实现完成；Emulator 的 helper 正常退出/timeout/父进程 EOF 测试通过；真实 Shizuku UserService 全链路未验收。
+
+## 实现状态与限制
+
+- 两个开关均默认关闭，位于手机助手页；只能在用户授权 Shizuku 后手动打开。模型不能自行授权；Shizuku 管理器页面只读。建屏自检使用独立 tag，不会解绑活跃任务的服务。
+- 生产 Chat 与旧独立 Loop 都经过 RoutedDeviceExecutor。前台执行器保持原实现；后台显式 phone_open(background=true)，只接受 App，不接受 URL。
+- 后台支持 observe/image、节点 tap/long、type/readback/submit、定向 scroll、collect 和 Back。背景数据复用原生 nodes 与 ScreenOutline。截图暂不画编号，坐标手势、实时预览和后台 workflow replay 尚未实现，拒绝时不回退到主屏。
+- 提交输入框不重写内容；避免把导出时截到 300 字的输入内容当作完整字段写回。没有 IME action 的后台框使用指定 display 的 Enter，提交仍需逐步原生确认。
+- 屏幕 id 包含 b:、task owner、进程 instance 与单调序号；重开 display/换进程不复用旧 id。动作前重读目标，校验实际包/UID、semantic fingerprint 与唯一性。fingerprint 使用 role/label/view-id 和行上下文，不使用重新注册会变化的 window 数字 id 或动画中的 bounds。
+- UiAutomation 每次短注册/注销，不 suppress 用户的无障碍服务。首次 window/root 交付最多等 1.2 秒；拿不到前台应用树则失败，不取后方窗口。缺失 child/截断/秘密字段/卡号或身份证号时不附截图；黑帧和超过 400 KiB 的图省略。节点 JSON 限 60,000 chars，留出 Binder headroom。
+- collect 在宿主执行多个分页读/滚动，默认 10、最多 30 页；有界总时间和输出，连续无新增、列表消失、用户插话等明确停止；不产生分页模型请求。
+- 任务停止、断线、handoff、完成都收尾。release 后查询该 display 上的任务是否已清空；未确认清理报错，不把它说成通过。自检和任务不共用服务 tag。设备租约在数据库 I/O 前保留，防止两个 Chat 在建立 session 时互相覆盖。
+- android_shell 对模型是单独工具，沿用宿主 canonical phone_action(action=shell) 的公共计量/回执契约，执行进程与显示屏进程分离。每条命令全量原生卡片确认；长命令可滚动查看，按钮不被顶出屏幕。不存在 task/app 级命令豁免。
+- shell 使用新 session 的 helper；host 先核对 PID/PPID/PGRP/session/UID，再放行真正的 sh。64 KiB 是 stdout/stderr 共用预算，超量继续 drain；timeout、暂停、取消或父管道 EOF 终止该进程组。输出不完整是失败，退出码不代表外部业务成功；不重放命令。
+- shell/background 步骤不能生成主屏操作缓存；shell 还会使先前可见终态证明失效，不享受 phone-only 的省略交付核对快路径。
+
+### 本机实际发现并修复
+
+真实 Emulator 驱动探测发现：新 UiAutomation 连接先收到初始化，再收到 window/root；重新注册会更换 window 数字 id；启动动画会移动同一按钮的 bounds。原先单靠编译/纯策略测试看不出这些问题。已按上述身份/交付机制修复，测试不通过时没有替代为主屏点击。
+
+另修：英语 password/短 secret view-id 的识别；secret 非 password 输入框之前可能导出用户填入的内容，现在前台/后台都只导出占位说明。OTP 使用词边界，不把 hotpot 误认成密码字段。
+
+### 回归证据
+
+- `.cache/melo-rebase/background-shell-check.log`：JVM、Lint、Debug、Release 通过（本机实际路径 `~/.cache/melo-rebase/`）。
+- `background-selected-connected.log`：Emulator 52 个专项测试通过，涵盖 Binder 的普通 UID 拒绝、路由无主屏回退、owner 失效、释放失败收尾、列表收集，以及原前台/悬浮卡片/Chat 流程。
+- `background-runtime-probe.log`：DEBUG APK + 固定无账号 fixture，在 shell UID 的 Emulator app_process 中执行同一 BackgroundDisplayRuntime；launch/tree、native click、ASCII/中文回读、指定 display 触摸、定向 scroll、长输入 submit-only、fresh screenshot、Back 和 display/task cleanup 通过，主屏任务与全局 focus 采样未变。不是生产自连 ADB backend，也不是 Shizuku 绑定验收。
+- `background-shell-probe.log`：固定公开 fixture 命令，正常输出/退出、200 ms timeout、父管道 EOF 取消通过，验证进程组及 shell UID、无迟到输出。不是手机命令，也不替代 UserService 的真实授权验收。
+- shared core：473 / 473。所有 native 探测只指定 emulator-5554；未连接、操作或安装用户手机，未请求真实模型。
+- 快速档 `run-su1g8K`：3691 项，3649 pass、28 fail、13 skip。失败涉及 WSL 的桌面浏览器/PDF 路径、language 浏览器的 SQLite 启动，以及 `src/media/orchestratorAbort.test.js` 的时间预算断言（3474 ms > 2000 ms）；该文件未改，仍不把本轮门禁称全绿或擅自削弱断言。语法/文档链接/生成器预检通过，Android 已单独验证。
+- 手动 Emulator 全套：188 项、6 个 failure；包括既有 importedExecutionEvidence、设置凭证行定位、语音 second recording，以及因遗漏媒体 fixture 和 taskEvaluationId 的 3 个失败。不能据此把它们全部认定为已排除的基线问题。已启动官方隔离 connected 脚本补齐 fixture/sync/report 参数，结果待其完成通知。
+
+证据副本：`.tmp/android-background-shizuku-20261115/`。可重复 native 探测（仅 owned Emulator）：先用 `android/test-fixtures/background/build.py --sdk <SDK> --output <OUT>` 构建 fixture，再运行 `probe.py --sdk <SDK> --apk <app-debug.apk> --fixture <background-fixture.apk> --serial emulator-5554`。脚本先验证 emulator serial 和 qemu 属性，拒绝手机 serial。
+
+### 尚未覆盖
+
+真实 Shizuku provider/UserService 绑定、用户授权交互、Fold6 Android 17 / One UI、第三方 App 的多屏兼容性、真实模型决策均未验证。App 自身可能拒绝副屏或跳到主屏；host 不回退不代表能控制 App/OEM 的所有行为。Termux 和手机原生文件读写工具未在本阶段实现。
 
 ## 验证边界
+
+11-15 用户补充：人在外面，本轮不连接/操作/安装其手机。后续开发与本机验证照常推进。
+
+## 第二阶段执行链路与审计边界（修改前）
+
+Binder 固定请求 → BackgroundService（同一 app UID、同一 owner）→ BackgroundDisplayRuntime：create/launch → VirtualDisplay + ImageReader；observe/action → 短期 UiAutomation 注册 → 指定 display 的 application window → 截取节点及身份指纹 → 动作前重读同一个目标 → 对该 display 注入事件或 ACTION_SET_TEXT → 新观察 → Bundle receipt。
+
+状态仅在独立进程内：一块显示屏、owner UUID、目标 package/UID、最近的 screenId/节点指纹。release 销毁显示屏和 ImageReader；任何输入只能来自最新屏幕的同一目标，不接受调用方指定 displayId。系统 API 出错不会改用主屏。连接断开由进程销毁收尾；不能证明清理完成就报 cleanup_failed。截图是读取结果，不充当完成证明；黑帧或树含秘密字段不提供截图。
+
+覆盖：协议、用户授权、Binder 生命周期、目标身份、节点重新验证、输入 displayId、截图有界大小、UiAutomation 注销与资源释放。停止边界是 Android/Shizuku 的实际 API 回执。本机仅编译与无特权拒绝/纯策略测试；主屏未变化、Samsung 多屏行为、权限通道的实际执行仍需用户回到手机后验证。
+
+## Shell 执行链路与审计边界（修改前）
+
+模型 android_shell → host canonical shell step → 用户单独开启开关 + Shizuku 授权 → 独立 shell UserService probe 实际 UID → 原生卡片确认完整命令 → start → app_process helper 建新 session/process group → helper 等待单字节放行 → host 校验 /proc 的 PID/PPID/PGRP/session/UID → 放行 sh -c → 有界输出 → poll → 退出回执。
+
+每个命令≤2048 UTF-8 bytes，100–60000 ms timeout、合计64 KiB stdout/stderr；不接受交互输入，默认关闭，每条命令都确认，不继承普通屏幕步骤授权。取消/timeout 杀本命令的独立进程组，取消不等于撤销；有意逃出 process group 的 daemon 不在保证范围内。控制平面只接受固定 probe/start/poll/cancel。屏幕服务与 shell 服务用不同的 Shizuku tag/process，shell 不在显示屏 Binder 里实现。用户人在外面，本轮不执行真实手机命令。
 
 Shizuku 已安装不代表服务运行，也不代表 Melo 已获授权。用户必须自己启动和授权。任何阶段只有构建通过，不可宣称后台屏可用；Fold6 Android 17 的隐藏接口需要真机结果。失败不改用前台、不换通道、不重放已发动作。
 

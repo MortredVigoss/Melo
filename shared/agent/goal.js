@@ -70,7 +70,7 @@ export function shownGoalReceipt(goal, observations = []) {
   const rows = observations.filter(row => row?.type === 'tool');
   const row = rows.at(-1);
   const proof = row?.nativeCompletion;
-  if (!rows.length || rows.some(each => !['phone_action', 'phone_workflow'].includes(each.name))) return null;
+  if (!rows.length || rows.some(each => !['phone_action', 'phone_workflow'].includes(each.name) || each.nativeAction === 'shell')) return null;
   if (row.ok !== true || row.executed !== true || row.nativeAction !== 'finish' || proof?.version !== 1 || proof.predicate !== 'screen.shows' || proof.goal !== goal || proof.checked !== true ||
       proof.source !== 'ui_tree' || !proof.packageName || !proof.screenId || !proof.text || !row.id) return null;
   return { text: goal, kind: 'external_effect', status: 'met', evidenceIds: [row.id] };

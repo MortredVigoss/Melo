@@ -125,10 +125,10 @@ class PhoneStepsTest {
     }
     @Test fun aCodeOrCardFieldIsRecognisedByItsNameAndAnOrdinaryFieldIsNot() {
         fun field(description: String = "", viewId: String = "", editable: Boolean = true) = DeviceTarget(1, viewId, "android.widget.EditText", "", description, listOf(0, 0, 10, 10), true, editable, true, true, false)
-        for (name in listOf("验证码", "请输入短信校验码", "Verification code", "One-time code", "CVV", "Card number", "支付密码", "Enter PIN"))
+        for (name in listOf("验证码", "请输入短信校验码", "Verification code", "One-time code", "CVV", "Card number", "支付密码", "Enter PIN", "Password"))
             assertTrue(name, DeviceSafetyPolicy.secretField(field(description = name)))
         assertTrue(DeviceSafetyPolicy.secretField(field(viewId = "fixture.app:id/otp_input")))
-        for (name in listOf("搜索", "Search", "Message", "收件人", "Shipping address", "Spinning wheel")) assertFalse(name, DeviceSafetyPolicy.secretField(field(description = name)))
+        for (name in listOf("搜索", "Search", "Message", "收件人", "Shipping address", "Spinning wheel", "Search hotpot")) assertFalse(name, DeviceSafetyPolicy.secretField(field(description = name)))
         assertFalse(DeviceSafetyPolicy.secretField(field(description = "验证码", editable = false)))
     }
     @Test fun movingMoneyAndUninstallingAreConfirmedLikeSendingAndDeleting() {

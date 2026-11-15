@@ -49,6 +49,7 @@ internal class PhoneOverlay(private val context: Context, private val manager: W
     private val steps = ArrayDeque<String>()
     private val said = mutableListOf<String>()
     private var paused = false
+    fun isPaused() = paused
     private var resumed: CompletableDeferred<Unit>? = null
     private var typedAt = 0L
     private var touchedAt = 0L
@@ -111,6 +112,7 @@ internal class PhoneOverlay(private val context: Context, private val manager: W
     }
     /** What the user typed since the last result; each line goes to the model once. */
     fun drainSaid(): List<String> = said.toList().also { said.clear() }
+    fun hasSaid() = said.isNotEmpty()
 
     private fun openCard() {
         val input = EditText(context).apply {
@@ -186,7 +188,15 @@ internal class PhoneOverlay(private val context: Context, private val manager: W
         val view = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(10)); background = panel(dp(16))
             addView(TextView(context).apply { text = title; setTextColor(Color.rgb(222, 184, 100)); textSize = 13f })
-            addView(TextView(context).apply { text = message; setTextColor(Color.WHITE); textSize = 15f; setPadding(0, dp(6), 0, dp(8)) })
+            // Full shell commands can be long. Keep the decision buttons visible without truncating the command.
+            addView(object : android.widget.ScrollView(context) {
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    val limit = minOf(View.MeasureSpec.getSize(heightMeasureSpec), dp(320))
+                    super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
+                }
+            }.apply {
+                addView(TextView(context).apply { text = message; setTextColor(Color.WHITE); textSize = 15f; textDirection = View.TEXT_DIRECTION_LTR; setPadding(0, dp(6), 0, dp(8)) })
+            })
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END
                 choices.forEachIndexed { index, choice -> addView(button(choice, guarded = { armedAt }) { reply.complete(index) }) }

@@ -25,7 +25,7 @@ class BackgroundAccess(private val context: Context) {
     private val mutable = MutableStateFlow(BackgroundStatus())
     val status = mutable.asStateFlow()
     private val received = Shizuku.OnBinderReceivedListener { refresh() }
-    private val died = Shizuku.OnBinderDeadListener { mutable.value = BackgroundStatus(result = "Shizuku 已断开，请启动后重试。") }
+    private val died = Shizuku.OnBinderDeadListener { mutable.value = mutable.value.copy(running = false, granted = false, result = "Shizuku 已断开，请启动后重试。") }
     private val permission = Shizuku.OnRequestPermissionResultListener { code, _ -> if (code == PERMISSION) refresh() }
 
     fun attach() {
@@ -57,7 +57,8 @@ class BackgroundAccess(private val context: Context) {
         // The version follows the installed APK; Shizuku must not load an old service after an update.
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.hashCode()
         val args = Shizuku.UserServiceArgs(ComponentName(context, BackgroundService::class.java))
-            .tag("melo.background").processNameSuffix("background").version(version).daemon(false)
+            // A self-check never removes a task's active UserService, even if a task starts while this UI awaits binding.
+            .tag("melo.background_check").processNameSuffix("background_check").version(version).daemon(false)
         var bound = false
         lateinit var connection: ServiceConnection
         try {

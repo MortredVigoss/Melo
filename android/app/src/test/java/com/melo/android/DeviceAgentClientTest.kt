@@ -290,7 +290,7 @@ class DeviceAgentClientTest {
         // 2026-11-14: a system key that leaves the app names no target on the screen, so it needs no observation.
         // It is the way out of an app Melo does not read. back still leaves one particular page and needs its screen.
         for (action in listOf("home", "recents", "notifications")) DeviceTools.validate(buildJsonObject { put("action", action) })
-        assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "shell"); put("command", "rm") }) }.isFailure)
+        assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "shell"); put("command", "") }) }.isFailure)
         assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "observe"); put("execute", "anything") }) }.isFailure)
         DeviceTools.validate(buildJsonObject { put("action", "type_text"); put("screen_id", "s"); put("node_id", "n1"); put("text", "中文输入") })
     }

@@ -65,6 +65,7 @@ object DeviceProgress {
         val content = buildJsonObject {
             for (key in listOf("ok", "package_name", "window_title", "display_id", "window_width", "window_height", "apps", "total_apps", "next_offset")) data[key]?.let { put(key, it) }
             put("nodes", JsonArray(rows.map { row -> JsonObject(row.jsonObject.filterKeys { it != "node_id" }) }))
+            if (data.text("action") == "shell") for (key in listOf("stdout", "stderr", "exitCode", "done", "started", "timedOut", "cancelled")) data[key]?.let { put(key, it) }
             // An error class matters; launch/capture hints do not describe the page.
             if (!result.ok) data["code"]?.let { put("code", it) }
         }

@@ -40,7 +40,7 @@ internal class DeviceActionSession(
         if (!validateCurrent()) return DeviceToolResult.error("所属对话、权限或设备连接已改变，未执行。", "device_scope_changed")
         if (initialLayout == null) initialLayout = executor.cacheEnvironment(0, emptySet())?.layout
         // After the screen was moved, by Melo or by the user, an earlier proof no longer describes it.
-        if (args.text("action") in DeviceTools.effects + setOf("collect", "handoff")) { verifiedSubgoal = null; pendingScript = null }
+        if (args.text("action") in DeviceTools.effects + setOf("collect", "handoff", "shell")) { verifiedSubgoal = null; pendingScript = null }
         val before = latest
         val result = executor.execute(args)
         val action = args.text("action")
@@ -157,6 +157,6 @@ internal class DeviceActionSession(
                 persist(run)
                 if (proof != null) pendingScript?.let { publish(it) }
             }
-        } finally { closed = true; if (begun) { begun = false; executor.end() } }
+        } finally { closed = true; if (begun) { begun = false; executor.close() } }
     }
 }

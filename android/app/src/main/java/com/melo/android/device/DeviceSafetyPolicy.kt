@@ -27,6 +27,8 @@ object DeviceSafetyPolicy {
         "com.iqoo.secure", "com.vivo.permissionmanager", "com.vivo.safecenter",
         "com.huawei.systemmanager", "com.hihonor.systemmanager", "com.huawei.securitymgr",
         "com.android.settings.intelligence",
+        // Privileged-channel authorization belongs to the person, never to a model operating the manager UI.
+        "moe.shizuku.privileged.api",
     )
     /** Settings apps stay operable, except on the pages whose title names one of [protectedTitles]. */
     val settingsApps = setOf("com.android.settings", "com.miui.settings", "com.coloros.settings", "com.oplus.settings",
@@ -34,7 +36,8 @@ object DeviceSafetyPolicy {
     val protectedTitles = listOf("无障碍", "辅助功能", "开发者选项", "开发人员选项", "设备管理", "权限", "安装未知应用", "未知来源",
         "安装外部来源", "特殊应用权限", "锁屏", "屏幕锁定", "密码", "指纹", "人脸", "生物识别", "安全", "隐私",
         "Accessibility", "Developer options", "Device admin", "Permission", "Install unknown", "Security", "Privacy")
-    private val secret = Regex("otp|one[- ]?time|verification code|security code|passcode|(^|[^a-z])pin([^a-z]|$)|cvv|cvc|card number|验证码|校验码|动态码|安全码|支付密码|交易密码|银行卡号|卡号", RegexOption.IGNORE_CASE)
+    private val secret = Regex("\\b(otp|pin|cvv|cvc)\\b|one[- ]time|verification code|security code|password|passcode|card number|验证码|校验码|动态码|安全码|密码|银行卡号|卡号", RegexOption.IGNORE_CASE)
+    private val secretIds = setOf("password", "passwd", "pwd", "passcode", "otp", "cvv", "cvc", "smscode", "verifycode", "authcode")
 
     fun protectedApp(packageName: String) = packageName in protectedApps
     fun readOnly(packageName: String) = packageName in readOnlyApps
@@ -47,7 +50,7 @@ object DeviceSafetyPolicy {
      * question: it is not exported at all. Only the field's own name is read, never what is typed in it.
      */
     fun secretField(target: DeviceTarget): Boolean = target.editable &&
-        secret.containsMatchIn(target.description + " " + target.viewId.substringAfterLast('/').replace('_', ' '))
+        (secret.containsMatchIn(target.description) || DeviceTargetPolicy.idWords(target.viewId).any { it in secretIds })
 
     const val PROTECTED_APP = "这个 App 保管你的密码或验证码，Melo 不读取也不操作它。需要其中的内容时请你自己查看。"
     const val READ_ONLY = "这是系统的权限、安全或安装界面，Melo 只读不操作。需要时请用 handoff 交给用户。"

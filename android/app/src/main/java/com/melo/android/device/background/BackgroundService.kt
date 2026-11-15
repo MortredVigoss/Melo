@@ -17,7 +17,8 @@ import android.os.PowerManager
  * Stage one: probe and create/release a display, only after a person's explicit self-check action.
  */
 class BackgroundService(private val context: Context) : Binder() {
-    private val appUid = context.packageManager.getApplicationInfo(context.packageName, 0).uid
+    private val runtime by lazy { BackgroundDisplayRuntime(context) }
+    private val appUid = context.applicationInfo.uid
     init { attachInterface(null, BackgroundProtocol.DESCRIPTOR) }
 
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -30,7 +31,7 @@ class BackgroundService(private val context: Context) : Binder() {
         val result = if (!BackgroundProtocol.validRequest(request.getString("revision"), request.getString("op"))) failure("invalid_request")
             else synchronized(this) {
                 val identity = clearCallingIdentity()
-                try { execute(request.getString("op")!!) }
+                try { execute(request) }
                 catch (error: Exception) { failure("system_api_unavailable").apply { putString("exceptionType", error.javaClass.simpleName) } }
                 finally { restoreCallingIdentity(identity) }
             }
@@ -38,12 +39,14 @@ class BackgroundService(private val context: Context) : Binder() {
         return true
     }
 
-    private fun execute(operation: String): Bundle {
+    private fun execute(request: Bundle): Bundle {
+        val operation = request.getString("op").orEmpty()
         if (!BackgroundProtocol.acceptedUid(Process.myUid())) return failure("unexpected_uid")
         if (operation == "probe") return receipt()
         if (Build.VERSION.SDK_INT < 34) return failure("android_version")
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked || !context.getSystemService(PowerManager::class.java).isInteractive)
-            return failure("locked")
+            if (operation != "release") return failure("locked")
+        if (operation != "self_check") return runtime.execute(request)
         // Access services as the shell package when running under shell UID. No secure display flag.
         val owner = if (Process.myUid() == 2000) context.createPackageContext("com.android.shell", Context.CONTEXT_IGNORE_SECURITY) else context
         val manager = owner.getSystemService(DisplayManager::class.java)

@@ -31,15 +31,15 @@ data class DeviceTurn(val text: String, val calls: List<DeviceCall>, val wire: L
  */
 object DeviceTools {
     val actions = setOf("observe", "list_apps", "open_app", "open_link", "intent", "tap", "type_text", "submit_input", "swipe", "scroll", "collect",
-        "back", "home", "recents", "notifications", "wait", "handoff", "notify", "clipboard", "checkpoint", "finish")
+        "back", "home", "recents", "notifications", "wait", "handoff", "notify", "clipboard", "shell", "checkpoint", "finish")
     /** Steps that work beside the screen and return no screen of their own. */
-    val offScreen = setOf("notify", "clipboard")
+    val offScreen = setOf("notify", "clipboard", "shell")
     /** Steps that change what is on the screen or in an app. */
     val effects = setOf("open_app", "open_link", "intent", "tap", "type_text", "submit_input", "swipe", "scroll", "back", "home", "recents", "notifications")
     private val fields = setOf("action", "include_screenshot", "screen_id", "node_id", "text", "package_name", "app_name", "query", "browse", "offset", "limit", "x", "y", "end_x", "end_y",
         "duration_ms", "window_id", "outcome", "summary", "goal", "expected_package", "visible_text", "url", "detail",
         "long", "submit", "direction", "max_pages", "until", "reason", "kind", "hour", "minute", "seconds", "message", "number", "destination", "mode", "page",
-        "get", "title", "begin", "end", "location", "all_day", "days")
+        "get", "title", "begin", "end", "location", "all_day", "days", "background", "command", "timeout_ms")
     private fun JsonObject.flag(name: String, only: String) = this[name]?.let { require(text("action") == only && it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "$name 仅用于 $only，且必须是 boolean。" } }
     private fun JsonObject.whole(name: String, range: IntRange): Int {
         val value = this[name] as? JsonPrimitive
@@ -51,6 +51,13 @@ object DeviceTools {
         require(action in actions) { "未知设备操作。" }
         require(arguments.keys.all { it in fields }) { "设备参数包含未知字段。" }
         require(arguments.toString().length <= 12_000) { "设备参数过长。" }
+        require((arguments["command"] == null && arguments["timeout_ms"] == null) || action == "shell") { "command/timeout_ms 仅用于 shell。" }
+        if (action == "shell") {
+            require(arguments["command"] is JsonPrimitive && arguments.getValue("command").jsonPrimitive.isString) { "shell 需要 command。" }
+            arguments["timeout_ms"]?.let { arguments.whole("timeout_ms", 100..60000) }
+            com.melo.android.device.shell.ShellPolicy.validate(arguments.text("command"), arguments["timeout_ms"]?.jsonPrimitive?.intOrNull ?: 30000)
+        }
+        arguments["background"]?.let { require(action in setOf("open_app", "observe") && it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "background 仅用于 open_app/observe，且必须是 boolean。" } }
         arguments["window_id"]?.let { require(action == "observe" && it is JsonPrimitive && !it.isString && it.intOrNull != null && it.int >= 0) { "window_id 仅用于 observe，且必须是非负整数。" } }
         arguments.flag("include_screenshot", "observe"); arguments.flag("detail", "observe"); arguments.flag("browse", "list_apps"); arguments.flag("long", "tap"); arguments.flag("submit", "type_text")
         arguments.flag("get", "clipboard"); arguments.flag("all_day", "intent")

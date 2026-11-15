@@ -30,7 +30,7 @@ class BackgroundBinderFlowTest {
         }
     }
     @Test fun arbitraryOperationsAndOtherProtocolRevisionsAreRefusedBeforeAnEffect() {
-        for (receipt in listOf(call("launch"), call("shell"), call("self_check", "old"))) {
+        for (receipt in listOf(call("wipe"), call("shell"), call("self_check", "old"))) {
             assertFalse(receipt.getBoolean("ok")); assertEquals("invalid_request", receipt.getString("code"))
             assertFalse(receipt.containsKey("displayId"))
         }

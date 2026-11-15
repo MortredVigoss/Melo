@@ -26,6 +26,10 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
     }
     fun record(arguments: JsonObject, result: DeviceToolResult) {
         val action = arguments.text("action"); val before = screen
+        if (arguments["background"] == JsonPrimitive(true) || result.data["background"] == JsonPrimitive(true)) {
+            unsupported = "后台步骤不能误存为主屏操作缓存。"
+        }
+        if (action == "shell") unsupported = "Shell 命令可能改变状态，不能生成或自动重放屏幕操作缓存。"
         if (!result.ok) {
             if (action in DeviceTools.effects - setOf("open_app", "open_link") && result.data.text("code") !in setOf("stale_screen", "stale_target", "invalid_arguments", "user_declined", "input_not_focused", "submission_unavailable", "secret_field", "protected_surface", "intent_unavailable")) unsupported = "动作失败后无法证明没有产生效果，未缓存这次探索。"
         } else if (unsupported.isBlank()) try {
@@ -36,6 +40,7 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
                 "handoff" -> error("这次任务有一步由用户亲自完成，不能无人重放。")
                 "recents", "notifications" -> error("系统界面按键没有可校验的目标页面，未缓存。")
                 "notify" -> error("这次任务发了通知，通知内容属于这一次，不能作为固定步骤重放。")
+                "shell" -> error("Shell 命令不属于可验证的屏幕操作缓存，不自动重放。")
                 "clipboard" -> if (arguments["get"]?.jsonPrimitive?.booleanOrNull != true) error("这次任务写了剪贴板，内容属于这一次，不能作为固定步骤重放。")
                 // Reading a list leaves no step to replay, but the list no longer rests where a script would find it.
                 "collect" -> if (result.data.text("effect_state") == "applied") error("读取长列表时滚动了页面，后续步骤的位置无法重放。")

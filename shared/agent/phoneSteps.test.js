@@ -17,6 +17,7 @@ test('reading, waiting and handing a step to the user are not effects; moving th
   // Posting a notification and writing the clipboard are effects; reading the clipboard is not.
   assert.equal(toolEffect('phone_action', { action: 'notify', title: 'x' }), 'write'); assert.equal(toolEffect('phone_action', { action: 'clipboard', text: 'x' }), 'write');
   assert.equal(toolEffect('phone_action', { action: 'clipboard', get: true }), 'read');
+  assert.equal(toolEffect('phone_action', { action: 'shell', command: 'ls' }), 'write');
 });
 
 test('the canonical step accepts the new actions with their own arguments and nothing out of range', () => {
@@ -35,9 +36,10 @@ test('the canonical step accepts the new actions with their own arguments and no
     { action: 'intent', kind: 'alarm', hour: 6, minute: 45, days: [1, 2, 3, 4, 5] },
     { action: 'intent', kind: 'calendar', title: '牙医', begin: '2026-11-20T15:00+11:00', end: '2026-11-20T16:00+11:00', location: 'Sydney', all_day: false },
     { action: 'notify', title: '记得带伞', text: '明天有雨' }, { action: 'clipboard', text: 'hello' }, { action: 'clipboard', get: true },
+    { action: 'shell', command: 'ls /sdcard/Download', timeout_ms: 1000 }, { action: 'open_app', package_name: 'com.example.app', background: true },
   ]) assert.equal(valid(args), true, JSON.stringify(args));
   for (const args of [
-    { action: 'shell', command: 'rm' }, { action: 'observe', detail: 'yes' }, { action: 'scroll', ...screen, direction: 'sideways' },
+    { action: 'unsupported_command', command: 'ignored' }, { action: 'observe', detail: 'yes' }, { action: 'scroll', ...screen, direction: 'sideways' },
     { action: 'collect', ...screen, node_id: 'n6', max_pages: 31 }, { action: 'tap', ...screen, node_id: 'n3', long: 'true' },
     { action: 'intent', kind: 'pay' }, { action: 'intent', kind: 'alarm', hour: 24, minute: 0 }, { action: 'intent', kind: 'timer', seconds: 0 },
     { action: 'intent', kind: 'navigate', destination: 'Home', mode: 'teleport' }, { action: 'handoff', reason: 'x'.repeat(301) },
@@ -93,6 +95,7 @@ test('the check is kept when the proof is weaker than that', () => {
     finished({ predicate: 'app.opened' }), finished({}, { ok: false }), finished({}, { executed: false }), phoneRow('finish', { verification: 'visible_facts' })]) assert.equal(shownCandidate(rows).phase, 'checking');
   // A step after the finish, or anything in the turn that was not a phone step.
   assert.equal(shownCandidate([...finished(), ...phoneRow('tap')]).phase, 'checking');
+  assert.equal(shownCandidate([...phoneRow('shell'), ...finished()]).phase, 'checking');
   assert.equal(shownCandidate([...completionObservation({ id: 'looked-up', name: 'web_search', ok: true, executed: true, output: 'result' }), ...finished()]).phase, 'checking');
   // The user added to the goal after the phone run began; an answer that flags a doubt; an answer a check already sent back.
   assert.equal(shownCandidate(finished(), amendGoal(startGoal(shownGoal), '顺便告诉我已配对的设备')).phase, 'checking');

@@ -39,6 +39,7 @@ interface DeviceExecutor {
     suspend fun execute(arguments: JsonObject): DeviceToolResult
     fun configureScreenshots(enabled: Boolean) { }
     fun end()
+    suspend fun close() { end() }
 }
 
 /** User-enabled Android service. No screen collection occurs outside an explicit session. */
@@ -302,11 +303,15 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     }
     private suspend fun confirm(arguments: JsonObject, node: AccessibilityNodeInfo?, force: Boolean = false): Boolean {
         if (!force && !DeviceTargetPolicy.needsConfirmation(arguments.text("action"), node?.let(::target))) return true
-        val agent = (application as MeloApplication).deviceAgent
         val label = node?.let { it.text?.toString()?.takeIf(String::isNotBlank) ?: it.contentDescription?.toString()?.takeIf(String::isNotBlank) ?: it.viewIdResourceName.orEmpty() }
             ?.filterNot(Char::isISOControl)?.take(60)
         val actionDescription = if (node == null) "点击坐标 (${arguments.text("x")}, ${arguments.text("y")}) / ${imageWidth}×${imageHeight}"
             else "点击「${label.orEmpty()}」"
+        return confirmStep(actionDescription)
+    }
+    /** Background steps use the same user-only card as foreground steps; permission never lives in screen text. */
+    internal suspend fun confirmStep(actionDescription: String): Boolean {
+        val agent = (application as MeloApplication).deviceAgent
         return coroutineScope {
             val reply = async(start = CoroutineStart.UNDISPATCHED) { agent.requestApproval(actionDescription) }
             val pending = agent.runtime.value.approval ?: error("确认请求无法创建。")
@@ -320,6 +325,20 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             }
             try { reply.await() } finally { card.cancel(); reply.cancel() }
         }
+    }
+    internal suspend fun prepareBackgroundStep(description: String): Boolean {
+        checkSession()
+        board?.awaitTypingIdle()
+        if (board?.awaitRunning() == false) return false
+        board?.status(description)
+        return true
+    }
+    internal fun isPhonePaused() = board?.isPaused() == true
+    internal fun hasPhoneMessage() = board?.hasSaid() == true
+    internal fun foregroundPackage(): String { checkSession(); return identity(activeWindow()).packageName }
+    internal fun backgroundFeedback(data: JsonObject): JsonObject {
+        val said = board?.drainSaid().orEmpty()
+        return if (said.isEmpty()) data else JsonObject(data + ("user_said" to JsonArray(said.map(::JsonPrimitive))))
     }
     private fun coordinateCommitTarget(arguments: JsonObject): AccessibilityNodeInfo? {
         val (x, y) = point(arguments, "x", "y")
@@ -774,6 +793,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         else if (applied) put("hint", "The action was applied but its post-action observation failed. Observe current state; never repeat the action blindly.")
     })
     private fun catalog(): AppCatalog = sessionApps ?: launchableApps().also { sessionApps = it }
+    internal fun appCatalog(): AppCatalog = launchableApps()
     @Volatile private var knownApps: Triple<AppCatalog, Int, String>? = null
     private val appsLock = Any()
     /**
@@ -842,8 +862,8 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 if (node.isPassword) { passwordFields++; secretBoxes += imageBox(Rect().also(node::getBoundsInScreen)); return }
                 val rect = Rect().also(node::getBoundsInScreen)
                 if (!Rect.intersects(bounds, rect)) return
-                val label = ScreenMask.mask(node.text?.toString().orEmpty().take(300))
-                val description = ScreenMask.mask(accessibleDescription(node).take(200))
+                var label = ScreenMask.mask(node.text?.toString().orEmpty().take(300))
+                var description = ScreenMask.mask(accessibleDescription(node).take(200))
                 if (ScreenMask.masked(label) || ScreenMask.masked(description)) masked = true
                 if (label.isNotBlank() || description.isNotBlank()) labelled++
                 val named = label.ifBlank { description }
@@ -853,7 +873,10 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 if (label.isNotBlank() || description.isNotBlank() || node.isClickable || node.isEditable || node.isScrollable || node.isCheckable) {
                     val id = "n${nodes.size + 1}"; nodes[id] = AccessibilityNodeInfo.obtain(node); targets[id] = target(node)
                     val box = imageBox(rect)
-                    if (node.isEditable && DeviceSafetyPolicy.secretField(targets.getValue(id))) secretBoxes += box
+                    if (node.isEditable && DeviceSafetyPolicy.secretField(targets.getValue(id))) {
+                        secretBoxes += box
+                        label = ""; description = "Secret input (user only)"
+                    }
                     val submit = if (node.isEditable && Build.VERSION.SDK_INT >= 30) node.actionList.firstOrNull { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id } else null
                     add(buildJsonObject {
                         put("node_id", id); put("text", label); put("description", description); put("view_id", node.viewIdResourceName.orEmpty().take(200)); put("class_name", node.className?.toString().orEmpty().take(200))

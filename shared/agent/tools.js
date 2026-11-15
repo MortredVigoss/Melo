@@ -41,6 +41,7 @@ export function validateCommonTool(name, args) {
     if (rule.enum && !rule.enum.includes(value)) reject();
   }
   if (name === 'fetch_url' && !/^https?:\/\/[^\s/]+/iu.test(args.url)) reject();
+  if (name === 'phone_action' && (args.command != null || args.timeout_ms != null) && args.action !== 'shell') reject();
   return args;
 }
 

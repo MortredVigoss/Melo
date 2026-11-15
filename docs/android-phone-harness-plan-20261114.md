@@ -192,7 +192,8 @@ S3 的验证：JVM 测试核对三种协议的请求（缓存标记恰好 3 个�
 
 ## 6. 后台虚拟屏与 `android_shell`（11-15 恢复，先用 Shizuku）
 
-用户 2026-11-14 暂缓；11-15 要求继续后台操作并选定 Shizuku。实施与验证状态见 [Shizuku 接入](android-background-shizuku-20261115.md)。当前只做第一阶段通道/建屏自检，不声明模型已经能操作后台 App。下面保留研读结论：
+用户 2026-11-14 暂缓；11-15 要求继续后台操作并选定 Shizuku。第一阶段先完成通道/建屏自检；后续实现状态见 [Shizuku 接入](android-background-shizuku-20261115.md)。下面保留研读结论：
+11-15 后续：核心后台驱动、宿主 phone_* 路由、collect 与独立 android_shell 已实现，Emulator 真实驱动/命令 helper 和 52 项专项测试通过；手机不在本轮测试范围。仍未验证真实 Shizuku 绑定与 Fold6，后台坐标操作和实时预览未实现，默认关闭并标注实验性。详见上面的实施文档，不能将先前暂缓状态或第一阶段状态当作当前功能状态。
 
 - 做法：用 `app_process` 从自己的 APK 启动一个 shell 权限的进程（经 Shizuku、自连 ADB 或 root），由它创建虚拟屏、把 App 启动到屏上、注入输入、用 UiAutomation 读界面树、用 ImageReader 截图。
 - 要求 Android 14 以上；十几个隐藏接口全靠反射；dsh-Go 只在一台 vivo（Android 16）上验证过，没有任何厂商适配代码。Samsung One UI 上能不能用只能上 Fold6 试。

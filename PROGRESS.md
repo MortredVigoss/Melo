@@ -1,3 +1,12 @@
+## 2026-11-15 — 后台驱动与 Android Shell 核心链路接入（GPT-6.1 Sol）
+
+用户选定 Shizuku 后要求人在外面时继续做、不管其手机；本轮只开发和测试本机 Emulator，没有连接、操作或安装用户手机。
+后台驱动：独立 VirtualDisplay、指定 display 的 UiAutomation 树/图、节点点击/长按、输入回读/提交、scroll/collect、Back、释放。宿主双 Loop 接入 phone_open(background=true)，有独立 owner/instance/screen 身份；失败不退主屏，完成/handoff/取消释放后台，结束不回 Melo；后台步骤不能生成主屏缓存。
+独立 android_shell：单独开启、每条命令完整原生卡片确认真实 UID 和命令；2048 UTF-8 bytes/100–60000 ms/64 KiB 共同输出预算，helper 独立 session，核对 PID/PPID/PGRP/session/UID 后放行；timeout/暂停/取消/父管道 EOF 结束组，不重放、不承诺回滚。
+真实 Emulator 探测暴露并修复首次窗口交付时间差、重新注册的 window id 和启动动画 bounds：改为有界交付等待及 semantic/行上下文身份；长输入 submit-only 不再写回被截短的观察内容。另修租约建立跨数据库 I/O 的并发覆盖和自检解绑活跃任务的风险；秘密输入框不导出用户值。
+验证：JVM/Lint/Debug/Release、shared core 473/473；Emulator 52 项专项通过，真实驱动 fixture 覆盖启动/树/点击/中英文输入/指定屏触摸/滚动/长文本提交/图/Back/清理，主屏任务与 global focus 采样未变；命令 helper 正常退出/timeout/EOF 探测通过。
+门禁 `run-su1g8K`：JS 3691 项、28 fail（浏览器/PDF、SQLite 启动、media 时间断言）；手动 Emulator 全套 188 项、6 fail，含漏 fixture/report 参数。官方 connected 脚本已后台运行补齐条件；不称全绿。未验真实 Shizuku/Fold6/真实模型，后台坐标/预览/workflow 未实现。默认关闭、实验性，不推送不安装。[链路、边界和证据](docs/android-background-shizuku-20261115.md)
+
 ## 2026-11-15 — 后台操作恢复：Shizuku 通道与建屏自检第一阶段（GPT-6.1 Sol）
 
 用户要求继续参照 dsh-Go 完成后台操作，选定先用 Shizuku。只读参照其绑定/生命周期机制并独立重写，不复制 AGPL 或 Phase 派生源码。

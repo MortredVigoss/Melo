@@ -127,7 +127,7 @@ class PhoneStepsFlowTest {
         val searched = step(service, first, "type_text", "node_id" to id(first, "Search rows"), "text" to "咖啡", "submit" to true)
         assertTrue(searched.data.toString(), searched.ok); assertEquals(true, searched.data.getValue("submitted").jsonPrimitive.boolean)
         line(searched, "Searched 咖啡"); assertNull(app.deviceAgent.runtime.value.approval)
-        val refused = step(service, searched, "type_text", "node_id" to id(searched, "Verification code"), "text" to "123456")
+        val refused = step(service, searched, "type_text", "node_id" to id(searched, "Secret input (user only)"), "text" to "123456")
         assertFalse(refused.ok); assertEquals("secret_field", refused.data.text("code"))
         assertFalse(service.execute(args("observe")).data.toString().contains("123456"))
         service.end()
