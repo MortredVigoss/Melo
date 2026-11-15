@@ -1,6 +1,5 @@
 package com.melo.android.device.background
 
-import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
@@ -19,6 +18,9 @@ import android.os.PowerManager
 class BackgroundService(private val context: Context) : Binder() {
     private val runtime by lazy { BackgroundDisplayRuntime(context) }
     private val appUid = context.applicationInfo.uid
+    private val availability = BackgroundAvailability(BackgroundLockState::isLocked) {
+        context.getSystemService(PowerManager::class.java).isInteractive
+    }
     init { attachInterface(null, BackgroundProtocol.DESCRIPTOR) }
 
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -52,9 +54,7 @@ class BackgroundService(private val context: Context) : Binder() {
         if (!BackgroundProtocol.acceptedUid(Process.myUid())) return failure("unexpected_uid")
         if (operation == "probe") return receipt()
         if (Build.VERSION.SDK_INT < 34) return failure("android_version")
-        if (BackgroundApiFailure.at("keyguard") { context.getSystemService(KeyguardManager::class.java).isKeyguardLocked } ||
-            !BackgroundApiFailure.at("power") { context.getSystemService(PowerManager::class.java).isInteractive })
-            if (operation != "release") return failure("locked")
+        if (!availability.allowed(operation)) return failure("locked")
         if (operation != "self_check") return runtime.execute(request)
         // Access services as the shell package when running under shell UID. No secure display flag.
         val owner = BackgroundApiFailure.at("shell_context") { if (Process.myUid() == 2000) context.createPackageContext("com.android.shell", Context.CONTEXT_IGNORE_SECURITY) else context }

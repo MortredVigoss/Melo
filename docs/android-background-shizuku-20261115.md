@@ -100,6 +100,24 @@
 
 没有自动空屏自检、手机任务、Shell命令或模型请求，没有自动开启任何实验开关；待用户自行点一次建屏自检并提供完整诊断，不称根因修复或实际后台链路验收。没有推送，私人备份不入Git。
 
+## ApplicationSharedMemory / keyguard 定向修复（修改前）
+
+诊断版用户截图证据：stage=keyguard，UID=2000，Main Looper=true，cause=`ApplicationSharedMemory not initialized`。失败发生在取 KeyguardManager 或读它的状态，尚未到 VirtualDisplay；现有 stage 粒度不区分 constructor 与 query，不能据此声称 OEM 内部完整 stack 已确认。
+
+源码核对：AOSP ApplicationSharedMemory.getInstance 缺少 process singleton 时抛同一异常；ActivityThread.ApplicationThread.bindApplication 从系统传来的 FD 初始化它；Shizuku-API UserService.create 使用 systemMain / makeApplication，没有正常 bindApplication 链路。dsh-Go PrivilegedDisplayCore 使用 shell context 的 KeyguardManager，没有找到 ApplicationSharedMemory 初始化补丁，不能伪称照搬它就解决。AOSP KeyguardManager.isKeyguardLocked 的实际状态来源是 IWindowManager.isKeyguardLocked；这里只需要这一项只读状态，无需构造含 LockPatternUtils/Trust/Notification 等依赖的完整 manager。
+
+执行链路：DeviceAgentScreen 自检 → BackgroundAccess.selfCheck/exchange → BackgroundService.onTransact（原 UID gate 与 identity）→ BackgroundAvailability.allowed → BackgroundLockState.isLocked（ServiceManager.getService(window) → IWindowManager.Stub.asInterface → isKeyguardLocked）→ 原 PowerManager 检查 → 原空屏创建/释放或 BackgroundDisplayRuntime.execute。查询失败沿 BackgroundApiFailure → 原 Bundle → 自检 UI；任意异常不当作 unlocked。release 在 UID/协议 gate 后不依赖状态查询，确保锁屏或系统查询失败时仍可释放本任务资源。无额外持久化/共享状态、无原始 transaction 编号、无 dismiss/unlock/修改锁屏、无虚构共享内存、无系统 cache 全局禁用。
+
+审计覆盖：service dispatch、read-only Binder 查询、Availability 与异常传播、既有 self-check UI；JVM 计数器验证锁屏/息屏/异常零执行、release 零查询。止于 Android framework Binder interface（OEM 实现不可从 AOSP 推断）；实际 Shizuku/Android17仍需要用户后续授权安装和一次自检。新修复不沿用先前安装授权，不操作真机。
+
+补充测试边界：新增 Emulator-only、显式 opt-in 的 BackgroundShizukuFlowTest，从现有 BackgroundAccess.selfCheck 走真实授权/绑定/probe/空屏/释放/解绑两次，检查通过的 shell UID、服务结束、无新残留显示。没有模型/第三方App/主屏输入工具；只在自有 Emulator 安装官方 Shizuku fixture，真实手机不运行 instrumentation。不把直接 app_process 的历史探针冒称为 Shizuku 集成验证。
+
+验证结果：JVM335/335（新增Availability5项）与Lint/Debug/Release通过；新增 instrumentation 编译通过。真实 Shizuku fixture 使用官方release资产 `shizuku-v13.6.0.r1086.2650830c-release.apk`（Manager UI的server version显示13.5），Emulator API36/shell UID2000，BackgroundShizukuFlowTest + BackgroundBinderFlowTest + BackgroundRoutingFlowTest 共9项通过，包括两次真实UserService启动、空屏创建/释放、解绑与无残留检查。首轮9项中1项在授权前置条件失败：pm grant旧API权限不等于Shizuku server授权；记录失败后通过Manager实际开启Melo授权并重建App连接，再运行通过，不是把产品失败当flaky重试。测试fixture Manager随后卸载，Emulator关闭。
+
+快速档 `run-HI8mSp` JS12/12、文档通过；日志、失败首轮和成功授权轮均保存 `.tmp/android-background-shizuku-20261115/keyguard/`。Debug APK SHA-256 `14fa13b11082ab0c3f6ad0a59ff134830627d2672b7d8991ddc24499c3ecb392`。没有物理手机操作/安装/模型请求；API37/OneUI与用户现有Shizuku版本仍未验，不能称Fold6已修复，也不能称全仓GREEN。下一步等待用户新安装授权与一次空屏自检。
+
+外部源码依据（读源码，不复制实现）：[AOSP KeyguardManager](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/master/core/java/android/app/KeyguardManager.java)、[ApplicationSharedMemory](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/master/core/java/com/android/internal/os/ApplicationSharedMemory.java)、[ActivityThread](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/master/core/java/android/app/ActivityThread.java)、[Shizuku UserService loader](https://raw.githubusercontent.com/RikkaApps/Shizuku-API/master/server-shared/src/main/java/rikka/shizuku/server/UserService.java)。OEM实际stack不在这些源文件中；采用相同Binder状态来源，不断言OEM缓存实现细节。
+
 ## 验证边界
 
 11-15 用户补充：人在外面，本轮不连接/操作/安装其手机。后续开发与本机验证照常推进。

@@ -1,3 +1,10 @@
+## 2026-11-15 — 定向处理 keyguard 的 ApplicationSharedMemory 异常（GPT-6.1 Sol）
+
+用户诊断截图：keyguard / UID2000 / MainLooper=true / ApplicationSharedMemory not initialized，尚未到建屏。对照AOSP与Shizuku loader，改为直接读取KeyguardManager同源的IWindowManager.isKeyguardLocked，避开完整manager初始化依赖，不造共享内存、不禁用系统cache、不绕过锁屏。
+锁屏/息屏/查询失败仍零执行；UID/协议gate后release不依赖状态查询，确保能清理资源。JVM335/335、新边界5项、Lint/Debug/Release通过。
+新增Emulator-only opt-in真实Shizuku UserService集成：两次绑定/创建空屏/释放/解绑无残留；Binder/路由合计9项通过。首轮fixture授权前置失败已保留，实际Manager授权后通过；不是直接app_process冒充绑定验收。
+快速档run-HI8mSp JS12/12及文档通过，证据[专项](docs/android-background-shizuku-20261115.md)。测试仅API36/官方Shizuku fixture，API37/OneUI仍待真机；没有新安装授权，未碰用户手机/模型/推送，不称Fold6已修复。
+
 ## 2026-11-15 — 用户授权安装 Fold6 自检诊断版（GPT-6.1 Sol）
 
 用户明确“安装”，22:24 覆盖安装 `9cc216ce` Debug APK，版本仍0.10.13/37；install -r Success，手机base.apk SHA-256与已检查构建一致（58ce4eae…）。
