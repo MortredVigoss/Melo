@@ -80,7 +80,8 @@ class BackgroundAccess(private val context: Context) {
             val checked = withContext(Dispatchers.IO) { exchange(binder, "self_check") }
             mutable.value = status.value.copy(result = if (checked.getBoolean("ok") && checked.getBoolean("created"))
                 "建屏并释放通过（UID ${probe.getInt("uid")}）。尚未验证读屏、输入或后台 App 操作。"
-                else "自检未通过：${checked.getString("code", "invalid_reply")}，${checked.getString("exceptionType", "")}")
+                else "自检未通过：${checked.getString("code", "invalid_reply")}，${checked.getString("exceptionType", "")}\n" +
+                    "步骤：${checked.getString("stage", "unknown")} · UID ${probe.getInt("uid")} · Main Looper ${checked.getBoolean("mainLooper")}\n" + checked.getString("detail", ""))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             mutable.value = status.value.copy(result = "自检取消或连接等待超时；未启动其他 App。")
             throw cancelled
@@ -94,7 +95,8 @@ class BackgroundAccess(private val context: Context) {
                         Shizuku.unbindUserService(args, connection, false)
                         Shizuku.unbindUserService(args, connection, true)
                     }.exceptionOrNull()
-                    if (cleanup != null) mutable.value = status.value.copy(result = "后台进程解绑未确认：${cleanup.javaClass.simpleName}。请在 Shizuku 中停止该服务后重试。")
+                    if (cleanup != null) mutable.value = status.value.copy(result = status.value.result +
+                        "\n后台进程解绑未确认：${cleanup.javaClass.simpleName}。请在 Shizuku 中停止该服务后重试。")
                 }
                 mutable.value = status.value.copy(busy = false)
             }

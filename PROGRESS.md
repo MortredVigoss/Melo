@@ -1,3 +1,10 @@
+## 2026-11-15 — Fold6 Shizuku 自检补齐失败步骤与原因（GPT-6.1 Sol）
+
+用户截图确认 system_api_unavailable / IllegalStateException；授权和 probe 已通过，根因尚未确认。固定空屏自检返回 stage、限长纯文本 cause、实际 UID 和 Main Looper 状态，不输出任务输入或任意任务异常内容。
+创建/释放异常保留首个失败步骤，cleanup 不覆盖；解绑失败附加到原结果。权限、flags、路由和主屏行为不变，无降级/重放。
+Android JVM330/330（新增5）、Lint/Debug通过；工具300秒超时打断Release，单独补完Release通过。快速档run-sqJbEj JS12/12与文档链接通过；证据与审计边界见[专项](docs/android-background-shizuku-20261115.md)。
+未安装、未操作手机/调用模型、未推送；实际Shizuku/Android17仍待诊断版安装授权和一次空屏自检，不称已修复。既有全量JS/WebGL失败未处理。
+
 ## 2026-11-15 — 最新后台操作/提示版本覆盖安装 Fold6（GPT-6.1 Sol）
 
 用户：“我手机连上了 安装一下”。安装 `a638fecb` 的 Debug APK（版本号仍 0.10.13/37），无线 ADB 的 install -r 返回 Success，手机 base.apk SHA-256 与本机构建一致（fc0dc8c6…）。

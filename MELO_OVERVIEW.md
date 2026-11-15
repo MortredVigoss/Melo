@@ -13,9 +13,11 @@
 
 ## 2. 当前事实
 
+11-15 Fold6 Shizuku 已授权且 probe 成功，但空屏自检失败 `system_api_unavailable / IllegalStateException`，根因未确认。诊断版补齐固定 API stage/cause/UID/Main Looper，cleanup 不覆盖首个错误；JVM330/330、Lint/Debug/Release及快速档run-sqJbEj通过。**此诊断版未安装，须新授权与完整备份后取一次真机自检结果**；后台暂关，无主屏降级/重放。[边界与证据](docs/android-background-shizuku-20261115.md)
+
 11-15 21:32 最新后台操作与中文提示版本 `a638fecb` 已按用户要求装到 Fold6，APK hash 一致；完整容器2,223文件备份/校验，47对话171消息/2连接/默认连接/凭证保持，无障碍恢复并绑定。未自动开启后台或 Shell、未请求 Shizuku 权限，未做实际手机任务；实验性限制与未验收项不变。
 
-11-15 后台提示改为可读中文动作及目标标签，最近步骤同步记录；输入值/秘密字段/Shell 命令不显示在状态条，完整命令仍只在确认卡。Android 构建与 9 项 Emulator 展示/路由测试通过，尚未装到手机。[记录](docs/android-background-shizuku-20261115.md)
+11-15 后台提示改为可读中文动作及目标标签，最近步骤同步记录；输入值/秘密字段/Shell 命令不显示在状态条，完整命令仍只在确认卡。Android 构建与 9 项 Emulator 展示/路由测试通过，已随后按用户要求装到手机，安装回执见上一条。[记录](docs/android-background-shizuku-20261115.md)
 
 11-15 后台官方隔离回归：188 项，6 个未 opt-in 探测、2 个实际失败。设置凭证行测试已修正滚动/异步时序且单项通过，产品凭证逻辑不变；剩余 WebGL 用例为此前已有失败，未改断言。全套未在测试修正后重跑，不称全仓全绿。[记录](docs/android-background-shizuku-20261115.md)
 

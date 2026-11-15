@@ -80,6 +80,18 @@
 
 仅安装和只读校验，没有手机任务、命令或模型请求，没有开启后台/Shell、没有请求 Shizuku 授权；实际授权与 One UI 后台行为仍需用户后续验证。不推送。
 
+## Fold6 自检失败诊断（修改前边界）
+
+用户截图：Shizuku 已授权，self_check 返回 system_api_unavailable / IllegalStateException；probe 已成功，尚不能把异常归因于权限或某个隐藏接口。当前 catch 丢掉 stage/cause，且手机日志未记录具体异常。
+
+修改链路：固定 self_check/probe → UID gate → 带 stage 的系统调用 → 异常包装 → 限长、去控制字符的异常 detail → BackgroundAccess 的 UI。只为没有用户输入的自检操作返回 detail；其他任务不输出任意 exception.message。新增诊断不改权限/flags/主屏行为，不掩盖失败，不重放动作。纯诊断格式由 JVM 测试验证；本机不能复现 Android 17 的实际 Shizuku Application context，后续仍需安装诊断版后按原流程取结果。
+
+补充审计边界：DeviceAgentScreen 自检按钮 → BackgroundAccess.selfCheck（MutableStateFlow 状态、独立 UserService 绑定）→ exchange / BackgroundService.onTransact（UID gate、清除/恢复 Binder identity）→ execute（keyguard/power 与空屏创建/释放）→ Bundle → selfCheck UI；无持久化写入。系统资源 cleanup 保留首个异常，后续异常作为 suppressed；UserService 解绑失败附加到已有 UI 结果，不覆盖原诊断。覆盖 API 包装、资源释放、UI 结果消费；止于 Android framework 与 Shizuku 13.1.5 边界，真实 Application context 需真机验证。任务运行层仅沿用既有权限/调用契约，不新增 detail，不改 shared/iOS/desktop。
+
+验证：Android JVM 330/330（新增诊断 5/5），Lint/Debug 通过；首个 `android.mjs check` 在 300 秒工具期限被终止，JVM 与 Lint/Debug 已完成，Release 未完成；单独补跑未完成的 assembleRelease，通过（2m25s），不是重跑失败测试。快速档 `run-sqJbEj` JS 12/12、文档链接通过，运行器跳过的 Android 阶段已由上述显式检查补齐。证据 `.tmp/android-background-shizuku-20261115/diagnostic/`，Debug APK SHA-256 `58ce4eae8fbd2e48166b1c348c20837d508b53e954ba40372e1c2609c9f7a9a0`。
+
+未覆盖：实际 Shizuku UserService / Android17 与 UI 真机展示（未授权此次安装）；没有运行模型/手机任务，未跑全仓或新的 Emulator 集成，既有全量 JS/WebGL 红灯仍保留。不称根因修复。下一步须用户明确授权，完整备份校验后安装诊断版，只取一次空屏 self_check 的 stage/message 再定向修复。
+
 ## 验证边界
 
 11-15 用户补充：人在外面，本轮不连接/操作/安装其手机。后续开发与本机验证照常推进。
