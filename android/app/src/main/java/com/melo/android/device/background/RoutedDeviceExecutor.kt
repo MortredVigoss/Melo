@@ -26,6 +26,20 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
     private var closed = false
 
     override suspend fun execute(arguments: JsonObject): DeviceToolResult {
+        val action = arguments.text("action")
+        val show = (background || action == "open_app" && arguments["background"] == JsonPrimitive(true)) &&
+            arguments["background"] != JsonPrimitive(false) && action !in DeviceTools.offScreen
+        val description = describe(arguments)
+        val result = perform(arguments)
+        if (show && action !in setOf("observe", "wait"))
+            (foreground as? MeloAccessibilityService)?.noteBackgroundStep(BackgroundStepText.receipt(description, result.data))
+        return result
+    }
+    private fun describe(arguments: JsonObject): String {
+        val target = latest?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }.firstOrNull { it.text("node_id") == arguments.text("node_id") }
+        return BackgroundStepText.describe(arguments, target)
+    }
+    private suspend fun perform(arguments: JsonObject): DeviceToolResult {
         if (closed) return DeviceToolResult.error("后台路由已关闭。", "background_screen_closed")
         if (!allowed()) return DeviceToolResult.error("所属任务或手机授权已改变，这一步未执行。", "device_scope_changed")
         DeviceTools.validate(arguments)
@@ -35,7 +49,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
             if (!context.getSharedPreferences("melo.background", Context.MODE_PRIVATE).getBoolean("enabled", false)) {
                 release(); return DeviceToolResult.error("用户已关闭后台操作。", "background_not_enabled")
             }
-            if ((foreground as? MeloAccessibilityService)?.prepareBackgroundStep("后台操作 · $action") == false)
+            if ((foreground as? MeloAccessibilityService)?.prepareBackgroundStep(describe(arguments)) == false)
                 return DeviceToolResult.error("后台任务已暂停，这一步未执行。", "paused")
         }
         if (action == "handoff") {

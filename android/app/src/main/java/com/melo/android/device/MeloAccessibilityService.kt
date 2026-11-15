@@ -334,6 +334,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         return true
     }
     internal fun isPhonePaused() = board?.isPaused() == true
+    internal fun noteBackgroundStep(description: String) { board?.step(description) }
     internal fun hasPhoneMessage() = board?.hasSaid() == true
     internal fun foregroundPackage(): String { checkSession(); return identity(activeWindow()).packageName }
     internal fun backgroundFeedback(data: JsonObject): JsonObject {

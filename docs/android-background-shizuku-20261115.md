@@ -64,6 +64,14 @@
 
 真实 Shizuku provider/UserService 绑定、用户授权交互、Fold6 Android 17 / One UI、第三方 App 的多屏兼容性、真实模型决策均未验证。App 自身可能拒绝副屏或跳到主屏；host 不回退不代表能控制 App/OEM 的所有行为。Termux 和手机原生文件读写工具未在本阶段实现。
 
+## 后台提示文案（用户同意，修改前边界）
+
+请求 → RoutedDeviceExecutor 取最新观察中的目标标签 → BackgroundStepText 生成中文动作说明 → MeloAccessibilityService.prepareBackgroundStep → PhoneOverlay.status。步骤回执 → 同一说明和成功/未执行/未确认后缀 → PhoneOverlay.step 的内存最近步骤卡片。Shell 只显示“后台执行命令（Shizuku）”，完整命令仍只放单独确认卡，不放状态条/最近步骤。
+
+只改展示，不改工具参数、权限、路由、确认和执行结果。输入与提交不取字段 value；目标标签去控制字符、打码卡号/身份证号并限长，秘密字段用通用说明。覆盖 formatter JVM 测试、宿主调用和悬浮窗；另一端没有消费此 Android UI 文案。取消继续传播，不以“未执行”伪造不明效果。
+
+实现及验证：BackgroundStepText JVM 3 项；`background-status-check.log` 的 JVM/Lint/Debug/Release 通过；`background-status-connected.log` 9 项 Emulator 测试通过，包含实际状态条“正在后台点击「搜索」”与最近卡片的同一说明。测试 UI 调用在 Main dispatcher，和生产两条 Loop 的调用契约相同。没有操作或安装用户手机。
+
 ## 验证边界
 
 11-15 用户补充：人在外面，本轮不连接/操作/安装其手机。后续开发与本机验证照常推进。

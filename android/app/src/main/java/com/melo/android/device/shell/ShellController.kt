@@ -23,7 +23,7 @@ internal class ShellController(private val context: Context, private val foregro
             peer.connect()
             val probe = peer.request(Bundle().apply { putString("op", "probe") })
             val card = foreground as? MeloAccessibilityService ?: return DeviceToolResult.error("原生确认卡不可用，命令未执行。", "confirmation_unavailable")
-            if (!card.prepareBackgroundStep("执行 Android Shell")) return DeviceToolResult.error("任务暂停，命令未执行。", "paused")
+            if (!card.prepareBackgroundStep("后台执行命令（Shizuku）")) return DeviceToolResult.error("任务暂停，命令未执行。", "paused")
             if (!card.confirmStep("Android Shell · Shizuku · UID ${probe.getInt("uid")}\n$command"))
                 return DeviceToolResult.error("用户没有允许这条命令，未执行。", "user_declined")
             currentCoroutineContext().ensureActive()
@@ -44,13 +44,15 @@ internal class ShellController(private val context: Context, private val foregro
                 delay(100)
                 result = peer.request(Bundle().apply { putString("op", "poll"); putString("owner", owner) })
             }
-            return DeviceToolResult(buildJsonObject {
+            val receipt = DeviceToolResult(buildJsonObject {
                 put("ok", result.getBoolean("ok") && result.getBoolean("done")); put("action", "shell"); put("backend", "shizuku"); put("uid", result.getInt("uid"))
                 put("started", result.getBoolean("started")); put("done", result.getBoolean("done")); put("stdout", result.getString("stdout", "")); put("stderr", result.getString("stderr", ""))
                 if (result.containsKey("exitCode")) put("exitCode", result.getInt("exitCode"))
                 put("timedOut", result.getBoolean("timedOut")); put("cancelled", result.getBoolean("cancelled")); put("truncated", result.getBoolean("truncated"))
                 result.getString("code")?.let { put("code", it) }; put("effect_state", if (result.getBoolean("started")) "unknown" else "not_started")
             })
+            card.noteBackgroundStep(com.melo.android.device.background.BackgroundStepText.receipt("后台执行命令（Shizuku）", receipt.data))
+            return receipt
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
             return DeviceToolResult(buildJsonObject { put("ok", false); put("code", "shell_transport_failed"); put("started", dispatched); put("effect_state", if (dispatched) "unknown" else "not_started")

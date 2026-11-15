@@ -13,6 +13,8 @@
 
 ## 2. 当前事实
 
+11-15 后台提示改为可读中文动作及目标标签，最近步骤同步记录；输入值/秘密字段/Shell 命令不显示在状态条，完整命令仍只在确认卡。Android 构建与 9 项 Emulator 展示/路由测试通过，尚未装到手机。[记录](docs/android-background-shizuku-20261115.md)
+
 11-15 后台官方隔离回归：188 项，6 个未 opt-in 探测、2 个实际失败。设置凭证行测试已修正滚动/异步时序且单项通过，产品凭证逻辑不变；剩余 WebGL 用例为此前已有失败，未改断言。全套未在测试修正后重跑，不称全仓全绿。[记录](docs/android-background-shizuku-20261115.md)
 
 11-15 后台操作恢复：用户选定 Shizuku，随后要求人在外面时继续开发、不管其手机。核心后台驱动已实现（启动、树/图、节点点击/长按、输入回读/提交、scroll/collect、Back/释放），生产 Chat 与旧 Loop 接入 phone_open(background=true)；独立 android_shell 默认关闭、每条命令完整原生确认，有界输出/timeout/进程组取消。Emulator 的真实 shell-UID 驱动探测和 52 项专项通过，主屏任务与 global focus 采样未变；**真实 Shizuku 绑定、Fold6 Android 17 和真实模型未验收**，后台坐标操作/实时预览未实现。两个开关默认关闭且标实验性，失败不退主屏，任务结束不回 Melo。本轮没有连接、操作或安装用户手机。[实施与边界](docs/android-background-shizuku-20261115.md)

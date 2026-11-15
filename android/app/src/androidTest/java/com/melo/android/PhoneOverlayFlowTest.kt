@@ -107,6 +107,10 @@ class PhoneOverlayFlowTest {
         val service = DeviceAccess.service!!; service.begin(0, false)
         val first = service.execute(args("observe"))
         assertTrue(first.ok); assertTrue(awaitOverlay("Melo 正在").text.toString().contains("看屏幕"))
+        val backgroundStep = com.melo.android.device.background.BackgroundStepText.describe(args("tap"), buildJsonObject { put("text", "搜索") })
+        withContext(Dispatchers.Main) { assertTrue(service.prepareBackgroundStep(backgroundStep)) }
+        assertEquals("Melo 正在后台点击「搜索」", awaitOverlay("Melo 正在后台点击「搜索」").text.toString())
+        withContext(Dispatchers.Main) { service.noteBackgroundStep(backgroundStep) }
         // Paused: the next step waits until the user goes on.
         pressOverlay("暂停"); awaitOverlay("继续")
         val waiting = async { service.execute(args("observe")) }
@@ -115,6 +119,7 @@ class PhoneOverlayFlowTest {
         assertTrue(withTimeout(10_000) { waiting.await() }.ok)
         // Typed on the card: it comes with the next result, before the receipt, and only once.
         pressOverlay("Melo 正在")
+        assertNotNull(awaitOverlay("· 后台点击「搜索」"))
         val field = awaitOverlay("告诉 Melo…")
         assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "先别点发送") }))
         pressOverlay("发送")
