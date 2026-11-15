@@ -13,7 +13,7 @@
 
 ## 2. 当前事实
 
-11-16 后台交付修复：用户最新导航trace显示临时副屏中确实开始，finish后release销毁内容，不能把之前的UI状态当持续交付。新增通用read_result/app_state语义；app_state需明确确认后移动同一task到主屏、释放空副屏并重新观察；失败/拒绝/未知不报完成、不relaunch、不常驻副屏、无Maps特判。JVM347/Core474、Lint/Debug/Release、Native37＋实际Shizuku2与runtime探针通过，转移中撤权时release但零新主屏读取；扩大Gate run-vCv74e红（JS27败/1取消），Swift未执行。**未安装此修复，Fold6/API37实际Maps仍待新授权验收**；原导航不重放。[链路/边界/证据](docs/android-background-delivery-20261116.md)
+11-16 后台交付修复：用户最新导航trace显示临时副屏中确实开始，finish后release销毁内容，不能把之前的UI状态当持续交付。新增通用read_result/app_state语义；app_state需明确确认后移动同一task到主屏、释放空副屏并重新观察；失败/拒绝/未知不报完成、不relaunch、不常驻副屏、无Maps特判。JVM347/Core474、Lint/Debug/Release、Native37＋实际Shizuku2与runtime探针通过，转移中撤权时release但零新主屏读取；扩大Gate run-vCv74e红（JS27败/1取消），Swift未执行。**02:39已按新授权覆盖安装a18b23d6，APK hash一致**；前后2,621文件/完整state/49对话181消息/连接/凭证及pet/background/shell偏好保持，Accessibility绑定，主屏仍OpenCode同窗口，无自动任务/transfer/模型。Fold6/API37实际Maps仍待用户任务验收；原导航不重放。[链路/边界/证据](docs/android-background-delivery-20261116.md)
 
 11-16 用户最新方向：不新增麦克风按钮，复用桌宠双击语音，只加“静态显示”选项。同一Service/ASR/ChatLoop，内置皮肤固定帧native ImageView并销毁自己的WebView，可恢复动画；原配置保留。JVM344/344、Lint/Debug/Release/R8、30项Native通过，静态冷启动/全部三皮肤与原语音一起验证。**01:10已按授权一起安装372f94ef，包含c45d001f通用UI优化，APK hash一致**；前后2,394文件/完整state/49对话175消息/连接/凭证及pet/background/shell偏好保持。主屏仍原小红书，未前台启动Melo或录音/任务；下次用户打开Melo按原enabled恢复桌宠，静态需手动选。实际耗电/真人识别/新版模型速度未测。[实现与边界](docs/android-pet-static-20261116.md)
 

@@ -33,3 +33,11 @@ shell-UID app_process runtime probe通过原启动/树/点击/ASCII中文/输入
 扩大快速档run-vCv74e选411/618个JS文件：3692测试，3651通过、27失败、1取消、13跳过；失败摘要集中于浏览器launch/页面关闭、PDF/from_spec和galaxy背景断言，与本次未改的桌面/测试环境边界相关，但没有逐个新baseline对比，**不称全部已证明既有失败或全仓GREEN**。语法/文档/生成器预检通过。Linux运行器未执行Android/Swift：Android由上述显式验证补齐，Swift/macOS仍未执行。
 
 未覆盖：Fold6 API37/OneUI与实际Google Maps转移、真人/真实模型语义选择、长期持续运行或OEM后台策略。当前没有新安装/手机任务/模型请求/推送；并未恢复用户那次已经释放的导航，也不会重放其操作。若用户坚持主屏不变，则明确needs_user/blocked；本版不支持任务结束后继续常驻副屏。真机需新安装授权和新的用户任务验收。
+
+## 用户授权安装回执（随后“帮我安装”）
+
+11-16 02:39 Fold6（SM-F956B，Android17）覆盖a18b23d6 Debug APK，install-r Success，版本仍0.10.13/37；base.apk完整SHA-256与已测试本机构建一致 `7bc9c0e9778d68c90588fa5727cc823fb994b9522fecce5bfc792efebc3da91f`。备份/校验按用户要求转后台，收到成功通知后才安装；此前“未安装”属于开发阶段，本回执之后已安装。
+
+私人 `.tmp/fold6-delivery-install-20261116-a18b23d6/` 保存前后完整内部容器，各2,621文件与手机逐个hash一致、两个数据库quick_check正常；49对话181消息/50设备运行/2连接ID和默认连接、完整保存state的canonical hash及凭证文件保持，pet.xml/melo.background.xml/melo.shell.xml逐字节不变。原Accessibility清单与总开关保持，Melo已绑定。
+
+主屏仍同一OpenCode窗口（window token一致），未启动Melo或其他App、未自动导航/交接转移/自检/录音/模型请求，未改实验开关。停Melo作备份会停桌宠，等用户下次打开Melo按原enabled恢复；未为了恢复桌宠擅自切主屏。实际Maps/API37交付仍待用户新任务验收，安装不代表已经恢复之前那次导航。没有推送，私人备份不入Git。

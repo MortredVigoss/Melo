@@ -1,3 +1,9 @@
+## 2026-11-16 — 用户授权安装后台交付修复Fold6（GPT-6.1 Sol）
+
+用户明确“帮我安装”；安装前备份/校验按用户要求转后台，成功回执后继续，02:39覆盖a18b23d6 Debug，install-r Success，base.apk SHA-256与已测试构建一致（7bc9c0e9…），版本仍0.10.13/37。
+前后完整内部容器各2,621文件与手机逐个hash一致，两个数据库quick_check正常；49对话181消息/50设备运行/2连接ID、默认连接、完整保存state及凭证保持，pet/background/shell偏好逐字节不变。
+原Accessibility列表/总开关保持且Melo绑定，主屏仍同一个OpenCode窗口；没有启动Melo/其他App、自动导航/transfer/自检/录音/模型请求，没有开关变更或推送。私人备份仅本机 `.tmp/fold6-delivery-install-20261116-a18b23d6/`。[安装边界](docs/android-background-delivery-20261116.md)
+
 ## 2026-11-16 — 后台任务交付生命周期修复（GPT-6.1 Sol）
 
 用户要求继续修复“后台导航报告完成但打开Maps无导航”。私人trace证明开始/页面校验在临时副屏，收尾销毁内容；不据此推断OEM服务精确停止时刻，不重放那次操作。
