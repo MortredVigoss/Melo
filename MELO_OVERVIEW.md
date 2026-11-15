@@ -13,7 +13,7 @@
 
 ## 2. 当前事实
 
-11-16 用户最新方向：不新增麦克风按钮，复用桌宠双击语音，只加“静态显示”选项。同一Service/ASR/ChatLoop，内置皮肤固定帧native ImageView并销毁自己的WebView，可恢复动画；原配置保留。JVM344/344、Lint/Debug/Release/R8、30项Native通过，静态冷启动/全部三皮肤与原语音一起验证。包含c45d001f通用UI能力优化，用户已授权一起安装，尚未执行该次安装；实际耗电/真人识别未测。[实现与边界](docs/android-pet-static-20261116.md)
+11-16 用户最新方向：不新增麦克风按钮，复用桌宠双击语音，只加“静态显示”选项。同一Service/ASR/ChatLoop，内置皮肤固定帧native ImageView并销毁自己的WebView，可恢复动画；原配置保留。JVM344/344、Lint/Debug/Release/R8、30项Native通过，静态冷启动/全部三皮肤与原语音一起验证。**01:10已按授权一起安装372f94ef，包含c45d001f通用UI优化，APK hash一致**；前后2,394文件/完整state/49对话175消息/连接/凭证及pet/background/shell偏好保持。主屏仍原小红书，未前台启动Melo或录音/任务；下次用户打开Melo按原enabled恢复桌宠，静态需手动选。实际耗电/真人识别/新版模型速度未测。[实现与边界](docs/android-pet-static-20261116.md)
 
 11-15 UI通用优化：用户要求避免计算器specific补丁，前后台统一输出actionList能力并在outline交给模型，优先高粒度现有工具/整段输入，执行前复核且保留readback/确认。JVM341/341、Lint/Debug/Release、21项Emulator Native和shell-UID后台探针通过；**尚未安装，未验真实模型选择/耗时或三星整段输入**。没有新增Batch或voice入口，非可写控件仍可能逐步操作。[链路/边界/证据](docs/android-ui-capabilities-20261115.md)
 

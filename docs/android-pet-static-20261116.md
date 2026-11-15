@@ -25,3 +25,9 @@ PetSettingsScreen Switch → PetPreferences.update（新增staticDisplay，默�
 最终JVM344/344（新策略3项）无失败/跳过；Lint/Debug/Release/R8和AndroidTest编译通过。Native30/30：桌宠/语音11（含静态冷启动、duck/winter/fish切换、drawable恒定、无WebView、静态时原开始/结束/取消手势、原custom图片/迟到识别/真实ChatEngine mock/停止等）、PhoneSteps12、BackgroundRouting7。原有语音测试先前单轮10项通过不能替代新增冷启动验证，以最终轮为准。日志（含两次真实失败与修正后结果）保存 `.tmp/android-pet-static-20261116/`。
 
 第一快速档run-Pti4Vy JS12/12，Android由显式Gradle与Native执行补齐；未跑全仓完整Gate，不掩盖既有全量JS/WebGL问题。APK包含c45d001f通用UI capability改动，Debug SHA-256 `1c3cde1c34bbbe8aaf8c8aa4f314421069988e66fc9f7e0570f72713a922bb14`。未请求新的真实模型/真人录音，ASR准确率、电量/RSS与Fold6静态画面尚未测；不能声称资源与纯按钮完全相同。
+
+## 用户授权安装回执
+
+11-16 01:10 Fold6（SM-F956B / Android17）覆盖安装372f94ef Debug APK，包含c45d001f UI capability；版本仍0.10.13/37。install -r Success，手机base.apk与已测试本机副本完整SHA-256一致（见上）。安装前重新备份完整内部容器，私人 `.tmp/fold6-pet-static-install-20261116-372f94ef/` 前后各2,394文件均与手机逐个hash一致，两个数据库quick_check正常；49对话175消息/50设备运行/2连接ID、默认连接、完整保存state及凭证文件不变。
+
+pet.xml（包含启用状态/动画/大小/位置/语言等）、melo.background.xml与melo.shell.xml逐字节不变，没有自动切换静态或增加麦克风按钮。原Accessibility列表/总开关保持、Melo绑定；主屏仍原小红书窗口（同window token），没有为了验收启动Melo或其他App。停Melo作备份会停桌宠，未为了恢复桌宠擅自切主屏；下一次用户打开Melo，既有MainActivity启动逻辑会按原enabled偏好恢复桌宠。没有真人录音/自动自检/用户任务/模型请求/推送；安装不等于Fold6静态效果或新版模型速度验收。
