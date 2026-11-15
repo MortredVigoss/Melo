@@ -6,7 +6,8 @@ import org.junit.Test
 
 class BackgroundProtocolTest {
     @Test fun onlyFixedOperationsAndTheCurrentRevisionAreAdmitted() {
-        for (operation in listOf("probe", "self_check")) assertTrue(BackgroundProtocol.validRequest(BackgroundProtocol.REVISION, operation))
+        for (operation in listOf("probe", "self_check", "deliver")) assertTrue(BackgroundProtocol.validRequest(BackgroundProtocol.REVISION, operation))
+        assertFalse(BackgroundProtocol.validRequest("melo-background-1", "deliver"))
         for (operation in listOf(null, "shell", "wipe", "create", "")) assertFalse(BackgroundProtocol.validRequest(BackgroundProtocol.REVISION, operation))
         assertFalse(BackgroundProtocol.validRequest(null, "probe"))
         assertFalse(BackgroundProtocol.validRequest("older-service", "probe"))

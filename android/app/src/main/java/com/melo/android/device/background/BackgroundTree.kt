@@ -76,26 +76,25 @@ internal class BackgroundTree(private val context: Context) {
             var all = UiAutomation::class.java.getMethod("getWindowsOnAllDisplays").invoke(automation) as android.util.SparseArray<List<AccessibilityWindowInfo>>
             // Registration precedes the initial window delivery. Wait for that first delivery, never replay an action.
             val delivery = android.os.SystemClock.uptimeMillis() + 1200
-            fun ready(windows: List<AccessibilityWindowInfo>): Boolean {
-                val front = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer } ?: return false
-                val root = front.root ?: return false
-                @Suppress("DEPRECATION") root.recycle()
-                return true
+            fun deliveredRoot(): Pair<AccessibilityWindowInfo, AccessibilityNodeInfo>? {
+                val front = all[display.displayId].orEmpty().filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer } ?: return null
+                return front.root?.let { front to it }
             }
-            while (!ready(all[display.displayId].orEmpty()) && android.os.SystemClock.uptimeMillis() < delivery) {
+            var delivered = deliveredRoot()
+            while (delivered == null && android.os.SystemClock.uptimeMillis() < delivery) {
                 Thread.sleep(100)
                 UiAutomation::class.java.getMethod("clearCache").invoke(automation)
                 @Suppress("UNCHECKED_CAST")
                 val current = UiAutomation::class.java.getMethod("getWindowsOnAllDisplays").invoke(automation) as android.util.SparseArray<List<AccessibilityWindowInfo>>
                 all = current
+                delivered = deliveredRoot()
             }
             val windows = all[display.displayId].orEmpty()
             if (android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.MODEL.contains("sdk_gphone")) {
                 android.util.Log.i("MeloBackgroundProbe", "display=${display.displayId} windows=${windows.size} counts=${(0 until all.size()).map { all.keyAt(it) to all.valueAt(it).size }} flags=${automation.serviceInfo?.flags} caps=${automation.serviceInfo?.capabilities}")
             }
-            val window = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }
-                ?: error("target_window_unavailable")
-            val root = window.root ?: error("target_tree_unavailable")
+            // Use the very root that proved delivery ready. Recycling it and reading it again can race a focus/window update.
+            val (window, root) = delivered ?: error(if (windows.isEmpty()) "target_window_unavailable" else "target_tree_unavailable")
             if (root.packageName?.toString() != target) { @Suppress("DEPRECATION") root.recycle(); error("target_window_changed") }
             val snapshot = try { capture(window, root) } finally { @Suppress("DEPRECATION") root.recycle() }
             try { return body(snapshot) } finally { snapshot.recycle() }

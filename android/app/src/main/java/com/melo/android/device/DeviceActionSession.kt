@@ -75,6 +75,7 @@ internal class DeviceActionSession(
         try { DeviceTools.validate(args) } catch (error: IllegalArgumentException) { return DeviceToolResult.error(error.message.orEmpty(), "invalid_arguments") }
         if (!begun) { executor.begin(0, false); begun = true }
         val action = args.text("action")
+        if (action == "finish") { verifiedSubgoal = null; pendingScript = null }
         phase("手机 · $action")
         val started = System.nanoTime()
         val result = if (action in setOf("checkpoint", "finish")) {

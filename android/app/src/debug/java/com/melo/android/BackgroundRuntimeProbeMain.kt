@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.*
 import com.melo.android.data.*
 import com.melo.android.device.background.BackgroundDisplayRuntime
+import com.melo.android.device.background.BackgroundTree
 import kotlinx.serialization.json.*
 import java.util.UUID
 
@@ -96,6 +97,26 @@ object BackgroundRuntimeProbeMain {
                 check(primary == mainTasks()) { "main_changed_after_release" }
                 check(focus == globalFocus()) { "focus_changed_after_release" }
                 println("display/task cleanup/main continuity: PASS")
+                screen = data(request("launch") {
+                    putString("package", "com.melo.test.background"); putInt("targetUid", context.packageManager.getApplicationInfo("com.melo.test.background", 0).uid)
+                })
+                screen = act("tap", screen, rows(screen).first { it.text("text") == "Increment" })
+                screen = act("text", screen, rows(screen).first { it["editable"] == JsonPrimitive(true) }) { putString("text", "Preserved whole input") }
+                val rejectedOwner = runtime.execute(Bundle().apply { putString("op", "deliver"); putString("owner", UUID.randomUUID().toString()); putString("screen", screen.text("screen_id")) })
+                check(!rejectedOwner.getBoolean("ok") && rejectedOwner.getString("code") == "owner_mismatch")
+                check(primary == mainTasks() && focus == globalFocus()) { "unowned_delivery_changed_main" }
+                val delivered = request("deliver") { putString("screen", screen.text("screen_id")) }
+                check(delivered.getBoolean("ok") && delivered.getBoolean("transferred")) { "delivery_failed:${delivered.getString("code")}:${delivered.getString("exceptionType")}" }
+                val taskId = delivered.getInt("taskId")
+                check(request("deliver") { putString("screen", screen.text("screen_id")) }.getString("code") == "delivery_already_attempted")
+                check(request("release").getBoolean("released")) { "delivered_display_cleanup_failed" }
+                @Suppress("DEPRECATION") val same = system.getSystemService(ActivityManager::class.java).getRunningTasks(100).single { it.id == taskId }
+                check(same.javaClass.getField("displayId").getInt(same) == 0 && same.topActivity?.packageName == "com.melo.test.background")
+                val physical = system.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(0)
+                val deliveredRows = BackgroundTree(context).read(physical, "com.melo.test.background") { it.rows }
+                check(deliveredRows.any { it.text("text") == "Counter 1" }) { "delivery_lost_counter" }
+                check(deliveredRows.any { it.text("text") == "Preserved whole input" }) { "delivery_lost_input" }
+                println("same-task delivery / primary state after release / no transfer replay: PASS")
                 exit = 0
             } catch (error: Exception) { error.printStackTrace(System.err) }
             finally { runtime.release(); System.out.flush(); System.err.flush(); kotlin.system.exitProcess(exit) }

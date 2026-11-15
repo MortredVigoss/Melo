@@ -27,6 +27,13 @@ object DeviceCompletion {
         if (previous == null || !previous.ok || previous.data.text("screen_id").isBlank() || arguments.text("screen_id") != previous.data.text("screen_id"))
             return DeviceToolResult.error("完成证据未引用最近画面，请重新观察。", "stale_evidence")
         if (!current.ok) return current
+        val temporary = previous.data["background"] == JsonPrimitive(true) || current.data["background"] == JsonPrimitive(true) || current.data.text("screen_id").startsWith("b:")
+        if (arguments.text("action") == "finish" && temporary && arguments.text("delivery") != "read_result") return DeviceToolResult(buildJsonObject {
+            current.data.forEach { (key, value) -> if (key !in setOf("verification", "native_completion")) put(key, value) }
+            put("ok", false); put("code", "background_delivery_required"); put("effect_state", "not_started"); put("fresh_screen", true)
+            put("error", "当前页面只在临时副屏中，收尾会销毁；尚未交付可持续使用的App状态。")
+            put("hint", "Only information returned to the user may finish here with delivery=read_result. For app_state, explicitly request phone_open for this same app with background=false and obtain native user confirmation for same-task transfer. If the physical screen must stay unchanged or transfer is refused/unavailable, finish needs_user or blocked. Do not relaunch or replay an uncertain transfer.")
+        }, current.jpeg)
         if (current.data["stable"]?.jsonPrimitive?.booleanOrNull == false) return DeviceToolResult.error("校验期间页面仍在变化，请等待稳定后重新检查。", "unstable_evidence")
         if (current.data.text("screen_id").isBlank()) return DeviceToolResult.error("无法取得可校验画面。", "unverified_goal")
         val expectedPackage = arguments.text("expected_package")

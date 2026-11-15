@@ -11,6 +11,14 @@ import { completionObservation, completionResult } from './completion.js';
 // loop, the effect ledger and the receipts know each of them as phone_action with its action.
 const valid = args => evaluate({ version: 1, op: 'validateTool', name: 'phone_action', arguments: args }).ok;
 
+test('background delivery declaration is portable and bounded to known meanings', () => {
+  assert.equal(valid({ action: 'finish', outcome: 'achieved', delivery: 'read_result', screen_id: 'b:owned', visible_text: '42' }), true);
+  assert.equal(valid({ action: 'finish', outcome: 'achieved', delivery: 'app_state', screen_id: 'primary', visible_text: 'Active' }), true);
+  assert.equal(valid({ action: 'finish', delivery: 'keep_forever' }), false);
+  assert.equal(valid({ action: 'finish', delivery: true }), false);
+  assert.equal(valid({ action: 'open_app', package_name: 'fixture.app', background: false }), true);
+});
+
 test('reading, waiting and handing a step to the user are not effects; moving the screen is', () => {
   for (const action of ['observe', 'list_apps', 'wait', 'collect', 'handoff', 'checkpoint', 'finish']) assert.equal(toolEffect('phone_action', { action }), 'read', action);
   for (const action of ['open_app', 'open_link', 'intent', 'tap', 'type_text', 'submit_input', 'swipe', 'scroll', 'back', 'home', 'recents', 'notifications']) assert.equal(toolEffect('phone_action', { action }), 'write', action);

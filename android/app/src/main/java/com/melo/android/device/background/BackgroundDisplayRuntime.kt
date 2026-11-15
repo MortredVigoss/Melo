@@ -35,15 +35,18 @@ internal class BackgroundDisplayRuntime(private val app: Context) {
     private var sequence = 0L
     private val instance = java.util.UUID.randomUUID().toString()
     private var attempted = false
+    private var deliveryAttempted = false
 
     fun execute(request: Bundle): Bundle {
         attempted = false
         val operation = request.getString("op").orEmpty()
         if (!BackgroundProtocol.validOwner(request.getString("owner"))) return failure("invalid_owner")
         if (owner != null && owner != request.getString("owner")) return failure("owner_mismatch")
+        if (deliveryAttempted && operation != "release") return failure("delivery_already_attempted")
         return try {
             when (operation) {
                 "release" -> release()
+                "deliver" -> deliver(request)
                 "launch" -> launch(request)
                 "observe" -> { requireTarget(); observe(request.getBoolean("image")) }
                 "tap", "text", "scroll", "back" -> act(request, operation)
@@ -98,6 +101,44 @@ internal class BackgroundDisplayRuntime(private val app: Context) {
         } ?: return false
         val info = task.javaClass.getField("topActivityInfo").get(task) as? android.content.pm.ActivityInfo ?: return false
         return task.topActivity?.packageName == target && info.applicationInfo.uid == targetUid && info.applicationInfo.uid / 100000 == app.applicationInfo.uid / 100000
+    }
+    /** Transfer only this lease's one target task, once. The host must obtain a native user confirmation first. */
+    @android.annotation.SuppressLint("BlockedPrivateApi")
+    private fun deliver(request: Bundle): Bundle {
+        requireTarget()
+        if (screen.isBlank() || request.getString("screen") != screen) return stale()
+        val sourceId = display!!.display.displayId
+        check(sourceId != 0) { "invalid_background_display" }
+        @Suppress("DEPRECATION") val task = context.getSystemService(ActivityManager::class.java).getRunningTasks(100)
+            .singleOrNull { it.javaClass.getField("displayId").getInt(it) == sourceId } ?: error("delivery_task_ambiguous")
+        val info = task.javaClass.getField("topActivityInfo").get(task) as? android.content.pm.ActivityInfo ?: error("delivery_identity_unavailable")
+        check(task.topActivity?.packageName == target && info.applicationInfo.uid == targetUid && targetUid / 100000 == app.applicationInfo.uid / 100000) { "target_identity_changed" }
+        val manager = Class.forName("android.app.ActivityTaskManager").getDeclaredMethod("getService").invoke(null)
+        val api = Class.forName("android.app.IActivityTaskManager")
+        val query = api.getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
+        val roots = query.invoke(manager, sourceId) as? List<*> ?: error("delivery_roots_unavailable")
+        val root = roots.singleOrNull() ?: error("delivery_roots_ambiguous")
+        val rootId = root.javaClass.getField("taskId").getInt(root)
+        val children = root.javaClass.getField("childTaskIds").get(root) as? IntArray ?: error("delivery_children_unavailable")
+        check((rootId == task.id || task.id in children) && children.all { it == task.id }) { "delivery_root_mismatch" }
+        val packageName = target; val uid = targetUid; val taskId = task.id; val component = task.topActivity
+        // After this line, an exception may mean the task moved. Never replay or remove the task on display0.
+        deliveryAttempted = true; attempted = true
+        api.getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(manager, rootId, 0)
+        api.getMethod("setFocusedTask", Int::class.javaPrimitiveType).invoke(manager, taskId)
+        val until = SystemClock.uptimeMillis() + 4000
+        while (true) {
+            @Suppress("DEPRECATION") val current = context.getSystemService(ActivityManager::class.java).getRunningTasks(100).singleOrNull { it.id == taskId }
+            val currentInfo = current?.javaClass?.getField("topActivityInfo")?.get(current) as? android.content.pm.ActivityInfo
+            val focus = api.getMethod("getFocusedRootTaskInfo").invoke(manager)
+            if (current != null && current.javaClass.getField("displayId").getInt(current) == 0 && current.topActivity == component &&
+                currentInfo?.applicationInfo?.uid == uid && focus != null && focus.javaClass.getField("displayId").getInt(focus) == 0 &&
+                (focus.javaClass.getField("taskId").getInt(focus) == rootId || taskId in (focus.javaClass.getField("childTaskIds").get(focus) as IntArray))) {
+                return receipt().apply { putBoolean("transferred", true); putInt("taskId", taskId); putInt("displayId", 0); putString("package", packageName); putString("effectState", "applied") }
+            }
+            if (SystemClock.uptimeMillis() >= until) return failure("foreground_transfer_unconfirmed")
+            Thread.sleep(100)
+        }
     }
     private fun requireTarget() {
         check(display != null) { "no_background_display" }

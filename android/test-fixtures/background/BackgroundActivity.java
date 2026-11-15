@@ -14,13 +14,14 @@ public class BackgroundActivity extends Activity {
         super.onCreate(state);
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(24, 24, 24, 24); root.setBackgroundColor(android.graphics.Color.WHITE);
-        counter = new TextView(this); counter.setText("Counter 0"); counter.setTextSize(24);
+        count = state == null ? 0 : state.getInt("counter", 0);
+        counter = new TextView(this); counter.setText("Counter " + count); counter.setTextSize(24);
         root.addView(counter);
         Button increment = new Button(this); increment.setText("Increment"); increment.setAllCaps(false);
         increment.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View view) { count++; counter.setText("Counter " + count); }
         }); root.addView(increment);
-        EditText input = new EditText(this); input.setHint("Probe input"); input.setSingleLine(true);
+        EditText input = new EditText(this); input.setId(1); input.setHint("Probe input"); input.setSingleLine(true);
         input.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override public boolean onEditorAction(TextView view, int action, android.view.KeyEvent event) {
                 counter.setText("Submitted " + view.getText().length()); return true;
@@ -57,4 +58,5 @@ public class BackgroundActivity extends Activity {
         setContentView(root);
     }
     @Override public void onBackPressed() { counter.setText("Back observed"); }
+    @Override public void onSaveInstanceState(Bundle state) { state.putInt("counter", count); super.onSaveInstanceState(state); }
 }

@@ -1,3 +1,11 @@
+## 2026-11-16 — 后台任务交付生命周期修复（GPT-6.1 Sol）
+
+用户要求继续修复“后台导航报告完成但打开Maps无导航”。私人trace证明开始/页面校验在临时副屏，收尾销毁内容；不据此推断OEM服务精确停止时刻，不重放那次操作。
+通用delivery=read_result/app_state；临时后台不能交付app_state或遗漏delivery，失败finish清旧proof。显式phone_open(background=false)经原生确认移动同一owned task到主屏，release后重新观察，不重新launch/不常驻副屏/不做Maps关键词规则。
+拒绝/撤权/取消/错App/非主屏零transfer，未知/cleanup失败封锁重发。修复Tree双读root Race及转移后Accessibility窗口到达的只读settle。
+JVM347/347、Core474/474、Lint/Debug/Release/R8、Native37/37＋真实Shizuku2/2与shell-UID全探针通过，含转移中撤权release仍执行/零新主屏读取。扩大Gate run-vCv74e JS3651过/27败/1取消/13跳，Swift未执行，不称全仓绿；详见[链路与证据](docs/android-background-delivery-20261116.md)。
+未装Fold6/新模型/手机任务/推送；API37和真实Maps/持续运行待用户新授权验收。坚持主屏不变时明确未完成，本阶段不新增永久后台lease。
+
 ## 2026-11-16 — 静态桌宠与UI capability合并安装Fold6（GPT-6.1 Sol）
 
 按用户明确“做完一起安装”及后续不加重复按钮的方向，01:10覆盖安装372f94ef（含c45d001f），APK hash与已测试构建一致、install-r Success；版本仍0.10.13/37。

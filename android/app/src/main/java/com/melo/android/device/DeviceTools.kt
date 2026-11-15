@@ -39,7 +39,7 @@ object DeviceTools {
     private val fields = setOf("action", "include_screenshot", "screen_id", "node_id", "text", "package_name", "app_name", "query", "browse", "offset", "limit", "x", "y", "end_x", "end_y",
         "duration_ms", "window_id", "outcome", "summary", "goal", "expected_package", "visible_text", "url", "detail",
         "long", "submit", "direction", "max_pages", "until", "reason", "kind", "hour", "minute", "seconds", "message", "number", "destination", "mode", "page",
-        "get", "title", "begin", "end", "location", "all_day", "days", "background", "command", "timeout_ms")
+        "get", "title", "begin", "end", "location", "all_day", "days", "background", "command", "timeout_ms", "delivery")
     private fun JsonObject.flag(name: String, only: String) = this[name]?.let { require(text("action") == only && it is JsonPrimitive && !it.isString && it.booleanOrNull != null) { "$name 仅用于 $only，且必须是 boolean。" } }
     private fun JsonObject.whole(name: String, range: IntRange): Int {
         val value = this[name] as? JsonPrimitive
@@ -51,6 +51,7 @@ object DeviceTools {
         require(action in actions) { "未知设备操作。" }
         require(arguments.keys.all { it in fields }) { "设备参数包含未知字段。" }
         require(arguments.toString().length <= 12_000) { "设备参数过长。" }
+        arguments["delivery"]?.let { require(action == "finish" && it is JsonPrimitive && it.isString && it.content in setOf("read_result", "app_state")) { "delivery仅用于finish，必须是read_result或app_state。" } }
         require((arguments["command"] == null && arguments["timeout_ms"] == null) || action == "shell") { "command/timeout_ms 仅用于 shell。" }
         if (action == "shell") {
             require(arguments["command"] is JsonPrimitive && arguments.getValue("command").jsonPrimitive.isString) { "shell 需要 command。" }

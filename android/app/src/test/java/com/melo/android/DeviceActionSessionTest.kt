@@ -14,6 +14,7 @@ class DeviceActionSessionTest {
         val actions = mutableListOf<String>()
         var entered = ""; var capturedQuery = ""
         var playback: JsonObject? = null
+        var background = false
         override fun cacheEnvironment(displayId: Int, packages: Set<String>) = CacheEnvironment("folded", packages.associateWith { 1L })
         override suspend fun begin(displayId: Int, screenshots: Boolean) { begun++ }
         override fun end() { ended++ }
@@ -27,6 +28,7 @@ class DeviceActionSessionTest {
             return DeviceToolResult(buildJsonObject {
                 playback?.let { put("media_playback", it) }
                 put("ok", true); put("screen_id", "screen-${++sequence}"); put("package_name", "fixture.app"); put("window_title", "Main"); put("stable", true)
+                if (background) put("background", true)
                 if (action == "open_app") put("target_package", "fixture.app")
                 put("nodes", buildJsonArray {
                     add(buildJsonObject { put("node_id", "page"); put("text", page); put("view_id", "fixture.app:id/page") })
@@ -128,5 +130,25 @@ class DeviceActionSessionTest {
         assertEquals("WORKFLOW_ALREADY_APPLIED", session.replay(script, mapOf("query" to "beta")).data.text("code"))
         assertEquals(count, native.actions.size)
         session.close()
+    }
+    @Test fun temporaryBackgroundFinishCannotDeliverAppStateOrBorrowAnOldCheckpointProof() = runBlocking {
+        val native = Native().apply { background = true }; val saved = mutableListOf<DeviceRun>()
+        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Keep the application working", connectionName = "fixture"), { saved += it }, {})
+        var screen = session.execute(args("open_app", "package_name" to "fixture.app"))
+        assertTrue(session.execute(args("checkpoint", "goal" to "An earlier visible step", "screen_id" to screen.data.text("screen_id"), "expected_package" to "fixture.app", "visible_text" to native.page)).ok)
+        screen = session.execute(args("observe"))
+        val failed = session.execute(args("finish", "outcome" to "achieved", "summary" to "Must keep running", "screen_id" to screen.data.text("screen_id"), "visible_text" to native.page, "delivery" to "app_state"))
+        assertFalse(failed.ok); assertEquals("background_delivery_required", failed.data.text("code")); assertNull(failed.data["native_completion"])
+        session.close(rootCompleted = true)
+        assertEquals("partial", saved.last().status); assertEquals(1, native.ended)
+    }
+    @Test fun backgroundReadResultIsAllowedButOmittedDeliveryNeverClaimsSuccess() = runBlocking {
+        val native = Native().apply { background = true }; val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Read a value", connectionName = "fixture"), {}, {})
+        val first = session.execute(args("open_app", "package_name" to "fixture.app"))
+        val omitted = session.execute(args("finish", "outcome" to "achieved", "summary" to "value", "screen_id" to first.data.text("screen_id"), "visible_text" to native.page))
+        assertFalse(omitted.ok); assertEquals("background_delivery_required", omitted.data.text("code"))
+        val accepted = session.execute(args("finish", "outcome" to "achieved", "summary" to "value", "screen_id" to omitted.data.text("screen_id"), "expected_package" to "fixture.app", "visible_text" to native.page, "delivery" to "read_result"))
+        assertTrue(accepted.data.toString(), accepted.ok)
+        session.close(rootCompleted = true)
     }
 }

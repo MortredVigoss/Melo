@@ -13,15 +13,19 @@ import java.util.UUID
 
 /** Keeps the existing foreground executor and routes only explicitly requested background work to Shizuku. */
 internal class RoutedDeviceExecutor(private val context: Context, private val foreground: DeviceExecutor,
-                                    private val allowed: () -> Boolean = { true },
-                                    private val peerFactory: () -> BackgroundPeer = { BackgroundLink(context) }) : DeviceExecutor {
+                                     private val allowed: () -> Boolean = { true },
+                                     private val deliveryApproval: suspend (String) -> Boolean = { description -> (foreground as? MeloAccessibilityService)?.confirmStep(description) == true },
+                                     private val peerFactory: () -> BackgroundPeer = { BackgroundLink(context) }) : DeviceExecutor {
     private val owner = UUID.randomUUID().toString()
     private var link: BackgroundPeer? = null
     private var latest: JsonObject? = null
     private var background = false
     private var begun = false
+    private var deliveryAttempted = false
+    private var deliveryConfirmed = false
+    private var physicalDisplay = 0
     override fun cacheEnvironment(displayId: Int, packages: Set<String>): CacheEnvironment? = if (background) null else foreground.cacheEnvironment(displayId, packages)
-    override suspend fun begin(displayId: Int, screenshots: Boolean) { foreground.begin(displayId, screenshots); begun = true }
+    override suspend fun begin(displayId: Int, screenshots: Boolean) { foreground.begin(displayId, screenshots); physicalDisplay = displayId; begun = true }
     override fun configureScreenshots(enabled: Boolean) { foreground.configureScreenshots(enabled) }
     private var closed = false
 
@@ -45,6 +49,8 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
         DeviceTools.validate(arguments)
         val action = arguments.text("action")
         if (action == "shell") return com.melo.android.device.shell.ShellController(context, foreground, allowed).execute(arguments)
+        if (deliveryAttempted && !deliveryConfirmed && action in setOf("open_app", "open_link", "intent"))
+            return DeviceToolResult.error("交付结果尚未确认，不会再次转移或重新打开App。请核对现状或结束本轮。", "background_delivery_uncertain")
         if (background || action == "open_app" && arguments["background"] == JsonPrimitive(true)) {
             if (!context.getSharedPreferences("melo.background", Context.MODE_PRIVATE).getBoolean("enabled", false)) {
                 release(); return DeviceToolResult.error("用户已关闭后台操作。", "background_not_enabled")
@@ -57,6 +63,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
             // Nothing is moved automatically to the primary screen; the user opens the app there.
             return foreground.execute(arguments).withHint("后台屏已释放。请在主屏操作；继续前核对新的主屏内容。")
         }
+        if (background && action == "open_app" && arguments["background"] == JsonPrimitive(false)) return deliver(arguments)
         if (action == "open_app" && arguments["background"] == JsonPrimitive(true)) return open(arguments)
         if (background && action in setOf("open_app", "open_link", "intent") && arguments["background"] != JsonPrimitive(false))
             return DeviceToolResult.error("当前选择的是后台屏；这类主屏请求未执行。需要主屏时先明确调用 phone_screen(background=false)。", "background_main_action_requires_selection")
@@ -109,6 +116,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
     }
 
     private suspend fun open(arguments: JsonObject): DeviceToolResult {
+        if (deliveryAttempted && background) return DeviceToolResult.error("后台交付已尝试，效果不能重放。请结束本轮并核对现状。", "background_delivery_uncertain")
         if (!context.getSharedPreferences("melo.background", Context.MODE_PRIVATE).getBoolean("enabled", false))
             return DeviceToolResult.error("请用户在手机助手页开启后台操作并授权 Shizuku；模型不能自行开启。", "background_not_enabled")
         val requested = arguments.text("package_name").ifBlank { arguments.text("app_name") }
@@ -131,6 +139,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
                 return DeviceToolResult.error("用户没有允许移动当前 App。", "user_declined")
             release()
             val connected = peerFactory()
+            deliveryAttempted = false; deliveryConfirmed = false
             link = connected
             connected.connect()
             if (!allowed()) { release(); return DeviceToolResult.error("连接期间任务或手机授权已改变，后台 App 未启动。", "device_scope_changed") }
@@ -147,6 +156,61 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
         val refreshed = decode(peer.request(Bundle().apply { putString("op", "observe"); putString("owner", owner) }), "observe")
         if (!refreshed.ok) return refreshed
         return DeviceToolResult(JsonObject(refreshed.data + buildJsonObject { put("ok", false); put("code", code); put("fresh_screen", true); put("effect_state", "not_started") }), refreshed.jpeg)
+    }
+    private suspend fun deliver(arguments: JsonObject): DeviceToolResult {
+        if (physicalDisplay != 0) return DeviceToolResult.error("当前任务选择的不是主屏；该交付仅支持display0，未切换任何屏幕。", "background_delivery_display_unsupported")
+        val peer = link ?: return DeviceToolResult.error("后台任务已结束。", "background_screen_closed")
+        if (deliveryAttempted) return DeviceToolResult.error("已尝试交付，不会转移或重新打开第二次。", "background_delivery_uncertain")
+        val before = latest ?: return DeviceToolResult.error("缺少后台观察，未交付。", "background_observation_missing")
+        val pkg = before.text("package_name")
+        val requestedPackage = arguments.text("package_name")
+        val requestedName = arguments.text("app_name")
+        val matches = if (requestedPackage.isNotBlank()) requestedPackage == pkg else {
+            val catalog = (foreground as? MeloAccessibilityService)?.appCatalog() ?: AppCatalog(context.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { LaunchableApp(it.activityInfo.packageName, it.loadLabel(context.packageManager).toString()) })
+            catalog.exactName(requestedName).singleOrNull()?.packageName == pkg
+        }
+        if (!matches) return DeviceToolResult.error("只能交付当前后台App，未切换或重新打开其他App。", "background_delivery_target_mismatch")
+        if (!deliveryApproval("把当前后台 App「$pkg」交到主屏继续？主屏会切换；保留同一任务，不重新打开。"))
+            return DeviceToolResult.error("用户未允许交付到主屏，尚未交付可持续使用的App状态。", "user_declined")
+        currentCoroutineContext().ensureActive()
+        if (!allowed() || !context.getSharedPreferences("melo.background", Context.MODE_PRIVATE).getBoolean("enabled", false))
+            return DeviceToolResult.error("确认期间任务或授权改变，未转移。", "device_scope_changed")
+        if (link !== peer || latest?.text("screen_id") != before.text("screen_id")) return DeviceToolResult.error("确认期间后台页面改变，未转移。", "stale_screen")
+        val board = foreground as? MeloAccessibilityService
+        if (board != null && (board.isPhonePaused() || board.hasPhoneMessage())) return DeviceToolResult(board.backgroundFeedback(buildJsonObject {
+            put("ok", false); put("code", "delivery_interrupted"); put("effect_state", "not_started"); put("error", "确认期间任务暂停或收到新消息，未转移；先处理用户的新指示。")
+        }))
+        deliveryAttempted = true
+        val response = try { peer.request(Bundle().apply { putString("op", "deliver"); putString("owner", owner); putString("screen", before.text("screen_id")) }) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { return DeviceToolResult.error("交付未取得完整回执，效果未知；不重新打开或再次转移。", "background_delivery_uncertain") }
+        if (!response.getBoolean("ok") || !response.getBoolean("transferred") || response.getString("package") != pkg || response.getInt("displayId", -1) != 0 || response.getInt("taskId", -1) <= 0)
+            return DeviceToolResult(JsonObject(DeviceToolResult.error("未确认同一任务交付到主屏；不要重试或重新打开。", "background_delivery_unconfirmed").data +
+                ("effect_state" to JsonPrimitive(response.getString("effectState", "unknown")))))
+        try { release() } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { return DeviceToolResult.error("任务可能已在主屏，但后台资源释放未确认，不能宣称交付完成。", "background_delivery_cleanup_failed") }
+        if (!allowed()) return DeviceToolResult(JsonObject(DeviceToolResult.error("交付后授权或所属任务改变，未读取主屏。已转移的任务不撤销。", "device_scope_changed").data + ("effect_state" to JsonPrimitive("applied"))))
+        val control = foreground as? MeloAccessibilityService
+        val transferContext = currentCoroutineContext()
+        if (control != null && !DeviceWindowPolicy.settleLaunch(pkg, current = {
+                transferContext.ensureActive()
+                if (!allowed()) return@settleLaunch DeviceForegroundWindow("", blockingSystem = true)
+                DeviceForegroundWindow(runCatching { control.foregroundPackage() }.getOrDefault(""))
+            })) return DeviceToolResult(JsonObject(DeviceToolResult.error("同一任务已转移，但主屏窗口尚未提供可靠观察；未重新打开。", "foreground_delivery_observation_failed").data + ("effect_state" to JsonPrimitive("applied"))))
+        transferContext.ensureActive()
+        if (!allowed()) return DeviceToolResult(JsonObject(DeviceToolResult.error("授权已改变，未读取主屏；已发生的转移不撤销。", "device_scope_changed").data + ("effect_state" to JsonPrimitive("applied"))))
+        val observed = foreground.execute(buildJsonObject { put("action", "observe") })
+        if (!observed.ok || observed.data.text("package_name") != pkg) return DeviceToolResult(JsonObject(
+            DeviceToolResult.error("同一任务已转移，但未核实主屏页面，不能宣称完成；不要重新打开。", "foreground_delivery_observation_failed").data + buildJsonObject {
+                put("effect_state", "applied"); put("observation_code", observed.data.text("code")); put("observed_package", observed.data.text("package_name"))
+            }))
+        deliveryConfirmed = true
+        return DeviceToolResult(JsonObject(observed.data + buildJsonObject {
+            put("action", "open_app"); put("background", false); put("target_package", pkg); put("effect_state", "applied")
+            put("delivery_state", "foreground_transferred"); put("transferred_task_id", response.getInt("taskId"))
+            put("hint", "The same task was transferred with native user confirmation and the temporary display was released. Verify the actual page on this new physical screen before finishing app_state; transfer alone does not prove the requested ongoing operation.")
+        }), observed.jpeg)
     }
     private suspend fun collect(arguments: JsonObject): DeviceToolResult {
         val initialRows = latest?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }
@@ -239,6 +303,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
         }).text
         val result = JsonObject(data + buildJsonObject {
             put("ok", ok); put("action", action); put("outline", outline); put("background", true)
+            put("delivery_state", "temporary_background")
             put("effect_state", reply.getString("effectState") ?: if (action == "observe" || action == "wait") "read" else if (ok) "applied" else "unknown")
             reply.getString("code")?.let { put("code", it); put("error", "后台操作回执：$it。核对新屏幕，不自动重试。") }
             if (reply.getBoolean("freshScreen")) put("fresh_screen", true)

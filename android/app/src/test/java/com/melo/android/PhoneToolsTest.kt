@@ -123,4 +123,12 @@ class PhoneToolsTest {
             assertFalse(type.contains(specific)); assertFalse(PhoneTools.GUIDE.contains(specific))
         }
     }
+    @Test fun backgroundDeliveryIsExplicitAndCannotBeUsedAsAnArbitraryParameter() {
+        assertEquals("app_state", canonical("phone_finish", "outcome" to "achieved", "summary" to "done", "screen" to "s", "visible_text" to "Shown", "delivery" to "app_state").text("delivery"))
+        assertEquals(JsonPrimitive(false), canonical("phone_open", "app" to "fixture.app", "background" to false)["background"])
+        assertTrue(runCatching { canonical("phone_finish", "outcome" to "achieved", "summary" to "done", "screen" to "s", "visible_text" to "Shown", "delivery" to "keep_forever") }.isFailure)
+        assertTrue(runCatching { canonical("phone_tap", "screen" to "s", "id" to 1, "delivery" to "app_state") }.isFailure)
+        assertTrue(PhoneTools.GUIDE.contains("persistent background operation is not available"))
+        assertTrue(PhoneTools.GUIDE.contains("native confirmation"))
+    }
 }
