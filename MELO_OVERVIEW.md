@@ -13,6 +13,8 @@
 
 ## 2. 当前事实
 
+11-21 开发分支加入 Mac 与 iPhone 的独立实时语音连接。GPT-Live 或豆包可答闲聊或提出委派，Melo 将执行、复杂和不确定的任务交给当前聊天的 Agent。安装版本仍以 11-19 的发布记录为准。[设置与验证](docs/live-voice-routing-20261121.md)
+
 11-19：GitHub master 已包含 `6d775b08` 的语音与布局修复。Mac 正式应用和原 iPhone 已覆盖安装并首启。Mac 33 段聊天、752 条消息、3 个连接、20 张生成图和 iPhone 19 段聊天、217 条消息、27 张原图已核对。iPhone 当前为 0.7.21（53）。[双端发布与数据核对](docs/voice-ui-dual-install-20261118.md)
 
 11-16：新增实时语音对话（方案 A 级联全双工；用户在 A/B/C 三方案中选定，平台"桌面 + iPhone 一起"）。聊天输入区点通话按钮后一直听，说完自动作为语音轮发出，回复按句读出，朗读时开口即打断，回复进行中说的话作为补充，说"停 / 算了"取消；审批只在屏幕上点。语音轮提示、读出规则、停止词与时长在 agent-loop.json 的 `voiceTurn` 节，桌面与 iPhone 跑同一份夹具；Mac 与 iPhone 共用 Swift 通话引擎。只有离线测试、编译与门禁（快速档扩为全量 `run-AosjeK` 全绿，追加修正 `run-pUhuXa`），没有真机麦克风和真实模型验收；当晚已装到两端：iPhone 0.7.20 (52) 覆盖并首启；桌面 `release:verify` 17 项全绿并覆盖，但数据目录待用户恢复，装后没有正常启动（[安装回执](docs/realtime-voice-plan-20261116.md)（第 11 节））。见[方案与实施记录](docs/realtime-voice-plan-20261116.md)。
@@ -90,6 +92,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-11-21 — 实时语音 API 与双重路由
+
+开发分支 `codex/voice-provider-routing-20261121`，基准 `2b1a1510`，实现 `5404cefe`。两端设置、独立钥匙串、原生协议、聊天直答记录与审批路径已接通。[执行链、测试与待验边界](docs/live-voice-routing-20261121.md)。
 
 ### 2026-11-19 — 语音与桌面 UI 双端覆盖发布
 
