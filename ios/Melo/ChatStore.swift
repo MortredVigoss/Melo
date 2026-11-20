@@ -368,6 +368,18 @@ import Combine
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
+    func saveLiveExchange(question: String, answer: String, chatID: String) throws {
+        guard storageReady, let index = chats.firstIndex(where: { $0.id == chatID }), !isSending(chatID) else {
+            throw MeloError.message("当前对话已更改，请再说一次。")
+        }
+        let previous = chats[index]
+        if previous.messages.isEmpty { chats[index].title = String(question.prefix(50)) }
+        chats[index].messages += [ChatMessage(role:"user",content:question), ChatMessage(role:"assistant",content:answer)]
+        chats[index].updatedAt = timestamp()
+        do { try save() } catch { chats[index] = previous; throw error }
+        scheduleAutomaticSync()
+    }
+
     /// `voiceTurn`: the message was spoken in a live voice call (VoiceCallController);
     /// the turn then carries the shared spoken-answer instruction (VoiceTurnRules).
     func send(_ text: String, chatID: String, retry: Bool = false, imageTask: ImageTaskPlan? = nil, voiceTurn: Bool = false, onPreflightFailure: ((String) -> Void)? = nil) {

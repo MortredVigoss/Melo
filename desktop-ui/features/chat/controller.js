@@ -564,7 +564,7 @@ const voiceCall = createVoiceCall({
   getAgentId: () => activeChatAgentProfile()?.id || '',
   isReplying: () => chatState.sending && Boolean(chatState.streamingChatId) && chatState.streamingChatId === activeChat()?.id,
   // The call's own chat; none yet (started on the overview or the new-chat page): this turn creates one.
-  sendTurn: (text, observer, chatId) => handleSendMessage({ content: text, chatId: chatId || null, newChat: !chatId, voiceTurn: true, observer }),
+  sendTurn: (text, observer, chatId, direct) => handleSendMessage({ content: text, chatId: chatId || null, newChat: !chatId, voiceTurn: true, observer, direct }),
   sendSupplement: text => sendSupplement(chatState.streamingChatId, text, { voiceTurn: true }),
   stopReply: () => handleStopSending(),
   stopOtherAudio: () => { stopCurrentTts(); stopVoiceCaptureIfNeeded(); },
@@ -712,6 +712,15 @@ async function handleSendMessage(prepared = null) {
     chatState.streamingChatId = chatId;
     chatState.streamingAssistantText = '';
     render();
+
+    if (voiceTurn && prepared?.direct && !toolPermissions().some(prompt => !prompt.chatId || prompt.chatId === chatId)) {
+      if (!callObserver?.isCurrent()) { sendWasAborted = true; await refreshBootstrap(); return; }
+      await chatApi.saveLiveExchange({chatId, question:content, answer:prepared.direct.text, id:prepared.direct.id}, chatState.sendAbortController.signal);
+      sendSucceeded = true;
+      callObserver?.acceptDirect(prepared.direct);
+      await refreshBootstrap();
+      return;
+    }
 
     // Start streaming TTS session
     if (_isTtsActive() && !callObserver) await _streamTtsStart();

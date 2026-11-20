@@ -776,6 +776,36 @@ test('a chat that is not the one being answered neither supplements nor stops it
   assert.doesNotMatch(app.innerHTML, /另一段对话正在回复/);
 });
 
+test('native voice answers persist once and pending approvals use the ordinary chat instead', async t => {
+  const sse = server();
+  const h = harness({responses:{'/api/voice-call/exchange':{ok:true}}});
+  t.after(() => h.feature.endVoiceCall());
+  bridgeMessages.length = 0;
+  await h.click('toggle-voice-call');
+  const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
+  const receive = detail => h.feature.handleVoiceCallBridgeEvent({sessionID,...detail});
+  receive({type:'state',phase:'listening'});
+  const turn = {type:'utterance',utteranceID:1,text:'你好',directID:crypto.randomUUID(),directAnswer:'你好呀！'};
+  receive(turn);
+  receive(turn);
+  await flush(10);
+  const persisted = () => h.calls.filter(([path]) => path === '/api/voice-call/exchange');
+  assert.equal(persisted().length,1);
+  assert.equal(persisted()[0][2].chatId,'chat-a');
+  assert.equal(bridgeMessages.filter(m => m.action === 'callPlayDirect').length,1);
+  assert.equal(sse.streams.length,0);
+  h.context.setToolPermissions([{requestId:'awaiting-screen-confirmation',chatId:'chat-a'}]);
+  receive({...turn,utteranceID:2,directID:crypto.randomUUID()});
+  await flush();
+  assert.equal(sse.streams.length,1);
+  assert.equal(sse.streams[0].body.voiceTurn,true);
+  assert.equal(persisted().length,1);
+  assert.equal(h.context.toolPermissions()[0].requestId,'awaiting-screen-confirmation');
+  sse.send('done',{requestId:sse.streams[0].body.requestId,bootstrap:page()});
+  sse.close();
+  await flush();
+});
+
 test('live voice call from the overview: the first sentence creates a new chat and the call moves into it', async t => {
   const sse = server();
   const created = page({ chats: [chat('created-chat'), chat('chat-a')], selected: 'created-chat' });

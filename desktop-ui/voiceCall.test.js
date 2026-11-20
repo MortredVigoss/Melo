@@ -561,3 +561,21 @@ test('a second utterance before streaming begins preserves the first observer an
   await flush();
   assert.deepEqual(byAction(f.posted, 'callPlay').map(clip => clip.text), ['第一问的回答']);
 });
+
+test('live provider answer uses its own recorded audio once, while a delegated utterance enters the normal Agent turn', async () => {
+  const sends = [];
+  const f = started({sendTurn:async (text, watcher, chatId, direct) => {
+    sends.push({text, direct});
+    if (direct) watcher.acceptDirect(direct);
+    watcher.onSettled({ok:true});
+  }});
+  const event = {type:'utterance',utteranceID:1,text:'你好',directAnswer:'你好呀！',directID:'live-turn-1'};
+  f.native(event); await flush(); f.native(event); await flush();
+  assert.equal(sends.length,1);
+  assert.equal(byAction(f.posted,'callPlayDirect').length,1);
+  assert.equal(f.plans.length,0);
+  f.native({type:'utterance',utteranceID:2,text:'回这封邮件'}); await flush();
+  assert.equal(sends.length,2);
+  assert.equal(sends[1].direct,undefined);
+  assert.equal(byAction(f.posted,'callPlayDirect').length,1);
+});

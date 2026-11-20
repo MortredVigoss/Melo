@@ -1,4 +1,6 @@
 import Foundation
+import AppKit
+import SwiftUI
 
 /// Live voice call for the desktop page (plan A, 2026-11-16,
 /// docs/realtime-voice-plan-20261116.md). The page runs the conversation —
@@ -10,6 +12,25 @@ import Foundation
 final class VoiceCallBridge {
     private var call: VoiceCall?
     private var sessionID = ""
+    private var live: LiveVoiceHost?
+    private var answer: LiveVoiceAnswer?
+    private var backendBusy = false
+    private var settingsWindow: NSWindow?
+
+    func showSettings(language: String?) {
+        let selected = InterfaceLanguage.resolve(language)
+        let title = InterfaceCopy.localized("实时语音 API", language:selected.rawValue)
+        if let window = settingsWindow, window.isVisible, window.title == title { window.makeKeyAndOrderFront(nil); return }
+        settingsWindow?.close()
+        let content = ScrollView { LiveVoiceSettings().padding(20) }
+            .frame(minWidth:450, minHeight:340)
+            .environment(\.locale, Locale(identifier:selected.localeID))
+        let window = NSWindow(contentViewController:NSHostingController(rootView:content))
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.center(); window.makeKeyAndOrderFront(nil)
+        settingsWindow = window
+    }
     private let send: (String) -> Void
 
     init(send: @escaping (String) -> Void) { self.send = send }
@@ -20,6 +41,13 @@ final class VoiceCallBridge {
         if action == "callStart" { start(payload); return }
         guard let call, payload["sessionID"] as? String == sessionID else { return }
         switch action {
+        case "callBusy":
+            backendBusy = payload["busy"] as? Bool == true
+            if backendBusy { live?.reset() }
+        case "callPlayDirect":
+            guard let stored = answer, payload["id"] as? String == stored.id else { return }
+            answer = nil
+            call.speak(VoiceCallClip(id:stored.id,text:stored.text,source:.audio(stored.wav,mimeType:"audio/wav"),answerTurn:payload["turn"] as? String))
         case "callEnd":
             end()
         case "callMark":
@@ -53,6 +81,7 @@ final class VoiceCallBridge {
 
     /// Hang up (page message, navigation, app exit). The final state still reaches the page.
     func end() {
+        live?.reset(); live = nil; answer = nil; backendBusy = false
         let ending = call
         ending?.end()
         if call === ending { call = nil }
@@ -61,21 +90,39 @@ final class VoiceCallBridge {
     private func start(_ payload: [String: Any]) {
         end()
         guard let id = payload["sessionID"] as? String, !id.isEmpty else { return }
-        let call = VoiceCall(audio: SystemVoiceCallAudio(), timing: Self.timing(payload))
+        let audio = SystemVoiceCallAudio()
+        let live: LiveVoiceHost
+        do { live = try LiveVoiceHost.configured() }
+        catch { emit(id, ["type":"state","phase":"failed","error":error.localizedDescription]); return }
+        self.live = live
+        backendBusy = payload["busy"] as? Bool == true
+        if live.enabled { audio.setCloudFeed { [weak live] data in live?.feed(data) } }
+        let call = VoiceCall(audio: audio, timing: Self.timing(payload))
         let stopWords = Set((payload["stopPhrases"] as? [String] ?? []).map { String(VoiceCallText.normalized($0)) })
         call.isStopPhrase = { stopWords.contains(String(VoiceCallText.normalized($0))) }
         call.onMetric = SystemVoiceCallAudio.recordTiming
         sessionID = id
         call.onUpdate = { [weak self, weak call] state in
             guard let self else { return }
+            if !self.backendBusy { live.observe(state) }
+            if !state.active { self.answer = nil; live.reset() }
             self.emit(id, ["type": "state", "phase": state.phase, "partial": state.partial, "muted": state.muted,
                            "echoCancellation": state.echoCancellation, "onDevice": state.onDeviceRecognition,
                            "error": state.error, "notice": state.noticeCode])
             if ["ended", "failed"].contains(state.phase), let call, self.call === call { self.call = nil }
         }
         call.onUtterance = { [weak self, weak call] text in
-            guard let call else { return }
-            self?.emit(id, ["type": "utterance", "text": text, "utteranceID": call.utteranceNumber])
+            guard let self, let call else { return }
+            let number = call.utteranceNumber
+            self.answer = nil
+            live.resolve(text, requiresAgent:self.backendBusy || call.isStopPhrase(text)) { [weak self, weak call] direct in
+                guard let self, let call, self.call === call, call.utteranceNumber == number, call.state.active else { return }
+                self.answer = direct
+                var event: [String:Any] = ["type":"utterance","text":text,"utteranceID":number]
+                if live.serviceUnavailable { event["serviceUnavailable"] = true }
+                if let direct { event["directAnswer"] = direct.text; event["directID"] = direct.id }
+                self.emit(id,event)
+            }
         }
         call.onBargeIn = { [weak self] in self?.emit(id, ["type": "bargeIn"]) }
         call.onPlaybackIdle = { [weak self] in self?.emit(id, ["type": "playbackIdle"]) }

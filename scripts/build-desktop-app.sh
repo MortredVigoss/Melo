@@ -37,6 +37,11 @@ swiftc \
   "$PROJECT_DIR/desktop-app/VoiceCallBridge.swift" \
   "$PROJECT_DIR/ios/Melo/VoiceCall.swift" \
   "$PROJECT_DIR/ios/Melo/SystemVoiceCallAudio.swift" \
+  "$PROJECT_DIR/ios/Melo/LiveVoiceProfile.swift" \
+  "$PROJECT_DIR/ios/Melo/LiveVoiceWire.swift" \
+  "$PROJECT_DIR/ios/Melo/LiveVoiceSession.swift" \
+  "$PROJECT_DIR/ios/Melo/LiveVoiceSettings.swift" \
+  "$PROJECT_DIR/ios/Melo/InterfaceLanguage.swift" \
   "$PROJECT_DIR/ios/Melo/SpeechText.swift" \
   -o "$BUILD_DIR/$BIN_NAME"
 
@@ -99,6 +104,7 @@ PLIST
 mkdir -p "$APP_DIR/Contents/Resources/models"
 cp "$PROJECT_DIR/assets/memory-model-NOTICE.txt" "$APP_DIR/Contents/Resources/models/NOTICE.txt"
 ditto "$PROJECT_DIR/assets/models/multilingual-e5-small" "$APP_DIR/Contents/Resources/models/multilingual-e5-small"
+xcrun xcstringstool compile --output-directory "$APP_DIR/Contents/Resources" "$PROJECT_DIR/ios/Melo/Localizable.xcstrings"
 node "$PROJECT_DIR/scripts/build-launch-screen.js" "$APP_DIR/Contents/Resources/Launch.html"
 # The desktop pet travels inside Melo.app with its own pinned Electron and both
 # skins. Its media come from the verified store outside Git (npm run

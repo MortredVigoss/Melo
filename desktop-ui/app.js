@@ -9,7 +9,7 @@ import { LOCAL_SERVICE_DEFAULTS, customVoiceActive } from '/shared/localServices
 import {handleManagementAction} from './managementActions.js';
 import {askFileDecision} from './chatFiles.js';
 import { isAgentChannelAvailable } from '/shared/channelAvailability.js';
-import { t, ui, term } from './i18n.js';
+import { t, ui, term, currentLanguage } from './i18n.js';
 import { installLanguageControls } from './languageControls.js';
 import { olderBootstrap, changedBootstrapSections, pageAffected } from './bootstrapPatch.js';
 import { createSharedApi } from './sharedApi.js';
@@ -4106,6 +4106,7 @@ function renderModelPage() {
         <div><small>当前默认连接</small><strong>${escapeHtml(modelLabel(config.model))}</strong><span>${escapeHtml(config.model)} · ${escapeHtml(config.authMode === 'codex' ? 'Codex OAuth' : config.authMode === 'local' ? '本地连接' : 'API')}</span></div>
       </div>
       ${renderLlmConnections(config)}
+      ${window.webkit?.messageHandlers?.meloVoice ? ui`<button type="button" class="small-button" data-action="live-voice-settings">实时语音 API</button>` : ''}
       <details class="model-default-settings"><summary>当前默认回答模型</summary>${renderDefaultModelSettings(config, escapeHtml)}</details>
       ${renderSearchSettings(config)}
       ${renderImageSettings(config)}
@@ -5224,6 +5225,7 @@ document.addEventListener('click', async event => {
   }
 
   const action = trigger.dataset.action;
+  if (action === 'live-voice-settings') { window.webkit?.messageHandlers?.meloVoice?.postMessage({action:'callSettings',language:currentLanguage()}); return; }
   if (chatFeature.handleChatFilesToggle(action, trigger, event)) return;
   if (action?.startsWith('image-')) {
     event.preventDefault();

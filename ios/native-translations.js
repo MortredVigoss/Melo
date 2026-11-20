@@ -4,6 +4,25 @@ export { NATIVE_INTERFACE_TERMS as interfaceTermKeys } from '../desktop-ui/inter
 // Native-only authored copy. User names, prompts and model output are never translated.
 // Chinese / English / Japanese / Korean / Spanish.
 const rows = [
+["实时语音连接","Live voice connection","リアルタイム音声接続","실시간 음성 연결","Conexión de voz en tiempo real"],
+["语音模型 ID","Voice model ID","音声モデル ID","음성 모델 ID","ID del modelo de voz"],
+["音色 ID","Voice ID","ボイス ID","음색 ID","ID de voz"],
+["API Key（留空保留）","API key (leave blank to keep)","API キー（空欄で保持）","API 키 (비워 두면 유지)","Clave API (dejar en blanco para conservar)"],
+["通话音频会发给所选服务。需执行的任务交给当前聊天的 Agent，审批请在屏幕上确认。","Call audio goes to the selected service. The current chat’s Agent handles tasks. Confirm approvals on screen.","通話音声は選択したサービスに送信されます。タスクは現在のチャットの Agent が担当します。承認は画面で行ってください。","통화 음성은 선택한 서비스로 전송됩니다. 작업은 현재 채팅의 Agent가 처리합니다. 승인은 화면에서 확인하세요.","El audio se envía al servicio elegido. El Agent del chat se encarga de las tareas. Confirma los permisos en pantalla."],
+["保存语音连接","Save voice connection","音声接続を保存","음성 연결 저장","Guardar conexión de voz"],
+["已保存，下次通话生效。","Saved for the next call.","保存しました。次回の通話から有効です。","저장했습니다. 다음 통화부터 적용됩니다.","Guardado para la próxima llamada."],
+["测试语音连接","Test voice connection","音声接続をテスト","음성 연결 테스트","Probar conexión de voz"],
+["正在检查语音连接…","Checking the voice connection…","音声接続を確認中…","음성 연결 확인 중…","Comprobando la conexión de voz…"],
+["语音会话握手成功。","Voice session connected.","音声セッションに接続しました。","음성 세션에 연결했습니다.","Sesión de voz conectada."],
+["请填写安全 WebSocket 地址、语音模型和 API Key。豆包还需要音色 ID。","Enter a secure WebSocket URL, voice model and API key. Doubao also requires a voice ID.","安全な WebSocket URL、音声モデル、API キーを入力してください。豆包にはボイス ID も必要です。","보안 WebSocket 주소, 음성 모델, API 키를 입력하세요. Doubao는 음색 ID도 필요합니다.","Introduce una URL WebSocket segura, un modelo de voz y una clave API. Doubao también requiere un ID de voz."],
+["连接地址已更换，请为新地址重新输入 API Key。","Enter the API key for the new address.","新しい接続先の API キーを入力してください。","새 주소에 사용할 API 키를 입력하세요.","Introduce la clave API de la nueva dirección."],
+["无法读取语音连接的钥匙串记录。","Could not read the voice connection from Keychain.","キーチェーンの音声接続を読み取れません。","키체인에서 음성 연결을 읽을 수 없습니다.","No se pudo leer la conexión de voz del llavero."],
+["语音连接保存失败，请检查钥匙串。","Could not save the voice connection. Check Keychain.","音声接続を保存できません。キーチェーンを確認してください。","음성 연결을 저장할 수 없습니다. 키체인을 확인하세요.","No se pudo guardar la conexión de voz. Comprueba el llavero."],
+["找不到已选的实时语音连接。","The selected voice connection is unavailable.","選択した音声接続が見つかりません。","선택한 음성 연결을 찾을 수 없습니다.","La conexión de voz elegida no está disponible."],
+["语音服务连接超时。","The voice service timed out.","音声接続がタイムアウトしました。","음성 서비스 연결 시간이 초과되었습니다.","El servicio de voz tardó demasiado."],
+["语音连接地址无效。","Invalid voice connection address.","音声接続のアドレスが無効です。","음성 연결 주소가 잘못되었습니다.","Dirección de conexión de voz no válida."],
+["语音服务返回了无法识别的消息。","Unrecognized message from the voice service.","音声サービスからのメッセージを認識できません。","음성 서비스의 메시지를 인식할 수 없습니다.","El servicio de voz devolvió un mensaje desconocido."],
+["语音服务拒绝创建会话，请检查密钥、模型和音色。","Session rejected. Check the API key, model and voice.","セッションが拒否されました。キー、モデル、ボイスを確認してください。","세션이 거부되었습니다. 키, 모델, 음색을 확인하세요.","Sesión rechazada. Comprueba la clave API, el modelo y la voz."],
 // Reply latency (2026-11-09, merged 2026-11-14): the draft shown while a reply is written, run and pause time, stream errors.
 ["回复草稿 · 核验完成后保存", "Reply draft · saved after verification", "返信の下書き · 確認後に保存", "답변 초안 · 검증 후 저장", "Borrador · se guarda tras verificar"],
 ["实际运行 %@","Active %@","実行 %@","실행 %@","Ejecución %@"],
