@@ -1,6 +1,6 @@
 ## 2026-11-21 — 独立语音 API 与双重路由
 
-用户选定双重路由（9/10）。Mac 与 iPhone 可分别保存 OpenAI GPT-Live 和豆包 Seeduplex。两端共享本机判断，任一路要求移交时沿用当前聊天模型与屏幕审批。语音直答保存在原聊天。两种协议的本地 WebSocket 验证与两端设置操作见[验收记录](docs/live-voice-routing-20261121.md)。实现 `5404cefe`。正式供应商账号和实体声学待验。
+用户选定双重路由（9/10）。Mac 与 iPhone 可分别保存 OpenAI GPT-Live 和豆包 Seeduplex。两端共享本机判断，任一路要求移交时沿用当前聊天模型与屏幕审批。语音直答保存在原聊天。两种协议的本地 WebSocket 验证与两端设置操作见[验收记录](docs/live-voice-routing-20261121.md)。实现 `5404cefe`。基准集成 `run-N8hQeB` 通过 5,216 项 JS、42 组 Swift、Android 与设置浏览器；模拟器已用保存的测试密钥完成 TLS 握手。正式供应商账号和实体声学待验。
 
 ## 2026-11-19 — Mac 与 iPhone 原位覆盖安装
 
