@@ -48,6 +48,8 @@ def suite_sources():
     result = {}
     for name, inputs in suites.items():
         sources = list(inputs)
+        if name in ('VoiceCallTests', 'LiveVoiceRoutingTests'):
+            sources.append('ios/Tests/VoiceCallFixtures.swift')
         if name in ['EditDraftTests','EditDraftStorageTests','AgentEditTests']:
             sources += ['ios/Melo/DraftMerge.swift']
         if 'ios/Melo/Models.swift' in sources:
