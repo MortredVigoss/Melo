@@ -2,7 +2,7 @@
 const { WebSocketServer } = require('ws');
 const { readFileSync } = require('node:fs');
 const { once } = require('node:events');
-const stats = { sessions: 0, audio: 0, earlyAudio: 0, bad: 0, authenticatedProbes: 0 };
+const stats = { sessions: 0, audio: 0, earlyAudio: 0, bad: 0, authenticatedProbes: 0, bulletins: 0 };
 const report = (_, res) => res.end(JSON.stringify(stats));
 const server = process.argv[2]
   ? require('node:https').createServer({cert:readFileSync(process.argv[2]),key:readFileSync(process.argv[3])},report)
@@ -31,6 +31,21 @@ wss.on('connection',(ws,req) => {
       setTimeout(() => { if (ws.readyState === 1) { ready = true; send({ type: live ? 'session.started' : 'session.created' }); } },25);
       return;
     }
+    if (event.type === (live ? 'session.commentary.append' : 'speech_text_buffer.commit')) {
+      const words = live ? event.content : event.text;
+      if (!ready || !words || (live && event.delegation_id !== null)) stats.bad++;
+      stats.bulletins++;
+      answered = true;
+      const delta = Buffer.alloc(640,0x25).toString('base64');
+      send({type:live ? 'session.output_audio.delta' : 'response.output_audio.delta',delta});
+      if (scenario === 'weatherveto') {
+        send({type:live ? 'session.delegation.created' : 'response.function_call_arguments.done'});
+        return;
+      }
+      if (live || scenario === 'wrongweather') send({type:live ? 'session.output_transcript.delta' : 'response.output_text.delta',delta:scenario === 'wrongweather' ? 'It is 400 degrees!' : words});
+      if (!live) send({type:'response.output_audio.done'});
+      return;
+    }
     if (live && event.type === 'session.close') {
       if (scenario === 'late-delegate') send({type:'session.delegation.created',delegation:{id:'d2',target:'client'}});
       send({type:'session.closed'});
@@ -47,7 +62,7 @@ wss.on('connection',(ws,req) => {
     const bytes = Buffer.alloc(640,0x25).toString('base64');
     send({type:live ? 'session.output_audio.delta' : 'response.output_audio.delta',delta:bytes});
     send({type:live ? 'session.output_transcript.delta' : 'response.output_text.delta',delta:scenario === 'claim' ? 'I have sent the email.' : 'Hello!'});
-    if (scenario === 'delegate') {
+    if (scenario === 'delegate' || scenario === 'originalveto') {
       const event = live ? {type:'session.delegation.created',delegation:{id:'d1',target:'client'}} : {type:'response.function_call_arguments.done',name:'handoff_to_melo',call_id:'d1',arguments:'{}'};
       send(event); send(event);
     } else if (!live) send({type:'response.done',response:{status:'completed'}});

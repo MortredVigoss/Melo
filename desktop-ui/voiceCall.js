@@ -50,6 +50,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   let creating = null;
   let activeTurn = null;
   let turnNumber = 0;
+  let weatherAllowed = false;
   let lastUtterance = 0;
   const setTimer = (work, ms) => (env.setTimeout || globalThis.setTimeout)(work, ms);
   const clearTimer = () => { if (startTimer !== null) (env.clearTimeout || globalThis.clearTimeout)(startTimer); startTimer = null; };
@@ -84,6 +85,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     owner = getContext();
     chatId = getChatId();
     const settings = readSettings() || {};
+    weatherAllowed = settings.weatherAllowed === true;
     const id = env.crypto.randomUUID();
     activeTurn = null;
     clipNumber = 0;
@@ -92,7 +94,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     creating = null;
     state = { ...idleState(), sessionID: id, phase: 'starting' };
     onChange(state);
-    post({ action: 'callStart', sessionID: id, busy: isReplying(), language: settings.language || 'system', stopPhrases: VOICE_TURN.stopPhrases, ...voiceCallTiming({ endpointMs: settings.endpointMs }) });
+    post({ action: 'callStart', sessionID: id, busy: isReplying(), weatherAllowed, language: settings.language || 'system', stopPhrases: VOICE_TURN.stopPhrases, ...voiceCallTiming({ endpointMs: settings.endpointMs }) });
     clearTimer();
     startTimer = setTimer(() => {
       startTimer = null;
@@ -131,7 +133,13 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   /** The page changed under the call (another chat, Agent, project or view): hang up.
    *  Not while the call's own first turn is creating its chat — that change is expected. */
   function checkContext() {
-    if (voiceCallActive(state) && !creating && owner !== getContext()) end();
+    if (!voiceCallActive(state)) return;
+    if (!creating && owner !== getContext()) { end(); return; }
+    const allowed = readSettings()?.weatherAllowed === true;
+    if (weatherAllowed !== allowed) {
+      weatherAllowed = allowed;
+      post({ action: 'callWeatherAccess', sessionID: state.sessionID, allowed });
+    }
   }
 
   /** The first turn of a call started without a chat created this one: the call moves into it.
@@ -202,7 +210,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   }
 
   /** What the call does with the events of a reply it is listening to. */
-  function observer(spoken = false, utterance) {
+  function observer(spoken = false, utterance, direct = false) {
     const sessionID = state.sessionID;
     const turn = { id: String(++turnNumber), screenText: false, toolSpoken: false, promptSpoken: false, language: 'zh', spoke: false, settled: false };
     if (speech || (!spoken && activeTurn)) {
@@ -218,7 +226,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     };
     const mark = stage => post({ action: 'callMark', sessionID, turn: turn.id, stage, ...(utterance ? { utterance } : {}) });
     mark(spoken ? 'voiceTurn' : 'typedTurn');
-    post({action:'callBusy',sessionID,busy:true});
+    post({action:'callBusy',sessionID,busy:true,...(direct ? {direct:true} : {})});
     return {
       turn,
       isCurrent: ownsTurn,
@@ -276,7 +284,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     // A new question replaces whatever is left of the previous answer.
     abortSpeech();
     post({ action: 'callStopPlayback', sessionID: state.sessionID });
-    const watcher = observer(true, utterance);
+    const watcher = observer(true, utterance, Boolean(direct));
     watcher.turn.language = language;
     // A new turn: last answer's "could not be read" note no longer applies.
     emit({ replying: true, error: serviceUnavailable ? t('语音服务未能回答，本轮已交给当前 Agent。') : '', ...(state.notice === 'speech-failed' ? { notice: '' } : {}) });

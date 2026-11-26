@@ -307,12 +307,17 @@ featureForms.register(projectsFeature.forms, 'projects');
 // Capability elevation (2026-10-20): the capability prompt card answers the
 // entries of kind 'capability' the reply stream puts into the permission queue;
 // the «临时授权» list appears in Agent settings and Customize → Safety.
+function setToolPermissions(list) {
+  uiState.pendingToolPermissions = list;
+  chatFeature.checkVoiceCallContext();
+}
+
 const approvalsFeature = installApprovalsFeature({
   getBootstrap: () => uiState.bootstrap,
   app, api, render, bgRender, notify,
   refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
   toolPermissions: () => uiState.pendingToolPermissions,
-  setToolPermissions: list => { uiState.pendingToolPermissions = list; },
+  setToolPermissions,
   escapeHtml, icon,
 });
 featureActions.register(approvalsFeature.actions, 'approvals');
@@ -347,7 +352,7 @@ const chatFeature = installChatFeature({
   closeModelPicker: () => { uiState.modelPickerOpen = false; },
   // The approval dialog (app.js) answers the permission requests the reply stream queues.
   toolPermissions: () => uiState.pendingToolPermissions,
-  setToolPermissions: list => { uiState.pendingToolPermissions = list; },
+  setToolPermissions,
   commandPaletteOpen: () => uiState.commandPalette.open,
   voiceLanguage: () => uiState.voiceLanguage,
   // The live voice call reads replies with the read-aloud engine the user picked.

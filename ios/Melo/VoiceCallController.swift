@@ -60,6 +60,12 @@ import Combine
             state.phase = "failed"; state.error = error.localizedDescription; message = state.error
             release(); return
         }
+        live.canReadWeather = { [weak self, weak store] in
+            guard let self, let store, !self.awaitingScreenApproval else { return false }
+            let agent = store.agent(for:chatID)
+            return PhoneAgentPermissions.load().allows(agent.id,.network) &&
+                (UserDefaults.standard.object(forKey:"webSearchEnabled") as? Bool ?? true)
+        }
         self.live = live
         if live.enabled { (audio as? SystemVoiceCallAudio)?.setCloudFeed { [weak live] in live?.feed($0) } }
         let call = VoiceCall(audio: audio, timing: VoiceTurnRules.timing(endpointMs: endpointMs))
@@ -188,7 +194,7 @@ import Combine
                 do { try store.saveLiveExchange(question:text,answer:answer.text,chatID:self.chatID) }
                 catch { self.message = error.localizedDescription; return }
                 self.remember(Line(fromUser:false,text:answer.text))
-                call.speak(VoiceCallClip(id:answer.id,text:answer.text,source:.audio(answer.wav,mimeType:"audio/wav")))
+                call.speak(VoiceCallClip(id:answer.id,text:answer.text,source:answer.source))
             } else {
                 if live.serviceUnavailable { self.message = String(localized:"语音服务未能回答，本轮已交给当前 Agent。") }
                 self.sendToAgent(text,language:language,store:store,call:call)

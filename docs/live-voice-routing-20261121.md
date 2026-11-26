@@ -2,6 +2,8 @@
 
 2026-11-21，以 `2b1a1510` 为基准。用户选定双重路由（9/10）。另两个选项是所有话语均经主 Agent（7/10），以及先完成 OpenAI 再接入豆包（8/10）。
 
+11 月 26 日更新：Mac 与 iPhone 开发版允许语音直接处理公共天气、短翻译、心算和普通常识。邮件、历史上下文、复杂任务和风险操作继续由聊天 Agent 接手。详见[天气直答的实现与验证](live-voice-weather-20261126.md)。
+
 ## 执行链和边界
 
 Mac 的通话按钮通过 `desktop-ui/voiceCall.js:createVoiceCall`、`VoiceCallBridge.start` 启动原生音频。iPhone 从 `VoiceCallController.start` 进入同一 `SystemVoiceCallAudio`。原先转写完成后，Mac 的 `handleUtterance` 调用聊天控制器的 `handleSendMessage`，iPhone 的 `heard` 调用 `ChatStore.send`。二者均将任务交给当前聊天。现有的系统识别、朗读和 TTS 设置不提供实时模型委派。

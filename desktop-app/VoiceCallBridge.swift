@@ -15,6 +15,7 @@ final class VoiceCallBridge {
     private var live: LiveVoiceHost?
     private var answer: LiveVoiceAnswer?
     private var backendBusy = false
+    private var weatherAccess = false
     private var settingsWindow: NSWindow?
 
     func showSettings(language: String?) {
@@ -41,13 +42,15 @@ final class VoiceCallBridge {
         if action == "callStart" { start(payload); return }
         guard let call, payload["sessionID"] as? String == sessionID else { return }
         switch action {
+        case "callWeatherAccess":
+            weatherAccess = payload["allowed"] as? Bool == true
         case "callBusy":
             backendBusy = payload["busy"] as? Bool == true
-            if backendBusy { live?.reset() }
+            if backendBusy { live?.reset(preserveCityQuestion:payload["direct"] as? Bool == true) }
         case "callPlayDirect":
             guard let stored = answer, payload["id"] as? String == stored.id else { return }
             answer = nil
-            call.speak(VoiceCallClip(id:stored.id,text:stored.text,source:.audio(stored.wav,mimeType:"audio/wav"),answerTurn:payload["turn"] as? String))
+            call.speak(VoiceCallClip(id:stored.id,text:stored.text,source:stored.source,answerTurn:payload["turn"] as? String))
         case "callEnd":
             end()
         case "callMark":
@@ -94,6 +97,9 @@ final class VoiceCallBridge {
         let live: LiveVoiceHost
         do { live = try LiveVoiceHost.configured() }
         catch { emit(id, ["type":"state","phase":"failed","error":error.localizedDescription]); return }
+        let weatherAllowed = payload["weatherAllowed"] as? Bool == true
+        self.weatherAccess = weatherAllowed
+        live.canReadWeather = { [weak self] in weatherAllowed && self?.weatherAccess == true && self?.backendBusy == false }
         self.live = live
         backendBusy = payload["busy"] as? Bool == true
         if live.enabled { audio.setCloudFeed { [weak live] data in live?.feed(data) } }

@@ -30,7 +30,7 @@ struct LiveVoiceSettings: View {
                 TextField("音色 ID", text: $draft.voice)
                 SecureField(LocalizedStringKey(stored ? "API Key（留空保留）" : "API Key"), text: $draft.key)
                     .accessibilityIdentifier("liveVoice.key")
-                Text("通话音频会发给所选服务。需执行的任务交给当前聊天的 Agent，审批请在屏幕上确认。").font(.caption).foregroundStyle(.secondary)
+                Text("通话音频发给所选语音服务。询问天气时，会用城市名查询 Open-Meteo。需要审批的操作请在屏幕上确认。").font(.caption).foregroundStyle(.secondary)
             }
             if provider != .system {
                 Button("测试语音连接") { testConnection() }.disabled(!readable || probe != nil)

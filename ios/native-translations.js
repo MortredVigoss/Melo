@@ -8,7 +8,7 @@ const rows = [
 ["语音模型 ID","Voice model ID","音声モデル ID","음성 모델 ID","ID del modelo de voz"],
 ["音色 ID","Voice ID","ボイス ID","음색 ID","ID de voz"],
 ["API Key（留空保留）","API key (leave blank to keep)","API キー（空欄で保持）","API 키 (비워 두면 유지)","Clave API (dejar en blanco para conservar)"],
-["通话音频会发给所选服务。需执行的任务交给当前聊天的 Agent，审批请在屏幕上确认。","Call audio goes to the selected service. The current chat’s Agent handles tasks. Confirm approvals on screen.","通話音声は選択したサービスに送信されます。タスクは現在のチャットの Agent が担当します。承認は画面で行ってください。","통화 음성은 선택한 서비스로 전송됩니다. 작업은 현재 채팅의 Agent가 처리합니다. 승인은 화면에서 확인하세요.","El audio se envía al servicio elegido. El Agent del chat se encarga de las tareas. Confirma los permisos en pantalla."],
+["通话音频发给所选语音服务。询问天气时，会用城市名查询 Open-Meteo。需要审批的操作请在屏幕上确认。","Call audio goes to your voice service. Weather questions look up the city with Open-Meteo. Confirm actions that need approval on screen.","通話音声は選択した音声サービスに送信されます。天気を聞くと、都市名で Open-Meteo に問い合わせます。承認が必要な操作は画面で確認してください。","통화 음성은 선택한 음성 서비스로 전송됩니다. 날씨를 물으면 도시 이름으로 Open-Meteo에 조회합니다. 승인이 필요한 작업은 화면에서 확인하세요.","El audio se envía al servicio de voz elegido. Para el tiempo se consulta la ciudad en Open-Meteo. Confirma en pantalla las acciones que requieran aprobación."],
 ["保存语音连接","Save voice connection","音声接続を保存","음성 연결 저장","Guardar conexión de voz"],
 ["已保存，下次通话生效。","Saved for the next call.","保存しました。次回の通話から有効です。","저장했습니다. 다음 통화부터 적용됩니다.","Guardado para la próxima llamada."],
 ["测试语音连接","Test voice connection","音声接続をテスト","음성 연결 테스트","Probar conexión de voz"],

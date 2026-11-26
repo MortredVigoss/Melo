@@ -38,6 +38,7 @@ swiftc \
   "$PROJECT_DIR/ios/Melo/VoiceCall.swift" \
   "$PROJECT_DIR/ios/Melo/SystemVoiceCallAudio.swift" \
   "$PROJECT_DIR/ios/Melo/LiveVoiceProfile.swift" \
+  "$PROJECT_DIR/ios/Melo/LiveVoiceWeather.swift" \
   "$PROJECT_DIR/ios/Melo/LiveVoiceWire.swift" \
   "$PROJECT_DIR/ios/Melo/LiveVoiceSession.swift" \
   "$PROJECT_DIR/ios/Melo/LiveVoiceSettings.swift" \

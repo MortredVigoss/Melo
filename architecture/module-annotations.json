@@ -308,7 +308,7 @@
         "desktop-ui/{voiceInput,voiceCall,ttsBridgeRouter}.js",
         "desktop-ui/{streamTtsOnToolCall,voiceCall}.test.js",
         "src/desktopStore.minimaxVoiceConfig.test.js",
-        "ios/Melo/{VoiceInput,SystemSpeechInput,SpeechText,SpeechPlaybackVerification,VoiceCall,SystemVoiceCallAudio,VoiceTurnRules,VoiceCallController,LiveVoiceProfile,LiveVoiceSession,LiveVoiceWire,LiveVoiceSettings}.swift",
+        "ios/Melo/{VoiceInput,SystemSpeechInput,SpeechText,SpeechPlaybackVerification,VoiceCall,SystemVoiceCallAudio,VoiceTurnRules,VoiceCallController,LiveVoiceProfile,LiveVoiceSession,LiveVoiceWire,LiveVoiceWeather,LiveVoiceSettings}.swift",
         "ios/Tests/{SpeechTextTests,VoiceInputTests,VoiceCallTests,LiveVoiceRoutingTests}.swift",
         "desktop-app/VoiceCallBridge.swift",
         "shared/agent/voiceTurn.js",

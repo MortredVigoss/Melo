@@ -3,7 +3,12 @@ import Foundation
 struct LiveVoiceAnswer {
     let id = UUID().uuidString
     let text: String
-    let wav: Data
+    let wav: Data?
+
+    var source: VoiceCallClip.Source {
+        if let wav { return .audio(wav,mimeType:"audio/wav") }
+        return .speech(voice:nil,language:text.range(of:#"\p{Han}"#,options:.regularExpression) == nil ? "en" : "zh-CN")
+    }
 }
 
 private final class LiveVoiceNoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
@@ -17,6 +22,7 @@ private final class LiveVoiceNoRedirect: NSObject, URLSessionTaskDelegate, @unch
 // can be accidentally assigned to the next user, chat, or redialed call.
 final class LiveVoiceSession {
     let profile: LiveVoiceProfile
+    private let bulletin: String?
     private let connection: URLSession
     private var socket: URLSessionWebSocketTask?
     private var reader: Task<Void, Never>?
@@ -37,7 +43,8 @@ final class LiveVoiceSession {
     private var resolvedAnswer: LiveVoiceAnswer?
     private let silence = Data(repeating: 0, count: 640)
 
-    init(profile: LiveVoiceProfile, preRoll: Data) {
+    init(profile: LiveVoiceProfile, preRoll: Data, bulletin: String? = nil) {
+        self.bulletin = bulletin
         self.profile = profile
         input = preRoll
         connection = URLSession(configuration: .ephemeral, delegate: LiveVoiceNoRedirect(), delegateQueue: nil)
@@ -58,7 +65,7 @@ final class LiveVoiceSession {
         reader = Task { @MainActor [weak self, weak ws] in
             guard let self, let ws else { return }
             do {
-                try await Self.send(LiveVoiceWire.start(self.profile), to: ws)
+                try await Self.send(LiveVoiceWire.start(self.profile, readingBulletin:self.bulletin != nil), to: ws)
                 while !Task.isCancelled, !self.finished {
                     let frame = try await ws.receive()
                     guard !self.finished else { return }
@@ -177,6 +184,9 @@ final class LiveVoiceSession {
             ready = true
             writer = Task { @MainActor [weak self] in
                 do {
+                    if let self, let bulletin = self.bulletin {
+                        try await Self.send(LiveVoiceWire.readAloud(bulletin, provider:self.profile.provider), to:ws)
+                    }
                     while !Task.isCancelled, let self, !self.finished, !self.closingForDelivery {
                         let frameStart = DispatchTime.now().uptimeNanoseconds
                         var frame = self.silence
@@ -225,6 +235,8 @@ final class LiveVoiceSession {
             if !part.isEmpty, lastVoice != nil { lastVoice = ProcessInfo.processInfo.systemUptime }
         case .closed:
             if closingForDelivery { deliver() } else { finish(nil) }
+        case .audioDone:
+            if bulletin != nil && profile.provider == .doubao && sealed { deliver() }
         case .done:
             providerDone = true
             if sealed { deliver() }
@@ -239,8 +251,7 @@ final class LiveVoiceSession {
             return
         }
         guard profile.provider == .openAI, sealed, input.isEmpty, let lastVoice, now - lastVoice > 1.1,
-            let last = text.trimmingCharacters(in: .whitespacesAndNewlines).last,
-            ".!?。！？…".contains(last), let ws = socket, !closingForDelivery
+            (bulletin != nil || text.trimmingCharacters(in:.whitespacesAndNewlines).last.map { ".!?。！？…".contains($0) } == true), let ws = socket, !closingForDelivery
         else { return }
         // Live has no turn-end event. Ask it to finalize before releasing any
         // buffered answer, so a delegation still in flight can veto playback.
@@ -252,7 +263,14 @@ final class LiveVoiceSession {
     }
 
     private func deliver() {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let bulletin, !LiveVoiceWire.matchesBulletin(spoken, bulletin:bulletin, provider:profile.provider) {
+            // Providers can paraphrase temperatures or conditions. Discard their audio
+            // and speak the verified text locally after the provider finalized this turn.
+            finish(LiveVoiceAnswer(text:bulletin,wav:nil))
+            return
+        }
+        let words = bulletin ?? spoken
         guard !words.isEmpty, !output.isEmpty else {
             finish(nil)
             return
@@ -303,8 +321,17 @@ final class LiveVoiceHost {
     private(set) var serviceUnavailable = false
     private var hearing = false
     private var acceptsAudio = false
+    private let fetchWeather: ((LiveVoiceWeatherQuery) async throws -> String)?
+    var canReadWeather: () -> Bool = { false }
+    private var lookup: Task<Void,Never>?
+    private var originalWeatherTurn: LiveVoiceSession?
+    private var generation = 0
+    private var pendingCity: (query:LiveVoiceWeatherQuery, expires:TimeInterval)?
     var enabled: Bool { profile != nil }
-    init(profile: LiveVoiceProfile?) { self.profile = profile }
+    init(profile: LiveVoiceProfile?, fetchWeather: ((LiveVoiceWeatherQuery) async throws -> String)? = nil) {
+        self.profile = profile
+        self.fetchWeather = fetchWeather
+    }
 
     static func configured() throws -> LiveVoiceHost {
         let selected = LiveVoiceProfiles.selected
@@ -329,7 +356,7 @@ final class LiveVoiceHost {
         acceptsAudio = true
         let nowHearing = state.phase == "hearing"
         if nowHearing && !hearing, let profile {
-            session?.cancel()
+            cancelTurn()
             let next = LiveVoiceSession(profile: profile, preRoll: recent)
             session = next
             next.start()
@@ -342,6 +369,17 @@ final class LiveVoiceHost {
         guard enabled else {
             completion(nil)
             return
+        }
+        let waiting = pendingCity
+        pendingCity = nil
+        if !requiresAgent, canReadWeather(), !LiveVoiceRoute.requiresAgent(text) {
+            let question = LiveVoiceWeatherQuery.parse(text) ?? waiting.flatMap {
+                $0.expires > ProcessInfo.processInfo.systemUptime && !LiveVoiceRoute.permitsDirect(text) ? $0.query.followingCity(text) : nil
+            }
+            if let question, let profile {
+                resolveWeather(question, profile:profile, completion:completion)
+                return
+            }
         }
         let allowsSpeech = !requiresAgent && LiveVoiceRoute.permitsDirect(text)
         if allowsSpeech, session == nil, let profile, !recent.isEmpty {
@@ -365,9 +403,81 @@ final class LiveVoiceHost {
         }
     }
 
-    func reset() {
+    private func resolveWeather(_ query: LiveVoiceWeatherQuery, profile: LiveVoiceProfile, completion: @escaping (LiveVoiceAnswer?) -> Void) {
+        // The speculative voice conversation might already contain a guess.
+        // A fresh playback session receives only the report verified for this turn.
+        let original = session
+        session = nil
+        cancelTurn()
+        originalWeatherTurn = original
+        recent = Data()
+        let token = generation
+        func finishWeather(_ answer: LiveVoiceAnswer?) {
+            guard generation == token else { return }
+            cancelTurn()
+            if answer != nil, query.city == nil {
+                pendingCity = (query,ProcessInfo.processInfo.systemUptime + 45)
+            }
+            completion(answer)
+        }
+        // Keep the original utterance eligible to veto while the public lookup runs.
+        // Its speculative audio is never played to the user.
+        original?.resolve { [weak self, weak original] _ in
+            guard self?.generation == token, original?.delegated == true else { return }
+            finishWeather(nil)
+        }
+        guard generation == token else { return }
+        lookup = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, self.generation == token else { return }
+            guard self.canReadWeather() else { finishWeather(nil); return }
+            do {
+                let report: String
+                if query.city == nil {
+                    report = query.chinese ? "你想查哪个城市的天气？" : "Which city would you like the weather for?"
+                } else if let fetch = self.fetchWeather {
+                    report = try await fetch(query)
+                } else {
+                    report = try await LiveVoiceWeather.report(query,allowed:{
+                        self.generation == token && self.canReadWeather()
+                    })
+                }
+                guard !Task.isCancelled, self.generation == token else { return }
+                guard self.canReadWeather() else { finishWeather(nil); return }
+                let playback = LiveVoiceSession(profile:profile,preRoll:Data(),bulletin:report)
+                self.session = playback
+                playback.start()
+                playback.resolve { [weak self] answer in
+                    guard let self, self.generation == token else { return }
+                    guard let answer else { finishWeather(nil); return }
+                    if let original = self.originalWeatherTurn {
+                        original.resolve { [weak self, weak original] _ in
+                            guard let self, self.generation == token else { return }
+                            finishWeather(original?.delegated == false && self.canReadWeather() ? answer : nil)
+                        }
+                    } else {
+                        finishWeather(self.canReadWeather() ? answer : nil)
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, self.generation == token else { return }
+                finishWeather(nil)
+            }
+        }
+    }
+
+    private func cancelTurn() {
+        generation += 1
+        originalWeatherTurn?.cancel()
+        originalWeatherTurn = nil
+        lookup?.cancel()
+        lookup = nil
         session?.cancel()
         session = nil
+    }
+
+    func reset(preserveCityQuestion: Bool = false) {
+        cancelTurn()
+        if !preserveCityQuestion { pendingCity = nil }
         recent = Data()
         hearing = false
         acceptsAudio = false

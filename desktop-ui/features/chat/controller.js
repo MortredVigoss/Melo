@@ -570,7 +570,7 @@ const voiceCall = createVoiceCall({
   stopOtherAudio: () => { stopCurrentTts(); stopVoiceCaptureIfNeeded(); },
   requestSpeechPlan: (body, signal) => chatApi.voiceCallSpeechPlan(body, signal),
   requestSpeech: (body, signal) => chatApi.voiceCallSpeech(body, signal),
-  readSettings: () => ({ endpointMs: voiceCallEndpoint(), language: voiceLanguage() || currentLanguage(), ...(voiceCallSettings() || {}) }),
+  readSettings: () => ({ endpointMs: voiceCallEndpoint(), language: voiceLanguage() || currentLanguage(), ...(voiceCallSettings() || {}), weatherAllowed: activeChatAgentProfile()?.capabilities?.network === true && toolPermissions().length === 0 }),
   onChange: state => {
     const partialOnly = voiceCallOnlyPartialChanged(state, chatState.voiceCall);
     chatState.voiceCall = state;

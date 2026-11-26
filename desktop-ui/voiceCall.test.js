@@ -15,7 +15,7 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&
 function fixture({ native = true, serverVoice = true, engine = 'auto', replying = false, speech, chatId = 'c1', sendTurn } = {}) {
   let context = 'chat|p|c1|agent-a', id = 0, pageChat = chatId;
   const posted = [], turns = [], supplements = [], stops = [], others = [], plans = [], requests = [], changes = [];
-  const state = { replying };
+  const state = { replying, weatherAllowed: true };
   const timers = [], cleared = new Set();
   const env = {
     crypto: { randomUUID: () => `session-${++id}` },
@@ -44,7 +44,7 @@ function fixture({ native = true, serverVoice = true, engine = 'auto', replying 
       return { ok: true, sentences, serverVoice, condensed: false, language: 'zh' };
     },
     requestSpeech: speech || (async (body, signal) => { requests.push({ body, signal }); return { ok: true, audio: Buffer.from(body.text).toString('base64'), mimeType: 'audio/mpeg' }; }),
-    readSettings: () => ({ endpointMs: 1200, language: 'zh-CN', engine, systemVoice: 'Tingting' }),
+    readSettings: () => ({ endpointMs: 1200, language: 'zh-CN', engine, systemVoice: 'Tingting', weatherAllowed: state.weatherAllowed }),
     onChange: next => changes.push(next),
   });
   const native_ = detail => call.receive({ sessionID: call.state.sessionID, ...detail });
@@ -88,6 +88,16 @@ test('start opens the native call with the contract timings and the chosen end-o
   f.call.start();
   assert.equal(byAction(f.posted, 'callStart').length, 1, 'one call at a time');
   f.native({ type: 'state', phase: 'listening' });
+  assert.ok(voiceCallActive(f.call.state));
+});
+
+test('a network permission change reaches the active native call once', () => {
+  const f = started();
+  assert.equal(byAction(f.posted, 'callStart')[0].weatherAllowed, true);
+  f.state.weatherAllowed = false;
+  f.call.checkContext();
+  f.call.checkContext();
+  assert.deepEqual(byAction(f.posted, 'callWeatherAccess'), [{ action: 'callWeatherAccess', sessionID: 'session-1', allowed: false }]);
   assert.ok(voiceCallActive(f.call.state));
 });
 

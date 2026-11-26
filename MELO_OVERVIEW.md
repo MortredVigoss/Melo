@@ -93,6 +93,10 @@
 
 ## 4. 最新交接
 
+### 2026-11-26 — Mac 与 iPhone 放宽实时语音直答
+
+本地分支 `codex/live-voice-readonly-weather` 基于 `087ba84d`。公共城市天气、短翻译、心算、常识直答；邮件、引用前文、多步和高风险任务由当前聊天 Agent 处理。共享入口 `LiveVoiceHost.resolve` 与 `LiveVoiceWeather.report`。两个协议均已连接真实预报与本地语音夹具，实际供应商和实体通话待验。[实现与证据](docs/live-voice-weather-20261126.md)。
+
 ### 2026-11-21 — 实时语音 API 与双重路由
 
 开发分支 `codex/voice-provider-routing-20261121`，基准 `2b1a1510`，实现 `5404cefe`。两端设置、独立钥匙串、原生协议、聊天直答记录与审批路径已接通。基准集成 `run-N8hQeB` 通过 5,216 项 JS、42 组 Swift、Android 与设置浏览器；Mac 原生窗口、iPhone 模拟器冷启动及已存密钥鉴权均已验收，真实供应商与实体声学待验。[执行链、测试与待验边界](docs/live-voice-routing-20261121.md)。
