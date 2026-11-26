@@ -13,6 +13,8 @@
 
 ## 2. 当前事实
 
+11-26 开发分支修复 Mac 和 iPhone 实时语音八项审计问题。天气复用原连接，核实预报后交付；聊天 Agent 移交、权限撤销及屏幕审批继续生效。真实公共预报加本地语音服务中位数 3.57 → 3.34 秒，固定预报原连接等待场景 12.01 → 1.17 秒。[八项修复、实测口径与验证记录](docs/live-voice-fixes-20261126.md)。
+
 11-21 开发分支加入 Mac 与 iPhone 的独立实时语音连接。GPT-Live 或豆包可答闲聊或提出委派，Melo 将执行、复杂和不确定的任务交给当前聊天的 Agent。安装版本仍以 11-19 的发布记录为准。[设置与验证](docs/live-voice-routing-20261121.md)
 
 11-19：GitHub master 已包含 `6d775b08` 的语音与布局修复。Mac 正式应用和原 iPhone 已覆盖安装并首启。Mac 33 段聊天、752 条消息、3 个连接、20 张生成图和 iPhone 19 段聊天、217 条消息、27 张原图已核对。iPhone 当前为 0.7.21（53）。[双端发布与数据核对](docs/voice-ui-dual-install-20261118.md)
@@ -92,6 +94,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-11-26 — 实时语音八项修复
+
+开发分支修复 Mac 和 iPhone 实时语音八项审计问题。天气复用原连接，核实预报后交付；聊天 Agent 移交、权限撤销及屏幕审批继续生效。真实公共预报加本地语音服务中位数 3.57 → 3.34 秒，固定预报原连接等待场景 12.01 → 1.17 秒。 工作树 codex/live-voice-readonly-weather，入口 LiveVoiceHost.resolve、VoiceCallController 及桌面通话桥。[八项修复、实测口径与验证记录](docs/live-voice-fixes-20261126.md)。
 
 ### 2026-11-26 — 实时语音代码审计
 

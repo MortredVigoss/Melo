@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 50,
+      "detected": 51,
       "unannotated": []
     }
   },
@@ -3348,7 +3348,8 @@
         "bridge-desktop-native",
         "served-shared-modules",
         "source-tests-app-js",
-        "source-tests-cross-module"
+        "source-tests-cross-module",
+        "source-tests-voice-call-bridge"
       ],
       "notes": [
         "朗读要点化：桌面 src/services/media/voiceRewrite.js 的 extractVoiceSummary，手机 SpeechText.swift 按同一规则。",
@@ -3971,7 +3972,8 @@
         "source-tests-desktop-shell-lifecycle",
         "source-tests-galaxy-backdrop",
         "source-tests-index-html",
-        "source-tests-self"
+        "source-tests-self",
+        "source-tests-voice-call-bridge"
       ],
       "notes": [
         "desktop-ui/app.js 是中央入口（导航、uiState、点击分发、render）；页面功能逐步迁入 desktop-ui/features/<功能>/（P2：记忆、项目已迁；registry.js 动作注册、featureContext.js 窄上下文，见 features/README.md）；src/services/desktop/bootstrap.js 组装整页数据，业务模块不应再导入（P1 gate）。",
@@ -6262,6 +6264,21 @@
       "features": [
         "chat",
         "tooling"
+      ]
+    },
+    {
+      "id": "source-tests-voice-call-bridge",
+      "kind": "source-reading-test",
+      "reads": [
+        "desktop-app/main.swift"
+      ],
+      "tests": [
+        "desktop-ui/voiceCall.test.js"
+      ],
+      "note": "桌面话轮实际发出的延迟标记必须登记在 WKWebView 消息入口。",
+      "features": [
+        "desktop-shell",
+        "voice"
       ]
     },
     {

@@ -14,8 +14,10 @@ final class VoiceCallBridge {
     private var sessionID = ""
     private var live: LiveVoiceHost?
     private var answer: LiveVoiceAnswer?
+    private var busyTurn: String?
     private var backendBusy = false
     private var weatherAccess = false
+    private var approvalPending = false
     private var settingsWindow: NSWindow?
 
     func showSettings(language: String?) {
@@ -44,13 +46,19 @@ final class VoiceCallBridge {
         switch action {
         case "callWeatherAccess":
             weatherAccess = payload["allowed"] as? Bool == true
+            approvalPending = payload["approvalPending"] as? Bool == true
+            live?.accessChanged()
         case "callBusy":
-            backendBusy = payload["busy"] as? Bool == true
+            let turn = payload["turn"] as? String
+            let busy = payload["busy"] as? Bool == true
+            guard busy || busyTurn == nil || turn == busyTurn else { return }
+            busyTurn = busy ? turn : nil
+            backendBusy = busy
             if backendBusy { live?.reset(preserveCityQuestion:payload["direct"] as? Bool == true) }
         case "callPlayDirect":
-            guard let stored = answer, payload["id"] as? String == stored.id else { return }
+            guard let stored = answer, payload["id"] as? String == stored.id, !approvalPending, !stored.weather || weatherAccess else { answer = nil; return }
             answer = nil
-            call.speak(VoiceCallClip(id:stored.id,text:stored.text,source:stored.source,answerTurn:payload["turn"] as? String))
+            call.playDirect(stored, utterance:call.utteranceNumber, turn:payload["turn"] as? String)
         case "callEnd":
             end()
         case "callMark":
@@ -84,7 +92,7 @@ final class VoiceCallBridge {
 
     /// Hang up (page message, navigation, app exit). The final state still reaches the page.
     func end() {
-        live?.reset(); live = nil; answer = nil; backendBusy = false
+        live?.reset(); live = nil; answer = nil; backendBusy = false; busyTurn = nil
         let ending = call
         ending?.end()
         if call === ending { call = nil }
@@ -97,13 +105,18 @@ final class VoiceCallBridge {
         let live: LiveVoiceHost
         do { live = try LiveVoiceHost.configured() }
         catch { emit(id, ["type":"state","phase":"failed","error":error.localizedDescription]); return }
-        let weatherAllowed = payload["weatherAllowed"] as? Bool == true
-        self.weatherAccess = weatherAllowed
-        live.canReadWeather = { [weak self] in weatherAllowed && self?.weatherAccess == true && self?.backendBusy == false }
+        weatherAccess = payload["weatherAllowed"] as? Bool == true
+        approvalPending = payload["approvalPending"] as? Bool == true
+        live.canReadWeather = { [weak self] in
+            guard let self else { return false }
+            return self.weatherAccess && !self.approvalPending && !self.backendBusy
+        }
         self.live = live
         backendBusy = payload["busy"] as? Bool == true
         if live.enabled { audio.setCloudFeed { [weak live] data in live?.feed(data) } }
-        let call = VoiceCall(audio: audio, timing: Self.timing(payload))
+        let timing = Self.timing(payload)
+        live.captureLimit = timing.utteranceLimit
+        let call = VoiceCall(audio: audio, timing: timing)
         let stopWords = Set((payload["stopPhrases"] as? [String] ?? []).map { String(VoiceCallText.normalized($0)) })
         call.isStopPhrase = { stopWords.contains(String(VoiceCallText.normalized($0))) }
         call.onMetric = SystemVoiceCallAudio.recordTiming
@@ -121,12 +134,12 @@ final class VoiceCallBridge {
             guard let self, let call else { return }
             let number = call.utteranceNumber
             self.answer = nil
-            live.resolve(text, requiresAgent:self.backendBusy || call.isStopPhrase(text)) { [weak self, weak call] direct in
+            live.resolve(text, requiresAgent:self.backendBusy || self.approvalPending || call.isStopPhrase(text)) { [weak self, weak call] direct in
                 guard let self, let call, self.call === call, call.utteranceNumber == number, call.state.active else { return }
                 self.answer = direct
                 var event: [String:Any] = ["type":"utterance","text":text,"utteranceID":number]
                 if live.serviceUnavailable { event["serviceUnavailable"] = true }
-                if let direct { event["directAnswer"] = direct.text; event["directID"] = direct.id }
+                if let direct { event["directAnswer"] = direct.text; event["directID"] = direct.id; event["weather"] = direct.weather }
                 self.emit(id,event)
             }
         }

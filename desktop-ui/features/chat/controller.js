@@ -558,6 +558,10 @@ function voiceCallOnlyPartialChanged(next, previous) {
   return ['sessionID', 'phase', 'muted', 'replying', 'lines', 'error', 'notice', 'echoCancellation'].every(key => next[key] === previous[key]);
 }
 
+function pendingCallApproval(chatId) {
+  return toolPermissions().some(prompt => !prompt.chatId || prompt.chatId === chatId);
+}
+
 const voiceCall = createVoiceCall({
   getContext: voiceCallContext,
   getChatId: () => (isOverview() ? null : activeChat()?.id || null),
@@ -570,7 +574,7 @@ const voiceCall = createVoiceCall({
   stopOtherAudio: () => { stopCurrentTts(); stopVoiceCaptureIfNeeded(); },
   requestSpeechPlan: (body, signal) => chatApi.voiceCallSpeechPlan(body, signal),
   requestSpeech: (body, signal) => chatApi.voiceCallSpeech(body, signal),
-  readSettings: () => ({ endpointMs: voiceCallEndpoint(), language: voiceLanguage() || currentLanguage(), ...(voiceCallSettings() || {}), weatherAllowed: activeChatAgentProfile()?.capabilities?.network === true && toolPermissions().length === 0 }),
+  readSettings: () => ({ endpointMs: voiceCallEndpoint(), language: voiceLanguage() || currentLanguage(), ...(voiceCallSettings() || {}), weatherAllowed: activeChatAgentProfile()?.capabilities?.network === true, approvalPending: pendingCallApproval(isOverview() ? null : activeChat()?.id) }),
   onChange: state => {
     const partialOnly = voiceCallOnlyPartialChanged(state, chatState.voiceCall);
     chatState.voiceCall = state;
@@ -639,13 +643,14 @@ async function handleSendMessage(prepared = null) {
     return;
   }
   if (chatState.sending || chatState.agentSelectionSaving || (!prepared && voiceInputActive(chatState.voice))) return;
+  const voiceTurn = prepared?.voiceTurn === true;
   const content = prepared?.content || chatState.composer.trim();
   const attachments = prepared ? [] : [...chatState.composerAttachments];
   if (!content && !attachments.length) return;
 
   const fromOverview = prepared ? false : isOverview();
   leaveOverview();
-  if (content && (await handleComposerCommand())) {
+  if (!voiceTurn && content && (await handleComposerCommand())) {
     return;
   }
 
@@ -653,7 +658,7 @@ async function handleSendMessage(prepared = null) {
   // block to decide between flushing the buffered TTS tail (good run) and
   // dropping it (aborted run — a half-finished sentence would otherwise
   // play seconds after the Stop click).
-  const imageTask = prepared?.imageTask || consumeImageTask();
+  const imageTask = prepared?.imageTask || (voiceTurn ? null : consumeImageTask());
   const teamPlan = prepared?.teamPlan || null;
   let sendWasAborted = false;
   let sendError = '';
@@ -664,7 +669,6 @@ async function handleSendMessage(prepared = null) {
   let chatId = prepared?.chatId || (fromOverview || prepared?.newChat ? null : getBootstrap()?.settings?.selectedChatId || null);
   // Live voice call: a spoken turn carries voiceTurn and keeps the typed draft;
   // while a call listens in this chat it reads the reply itself (no read-aloud).
-  const voiceTurn = prepared?.voiceTurn === true;
   const callObserver = prepared?.observer || voiceCall.observerFor(chatId);
   const submissionKey = targetChatId => JSON.stringify({ chatId: targetChatId, content, attachments, imageTask, teamPlan,
     mode: getBootstrap()?.settings?.activeMode,
@@ -713,7 +717,7 @@ async function handleSendMessage(prepared = null) {
     chatState.streamingAssistantText = '';
     render();
 
-    if (voiceTurn && prepared?.direct && !toolPermissions().some(prompt => !prompt.chatId || prompt.chatId === chatId)) {
+    if (voiceTurn && prepared?.direct && !pendingCallApproval(chatId) && (!prepared.direct.weather || activeChatAgentProfile()?.capabilities?.network === true)) {
       if (!callObserver?.isCurrent()) { sendWasAborted = true; await refreshBootstrap(); return; }
       await chatApi.saveLiveExchange({chatId, question:content, answer:prepared.direct.text, id:prepared.direct.id}, chatState.sendAbortController.signal);
       sendSucceeded = true;
@@ -914,7 +918,7 @@ async function handleSendMessage(prepared = null) {
     }
     if (!prepared) chatState.composerRetry = { requestId: turnRequestId, chatId, key: submissionKey(chatId),
       interrupted: error.code === 'REQUEST_INTERRUPTED' };
-    restoreImageTask(imageTask);
+    if (!voiceTurn) restoreImageTask(imageTask);
     chatState.composerAttachmentMenuOpen = false;
     notify({level:'error',text:error.message});
   } finally {

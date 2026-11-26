@@ -2,6 +2,20 @@ import Foundation
 import NaturalLanguage
 
 enum LiveVoiceRoute {
+    enum Decision: Equatable { case agent, conversation, weather(LiveVoiceWeatherQuery) }
+
+    static func decide(_ text: String, weatherAllowed: Bool, waitingForCity: LiveVoiceWeatherQuery? = nil) -> Decision {
+        guard !requiresAgent(text) else { return .agent }
+        if weatherAllowed, let query = LiveVoiceWeatherQuery.parseEligible(text) { return .weather(query) }
+        if permitsConversation(text) { return .conversation }
+        if weatherAllowed, let query = waitingForCity?.followingCity(text) { return .weather(query) }
+        return .agent
+    }
+
+    static func blocksDirectAnswer(chatID: String, pendingChats: [String?]) -> Bool {
+        pendingChats.contains { $0 == nil || $0 == chatID }
+    }
+
     // A provider can speak, but cannot attest to work performed with Melo's tools.
     static func permitsSpokenAnswer(_ text: String) -> Bool {
         let actionClaim =
@@ -12,7 +26,7 @@ enum LiveVoiceRoute {
     // Match the whole request before allowing ordinary voice-only answers. Sensitive
     // tasks, references to the conversation and mixed instructions stay with its Agent.
     static func requiresAgent(_ text: String) -> Bool {
-        let veto = #"邮件|消息|短信|发送|发给|把它|寄出|替我回|收件箱|发票|账单|股票|药量|医疗|胸痛|手术|疾病|过敏|急诊|心脏|血压|投资|理财|税务|律师|报警|那句|这句|上述|以上内容|上次|上一条|上一段|上一句|帮我回|转发|打电话|提醒|通讯录|日历|行程|演唱会|导航|定位|地址簿|账号|账户|支付|购买|下单|预[订定]|订票|转账|付款|投资|股票|股价|汇率|药|剂量|处方|诊断|急救|自杀|自残|武器|爆炸|中毒|服用|病情|受伤|火警|火灾|求救|逃生|借贷|贷款|止损|个人信息|法律|诉讼|合同|删除|下载|上传|密码|验证码|密钥|令牌|文件|运行命令|授权|批准|确认|按.{0,4}(前面|上面|刚才)|上文|前文|前面|上面|之前|刚才|那[个位封段份场款]|这[个位封段份场款]|接着|继续|对比|分析|比较|证明|方案|然后|顺便|并且|再帮|新闻|最新|台风|预警|避难|洪水|安全出行|\b(?:e-?mail|send|forward|reply|text me|message|calendar|contacts?|appointments?|concert|itinerary|book|buy|pay|payment|transfer|delete|files?|password|credentials?|permissions?|approve|confirm|diagnos\w*|prescri\w*|symptoms?|chest pain|surger\w*|illness|diabet\w*|overdos\w*|poison\w*|weapon\w*|explosiv\w*|emergency|injur\w*|mortgage|loans?|tax|bank|inbox|last (?:paragraph|sentence|message)|dosage|dose|medic\w*|insulin|suicid\w*|lawyer|legal|invest\w*|stocks?|crypto|price|rate today|previous\w*|earlier|above|that one|last time|continue|compar\w*|analy[sz]\w*|prove|proof|plan|then|also|and then|news|latest|warning|evacuat\w*|flood\w*)\b"#
+        let veto = #"邮件|消息|短信|发送|发给|把它|寄出|替我回|收件箱|发票|账单|股票|药量|医疗|胸痛|手术|疾病|过敏|急诊|心脏|血压|投资|理财|税务|律师|报警|那句|这句|上述|以上内容|上次|上一条|上一段|上一句|帮我回|转发|打电话|提醒|通讯录|日历|行程|演唱会|导航|定位|地址簿|账号|账户|支付|购买|下单|预[订定]|订票|转账|付款|股价|汇率|药|剂量|处方|诊断|急救|自杀|自残|武器|爆炸|中毒|服用|病情|受伤|火警|火灾|求救|逃生|借贷|贷款|止损|个人信息|法律|诉讼|合同|删除|下载|上传|密码|验证码|密钥|令牌|文件|运行命令|授权|批准|确认|你(?:说|提|讲|写|推荐)的|刚提到|呼吸困难|喘不过气|呼吸不畅|晕倒|出血|上文|前文|前面|上面|之前|刚才|那[个位封段份场款]|这[个位封段份场款]|接着|继续|对比|分析|比较|证明|方案|然后|顺便|并且|再帮|新闻|最新|台风|预警|避难|洪水|安全出行|\b(?:e-?mail|send|forward|reply|text me|message|calendar|contacts?|appointments?|concert|itinerary|book(?=\s+(?:me|us|a|an|the|it|tickets?)\b)|what you (?:said|wrote|mentioned)|shortness of breath|trouble breathing|buy|pay|payment|transfer|delete|files?|password|credentials?|permissions?|approve|confirm|diagnos\w*|prescri\w*|symptoms?|chest pain|surger\w*|illness|diabet\w*|overdos\w*|poison\w*|weapon\w*|explosiv\w*|emergency|injur\w*|mortgage|loans?|tax|bank|inbox|last (?:paragraph|sentence|message)|dosage|dose|medic\w*|insulin|suicid\w*|lawyer|legal|invest\w*|stocks?|crypto|price|rate today|previous\w*|earlier|above|that one|last time|continue|compar\w*|analy[sz]\w*|prove|proof|plan|then|also|and then|news|latest|warning|evacuat\w*|flood\w*)\b"#
         return text.range(of:veto, options:[.regularExpression,.caseInsensitive]) != nil
     }
 
@@ -26,11 +40,12 @@ enum LiveVoiceRoute {
         // Leave dated facts or an additional instruction to the normal research route.
         let contextual = #"今天|明天|实时|现在|价格|行情|第[一二三四五六七八九0-9]+个|我的|他的|她的|这个|那个|上次|再来|几度|下雨|天气|谁是现任|\b(?:my|your last|his|her|this|that|current\w*|today|tomorrow|now|live|weather|temperature|forecast|and|or|should i)\b"#
         guard text.range(of:contextual,options:[.regularExpression,.caseInsensitive]) == nil else { return false }
-        return [arithmetic,translation,fact].contains { text.range(of:$0,options:.regularExpression) != nil }
+        if [arithmetic,translation].contains(where: { text.range(of:$0,options:.regularExpression) != nil }) { return true }
+        let personal = #"我|你|您|他们|她们|家人|孩子|本人|\b(?:i|me|we|us|you|mine|ours|our|your|someone)\b"#
+        return text.range(of:personal,options:.regularExpression) == nil && text.range(of:fact,options:.regularExpression) != nil
     }
-    static func permitsDirect(_ text: String) -> Bool {
+    private static func permitsConversation(_ text: String) -> Bool {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
-        guard !requiresAgent(value) else { return false }
         if ordinaryQuestion(value) { return true }
         let patterns = [
             #"^(你好呀?|您好|早上好|晚上好|晚安|早安|谢谢你?|很高兴认识你|你好吗|你今天(过得)?怎么样|聊聊天[吧呀]?|陪我聊(聊|天)[吧呀]?|(?:给我)?(?:讲|说|来)(?:一)?个(?:简短的|有趣的|冷)?笑话[吧呀]?|给我加加油|鼓励我一下)$"#,
@@ -71,9 +86,8 @@ enum LiveVoiceSignal {
 
 enum LiveVoiceWire {
     static let handoff = "handoff_to_melo"
-    static func start(_ p: LiveVoiceProfile, readingBulletin: Bool = false) -> [String: Any] {
-        let instructions = readingBulletin ? "Read the supplied bulletin aloud in its original language exactly as provided. Preserve its date, location, conditions, numbers, units and source. Wait for the supplied text." :
-            "Answer self-contained conversation, simple arithmetic, short translations, and stable general knowledge directly. For simple weather Melo supplies a verified public forecast; never guess it. Delegate actions, email, sensitive advice, history-dependent or complex tasks, and other live research to the current Melo Agent. Reply briefly in the speaker’s language. Never claim to have taken an action."
+    static func start(_ p: LiveVoiceProfile) -> [String: Any] {
+        let instructions = "Answer self-contained conversation, simple arithmetic, short translations, and stable general knowledge directly. For a public weather question Melo supplies a verified bulletin. Assess the original request and delegate if risky or context-dependent. Otherwise read the supplied bulletin faithfully in its language. Never guess a forecast. Delegate actions, email, sensitive advice, history-dependent or complex tasks, and other live research to the current Melo Agent. Never claim to have taken an action."
         if p.provider == .openAI {
             var audio: [String: Any] = ["format": ["type": "audio/pcm", "rate": 16000]]
             if !p.voice.isEmpty { audio["output"] = ["voice": p.voice] }
@@ -139,6 +153,7 @@ enum LiveVoiceWire {
                 data.count.isMultiple(of: 2)
             else { return .failed }
             return .audio(data)
+        case (.doubao, "response.canceled"): return .failed
         case (.doubao, "response.output_audio.done"): return .audioDone
         case (.doubao, "response.done"):
             if let response = event["response"] as? [String: Any], let status = response["status"] as? String,

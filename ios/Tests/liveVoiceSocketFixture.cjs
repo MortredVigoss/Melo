@@ -38,16 +38,18 @@ wss.on('connection',(ws,req) => {
       answered = true;
       const delta = Buffer.alloc(640,0x25).toString('base64');
       send({type:live ? 'session.output_audio.delta' : 'response.output_audio.delta',delta});
+      if (scenario === 'weather-hold') return;
       if (scenario === 'weatherveto') {
         send({type:live ? 'session.delegation.created' : 'response.function_call_arguments.done'});
         return;
       }
       if (live || scenario === 'wrongweather') send({type:live ? 'session.output_transcript.delta' : 'response.output_text.delta',delta:scenario === 'wrongweather' ? 'It is 400 degrees!' : words});
+      if (!live && scenario === 'weather-late-veto') send({type:'response.function_call_arguments.done'});
       if (!live) send({type:'response.output_audio.done'});
       return;
     }
     if (live && event.type === 'session.close') {
-      if (scenario === 'late-delegate') send({type:'session.delegation.created',delegation:{id:'d2',target:'client'}});
+      if (scenario === 'late-delegate' || scenario === 'weather-late-veto') send({type:'session.delegation.created',delegation:{id:'d2',target:'client'}});
       send({type:'session.closed'});
       return;
     }
@@ -58,6 +60,7 @@ wss.on('connection',(ws,req) => {
     if (answered) return;
     answered = true;
     if (scenario === 'error') { send({type:'error'}); return; }
+    if (scenario === 'response-canceled') { send({type:'response.canceled'}); return; }
     if (scenario === 'hold') return;
     const bytes = Buffer.alloc(640,0x25).toString('base64');
     send({type:live ? 'session.output_audio.delta' : 'response.output_audio.delta',delta:bytes});

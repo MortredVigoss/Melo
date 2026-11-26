@@ -68,7 +68,9 @@ import Combine
         }
         self.live = live
         if live.enabled { (audio as? SystemVoiceCallAudio)?.setCloudFeed { [weak live] in live?.feed($0) } }
-        let call = VoiceCall(audio: audio, timing: VoiceTurnRules.timing(endpointMs: endpointMs))
+        let timing = VoiceTurnRules.timing(endpointMs: endpointMs)
+        live.captureLimit = timing.utteranceLimit
+        let call = VoiceCall(audio: audio, timing: timing)
         call.onUpdate = { [weak self] snapshot in self?.update(snapshot) }
         call.onUtterance = { [weak self] text in self?.heard(text) }
         call.onClipFailed = { [weak self] _, reason in self?.message = reason }
@@ -114,10 +116,13 @@ import Combine
         store.$executionRecords.receive(on: RunLoop.main).sink { [weak self, weak call] _ in
             if let self, let call, self.call === call { self.progressChanged() }
         }.store(in: &observers)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main).sink { [weak live] _ in live?.accessChanged() }.store(in: &observers)
         store.$pendingDeviceAction.combineLatest(store.$pendingCapabilityRequest).receive(on: RunLoop.main)
-            .sink { [weak self, weak call, weak store] action, request in
+            .sink { [weak self, weak call] _ in
                 guard let self, let call, self.call === call else { return }
-                self.promptChanged((action != nil || request != nil) && store?.approvalChatID == chatID)
+                self.live?.accessChanged()
+                self.promptChanged(self.awaitingScreenApproval)
             }.store(in: &observers)
         call.start(locale: locale)
     }
@@ -152,8 +157,7 @@ import Combine
     }
 
     private var awaitingScreenApproval: Bool {
-        guard let store else { return false }
-        return store.approvalChatID == chatID && (store.pendingDeviceAction != nil || store.pendingCapabilityRequest != nil)
+        store?.hasPendingVoiceApproval(for: chatID) ?? true
     }
 
     private func heard(_ text: String) {
@@ -190,11 +194,11 @@ import Combine
         live.resolve(text, requiresAgent:awaitingScreenApproval) { [weak self, weak call, weak store] answer in
             guard let self, let call, let store, self.call === call, call.utteranceNumber == utterance else { return }
             if store.isSending(self.chatID) { store.supplement(text,chatID:self.chatID); return }
-            if let answer, !self.awaitingScreenApproval {
+            if let answer, !self.awaitingScreenApproval, !answer.weather || live.canReadWeather() {
                 do { try store.saveLiveExchange(question:text,answer:answer.text,chatID:self.chatID) }
                 catch { self.message = error.localizedDescription; return }
                 self.remember(Line(fromUser:false,text:answer.text))
-                call.speak(VoiceCallClip(id:answer.id,text:answer.text,source:answer.source))
+                call.playDirect(answer, utterance:utterance)
             } else {
                 if live.serviceUnavailable { self.message = String(localized:"语音服务未能回答，本轮已交给当前 Agent。") }
                 self.sendToAgent(text,language:language,store:store,call:call)

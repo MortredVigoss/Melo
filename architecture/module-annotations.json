@@ -1399,6 +1399,17 @@
       "note": "共用任务集、完整事件 golden、隔离 bundle 和 CLI 成本/证据比较；数据变化必须重跑。"
     },
     {
+      "id": "source-tests-voice-call-bridge",
+      "kind": "source-reading-test",
+      "reads": [
+        "desktop-app/main.swift"
+      ],
+      "tests": [
+        "desktop-ui/voiceCall.test.js"
+      ],
+      "note": "桌面话轮实际发出的延迟标记必须登记在 WKWebView 消息入口。"
+    },
+    {
       "id": "source-tests-app-dispatch-freeze",
       "kind": "source-reading-test",
       "reads": [

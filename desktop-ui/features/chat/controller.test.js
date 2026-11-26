@@ -2,6 +2,7 @@
 import { setLanguage as setFixtureLanguage } from '../../i18n.js';
 setFixtureLanguage('zh-CN');
 import test from 'node:test';
+import { consumeImageTask, restoreImageTask } from '../../imageControls.js';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createActionRegistry } from '../registry.js';
@@ -65,7 +66,7 @@ function server({ supplementOk = true } = {}) {
   };
 }
 
-function harness({ bootstrap = page(), responses = {}, overview = false } = {}) {
+function harness({ bootstrap = page(), responses = {}, overview = false, handleComposerCommand = async () => false } = {}) {
   const calls = [], applied = [], preserved = [], errors = [], cancelled = [], scenes = [], spoken = [], deleted = [];
   let renders = 0, refreshes = 0, refreshError = null;
   const state = { bootstrap, overview, permissions: [], newChat: { agentId: 'main', projectId: null, artifactIds: [], model: null }, modelPickerOpen: true };
@@ -105,7 +106,7 @@ function harness({ bootstrap = page(), responses = {}, overview = false } = {}) 
     commandPaletteOpen: () => false,
     voiceLanguage: () => 'zh-CN',
     voiceCallSettings: () => ({ engine: 'auto', systemVoice: '' }),
-    handleComposerCommand: async () => false,
+    handleComposerCommand,
     handleSpeakMessage: async trigger => { spoken.push(trigger.dataset.messageId); },
     handleDeleteChat: async chatId => { deleted.push(chatId); },
     speakingState: () => ({ messageId: null, loadingId: null }),
@@ -776,9 +777,41 @@ test('a chat that is not the one being answered neither supplements nor stops it
   assert.doesNotMatch(app.innerHTML, /另一段对话正在回复/);
 });
 
+test('direct and delegated voice turns preserve a typed slash command and an image draft', async t => {
+  let commands = 0;
+  const sse = server();
+  const h = harness({responses:{'/api/voice-call/exchange':{ok:true}}, handleComposerCommand:async () => { commands++; return true; }});
+  t.after(() => { h.feature.endVoiceCall(); consumeImageTask(); });
+  h.feature.setComposerText('/mode code');
+  bridgeMessages.length = 0;
+  await h.click('toggle-voice-call');
+  const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
+  const receive = detail => h.feature.handleVoiceCallBridgeEvent({sessionID,...detail});
+  receive({type:'state',phase:'listening'});
+  for (const direct of [true, false]) {
+    restoreImageTask({count:3,references:[]});
+    receive({type:'utterance',text:'天气怎么样',utteranceID: direct ? 1 : 2,
+      ...(direct ? {directID:crypto.randomUUID(),directAnswer:'请说出城市名'} : {})});
+    await flush(10);
+    if (direct) {
+      assert.equal(h.calls.filter(([path]) => path === '/api/voice-call/exchange').length,1);
+    } else {
+      assert.equal(sse.streams.length,1);
+      assert.equal(sse.streams[0].body.imageTask,undefined);
+      sse.send('done',{requestId:sse.streams[0].body.requestId,bootstrap:page()});
+      sse.close();
+      await flush();
+    }
+    assert.equal(commands,0);
+    assert.equal(h.feature.composerText(),'/mode code');
+    assert.equal(consumeImageTask()?.count,3);
+  }
+});
+
 test('native voice answers persist once and pending approvals use the ordinary chat instead', async t => {
   const sse = server();
   const h = harness({responses:{'/api/voice-call/exchange':{ok:true}}});
+  h.context.setToolPermissions([{requestId:'other-chat-approval',chatId:'chat-b'}]);
   t.after(() => h.feature.endVoiceCall());
   bridgeMessages.length = 0;
   await h.click('toggle-voice-call');
@@ -789,6 +822,7 @@ test('native voice answers persist once and pending approvals use the ordinary c
   receive(turn);
   receive(turn);
   await flush(10);
+  assert.equal(bridgeMessages.find(m => m.action === 'callStart').approvalPending,false);
   const persisted = () => h.calls.filter(([path]) => path === '/api/voice-call/exchange');
   assert.equal(persisted().length,1);
   assert.equal(persisted()[0][2].chatId,'chat-a');

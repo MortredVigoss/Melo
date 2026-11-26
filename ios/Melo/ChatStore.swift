@@ -4,7 +4,9 @@ import Combine
 @MainActor final class ChatStore: ObservableObject {
     enum CallReplyEvent { case started(voice: Bool), saved(String), finished }
     let callReplies = PassthroughSubject<(chat: String, attempt: UUID, event: CallReplyEvent), Never>()
-    var approvalChatID: String? { approvalQueue.first?.chatID }
+    func hasPendingVoiceApproval(for chatID: String) -> Bool {
+        LiveVoiceRoute.blocksDirectAnswer(chatID: chatID, pendingChats: approvalQueue.map(\.chatID))
+    }
     @Published var taskCheckpoints: [TaskCheckpoint] = []
     @Published var taskHandoffs: [TaskHandoff] = []
     @Published var chats: [Conversation] = []

@@ -4659,7 +4659,7 @@ async function submitPermission(requestId, body) {
   catch (err) { error = err; }
   const decision = decideFileSafetyResponseAction({ entry, response, error });
   entry.submitting = false;
-  if (decision.action === 'remove') uiState.pendingToolPermissions = uiState.pendingToolPermissions.filter(p => p.requestId !== requestId);
+  if (decision.action === 'remove') setToolPermissions(uiState.pendingToolPermissions.filter(p => p.requestId !== requestId));
   else entry.confirmError = decision.message;
   render();
 }

@@ -670,7 +670,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       handleLocalSettings(payload, action: action); return
     }
     // Live voice call: it opens the microphone, so only Melo's own page may drive it.
-    let callActions = ["callStart", "callEnd", "callPlay", "callSpeak", "callStopPlayback", "callInterrupt", "callMute", "callTiming", "callPlayDirect", "callBusy", "callWeatherAccess", "callSettings"]
+    let callActions = ["callStart", "callEnd", "callPlay", "callSpeak", "callStopPlayback", "callInterrupt", "callMute", "callTiming", "callPlayDirect", "callMark", "callBusy", "callWeatherAccess", "callSettings"]
     if callActions.contains(action) {
       guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
             url.scheme == "http", url.host == host, url.port == port else { return }

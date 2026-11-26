@@ -51,6 +51,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   let activeTurn = null;
   let turnNumber = 0;
   let weatherAllowed = false;
+  let approvalPending = false;
   let lastUtterance = 0;
   const setTimer = (work, ms) => (env.setTimeout || globalThis.setTimeout)(work, ms);
   const clearTimer = () => { if (startTimer !== null) (env.clearTimeout || globalThis.clearTimeout)(startTimer); startTimer = null; };
@@ -86,6 +87,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     chatId = getChatId();
     const settings = readSettings() || {};
     weatherAllowed = settings.weatherAllowed === true;
+    approvalPending = settings.approvalPending === true;
     const id = env.crypto.randomUUID();
     activeTurn = null;
     clipNumber = 0;
@@ -94,7 +96,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     creating = null;
     state = { ...idleState(), sessionID: id, phase: 'starting' };
     onChange(state);
-    post({ action: 'callStart', sessionID: id, busy: isReplying(), weatherAllowed, language: settings.language || 'system', stopPhrases: VOICE_TURN.stopPhrases, ...voiceCallTiming({ endpointMs: settings.endpointMs }) });
+    post({ action: 'callStart', sessionID: id, busy: isReplying(), weatherAllowed, approvalPending, language: settings.language || 'system', stopPhrases: VOICE_TURN.stopPhrases, ...voiceCallTiming({ endpointMs: settings.endpointMs }) });
     clearTimer();
     startTimer = setTimer(() => {
       startTimer = null;
@@ -135,10 +137,13 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   function checkContext() {
     if (!voiceCallActive(state)) return;
     if (!creating && owner !== getContext()) { end(); return; }
-    const allowed = readSettings()?.weatherAllowed === true;
-    if (weatherAllowed !== allowed) {
+    const settings = readSettings();
+    const allowed = settings?.weatherAllowed === true;
+    const pending = settings?.approvalPending === true;
+    if (weatherAllowed !== allowed || approvalPending !== pending) {
+      approvalPending = pending;
       weatherAllowed = allowed;
-      post({ action: 'callWeatherAccess', sessionID: state.sessionID, allowed });
+      post({ action: 'callWeatherAccess', sessionID: state.sessionID, allowed, approvalPending });
     }
   }
 
@@ -209,6 +214,11 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     if (current()) speech = null;
   }
 
+  function releaseBusy(turn) {
+    if (turn !== activeTurn) return;
+    post({ action: 'callBusy', sessionID: state.sessionID, busy: false, turn: turn?.id });
+  }
+
   /** What the call does with the events of a reply it is listening to. */
   function observer(spoken = false, utterance, direct = false) {
     const sessionID = state.sessionID;
@@ -226,7 +236,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     };
     const mark = stage => post({ action: 'callMark', sessionID, turn: turn.id, stage, ...(utterance ? { utterance } : {}) });
     mark(spoken ? 'voiceTurn' : 'typedTurn');
-    post({action:'callBusy',sessionID,busy:true,...(direct ? {direct:true} : {})});
+    post({action:'callBusy',sessionID,busy:true,turn:turn.id,...(direct ? {direct:true} : {})});
     return {
       turn,
       isCurrent: ownsTurn,
@@ -251,7 +261,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
         if (turn.settled) return;
         turn.settled = true;
         if (!ownsTurn()) return;
-        post({action:'callBusy',sessionID,busy:false});
+        releaseBusy(turn);
         emit({ replying: false, ...(ok || aborted ? {} : { error: String(error || '') }) });
         if (!ok && !aborted && voiceCallActive(state)) sayPhrase('failed', turn.language);
       },
@@ -271,6 +281,9 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   async function handleUtterance(text, utterance, direct, serviceUnavailable) {
     const language = voiceTurnLanguage(text);
     if (isVoiceStopPhrase(text)) {
+      const stopped = activeTurn;
+      if (stopped) stopped.settled = true;
+      releaseBusy(stopped);
       activeTurn = null;
       abortSpeech();
       post({ action: 'callStopPlayback', sessionID: state.sessionID });
@@ -320,7 +333,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
           if (detail.utteranceID <= lastUtterance) return;
           lastUtterance = detail.utteranceID;
         }
-        if (voiceCallActive(state) && String(detail.text || '').trim()) handleUtterance(String(detail.text).trim(), detail.utteranceID, detail.directID && detail.directAnswer ? {id:detail.directID,text:detail.directAnswer} : undefined, detail.serviceUnavailable === true);
+        if (voiceCallActive(state) && String(detail.text || '').trim()) handleUtterance(String(detail.text).trim(), detail.utteranceID, detail.directID && detail.directAnswer ? {id:detail.directID,text:detail.directAnswer,weather:detail.weather === true} : undefined, detail.serviceUnavailable === true);
         break;
       case 'bargeIn':
         abortSpeech();

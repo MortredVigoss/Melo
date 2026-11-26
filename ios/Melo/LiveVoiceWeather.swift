@@ -24,16 +24,33 @@ struct LiveVoiceWeatherQuery: Equatable {
         options: .regularExpression) != nil,
       name.range(
         of:
-          #"我|你|她|住址|办公室|医院|学校|酒店|餐厅|机场|车站|门口|家里|外面|那儿|这里|天气|预报|降雨|几度|现在|今天|明天|后天|下午|晚上|小时|早上|周|昨天|附近|当地|那边|哪里|会不会|是否|能否|一下|怎么样|并|再|顺便|且|以及|然后|如果|的话|帮|请|\b(here|there|home|office|hotel|hospital|school|airport|station|find|write|draft|account|remind|what|who|where|how|me|my|us|then|and|nearby|week|next|hour|afternoon|tonight|today|tomorrow|yesterday|weather|forecast|please|also|in|for|at|is|it|going|will|be|can)\b"#,
+          #"我|你|她|不用查|别查|算了|取消|住址|办公室|医院|学校|酒店|餐厅|机场|车站|门口|家里|外面|那儿|这里|天气|预报|降雨|几度|现在|今天|明天|后天|下午|晚上|小时|早上|周|昨天|附近|当地|那边|哪里|会不会|是否|能否|一下|怎么样|并|再|顺便|且|以及|然后|如果|的话|帮|请|\b(here|there|home|office|hotel|hospital|school|airport|station|stop|cancel|never mind|find|write|draft|account|remind|what|who|where|how|me|my|us|then|and|nearby|week|next|hour|afternoon|tonight|today|tomorrow|yesterday|weather|forecast|please|also|in|for|at|is|it|going|will|be|can)\b"#,
         options: [.regularExpression, .caseInsensitive]) == nil
     else { return nil }
     return name
   }
 
-  static func parse(_ raw: String) -> Self? {
+  // The OS supplies localized exemplar cities offline. Other cities can be
+  // named explicitly in a follow-up, without uploading an unclassified reply.
+  private static let knownCities: Set<String> = {
+    var names = Set<String>()
+    for locale in ["en_US", "zh_CN"] {
+      let formatter = DateFormatter()
+      formatter.locale = Locale(identifier: locale)
+      formatter.dateFormat = "VVV"
+      let date = Date(timeIntervalSince1970: 0)
+      for id in TimeZone.knownTimeZoneIdentifiers where id.contains("/") && !id.hasPrefix("Etc/") {
+        formatter.timeZone = TimeZone(identifier: id)
+        names.insert(formatter.string(from: date).lowercased())
+      }
+    }
+    return names
+  }()
+
+  static func parseEligible(_ raw: String) -> Self? {
     let s = raw.lowercased().trimmingCharacters(
       in: .whitespacesAndNewlines.union(.punctuationCharacters))
-    guard !s.isEmpty, !LiveVoiceRoute.requiresAgent(s) else { return nil }
+    guard !s.isEmpty else { return nil }
     let zh = s.range(of: #"\p{Han}"#, options: .regularExpression) != nil
     let day: Day =
       s.contains("后天") || s.contains("day after tomorrow")
@@ -41,9 +58,9 @@ struct LiveVoiceWeatherQuery: Equatable {
       : s.contains("明天") || s.contains("tomorrow")
         ? .tomorrow
         : s.contains("现在") || s.contains("right now") || s.contains("currently")
-          || s.contains("current ") ? .now : .today
+          || s.contains("current ") || s.hasPrefix("is it raining") ? .now : .today
     let weather =
-      #"(?:天气(?:预报)?(?:怎么样|如何|怎样|好吗)?|会(?:不会)?下雨吗?|下雨(?:吗|么)?|气温(?:多少(?:度)?|怎么样)?|冷不冷|热不热|多少度|几度)"#
+      #"(?:天气(?:预报)?(?:怎么样|如何|怎样|好吗)?|会(?:不会)?下雨吗?|下不下雨|下雨(?:吗|么)?|气温(?:多少(?:度)?|怎么样)?|冷不冷|热不热|多少度|几度)"#
     let time = #"(?:今天|明天|后天|现在)"#
     let place = #"([\p{Han}\p{Latin}][\p{Han}\p{Latin} '’-]{0,47}?)"#
     let enPlace = #"([\p{Latin}][\p{Latin} '’-]{0,47}?)"#
@@ -62,6 +79,7 @@ struct LiveVoiceWeatherQuery: Equatable {
       patterns = [
         "^" + enStart + "(?:current )?" + enWeather + "(?: like)?(?: " + enDay + ")? (?:in|for|at) "
           + enPlace + "(?: " + enDay + ")?$",
+        "^is it raining in " + enPlace + "(?: right now)?$",
         "^will it rain(?: " + enDay + ")? in " + enPlace + "(?: " + enDay + ")?$",
         "^" + enStart + "(?:current )?" + enWeather + "(?: like)?(?: " + enDay + ")?()$",
         "^will it rain(?: " + enDay + ")?()$",
@@ -70,7 +88,9 @@ struct LiveVoiceWeatherQuery: Equatable {
     for pattern in patterns {
       if let value = capture(pattern, in: s) {
         if value.isEmpty { return Self(city: nil, day: day, chinese: zh) }
-        if let city = cityName(value) { return Self(city: city, day: day, chinese: zh) }
+        if let city = cityName(value) {
+          return Self(city: knownCities.contains(city.lowercased()) ? city : nil, day: day, chinese: zh)
+        }
       }
     }
     return nil
@@ -78,9 +98,12 @@ struct LiveVoiceWeatherQuery: Equatable {
 
   func followingCity(_ text: String) -> Self? {
     guard city == nil else { return nil }
-    let name = text.replacingOccurrences(
+    let reply = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let explicit = Self.capture(#"^(?:城市是|城市名是|the city is\s+)(.+)$"#, in: reply)
+    let name = explicit ?? reply.replacingOccurrences(
       of: #"^(?:我在|我说的是|in )"#, with: "", options: [.regularExpression, .caseInsensitive])
     guard let city = Self.cityName(name) else { return nil }
+    guard explicit != nil || Self.knownCities.contains(city.lowercased()) else { return self }
     return Self(city: city, day: day, chinese: chinese)
   }
 }
