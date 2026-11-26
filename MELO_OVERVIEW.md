@@ -97,7 +97,7 @@
 
 ### 2026-11-26 — 实时语音八项修复
 
-开发分支修复 Mac 和 iPhone 实时语音八项审计问题。天气复用原连接，核实预报后交付；聊天 Agent 移交、权限撤销及屏幕审批继续生效。真实公共预报加本地语音服务中位数 3.57 → 3.34 秒，固定预报原连接等待场景 12.01 → 1.17 秒。 工作树 codex/live-voice-readonly-weather，入口 LiveVoiceHost.resolve、VoiceCallController 及桌面通话桥。[八项修复、实测口径与验证记录](docs/live-voice-fixes-20261126.md)。
+开发分支修复 Mac 和 iPhone 实时语音八项审计问题。天气复用原连接，核实预报后交付；聊天 Agent 移交、权限撤销及屏幕审批继续生效。真实公共预报加本地语音服务中位数 3.57 → 3.34 秒，固定预报原连接等待场景 12.01 → 1.17 秒。 分支 `codex/live-voice-readonly-weather`，实现 `80ea1059`，入口 `LiveVoiceHost.resolve`、`VoiceCallController` 及桌面通话桥。基准集成 `run-RIAYks` 已通过 5,221 项 JS、42 组 Swift、Android 与设置浏览器；普通公网查询在 iPhone 模拟器为 3.43 → 3.48 秒，原连接等待时为 12.01 → 1.24 秒。实体通话与付费语音 API 待验。[八项修复、实测口径与验证记录](docs/live-voice-fixes-20261126.md)。
 
 ### 2026-11-26 — 实时语音代码审计
 
