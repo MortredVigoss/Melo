@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the saved key through the native UI, a cold launch and a chat on an isolated simulator."""
+from contextlib import contextmanager
 import http.server
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -56,7 +58,22 @@ def certificate(folder):
         cmd('openssl', *args, stderr=subprocess.DEVNULL)
     ssl_cmd('req','-x509','-newkey','rsa:2048','-nodes','-sha256','-days','2','-config',cfg,'-extensions','ca','-keyout',folder/'ca.key','-out',folder/'ca.crt')
     ssl_cmd('req','-new','-newkey','rsa:2048','-nodes','-sha256','-subj','/CN=127.0.0.1','-keyout',folder/'host.key','-out',folder/'host.csr')
-    ssl_cmd('x509','-req','-in',folder/'host.csr','-CA',folder/'ca.crt','-CAkey',folder/'ca.key','-CAcreateserial','-days','1','-sha256','-extfile',cfg,'-extensions','server','-out',folder/'host.crt')
+    ssl_cmd('x509','-req','-in',folder/'host.csr','-CA',folder/'ca.crt','-CAkey',folder/'ca.key','-CAserial',folder/'ca.srl','-CAcreateserial','-days','1','-sha256','-extfile',cfg,'-extensions','server','-out',folder/'host.crt')
+
+@contextmanager
+def voice_provider(folder):
+    with subprocess.Popen(['node', 'ios/Tests/liveVoiceSocketFixture.cjs', folder/'host.crt', folder/'host.key'],
+                          cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+        try:
+            port = int(child.stdout.readline())
+            yield f'wss://127.0.0.1:{port}/openAI/ui-probe'
+            context = ssl.create_default_context(cafile=str(folder/'ca.crt'))
+            with urllib.request.urlopen(f'https://127.0.0.1:{port}', context=context, timeout=5) as response:
+                counts = json.load(response)
+            assert counts['authenticatedProbes'] == 1 and counts['audio'] == counts['bad'] == 0, counts
+        finally:
+            child.stdin.close()
+            child.terminate()
 
 def main():
     evidence = ROOT/'.tmp'/'key-save-ui-results'
@@ -84,10 +101,10 @@ def main():
                 args = ['xcodebuild','-project','ios/Melo.xcodeproj','-scheme','MeloConnectionUITests','-configuration','Debug','-destination','id='+device,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-resultBundlePath',str(run/'test.xcresult'),'CODE_SIGN_IDENTITY=-','test']
                 if os.environ.get('MELO_UI_DERIVED_DATA'):
                     args[1:1] = ['-derivedDataPath',os.environ['MELO_UI_DERIVED_DATA']]
-                with (run/'xcode.log').open('w') as log:
-                    result = subprocess.run(args,cwd=ROOT,env={**os.environ,'TEST_RUNNER_MELO_CONNECTION_QA_URL':url},stdout=log,stderr=subprocess.STDOUT,timeout=600)
+                with voice_provider(folder) as voice_url, (run/'xcode.log').open('w') as log:
+                    result = subprocess.run(args,cwd=ROOT,env={**os.environ,'TEST_RUNNER_MELO_CONNECTION_QA_URL':url,'TEST_RUNNER_MELO_VOICE_QA_URL':voice_url},stdout=log,stderr=subprocess.STDOUT,timeout=600)
+                    result.check_returncode()
                 (run/'receipts.json').write_text(json.dumps(server.receipts)+'\n')
-                result.check_returncode()
                 assert {k for k,ok in server.receipts if ok} == {'probe','chat'} and all(ok for _,ok in server.receipts), server.receipts
                 print('Native UI saved and reopened. The provider accepted the saved credential for the probe and the chat.',flush=True)
             finally:

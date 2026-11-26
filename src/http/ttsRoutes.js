@@ -684,6 +684,11 @@ const router = createRouteRegistry([
     } },
 
     // ── Live voice call (2026-11-16, docs/realtime-voice-plan-20261116.md) ──
+    { method: 'POST', paths: ["/api/voice-call/exchange"], auth: 'local-write', handler: async ({request,response}) => {
+      const {saveLiveVoiceExchange} = await import('../services/chat/liveVoiceExchange.js');
+      const result = await saveLiveVoiceExchange(await readJsonBody(request));
+      sendJson(response, 200, result);
+    } },
     // speech-plan: the sentences a call reads for this reply
     // (shared/agent/voiceTurn.js) and whether a server voice can read them;
     // without one the page has the native system voice read them instead.

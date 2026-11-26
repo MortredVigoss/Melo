@@ -5,6 +5,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ScrollView { VStack(alignment: .leading, spacing: 20) {
+                NavigationLink { ScrollView { LiveVoiceSettings().padding() }.navigationTitle("实时语音 API") } label: {
+                    Label("实时语音 API", systemImage:"waveform")
+                }.accessibilityIdentifier("liveVoice.open")
                 LLMConnectionsView().meloPanel()
             }.padding() }.navigationTitle("模型连接与 API Key").background(MeloTheme.dialog)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

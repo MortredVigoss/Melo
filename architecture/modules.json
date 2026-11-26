@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 664,
-      "edges": 2213,
+      "modules": 665,
+      "edges": 2216,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,11 +34,11 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 177,
+    "routes": 178,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 50,
+      "detected": 51,
       "unannotated": []
     }
   },
@@ -736,7 +736,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 46,
-        "src": 64
+        "src": 65
       },
       "entryModules": [
         {
@@ -1140,8 +1140,8 @@
         "desktop-shell": 22,
         "knowledge": 5,
         "media": 24,
-        "memory": 27,
-        "platform": 67,
+        "memory": 28,
+        "platform": 68,
         "projects": 9,
         "settings": 11,
         "sync": 2,
@@ -1339,6 +1339,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/liveVoiceExchange.test.js",
           "src/services/chat/loopTrace.integration.test.js",
           "src/services/chat/messageBuilder.test.js",
           "src/services/chat/orchestrationReview.test.js",
@@ -1635,7 +1636,7 @@
       "usedBy": {
         "agents": 10,
         "channels": 4,
-        "chat": 27,
+        "chat": 28,
         "desktop-shell": 1,
         "knowledge": 2,
         "media": 1,
@@ -3184,8 +3185,8 @@
         "desktop-ui/{voiceInput,voiceCall,ttsBridgeRouter}.js",
         "desktop-ui/{streamTtsOnToolCall,voiceCall}.test.js",
         "src/desktopStore.minimaxVoiceConfig.test.js",
-        "ios/Melo/{VoiceInput,SystemSpeechInput,SpeechText,SpeechPlaybackVerification,VoiceCall,SystemVoiceCallAudio,VoiceTurnRules,VoiceCallController}.swift",
-        "ios/Tests/{SpeechTextTests,VoiceInputTests,VoiceCallTests}.swift",
+        "ios/Melo/{VoiceInput,SystemSpeechInput,SpeechText,SpeechPlaybackVerification,VoiceCall,SystemVoiceCallAudio,VoiceTurnRules,VoiceCallController,LiveVoiceProfile,LiveVoiceSession,LiveVoiceWire,LiveVoiceWeather,LiveVoiceSettings}.swift",
+        "ios/Tests/{SpeechTextTests,VoiceInputTests,VoiceCallTests,LiveVoiceRoutingTests}.swift",
         "desktop-app/VoiceCallBridge.swift",
         "shared/agent/voiceTurn.js",
         "shared/agent/voiceTurn.test.js"
@@ -3287,6 +3288,7 @@
         "POST /api/tts/speak-text ← src/http/ttsRoutes.js",
         "POST /api/tts/test-minimax ← src/http/ttsRoutes.js",
         "POST /api/tts/voice-text ← src/http/ttsRoutes.js",
+        "POST /api/voice-call/exchange ← src/http/ttsRoutes.js",
         "POST /api/voice-call/speech ← src/http/ttsRoutes.js",
         "POST /api/voice-call/speech-plan ← src/http/ttsRoutes.js"
       ],
@@ -3298,6 +3300,11 @@
       ],
       "iphone": {
         "owned": [
+          "ios/Melo/LiveVoiceProfile.swift",
+          "ios/Melo/LiveVoiceSession.swift",
+          "ios/Melo/LiveVoiceSettings.swift",
+          "ios/Melo/LiveVoiceWeather.swift",
+          "ios/Melo/LiveVoiceWire.swift",
           "ios/Melo/SpeechPlaybackVerification.swift",
           "ios/Melo/SpeechText.swift",
           "ios/Melo/SystemSpeechInput.swift",
@@ -3331,6 +3338,7 @@
           "src/tts.test.js"
         ],
         "swift": [
+          "ios/Tests/LiveVoiceRoutingTests.swift",
           "ios/Tests/SpeechTextTests.swift",
           "ios/Tests/VoiceCallTests.swift",
           "ios/Tests/VoiceInputTests.swift"
@@ -3340,7 +3348,8 @@
         "bridge-desktop-native",
         "served-shared-modules",
         "source-tests-app-js",
-        "source-tests-cross-module"
+        "source-tests-cross-module",
+        "source-tests-voice-call-bridge"
       ],
       "notes": [
         "朗读要点化：桌面 src/services/media/voiceRewrite.js 的 extractVoiceSummary，手机 SpeechText.swift 按同一规则。",
@@ -3963,7 +3972,8 @@
         "source-tests-desktop-shell-lifecycle",
         "source-tests-galaxy-backdrop",
         "source-tests-index-html",
-        "source-tests-self"
+        "source-tests-self",
+        "source-tests-voice-call-bridge"
       ],
       "notes": [
         "desktop-ui/app.js 是中央入口（导航、uiState、点击分发、render）；页面功能逐步迁入 desktop-ui/features/<功能>/（P2：记忆、项目已迁；registry.js 动作注册、featureContext.js 窄上下文，见 features/README.md）；src/services/desktop/bootstrap.js 组装整页数据，业务模块不应再导入（P1 gate）。",
@@ -4072,7 +4082,8 @@
           "ios/Tests/LoopTraceTests.swift",
           "ios/Tests/ModelStreamTests.swift",
           "ios/Tests/ReplyLatencyTests.swift",
-          "ios/Tests/SharedPolicyUnavailableTests.swift"
+          "ios/Tests/SharedPolicyUnavailableTests.swift",
+          "ios/Tests/VoiceCallFixtures.swift"
         ]
       },
       "implicit": [
@@ -4464,7 +4475,7 @@
         "agents": 53,
         "approvals": 34,
         "channels": 22,
-        "chat": 67,
+        "chat": 68,
         "desktop-shell": 16,
         "development": 9,
         "knowledge": 2,
@@ -6253,6 +6264,21 @@
       "features": [
         "chat",
         "tooling"
+      ]
+    },
+    {
+      "id": "source-tests-voice-call-bridge",
+      "kind": "source-reading-test",
+      "reads": [
+        "desktop-app/main.swift"
+      ],
+      "tests": [
+        "desktop-ui/voiceCall.test.js"
+      ],
+      "note": "桌面话轮实际发出的延迟标记必须登记在 WKWebView 消息入口。",
+      "features": [
+        "desktop-shell",
+        "voice"
       ]
     },
     {

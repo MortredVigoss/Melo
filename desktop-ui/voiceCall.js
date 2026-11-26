@@ -50,6 +50,9 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   let creating = null;
   let activeTurn = null;
   let turnNumber = 0;
+  let weatherAllowed = false;
+  let approvalPending = false;
+  let lastUtterance = 0;
   const setTimer = (work, ms) => (env.setTimeout || globalThis.setTimeout)(work, ms);
   const clearTimer = () => { if (startTimer !== null) (env.clearTimeout || globalThis.clearTimeout)(startTimer); startTimer = null; };
   const bridge = () => env.webkit?.messageHandlers?.meloVoice;
@@ -83,14 +86,17 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     owner = getContext();
     chatId = getChatId();
     const settings = readSettings() || {};
+    weatherAllowed = settings.weatherAllowed === true;
+    approvalPending = settings.approvalPending === true;
     const id = env.crypto.randomUUID();
     activeTurn = null;
     clipNumber = 0;
+    lastUtterance = 0;
     answered = false;
     creating = null;
     state = { ...idleState(), sessionID: id, phase: 'starting' };
     onChange(state);
-    post({ action: 'callStart', sessionID: id, language: settings.language || 'system', stopPhrases: VOICE_TURN.stopPhrases, ...voiceCallTiming({ endpointMs: settings.endpointMs }) });
+    post({ action: 'callStart', sessionID: id, busy: isReplying(), weatherAllowed, approvalPending, language: settings.language || 'system', stopPhrases: VOICE_TURN.stopPhrases, ...voiceCallTiming({ endpointMs: settings.endpointMs }) });
     clearTimer();
     startTimer = setTimer(() => {
       startTimer = null;
@@ -129,7 +135,16 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   /** The page changed under the call (another chat, Agent, project or view): hang up.
    *  Not while the call's own first turn is creating its chat — that change is expected. */
   function checkContext() {
-    if (voiceCallActive(state) && !creating && owner !== getContext()) end();
+    if (!voiceCallActive(state)) return;
+    if (!creating && owner !== getContext()) { end(); return; }
+    const settings = readSettings();
+    const allowed = settings?.weatherAllowed === true;
+    const pending = settings?.approvalPending === true;
+    if (weatherAllowed !== allowed || approvalPending !== pending) {
+      approvalPending = pending;
+      weatherAllowed = allowed;
+      post({ action: 'callWeatherAccess', sessionID: state.sessionID, allowed, approvalPending });
+    }
   }
 
   /** The first turn of a call started without a chat created this one: the call moves into it.
@@ -199,8 +214,13 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     if (current()) speech = null;
   }
 
+  function releaseBusy(turn) {
+    if (turn !== activeTurn) return;
+    post({ action: 'callBusy', sessionID: state.sessionID, busy: false, turn: turn?.id });
+  }
+
   /** What the call does with the events of a reply it is listening to. */
-  function observer(spoken = false, utterance) {
+  function observer(spoken = false, utterance, direct = false) {
     const sessionID = state.sessionID;
     const turn = { id: String(++turnNumber), screenText: false, toolSpoken: false, promptSpoken: false, language: 'zh', spoke: false, settled: false };
     if (speech || (!spoken && activeTurn)) {
@@ -216,8 +236,17 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     };
     const mark = stage => post({ action: 'callMark', sessionID, turn: turn.id, stage, ...(utterance ? { utterance } : {}) });
     mark(spoken ? 'voiceTurn' : 'typedTurn');
+    post({action:'callBusy',sessionID,busy:true,turn:turn.id,...(direct ? {direct:true} : {})});
     return {
       turn,
+      isCurrent: ownsTurn,
+      acceptDirect(reply) {
+        if (!ownsTurn() || turn.settled || !reply) return;
+        turn.spoke = true;
+        remember({user:false,text:reply.text});
+        mark('firstText'); mark('finalAnswer');
+        post({action:'callPlayDirect',sessionID,id:reply.id,turn:turn.id});
+      },
       onEvent(event, payload = {}) {
         if (!ownsTurn() || turn.settled) return;
         if (!turn.screenText && (event === 'delta' || event === 'reply_text') && (payload.delta || payload.text)) {
@@ -232,6 +261,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
         if (turn.settled) return;
         turn.settled = true;
         if (!ownsTurn()) return;
+        releaseBusy(turn);
         emit({ replying: false, ...(ok || aborted ? {} : { error: String(error || '') }) });
         if (!ok && !aborted && voiceCallActive(state)) sayPhrase('failed', turn.language);
       },
@@ -248,9 +278,12 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     return activeFor(id) ? observer() : null;
   }
 
-  async function handleUtterance(text, utterance) {
+  async function handleUtterance(text, utterance, direct, serviceUnavailable) {
     const language = voiceTurnLanguage(text);
     if (isVoiceStopPhrase(text)) {
+      const stopped = activeTurn;
+      if (stopped) stopped.settled = true;
+      releaseBusy(stopped);
       activeTurn = null;
       abortSpeech();
       post({ action: 'callStopPlayback', sessionID: state.sessionID });
@@ -264,14 +297,14 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
     // A new question replaces whatever is left of the previous answer.
     abortSpeech();
     post({ action: 'callStopPlayback', sessionID: state.sessionID });
-    const watcher = observer(true, utterance);
+    const watcher = observer(true, utterance, Boolean(direct));
     watcher.turn.language = language;
     // A new turn: last answer's "could not be read" note no longer applies.
-    emit({ replying: true, error: '', ...(state.notice === 'speech-failed' ? { notice: '' } : {}) });
+    emit({ replying: true, error: serviceUnavailable ? t('语音服务未能回答，本轮已交给当前 Agent。') : '', ...(state.notice === 'speech-failed' ? { notice: '' } : {}) });
     // A call without a chat yet: this turn creates it (a later sentence during creation does not).
     if (chatId === null) creating = watcher;
     try {
-      await sendTurn(text, watcher, chatId);
+      await sendTurn(text, watcher, chatId, direct);
     } catch (error) {
       watcher.onSettled({ ok: false, error: error?.message || '' });
     }
@@ -296,7 +329,11 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
         break;
       }
       case 'utterance':
-        if (voiceCallActive(state) && String(detail.text || '').trim()) handleUtterance(String(detail.text).trim(), detail.utteranceID);
+        if (Number.isSafeInteger(detail.utteranceID)) {
+          if (detail.utteranceID <= lastUtterance) return;
+          lastUtterance = detail.utteranceID;
+        }
+        if (voiceCallActive(state) && String(detail.text || '').trim()) handleUtterance(String(detail.text).trim(), detail.utteranceID, detail.directID && detail.directAnswer ? {id:detail.directID,text:detail.directAnswer,weather:detail.weather === true} : undefined, detail.serviceUnavailable === true);
         break;
       case 'bargeIn':
         abortSpeech();

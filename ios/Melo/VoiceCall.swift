@@ -277,6 +277,7 @@ final class VoiceCall {
     func mark(_ stage: String, turn: String, utterance: Int? = nil) {
         guard activeID != nil, !turn.isEmpty else { return }
         if stage == "voiceTurn" || stage == "typedTurn" {
+            guard metricTurn != turn else { return }
             metricTurn = turn
             metricSequence += 1
             measured.removeAll()

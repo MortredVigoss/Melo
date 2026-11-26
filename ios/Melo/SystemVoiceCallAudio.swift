@@ -17,6 +17,13 @@ private final class VoiceCallTapState {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var muted = false
+    private var cloudFeed: ((Data) -> Void)?
+    private var cloudConverter: VoiceCallChunkConverter?
+    func setCloudFeed(_ feed: ((Data) -> Void)?) {
+        lock.lock(); defer { lock.unlock() }
+        cloudFeed = feed
+        cloudConverter = feed == nil ? nil : AVAudioFormat(commonFormat:.pcmFormatInt16,sampleRate:16_000,channels:1,interleaved:false).map(VoiceCallChunkConverter.init(output:))
+    }
     private var playing = false
     private var detector = VoiceCallEnergyDetector()
 
@@ -29,6 +36,10 @@ private final class VoiceCallTapState {
         lock.lock(); defer { lock.unlock() }
         guard !muted else { return nil }
         request?.append(buffer)
+        if let feed = cloudFeed, let converted = cloudConverter?.convert(buffer), let samples = converted.int16ChannelData?[0] {
+            let pcm = Data(bytes:samples,count:Int(converted.frameLength) * 2)
+            DispatchQueue.main.async { feed(pcm) }
+        }
         guard let channel = buffer.floatChannelData?[0] else { return nil }
         let level = VoiceCallEnergyDetector.level(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
         return detector.feed(level: level, playing: playing)
@@ -105,6 +116,8 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
         synthesizer.usesApplicationAudioSession = true
         #endif
     }
+
+    func setCloudFeed(_ feed: ((Data) -> Void)?) { tap.setCloudFeed(feed) }
 
     // MARK: Lifecycle
 

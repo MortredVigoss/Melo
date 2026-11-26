@@ -31,6 +31,41 @@ final class ConnectionSaveTests: XCTestCase {
         settings.tap()
     }
 
+    func testLiveVoiceSaveSwitchAndReopen() throws {
+        continueAfterFailure = false
+        openSettings()
+        let entry = app.buttons["liveVoice.open"]
+        XCTAssertTrue(entry.waitForExistence(timeout:5)); entry.tap()
+        let picker = app.buttons["liveVoice.provider"]
+        XCTAssertTrue(picker.waitForExistence(timeout:5)); picker.tap()
+        app.buttons["OpenAI GPT-Live"].tap()
+        let fixture = ProcessInfo.processInfo.environment["MELO_VOICE_QA_URL"]
+        if let fixture {
+            let endpoint = app.textFields["liveVoice.endpoint"]
+            endpoint.tap()
+            endpoint.typeKey("a", modifierFlags:.command)
+            endpoint.typeText(fixture)
+            XCTAssertEqual(endpoint.value as? String,fixture)
+        }
+        let field = app.secureTextFields["liveVoice.key"]
+        field.tap(); field.typeText("fixture-voice-key")
+        app.buttons["liveVoice.save"].tap()
+        XCTAssertTrue(app.staticTexts["已保存，下次通话生效。"].waitForExistence(timeout:4))
+        picker.tap(); app.buttons["豆包 Seeduplex"].tap()
+        XCTAssertEqual(app.textFields["liveVoice.model"].value as? String,"1.2.6.1")
+        picker.tap(); app.buttons["OpenAI GPT-Live"].tap()
+        XCTAssertEqual(app.textFields["liveVoice.model"].value as? String,"gpt-live-1.1")
+        app.buttons["liveVoice.save"].tap()
+        XCTAssertTrue(app.staticTexts["已保存，下次通话生效。"].waitForExistence(timeout:4))
+        app.terminate(); openSettings(); app.buttons["liveVoice.open"].tap()
+        XCTAssertTrue(app.secureTextFields["liveVoice.key"].waitForExistence(timeout:5))
+        XCTAssertEqual(app.secureTextFields["liveVoice.key"].placeholderValue,"API Key（留空保留）")
+        if fixture != nil {
+            app.buttons["测试语音连接"].tap()
+            XCTAssertTrue(app.staticTexts["语音会话握手成功。"].waitForExistence(timeout:12))
+        }
+    }
+
     func testSaveKeyThenReopenAndUseConnection() throws {
         continueAfterFailure = false
         openSettings()

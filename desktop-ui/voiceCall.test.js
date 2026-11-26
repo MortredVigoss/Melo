@@ -1,6 +1,7 @@
 import { setLanguage } from './i18n.js';
 setLanguage('zh-CN');
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createVoiceCall, voiceCallActive, voiceCallSupported, renderVoiceCall, renderVoiceCallToggle } from './voiceCall.js';
 import { VOICE_TURN, voiceCallPhrase } from '../shared/agent/voiceTurn.js';
@@ -15,7 +16,7 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&
 function fixture({ native = true, serverVoice = true, engine = 'auto', replying = false, speech, chatId = 'c1', sendTurn } = {}) {
   let context = 'chat|p|c1|agent-a', id = 0, pageChat = chatId;
   const posted = [], turns = [], supplements = [], stops = [], others = [], plans = [], requests = [], changes = [];
-  const state = { replying };
+  const state = { replying, weatherAllowed: true };
   const timers = [], cleared = new Set();
   const env = {
     crypto: { randomUUID: () => `session-${++id}` },
@@ -44,7 +45,7 @@ function fixture({ native = true, serverVoice = true, engine = 'auto', replying 
       return { ok: true, sentences, serverVoice, condensed: false, language: 'zh' };
     },
     requestSpeech: speech || (async (body, signal) => { requests.push({ body, signal }); return { ok: true, audio: Buffer.from(body.text).toString('base64'), mimeType: 'audio/mpeg' }; }),
-    readSettings: () => ({ endpointMs: 1200, language: 'zh-CN', engine, systemVoice: 'Tingting' }),
+    readSettings: () => ({ endpointMs: 1200, language: 'zh-CN', engine, systemVoice: 'Tingting', weatherAllowed: state.weatherAllowed, approvalPending: state.pending }),
     onChange: next => changes.push(next),
   });
   const native_ = detail => call.receive({ sessionID: call.state.sessionID, ...detail });
@@ -89,6 +90,54 @@ test('start opens the native call with the contract timings and the chosen end-o
   assert.equal(byAction(f.posted, 'callStart').length, 1, 'one call at a time');
   f.native({ type: 'state', phase: 'listening' });
   assert.ok(voiceCallActive(f.call.state));
+});
+
+test('spoken latency marks use an action registered by the native shell', async () => {
+  const f = started();
+  f.native({type:'utterance',text:'你好'});
+  await flush();
+  f.turns[0].observer.onEvent('reply_text',{text:'你好！',final:true});
+  const marks = byAction(f.posted,'callMark');
+  assert.deepEqual(marks.map(m => m.stage),['voiceTurn','firstText','finalAnswer']);
+  assert.equal(new Set(marks.map(m => m.turn)).size,1);
+  const shell = readFileSync(new URL('../desktop-app/main.swift',import.meta.url),'utf8');
+  assert.match(shell.match(/let callActions = \[[^\]]+\]/)?.[0] || '', /"callMark"/);
+});
+
+test('a network permission change reaches the active native call once', () => {
+  const f = started();
+  assert.equal(byAction(f.posted, 'callStart')[0].weatherAllowed, true);
+  f.state.weatherAllowed = false;
+  f.call.checkContext();
+  f.call.checkContext();
+  assert.deepEqual(byAction(f.posted, 'callWeatherAccess'), [{ action: 'callWeatherAccess', sessionID: 'session-1', allowed: false, approvalPending: false }]);
+  assert.ok(voiceCallActive(f.call.state));
+});
+
+test('releasing an approval restores network access without redialing', () => {
+  const f = fixture();
+  f.state.pending = true;
+  f.call.start();
+  const start = byAction(f.posted,'callStart')[0];
+  assert.equal(start.weatherAllowed,true);
+  assert.equal(start.approvalPending,true);
+  f.state.pending = false;
+  f.call.checkContext();
+  assert.deepEqual(byAction(f.posted,'callWeatherAccess').at(-1),
+    {action:'callWeatherAccess',sessionID:start.sessionID,allowed:true,approvalPending:false});
+});
+
+test('stop releases the busy owner and a late settle cannot release a subsequent turn', () => {
+  const f = started({replying:true});
+  const old = f.call.observerFor('c1');
+  f.native({type:'utterance', text:'不用查了'});
+  const busy = () => byAction(f.posted,'callBusy').map(m => m.busy);
+  assert.deepEqual(busy(),[true,false]);
+  const next = f.call.observerFor('c1');
+  old.onSettled({aborted:true});
+  assert.deepEqual(busy(),[true,false,true]);
+  next.onSettled({ok:true});
+  assert.deepEqual(busy(),[true,false,true,false]);
 });
 
 test('a shell built before calls existed never answers: the call gives up after five seconds and says why', () => {
@@ -560,4 +609,22 @@ test('a second utterance before streaming begins preserves the first observer an
   f.turns[0].observer.onEvent('reply_text', { final: true, text: '第一问的回答' });
   await flush();
   assert.deepEqual(byAction(f.posted, 'callPlay').map(clip => clip.text), ['第一问的回答']);
+});
+
+test('live provider answer uses its own recorded audio once, while a delegated utterance enters the normal Agent turn', async () => {
+  const sends = [];
+  const f = started({sendTurn:async (text, watcher, chatId, direct) => {
+    sends.push({text, direct});
+    if (direct) watcher.acceptDirect(direct);
+    watcher.onSettled({ok:true});
+  }});
+  const event = {type:'utterance',utteranceID:1,text:'你好',directAnswer:'你好呀！',directID:'live-turn-1'};
+  f.native(event); await flush(); f.native(event); await flush();
+  assert.equal(sends.length,1);
+  assert.equal(byAction(f.posted,'callPlayDirect').length,1);
+  assert.equal(f.plans.length,0);
+  f.native({type:'utterance',utteranceID:2,text:'回这封邮件'}); await flush();
+  assert.equal(sends.length,2);
+  assert.equal(sends[1].direct,undefined);
+  assert.equal(byAction(f.posted,'callPlayDirect').length,1);
 });

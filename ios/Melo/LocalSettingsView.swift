@@ -89,6 +89,7 @@ struct LocalVoiceSettings: View {
     init(initiallyExpanded: Bool = false) { _expanded = State(initialValue: initiallyExpanded) }
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
+            LiveVoiceSettings().padding(.vertical, 8)
             EditableSection("语音偏好", read: VoiceSettingsValue.read, commit: { value in
                 UserDefaults.standard.set(value.language, forKey: "melo.voiceLanguage"); UserDefaults.standard.set(value.autoSpeak, forKey: "melo.autoSpeak")
                 if !value.autoSpeak { LocalDeviceServices.shared.stopSpeech() }; return value

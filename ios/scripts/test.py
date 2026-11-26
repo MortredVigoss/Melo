@@ -17,6 +17,7 @@ suites['EditDraftStorageTests']=['ios/Melo/EditDraft.swift','ios/Melo/EditDraftS
 suites['AgentEditTests']=shared+['ios/Melo/AgentProfile.swift','ios/Melo/AgentEditSession.swift']
 suites['LifecycleJournalTests']=['ios/Melo/Models.swift','ios/Melo/LifecycleJournal.swift']
 suites['VoiceInputTests']=['ios/Melo/VoiceInput.swift']
+suites['LiveVoiceRoutingTests']=['ios/Melo/LiveVoiceWeather.swift','ios/Melo/LiveVoiceWire.swift','ios/Melo/LiveVoiceSession.swift','ios/Melo/LiveVoiceProfile.swift','ios/Melo/VoiceCall.swift']
 suites['VoiceCallTests']=['ios/Melo/VoiceCall.swift','ios/Melo/VoiceTurnRules.swift','ios/Melo/SpeechText.swift','ios/Melo/AgentLoopContract.swift']  # live voice call: turn-taking engine + rules against fixtures.voiceTurn (reads shared/protocol/agent-loop.json)
 suites['ReplyBackgroundTests']=['ios/Melo/ReplyBackgroundLifetime.swift']
 suites['ImageWorkflowTests']=shared
@@ -47,6 +48,8 @@ def suite_sources():
     result = {}
     for name, inputs in suites.items():
         sources = list(inputs)
+        if name in ('VoiceCallTests', 'LiveVoiceRoutingTests'):
+            sources.append('ios/Tests/VoiceCallFixtures.swift')
         if name in ['EditDraftTests','EditDraftStorageTests','AgentEditTests']:
             sources += ['ios/Melo/DraftMerge.swift']
         if 'ios/Melo/Models.swift' in sources:

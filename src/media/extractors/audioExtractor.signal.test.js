@@ -159,21 +159,23 @@ test('extractAudioContentFromBuffer: aborts OpenAI Whisper fetch within budget',
   // Hanging server: accept the connection, never reply. Track whether the
   // /audio/transcriptions endpoint actually got hit — if it didn't, the
   // test would silently pass via soft-fallback (false-green territory).
+  const ac = new AbortController();
   let transcriptionRequestReceived = false;
-  const server = createServer((req, res) => {
-    if (String(req.url || '').includes('/audio/transcriptions')) {
+  const server = createServer(req => {
+    if (req.method === 'POST' && req.url === '/v1/audio/transcriptions') {
       transcriptionRequestReceived = true;
+      // Abort an actual in-flight fetch. A timer started before ffmpeg and
+      // network setup can fire before the POST reaches this server under load.
+      ac.abort();
     }
-    /* never end — fetch hangs until aborted */
+    // Do not respond. Without signal propagation the fetch would keep waiting.
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const fakeUrl = `http://127.0.0.1:${port}/v1`;
 
+  const guard = setTimeout(() => ac.abort(), 3000);
   try {
-    const ac = new AbortController();
-    setTimeout(() => ac.abort(), 300);
-
     const start = Date.now();
     const result = await extractAudioContentFromBuffer(
       Buffer.alloc(4096, 0x41),
@@ -205,6 +207,7 @@ test('extractAudioContentFromBuffer: aborts OpenAI Whisper fetch within budget',
     // Internal fetch timeout is 60s. With signal threading, abort lands fast.
     assert.ok(elapsed < 3000, `fetch abort should land well within 3s, took ${elapsed}ms`);
   } finally {
+    clearTimeout(guard);
     server.close();
     _setWhisperCliForTests(null, null);
   }

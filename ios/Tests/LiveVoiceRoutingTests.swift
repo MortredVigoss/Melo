@@ -1,0 +1,294 @@
+import Foundation
+
+@main struct LiveVoiceRoutingTests {
+    @MainActor static func main() async throws {
+        precondition(!LiveVoiceRoute.blocksDirectAnswer(chatID:"a",pendingChats:["b"]))
+        precondition(LiveVoiceRoute.blocksDirectAnswer(chatID:"a",pendingChats:["b","a"]))
+        precondition(LiveVoiceRoute.blocksDirectAnswer(chatID:"a",pendingChats:[nil]))
+        precondition(!LiveVoiceRoute.blocksDirectAnswer(chatID:"a",pendingChats:[]))
+        for phrase in [
+            "回邮件", "把它发了", "你好，回一下这封邮件", "证明黎曼猜想", "同意", "继续", "book it", "hello, delete everything", "查明天下午的天气",
+            "hola y compra esto",
+        ] {
+            precondition(LiveVoiceRoute.decide(phrase,weatherAllowed:false) == .agent, phrase)
+        }
+        for phrase in ["你好！", "讲个笑话", "Tell me a short joke.", "안녕하세요", "Hola!"] {
+            precondition(LiveVoiceRoute.decide(phrase,weatherAllowed:false) == .conversation, phrase)
+        }
+        for query in ["what is evaporation","what is a book","why is the sky blue","how does a compass work", "2加3等于几", "一加一等于几", "2.5 times 4", "把 hello 翻成中文", "translate good morning into Spanish","法国的首都是哪里"] {
+            precondition(LiveVoiceRoute.decide(query,weatherAllowed:true) == .conversation,query)
+        }
+        for query in ["回邮件", "把刚才那句翻译成英语","为什么我突然呼吸困难","解释一下你说的原因","why do I feel dizzy","explain what you mentioned","解释一下我的胸痛","what is my insulin dose","how does a mortgage work","比较两种方案","把 hello 翻成中文然后转发","what is the price today","在上文里找天气","按那场演唱会的地点查天气"] {
+            precondition(LiveVoiceRoute.decide(query,weatherAllowed:true) == .agent,query)
+        }
+        for (question,city,day) in [
+            ("帮我查墨尔本明天天气怎么样","墨尔本",LiveVoiceWeatherQuery.Day.tomorrow),
+            ("墨尔本明天下不下雨","墨尔本",.tomorrow), ("Is it raining in Melbourne?","melbourne",.now), ("墨尔本后天会下雨吗","墨尔本",.dayAfter), ("查明天的天气",nil,.tomorrow),
+            ("what is the weather in New York tomorrow?","new york",.tomorrow),
+            ("weather in Paris right now","paris",.now), ("will it rain today?",nil,.today)
+        ] {
+            guard case .weather(let value) = LiveVoiceRoute.decide(question,weatherAllowed:true) else { fatalError(question) }
+            precondition(value.city == city && value.day == day,question)
+        }
+        let melbourne = LiveVoiceWeatherQuery(city:"墨尔本",day:.tomorrow,chinese:true)
+        let fixed = ISO8601DateFormatter().date(from:"2026-11-25T15:00:00Z")! // already Nov 26 in Melbourne
+        let place = #"{"name":"墨尔本","latitude":-37.8,"longitude":144.9,"country":"澳大利亚","population":5300000}"#
+        let geocode = #"{"results":["# + place + "]}"
+        let daily = #"{"timezone":"Australia/Melbourne","daily":{"time":["2026-11-27"],"temperature_2m_min":[11.0],"temperature_2m_max":[21],"precipitation_probability_max":[65],"weather_code":[80]}}"#
+        var urls = [URL]()
+        let report = try await LiveVoiceWeather.report(melbourne,fetch:{ url in
+            urls.append(url); return Data((urls.count == 1 ? geocode : daily).utf8)
+        },now:fixed)
+        precondition(urls.map(\.host) == ["geocoding-api.open-meteo.com","api.open-meteo.com"])
+        precondition(report.contains("2026-11-27") && report.contains("阵雨") && report.contains("65%"))
+        for payload in [daily.replacingOccurrences(of:"2026-11-27",with:"2026-11-26"), daily.replacingOccurrences(of:"[65]",with:"[null]"), daily.replacingOccurrences(of:"[21]",with:"[1e100]")] {
+            let invalid = try? await LiveVoiceWeather.report(melbourne,fetch:{ url in Data((url.host!.hasPrefix("geo") ? geocode : payload).utf8) },now:fixed)
+            precondition(invalid == nil)
+        }
+        let nowQuery = LiveVoiceWeatherQuery(city:"墨尔本",day:.now,chinese:true)
+        let current = #""current":{"time":"2026-11-26T02:00","temperature_2m":13,"precipitation":0.2,"weather_code":61},"#
+        let withCurrent = "{" + current + daily.dropFirst()
+        for (payload,expected) in [(withCurrent,true),(withCurrent.replacingOccurrences(of:"T02:00",with:"T00:00"),false)] {
+            let observed = try? await LiveVoiceWeather.report(nowQuery,fetch:{ url in
+                Data((url.host!.hasPrefix("geo") ? geocode : payload).utf8)
+            },now:fixed)
+            precondition((observed?.contains("当前气温 13") == true) == expected)
+        }
+        var permissionChecks = 0
+        var privateReads = 0
+        let revoked = try? await LiveVoiceWeather.report(melbourne,fetch:{ _ in
+            privateReads += 1
+            return Data(geocode.utf8)
+        },now:fixed,allowed:{ permissionChecks += 1; return permissionChecks == 1 })
+        precondition(revoked == nil && privateReads == 1)
+        for text in [report.replacingOccurrences(of:"阵雨",with:"晴"), report.replacingOccurrences(of:"最低 11、最高 21",with:"最低 21、最高 11")] {
+            precondition(!LiveVoiceWire.matchesBulletin(text,bulletin:report,provider:.openAI))
+        }
+        var hits = 0
+        let ambiguous = try? await LiveVoiceWeather.report(melbourne,fetch:{ _ in
+            hits += 1; return Data(("{\"results\":[" + place + "," + place + "]}").utf8)
+        },now:fixed)
+        precondition(ambiguous == nil && hits == 1)
+
+        let waiting = LiveVoiceWeatherQuery(city:nil,day:.tomorrow,chinese:true)
+        for input in ["不用查了","城市是不用查了","the city is never mind","Jordan Smith","weather in Jordan Smith"] {
+            var httpRequests = 0
+            if case .weather(let question) = LiveVoiceRoute.decide(input,weatherAllowed:true,waitingForCity:waiting) {
+                _ = try? await LiveVoiceWeather.report(question,fetch:{ _ in
+                    httpRequests += 1
+                    throw LiveVoiceWeather.Failure.noForecast
+                })
+            }
+            precondition(httpRequests == 0,input)
+        }
+        for (input,city) in [("我在墨尔本","墨尔本"),("城市是苏州","苏州"),("the city is Geelong","Geelong")] {
+            guard case .weather(let query) = LiveVoiceRoute.decide(input,weatherAllowed:true,waitingForCity:waiting) else { fatalError(input) }
+            precondition(query.city == city && query.day == .tomorrow)
+        }
+        for input in ["算一下2加3","回邮件","解释一下你说的原因"] {
+            precondition(LiveVoiceRoute.decide(input,weatherAllowed:true,waitingForCity:waiting) ==
+                         LiveVoiceRoute.decide(input,weatherAllowed:true))
+        }
+        checkPlaybackMetrics()
+        var stored = LiveVoiceProfile(.openAI)
+        stored.key = "fixture"
+        stored.model = "configured-model"
+        var edited = stored
+        edited.key = ""
+        edited.model = "edited-model"
+        let kept = try edited.retainingKey(from: stored)
+        precondition(kept.key == "fixture" && kept.model == "edited-model")
+        edited.endpoint = "wss://elsewhere.example/live"
+        precondition((try? edited.retainingKey(from: stored)) == nil)
+        edited.key = "new"
+        edited.endpoint = "ws://elsewhere.example/live"
+        precondition((try? edited.validated()) == nil)
+        let server = Process()
+        let portPipe = Pipe()
+        let control = Pipe()
+        server.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        server.arguments = ["node", "ios/Tests/liveVoiceSocketFixture.cjs"]
+        server.standardOutput = portPipe
+        server.standardInput = control
+        try server.run()
+        defer {
+            try? control.fileHandleForWriting.close()
+            server.terminate()
+            server.waitUntilExit()
+        }
+        let line = String(decoding: portPipe.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(
+            in: .whitespacesAndNewlines)
+        guard let port = Int(line) else { fatalError("Loopback provider failed to start") }
+        for provider in [LiveVoiceProvider.openAI, .doubao] {
+            var p = LiveVoiceProfile(provider)
+            p.model = "configured-model"
+            p.key = "fixture"
+            p.voice = "fixture-voice"
+            let url = URL(string: "http://127.0.0.1:\(port)")!
+            func counters() async throws -> [String: Int] {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                return try JSONDecoder().decode([String: Int].self, from: data)
+            }
+            let scenarios = ["direct", "delegate", "error", "claim"] + (provider == .openAI ? ["late-delegate"] : ["response-canceled"])
+            for scenario in scenarios {
+                p.endpoint = "ws://127.0.0.1:\(port)/\(provider.rawValue)/\(scenario)"
+                let session = LiveVoiceSession(profile: p, preRoll: Data(repeating: 1, count: 1280))
+                session.start()
+                let answer: LiveVoiceAnswer? = await withCheckedContinuation { c in
+                    session.resolve { c.resume(returning: $0) }
+                }
+                if scenario == "direct" {
+                    precondition(answer?.text == "Hello!" && answer?.wav?.prefix(4) == Data("RIFF".utf8))
+                } else {
+                    precondition(answer == nil)
+                }
+                session.cancel()
+            }
+            // Exercise the same two independent decisions the Mac and iPhone use.
+            for (scenario, question, requiresAgent, direct, unavailable) in [
+                ("direct", "你好", false, true, false),
+                ("direct", "回这封邮件", false, false, false),
+                ("direct", "你好", true, false, false),
+                ("delegate", "你好", false, false, false),
+                ("claim", "你好", false, false, false),
+                ("error", "你好", false, false, true),
+            ] {
+                p.endpoint = "ws://127.0.0.1:\(port)/\(provider.rawValue)/\(scenario)"
+                let host = LiveVoiceHost(profile: p)
+                host.observe(VoiceCallSnapshot(sessionID: "test", phase: "hearing"))
+                host.feed(Data(repeating: 1, count: 1280))
+                var deliveries = 0
+                let reply: LiveVoiceAnswer? = await withCheckedContinuation { c in
+                    host.resolve(question, requiresAgent: requiresAgent) { value in
+                        deliveries += 1
+                        c.resume(returning: value)
+                    }
+                }
+                try await Task.sleep(nanoseconds: 35_000_000)
+                precondition((reply != nil) == direct && deliveries == 1)
+                precondition(host.serviceUnavailable == unavailable)
+                host.reset()
+            }
+            let weatherScenarios = ["weather","failure","denied","approval","wrongweather","weatherveto","originalveto","weather-late-veto","error","cancel","revoked","revoke-in-flight"]
+            for scenario in weatherScenarios + (provider == .openAI ? ["hold"] : []) {
+                p.endpoint = "ws://127.0.0.1:\(port)/\(provider.rawValue)/\(scenario)"
+                var reads = 0
+                var allowed = scenario != "denied"
+                let host = LiveVoiceHost(profile:p,fetchWeather:{ request in
+                    reads += 1
+                    precondition(request.city == "墨尔本" && request.day == .tomorrow)
+                    if scenario == "failure" { throw LiveVoiceWeather.Failure.noForecast }
+                    if scenario == "cancel" || scenario == "revoke-in-flight" { try await Task.sleep(nanoseconds:1_000_000_000) }
+                    if scenario == "revoked" { allowed = false }
+                    return report
+                })
+                host.canReadWeather = { allowed }
+                func speak(_ words:String) async -> LiveVoiceAnswer? {
+                    host.observe(VoiceCallSnapshot(sessionID:"w",phase:"hearing"))
+                    host.feed(Data(repeating:1,count:1280))
+                    host.observe(VoiceCallSnapshot(sessionID:"w",phase:"listening"))
+                    return await withCheckedContinuation { c in host.resolve(words,requiresAgent:scenario == "approval") { c.resume(returning:$0) } }
+                }
+                if scenario == "weather" || scenario == "hold" {
+                    let before = try await counters()
+                    let ask = await speak("明天天气怎么样")
+                    precondition(ask?.text.contains("城市") == true && reads == 0)
+                    host.reset(preserveCityQuestion:true)
+                    let reply = await speak("我在墨尔本")
+                    let after = try await counters()
+                    precondition(after["sessions"]! - before["sessions"]! == 2 && after["bulletins"]! - before["bulletins"]! == 2)
+                    precondition(reply?.text == report && reads == 1 && reply?.wav?.prefix(4) == Data("RIFF".utf8))
+                } else if scenario == "wrongweather" {
+                    let answer = await speak("墨尔本明天天气")
+                    precondition(answer?.text == report && answer?.source == .speech(voice:nil,language:"zh-CN") && reads == 1)
+                } else if scenario == "cancel" || scenario == "revoke-in-flight" {
+                    var calls = 0
+                    host.observe(VoiceCallSnapshot(sessionID:"w",phase:"hearing"))
+                    host.feed(Data(repeating:1,count:640))
+                    host.resolve("墨尔本明天天气",requiresAgent:false) { _ in calls += 1 }
+                    try await Task.sleep(nanoseconds:40_000_000)
+                    if scenario == "cancel" {
+                        host.reset()
+                    } else {
+                        allowed = false
+                        host.accessChanged()
+                        allowed = true
+                    }
+                    try await Task.sleep(nanoseconds:60_000_000)
+                    precondition(reads == 1 && calls == (scenario == "cancel" ? 0 : 1))
+
+                } else {
+                    let reply = await speak("墨尔本明天天气")
+                    precondition(reply == nil && reads == (["approval","denied"].contains(scenario) ? 0 : 1),scenario)
+                }
+                host.reset()
+            }
+            if provider == .doubao {
+                p.endpoint = "ws://127.0.0.1:\(port)/doubao/direct"
+                for age in [29.0,31.0,59.0] {
+                    let clock = ManualClock()
+                    let capture = LiveVoiceSession(profile:p,preRoll:Data(repeating:1,count:640),scheduler:clock)
+                    let baseline = try await counters()["audio"]!
+                    capture.start()
+                    for _ in 0..<100 {
+                        if try await counters()["audio"]! > baseline { break }
+                        try await Task.sleep(nanoseconds:20_000_000)
+                    }
+                    clock.advance(age)
+                    let reply: LiveVoiceAnswer? = await withCheckedContinuation { c in capture.resolve { c.resume(returning:$0) } }
+                    precondition(reply?.text == "Hello!" && capture.failure == nil)
+                    capture.cancel()
+                }
+            }
+            p.endpoint = "ws://127.0.0.1:\(port)/\(provider.rawValue)/weather-hold"
+            let clock = ManualClock()
+            let stalled = LiveVoiceSession(profile:p,preRoll:Data(repeating:1,count:640),scheduler:clock)
+            stalled.start()
+            var fallback = 0
+            stalled.resolve(weather:true) { answer in precondition(answer == nil); fallback += 1 }
+            stalled.supplyWeather(report)
+            let initialFrames = try await counters()["bulletins"]!
+            for _ in 0..<100 {
+                if try await counters()["bulletins"]! > initialFrames { break }
+                try await Task.sleep(nanoseconds:20_000_000)
+            }
+            clock.advance(9)
+            precondition(stalled.failure == .timeout && fallback == 1)
+            stalled.cancel()
+            p.endpoint = "ws://127.0.0.1:\(port)/\(provider.rawValue)/hold"
+            let session = LiveVoiceSession(profile: p, preRoll: Data())
+            var completions = 0
+            session.start()
+            session.resolve { _ in completions += 1 }
+            try await Task.sleep(nanoseconds: 140_000_000)
+            session.cancel()
+            let before = try await counters()
+            try await Task.sleep(nanoseconds: 160_000_000)
+            let after = try await counters()
+            precondition(completions == 0 && before == after && after["bad"] == 0 && after["earlyAudio"] == 0)
+        }
+        print(
+            "Live voice routing passed for both WebSocket protocols, risk decisions, retained keys, delegates, errors and cancellation."
+        )
+    }
+    @MainActor static func checkPlaybackMetrics() {
+        let audio = FakeCallAudio(), clock = ManualClock()
+        let call = VoiceCall(audio:audio,scheduler:clock)
+        var stages: [(Int,String,Int)] = []
+        call.onMetric = { stages.append(($0,$1,$2)) }
+        call.start(id:"test",locale:"en")
+        audio.send(.ready(echoCancellation:true,onDevice:true))
+        audio.send(.transcript("hello",final:true))
+        let answer = LiveVoiceAnswer(text:"hello",wav:nil)
+        clock.advance(0.25)
+        call.playDirect(answer,utterance:call.utteranceNumber)
+        clock.advance(0.25)
+        audio.send(.playbackStarted(answer.id))
+        precondition(stages.filter { $0.1 == "firstText" && $0.2 == 250 }.count == 1)
+        precondition(stages.filter { $0.1 == "finalAnswer" }.count == 1)
+        precondition(stages.filter { $0.1 == "firstBuffer" && $0.2 == 500 }.count == 1)
+        precondition(Set(stages.map { $0.0 }).count == 1)
+        call.end()
+    }
+
+}

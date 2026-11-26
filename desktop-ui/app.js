@@ -9,7 +9,7 @@ import { LOCAL_SERVICE_DEFAULTS, customVoiceActive } from '/shared/localServices
 import {handleManagementAction} from './managementActions.js';
 import {askFileDecision} from './chatFiles.js';
 import { isAgentChannelAvailable } from '/shared/channelAvailability.js';
-import { t, ui, term } from './i18n.js';
+import { t, ui, term, currentLanguage } from './i18n.js';
 import { installLanguageControls } from './languageControls.js';
 import { olderBootstrap, changedBootstrapSections, pageAffected } from './bootstrapPatch.js';
 import { createSharedApi } from './sharedApi.js';
@@ -307,12 +307,17 @@ featureForms.register(projectsFeature.forms, 'projects');
 // Capability elevation (2026-10-20): the capability prompt card answers the
 // entries of kind 'capability' the reply stream puts into the permission queue;
 // the «临时授权» list appears in Agent settings and Customize → Safety.
+function setToolPermissions(list) {
+  uiState.pendingToolPermissions = list;
+  chatFeature.checkVoiceCallContext();
+}
+
 const approvalsFeature = installApprovalsFeature({
   getBootstrap: () => uiState.bootstrap,
   app, api, render, bgRender, notify,
   refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
   toolPermissions: () => uiState.pendingToolPermissions,
-  setToolPermissions: list => { uiState.pendingToolPermissions = list; },
+  setToolPermissions,
   escapeHtml, icon,
 });
 featureActions.register(approvalsFeature.actions, 'approvals');
@@ -347,7 +352,7 @@ const chatFeature = installChatFeature({
   closeModelPicker: () => { uiState.modelPickerOpen = false; },
   // The approval dialog (app.js) answers the permission requests the reply stream queues.
   toolPermissions: () => uiState.pendingToolPermissions,
-  setToolPermissions: list => { uiState.pendingToolPermissions = list; },
+  setToolPermissions,
   commandPaletteOpen: () => uiState.commandPalette.open,
   voiceLanguage: () => uiState.voiceLanguage,
   // The live voice call reads replies with the read-aloud engine the user picked.
@@ -4106,6 +4111,7 @@ function renderModelPage() {
         <div><small>当前默认连接</small><strong>${escapeHtml(modelLabel(config.model))}</strong><span>${escapeHtml(config.model)} · ${escapeHtml(config.authMode === 'codex' ? 'Codex OAuth' : config.authMode === 'local' ? '本地连接' : 'API')}</span></div>
       </div>
       ${renderLlmConnections(config)}
+      ${window.webkit?.messageHandlers?.meloVoice ? ui`<button type="button" class="small-button" data-action="live-voice-settings">实时语音 API</button>` : ''}
       <details class="model-default-settings"><summary>当前默认回答模型</summary>${renderDefaultModelSettings(config, escapeHtml)}</details>
       ${renderSearchSettings(config)}
       ${renderImageSettings(config)}
@@ -4653,7 +4659,7 @@ async function submitPermission(requestId, body) {
   catch (err) { error = err; }
   const decision = decideFileSafetyResponseAction({ entry, response, error });
   entry.submitting = false;
-  if (decision.action === 'remove') uiState.pendingToolPermissions = uiState.pendingToolPermissions.filter(p => p.requestId !== requestId);
+  if (decision.action === 'remove') setToolPermissions(uiState.pendingToolPermissions.filter(p => p.requestId !== requestId));
   else entry.confirmError = decision.message;
   render();
 }
@@ -5224,6 +5230,7 @@ document.addEventListener('click', async event => {
   }
 
   const action = trigger.dataset.action;
+  if (action === 'live-voice-settings') { window.webkit?.messageHandlers?.meloVoice?.postMessage({action:'callSettings',language:currentLanguage()}); return; }
   if (chatFeature.handleChatFilesToggle(action, trigger, event)) return;
   if (action?.startsWith('image-')) {
     event.preventDefault();
