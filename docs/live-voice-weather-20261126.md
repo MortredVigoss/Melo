@@ -19,3 +19,9 @@ Mac 从 `desktop-ui/voiceCall.js` 的通话配置与 `VoiceCallBridge.start` 进
 
 - 预报与地名分别使用 [Open-Meteo Forecast](https://open-meteo.com/en/docs) 与 [Geocoding](https://open-meteo.com/en/docs/geocoding-api)。2026-11-26 实际运行 Mac/iPhone 共用的生产查询，墨尔本次日返回 2026-11-27、阵雨、19–23°C、最高降水概率 96%。当次预报会更新。
 - 语音衔接采用 [OpenAI Live 的外部结果播报](https://developers.openai.com/api/docs/guides/live-delegation) 和[豆包实时语音的文本播报](https://docs.volcengine.com/docs/doubao-voice/end-to-end-real-time-voice-full-duplex-version?lang=zh)。两种 WebSocket 协议使用本地夹具接收真实查询结果并返回音频。真实付费供应商、实体麦克风和扬声器仍需设备验收。
+
+## 本地验收回执
+
+实现提交 `c0d81914`。最终快速档 `run-OAv4zK` 的 5,217 项 JS 测试和 42 组 Swift 测试全部通过，未跳过、未隔离复测 JS；设置页浏览器验收通过。首次预跑因隔离目录缺少桌宠素材路径而中断，最终使用现有完整素材路径从头执行。Mac 开发构建及签名校验通过，iOS Simulator 构建通过。最终 Swift 语音套件同时覆盖原话委派、播报委派、近期与过期实况、错误播报改用本机朗读、撤销权限与取消。两个协议使用真实预报的独立探针均返回有效 WAV。未发布或覆盖安装。
+
+本地日志位于本工作树的 `.tmp/test-runs/run-OAv4zK/summary.json` 和 `.tmp/voice-weather/`（`probe.log`、`target-final.log`、`mac-final.log`、`ios-final.log`）。
