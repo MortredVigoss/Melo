@@ -91,6 +91,25 @@
 
 ## 4. 最新交接
 
+### 2026-11-26 — 实时语音八项修复与天气耗时
+
+开发分支 `codex/live-voice-readonly-weather`，前次审计基准 `d100cf28`。草稿隔离、城市外发、风险分流、停止后的忙碌标记、单连接天气、长句计时、动态权限和直答计时均已修复。Mac 与 iPhone 共享 `LiveVoiceHost.resolve`；iPhone 审批检查整个队列。固定预报、语音服务等待证据的路径，Mac 12.01 → 1.17 秒，iPhone 模拟器 12.01 → 1.24 秒。实现 `80ea1059`，回执 `765f488d`。基准集成 `run-RIAYks` 已通过 5,221 项 JS、42 组 Swift、Android 与设置浏览器，两端开发构建通过。详情见 `git show 765f488d:docs/live-voice-fixes-20261126.md`。实体声学及付费语音 API 待验。
+
+### 2026-11-26 — 实时语音逐行审计（本地报告）
+
+基准 `75d7527e`。离线复现 Mac 未发送的命令草稿被语音执行、非地名进入天气请求和高风险/前文路由漏洞，并核对忙碌状态、延迟、权限恢复和计时。既有桌面 54 项与 Swift 两组回归通过。本轮仅写审计文档，未修改产品逻辑。详见 `git show d100cf28:docs/live-voice-routing-review-20261126.md`。
+
+### 2026-11-26 — 语音直答天气与普通问题（本地分支）
+
+`codex/live-voice-readonly-weather` 基于独立语音连接分支 `087ba84d`，实现 `c0d81914`、回执 `75d7527e`。Mac 与 iPhone 共享 `LiveVoiceHost.resolve`、`LiveVoiceWeather.report`。城市天气、心算、短翻译和普通常识可以语音直答；邮件、引用前文、高风险和多步工作移交当前聊天 Agent。两种本地语音协议夹具均接到了真实墨尔本预报。最终快速档 `run-OAv4zK` 通过 5,217 项 JS、42 组 Swift 与设置页浏览器验收；Mac 构建签名、iOS 模拟器构建通过。查看 `git show 75d7527e:docs/live-voice-weather-20261126.md`。本轮未合并、推送或安装；付费供应商与真机通话待验。
+
+
+### 2026-11-21 — 实时语音 API 与双重路由（独立开发分支）
+
+代码 `5404cefe` 在 `codex/voice-provider-routing-20261121`。Mac 和 iPhone 独立配置 GPT-Live、豆包，任一路要求移交时交给当前聊天，屏幕审批沿用。Mac 原生窗口、iPhone 模拟器保存与冷启动已经实测；手机用留存密钥完成本地 TLS 握手。旧 Whisper 取消测试改为等服务器实际收到请求后再取消。基准集成 run-N8hQeB 已通过 5,216 项 JS、42 组 Swift、Android 四项与设置浏览器。证据文档提交 087ba84d；真实厂商账号和实体声学未验。正式系统与个人数据继续使用 11-19 发布版本。开发记录可用 `git show codex/voice-provider-routing-20261121:docs/live-voice-routing-20261121.md` 查阅。
+
+11-26 复核：正在运行的 Mac 安装包指向 master `2b1a1510`，二进制及设置页均无独立实时语音 API 入口。开发分支 `087ba84d` 可从 Git 读取；旧临时工作树已不完整。已回读 5,216 项 JS 的绿色集成回执和 iPhone 模拟器已存测试密钥的 TLS 握手回执。实体 iPhone 本次未连接，最近安装记录为 0.7.21（53）。下一步需在含该功能的构建中由用户填写密钥、测试连接并通话。
+
 ### 2026-11-19 — 语音与桌面 UI 双端覆盖发布
 
 GitHub master 已接收合并提交 `6d775b08`。Xcode 工程更新为 0.7.21（53）。iPhone 的 Release 签名与原应用身份相同，已在原设备覆盖安装、首启并复读数据。Mac 发布检查 17 项通过，两个启动入口和正式账号页面均已验证。备份、差异和测试记录见[安装回执](docs/voice-ui-dual-install-20261118.md)。实体麦克风、扬声器及打断效果仍待单独验收。
