@@ -1,4 +1,25 @@
+## 2026-11-28 — 评测在模拟器上跑通，settle 拿到第一个真实读数（Claude Opus 5）
+
+用户提供 Bedrock key 并要求用便宜模型。新增 `BenchCredentialSetup`（androidTest，显式 opt-in）把凭据与连接
+写进 Keystore——vault 是 Keystore 加密的，adb 写不进，key 只以推送文件的形式进设备、用完即删、不进源码/
+参数/trace/commit。`MobileTaskBenchmarkTest` 的模型改为可配、默认 `us.anthropic.claude-sonnet-5-5`
+（原写死 Opus），`readyTimeoutMs` 可配，报告加 `model` 字段。
+已验证：该 key 对 Bedrock 的 anthropic 端点在 `x-api-key` 与 Bearer 下都返回 200，所以 `ModelClient` 不用改。
+**第一个真实读数**（`settings_search`，两次都 achieved 且 visibleGoalVerified，wall 14.7 s / 11.4 s，
+模型 5 次 / 4 次）：`device.settle` = `{no_change:4, quiet:1, stable:1}`，6 步合计 3,461 ms，
+固定 650 ms 本会是 3,900 ms，**只省 439 ms，占任务总耗时不到 4 %**。
+**最重要的发现**：`no_change` 占 4/6。`intent` 与 `tap` 之后 600 ms 内没有任何计数事件，因为
+`onAccessibilityEvent` 只认 `event.windowId == windowId`，而这两个动作会换窗口——事件被丢弃，于是
+settle 在最常见的两类动作上几乎没起作用。修它要动 `generation` 的语义（同时服务 `stale_screen`），
+单独一轮。而既然 settle 只占 4 %，**Speculation 与 Reasoning 回传才是大头**；本次评测的首要价值是纠正了
+这个优先级。
+四个环境坑已记录：AGP 的 `connectedAndroidTest` 跑完卸载 APK 会清掉凭据（必须用 `am instrument`）；
+`/data/local/tmp` app 读不到；`saveConnection(conn, null)` 只能更新已存在的连接；不能提前开无障碍，
+否则 benchmark 那次 `settings put` 是 no-op、系统不 bind。浏览器类任务需要 host 静态页，尚未跑。
+[读数、链路与跑法](docs/android-settle-port-20261128.md)
+
 ## 2026-11-28 — settle 的结束原因进 trace（Claude Opus 5）
+
 
 前两步的实际效果此前完全无法观察：`settleAfterAction()` 丢掉了返回值，没人知道生产路径上走的是哪条分支。
 按 §3 在动码前写出链路与边界（专项文档 §15–17），这次流程做对了。

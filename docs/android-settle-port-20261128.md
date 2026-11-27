@@ -455,6 +455,158 @@ JVM 391/391（第二步后 387，本步新增 4：CAP 的三种原因各一个�
 
 **仍然未实测**：这一步只是把仪表装上，还没有读数。要读数必须在模拟器上跑真实任务（需要真实模型凭据）。
 
+---
+
+# 第四步：让评测能在这台模拟器上跑真实任务（2026-11-28）
+
+本节在动码前写出（§3）。属测试基础设施，不改产品代码路径。
+
+## 19. 问题与链路
+
+`MobileTaskBenchmarkTest` 要求 `app.repository.credential("bedrock-opus-smoke").length >= 20`，而凭据库
+（`data/Storage.kt:29` 的 `melo.credentials` SharedPreferences + `melo.android.credentials.v1` 这个 Android
+Keystore alias）是**加密**的，所以 adb 写不进去，只能由 app 自己写。
+
+凭据也不允许出现在源码、命令参数、输出或 fixture 里（本仓既有纪律，见
+`docs/android-browser-cache-evaluation-20261027.md` §Method）。因此唯一干净的通道是"推文件 → app 内部读文件
+→ 写 Keystore → 删文件"：
+
+```
+adb push <本机 key 文件> /data/local/tmp/melo-bench.key
+  → BenchCredentialSetup（androidTest，新增）
+      读 /data/local/tmp/melo-bench.key
+      文件格式是 "<key 名>:<key>"，只取冒号后那段（真正的 Bedrock key 以 ABSK 开头）
+      → repository.saveCredential("bedrock-opus-smoke", key)
+          → Storage.CredentialVault.set → Keystore 加密 → melo.credentials
+adb shell rm /data/local/tmp/melo-bench.key
+adb emu avd snapshot save bench      # 凭据进快照，以后恢复即有
+```
+
+`BenchCredentialSetup` 用 `assumeTrue(file.exists())` 守卫，所以在没有推 key 的机器（含 CI）上自动跳过，
+不会变成一个必然失败的测试。
+
+同时把 benchmark 的模型改成**可配、默认 Sonnet 5.5**（`args.getString("model") ?: "us.anthropic.claude-sonnet-5-5"`）。
+原来写死 `us.anthropic.claude-opus-5-5`；用户要求用便宜模型。连接 id 仍是 `bedrock-opus-smoke`（历史遗留，
+只是个标识，改它会牵动已存凭据），但 `name` 字段改成带实际 model，免得报告里误导。
+
+**已验证的外部事实**（`/tmp/bedrock-probe3.sh`，只打印状态码）：该 key 对
+`bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages` 在 `x-api-key` 与
+`Authorization: Bearer` 两种头下都返回 200，`us.anthropic.claude-sonnet-5-5` /
+`global.anthropic.claude-sonnet-5-5` / `us.anthropic.claude-opus-5-5` 三个 model id 都可用。
+Melo 的 `network/ModelClient.kt:71` 对 `protocol == "anthropic"` 发 `x-api-key`，**因此模型客户端不需要改**。
+
+## 20. 审计边界与停止条件
+
+- **(a) 共享状态**：`BenchCredentialSetup` 写 `melo.credentials` 里一个条目。它与产品代码共享同一个 vault，
+  所以必须只写 benchmark 专用的 id，不得碰其它条目。`saveCredential` 是按 id 覆盖，不清空其它项。
+- **(b) 异常**：`assumeTrue` 跳过而不是失败；key 过短时 `check` 失败并停，不写入半截凭据。
+- **(c) 契约**：不改任何 `shared/protocol`、工具 schema 或 trace 事件。`MobileTaskBenchmarkTest` 的报告
+  JSON 多一个 `model` 字段（host 侧目前无消费者，见 §14 的已知缺口）。
+- **停止条件**：到 `repository.saveCredential` 为止——vault 的加密与持久化由 `Storage.kt` 既有实现负责，
+  本步不改它。不进入 `ModelClient`，因为认证头已由上面的外部探测确认可用。
+- **密钥纪律**：key 不写进源码、不进 gradle 参数、不进 trace、不进任何 commit。设备上的临时文件用完即删。
+  本文与 commit message 只记录"格式是 name:key，真正的 key 以 ABSK 开头"这类结构事实。
+
+## 21. 第一个真实读数（2026-11-28 03:45）
+
+`case=settings_search entry=device`，Sonnet 5.5，真实 Bedrock 调用，模拟器 `Melo_Benchmark_36`。
+两次尝试都 `achieved` 且 `visibleGoalVerified=true`，wall 14,716 ms 与 11,368 ms，模型调用 5 次与 4 次。
+
+`device.settle` 分布：
+
+```
+{no_change: 4, quiet: 1, stable: 1}
+
+action        how          ms   samples  sawBusy  sawTruncated
+intent        no_change   604        0    false    false
+tap           no_change   619        0    false    false
+type_text     quiet       638        1    false    false
+intent        no_change   601        0    false    false
+tap           no_change   611        0    false    false
+type_text     stable      388        2    false    false
+
+n=6  min=388  median=611  max=638  total=3,461 ms
+固定 delay(650) 同样 6 步 = 3,900 ms   →  省 439 ms
+```
+
+### 这些数字说明什么
+
+1. **收益远小于预期**。6 步省 439 ms，而任务总耗时 11–15 秒，settle 占不到 4 %。这与 Melo 自己
+   11-14 的结论一致（"一步里宿主占约 1 秒，其余 4 至 6 秒在等模型"），但本次移植前没有人量过这 1 秒里
+   settle 占多少。现在知道了：很少。
+
+2. **`no_change` 占 4/6，是本次最重要的发现**。`intent` 与 `tap` 之后 600 ms 内**没有任何计数事件**，
+   可是这两个动作显然生效了（任务成功）。原因在 `onAccessibilityEvent` 的过滤：
+
+   ```kotlin
+   if (event?.windowId == windowId && event.eventType in setOf(...))
+   ```
+
+   只认**当前被观察窗口**的事件。`intent` 打开新 App、`tap` 触发页面跳转时，新窗口的 id 不等于
+   `windowId`，事件被丢弃 → 看起来"什么都没发生" → 等满 `firstEventMs` 才退出。
+   **所以 settle 在最常见的两类动作上几乎没起作用，只是把 650 换成了 600。**
+
+3. **`stable` 那次是采样端真正起效**：388 ms，2 次采样，比 650 省 262 ms。机制本身是对的。
+
+4. **`sawBusy` / `sawTruncated` 全 false**：读树没失败过，也没遇到加载指示。那两条保护在这个任务上没被
+   触发，也没造成额外开销（`no_change` 的 `samples=0` 说明没有事件时根本不采样）。
+
+### 由此得出的下一步（优先级已改）
+
+修 `windowId` 过滤的收益（4/6 的动作从 600 ms 降到可能 150–300 ms，对 11 秒任务约 10 %）**大于**继续调
+`capMs`。但它要动 `generation` 的语义，而 `generation` 同时服务 `stale_screen` 判定——正是前两步刻意没碰
+的地方。现在有数据支撑，值得单独一轮。
+
+更重要的是：既然 settle 只占 4 %，**Speculation（提前起算）与 Reasoning 回传才是大头**，它们直接作用于
+那 4–6 秒的模型往返。本次评测的首要价值就是纠正了这个优先级。
+
+## 22. 跑一次评测的实际步骤（四个坑都在这里）
+
+```bash
+# 1. 启动模拟器（必须放在常驻 shell 里，见 §14 坑 2）
+# 2. 装两个 APK，并且之后不要用 gradle 的 connectedAndroidTest
+adb install -r -g app/build/outputs/apk/debug/app-debug.apk
+adb install -r    app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+# 3. 写入凭据与连接
+adb shell mkdir -p /sdcard/Android/data/com.melo.android/files
+adb push <key 文件> /sdcard/Android/data/com.melo.android/files/melo-bench.key
+adb shell am instrument -w -e class com.melo.android.BenchCredentialSetup \
+  -e benchCredential true com.melo.android.test/androidx.test.runner.AndroidJUnitRunner
+adb shell rm /sdcard/Android/data/com.melo.android/files/melo-bench.key
+# 4. 清空无障碍设置，让 benchmark 自己启用
+adb shell settings delete secure enabled_accessibility_services
+adb shell settings put secure accessibility_enabled 0
+# 5. 跑
+adb shell am instrument -w -e class com.melo.android.MobileTaskBenchmarkTest \
+  -e mobileBenchmark true -e case settings_search -e entry device \
+  com.melo.android.test/androidx.test.runner.AndroidJUnitRunner
+# 6. 读报告与 trace（glob 在 run-as 的 sh 里不展开，要逐个目录 cat）
+adb shell run-as com.melo.android cat /data/data/com.melo.android/files/mobile-benchmark-<case>-<entry>.json
+```
+
+四个必须知道的坑：
+
+1. **AGP 的 `connectedAndroidTest` 跑完会卸载两个 APK**，凭据随 app 数据一起消失，所以一次运行存的凭据
+   下一次读不到。必须用 `am instrument`。（这正是 OpenPhoneUse 的 `bench/run.py` 全程用 adb 的原因。）
+2. **`/data/local/tmp` 属于 shell 用户，app 进程读不到**。key 要推到 app 的外部私有目录
+   （`/sdcard/Android/data/<pkg>/files/`）。第一版推到 `/data/local/tmp` 导致 `assumeTrue` 静默跳过，
+   凭据根本没写入——这也是为什么 `BenchCredentialSetup` 现在用显式 opt-in 而不是静默 skip。
+3. **`saveConnection(conn, null)` 只能更新已存在的连接**：`Repository.connectionKey` 在
+   `settings.connections` 里找不到该 id 时直接返回 `""`，校验随即报"缺少本机 API 凭证"。所以 setup 必须
+   同时建连接。原来的模拟器上是有人在 app 里手工配过一次。
+4. **不要提前开无障碍**。benchmark 靠它自己那次 `settings put` 的**变化**触发系统 bind；若设置里已经有
+   该服务，写入是 no-op，什么都不会 bind，而 `am instrument` 刚把持有服务的进程 force-stop 了，于是它等
+   `DeviceAccess.service` 等满 15 秒。跑之前要 `settings delete`。
+   （另外：反复 force-stop 会让系统把服务标成 `Crashed services` 并把 `accessibility_enabled` 置 0，
+   此时要先清空设置再重新启用才能恢复。）
+
+### 浏览器类任务还跑不了
+
+`browser_*` 与 `local_search` 需要 host 上的静态页（8892/8893），由 `scripts/android.mjs` 启动；本次只跑了
+`settings_search`（不需要 host server）。`navigation_fixture` 需要 debug fixture Activity，未验证。
+
+
+
 
 
 
