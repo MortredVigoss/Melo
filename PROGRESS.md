@@ -1,3 +1,22 @@
+## 2026-11-28 — settle 接上采样端与动画检测（Claude Opus 5）
+
+用户质疑第一步不做 busy / 动画检测是不是偷懒。复查后确认两个理由一个错一个弱：`class_name` **本来就在**
+节点 JSON 里（第一步用 `cut -c1-120` 截断 grep 输出后误判），而且 busy 判定根本不需要经过 JSON——`sample`
+在 service 内部执行，可直接读 `AccessibilityNodeInfo`，不动 observe 输出也不动脚本指纹；动画 streak 只是
+约 12 行纯逻辑，`onAccessibilityEvent` 早就拿到了 (windowId, className, eventType)。真实原因是第一步把
+"小改动"的边界划在"不碰 service 内部"，正确的边界是"不碰对外契约"。纠正已写在专项文档 §6 顶部。
+新增三块纯逻辑：`DeviceScreenBusy`（只认 ≤20 字符的短标签；determinate 进度条带 range 不算加载；中文词表
+本次自补，OpenPhoneUse 只有韩英）、`DeviceScreenHash`（不含坐标；短标签数字归零，长文本数字照算）、
+`DeviceAnimationWatch`（同源事件在 250 ms 间隔内连续 800 ms 判为动画）。
+动画事件**不更新** `lastEventAt`，但 `generation` 照旧计数——改后者会动 `stale_screen` 判定，超出范围。
+**设计取舍**：最终不传 `baseline`（tooEarly 保护）。`observe()` 的哈希带 `MAX_EXPORTED` 截断与 `ScreenMask`
+掩码，与 `scanScreen` 不可比，两处同步必然 drift；单独再遍历一次约 140 ms，占预算五分之一。顶住缺口的是
+"只在有事件后才采样"和"内容在到达时两次采样必不同"，剩余边界要真机数据，形参已保留。
+**不变量**：`scanScreen` 的任何失败都转成 `truncated = true` 而不抛异常——settle 只是等待，不该把动作判成失败。
+检测：JVM 387/387（第一步后 364，新增 23）；`android.mjs check` 全绿（Lint/Debug/Release/R8）。
+`capMs` 仍为 650，未动。Emulator 与 Fold6 未执行，真实模型未调用；省多少毫秒、动画阈值与中文词表在真实 App
+上是否准确，**全部未实测**，只有机制推演。[链路、取舍与风险](docs/android-settle-port-20261128.md)
+
 ## 2026-11-28 — 动作后等待改为条件化 settle，参照 OpenPhoneUse（Claude Opus 5）
 
 用户要求"把 OpenPhoneUse 的经验提取过来，直接把 implementation 做完"。本条是第一块：动作后的等待。

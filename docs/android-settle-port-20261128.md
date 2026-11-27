@@ -103,12 +103,21 @@
 
 ## 6. 未覆盖清单与原因
 
-- **采样端（STABLE / busy）未接通**：`settleAfterAction` 暂不传 `sample`，所以只有事件驱动的三种结束。
+> **2026-11-28 第二步纠正**：下面第一条的理由是错的，已在第二步推翻，保留原文以便追溯。
+> `class_name` **本来就在**节点 JSON 里（`MeloAccessibilityService.kt:913`
+> `put("class_name", node.className?...)`）。第一步得出"没有这个字段"的结论，是因为用
+> `cut -c1-120` 截断了 grep 输出后基于截断内容下判断。更重要的是，busy 判定根本不需要经过 JSON：
+> `DeviceSettle` 的 `sample` 在 service 内部执行，可以直接读 `AccessibilityNodeInfo` 树，因此既不动
+> observe 的输出，也不动脚本缓存的节点指纹。原文把"模型看到的 JSON"和"service 内部能访问的节点树"
+> 混为一谈。第二步按正确理解实现，见 §10。
+
+- ~~**采样端（STABLE / busy）未接通**：`settleAfterAction` 暂不传 `sample`，所以只有事件驱动的三种结束。
   原因：`busy` 判定需要节点 JSON 里的 `class_name` 和 ProgressBar 的 range 标记，当前 observe 输出没有这两个
-  字段（已核对 `observe()` 的 `put(...)` 列表）。补字段会影响脚本缓存的节点指纹，属独立改动。
-- **动画检测未实现**：`animatedSince` 形参保留，实参恒 `false`。因此 `ANIMATED` 分支在生产路径上不可达，
-  动画页面走 `CAP`（650 ms，与改动前相同）。OpenPhoneUse 用 per-source streak 判定，需要按
-  (windowId, className, eventType) 跟踪，属独立改动。
+  字段（已核对 `observe()` 的 `put(...)` 列表）。补字段会影响脚本缓存的节点指纹，属独立改动。~~
+  （理由不成立，见上方纠正。）
+- ~~**动画检测未实现**：…OpenPhoneUse 用 per-source streak 判定，需要按 (windowId, className, eventType)
+  跟踪，属独立改动。~~ 理由很弱：`onAccessibilityEvent` 已经拿到这三个值，streak 判定是约 12 行纯逻辑。
+  真实原因是第一步把"小改动"的边界划在了"不碰 service 内部"，而正确的边界是"不碰对外契约"。第二步补上。
 - **Emulator / 真机未执行**：本机无 AVD 与 emulator image，`androidTest` 全部未跑。真实模型未调用。
   按 §5 记为"本平台未执行"，不计为通过。
 - **现有 `settle(1200, 350, 3000)` 未替换**：它在 `collect` 的翻页路径上，参数与语义不同，本次不动
@@ -143,3 +152,118 @@ JVM 基线对比：改动前 347 项全绿（同一 worktree，同一 SDK），�
    （`android sdk install`，包名用斜杠）。装 SDK 的文档若有，需要更新。
 3. `architecture/modules.json` 没有收录 `android/app/src/main/java/com/melo/android/device/`，所以
    `npm run scope` 对这次改动报"未归属功能"。手机 harness 的功能归属值得补登记。
+
+---
+
+# 第二步：接上采样端与动画检测（2026-11-28）
+
+用户质疑第一步不做 busy / 动画检测是不是偷懒。复查后确认：**第一步给的两个理由一个错、一个弱**（见 §6 顶部
+的纠正）。本步补上。本节按 §3 在动码前写出。
+
+## 10. 执行链路（第二步新增的节点标 ★）
+
+```
+onAccessibilityEvent(event)
+  ├─ generation++ ; lastEventAt = now                      （第一步）
+  └─ ★ animation.onEvent(event.windowId, event.className, event.eventType, now)
+          → 同一 (windowId, className, eventType) 持续 STREAK_GAP_MS 内不断触发超过
+            ANIMATION_STREAK_MS ⇒ 判为动画，记 lastAnimatedAt
+
+observe()
+  ├─ visit(root, …) 遍历节点树，建 JSON / outline            （已有）
+  └─ ★ 同一次遍历里累加稳定哈希 → observedScreenHash
+          每个节点的贡献来自纯函数 DeviceScreenHash.mix(seed, className, label, flags)
+
+动作执行完
+  → settleAfterAction()
+      → DeviceSettle.settle(
+            rule, clock, lastEvent, waitForChange = true,
+            ★ animatedSince = animation::animatingSince
+            ★ sample        = { deadline -> scanScreen(deadline) }
+            baseline        = 不传，理由见 §10.1
+        )
+          └─ ★ scanScreen(deadline)
+                → selectedWindow(null).root
+                → 遍历（深度/节点数上限同 observe；任何失败或超 deadline ⇒ truncated）
+                    每节点调纯函数：
+                      DeviceScreenBusy.looksLoading(className, text, description, rangeInfo != null)
+                      DeviceScreenHash.mix(seed, className, label, flags, actionable)
+                → DeviceScreenSample(hash, busy, truncated)
+```
+
+共享状态变化：
+
+| 状态 | 写 | 读 | 本步变化 |
+| --- | --- | --- | --- |
+| `animation` 的 streak map | `onAccessibilityEvent` | `settle` 的 `animatedSince` | **新增**（实例字段，容量上限 64，过期清理；`begin()` / `end()` 调 `reset()`） |
+| `lastEventAt` | `onAccessibilityEvent`，**但动画事件不再更新它** | `settle` | 语义收紧 |
+| `generation` | `onAccessibilityEvent`，动画事件照旧计数 | `requireFresh` 等 | **不变**（改它会动 `stale_screen` 判定，超出本步范围） |
+
+## 10.1 为什么最终不传 `baseline`
+
+链路设计阶段打算用 `observe()` 的哈希当 baseline。实现时发现不可行，记录结论：
+
+`observe()` 的遍历带着 `MAX_EXPORTED` 截断、`ScreenMask` 掩码和 secret 字段清空，它算出的哈希与
+`scanScreen()` 的不可比；要让两者可比就得在两处手工维护同一套规则，必然 drift。动作前单独再遍历一次是
+约 140 ms（11-14 实测"只读一屏约 0.14 秒原生"），占 650 ms 预算的五分之一，代价高于收益。
+
+顶住这个缺口的是两条已有性质：`DeviceSettle` **只在 UI 事件到达之后才采样**，所以"屏幕完全没变"走
+NO_CHANGE 分支、根本不进采样；而内容正在到达时连续两次采样会不同，这正是阻止 STABLE 的条件。剩下的边界
+（有事件、目标内容未到、且两次采样恰好相同）需要真机数据才能判断是否真实存在。`DeviceSettle` 的
+`baseline` 形参保留，加回来只是一行。
+
+## 11. 审计边界（第二步）
+
+- **(a) 共享状态**：三个新状态各只有一个写者和一个读者，已在上表列出。`observe()` 的遍历被改动（增加一个
+  累加器），因此 `visit()` 的所有提前 return 分支（`MAX_VISITED` / `MAX_EXPORTED` / `MAX_DEPTH` /
+  `!isVisibleToUser` / 密码字段 / 不相交 bounds）都要核对哈希是否仍然确定——同样输入必须同样输出。
+- **(b) 异常形态**：`scanScreen` 的所有失败（窗口不可读、节点被回收、超 deadline）必须转成
+  `truncated = true` 而不是抛异常，因为 settle 只是等待，不该把动作判成失败。这是本步的关键不变量。
+- **(c) 接口契约**：仍不改 observe 的 JSON 输出、工具 schema、`DeviceToolResult` 形状，故不进入另两端。
+
+## 12. 停止条件（第二步）
+
+- 到 `observe()` 的节点遍历为止：JSON 与 outline 的构造逻辑未改，由既有测试覆盖。
+- 不进入 `ScreenOutline` / `ScreenMask` / `DeviceTargetPolicy`：哈希只读 className 与 label，不改掩码与
+  敏感判定。
+- 不进入脚本缓存（`ScriptRecorder` / `VerifiedScriptPublisher`）：observe 的输出未变，节点指纹不变。
+  这一条是第一步搞错的地方，本步明确核对：哈希只存在 service 的内存字段里，不进任何序列化输出。
+- 不碰 `collect` 路径的 `settle(1200,350,3000)`。
+
+## 13. 结果与风险
+
+JVM 387/387 通过（第一步后是 364，本步新增 23：`DeviceScreenRestTest`）；`node scripts/android.mjs check`
+全绿（lintDebug、lintVitalRelease、assembleDebug、assembleRelease 含 R8、testDebugUnitTest）。
+
+`capMs` 仍保持 650，本步没有动。**提高 cap 不在范围内**：那需要真机证据证明"多等换来更准的读屏"值得，
+而这台机器没有 AVD。本步的产出是让 `STABLE`、busy 否决、`ANIMATED` 三条在生产路径上可达。
+
+五条结束分支现在的可达性：
+
+| 分支 | 何时 |
+| --- | --- |
+| `NO_CHANGE` | 600 ms 内没有任何计数事件 |
+| `QUIET` | 距最近一次计数事件 250 ms。动画页面也走这条——动画事件不更新 `lastEventAt` |
+| `STABLE` | 相隔 120 ms 的两次采样哈希相同 |
+| `ANIMATED` | 450 ms 之后，且既有真实活动（所以 QUIET 等不到）又有动画源 |
+| `CAP` | 650 ms。busy 页面、`truncated` 采样、以及一切兜不住的情况 |
+
+### 未覆盖与真实风险（无法本机验证）
+
+- **`ANIMATION_STREAK_MS = 800` / `STREAK_GAP_MS = 250`** 是 OpenPhoneUse 在物理机调出的阈值。若某个真实
+  App 在加载时也产生持续 800 ms、间隔小于 250 ms 的同源事件流，会被**误判为动画**，于是在 450 ms 早退并
+  读到未加载完的屏幕。误判被四重条件削弱（已过 `animatedCapMs` 且采样不 busy 且不 truncated 且不 tooEarly），
+  但 tooEarly 这一层本步没启用（§10.1），所以保护比 OpenPhoneUse 少一层。
+- **busy 的中文词表由本次自行补充**（`加载`/`載入`/`载入`/`请稍候`/`正在加载`/`正在载入` + 原有韩英）。
+  真实中文 App 可能只有一个转圈图标而没有文字，此时靠 `ProgressBar` / `ProgressIndicator` 的 className 加
+  `rangeInfo == null` 判定；该判定在 Compose 的各种进度指示器上是否都成立，未验证。
+- **省了多少毫秒没有实测**。"普通页面从 650 降到 300–400"是按机制推演，不是测量。
+- **Emulator 与 Fold6 均未执行**，真实模型未调用。`scanScreen` 的遍历在真实深树上的耗时未测，它发生在
+  settle 的预算内（超 deadline 置 truncated），但与 observe 自身的 140 ms 叠加后的总开销未量。
+- **`generation` 的语义未动**，所以动画页面仍会频繁触发 `stale_screen`（既有问题，见
+  `docs/android-dynamic-ad-freshness-20261026.md`），本步不改善也不恶化。
+
+这些风险的共同点是只能靠设备评测回答。因此在继续移植 ScreenJournal / Speculation / Reasoning 回传之前，
+建议先把任务级评测跑起来（见 `docs/android-browser-cache-evaluation-20261027.md` 已有的方法与
+`MobileTaskBenchmarkTest.kt` 已有的独立验收，缺的是任务集外置与结果聚合）。
+

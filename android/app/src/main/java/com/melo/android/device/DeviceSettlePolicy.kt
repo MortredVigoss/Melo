@@ -167,3 +167,177 @@ object DeviceSettle {
     /** "Still animating" = a continuously drawing source fired this recently. */
     const val ANIMATED_RECENT_MS = 300L
 }
+
+/**
+ * Whether a screen is still loading, judged one node at a time so the decision is testable without a device.
+ *
+ * Only a short label counts: "加载中" is a spinner's caption, while a chat message or an article that happens
+ * to mention loading is content. A determinate progress bar does not count either - it carries a range and can
+ * sit at 40 % for minutes (a download, a video's position), which is not the page being unready.
+ *
+ * Follows OpenPhoneUse's `screen/ScreenBusy.kt` (MIT, Copyright (c) 2026 joungminsung). Its Korean and English
+ * words are kept and the Chinese ones are added here; Melo's users are Chinese-first and the original list has
+ * none.
+ */
+object DeviceScreenBusy {
+    /** Progress indicator class names, matched on the simple name's suffix. */
+    private val BAR_SUFFIXES = listOf("ProgressBar", "ProgressIndicator")
+
+    /** Short captions that say the page is not ready. Lower-cased comparison. */
+    val LOADING_WORDS = listOf(
+        "加载", "載入", "载入", "请稍候", "請稍候", "正在载入", "正在加载",
+        "로딩", "불러오는 중", "loading", "please wait",
+    )
+
+    /** A loading caption is short; longer text is content that merely mentions it. */
+    const val MAX_LABEL = 20
+
+    /**
+     * [hasRange] is whether the node reports a value range (`AccessibilityNodeInfo.getRangeInfo() != null`).
+     * An indeterminate bar has none, and that is what "still working" looks like.
+     */
+    fun looksLoading(className: String?, text: String?, description: String?, hasRange: Boolean): Boolean {
+        val simple = className?.substringAfterLast('.').orEmpty()
+        if (BAR_SUFFIXES.any { simple.endsWith(it) }) return !hasRange
+        return listOfNotNull(text, description).any { raw ->
+            val t = raw.trim()
+            t.isNotEmpty() && t.length <= MAX_LABEL && LOADING_WORDS.any { t.contains(it, ignoreCase = true) }
+        }
+    }
+}
+
+/**
+ * A hash of what a screen shows, for deciding whether it changed between two reads. Deliberately not the text
+ * the model is shown:
+ *
+ * - no coordinates, so a sheet or marker that slid a few pixels is the same screen;
+ * - digits inside a *short* label count as 0, because a clock, a counter or "1.2 MB/s" ticks on its own;
+ * - nothing inside a map, video or camera surface, whose content moves by itself forever.
+ *
+ * Equal hashes mean "the same screen to act on", not byte-equal output. Follows the `stabilityHash` of
+ * OpenPhoneUse's `screen/TreeCompressor.kt` (MIT, Copyright (c) 2026 joungminsung).
+ */
+object DeviceScreenHash {
+    const val SEED = 17
+
+    /** Labels at most this long are treated as volatile, so their digits do not count. */
+    const val VOLATILE_LABEL = 16
+
+    private val DIGIT = Regex("[0-9]")
+    private val SURFACE_SUFFIXES = listOf("SurfaceView", "TextureView", "VideoView", "PlayerView")
+
+    /** A view that draws continuously: what is inside it is not part of the screen's identity. */
+    fun isSurface(className: String?): Boolean {
+        val c = className ?: return false
+        val simple = c.substringAfterLast('.')
+        return SURFACE_SUFFIXES.any { simple.endsWith(it) } || simple.contains("MapView") || c.contains(".maps.")
+    }
+
+    /** A short label with its digits zeroed; longer text is kept as it is. */
+    fun stableLabel(raw: String): String {
+        val t = raw.replace(Regex("\\s+"), " ").trim()
+        return if (t.length <= VOLATILE_LABEL) DIGIT.replace(t, "0") else t
+    }
+
+    /** Packs the flags that change what an element *is*, not where it sits. */
+    fun flags(
+        clickable: Boolean = false, editable: Boolean = false, scrollable: Boolean = false,
+        checked: Boolean = false, enabled: Boolean = true, focused: Boolean = false,
+        selected: Boolean = false, moreBefore: Boolean = false, moreAfter: Boolean = false,
+    ): Int {
+        var f = 0
+        if (clickable) f = f or 1
+        if (editable) f = f or 2
+        if (scrollable) f = f or 4
+        if (checked) f = f or 8
+        if (!enabled) f = f or 16
+        if (focused) f = f or 32
+        if (selected) f = f or 64
+        if (moreBefore) f = f or 128
+        if (moreAfter) f = f or 256
+        return f
+    }
+
+    /** One node's contribution. Nodes with neither a label nor an action do not change the screen's identity. */
+    fun mix(seed: Int, className: String?, label: String?, flags: Int, actionable: Boolean): Int {
+        if (label.isNullOrBlank() && !actionable) return seed
+        var h = seed
+        h = 31 * h + (className?.substringAfterLast('.')?.hashCode() ?: 0)
+        h = 31 * h + (label?.let { stableLabel(it) }?.hashCode() ?: 0)
+        h = 31 * h + flags
+        return h
+    }
+
+    /** The screen-level start: the app and whether the keyboard is up. */
+    fun start(packageName: String?, keyboardVisible: Boolean): Int {
+        var h = SEED
+        h = 31 * h + (packageName?.hashCode() ?: 0)
+        h = 31 * h + if (keyboardVisible) 1 else 0
+        return h
+    }
+}
+
+/**
+ * Tells a page that is animating from a page that is loading.
+ *
+ * A map camera, a player's clock or a rotating banner fires content-change events forever, so waiting for
+ * silence would burn the whole cap on every step of those apps. A source that has fired without a gap longer
+ * than [gapMs] for at least [streakMs] is judged to be animating, and its events stop counting as "something
+ * is still happening".
+ *
+ * Follows the streak logic of OpenPhoneUse's `service/IdleWaiter.kt` (MIT, Copyright (c) 2026 joungminsung).
+ * Thresholds are its values; they were tuned on a physical device and are not verified on Melo's targets.
+ */
+class DeviceAnimationWatch(
+    private val gapMs: Long = STREAK_GAP_MS,
+    private val streakMs: Long = ANIMATION_STREAK_MS,
+    private val maxSources: Int = MAX_SOURCES,
+) {
+    private class Streak(val start: Long, var last: Long)
+
+    private val streaks = HashMap<Triple<Int, String?, Int>, Streak>()
+
+    @Volatile
+    private var lastAnimated = Long.MIN_VALUE
+
+    /**
+     * Records an event from one source and returns whether that source now looks like an animation. The caller
+     * uses the answer to decide whether the event should count as activity.
+     */
+    fun onEvent(windowId: Int, className: String?, eventType: Int, now: Long): Boolean {
+        val animating = synchronized(streaks) {
+            val key = Triple(windowId, className, eventType)
+            val s = streaks[key]
+            if (s == null || now - s.last > gapMs) {
+                if (streaks.size >= maxSources) streaks.entries.removeAll { now - it.value.last > gapMs }
+                streaks[key] = Streak(now, now)
+                false
+            } else {
+                s.last = now
+                now - s.start >= streakMs
+            }
+        }
+        if (animating) lastAnimated = now
+        return animating
+    }
+
+    /** Whether an animating source fired at or after [since]. */
+    fun animatingSince(since: Long): Boolean = lastAnimated.let { it != Long.MIN_VALUE && it >= since }
+
+    /** Forgotten between runs: a new task must not inherit the last one's animation state. */
+    fun reset() {
+        synchronized(streaks) { streaks.clear() }
+        lastAnimated = Long.MIN_VALUE
+    }
+
+    companion object {
+        /** A source that fires with gaps of at most this long is one continuous stream. */
+        const val STREAK_GAP_MS = 250L
+
+        /** That stream counts as an animation once it has lasted this long. */
+        const val ANIMATION_STREAK_MS = 800L
+
+        const val MAX_SOURCES = 64
+    }
+}
+

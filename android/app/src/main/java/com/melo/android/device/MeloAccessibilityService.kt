@@ -53,6 +53,9 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private var lastEventAt = Long.MIN_VALUE
 
     private val settleRule = DeviceSettleRule()
+
+    /** Tells a page that animates for ever from one that is still loading; fed by onAccessibilityEvent. */
+    private val animation = DeviceAnimationWatch()
     private var screenId = ""
     private var observedGeneration = -1L
     private var observedAt = 0L
@@ -119,7 +122,11 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         // Window identity and bounds are independently checked immediately before acting.
         if (event?.windowId == windowId && event.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
             generation++
-            lastEventAt = SystemClock.elapsedRealtime()
+            val now = SystemClock.elapsedRealtime()
+            // A source that has been firing without a break is animating (a map camera, a player's clock, a
+            // rotating banner), not loading. Its events must not hold the settle wait open for ever, so they
+            // do not count as activity. `generation` still counts them, so stale-screen detection is unchanged.
+            if (!animation.onEvent(event.windowId, event.className?.toString(), event.eventType, now)) lastEventAt = now
         }
     }
     override fun onInterrupt() { (application as MeloApplication).deviceAgent.cancel(); end() }
@@ -194,10 +201,10 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         selectedDisplay = displayId; this@MeloAccessibilityService.screenshots = screenshots
         val displayContext = createDisplayContext(display)
         board = PhoneOverlay(displayContext, displayContext.getSystemService(WindowManager::class.java)) { (application as MeloApplication).deviceAgent.cancel() }.also { it.show() }
-        sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; outlinePackage = ""; outlineKeys = null; authorized = true; mediaState.clear(); runCatching { mediaState.select(identity(activeWindow()).packageName) }; invalidateObservation()
+        sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; outlinePackage = ""; outlineKeys = null; authorized = true; mediaState.clear(); runCatching { mediaState.select(identity(activeWindow()).packageName) }; invalidateObservation(); animation.reset(); lastEventAt = Long.MIN_VALUE
     }
     override fun end() {
-        authorized = false; mediaState.clear(); sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; outlinePackage = ""; outlineKeys = null; invalidateObservation()
+        authorized = false; mediaState.clear(); sessionApps = null; lastLaunchTarget = ""; lastMediaUrl = ""; outlinePackage = ""; outlineKeys = null; invalidateObservation(); animation.reset(); lastEventAt = Long.MIN_VALUE
         board?.close(); board = null
     }
     override fun configureScreenshots(enabled: Boolean) { checkSession(); screenshots = enabled; invalidateObservation() }
@@ -409,19 +416,80 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         return ways.joinToString("/")
     }
     /**
+     * One screen sample for [DeviceSettle]: the stability hash of what is on screen and whether the page still
+     * shows a loading indicator, from a fresh read of the node tree.
+     *
+     * Every failure becomes `truncated = true` rather than an exception. A settle is only a wait; if the tree
+     * cannot be read it must fall back to waiting, never turn the action into a failure. `truncated` samples
+     * are not trusted by [DeviceSettle], so the wait then runs to the cap exactly as it did before.
+     */
+    private fun scanScreen(deadline: Long): DeviceScreenSample {
+        var hash = 0
+        var busy = false
+        var truncated = false
+        try {
+            val window = selectedWindow(null)
+            val root = window.root ?: return DeviceScreenSample(0, busy = false, truncated = true)
+            val frame = Rect().also(window::getBoundsInScreen)
+            hash = DeviceScreenHash.start(root.packageName?.toString(), keyboardShown)
+            var visited = 0
+            fun visit(node: AccessibilityNodeInfo, depth: Int) {
+                if (SystemClock.elapsedRealtime() >= deadline) { truncated = true; return }
+                if (++visited > MAX_VISITED || depth > MAX_DEPTH || !node.isVisibleToUser) return
+                val rect = Rect().also(node::getBoundsInScreen)
+                if (!Rect.intersects(frame, rect)) return
+                val text = node.text?.toString()
+                val description = node.contentDescription?.toString()
+                val cls = node.className?.toString()
+                if (!busy && DeviceScreenBusy.looksLoading(cls, text, description, node.rangeInfo != null)) busy = true
+                val actionable = node.isClickable || node.isEditable || node.isScrollable || node.isCheckable
+                hash = DeviceScreenHash.mix(
+                    hash, cls, text?.ifBlank { null } ?: description,
+                    DeviceScreenHash.flags(
+                        clickable = node.isClickable, editable = node.isEditable, scrollable = node.isScrollable,
+                        checked = node.isChecked, enabled = node.isEnabled, focused = node.isFocused,
+                        selected = node.isSelected,
+                    ),
+                    actionable,
+                )
+                for (i in 0 until minOf(node.childCount, 200)) {
+                    if (visited >= MAX_VISITED || truncated) break
+                    val child = node.getChild(i) ?: continue
+                    try { visit(child, depth + 1) } finally { @Suppress("DEPRECATION") child.recycle() }
+                }
+            }
+            visit(root, 0)
+        } catch (_: Throwable) {
+            // A node recycled under us, a window that went away, a dead system service: all mean "no evidence".
+            truncated = true
+        }
+        return DeviceScreenSample(hash, busy, truncated)
+    }
+
+    /**
      * The wait after an action. Until 2026-11 this was an unconditional `delay(650)`: too long for a screen
      * that is already done, and no help at all for one still fetching content. It now ends as soon as the UI
      * says it has settled, and never later than the 650 ms it replaces (see [DeviceSettleRule]).
      *
-     * No screen sampler is passed yet, so the decision is event-driven only (NO_CHANGE / QUIET / CAP). The
-     * sampled ends (STABLE, and refusing to read a screen that still shows a spinner) need `class_name` and a
-     * range flag in the node JSON, which the observation does not carry yet.
+     * `baseline` is deliberately not passed. It would let [DeviceSettle] refuse an early STABLE on a screen
+     * that still looks exactly like the one the action was aimed at, but computing it is not cheap here:
+     * `observe()`'s own walk applies `MAX_EXPORTED`, [ScreenMask] and the secret-field blanking, so its hash
+     * would not be comparable with [scanScreen]'s, and reproducing those rules in both places is a drift
+     * waiting to happen. Walking the tree again before every action costs about 140 ms (11-14 measurement:
+     * "only reading one screen, about 0.14 s native"), which is a fifth of the whole budget.
+     *
+     * What covers the gap meanwhile: [DeviceSettle] only samples once a UI event has arrived, so a screen
+     * that has not changed at all takes the NO_CHANGE path instead, and content that is still arriving makes
+     * consecutive samples differ, which is exactly what stops STABLE. Add a baseline when a device benchmark
+     * shows the remaining case is real.
      */
     private suspend fun settleAfterAction(): DeviceSettled = DeviceSettle.settle(
         rule = settleRule,
         clock = SystemClock::elapsedRealtime,
         lastEvent = { lastEventAt.takeIf { it != Long.MIN_VALUE } },
         waitForChange = true,
+        animatedSince = animation::animatingSince,
+        sample = { deadline -> scanScreen(deadline) },
         pause = { delay(it) },
     )
 
