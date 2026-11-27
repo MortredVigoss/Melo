@@ -1,6 +1,7 @@
 import { readFile, cp, rm, readdir, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { assessComparisons, beginAttempt, comparison, isolatedFileDriver, iterationPlan, toolchainPath, trialPlan, withIterationBudget } from './iteration.js';
+import { releasesFor } from './nativeRelease.js';
 import { createSimulatorHost } from './simulator.js';
 import { randomUUID } from 'node:crypto';
 import { createJobStore, atomicJSON } from './store.js';
@@ -65,7 +66,8 @@ export function createDevelopmentService({ home, env, implement, review, publish
     store, git, read: store.read, simulator,
     async progress(id) {
       const job = await store.read(id);
-      return { id, goal: job.goal, status: job.status, baseSha: job.baseSha, headSha: job.headSha, updatedAt: job.updatedAt,
+      const releases = (await releasesFor(home,id)).map(({ target, phase, updatedAt }) => ({ target,phase,updatedAt }));
+      return { id, releases, goal: job.goal, status: job.status, baseSha: job.baseSha, headSha: job.headSha, updatedAt: job.updatedAt,
         current: job.activity?.at(-1), activeCommand: job.activeRun?.argv?.[0], verified: job.tests?.filter(t => t.status === 'passed').length || 0,
         expected: requiredCommands(job)?.length, failure: job.error, generation: job.iteration?.generation, attempts: job.iteration?.attempts?.length,
         tokens: job.iteration?.charged, trials: job.iteration?.trials, screen: job.simulator?.screenshot, assertion: job.simulator?.assertion };

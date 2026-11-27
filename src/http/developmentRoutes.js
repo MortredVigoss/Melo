@@ -1,5 +1,6 @@
 import { createRouteRegistry } from './routeRegistry.js';
 import { readJsonBody, sendJson } from './transport.js';
+import { releaseAction, releasesFor, releaseDevices } from '../development/nativeRelease.js';
 import { filePilot } from '../development/filePilot.js';
 import { developmentRuntime } from '../development/runtime.js';
 
@@ -24,6 +25,9 @@ export function createDevelopmentRoutes({ home, env, service = developmentRuntim
     { method: 'POST', path: '/api/development/create', auth: 'local-write', handler: action(async input => { await service.prepare(input); return service.create(input); }) },
     { method: 'GET', path: '/api/development/file-pilot', auth: 'local-read', handler: action(() => filePilot) },
     { method: 'GET', path: '/api/development/capabilities', auth: 'local-read', handler: action(() => service.simulator.inventory()) },
+    { method: 'GET', path: '/api/development/release-devices', auth: 'local-read', handler: action(async () => ({ devices: await releaseDevices() })) },
+    { method: 'GET', path: '/api/development/releases', auth: 'local-read', handler: action(async ({ id }) => ({ releases: await releasesFor(home,id) })) },
+    { method: 'POST', path: '/api/development/release', auth: 'local-write', handler: action(input => releaseAction({ service,home,env },input)) },
     { method: 'GET', path: '/api/development/progress', auth: 'local-read', handler: action(({ id }) => service.progress(id)) },
     { method: 'GET', path: '/api/development/screenshot', auth: 'local-read', handler: action(({ id, hash }) => service.simulator.screenshot(id, hash)) },
     { method: 'POST', path: '/api/development/device-hub', auth: 'local-write', handler: action(() => service.simulator.deviceHub()) },

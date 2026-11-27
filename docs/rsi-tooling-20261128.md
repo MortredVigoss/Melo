@@ -30,7 +30,7 @@
 
 本次只登记了本机工具与运行时。Xcode 有 iOS 26.4 和 27.0 及 Device Hub。原 Docker 镜像无锁文件标签，已用仓库脚本重建 `melo-development:local`，镜像 ID 前缀 `58fa970f8f9c`，与当前依赖锁摘要 `933dea93…` 相符。构建日志在本机 `/tmp/melo-rsi-development-image-20261128.log`。Homebrew 安装 AXe 因系统 CLT 版本未完成。改用上游 v2.2.0 同一份发行包，核对 SHA-256，按上游配方签名到当前用户的 `~/Library/Application Support/Melo/DevelopmentTools/AXe-v2.2.0`，已读取 CLI 参数说明。其他 Mac 可运行 `sh scripts/install-development-axe.sh`。[AXe 项目与命令说明](https://github.com/cameroncooke/AXe)
 
-候选构建机需要 Xcode、iOS Simulator runtime、AXe，以及一个没有个人账号或发布凭据的临时 macOS 环境。运行 Melo 的 Mac 通过已固定主机密钥的 SSH 别名访问它，在服务启动环境中设置 `MELO_DEVELOPMENT_MAC_WORKER` 为该别名。在专用构建用户的主目录建立 `.melo-disposable-worker` 标记；使用隔离网络与专用账号，任务批次结束后恢复干净的 VM 快照。控制器拒绝在当前日常 Mac 的同一个系统启动实例上构建不受信任候选。本机本轮未配置该构建机。
+候选构建机需要 Xcode、iOS Simulator runtime、AXe，以及一个没有个人账号或发布凭据的临时 macOS 环境。运行 Melo 的 Mac 通过已固定主机密钥的 SSH 别名访问它，在服务启动环境中设置 `MELO_DEVELOPMENT_MAC_WORKER` 为该别名。在专用构建用户的主目录建立 `.melo-disposable-worker` 标记；使用隔离网络与专用账号，任务批次结束后恢复干净的 VM 快照。控制器拒绝在当前日常 Mac 的同一个系统启动实例上构建不受信任候选。此处记载首轮实现；后续已按用户选择登记同机 Xcode 沙箱，见[原生发布与恢复](rsi-native-release.md)。
 
 ### 本轮检查边界
 

@@ -1,3 +1,4 @@
+import { nativeBuilderConfig } from './nativeRelease.js';
 import { createReadStream } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -11,13 +12,14 @@ const workerFile = new URL('./simulator-worker.py', import.meta.url);
 export const simulatorActions = ['prepare', 'status', 'inspect', 'tap', 'swipe', 'type', 'assert', 'screenshot', 'close'];
 const safeHost = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value);
 export function createSimulatorHost({ env, store, git }) {
-  const host = env.MELO_DEVELOPMENT_MAC_WORKER;
+  const hostName = async () => env.MELO_DEVELOPMENT_MAC_WORKER || (await nativeBuilderConfig())?.worker;
   const referenceApp = env.MELO_DEVELOPMENT_REFERENCE_APP || defaultReference;
   const hostEnv = { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: env.HOME, ...(env.DEVELOPER_DIR ? { DEVELOPER_DIR: env.DEVELOPER_DIR } : {}) };
   const nativeDir = id => join(store.directory(id), 'native');
   return {
     async inventory() {
-      const report = { referenceApp: await access(referenceApp).then(() => referenceApp, () => null), local: process.platform === 'darwin', candidateBuild: safeHost(host), workerConfigured: safeHost(host),
+      const host = await hostName();
+      const report = { referenceApp: await access(referenceApp).then(() => referenceApp, () => null), local: process.platform === 'darwin', candidateBuild: safeHost(host), workerConfigured: safeHost(host), workerLocal: host === 'local-sandbox',
         fileOperations: ['list', 'read', 'edit', 'write', 'delete'], isolatedCommand: 'Docker', actions: simulatorActions, runtimes: [], controls: false };
       const imageRunner = createContainerRunner({ env, directory: store.root });
       try {
@@ -54,6 +56,7 @@ export function createSimulatorHost({ env, store, git }) {
       throw new Error('The selected Xcode installation has no Device Hub or Simulator application');
     },
     async bind(id, options) {
+      const host = await hostName();
       if (!options || options.mode === 'off') return null;
       if (options.mode === 'worker' && safeHost(host)) return { mode: 'worker', host };
       const reference = options.app || referenceApp;
@@ -76,6 +79,7 @@ export function createSimulatorHost({ env, store, git }) {
     },
     async invoke(job, args, signal, onPhase) {
       if (!job.simulator || !simulatorActions.includes(args.action)) throw new Error('Simulator action is unavailable for this job');
+      const host = await hostName();
       const remote = job.simulator.mode === 'worker', dir = nativeDir(job.id);
       if (remote && (!safeHost(host) || job.simulator.host !== host)) throw new Error('The configured isolated Mac worker has changed');
       if (!remote && process.platform !== 'darwin') throw new Error('Local simulator requires macOS');
@@ -91,7 +95,7 @@ export function createSimulatorHost({ env, store, git }) {
           if ((await stat(archive)).size > 96 * 1024 * 1024) throw new Error('iOS archive exceeds the worker limit');
         }
         const controllerBoot = remote && process.platform === 'darwin' ? requireSuccess(await command('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { env: hostEnv })) : null;
-        const request = { controllerBoot, job: job.id, mode: job.simulator.mode, root: dir, app: join(dir, 'reference.app'), action: args.action, selector: args.selector, text: args.text, points: args.points };
+        const request = { localBuild: remote && host === 'local-sandbox', controllerBoot, job: job.id, mode: job.simulator.mode, root: dir, app: join(dir, 'reference.app'), action: args.action, selector: args.selector, text: args.text, points: args.points };
         if (JSON.stringify(request).length > 16000) throw new Error('Simulator input is too long');
         const input = Readable.from((async function* () {
           yield Buffer.from(JSON.stringify(request) + '\n');
@@ -110,9 +114,11 @@ export function createSimulatorHost({ env, store, git }) {
         const options = { input, env: hostEnv, signal, onData, timeoutMs: upload ? 1050000 : args.action === 'prepare' ? 400000 : 100000, maxBytes: 5 * 1024 * 1024 };
         const source = await readFile(workerFile);
         // Only controller-owned Python appears in the remote command. Job inputs travel on stdin.
-        const result = remote ? await command('/usr/bin/ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=10', '-oForwardAgent=no', '-oForwardX11=no', '-oClearAllForwardings=yes', '-oControlMaster=no', '-oControlPath=none', host,
+        const localWorker = remote && host === 'local-sandbox';
+        const result = localWorker ? await command('/usr/bin/python3', ['-IB', fileURLToPath(workerFile)], options)
+          : remote ? await command('/usr/bin/ssh', ['-T', '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=10', '-oForwardAgent=no', '-oForwardX11=no', '-oClearAllForwardings=yes', '-oControlMaster=no', '-oControlPath=none', host,
           `/usr/bin/python3 -I -c "import base64;exec(base64.b64decode('${source.toString('base64')}'))"`], options)
-          : await command('/usr/bin/python3', ['-I', '-c', source.toString('utf8')], options);
+          : await command('/usr/bin/python3', ['-IB', '-c', source.toString('utf8')], options);
         await updates;
         const payload = requireSuccess(result).split('\n').filter(line => !phase.test(line.trim())).join('\n');
         const response = JSON.parse(payload);

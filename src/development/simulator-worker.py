@@ -45,7 +45,7 @@ def assert_text(value, limit=256):
         raise ValueError("Invalid control selector or text")
     return value
 
-def build(root):
+def build(root, local_build=False):
     # This path is reachable only in the designated disposable macOS builder.
     src = Path(tempfile.mkdtemp(prefix="source-", dir=root))
     try:
@@ -73,10 +73,35 @@ def build(root):
         # Build from scratch: a previous product must never satisfy a failed build.
         shutil.rmtree(products, ignore_errors=True)
         phase("compiling")
-        run("/usr/bin/xcrun", "xcodebuild", "-project", str(src / "ios/Melo.xcodeproj"),
+        args = ["/usr/bin/xcrun", "xcodebuild", "-project", str(src / "ios/Melo.xcodeproj"),
             "-target", "Melo", "-configuration", "Debug", "-sdk", "iphonesimulator",
             "SYMROOT=" + str(products), "OBJROOT=" + str(src / "obj"),
-            "CODE_SIGNING_ALLOWED=NO", "build", timeout=720)
+            "CODE_SIGNING_ALLOWED=NO", "build"]
+        if local_build:
+            sys.path.insert(0,str(Path(__file__).resolve().parent/'release'))
+            from local_build import command, CONFIG, read
+            config = read(CONFIG)
+            # Only this candidate build directory is writable. Keep the pool lease outside it.
+            build_root = src
+            products = src/"products"
+            args = [("SYMROOT="+str(products)) if arg.startswith("SYMROOT=") else arg for arg in args]
+            argv,env = command(build_root,config["seed"],config["developer"],args,Path(__file__))
+            from build import sandbox_run
+            sandbox_run(argv,env,src,subprocess.DEVNULL,sys.stderr,timeout=720)
+            # Move the product outside the temporary source only after the child exits.
+            preserved = root/"products"
+            require_app = products/"Debug-iphonesimulator"/"Melo.app"
+            if require_app.is_symlink() or require_app.resolve() != require_app or not require_app.is_dir():
+                raise ValueError("Invalid simulator build product")
+            for parent, dirs, files in os.walk(require_app):
+                for name in dirs + files:
+                    item = Path(parent)/name
+                    if item.is_symlink() and require_app not in item.resolve(strict=True).parents:
+                        raise ValueError("Simulator bundle links outside its build product")
+            products.rename(preserved)
+            products = preserved
+        else:
+            run(*args, timeout=720)
         return products / "Debug-iphonesimulator" / "Melo.app"
     finally:
         shutil.rmtree(src)
@@ -88,7 +113,7 @@ def perform(req):
     root = Path(req["root"]) if req["mode"] == "local" else Path.home() / "Library/Caches/MeloDevelopment" / job
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     action = req["action"]
-    if req["mode"] == "worker":
+    if req["mode"] == "worker" and not req.get("localBuild"):
         if req.get("controllerBoot") and run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid") == req["controllerBoot"]:
             raise ValueError("Candidate builds require a separate macOS VM or build Mac")
         if platform.system() != "Darwin" or not (Path.home() / ".melo-disposable-worker").is_file():
@@ -129,7 +154,7 @@ def perform(req):
                 owner.unlink()
         return {"state": "closed"}
     if action == "prepare":
-        app = build(root) if req["mode"] == "worker" else Path(req["app"])
+        app = build(root, req.get("localBuild", False)) if req["mode"] == "worker" else Path(req["app"])
         with (app / "Info.plist").open("rb") as file:
             plist = plistlib.load(file)
         if plist.get("DTPlatformName") != "iphonesimulator" and "iPhoneSimulator" not in plist.get("CFBundleSupportedPlatforms", []):

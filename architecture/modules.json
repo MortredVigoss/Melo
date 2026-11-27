@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 669,
-      "edges": 2225,
+      "modules": 670,
+      "edges": 2232,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 185,
+    "routes": 188,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -2229,7 +2229,7 @@
         "agents": 6,
         "chat": 4,
         "desktop-shell": 1,
-        "development": 3,
+        "development": 4,
         "memory": 5,
         "platform": 6,
         "projects": 2,
@@ -4807,7 +4807,7 @@
       ],
       "modules": {
         "desktop-ui": 1,
-        "src": 14
+        "src": 15
       },
       "entryModules": [
         {
@@ -4818,6 +4818,12 @@
         },
         {
           "module": "src/development/checkpoint.js",
+          "importedBy": [
+            "sync"
+          ]
+        },
+        {
+          "module": "src/development/nativeRelease.js",
           "importedBy": [
             "sync"
           ]
@@ -4857,7 +4863,7 @@
       "usedBy": {
         "desktop-shell": 1,
         "platform": 2,
-        "sync": 3,
+        "sync": 4,
         "tools": 1
       },
       "httpRoutes": [
@@ -4872,6 +4878,9 @@
         "GET /api/development/jobs ← src/http/developmentRoutes.js",
         "GET /api/development/progress ← src/http/developmentRoutes.js",
         "POST /api/development/recover ← src/http/developmentRoutes.js",
+        "POST /api/development/release ← src/http/developmentRoutes.js",
+        "GET /api/development/release-devices ← src/http/developmentRoutes.js",
+        "GET /api/development/releases ← src/http/developmentRoutes.js",
         "GET /api/development/screenshot ← src/http/developmentRoutes.js",
         "POST /api/development/simulator ← src/http/developmentRoutes.js",
         "POST /api/development/start ← src/http/developmentRoutes.js",
@@ -4898,6 +4907,7 @@
           "desktop-ui/features/development/panel.test.js",
           "src/development/agent.test.js",
           "src/development/iteration.test.js",
+          "src/development/nativeRelease.test.js",
           "src/development/service.test.js",
           "src/http/developmentRoutes.http.test.js",
           "src/tools/builtins/developmentTool.test.js"
