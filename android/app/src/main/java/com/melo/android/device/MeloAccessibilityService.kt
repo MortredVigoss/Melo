@@ -48,6 +48,11 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private var selectedDisplay = 0
     private var screenshots = true
     private var generation = 0L
+
+    /** When the newest counted UI event arrived (elapsedRealtime ms), or MIN_VALUE when none has. */
+    private var lastEventAt = Long.MIN_VALUE
+
+    private val settleRule = DeviceSettleRule()
     private var screenId = ""
     private var observedGeneration = -1L
     private var observedAt = 0L
@@ -112,7 +117,10 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         if (authorized && event?.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) { mediaState.notification(event); return }
         // Background windows / our stop overlay must not invalidate the observed app.
         // Window identity and bounds are independently checked immediately before acting.
-        if (event?.windowId == windowId && event.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) generation++
+        if (event?.windowId == windowId && event.eventType in setOf(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) {
+            generation++
+            lastEventAt = SystemClock.elapsedRealtime()
+        }
     }
     override fun onInterrupt() { (application as MeloApplication).deviceAgent.cancel(); end() }
     override fun onDestroy() {
@@ -400,6 +408,23 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             "right".takeIf { has(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT) || forward && sideways })
         return ways.joinToString("/")
     }
+    /**
+     * The wait after an action. Until 2026-11 this was an unconditional `delay(650)`: too long for a screen
+     * that is already done, and no help at all for one still fetching content. It now ends as soon as the UI
+     * says it has settled, and never later than the 650 ms it replaces (see [DeviceSettleRule]).
+     *
+     * No screen sampler is passed yet, so the decision is event-driven only (NO_CHANGE / QUIET / CAP). The
+     * sampled ends (STABLE, and refusing to read a screen that still shows a spinner) need `class_name` and a
+     * range flag in the node JSON, which the observation does not carry yet.
+     */
+    private suspend fun settleAfterAction(): DeviceSettled = DeviceSettle.settle(
+        rule = settleRule,
+        clock = SystemClock::elapsedRealtime,
+        lastEvent = { lastEventAt.takeIf { it != Long.MIN_VALUE } },
+        waitForChange = true,
+        pause = { delay(it) },
+    )
+
     /** Until the observed window has had no content event for [quietMs], waiting at most [firstMs] for the first one and [maxMs] in all. */
     private suspend fun settle(firstMs: Long = 1200, quietMs: Long = 350, maxMs: Long = 3000) {
         val start = SystemClock.elapsedRealtime(); val first = generation
@@ -720,7 +745,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 else -> action in setOf("open_app", "tap", "submit_input", "swipe", "back", "home", "recents", "notifications")
             }
             if (action in setOf("tap", "type_text", "submit_input", "swipe", "scroll", "collect", "back", "home", "recents", "notifications")) lastLaunchTarget = ""
-            if (action != "observe") { invalidateObservation(); delay(650); checkSession() }
+            if (action != "observe") { invalidateObservation(); settleAfterAction(); checkSession() }
             // A request goes to the app the system picked, or to a chooser. Wait for that app, or for any other
             // app than the one in front before, and let it settle as dsh-Go does (1.2 s after the launch). Read at
             // once, the screen was the status bar, or the app that sent the request (Melo itself).

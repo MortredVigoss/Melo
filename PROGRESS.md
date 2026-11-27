@@ -1,4 +1,21 @@
-## 2026-11-16 — 用户授权安装后台交付修复Fold6（GPT-6.1 Sol）
+## 2026-11-28 — 动作后等待改为条件化 settle，参照 OpenPhoneUse（Claude Opus 5）
+
+用户要求"把 OpenPhoneUse 的经验提取过来，直接把 implementation 做完"。本条是第一块：动作后的等待。
+**流程偏离**：先写码后补 §3 的执行链路与审计边界，违反"修改前写出"；下一块按规范先写链路再改码。
+原 `MeloAccessibilityService` 每个非 observe 动作后无条件 `delay(650)`，对画完的屏幕太长、对还在取内容的屏幕没用。
+新增纯逻辑 `DeviceSettlePolicy.kt`（五个结束条件取最早：NO_CHANGE / QUIET / STABLE / ANIMATED / CAP；三条否决：
+busy、truncated、以及"屏幕与动作前相同且不到 firstEventMs"——后者正是 11-14 计划里 S2 放弃的那个顾虑）。
+参照 OpenPhoneUse `service/IdleWaiter.kt`（MIT，归属写在文件头）重新实现，未复制源码。
+**设计承诺**：`capMs = 650`，等于它替换掉的固定等待，所以永不安静的页面（地图、视频、流式列表）最坏情况不变，
+本次是纯增量；提高 cap 换取慢页面读得更准是独立权衡，需设备评测给证据，已用测试钉住该决定。
+采样端（STABLE / busy）与动画检测本次未接通：前者需要节点 JSON 补 `class_name` 与 range 标记，会动脚本指纹；
+后者需按 (windowId, className, eventType) 跟踪，均属独立改动。现有 `settle(1200,350,3000)` 在 collect 路径未动。
+检测：gradle JVM 364/364 通过（同树基线 347），新增 `DeviceSettleTest` 17 项；`node scripts/android.mjs check`
+全绿（lintDebug、lintVitalRelease、assembleDebug、assembleRelease 含 R8、testDebugUnitTest）；`npm run scope` 报
+受影响功能无、另一端无需核对；快速档通过（`.tmp/test-runs/run-qcCTSE/`）。Emulator 与真机本平台未执行（无 AVD），
+真实模型未调用，不称手机验收。
+[链路、边界与参数理由](docs/android-settle-port-20261128.md)
+
 
 用户明确“帮我安装”；安装前备份/校验按用户要求转后台，成功回执后继续，02:39覆盖a18b23d6 Debug，install-r Success，base.apk SHA-256与已测试构建一致（7bc9c0e9…），版本仍0.10.13/37。
 前后完整内部容器各2,621文件与手机逐个hash一致，两个数据库quick_check正常；49对话181消息/50设备运行/2连接ID、默认连接、完整保存state及凭证保持，pet/background/shell偏好逐字节不变。
