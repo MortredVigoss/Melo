@@ -28,6 +28,20 @@ enum class DeviceSettled { NO_CHANGE, QUIET, STABLE, ANIMATED, CAP }
 data class DeviceScreenSample(val hash: Int, val busy: Boolean = false, val truncated: Boolean = false)
 
 /**
+ * How one settle wait went. [how] alone is not enough to judge the wait: a `CAP` ending means three very
+ * different things depending on whether the page was loading ([sawBusy]), the tree could not be read
+ * ([sawTruncated]), or something really kept changing for the whole budget. [samples] says how much the
+ * sampling itself cost.
+ */
+data class DeviceSettleOutcome(
+    val how: DeviceSettled,
+    val ms: Long,
+    val samples: Int = 0,
+    val sawBusy: Boolean = false,
+    val sawTruncated: Boolean = false,
+)
+
+/**
  * When the UI counts as settled after an action.
  *
  * Until 2026-11 every action waited a flat 650 ms and the screen was read whatever state it was in. That is
@@ -115,20 +129,24 @@ object DeviceSettle {
         animatedSince: (Long) -> Boolean = { false },
         sample: (suspend (deadline: Long) -> DeviceScreenSample)? = null,
         pause: suspend (Long) -> Unit = { },
-    ): DeviceSettled {
+    ): DeviceSettleOutcome {
         val start = clock()
         val deadline = start + rule.capMs
         var last: DeviceScreenSample? = null
         var previous: DeviceScreenSample? = null
         var lastAt = Long.MIN_VALUE
         var cost = 0L
+        var samples = 0
+        var sawBusy = false
+        var sawTruncated = false
+        fun done(how: DeviceSettled) = DeviceSettleOutcome(how, clock() - start, samples, sawBusy, sawTruncated)
         while (true) {
             val now = clock()
             val event = lastEvent()?.takeIf { it >= start }
             val decision = rule.decide(start, now, event, waitForChange)
-            if (decision == DeviceSettled.CAP || decision == DeviceSettled.NO_CHANGE) return decision
+            if (decision == DeviceSettled.CAP || decision == DeviceSettled.NO_CHANGE) return done(decision)
             if (sample == null || event == null || now - start < rule.sampleFromMs) {
-                if (decision != null) return decision
+                if (decision != null) return done(decision)
                 pause(pauseFor(now, deadline))
                 continue
             }
@@ -138,7 +156,11 @@ object DeviceSettle {
             if (due && now + cost < deadline) {
                 previous = last
                 val before = clock()
-                last = sample(deadline)
+                val taken = sample(deadline)
+                last = taken
+                samples++
+                if (taken.busy) sawBusy = true
+                if (taken.truncated) sawTruncated = true
                 lastAt = clock()
                 cost = lastAt - before
                 continue
@@ -147,11 +169,11 @@ object DeviceSettle {
             if (s != null && !s.busy && !s.truncated) {
                 val tooEarly = baseline != null && s.hash == baseline && lastAt - start < rule.firstEventMs
                 if (!tooEarly) {
-                    if (decision == DeviceSettled.QUIET && lastAt >= event) return DeviceSettled.QUIET
+                    if (decision == DeviceSettled.QUIET && lastAt >= event) return done(DeviceSettled.QUIET)
                     val p = previous
-                    if (p != null && !p.truncated && p.hash == s.hash) return DeviceSettled.STABLE
+                    if (p != null && !p.truncated && p.hash == s.hash) return done(DeviceSettled.STABLE)
                     if (now - start >= rule.animatedCapMs && animatedSince(now - ANIMATED_RECENT_MS)) {
-                        return DeviceSettled.ANIMATED
+                        return done(DeviceSettled.ANIMATED)
                     }
                 }
             }

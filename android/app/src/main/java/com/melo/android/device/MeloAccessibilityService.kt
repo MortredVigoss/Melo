@@ -20,6 +20,7 @@ import android.view.accessibility.*
 import android.widget.Button
 import com.melo.android.MeloApplication
 import com.melo.android.core.SharedCoreRuntime
+import com.melo.android.core.LoopTrace
 import com.melo.android.core.value
 import com.melo.android.data.*
 import kotlinx.coroutines.*
@@ -483,7 +484,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
      * consecutive samples differ, which is exactly what stops STABLE. Add a baseline when a device benchmark
      * shows the remaining case is real.
      */
-    private suspend fun settleAfterAction(): DeviceSettled = DeviceSettle.settle(
+    private suspend fun settleAfterAction(): DeviceSettleOutcome = DeviceSettle.settle(
         rule = settleRule,
         clock = SystemClock::elapsedRealtime,
         lastEvent = { lastEventAt.takeIf { it != Long.MIN_VALUE } },
@@ -813,7 +814,19 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                 else -> action in setOf("open_app", "tap", "submit_input", "swipe", "back", "home", "recents", "notifications")
             }
             if (action in setOf("tap", "type_text", "submit_input", "swipe", "scroll", "collect", "back", "home", "recents", "notifications")) lastLaunchTarget = ""
-            if (action != "observe") { invalidateObservation(); settleAfterAction(); checkSession() }
+            if (action != "observe") {
+                invalidateObservation()
+                // The only instrument for the settle work: which branch ended the wait, how long it took, and
+                // what the sampling saw. A CAP ending means three different things (a loading page, an
+                // unreadable tree, or a screen that really kept changing) and they must be told apart.
+                val rest = settleAfterAction()
+                LoopTrace.emit("device.settle", buildJsonObject {
+                    put("action", action); put("how", rest.how.name.lowercase()); put("ms", rest.ms)
+                    put("samples", rest.samples); put("sawBusy", rest.sawBusy); put("sawTruncated", rest.sawTruncated)
+                    put("capMs", settleRule.capMs)
+                })
+                checkSession()
+            }
             // A request goes to the app the system picked, or to a chooser. Wait for that app, or for any other
             // app than the one in front before, and let it settle as dsh-Go does (1.2 s after the launch). Read at
             // once, the screen was the status bar, or the app that sent the request (Melo itself).

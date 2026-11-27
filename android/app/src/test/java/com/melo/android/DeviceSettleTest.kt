@@ -6,6 +6,7 @@ import com.melo.android.device.DeviceSettleRule
 import com.melo.android.device.DeviceSettled
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -65,8 +66,8 @@ class DeviceSettleTest {
     @Test
     fun anActionWithNoVisibleEffectGivesUpAtFirstEventMs() = runTest {
         val f = Fake()
-        val how = DeviceSettle.settle(rule, f::clock, { null }, waitForChange = true, pause = f::pause)
-        assertEquals(DeviceSettled.NO_CHANGE, how)
+        val out = DeviceSettle.settle(rule, f::clock, { null }, waitForChange = true, pause = f::pause)
+        assertEquals(DeviceSettled.NO_CHANGE, out.how)
         // The wait rechecks every POLL_MS, so it ends within one poll of the deadline, never before it.
         assertTrue("ended at ${f.now} ms", f.now >= rule.firstEventMs)
         assertTrue("ended at ${f.now} ms", f.now < rule.firstEventMs + DeviceSettle.POLL_MS)
@@ -76,43 +77,43 @@ class DeviceSettleTest {
     fun aScreenThatSettlesEarlyCostsFarLessThanTheOldFlatWait() = runTest {
         val f = Fake()
         // One event at 40 ms, then silence; samples differ from the baseline and are not busy.
-        val how = DeviceSettle.settle(
+        val out = DeviceSettle.settle(
             rule, f::clock, { 40L }, waitForChange = true, baseline = 1,
             sample = { DeviceScreenSample(hash = 2) }, pause = f::pause,
         )
-        assertTrue("ended on evidence, not on the cap", how == DeviceSettled.STABLE || how == DeviceSettled.QUIET)
+        assertTrue("ended on evidence, not on the cap", out.how == DeviceSettled.STABLE || out.how == DeviceSettled.QUIET)
         assertTrue("took ${f.now} ms, must beat the 650 ms flat wait", f.now < 650)
     }
 
     @Test
     fun twoIdenticalSamplesAreStable() = runTest {
         val f = Fake()
-        val how = DeviceSettle.settle(
+        val out = DeviceSettle.settle(
             rule, f::clock, { 10L }, waitForChange = true, baseline = 1,
             sample = { DeviceScreenSample(hash = 7) }, pause = f::pause,
         )
-        assertEquals(DeviceSettled.STABLE, how)
+        assertEquals(DeviceSettled.STABLE, out.how)
     }
 
     @Test
     fun aLoadingScreenIsNeverReadEarly() = runTest {
         val f = Fake()
-        val how = DeviceSettle.settle(
+        val out = DeviceSettle.settle(
             rule, f::clock, { 10L }, waitForChange = true, baseline = 1,
             sample = { DeviceScreenSample(hash = 7, busy = true) }, pause = f::pause,
         )
-        assertEquals(DeviceSettled.CAP, how)
+        assertEquals(DeviceSettled.CAP, out.how)
         assertTrue(f.now >= rule.capMs)
     }
 
     @Test
     fun aTruncatedReadProvesNothing() = runTest {
         val f = Fake()
-        val how = DeviceSettle.settle(
+        val out = DeviceSettle.settle(
             rule, f::clock, { 10L }, waitForChange = true, baseline = 1,
             sample = { DeviceScreenSample(hash = 7, truncated = true) }, pause = f::pause,
         )
-        assertEquals(DeviceSettled.CAP, how)
+        assertEquals(DeviceSettled.CAP, out.how)
     }
 
     @Test
@@ -121,34 +122,34 @@ class DeviceSettleTest {
         var calls = 0
         // The screen still looks exactly like the one the tap was aimed at. Before firstEventMs that is not
         // evidence of rest; after it, the same sample may end the wait.
-        val how = DeviceSettle.settle(
+        val out = DeviceSettle.settle(
             rule, f::clock, { 10L }, waitForChange = true, baseline = 7,
             sample = { calls++; DeviceScreenSample(hash = 7) }, pause = f::pause,
         )
         assertTrue("waited past firstEventMs", f.now >= rule.firstEventMs)
         assertTrue("kept sampling", calls > 1)
-        assertTrue(how == DeviceSettled.STABLE || how == DeviceSettled.QUIET || how == DeviceSettled.CAP)
+        assertTrue(out.how == DeviceSettled.STABLE || out.how == DeviceSettled.QUIET || out.how == DeviceSettled.CAP)
     }
 
     @Test
     fun anAnimatedPageEndsOnItsOwnCapInsteadOfTheFullOne() = runTest {
         val f = Fake()
         var n = 0
-        val how = DeviceSettle.settle(
+        val out = DeviceSettle.settle(
             rule, f::clock, { f.now - 10 }, waitForChange = true, baseline = 1,
             animatedSince = { true },
             // Never the same twice, so STABLE can never fire; a map camera looks like this.
             sample = { DeviceScreenSample(hash = n++) }, pause = f::pause,
         )
-        assertEquals(DeviceSettled.ANIMATED, how)
+        assertEquals(DeviceSettled.ANIMATED, out.how)
         assertTrue("ended on the animated cap, not the full one", f.now in rule.animatedCapMs until rule.capMs)
     }
 
     @Test
     fun withoutASamplerItIsTheOldEventOnlyBehaviour() = runTest {
         val f = Fake()
-        val how = DeviceSettle.settle(rule, f::clock, { 100L }, waitForChange = true, pause = f::pause)
-        assertEquals(DeviceSettled.QUIET, how)
+        val out = DeviceSettle.settle(rule, f::clock, { 100L }, waitForChange = true, pause = f::pause)
+        assertEquals(DeviceSettled.QUIET, out.how)
         assertTrue("ended at ${f.now} ms", f.now >= 100 + rule.quietMs)
         assertTrue("ended at ${f.now} ms", f.now < 100 + rule.quietMs + DeviceSettle.POLL_MS)
     }
@@ -185,5 +186,50 @@ class DeviceSettleTest {
         // fewer model round trips on half-drawn screens) and needs the device benchmark behind it.
         assertEquals(650L, DeviceSettleRule().capMs)
         assertTrue(DeviceSettleRule().firstEventMs < DeviceSettleRule().capMs)
+    }
+
+    // ---- what the trace needs: a CAP ending means three different things
+
+    @Test
+    fun aCapOnALoadingPageIsReportedAsBusy() = runTest {
+        val f = Fake()
+        val out = DeviceSettle.settle(
+            rule, f::clock, { 10L }, waitForChange = true,
+            sample = { DeviceScreenSample(hash = 7, busy = true) }, pause = f::pause,
+        )
+        assertEquals(DeviceSettled.CAP, out.how)
+        assertTrue("the trace must be able to tell this from an unreadable tree", out.sawBusy)
+        assertFalse(out.sawTruncated)
+        assertTrue(out.samples > 0)
+    }
+
+    @Test
+    fun aCapOnAnUnreadableTreeIsReportedAsTruncated() = runTest {
+        val f = Fake()
+        val out = DeviceSettle.settle(
+            rule, f::clock, { 10L }, waitForChange = true,
+            sample = { DeviceScreenSample(hash = 7, truncated = true) }, pause = f::pause,
+        )
+        assertEquals(DeviceSettled.CAP, out.how)
+        assertTrue("sampling never produced evidence", out.sawTruncated)
+        assertFalse(out.sawBusy)
+    }
+
+    @Test
+    fun anEndWithoutSamplingReportsNoSamples() = runTest {
+        val f = Fake()
+        val out = DeviceSettle.settle(rule, f::clock, { null }, waitForChange = true, pause = f::pause)
+        assertEquals(DeviceSettled.NO_CHANGE, out.how)
+        assertEquals(0, out.samples)
+        assertFalse(out.sawBusy)
+        assertFalse(out.sawTruncated)
+    }
+
+    @Test
+    fun theOutcomeCarriesHowLongItWaited() = runTest {
+        val f = Fake()
+        val out = DeviceSettle.settle(rule, f::clock, { null }, waitForChange = true, pause = f::pause)
+        assertEquals(f.now, out.ms)
+        assertTrue(out.ms >= rule.firstEventMs)
     }
 }

@@ -1,3 +1,20 @@
+## 2026-11-28 — settle 的结束原因进 trace（Claude Opus 5）
+
+前两步的实际效果此前完全无法观察：`settleAfterAction()` 丢掉了返回值，没人知道生产路径上走的是哪条分支。
+按 §3 在动码前写出链路与边界（专项文档 §15–17），这次流程做对了。
+`DeviceSettle.settle` 的返回类型改为 `DeviceSettleOutcome(how, ms, samples, sawBusy, sawTruncated)`——
+只记一个枚举不够，因为 **CAP 有三种完全不同的含义**：页面真在加载（`sawBusy`）、读树一直失败
+（`sawTruncated`）、或者屏幕确实整个预算内都在变。调用处 emit `device.settle`，连 `capMs` 一起记，
+这样日后用 debug 广播切 `settleRule` 做 A/B 时，trace 自己能说明那轮跑的是哪套参数。
+核对点已验证：`scripts/eval-loop-traces.js` 的 `inspectTrace()` 全部精确匹配它关心的 `type`，
+`unknownEffects` 只看 `tool.result`，所以新事件类型既不抛错也不被算进既有指标。
+`LoopTrace.emit` 首行 `captureScope() ?: return`，无 trace scope 时静默返回，内部异常由它自己的 worker
+吞下并计入 `errors`——所以 trace 失败不会影响动作结果，这一点必须保持：settle 的 trace 是诊断不是业务。
+检测：JVM 391/391（第二步后 387，新增 4）；`android.mjs check` 全绿。
+**仪表装上了但还没有读数**：要读数必须在模拟器上跑真实任务（需真实模型凭据）。本次新建的评测模拟器
+`Melo_Benchmark_36`（1080x2340，快照 `bench`）已就绪，见专项文档 §14。
+[链路与结果](docs/android-settle-port-20261128.md)
+
 ## 2026-11-28 — settle 接上采样端与动画检测（Claude Opus 5）
 
 用户质疑第一步不做 busy / 动画检测是不是偷懒。复查后确认两个理由一个错一个弱：`class_name` **本来就在**
@@ -35,6 +52,7 @@ busy、truncated、以及"屏幕与动作前相同且不到 firstEventMs"——�
 真实模型未调用，不称手机验收。
 [链路、边界与参数理由](docs/android-settle-port-20261128.md)
 
+## 2026-11-16 — 用户授权安装后台交付修复Fold6（GPT-6.1 Sol）
 
 用户明确“帮我安装”；安装前备份/校验按用户要求转后台，成功回执后继续，02:39覆盖a18b23d6 Debug，install-r Success，base.apk SHA-256与已测试构建一致（7bc9c0e9…），版本仍0.10.13/37。
 前后完整内部容器各2,621文件与手机逐个hash一致，两个数据库quick_check正常；49对话181消息/50设备运行/2连接ID、默认连接、完整保存state及凭证保持，pet/background/shell偏好逐字节不变。

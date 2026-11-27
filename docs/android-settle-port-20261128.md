@@ -390,4 +390,71 @@ A/B 需要一个 DUMP 权限保护的 debug 广播切换 `settleRule`（参照 O
 
 - `architecture/modules.json` 没有收录 `device/` 包，所以 `npm run scope` 对这些改动报"未归属功能"。
 
+---
+
+# 第三步：settle 的结束原因进 trace（2026-11-28）
+
+本节在动码前写出（§3）。
+
+## 15. 为什么
+
+前两步的实际效果目前完全无法观察：`settleAfterAction()` 丢掉了 `DeviceSettle.settle` 的返回值，所以没人
+知道生产路径上到底走的是哪条分支。没有这个分布，"settle 有没有用"这个问题无法回答：
+
+| 看到什么 | 说明什么 |
+| --- | --- |
+| `CAP` 占九成 | settle 几乎没生效，等于白改 |
+| `CAP` 多且 `sawBusy` 为真 | 页面真的在加载，等到 cap 是对的 |
+| `CAP` 多但 `sawTruncated` 为真 | 读树一直失败，采样端形同不存在 |
+| `STABLE` 占多数 | 采样端在起作用，这是期望的 |
+| `ANIMATED` 频繁 | 800 ms 阈值可能把加载误判成动画 |
+
+所以只记一个枚举不够——`CAP` 的三种原因必须能分开。`DeviceSettle.settle` 的返回类型因此从
+`DeviceSettled` 改成 `DeviceSettleOutcome`（带 `how` / `ms` / `samples` / `sawBusy` / `sawTruncated`）。
+
+## 16. 执行链路
+
+```
+execute(arguments) 的动作收尾
+  → settleAfterAction() : DeviceSettleOutcome
+      → DeviceSettle.settle(...) 循环中累计 samples / sawBusy / sawTruncated
+  → LoopTrace.emit("device.settle", {action, how, ms, samples, sawBusy, sawTruncated})
+      → LoopTrace.record → 队列 → IO 线程 → traces/<runId>/events.jsonl
+```
+
+## 17. 审计边界与停止条件
+
+- **(a) 共享状态**：无新增。`DeviceSettleOutcome` 是纯返回值。
+- **(b) 异常**：`LoopTrace.emit` 第一行 `captureScope() ?: return`，没有 trace scope 就静默返回；
+  内部 `enqueue` 的异常由它自己的 worker catch 并计入 `errors`。因此 trace 失败不会影响动作结果。
+  这一点必须保持：settle 的 trace 是诊断，不是业务。
+- **(c) 契约**：`device.settle` 是新增事件类型。`scripts/eval-loop-traces.js` 的 `inspectTrace()` 只统计它
+  关心的事件（`model.request.started`、`tool.dispatch` 等）并对未知类型无反应，所以新事件不会破坏既有
+  trace 评分。**核对点**：确认 `inspectTrace` 不会因为未知 `type` 抛错或把它算进 `unknownEffects`。
+- **停止条件**：到 `LoopTrace.emit` 为止。trace 的归一化、落盘、限额与脱敏由 `LoopTrace` 自己的测试和
+  `docs/android-unified-loop-20261028.md` 的既有纪律覆盖；本步不改 trace 的任何写入路径。
+- **trace 纪律**：缺数据写 null 不写 0。本步所有字段在 settle 返回时都有确定值，不存在"未知"，所以不涉及。
+
+## 18. 结果
+
+`DeviceSettle.settle` 的返回类型改为 `DeviceSettleOutcome(how, ms, samples, sawBusy, sawTruncated)`，
+调用处 emit `device.settle`：
+
+```json
+{"action":"tap","how":"stable","ms":312,"samples":3,"sawBusy":false,"sawTruncated":false,"capMs":650}
+```
+
+`capMs` 一起记下来，是为了日后用 debug 广播切换 `settleRule` 做 A/B 时，trace 本身能说明那一轮跑的是哪套参数。
+
+核对点已验证：`scripts/eval-loop-traces.js` 的 `inspectTrace()` 全部用 `filter(row => row.type === '…')`
+精确匹配它关心的事件，`unknownEffects` 只看 `tool.result` 的 `effectState`，所以新增事件类型既不会抛错也不会
+被算进任何既有指标。
+
+JVM 391/391（第二步后 387，本步新增 4：CAP 的三种原因各一个、以及"没采样时 samples 为 0"和"outcome 带着
+等待时长"）。`node scripts/android.mjs check` 全绿。
+
+**仍然未实测**：这一步只是把仪表装上，还没有读数。要读数必须在模拟器上跑真实任务（需要真实模型凭据）。
+
+
+
 
