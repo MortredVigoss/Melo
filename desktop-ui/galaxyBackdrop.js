@@ -1,8 +1,4 @@
-// A slowly turning spiral galaxy behind the working panel (the right-hand
-// .neural-dashboard.workspace), so the panel belongs to the same night sky as
-// the neural field instead of sitting on it as a flat block. The galaxy is
-// drawn once per launch into an image; galaxyBackdrop.css turns it with a
-// compositor-only rotation and stops it in still mode / reduced motion.
+// Seeded spiral model retained for design iteration. The workspace does not load it.
 
 // Palette of the neural field's module nodes (gold, rose, violet, teal) plus
 // warm white, so the galaxy reads as part of the same sky.
@@ -51,49 +47,3 @@ export function galaxyParticles({ seed = 20261021, count = 19000 } = {}) {
   }
   return points;
 }
-
-// Draws the galaxy (centre + ring) into a square canvas and returns a data URL (browser only).
-function drawGalaxy(documentRef = document, size = 1400) {
-  const canvas = documentRef.createElement('canvas');
-  canvas.width = size; canvas.height = size;
-  const context = canvas.getContext('2d');
-  if (!context) return '';
-  const center = size / 2;
-  // Soft core glow and arm dust under the stars.
-  const glow = context.createRadialGradient(center, center, 0, center, center, size * 0.5);
-  glow.addColorStop(0, 'rgba(255,232,196,0.22)');
-  glow.addColorStop(0.08, 'rgba(214,170,110,0.1)');
-  glow.addColorStop(0.2, 'rgba(0,0,0,0)');
-  glow.addColorStop(RING_RADIUS * 0.96 - 0.06, 'rgba(0,0,0,0)');
-  glow.addColorStop(RING_RADIUS * 0.96, 'rgba(169,139,217,0.045)');
-  glow.addColorStop(RING_RADIUS * 0.96 + 0.06, 'rgba(0,0,0,0)');
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  context.fillStyle = glow;
-  context.fillRect(0, 0, size, size);
-  context.globalCompositeOperation = 'lighter';
-  for (const point of galaxyParticles()) {
-    const [r, g, b] = point.color;
-    context.fillStyle = `rgba(${r},${g},${b},${Math.min(1, point.alpha).toFixed(3)})`;
-    context.beginPath();
-    context.arc(center + point.x * center * 0.96, center + point.y * center * 0.96, point.size, 0, Math.PI * 2);
-    context.fill();
-  }
-  return canvas.toDataURL('image/png');
-}
-
-// Once per launch, off the critical path: the panel shows its plain surface
-// until the image is ready, then the galaxy fades in (see the CSS).
-function installGalaxyBackdrop(documentRef = document) {
-  const root = documentRef.documentElement;
-  if (!root || root.style.getPropertyValue('--melo-galaxy')) return;
-  const paint = () => {
-    try {
-      const url = drawGalaxy(documentRef);
-      if (url) { root.style.setProperty('--melo-galaxy', `url("${url}")`); root.dataset.meloGalaxy = 'ready'; }
-    } catch { /* Decoration only: the plain surface stays. */ }
-  };
-  const idle = globalThis.requestIdleCallback;
-  if (typeof idle === 'function') idle(paint, { timeout: 1500 }); else setTimeout(paint, 300);
-}
-
-if (typeof document !== 'undefined') installGalaxyBackdrop(document);

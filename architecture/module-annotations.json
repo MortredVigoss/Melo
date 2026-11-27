@@ -1152,7 +1152,7 @@
       "tests": [
         "desktop-ui/galaxyBackdrop.test.js"
       ],
-      "note": "工作面板星空背景：样式在 surfaceUnify.css 之后载入、装饰层不拦截点击；转动与静态模式由 galaxyBackdrop.browser.test.js 在真实页面验证"
+      "note": "工作面板烟色玻璃：样式在 surfaceUnify.css 之后载入，阅读底色不拦截点击；浏览器验证无额外银河、可交互及降低透明度。"
     },
     {
       "id": "source-tests-app-js",

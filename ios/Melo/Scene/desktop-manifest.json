@@ -1,7 +1,7 @@
 {
   "src/shared/visualTokens.js": "2b71563678b7bdcf1e215aa541882eede188636989415218b1e97b2305093b83",
   "desktop-ui/interfaceLanguages.js": "5933c9b93929b74f8b62144502968d939d3afe7758d27ea741ce7a4a6e3fdcde",
-  "desktop-ui/tokens.css": "35961ec39bb4f031920a65f5d92dce8a11e9199ca3709511c0aff82bacc8d486",
+  "desktop-ui/tokens.css": "ff48226547258517498641d37b4107c59b808c3dcff55e7381c88be72384bff6",
   "desktop-ui/buttonStyles.js": "578559f9d1acbb9c392dd7776446aeb41a658e9b58fb604eab277ed38ed1c87c",
   "desktop-ui/format.js": "83a2b07a58a5d894170a80528d5ec74977edb668165b7e0c0dc564dab50e26a8",
   "shared/agent/loopContract.js": "d8b2954243ff27c14a0b6c2ead88b61eb907f1e016a7bd4624aeb093201549d3",
@@ -39,7 +39,7 @@
   "ios/SceneSource/mobile.css": "00f5f253dc9a5251abc2971343165c1d823b1fbb4f39d9b7ddf0320cad195e81",
   "ios/scripts/build-scene.py": "f3b9844ab735e4fe3ac535a0223fe3381a7096e6c6a55612743c729bb0a37cc0",
   "ios/scripts/sync-theme.py": "a2528f14920addf397265cc137286700635058bcaf9cc40ea14caa01c414a8ad",
-  "ios/Melo/MeloTheme.swift": "6496bb45cff179a9754f995a308115caaf53153103afce65dbf5fe60f0b44194",
+  "ios/Melo/MeloTheme.swift": "64739fdafb5dc20ca90c3b64ce5b6d3dc5c0fe2a049e56c9cb1756f669b2c9e9",
   "node_modules/three/package.json": "8308e43d6d6dd4c636c2dfe2e724da07dcd9fe4349bba6afb56f2c5ba6625391",
   "src/memory/offline/extractor.js": "2cc76f6cdfb0adc024f4661414eaf91177b416fcc735ab8c81cb869d3a64ed27"
 }

@@ -18,6 +18,7 @@ struct SettingsView: View {
     }
 }
 struct SettingsContent: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @EnvironmentObject var store: ChatStore
     @EnvironmentObject var account: ChatGPTAccount
     @AppStorage("webSearchEnabled") private var webSearchEnabled = true
@@ -111,7 +112,9 @@ struct SettingsContent: View {
                 HStack { Text("MELO FOR IPHONE").tracking(2); Spacer(); Text("\(version) · 本地测试版") }.font(MeloType.meta()).foregroundStyle(.tertiary)
             }.padding(20)
         }
-        .background { SettingsSky() }
+        .background {
+            if reduceTransparency { MeloTheme.smokeSkyOpaque } else { MeloTheme.smokeSky }
+        }
         .environment(\.usesSmokeGlass, true)
         .environment(\.openURL, OpenURLAction { url in
             guard WebSource.validated(title: "", url: url.absoluteString) != nil else { return .discarded }

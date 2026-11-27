@@ -40,11 +40,11 @@
   --state-ok-edge: rgba(214,192,142,.32);
   --state-error: #eba092;
   /* Desktop work surfaces. A raised sheet has more body than a reading card. */
-  --smoke-sky: linear-gradient(115deg, #090b10eb, #0b0e13b8);
+  --smoke-sky: linear-gradient(115deg, #090b10e0, #0b0e13ac);
   --smoke-shade: linear-gradient(90deg, #0b0e12ae, #0b0e1226 65%, transparent);
-  --smoke-card: linear-gradient(115deg, #24262bad, #191c218f 64%, #282a2e62);
-  --smoke-sheet: linear-gradient(135deg, #292c32ec, #1b1d23e8 66%, #282b30de);
-  --smoke-control: linear-gradient(155deg, #c6bca833, #55576024 52%, #acb5c134);
+  --smoke-card: linear-gradient(115deg, #24262b9e, #191c2180 64%, #282a2e54);
+  --smoke-sheet: linear-gradient(135deg, #292c32dd, #1b1d23d9 66%, #282b30cf);
+  --smoke-control: linear-gradient(155deg, #c6bca82d, #55576020 52%, #acb5c12e);
   --smoke-active: linear-gradient(155deg, #8b7653a3, #51473bcc 70%, #74644caa);
   --smoke-rim: #dbdcde38;
   --smoke-highlight: inset 0 1px 0 #fff3d63d, inset 1px 0 0 #e8e8ea12, inset 0 -1px 0 #bdc7d014;

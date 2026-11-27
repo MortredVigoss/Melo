@@ -23,10 +23,11 @@ test('the galaxy is the same on every launch: a bright centre and an outer ring 
   assert.ok(gap > 1500 && outside > 1500, `gap and outside are sprinkled (${gap}, ${outside} per unit area)`);
 });
 
-test('the galaxy assets load after the surface they replace and never block clicks', () => {
+test('the reading veil stays behind controls and the page does not load a galaxy', () => {
   const css = readFileSync(new URL('./galaxyBackdrop.css', import.meta.url), 'utf8');
-  assert.equal((css.match(/pointer-events: none/g) || []).length, 2);
+  assert.match(css, /workspace::after\s*\{[^}]*pointer-events: none/s);
+  assert.doesNotMatch(css, /--melo-galaxy|workspace::before/);
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
   assert.ok(html.indexOf('/galaxyBackdrop.css') > html.indexOf('/surfaceUnify.css'), 'loaded after the surface it replaces');
-  assert.match(html, /<script type="module" src="\/galaxyBackdrop\.js"><\/script>/);
+  assert.doesNotMatch(html, /galaxyBackdrop\.js/);
 });

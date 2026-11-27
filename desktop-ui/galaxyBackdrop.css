@@ -1,37 +1,9 @@
-/* The working panel shares the neural field's night sky (user request
-   2026-10-21): a little more see-through, with a spiral galaxy (drawn by
-   galaxyBackdrop.js: a bright centre and an outer ring) behind the content and
-   a soft reading veil over the text area so long settings and conversations
-   stay as legible as before. The galaxy holds still and stays faint (user
-   request 2026-11-07: a moving, bright sky made the panel look busy); the
-   neural field outside the panel keeps its own motion setting.
-   Loaded after surfaceUnify.css and replaces its near-opaque panel surface. */
+/* The detail surface reads against a quiet, smoke-tinted background. */
 .neural-shell:not(.is-overview) .neural-dashboard.workspace {
   isolation: isolate;
   background: var(--smoke-sky);
 }
 
-/* The galaxy: inclined towards the right margin so its core clears the
-   reading column; the image holds still. */
-.neural-shell:not(.is-overview) .neural-dashboard.workspace::before {
-  content: "";
-  position: absolute;
-  z-index: var(--layer-minus-1);
-  left: 84%;
-  top: 42%;
-  width: max(115%, 1050px);
-  aspect-ratio: 1;
-  pointer-events: none;
-  background: var(--melo-galaxy, none) center / contain no-repeat;
-  opacity: 0;
-  transform: translate(-50%, -50%) rotate(-32deg) scaleY(.52);
-  transition: opacity 1.8s ease;
-}
-html[data-melo-galaxy="ready"] .neural-shell:not(.is-overview) .neural-dashboard.workspace::before {
-  opacity: .2;
-}
-
-/* Reading veil: darkest where most text is, fading towards the galaxy core. */
 .neural-shell:not(.is-overview) .neural-dashboard.workspace::after {
   content: "";
   position: absolute;
