@@ -1,6 +1,6 @@
 import { t, ui } from '../../i18n.js';
 
-const state = { jobs: [], detail: null, loaded: false, loading: false, busy: false, error: '', draft: { repository: '', goal: '', agentId: '', reviewerId: '', commands: '[["npm","test"]]', image: 'melo-development:local' } };
+const state = { jobs: [], detail: null, loaded: false, loading: false, busy: false, error: '', draft: { nextGoal: '', repetitions: '1', totalTokens: '200000', minutes: '90', metric: 'tokens', acceptance: '', nativeMode: 'off', nativeApp: '', requiredControl: '', repository: '', goal: '', agentId: '', reviewerId: '', commands: '[["npm","test"]]', image: 'melo-development:local' } };
 const labels = { preparing: '准备中', created: '待开始', implementing: '实施中', testing: '验证中', reviewing: '审查中', awaiting_review: '待人工核对', awaiting_merge: '待合并', blocked: '受阻', cancelled: '已停止', interrupted: '已中断' };
 let timer;
 function capture() {
@@ -11,13 +11,19 @@ export async function refreshDevelopment({ api, render }) {
   if (state.loading) return;
   capture(); state.loading = true;
   try {
-    const result = await api('/api/development/jobs'); state.jobs = result.jobs; state.loaded = true;
-    if (state.detail) state.detail = await api(`/api/development/job?id=${encodeURIComponent(state.detail.job.id)}`);
+    const result = await api('/api/development/jobs?compact=1'); state.jobs = result.jobs; state.loaded = true;
+    if (state.detail) {
+      const row = state.jobs.find(item => item.id === state.detail.job.id);
+      if (!row || row.revision !== state.detail.job.revision) {
+        const compact = row && ['implementing', 'testing', 'reviewing'].includes(row.status) ? '&compact=1' : '';
+        state.detail = await api(`/api/development/job?id=${encodeURIComponent(state.detail.job.id)}${compact}`);
+      }
+    }
     state.error = '';
   } catch (error) { state.error = error.message; }
   finally {
     state.loading = false; render(); clearTimeout(timer);
-    if (state.jobs.some(job => ['implementing', 'testing', 'reviewing'].includes(job.status))) timer = setTimeout(() => {
+    if (state.jobs.some(job => ['implementing', 'testing', 'reviewing'].includes(job.status) || job.comparisonState === 'running')) timer = setTimeout(() => {
       if (globalThis.document?.querySelector('[data-development-panel]')) refreshDevelopment({ api, render });
     }, 2500);
   }
@@ -26,10 +32,15 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
   capture();
   if (!state.loaded && !state.loading && !state.error) { state.loading = true; queueMicrotask(() => { state.loading = false; refreshDevelopment({ api, render }); }); }
   const options = key => profiles.map(profile => `<option value="${escape(profile.id)}" ${state.draft[key] === profile.id ? 'selected' : ''}>${escape(profile.name || profile.id)}</option>`).join('');
-  const detail = state.detail, job = detail?.job;
+  const detail = state.detail, job = detail?.job, it = job?.iteration;
+  const selected = mode => state.draft.nativeMode === mode ? 'selected' : '';
+  const running = job && (['implementing', 'testing', 'reviewing'].includes(job.status) || it?.comparisonState === 'running');
+  const act = (kind, label) => `<button class="small-button" type="button" data-action="development-${kind}" data-id="${escape(job?.id || '')}" ${state.busy ? 'disabled' : ''}>${escape(t(label))}</button>`;
   return ui`<section class="surface-card" data-development-panel>
     <div class="header-row"><h2 class="pane-title">隔离开发</h2><button class="small-button" type="button" data-action="development-refresh" ${state.loading ? 'disabled' : ''}>刷新</button></div>
     <p class="muted">在独立容器中修改和验证候选代码。通过后等待合并，不自动推送或安装。</p>
+    <div class="inline-actions">${act('capabilities', '检查开发工具')}${act('device-hub', '打开设备窗口')}</div>
+    ${state.inventory ? `<p>${escape(t('iPhone 模拟器'))} · ${escape(state.inventory.runtimes?.join(', ') || state.inventory.runtimeError || '—')} · Docker ${escape(state.inventory.imageId?.slice(0,19) || state.inventory.dockerError || '—')} · devicectl ${escape(t(state.inventory.xcodeTools?.devicectl ? '可用' : '未检测到'))} · iPhone ${state.inventory.phones ? escape(t('已连接')) + ' ' + state.inventory.phones.connected : '—'} · AXe ${escape(t(state.inventory.controls ? '可用' : '未检测到'))} · ${escape(t('隔离 Mac 构建机'))} ${escape(t(state.inventory.workerConfigured ? '已配置' : '未配置'))}</p>` : ''}
     <details><summary>新建开发作业</summary><div class="config-form" data-development-form>
       <label>仓库根目录<input name="repository" value="${escape(state.draft.repository)}" /></label>
       <label>开发目标<textarea name="goal">${escape(state.draft.goal)}</textarea></label>
@@ -37,7 +48,22 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
       <label>审查 Agent<select name="reviewerId"><option value="">${t('请选择')}</option>${options('reviewerId')}</select></label>
       <label>容器镜像<input name="image" value="${escape(state.draft.image)}" /></label>
       <label>必需验证命令（JSON 参数数组）<textarea name="commands">${escape(state.draft.commands)}</textarea></label>
-      <p class="muted">只复制已提交的基线。现有未提交改动保留；容器默认断网，需使用已准备好依赖的镜像。原生平台验收另行执行。</p>
+      <details><summary>两代开发对照</summary>
+        ${act('file-pilot', '载入文件工具示例')}
+        <label>下一代开发任务<textarea name="nextGoal">${escape(state.draft.nextGoal)}</textarea></label>
+        <label>独立验收脚本（Node.js）<textarea name="acceptance">${escape(state.draft.acceptance)}</textarea></label>
+        <label>对照次数<input type="number" min="1" max="3" name="repetitions" value="${escape(state.draft.repetitions)}" /></label>
+        <label>总 token 预算<input type="number" min="100000" max="2000000" name="totalTokens" value="${escape(state.draft.totalTokens)}" /></label>
+        <label>开发时限（分钟）<input type="number" min="15" max="360" name="minutes" value="${escape(state.draft.minutes)}" /></label>
+        <label>比较指标<select name="metric">${[['tokens','Token'],['elapsedMs','用时'],['toolCalls','工具调用']].map(([k,label]) => `<option value="${k}" ${state.draft.metric === k ? 'selected' : ''}>${escape(t(label))}</option>`).join('')}</select></label>
+        <p class="muted">填写两项即可启用。两个开发者使用相同的候选源码、任务和验收条件。</p>
+      </details>
+      <details><summary>iPhone 模拟器</summary>
+        <label>模拟器来源<select name="nativeMode"><option value="off" ${selected('off')}>${t('关闭')}</option><option value="local" ${selected('local')}>${t('本机已构建的参考应用')}</option><option value="worker" ${selected('worker')}>${t('隔离 Mac 构建机')}</option></select></label>
+        <label>参考应用的完整路径<input name="nativeApp" value="${escape(state.draft.nativeApp)}" placeholder="${escape(state.inventory?.referenceApp || '/…/Melo.app')}" /></label>
+        <label>首屏必需控件标识（候选构建，可选）<input name="requiredControl" value="${escape(state.draft.requiredControl)}" /></label>
+      </details>
+      <p class="muted">作业读取已提交的基线，在断网容器中运行。需要验证 iPhone 界面时，可在上方选择模拟器。</p>
       <button class="primary-button" type="button" data-action="development-create" ${state.busy ? 'disabled' : ''}>创建隔离副本</button>
     </div></details>
     ${state.error ? `<p role="alert">${escape(state.error)}</p>` : ''}
@@ -46,11 +72,23 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
       <p>${escape(t(labels[job.status] || job.status))} · ${escape(job.id)}</p>
       <p>${t('基线')} <code>${escape(job.baseSha)}</code><br>${t('候选')} <code>${escape(job.headSha || '—')}</code></p>
       <p>${t('工作目录')} <code>${escape(job.workspace)}</code></p>
-      <p>${t('验证')} ${job.tests.filter(test => test.status === 'passed').length}/${job.commands.length} · ${t('审查')} ${escape(job.review?.verdict || '—')}</p>
+      <p>${t('验证')} ${job.tests.filter(test => test.status === 'passed').length}/${(job.commands.length + (it?.parentId ? 1 : 0))} · ${t('审查')} ${escape(job.review?.verdict || '—')}</p>
+      ${it ? `<p>${escape(t('开发代次'))} ${it.generation} · ${escape(t('尝试次数'))} ${it.attempts.length}/${it.maxAttempts} · token ${it.charged}/${it.tokenLimit}</p>` : ''}
+      ${it?.comparisonState ? `<p>${escape(t('两代开发对照'))} · ${escape(it.comparisonState)} ${escape(it.error || '')}</p>` : ''}
+      ${it?.assessment ? `<p>${escape(t('比较指标'))} · ${escape(it.assessment.metric)} · ${escape(t(({ 'acceptance-incomplete':'验收未完成', 'insufficient-repetitions':'样本不足', 'measured-improvement':'达到预设改善幅度', 'no-demonstrated-improvement':'收益未证实' })[it.assessment.decision]))} ${it.assessment.improvement == null ? '' : (it.assessment.improvement * 100).toFixed(1) + '%'}</p>` : ''}
+      ${it?.result ? ['control','candidate'].map(key => { const r = it.result[key]; return `<p>${escape(t(key === 'control' ? '基线' : '候选'))} · ${escape(t(labels[r.status] || r.status))} · ${r.tokens} token · ${r.toolCalls} ${escape(t('工具调用'))} · ${r.elapsedMs === null ? '—' : Math.round(r.elapsedMs / 1000) + ' s'}</p>`; }).join('') : ''}
+      ${it?.role === 'initial' && job.status === 'awaiting_merge' && !running ? act('compare','核对或继续对照') : ''}
+      ${job.activity?.length ? `<details open><summary>${escape(t('最近操作'))}</summary><ol>${job.activity.slice(-8).map(a => `<li>${escape(a.label)} · ${escape(a.status)} · ${escape(new Date(a.at).toLocaleTimeString())}</li>`).join('')}</ol></details>` : ''}
+      ${job.simulator ? `<div><h4>${escape(t('iPhone 模拟器'))} · ${escape(t(job.simulator.mode === 'worker' ? '隔离 Mac 构建机' : '本机已构建的参考应用'))}</h4>
+        ${running ? '' : ['prepare','inspect','screenshot','close'].map((k,i) => act('sim-'+k,['启动模拟器','读取界面','截取屏幕','结束模拟器'][i])).join(' ')}
+        ${running ? '' : `<div class="config-form"><label>${escape(t('控件标识'))}<input data-sim-selector /></label><div class="inline-actions">${act('sim-tap','点击控件')} ${act('sim-assert','核对控件')}</div><label>${escape(t('模拟器输入'))}<input data-sim-text autocomplete="off" /></label>${act('sim-type','输入到模拟器')}</div>`}
+        ${job.simulator.screenshot ? act('screen','查看最近截图') : ''}
+        ${state.screen?.id === job.id ? `<img alt="${escape(t('最近截图'))}" style="display:block;max-height:32rem;max-width:100%" src="${escape(state.screen.url)}">` : ''}
+        ${state.observation?.id === job.id ? `<pre>${escape(state.observation.text)}</pre>` : ''}</div>` : ''}
       ${job.error ? `<p role="alert">${escape(job.error)}</p>` : ''}
       <div class="inline-actions">
-        <button class="small-button" type="button" data-action="development-start" data-id="${job.id}" ${state.busy || ['implementing', 'testing', 'reviewing'].includes(job.status) ? 'disabled' : ''}>开始 / 继续</button>
-        <button class="small-button" type="button" data-action="development-stop" data-id="${job.id}" ${state.busy || !['implementing', 'testing', 'reviewing'].includes(job.status) ? 'disabled' : ''}>停止</button>
+        <button class="small-button" type="button" data-action="development-start" data-id="${job.id}" ${state.busy || running || it?.parentId || (it && ['awaiting_review','awaiting_merge'].includes(job.status)) ? 'disabled' : ''}>开始 / 继续</button>
+        <button class="small-button" type="button" data-action="development-stop" data-id="${job.id}" ${state.busy || !running ? 'disabled' : ''}>停止</button>
         <button class="small-button" type="button" data-action="development-recover" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>核对中断状态</button>
       </div>
       <details><summary>候选改动</summary><pre>${escape(detail.diff || '—')}</pre></details>
@@ -68,12 +106,41 @@ export async function handleDevelopment(action, trigger, context) {
   capture(); state.busy = true; state.error = '';
   try {
     const operation = action.slice('development-'.length), id = trigger.dataset.id;
-    if (operation === 'open') { state.detail = await context.api(`/api/development/job?id=${encodeURIComponent(id)}`); state.bundle = null; }
+    if (operation === 'file-pilot') {
+      const pilot = await context.api('/api/development/file-pilot');
+      // Fill only blank fields. capture() before a refresh reads the actual form.
+      const form = globalThis.document?.querySelector('[data-development-form]');
+      if (state.draft.commands === '[["npm","test"]]') {
+        state.draft.commands = JSON.stringify([['node', '--test', 'src/development/agent.test.js', 'src/development/iteration.test.js']]);
+        const field = form?.querySelector('[name="commands"]');
+        if (field) field.value = state.draft.commands;
+      }
+      for (const key of ['goal', 'nextGoal', 'acceptance']) {
+        if (state.draft[key]) continue;
+        state.draft[key] = pilot[key];
+        const field = form?.querySelector(`[name="${key}"]`);
+        if (field) field.value = pilot[key];
+      }
+    } else if (operation === 'capabilities') state.inventory = await context.api('/api/development/capabilities');
+    else if (operation === 'device-hub') await context.api('/api/development/device-hub', { method: 'POST', body: {} });
+    else if (operation.startsWith('sim-')) {
+      const selector = globalThis.document?.querySelector('[data-sim-selector]')?.value;
+      const text = globalThis.document?.querySelector('[data-sim-text]')?.value;
+      const result = await context.api('/api/development/simulator', { method: 'POST', body: { id, action: operation.slice(4),
+        ...(['sim-tap','sim-assert'].includes(operation) ? { selector } : {}), ...(operation === 'sim-type' ? { text } : {}) } });
+      state.observation = { id, text: result.accessibility || JSON.stringify(result) };
+    } else if (operation === 'screen') {
+      const hash = state.detail.job.simulator.screenshot.hash;
+      const { dataUrl } = await context.api('/api/development/screenshot?id=' + encodeURIComponent(id) + '&hash=' + encodeURIComponent(hash));
+      state.screen = { id, url: dataUrl };
+    } else if (operation === 'open') { state.detail = await context.api(`/api/development/job?id=${encodeURIComponent(id)}`); state.bundle = null; }
     else if (operation === 'create') {
-      const job = await context.api('/api/development/create', { method: 'POST', body: { ...state.draft, commands: JSON.parse(state.draft.commands) } });
+      const job = await context.api('/api/development/create', { method: 'POST', body: { repository: state.draft.repository, goal: state.draft.goal, agentId: state.draft.agentId, reviewerId: state.draft.reviewerId, image: state.draft.image,
+        commands: JSON.parse(state.draft.commands), iteration: state.draft.nextGoal || state.draft.acceptance ? { nextGoal: state.draft.nextGoal, acceptance: state.draft.acceptance, repetitions: Number(state.draft.repetitions), totalTokens: Number(state.draft.totalTokens), minutes: Number(state.draft.minutes), metric: state.draft.metric } : null,
+        simulator: { mode: state.draft.nativeMode, app: state.draft.nativeApp, requiredControl: state.draft.requiredControl } } });
       state.detail = await context.api(`/api/development/job?id=${job.id}`);
     } else if (operation !== 'refresh') {
-      if (!['start', 'stop', 'recover', 'approve', 'export'].includes(operation)) throw new Error('Unknown development action');
+      if (!['start', 'stop', 'recover', 'approve', 'export', 'compare'].includes(operation)) throw new Error('Unknown development action');
       const result = await context.api(`/api/development/${operation}`, { method: 'POST', body: { id, headSha: trigger.dataset.head } });
       state.bundle = operation === 'export' ? result : null;
       if (operation === 'export' && globalThis.window) {

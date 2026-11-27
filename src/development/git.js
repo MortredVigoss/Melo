@@ -1,5 +1,5 @@
 import { mkdir, realpath, lstat, readFile, readdir } from 'node:fs/promises';
-import { join, relative, isAbsolute } from 'node:path';
+import { join, relative } from 'node:path';
 import { command, requireSuccess } from './process.js';
 
 export function createGit(env) {
@@ -18,10 +18,10 @@ export function createGit(env) {
       if (await invoke(['rev-parse', '--show-toplevel'], root) !== root) throw new Error('Choose the repository root');
       return { root, baseSha: await invoke(['rev-parse', '--verify', 'HEAD^{commit}'], root), branch: await invoke(['symbolic-ref', '--short', 'HEAD'], root) };
     },
-    async checkout(job) {
+    async checkout(job, source = job.repository) {
       await mkdir(job.workspace, { recursive: true, mode: 0o700 });
       await invoke(['init', '--bare', job.gitDir], job.workspace);
-      await privateGit(job, ['-c', 'protocol.file.allow=always', 'fetch', '--no-tags', '--', job.repository, job.baseSha]);
+      await privateGit(job, ['-c', 'protocol.file.allow=always', 'fetch', '--no-tags', '--', source, job.baseSha]);
       await privateGit(job, ['read-tree', job.baseSha]);
       await privateGit(job, ['checkout-index', '--all', '--force']);
       await privateGit(job, ['update-ref', 'refs/heads/candidate', job.baseSha]);
@@ -43,20 +43,7 @@ export function createGit(env) {
   };
 }
 
-export async function containedFile(root, path, { writing = false } = {}) {
-  if (typeof path !== 'string' || !path || isAbsolute(path) || path.split(/[\\/]/).some(part => part === '..' || part === '.git') || path.includes('\0')) throw new Error('Use a relative candidate file path');
-  const resolvedRoot = await realpath(root);
-  const parts = path.split('/').filter(Boolean);
-  let cursor = resolvedRoot;
-  for (const [index, part] of parts.entries()) {
-    cursor = join(cursor, part);
-    const info = await lstat(cursor).catch(error => { if (error.code === 'ENOENT' && writing) return null; throw error; });
-    if (info?.isSymbolicLink()) throw new Error('Symbolic links are not editable or readable through the development file tool');
-    if (!info && index < parts.length - 1) await mkdir(cursor, { mode: 0o700 });
-  }
-  if (relative(resolvedRoot, cursor).startsWith('..')) throw new Error('Path escaped candidate');
-  return cursor;
-}
+export { containedFile } from './candidateFiles.js';
 
 export async function repositoryRules(root) {
   const rules = [];

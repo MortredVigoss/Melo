@@ -19,6 +19,10 @@ async function fixture(t, options = {}) {
   await git.invoke(['init', '-b', 'main'], repository);
   await writeFile(join(repository, 'app.cjs'), 'module.exports = 1;\n');
   await writeFile(join(repository, 'check.cjs'), "require('node:assert/strict').equal(require('./app.cjs'), 2);\n");
+  if (options.iteration) {
+    await mkdir(join(repository, 'src/development'), { recursive: true });
+    await writeFile(join(repository, 'src/development/candidateFiles.js'), 'export function candidateFileOperation() { return { version: 0 }; }\n');
+  }
   if (options.lock) await writeFile(join(repository, 'package-lock.json'), options.lock);
   await git.invoke(['add', '.'], repository); await git.invoke(['commit', '-m', 'fixture'], repository);
   let calls = 0;
@@ -37,7 +41,7 @@ async function fixture(t, options = {}) {
     },
   });
   const service = createDevelopmentService({ home, env: { ...process.env }, runnerFactory, implement: async ({ job }) => { await writeFile(join(job.workspace, 'app.cjs'), 'module.exports = 2;\n'); return { ok: true }; }, review: async () => ({ verdict: 'approve', summary: 'Checked source and test receipt' }), ...options });
-  const job = await service.create({ repository, goal: 'Return 2', agentId: 'builder', reviewerId: 'reviewer', commands: options.commands || [['node', 'check.cjs']] });
+  const job = await service.create({ repository, goal: 'Return 2', agentId: 'builder', reviewerId: 'reviewer', commands: options.commands || [['node', 'check.cjs']], iteration: options.iteration });
   const start = async () => { await service.start(job.id, { authorize: async () => {} }); return service.wait(job.id); };
   return { root, repository, home, git, service, job, start, calls: () => calls };
 }
@@ -186,4 +190,29 @@ test('a candidate that changes the lockfile is blocked before verification inste
   const result = await f.start();
   assert.equal(result.status, 'blocked'); assert.match(result.error, /image dependencies are now stale/);
   assert.equal(f.calls(), 0, 'no verification command ran');
+});
+
+test('a second generation and its control develop from the same candidate using distinct pinned tool versions', async t => {
+  const seen = [];
+  const f = await fixture(t, { iteration: { nextGoal: 'Add the follow-up result', acceptance: "require('node:assert/strict').equal(require('./extra.cjs'), 42)" },
+    implement: async ({ job, fileOperation }) => {
+      if (job.iteration.role === 'initial') {
+        await writeFile(join(job.workspace, 'app.cjs'), 'module.exports = 2;\n');
+        await writeFile(join(job.workspace, 'src/development/candidateFiles.js'), 'export function candidateFileOperation() { return { version: 1 }; }\n');
+      } else {
+        seen.push({ role: job.iteration.role, base: job.baseSha, driver: job.iteration.driverSha, fileTool: typeof fileOperation });
+        await writeFile(join(job.workspace, 'extra.cjs'), 'module.exports = 42;\n');
+      }
+      return { ok: true };
+    } });
+  const first = await f.start(); assert.equal(first.status, 'awaiting_review');
+  const approved = await f.service.approve(first.id, first.headSha);
+  await f.service.compare(approved.id, { authorize: async () => {} });
+  await f.service.waitComparison(approved.id);
+  const final = await f.service.read(approved.id);
+  assert.deepEqual(seen.map(r => [r.role,r.base,r.driver,r.fileTool]), [
+    ['control', approved.headSha, approved.baseSha, 'function'], ['candidate', approved.headSha, approved.headSha, 'function']]);
+  assert.equal(final.iteration.assessment.decision, 'insufficient-repetitions');
+  assert.equal(final.iteration.pairs[0].candidate.accepted, true);
+  assert.equal(await readFile(join(f.repository, 'app.cjs'), 'utf8'), 'module.exports = 1;\n');
 });
