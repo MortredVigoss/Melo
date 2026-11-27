@@ -3,13 +3,16 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             ScrollView { VStack(alignment: .leading, spacing: 20) {
                 NavigationLink { ScrollView { LiveVoiceSettings().padding() }.navigationTitle("实时语音 API") } label: {
                     Label("实时语音 API", systemImage:"waveform")
-                }.accessibilityIdentifier("liveVoice.open")
+                }.buttonStyle(SmokeControlStyle()).accessibilityIdentifier("liveVoice.open")
                 LLMConnectionsView().meloPanel()
-            }.padding() }.navigationTitle("模型连接与 API Key").background(MeloTheme.dialog)
+            }.padding() }
+                .scrollDismissesKeyboard(.immediately)
+                .navigationTitle("模型连接与 API Key")
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
         }
     }
@@ -25,9 +28,14 @@ struct SettingsContent: View {
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版" }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                PageHeading(eyebrow: "SYSTEM", title: "系统设置", detail: "个人资料、使用习惯与模型连接。")
-                Button { connections = true } label: { Label("模型连接与 API Key", systemImage:"key").frame(maxWidth:.infinity, alignment:.leading) }.meloPanel()
+            VStack(alignment: .leading, spacing: 16) {
+                Text("系统设置")
+                    .font(.largeTitle.weight(.semibold))
+                    .foregroundStyle(MeloTheme.text)
+                    .accessibilityAddTraits(.isHeader)
+                Button { connections = true } label: {
+                    Label("模型连接与 API Key", systemImage: "key")
+                }.buttonStyle(SmokeControlStyle())
                     .sheet(isPresented:$connections) { SettingsView() }
                 LocalProfileSettings()
                 LocalPermissionsCard()
@@ -103,6 +111,8 @@ struct SettingsContent: View {
                 HStack { Text("MELO FOR IPHONE").tracking(2); Spacer(); Text("\(version) · 本地测试版") }.font(MeloType.meta()).foregroundStyle(.tertiary)
             }.padding(20)
         }
+        .background { SettingsSky() }
+        .environment(\.usesSmokeGlass, true)
         .environment(\.openURL, OpenURLAction { url in
             guard WebSource.validated(title: "", url: url.absoluteString) != nil else { return .discarded }
             sourcePage = SourcePage(url: url); return .handled

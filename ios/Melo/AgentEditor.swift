@@ -25,8 +25,8 @@ struct AgentEditor: View {
         Binding(get: { session.draft }, set: { if session.isEditing { session.draft = $0 } })
     }
     var body: some View {
-        NavigationStack {
-            Form {
+        MeloSheetStack {
+            MeloForm {
                 Section {
                     Label(LocalizedStringKey(statusText), systemImage: statusIcon)
                         .font(.subheadline.weight(.medium)).foregroundStyle(statusColor)

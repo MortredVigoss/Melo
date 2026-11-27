@@ -17,7 +17,7 @@ struct EditableDocument<Value: Equatable & Codable, Fields: View>: View {
         _edit = State(initialValue: draft); _isNew = State(initialValue: isNew)
     }
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             MeloForm {
                 EditStatus(editing: edit.editing, dirty: edit.dirty, saving: edit.saving, saved: edit.saved, error: edit.error)
                 if edit.hasConflict, let current = read() {
@@ -47,7 +47,7 @@ struct EditableDocument<Value: Equatable & Codable, Fields: View>: View {
                     Button("放弃修改", role: .destructive) { if isNew { dismiss() } else { edit.cancel(); if let value = read() { edit.refresh(value) } } }
                     Button("继续编辑", role: .cancel) {}
                 }
-        }.interactiveDismissDisabled(edit.editing && edit.dirty).presentationBackground(MeloTheme.dialog)
+        }.interactiveDismissDisabled(edit.editing && edit.dirty)
     }
     private func save() {
         focused = false

@@ -60,9 +60,8 @@ struct ExecutionWorkspace: View {
     @State private var generation = 0
     private var records: [ExecutionRecord] { store.scenes(for: chatID) }
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             ZStack {
-                meloBackground.ignoresSafeArea()
                 if renderFailed {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
@@ -93,9 +92,9 @@ struct ExecutionWorkspace: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("回到对话") { dismiss() } } }
             .sheet(item: $sourcePage) { SourceBrowser(url: $0.url).ignoresSafeArea() }
             .sheet(isPresented: $showSpeechSettings) {
-                NavigationStack {
+                MeloSheetStack {
                     ScrollView { LocalVoiceSettings(initiallyExpanded: true).padding() }
-                        .background(meloBackground).navigationTitle("语音设置").navigationBarTitleDisplayMode(.inline)
+                        .navigationTitle("语音设置").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showSpeechSettings = false } } }
                 }.preferredColorScheme(.dark).tint(meloAccent)
             }

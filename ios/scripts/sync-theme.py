@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate native material tokens from the desktop's source of truth."""
 from pathlib import Path
-import re, json, subprocess
+import re, json, math, subprocess
 
 root = Path(__file__).resolve().parents[2]
 css = (root / 'desktop-ui/neuralGlass.css').read_text()
@@ -19,7 +19,9 @@ tokens = {key:resolve_token(value) for key,value in tokens.items()}
 def color(value):
     if value.startswith('#'):
         rgb = [int(value[i:i+2], 16) for i in (1, 3, 5)]
-        return f'Color(red: {rgb[0]} / 255.0, green: {rgb[1]} / 255.0, blue: {rgb[2]} / 255.0)'
+        if len(value) not in (7, 9): raise ValueError(f'Unsupported hex color: {value}')
+        swift = f'Color(red: {rgb[0]} / 255.0, green: {rgb[1]} / 255.0, blue: {rgb[2]} / 255.0)'
+        return swift + (f'.opacity({int(value[7:9], 16)} / 255.0)' if len(value) == 9 else '')
     match = re.fullmatch(r'rgba\(([.\d]+),([.\d]+),([.\d]+),([.\d]+)\)', value)
     if not match: raise ValueError(f'Unsupported desktop color: {value}')
     r, g, b, a = match.groups()
@@ -39,6 +41,39 @@ for name in ['glass', 'card', 'floating', 'dialog']:
     colors = re.findall(r'rgba\([^)]+\)', gradient)
     if len(colors) != 2: raise ValueError(f'Unsupported desktop gradient: {name}')
     lines.append(f'    static let {name} = LinearGradient(colors: [{", ".join(map(color, colors))}], startPoint: .topLeading, endPoint: .bottomTrailing)')
+# Keep both appearance variants and the intermediate stops of the workspace glasses.
+def smoke_fill(value):
+    if value.startswith('#'): return color(value)
+    gradient = re.fullmatch(r'linear-gradient\((\d+)deg, (.+)\)', value)
+    if not gradient: raise ValueError(f'Unsupported smoke material: {value}')
+    stops = gradient[2].split(', ')
+    swift_stops = []
+    for index, stop in enumerate(stops):
+        parts = stop.split()
+        if len(parts) == 2 and parts[1].endswith('%'): location = float(parts[1][:-1]) / 100
+        elif index == 0: location = 0.0
+        elif index == len(stops) - 1: location = 1.0
+        else: raise ValueError(f'Missing interior gradient stop: {stop}')
+        swift_stops.append(f'.init(color: {color(parts[0])}, location: {location})')
+    angle = math.radians(int(gradient[1]))
+    dx, dy = math.sin(angle), -math.cos(angle)
+    extent = (abs(dx) + abs(dy)) / 2
+    start = f'UnitPoint(x: {0.5 - extent*dx:.5f}, y: {0.5 - extent*dy:.5f})'
+    end = f'UnitPoint(x: {0.5 + extent*dx:.5f}, y: {0.5 + extent*dy:.5f})'
+    return f'LinearGradient(stops: [{", ".join(swift_stops)}], startPoint: {start}, endPoint: {end})'
+
+normal, reduced = (root/'desktop-ui/tokens.css').read_text().split('@media (prefers-reduced-transparency: reduce)')
+for source, suffix in [(normal, ''), (reduced, 'Opaque')]:
+    values = dict(re.findall(r'--smoke-([a-z-]+):\s*([^;]+);', source))
+    for key in ['sky', 'card', 'sheet', 'control', 'active']:
+        lines.append(f'    static let smoke{key.title()}{suffix} = {smoke_fill(values[key])}')
+    if not suffix: lines.append('    static let smokeRim = '+color(values['rim']))
+    else:
+        # UISegmentedControl takes a solid selectedSegmentTintColor.
+        leading = re.search(r'#(?:[0-9a-f]{6})\b', values['active'])
+        if not leading: raise ValueError('Missing opaque selected segment stop')
+        lines.append('    static let smokeSelection = '+color(leading[0]))
+
 for name in ['control', 'card', 'panel']:
     lines.append(f'    static let {name}Radius: CGFloat = {float(tokens["radius-" + name].removesuffix("px"))}')
 identities = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', "import {neuralIdentities} from './desktop-ui/neuralSatellite.js'; process.stdout.write(JSON.stringify(neuralIdentities))"], cwd=root))

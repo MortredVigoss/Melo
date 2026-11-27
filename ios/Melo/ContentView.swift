@@ -5,10 +5,18 @@ let meloGold = MeloTheme.gold.opacity(0.85)
 let meloBackground = MeloTheme.phoneBackground
 
 struct MeloPanel: ViewModifier {
-    func body(content: Content) -> some View {
-        content.padding(20).background(MeloTheme.card, in: RoundedRectangle(cornerRadius: MeloTheme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: MeloTheme.cardRadius).stroke(MeloTheme.edge))
-            .shadow(color: .black.opacity(0.15), radius: 18, y: 8)
+    @Environment(\.usesSmokeGlass) private var smoke
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if smoke {
+            content.padding(18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background { SmokeCardSurface() }
+        } else {
+            content.padding(20).background(MeloTheme.card, in: RoundedRectangle(cornerRadius: MeloTheme.cardRadius))
+                .overlay(RoundedRectangle(cornerRadius: MeloTheme.cardRadius).stroke(MeloTheme.edge))
+                .shadow(color: .black.opacity(0.15), radius: 18, y: 8)
+        }
     }
 }
 extension View { func meloPanel() -> some View { modifier(MeloPanel()) } }
@@ -217,7 +225,7 @@ struct AgentsView: View {
                 }
                 Text("Agent名称、定位和回复要求会随每轮消息生效。可直接在对话中切换Agent；配置与头像保存在本机。").font(.caption).foregroundStyle(.secondary)
             }.padding(20)
-        }.sheet(item: $editing) { agent in AgentEditor(agent: agent, isNew: !store.preferences.agents.contains { $0.id == agent.id }).presentationBackground(MeloTheme.dialog) }
+        }.sheet(item: $editing) { agent in AgentEditor(agent: agent, isNew: !store.preferences.agents.contains { $0.id == agent.id }) }
     }
 }
 
@@ -508,7 +516,7 @@ struct ChatView: View {
         .sheet(item: $imagePreview) { ImagePreview(image: $0, onUse: useImage, chatID: chatID) }
         .onChange(of: chatID) { _, _ in imagePreview = nil; imageImportID = nil }
         .sheet(item: $sourcePage) { page in SourceBrowser(url: page.url).ignoresSafeArea() }
-        .sheet(isPresented: $settings) { SettingsView().presentationBackground(MeloTheme.dialog) }
+        .sheet(isPresented: $settings) { SettingsView() }
         .blur(radius: historyVisible ? 8 : 0)
         .allowsHitTesting(!historyVisible)
         .accessibilityHidden(historyVisible)
@@ -520,7 +528,7 @@ struct ChatView: View {
                         VStack(spacing: 0) {
                             HStack { Text("melo").font(.title3.weight(.medium)); Spacer(); Button { withAnimation { historyVisible = false } } label: { Label("回到对话", systemImage: "xmark").font(.caption).frame(minHeight: 44) }.accessibilityLabel("关闭历史对话") }.padding(.horizontal, 24).padding(.top, 14)
                             HistoryView(selectedID: chatID) { id in chatID = id; withAnimation { historyVisible = false } }
-                        }.frame(width: min(geometry.size.width * 0.9, 390)).frame(maxHeight: .infinity).background(MeloTheme.floating).background(.ultraThinMaterial).overlay(alignment: .trailing) { Rectangle().fill(meloGold.opacity(0.25)).frame(width: 0.5) }.transition(.move(edge: .leading))
+                        }.frame(width: min(geometry.size.width * 0.9, 390)).frame(maxHeight: .infinity).background { SmokeSheetSurface() }.overlay(alignment: .trailing) { Rectangle().fill(meloGold.opacity(0.25)).frame(width: 0.5) }.transition(.move(edge: .leading))
                     }
                 }
             }

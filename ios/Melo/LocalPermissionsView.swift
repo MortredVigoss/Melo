@@ -112,7 +112,7 @@ struct LocalPermissionsView: View {
     @State private var files = false
     @AppStorage("melo.notifications") private var notificationsEnabled = false
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text("按需授权，随时查看").font(.title2.bold())
@@ -141,7 +141,7 @@ struct LocalPermissionsView: View {
                     permissionRow("通知", symbol: "bell", state: permissions.notifications, detail: Text("后台回复完成时提醒。Melo 的通知偏好目前\(notificationsEnabled ? Text("已开启") : Text("未开启，可在通用与外观中编辑保存"))；系统允许通知不会自动修改该偏好。"), kind: .notifications)
                     Text("系统权限只影响对应功能，拒绝后仍可使用其他功能。后台执行仍受 iOS 调度、低电量和强制退出等限制。").font(.caption).foregroundStyle(.secondary)
                 }.padding(20)
-            }.background(MeloTheme.dialog).navigationTitle("权限与文件").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle("权限与文件").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
                 .task { await permissions.refresh() }
                 .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await permissions.refresh() } } }

@@ -17,7 +17,7 @@ struct TeamSheet: View {
         return nil
     }
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             MeloForm {
                 switch store.teamState(for: chatID) {
                 case .delegateOff:
@@ -65,7 +65,7 @@ struct TeamSheet: View {
                 loaded = true
                 if let armed = store.pendingTeams[chatID] { order = armed.members; templateID = armed.templateID }
             }
-        }.presentationBackground(MeloTheme.dialog)
+        }
     }
     private func toggle(_ id: String) {
         if let index = order.firstIndex(of: id) { order.remove(at: index) } else { order.append(id) }

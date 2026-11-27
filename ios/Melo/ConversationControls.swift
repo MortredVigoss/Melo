@@ -123,7 +123,7 @@ struct ConversationContextPicker: View {
     @Environment(\.dismiss) private var dismiss
     let chatID: String
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             MeloForm {
                 Section("放入项目") {
                     Picker("项目", selection: Binding(get: { store.preferences.chatProjects?[chatID] ?? "" }, set: { id in store.updatePreferences { if $0.chatProjects == nil { $0.chatProjects = [:] }; $0.chatProjects?[chatID] = id.isEmpty ? nil : id } })) {
@@ -150,6 +150,6 @@ struct ConversationContextPicker: View {
                     Text("知识按问题与上下文预算选取相关片段，全文保留。").font(.caption).foregroundStyle(.secondary)
                 }
             }.navigationTitle("项目与知识").toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
-        }.presentationBackground(MeloTheme.dialog)
+        }
     }
 }

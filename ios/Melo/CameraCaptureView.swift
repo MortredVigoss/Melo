@@ -31,7 +31,7 @@ struct CameraCaptureView: View {
                         }
                     }
                     Button("取消") { onComplete(.success(nil)) }
-                }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity).background(MeloTheme.dialog)
+                }.padding(28).frame(maxWidth: .infinity, maxHeight: .infinity).background { SmokeSheetSurface().ignoresSafeArea() }
             }
         }
         .task(id: scenePhase) {

@@ -139,8 +139,8 @@ struct ImageComposerBar: View {
         }
         .sheet(isPresented:$gallery) { ImageGallery { image in plan.references=[ImageReference(id:image.id)]; plan.action = .auto } }
         .sheet(isPresented:$options) {
-            NavigationStack {
-                Form {
+            MeloSheetStack {
+                MeloForm {
                     Section("图片连接") {
                         Picker("生成与编辑使用", selection: Binding(get: { plan.connectionID ?? "" }, set: { plan.connectionID = $0 })) {
                             Text("沿用本对话连接").tag("")
@@ -292,7 +292,7 @@ struct ImagePreview: View {
     private var original: LocalImage? { image.referenceIDs.first.flatMap{store.imageLibrary.index.assets[$0]} }
     private var displayed: LocalImage { showOriginal ? (original ?? image) : image }
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             VStack(spacing:14) {
                 if original != nil { Picker("图片对照",selection:$showOriginal) { Text("结果").tag(false);Text("原图").tag(true) }.pickerStyle(.segmented).padding(.horizontal).disabled(busy || savingPhoto) }
                 Group {
@@ -327,7 +327,7 @@ struct ImagePreview: View {
                 if !recognized.isEmpty { ScrollView { Text(recognized).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding() }.frame(maxHeight:140);Button("复制文字"){UIPasteboard.general.string=recognized;status="文字已复制"} }
                 Text("本机处理会另存新图，原图保留。图片文件暂不参与两端同步。").font(.caption2).foregroundStyle(.secondary).padding(.horizontal)
                 } }
-            }.padding(.bottom,12).background(meloBackground).navigationTitle("图片").navigationBarTitleDisplayMode(.inline)
+            }.padding(.bottom,12).navigationTitle("图片").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { savePhoto(displayed) } label: {
@@ -391,7 +391,7 @@ struct ImageGallery: View {
     let onUse: (LocalImage)->Void
     @State private var preview: LocalImage?
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             ScrollView {
                 let images=store.imageLibrary.index.assets.values.sorted { $0.createdAt > $1.createdAt }
                 if images.isEmpty { ContentUnavailableView("还没有图片",systemImage:"photo.on.rectangle",description:Text("从对话选图或生成后，会保存在这里。")) }
@@ -403,7 +403,7 @@ struct ImageGallery: View {
                         }.padding(8).background(meloGold.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
                     }
                 }.padding()
-            }.background(meloBackground).navigationTitle("本机图片库")
+            }.navigationTitle("本机图片库")
                 .toolbar { ToolbarItem(placement:.confirmationAction){Button("完成"){dismiss()}} }
                 .sheet(item:$preview){ImagePreview(image:$0){onUse($0);dismiss()}}
         }.preferredColorScheme(.dark)

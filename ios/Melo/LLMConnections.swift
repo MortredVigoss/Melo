@@ -89,7 +89,51 @@ private struct ConnectionEditCheckpoint: Codable, Equatable {
     var editing: Bool
 }
 
+/// UIKit exposes the selected segment fill while retaining native focus, VoiceOver and switching.
+private struct ConnectionMethodPicker: UIViewRepresentable {
+    @Binding var selection: String
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.locale) private var locale
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let control = UISegmentedControl(items: ["", ""])
+        control.accessibilityIdentifier = "connection.method"
+        control.addTarget(context.coordinator, action: #selector(Coordinator.choose(_:)), for: .valueChanged)
+        return control
+    }
+
+    func updateUIView(_ control: UISegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        for (index, title) in ["ChatGPT 账号登录", "API Key"].enumerated() {
+            control.setTitle(InterfaceCopy.localized(title, language: locale.identifier), forSegmentAt: index)
+        }
+        control.accessibilityLabel = InterfaceCopy.localized("连接方式", language: locale.identifier)
+        control.isEnabled = enabled
+        control.selectedSegmentIndex = selection == "chatgpt" ? 0 : 1
+        control.backgroundColor = UIColor(MeloTheme.inset)
+        control.selectedSegmentTintColor = UIColor(MeloTheme.smokeSelection)
+        let preferred = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: control.traitCollection)
+        control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.muted), .font: preferred], for: .normal)
+        control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.text), .font: preferred], for: .selected)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width,
+               height: max(44, uiView.intrinsicContentSize.height))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($selection) }
+    class Coordinator: NSObject {
+        var selection: Binding<String>
+        init(_ selection: Binding<String>) { self.selection = selection }
+        @objc func choose(_ control: UISegmentedControl) {
+            selection.wrappedValue = control.selectedSegmentIndex == 0 ? "chatgpt" : "api"
+        }
+    }
+}
+
 struct LLMConnectionsView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject var account: ChatGPTAccount
     @AppStorage("modelAuthMode") private var authMode = "chatgpt"
     @AppStorage("activeLLMConnection") private var activeID = ""
@@ -119,11 +163,16 @@ struct LLMConnectionsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("连接模型服务").font(.headline)
-            Picker("连接方式", selection: $connectionMethod) {
-                Text("ChatGPT 账号登录").tag("chatgpt")
-                Text("API Key").tag("api")
-            }.pickerStyle(.segmented).disabled(editing)
-                .accessibilityIdentifier("connection.method")
+            Group {
+                if typeSize.isAccessibilitySize {
+                    Picker("连接方式", selection: $connectionMethod) {
+                        Text("ChatGPT 账号登录").tag("chatgpt")
+                        Text("API Key").tag("api")
+                    }.pickerStyle(.menu).accessibilityIdentifier("connection.method")
+                } else {
+                    ConnectionMethodPicker(selection: $connectionMethod)
+                }
+            }.disabled(editing)
             Text("先选连接方式，再配置账号和模型。保存连接后，可将它设为默认。")
                 .font(.caption).foregroundStyle(.secondary)
             if connectionMethod == "chatgpt" {

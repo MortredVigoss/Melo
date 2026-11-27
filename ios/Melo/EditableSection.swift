@@ -16,6 +16,7 @@ struct EditStatus: View {
 /// A settings card owns a local draft; only the explicit Save action calls commit.
 struct EditableSection<Value: Equatable & Codable, Fields: View>: View {
     let title: String
+    @Environment(\.usesSmokeGlass) private var smoke
     let secureDraft: Bool
     let read: () -> Value
     let commit: (Value) async throws -> Value
@@ -43,9 +44,15 @@ struct EditableSection<Value: Equatable & Codable, Fields: View>: View {
                     Button(edit.saving ? "保存中…" : edit.error == nil ? "保存" : "重试保存") { save() }
                         .buttonStyle(.borderedProminent).tint(edit.saving ? .blue : edit.canSave ? meloGold : .gray)
                         .foregroundStyle(.black).disabled(!edit.canSave)
-                } else { Button("编辑") { edit.begin(read()) }.tint(meloGold) }
+                } else if smoke {
+                    Button("编辑") { edit.begin(read()) }.buttonStyle(SmokeControlStyle())
+                } else {
+                    Button("编辑") { edit.begin(read()) }.tint(meloGold)
+                }
             }.font(.subheadline)
-            EditStatus(editing: edit.editing, dirty: edit.dirty, saving: edit.saving, saved: edit.saved, error: edit.error)
+            if !smoke || edit.editing || edit.saving || edit.saved || edit.error != nil {
+                EditStatus(editing: edit.editing, dirty: edit.dirty, saving: edit.saving, saved: edit.saved, error: edit.error)
+            }
             if edit.hasConflict {
                 Text("未修改的字段跟随最新值；同一字段有冲突时保留你的修改。合并后请检查并保存。").font(.caption).foregroundStyle(.secondary)
                 Button("合并最新内容，保留我的修改") { edit.rebase(current: read()); preserveDraft() }

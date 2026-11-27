@@ -12,8 +12,8 @@ struct ImageReviewView: View {
     @State private var failure: String?
     @FocusState private var focused: Bool
     var body: some View {
-        NavigationStack {
-            Form {
+        MeloSheetStack {
+            MeloForm {
                 Section { LocalImageThumbnail(image: image, library: store.imageLibrary).frame(height: 160) }
                 Section("重点检查什么？") {
                     TextField("例如：文字有没有错、手部是否自然、是否符合原要求", text: $requirements, axis: .vertical).lineLimit(3...8).focused($focused)

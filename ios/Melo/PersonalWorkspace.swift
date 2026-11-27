@@ -108,7 +108,7 @@ struct ResultDetail: View {
     @Environment(\.dismiss) private var dismiss
     let note: KnowledgeNote
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(note.title).font(.title3.weight(.semibold))
@@ -118,7 +118,7 @@ struct ResultDetail: View {
                 }.padding(20)
             }.navigationTitle(LocalizedStringKey(InterfaceTerm.artifacts.key)).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }; ToolbarItem(placement: .primaryAction) { ShareLink(item: note.content) } }
-        }.presentationBackground(MeloTheme.dialog)
+        }
     }
 }
 struct KnowledgeEditor: View {

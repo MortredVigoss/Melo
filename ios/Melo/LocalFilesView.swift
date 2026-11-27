@@ -41,7 +41,7 @@ struct LocalFilesView: View {
     @State private var busy = false
     @State private var error: String?
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text("选择你想交给 Melo 的文件").font(.title2.bold())
@@ -66,7 +66,7 @@ struct LocalFilesView: View {
                     if !folders.loaded { Button("重新载入授权记录") { folders.reload() } }
                     Text("文件夹授权只保存在此 iPhone，不随对话同步或导出。移除授权不会删除原文件或已导入的知识。单文件预览上限 20 MB。").font(.caption).foregroundStyle(.secondary)
                 }.padding(20)
-            }.background(MeloTheme.dialog).navigationTitle("本机文件").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle("本机文件").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(busy) } }
                 .fileImporter(isPresented: $picker, allowedContentTypes: pickingFolder ? [.folder] : [.data], allowsMultipleSelection: false) { result in
                     let folder = pickingFolder, replaceID = replacing
@@ -107,8 +107,8 @@ struct FolderBrowserView: View {
     @State private var preview: LocalFilePreview?
     @State private var previewDirectory: URL?
     var body: some View {
-        NavigationStack {
-            List {
+        MeloSheetStack {
+            MeloForm {
                 Section {
                     Text(([grant.name] + components).joined(separator: " / ")).font(.caption).foregroundStyle(.secondary)
                     if !components.isEmpty { Button("返回上一级") { components.removeLast() }.disabled(busy) }
@@ -131,7 +131,7 @@ struct FolderBrowserView: View {
                         }.frame(minHeight: 36)
                     }.disabled(busy)
                 }
-            }.scrollContentBackground(.hidden).background(MeloTheme.dialog)
+            }.scrollContentBackground(.hidden)
                 .navigationTitle(components.last ?? grant.name).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(busy) } }
                 .task(id: components) { await load() }
@@ -180,7 +180,7 @@ struct LocalFilePreviewView: View {
     @State private var error: String?
     private var canExtract: Bool { ["txt", "md", "markdown", "text", "pdf"].contains(file.url.pathExtension.lowercased()) }
     var body: some View {
-        NavigationStack {
+        MeloSheetStack {
             VStack(spacing: 0) {
                 if QLPreviewController.canPreview(file.url as NSURL) { LocalQuickLook(url: file.url) }
                 else { ContentUnavailableView("此格式暂不支持预览", systemImage: "doc.questionmark", description: Text("可使用原文件所属的 App 查看；文件未发送给模型。")) }
@@ -190,7 +190,7 @@ struct LocalFilePreviewView: View {
                         Text("下一步可检查文字并确认保存，最多 12,000 字。保存后在对话“项目与知识”里选用。").font(.caption).foregroundStyle(.secondary)
                     } else { Text("当前仅预览。TXT、Markdown 和有文字层的 PDF 可添加为知识；Office 文件暂不提取正文。").font(.caption).foregroundStyle(.secondary) }
                 }.padding(16)
-            }.background(MeloTheme.dialog).navigationTitle(file.name).navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle(file.name).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(busy) } }
                 .sheet(item: $note) { KnowledgeEditor(note: $0) }
                 .alert("导入知识", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("知道了") { error = nil } } message: { Text(error ?? "") }

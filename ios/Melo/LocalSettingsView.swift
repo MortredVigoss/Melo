@@ -28,8 +28,17 @@ struct LocalProfileSettings: View {
             if editing {
                 AvatarPicker(agent: Binding(get: { AgentProfile(name: value.wrappedValue.name, subtitle: "", symbol: "person.crop.circle", instructions: "", avatarData: value.wrappedValue.avatar) }, set: { value.wrappedValue.avatar = $0.avatarData }))
                 TextField("你的昵称", text: value.name).textContentType(.nickname).meloInput()
-            } else { HStack { LocalProfileBadge(size: 56); Text(value.wrappedValue.name).font(.title3) } }
-            Text("头像与昵称保存在此 iPhone，与你的Agent独立。无需 Melo 账号。").font(.caption).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 14) {
+                    LocalProfileBadge(size: 56).clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("昵称").font(.caption).foregroundStyle(MeloTheme.muted)
+                        Text(value.wrappedValue.name).font(.title3.weight(.medium)).foregroundStyle(MeloTheme.text)
+                    }
+                }
+                Divider()
+            }
+            Text("头像与昵称保存在此 iPhone，与你的Agent独立。无需 Melo 账号。").font(.caption).foregroundStyle(MeloTheme.muted)
         }.meloPanel()
     }
 }

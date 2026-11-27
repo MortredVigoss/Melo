@@ -31,6 +31,36 @@ final class ConnectionSaveTests: XCTestCase {
         settings.tap()
     }
 
+    func testPresentationOfSettingsAndNestedSheets() {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "3", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+
+        let model = app.buttons["模型连接与 API Key"]
+        XCTAssertTrue(model.waitForExistence(timeout: 12))
+        capture("iPhone settings")
+        app.buttons["编辑"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["你的昵称"].exists)
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertFalse(app.textFields["你的昵称"].exists)
+
+        model.tap()
+        XCTAssertTrue(app.segmentedControls["connection.method"].waitForExistence(timeout: 5))
+        capture("iPhone connection sheet")
+        app.navigationBars.buttons["完成"].tap()
+
+        let permissions = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "权限与文件")).firstMatch
+        if !permissions.isHittable { app.scrollViews.firstMatch.swipeUp() }
+        permissions.tap()
+        app.buttons["打开本机文件"].tap()
+        XCTAssertTrue(app.navigationBars["本机文件"].waitForExistence(timeout: 5))
+        capture("iPhone nested file sheet")
+        app.navigationBars["本机文件"].buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["打开本机文件"].waitForExistence(timeout: 5))
+        app.navigationBars["权限与文件"].buttons["完成"].tap()
+        XCTAssertTrue(model.waitForExistence(timeout: 5))
+    }
+
     func testLiveVoiceSaveSwitchAndReopen() throws {
         continueAfterFailure = false
         openSettings()
