@@ -605,6 +605,80 @@ adb shell run-as com.melo.android cat /data/data/com.melo.android/files/mobile-b
 `browser_*` 与 `local_search` 需要 host 上的静态页（8892/8893），由 `scripts/android.mjs` 启动；本次只跑了
 `settings_search`（不需要 host server）。`navigation_fixture` 需要 debug fixture Activity，未验证。
 
+---
+
+# 第五步（已回退）：放宽 settle 的事件过滤 — 实测退步，留作记录
+
+**结论：方向正确但漏了一层，实测净 +138 ms，代码已回退（2026-11-28 04:10）。** 本节保留根因与数据，
+因为这是用实测买来的知识，下一次动这里的人不必重走。
+
+## 23. 根因（这部分仍然成立）
+
+`onAccessibilityEvent` 用一个条件同时喂两个用途不同的东西：
+
+```kotlin
+// Background windows / our stop overlay must not invalidate the observed app.
+if (event?.windowId == windowId && event.eventType in setOf(
+        TYPE_WINDOW_CONTENT_CHANGED, TYPE_VIEW_SCROLLED, TYPE_VIEW_TEXT_CHANGED)) {
+    generation++                    // (1) stale-screen 判定
+    if (!animation.onEvent(...)) lastEventAt = now   // (2) settle 的"有没有活动"
+}
+```
+
+那条注释解释的是 **(1)**：被观察窗口之外的变化不该让 `screen_id` 失效。这个理由完全正确。
+
+但 **(2)** 继承了同一套过滤，于是 `intent` 打开新 App、`tap` 触发页面跳转时，新窗口的 id ≠ `windowId`
+→ 事件被丢；而且 `TYPE_WINDOW_STATE_CHANGED`（新页面到达的那个事件）**根本不在类型集合里**。双重过滤
+的结果就是"动作明显生效，但 settle 看到一片死寂"，走 `NO_CHANGE` 等满 `firstEventMs`。这解释了 §21 读数
+里那 4 次 `no_change`。
+
+## 24. 试过的改法
+
+新增纯逻辑 `DeviceActivityFilter.counts(ownPackage, eventPackage, eventType)`：`generation` 一行不动，
+只放宽 (2) —— 接受 `WINDOW_STATE_CHANGED` / `WINDOWS_CHANGED` 并取消窗口限制，排除 Melo 自己的包。
+JVM 396/396 通过（新增 5 项）。
+
+## 25. 实测结果：净退步
+
+同一个 `settings_search`，同一台模拟器，改动前后各两个 attempt：
+
+```
+            改动前                      改动后
+intent      no_change 604              cap       770   ← sawTruncated=true
+tap         no_change 619              stable    477   ← 改善 142 ms
+type_text   quiet     638              quiet     650
+              1861 ms                    1897 ms
+
+intent      no_change 601              no_change 609
+tap         no_change 611              stable    442   ← 改善 169 ms
+type_text   stable    388              cap       651   ← 退步 263 ms
+              1600 ms                    1702 ms
+
+            合计 3461 ms               合计 3599 ms      净 +138 ms
+```
+
+### 两个退步各有具体原因
+
+1. **`intent` 之后 `sawTruncated=true`**：新 App 正在启动时读节点树失败，样本按设计不被采信，于是只能
+   等到 cap（770 ms）。放宽过滤让 settle 开始采样，但采到的全是不可用的样本——比原来直接走
+   `no_change`（600 ms）更慢。
+2. **`type_text` 从 388 ms 退到 651 ms**：极可能是**输入法窗口**的事件现在也计入了。OpenPhoneUse 有一层
+   `IdleWaiter.ignoredWindows`（状态栏、导航栏、**键盘**），由服务维护并在判定里排除；本次没有抄这一层。
+
+### 下次要做的
+
+补 `ignoredWindows`（至少排除 `TYPE_INPUT_METHOD` 与系统栏窗口），并让"新 App 启动期间读树失败"直接
+走早退而不是耗到 cap。两项都做完再测，有净收益才留。
+
+### 这件事本身的价值
+
+上一轮的判断是"没有评测就是在凭机制推演赌"。这一步就是那个赌：机制推演完全合理、单元测试全绿、
+JVM 396 项通过，**但真实设备上是退步**。如果没有这次 benchmark，它会以"修复了 4/6 的 no_change"的名义
+进入 PROGRESS 并装到手机上。样本量很小（每种动作 2 次）不足以定论细节，但"没有净收益"这个结论足够
+支撑回退。
+
+
+
 
 
 
