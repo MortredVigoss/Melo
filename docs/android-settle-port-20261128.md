@@ -289,31 +289,59 @@ JVM 387/387，`node scripts/android.mjs check` 全绿。
 ~/Android/Sdk/cmdline-tools/latest     # sdkmanager 已弃用，现在是 `android sdk` 子命令，包名用斜杠
 ~/Android/Sdk/platforms/android-37.0   # 2026 年的包名带小版本，`platforms;android-37` 不存在
 ~/Android/Sdk/build-tools/37.0.0
-~/Android/Sdk/emulator                 # 安装中
-~/Android/Sdk/system-images/android-36/google_apis/x86_64   # 安装中
+~/Android/Sdk/emulator                 # 853 MB
+~/Android/Sdk/system-images/android-36/google_apis/x86_64   # 4.3 GB
 android/local.properties               # sdk.dir，gitignored
 ```
 
-`/dev/kvm` 可用（AMD-V，嵌套虚拟化已开），23 GB 内存。
+`/dev/kvm` 可用（AMD-V，嵌套虚拟化已开），WSL 配额 24 GB 内存。**没有 `/dev/dri`**，所以 `-gpu host`
+不可用，只能软件渲染。
+
+### 评测用的模拟器（已就绪）
+
+```
+AVD       Melo_Benchmark_36    1080x2340, density 420, hw.ramSize 3072
+启动       12 秒 boot
+截图       1.2 MB 真实内容，不是全黑 —— 软件渲染在这里够用
+APK       app-debug.apk 已装 (Success)
+无障碍     enabled_accessibility_services 已设，dumpsys 里 bound = 2
+动画       window / transition / animator scale 全部 0，两次运行才可比
+快照       `bench`  68 MB  2026-11-28 02:26:33
+```
+
+启动与恢复（脚本都在 `/tmp`，内容见下方"坑"的第 2、3 条）：
+
+```bash
+# 启动（必须放在一个常驻的 shell 里，见坑 2）
+wsl -- bash -lc "export ANDROID_AVD_HOME=/home/zhouy/.android/avd; \
+  exec /home/zhouy/Android/Sdk/emulator/emulator -avd Melo_Benchmark_36 \
+  -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot"
+
+# 等它起来
+wsl -- bash /tmp/emu-wait.sh
+
+# 每个任务前恢复基线
+adb emu avd snapshot load bench
+```
+
+`scripts/android-target.js` 的 `fixtureEmulator()` 要求"恰好一个 ready 的 emulator、serial 以
+`emulator-` 开头、ADB server 上没有其他设备"——这条守卫保证测试永远跑不到 Fold6。
 
 ### 下一步，按优先级
 
-1. **把 settle 的结束原因接进 trace（约半小时，不依赖任何设备）**
+1. **把 settle 的结束原因接进 trace（约半小时，不碰模拟器）**
    `settleAfterAction()` 现在丢掉了 `DeviceSettle.settle` 的返回值。应经由 `LoopTrace.emit` 记下
    `NO_CHANGE / QUIET / STABLE / ANIMATED / CAP` 与耗时，这是本次两步改动唯一的直接仪表：
    若 `CAP` 占九成说明 settle 几乎没生效，若 `ANIMATED` 频繁出现说明 800 ms 阈值误判。
    注意 `docs/android-unified-loop-20261028.md` 的 trace 纪律：缺数据写 null，不写 0。
 
-2. **创建 AVD 并存基线快照**
-   名字沿用 `Melo_Benchmark_36`，`scripts/android-target.js` 的 `fixtureEmulator()` 要求"恰好一个 ready 的
-   emulator、serial 以 `emulator-` 开头、ADB server 上没有其他设备"——这条守卫保证测试永远跑不到 Fold6。
-   启动参数要 `-gpu host`：OpenPhoneUse 记录过 `-gpu swiftshader_indirect -no-window` 会让截图全黑，
-   并因此作废过一次 45 分钟的完整运行。装好 debug APK、开无障碍、再
-   `adb emu avd snapshot save bench`。
+2. **任务集参数化**（方案见下）
 
-3. **任务集参数化**（详细方案见本节末）
+3. **A/B 跑一次**：加一个 DUMP 权限保护的 debug 广播切换 `settleRule`，`--settle off` 回到固定 650 ms，
+   同一快照、交错顺序跑两遍再比较。这才是回答"这两步有没有用"的唯一办法。
 
 4. 之后才是 ScreenJournal + 旧屏幕 elide、Speculation、Reasoning 回传。
+
 
 ### 评测 MVP（第 3 步的方案）
 
@@ -340,10 +368,26 @@ A/B 需要一个 DUMP 权限保护的 debug 广播切换 `settleRule`（参照 O
 
 - **`cut -c1-120` 截断 grep 输出后下结论**，导致第一步误判"节点 JSON 没有 class_name"（见 §6 纠正）。
   读源码确认字段时不要截断行宽。
-- **从 Windows 的 pwsh 调 `wsl -- bash -lc '...'` 时，命令里的 `$VAR` 会被 pwsh 吞掉**（展开为空）。
-  需要变量时把脚本写成文件再执行，不要内联。
+
+- **1856×2160 的软件渲染会把整个 WSL VM 搞崩**：`Wsl/Service/0x80072746`，连接断开、VM 重启。
+  `docs/android-browser-cache-evaluation-20261027.md` 里那个 1856×2160 应该是当时有 GPU 直通的配置。
+  换 1080×2340 后 12 秒 boot、负载 1.13，稳定。OpenPhoneUse 警告过 swiftshader + `-no-window` 会让截图
+  全黑（它因此作废过一次 45 分钟的完整运行），但在这台机器上截图是真实的（1.2 MB，像素不单一），
+  所以那个警告在这里不成立——不过每次跑之前仍然应该做空截图自检，这是便宜的保险。
+
+- **WSL 在最后一个 shell 退出后会关闭整个 VM**，所以 `nohup` 启动的 emulator 会跟着被杀。
+  现象是"刚才还 `emulator-5554 device`，下一条命令就 `no devices/emulators found`"。
+  模拟器必须跑在一个常驻的 shell 里（OpenCode 的 background shell 即可），那个 shell 关掉模拟器就没了。
+  快照已存，所以丢了就重启再 `snapshot load bench`。
+
+- **从 Windows 的 pwsh 调 `wsl -- bash -lc '...'` 时，命令里的 `$VAR` 会被 pwsh 吞掉或展开**。
+  本次实际踩中两次：第二次是 `$HOME` 变成 `C:Userszhouy`，于是 emulator 根本没启动，而等待脚本在等一个
+  不存在的设备等了 10 分钟。**要用变量就把脚本写成文件再 `wsl -- bash /tmp/x.sh`**，不要内联。
+  同理 `| tail -20` 这类管道也会被 pwsh 抢走，要放进脚本里。
+
 - `scripts/verify-daily.js` 对 linux 一律跳过 Android 阶段（历史上这台机器没有 SDK）。现在 SDK 有了，
   这个判断可以改成按 SDK 是否可用，属独立改动。
+
 - `architecture/modules.json` 没有收录 `device/` 包，所以 `npm run scope` 对这些改动报"未归属功能"。
 
 
