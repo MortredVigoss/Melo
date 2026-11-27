@@ -1,7 +1,7 @@
 {
   "src/shared/visualTokens.js": "2b71563678b7bdcf1e215aa541882eede188636989415218b1e97b2305093b83",
   "desktop-ui/interfaceLanguages.js": "5933c9b93929b74f8b62144502968d939d3afe7758d27ea741ce7a4a6e3fdcde",
-  "desktop-ui/tokens.css": "6693466f185482ac348bc843dc982f8879da6878cbf4fafa5f30b987abcf7b57",
+  "desktop-ui/tokens.css": "35961ec39bb4f031920a65f5d92dce8a11e9199ca3709511c0aff82bacc8d486",
   "desktop-ui/buttonStyles.js": "578559f9d1acbb9c392dd7776446aeb41a658e9b58fb604eab277ed38ed1c87c",
   "desktop-ui/format.js": "83a2b07a58a5d894170a80528d5ec74977edb668165b7e0c0dc564dab50e26a8",
   "shared/agent/loopContract.js": "d8b2954243ff27c14a0b6c2ead88b61eb907f1e016a7bd4624aeb093201549d3",

@@ -8,25 +8,23 @@
    Loaded after surfaceUnify.css and replaces its near-opaque panel surface. */
 .neural-shell:not(.is-overview) .neural-dashboard.workspace {
   isolation: isolate;
-  background:
-    radial-gradient(ellipse at 0 0, var(--palette-7110d00bed), transparent 52%),
-    linear-gradient(145deg, var(--palette-f1f6f5ebce), var(--palette-6f5769b04e));
+  background: var(--smoke-sky);
 }
 
-/* The galaxy: centred a little right of and below the middle, sized so the
-   whole ring stays in view; it does not turn. */
+/* The galaxy: inclined towards the right margin so its core clears the
+   reading column; the image holds still. */
 .neural-shell:not(.is-overview) .neural-dashboard.workspace::before {
   content: "";
   position: absolute;
   z-index: var(--layer-minus-1);
-  left: 64%;
-  top: 58%;
+  left: 84%;
+  top: 42%;
   width: max(115%, 1050px);
   aspect-ratio: 1;
   pointer-events: none;
   background: var(--melo-galaxy, none) center / contain no-repeat;
   opacity: 0;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) rotate(-32deg) scaleY(.52);
   transition: opacity 1.8s ease;
 }
 html[data-melo-galaxy="ready"] .neural-shell:not(.is-overview) .neural-dashboard.workspace::before {
@@ -40,5 +38,5 @@ html[data-melo-galaxy="ready"] .neural-shell:not(.is-overview) .neural-dashboard
   inset: 0;
   z-index: var(--layer-minus-1);
   pointer-events: none;
-  background: radial-gradient(ellipse 75% 65% at 32% 34%, var(--palette-a4e0aa33b9), var(--palette-ca18127ff8) 70%, transparent);
+  background: var(--smoke-shade);
 }

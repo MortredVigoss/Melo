@@ -39,6 +39,18 @@
   --state-ok-soft: rgba(214,192,142,.12);
   --state-ok-edge: rgba(214,192,142,.32);
   --state-error: #eba092;
+  /* Desktop work surfaces. A raised sheet has more body than a reading card. */
+  --smoke-sky: linear-gradient(115deg, #090b10eb, #0b0e13b8);
+  --smoke-shade: linear-gradient(90deg, #0b0e12ae, #0b0e1226 65%, transparent);
+  --smoke-card: linear-gradient(115deg, #24262bad, #191c218f 64%, #282a2e62);
+  --smoke-sheet: linear-gradient(135deg, #292c32ec, #1b1d23e8 66%, #282b30de);
+  --smoke-control: linear-gradient(155deg, #c6bca833, #55576024 52%, #acb5c134);
+  --smoke-active: linear-gradient(155deg, #8b7653a3, #51473bcc 70%, #74644caa);
+  --smoke-rim: #dbdcde38;
+  --smoke-highlight: inset 0 1px 0 #fff3d63d, inset 1px 0 0 #e8e8ea12, inset 0 -1px 0 #bdc7d014;
+  --smoke-raised-shadow: var(--smoke-highlight), 0 12px 32px #0005;
+  --smoke-card-filter: blur(2.5px);
+  --smoke-sheet-filter: blur(6px);
   --type-body: 13px;
   --type-small: 12px;
   --type-section: 15px;
@@ -901,4 +913,16 @@
   --scene-atom-mg: #a3ff9e;
   --scene-atom-default: #d0d0d0;
   --scene-diagram-point: #fff7f3;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --smoke-sky: #0b0d10;
+    --smoke-card: linear-gradient(113deg, #1c1e22, #14171b 64%, #222428);
+    --smoke-sheet: linear-gradient(135deg, #292c31, #1c1e23 65%, #25282c);
+    --smoke-control: linear-gradient(155deg, #353638, #202226 65%, #2a2d31);
+    --smoke-active: linear-gradient(155deg, #635541, #403a32);
+    --smoke-card-filter: none;
+    --smoke-sheet-filter: none;
+  }
 }
