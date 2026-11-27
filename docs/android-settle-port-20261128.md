@@ -267,3 +267,83 @@ JVM 387/387 通过（第一步后是 364，本步新增 23：`DeviceScreenRestTe
 建议先把任务级评测跑起来（见 `docs/android-browser-cache-evaluation-20261027.md` 已有的方法与
 `MobileTaskBenchmarkTest.kt` 已有的独立验收，缺的是任务集外置与结果聚合）。
 
+---
+
+## 14. 交接：当前状态与下一步（2026-11-28）
+
+### 已完成（两个本地提交，未推送）
+
+```
+0e35ee55  feat(android): judge loading and animating screens while settling
+882cb570  perf(android): settle after an action instead of waiting a flat 650 ms
+```
+
+worktree `~/workplace/Melo-opu`，分支 `feat/opu-harness-port`，起点 `5fe4ea80`。
+JVM 387/387，`node scripts/android.mjs check` 全绿。
+
+### 环境（本次在这台 WSL 上重建）
+
+此前整个 Android SDK 被清空（`~/.android/` 里只剩 `modem-nv-ram-5580` 这类模拟器残留文件）。本次装了：
+
+```
+~/Android/Sdk/cmdline-tools/latest     # sdkmanager 已弃用，现在是 `android sdk` 子命令，包名用斜杠
+~/Android/Sdk/platforms/android-37.0   # 2026 年的包名带小版本，`platforms;android-37` 不存在
+~/Android/Sdk/build-tools/37.0.0
+~/Android/Sdk/emulator                 # 安装中
+~/Android/Sdk/system-images/android-36/google_apis/x86_64   # 安装中
+android/local.properties               # sdk.dir，gitignored
+```
+
+`/dev/kvm` 可用（AMD-V，嵌套虚拟化已开），23 GB 内存。
+
+### 下一步，按优先级
+
+1. **把 settle 的结束原因接进 trace（约半小时，不依赖任何设备）**
+   `settleAfterAction()` 现在丢掉了 `DeviceSettle.settle` 的返回值。应经由 `LoopTrace.emit` 记下
+   `NO_CHANGE / QUIET / STABLE / ANIMATED / CAP` 与耗时，这是本次两步改动唯一的直接仪表：
+   若 `CAP` 占九成说明 settle 几乎没生效，若 `ANIMATED` 频繁出现说明 800 ms 阈值误判。
+   注意 `docs/android-unified-loop-20261028.md` 的 trace 纪律：缺数据写 null，不写 0。
+
+2. **创建 AVD 并存基线快照**
+   名字沿用 `Melo_Benchmark_36`，`scripts/android-target.js` 的 `fixtureEmulator()` 要求"恰好一个 ready 的
+   emulator、serial 以 `emulator-` 开头、ADB server 上没有其他设备"——这条守卫保证测试永远跑不到 Fold6。
+   启动参数要 `-gpu host`：OpenPhoneUse 记录过 `-gpu swiftshader_indirect -no-window` 会让截图全黑，
+   并因此作废过一次 45 分钟的完整运行。装好 debug APK、开无障碍、再
+   `adb emu avd snapshot save bench`。
+
+3. **任务集参数化**（详细方案见本节末）
+
+4. 之后才是 ScreenJournal + 旧屏幕 elide、Speculation、Reasoning 回传。
+
+### 评测 MVP（第 3 步的方案）
+
+新建 4 个文件，复用 5 样已有的，从 OpenPhoneUse 的 `bench/run.py` 逐行照抄约 80 行纯环境逻辑
+（`lock_device` 设备互斥锁、`check_screen_capture` 空截图自检、`load_snapshot`、`sync_clock`、
+`reset_chrome`，以及 `score.py:79 task_score` 的加权公式）。`run.py` 本身不能改造：它依赖 OpenPhoneUse 的
+`chat.db` schema 和 5 个 `DEBUG_*` 广播，而 Melo 的 host 侧全是 Node。
+
+```
+新建  bench/device/tasks.json          把 MobileTaskBenchmarkTest 的 when(case) 七个 goal 搬成声明式
+新建  TaskSuiteRunnerTest.kt           把 MobileTaskBenchmarkTest 参数化，不是重写
+新建  scripts/bench-device.js          host runner：选机 + 锁 + 快照 + 时钟 + 加权分 + report.md
+新建  bench/device/README.md           照 bench/memory/README.md 写明"不测什么"
+复用  scripts/android.mjs 的环境编排、scripts/eval-loop-traces.js 的 inspectTrace()
+      MobileTaskBenchmarkTest 的 observe 独立验收与 runTag 防 stale、debug *FixtureActivity + 8892/8893
+      DeviceTaskLoop 的 status / verification 字段
+```
+
+A/B 需要一个 DUMP 权限保护的 debug 广播切换 `settleRule`（参照 OpenPhoneUse 的
+`PhoneUseAccessibilityService.kt:363` 与 `DebugProbes.kt:40`），`--settle off` 回到固定 650 ms，
+同一快照、交错顺序跑两遍再比较。
+
+### 本次踩到的坑，留给后面
+
+- **`cut -c1-120` 截断 grep 输出后下结论**，导致第一步误判"节点 JSON 没有 class_name"（见 §6 纠正）。
+  读源码确认字段时不要截断行宽。
+- **从 Windows 的 pwsh 调 `wsl -- bash -lc '...'` 时，命令里的 `$VAR` 会被 pwsh 吞掉**（展开为空）。
+  需要变量时把脚本写成文件再执行，不要内联。
+- `scripts/verify-daily.js` 对 linux 一律跳过 Android 阶段（历史上这台机器没有 SDK）。现在 SDK 有了，
+  这个判断可以改成按 SDK 是否可用，属独立改动。
+- `architecture/modules.json` 没有收录 `device/` 包，所以 `npm run scope` 对这些改动报"未归属功能"。
+
+
