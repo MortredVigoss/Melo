@@ -257,16 +257,9 @@ export const bashTool = {
   id: 'bash',
   name: 'Bash',
   description:
-    'Execute a shell command in the workspace directory. ' +
-    'Returns stdout, stderr, and exit code. ' +
-    'Prefer this for running scripts, compiling, testing, git operations, etc. ' +
-    'A command may run up to the timeout you pass (default 120000 ms, at most 600000 ms); give a build or test suite enough. ' +
-    'A long output is shortened to its beginning and end; read the rest with command_output and the id the result names. ' +
-    'Each call starts a new shell: cd and variables do not carry over (use the cwd argument). Commands cannot read input. ' +
-    'Risky commands (write, overwrite, append, in-place edit, move, git reset, ...) ' +
-    'trigger a user prompt; destructive deletes (rm, find -delete, git clean, ...) are ' +
-    'HARD-REJECTED — use the file_delete tool so files go to .melo-trash/ with two-stage approval. ' +
-    'Commands the parser can\'t tokenize (broken quoting, etc) also prompt as "unknown" risk.',
+    'Run a command in a fresh workspace shell without stdin. Returns stdout, stderr and exit status. ' +
+    'For long output use command_output with the returned log ID. Commands outside the safe list need approval. ' +
+    'Use file_delete for deletions (trash and two-stage approval).',
   category: 'system',
   // Turn-effect ledger hint only, never a permission: the two read-only forms
   // the tool serves itself (ls / cat <path>) may repeat within a turn.
@@ -430,7 +423,7 @@ export const bashTool = {
       if (signal?.aborted) onAbort();
 
       const receive = (capture, text) => {
-        if (!stopped && typeof onOutput === 'function') onOutput(text);
+        if (!stopped && typeof onOutput === 'function') onOutput(text, capture === out ? 'stdout' : 'stderr');
         capture.push(text);
         if (!log) return;
         if (logging) { log.append(text); return; }

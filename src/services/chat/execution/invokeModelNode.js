@@ -62,7 +62,7 @@ const STABLE_MEMORY_KINDS = new Set(['project-book', 'personal-profile']);
 //   4. If no tool calls (or max iterations reached): proceed to finalize
 export function createInvokeModelNode(turn) {
   const privateTurn = turn;
-  const { agentId, budget, chat, config, context, contextBudget, createReply, env, home, imageTask, latestUserMessage, modelOverrides, modelResponses, onDelta, onImageProgress, onImageTaskResolved, onReasoningDelta, promptDebug, providerProfile, signal, userSignal, sseEmitter, state, teamPlan, turnContextPlacement, workspace } = turn;
+  const { agentId, budget, chat, config, isRemoteChannel, context, contextBudget, createReply, env, home, imageTask, latestUserMessage, modelOverrides, modelResponses, onDelta, onImageProgress, onImageTaskResolved, onReasoningDelta, promptDebug, providerProfile, signal, userSignal, sseEmitter, state, teamPlan, turnContextPlacement, workspace } = turn;
   // Members run on the unbudgeted reply provider: runSubAgent admits their
   // requests against the member's own child pool (charged to this turn's pool).
   const rawReplyProvider = turn._dependencies?.createReply;
@@ -618,6 +618,7 @@ export function createInvokeModelNode(turn) {
           // Delegated members get bounded conversation background with
           // their task (audit B-6); see agents/memberBackground.js.
           memberBackground: dispatchMemberBackground,
+          liveCommandEvents: !isRemoteChannel && typeof sseEmitter === 'function' && Boolean(chat.id),
           onOutput: typeof sseEmitter === 'function'
             ? chunk => sseEmitter('tool_output', { chunk })
             : undefined,

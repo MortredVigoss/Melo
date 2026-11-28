@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {emptyCapabilities} from '../../domain/agent/capabilities.js';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -12,6 +12,9 @@ import { runWithRequestContext } from '../../runtime/requestScope.js';
 import { registerTool, unregisterTool, getTool } from '../../tools/registryCore.js';
 import { webSearchTool } from '../../tools/builtins/webSearchTool.js';
 import { resolvePermission } from '../../tools/permissions.js';
+import { resolveFileSafety } from '../../safety/fileSafetyGate.js';
+import { stopLiveCommand } from '../../tools/liveCommand.js';
+import { bashTool } from '../../tools/builtins/bashTool.js';
 import { beginSupplements, addSupplement, usedSupplements, endSupplements } from './supplements.js';
 
 const fn = (id, query, name = 'fixture_lookup') => ({ type: 'function_call', id: `item-${id}`,
@@ -43,6 +46,13 @@ async function harness(t, respond, options={}) {
   const state = { projects: [], chats: [chat], tasks: [], approvals: [], artifacts: [], commandRuns: [], externalConnectors: [],
     agentProfiles: { main: { id: 'main', name: 'Fixture', model: 'fixture-model', tools: [], skills: [], channels: {}, identity: '', soulMd: '' } },
     projectAgentOverrides: {}, settings: { selectedChatId: chat.id, selectedAgentId: 'main', activeMode: 'chat', promptHistory: [] } };
+  if (options.project) {
+    await mkdir(join(home, '.git'));
+    await writeFile(join(home, 'AGENTS.md'), 'Fixture rule: use the amber test suite.');
+    await writeFile(join(home, 'package.json'), JSON.stringify({ scripts: { test: 'echo LOG_READY && sleep 10' } }));
+    chat.projectId = 'coding-project';
+    state.projects.push({ id: chat.projectId, name: 'Fixture repo', workspacePath: home });
+  }
   if(options.profiles)state.agentProfiles=options.profiles;
   const context = Object.freeze({ ...createRequestContext({ home, chatId: chat.id, config,
     env: { MELO_MOCK_RESPONSE: '', MELO_DIAGNOSTICS_RECORD: '0', MELO_FUNCTION_CALLING: '', MELO_PROMPT_DEBUG: '0' } }),
@@ -52,6 +62,7 @@ async function harness(t, respond, options={}) {
     connectors: [], skills: [], latestUserMessage: text, agentId: 'main', _dependencies: { getEmbedding: async () => null, turnTimeoutMs: options.turnTimeoutMs },
     sseEmitter(type, event) {
       events.push({ type, event });
+      options.onEvent?.(type, event);
       if (type === 'tool_permission') {
         permissions.push(event);
         void resolvePermission(event.requestId, event.args?.query !== 'B');
@@ -474,4 +485,34 @@ test('partial team member returns findings and the lead continues missing work t
   assert.deepEqual(h.executions,['A','C'],'the lead fills the gap without repeating the member read');
   assert.equal(h.requests.length,6);assert.equal(result.normalizedReply.completion.outcome,'completed');
   assert.match(result.normalizedReply.content,/A and C/);
+});
+
+test('a coding chat reads its rules, streams a real command and continues the same turn after a single stop', async t => {
+  const previous = getTool('bash');
+  if (!previous) { registerTool(bashTool); t.after(() => unregisterTool('bash')); }
+  const h = await harness(t, round => done(round === 1
+    ? [{ ...fn('check-1', '', 'bash'), arguments: JSON.stringify({ command: 'npm test', cwd: null, timeout: 8000 }) }]
+    : [message]), {
+    project: true,
+    text: 'Run npm test in this code project and report its result.',
+    profiles: { main: { id: 'main', name: 'Developer', capabilities: { ...emptyCapabilities(), runCommands: true }, tools: ['bash'], skills: [] } },
+    onEvent(type, event) {
+      if (type === 'tool_permission' && event.requestId) queueMicrotask(() => resolveFileSafety(event.requestId, 'once'));
+      if (type === 'tool_output' && event.text?.includes('LOG_READY')) {
+        assert.equal(stopLiveCommand('another-chat', event.handle), false);
+        assert.equal(stopLiveCommand(event.chatId, event.handle), true);
+      }
+    },
+  });
+  const result = await h.run();
+  assert.match(JSON.stringify(h.requests[0].body), /Fixture rule: use the amber test suite/);
+  assert.match(JSON.stringify(h.requests[0].body), /Work like a careful engineer/);
+  assert.ok(h.events.some(({event}) => event.messageId === 'stage.repositoryGuidance' && event.output.includes('AGENTS.md')));
+  const started = h.events.find(({type}) => type === 'command_started')?.event;
+  assert.equal(started?.callId, 'check-1', JSON.stringify(h.events.filter(e => e.type === 'tool_calls_done').map(e => e.event.results)));
+  assert.ok(h.events.some(({type, event}) => type === 'tool_output' && event.handle === started.handle && /LOG_READY/.test(event.text)));
+  assert.ok(h.events.some(({type, event}) => type === 'command_finished' && event.handle === started.handle));
+  assert.equal(stopLiveCommand(started.chatId, started.handle), false);
+  assert.match(JSON.stringify(h.requests[1].body.input), /STOPPED_BY_USER|stopped by the user/i);
+  assert.match(result.normalizedReply.content, /核对完成/);
 });

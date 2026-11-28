@@ -42,5 +42,5 @@ test('C1: the bash tool classifies only its own served read-only forms as read',
  const {bashTool}=await import('../tools/builtins/bashTool.js');
  for(const command of ['ls','ls -la','cat notes.txt','cat "my file.txt"'])assert.equal(readOnlyCommandForm(command),true,command);
  for(const command of ['cat ~/.ssh/id_rsa','cat -','ls | head','cat a.txt b.txt','rm -rf x','echo hi > f','',undefined])assert.equal(readOnlyCommandForm(command),false,String(command));
- assert.equal(bashTool.effectFor({command:'ls'}),'read');assert.equal(bashTool.effectFor({command:'npm test'}),'unknown');assert.equal(bashTool.effectFor({}),'unknown');
+ assert.equal(bashTool.effectFor({command:'ls'}),'read');assert.equal(bashTool.effectFor({command:'npm test'}),'compute');assert.equal(bashTool.effectFor({command:'npm install'}),'unknown');assert.equal(bashTool.effectFor({}),'unknown');
 });

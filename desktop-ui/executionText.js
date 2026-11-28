@@ -68,6 +68,7 @@ export function stageOutput(item) {
 // ── Calls that did not run ──────────────────────────────────────────────
 // A refused, expired or skipped call is not a failed tool.
 export const CALL_OUTCOMES = Object.freeze({
+  STOPPED_BY_USER: '执行已停止',
   PERMISSION_DENIED: '未获许可，没有执行', PERMISSION_NO_SURFACE: '无法询问许可，没有执行', CAPABILITY_DENIED: '能力没有开启，没有执行',
   TOOL_NOT_LOADED: '工具说明还没加载，没有执行', UNKNOWN_TOOL: '没有这个工具', INVALID_ARGS: '参数无效，没有执行', INVALID_TOOL_ARGUMENTS: '参数无效，没有执行',
   ALREADY_EXECUTED: '已经执行过，没有重复', ROUTE_DENIED: '这次不能分派', DELEGATION_DENIED: '不允许委派',

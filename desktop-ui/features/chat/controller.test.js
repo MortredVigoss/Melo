@@ -176,7 +176,7 @@ test('registry: chat actions and the composer form are registered once; cross-pa
   assert.deepEqual(Object.keys(h.feature.actions).sort(), [
     'add-link-attachment', 'cancel-voice-input', 'delete-active-chat', 'interrupt-voice-call', 'jump-to-topic', 'mute-voice-call', 'pick-composer-attachment', 'pick-slash-skill',
     'remove-composer-attachment', 'restart-interrupted-send', 'run-chat-team', 'save-video-knowledge', 'scroll-thread-to-bottom',
-    'select-chat-agent', 'speak-message', 'stop-send', 'thread-load-earlier', 'toggle-agent-selector', 'toggle-composer-attachment-menu',
+    'select-chat-agent', 'speak-message', 'stop-chat-command', 'stop-send', 'thread-load-earlier', 'toggle-agent-selector', 'toggle-composer-attachment-menu',
     'toggle-voice-call', 'toggle-voice-input',
   ]);
   assert.deepEqual(Object.keys(h.feature.forms), ['composer']);
@@ -941,4 +941,31 @@ test('live voice call: a spoken turn keeps the typed draft, carries voiceTurn an
   sse.send('done', {});
   sse.close();
   await sending;
+});
+
+test('a running command shows bounded output as text and stops independently of the reply', async () => {
+  const sse = server(), h = harness();
+  h.chat().composer = '运行测试';
+  const pending = h.send();
+  await flush();
+  const owner = { chatId: sse.streams[0].body.chatId, callId: 'cmd', handle: 'live-handle' };
+  sse.send('tool_calls_start', { calls: [{ id: 'cmd', name: 'bash' }] });
+  sse.send('command_started', owner);
+  sse.send('tool_output', { ...owner, text: 'passed <b>one</b>\n' });
+  sse.send('tool_output', { ...owner, handle: 'stale', text: 'wrong' });
+  await flush();
+  const output = document.querySelector('.tool-command-output');
+  assert.equal(output?.textContent, 'passed <b>one</b>\n');
+  assert.equal(output.children.length, 0);
+  const button = document.querySelector('[data-action="stop-chat-command"]');
+  await h.click('stop-chat-command', button.outerHTML);
+  assert.ok(h.calls.some(([path, method, body]) => path === '/api/chat/command/stop' && method === 'POST' && body.handle === owner.handle && body.chatId === owner.chatId));
+  assert.equal(h.chat().sending, true);
+  sse.send('command_finished', owner);
+  sse.send('tool_calls_done', { results: [{ id: 'cmd', ok: false, errorCode: 'STOPPED_BY_USER' }] });
+  await flush();
+  assert.equal(document.querySelector('[data-action="stop-chat-command"]'), null);
+  sse.send('done', {});
+  sse.close();
+  await pending;
 });

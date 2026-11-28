@@ -851,6 +851,22 @@ async function handleSendMessage(prepared = null) {
             }
           }
           render();
+        } else if (['command_started', 'tool_output', 'command_finished'].includes(message.event)) {
+          const { chatId: owner, callId, handle, text } = message.payload || {};
+          if (owner !== chatId || !handle) return;
+          const call = chatState.activeToolCalls.find(item => item.id === callId && item.status === 'running');
+          if (!call) return;
+          if (message.event === 'command_started') {
+            Object.assign(call, { handle, liveText: '', commandActive: true, stopPending: false });
+            bgRender();
+          } else if (handle === call.handle && message.event === 'command_finished') {
+            call.commandActive = false;
+            bgRender();
+          } else if (handle === call.handle && call.commandActive && typeof text === 'string') {
+            call.liveText = text.slice(-4096);
+            const output = document.getElementById(`command-output-${handle}`);
+            if (output) { output.textContent = call.liveText; output.scrollTop = output.scrollHeight; }
+          }
         } else if (message.event === 'tool_calls_done') {
           // Tools finished: update status.  G-1d slice 1.5 (2026-05-11):
           // capture `evidenceTrail` when present so devtools / a future
@@ -1082,6 +1098,16 @@ export const chatActions = {
   'restart-interrupted-send': async () => {
     chatState.composerRetry = null;
     await handleSendMessage();
+  },
+  'stop-chat-command': async ({ trigger }) => {
+    const handle = trigger.dataset.handle;
+    const chatId = activeChat()?.id;
+    const call = chatState.activeToolCalls.find(item => item.handle === handle && item.commandActive);
+    if (!call || call.stopPending || !chatId || chatState.streamingChatId !== chatId) return;
+    call.stopPending = true;
+    render();
+    try { await chatApi.stopCommand(chatId, handle); }
+    catch (error) { call.stopPending = false; notify({ level: 'error', text: error.message }); render(); }
   },
   'stop-send': () => {
     handleStopSending();

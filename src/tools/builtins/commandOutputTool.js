@@ -23,12 +23,8 @@ function positiveInteger(value) {
 
 export const commandOutputTool = {
   id: 'command_output',
-  name: 'Command output',
-  description:
-    'Read lines from the full output of an earlier bash command in this conversation. ' +
-    'Use it when a bash result says its output was shortened and names an id. ' +
-    'Lines are numbered from 1: pass start_line (and optionally end_line), or tail_lines for the last lines. ' +
-    'Without either, the first 200 lines are returned. The result says where the next window starts.',
+  name: 'Command Output',
+  description: 'Read numbered lines from a saved bash log in this chat. Default: first 200 lines.',
   category: 'system',
   effect: 'read',
   requiresPermission: false,
@@ -39,10 +35,10 @@ export const commandOutputTool = {
   parametersSchema: {
     type: 'object',
     properties: {
-      id: { type: 'string', description: 'The id the shortened bash result named.' },
-      start_line: { type: 'integer', minimum: 1, description: 'First line to return (1-based).' },
-      end_line: { type: 'integer', minimum: 1, description: 'Last line to return; at most 2000 lines after start_line.' },
-      tail_lines: { type: 'integer', minimum: 1, maximum: MAX_LINES, description: 'Return this many lines from the end instead.' },
+      id: { type: 'string', description: 'Log ID from bash.' },
+      start_line: { type: 'integer', minimum: 1, description: 'First line (1-based).' },
+      end_line: { type: 'integer', minimum: 1, description: 'Last line (inclusive).' },
+      tail_lines: { type: 'integer', minimum: 1, maximum: MAX_LINES, description: 'Count back from the end.' },
     },
     required: ['id'],
   },

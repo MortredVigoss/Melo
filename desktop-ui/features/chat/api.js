@@ -23,6 +23,7 @@ export function createChatApi(api) {
     saveLiveExchange: (body, signal) => api('/api/voice-call/exchange', { method: 'POST', body, signal }),
     voiceCallSpeechPlan: (body, signal) => api('/api/voice-call/speech-plan', { method: 'POST', body, signal }),
     voiceCallSpeech: (body, signal) => api('/api/voice-call/speech', { method: 'POST', body, signal }),
+    stopCommand: (chatId, handle) => api('/api/chat/command/stop', { method: 'POST', body: { chatId, handle } }),
     // A supplement for the running reply; the caller reads response.ok.
     postSupplement: (chatId, content) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, body: JSON.stringify({ chatId, content }) }),
   };

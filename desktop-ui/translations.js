@@ -4,6 +4,7 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["停止这条命令", "Stop this command", "このコマンドを停止", "이 명령 중지", "Detener este comando"],
 ["语音服务未能回答，本轮已交给当前 Agent。","The voice service could not answer. Your current Agent is handling this turn.","音声サービスが応答できないため、現在の Agent が引き継ぎました。","음성 서비스가 답하지 못해 현재 Agent가 이어받았습니다.","El servicio de voz no pudo responder. Tu Agent actual se encarga de este turno."],
 ["实时语音 API","Live voice API","リアルタイム音声 API","실시간 음성 API","API de voz en tiempo real"],
 // Live voice call (2026-11-16, docs/realtime-voice-plan-20261116.md): desktop call panel and the iPhone call controls.

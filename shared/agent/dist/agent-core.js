@@ -2435,6 +2435,13 @@ const RUNTIME_MESSAGES = {
     "ko": "이전 주제 발췌",
     "es": "Extractos de temas anteriores"
   },
+  "stage.repositoryGuidance": {
+    "zh": "读取项目规则",
+    "en": "Reading repository guidance",
+    "ja": "リポジトリの規約を読む",
+    "ko": "저장소 규칙 읽기",
+    "es": "Leyendo las pautas del repositorio"
+  },
   "stage.knowledge": {
     "zh": "知识片段检索",
     "en": "Retrieving knowledge excerpts",

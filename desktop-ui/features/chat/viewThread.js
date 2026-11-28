@@ -380,6 +380,7 @@ function renderActiveToolCallsStrip() {
     terminalIcon: icon.terminal,
     toolName,
     callOutcome,
+    stopCommandLabel: t('停止这条命令'),
   });
 }
 

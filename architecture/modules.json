@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 665,
-      "edges": 2216,
+      "modules": 671,
+      "edges": 2228,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 178,
+    "routes": 179,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -60,7 +60,7 @@
       ],
       "modules": {
         "desktop-ui": 7,
-        "src": 16
+        "src": 17
       },
       "entryModules": [
         {
@@ -131,6 +131,12 @@
           ]
         },
         {
+          "module": "src/services/project/repositoryGuidance.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "src/services/workspace/chatWorkspaceFiles.js",
           "importedBy": [
             "chat",
@@ -181,7 +187,7 @@
       },
       "usedBy": {
         "approvals": 3,
-        "chat": 9,
+        "chat": 10,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 6,
@@ -236,6 +242,7 @@
           "src/services/project/projectLifecycle.test.js",
           "src/services/project/projectMemoryBook.test.js",
           "src/services/project/projectMutations.test.js",
+          "src/services/project/repositoryGuidance.test.js",
           "src/services/workspace/chatWorkspaceFiles.test.js",
           "src/services/workspace/projectR1.test.js",
           "src/services/workspace/workspaceMutations.test.js",
@@ -736,7 +743,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 46,
-        "src": 65
+        "src": 66
       },
       "entryModules": [
         {
@@ -1142,10 +1149,10 @@
         "media": 24,
         "memory": 28,
         "platform": 68,
-        "projects": 9,
+        "projects": 10,
         "settings": 11,
         "sync": 2,
-        "tools": 45,
+        "tools": 46,
         "voice": 6
       },
       "usedBy": {
@@ -1164,6 +1171,7 @@
         "voice": 3
       },
       "httpRoutes": [
+        "POST /api/chat/command/stop ← src/server.js",
         "GET /api/chat/scenes ← src/http/executionRoutes.js",
         "POST /api/chat/send ← src/server.js",
         "POST /api/chat/send/stream ← src/server.js",
@@ -2339,7 +2347,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 100
+        "src": 104
       },
       "entryModules": [
         {
@@ -2572,6 +2580,12 @@
           ]
         },
         {
+          "module": "src/tools/liveCommand.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "src/tools/mcpRegistry.js",
           "importedBy": [
             "chat"
@@ -2689,7 +2703,7 @@
       "usedBy": {
         "agents": 21,
         "approvals": 2,
-        "chat": 45,
+        "chat": 46,
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
@@ -2820,7 +2834,9 @@
           "src/services/search/trailLogger.test.js",
           "src/services/viz/citation.test.js",
           "src/services/viz/vizSpec.test.js",
+          "src/tools/builtins/bashTool.coding.test.js",
           "src/tools/builtins/browserTools.test.js",
+          "src/tools/builtins/checkCommand.test.js",
           "src/tools/builtins/clipboardTool.test.js",
           "src/tools/builtins/deviceLocationTool.test.js",
           "src/tools/builtins/fetchUrlTool.cdpChrome.test.js",
@@ -2858,6 +2874,7 @@
           "src/tools/functionCalling.execution.test.js",
           "src/tools/functionCalling.test.js",
           "src/tools/functionCalling.window.test.js",
+          "src/tools/liveCommand.test.js",
           "src/tools/mcpRegistry.test.js",
           "src/tools/parser.evidenceTrail.test.js",
           "src/tools/parser.toolCalls.test.js",
@@ -4527,6 +4544,7 @@
           "src/runtime/boundedLog.test.js",
           "src/runtime/capabilities.test.js",
           "src/runtime/chatContract.http.test.js",
+          "src/runtime/codingChecks.test.js",
           "src/runtime/desktopOwner.test.js",
           "src/runtime/identity.test.js",
           "src/runtime/limitDelivery.protocol.test.js",
@@ -5338,6 +5356,7 @@
         "src/retrieval/selfVerification.js",
         "src/retrieval/verificationEvidence.js",
         "src/services/chat/chatExecutionRunner.js",
+        "src/services/chat/codingProject.js",
         "src/services/chat/supplements.js",
         "src/services/chat/toolTraceReplay.js",
         "src/tools/builtins/readHistoryTool.js",

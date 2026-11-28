@@ -89,7 +89,7 @@ function renderTrail(call, escapeHtml) {
  * @param {{ escapeHtml: (s:string) => string, terminalIcon: string, toolName?: (name:string) => string, callOutcome?: (call:ActiveCall) => string }} deps
  * @returns {string}
  */
-export function renderActiveToolCallsStrip(calls, { escapeHtml, terminalIcon, toolName, callOutcome } = {}) {
+export function renderActiveToolCallsStrip(calls, { escapeHtml, terminalIcon, toolName, callOutcome, stopCommandLabel } = {}) {
   if (!Array.isArray(calls) || calls.length === 0) return '';
   const esc = typeof escapeHtml === 'function' ? escapeHtml : v => String(v ?? '');
   const iconMarkup = terminalIcon || '';
@@ -129,7 +129,9 @@ export function renderActiveToolCallsStrip(calls, { escapeHtml, terminalIcon, to
             ${cross}
             ${reason}
             ${timing}
+            ${call.commandActive ? `<button type="button" class="tool-command-stop" data-action="stop-chat-command" data-handle="${esc(call.handle)}" ${call.stopPending ? 'disabled' : ''}>${esc(stopCommandLabel)}</button>` : ''}
           </div>
+          ${call.handle ? `<pre class="tool-command-output" id="command-output-${esc(call.handle)}">${esc(call.liveText || '')}</pre>` : ''}
           ${renderTrail(call, esc)}
         </div>
       `;

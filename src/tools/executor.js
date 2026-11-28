@@ -1,3 +1,4 @@
+import { openLiveCommand } from './liveCommand.js';
 import { reserveTurnEffect } from '../runtime/turnEffects.js';
 import { traceToolCall, traceToolDispatch } from '../runtime/loopTrace.js';
 import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
@@ -204,6 +205,19 @@ async function runObservedTool(tool, args, options = {}) {
   signal?.addEventListener('abort', onAbort, { once: true });
   if (signal?.aborted) onAbort();
 
+  let liveCommand;
+  const executionState = status => {
+    if (controller.signal.aborted) return;
+    if (status === 'running' && tool.id === 'bash' && options.liveCommandEvents && !liveCommand) {
+      liveCommand = openLiveCommand({
+        chatId, callId: options.providerCallId, emit: sseEmitter,
+        // bash owns this child group. Wait for its close receipt before the turn continues.
+        stop: () => controller.abort(Object.assign(new Error('Command stopped by user.'), { code: 'STOPPED_BY_USER' })),
+      });
+    }
+    if (status === 'waiting' || status === 'running') options.observe?.(status);
+  };
+
   // ── Execution context ────────────────────────────────────────────────────────
   const context = {
     requestContext,
@@ -212,12 +226,14 @@ async function runObservedTool(tool, args, options = {}) {
     meloHome,
     signal: controller.signal,
     workspacePath,
-    onOutput: typeof onOutput === 'function' ? (...values) => {
-      if (!controller.signal.aborted) onOutput(...values);
+    onOutput: typeof onOutput === 'function' || (tool.id === 'bash' && options.liveCommandEvents) ? (text, channel) => {
+      if (controller.signal.aborted) return;
+      if (liveCommand) liveCommand.append(text, channel);
+      else onOutput?.(text);
     } : onOutput,
     chatId,
     config,
-    onExecutionState: status => { if (!controller.signal.aborted && ['waiting', 'running'].includes(status)) options.observe?.(status); },
+    onExecutionState: executionState,
     sseEmitter: typeof sseEmitter === 'function' ? (...values) => {
       if (!controller.signal.aborted) sseEmitter(...values);
     } : sseEmitter,
@@ -323,6 +339,7 @@ async function runObservedTool(tool, args, options = {}) {
     return result;
   } finally {
     clearTimeout(timeoutId);
+    liveCommand?.close();
     signal?.removeEventListener('abort', onAbort);
   }
 }
@@ -361,7 +378,7 @@ export async function executeToolCalls(calls, options = {}) {
     const startedAt = Date.now();
     let result;
     try {
-      result = await executeTool(tool, args, { ...options, toolCallId: `${options.executionPrefix || ''}${id}` });
+      result = await executeTool(tool, args, { ...options, providerCallId: id, toolCallId: `${options.executionPrefix || ''}${id}` });
     } catch (error) {
       // A scope/ledger failure is also a result for this call. Await the rest
       // of the batch before any serial write or next model request begins.

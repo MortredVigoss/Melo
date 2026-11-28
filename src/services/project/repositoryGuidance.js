@@ -44,10 +44,10 @@ async function readGuidanceFile(path, room) {
     const length = Math.min(info.size, Math.max(0, room));
     const buffer = Buffer.alloc(length);
     const { bytesRead } = length ? await handle.read(buffer, 0, length, 0) : { bytesRead: 0 };
-    let text = buffer.subarray(0, bytesRead).toString('utf8');
-    // A cut inside a multi-byte character leaves a replacement character at the end.
-    if (info.size > length) text = text.replace(/�+$/u, '');
-    return { text, size: info.size, truncated: info.size > length };
+    const truncated = info.size > bytesRead;
+    // Streaming decode leaves an incomplete final character out of a cut file.
+    const text = new TextDecoder().decode(buffer.subarray(0, bytesRead), { stream: truncated });
+    return { text, bytesRead, size: info.size, truncated };
   } catch { return null; } finally { await handle.close().catch(() => {}); }
 }
 
@@ -83,8 +83,8 @@ export async function readRepositoryGuidance(workspaceRoot, { maxBytes = GUIDANC
         if (body && !duplicate) {
           seen.add(body);
           parts.push(`--- ${relativePath} ---\n${body}${read.truncated ? '\n[… cut at the 32 KB limit for repository guidance]' : ''}`);
-          room -= Buffer.byteLength(read.text, 'utf8');
         }
+        if (!duplicate) room -= read.bytesRead;
         files.push({ path: relativePath, bytes: read.size, included: !!body && !duplicate, ...(duplicate ? { duplicate: true } : {}), ...(read.truncated ? { truncated: true } : {}) });
         break;
       }

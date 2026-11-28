@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCoreTurn } from './sharedAgentCore.js';
 import { createTurnEffects, reserveTurnEffect } from './turnEffects.js';
+import { createRunBudget, recordUsage, budgetExhausted, chargedInputTokens } from './runBudget.js';
+import { applyCodingBudget, codingIterations } from '../services/chat/codingProject.js';
 import { bashTool } from '../tools/builtins/bashTool.js';
 
 // Coding plan 2026-11-28, P0-3: the edit-and-test cycle. A project check that failed twice used to be
@@ -71,4 +73,20 @@ test('the turn ledger lets a member and the lead both run a check, but not repla
   const pushed = reserveTurnEffect(ledger, bashTool, { command: 'git push origin main' }, '/ws', member);
   pushed.finish({ ok: true, meta: { executionStarted: true } });
   assert.equal(reserveTurnEffect(ledger, bashTool, { command: 'git push origin main' }, '/ws', lead).result.error, 'TURN_EFFECT_ALREADY_ATTEMPTED');
+});
+
+test('coding budgets charge cache reads at a tenth, preserve explicit rounds and handle absent usage', () => {
+  const budget = createRunBudget({ now: () => 0 });
+  applyCodingBudget(budget);
+  for (let i = 0; i < 20; i++) {
+    recordUsage(budget, { inputTokens: chargedInputTokens({ usage: { input: 50000, cached: 45000 } }) });
+  }
+  assert.equal(budget.used.inputTokens, 190000);
+  assert.equal(budgetExhausted(budget), null);
+  assert.equal(budget.maxInputTokens, 1000000);
+  assert.equal(chargedInputTokens({ usage: { input: 50000 } }), 50000);
+  assert.equal(chargedInputTokens({}), null);
+  assert.equal(codingIterations(18, true), 18);
+  assert.equal(codingIterations(undefined, true), 64);
+  assert.equal(codingIterations(undefined, false), undefined);
 });

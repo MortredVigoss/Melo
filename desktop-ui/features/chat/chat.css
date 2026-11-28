@@ -1068,3 +1068,16 @@
 .topic-divider::before, .topic-divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .topic-divider button { background: none; border: 0; padding: 0; font: inherit; color: var(--text-muted); cursor: pointer; }
 .topic-divider button:hover { color: var(--text); text-decoration: underline; }
+
+.tool-command-output {
+  margin: 0;
+  max-height: 8em;
+  max-width: min(68ch, 65vw);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.tool-command-output:empty { display: none; }
+.tool-command-stop { font: inherit; color: inherit; cursor: pointer; }
+.tool-command-stop:disabled { opacity: .6; cursor: default; }

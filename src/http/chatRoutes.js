@@ -4,6 +4,8 @@ import { validateChatRequest, errorPayload } from '../services/chat/requestContr
 import { sendChatMessage } from '../services/chat/sendChatMessage.js';
 import { sendJson, startSse, writeSseEvent, readJsonBody } from './transport.js';
 import { beginSupplements, addSupplement, endSupplements } from '../services/chat/supplements.js';
+import { stopLiveCommand } from '../tools/liveCommand.js';
+
 export async function handleChatRoutes(request, response, url) {
     if (url.pathname === '/api/chat/send' && request.method === 'POST') {
       const body = validateChatRequest(await readJsonBody(request));
@@ -35,6 +37,13 @@ export async function handleChatRoutes(request, response, url) {
         }
         sendJson(response, error?.statusCode || 500, errorPayload(error, context));
       }
+      return;
+    }
+
+    if (url.pathname === '/api/chat/command/stop' && request.method === 'POST') {
+      const body = await readJsonBody(request);
+      // A late click on a command that has finished is a harmless no-op.
+      sendJson(response, 200, { stopped: stopLiveCommand(body?.chatId, body?.handle) });
       return;
     }
 
