@@ -1,5 +1,5 @@
 import { estimateMessagesTokens, estimateTextTokens } from '../memory/tokenEstimate.js';
-import { admitModel, settleModel, modelOutputLimit, requestTimeoutMs, receiptInputTokens } from './runBudget.js';
+import { admitModel, settleModel, modelOutputLimit, requestTimeoutMs, chargedInputTokens } from './runBudget.js';
 
 // Same admission for work, delivery and its check. Pending input/output claims
 // prevent sibling calls from consuming one another's or the parent's reserve.
@@ -20,7 +20,7 @@ export function budgetedMemberReply(reply, budget) {
       return response;
     } finally {
       const measured = receipt?.usage?.output ?? receipt?.usage?.output_tokens ?? receipt?.usage?.completion_tokens;
-      settleModel(budget, admission.claim, { inputTokens: receiptInputTokens(receipt) ?? input,
+      settleModel(budget, admission.claim, { inputTokens: chargedInputTokens(receipt) ?? input,
         outputTokens: Number.isFinite(Number(measured)) ? Number(measured) : response == null ? limit || 0 : Math.ceil(estimateTextTokens(typeof response === 'string' ? response : JSON.stringify(response)) * 4 / 3) });
     }
   };

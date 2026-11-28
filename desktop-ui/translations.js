@@ -599,6 +599,7 @@ const rows = [
 ["读取文件","Read files","ファイルを読む","파일 읽기","Leer archivos"],
 ["修改文件","Modify files","ファイルを編集","파일 수정","Modificar archivos"],
 ["运行命令","Run commands","コマンドを実行","명령 실행","Ejecutar comandos"],
+["读取命令输出","Read command output","コマンド出力を読む","명령 출력 읽기","Leer la salida del comando"],
 ["联网","Network access","ネットワーク接続","네트워크 접근","Acceso a la red"],
 ["知识与记忆","Knowledge and memory","知識と記憶","지식 및 기억","Conocimiento y memoria"],
 ["生成媒体","Generate media","メディアを生成","미디어 생성","Generar medios"],

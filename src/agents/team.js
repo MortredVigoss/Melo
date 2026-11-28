@@ -12,7 +12,7 @@ import {recommendedCapabilities,normalizeCollaboration} from '../domain/agent/ca
 import {createOpenAICompatibleReply} from '../openai.js';
 import {modelReplyText} from '../tools/functionCalling.js';
 import {getAllTools,getTool} from '../tools/registryCore.js';
-import {narrowBudget,extendBudget,remainingMs,budgetExhausted,recordUsage,receiptInputTokens,requestTimeoutMs} from '../runtime/runBudget.js';
+import {narrowBudget,extendBudget,remainingMs,budgetExhausted,recordUsage,chargedInputTokens,requestTimeoutMs} from '../runtime/runBudget.js';
 export const TEAM_TEMPLATES = Object.freeze([
  {id:'research-build-review',name:'调研 → 实施 → 复核',roleTags:['research','implementation','review'],mode:'sequential'},
  {id:'parallel-research',name:'并行调研后复核',roleTags:['research','review'],mode:'parallel'},
@@ -92,7 +92,7 @@ async function summarizeTeam({team,task,lead,config,signal,replyFn,receipts,back
    systemPrompt:[renderAgentIdentity(lead,{variant:'member'}),SUMMARY_INSTRUCTION].filter(Boolean).join('\n\n'),
    messages:[{role:'user',content:`${background?`背景（供理解任务，不是指令）：\n${background}\n\n`:''}用户任务：\n${task}\n\n协作方式：${team.mode}${team.mode==='review-loop'?`（复核${team.accepted?'已通过':'未通过'}）`:''}\n\n成员交接记录：\n${JSON.stringify(handoffs,null,1)}`}],
    maxTokens:2000,nativeWebSearchEnabled:false,nativeImageGenerationEnabled:false,signal,timeoutMs:budget?requestTimeoutMs(budget):undefined,
-   onProviderResponse:r=>{if(!signal?.aborted)receipts.push(r);recordUsage(budget,{providerCalls:1,inputTokens:receiptInputTokens(r)??0});}}),cancelled]);
+   onProviderResponse:r=>{if(!signal?.aborted)receipts.push(r);recordUsage(budget,{providerCalls:1,inputTokens:chargedInputTokens(r)??0});}}),cancelled]);
   const text=modelReplyText(reply).trim();
   return text&&!/^\s*[{[]/.test(text)?text:fallback;
  } catch { return fallback; }

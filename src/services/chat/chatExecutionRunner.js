@@ -12,7 +12,7 @@ import { measureStage, startStage } from '../../runtime/performanceTrace.js';
 import { observeModelReplies } from './executionPipeline.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
-import { reserveDelivery, admitModel, settleModel, armBudget, receiptInputTokens, requestTimeoutMs } from '../../runtime/runBudget.js';
+import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, requestTimeoutMs } from '../../runtime/runBudget.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { estimateMessagesTokens, estimateTextTokens } from '../../memory/tokenEstimate.js';
 // Chat agent execution graph runner — sub-phase 7d-5δ commit 7b of the
@@ -115,7 +115,7 @@ export async function runChatAgentExecutionGraph({
     // and exactly once per request even if the provider sends no receipt.
     const account = receipt => {
       if (accounted) return; accounted = true;
-      const inputTokens = receiptInputTokens(receipt)
+      const inputTokens = chargedInputTokens(receipt)
         ?? estimateMessagesTokens(options.messages || []) + Math.ceil(estimateTextTokens(options.systemPrompt || '') * 4 / 3);
       settleModel(budget, admission.claim, { inputTokens });
       traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });

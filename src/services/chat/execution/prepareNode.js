@@ -43,6 +43,8 @@ import { summarizeConnectorPrompts } from '../../connector/connectorPrompts.js';
 import { summarizeSkillsPrompts } from '../../skill/skillPrompts.js';
 import { listExecutableSkills } from '../../../domain/skill/skillService.js';
 import { buildProjectContextSection } from '../../project/projectContext.js';
+import { readRepositoryGuidance, repositoryGuidanceSection } from '../../project/repositoryGuidance.js';
+import { applyCodingBudget, codingPracticeInstructions } from '../codingProject.js';
 import { normalizeApproval, normalizeApprovals } from '../../../domain/approval/approvalService.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { buildCitationInstructions } from '../../viz/citation.js';
@@ -458,10 +460,23 @@ export function createPrepareNode(turn) {
       readExecutionContext(context.home, chat, { excludedRunId: context.runId, enabled: !isRemoteChannel && activeAgentProfile.contextSources?.memory !== false }),
     ]);
     refreshCompactContext({ readHistory: visibleToolIds.has('read_history') });
+    // Coding project (coding plan 2026-11-28): a project chat whose working directory lies in a git
+    // repository. It runs with the coding limits and reads the repository's AGENTS.md / CLAUDE.md;
+    // the task space lists the files that were read.
+    const codingProject = !isRemoteChannel && project && workspace?.rootPath
+      ? await readRepositoryGuidance(workspace.rootPath).catch(error => { console.warn(`[coding.guidance] ${error.message}`); return null; })
+      : null;
+    if (codingProject) {
+      applyCodingBudget(context.budget);
+      if (codingProject.files.length) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'project:guidance', module: 'compute', messageId: 'stage.repositoryGuidance', status: 'completed',
+        output: codingProject.files.map(file => `${file.path}${file.skipped ? ' (over 32 KB, not read)' : file.duplicate ? ' (same text as above)' : file.truncated ? ' (cut at 32 KB)' : ''}`).join('\n') });
+    }
     const buildPromptSections = () => buildReActPromptSections({
       config,
       profile: activeAgentProfile,
       modePrompt: modeDef.prompt,
+      codingPractice: codingProject ? codingPracticeInstructions(codingProject.gitRoot) : '',
+      repositoryGuidance: repositoryGuidanceSection(codingProject),
       projectContext,
       projectMemoryBook: projectBook.text,
       personalProfile: personalProfile.text,
@@ -547,6 +562,7 @@ export function createPrepareNode(turn) {
       promptTools,
       searchPlan,
       visibleToolIds: [...visibleToolIds],
+      codingProject: codingProject ? { gitRoot: codingProject.gitRoot, files: codingProject.files } : null,
       next: 'invoke-model',
     };
   };

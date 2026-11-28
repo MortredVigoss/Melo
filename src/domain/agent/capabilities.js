@@ -107,7 +107,7 @@ export function toolCapabilityAllowed(id, capabilities, args, tool) {
   if (READ.has(id)) return c.readFiles;
   if (WRITE.has(id)) return c.writeFiles;
   if (NETWORK.has(id)) return c.network;
-  if (id==='bash') return c.runCommands;
+  if (id==='bash'||id==='command_output') return c.runCommands;
   if (id==='agent'||id==='delegate') return c.delegate;
   if (id==='calculator') return true;
   if (id==='search_history'||id==='read_history'||id==='reminder') return c.knowledgeMemory;

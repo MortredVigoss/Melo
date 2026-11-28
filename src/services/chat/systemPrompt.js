@@ -182,6 +182,8 @@ export function buildReActPromptSections({
   config,
   profile,
   modePrompt = '',
+  codingPractice = '',
+  repositoryGuidance = '',
   projectContext = '',
   projectMemoryBook = '',
   personalProfile = '',
@@ -233,6 +235,10 @@ export function buildReActPromptSections({
     instruction('operating', buildReActOperatingInstructions({ kind })),
     instruction('agent', summarizeAgentPrompt(profile)),
     instruction('mode', modePrompt),
+    // Coding projects (coding plan 2026-11-28): how to work on code, and the guidance the repository
+    // carries (AGENTS.md / CLAUDE.md, at most 32 KB). Both are stable per project.
+    instruction('coding', codingPractice),
+    instruction('repository-guidance', repositoryGuidance),
     instruction('tool-routing', toolRoutingPrompt),
     instruction('connectors', connectorPrompts),
     instruction('output', buildOutputHardConstraints({ isRemoteChannel })),

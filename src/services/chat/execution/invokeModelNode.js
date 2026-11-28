@@ -5,6 +5,7 @@ import { runInternalMembers } from './internalMembers.js';
 import { runLimitDelivery } from '../../../runtime/limitDelivery.js';
 import { isDeliveryLimit } from '../../../../shared/agent/limitDelivery.js';
 import { resolveLoopLimits } from '../../../../shared/agent/loopLimits.js';
+import { codingIterations } from '../codingProject.js';
 import { traceEvent } from '../../../runtime/loopTrace.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
 import { turnStopReply } from '../../../../shared/agent/turn.js';
@@ -136,7 +137,8 @@ export function createInvokeModelNode(turn) {
     }
 
     // Shared with the iPhone loop (shared/protocol/agent-loop.json).
-    const loopLimits = resolveLoopLimits({ maxIterations: graphState.activeAgentProfile?.collaboration?.maxTaskIterations });
+    // A coding project runs with the coding round limit unless the Agent saved its own (codingProject.js).
+    const loopLimits = resolveLoopLimits({ maxIterations: codingIterations(graphState.activeAgentProfile?.collaboration?.maxTaskIterations, graphState.codingProject) });
     const MAX_TOOL_ITERATIONS = loopLimits.maxIterations;
     const routeGoal = graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage;
     // Phase A1 (2026-11-04): the host classifies every visible tool from its

@@ -26,10 +26,22 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
   // The same refinement the host's effect ledger applies (turnEffects.js): a tool with an unknown effect
   // may say that this call only reads (`ls`, `git status`). Without it the reducer treated a repeated
   // listing as a repeated write and refused it after a correction.
+  // A project check (tests, build, lint: checkCommand.js) refines to `compute`: running it again after
+  // an edit is expected and repeats nothing outside the project (coding plan 2026-11-28, P0-3).
   const effectOf = call => {
     const tool = declaration(call.name), effect = toolEffect(call.name, call.arguments, tool);
-    return effect === 'unknown' && typeof tool.effectFor === 'function' && tool.effectFor(call.arguments) === 'read' ? 'read' : effect;
+    if (effect !== 'unknown' || typeof tool.effectFor !== 'function') return effect;
+    const refined = tool.effectFor(call.arguments);
+    return refined === 'read' || refined === 'compute' ? refined : effect;
   };
+  // The repeat-failure guard refuses a call that failed twice with the same arguments. A check that
+  // failed twice was refused a third time even after the code had been changed in between, which ends
+  // the ordinary edit-and-test cycle. A check's fingerprint therefore names how many writes this turn
+  // has seen (its own and, through feedback, its members'): after a change it is a new call, and
+  // without one it is still refused.
+  let writes = 0;
+  const fingerprintOf = call => toolCallFingerprint(call.name, call.arguments) +
+    (declaration(call.name).checkFor?.(call.arguments) === true ? `#after-${writes}-writes` : '');
   // What the model is told when the reducer refuses a call; the bare code left it guessing.
   const refusal = code => ({
     ALREADY_EXECUTED: 'This exact operation already succeeded earlier in this turn and was not run again. Use its earlier result.',
@@ -93,6 +105,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     },
     results(pairs) {
       for (const { call, result } of pairs) {
+        if (result?.ok === true && !['read', 'compute'].includes(effectOf(call))) writes += 1;
         observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed: result?.ok === true && result?.meta?.executionStarted !== false,
           output: result?.output, arguments: call.arguments, declaration: declaration(call.name), data: { url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
@@ -106,7 +119,8 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     permits(callId) { return state.status === 'running' && state.pending.includes(callId) && state.permitted.includes(callId); },
     update(type, fields = {}) {
       if (type === 'request') fields = { kind: task?.phase === 'checking' ? 'check' : 'tools', ...fields };
-      if (type === 'calls') fields = { ...fields, calls: fields.calls.map(call => ({ ...call, effect: effectOf(call), fingerprint: toolCallFingerprint(call.name, call.arguments) })) };
+      if (type === 'calls') fields = { ...fields, calls: fields.calls.map(call => ({ ...call, effect: effectOf(call), fingerprint: fingerprintOf(call) })) };
+      if (type === 'feedback' && (fields.successfulEffects?.length || fields.uncertainEffects?.length)) writes += 1;
       advance({ ...fields, type, runId, turnId });
       return state.status;
     },

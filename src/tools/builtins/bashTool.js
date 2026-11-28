@@ -1,5 +1,7 @@
 import {resolve as resolveWorkspaceCwd} from 'node:path';
 import { readOnlyCommand, readOnlyCommandForm } from './readOnlyCommand.js';
+import { checkCommandForm } from './checkCommand.js';
+import { createCommandLog } from '../commandLog.js';
 import {missingWorkspaceResult} from '../workspace.js';
 /**
  * Built-in tool: bash
@@ -147,9 +149,109 @@ function isInAllowlist(command, cwd, workspacePath) {
   return false;
 }
 
-// Per-stream output cap — prevents a runaway command from flooding context
-const MAX_STREAM_BYTES = 50_000;  // 50 KB each for stdout and stderr
-const TRUNCATION_NOTICE = '\n\n[... output truncated — use head/tail/grep to reduce output ...]';
+// Time limits (coding plan 2026-11-28, P0-2). Every tool used to stop at the executor's general
+// 60 s, and the 120 s this schema offered was never reached: a build or a test suite of a few
+// minutes could not finish. A command now runs for 2 minutes unless it asks for more, at most 10.
+// The executor's own limit for this tool sits above the longest command, so the command's timer
+// fires first and its output so far is returned.
+export const DEFAULT_TIMEOUT_MS = 120_000;
+export const MAX_TIMEOUT_MS = 600_000;
+
+// What is kept of each stream: the beginning and the end. The model used to get the first 8,000
+// characters only, and a test run reports its failures and its summary at the end.
+const HEAD_KEEP = 64 * 1024;
+const TAIL_KEEP = 192 * 1024;
+// `meta.stdout` / `meta.stderr` keep their earlier meaning, the first 50,000 characters
+// (shellWebObservation reads a fetched page from there).
+const META_STREAM_CHARS = 50_000;
+// Room for the result the model reads, inside the 8,000 characters a tool result may take.
+const MODEL_OUTPUT_CHARS = 7_800;
+
+function createStreamCapture() {
+  let head = '', tail = '', total = 0, lines = 0;
+  return {
+    get total() { return total; },
+    push(text) {
+      total += text.length;
+      for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) lines += 1;
+      if (head.length < HEAD_KEEP) {
+        const room = HEAD_KEEP - head.length;
+        head += text.slice(0, room);
+        text = text.slice(room);
+      }
+      if (text) {
+        tail += text;
+        if (tail.length > TAIL_KEEP * 2) tail = tail.slice(-TAIL_KEEP);
+      }
+    },
+    snapshot() {
+      if (tail.length > TAIL_KEEP) tail = tail.slice(-TAIL_KEEP);
+      return { head, tail, total, lines: lines + (total && !(tail || head).endsWith('\n') ? 1 : 0), omitted: total - head.length - tail.length };
+    },
+  };
+}
+
+// The beginning (a quarter of the room) and the end (the rest) of one stream, cut at line breaks.
+function fitStream(snap, room) {
+  const known = snap.omitted === 0 ? (snap.head + snap.tail).trimEnd() : null;
+  if (known !== null && known.length <= room) return { text: known, cut: false };
+  const headRoom = Math.floor(room * 0.25);
+  const tailRoom = Math.max(0, room - headRoom - 60);
+  let head = (known ?? snap.head).slice(0, headRoom);
+  const headEnd = head.lastIndexOf('\n');
+  if (headEnd >= headRoom / 2) head = head.slice(0, headEnd + 1);
+  let tail = (known ?? snap.tail.trimEnd()).slice(-tailRoom);
+  const tailStart = tail.indexOf('\n');
+  if (tailStart >= 0 && tailStart < tailRoom / 2) tail = tail.slice(tailStart + 1);
+  const hidden = Math.max(0, snap.total - head.length - tail.length);
+  return { text: `${head.replace(/\n?$/u, '\n')}[… ${hidden.toLocaleString('en-US')} characters not shown …]\n${tail}`, cut: true };
+}
+
+// Shares the room between the streams: one that needs less than its share leaves the rest to the other.
+function shareRoom(needs, room) {
+  const shares = needs.map(() => 0);
+  let open = needs.map((need, index) => index).filter(index => needs[index] > 0);
+  let left = room;
+  while (open.length) {
+    const share = Math.floor(left / open.length);
+    const small = open.filter(index => needs[index] <= share);
+    if (!small.length) { for (const index of open) shares[index] = share; break; }
+    for (const index of small) { shares[index] = needs[index]; left -= needs[index]; }
+    open = open.filter(index => !small.includes(index));
+  }
+  return shares;
+}
+
+/** The result text the model reads: each stream's beginning and end, and what happened to the command. */
+export function formatCommandOutput({ streams, ok, exitCode, sigName = null, stopCode = null, seconds = 0, timeoutMs = DEFAULT_TIMEOUT_MS, log = null }) {
+  const notes = [];
+  if (stopCode === 'TIMEOUT') notes.push(`Timed out after ${Math.round(timeoutMs / 1000)} s; the command was stopped. For a longer run pass a larger timeout (at most ${MAX_TIMEOUT_MS} ms), or narrow the command.`);
+  else if (stopCode === 'STOPPED_BY_USER') notes.push(`The user stopped this command after ${seconds} s. Decide what to do next; do not simply run it again.`);
+  else if (stopCode) notes.push('The command was cancelled.');
+  else if (sigName) notes.push(`killed by signal: ${sigName}`);
+  const present = streams.filter(([, snap]) => snap.total > 0);
+  if (!present.length) {
+    const status = ok ? '(no output)' : !stopCode && !sigName && exitCode !== null ? `exited with code ${exitCode}` : '(no output)';
+    return [status, ...notes].join('\n\n');
+  }
+  if (!ok && !stopCode && !sigName && exitCode !== null) notes.push(`exit code: ${exitCode}`);
+  const reserve = notes.join('\n').length + 360 + present.length * 12;
+  const needs = present.map(([, snap]) => snap.omitted === 0 ? (snap.head + snap.tail).trimEnd().length : Number.MAX_SAFE_INTEGER);
+  const shares = shareRoom(needs, Math.max(1200, MODEL_OUTPUT_CHARS - reserve));
+  let cut = false;
+  const parts = present.map(([name, snap], index) => {
+    const fitted = fitStream(snap, shares[index]);
+    cut ||= fitted.cut;
+    return `${name}:\n${fitted.text}`;
+  });
+  if (cut) {
+    const sizes = present.map(([name, snap]) => `${name} ${snap.lines.toLocaleString('en-US')} lines`).join(', ');
+    notes.push(log
+      ? `Output shortened to its beginning and end (${sizes}). Read any part of the full output with the command_output tool, id "${log.id}"${log.capped ? '; the saved output stops at 32 MB' : ''}.`
+      : `Output shortened to its beginning and end (${sizes}); the full output could not be saved.`);
+  }
+  return [...parts, ...notes].join('\n\n');
+}
 
 export const bashTool = {
   id: 'bash',
@@ -158,6 +260,9 @@ export const bashTool = {
     'Execute a shell command in the workspace directory. ' +
     'Returns stdout, stderr, and exit code. ' +
     'Prefer this for running scripts, compiling, testing, git operations, etc. ' +
+    'A command may run up to the timeout you pass (default 120000 ms, at most 600000 ms); give a build or test suite enough. ' +
+    'A long output is shortened to its beginning and end; read the rest with command_output and the id the result names. ' +
+    'Each call starts a new shell: cd and variables do not carry over (use the cwd argument). Commands cannot read input. ' +
     'Risky commands (write, overwrite, append, in-place edit, move, git reset, ...) ' +
     'trigger a user prompt; destructive deletes (rm, find -delete, git clean, ...) are ' +
     'HARD-REJECTED — use the file_delete tool so files go to .melo-trash/ with two-stage approval. ' +
@@ -165,7 +270,13 @@ export const bashTool = {
   category: 'system',
   // Turn-effect ledger hint only, never a permission: the two read-only forms
   // the tool serves itself (ls / cat <path>) may repeat within a turn.
-  effectFor: args => readOnlyCommandForm(args?.command) ? 'read' : 'unknown',
+  // A project check (tests, build, lint, type check: checkCommand.js) is `compute`: running it again
+  // after an edit is expected and repeats nothing outside the project.
+  effectFor: args => readOnlyCommandForm(args?.command) ? 'read' : checkCommandForm(args?.command) ? 'compute' : 'unknown',
+  // The repeat-failure guard counts a check's failures per change of the workspace (sharedAgentCore.js).
+  checkFor: args => checkCommandForm(args?.command),
+  // Above the longest command: the command's own timer stops it first and returns its output so far.
+  timeout: MAX_TIMEOUT_MS + 30_000,
   // FileSafetyGate.requestBashOp owns the path-level approval; toolId
   // level prompt would double-prompt for any risky bash. Silent for
   // zero-risk commands (ls / git status / etc) — exactly the contract
@@ -187,7 +298,7 @@ export const bashTool = {
       },
       timeout: {
         type: 'number',
-        description: 'Timeout in milliseconds (default: 30000, max: 120000).',
+        description: 'Timeout in milliseconds (default: 120000, max: 600000).',
       },
       cwd: {
         type: 'string',
@@ -208,7 +319,7 @@ export const bashTool = {
    * @returns {Promise<import('../tool.js').ToolResult>}
    */
   async run(args, context = {}) {
-    const { command, timeout = 30_000, cwd: cwdOverride } = args;
+    const { command, timeout = DEFAULT_TIMEOUT_MS, cwd: cwdOverride } = args;
     const { workspacePath, onOutput, signal, sseEmitter, chatId } = context;
     const missingWorkspace = missingWorkspaceResult(workspacePath);
     if (missingWorkspace) return missingWorkspace;
@@ -274,18 +385,21 @@ export const bashTool = {
       }
     }
 
-    const clampedTimeout = Math.min(Math.max(timeout, 1000), 120_000);
+    const clampedTimeout = Math.min(Math.max(Number(timeout) || DEFAULT_TIMEOUT_MS, 1000), MAX_TIMEOUT_MS);
     const cwd = effectiveCwd;
     if (signal?.aborted) return { ok: false, output: 'Command aborted.', error: 'ABORTED', meta: { executionStarted: false } };
     context.onExecutionState?.('running');
+    const startedAt = Date.now();
+    // The full output is kept only when the model's window cannot hold it (commandLog.js).
+    const log = context.meloHome ? createCommandLog({ home: context.meloHome, chatId }) : null;
 
     return new Promise((resolve) => {
-      let stdout = '';
-      let stderr = '';
-      let stdoutTruncated = false;
-      let stderrTruncated = false;
+      const out = createStreamCapture();
+      const err = createStreamCapture();
+      let received = '', logging = false;
       let finished = false;
       let stopped = false;
+      let stopCode = null;
       let forceTimer;
 
       const proc = spawn('bash', ['-c', command], {
@@ -301,42 +415,33 @@ export const bashTool = {
           else proc.kill(sig);
         } catch { /* the owned process group already exited */ }
       };
-      const onAbort = () => {
+      const stop = code => {
         if (finished || stopped) return;
         stopped = true;
+        stopCode = code;
         killGroup('SIGTERM');
         forceTimer = setTimeout(() => killGroup('SIGKILL'), 2000);
         forceTimer.unref?.();
       };
-      const killTimer = setTimeout(onAbort, clampedTimeout);
+      // The executor names the reason: the user stopped this one command, or the turn ended.
+      const onAbort = () => stop(signal?.reason?.code === 'STOPPED_BY_USER' ? 'STOPPED_BY_USER' : 'ABORTED');
+      const killTimer = setTimeout(() => stop('TIMEOUT'), clampedTimeout);
       signal?.addEventListener('abort', onAbort, { once: true });
       if (signal?.aborted) onAbort();
 
-      proc.stdout.on('data', (chunk) => {
-        const text = chunk.toString();
+      const receive = (capture, text) => {
         if (!stopped && typeof onOutput === 'function') onOutput(text);
-        if (!stdoutTruncated) {
-          if (stdout.length + text.length > MAX_STREAM_BYTES) {
-            stdout += text.slice(0, MAX_STREAM_BYTES - stdout.length);
-            stdoutTruncated = true;
-          } else {
-            stdout += text;
-          }
-        }
-      });
-
-      proc.stderr.on('data', (chunk) => {
-        const text = chunk.toString();
-        if (!stopped && typeof onOutput === 'function') onOutput(text);
-        if (!stderrTruncated) {
-          if (stderr.length + text.length > MAX_STREAM_BYTES) {
-            stderr += text.slice(0, MAX_STREAM_BYTES - stderr.length);
-            stderrTruncated = true;
-          } else {
-            stderr += text;
-          }
-        }
-      });
+        capture.push(text);
+        if (!log) return;
+        if (logging) { log.append(text); return; }
+        received += text;
+        if (out.total + err.total > MODEL_OUTPUT_CHARS) { logging = true; log.start(received); received = ''; }
+      };
+      // Decoded per stream, so a character split between two reads stays whole.
+      proc.stdout.setEncoding('utf8');
+      proc.stderr.setEncoding('utf8');
+      proc.stdout.on('data', text => receive(out, text));
+      proc.stderr.on('data', text => receive(err, text));
 
       proc.on('close', (code, sigName) => {
         if (stopped) killGroup('SIGKILL');
@@ -347,30 +452,44 @@ export const bashTool = {
 
         const exitCode = sigName ? null : (code ?? 1);
         const ok = !stopped && exitCode === 0;
-        const parts = [];
-        if (stdout) parts.push(`stdout:\n${stdout.trimEnd()}${stdoutTruncated ? TRUNCATION_NOTICE : ''}`);
-        if (stderr) parts.push(`stderr:\n${stderr.trimEnd()}${stderrTruncated ? TRUNCATION_NOTICE : ''}`);
-        if (sigName) parts.push(`killed by signal: ${sigName}`);
-        if (!parts.length) parts.push(ok ? '(no output)' : `exited with code ${exitCode}`);
-
-        resolve({
-          ok,
-          output: parts.join('\n\n'),
-          error: ok ? undefined : stopped ? 'ABORTED' : sigName ? 'KILLED_BY_SIGNAL' : 'EXIT_NONZERO',
-          meta: { exitCode, stdout, stderr, stdoutTruncated, stderrTruncated, aborted: stopped },
-        });
+        const resultCode = ok ? undefined : stopped ? stopCode : sigName ? 'KILLED_BY_SIGNAL' : 'EXIT_NONZERO';
+        const settle = async () => {
+          await log?.close();
+          const stdoutSnap = out.snapshot(), stderrSnap = err.snapshot();
+          const saved = logging && log?.available ? log : null;
+          resolve({
+            ok,
+            output: formatCommandOutput({ streams: [['stdout', stdoutSnap], ['stderr', stderrSnap]], ok, exitCode, sigName: stopped ? null : sigName,
+              stopCode, seconds: Math.round((Date.now() - startedAt) / 1000), timeoutMs: clampedTimeout, log: saved }),
+            ...(resultCode ? { error: resultCode, code: resultCode } : {}),
+            meta: {
+              exitCode,
+              stdout: stdoutSnap.head.slice(0, META_STREAM_CHARS),
+              stderr: stderrSnap.head.slice(0, META_STREAM_CHARS),
+              stdoutTruncated: stdoutSnap.total > META_STREAM_CHARS,
+              stderrTruncated: stderrSnap.total > META_STREAM_CHARS,
+              aborted: stopped && stopCode !== 'TIMEOUT',
+              ...(stopCode === 'TIMEOUT' ? { timedOut: true } : {}),
+              ...(stopCode === 'STOPPED_BY_USER' ? { stoppedByUser: true } : {}),
+              durationMs: Date.now() - startedAt,
+              ...(saved ? { outputLog: { id: saved.id, characters: stdoutSnap.total + stderrSnap.total, capped: saved.capped } } : {}),
+            },
+          });
+        };
+        settle().catch(error => resolve({ ok: false, output: `The command finished but its result could not be prepared: ${error.message}`, error: 'TOOL_FAILED', meta: { exitCode } }));
       });
 
-      proc.on('error', (err) => {
+      proc.on('error', (error) => {
         finished = true;
         clearTimeout(forceTimer);
         clearTimeout(killTimer);
         signal?.removeEventListener('abort', onAbort);
+        log?.close().catch(() => {});
         resolve({
           ok: false,
-          output: `Failed to spawn process: ${err.message}`,
-          error: err.message,
-          meta: { executionStarted: false, exitCode: null, stdout, stderr },
+          output: `Failed to spawn process: ${error.message}`,
+          error: error.message,
+          meta: { executionStarted: false, exitCode: null, stdout: '', stderr: '' },
         });
       });
     });

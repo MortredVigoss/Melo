@@ -15,7 +15,8 @@ export function createTurnEffects() { return { active: false, entries: new Map()
 export function reserveTurnEffect(ledger, tool, args, workspacePath, actor = null) {
   if (!ledger) return null;
   let effect = toolEffect(tool.id, args, tool);
-  if (effect === 'unknown' && typeof tool.effectFor === 'function' && tool.effectFor(args) === 'read') effect = 'read';
+  // A read, or a project check (`compute`: tests, build, lint), repeats nothing outside the project.
+  if (effect === 'unknown' && typeof tool.effectFor === 'function') { const refined = tool.effectFor(args); if (refined === 'read' || refined === 'compute') effect = refined; }
   if (!['write', 'unknown'].includes(effect)) return null;
   const key = JSON.stringify([workspacePath || '', toolCallFingerprint(tool.id, args)]);
   const prior = ledger.entries.get(key);
