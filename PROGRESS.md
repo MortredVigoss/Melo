@@ -1,3 +1,12 @@
+## 2026-12-02 — Agent Board skill 库接入＋Fold6 装机（Qwen4 Max）
+
+Board room「统一所有AI MCP和skills」收尾：Melo Android 新增 board_skill_search / board_skill_get，读 Yang 的 Agent Board 私有 skill 库（Board HTTP 接口 agent-board 84a319a 已上线）。
+共享内核 tools.js 加两条 COMMON_TOOLS 声明＋boardSkillsRequest/boardSkillsResult 两个 op；config op 加 board 键（加法契约，iOS 收同一重建 bundle，Swift/桌面注册本轮未动）。
+Android：BoardSkillsAdapter 只做 HTTP/TLS/凭证，token 进 CredentialVault（id board:<sha256(endpoint)>），请求绑定凭证地址＋skills 路径；设置页加 Agent Board 区，保存 Search/Board 互相 merge 不清空对方。
+Core 482/482、JVM 350/350（含 BoardSkillsTest）、Lint/Debug/Release 全过；扩大快速档 run-M0vWJF 仅因本 WSL Playwright 环境红（23 browser-launch＋4 playwright-cli PDF）＋1 个单跑 35/35 过的 deadline 时序项。代码提交 14efa8fd（推送前脱敏：设置页示例去私有域名、回执去 adb 地址），随 docs 提交推送 origin claude/voice-bridge-20261108（Muse 卡 t261202-f77c）。
+Fold6 无线 adb 覆盖安装：装前后完整容器各 2646 文件逐个 hash 一致（0 增删改），3 库 quick_check ok，机上 base.apk SHA-256 与测试构建逐字节一致，冷启动 ok 无 FATAL；对话/连接/凭证/偏好原样。私人备份仅本机。
+装机时用户正在用手机（Amazon/OpenCode/X），未抢前台；Board 地址＋token 填写与真实 search/get 调用验证待手机空闲。[链路与证据](docs/board-skills-20261202.md)
+
 ## 2026-11-16 — 用户授权安装后台交付修复Fold6（GPT-6.1 Sol）
 
 用户明确“帮我安装”；安装前备份/校验按用户要求转后台，成功回执后继续，02:39覆盖a18b23d6 Debug，install-r Success，base.apk SHA-256与已测试构建一致（7bc9c0e9…），版本仍0.10.13/37。

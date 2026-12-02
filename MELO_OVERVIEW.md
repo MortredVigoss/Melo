@@ -13,6 +13,8 @@
 
 ## 2. 当前事实
 
+12-02 Agent Board skill 库接入：Melo Android 新增 board_skill_search / board_skill_get，读 Yang 私有 Agent Board skill 库（Board HTTP 接口已上线）。共享内核 COMMON_TOOLS＋boardSkillsRequest/boardSkillsResult op，config 加 board 键（加法契约，iOS 同一重建 bundle，Swift/桌面注册本轮未动）；Android BoardSkillsAdapter 只做 HTTP/凭证，token 进 CredentialVault 绑定地址，设置页 Agent Board 区与 Search 互不清空。Core482/JVM350（含BoardSkillsTest）/Lint/Debug/Release 过，扩大Gate run-M0vWJF 仅本WSL Playwright环境红＋1单跑过的时序项；代码 14efa8fd（推送前脱敏：去私有域名示例与adb地址）已随docs提交推送 origin claude/voice-bridge-20261108（Muse卡t261202-f77c）。**已无线adb覆盖安装Fold6，APK hash逐字节一致**；前后2,646文件逐个hash一致（0增删改）/3库quick_check ok/对话连接凭证偏好原样，冷启动ok无FATAL。装机时用户在用手机，未抢前台；Board地址＋token填写与真实search/get调用待手机空闲。[链路/边界/证据](docs/board-skills-20261202.md)
+
 11-16 后台交付修复：用户最新导航trace显示临时副屏中确实开始，finish后release销毁内容，不能把之前的UI状态当持续交付。新增通用read_result/app_state语义；app_state需明确确认后移动同一task到主屏、释放空副屏并重新观察；失败/拒绝/未知不报完成、不relaunch、不常驻副屏、无Maps特判。JVM347/Core474、Lint/Debug/Release、Native37＋实际Shizuku2与runtime探针通过，转移中撤权时release但零新主屏读取；扩大Gate run-vCv74e红（JS27败/1取消），Swift未执行。**02:39已按新授权覆盖安装a18b23d6，APK hash一致**；前后2,621文件/完整state/49对话181消息/连接/凭证及pet/background/shell偏好保持，Accessibility绑定，主屏仍OpenCode同窗口，无自动任务/transfer/模型。Fold6/API37实际Maps仍待用户任务验收；原导航不重放。[链路/边界/证据](docs/android-background-delivery-20261116.md)
 
 11-16 用户最新方向：不新增麦克风按钮，复用桌宠双击语音，只加“静态显示”选项。同一Service/ASR/ChatLoop，内置皮肤固定帧native ImageView并销毁自己的WebView，可恢复动画；原配置保留。JVM344/344、Lint/Debug/Release/R8、30项Native通过，静态冷启动/全部三皮肤与原语音一起验证。**01:10已按授权一起安装372f94ef，包含c45d001f通用UI优化，APK hash一致**；前后2,394文件/完整state/49对话175消息/连接/凭证及pet/background/shell偏好保持。主屏仍原小红书，未前台启动Melo或录音/任务；下次用户打开Melo按原enabled恢复桌宠，静态需手动选。实际耗电/真人识别/新版模型速度未测。[实现与边界](docs/android-pet-static-20261116.md)
