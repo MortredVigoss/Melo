@@ -13,7 +13,7 @@ import { PROVIDER_DEFAULTS } from './providerDefaults.js';
 import { runTaskReplay } from './taskReplay.js';
 import { CORE_VERSION, startTurn, advanceTurn, turnStopReply } from './turn.js';
 import { planRequest, actionEvidence, resolvedRequestGoal } from './search.js';
-import { toolCatalog, validateCommonTool, normalizeRuntimeConfig, normalizeSearchResponse, normalizeFetchedPage, searchRequest } from './tools.js';
+import { toolCatalog, validateCommonTool, normalizeRuntimeConfig, normalizeSearchResponse, normalizeFetchedPage, searchRequest, boardSkillsRequest, normalizeBoardSkillsResponse } from './tools.js';
 import { connectionIdentity, hostedCapability, hostedSearchReceipt, hostedSearchProof } from './hostedSearch.js';
 import { executionScene, executionContext, publicReasoning } from './execution.js';
 import { sessionEvents } from '../../src/shared/sessionEvents.js';
@@ -90,6 +90,8 @@ export function evaluate(input) {
       case 'replyPresentation': value = replyPresentation(input.text); break;
       case 'searchResult': value = normalizeSearchResponse(input.result, input.observation); break;
       case 'searchRequest': value = searchRequest(input.arguments, input.config); break;
+      case 'boardSkillsRequest': value = boardSkillsRequest(input.arguments, input.config, input.kind); break;
+      case 'boardSkillsResult': value = normalizeBoardSkillsResponse(input.result, input.observation); break;
       case 'pageResult': value = normalizeFetchedPage(input.result, input.observation); break;
       case 'connectionIdentity': value = connectionIdentity(input.connection); break;
       case 'hostedCapability': value = hostedCapability(input.proof, input.fingerprint, input.now); break;

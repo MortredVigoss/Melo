@@ -24,6 +24,7 @@ import com.melo.android.ui.*
 import kotlinx.serialization.json.*
 import com.melo.android.core.*
 import com.melo.android.network.SharedSearchAdapter
+import com.melo.android.network.BoardSkillsAdapter
 import com.melo.android.network.HostedSearchAdapter
 
 @Composable private fun EditorDialog(title: String, dismiss: () -> Unit, save: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -192,6 +193,11 @@ import com.melo.android.network.HostedSearchAdapter
     var searchKey by remember { mutableStateOf("") }
     var searchClearKey by remember { mutableStateOf(false) }
     var searchSaving by remember { mutableStateOf(false) }
+    val savedBoard = data.settings.agentRuntime["board"] as? JsonObject ?: buildJsonObject {}
+    var boardEndpoint by remember(data.settings.agentRuntime) { mutableStateOf(savedBoard.text("endpoint")) }
+    var boardToken by remember { mutableStateOf("") }
+    var boardClearToken by remember { mutableStateOf(false) }
+    var boardSaving by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> uri?.let { vm.engine.work { vm.repository.exportTo(it); tested = "文字资料已导出，不含凭证与图片文件。" } } }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.engine.work { vm.repository.importFrom(it); tested = "资料已合并导入。" } } }
@@ -240,7 +246,8 @@ import com.melo.android.network.HostedSearchAdapter
                 }) }
                 searchSaving = true
                 vm.engine.work { try {
-                val normalized = SharedCoreRuntime.open(context).use { it.value("config", buildJsonObject { put("config", draft) }).jsonObject }
+                // Merge over the saved runtime so saving Search keeps the Agent Board settings (and vice versa).
+                val normalized = SharedCoreRuntime.open(context).use { it.value("config", buildJsonObject { put("config", JsonObject(data.settings.agentRuntime + draft)) }).jsonObject }
                 val search = normalized.getValue("search").jsonObject
                 if (enabledDraft) {
                     EndpointPolicy.validate(search.text("endpoint"), BuildConfig.DEBUG)
@@ -253,6 +260,31 @@ import com.melo.android.network.HostedSearchAdapter
                 searchKey = ""; searchClearKey = false; tested = "Search 配置已保存，尚未代表真实服务已验证。凭证仅在本机保存，并绑定这个地址。"
                 } finally { searchSaving = false } }
             }) { Text("保存 Search 设置") }
+        }
+        item {
+            SectionLabel("Agent Board")
+            Text("Yang 的 Agent Board skill 库：配置地址和本机 agent token 后，对话里可以搜索并读取 skill（board_skill_search / board_skill_get）。token 只在这台设备加密保存，不进入资料同步或导出。", color = MeloMuted)
+            OutlinedTextField(boardEndpoint, { boardEndpoint = it }, label = { Text("Board 完整 HTTPS 地址") }, modifier = Modifier.fillMaxWidth().testTag("board-endpoint"), singleLine = true, enabled = !boardSaving)
+            OutlinedTextField(boardToken, { boardToken = it }, label = { Text("新的 agent token（留空保留该地址原值）") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("board-token"), singleLine = true, enabled = !boardSaving)
+            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(boardClearToken, { boardClearToken = it }, Modifier.testTag("board-clear-token"), enabled = !boardSaving); Text("清除此地址已保存的 token") }
+            TextButton(modifier = Modifier.testTag("save-board"), enabled = !boardSaving, onClick = {
+                val endpointDraft = boardEndpoint.trim(); val tokenDraft = boardToken.trim(); val clearDraft = boardClearToken
+                boardSaving = true
+                vm.engine.work { try {
+                    val draft = JsonObject(data.settings.agentRuntime + ("board" to buildJsonObject { put("endpoint", endpointDraft) }))
+                    val normalized = SharedCoreRuntime.open(context).use { it.value("config", buildJsonObject { put("config", draft) }).jsonObject }
+                    val board = normalized.getValue("board").jsonObject
+                    if (endpointDraft.isNotBlank()) EndpointPolicy.validate(board.text("endpoint"), BuildConfig.DEBUG)
+                    // Clearing the address keeps the old credential slot addressable, so its token can still be cleared.
+                    val credentialEndpoint = board.text("endpoint").ifBlank { savedBoard.text("endpoint") }
+                    if ((clearDraft || tokenDraft.isNotBlank()) && credentialEndpoint.isNotBlank()) {
+                        require(clearDraft || tokenDraft.length <= 4096 && tokenDraft.all { it.code in 33..126 }) { "Agent Board token 格式无效。" }
+                        vm.repository.saveCredential(BoardSkillsAdapter.credentialId(credentialEndpoint, BuildConfig.DEBUG), if (clearDraft) "" else tokenDraft)
+                    }
+                    vm.repository.change { it.copy(settings = it.settings.copy(agentRuntime = normalized)) }
+                    boardToken = ""; boardClearToken = false; tested = "Agent Board 配置已保存，尚未代表真实服务已验证。token 仅在本机保存，并绑定这个地址。"
+                } finally { boardSaving = false } }
+            }) { Text("保存 Agent Board 设置") }
         }
         item {
             SectionLabel("跨设备同步"); Field("完整 HTTPS 同步地址（/v1/sync）", syncEndpoint, { syncEndpoint = it })

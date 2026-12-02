@@ -174,6 +174,7 @@ export function planRequest(request = {}) {
     ...(plan.tools || []),
     ...(!policy.fetchForbidden && available('fetch_url') ? ['fetch_url'] : []),
     ...(!policy.searchForbidden && searchBackend && available('web_search') ? ['web_search'] : []),
+    ...(!policy.contextOnly && available('board_skill_search') && runtime.board.endpoint ? ['board_skill_search', 'board_skill_get'] : []),
     ...(!policy.contextOnly && !policy.localSearch && !PHONE_DENIED.test(policy.instruction) && available('phone_use') ? ['phone_use'] : []),
   ])];
   // Lexical routing offers a strategy, not a user-authorized action contract.

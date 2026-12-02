@@ -92,6 +92,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                             validateOwner = {
                                 check(repository.data.value.chats.any { it.id == chatId } && runtime.value.turns[chatId]?.runId == run.id) { "所属对话已删除或任务已停止。" }
                             },
+                            boardCredential = { board -> if (board.text("credentialRef") == "board") repository.credential(BoardSkillsAdapter.credentialId(board.text("endpoint"), BuildConfig.DEBUG)) else "" },
                             invokeDevice = { args ->
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.action(args,
                                     ChatDeviceContext(chat, connection, key, instructions, run.id),
