@@ -33,10 +33,18 @@ class MobileTaskBenchmarkTest {
         // Surface storage/setup failures directly, rather than timing out and
         // accidentally leaving an older benchmark report to be read by the host.
         app.repository.initialize()
-        val ready = withTimeout(15_000) { app.engine.runtime.first { it.initialized || it.error != null } }
+        // Emulators are far slower than a handset at bringing the engine up, and a timeout here reads as a
+        // mysterious failure rather than "it was still starting". Configurable so a slow machine can say so;
+        // the 15 s default is what this test always used.
+        val readyMs = args.getString("readyTimeoutMs")?.toLongOrNull() ?: 15_000L
+        val ready = withTimeout(readyMs) { app.engine.runtime.first { it.initialized || it.error != null } }
         check(ready.initialized) { ready.error.orEmpty() }
         check(app.repository.credential("bedrock-opus-smoke").length >= 20) { "Configure emulator Bedrock credential first" }
-        val connection = Connection(id = "bedrock-opus-smoke", name = "Bedrock Opus 5.5 us-west-2", endpoint = "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages", model = "us.anthropic.claude-opus-5-5", protocol = "anthropic", stream = false, contextTokens = 400000)
+        // Which model the run uses is an argument, defaulting to Sonnet: a benchmark pass is tens of model
+        // calls, and Opus is not worth that for latency work. Pass model=us.anthropic.claude-opus-5-5 to
+        // compare. The connection id stays as it is - it only identifies the stored credential.
+        val model = args.getString("model") ?: "us.anthropic.claude-sonnet-5-5"
+        val connection = Connection(id = "bedrock-opus-smoke", name = "Bedrock $model us-west-2", endpoint = "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages", model = model, protocol = "anthropic", stream = false, contextTokens = 400000)
         app.repository.saveConnection(connection, null)
         app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
         val case = args.getString("case") ?: "browser_search"
@@ -71,7 +79,7 @@ class MobileTaskBenchmarkTest {
         app.repository.change { current -> current.copy(chats = current.chats.map { if (it.id == chatId) it.copy(connectionId = connection.id, model = connection.model, modelMode = "fixed", phoneUseEnabled = true) else it }) }
         val rows = mutableListOf<JsonObject>()
         val output = File(app.filesDir, "mobile-benchmark-$case-$entry.json")
-        fun save() { output.writeText(buildJsonObject { put("case", case); put("entry", entry); put("runTag", runTag); put("scope", scopeName); put("goal", goal); put("appVersion", BuildConfig.VERSION_NAME); put("results", JsonArray(rows)) }.toString()) }
+        fun save() { output.writeText(buildJsonObject { put("case", case); put("entry", entry); put("runTag", runTag); put("scope", scopeName); put("goal", goal); put("model", model); put("appVersion", BuildConfig.VERSION_NAME); put("results", JsonArray(rows)) }.toString()) }
         save()
         var navigationFixture: ActivityScenario<NavigationFixtureActivity>? = null
         try {
