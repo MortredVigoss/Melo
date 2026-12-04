@@ -50,6 +50,22 @@ button:focus-visible { outline:1px solid #d3b786; border-radius:8px; }
  .signature { top:max(10%,65px); left:8%; }
  .signature div { font-size:clamp(62px,18vw,100px); }
 }
+/* The portrait art includes transparent space on both sides. Frame the visible
+   shoulders on a phone, while keeping the stars inside the viewport. */
+@media (hover:none) and (pointer:coarse) and (max-aspect-ratio:4/5) {
+ .reveal {
+   --portrait-width:min(134vw,109vh);
+   display:grid;
+   grid-template-columns:minmax(0,1fr);
+   align-content:center;
+   gap:clamp(16px,4.5vh,44px);
+   padding-block:max(60px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-bottom));
+ }
+ .signature { position:static; margin-inline-start:8%; }
+ .figure { position:relative; inset:auto; translate:none; justify-self:center; width:var(--portrait-width); }
+ .figure .star-orbit { width:min(100vw,100%); margin-inline:auto; }
+ .figure .star-orbit.behind { mask-size:var(--portrait-width) 100%; }
+}
 .sign svg { width:.64em; height:.64em; vertical-align:.02em; }
 
 .figure .figure-rim { opacity:.62; }
