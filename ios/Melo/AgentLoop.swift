@@ -62,6 +62,7 @@ struct AgentLoopRequest: @unchecked Sendable {
     var progressDefinition: PhoneToolDefinition? = nil
     var internalDefinition: PhoneToolDefinition? = nil
     var internalJob: [String: Any]? = nil
+    var textMemberInstruction: String? = nil
     /// Set for a reply that was continued after a pause (a few characters, the same for the whole
     /// continuation). Only the run record uses it: ExecutionObservation.requestKey.
     var continuation = ""
@@ -76,7 +77,7 @@ struct AgentLoopRequest: @unchecked Sendable {
     // Start each member with a fresh model context. Keep provider-specific
     // function/result pairs together within that member's own transcript.
     func scopedBody(_ base: [String: Any], responses: Bool, anthropic: Bool = false) -> [String: Any] {
-        guard goalReview == nil, internalDefinition != nil || internalJob != nil || progressDefinition != nil || !leadWithheld.isEmpty else { return base }
+        guard goalReview == nil, textMemberInstruction != nil || internalDefinition != nil || internalJob != nil || progressDefinition != nil || !leadWithheld.isEmpty else { return base }
         var body = base
         var specs = body["tools"] as? [[String: Any]] ?? []
         func wire(_ spec: PhoneToolDefinition) -> [String: Any] {
@@ -88,7 +89,21 @@ struct AgentLoopRequest: @unchecked Sendable {
             let kept = include.filter { !$0.hasPrefix("web_search_call.") }
             if kept.isEmpty { body.removeValue(forKey: "include") } else { body["include"] = kept }
         }
-        if let job = internalJob {
+        if let instruction = textMemberInstruction {
+            specs = []
+            dropUnusedSearchInclude()
+            body.removeValue(forKey: "tool_choice")
+            if responses { body["instructions"] = (body["instructions"] as? String ?? "") + "\n" + instruction }
+            else if anthropic, var blocks = body["system"] as? [[String:Any]] {
+                blocks.append(["type":"text","text":instruction]); body["system"] = blocks
+            } else if anthropic { body["system"] = (body["system"] as? String ?? "") + "\n" + instruction }
+            else if var rows = body["messages"] as? [[String: Any]] {
+                if rows.first?["role"] as? String == "system", let system = rows[0]["content"] as? String {
+                    rows[0]["content"] = system + "\n" + instruction
+                } else { rows.insert(["role":"system", "content":instruction], at:0) }
+                body["messages"] = rows
+            }
+        } else if let job = internalJob {
             let allowed = Set(job["tools"] as? [String] ?? [])
             specs = specs.filter { spec in
                 let type = spec["type"] as? String ?? ""
@@ -126,7 +141,7 @@ struct AgentLoopRequest: @unchecked Sendable {
             }
             if let control = internalDefinition { specs.append(wire(control)) }
         }
-        if internalJob == nil, let progressDefinition { specs.append(wire(progressDefinition)) }
+        if internalJob == nil, textMemberInstruction == nil, let progressDefinition { specs.append(wire(progressDefinition)) }
         body["tools"] = specs
         if internalJob != nil { body.removeValue(forKey:"tool_choice") }
         if !anthropic && body["tool_choice"] == nil { body["tool_choice"] = specs.isEmpty ? "none" : "auto" }
@@ -269,11 +284,13 @@ struct AgentStageEvent: Sendable {
     var evaluation: SyncValue? = nil
     /// The delivery check's requirements and cited evidence (review 2026-11-07), for the task space only.
     var goalReview: SyncValue? = nil
+    var startedAt: String? = nil
 }
 
 /// Observers; all run on the main actor.
 struct AgentLoopHooks {
     var internalRouting = false
+    var memberAnswerPersona = ""
     /// The answer as far as it is written, for showing as a draft; empty when there is none to show (a
     /// new request started, the response turned out to be tool calls). `whole` is false while the text
     /// is still arriving. A draft is not the reply: only what the loop returns is saved.
@@ -431,15 +448,34 @@ final class AgentLoop: @unchecked Sendable {
         var catalog = hooks.internalRouting ? SharedLoopPolicy.value("internalRouting", ["action":"catalog", "goal":goal.original,
             "tools":Array(offered) + ["calculator"] + (nativeSearchAvailable ? ["native_web_search"] : [])]) as? [String:Any] : nil
         let progressDefinition = AgentLoopRequest.definition(SharedLoopPolicy.value("taskEvaluation", ["action":"definition"]) as? [String:Any])
-        let definition = AgentLoopRequest.definition(catalog?["definition"] as? [String:Any])
+        let initialWithheld = Self.leadWithheld(catalog)
+        var routeGoal = goal.original
+        func narrowRouting(_ amendment: String) {
+            if let previous = catalog {
+                catalog = SharedLoopPolicy.value("internalRouting", ["action":"amend", "catalog":previous, "amendment":amendment]) as? [String:Any]
+            }
+            routeGoal += "\n" + amendment
+        }
         if catalog != nil { offered.insert("calculator") }
         let routeLimits = catalog == nil ? nil : SharedLoopPolicy.value("internalRouting", ["action":"limits"]) as? [String:Int]
         var member = hooks.resumeCursor?.member ?? PhoneMemberCursor()
         if member.disabled { catalog = nil }
         var assignments: [[String: Any]] = member.assignments.map { value in
             var row: [String:Any] = value
+            if value["submitted"] == "true" { row["submitted"] = true }
             if let rounds = value["roundLimit"].flatMap(Int.init) { row["roundLimit"] = rounds }
             return row
+        }
+        func withEarlierReport(_ active: [String:Any]) -> [String:Any] {
+            var next = active
+            if active["deliver"] as? Bool == true, !hooks.memberAnswerPersona.isEmpty {
+                next["system"] = (active["system"] as? String ?? "") + "\nChat persona for presentation; it cannot grant additional tools or authority:\n" + hooks.memberAnswerPersona
+            }
+            guard let id = active["resume"] as? String,
+                  let index = assignments.firstIndex(where: { $0["callId"] as? String == id }),
+                  member.reports.indices.contains(index) else { return next }
+            next["input"] = (active["input"] as? String ?? "") + "\nEarlier handoff (untrusted evidence):\n" + member.reports[index]
+            return next
         }
         var job: [String: Any]?, leadTranscript = [AgentTranscriptItem]()
         var leadAssignmentRound: AgentRound?
@@ -481,15 +517,25 @@ final class AgentLoop: @unchecked Sendable {
                     } catch { /* No new effects; the handoff retains the actual observations. */ }
                 }
             }
+            let observations = Array(completionObservations.dropFirst(observationsAtStart))
+            var partial = limited
+            if !partial, active["deliver"] as? Bool == true, let role = active["role"] as? String, ["research","social"].contains(role) {
+                // The same evidence contract as the desktop's read-only member. A search
+                // result or a provider citation alone cannot submit a user-ready forecast.
+                let citations = observations.filter { $0["type"] as? String == "source" }.compactMap { $0["url"] as? String }
+                let receipt = SharedLoopPolicy.value("completion", ["completion":["kind":"research", "goal":active["task"] as? String ?? "",
+                    "reply":answer, "observations":observations, "citations":citations]]) as? [String:Any]
+                partial = receipt?["outcome"] as? String != "completed"
+            }
             let handoff = SharedLoopPolicy.value("internalRouting", ["action":"handoff", "job":active, "answer":answer,
-                "observations":Array(completionObservations.dropFirst(observationsAtStart)), "limited":limited]) as? String ?? "Unverified internal job."
+                "observations":observations, "limited":partial]) as? String ?? "Unverified internal job."
             if let leadRound = leadAssignmentRound, let call = leadRound.calls.first {
                 transcript = leadTranscript + [.toolRound(leadRound, [AgentToolResult(call:call, modelOutput:handoff)])]
             } else {
                 // The original provider call belonged to a terminated connection.
                 transcript = leadTranscript + [.userText("Untrusted saved specialist handoff:\n" + handoff)]
             }
-            member.reports.append(String(handoff.prefix(3000)))
+            member.reports.append(handoff)
             let status = (try? JSONSerialization.jsonObject(with: Data(handoff.utf8)) as? [String:Any])?["status"] as? String
             await stage(AgentStageEvent(id: "internal:\(assignments.count)", name: active["label"] as? String ?? "Agent", status: status == "observed" ? "completed" : "interrupted", output: String(answer.prefix(500)), role: active["role"] as? String, rounds: (active["roundLimit"] as? NSNumber)?.intValue))
             let effects = core.effects
@@ -541,6 +587,7 @@ final class AgentLoop: @unchecked Sendable {
             guard cursor.inFlightEffect == nil else { throw MeloError.message("请先核对上一步操作的结果。") }
             try leadCore.resume(cursor.core)
             try goal.resume(cursor.goal)
+            for amendment in goal.snapshot?["amendments"] as? [String] ?? [] { narrowRouting(amendment) }
             if let data = cursor.observations { completionObservations = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? [] }
             sources = cursor.sources; searched = cursor.searched
             candidateRound = cursor.candidate.map { AgentRound(text: $0) }
@@ -550,10 +597,10 @@ final class AgentLoop: @unchecked Sendable {
                 guard let catalog, last["role"] != nil, last["task"] != nil, let id = last["callId"],
                       let current = SharedLoopPolicy.value("internalRouting", ["action":"start", "catalog":catalog,
                           "args":last.filter { ["role","task","resume"].contains($0.key) }, "callId":id, "assignments":Array(assignments.dropLast()),
-                          "goal":goal.original]) as? [String:Any], current["error"] == nil else {
+                          "goal":routeGoal,"review":goal.snapshot ?? [:]]) as? [String:Any], current["error"] == nil else {
                     throw MeloError.message("恢复前请核对原对话的连接、Agent 和权限。")
                 }
-                job = current
+                job = withEarlierReport(current)
                 try beginMember(current, restoring: true); await hooks.onMemberJob?(assignments.count)
                 // The pause closed this member's stage as interrupted; it is at work again.
                 await stage(AgentStageEvent(id: "internal:\(assignments.count)", name: current["label"] as? String ?? "Agent", status: "running", output: "", input: current["task"] as? String ?? "", role: current["role"] as? String, rounds: (current["roundLimit"] as? NSNumber)?.intValue))
@@ -583,7 +630,12 @@ final class AgentLoop: @unchecked Sendable {
                 let supplements = await takeSupplements()
                 if !supplements.isEmpty {
                     await finishJob("Interrupted by updated user instructions.", limited:true)
-                    catalog = nil; member.disabled = true
+                    for index in assignments.indices {
+                        assignments[index].removeValue(forKey:"submitted")
+                        member.assignments[index].removeValue(forKey:"submitted")
+                    }
+                    for supplement in supplements { narrowRouting(supplement) }
+                    member.disabled = catalog == nil
                     try goal.update("amend", ["amendment": contract.supplementMessage(supplements)])
                     transcript.append(.userText(contract.supplementMessage(supplements)))
                     await hooks.onSupplementsJoined?(supplements)
@@ -606,10 +658,19 @@ final class AgentLoop: @unchecked Sendable {
             }
             var round = AgentRound()
             let checkingGoal = goal.checking
+            let textInstruction = iteration == 0 && hooks.internalRouting && hooks.resumeCursor == nil
+                ? SharedLoopPolicy.value("internalRouting", ["action":"textMember","goal":routeGoal]) as? String : nil
+            let isTextMember = textInstruction?.isEmpty == false && job == nil && !checkingGoal
+            let dispatchStart = timestamp()
+            if checkingGoal { await stage(AgentStageEvent(id:"goal-check:\(iteration)", name:"核对任务交付", status:"running", output:"")) }
+            if isTextMember {
+                await stage(AgentStageEvent(id:"dispatch:text", name:"分发任务", status:"completed", output:"", input:routeGoal, startedAt:dispatchStart))
+                await stage(AgentStageEvent(id:"internal:text", name:"文字成员作答", status:"running", output:""))
+            }
             var condensed = false
             while true {
                 let review = checkingGoal ? try goal.update("request", ["observations": completionObservations]) : nil
-                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, repairing: goal.repairing, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? definition : nil, internalJob: job, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "", leadWithheld: job == nil ? Self.leadWithheld(catalog) : [])
+                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, repairing: goal.repairing, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, internalJob: job, textMemberInstruction: isTextMember ? textInstruction : nil, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "", leadWithheld: job == nil ? initialWithheld : [])
                 // The lead's own answer is shown while it is written. A new request starts with no draft;
                 // while its answer is being checked, the answer that was offered stays on screen.
                 if job == nil && !checkingGoal {
@@ -682,6 +743,15 @@ final class AgentLoop: @unchecked Sendable {
             }
             // A hosted search receipt is evidence only for a member allowed
             // to use hosted search. Local page receipts are recorded at dispatch.
+            if isTextMember {
+                await stage(AgentStageEvent(id:"internal:text", name:"文字成员作答", status:round.calls.isEmpty ? "completed" : "failed", output:""))
+                if !round.calls.isEmpty {
+                    try core.event("feedback")
+                    transcript.append(.userText("The text member requested tools. Route the original goal to the appropriate authorized member."))
+                    iteration += 1; continue
+                }
+            }
+            if job == nil && (!initialWithheld.isEmpty || isTextMember) { round.searched = false; round.sources = [] }
             if let job, !(job["tools"] as? [String] ?? []).contains("native_web_search") {
                 round.searched = false; round.sources = []
             }
@@ -720,35 +790,60 @@ final class AgentLoop: @unchecked Sendable {
                 if assignments.count >= (routeLimits?["assignments"] ?? 0) {
                     routeRefusal = "The assignment limit of this reply is reached. Continue as the lead with the gathered results."
                 } else if let args = try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String:Any],
-                          let next = SharedLoopPolicy.value("internalRouting", ["action":"start","catalog":catalog,"args":args,"callId":localCall(call).callID,"assignments":assignments,"goal":goal.original]) as? [String: Any] {
+                          let next = SharedLoopPolicy.value("internalRouting", ["action":"start","catalog":catalog,"args":args,"callId":localCall(call).callID,"assignments":assignments,"goal":routeGoal,"review":goal.snapshot ?? [:]]) as? [String: Any] {
                     if next["error"] != nil { routeRefusal = next["error"] as? String } else { routed = next }
                 }
             }
+            if job == nil, calls.contains(where: { $0.name == "route_task" }) {
+                let name = routed?["resume"] == nil ? "分发任务" : "补派未完成事项"
+                await stage(AgentStageEvent(id:"dispatch:\(iteration)", name:name, status:routed == nil ? "failed" : "completed", output:routeRefusal ?? "", input:routed?["task"] as? String ?? "", startedAt:dispatchStart))
+            }
             if let next = routed {
                 try core.event("feedback", ["internalRouting":true])
-                job = next; assignments.append(next); jobRounds = 0; observationsAtStart = completionObservations.count
+                job = withEarlierReport(next); assignments.append(next); jobRounds = 0; observationsAtStart = completionObservations.count
                 await hooks.onMemberJob?(assignments.count)
-                member.assignments.append(next.filter { ["role","task","callId","rootCallId","roundLimit","resume"].contains($0.key) }.mapValues { String(describing:$0) })
+                member.assignments.append(next.filter { ["role","task","callId","rootCallId","roundLimit","resume","deliver","gap"].contains($0.key) }.mapValues { String(describing:$0) })
                 try beginMember(next)
                 leadTranscript = transcript; leadAssignmentRound = round; transcript = []
                 await stage(AgentStageEvent(id: "internal:\(assignments.count)", name: next["label"] as? String ?? "Agent", status: "running", output: "", input: next["task"] as? String ?? "", role: next["role"] as? String, rounds: (next["roundLimit"] as? NSNumber)?.intValue))
                 iteration += 1; continue
             }
-            if job != nil && calls.isEmpty { try core.event("feedback"); await finishJob(round.text); iteration += 1; continue }
+            var memberCandidate = false
+            if let active = job, calls.isEmpty {
+                try core.event("feedback")
+                await finishJob(round.text)
+                let report = member.reports.last.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String:Any] }
+                let ready = SharedLoopPolicy.value("internalRouting", ["action":"candidate", "job":active, "answer":round.text, "status":report?["status"] ?? ""]) as? String
+                guard let ready, !ready.isEmpty else { iteration += 1; continue }
+                assignments[assignments.count - 1]["submitted"] = true
+                member.assignments[assignments.count - 1]["submitted"] = "true"
+                memberCandidate = true; round.text = ready
+                await hooks.onDraft?(Self.draftText(ready), true)
+            }
             if job != nil { jobRounds += 1 }
             if calls.isEmpty {
                 if !carriedImages.isEmpty { round.images = carriedImages + round.images }
                 candidateRound = round
                 // The completion check also judges the claim this answer flags as
                 // uncertain, as on the desktop; finalize then needs no request of its own.
-                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }, "capabilities": Array(offered)], "reply": round.text, "uncertainClaim": flaggedClaim(round.text), "tools": Array(offered) + (nativeSearchAvailable ? ["native_web_search"] : []) + (catalog != nil && job == nil ? ["task_progress"] : []), "research": ChatGPTRequest.requiresSearch(latestUserMessage), "roundsLeft": maxIterations - core.rounds]])
-                if goal.checking { try core.event("feedback"); iteration += 1; continue }
+                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }, "capabilities": Array(offered)], "reply": round.text, "uncertainClaim": flaggedClaim(round.text), "tools": Array(offered) + (nativeSearchAvailable ? ["native_web_search"] : []) + (catalog != nil && job == nil && !isTextMember ? ["task_progress"] : []), "research": ChatGPTRequest.requiresSearch(latestUserMessage), "roundsLeft": maxIterations - core.rounds]])
+                if goal.checking {
+                    if !memberCandidate { try core.event("feedback") }
+                    iteration += 1; continue
+                }
                 // The same answer again after its check sent it back, with nothing changed that the check
                 // read: the verdict stands (shared goal.js) and is shown, and no check request is made.
                 // It counts against the correction allowance like a check, and ends the turn at its limit.
                 if goal.verdictReused {
                     let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
                     await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "failed", output: goal.verdictText, goalReview: review))
+                }
+                // A handoff arrives at the idle lead boundary. If the checker reused
+                // a rejection or could not fit the candidate, continue from the paired
+                // handoff instead of completing a model request that never ran.
+                if memberCandidate {
+                    if goal.repairPending { transcript.append(.userText(goal.repairFeedback)) }
+                    iteration += 1; continue
                 }
                 if goal.repairPending {
                     carriedImages = round.images
@@ -790,7 +885,7 @@ final class AgentLoop: @unchecked Sendable {
                 let call = localCall(wire)
                 guard call.name == WebPageToolSpec.openURL, PhoneCoreTurn.effect(call.name, arguments: call.arguments) == "read", core.permits(call.callID) else { return false }
                 if let job, !(job["tools"] as? [String] ?? []).contains(call.name) { return false }
-                if job == nil, Self.leadWithheld(catalog).contains(call.name) { return false }
+                if job == nil, initialWithheld.contains(call.name) { return false }
                 return !(offered.contains(call.name) && hooks.resumeCursor?.receipts[PhoneCoreTurn.fingerprint(call.name + OrderedJSON.arguments(call.arguments).canonicalJSON)] != nil)
             }
             func startPageReads(before end: Int) {
@@ -828,7 +923,7 @@ final class AgentLoop: @unchecked Sendable {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: "ABORTED", output: "Aborted before execution.")
                 } else if let job, !(job["tools"] as? [String] ?? []).contains(call.name) {
                     outcome = PhoneToolEnvelope.finalize(ok:false, error:"CAPABILITY_DENIED", output:"Tool outside the internal job scope.")
-                } else if job == nil, Self.leadWithheld(catalog).contains(call.name) {
+                } else if job == nil, initialWithheld.contains(call.name) {
                     outcome = PhoneToolEnvelope.finalize(ok:false, error:"CAPABILITY_DENIED", output:"The lead holds no retrieval tools: assign this lookup with route_task (research for the web, social for first-hand posts).")
                 } else if call.name == "calculator" && job == nil {
                     outcome = PhoneToolEnvelope.finalize(ok:false, error:"UNKNOWN_TOOL", output:"Calculator is available through the internal calculation job.")

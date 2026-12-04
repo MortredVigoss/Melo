@@ -298,9 +298,9 @@ import Combine
     }
     func scenes(for chatID: String) -> [ExecutionRecord] { executionRecords.filter { $0.chatId == chatID } }
     func execution(for messageID: String) -> ExecutionRecord? { executionRecords.last { $0.messageId == messageID } }
-    private func stage(_ runID: String, id: String, name: String, status: String, output: String = "", input: String = "", model: String? = nil, role: String? = nil, rounds: Int? = nil, evaluation: SyncValue? = nil, goalReview: SyncValue? = nil) {
+    private func stage(_ runID: String, id: String, name: String, status: String, output: String = "", input: String = "", model: String? = nil, role: String? = nil, rounds: Int? = nil, evaluation: SyncValue? = nil, goalReview: SyncValue? = nil, startedAt: String? = nil) {
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
-        executionRecords[index].recordStage(id, name: name, status: status, output: output, input: input, model: model, role: role, rounds: rounds, evaluation: evaluation, goalReview: goalReview)
+        executionRecords[index].recordStage(id, name: name, status: status, output: output, input: input, model: model, role: role, rounds: rounds, evaluation: evaluation, goalReview: goalReview, startedAt: startedAt)
     }
     func markRendered(_ messageID: String) {
         guard let index = executionRecords.firstIndex(where: { $0.messageId == messageID }), executionRecords[index].pipeline?.contains(where: { $0.id == "reply:render" }) != true else { return }
@@ -676,7 +676,7 @@ import Combine
                     self?.stage(record.runId, id: "member:\(callID):\(id)", name: "\(agent.name) · \(name)", status: status, output: output)
                 },
                 onStageEvent: { [weak self] event in
-                    self?.stage(record.runId, id: "member:\(callID):\(event.id)", name: "\(agent.name) · \(event.name)", status: event.status, output: event.output, input: event.input, role: event.role, rounds: event.rounds, evaluation: event.evaluation, goalReview: event.goalReview)
+                    self?.stage(record.runId, id: "member:\(callID):\(event.id)", name: "\(agent.name) · \(event.name)", status: event.status, output: event.output, input: event.input, role: event.role, rounds: event.rounds, evaluation: event.evaluation, goalReview: event.goalReview, startedAt: event.startedAt)
                 },
                 onToolCall: { [weak self] call in
                     var scoped = call; scoped.scopeId = callID
@@ -697,6 +697,7 @@ import Combine
         let verification = classification.map { AgentVerification(question: clean, classification: $0, contextBlocks: [memoryText] + resolvedContext.evidence) }
         let loopHooks = AgentLoopHooks(
             internalRouting: teamPlan == nil && video == nil && !plan.makesImage,
+            memberAnswerPersona: resolvedContext.persona,
             onDraft: { [weak self] text, whole in
                 guard isCurrent() else { return }
                 self?.showReplyDraft(text, chatID: chatID, whole: whole)
@@ -713,7 +714,7 @@ import Combine
             evaluationMode: selectedAgent.evaluationMode ?? "quick",
             traceRunID: record.runId,
             onStage: { [weak self] id, name, status, output in if isCurrent() { self?.stage(record.runId, id: id, name: name, status: status, output: output) } },
-            onStageEvent: { [weak self] event in if isCurrent() { self?.stage(record.runId, id: event.id, name: event.name, status: event.status, output: event.output, input: event.input, role: event.role, rounds: event.rounds, evaluation: event.evaluation, goalReview: event.goalReview) } },
+            onStageEvent: { [weak self] event in if isCurrent() { self?.stage(record.runId, id: event.id, name: event.name, status: event.status, output: event.output, input: event.input, role: event.role, rounds: event.rounds, evaluation: event.evaluation, goalReview: event.goalReview, startedAt: event.startedAt) } },
             onToolCall: { [weak self] call in if isCurrent() { self?.recordToolCall(call, runID: record.runId) } },
             onMemberJob: { [weak self] job in if isCurrent() { self?.memberJobs[record.runId] = job } },
             takeSupplements: { supplements.take() },

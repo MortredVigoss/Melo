@@ -247,11 +247,11 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
         }
         // The lead routes, assigns, evaluates and reports (2026-11-07 review P1-2):
         // with a research member it holds no retrieval tool and no hosted search,
-        // a direct call is refused, and closing routing (a supplement) gives them back.
+        // a direct call is refused and a supplement preserves member ownership.
         do {
             let log = Log()
             var h = hooks(log); h.internalRouting = true
-            var memberDone = false, taken = false, leadRounds = 0, refused = false, restored = false
+            var memberDone = false, taken = false, leadRounds = 0, refused = false, stillRouted = false
             h.takeSupplements = { if memberDone && !taken { taken = true; return ["只要还在营业的"] }; return [] }
             func offered(_ request: AgentLoopRequest) -> (names: [String], include: [String]) {
                 let body = request.scopedBody(["tools": [["type": "web_search"]] + WebPageToolSpec.all.map(\.definition.responsesDefinition), "include": ["web_search_call.action.sources", "reasoning.encrypted_content"]], responses: true)
@@ -277,7 +277,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     refused = outputs.first?.modelOutput.contains("holds no retrieval tools") == true
                     return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours"}"#)])
                 }
-                restored = lead.names.contains("open_url") && lead.names.contains("web_search") && !lead.names.contains("route_task")
+                stillRouted = !lead.names.contains("open_url") && !lead.names.contains("web_search") && lead.names.contains("route_task")
                 return answer("The venue is open today.")
             }
             let loop = AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Check the venue page for today's opening hours", hooks: h)
@@ -285,7 +285,50 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             _ = try await loop.run()
             assert(refused, "a direct lead read is refused")
             assert(log.performed.map(\.callID) == ["job-1:read"], "only the member read a page: \(log.performed.map(\.callID))")
-            assert(restored, "with routing closed by a supplement the lead holds its tools again")
+            assert(stillRouted, "the updated request stays routed without restoring search to the lead")
+        }
+        // A single specialist can submit a complete candidate. One lead check sees
+        // its actual observations; the lead never requests a second drafted answer.
+        for reading in ["extracted", "snippet"] {
+            let hasPage = reading == "extracted"
+            let log = Log(), query = "Read the Melbourne forecast", report = "Melbourne on Friday: 20 °C."
+            let fallback = "I found a search snippet but could not verify the forecast on the page."
+            var h = hooks(log); h.internalRouting = true
+            h.onStageEvent = { log.events.append($0) }
+            var routes = 0, memberRounds = 0, reviews = 0
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil {
+                    reviews += 1
+                    return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast","kind":"external_fact","status":"met","evidenceIds":["job-1:read"]}]}"#)
+                }
+                if request.internalJob != nil {
+                    memberRounds += 1
+                    return memberRounds == 1 ? calls([fc("read")]) : answer(report)
+                }
+                routes += 1
+                return routes == 1 ? calls([fc("route","route_task",#"{"role":"research","task":"Read the Melbourne forecast"}"#)]) : answer(fallback)
+            }
+            let payload = #"{"url":"https://a.example","reading":"\#(reading)","text":"The official Melbourne forecast for Friday has a daytime high of 20 °C."}"#
+            let loop = AgentLoop(transport:transport,tools:loopTools(log){ _ in PhoneToolResult(output:PhoneToolEnvelope.success(payload)) },budget:PhoneRunBudget(),latestUserMessage:query,hooks:h)
+            let result = try await loop.run()
+            assert(routes == (hasPage ? 1 : 2) && reviews == 1 && memberRounds == 2 && log.performed.count == 1)
+            assert(result.text == (hasPage ? report : fallback))
+            if hasPage { assert(result.completion?.outcome == "completed") }
+            assert(log.events.contains { $0.id.hasPrefix("dispatch:") && $0.startedAt != nil })
+            assert(log.events.contains { $0.id.hasPrefix("goal-check:") && $0.status == "running" })
+        }
+        do {
+            let log = Log(); var h = hooks(log); h.internalRouting = true
+            let report = "递归是函数在更小的问题上调用自身，直到满足终止条件。"
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"定义","kind":"response","status":"met","evidenceIds":[]}]}"#) }
+                assert(request.textMemberInstruction != nil)
+                let scoped = request.scopedBody(["instructions":"Persona","input":"question","tools":[["type":"web_search"]]],responses:true)
+                assert((scoped["tools"] as? [[String:Any]])?.isEmpty == true && (scoped["instructions"] as? String)?.contains("Persona") == true && scoped["input"] as? String == "question")
+                return answer(report)
+            }
+            let result = try await AgentLoop(transport:transport,tools:loopTools(log),budget:PhoneRunBudget(),latestUserMessage:"用一句话解释什么是递归",hooks:h).run()
+            assert(result.text == report && transport.requests.count == 2 && log.performed.isEmpty)
         }
         // Coordinator bookkeeping is portable, persists in the receipt and
         // never dispatches a physical tool. A dishonest 8/20 complete verdict

@@ -96,7 +96,11 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
             assert(transport.checks == (reworded ? 3 : 1), "check requests: \(transport.checks)")
             assert(outcome.completion?.outcome == "partial", "outcome: \(outcome.completion?.outcome ?? "nil")")
             assert(outcome.text == (reworded ? "The page says A (wording 4)." : "The page says A."))
-            assert(checkStages.count == 3 && checkStages.allSatisfy { $0.1 == "failed" } && Set(checkStages.map(\.0)).count == 3 && reviews == 3, "every verdict is shown, the reused ones too: \(checkStages)")
+            let started = checkStages.filter { $0.1 == "running" }.map(\.0)
+            let verdicts = checkStages.filter { $0.1 != "running" }
+            assert(started.count == transport.checks && Set(started).count == started.count, "only actual checks have a timed start")
+            assert(verdicts.count == 3 && verdicts.allSatisfy { $0.1 == "failed" } && Set(verdicts.map(\.0)).count == 3 && reviews == 3, "every verdict is shown, the reused ones too: \(checkStages)")
+            assert(Set(started).isSubset(of: Set(verdicts.map(\.0))), "each started check closes the same stage")
         }
 
         // The draft: only the lead's own answer, never a check; empty when a new request starts and

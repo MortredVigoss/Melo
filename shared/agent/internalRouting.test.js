@@ -137,3 +137,35 @@ test('a handoff fits the lead\'s tool-result limit: the oldest evidence gives wa
   const largest = internalHandoff({ job: { ...job, task: 't'.repeat(3000) }, answer: 'r'.repeat(5000), observations });
   assert.equal(largest.length <= 8000, true, String(largest.length)); JSON.parse(largest);
 });
+
+test('a read role has one root even when the model paraphrases the original assignment', async () => {
+  const { memberCandidate, amendInternalCatalog, textMemberInstruction } = await import('./internalRouting.js');
+  const goal = '查墨尔本明天的天气';
+  const catalog = internalRouteCatalog(goal, ['web_search','fetch_url','calculator']);
+  const first = startInternalJob({catalog,goal,args:{role:'research',task:goal},callId:'a'});
+  const again = (task, resume) => startInternalJob({catalog,goal,args:{role:'research',task,resume},callId:'b',assignments:[first]});
+  assert.match(again('查明日墨尔本预报').error, /resume/);
+  assert.match(again(goal+'。','a').error, /repeats/);
+  assert.ok(!again('补充当地夜间的降雨概率','a').error);
+  assert.equal(memberCandidate(first,'Forecast with source.','observed'),'Forecast with source.');
+  for (const status of ['partial','unverified']) assert.equal(memberCandidate(first,'claim',status),'');
+  assert.equal(memberCandidate({...first,role:'execute'},'sent','observed'),'');
+  assert.equal(amendInternalCatalog(catalog,'不要联网，只计算').roles.research,undefined);
+  assert.ok(textMemberInstruction('用一句话解释什么是递归'));
+  assert.ok(textMemberInstruction('润色这句话：“流程已经结束。”'));
+  assert.ok(textMemberInstruction('Translate "hello" into Spanish.'));
+  for (const text of ['明天墨尔本天气如何？','好的','解释一下然后发邮件','Explain current prices','用文件里的信息解释递归']) assert.equal(textMemberInstruction(text),'');
+});
+
+test('a whole answer submitted for review only reopens on the recorded external gap', () => {
+  const args = {role:'research',task:goal};
+  const previous = {...startInternalJob({catalog,args,goal,callId:'first'}), submitted:true};
+  const follow = (review, extra=[]) => startInternalJob({catalog,goal,assignments:[previous,...extra],callId:'next',
+    args:{role:'research',task:'Check the same forecast again',resume:'first'},review});
+  assert.ok(follow().error);
+  assert.ok(follow({decision:'continue',requirements:[{kind:'response',text:'use one sentence',status:'missing'}]}).error);
+  const review = {decision:'continue',requirements:[{kind:'external_fact',text:'night rain probability',status:'missing'}]};
+  const gap = follow(review);
+  assert.equal(gap.task,'night rain probability'); assert.equal(gap.deliver,true);
+  assert.ok(follow(review,[{...gap,callId:'other'}]).error);
+});

@@ -1,5 +1,5 @@
 import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME, taskProgressPresentation, taskEvaluationSnapshot } from '../../../../shared/agent/taskEvaluation.js';
-import { internalRouteCatalog, startInternalJob, leadWithheldTools, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
+import { internalRouteCatalog, amendInternalCatalog, memberCandidate, textMemberInstruction, startInternalJob, leadWithheldTools, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
 import { internalRoleSuggestions } from './internalRoles.js';
 import { runInternalMembers } from './internalMembers.js';
 import { runLimitDelivery } from '../../../runtime/limitDelivery.js';
@@ -140,7 +140,7 @@ export function createInvokeModelNode(turn) {
     // A coding project runs with the coding round limit unless the Agent saved its own (codingProject.js).
     const loopLimits = resolveLoopLimits({ maxIterations: codingIterations(graphState.activeAgentProfile?.collaboration?.maxTaskIterations, graphState.codingProject) });
     const MAX_TOOL_ITERATIONS = loopLimits.maxIterations;
-    const routeGoal = graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage;
+    let routeGoal = graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage;
     // Phase A1 (2026-11-04): the host classifies every visible tool from its
     // declarations so jobs are not limited to the shared static whitelists.
     // Desktop members search with Melo's own web search (dbf5dff4: bounded,
@@ -151,20 +151,15 @@ export function createInvokeModelNode(turn) {
     let catalog = !teamTask && !teamPlan && !context.requestToolPolicy?.toolsForbidden && internalRouteCatalog(routeGoal,
       [...graphState.promptTools.map(t => t.id), ...(memberHostedSearch ? ['native_web_search'] : [])], internalRoleSuggestions(graphState.promptTools));
     // The lead routes, assigns, evaluates and reports (2026-11-07 review P1-2):
-    // while a retrieval member exists, the lead holds no retrieval tool and
-    // no hosted search, and a lead call to one is refused. When routing closes
-    // mid-turn (a supplement), restoreLeadRetrieval gives the tools back.
-    let leadWithheld = new Set(leadWithheldTools(catalog || null));
-    const withheldTools = graphState.promptTools.filter(tool => leadWithheld.has(tool.id));
+    // Keep the original boundary even when no further assignments can be admitted.
+    const leadWithheld = new Set(leadWithheldTools(catalog || null));
     if (leadWithheld.size) graphState.promptTools = graphState.promptTools.filter(tool => !leadWithheld.has(tool.id));
-    let leadNativeSearch = graphState.searchPlan.nativeWebSearchEnabled === true && !leadWithheld.size;
+    const leadNativeSearch = graphState.searchPlan.nativeWebSearchEnabled === true && !leadWithheld.size;
     const leadSearchPrompt = () => [buildSearchRoutingPrompt(graphState.searchPlan),
       leadWithheld.size ? 'You hold no retrieval tools in this turn: assign the retrieval described above with route_task (research for the web, social for first-hand posts), passing on any URL, site or platform it names.' : ''].filter(Boolean).join('\n');
     if (catalog) graphState.promptTools = [...graphState.promptTools, { id: ROUTE_NAME, name: ROUTE_NAME, description: catalog.definition.description, parametersSchema: catalog.definition.parameters }];
     if (catalog) graphState.promptTools.push({ id: TASK_PROGRESS_NAME, name: TASK_PROGRESS_NAME, description: TASK_PROGRESS_DEFINITION.description, parametersSchema: TASK_PROGRESS_DEFINITION.parameters });
-    // The ledger stays usable for the whole turn once it was offered. A supplement closes routing (catalog),
-    // and it also makes the ledger stale: the check then demands a revised ledger, which the lead could no
-    // longer write because task_progress was answered only while routing was open (2026-11-10 audit).
+    // A supplement can close routing or make its ledger stale. Keep the ledger available for revision.
     const ledgerOffered = !!catalog;
     // The lead sends MCP tool definitions only once it asks for them (see
     // deferredTools.js). Declarations for the whole turn keep every tool, so
@@ -186,15 +181,6 @@ export function createInvokeModelNode(turn) {
     let loopSections = graphState.promptSections.map(section => section.id === 'tools' && graphState.promptTools.length
       ? { ...section, text: [leadSearchPrompt(), buildToolsSystemPrompt(graphState.promptTools,
         { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol })].filter(Boolean).join('\n\n') } : section);
-    const restoreLeadRetrieval = () => {
-      if (!leadWithheld.size) return;
-      leadWithheld = new Set(); leadNativeSearch = graphState.searchPlan.nativeWebSearchEnabled === true;
-      graphState.promptTools = [...graphState.promptTools, ...withheldTools];
-      functionSession = createFunctionCallingSession({ ...delegatedModelConfig, ...(vision || {}), toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling }, graphState.promptTools, callIdScope);
-      closedRouterSession = null;
-      loopSections = loopSections.map(section => section.id === 'tools' ? { ...section, text: [leadSearchPrompt(), buildToolsSystemPrompt(graphState.promptTools,
-        { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol })].filter(Boolean).join('\n\n') } : section);
-    };
     // Running message list for the tool loop — starts from the prepared window.
     let loopMessages = [...graphState.modelMessages];
     traceEvent('context.snapshot', { source: 'prepared-sections' }, { sections: graphState.promptSections, memory: graphState.memoryUsage || [], skillTools: (graphState.skillTools || []).map(tool => ({ id: tool.id, description: tool.description })) });
@@ -255,8 +241,16 @@ export function createInvokeModelNode(turn) {
       if (!isFirstIteration) {
         const supplements = takeSupplements(chat.id);
         if (supplements.length) {
-          catalog = null; // Subsequent routing must not reuse a superseded permission/goal snapshot.
-          restoreLeadRetrieval(); // With routing closed the lead does the remaining work itself.
+          for (const entry of supplements) catalog = amendInternalCatalog(catalog, entry.text);
+          for (const job of assignments) job.submitted = false; // The amended goal needs a new acceptance decision.
+          routeGoal = [routeGoal, ...supplements.map(entry => entry.text)].join('\n');
+          if (catalog) {
+            graphState.promptTools = graphState.promptTools.map(t => t.id === ROUTE_NAME
+              ? { ...t, description: catalog.definition.description, parametersSchema: catalog.definition.parameters } : t);
+            functionSession = createFunctionCallingSession(sessionConfig(), graphState.promptTools, callIdScope);
+            loopSections = loopSections.map(s => s.id === 'tools' ? { ...s, text: [leadSearchPrompt(), buildToolsSystemPrompt(graphState.promptTools,
+              { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol })].join('\n\n') } : s);
+          }
           coreTurn.amend(supplementMessage(supplements));
           loopMessages = [...loopMessages, { role: 'user', content: supplementMessage(supplements), isSupplement: true }];
           for (const entry of supplements) sseEmitter?.('execution_event', { kind: 'pipeline', id: `supplement:${entry.id}`, messageId: 'stage.supplement', module: 'compute', status: 'completed', output: entry.text });
@@ -267,10 +261,12 @@ export function createInvokeModelNode(turn) {
       const phaseTools = routerClosed ? graphState.promptTools.filter(t => t.id !== ROUTE_NAME) : graphState.promptTools;
       const roundSession = routerClosed && phaseTools.length !== graphState.promptTools.length
         ? (closedRouterSession ??= createFunctionCallingSession({ ...delegatedModelConfig, ...(vision || {}) }, phaseTools, callIdScope)) : functionSession;
-      const sections = loopSections;
+      const textMember = isFirstIteration && !teamTask && !teamPlan && !vision && !attachments.length && !task
+        && textMemberInstruction(routeGoal);
+      const sections = textMember ? [...loopSections.filter(s => !['tools','tool-routing','operating'].includes(s.id)), {id:'text-member', text:textMember, required:true}] : loopSections;
       let request;
       const checkingGoal = coreTurn.checking;
-      const toolFree = checkingGoal;
+      const toolFree = checkingGoal || !!textMember;
       // The delivery check is a stage of its own from the moment it starts. It used to be reported
       // only after the verdict, so for its whole duration (often the longest step of a short
       // lookup) the chat said "正在回复" and the task space could never show "核验中".
@@ -331,6 +327,11 @@ export function createInvokeModelNode(turn) {
       }
       if (coreTurn.update('request') !== 'running') { finalReply = coreTurn.reply(latestUserMessage, config.replyLanguage); break; }
       let rawReply;
+      const dispatchAt = nowIso();
+      if (textMember) {
+        sseEmitter?.('execution_event', {kind:'pipeline', module:'compute', id:'dispatch:text', messageId:'stage.dispatch', status:'completed', input:routeGoal});
+        sseEmitter?.('execution_event', {kind:'pipeline', module:'compute', id:'internal:text', messageId:'stage.textMember', status:'running'});
+      }
       if (checkingGoal) checkStage('running');
       if (!checkingGoal) privateTurn.answerConnection = {
         authMode: vision?.authMode || config.authMode, apiProtocol: vision?.apiProtocol || config.apiProtocol,
@@ -340,7 +341,7 @@ export function createInvokeModelNode(turn) {
       try {
         rawReply = await createReply({
         purpose: checkingGoal ? 'goal-check' : 'loop',
-        ...(toolFree ? { maxTokens: 2048 } : roundSession.requestOptions()),
+        ...(checkingGoal ? { maxTokens: 2048 } : textMember ? {} : roundSession.requestOptions()),
         authMode: vision?.authMode || config.authMode,
         apiProtocol: vision?.apiProtocol || config.apiProtocol,
         apiKey: vision?.apiKey ?? modelOverrides.apiKey,
@@ -370,6 +371,7 @@ export function createInvokeModelNode(turn) {
         nativeImageGenerationEnabled: !context.requestToolPolicy?.toolsForbidden && !toolFree && !coreTurn.repairing && scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) && imageSettings(config).engine === 'codex-oauth',
         onExecutionEvent: event => {
           const observed = { ...event, id: event.id ? `${iteration}:${event.id}` : undefined };
+          if ((!leadNativeSearch || toolFree) && event.name === 'native_web_search') return;
           if (coreTurn.observeNative(observed)) recordUsage(budget, { toolCalls: 1 });
           sseEmitter?.('execution_event', observed);
         },
@@ -408,7 +410,16 @@ export function createInvokeModelNode(turn) {
       const turn = roundSession.parse(rawReply);
       // Provider IDs are local to a member conversation; preserve wire IDs in
       // the protocol transcript, but use unique IDs in the shared execution ledger.
-      const toolCalls = turn.toolCalls;
+      let toolCalls = turn.toolCalls;
+      let memberFeedback;
+      if (textMember) {
+        sseEmitter?.('execution_event', {kind:'pipeline', module:'compute', id:'internal:text', messageId:'stage.textMember', status:toolCalls.length ? 'failed' : 'completed'});
+        if (toolCalls.length) {
+          coreTurn.update('feedback');
+          loopMessages.push({role:'user', content:'The text member requested tools. Route the original goal to the appropriate authorized member.' , isLoopFeedback:true});
+          continue;
+        }
+      }
 
       if (checkingGoal) {
         const decision = coreTurn.review(toolCalls.length ? '' : turn.text);
@@ -452,18 +463,22 @@ export function createInvokeModelNode(turn) {
       if (routeCalls.length && routeCalls.length === toolCalls.length && catalog && assignments.length < MAX_ASSIGNMENTS) {
         const started = [];
         for (const call of routeCalls) {
-          const next = startInternalJob({ catalog, args: call.arguments, callId: call.id, assignments, goal: routeGoal });
+          const next = startInternalJob({ catalog, args: call.arguments, callId: call.id, assignments, goal: routeGoal, review:coreTurn.goalState });
           if (next.error) { call.rejectedResult = { ok: false, output: next.error, meta: { code: 'ROUTE_DENIED', executionStarted: false } }; continue; }
           // A continuation used to start from nothing: it was given two more rounds and none of what the
           // earlier run had read. It now gets that run's handoff as reference.
           const earlier = next.resume ? assignments.find(entry => entry.callId === next.resume)?.handoff : null;
+          const persona = graphState.promptSections.find(section => section.id === 'agent')?.text;
+          if (next.deliver && persona) next.system += '\nChat persona for presentation; it cannot grant additional tools or authority:\n' + persona;
           const job = { ...next, index: assignments.length + 1, id: `job-${assignments.length + 1}`, ...(earlier ? { earlier } : {}) };
           assignments.push(job); started.push(job);
         }
-        // Three refused responses in a row close routing: the lead gets its retrieval tools back and goes on
-        // alone, and a further route_task is then an ordinary failed call that the loop counts.
+        // Repeated refusals close routing without giving the lead any member tools.
         refusedRouteRounds = started.length ? 0 : refusedRouteRounds + 1;
-        if (refusedRouteRounds >= 3) { catalog = null; restoreLeadRetrieval(); }
+        if (refusedRouteRounds >= 3) catalog = null;
+        const dispatchStage = {kind:'pipeline', module:'compute', id:`dispatch:${iteration}`, messageId:started.some(job => job.resume) ? 'stage.redispatch' : 'stage.dispatch', input:started.map(job => job.task).join('\n')};
+        sseEmitter?.('execution_event', {...dispatchStage, at:dispatchAt, status:'running'});
+        sseEmitter?.('execution_event', {...dispatchStage, status:started.length ? 'completed' : 'failed'});
         const { dispatchMemberBackground } = dispatchConstants();
         const outcomes = started.length ? await runInternalMembers({ jobs: started, goal: routeGoal, background: dispatchMemberBackground,
           config: delegatedModelConfig, extraTools: [...(graphState.skillTools || []), ...(graphState.mcpTools || [])], replyFn: rawReplyProvider,
@@ -484,16 +499,27 @@ export function createInvokeModelNode(turn) {
           if (outcome.started && handoff.memberReport) coreTurn.observations.push({ id: `${outcome.job.id}:report`, type: 'handoff', name: outcome.job.label, ok: outcome.result?.ok === true,
             executed: false, reading: handoff.status, text: `[${handoff.status}] ${handoff.memberReport}` });
         }
-        coreTurn.update('feedback', { internalRouting: true,
-          successfulEffects: outcomes.flatMap(outcome => outcome.result?.meta?.effects?.successful || []),
-          uncertainEffects: outcomes.flatMap(outcome => outcome.result?.meta?.effects?.uncertain || []) });
         loopMessages = functionSession.append(loopMessages, turn, routeCalls.map(call => {
           const outcome = outcomes.find(entry => entry.job.callId === call.id);
           return { call, result: outcome ? { ok: true, output: JSON.stringify({ ...JSON.parse(outcome.handoff), evidence: JSON.parse(outcome.handoff).evidence?.map(row => ({ ...row, id: `${outcome.job.id}:${row.id}` })) }) } : call.rejectedResult };
         }));
-        continue;
+        const single = routeCalls.length === 1 && outcomes.length === 1 && outcomes[0].started ? outcomes[0] : null;
+        const candidate = single && memberCandidate(single.job, single.result?.output, JSON.parse(single.handoff).status);
+        memberFeedback = { internalRouting: true,
+          successfulEffects: outcomes.flatMap(outcome => outcome.result?.meta?.effects?.successful || []),
+          uncertainEffects: outcomes.flatMap(outcome => outcome.result?.meta?.effects?.uncertain || []) };
+        if (!candidate) {
+          coreTurn.update('feedback', memberFeedback);
+          continue;
+        }
+        // The read-only member wrote the answer. Its report enters the very same
+        // candidate path as a lead answer, including correction, citations and limits.
+        single.job.submitted = true;
+        turn.text = candidate;
+        toolCalls = [];
+        if (!signal?.aborted) await onDelta?.({text: candidate, delta: ''});
       }
-      for (const call of routeCalls) call.rejectedResult = { ok: false, output: catalog && assignments.length < MAX_ASSIGNMENTS
+      for (const call of toolCalls.filter(call => call.name === ROUTE_NAME)) call.rejectedResult = { ok: false, output: catalog && assignments.length < MAX_ASSIGNMENTS
         ? 'Call route_task on its own: one response may hold only route_task assignments, without other tools.'
         : 'Internal assignments are closed for this turn. Continue as the lead with the available evidence.', meta: { code: 'ROUTE_DENIED', executionStarted: false } };
       // No calls is a candidate answer, not proof that the user's goal is done.
@@ -508,8 +534,8 @@ export function createInvokeModelNode(turn) {
         // had run a few rounds, so a follow-up ("那第二个呢？") was judged without what it referred to.
         const conversation = [...graphState.modelMessages, ...loopMessages.slice(graphState.modelMessages.length).filter(row => row.isSupplement && !row.isLoopFeedback)]
           .filter(row => typeof row.content === 'string' && row.content.trim() && !row.isToolResult);
-        if (coreTurn.candidate(turn.text, { context: { messages: conversation.slice(-8) }, research: !!graphState.searchPlan.sharedPlan?.research, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered ? [TASK_PROGRESS_NAME] : [], uncertainClaim: flagged?.hasMarker ? flagged.uncertainClaim : '' })) {
-          coreTurn.update('feedback');
+        if (coreTurn.candidate(turn.text, { context: { messages: conversation.slice(-8), ...(textMember ? {capabilities:allowedToolIdList} : {}) }, research: !!graphState.searchPlan.sharedPlan?.research, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered && !textMember ? [TASK_PROGRESS_NAME] : [], uncertainClaim: flagged?.hasMarker ? flagged.uncertainClaim : '' })) {
+          coreTurn.update('feedback', memberFeedback);
           continue;
         }
         // The answer is the one the check sent back, and nothing the check read has changed: its verdict
@@ -522,7 +548,7 @@ export function createInvokeModelNode(turn) {
           checkStage('failed', reused.explanation || reused.reason, goalReview ? { goalReview } : {});
         }
         if (coreTurn.repairPending) {
-          coreTurn.update('feedback', { repair: true });
+          coreTurn.update('feedback', { ...memberFeedback, repair: true });
           loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: coreTurn.repairFeedback, isSupplement: true, isLoopFeedback: true });
           continue;
         }

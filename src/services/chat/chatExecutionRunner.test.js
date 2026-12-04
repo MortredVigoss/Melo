@@ -733,32 +733,39 @@ test('a member hosted search runs end to end: receipt, member evidence, the lead
         if (options.systemPrompt.includes('You are the internal research specialist')) {
           memberTurns++;
           options.onExecutionEvent?.({ kind: 'operation', id: 'ws_cafe', name: 'native_web_search', module: 'search', status: 'completed', output: '' });
-          return { protocol: 'responses', text: 'Example Cafe is open 8am–4pm today.', responseItems: [
+          return { protocol: 'responses', text: 'Example Cafe is open 8am–4pm today (https://cafe.example/hours).', responseItems: [
             { type: 'web_search_call', status: 'completed', action: { sources: [{ url: 'https://cafe.example/hours', title: 'Opening hours' }] } },
             { type: 'message', content: [{ type: 'output_text', text: 'Example Cafe is open 8am–4pm today.', annotations: [] }] }] };
         }
         leadTurns++;
-        return leadTurns === 1 ? { protocol: 'responses', text: '', responseItems: [call('route-1', 'route_task', { resume: null, role: 'research', task: 'Find Example Cafe opening hours today' })] }
+        return leadTurns === 1 ? { protocol: 'responses', text: '', responseItems: [call('route-1', 'route_task', { resume: null, role: 'research', task: '搜索 Example Cafe 现在的营业时间' })] }
           : { protocol: 'responses', text: 'Example Cafe is open 8am–4pm today (https://cafe.example/hours).', responseItems: [] };
       } } });
   assert.ok(memberTurns >= 1);
+  assert.equal(leadTurns, 2, 'a provider-only partial report still goes to the lead for synthesis');
+  assert.ok(events.some(e => e.id?.startsWith('dispatch:') && e.status === 'completed'));
   assert.match(String(cited), /^job-1:.*hosted:\d+$/, 'the lead checks against the member hosted-search evidence');
   assert.equal(result.normalizedReply.completion.outcome, 'completed');
   assert.ok(events.some(event => /^job-1:\d+:ws_cafe$/.test(String(event.id)) && event.name === 'native_web_search'), 'the task space records the member search under its job: ' + JSON.stringify(events.map(event => event.id).filter(Boolean).slice(0, 30)));
 });
 
-test('Hosted Search final replies use the same completed/source receipt contract as Android', async () => {
+test('after a supplement only the member can produce a hosted-search receipt', async () => {
   const { beginSupplements, addSupplement, endSupplements } = await import('./supplements.js');
   const search = { type: 'web_search_call', status: 'completed', action: { sources: [{ url: 'https://fixture.invalid/verified', title: 'Fixture source' }] } };
   const call = (id, name, args) => ({ type: 'function_call', id, call_id: id, name, arguments: JSON.stringify(args) });
   for (const [items, accepted] of [[[search], true], [[], false], [[{ ...search, action: {} }], false]]) {
     const state = fixtureState(), chat = fixtureChat(); state.chats = [chat]; await saveState(state);
-    let leadRounds = 0; beginSupplements(chat.id);
-    const result = await runChatAgentExecutionGraph({ config: fixtureCodexConfig(), state, chat, workspace: fixtureWorkspace(), connectors: [], skills: [],
+    let leadRounds = 0, memberRounds = 0, checked = ''; beginSupplements(chat.id);
+    const result = await runChatAgentExecutionGraph({ config: { ...fixtureCodexConfig(), agentRuntime:{search:{backend:'none',browserFallback:false}} }, state, chat, workspace: fixtureWorkspace(), connectors: [], skills: [],
       latestUserMessage: '搜索当前 Surry Hills 餐厅', agentId: 'main',
       _dependencies: { searchCapability: { status: 'verified' }, getEmbedding: async () => null,
         createReply: async options => {
-          if (options.systemPrompt.includes("You are Melo's task completion checker")) return 'not json';
+          if (options.systemPrompt.includes("You are Melo's task completion checker")) { checked = JSON.stringify(options.messages); return 'not json'; }
+          if (options.systemPrompt.includes('You are the internal research specialist')) {
+            memberRounds++;
+            assert.equal(options.nativeWebSearchEnabled, true);
+            return {protocol:'responses', text:'Fixture answer', responseItems:items};
+          }
           const names = (options.functionTools || []).map(tool => tool.name);
           if (++leadRounds === 1) {
             // A routing lead holds no retrieval tools and no hosted search (2026-11-07 review P1-2).
@@ -767,12 +774,13 @@ test('Hosted Search final replies use the same completed/source receipt contract
             addSupplement(chat.id, '只要还在营业的');
             return { protocol: 'responses', text: '', responseItems: [call('calc-1', 'calculator', { expression: '1+1' })] };
           }
-          // The supplement closed routing: the lead works alone again, hosted search included.
-          assert.equal(options.nativeWebSearchEnabled, true); assert.ok(!names.includes('route_task'));
-          return { protocol: 'responses', text: 'Fixture answer', responseItems: items };
+          assert.equal(options.nativeWebSearchEnabled, false); assert.ok(names.includes('route_task'));
+          return leadRounds === 2 ? {protocol:'responses', text:'',responseItems:[call('after','route_task',{resume:null,role:'research',task:'Check which venues are open.'})]}
+            : {protocol:'responses',text:'Fixture answer',responseItems:[]};
         } } });
     endSupplements(chat.id);
-    if (accepted) { assert.match(result.reply, /https:\/\/fixture.invalid\/verified/); assert.match(result.reply, /Fixture answer/); }
+    assert.ok(memberRounds > 0);
+    if (accepted) { assert.match(checked, /fixture.invalid\/verified/); assert.match(result.reply, /Fixture answer/); }
     else { assert.equal(result.reply, 'Fixture answer'); assert.equal(result.normalizedReply.completion.goalState, 'unverified'); assert.notEqual(result.normalizedReply.completion.outcome, 'completed'); }
   }
 });
@@ -1361,4 +1369,112 @@ test('the delivery check event carries each requirement, its status and cited ev
     assert.deepEqual(check.goalReview,{v:1,decision:'complete',reason:'GOAL_DELIVERY_SUPPORTED',corrections:0,correctionLimit:2,explanation:'The saved note names the venue.',omitted:0,requirements:[
       {text:'venue named in the saved note',kind:'external_fact',status:'met',evidenceIds:['direct']},{text:'answer in one sentence',kind:'response',status:'met',evidenceIds:[]}]});
   } finally {unregisterTool('venue_note');}
+});
+
+test('single weather member supplies the candidate, with one read, no lead rewrite and an independent check', async () => {
+  const {registerTool,unregisterTool,getTool} = await import('../../tools/registry.js');
+  const original = getTool('fetch_url'), url = 'https://fixture.invalid/weather';
+  const question = 'Read the Melbourne forecast at ' + url;
+  const answer = 'Melbourne on Friday: 20 °C. ' + url;
+  let routes = 0, reads = 0, writes = 0, checks = 0;
+  const drafts = [];
+  const events = [];
+  const call = (id,name,args) => '<tool_call>'+JSON.stringify({id,name,arguments:args})+'</tool_call>';
+  unregisterTool('fetch_url');
+  registerTool({...original,run:async () => {
+    reads++;
+    return {ok:true,output:answer,meta:{url,reading:'extracted',length:answer.length}};
+  }});
+  try {
+    const state = fixtureState(), chat = fixtureChat({messages:[{id:'weather',role:'user',content:question}]});
+    state.chats = [chat]; await saveState(state);
+    const result = await runChatAgentExecutionGraph({config:fixtureConfig,state,chat,workspace:fixtureWorkspace(),connectors:[],skills:[],
+      latestUserMessage:question,agentId:'main',onDelta: chunk => drafts.push(chunk.text),sseEmitter:(type,event) => { if (type === 'execution_event') events.push(event); },
+      _dependencies:{getEmbedding:async()=>null,createReply:async options => {
+        if (options.systemPrompt.includes("You are Melo's task completion checker")) {
+          checks++;
+          assert.equal(drafts.at(-1),answer, 'the candidate is visible while its independent review runs');
+          assert.match(options.messages[0].content,/20 °C/);
+          return JSON.stringify({decision:'complete',reasonType:'fulfilled',requirements:[{text:'local forecast',kind:'external_fact',status:'met',evidenceIds:['job-1:read']}]});
+        }
+        if (options.systemPrompt.includes('You are the internal research specialist')) return ++writes === 1 ? call('read','fetch_url',{url}) : answer;
+        routes++;
+        return routes === 1 ? call('route','route_task',{role:'research',task:question}) : 'Unexpected rewrite.';
+      }}});
+    assert.equal(result.reply,answer);
+    assert.deepEqual([routes,reads,writes,checks],[1,1,2,1]);
+    assert.equal(result.normalizedReply.completion.outcome,'completed');
+    for (const prefix of ['dispatch:', 'internal:', 'goal-check:']) {
+      assert.ok(events.some(e=>e.id?.startsWith(prefix) && e.status==='running'));
+      assert.ok(events.some(e=>e.id?.startsWith(prefix) && e.status==='completed'));
+    }
+  } finally { unregisterTool('fetch_url'); registerTool(original); }
+});
+
+test('standalone explanation uses a tool-free text member and keeps the original goal review', async () => {
+  const question = '用一句话解释什么是递归';
+  const state = fixtureState(), chat = fixtureChat({messages:[{id:'text',role:'user',content:question}]});
+  state.chats = [chat]; await saveState(state);
+  let writers = 0, reviewers = 0;
+  const answer = '递归是函数在更小的问题上调用自身，直到满足终止条件。';
+  const result = await runChatAgentExecutionGraph({config:fixtureConfig,state,chat,workspace:fixtureWorkspace(),connectors:[],skills:[],
+    latestUserMessage:question,agentId:'main',_dependencies:{getEmbedding:async()=>null,createReply:async options => {
+      if (options.systemPrompt.includes("You are Melo's task completion checker")) {
+        reviewers++;
+        return JSON.stringify({decision:'complete',reasonType:'self_contained',turnKind:'answer',requirements:[{kind:'response',text:'一句话解释',status:'met',evidenceIds:[]}]});
+      }
+      assert.match(options.systemPrompt,/You are the text member/);
+      assert.equal(options.nativeWebSearchEnabled,false);
+      assert.equal(options.nativeImageGenerationEnabled,false);
+      assert.equal(options.functionTools?.length || 0,0);
+      writers++; return answer;
+    }}});
+  assert.equal(result.reply,answer); assert.deepEqual([writers,reviewers],[1,1]);
+});
+
+test('review sends only the missing weather detail back to the same reader', async () => {
+  const {registerTool,unregisterTool,getTool} = await import('../../tools/registry.js');
+  const original = getTool('fetch_url'), base = 'https://fixture.invalid/';
+  const question = 'Find the daytime temperature and nighttime rain probability.';
+  const gap = 'Find the nighttime rain probability.';
+  const call = (id,name,args) => '<tool_call>'+JSON.stringify({id,name,arguments:args})+'</tool_call>';
+  const reads = [], events = [];
+  let routes = 0, reviews = 0;
+  unregisterTool('fetch_url');
+  registerTool({...original,run:async ({url}) => {
+    reads.push(url);
+    const output = url.endsWith('day') ? 'Melbourne forecast for Friday: the daytime high is 20 °C.' : 'Melbourne forecast for Friday night: rain probability is 15%.';
+    return {ok:true,output,meta:{url,reading:'extracted',length:output.length}};
+  }});
+  try {
+    const state = fixtureState(), chat = fixtureChat({messages:[{id:'forecast',role:'user',content:question}]});
+    state.chats=[chat]; await saveState(state);
+    const result=await runChatAgentExecutionGraph({config:fixtureConfig,state,chat,workspace:fixtureWorkspace(),connectors:[],skills:[],
+      latestUserMessage:question,agentId:'main',sseEmitter:(type,e)=>{if(type==='execution_event')events.push(e);},
+      _dependencies:{getEmbedding:async()=>null,createReply:async options=>{
+        if(options.systemPrompt.includes("You are Melo's task completion checker")) {
+          const first = ++reviews === 1;
+          return JSON.stringify({decision:first?'continue':'complete',reasonType:first?'lookup_missing':'fulfilled',
+            reason:first?'Rain still missing.':'Both fields read.',nextStep:first?gap:'',
+            requirements:[{text:'daytime',kind:'external_fact',status:'met',evidenceIds:['job-1:day']},
+              {text:gap,kind:'external_fact',status:first?'missing':'met',evidenceIds:first?[]:['job-2:night']}]});
+        }
+        if(options.systemPrompt.includes('You are the internal research specialist')) {
+          const text=JSON.stringify(options.messages);
+          if(!reads.length) return call('day','fetch_url',{url:base+'day'});
+          if(routes===1) return 'Daytime 20 °C. '+base+'day';
+          assert.match(text,/earlier run/); assert.match(text,/Daytime 20 °C/);
+          return reads.length===1 ? call('night','fetch_url',{url:base+'night'}) : 'Daytime 20 °C; nighttime rain probability 15%. '+base+'night';
+        }
+        routes++;
+        if(routes===1) return call('first','route_task',{role:'research',task:question});
+        if(routes===2) return call('repeat','route_task',{role:'research',task:'Look up the same forecast once more.'});
+        assert.equal(routes,3,JSON.stringify({reviews,reads,stages:events.filter(e=>e.id?.startsWith('internal:') || e.id?.startsWith('goal-check:')).map(e=>[e.id,e.input,e.output])}));
+        return call('continue','route_task',{role:'research',task:'Repeat all weather research',resume:'first'});
+      }}});
+    assert.equal(result.normalizedReply.completion.outcome,'completed');
+    assert.deepEqual(reads,[base+'day',base+'night']);
+    assert.equal(reviews,2);
+    assert.ok(events.some(e=>e.messageId==='stage.redispatch' && e.input===gap && e.status==='completed'));
+  } finally { unregisterTool('fetch_url'); registerTool(original); }
 });
