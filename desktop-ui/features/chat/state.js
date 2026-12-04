@@ -13,6 +13,8 @@ function createChatState() {
     sending: false,
     sendAbortController: null,
     activeTurn: null,
+    portraitPoses: Object.create(null),
+    portraitReports: Object.create(null),
     thinkingSince: 0,
     // Streaming bubble of the running reply (renderStreamingFast patches it in place).
     streamingChatId: null,

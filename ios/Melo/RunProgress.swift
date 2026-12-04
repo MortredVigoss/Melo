@@ -3,11 +3,10 @@ import Foundation
 enum ConversationPose: String {
     case idle, think, work
 
-    static func current(sending: Bool, otherSending: Bool, needsUser: Bool, runningTool: Bool, replying: Bool) -> Self {
-        if needsUser { return .idle }
-        guard sending else { return otherSending ? .work : .idle }
-        if runningTool { return .work }
-        return replying ? .idle : .think
+    static func current(intent: Self?, sending: Bool, hasAnswer: Bool) -> Self {
+        if let intent { return intent }
+        if sending { return .think }
+        return hasAnswer ? .work : .idle
     }
 }
 

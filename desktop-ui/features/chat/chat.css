@@ -1094,19 +1094,21 @@
 .conversation-figure .figure-body {opacity:.46}
 .conversation-figure :is(.figure-left,.figure-right) {opacity:.51}
 .conversation-figure .figure-rim {opacity:.58}
-.conversation-tier-still,
-.conversation-pose {
+.conversation-tier-still, .conversation-pose-rim {
   position:absolute; left:50%; bottom:-4%; height:109%; width:auto;
-  transform:translateX(-50%); opacity:0; pointer-events:none;
+  transform:translateX(-50%); opacity:.49; pointer-events:none;
 }
-.conversation-figure[data-tier="max"] > :is(.conversation-tier-still, .conversation-pose) { height:100%; bottom:0; }
-.conversation-figure .conversation-tier-still { opacity:.49; }
-.conversation-figure.showing-pose .conversation-tier-still,
-.conversation-figure:is([data-tier="low"],[data-tier="high"],[data-tier="max"]) > .figure-layer { visibility:hidden; animation-play-state:paused; }
-.conversation-figure:is([data-tier="high"],[data-tier="max"]) .star-orbit > i::before { mask-image:url('/opening/star-volume-rich.webp'); }
-.conversation-figure.showing-pose > .conversation-pose { opacity:.49; }
-.conversation-figure.showing-pose > .star-orbit.behind { mask-image:url('/opening/pose-clearance.webp'); }
-.conversation-figure.showing-pose > .figure-layer { visibility:hidden; animation-play-state:paused; }
+.conversation-figure[data-tier="max"] > :is(.conversation-tier-still,.conversation-pose-rim) {height:100%; bottom:0}
+.conversation-figure[data-tier="medium"][data-pose=""] > .conversation-tier-still {display:none}
+.conversation-figure:not([data-tier="medium"][data-pose=""]) > .figure-layer {visibility:hidden; animation-play-state:paused}
+.conversation-figure:not([data-tier="medium"][data-pose=""]) > .star-orbit.behind {mask-image:url('/opening/pose-clearance.webp')}
+.conversation-figure:is([data-tier="high"],[data-tier="max"]) .star-orbit > i::before {mask-image:url('/opening/star-volume-rich.webp')}
+@media (prefers-reduced-motion:no-preference) {
+  .conversation-figure[data-still="false"] .conversation-pose-rim {animation:portrait-rim-drift 2.8s ease-in-out infinite alternate}
+  .conversation-figure[data-still="false"]:not([data-tier="max"]) .conversation-tier-still {animation:portrait-breath 4.6s ease-in-out infinite alternate}
+}
+@keyframes portrait-rim-drift {from {opacity:.22;translate:0 0} to {opacity:.82;translate:0 -1px}}
+@keyframes portrait-breath {to {translate:0 -1px}}
 .chat-thread:focus-within .conversation-figure,.neural-chat-home:focus-within .conversation-figure {opacity:.87}
 @media (max-height:700px) {
   .chat-thread > .conversation-figure {width:min(49%,53vh,360px)}

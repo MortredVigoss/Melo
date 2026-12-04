@@ -20,7 +20,7 @@ import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transf
 import { consumeImageTask, restoreImageTask } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
-import { connectionAppearance } from './conversationPortrait.js';
+import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
 import { createTurnPresentation, receiveTurnPresentation } from './turnPresentation.js';
 import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
 import { createVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
@@ -667,6 +667,11 @@ async function handleSendMessage(prepared = null) {
   let sendSucceeded = false;
   const replyDelivery = createReplyDelivery();
   let incomingDraft = '';
+  function showReadingPose() {
+    if (chatState.portraitPoses[chatId] || !chatId) return;
+    chatState.portraitPoses[chatId] = 'work';
+    if (activeChat()?.id === chatId) syncConversationPortrait('work');
+  }
 
   // prepared.newChat: a voice call started without a chat; like a typed first message, it creates one.
   let chatId = prepared?.chatId || (fromOverview || prepared?.newChat ? null : getBootstrap()?.settings?.selectedChatId || null);
@@ -682,13 +687,17 @@ async function handleSendMessage(prepared = null) {
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
   chatState.activeTurn = createTurnPresentation(prepared?.requestId || retry?.requestId || crypto.randomUUID());
   chatState.activeTurn.tier = portraitConnection.tier;
-  chatState.lastPortrait = null;
+  if (chatId) {
+    delete chatState.portraitReports[chatId];
+    delete chatState.portraitPoses[chatId];
+  }
   closeModelPicker();
   chatState.thinkingSince = Date.now();
   chatState.sendAbortController = new AbortController();
   let previousBootstrap = cloneBootstrapState(getBootstrap());
   const turnRequestId = chatState.activeTurn.requestId;
   resetStreamingAssistant();
+  chatState.streamingChatId = chatId;
   if (!voiceTurn) {
     chatState.composer = '';
     resetComposerHistoryNavigation();
@@ -756,7 +765,7 @@ async function handleSendMessage(prepared = null) {
         const previousTier = chatState.activeTurn?.tier;
         receiveTurnPresentation(chatState.activeTurn, message.event, message.payload);
         if (message.event === 'reasoning_effort' && chatState.activeTurn?.requestId === turnRequestId && chatState.activeTurn.tier) {
-          chatState.lastPortrait = { key: portraitConnection.key, tier: chatState.activeTurn.tier, chatId };
+          chatState.portraitReports[chatId] = { key: portraitConnection.key, tier: chatState.activeTurn.tier };
         }
         const phaseChanged = previousPhase !== chatState.activeTurn?.phase;
         if (phaseChanged && chatState.activeTurn?.phase === 'checking') incomingDraft = '';
@@ -778,6 +787,7 @@ async function handleSendMessage(prepared = null) {
             return;
           }
           chatState.streamingAssistantText = visible;
+          if (visible.trim()) showReadingPose();
           // Fast path: during a pure-delta stream frame, patch ONLY the
           // streaming bubble instead of doing a full `app.innerHTML = ...`
           // rebuild. Falls back to render() the first time through (DOM
@@ -846,6 +856,7 @@ async function handleSendMessage(prepared = null) {
         } else if (message.event === 'reply_text') {
           if (message.payload?.final === true && typeof message.payload.text === 'string') {
             chatState.streamingAssistantText = streamingDisplayText(message.payload.text);
+            if (chatState.streamingAssistantText.trim()) showReadingPose();
             if (phaseChanged || !renderStreamingFast()) render();
           }
         } else if (message.event === 'tool_calls_start') {
@@ -1282,6 +1293,11 @@ export function handleChatFilesToggle(action, trigger, event) {
 // position. Returns true when it handled the event.
 export function handleComposerInput(target) {
   if (target.id === 'composer') {
+    const id = activeChat()?.id;
+    if (id && target.value.trim() && target.value !== chatState.composer && chatState.portraitPoses[id] !== 'input') {
+      chatState.portraitPoses[id] = 'input';
+      syncConversationPortrait('');
+    }
     chatState.composer = target.value;
     resetComposerHistoryNavigation();
     syncComposerTextareaHeight();

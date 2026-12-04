@@ -34,6 +34,7 @@ import Combine
         if !whole, let last = replyDraftShownAt[chatID], now.timeIntervalSince(last) < Self.replyDraftInterval(characters: text.utf16.count) { return }
         replyDraftShownAt[chatID] = now
         replyDrafts[chatID] = visible
+        if !visible.isEmpty { showReadingPose(chatID) }
     }
     func clearReplyDraft(_ chatID: String) {
         replyDraftShownAt[chatID] = nil
@@ -43,23 +44,41 @@ import Combine
     func isSending(_ chatID: String?) -> Bool { chatID.map { sendingChats.contains($0) } ?? false }
     var anySending: Bool { !sendingChats.isEmpty }
     @Published private var portraitTiers: [String: ReasoningAppearance] = [:]
-    func portraitTier(for chatID: String) -> ReasoningAppearance {
-        if !isSending(chatID), let background = executionRecords.last(where: { sendingChats.contains($0.chatId) && !$0.isFinished }) {
-            return portraitTiers[background.chatId] ?? .medium
+    @Published private var portraitIntents: [String: ConversationPose] = [:]
+    func portraitTier(for chatID: String) -> ReasoningAppearance { portraitTiers[chatID] ?? .medium }
+
+    func preparePortraitTier(_ chatID: String) {
+        guard portraitTiers[chatID] == nil else { return }
+        let choice = preferences.chatModels?[chatID]
+        let role = agent(for: chatID).model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let roleModel = (choice == nil || choice?.mode == "smart") && !role.isEmpty ? role : nil
+        let defaults = UserDefaults.standard
+        let codex = choice.map { $0.connectionID == "chatgpt" } ?? ((defaults.string(forKey: "modelAuthMode") ?? "chatgpt") == "chatgpt")
+        let effort: String?
+        if codex {
+            let model = roleModel ?? choice?.model ?? defaults.string(forKey: "chatgptModel")
+            let entry = account.models.first { $0.id == model }
+            effort = entry?.default_reasoning_level ?? entry?.default_reasoning_effort
+        } else {
+            let saved = (try? loadConnections()) ?? []
+            let connection = choice.map { LLMConnection.resolve($0, in: saved) } ?? saved.first { $0.id == defaults.string(forKey: "activeLLMConnection") }
+            let model = roleModel ?? choice?.model ?? connection?.model ?? defaults.string(forKey: "modelName") ?? ""
+            effort = connection?.modelReasoningDefaults?[model]
         }
-        return portraitTiers[chatID] ?? .medium
+        portraitTiers[chatID] = ReasoningAppearance.level(effort) ?? .medium
+    }
+
+    func beganPortraitInput(_ chatID: String) {
+        if portraitIntents[chatID] != .idle { portraitIntents[chatID] = .idle }
+    }
+
+    private func showReadingPose(_ chatID: String) {
+        if portraitIntents[chatID] == nil { portraitIntents[chatID] = .work }
     }
 
     func conversationPose(for chatID: String) -> ConversationPose {
-        guard anySending else { return .idle }
-        let record = runs[chatID].flatMap { run in executionRecords.last { $0.runId == run.runID } }
-        let sending = isSending(chatID) && record?.isFinished != true
-        let runningTool = record?.operations.contains { ["queued", "running", "in_progress"].contains($0.status) } == true
-        let memberWorking = record?.pipeline?.contains { $0.id.hasPrefix("team:") && $0.status == "running" } == true
-        return .current(sending: sending, otherSending: sendingChats.contains { $0 != chatID },
-                        needsUser: pendingDeviceAction != nil || pendingCapabilityRequest != nil || record?.needsUser == true,
-                        runningTool: runningTool || memberWorking || activeImageActions[chatID] != nil,
-                        replying: !(replyDrafts[chatID] ?? "").isEmpty)
+        let last = chats.first { $0.id == chatID }?.messages.last { !PhoneToolTrace.isTrace($0) }
+        return .current(intent: portraitIntents[chatID], sending: isSending(chatID), hasAnswer: last?.role == "assistant")
     }
 
     /// A team chosen for the next message of a chat. One-shot and local: it is
@@ -364,6 +383,7 @@ import Combine
     func selectModel(_ model: ConversationModel?, chatID: String) {
         portraitTiers.removeValue(forKey: chatID)
         updatePreferences { if $0.chatModels == nil { $0.chatModels = [:] }; $0.chatModels?[chatID] = model }
+        preparePortraitTier(chatID)
     }
     func project(for chatID: String) -> PersonalProject? { preferences.projects?.first { $0.id == preferences.chatProjects?[chatID] } }
     func knowledge(for chatID: String) -> [KnowledgeNote] { ConversationContext.notes(preferences: preferences, chatID: chatID) }
@@ -659,6 +679,7 @@ import Combine
         let defaultEffort = useChatGPT ? catalogModel?.default_reasoning_level ?? catalogModel?.default_reasoning_effort
                                       : selectedConnection?.modelReasoningDefaults?[model]
         portraitTiers[chatID] = ReasoningAppearance.level(defaultEffort) ?? .medium
+        portraitIntents[chatID] = nil
         sendingChats.insert(chatID)
         callReplies.send((chatID, attempt, .started(voice: voiceTurn)))
         let supplements = PhoneSupplements()
@@ -855,6 +876,7 @@ import Combine
                 chats[position].messages.append(message)
                 chats[position].updatedAt = timestamp()
                 do { try save() } catch { chats[position] = original; throw error }
+                showReadingPose(chatID)
                 callReplies.send((chatID, attempt, .saved(message.content)))
                 stage(record.runId, id: "reply:save", name: "保存回答", status: "completed", output: "回答已保存到本机")
                 updatePreferences { preferences in

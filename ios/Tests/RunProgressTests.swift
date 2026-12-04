@@ -4,15 +4,14 @@ import Foundation
 // steps are always kept, finished ones trimmed to the most recent.
 @main struct RunProgressTests {
     static func main() {
-        let cases: [(Bool, Bool, Bool, Bool, Bool, ConversationPose)] = [
-            (true, false, false, false, false, .think), (true, false, false, true, true, .work),
-            (false, true, false, false, false, .work), (true, true, false, false, false, .think),
-            (true, false, true, true, false, .idle), (true, false, false, false, true, .idle),
-            (false, false, false, true, true, .idle)
+        let cases: [(ConversationPose?, Bool, Bool, ConversationPose)] = [
+            (nil, false, false, .idle), (nil, true, false, .think),
+            (nil, true, true, .think), (.work, true, false, .work),
+            (.work, false, true, .work), (nil, false, true, .work),
+            (.idle, false, true, .idle), (.idle, true, true, .idle)
         ]
-        for (sending, other, approval, tool, replying, pose) in cases {
-            assert(ConversationPose.current(sending: sending, otherSending: other, needsUser: approval,
-                                            runningTool: tool, replying: replying) == pose)
+        for (intent, sending, saved, expected) in cases {
+            assert(ConversationPose.current(intent: intent, sending: sending, hasAnswer: saved) == expected)
         }
         assert((ReasoningAppearance.reported(["model": "high", "reasoning": false]) ?? .medium) == .medium)
         assert((ReasoningAppearance.reported(["reasoning_effort": "future"]) ?? .medium) == .medium)

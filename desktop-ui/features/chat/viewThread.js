@@ -305,19 +305,21 @@ function renderRegularChatPage() {
   const project = getBootstrap().projects.find(p=>p.id===chat?.projectId);
 
   const stars = ui`<i class="star-ice"></i><i class="star-fire"></i><i class="star-storm"></i>`;
-  const requestedPose = conversationPose(chatState, chat?.id);
+  const lastMessage = chat?.messages?.findLast(message => !isToolTraceMessage(message));
+  const requestedPose = conversationPose(chatState, chat?.id, lastMessage?.role === 'assistant');
   const connection = connectionAppearance(getBootstrap().settings?.config, chat?.modelSelection);
-  const remembered = chatState.lastPortrait;
-  const tier = (chatState.sending && chatState.activeTurn?.tier)
-    || (remembered?.key === connection.key && remembered.chatId === chat?.id && remembered.tier) || connection.tier;
+  const remembered = chatState.portraitReports?.[chat?.id];
+  const tier = (chatState.sending && chatState.streamingChatId === chat?.id && chatState.activeTurn?.tier)
+    || (remembered?.key === connection.key && remembered.tier) || connection.tier;
   const still = getBootstrap().settings?.localPreferences?.motion === 'reduced';
-  const pose = still && tier !== 'max' ? '' : requestedPose;
-  const posterPose = tier === 'max' && requestedPose ? requestedPose : 'idle';
+  const pose = requestedPose;
+  const posterPose = pose || 'idle';
   const portrait = ui`<div class="conversation-figure melo-figure" data-pose="${pose}" data-tier="${tier}" data-still="${still}" aria-hidden="true">
     ${tier === 'low' ? '' : ui`<span class="star-orbit behind">${stars}</span>`}
     <i class="figure-layer figure-left"></i><i class="figure-layer figure-right"></i>
     <i class="figure-layer figure-body"></i><i class="figure-layer figure-rim"></i>
-    ${tier === 'medium' ? '' : ui`<img class="conversation-tier-still" alt="" src="/opening/pose-${tier}-${posterPose}.webp">`}
+    <img class="conversation-tier-still" alt="" ${tier === 'medium' && !pose ? '' : ui`src="/opening/pose-${tier}-${posterPose}.webp"`}>
+    ${tier === 'max' ? ui`<img class="conversation-pose-rim" alt="" src="/opening/pose-max-${posterPose}-rim.webp">` : ''}
     ${tier === 'low' ? '' : ui`<span class="star-orbit">${stars}</span>`}
   </div>`;
   if (!chat) {

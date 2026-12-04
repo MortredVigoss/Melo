@@ -143,6 +143,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-04 — melo ui · 输入、思考和阅读时的人物
+
+桌面与 iPhone 按当前聊天的输入、等待、可读回答显示三种定姿。弱、中、强依次正脸、拳托下巴、侧脸；最高档对应双手剑尖朝下、正面竖剑遮住鼻梁、右下至左上斜剑。首个可读流式回答触发阅读，下次输入复位。关闭动态仍能看清姿态。最高档剑身使用三张独立透明画面，星辰与轮廓粒子分别绘制。入口为桌面的 conversationPortrait、controller、viewThread 和手机的 ChatStore、WorkspaceOpening。浏览器覆盖四档与三种状态，验证与安装交接见[人物状态切换验收](docs/portrait-reading-cycle-20261204.md)。
+
 ### 2026-12-04 · 五个分支并入主线
 
 从主线 `10868b56` 核对本地和远端，集成推理人物、聊天预览、隔离开发与两条 Android 分支。聊天事件同时更新推理档位和流式状态，便携 Agent 与 iOS 场景资源从合并后的源码生成。检测从该基线覆盖整批改动。原生界面的 62 条新词条已同步到五种语言。快速档 `run-ppvylG` 通过 4,964 项 JS、42 组 Swift、Android 与设置浏览器验收。iPhone 模拟器构建、Mac 壳编译、Android 测试 APK 及 Chromium 聊天页四档切换均通过。 集成档 `run-GbjiC4` 从合并前的主线出发，5,294 项 JS、42 组 Swift、390 项 Android JVM 测试、Lint、Debug/Release 和设置页浏览器验收全部通过。

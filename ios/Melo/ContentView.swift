@@ -410,7 +410,10 @@ struct ChatView: View {
                     if deviceSpeech.speechFailed { Text(deviceSpeech.speechStatus).font(.caption2).foregroundStyle(.red) }
                     if deviceSpeech.speechActive { Button { LocalDeviceServices.shared.stopSpeech() } label: { Image(systemName: "speaker.slash") }.accessibilityLabel("停止朗读") }
                     AtomicButton(busy: store.isSending(chatID)) { executionRunID = nil; showExecution = true }.disabled(needsUser)
-                    TextField(store.isSending(chatID) ? "输入补充要求" : "给\(store.agent(for: chatID).name)发消息", text: Binding(get: { draft }, set: { draft = $0 }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(2...4).padding(.horizontal, 10).padding(.vertical, 8).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+                    TextField(store.isSending(chatID) ? "输入补充要求" : "给\(store.agent(for: chatID).name)发消息", text: Binding(get: { draft }, set: { value in
+                        if value != draft && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { store.beganPortraitInput(chatID) }
+                        draft = value
+                    }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(2...4).padding(.horizontal, 10).padding(.vertical, 8).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
                     Button {
                         composerFocused = false
                         if voiceCall.active { voiceCall.end() }
@@ -457,7 +460,7 @@ struct ChatView: View {
                 }
             }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 6).background(meloBackground.opacity(0.65))
         }
-        .onAppear { store.selectedConversationID = chatID }
+        .onAppear { store.selectedConversationID = chatID; store.preparePortraitTier(chatID) }
         .onDisappear { voiceInput.cancel(); voiceCall.end(); store.flushDrafts() }
         .onChange(of: scenePhase) { _, phase in
             // Permission sheets briefly make the app inactive; keep that request alive.
@@ -465,7 +468,7 @@ struct ChatView: View {
             // A call has no background audio mode: leaving the app hangs up.
             if phase == .background { voiceCall.end() }
         }
-        .onChange(of: chatID) { _, _ in store.selectedConversationID = chatID; voiceInput.cancel(); voiceCall.end(); composerFocused = false }
+        .onChange(of: chatID) { _, _ in store.selectedConversationID = chatID; store.preparePortraitTier(chatID); voiceInput.cancel(); voiceCall.end(); composerFocused = false }
         .onChange(of: historyVisible) { _, open in if open { voiceInput.cancel(); voiceCall.end(); composerFocused = false } }
         .onChange(of: settings) { _, open in if open { voiceInput.cancel(); voiceCall.end(); composerFocused = false } }
         .onChange(of: voiceCallEndpoint) { _, value in voiceCall.updateEndpoint(value) }

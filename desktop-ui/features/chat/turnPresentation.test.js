@@ -119,17 +119,47 @@ test('the banner labels and the stream errors are translated where they are show
   assert.doesNotMatch(api, /chatStreamError\((payload|message\.payload|\{ code: 'STREAM_INTERRUPTED' \})\)/);
 });
 
-test('portrait follows the selected turn, tool work, background chats and completion', async () => {
+test('portrait holds the visible answer in its chat until actual input and resets on the next send', async () => {
   const { conversationPose } = await import('./conversationPortrait.js');
   const turn = createTurnPresentation('gesture-test');
-  const state = { activeTurn: turn, activeToolCalls: [], sending: true, streamingChatId: 'a' };
-  for (const [event, expected] of [['started','think'], ['reasoning','think'], ['tool_calls_start','work'],
-    ['tool_permission',''], ['tool_permission_closed','think'], ['delta',''], ['done','']]) {
+  const state = { activeTurn: turn, sending: true, streamingChatId: 'a', portraitPoses: {} };
+  for (const event of ['started','reasoning','tool_calls_start','tool_permission','tool_permission_closed']) {
     receiveTurnPresentation(turn, event);
-    assert.equal(conversationPose(state, 'a'), expected, event);
-    assert.equal(conversationPose(state, 'b'), ['tool_permission','done'].includes(event) ? '' : 'work', event);
+    assert.equal(conversationPose(state, 'a'), 'think', event);
+    assert.equal(conversationPose(state, 'b'), '', event);
   }
-  receiveTurnPresentation(turn, 'thinking');
+  state.portraitPoses.a = 'work';
+  for (const event of ['delta','checking','done']) {
+    receiveTurnPresentation(turn, event);
+    assert.equal(conversationPose(state, 'a'), 'work', event);
+  }
   state.sending = false;
-  assert.equal(conversationPose(state, 'b'), '');
+  assert.equal(conversationPose(state, 'a'), 'work');
+  assert.equal(conversationPose(state, 'b', true), 'work');
+  state.portraitPoses.a = 'input';
+  assert.equal(conversationPose(state, 'a', true), '');
+  delete state.portraitPoses.a;
+  state.sending = true;
+  assert.equal(conversationPose(state, 'a', true), 'think');
+});
+
+test('Ultra thinking has a single rigid upward blade aligned in front of the face', async () => {
+  const { default: sharp } = await import('sharp');
+  const { fileURLToPath } = await import('node:url');
+  const image = sharp(fileURLToPath(new URL('../../opening/pose-max-think.webp', import.meta.url)));
+  const metadata = await image.metadata();
+  assert.equal(metadata.pages ?? 1, 1);
+  const { data, info: { width, height, channels } } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  // Above the head the only opaque silhouette must be the narrow, upright blade.
+  // Measure both edges at four heights so a horizontal pose or a bend fails.
+  const centers = [];
+  for (const fraction of [0.14, 0.20, 0.28, 0.34]) {
+    const row = Math.round(height * fraction);
+    const solid = Array.from({ length: width }, (_, x) => x)
+      .filter(x => data[(row * width + x) * channels + 3] > 120);
+    assert.ok(solid.length >= 3 && solid.at(-1) - solid[0] < width * 0.055);
+    centers.push((solid[0] + solid.at(-1)) / (2 * width));
+  }
+  assert.ok(centers.every(x => x > 0.55 && x < 0.61));
+  assert.ok(Math.max(...centers) - Math.min(...centers) < 0.015);
 });

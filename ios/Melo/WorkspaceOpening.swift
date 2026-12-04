@@ -1,7 +1,6 @@
 import SwiftUI
 import WebKit
 import ImageIO
-import AVFoundation
 
 /// Local artwork, reused by the launch scene and the conversation background.
 enum OpeningArtwork {
@@ -61,13 +60,10 @@ private struct PortraitLayers: UIViewRepresentable {
 private final class PortraitView: UIView {
     private let left = CALayer(), right = CALayer(), bodyLayer = CALayer(), rim = CALayer()
     private let stars = ShoulderStars()
-    private let poseLayer = AVPlayerLayer()
+    private let poseRim = CALayer()
     private var requestedPose = ConversationPose.idle
     private var tier = ReasoningAppearance.medium
     private let tierPoster = CALayer()
-    private var loadedAsset: String?
-    private var looper: AVPlayerLooper?
-    private var readiness: NSKeyValueObservation?
     private var wantsMotion = false
     // Share decoded textures across chat switches.
     private var decodedPixels = 0
@@ -85,12 +81,9 @@ private final class PortraitView: UIView {
         tierPoster.opacity = 0.49
         tierPoster.isHidden = true
         layer.addSublayer(tierPoster)
-        poseLayer.videoGravity = .resizeAspect
-        poseLayer.isOpaque = false
-        poseLayer.backgroundColor = UIColor.clear.cgColor
-        poseLayer.opacity = 0.49
-        poseLayer.isHidden = true
-        layer.addSublayer(poseLayer)
+        poseRim.contentsGravity = .resizeAspect
+        poseRim.isHidden = true
+        layer.addSublayer(poseRim)
         layer.addSublayer(stars.front)
         left.opacity = 0.51; right.opacity = 0.51; bodyLayer.opacity = 0.46; rim.opacity = 0.58
     }
@@ -114,76 +107,62 @@ private final class PortraitView: UIView {
         }
         let side = bounds.height * (tier == .max ? 1 : 1.09)
         let bottom = bounds.height * (tier == .max ? 1 : 1.04)
-        poseLayer.frame = CGRect(x: (bounds.width - side) / 2, y: bottom - side,
+        tierPoster.frame = CGRect(x: (bounds.width - side) / 2, y: bottom - side,
                                  width: side, height: side)
-        tierPoster.frame = poseLayer.frame
+        poseRim.frame = tierPoster.frame
         CATransaction.commit()
         stars.update(size: bounds.size, moving: wantsMotion && window != nil)
     }
     override func didMoveToWindow() { super.didMoveToWindow(); syncMotion() }
     func setPresentation(moving: Bool, pose: ConversationPose, tier newTier: ReasoningAppearance) {
-        if tier != newTier || (newTier == .max && requestedPose != pose) {
-            let stillPose = newTier == .max ? pose.rawValue : "idle"
+        if tier != newTier || requestedPose != pose {
+            let hasPlate = newTier != .medium || pose != .idle
+            let name = "pose-" + newTier.rawValue + "-" + pose.rawValue
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            tierPoster.contents = hasPlate ? OpeningArtwork.image(name, pixels: 800) : nil
+            poseRim.contents = newTier == .max ? OpeningArtwork.image(name + "-rim", pixels: 800) : nil
+            poseRim.isHidden = newTier != .max
+            tierPoster.isHidden = !hasPlate
+            for plane in [left, right, bodyLayer, rim] { plane.isHidden = hasPlate }
+            stars.setPoseVisible(hasPlate)
+            stars.setTier(newTier)
+            CATransaction.commit()
             if tier != newTier { setNeedsLayout() }
             tier = newTier
-            tierPoster.contents = tier == .medium ? nil : OpeningArtwork.image("pose-" + tier.rawValue + "-" + stillPose, pixels: 600)
-            stars.setTier(tier)
-            displayPose(false)
+            requestedPose = pose
         }
         wantsMotion = moving
-        requestedPose = pose
         syncMotion()
     }
 
-    private func displayPose(_ ready: Bool) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        poseLayer.isHidden = !ready
-        tierPoster.isHidden = ready || tier == .medium
-        let hasPoster = tierPoster.contents != nil
-        for plane in [left, right, bodyLayer, rim] { plane.isHidden = ready || hasPoster }
-        stars.setPoseVisible(ready || hasPoster)
-        CATransaction.commit()
-    }
-
-    private func loadPose(_ name: String?) {
-        guard name != loadedAsset else { return }
-        loadedAsset = name
-        readiness = nil
-        displayPose(false)
-        poseLayer.player?.pause()
-        looper?.disableLooping()
-        (poseLayer.player as? AVQueuePlayer)?.removeAllItems()
-        poseLayer.player = nil
-        looper = nil
-        guard let name, let url = OpeningArtwork.directory?.appendingPathComponent(name + ".mov"),
-              FileManager.default.fileExists(atPath: url.path) else { return }
-        let player = AVQueuePlayer()
-        player.isMuted = true
-        player.preventsDisplaySleepDuringVideoPlayback = false
-        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
-        poseLayer.player = player
-        readiness = poseLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self, weak player] _, _ in
-            DispatchQueue.main.async {
-                guard let self, let player, self.poseLayer.player === player else { return }
-                self.displayPose(self.poseLayer.isReadyForDisplay && player.status != .failed)
-            }
-        }
-        player.play()
-    }
     private func syncMotion() {
         let animate = wantsMotion && window != nil
-        let prefix = tier == .medium ? "pose-" : "pose-" + tier.rawValue + "-"
-        let playsPose = requestedPose != .idle || tier == .max
-        loadPose(animate && playsPose ? prefix + requestedPose.rawValue : nil)
-        stars.update(size: bounds.size, moving: wantsMotion && window != nil)
-        guard animate && tier == .medium else {
+        stars.update(size: bounds.size, moving: animate)
+        pulse(poseRim, key: "opacity", from: 0.22, to: 0.82, seconds: 2.8, active: animate && tier == .max)
+        pulse(poseRim, key: "transform.translation.y", from: 0, to: -1, seconds: 2.8, active: animate && tier == .max)
+        pulse(tierPoster, key: "transform.translation.y", from: 0, to: -1, seconds: 4.6,
+              active: animate && tier != .max && !tierPoster.isHidden)
+        guard animate && tier == .medium && requestedPose == .idle else {
             left.removeAnimation(forKey: "sway"); right.removeAnimation(forKey: "sway"); return
         }
         guard left.animation(forKey: "sway") == nil else { return }
         sway(left, degrees: [0,1.6,-0.85,0], times: [0,0.31,0.72,1], duration: 5.8)
         sway(right, degrees: [0,-1.3,1,0], times: [0,0.38,0.78,1], duration: 7.1)
     }
+    private func pulse(_ plane: CALayer, key: String, from: Double, to: Double, seconds: Double, active: Bool) {
+        guard active else { plane.removeAnimation(forKey: key); return }
+        guard plane.animation(forKey: key) == nil else { return }
+        let motion = CABasicAnimation(keyPath: key)
+        motion.fromValue = from
+        motion.toValue = to
+        motion.duration = seconds
+        motion.autoreverses = true
+        motion.repeatCount = .infinity
+        motion.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        plane.add(motion, forKey: key)
+    }
+
     private func sway(_ layer: CALayer, degrees: [Double], times: [NSNumber], duration: Double) {
         let motion = CAKeyframeAnimation(keyPath: "transform.rotation.z")
         motion.values = degrees.map { $0 * .pi / 180 }
