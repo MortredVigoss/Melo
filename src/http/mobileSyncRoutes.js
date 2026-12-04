@@ -1,4 +1,5 @@
 import { createJobStore } from '../development/store.js';
+import { releasesFor } from '../development/nativeRelease.js';
 import { developmentCheckpoint } from '../development/checkpoint.js';
 import { serverText } from '../shared/serverText.js';
 import {projectMemoryFor} from '../services/chat/projectMemorySync.js';
@@ -113,7 +114,7 @@ export async function handleMobileSyncRoute(request, response, url) {
   },{home});
   if(incoming)state=await updateStateAtomically(s=>{ replayPortableMemory(s); return s; },{home});
   await finishChatDeletions(home);
-  const development = (await createJobStore(home).list()).map(developmentCheckpoint);
+  const development = await Promise.all((await createJobStore(home).list()).map(async job => developmentCheckpoint(job,await releasesFor(home,job.id))));
   const outgoing = exportMobileSnapshot(state,{workspace:true,development});
   if (Buffer.byteLength(JSON.stringify(outgoing)) > 8 * 1024 * 1024) {
     sendJson(response,413,{error:serverText('syncLimit')});

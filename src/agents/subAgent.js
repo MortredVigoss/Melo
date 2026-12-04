@@ -486,6 +486,10 @@ async function runSubAgentLoop({
     // even after a prose reply, so the parent can see the attempt.
     deniedTools += allResults.filter(r=>r.result.ok === false && ['TOOL_NOT_WHITELISTED','CAPABILITY_DENIED','PERMISSION_DENIED','DELEGATION_DENIED'].includes(r.result.error)).length;
     loopMessages = functionSession.append(loopMessages, turn, allResults);
+    const simulatorImages = allResults.filter(({ call, result }) => call.name === 'candidate_simulator' && result.meta?.modelImage);
+    if (simulatorImages.length && resolvedModelCapabilities(connectionForModel(providerConfig), providerConfig.model).vision === true) {
+      loopMessages = functionSession.appendToolImages(loopMessages, functionSession.imagesOf(simulatorImages));
+    }
     if (condenseEachRound) { const condensed = compactToolChain(loopMessages, { keepRecentResults: 1, keepRecentTokens: MEMBER_RESULT_TOKENS }); if (condensed.changed) loopMessages = condensed.messages; }
     traceEvent('tool.feedback.appended', { callIds: allResults.map(pair => pair.call.id) }, loopMessages.slice(-Math.min(80, allResults.length * 2 + 1)));
     if (coreTurn.results(allResults) !== 'running') break;

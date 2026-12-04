@@ -17,6 +17,8 @@ export async function createRuntimeIdentity({ paths = resolveRuntimePaths(), hos
     const status = await run('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: paths.projectDir, timeout: 1500 });
     dirty = Boolean(status.stdout.trim());
   } catch { /* Packaged installs need not contain Git metadata. */ }
+  const released = process.env.MELO_RELEASE_REVISION;
+  if (/^[a-f0-9]{40}$/.test(released || '')) { revision = released; dirty = false; }
   return {
     ...paths,
     instanceId: randomUUID(),

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 675,
-      "edges": 2234,
+      "modules": 680,
+      "edges": 2250,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 179,
+    "routes": 189,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -863,6 +863,7 @@
           "module": "shared/agent/modelCapabilities.js",
           "importedBy": [
             "agents",
+            "development",
             "media",
             "settings"
           ]
@@ -1160,7 +1161,7 @@
         "approvals": 1,
         "channels": 9,
         "desktop-shell": 14,
-        "development": 1,
+        "development": 3,
         "media": 14,
         "memory": 12,
         "platform": 34,
@@ -2237,7 +2238,7 @@
         "agents": 6,
         "chat": 4,
         "desktop-shell": 1,
-        "development": 3,
+        "development": 4,
         "memory": 5,
         "platform": 6,
         "projects": 2,
@@ -4838,7 +4839,7 @@
       ],
       "modules": {
         "desktop-ui": 1,
-        "src": 10
+        "src": 15
       },
       "entryModules": [
         {
@@ -4849,6 +4850,12 @@
         },
         {
           "module": "src/development/checkpoint.js",
+          "importedBy": [
+            "sync"
+          ]
+        },
+        {
+          "module": "src/development/nativeRelease.js",
           "importedBy": [
             "sync"
           ]
@@ -4880,7 +4887,7 @@
       ],
       "dependsOn": {
         "agents": 4,
-        "chat": 1,
+        "chat": 3,
         "desktop-shell": 1,
         "platform": 9,
         "settings": 1
@@ -4888,16 +4895,26 @@
       "usedBy": {
         "desktop-shell": 1,
         "platform": 2,
-        "sync": 3,
+        "sync": 4,
         "tools": 1
       },
       "httpRoutes": [
         "POST /api/development/approve ← src/http/developmentRoutes.js",
+        "GET /api/development/capabilities ← src/http/developmentRoutes.js",
+        "POST /api/development/compare ← src/http/developmentRoutes.js",
         "POST /api/development/create ← src/http/developmentRoutes.js",
+        "POST /api/development/device-hub ← src/http/developmentRoutes.js",
         "POST /api/development/export ← src/http/developmentRoutes.js",
+        "GET /api/development/file-pilot ← src/http/developmentRoutes.js",
         "GET /api/development/job ← src/http/developmentRoutes.js",
         "GET /api/development/jobs ← src/http/developmentRoutes.js",
+        "GET /api/development/progress ← src/http/developmentRoutes.js",
         "POST /api/development/recover ← src/http/developmentRoutes.js",
+        "POST /api/development/release ← src/http/developmentRoutes.js",
+        "GET /api/development/release-devices ← src/http/developmentRoutes.js",
+        "GET /api/development/releases ← src/http/developmentRoutes.js",
+        "GET /api/development/screenshot ← src/http/developmentRoutes.js",
+        "POST /api/development/simulator ← src/http/developmentRoutes.js",
         "POST /api/development/start ← src/http/developmentRoutes.js",
         "POST /api/development/stop ← src/http/developmentRoutes.js"
       ],
@@ -4921,6 +4938,8 @@
         "js": [
           "desktop-ui/features/development/panel.test.js",
           "src/development/agent.test.js",
+          "src/development/iteration.test.js",
+          "src/development/nativeRelease.test.js",
           "src/development/service.test.js",
           "src/http/developmentRoutes.http.test.js",
           "src/tools/builtins/developmentTool.test.js"

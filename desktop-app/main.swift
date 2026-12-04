@@ -20,6 +20,10 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     return manager
   }()
   private lazy var projectDir: String = {
+    if Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil {
+      return Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/runtime").path
+    }
+
     if let envDir = ProcessInfo.processInfo.environment["MELO_PROJECT_DIR"], !envDir.isEmpty {
       return envDir
     }
@@ -116,12 +120,19 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     Bundle.main.bundlePath
   }
 
+  private var diagnosticsDirectory: String {
+    if Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil {
+      return runtimeMeloHomePath + "/diagnostics"
+    }
+    return projectDir + "/.tmp"
+  }
+
   private var debugPath: String {
-    projectDir + "/.tmp/desktop-app-debug.txt"
+    diagnosticsDirectory + "/desktop-app-debug.txt"
   }
 
   private var autoCloseSentinelPath: String {
-    projectDir + "/.tmp/desktop-app-auto-close"
+    diagnosticsDirectory + "/desktop-app-auto-close"
   }
 
   private var runtimeMeloHomePath: String {
@@ -129,6 +140,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
        !explicitHome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return URL(fileURLWithPath: explicitHome.trimmingCharacters(in: .whitespacesAndNewlines)).standardizedFileURL.path
     }
+    if let preserved = Bundle.main.object(forInfoDictionaryKey: "MeloDataHome") as? String,
+       preserved.hasPrefix("/") { return preserved }
     return projectDir + "/.tmp/melo-home-user"
   }
 
@@ -399,6 +412,12 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   private func spawnServer() {
     prepareLaunchPort()
+    if Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil,
+       ProcessInfo.processInfo.environment["MELO_HOME"]?.isEmpty != false,
+       !FileManager.default.fileExists(atPath: runtimeMeloHomePath + "/desktop/state.json") {
+      loadErrorPage(message: "Melo could not open the original data directory.")
+      return
+    }
     prepareRuntimeMeloHome()
 
     guard let nodeExecutable = resolveNodeExecutable() else {
@@ -450,6 +469,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     process.environment = ProcessInfo.processInfo.environment.merging([
       "HOME": NSHomeDirectory(),
       "MELO_HOME": runtimeMeloHomePath,
+      "MELO_DESKTOP_BUNDLE": bundlePath,
+      "MELO_RELEASE_REVISION": Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") as? String ?? "",
       "MELO_EMBED_MODEL_DIR": Bundle.main.resourceURL!.appendingPathComponent("models/multilingual-e5-small").path,
       // The server may bind a rolled-forward port if the configured 43127 is
       // taken (see prepareLaunchPort). Anything in Node that needs to talk
@@ -1012,6 +1033,10 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   }
 
   private func resolveNodeExecutable() -> String? {
+    if Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil {
+      let pinned = projectDir + "/node"
+      return FileManager.default.isExecutableFile(atPath: pinned) ? pinned : nil
+    }
     let fileManager = FileManager.default
     let environment = ProcessInfo.processInfo.environment
 
@@ -1045,7 +1070,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   private func writeDebug(_ message: String) {
     // Diagnostic filesystem writes must never prevent the window from launching.
-    let dir = URL(fileURLWithPath: projectDir + "/.tmp", isDirectory: true)
+    let dir = URL(fileURLWithPath: diagnosticsDirectory, isDirectory: true)
     let path = debugPath
     debugQueue.async {
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

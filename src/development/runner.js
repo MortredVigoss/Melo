@@ -1,4 +1,4 @@
-import { mkdir, appendFile, readFile, readdir, lstat, readlink, rename, rm, chmod, unlink } from 'node:fs/promises';
+import { mkdir, appendFile, readFile, writeFile, readdir, lstat, readlink, rename, rm, chmod, unlink } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { command, requireSuccess } from './process.js';
@@ -67,7 +67,7 @@ export function createContainerRunner({ env, directory, executable = 'docker' })
       const volume = await invoke(['volume', 'rm', name]);
       if (volume.code !== 0 && !absent(volume)) requireSuccess(volume);
     },
-    async run({ image, workspace, gitDir, argv, signal, timeoutMs = 600000, writable = true, onStart }) {
+    async run({ image, workspace, gitDir, argv, signal, timeoutMs = 600000, writable = true, collectChanges = writable, input, onStart }) {
       argv = commandArguments(argv);
       const id = randomUUID(), name = `melo-dev-${id}`;
       const path = join(directory, 'runs');
@@ -85,6 +85,13 @@ export function createContainerRunner({ env, directory, executable = 'docker' })
         // Transfer through the Docker API, not a host bind mount. This also
         // works when a remote/VM engine cannot see the controller's filesystem.
         requireSuccess(await invoke(['cp', '--archive', workspace, `${name}:/workspace/source`], { timeoutMs: 120000 }));
+        if (input !== undefined) {
+          const inputPath = join(directory, `input-${id}.json`);
+          try {
+            await writeFile(inputPath, JSON.stringify(input), { flag: 'wx', mode: 0o644 });
+            requireSuccess(await invoke(['cp', inputPath, name + ':/workspace/invocation.json']));
+          } finally { await rm(inputPath, { force: true }); }
+        }
         if (gitDir) requireSuccess(await invoke(['cp', '--archive', gitDir, `${name}:/workspace/repository.git`], { timeoutMs: 120000 }));
         receipt.status = 'running'; await atomicJSON(receiptPath, receipt); await onStart?.(receipt);
         signal?.addEventListener('abort', cancel, { once: true });
@@ -98,7 +105,7 @@ export function createContainerRunner({ env, directory, executable = 'docker' })
         const state = exit.code === 0 ? JSON.parse(exit.output) : null;
         receipt.exitCode = state?.ExitCode ?? null;
         receipt.status = signal?.aborted ? 'cancelled' : result.stopped ? 'timed_out' : state?.Status === 'exited' && state.ExitCode === 0 ? 'passed' : 'failed';
-        if (writable && state?.Status === 'exited' && !signal?.aborted && !result.stopped) {
+        if (collectChanges && writable && state?.Status === 'exited' && !signal?.aborted && !result.stopped) {
           const stage = join(directory, `output-${id}`), previous = join(directory, `previous-${id}`);
           await mkdir(stage, { mode: 0o700 });
           // No running worker can race extraction. The destination is new and

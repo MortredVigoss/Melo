@@ -63,7 +63,7 @@ async function defaultSaveArtifact(directory, buffer, options) {
 export const MODEL_IMAGE_WIDTHS = Object.freeze([MODEL_IMAGE_MAX_WIDTH, 960, 720, 480]);
 export const IMAGE_NOT_ATTACHED_NOTE = '(screenshot not attached for the model; read the page with fetch_url)';
 
-async function defaultEncodeModelImage(png) {
+export async function defaultEncodeModelImage(png) {
   let sharp;
   try { sharp = (await import('sharp')).default; } catch { return null; }
   const source = sharp(png, { limitInputPixels: 80_000_000 });
