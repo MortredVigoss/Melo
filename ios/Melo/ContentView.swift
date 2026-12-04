@@ -280,10 +280,6 @@ struct ChatView: View {
     @State private var sourcePage: SourcePage?
     @State private var showExecution = false
     @State private var executionRunID: String?
-    // Layout A (2026-11-06): the war room opens by itself at the live run's
-    // first observable step and hands back to the chat when it ends.
-    @State private var warRoom = WarRoomPresentation()
-    @State private var handBack: Task<Void, Never>?
     private var liveRecord: ExecutionRecord? { store.scenes(for: chatID).last }
     // A system prompt shown from this screen cannot appear over the war room sheet.
     private var promptPending: Bool { store.pendingDeviceAction != nil || store.pendingCapabilityRequest != nil }
@@ -326,7 +322,7 @@ struct ChatView: View {
                             if let run = store.execution(for: message.id) {
                                 ExecutionTimingView(record: run)
                                 HStack {
-                                    Button { executionRunID = run.runId; showExecution = true } label: { Label("回看任务空间", systemImage: "atom").font(.caption) }
+                                    Button { executionRunID = run.runId; showExecution = true } label: { Label("回看任务空间", systemImage: "atom").font(.caption) }.disabled(needsUser)
                                     Spacer()
                                     Menu {
                                         Text("请求模型：\(run.requestedModel.isEmpty ? CapabilityCopy.localized("未选择") : run.requestedModel)")
@@ -413,7 +409,7 @@ struct ChatView: View {
                 HStack(alignment: .bottom, spacing: 8) {
                     if deviceSpeech.speechFailed { Text(deviceSpeech.speechStatus).font(.caption2).foregroundStyle(.red) }
                     if deviceSpeech.speechActive { Button { LocalDeviceServices.shared.stopSpeech() } label: { Image(systemName: "speaker.slash") }.accessibilityLabel("停止朗读") }
-                    AtomicButton(busy: store.isSending(chatID)) { executionRunID = nil; showExecution = true }
+                    AtomicButton(busy: store.isSending(chatID)) { executionRunID = nil; showExecution = true }.disabled(needsUser)
                     TextField(store.isSending(chatID) ? "输入补充要求" : "给\(store.agent(for: chatID).name)发消息", text: Binding(get: { draft }, set: { draft = $0 }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(2...4).padding(.horizontal, 10).padding(.vertical, 8).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
                     Button {
                         composerFocused = false
@@ -491,29 +487,10 @@ struct ChatView: View {
             if ProcessInfo.processInfo.arguments.contains("-melo-preview-execution") { showExecution = true }
             #endif
         }
-        .onChange(of: liveRecord) { _, record in
-            if warRoom.shouldOpen(record, presented: showExecution, blocked: promptPending) { executionRunID = nil; showExecution = true }
-            else if showExecution, executionRunID == nil, warRoom.shouldClose(record) {
-                // Hand back only the live view this was scheduled for: a close or a new opening since cancels it.
-                let scheduled = warRoom.showing
-                handBack?.cancel()
-                handBack = Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(2.6))
-                    guard !Task.isCancelled, warRoom.isCurrent(scheduled), showExecution, executionRunID == nil, warRoom.shouldClose(liveRecord) else { return }
-                    showExecution = false
-                }
-            }
-        }
-        // Never cover a prompt that needs the user; come back once it is answered.
         .onChange(of: needsUser) { _, waiting in
-            if waiting, showExecution { warRoom.stepAside(liveRecord); showExecution = false }
-            else if !waiting, !showExecution, warRoom.shouldReturn(liveRecord, blocked: promptPending) { executionRunID = nil; showExecution = true }
+            if waiting { showExecution = false }
         }
-        .onChange(of: showExecution) { wasOpen, open in
-            if wasOpen != open { warRoom.showingChanged(); handBack?.cancel(); handBack = nil }
-            if wasOpen && !open { warRoom.userClosed(liveRecord) }
-        }
-        .sheet(isPresented: $showExecution) { ExecutionWorkspace(chatID: chatID, runID: executionRunID, onInteract: { warRoom.touched = true }) }
+        .sheet(isPresented: $showExecution) { ExecutionWorkspace(chatID: chatID, runID: executionRunID) }
         .sheet(item: $imagePreview) { ImagePreview(image: $0, onUse: useImage, chatID: chatID) }
         .onChange(of: chatID) { _, _ in imagePreview = nil; imageImportID = nil }
         .sheet(item: $sourcePage) { page in SourceBrowser(url: page.url).ignoresSafeArea() }

@@ -204,7 +204,7 @@ test('U4: cancelLiveScene finishes the run locally and re-reads the chat scenes 
 // is being worked on. It opens once per run, at the first observable step; a
 // plain reply never opens it; a run the user closed stays closed; at the end
 // it hands back to the chat unless the user has touched it.
-test('the war room opens by itself at a live run\'s first observable step and hands back at the end', async t => {
+test('the war room opens only by user action and always yields to approvals', async t => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost' });
   const originals = new Map();
   const install = (key, value) => { originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); };
@@ -219,6 +219,7 @@ test('the war room opens by itself at a live run\'s first observable step and ha
   panel.syncExecutionPanel({ chat: { id: 'chat', messages: [] } });
   await new Promise(resolve => setImmediate(resolve));
   const room = document.querySelector('#execution-war-room');
+  const open = () => document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
   const collapse = () => { for (const timer of timers.filter(x => x.delay === 2600 && !x.cleared)) { timer.cleared = true; timer.fn(); } };
 
   const plain = createExecutionScene({ runId: 'plain', chatId: 'chat', query: '你好' });
@@ -231,17 +232,20 @@ test('the war room opens by itself at a live run\'s first observable step and ha
   assert.equal(room.hidden, true, 'nothing observable yet');
   applyExecutionEvent(run, { kind: 'operation', id: 'search', module: 'search', name: 'web_search', status: 'running', query: 'q' });
   panel.receiveExecutionScene(structuredClone(run));
-  assert.equal(room.hidden, false, 'the first tool call opens it');
+  assert.equal(room.hidden, true, 'a tool call stays in chat');
+  open();
   assert.equal(document.documentElement.dataset.warRoom, 'true');
   finishExecutionScene(run, { message: { id: 'answer-1' } });
   panel.receiveExecutionScene(structuredClone(run));
   collapse();
-  assert.equal(room.hidden, true, 'an untouched war room hands back to the chat when the run ends');
+  assert.equal(room.hidden, false, 'manual inspection stays open at completion');
+  room.querySelector('[data-war-close]').click();
 
   const closed = createExecutionScene({ runId: 'closed', chatId: 'chat', query: '再查' });
   applyExecutionEvent(closed, { kind: 'pipeline', id: 'internal:1', name: '检索成员', role: 'research', status: 'running' });
   panel.receiveExecutionScene(structuredClone(closed));
-  assert.equal(room.hidden, false, 'an assignment opens it too');
+  assert.equal(room.hidden, true);
+  open();
   room.querySelector('[data-war-close]').click();
   assert.equal(room.hidden, true);
   applyExecutionEvent(closed, { kind: 'operation', id: 'job-1:search', module: 'search', name: 'web_search', status: 'running' });
@@ -253,7 +257,8 @@ test('the war room opens by itself at a live run\'s first observable step and ha
   const touched = createExecutionScene({ runId: 'touched', chatId: 'chat', query: '第三次' });
   applyExecutionEvent(touched, { kind: 'pipeline', id: 'task-evaluation:1', name: '评估', status: 'completed', output: '发现 0' });
   panel.receiveExecutionScene(structuredClone(touched));
-  assert.equal(room.hidden, false, 'an evaluation opens it, and a new run opens it again');
+  assert.equal(room.hidden, true);
+  open();
   const now = room.querySelector('.war-now').textContent;
   assert.match(now, /评估 · 主 Agent · 发现 0$/, `the phase names the step once; the line adds who and what: ${now}`);
   room.querySelector('[data-war-trace="calls"]').click();
@@ -272,16 +277,16 @@ test('the war room opens by itself at a live run\'s first observable step and ha
   const held = createExecutionScene({ runId: 'held', chatId: 'chat', query: '改文件' });
   applyExecutionEvent(held, { kind: 'operation', id: 'read', module: 'files', name: 'file_read', status: 'running' });
   panel.receiveExecutionScene(structuredClone(held));
-  assert.equal(room.hidden, false);
-  await new Promise(resolve => setImmediate(resolve));
-  for (const timer of timers.filter(x => x.delay === 0)) timer.fn();
-  assert.equal(document.activeElement, composer, 'an automatic open never takes the keyboard');
+  assert.equal(room.hidden, true);
+  assert.equal(document.activeElement, composer);
+  open();
   applyExecutionEvent(held, { kind: 'operation', id: 'write', module: 'files', name: 'file_write', status: 'waiting' });
   panel.receiveExecutionScene(structuredClone(held));
   assert.equal(room.hidden, true, 'the war room steps aside for the permission prompt');
   applyExecutionEvent(held, { kind: 'operation', id: 'write', module: 'files', name: 'file_write', status: 'running' });
   panel.receiveExecutionScene(structuredClone(held));
-  assert.equal(room.hidden, false, 'and comes back once the prompt is answered');
+  assert.equal(room.hidden, true);
+  open();
   // The same for a prompt the chat shows on its own (file safety, capability, task scope): it carries data-request-id.
   const prompt = document.createElement('button'); prompt.dataset.requestId = 'req-1'; document.body.append(prompt);
   applyExecutionEvent(held, { kind: 'operation', id: 'write', module: 'files', name: 'file_write', status: 'running', input: 'b.txt' });
@@ -292,7 +297,7 @@ test('the war room opens by itself at a live run\'s first observable step and ha
   prompt.remove();
   applyExecutionEvent(held, { kind: 'operation', id: 'write', module: 'files', name: 'file_write', status: 'completed' });
   panel.receiveExecutionScene(structuredClone(held));
-  assert.equal(room.hidden, false, 'answered: the war room is back');
+  assert.equal(room.hidden, true, 'answering a prompt stays in chat');
 });
 
 test('the gate, rail and log say how the run actually ended, and counts past the snapshot caps stay the evaluator totals', async t => {
@@ -320,6 +325,7 @@ test('the gate, rail and log say how the run actually ended, and counts past the
   const gateState = () => room.querySelector('.war-gate-state');
   const live = run('ended-failed');
   panel.receiveExecutionScene(structuredClone(live));
+  document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
   assert.equal(room.hidden, false);
   assert.equal(gateState().dataset.state, 'ready'); assert.equal(gateState().textContent, '可进入核验');
   assert.deepEqual([...room.querySelectorAll('.war-gate li .war-num')].map(n => n.textContent.replace(' ✓', '')), ['30 / 30', '1', '1 / 1', '0'], 'counted from the evaluator totals, not the 24 rows carried');
@@ -391,6 +397,7 @@ test('candidate flights belong to their run and showing; coverage counts candida
   // Run A admits a candidate; before its flight starts the user moves to run B.
   const a = live('run-a', [row('a0', 'eligible', both)]);
   panel.receiveExecutionScene(structuredClone(a)); await settle();
+  document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
   assert.equal(room.hidden, false); assert.equal(room.dataset.run, 'run-a');
   admit(a, [row('a0', 'eligible', both), row('a1', 'eligible', both)]); panel.receiveExecutionScene(structuredClone(a));
   assert.ok(timers.some(x => !x.cleared && x.delay >= 450), 'a flight for run A is waiting');
@@ -455,6 +462,8 @@ test('without a renderer a board run still opens every region; stopping motion s
     applyExecutionEvent(scene, { sources: [{ url: 'https://whatson.example/twilight', title: 'Twilight Sessions', appeared: true }] });
     panel.receiveExecutionScene(structuredClone(scene)); await settle();
     const room = document.querySelector('#execution-war-room');
+    document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
+    await settle();
     assert.equal(room.hidden, false); assert.ok(room.classList.contains('is-fallback'), 'the renderer could not start');
     assert.equal(room.querySelector('.war-band').dataset.mode, 'board');
     const entries = [...room.querySelectorAll('.war-gl [data-war-region]')].map(el => el.dataset.warRegion);
@@ -472,6 +481,8 @@ test('without a renderer a board run still opens every region; stopping motion s
     await new Promise(resolve => setImmediate(resolve));
     const a = live('motion-a', [row('a0')]); a.chatId = 'chat2';
     panel.receiveExecutionScene(structuredClone(a)); await settle();
+    document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
+    await settle();
     admit(a, [row('a0'), row('a1')]); panel.receiveExecutionScene(structuredClone(a));
     assert.equal(document.querySelector('[data-row-key="cand:a1"]')?.dataset.pending, 'true', 'the admitted row waits for its flight');
     reducedNow = true; for (const fn of motion) fn();
@@ -521,15 +532,19 @@ test('a tap on empty space leaves the detail; the lead\'s finished call rises fr
   applyExecutionEvent(scene, { kind: 'operation', id: 'web:job-1:call_a', module: 'search', name: '网页 · 打开', status: 'running', input: 'https://example.org/a' });
   applyExecutionEvent(scene, { kind: 'operation', id: 'lead-calc', module: 'compute', name: 'calculator', status: 'running', expression: '2 + 2' });
   panel.receiveExecutionScene(structuredClone(scene)); await settle();
+  document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
+  await settle();
   assert.equal(room.hidden, false);
+  for (const timer of timers.filter(x => !x.cleared && x.delay === 0)) { timer.cleared = true; timer.fn(); }
   // Both calls finish: the member's waits for its spider's chip; the lead's rises from the core.
   applyExecutionEvent(scene, { kind: 'operation', id: 'web:job-1:call_a', status: 'completed', resultSummary: '已读取网页' });
   applyExecutionEvent(scene, { kind: 'operation', id: 'lead-calc', status: 'completed', result: '4' });
   panel.receiveExecutionScene(structuredClone(scene));
   assert.equal(room.querySelector('[data-row-key="op:web:job-1:call_a"]')?.dataset.pending, 'true', 'the member\'s row waits for its spider');
   assert.equal(room.querySelector('[data-row-key="op:lead-calc"]')?.dataset.pending, 'true', 'the lead\'s row waits for its rise');
-  const rise = timers.find(x => !x.cleared && x.delay < 450);
-  assert.ok(rise, 'a rise from the core is queued for the lead\'s call'); rise.cleared = true; rise.fn();
+  const early = timers.filter(x => !x.cleared && x.delay < 450);
+  assert.ok(early.length, "the lead flight is scheduled before the member returns");
+  for (const timer of early) { timer.cleared = true; timer.fn(); }
   const chips = [...document.querySelectorAll('.war-chip')].map(el => el.textContent);
   assert.equal(chips.length, 1); assert.match(chips[0], /2 \+ 2/);
   // A tap on empty space leaves whatever detail is open.
@@ -571,7 +586,8 @@ test('the task space names stages, reasons, refused calls and member hand-offs i
   applyExecutionEvent(scene, { kind: 'pipeline', id: 'core:stop', module: 'compute', messageId: 'stage.stopped', status: 'failed', output: 'REPEATED_TOOL_FAILURE', at: at(9) });
   applyExecutionEvent(scene, { kind: 'pipeline', id: 'limit:delivery', module: 'compute', messageId: 'stage.delivery', status: 'completed', output: 'LIMIT_DELIVERED', at: at(10) });
   panel.receiveExecutionScene(structuredClone(scene));
-  assert.equal(room.hidden, false, 'a live run with members opens the task space by itself');
+  document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
+  assert.equal(room.hidden, false, 'manual view shows member details');
   // Members: what each hand-off recorded; a scene without the record keeps the stage state.
   const members = [...room.querySelectorAll('.war-dispatch li')].map(li => li.querySelector('small').textContent);
   assert.deepEqual(members, ['已交回', '已交回 · 没有核实到内容', '没做完 · 已交回', '已中断']);

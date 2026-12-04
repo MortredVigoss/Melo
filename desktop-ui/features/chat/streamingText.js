@@ -18,6 +18,11 @@ export function streamingDisplayText(text) {
     .replace(/<viz-spec>[\s\S]*?<\/viz-spec>/gi, '')
     .replace(/<viz-spec>[\s\S]*$/i, '')
     .trim();
+  // An opening directive can arrive across several chunks. Never publish a fragment that the next chunk hides.
+  const tail = shown.slice(shown.lastIndexOf('<')).toLowerCase();
+  if (tail.startsWith('<') && ['<tool_call>', '<viz-spec>'].some(tag => tag.startsWith(tail))) {
+    shown = shown.slice(0, shown.length - tail.length).trimEnd();
+  }
   shown = shown.replace(UNCERTAINTY, '').trimEnd();
   // The marker while it is still being written: a last line that begins one and is not closed yet.
   const lastLine = shown.slice(shown.lastIndexOf('\n') + 1), upper = lastLine.toUpperCase();

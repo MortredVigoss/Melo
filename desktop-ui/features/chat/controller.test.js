@@ -248,7 +248,17 @@ test('send pipeline: optimistic message, streamed deltas patch the bubble in pla
   assert.equal(bubble().textContent.trim(), 'Hello world');
   assert.equal(h.renders(), rendersAfterFirstDelta, 'later deltas patch the bubble without a full render');
   assert.equal(document.querySelector('.message.assistant.is-streaming'), article, 'same DOM node');
-  const finished = page({ marker: 'after', chats: [chat('chat-a', [message('q', 'user', 'hi'), message('r', 'assistant', 'hello'), message('u', 'user', 'hello there'), message('a', 'assistant', 'Hello world')]), chat('chat-b')] });
+  sse.send('delta', { text: '' });
+  sse.send('delta', { text: 'A' });
+  await flush();
+  assert.equal(bubble().textContent.trim(), 'Hello world', 'a revision never rolls the visible draft back');
+  sse.send('reply_text', { final: true, text: 'Short.' });
+  await flush();
+  assert.equal(bubble().textContent.trim(), 'Short.', 'final text is shown even while the done event is held');
+  sse.send('delta', { text: 'late stale draft' });
+  await flush();
+  assert.equal(bubble().textContent.trim(), 'Short.');
+  const finished = page({ marker: 'after', chats: [chat('chat-a', [message('q', 'user', 'hi'), message('r', 'assistant', 'hello'), message('u', 'user', 'hello there'), message('a', 'assistant', 'Short.')]), chat('chat-b')] });
   sse.send('done', { requestId: body.requestId, bootstrap: finished });
   sse.close();
   await sending;

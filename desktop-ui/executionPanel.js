@@ -6,7 +6,7 @@ import { stageName as runtimeStageName, stageOutput as runtimeStageOutput, callS
 import { renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
 import { EXECUTION_MODULES, sessionEvents, moduleActivity, projectPhoneToolStages, sceneFinished, finishExecutionScene, visibleSceneSources, sourceReadingLabel, sceneSourceUrl } from '/shared/executionScene.js';
 import { sceneMembers, operationVerb } from '/shared/executionBoard.js';
-import { shouldAutoOpen, sceneNeedsUser } from '/shared/warRoom.js';
+import { sceneNeedsUser } from '/shared/warRoom.js';
 import { createWarRoom } from './warRoom.js';
 
 const statusNames = { get idle() { return t('无调用记录'); }, get recorded() { return t('仅引用记录'); }, get queued() { return t('排队'); }, get running() { return t('执行中'); }, get waiting() { return t('等待许可'); }, get completed() { return t('已完成'); }, get failed() { return t('失败'); }, get cancelled() { return t('已取消'); }, get interrupted() { return t('已中断'); } };
@@ -15,45 +15,21 @@ const presentations = new Map();
 const historyCursors = new Map();
 const attemptedVisibleScenes = new Set(), observedMessages = new WeakMap();
 let replayObserver;
-// Layout A (2026-11-06): the task space opens as the full-screen war room
-// (warRoom.js); in the chat it is one strip. `opened` is whether the war room
-// is showing. A run opens it by itself once, when it first does something
-// observable; a run the user closed while it ran stays closed; when the run
-// ends the war room hands back to the chat unless the user has touched it.
+// The inspector opens on a user action. Scene updates only update the chat strip.
 let host, warRoom = null, currentChat = null, currentRun = null, opened = false, focus = null, more = false;
-let autoRun = null, collapseTimer, pendingHandoff = null, loadedChat = null, lastPoll = 0, refreshChat = () => {}, uiStill = false;
-let selectionBusy = false, selectionError = '', slot = 0, closingRun = null, renderNote = '';
-let autoCollapse = true, imageRetryHandler = null, leadName = '', touched = false, hostManaged = false;
-// `aside`: runs whose war room stepped aside for a prompt that needs the user
-// (it comes back once the prompt is answered). On a phone the native screen
-// decides all of this (`hostManaged`).
-const autoOpened = new Set(), dismissed = new Set(), aside = new Set();
-function scheduleCollapse(runId) {
-  if (!autoCollapse || !autoOpened.has(runId)) return;
-  clearTimeout(collapseTimer); closingRun = runId;
-  collapseTimer = setTimeout(() => {
-    if (closingRun !== runId || currentRun !== runId || !sceneFinished(selectedScene()) || touched || !opened) return;
-    closingRun = null; setOpen(false);
-  }, 2600);
-}
-function cancelCollapse() { clearTimeout(collapseTimer); closingRun = null; }
-// A prompt waiting for the user's answer (tool permission, task scope, file
-// safety, capability request) carries data-request-id on its buttons, and a
-// call held for permission shows in the scene. While either is showing, the
-// war room stays out of its way and comes back once it is answered.
+let autoRun = null, pendingHandoff = null, loadedChat = null, lastPoll = 0, refreshChat = () => {}, uiStill = false;
+let selectionBusy = false, selectionError = '', slot = 0, renderNote = '';
+let imageRetryHandler = null, leadName = '', hostManaged = false;
 const promptShowing = () => [...document.querySelectorAll('[data-request-id]')].some(el => !el.closest('#execution-war-room'));
 const blockedByUser = scene => sceneNeedsUser(scene) || promptShowing();
 let promptObserver = null, promptCheck = false;
 function reconcilePrompts(scene = selectedScene()) {
-  if (hostManaged || !scene || scene.runId !== currentRun) return false;
-  const blocked = blockedByUser(scene);
-  if (opened && blocked) { aside.add(scene.runId); setOpen(false, { stepAside: true }); return true; }
-  if (!opened && !blocked && aside.has(scene.runId) && !sceneFinished(scene) && !dismissed.has(scene.runId)) { aside.delete(scene.runId); setOpen(true); return true; }
-  return blocked;
+  if (!opened || hostManaged || !scene || scene.runId !== currentRun) return;
+  if (blockedByUser(scene)) setOpen(false);
 }
 function watchPrompts() {
   if (promptObserver || hostManaged || typeof MutationObserver === 'undefined') return;
-  promptObserver = new MutationObserver(() => { if (promptCheck) return; promptCheck = true; queueMicrotask(() => { promptCheck = false; reconcilePrompts(); }); });
+  promptObserver = new MutationObserver(() => { if (!opened || promptCheck) return; promptCheck = true; queueMicrotask(() => { promptCheck = false; reconcilePrompts(); }); });
   promptObserver.observe(document.body, { childList: true, subtree: true });
 }
 
@@ -119,10 +95,7 @@ function chooseRun(runId) {
   warRoom?.restore(focus, runId);
 }
 
-function setOpen(value, { focus = false, stepAside = false } = {}) {
-  // Closing a run that is still working means: do not open it again by itself
-  // (stepping aside for a prompt is not the user closing it).
-  if (opened && !value && !stepAside && currentRun && !sceneFinished(selectedScene())) { dismissed.add(currentRun); aside.delete(currentRun); }
+function setOpen(value, { focus = false } = {}) {
   opened = value;
   // Only a user's own open moves keyboard focus; an automatic one never takes it from a prompt or the composer.
   ensureWarRoom().setOpen(value, { focus });
@@ -132,8 +105,7 @@ function setOpen(value, { focus = false, stepAside = false } = {}) {
 function ensureWarRoom() {
   if (warRoom) return warRoom;
   warRoom = createWarRoom({
-    onClose: () => { cancelCollapse(); setOpen(false); },
-    onInteract: () => { touched = true; cancelCollapse(); },
+    onClose: () => { setOpen(false); },
     onRegionChange: id => { focus = id; rememberView(); },
     recordDetail: id => { const scene = selectedScene(), op = [...(scene?.operations || []), ...(scene?.pipeline || [])].find(item => item.id === id); return op ? renderExecutionDetail(op, callStatus(op, statusNames[op.status])) : ''; },
     regionExtra,
@@ -243,7 +215,7 @@ function paint() {
     const element = host.querySelector('.execution-panel-header'); if (element && element.dataset.html !== header) { element.innerHTML = header; element.dataset.html = header; }
     updateButtons(); paintTiming(); applyButtonStyles(host);
   }
-  warRoom?.render(scene, { leadName, still: uiStill, older: !!historyCursors.get(currentChat),
+  if (opened) warRoom?.render(scene, { leadName, still: uiStill, older: !!historyCursors.get(currentChat),
     history: history.map(s => ({ runId: s.runId, label: s.query.slice(0, 24) || t('任务') })),
     note: (selectionError || scene?.persistenceError || scene?.observationNote || renderNote || (sceneFinished(scene) ? t('执行已停止 · 回看记录') : scene ? t('只展示已记录的执行 · 不代表模型内部思维') : t('准备就绪 · 尚未搜索、计算或调用工具'))) + imageDeficit(scene) });
 }
@@ -275,12 +247,10 @@ export function receiveExecutionScene(scene) {
   scene = projectPhoneToolStages(scene);
   scenes.set(scene.runId, scene);
   if (scene.chatId !== currentChat) return;
-  if (!sceneFinished(scene) && autoRun !== scene.runId) { autoRun = scene.runId; chooseRun(scene.runId); cancelCollapse(); }
-  if (!hostManaged && scene.runId === currentRun && !reconcilePrompts(scene) && !promptShowing()
-    && shouldAutoOpen(scene, { opened, dismissed: dismissed.has(scene.runId), autoOpened: autoOpened.has(scene.runId) })) { autoOpened.add(scene.runId); touched = false; setOpen(true); }
+  if (!sceneFinished(scene) && autoRun !== scene.runId) { autoRun = scene.runId; chooseRun(scene.runId); }
+  reconcilePrompts(scene);
   if (previous && !sceneFinished(previous) && sceneFinished(scene) && currentRun === scene.runId) {
     pendingHandoff = scene;
-    scheduleCollapse(scene.runId);
   }
   paint();
 }
@@ -301,9 +271,8 @@ async function loadScenes(chatId, { runId, before } = {}) {
     paint(); refreshChat();
   } catch {}
 }
-export function syncExecutionPanel({ chat, still = false, autoCollapse: shouldAutoCollapse = true, onImageRetry = null, onSelectionChanged = () => {}, leadName: lead = '', hostManaged: managed = false } = {}) {
-  autoCollapse = shouldAutoCollapse; imageRetryHandler = onImageRetry; leadName = String(lead || '').slice(0, 40); hostManaged = !!managed;
-  if (!autoCollapse) cancelCollapse();
+export function syncExecutionPanel({ chat, still = false, onImageRetry = null, onSelectionChanged = () => {}, leadName: lead = '', hostManaged: managed = false } = {}) {
+  imageRetryHandler = onImageRetry; leadName = String(lead || '').slice(0, 40); hostManaged = !!managed;
   refreshChat = onSelectionChanged; uiStill = still;
   const next = document.querySelector('#execution-panel');
   if (next !== host) {
@@ -311,7 +280,7 @@ export function syncExecutionPanel({ chat, still = false, autoCollapse: shouldAu
     if (host) host.innerHTML = ui`<header class="execution-panel-header"></header><div class="execution-timing-host"></div>`;
   }
   if (currentChat !== (chat?.id || null)) {
-    cancelCollapse(); selectionError = ''; rememberView(); currentChat = chat?.id || null; currentRun = null; focus = null; more = false; autoRun = null; loadedChat = null;
+    selectionError = ''; rememberView(); currentChat = chat?.id || null; currentRun = null; focus = null; more = false; autoRun = null; loadedChat = null;
     if (opened) setOpen(false);
   }
   if (host && loadedChat !== currentChat) { loadedChat = currentChat; void loadScenes(currentChat); }
@@ -359,14 +328,12 @@ export function selectedMessagePresentation(message) {
 document.addEventListener('click', async event => {
   const trigger = event.target.closest('[data-execution-action]'); if (!trigger) return;
   const action = trigger.dataset.executionAction;
-  if (sceneFinished(selectedScene())) cancelCollapse();
   // A prompt waiting for the user's answer comes first: the button takes them to it.
-  if (action === 'toggle' && !opened && promptShowing()) { [...document.querySelectorAll('[data-request-id]')].find(el => !el.closest('#execution-war-room'))?.focus(); return; }
-  if (action === 'toggle') { cancelCollapse(); setOpen(!opened, { focus: true }); }
+  if (action === 'toggle' && !opened && blockedByUser(selectedScene())) { [...document.querySelectorAll('[data-request-id]')].find(el => !el.closest('#execution-war-room'))?.focus(); return; }
+  if (action === 'toggle') { setOpen(!opened, { focus: true }); }
   else if (action === 'more') { more = !more; rememberView(); paint(); }
   else if (action === 'older-scenes') { await loadScenes(currentChat, { before: historyCursors.get(currentChat) }); }
   else if (action === 'replay') {
-    cancelCollapse();
     await loadScenes(currentChat, { runId: trigger.dataset.run });
     chooseRun(trigger.dataset.run); setOpen(true, { focus: true });
     if (!selectedScene()) { renderNote = t('这条旧任务未保存执行场景，不会重新执行。'); paint(); }
@@ -387,7 +354,7 @@ document.addEventListener('click', async event => {
   }
 });
 document.addEventListener('change', event => {
-  if (event.target.matches('[data-execution-history]')) { cancelCollapse(); chooseRun(event.target.value); setOpen(true, { focus: true }); }
+  if (event.target.matches('[data-execution-history]')) { chooseRun(event.target.value); setOpen(true, { focus: true }); }
   if (event.target.matches('[data-execution-slot]')) { slot = Number(event.target.value); rememberView(); paint(); }
 });
 document.addEventListener('visibilitychange', () => { document.documentElement.dataset.executionHidden = String(document.hidden); paintTiming(); });

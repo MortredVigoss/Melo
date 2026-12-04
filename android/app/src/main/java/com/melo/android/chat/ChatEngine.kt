@@ -10,7 +10,9 @@ import kotlinx.serialization.json.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-data class ChatTurn(val runId: String? = null, val partial: String = "", val phase: String = "")
+data class ChatTurn(val runId: String? = null, val partial: String = "", val phase: String = "", val visibleDraft: String = "") {
+    fun withDraft(text: String) = copy(partial = text, visibleDraft = if (text.length >= visibleDraft.length) text else visibleDraft)
+}
 data class ChatRuntime(val initialized: Boolean = false, val turns: Map<String, ChatTurn> = emptyMap(), val error: String? = null, val syncStatus: String? = null) {
     val busyChatId get() = turns.keys.firstOrNull()
 }
@@ -74,7 +76,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                 }
                 val selected = if (retry) chat.messages.take(chat.messages.indexOfLast { it.id == message.id } + 1) else chat.messages + message
                 val result = withContext(Dispatchers.IO) {
-                    if (connection.protocol == "fixture") client.reply(connection, key, selected, instructions, repository::imageData) { partial -> updateTurn(chatId) { it.copy(partial = partial) } }
+                    if (connection.protocol == "fixture") client.reply(connection, key, selected, instructions, repository::imageData) { partial -> updateTurn(chatId) { it.withDraft(partial) } }
                     else withTimeout(com.melo.android.core.AgentLoopDefaults.deepDeadlineMs.toLong()) {
                         SharedChatAgent(context, client, BuildConfig.DEBUG).reply(connection, key, selected, instructions,
                             JsonObject(state.settings.agentRuntime + mapOf("evaluationMode" to JsonPrimitive(state.agents.find { it.id == chat.agentId }?.evaluationMode ?: "quick"), "replyLanguage" to JsonPrimitive(state.agents.find { it.id == chat.agentId }?.replyLanguage.orEmpty()), "maxTaskIterations" to JsonPrimitive(state.agents.find { it.id == chat.agentId }?.maxTaskIterations ?: com.melo.android.core.AgentLoopDefaults.maxIterations))), { search -> if (search.text("credentialRef") == "search") repository.credential(SharedSearchAdapter.credentialId(search.text("endpoint"), BuildConfig.DEBUG)) else "" }, phoneUse, run.id, chatId, repository::imageData,
@@ -108,7 +110,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                     ChatDeviceContext(chat, connection, key, instructions, run.id), owner = turns.getValue(chatId)).invoke(args)
                             },
                             onPhase = { phase -> updateTurn(chatId) { it.copy(phase = phase) } },
-                            onDelta = { partial -> updateTurn(chatId) { it.copy(partial = partial) } },
+                            onDelta = { partial -> updateTurn(chatId) { it.withDraft(partial) } },
                             previousScenes = if (historyEnabled) state.runs.filter { it.chatId == chatId }.takeLast(3).map { it.sharedScene } else emptyList(),
                             historyEnabled = historyEnabled, contextLedger = chat.contextLedger,
                             onContextLedger = { ledger -> repository.change { current -> current.copy(chats = current.chats.map { if (it.id == chatId) it.copy(contextLedger = ledger) else it }) } },

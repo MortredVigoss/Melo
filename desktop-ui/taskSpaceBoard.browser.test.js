@@ -1,8 +1,8 @@
 // Plan C (2026-11-05), layout A (2026-11-06): the full-screen war room in a
 // real browser against a real Melo server. Every figure on the band is
 // compared with the value the shared ledger computed for the same fixture,
-// every number opens exactly the records it counts, the war room opens by
-// itself for a live run, spiders hand finished calls to their rows, and the
+// every number opens exactly the records it counts, the war room opens on
+// a user click, spiders hand finished calls to their rows, and the
 // space rotates and zooms by drag, wheel, pinch, keys and buttons.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ function events(upTo = Infinity) {
   ].slice(0, upTo);
 }
 
-test('war room shows only recorded facts, traces every number, opens by itself, rotates and zooms without misclicks and fits a phone', { timeout: 120000 }, async () => {
+test('war room shows only recorded facts, traces every number, opens on click, rotates and zooms without misclicks and fits a phone', { timeout: 120000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'melo-task-space-'));
   const proof = resolve('.tmp/task-space-board-20261105');
   await mkdir(proof, { recursive: true });
@@ -111,12 +111,11 @@ test('war room shows only recorded facts, traces every number, opens by itself, 
       const chat = new URL(location.href).searchParams.get('chat');
       document.querySelector('#fixture').innerHTML = panel.renderExecutionPanel();
       const ids = { 'plain-chat': ['plain-answer', 'plain-run'], 'weather-chat': ['weather-answer', 'weather-run'], 'checked-chat': ['checked-answer', 'checked-run'] }[chat] || ['answer', 'board-run'];
-      panel.syncExecutionPanel({ chat: { id: chat, messages: [{ id: ids[0], role: 'assistant', content: 'x', metadata: { runId: ids[1] } }] }, autoCollapse: new URL(location.href).searchParams.has('auto'), leadName: 'Fixture Lead' });
+      panel.syncExecutionPanel({ chat: { id: chat, messages: [{ id: ids[0], role: 'assistant', content: 'x', metadata: { runId: ids[1] } }] }, leadName: 'Fixture Lead' });
       window.fixtureReady = true;
     </script></body></html>` }));
-    // `auto` gives the page the product's hand-back: an untouched auto-opened war room closes when its run ends.
-    const open = async (chat, auto = false) => {
-      await page.goto(`${base}/task-space-fixture?chat=${chat}${auto ? '&auto=1' : ''}`); await page.waitForFunction(() => window.fixtureReady);
+    const open = async chat => {
+      await page.goto(`${base}/task-space-fixture?chat=${chat}`); await page.waitForFunction(() => window.fixtureReady);
       const toggle = page.locator('#execution-panel [data-execution-action="toggle"]'); await toggle.waitFor();
       if (await page.locator('#execution-war-room').evaluate(el => el.hidden)) await toggle.click();
       await page.locator('#execution-war-room .war-gl canvas').waitFor();
@@ -208,7 +207,7 @@ test('war room shows only recorded facts, traces every number, opens by itself, 
     await page.screenshot({ path: join(proof, 'war-room-free-1280.png') });
     // Back in the default view, any window size keeps all five regions on the stage.
     for (const [width, height] of [[1024, 700], [1440, 900], [1920, 1080], [1280, 1000]]) { await page.setViewportSize({ width, height }); await framed(`${width}×${height}`); }
-    // A live run opens the war room by itself; its spider hands each finished call to its row.
+    // After the user opens a live run, its spider hands each finished call to its row.
     const live = async reduced => {
       await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
       await open('board-chat'); await room.locator('[data-war-close]').click();
@@ -218,7 +217,8 @@ test('war room shows only recorded facts, traces every number, opens by itself, 
       // The lead's own call runs at the same time: the lead stays at the core.
       applyExecutionEvent(scene, { kind: 'operation', id: 'lead-own', module: 'files', name: 'file_read', status: 'running', input: '/tmp/notes.md', at: at(5) });
       await page.evaluate(scene => window.panel.receiveExecutionScene(scene), JSON.parse(JSON.stringify(scene)));
-      await page.waitForFunction(() => !document.querySelector('#execution-war-room').hidden);
+      assert.equal(await room.isHidden(), true, 'live tool calls stay in chat');
+      await page.locator('#execution-panel [data-execution-action="toggle"]').click();
       await page.waitForTimeout(1500);
       const spiders = Number(await gl.getAttribute('data-spiders'));
       for (const row of events(7).slice(5)) applyExecutionEvent(scene, row);
@@ -234,12 +234,14 @@ test('war room shows only recorded facts, traces every number, opens by itself, 
     const still = await live(true);
     assert.equal(still.flew, false, 'reduced motion: rows appear without flights');
     // A pick on the canvas is the user's own action, like a click on any control:
-    // the auto-opened war room then stays when the run ends instead of handing back.
+    // the manually opened war room stays when the run ends instead of handing back.
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await open('board-chat', true); await room.locator('[data-war-close]').click();
+    await open('board-chat'); await room.locator('[data-war-close]').click();
     const picked = createExecutionScene({ runId: 'live-picked', chatId: 'board-chat', query: 'live', startedAt: at(0) });
     for (const row of events(5)) applyExecutionEvent(picked, row);
     await page.evaluate(scene => window.panel.receiveExecutionScene(scene), JSON.parse(JSON.stringify(picked)));
+    assert.equal(await room.isHidden(), true);
+    await page.locator('#execution-panel [data-execution-action="toggle"]').click();
     await page.waitForFunction(() => !document.querySelector('#execution-war-room').hidden && /files:/.test(document.querySelector('#execution-war-room .war-gl').dataset.regions || ''));
     const centre = await gl.evaluate(el => { const [x, y] = el.dataset.regions.split(';').find(row => row.startsWith('files:')).slice(6).split(',').map(Number), box = el.getBoundingClientRect(); return { x: box.left + x, y: box.top + y }; });
     await page.mouse.click(centre.x, centre.y);

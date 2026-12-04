@@ -66,7 +66,7 @@ window.meloReceive = value => {
   for(const [id,view] of Object.entries(value.views||{})) { try { localStorage.setItem(`melo-scene-view:${id}`,JSON.stringify(view)); } catch {} }
   restoring=false;
   // This is a full-screen workspace: keep the result visible until the user leaves.
-  syncExecutionPanel({chat: value.chat, still: value.still, autoCollapse:false, hostManaged:true});
+  syncExecutionPanel({chat: value.chat, still: value.still, hostManaged:true});
   historyPage(new URLSearchParams()).scenes.forEach(scene=>loadedSceneIDs.add(scene.runId));
   value.scenes.filter(scene=>scene.chatId===value.chat.id && (loadedSceneIDs.has(scene.runId) || scene.runId===value.runId || ['queued','running','waiting'].includes(scene.status))).forEach(scene=>{ loadedSceneIDs.add(scene.runId); receiveExecutionScene(scene); });
   const latest = value.runId || historyPage(new URLSearchParams()).scenes[0]?.runId;

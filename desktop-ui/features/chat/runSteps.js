@@ -1,6 +1,6 @@
 // What the running reply is doing right now, shown inside the chat (the side
 // panel keeps the full record). Same rules as RunProgress.steps on the phone:
-// only real scene steps, running ones always kept, finished ones trimmed.
+// only real scene steps, latest three roll through the chat.
 // Tool labels live in ../../executionText.js (one table for the steps, the
 // pills, the task space and the execution detail). Add a label there when
 // registering a tool the user sees.
@@ -19,7 +19,9 @@ export function stepState(status) {
 // id, and a stop stage's output is a reason code: printed as recorded, a
 // Chinese interface showed "Checking task delivery" and "REPEATED_TOOL_FAILURE"
 // (agent audit 2026-11-10). Without `text` the recorded values are used.
-export function sceneSteps(scene, limit = 6, text = {}) {
+export const CHAT_STEP_LIMIT = 3;
+
+export function sceneSteps(scene, limit = CHAT_STEP_LIMIT, text = {}) {
   if (!scene) return [];
   const steps = [];
   const stageTitle = stage => text.stageName?.(stage) || stage.name || stage.id;
@@ -37,10 +39,7 @@ export function sceneSteps(scene, limit = 6, text = {}) {
     steps.push({ id: `op:${op.id}`, title: toolTitle(op), detail, state: stepState(op.status), at: op.startedAt || op.finishedAt || op.at || '' });
   }
   const ordered = steps.every(step => step.at) ? [...steps].sort((a, b) => a.at.localeCompare(b.at)) : steps;
-  if (ordered.length <= limit) return ordered;
-  const running = new Set(ordered.filter(step => step.state === 'running').map(step => step.id));
-  const finished = new Set(ordered.filter(step => step.state !== 'running').slice(-Math.max(0, limit - running.size)).map(step => step.id));
-  return ordered.filter(step => running.has(step.id) || finished.has(step.id));
+  return ordered.slice(Math.max(0, ordered.length - limit));
 }
 
 export function renderRunSteps(steps, escapeHtml, translate = text => text) {

@@ -18,6 +18,7 @@ import { expandThreadWindow } from './threadWindow.js';
 import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
 import { consumeImageTask, restoreImageTask } from '../../imageControls.js';
+import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
 import { connectionAppearance } from './conversationPortrait.js';
 import { createTurnPresentation, receiveTurnPresentation } from './turnPresentation.js';
@@ -665,6 +666,7 @@ async function handleSendMessage(prepared = null) {
   let sendError = '';
   let sendSucceeded = false;
   const replyDelivery = createReplyDelivery();
+  let incomingDraft = '';
 
   // prepared.newChat: a voice call started without a chat; like a typed first message, it creates one.
   let chatId = prepared?.chatId || (fromOverview || prepared?.newChat ? null : getBootstrap()?.settings?.selectedChatId || null);
@@ -747,6 +749,7 @@ async function handleSendMessage(prepared = null) {
       },
       signal: chatState.sendAbortController.signal,
       onEvent: message => {
+        if (message.event === 'delta' && replyDelivery.finalReceived) return;
         callObserver?.onEvent(message.event, message.payload);
         if (message.event === 'execution_scene') { receiveExecutionScene(message.payload?.scene); patchLiveRunSteps(message.payload?.scene?.chatId); }
         const previousPhase = chatState.activeTurn?.phase;
@@ -755,7 +758,11 @@ async function handleSendMessage(prepared = null) {
         if (message.event === 'reasoning_effort' && chatState.activeTurn?.requestId === turnRequestId && chatState.activeTurn.tier) {
           chatState.lastPortrait = { key: portraitConnection.key, tier: chatState.activeTurn.tier, chatId };
         }
-        if (previousPhase !== chatState.activeTurn?.phase || previousTier !== chatState.activeTurn?.tier) render();
+        const phaseChanged = previousPhase !== chatState.activeTurn?.phase;
+        if (phaseChanged && chatState.activeTurn?.phase === 'checking') incomingDraft = '';
+        // Paint text and its new status together; the first token used to rebuild the chat twice.
+        const paintsText = message.event === 'delta' || (message.event === 'reply_text' && message.payload?.final === true && typeof message.payload.text === 'string');
+        if ((phaseChanged || previousTier !== chatState.activeTurn?.tier) && !paintsText) render();
         const delivery = receiveReplyDelivery(replyDelivery, message.event, message.payload);
         if (delivery.speechDelta && !callObserver) _streamTtsPushChunk(delivery.speechDelta);
         if (typeof delivery.finalSpeechText === 'string' && _isTtsActive() && !callObserver) {
@@ -763,23 +770,20 @@ async function handleSendMessage(prepared = null) {
         }
         if (message.event === 'delta') {
           chatState.streamingChatId = chatId;
-          // payload.delta is always the incremental text; payload.text is the accumulated total.
-          // Use payload.delta directly for TTS — the derived `delta` below can be null when
-          // both fields are present (which all streaming paths do), causing TTS to never fire.
-          const payloadDelta = String(message.payload?.delta || '');
-          const delta = typeof message.payload?.text === 'string'
-            ? null // full-text replace for display accumulation
-            : payloadDelta;
-          chatState.streamingAssistantText =
-            typeof message.payload?.text === 'string'
-              ? message.payload.text
-              : `${chatState.streamingAssistantText}${delta}`;
+          incomingDraft = typeof message.payload?.text === 'string' ? message.payload.text : incomingDraft + (message.payload?.delta || '');
+          const visible = streamingDisplayText(incomingDraft);
+          // Keep the readable snapshot until the replacement catches up; a shorter final wins below.
+          if (visible.length < chatState.streamingAssistantText.length || visible === chatState.streamingAssistantText) {
+            if (phaseChanged) render();
+            return;
+          }
+          chatState.streamingAssistantText = visible;
           // Fast path: during a pure-delta stream frame, patch ONLY the
           // streaming bubble instead of doing a full `app.innerHTML = ...`
           // rebuild. Falls back to render() the first time through (DOM
           // shell doesn't exist yet) or when the bubble node can't be
           // found. This is what kills the 闪屏 the user reported.
-          if (!renderStreamingFast()) render();
+          if (phaseChanged || !renderStreamingFast()) render();
         } else if (message.event === 'tool_permission') {
           // Tool permission request: show dialog. Two payload shapes:
           //   tool-runner  → { requestId, toolId, args }
@@ -840,12 +844,12 @@ async function handleSendMessage(prepared = null) {
             render();
           }
         } else if (message.event === 'reply_text') {
-          // Speech is handled by replyDelivery only after the finalized event.
+          if (message.payload?.final === true && typeof message.payload.text === 'string') {
+            chatState.streamingAssistantText = streamingDisplayText(message.payload.text);
+            if (phaseChanged || !renderStreamingFast()) render();
+          }
         } else if (message.event === 'tool_calls_start') {
-          // Tools about to execute — strip <tool_call> XML from the streaming display
-          chatState.streamingAssistantText = chatState.streamingAssistantText
-            .replace(/<tool_call>[\s\S]*$/, '')
-            .trim();
+          incomingDraft = '';
           // Discard intermediate TTS text ("我正在搜索...")
           if (!callObserver) _streamTtsOnToolCall();
           // Mark as running
