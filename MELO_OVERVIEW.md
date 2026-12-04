@@ -4,6 +4,7 @@
 
 ## 1. 先看这里
 
+- 用户于 2026-12-04 要求每次覆盖安装前单独确认设备和本次版本。日常改动先交预览；之前对其他版本的许可不沿用。
 - Mac 工作仓库：`/Users/mortred/Desktop/melo/Melo Desktop Project`；Android Integration 的 WSL 工作仓库：`/home/zhouy/workplace/Melo`。Codex 的独立任务目录不一定是实际 Git checkout，接手必须核对 `git rev-parse --show-toplevel`。
 - 本文保存当前事实、功能索引、架构边界、跨线程登记和最新交接；`PROGRESS.md` 保存意图时间线；专项文档保存详细证据；Git 保存代码历史；`architecture/modules.json` 是生成的功能地图。`codex.md` 是自动生成快照，不手改。
 - 接手顺序：`MELO_DEVELOPMENT_STANDARD.md` → 本文 → `git status --short` → `npm run scope -- <改动文件>`（只报告受影响功能、另一端与选组）→ 本次模块的实际 diff / 源码与证据。正常工作不用完整回读线程。
@@ -142,6 +143,18 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-05 — melo ui · 《回廊》开场与手机静音模式
+
+开场使用 20 秒《回廊》近音钢琴和独立的定稿英文人声。桌面由喇叭开启，iPhone 专用开场使用环境音，随系统响铃／静音，可点按关闭。钢琴在台词下方降低音量，慢启动时只循环音乐，跳过或退至后台会停止。播放器在 `desktop-ui/opening/`，等待与原生入口在 `desktop-ui/openingHost.js` 和 `ios/Melo/WorkspaceOpening.swift`。隔离浏览器已跨越两个循环点，iPhone 模拟器已验收自动开启与关闭。横屏成片已导出到“文稿/New project/Melo UI 4.0 预览/开场英文语音”。用户已授权本次 Mac、iPhone 63 版原位更新与主线推送。发布证据见本次工作副本的 `.tmp/piano-opening/` 与主工作树的 `.tmp/piano-opening-20261205/`。
+
+### 2026-12-04 — melo ui · 静音标识与英文开场播报预览
+
+独立工作副本 `codex/opening-voice-preview-20261204` 的 `desktop-ui/opening/` 已实现默认静音的斜杠喇叭。用户点按后按扫描、标题显现两处读出英文，再点或跳过即静音。两句台词为 “Opening workspace” 和 “Welcome to Melo Harness”。已在原参考视频第二段中定位英文机器播报，在本机生成新台词，成品为约 128 KiB AAC。桌面浏览器、390px 触控预览、离线重播、拒播回退与语音识别已核实。11 项针对开场的测试通过。成片与可点按预览位于本机“文稿/New project/Melo UI 4.0 预览/开场英文语音”；此轮未合入产品 master 或覆盖设备。此次桌面安装已停止，之前获准的 iPhone 人物 62 版已首启并完成数据核对。
+
+本轮加强了英文女声的金属音色，两句台词和播放时间点沿用原预览。Ultra 旧出图脚本的横剑源已移除；正面竖剑原图与 Mac 源码及 iPhone 62 的打包资源逐字节一致。新版试听和三态并排图在上述预览目录，验收见声音工作副本的 `.tmp/opening-audio/revision/`。
+
+用户已定稿当前轻机械英文女声。两条独立的 48 kHz、24 位立体声 WAV 存放在上述预览目录的 `替换配乐分轨/`，两句人声从 0.45 秒、5.10 秒开始。两轨相加与编码前混音的最大采样差小于 0.00000024，重建原混音后的 AAC 解码校验一致。分轨回执见工作副本 `.tmp/opening-audio/checked-stems-7whs9nyu/receipt.json`。当前预览继续使用已确认的混音，默认静音，点喇叭开启。等用户提供 20 至 30 秒的 MP3 后再接配乐循环，人声只播一遍。本次仅交付分轨。
 
 ### 2026-12-04 — melo ui · 输入、思考和阅读时的人物
 
