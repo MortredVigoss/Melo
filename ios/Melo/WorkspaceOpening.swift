@@ -123,8 +123,18 @@ private final class ShoulderStars {
     private let clearance = CALayer()
     private let epoch = CACurrentMediaTime()
     private let phases: [Double] = [2, 8, 14]
-    private let spins: [Double] = [8.5, -11, 9.7]
-    private static let textures = ["star-ice", "star-fire", "star-storm"].map { OpeningArtwork.image($0, pixels: 208) }
+    private let spins: [Double] = [6.4, -7.2, 6.9]
+    private static let atlas = OpeningArtwork.image("star-volume", pixels: 1728)
+    private static let palettes: [[UInt32]] = [
+        [0xe0f0f2,0x8db9c5,0x487887,0x588593],
+        [0xffe7c4,0xd8a66d,0x935531,0xa16d45],
+        [0xeee4f8,0xb2a1ca,0x74608d,0x807194],
+    ]
+    private static let frames = (0...72).map { index -> NSValue in
+        let tile = index % 72
+        return NSValue(cgRect: CGRect(x: CGFloat(tile % 12) / 12, y: CGFloat(tile / 12) / 6,
+                                      width: 1.0 / 12.0, height: 1.0 / 6.0))
+    }
     private static let clearanceTexture = OpeningArtwork.image("star-clearance", pixels: 700)
     private var lastSize = CGSize.zero
     private var wasMoving = false
@@ -133,10 +143,20 @@ private final class ShoulderStars {
         clearance.contents = Self.clearanceTexture
         rear.mask = clearance
         for group in [rear, front] {
-            for texture in Self.textures {
+            for palette in Self.palettes {
                 let sprite = CALayer()
-                let dust = CALayer()
-                dust.contents = texture
+                let dust = CAGradientLayer()
+                dust.type = .radial
+                dust.startPoint = CGPoint(x: 0.30, y: 0.26)
+                dust.endPoint = CGPoint(x: 1, y: 1)
+                dust.locations = [0, 0.44, 0.82, 1]
+                dust.colors = palette.map {
+                    UIColor(red: CGFloat(($0 >> 16) & 255) / 255, green: CGFloat(($0 >> 8) & 255) / 255,
+                            blue: CGFloat($0 & 255) / 255, alpha: 1).cgColor
+                }
+                let volume = CALayer()
+                volume.contents = Self.atlas
+                dust.mask = volume
                 sprite.addSublayer(dust)
                 group.addSublayer(sprite)
             }
@@ -151,30 +171,33 @@ private final class ShoulderStars {
         CATransaction.setDisableActions(true)
         let frame = CGRect(origin: .zero, size: size)
         clearance.frame = frame
-        let side = min(72, max(32, size.width * 0.14))
+        let side = min(82, max(38, size.width * 0.155))
         for group in [rear, front] {
             group.frame = frame
             let isFront = group === front
             for (index, sprite) in (group.sublayers ?? []).enumerated() {
                 sprite.removeAnimation(forKey: "orbit")
                 sprite.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-                guard let dust = sprite.sublayers?.first else { continue }
+                guard let dust = sprite.sublayers?.first, let volume = dust.mask else { continue }
                 dust.bounds = sprite.bounds
                 dust.position = CGPoint(x: side / 2, y: side / 2)
-                dust.removeAnimation(forKey: "swirl")
+                volume.frame = dust.bounds
+                volume.contentsRect = Self.frames[index * 24].cgRectValue
+                volume.removeAnimation(forKey: "turn")
                 let phase = phases[index] / 18
                 let initial = pose(phase, size: size, front: isFront)
                 sprite.position = initial.point
                 sprite.transform = CATransform3DMakeScale(initial.scale, initial.scale, 1)
                 sprite.opacity = Float(initial.opacity)
                 guard moving else { continue }
-                let swirl = CABasicAnimation(keyPath: "transform.rotation.z")
-                swirl.fromValue = 0
-                swirl.toValue = spins[index] < 0 ? -2 * Double.pi : 2 * Double.pi
-                swirl.duration = abs(spins[index])
-                swirl.beginTime = dust.convertTime(epoch, from: nil)
-                swirl.repeatCount = .infinity
-                dust.add(swirl, forKey: "swirl")
+                let turn = CAKeyframeAnimation(keyPath: "contentsRect")
+                turn.values = spins[index] < 0 ? Array(Self.frames.reversed()) : Self.frames
+                turn.keyTimes = (0...72).map { NSNumber(value: Double($0) / 72) }
+                turn.calculationMode = .discrete
+                turn.duration = abs(spins[index])
+                turn.beginTime = volume.convertTime(epoch, from: nil) - abs(spins[index]) * Double(index) / 3
+                turn.repeatCount = .infinity
+                volume.add(turn, forKey: "turn")
                 let samples = (0...32).map { pose(Double($0) / 32, size: size, front: isFront) }
                 let position = CAKeyframeAnimation(keyPath: "position")
                 position.values = samples.map { NSValue(cgPoint: $0.point) }
