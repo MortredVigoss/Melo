@@ -8,6 +8,23 @@ final class ConnectionSaveTests: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
+    func testOpeningHandsOffToAnEditableConversation() {
+        app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-topics", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let skip = app.webViews.buttons["跳过"]
+        let acknowledge = app.alerts.buttons["知道了"]
+        // A storage advisory takes precedence over the opening on a clean simulator.
+        if acknowledge.waitForExistence(timeout: 1) { acknowledge.tap() }
+        if skip.waitForExistence(timeout: 3) { skip.tap() }
+        if acknowledge.exists { acknowledge.tap() }
+        let field = app.descendants(matching: .any).matching(identifier: "chat.composer").firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 12))
+        capture("Conversation portrait")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 4))
+        capture("Conversation with keyboard")
+    }
+
     private func saveConnection() {
         let save = app.buttons["connection.save"]
         let form = app.scrollViews.containing(.button, identifier: "connection.save").firstMatch

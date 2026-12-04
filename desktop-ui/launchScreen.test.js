@@ -81,3 +81,51 @@ test('standalone startup uses system language and can adopt saved interface lang
  f.w.MeloLaunch.setLanguage('ja');assert.match(f.page.textContent,/会話と設定/);
  f.w.MeloLaunch.dismiss();f.w.MeloLaunch.setLanguage('es');assert.equal(f.w.document.querySelector('.melo-launch'),null);f.dom.window.close();
 });
+
+const openingHost = await readFile(new URL('./openingHost.js', import.meta.url), 'utf8');
+
+function openingFixture({ native = true, reduced = false, preview = false } = {}) {
+  const dom = new JSDOM('<html lang="en"><body><div id="app"></div></body></html>', {
+    url: 'http://localhost/' + (preview ? '?opening=1' : ''), runScripts: 'outside-only', pretendToBeVisual: true,
+  });
+  const w = dom.window;
+  if (native) w.webkit = {messageHandlers: {meloVoice: {}}};
+  w.matchMedia = () => ({matches: reduced});
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function () { this.open = false; };
+  w.eval(openingHost);
+  return {dom, w, dialog: () => w.document.querySelector('.melo-opening-host')};
+}
+
+test('the opening runs once per app window and immediately reveals recovery', () => {
+  const f = openingFixture();
+  try {
+    assert.ok(f.dialog().open);
+    f.w.dispatchEvent(new f.w.Event('melo-launch-error'));
+    assert.equal(f.dialog(), null);
+    f.w.eval(openingHost);
+    assert.equal(f.dialog(), null);
+  } finally { f.dom.window.close(); }
+});
+
+test('opening respects reduced motion, ordinary workspace links and explicit browser previews', () => {
+  for (const [options, shown] of [[{reduced:true},false],[{native:false},false],[{native:false,preview:true},true]]) {
+    const f = openingFixture(options);
+    try { assert.equal(Boolean(f.dialog()), shown); } finally { f.dom.window.close(); }
+  }
+});
+
+test('only the local opening frame can end the presentation', () => {
+  const f = openingFixture();
+  try {
+    const frame = f.dialog().querySelector('iframe').contentWindow;
+    const end = (origin, source) => f.w.dispatchEvent(new f.w.MessageEvent('message', {
+      origin, source, data: {type:'melo-opening-end',fade:false},
+    }));
+    end('https://example.invalid', frame);
+    end('http://localhost', f.w);
+    assert.ok(f.dialog().open);
+    end('http://localhost', frame);
+    assert.equal(f.dialog(), null);
+  } finally { f.dom.window.close(); }
+});

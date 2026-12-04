@@ -24,7 +24,7 @@
       "tooling"
     ],
     "graph": {
-      "modules": 671,
+      "modules": 673,
       "edges": 2228,
       "roots": [
         "src",
@@ -3707,7 +3707,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 35,
+        "desktop-ui": 37,
         "src": 2
       },
       "entryModules": [
@@ -3897,6 +3897,11 @@
         "desktop-ui/neuralScene.js",
         "desktop-ui/neuralScene3D.js",
         "desktop-ui/neuralShell.js",
+        "desktop-ui/opening/figure.css",
+        "desktop-ui/opening/index.html",
+        "desktop-ui/opening/player.js",
+        "desktop-ui/opening/scene.css",
+        "desktop-ui/openingHost.js",
         "desktop-ui/runtimePanel.js",
         "desktop-ui/searchPage.js",
         "desktop-ui/searchSettings.js",
@@ -4078,7 +4083,8 @@
           "ios/Melo/ModelStream.swift",
           "ios/Melo/Models.swift",
           "ios/Melo/NeuralField.swift",
-          "ios/Melo/NeuralWebView.swift"
+          "ios/Melo/NeuralWebView.swift",
+          "ios/Melo/WorkspaceOpening.swift"
         ],
         "counterparts": []
       },

@@ -18,9 +18,35 @@ import SwiftUI
         return ChatStore()
     }()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var opening = true
+    @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @AppStorage("melo.reduceMotion") private var workspaceReducedMotion = false
+
+    private var showsOpening: Bool {
+        opening && !reducedMotion && !workspaceReducedMotion && store.error == nil
+                && store.pendingDeviceAction == nil && store.pendingCapabilityRequest == nil
+    }
+    private func closeOpening(_ fade: Bool) {
+        withAnimation(fade ? .easeOut(duration: 0.45) : nil) { opening = false }
+    }
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(store).environmentObject(store.account).preferredColorScheme(.dark)
+            ContentView()
+                .accessibilityHidden(showsOpening)
+                .overlay {
+                    if showsOpening {
+                        ZStack {
+                            Color(red: 0.031, green: 0.031, blue: 0.027)
+                            WorkspaceOpening(language: InterfaceLanguage.resolve(interfaceLanguage).rawValue, finish: closeOpening)
+                        }.ignoresSafeArea().transition(.opacity)
+                         .task {
+                            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                            closeOpening(false)
+                         }
+                    }
+                }
+                .onChange(of: showsOpening, initial: true) { _, shown in if !shown { opening = false } }
+                .environmentObject(store).environmentObject(store.account).preferredColorScheme(.dark)
                 .environment(\.dynamicTypeSize,effectiveTextSize)
                 .environment(\.locale, Locale(identifier: InterfaceLanguage.resolve(interfaceLanguage).localeID))
                 .tint(meloAccent).foregroundStyle(MeloTheme.text)
@@ -62,7 +88,7 @@ import SwiftUI
                     RuntimeDiagnostics.journal.record(phase == .background ? "background" : phase == .active ? "active" : "inactive", requestActive: store.anySending)
                     store.account.setApplicationActive(phase == .active)
                     if phase == .inactive { store.leavingForeground() }
-                    if phase == .background { store.enteredBackground() }
+                    if phase == .background { closeOpening(false); store.enteredBackground() }
                     if phase == .active {
                         store.becameActive()
                         // Keep account authorization and its settings view stable on return.

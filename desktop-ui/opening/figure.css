@@ -1,0 +1,81 @@
+/* The same transparent artboard and pivots are used by the native phone layers. */
+.melo-figure { position:relative; aspect-ratio:204 / 129; pointer-events:none; }
+.melo-figure .figure-layer { position:absolute; inset:0; background:50% 50% / contain no-repeat; }
+.melo-figure .figure-body { background-image:url("portrait.webp"); }
+.melo-figure .figure-left { background-image:url("hair-left.webp"); transform-origin:37.2% 34.1%; }
+.melo-figure .figure-right { background-image:url("hair-right.webp"); transform-origin:62.8% 35.6%; }
+.melo-figure .figure-rim { background-image:url("rim.webp"); }
+@keyframes melo-left-lock {
+  0%,100% {transform:rotate(0deg)} 31% {transform:rotate(1.6deg)} 72% {transform:rotate(-.85deg)}
+}
+@keyframes melo-right-lock {
+  0%,100% {transform:rotate(0deg)} 38% {transform:rotate(-1.3deg)} 78% {transform:rotate(1deg)}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .melo-figure .figure-left { animation:melo-left-lock 5.8s ease-in-out infinite; }
+  .melo-figure .figure-right { animation:melo-right-lock 7.1s ease-in-out infinite; }
+}
+
+/* The small sprites travel on a projected, tilted ellipse around the shoulders.
+   The rear pass uses the stationary portrait's inverse alpha for silhouette occlusion. */
+.melo-figure .star-orbit {
+  position:absolute; inset:0; container-type:size; pointer-events:none;
+  --front:1; --rear:0; --crossing:.5;
+}
+.melo-figure .star-orbit.behind {
+  mask: url("star-clearance.webp") center / 100% 100% no-repeat;
+  --front:0; --rear:.72; --crossing:.36;
+}
+.star-orbit > i {
+  position:absolute; left:50%; top:50%; width:clamp(32px,14cqw,72px); aspect-ratio:1;
+  translate:-50% -50%;
+  animation:melo-star-orbit 18s linear infinite;
+}
+.star-orbit .star-ice { --dust:url("star-ice.webp"); --spin:8.5s; animation-delay:-2s; }
+.star-orbit .star-fire { --dust:url("star-fire.webp"); --spin:11s; animation-delay:-8s; }
+.star-orbit .star-storm { --dust:url("star-storm.webp"); --spin:9.7s; animation-delay:-14s; }
+.star-orbit > i::before {
+  content:""; position:absolute; inset:0; background:var(--dust) center / contain no-repeat;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .star-orbit > i::before { animation:melo-star-spin var(--spin) linear infinite; }
+  .star-orbit .star-fire::before { animation-direction:reverse; }
+}
+@keyframes melo-star-spin { to {transform:rotate(1turn)} }
+@media (prefers-reduced-motion:reduce) {
+  .star-orbit > i { animation-play-state:paused; }
+}
+@keyframes melo-star-orbit {
+  0%,100% { transform:translate(42cqw,8cqh) scale(0.91); opacity:var(--crossing); }
+  3.125% { transform:translate(41.193cqw,10.143cqh) scale(0.947); opacity:var(--front); }
+  6.25% { transform:translate(38.803cqw,12.588cqh) scale(0.983); opacity:var(--front); }
+  9.375% { transform:translate(34.922cqw,15.241cqh) scale(1.016); opacity:var(--front); }
+  12.5% { transform:translate(29.698cqw,18cqh) scale(1.044); opacity:var(--front); }
+  15.625% { transform:translate(23.334cqw,20.759cqh) scale(1.068); opacity:var(--front); }
+  18.75% { transform:translate(16.073cqw,23.412cqh) scale(1.086); opacity:var(--front); }
+  21.875% { transform:translate(8.194cqw,25.857cqh) scale(1.096); opacity:var(--front); }
+  25% { transform:translate(0cqw,28cqh) scale(1.1); opacity:var(--front); }
+  28.125% { transform:translate(-8.194cqw,29.759cqh) scale(1.096); opacity:var(--front); }
+  31.25% { transform:translate(-16.073cqw,31.066cqh) scale(1.086); opacity:var(--front); }
+  34.375% { transform:translate(-23.334cqw,31.87cqh) scale(1.068); opacity:var(--front); }
+  37.5% { transform:translate(-29.698cqw,32.142cqh) scale(1.044); opacity:var(--front); }
+  40.625% { transform:translate(-34.922cqw,31.87cqh) scale(1.016); opacity:var(--front); }
+  43.75% { transform:translate(-38.803cqw,31.066cqh) scale(0.983); opacity:var(--front); }
+  46.875% { transform:translate(-41.193cqw,29.759cqh) scale(0.947); opacity:var(--front); }
+  50% { transform:translate(-42cqw,28cqh) scale(0.91); opacity:var(--crossing); }
+  53.125% { transform:translate(-41.193cqw,25.857cqh) scale(0.873); opacity:var(--rear); }
+  56.25% { transform:translate(-38.803cqw,23.412cqh) scale(0.837); opacity:var(--rear); }
+  59.375% { transform:translate(-34.922cqw,20.759cqh) scale(0.804); opacity:var(--rear); }
+  62.5% { transform:translate(-29.698cqw,18cqh) scale(0.776); opacity:var(--rear); }
+  65.625% { transform:translate(-23.334cqw,15.241cqh) scale(0.752); opacity:var(--rear); }
+  68.75% { transform:translate(-16.073cqw,12.588cqh) scale(0.734); opacity:var(--rear); }
+  71.875% { transform:translate(-8.194cqw,10.143cqh) scale(0.724); opacity:var(--rear); }
+  75% { transform:translate(0cqw,8cqh) scale(0.72); opacity:var(--rear); }
+  78.125% { transform:translate(8.194cqw,6.241cqh) scale(0.724); opacity:var(--rear); }
+  81.25% { transform:translate(16.073cqw,4.934cqh) scale(0.734); opacity:var(--rear); }
+  84.375% { transform:translate(23.334cqw,4.13cqh) scale(0.752); opacity:var(--rear); }
+  87.5% { transform:translate(29.698cqw,3.858cqh) scale(0.776); opacity:var(--rear); }
+  90.625% { transform:translate(34.922cqw,4.13cqh) scale(0.804); opacity:var(--rear); }
+  93.75% { transform:translate(38.803cqw,4.934cqh) scale(0.837); opacity:var(--rear); }
+  96.875% { transform:translate(41.193cqw,6.241cqh) scale(0.873); opacity:var(--rear); }
+}

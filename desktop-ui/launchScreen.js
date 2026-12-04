@@ -46,6 +46,7 @@
     if (!root?.isConnected) mount();
     const phase = phases[state.phase] ? state.phase : 'workspace';
     root.dataset.phase = phase;
+    if (phase === 'error') window.dispatchEvent(new Event('melo-launch-error'));
     root.setAttribute('aria-busy', phase === 'error' ? 'false' : 'true');
     root.querySelector('[data-launch-status]').textContent = launchText(phases[phase][0]);
     root.querySelector('[data-launch-caption]').textContent = launchText(phases[phase][1]);

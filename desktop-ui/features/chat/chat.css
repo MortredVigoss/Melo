@@ -1081,3 +1081,23 @@
 .tool-command-output:empty { display: none; }
 .tool-command-stop { font: inherit; color: inherit; cursor: pointer; }
 .tool-command-stop:disabled { opacity: .6; cursor: default; }
+
+/* Art is anchored to the real composer row. Its silhouette never contributes to grid size. */
+:is(.chat-thread,.neural-chat-home) { position:relative; isolation:isolate; }
+:is(.chat-thread,.neural-chat-home) > .conversation-figure {
+  position:absolute; z-index:-1; right:2%; bottom:0; width:min(52%,66vh,490px);
+  pointer-events:none;
+}
+.chat-thread > .conversation-figure {
+  grid-column:1; grid-row:-2 / -1; bottom:calc(100% - 20px);
+}
+.conversation-figure .figure-body {opacity:.46}
+.conversation-figure :is(.figure-left,.figure-right) {opacity:.51}
+.conversation-figure .figure-rim {opacity:.58}
+.chat-thread:focus-within .conversation-figure,.neural-chat-home:focus-within .conversation-figure {opacity:.87}
+@media (max-height:700px) {
+  .chat-thread > .conversation-figure {width:min(49%,53vh,360px)}
+}
+@media (prefers-contrast:more) {
+  .conversation-figure { opacity:.5; }
+}

@@ -1,0 +1,248 @@
+import SwiftUI
+import WebKit
+import ImageIO
+
+/// Local artwork, reused by the launch scene and the conversation background.
+enum OpeningArtwork {
+    static let directory = Bundle.main.resourceURL?.appendingPathComponent("opening", isDirectory: true)
+    private static let cache: NSCache<NSString, CGImage> = {
+        let images = NSCache<NSString, CGImage>()
+        images.totalCostLimit = 24 * 1024 * 1024
+        return images
+    }()
+    static func image(_ name: String, pixels: Int) -> CGImage? {
+        let key = "\(name)-\(pixels)" as NSString
+        if let existing = cache.object(forKey: key) { return existing }
+        guard let url = directory?.appendingPathComponent(name + ".webp"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                      kCGImageSourceThumbnailMaxPixelSize: pixels,
+                                      kCGImageSourceShouldCacheImmediately: true]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        cache.setObject(image, forKey: key, cost: image.height * image.bytesPerRow)
+        return image
+    }
+}
+
+struct ConversationPortrait: View {
+    let composing: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage("melo.reduceMotion") private var workspaceReduceMotion = false
+
+    var body: some View {
+        GeometryReader { space in
+            if space.size.height > 90 {
+                let width = min(space.size.height * 0.90 * 204 / 129, space.size.width * 0.92, 370)
+                PortraitLayers(moving: scenePhase == .active && !reduceMotion && !workspaceReduceMotion)
+                    .frame(width: width, height: width * 129 / 204)
+                    .opacity(reduceTransparency ? 0.5 : composing ? 0.87 : 1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 5)
+            }
+        }
+        .accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+private struct PortraitLayers: UIViewRepresentable {
+    let moving: Bool
+    func makeUIView(context: Context) -> PortraitView { PortraitView() }
+    func updateUIView(_ view: PortraitView, context: Context) { view.setMoving(moving) }
+    static func dismantleUIView(_ view: PortraitView, coordinator: ()) { view.setMoving(false) }
+}
+
+private final class PortraitView: UIView {
+    private let left = CALayer(), right = CALayer(), bodyLayer = CALayer(), rim = CALayer()
+    private let stars = ShoulderStars()
+    private var wantsMotion = false
+    // Share decoded textures across chat switches.
+    private var decodedPixels = 0
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        left.anchorPoint = CGPoint(x: 0.372, y: 0.341)
+        right.anchorPoint = CGPoint(x: 0.628, y: 0.356)
+        layer.addSublayer(stars.rear)
+        for plane in [left,right,bodyLayer,rim] {
+            plane.contentsGravity = .resizeAspect
+            layer.addSublayer(plane)
+        }
+        layer.addSublayer(stars.front)
+        left.opacity = 0.51; right.opacity = 0.51; bodyLayer.opacity = 0.46; rim.opacity = 0.58
+    }
+    required init?(coder: NSCoder) { return nil }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let displayScale = max(1, traitCollection.displayScale)
+        let pixels = min(1632, max(384, Int(ceil(bounds.width * displayScale / 128)) * 128))
+        if bounds.width > 0, pixels != decodedPixels {
+            for (plane, name) in zip([left,right,bodyLayer,rim], ["hair-left","hair-right","portrait","rim"]) {
+                plane.contentsScale = displayScale
+                plane.contents = OpeningArtwork.image(name, pixels: pixels)
+            }
+            decodedPixels = pixels
+        }
+        for plane in [left,right,bodyLayer,rim] {
+            plane.bounds = CGRect(origin: .zero, size: bounds.size)
+            plane.position = CGPoint(x: bounds.width * plane.anchorPoint.x, y: bounds.height * plane.anchorPoint.y)
+        }
+        CATransaction.commit()
+        stars.update(size: bounds.size, moving: wantsMotion && window != nil)
+    }
+    override func didMoveToWindow() { super.didMoveToWindow(); syncMotion() }
+    func setMoving(_ moving: Bool) { wantsMotion = moving; syncMotion() }
+    private func syncMotion() {
+        stars.update(size: bounds.size, moving: wantsMotion && window != nil)
+        guard wantsMotion && window != nil else {
+            left.removeAnimation(forKey: "sway"); right.removeAnimation(forKey: "sway"); return
+        }
+        guard left.animation(forKey: "sway") == nil else { return }
+        sway(left, degrees: [0,1.6,-0.85,0], times: [0,0.31,0.72,1], duration: 5.8)
+        sway(right, degrees: [0,-1.3,1,0], times: [0,0.38,0.78,1], duration: 7.1)
+    }
+    private func sway(_ layer: CALayer, degrees: [Double], times: [NSNumber], duration: Double) {
+        let motion = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+        motion.values = degrees.map { $0 * .pi / 180 }
+        motion.keyTimes = times
+        motion.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
+        motion.duration = duration
+        motion.repeatCount = .infinity
+        layer.add(motion, forKey: "sway")
+    }
+}
+
+/// Match the web portrait's 18-second projected orbit. The rear layer is cut
+/// out using the body's alpha, even when the portrait itself is translucent.
+private final class ShoulderStars {
+    let rear = CALayer()
+    let front = CALayer()
+    private let clearance = CALayer()
+    private let epoch = CACurrentMediaTime()
+    private let phases: [Double] = [2, 8, 14]
+    private let spins: [Double] = [8.5, -11, 9.7]
+    private static let textures = ["star-ice", "star-fire", "star-storm"].map { OpeningArtwork.image($0, pixels: 208) }
+    private static let clearanceTexture = OpeningArtwork.image("star-clearance", pixels: 700)
+    private var lastSize = CGSize.zero
+    private var wasMoving = false
+
+    init() {
+        clearance.contents = Self.clearanceTexture
+        rear.mask = clearance
+        for group in [rear, front] {
+            for texture in Self.textures {
+                let sprite = CALayer()
+                let dust = CALayer()
+                dust.contents = texture
+                sprite.addSublayer(dust)
+                group.addSublayer(sprite)
+            }
+        }
+    }
+
+    func update(size: CGSize, moving: Bool) {
+        guard size.width > 0, size.height > 0, size != lastSize || moving != wasMoving else { return }
+        lastSize = size
+        wasMoving = moving
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let frame = CGRect(origin: .zero, size: size)
+        clearance.frame = frame
+        let side = min(72, max(32, size.width * 0.14))
+        for group in [rear, front] {
+            group.frame = frame
+            let isFront = group === front
+            for (index, sprite) in (group.sublayers ?? []).enumerated() {
+                sprite.removeAnimation(forKey: "orbit")
+                sprite.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+                guard let dust = sprite.sublayers?.first else { continue }
+                dust.bounds = sprite.bounds
+                dust.position = CGPoint(x: side / 2, y: side / 2)
+                dust.removeAnimation(forKey: "swirl")
+                let phase = phases[index] / 18
+                let initial = pose(phase, size: size, front: isFront)
+                sprite.position = initial.point
+                sprite.transform = CATransform3DMakeScale(initial.scale, initial.scale, 1)
+                sprite.opacity = Float(initial.opacity)
+                guard moving else { continue }
+                let swirl = CABasicAnimation(keyPath: "transform.rotation.z")
+                swirl.fromValue = 0
+                swirl.toValue = spins[index] < 0 ? -2 * Double.pi : 2 * Double.pi
+                swirl.duration = abs(spins[index])
+                swirl.beginTime = dust.convertTime(epoch, from: nil)
+                swirl.repeatCount = .infinity
+                dust.add(swirl, forKey: "swirl")
+                let samples = (0...32).map { pose(Double($0) / 32, size: size, front: isFront) }
+                let position = CAKeyframeAnimation(keyPath: "position")
+                position.values = samples.map { NSValue(cgPoint: $0.point) }
+                let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+                scale.values = samples.map { $0.scale }
+                let opacity = CAKeyframeAnimation(keyPath: "opacity")
+                opacity.values = samples.map { $0.opacity }
+                let orbit = CAAnimationGroup()
+                for animation in [position, scale, opacity] { animation.duration = 18 }
+                orbit.animations = [position, scale, opacity]
+                orbit.duration = 18
+                orbit.beginTime = sprite.convertTime(epoch, from: nil) - phases[index]
+                orbit.repeatCount = .infinity
+                sprite.add(orbit, forKey: "orbit")
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func pose(_ phase: Double, size: CGSize, front: Bool) -> (point: CGPoint, scale: CGFloat, opacity: Double) {
+        let angle = 2 * Double.pi * phase
+        let x = cos(angle), z = sin(angle)
+        let point = CGPoint(x: size.width * (0.5 + 0.42 * x),
+                            y: size.height * (0.68 + 0.10 * z - 0.10 * x))
+        let frontFraction = min(1, max(0, 0.5 + z / 0.30))
+        let opacity = front ? frontFraction : (1 - frontFraction) * 0.72
+        return (point, 0.91 + 0.19 * z, opacity)
+    }
+}
+
+struct WorkspaceOpening: UIViewRepresentable {
+    let language: String
+    let finish: (Bool) -> Void
+
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+        let finish: (Bool) -> Void
+        init(finish: @escaping (Bool) -> Void) { self.finish = finish }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let command = message.body as? String,
+                  command == "arrive" || command == "dismiss" else { return }
+            finish(command == "arrive")
+        }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(false) }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(false) }
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { finish(false) }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(finish: finish) }
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(context.coordinator, name: "meloOpening")
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.scrollView.isScrollEnabled = false
+        guard let directory = OpeningArtwork.directory,
+              var page = URLComponents(url: directory.appendingPathComponent("index.html"), resolvingAgainstBaseURL: false)
+        else { DispatchQueue.main.async { finish(false) }; return view }
+        page.fragment = language
+        if let url = page.url { view.loadFileURL(url, allowingReadAccessTo: directory) }
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        view.navigationDelegate = nil
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "meloOpening")
+        view.stopLoading()
+    }
+}
