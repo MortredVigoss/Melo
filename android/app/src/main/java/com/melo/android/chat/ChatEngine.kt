@@ -88,14 +88,13 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                 val receipt = (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.invoke(
                                     args.text("goal"), research, ChatDeviceContext(chat, connection, key, instructions + researchInstructions, run.id, currentCoroutineContext()[com.melo.android.core.SharedRunBudget.Scope]?.budget, scopeInstructions = instructions))
                                 currentCoroutineContext().ensureActive()
-                                if (research && receipt.ok) withContext(Dispatchers.Main) {
-                                    runCatching { context.startActivity(Intent(context, com.melo.android.MainActivity::class.java).putExtra("melo_chat_id", chatId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
-                                }
+                                // Melo is not brought back when phone work ends (user decision 2026-11-15); the reply is shown where the user is.
                                 receipt
                             },
                             validateOwner = {
                                 check(repository.data.value.chats.any { it.id == chatId } && runtime.value.turns[chatId]?.runId == run.id) { "所属对话已删除或任务已停止。" }
                             },
+                            boardCredential = { board -> if (board.text("credentialRef") == "board") repository.credential(BoardSkillsAdapter.credentialId(board.text("endpoint"), BuildConfig.DEBUG)) else "" },
                             invokeDevice = { args ->
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.action(args,
                                     ChatDeviceContext(chat, connection, key, instructions, run.id),
@@ -131,6 +130,9 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     chats = current.chats.map { if (it.id == chatId) it.copy(messages = it.messages + assistant, updatedAt = now()) else it },
                     runs = current.runs.map { if (it.id == run.id) completed else it },
                     workspace = SyncProtocol.put(current.workspace, "message", assistant.id, completed.messageMetadata(), current.deviceId)) }
+                // A reply to phone work, while the user is in another app: say it there instead of bringing Melo back.
+                val phoneWork = (observed.sharedScene?.get("operations") as? JsonArray).orEmpty().any { (it as? JsonObject)?.text("name") in setOf("phone_action", "phone_workflow", "phone_use") }
+                if (phoneWork && !(context.applicationContext as com.melo.android.MeloApplication).visible) withContext(Dispatchers.Main) { PhoneResult.show(context, chatId, result.outcome, result.text) }
             } catch (error: Throwable) {
                 checkpoint?.cancel()
                 val cancelled = error is CancellationException

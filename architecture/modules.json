@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 680,
-      "edges": 2250,
+      "modules": 682,
+      "edges": 2255,
       "roots": [
         "src",
         "desktop-ui",
@@ -742,7 +742,7 @@
       ],
       "modules": {
         "desktop-ui": 29,
-        "shared": 46,
+        "shared": 48,
         "src": 66
       },
       "entryModules": [
@@ -1285,6 +1285,7 @@
           "desktop-ui/replyDocument.test.js",
           "desktop-ui/topics.browser.test.js",
           "scripts/generate-agent-loop-contract.test.js",
+          "shared/agent/boardSkills.test.js",
           "shared/agent/budgetBridge.test.js",
           "shared/agent/completion.test.js",
           "shared/agent/conformance.test.js",
@@ -1300,7 +1301,10 @@
           "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
           "shared/agent/loopLimits.test.js",
+          "shared/agent/media/appLinks.test.js",
+          "shared/agent/mediaPlayback.test.js",
           "shared/agent/modelCapabilities.test.js",
+          "shared/agent/phoneSteps.test.js",
           "shared/agent/portability.test.js",
           "shared/agent/research.test.js",
           "shared/agent/taskContract.test.js",

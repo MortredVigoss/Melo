@@ -744,6 +744,41 @@
     }
   },
   {
+    "name": "Board skill search request stays under the configured address with a header reference only",
+    "input": {
+      "version": 1,
+      "op": "boardSkillsRequest",
+      "arguments": { "query": "部署 CDK", "limit": 5 },
+      "config": { "board": { "endpoint": "https://board.example.com/" } },
+      "kind": "search"
+    },
+    "ok": true,
+    "expected": {
+      "method": "GET",
+      "url": "https://board.example.com/board/agent-api/skills/search?q=%E9%83%A8%E7%BD%B2%20CDK&limit=5",
+      "credentialHeader": "Authorization",
+      "credentialPrefix": "Bearer ",
+      "kind": "search"
+    }
+  },
+  {
+    "name": "Board skill get receipt keeps body and supporting file list",
+    "input": {
+      "version": 1,
+      "op": "boardSkillsResult",
+      "result": { "name": "pdf", "commit": "abc1234", "body": "# PDF", "files": ["scripts/a.py"] },
+      "observation": { "fetchedAt": "2026-12-02T00:00:00Z", "kind": "get" }
+    },
+    "ok": true,
+    "expected": {
+      "ok": true,
+      "status": "ok",
+      "name": "pdf",
+      "body": "# PDF",
+      "files": ["scripts/a.py"]
+    }
+  },
+  {
     "name": "Brave request uses encoded query and a header reference only",
     "input": {
       "version": 1,

@@ -120,3 +120,15 @@ test('CLI options validate the stage, crf, skins and commands', () => {
   assert.throws(() => parseArgs(['publish']), /Unknown command/);
   assert.throws(() => parseArgs(['--tag']), /Missing value/);
 });
+
+test('a skin may supply a compact complete animation chain without claiming legacy actions', () => {
+  const own = { idle: ['duck.idle'], events: { workStatus: ['duck.think'] } };
+  const clips = ['duck.idle', 'duck.think'].map((name, i) => ({ ...clip(name, i), file: `builtin/duck/${i}.webm` }));
+  const duck = { name: 'Duck', sourceRevision: 'owned-v1', animations: own, clips };
+  const value = buildCatalog({ animations, skins: { winter: fullSkin('winter', 'Winter'), duck } });
+  assert.deepEqual(value.skins.duck.animations, own);
+  assert.equal(value.skins.duck.clipCount, 2);
+  assert.equal(value.skins.winter.clips[names[0]].file, 'skins/winter/w001.webm');
+  assert.throws(() => buildCatalog({ animations, skins: { duck: { ...duck, clips: clips.slice(0, 1) } } }), /missing.*duck.think/);
+  assert.throws(() => buildCatalog({ animations, skins: { duck: { ...duck, animations: { idle: [] } } } }), /lists no actions/);
+});

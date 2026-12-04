@@ -105,18 +105,23 @@ class DeviceAgentTest {
         service.end()
         assertFalse(observe(service).ok)
     }
-    @Test fun unfocusedTextInputReturnsNoEffectInsteadOfPretendingToHaveTyped() = runBlocking {
-        ActivityScenario.launch<DeviceFixtureActivity>(Intent(app, DeviceFixtureActivity::class.java)).use { scenario ->
+    // 2026-11-14: typing into a field that has no focus used to be refused, so that the model tapped it first
+    // and came back: a round for every text entry. The host now asks the field to take input focus itself,
+    // which changes nothing on the page, and types only when the field really has it.
+    @Test fun typingFocusesTheFieldItselfAndAFieldThatCannotTakeFocusIsStillLeftUntouched() = runBlocking {
+        for (focusable in listOf(true, false)) ActivityScenario.launch<DeviceFixtureActivity>(Intent(app, DeviceFixtureActivity::class.java)).use { scenario ->
             scenario.onActivity { activity ->
                 val column = activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup
                 column.isFocusableInTouchMode = true; column.requestFocus()
+                if (!focusable) (column.getChildAt(2) as android.widget.EditText).apply { isFocusable = false; isFocusableInTouchMode = false }
             }
             val service = DeviceAccess.service!!; service.begin(0, false)
             val before = observe(service); val input = node(before, "Fixture input")
             assertFalse(input.toString(), input["focused"]!!.jsonPrimitive.boolean)
-            val result = service.execute(buildJsonObject { put("action", "type_text"); put("screen_id", before.data.text("screen_id")); put("node_id", input.text("node_id")); put("text", "should-not-appear") })
-            assertFalse(result.ok); assertEquals("input_not_focused", result.data.text("code"))
-            assertFalse(observe(service).data.toString().contains("should-not-appear"))
+            val text = if (focusable) "typed-after-focus" else "should-not-appear"
+            val result = service.execute(buildJsonObject { put("action", "type_text"); put("screen_id", before.data.text("screen_id")); put("node_id", input.text("node_id")); put("text", text) })
+            if (focusable) { assertTrue(result.data.toString(), result.ok); node(result, text) }
+            else { assertFalse(result.ok); assertEquals("input_not_focused", result.data.text("code")); assertFalse(observe(service).data.toString().contains(text)) }
             service.end()
         }
     }
@@ -221,7 +226,9 @@ class DeviceAgentTest {
             delay(700)
             val tap = service.execute(buildJsonObject { put("action", "tap"); put("screen_id", screen.data.text("screen_id")); put("x", 10); put("y", 10) })
             assertFalse("Coordinate tap must reject changed content", tap.ok)
-            val home = service.execute(buildJsonObject { put("action", "home"); put("screen_id", screen.data.text("screen_id")) })
+            // 2026-11-15 (dsh-Go PhoneCore.stale): the refusal brings the screen as it is now, and only that one is current.
+            assertEquals(true, tap.data["fresh_screen"]?.jsonPrimitive?.booleanOrNull); assertNotEquals(screen.data.text("screen_id"), tap.data.text("screen_id"))
+            val home = service.execute(buildJsonObject { put("action", "home"); put("screen_id", tap.data.text("screen_id")) })
             assertTrue(home.data.toString(), home.ok)
             assertNotEquals("com.melo.android", home.data.text("package_name"))
             service.end()
@@ -395,7 +402,7 @@ class DeviceAgentTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val messages = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
-                    val previous = messages.lastOrNull { it.text("role") == "tool" }?.text("content")?.let { MeloJson.parseToJsonElement(it).jsonObject }
+                    val previous = messages.lastOrNull { it.text("role") == "tool" }?.text("content")?.let(ModelScreen::parse)
                     val nodes = previous?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }
                     if (nodes.any { it.text("text") == "Count 1" }) return fixtureCall("finish", finishArgs("achieved", previous!!.text("screen_id"), "Count 1"))
                     val arguments = if (previous == null || previous["ok"]?.jsonPrimitive?.booleanOrNull != true) buildJsonObject { put("action", "observe"); put("include_screenshot", true) } else buildJsonObject {
@@ -456,8 +463,9 @@ class DeviceAgentTest {
                     var postTapObservations = 0
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         val messages = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
-                        val previous = messages.lastOrNull { it.text("role") == "tool" }?.text("content")?.let { MeloJson.parseToJsonElement(it).jsonObject }
-                        if (previous == null) return fixtureCall("observe", buildJsonObject { put("action", "observe") })
+                        val previous = messages.lastOrNull { it.text("role") == "tool" }?.text("content")?.let(ModelScreen::parse)
+                        // A tap by coordinates needs places: the model reads the screen with detail.
+                        if (previous == null) return fixtureCall("observe", buildJsonObject { put("action", "observe"); put("detail", true) })
                         if (previous["ok"]?.jsonPrimitive?.booleanOrNull != true) return fixtureCall("blocked", finishArgs("blocked"))
                         if (previous["nodes"]!!.jsonArray.any { it.jsonObject.text("text") == "Count 1" }) return fixtureCall("finish", finishArgs("achieved", previous.text("screen_id"), "Count 1"))
                         if (previous.text("action") == "tap" || postTapObservations > 0) {

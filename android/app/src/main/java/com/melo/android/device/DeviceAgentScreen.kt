@@ -16,12 +16,20 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.melo.android.MeloApplication
 import com.melo.android.data.AppData
 import com.melo.android.ui.*
+import com.melo.android.device.background.BackgroundAccess
+import kotlinx.coroutines.launch
 
 @Composable fun DeviceAgentScreen(data: AppData) {
     val context = LocalContext.current
     val agent = (context.applicationContext as MeloApplication).deviceAgent
     val runtime by agent.runtime.collectAsStateWithLifecycle()
     val connected by DeviceAccess.connected.collectAsStateWithLifecycle()
+    val background = remember { BackgroundAccess(context.applicationContext) }
+    val backgroundStatus by background.status.collectAsStateWithLifecycle()
+    val backgroundScope = rememberCoroutineScope()
+    var backgroundEnabled by remember { mutableStateOf(context.getSharedPreferences("melo.background", android.content.Context.MODE_PRIVATE).getBoolean("enabled", false)) }
+    var shellEnabled by remember { mutableStateOf(context.getSharedPreferences("melo.shell", android.content.Context.MODE_PRIVATE).getBoolean("enabled", false)) }
+    DisposableEffect(background) { background.attach(); onDispose { background.detach() } }
     var goal by rememberSaveable { mutableStateOf("") }
     var screenshots by rememberSaveable { mutableStateOf(true) }
     var forceProbe by rememberSaveable { mutableStateOf(false) }
@@ -52,6 +60,33 @@ import com.melo.android.ui.*
                 Text(if (runtime.running) "停止执行" else "开始执行")
             }
             if (runtime.running) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text(runtime.phase, color = MeloGold) }
+        }
+        item {
+            Text("后台操作 · Shizuku", style = MaterialTheme.typography.titleMedium, color = MeloGold)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("允许后台操作（实验性）", Modifier.weight(1f))
+                Switch(backgroundEnabled, { enabled ->
+                    backgroundEnabled = enabled
+                    context.getSharedPreferences("melo.background", android.content.Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply()
+                }, enabled = !runtime.running && !backgroundStatus.busy && backgroundStatus.granted)
+            }
+            Text("第一阶段自检只创建并释放一块空屏，不操作其他 App。建屏通过不代表后台操作已可用。", color = MeloMuted)
+            Text(if (!backgroundStatus.running) "请在 Shizuku 中启动服务" else if (!backgroundStatus.granted) "Shizuku 已运行，Melo 尚未获得授权" else "Melo 已获 Shizuku 授权")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = background::refresh, enabled = !backgroundStatus.busy) { Text("刷新状态") }
+                TextButton(onClick = background::requestPermission, enabled = backgroundStatus.running && !backgroundStatus.granted && !backgroundStatus.busy && !runtime.running) { Text("请求授权") }
+                TextButton(onClick = { backgroundScope.launch { background.selfCheck() } }, enabled = backgroundStatus.granted && !backgroundStatus.busy && !runtime.running) { Text("建屏自检") }
+            }
+            if (backgroundStatus.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(backgroundStatus.result, color = MeloMuted)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("允许 Android Shell", Modifier.weight(1f))
+                Switch(shellEnabled, { enabled ->
+                    shellEnabled = enabled
+                    context.getSharedPreferences("melo.shell", android.content.Context.MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply()
+                }, enabled = !runtime.running && !backgroundStatus.busy && backgroundStatus.granted)
+            }
+            Text("默认关闭，每条命令都显示完整命令并单独确认。命令可能修改文件或系统状态；取消不是回滚。", color = MeloMuted)
         }
         item { Text("执行记录", style = MaterialTheme.typography.titleMedium, color = MeloGold) }
         items(data.deviceRuns.asReversed(), key = { it.id }) { run ->

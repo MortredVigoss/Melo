@@ -33,7 +33,9 @@ internal class VerifiedScriptPublisher(
         val action = arguments.text("action")
         val before = latest
         if (result.ok && result.data.text("screen_id").isNotBlank()) latest = result.data
-        if (action in setOf("open_app", "back", "home")) entered = null
+        // A link or a system request lands wherever its handler decides: no reusable part starts or continues there.
+        if (action in setOf("open_link", "intent")) { entered = null; segment = null; initialEnvironment = null; return }
+        if (action in setOf("open_app", "back", "home", "recents", "notifications")) entered = null
         if (action == "type_text" && result.ok) entered = arguments.text("text")
         if (action == "open_app" && result.ok) {
             val pkg = result.data.text("target_package")
@@ -51,7 +53,8 @@ internal class VerifiedScriptPublisher(
             return
         }
         segment?.record(arguments, result)
-        if (action == "submit_input" && result.ok && !entered.isNullOrBlank() && before?.text("package_name") == result.data.text("package_name")) {
+        val submitted = action == "submit_input" || action == "type_text" && result.data["submitted"] == JsonPrimitive(true)
+        if (submitted && result.ok && !entered.isNullOrBlank() && before?.text("package_name") == result.data.text("package_name")) {
             val query = entered!!
             // A populated editor proves input, not a completed search. Learn only
             // when a different, noneditable result exposes the submitted query.

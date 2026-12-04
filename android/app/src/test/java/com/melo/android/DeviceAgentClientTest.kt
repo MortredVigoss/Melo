@@ -4,14 +4,162 @@ import com.melo.android.data.*
 import com.melo.android.device.*
 import com.melo.android.network.ModelRequestFailure
 import com.melo.android.network.SharedSearchAdapter
+import com.melo.android.network.ProviderErrorDiagnostic
+import com.melo.android.chat.ChatPhoneUse
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.*
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class DeviceAgentClientTest {
+    @Test fun mediaLinkActionsNeedAConcreteHttpsUrlAndNeverCompileAsAnAppLaunchCache() {
+        val url = "https://www.bilibili.com/video/BV13U4y1s7zE/"
+        DeviceTools.validate(buildJsonObject { put("action", "open_link"); put("url", url) })
+        for (bad in listOf("", "bilibili://video/1", "https://" + "x".repeat(2048))) assertTrue(runCatching {
+            DeviceTools.validate(buildJsonObject { put("action", "open_link"); put("url", bad) })
+        }.isFailure)
+        val recorder = ScriptRecorder("Open sourced media")
+        recorder.record(buildJsonObject { put("action", "open_link"); put("url", url) }, DeviceToolResult(buildJsonObject {
+            put("ok", true); put("package_name", "tv.danmaku.bili"); put("screen_id", "fixture")
+        }))
+        assertTrue(recorder.unsupported.isNotBlank()); assertNull(recorder.compile("fixture", "run"))
+    }
+    @Test fun everyAnthropicStepMarksItsStablePrefixAndItsEndForTheCacheAndNeverTheKeptHistory() {
+        val connection = Connection(endpoint = "https://api.anthropic.com/v1/messages", model = "fixture", protocol = "anthropic")
+        fun marked(value: JsonElement): Int = when (value) { is JsonObject -> (if ("cache_control" in value) 1 else 0) + value.values.sumOf(::marked); is JsonArray -> value.sumOf(::marked); else -> 0 }
+        val history = DeviceAgentClient.initial("anthropic", "打开设置")
+        val call = DeviceCall("call-1", "phone_screen", buildJsonObject {})
+        history += buildJsonObject { put("role", "assistant"); put("content", buildJsonArray { add(buildJsonObject { put("type", "tool_use"); put("id", "call-1"); put("name", "phone_screen"); put("input", buildJsonObject {}) }) }) }
+        // Several steps on: the request still carries three breakpoints, the last on the newest result.
+        repeat(6) { step ->
+            DeviceAgentClient.appendResult(history, "anthropic", call, DeviceToolResult(buildJsonObject { put("ok", true); put("action", "observe"); put("screen_id", "s$step"); put("outline", "[1] \"Row $step\"") }))
+            val kept = history.toString()
+            val body = DeviceAgentClient.payload(connection, history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)
+            assertEquals(3, marked(body))
+            assertEquals(JsonPrimitive("ephemeral"), body["system"]!!.jsonArray.single().jsonObject["cache_control"]!!.jsonObject["type"])
+            assertEquals("persona", body["system"]!!.jsonArray.single().jsonObject.text("text"))
+            val tools = body["tools"]!!.jsonArray
+            assertTrue("cache_control" in tools.last().jsonObject); assertEquals(1, marked(tools))
+            val last = body["messages"]!!.jsonArray.last().jsonObject["content"]!!.jsonArray.last().jsonObject
+            assertEquals("tool_result", last.text("type")); assertTrue(last.text("content").contains("s$step")); assertTrue("cache_control" in last)
+            assertEquals(kept, history.toString()); assertEquals(0, marked(JsonArray(history)))
+        }
+        // A plain first message is sent as one text block that carries the breakpoint; nothing empty is ever marked.
+        val first = DeviceAgentClient.payload(connection, DeviceAgentClient.initial("anthropic", "你好"), "persona", chatTools = true, toolSpecs = emptyList())
+        assertEquals("你好", first["messages"]!!.jsonArray.single().jsonObject["content"]!!.jsonArray.single().jsonObject.text("text")); assertEquals(2, marked(first)); assertNull(first["tools"])
+        assertEquals(0, marked(DeviceAgentClient.payload(connection, DeviceAgentClient.initial("anthropic", ""), "", chatTools = true, toolSpecs = emptyList())))
+        val thinking = listOf(buildJsonObject { put("role", "assistant"); put("content", buildJsonArray { add(buildJsonObject { put("type", "thinking"); put("thinking", "…"); put("signature", "sig") }) }) })
+        assertEquals(thinking, DeviceAgentClient.cachedTail(thinking))
+    }
+    @Test fun aServiceThatRefusesTheCacheFieldsIsSentTheSameRequestWithoutThemAndNoneAfterThat() = runBlocking {
+        val reply = """{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
+        fun marks(request: RecordedRequest) = Regex("cache_control").findAll(request.body.readUtf8()).count()
+        val history = DeviceAgentClient.initial("anthropic", "你好")
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"type":"error","error":{"type":"invalid_request_error","message":"cache_control: Extra inputs are not permitted"}}"""))
+            server.enqueue(MockResponse().setBody(reply)); server.enqueue(MockResponse().setBody(reply)); server.start()
+            val connection = Connection(endpoint = server.url("/gateway/v1/messages").toString(), model = "fixture", protocol = "anthropic", stream = false)
+            assertEquals("ok", DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs).text)
+            assertEquals(3, marks(server.takeRequest())); val resent = server.takeRequest().body.readUtf8()
+            assertFalse(resent.contains("cache_control")); assertEquals(JsonPrimitive("persona"), Json.parseToJsonElement(resent).jsonObject["system"]); assertTrue(resent.contains("phone_finish")); assertTrue(resent.contains("你好"))
+            // The next request of this process goes without them at once.
+            DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)
+            assertEquals(0, marks(server.takeRequest())); assertEquals(3, server.requestCount)
+        }
+        // A refusal that is not about these fields stays the error it was, and is reported as the first refusal.
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400).setHeader("x-request-id", "first")); server.enqueue(MockResponse().setResponseCode(400).setHeader("x-request-id", "second")); server.start()
+            val connection = Connection(endpoint = server.url("/broken/v1/messages").toString(), model = "fixture", protocol = "anthropic", stream = false)
+            val failure = runCatching { DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs) }.exceptionOrNull() as ModelRequestFailure
+            assertEquals(400, failure.httpStatus); assertEquals("first", failure.requestId); assertEquals(2, server.requestCount)
+        }
+        // Once a service has taken the fields, a later refusal is its own matter and is not sent twice; neither is any other failure.
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(reply)); server.enqueue(MockResponse().setResponseCode(400)); server.start()
+            val connection = Connection(endpoint = server.url("/caching/v1/messages").toString(), model = "fixture", protocol = "anthropic", stream = false)
+            DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)
+            assertTrue(runCatching { DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs) }.isFailure)
+            assertEquals(2, server.requestCount); assertEquals(3, marks(server.takeRequest())); assertEquals(3, marks(server.takeRequest()))
+        }
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(429)); server.start()
+            val connection = Connection(endpoint = server.url("/limited/v1/messages").toString(), model = "fixture", protocol = "anthropic", stream = false)
+            assertTrue(runCatching { DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs) }.isFailure)
+            assertEquals(1, server.requestCount)
+        }
+    }
+    private fun afterCall(protocol: String, name: String, result: Boolean = true): MutableList<JsonObject> {
+        val history = DeviceAgentClient.initial(protocol, "打开设置并停在蓝牙页")
+        history += when (protocol) {
+            "responses" -> buildJsonObject { put("type", "function_call"); put("call_id", "call-1"); put("name", name); put("arguments", "{}") }
+            "anthropic" -> buildJsonObject { put("role", "assistant"); put("content", buildJsonArray { add(buildJsonObject { put("type", "tool_use"); put("id", "call-1"); put("name", name); put("input", buildJsonObject {}) }) }) }
+            else -> buildJsonObject { put("role", "assistant"); put("tool_calls", buildJsonArray { add(buildJsonObject { put("id", "call-1"); put("type", "function"); put("function", buildJsonObject { put("name", name); put("arguments", "{}") }) }) }) }
+        }
+        if (result) DeviceAgentClient.appendResult(history, protocol, DeviceCall("call-1", name, buildJsonObject {}), DeviceToolResult(buildJsonObject { put("ok", true); put("action", "tap"); put("screen_id", "s2"); put("outline", "[1] \"Bluetooth\"") }, jpeg = "AAAA"))
+        return history
+    }
+    private fun lowEffort(protocol: String, endpoint: String = "https://gateway.example.com/v1/model") =
+        Connection(endpoint = endpoint, model = "fixture", protocol = protocol, stream = false, modelCapabilities = buildJsonObject { put("fixture", buildJsonObject { put("phoneEffort", "low") }) })
+    @Test fun lowerThinkingEffortIsAskedOnlyWhenTheConnectionChoseItAndOnlyForTheStepAfterAPhoneStep() {
+        val field = mapOf("responses" to "reasoning", "anthropic" to "output_config", "chat-completions" to "reasoning_effort")
+        for ((protocol, name) in field) {
+            val chosen = lowEffort(protocol)
+            fun sent(history: List<JsonObject>, connection: Connection = chosen) = DeviceAgentClient.payload(connection, history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)[name]
+            // Answering the result of a phone step, with or without its pixels.
+            val asked = sent(afterCall(protocol, "phone_tap"))
+            assertEquals(protocol, if (protocol == "chat-completions") JsonPrimitive("low") else buildJsonObject { put("effort", "low") }, asked)
+            assertNotNull(sent(afterCall(protocol, "phone_open"))); assertNotNull(sent(afterCall(protocol, "phone_action")))
+            // The first request of a turn, the answer after phone_finish, a step that was not a phone step, and a later remark of the user.
+            assertNull(sent(DeviceAgentClient.initial(protocol, "打开设置")))
+            assertNull(sent(afterCall(protocol, "phone_finish"))); assertNull(sent(afterCall(protocol, "calendar_list_events")))
+            assertNull(sent(afterCall(protocol, "phone_tap") + buildJsonObject { put("role", "user"); put("content", "等一下，先别点") }))
+            // Not chosen, or a value this build does not know.
+            assertNull(sent(afterCall(protocol, "phone_tap"), chosen.copy(modelCapabilities = buildJsonObject {})))
+            assertNull(sent(afterCall(protocol, "phone_tap"), chosen.copy(modelCapabilities = buildJsonObject { put("fixture", buildJsonObject { put("phoneEffort", "none") }) })))
+        }
+        // The standalone device loop asks for it in the same place.
+        assertNotNull(DeviceAgentClient.payload(lowEffort("anthropic"), afterCall("anthropic", "phone_scroll"))["output_config"])
+    }
+    @Test fun aServiceThatRefusesTheEffortFieldKeepsItsCacheAndIsNotAskedForEffortAgain() = runBlocking {
+        val reply = """{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"type":"error","error":{"type":"invalid_request_error","message":"output_config: Extra inputs are not permitted"}}"""))
+            repeat(2) { server.enqueue(MockResponse().setBody(reply)) }; server.start()
+            val connection = lowEffort("anthropic", server.url("/effort/v1/messages").toString())
+            val history = afterCall("anthropic", "phone_tap")
+            assertEquals("ok", DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs).text)
+            val refused = server.takeRequest().body.readUtf8(); val resent = server.takeRequest().body.readUtf8()
+            assertTrue(refused.contains("output_config")); assertFalse(resent.contains("output_config")); assertTrue(resent.contains("cache_control"))
+            DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)
+            val next = server.takeRequest().body.readUtf8()
+            assertFalse(next.contains("output_config")); assertTrue(next.contains("cache_control")); assertEquals(3, server.requestCount)
+        }
+        // A service that takes neither: effort goes first, then the cache fields, and the third request is accepted.
+        MockWebServer().use { server ->
+            repeat(2) { server.enqueue(MockResponse().setResponseCode(400)) }; server.enqueue(MockResponse().setBody(reply)); server.start()
+            val connection = lowEffort("anthropic", server.url("/neither/v1/messages").toString())
+            assertEquals("ok", DeviceAgentClient(true).next(connection, "fixture-not-a-real-key", afterCall("anthropic", "phone_tap"), "persona", chatTools = true, toolSpecs = PhoneTools.specs).text)
+            server.takeRequest(); val second = server.takeRequest().body.readUtf8(); val third = server.takeRequest().body.readUtf8()
+            assertFalse(second.contains("output_config")); assertTrue(second.contains("cache_control")); assertFalse(third.contains("output_config")); assertFalse(third.contains("cache_control"))
+        }
+    }
+    @Test fun onlyAFirstPartyOpenAiHostIsSentACacheKeyAndItIsTheSameForEveryStepOfATask() {
+        val history = DeviceAgentClient.initial("responses", "打开设置")
+        for (protocol in listOf("responses", "chat-completions")) {
+            val own = Connection(endpoint = "https://api.openai.com/v1/" + if (protocol == "responses") "responses" else "chat/completions", model = "fixture", protocol = protocol)
+            val first = DeviceAgentClient.payload(own, history, "persona", chatTools = true, toolSpecs = PhoneTools.specs).text("prompt_cache_key")
+            assertTrue(first, first.matches(Regex("melo-[0-9a-f]{48}")))
+            val later = DeviceAgentClient.payload(own, history + buildJsonObject { put("role", "user"); put("content", "下一步") }, "persona", chatTools = true, toolSpecs = PhoneTools.specs).text("prompt_cache_key")
+            assertEquals(first, later)
+            assertNotEquals(first, DeviceAgentClient.payload(own, history, "another persona", chatTools = true, toolSpecs = PhoneTools.specs).text("prompt_cache_key"))
+            for (other in listOf("https://gateway.example.com/v1/chat/completions", "https://notopenai.com/v1/responses", "http://10.0.2.2:8080/chat"))
+                assertNull(other, DeviceAgentClient.payload(own.copy(endpoint = other), history, "persona", chatTools = true, toolSpecs = PhoneTools.specs)["prompt_cache_key"])
+        }
+        assertNull(DeviceAgentClient.payload(Connection(endpoint = "https://api.anthropic.com/v1/messages", model = "fixture", protocol = "anthropic"), DeviceAgentClient.initial("anthropic", "打开设置"), "persona")["prompt_cache_key"])
+    }
     @Test fun oversizedAgentContextIsRejectedBeforeMakingAProviderRequest() {
         val error = runCatching { DeviceAgentClient.payload(Connection(model = "fixture"), DeviceAgentClient.initial("chat-completions", "goal"), "x".repeat(32_001)) }.exceptionOrNull()
         assertNotNull(error); assertTrue(error!!.message.orEmpty().contains("预算"))
@@ -25,7 +173,7 @@ class DeviceAgentClientTest {
         assertNull(chat["tool_choice"])
     }
     @Test fun appDiscoveryToolSupportsSearchingAndCompletePagination() {
-        val properties = DeviceTools.schema["properties"]!!.jsonObject
+        val properties = PhoneTools.specs.single { it.text("name") == "phone_apps" }.getValue("parameters").jsonObject.getValue("properties").jsonObject
         for (name in listOf("query", "browse", "offset", "limit")) assertTrue("Missing discovery argument $name", name in properties)
         DeviceTools.validate(buildJsonObject { put("action", "list_apps"); put("query", "炉石"); put("offset", 200); put("limit", 10) })
         for (value in listOf(-1, 0, 201)) assertTrue(runCatching {
@@ -78,7 +226,9 @@ class DeviceAgentClientTest {
             assertEquals("已完成", client.next(connection, "fixture-not-a-real-key", history).text)
             val first = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
             assertEquals(connection.stream, first["stream"]!!.jsonPrimitive.boolean)
-            assertEquals(1, first["tools"]!!.jsonArray.size)
+            // 2026-11-14: a device task is offered one tool per kind of phone step instead of the single android_device.
+            val offered = first["tools"]!!.jsonArray.map { tool -> tool.jsonObject.let { it["function"]?.jsonObject ?: it }.text("name") }
+            assertEquals(PhoneTools.names, offered.toSet()); assertEquals(PhoneTools.names.size, offered.size)
             val second = server.takeRequest(1, TimeUnit.SECONDS)!!
             val body = second.body.readUtf8()
             assertTrue(body.contains("call_1")); assertTrue(body.contains("screen-fixture")); assertTrue(body.contains("aW1hZ2U="))
@@ -136,8 +286,11 @@ class DeviceAgentClientTest {
         }
     }
     @Test fun malformedMutationsNeedAnObservationAndUnknownParametersCannotReachExecutor() {
-        for (action in listOf("tap", "type_text", "swipe", "back", "home")) assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", action) }) }.isFailure)
-        assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "shell"); put("command", "rm") }) }.isFailure)
+        for (action in listOf("tap", "type_text", "swipe", "scroll", "collect", "back")) assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", action) }) }.isFailure)
+        // 2026-11-14: a system key that leaves the app names no target on the screen, so it needs no observation.
+        // It is the way out of an app Melo does not read. back still leaves one particular page and needs its screen.
+        for (action in listOf("home", "recents", "notifications")) DeviceTools.validate(buildJsonObject { put("action", action) })
+        assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "shell"); put("command", "") }) }.isFailure)
         assertTrue(runCatching { DeviceTools.validate(buildJsonObject { put("action", "observe"); put("execute", "anything") }) }.isFailure)
         DeviceTools.validate(buildJsonObject { put("action", "type_text"); put("screen_id", "s"); put("node_id", "n1"); put("text", "中文输入") })
     }
@@ -303,6 +456,68 @@ class DeviceAgentClientTest {
             val http = okhttp3.OkHttpClient.Builder().readTimeout(100, TimeUnit.MILLISECONDS).build()
             val error = runCatching { DeviceAgentClient(true, http).next(Connection(endpoint = server.url("/model").toString(), model = "fixture"), "fixture", emptyList()) }.exceptionOrNull() as ModelRequestFailure
             assertEquals("MODEL_HTTP_504", error.code); assertEquals("http-response", error.phase)
+        }
+    }
+    @Test fun validationErrorsExposeOnlySafeProtocolFieldsAndNeverEchoPrivateMessages() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":{"type":"invalid_request_error","code":"unsupported_parameter","param":"messages[1].content","message":"private-user-text fixture-secret"}}""")); server.start()
+            val error = runCatching { DeviceAgentClient(true).next(Connection(endpoint = server.url("/model").toString(), model = "fixture"), "fixture-secret", emptyList()) }.exceptionOrNull() as ModelRequestFailure
+            assertEquals("MODEL_HTTP_400", error.code)
+            assertTrue(error.message!!.contains("unsupported_parameter")); assertTrue(error.message!!.contains("messages[1].content"))
+            assertFalse(error.message!!.contains("private-user-text")); assertFalse(error.message!!.contains("fixture-secret"))
+            assertEquals(1, server.requestCount)
+        }
+    }
+    @Test fun diagnosticLimitsRejectOversizedUnknownAndCredentialFields() {
+        fun read(raw: String) = ProviderErrorDiagnostic.read(raw.toResponseBody(), "fixture-secret")
+        val unknown = read("""{"error":{"code":"private-user-text","type":"fixture-secret","param":"messages.fixture-secret","message":"private-user-text"}}""").json().toString()
+        assertFalse(unknown.contains("private-user-text")); assertFalse(unknown.contains("fixture-secret"))
+        val diagnostic = read("""{"error":{"code":"unknown_future_code","message":"private-local-reason fixture-secret"}}""")
+        assertFalse(diagnostic.summary().contains("private-local-reason")); assertFalse(diagnostic.json().toString().contains("private-local-reason"))
+        assertTrue(diagnostic.traceJson().text("providerMessageLocalOnly").contains("private-local-reason"))
+        assertFalse(diagnostic.traceJson().toString().contains("fixture-secret"))
+        assertEquals("oversized", read("x".repeat(16_385)).state)
+        assertEquals("unstructured", read("<html>private-user-text</html>").state)
+        assertEquals("upstream_disconnected", read("modal-http: ServerDisconnectedError('private-value')").code)
+        assertFalse(read("modal-http: ServerDisconnectedError('private-value')").json().toString().contains("private-value"))
+    }
+    @Test fun slowTrickledErrorBodyKeepsHttpStatusWithinADiagnosticDeadline() = runBlocking {
+        MockWebServer().use { server ->
+            // QueueDispatcher.peek also throttles request upload. Return the response
+            // only after dispatch so this fixture measures error-body reading alone.
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse().setResponseCode(400).setBody("x".repeat(80)).throttleBody(1, 80, TimeUnit.MILLISECONDS)
+            }
+            server.start()
+            val start = System.nanoTime()
+            val error = runCatching { withTimeout(2000) { DeviceAgentClient(true).next(Connection(endpoint = server.url("/model").toString(), model = "fixture"), "fixture", emptyList()) } }.exceptionOrNull() as ModelRequestFailure
+            assertEquals("MODEL_HTTP_400", error.code)
+            assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1800)
+            assertEquals(1, server.requestCount)
+        }
+    }
+    @Test fun multiTurnStreamKeepsPriorAssistantAndContinuesThroughToolReceipt() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+                "data: " + """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"search-1","function":{"name":"web_search","arguments":"{\"query\":\"synthetic brunch\"}"}}]},"finish_reason":null}]}""" + "\n\n" +
+                "data: " + """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""" + "\n\ndata: [DONE]\n\n"))
+            server.enqueue(MockResponse().setBody(final("chat-completions"))); server.start()
+            val c = Connection(endpoint = server.url("/model").toString(), model = "fixture", stream = true)
+            val messages = listOf(Message(role = "user", content = "Find brunch"), Message(role = "assistant", content = "Which suburb?"), Message(role = "user", content = "Surry Hills"))
+            val history = ChatPhoneUse.history(messages, c.protocol) { error("No images") }
+            val specs = listOf(buildJsonObject { put("name", "web_search"); put("description", "Search fixture"); put("parameters", buildJsonObject { put("type", "object") }) })
+            val client = DeviceAgentClient(true)
+            val turn = client.next(c, "fixture", history, chatTools = true, toolSpecs = specs)
+            assertEquals("web_search", turn.calls.single().name); history += turn.wire
+            DeviceAgentClient.appendResult(history, c.protocol, turn.calls.single(), DeviceToolResult(buildJsonObject { put("ok", true); put("results", JsonArray(emptyList())) }))
+            assertEquals("已完成", client.next(c, "fixture", history, chatTools = true, toolSpecs = specs).text)
+            val first = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+            val second = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+            assertEquals(listOf("system", "user", "assistant", "user"), first["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
+            assertEquals("Which suburb?", first["messages"]!!.jsonArray[2].jsonObject.text("content"))
+            assertEquals(listOf("system", "user", "assistant", "user", "assistant", "tool"), second["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
+            assertEquals("search-1", second["messages"]!!.jsonArray.last().jsonObject.text("tool_call_id"))
+            assertEquals(first["tools"], second["tools"]); assertTrue(first["stream"]!!.jsonPrimitive.boolean); assertEquals(2, server.requestCount)
         }
     }
 }

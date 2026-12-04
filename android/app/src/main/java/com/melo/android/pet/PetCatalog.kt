@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
 /** Opaque bounds of a clip inside the stage, measured through the alpha plane at import time. */
 @Serializable data class PetBox(val x: Int, val y: Int, val w: Int, val h: Int, val measured: Boolean = true)
 @Serializable data class PetClip(val file: String, val sha256: String, val bytes: Long, val duration: Double, val fps: Double, val box: PetBox, val sourceSha256: String? = null)
-@Serializable data class PetSkin(val id: String, val name: String, val sourceRevision: String, val source: String = "", val license: String? = null, val clipCount: Int, val totalBytes: Long, val clips: Map<String, PetClip>)
+@Serializable data class PetSkin(val id: String, val name: String, val sourceRevision: String, val source: String = "", val license: String? = null, val clipCount: Int, val totalBytes: Long, val clips: Map<String, PetClip>, val animations: PetAnimations? = null)
 @Serializable data class PetMoveAction(val name: String, val params: JsonObject? = null)
 @Serializable data class PetMoves(val default: JsonObject? = null, val actions: List<PetMoveAction> = emptyList())
 @Serializable data class PetCategory(val id: String, val weight: Int, val noMirror: Boolean = false, val actions: List<String> = emptyList())
@@ -37,6 +37,7 @@ import kotlinx.serialization.json.JsonObject
 ) {
     fun skin(id: String): PetSkin = skins[id] ?: skins.getValue(DEFAULT_SKIN)
     fun hasSkin(id: String) = skins.containsKey(id)
+    fun animationsFor(skin: PetSkin) = skin.animations ?: animations
     companion object {
         const val ASSET_ROOT = "pet"
         const val DEFAULT_SKIN = "winter"

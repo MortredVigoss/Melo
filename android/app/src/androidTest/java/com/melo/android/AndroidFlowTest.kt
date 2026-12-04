@@ -76,6 +76,12 @@ class AndroidFlowTest {
         compose.onNodeWithTag("connection-key").performScrollTo().performTextInput("local-fixture-secret-only")
         compose.onNodeWithText("保存").performClick()
         compose.waitUntil(5000) { app.repository.data.value.settings.connections.any { it.name == connectionName } }
+        // Database publication precedes LazyColumn composition and the row's asynchronous credential check.
+        // Bring the appended row into the viewport first; keep the actual credential-status assertion.
+        compose.onNodeWithTag("settings-list").performScrollToNode(hasText(connectionName))
+        compose.waitUntil(5000) {
+            compose.onAllNodes(hasText(connectionName) and hasText("本机凭证已保存 · 服务需发送请求验证", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNode(hasText(connectionName) and hasText("本机凭证已保存 · 服务需发送请求验证", substring = true)).assertExists()
         val connection = app.repository.data.value.settings.connections.first { it.name == connectionName }
         compose.onNodeWithTag("settings-list").performScrollToNode(hasText(connectionName))

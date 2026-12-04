@@ -102,7 +102,7 @@ async function importCommand() {
     skins[id] = await importSkin(id, cache, jobs);
     await writeFile(cachePath, JSON.stringify(cache, null, 1));
   }
-  if (previous?.skins) for (const [id, skin] of Object.entries(previous.skins)) if (!skins[id] && !options.skins.includes(id)) skins[id] = { name: skin.name, sourceRevision: skin.sourceRevision, sourceGeneratedAt: skin.sourceGeneratedAt, source: skin.source, license: skin.license, clips: Object.entries(skin.clips).map(([name, clip]) => ({ name, ...clip })) };
+  if (previous?.skins) for (const [id, skin] of Object.entries(previous.skins)) if (!skins[id] && !options.skins.includes(id)) skins[id] = { name: skin.name, sourceRevision: skin.sourceRevision, sourceGeneratedAt: skin.sourceGeneratedAt, source: skin.source, license: skin.license, animations: skin.animations, clips: Object.entries(skin.clips).map(([name, clip]) => ({ name, ...clip })) };
   const catalog = buildCatalog({ animations: config.animations, workStatusTexts: config.workStatusTexts ?? [], skins, stage: { width: options.width, height: options.height }, crf: options.crf });
   const sameMedia = previous && JSON.stringify(catalogFiles(previous)) === JSON.stringify(catalogFiles(catalog));
   if (sameMedia && previous.bundle?.url) catalog.bundle = previous.bundle;

@@ -26,10 +26,31 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
     }
     fun record(arguments: JsonObject, result: DeviceToolResult) {
         val action = arguments.text("action"); val before = screen
+        if (arguments["background"] == JsonPrimitive(true) || result.data["background"] == JsonPrimitive(true)) {
+            unsupported = "后台步骤不能误存为主屏操作缓存。"
+        }
+        if (action == "shell") unsupported = "Shell 命令可能改变状态，不能生成或自动重放屏幕操作缓存。"
         if (!result.ok) {
-            if (action in setOf("tap", "type_text", "submit_input", "swipe", "back", "home") && result.data.text("code") !in setOf("stale_screen", "stale_target", "invalid_arguments", "user_declined", "input_not_focused", "submission_unavailable")) unsupported = "动作失败后无法证明没有产生效果，未缓存这次探索。"
+            if (action in DeviceTools.effects - setOf("open_app", "open_link") && result.data.text("code") !in setOf("stale_screen", "stale_target", "invalid_arguments", "user_declined", "input_not_focused", "submission_unavailable", "secret_field", "protected_surface", "intent_unavailable")) unsupported = "动作失败后无法证明没有产生效果，未缓存这次探索。"
         } else if (unsupported.isBlank()) try {
             when (action) {
+                "open_link" -> error("媒体链接通过原生 Intent 直接打开；不将具体视频误缓存为通用打开 App。")
+                // A script replays taps and typing against selectors. These steps have no such form.
+                "intent" -> error("系统请求由处理它的 App 决定后续页面，不能作为固定步骤重放。")
+                "handoff" -> error("这次任务有一步由用户亲自完成，不能无人重放。")
+                "recents", "notifications" -> error("系统界面按键没有可校验的目标页面，未缓存。")
+                "notify" -> error("这次任务发了通知，通知内容属于这一次，不能作为固定步骤重放。")
+                "shell" -> error("Shell 命令不属于可验证的屏幕操作缓存，不自动重放。")
+                "clipboard" -> if (arguments["get"]?.jsonPrimitive?.booleanOrNull != true) error("这次任务写了剪贴板，内容属于这一次，不能作为固定步骤重放。")
+                // Reading a list leaves no step to replay, but the list no longer rests where a script would find it.
+                "collect" -> if (result.data.text("effect_state") == "applied") error("读取长列表时滚动了页面，后续步骤的位置无法重放。")
+                "scroll" -> if (result.data["scrolled"] != JsonPrimitive(false)) {
+                    require(before != null) { "滚动之前没有 observation。" }
+                    val container = select(before, result.data.text("scrolled_node_id")) ?: error("滚动未命中可识别的 scrollable 容器。")
+                    // A script names the way the finger moves; to see what is further down it moves up.
+                    val finger = mapOf("down" to "up", "up" to "down", "right" to "left", "left" to "right").getValue(arguments.text("direction"))
+                    steps += ScriptStep("swipe", before.text("package_name"), mask(before.text("window_title")), stable(container, before), direction = finger, durationMs = 400)
+                }
                 "open_app" -> {
                     val pkg = result.data.text("target_package").ifBlank { arguments.text("package_name") }
                     require(pkg.isNotBlank()) { "无法确定启动目标 package。" }
@@ -38,6 +59,7 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
                 "tap", "type_text", "submit_input" -> {
                     require(before != null) { "动作之前没有可用 observation。" }
                     val node = select(before, arguments.text("node_id")) ?: error("纯坐标点击无法可靠转换为本机脚本。")
+                    require(arguments["long"] != JsonPrimitive(true)) { "长按没有对应的脚本步骤，未缓存。" }
                     val target = stable(node, before)
                     val parameter = if (action == "type_text") {
                         val text = arguments.text("text")
@@ -46,7 +68,11 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
                             values[key] = text; key
                         }
                     } else ""
-                    steps += ScriptStep(action, before.text("package_name"), mask(before.text("window_title")), target, parameter = parameter)
+                    val width = before["window_width"]?.jsonPrimitive?.intOrNull ?: 0; val height = before["window_height"]?.jsonPrimitive?.intOrNull ?: 0
+                    steps += ScriptStep(action, before.text("package_name"), mask(before.text("window_title")), target, parameter = parameter, windowWidth = width, windowHeight = height)
+                    // Typing that also pressed the keyboard action is two steps of a script.
+                    if (action == "type_text" && result.data["submitted"] == JsonPrimitive(true))
+                        steps += ScriptStep("submit_input", before.text("package_name"), mask(before.text("window_title")), target, windowWidth = width, windowHeight = height)
                 }
                 "swipe" -> {
                     require(before != null) { "滑动之前没有 observation。" }
@@ -74,7 +100,7 @@ class ScriptRecorder(private val goal: String, seedSteps: List<ScriptStep> = emp
             }
         } catch (e: Exception) { unsupported = e.message ?: "本次探索包含无法重放的动作。" }
         // Bind semantic steps to the window geometry where they were verified.
-        if (result.ok && before != null && action in setOf("tap", "type_text", "submit_input", "swipe", "back") && unsupported.isBlank() && steps.isNotEmpty()) {
+        if (result.ok && before != null && (action in setOf("tap", "type_text", "submit_input", "swipe", "back") || action == "scroll" && result.data["scrolled"] != JsonPrimitive(false)) && unsupported.isBlank() && steps.isNotEmpty()) {
             val last = steps.last()
             steps[steps.lastIndex] = last.copy(windowWidth = before["window_width"]?.jsonPrimitive?.intOrNull ?: 0,
                 windowHeight = before["window_height"]?.jsonPrimitive?.intOrNull ?: 0)

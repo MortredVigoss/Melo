@@ -106,7 +106,7 @@ class SharedSearchFlowTest {
             assertEquals(deviceCount, app.repository.data.value.deviceRuns.size); assertFalse(app.deviceAgent.runtime.value.running)
             // The lead routes and holds no retrieval tool; the member holds the retrieval tools and nothing else.
             val lead = toolNames(routed.of("lead").first())
-            assertTrue(protocol, "route_task" in lead && "phone_action" in lead); assertFalse("web_search" in lead); assertFalse("fetch_url" in lead)
+            assertTrue(protocol, "route_task" in lead && "phone_tap" in lead); assertFalse("web_search" in lead); assertFalse("fetch_url" in lead)
             assertFalse(routed.of("lead").first().contains("\"name\":\"phone_use\"")); assertFalse(routed.of("lead").first().contains("android_device"))
             assertEquals(protocol, listOf("fetch_url", "web_search"), toolNames(routed.of("member").first()).sorted())
             val lookup = backend.takeRequest(2, TimeUnit.SECONDS)!!
@@ -233,7 +233,7 @@ class SharedSearchFlowTest {
             val follow = routed.of("member")[1]
             assertTrue(follow.contains("SEARCH_HTTP_503"))
             // The member that met the failure holds no phone tool at all; the lead keeps it for an explicit request only.
-            assertFalse("phone_action" in toolNames(follow)); assertTrue("phone_action" in toolNames(routed.of("lead").last())); assertFalse(routed.of("lead").last().contains("\"name\":\"phone_use\""))
+            assertTrue(toolNames(follow).none { it.startsWith("phone_") }); assertTrue("phone_tap" in toolNames(routed.of("lead").last())); assertFalse(routed.of("lead").last().contains("\"name\":\"phone_use\""))
             assertEquals(1, backend.requestCount); assertEquals(deviceCount, app.repository.data.value.deviceRuns.size)
         } }
     }

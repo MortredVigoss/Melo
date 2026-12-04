@@ -27,6 +27,13 @@ object DeviceCompletion {
         if (previous == null || !previous.ok || previous.data.text("screen_id").isBlank() || arguments.text("screen_id") != previous.data.text("screen_id"))
             return DeviceToolResult.error("完成证据未引用最近画面，请重新观察。", "stale_evidence")
         if (!current.ok) return current
+        val temporary = previous.data["background"] == JsonPrimitive(true) || current.data["background"] == JsonPrimitive(true) || current.data.text("screen_id").startsWith("b:")
+        if (arguments.text("action") == "finish" && temporary && arguments.text("delivery") != "read_result") return DeviceToolResult(buildJsonObject {
+            current.data.forEach { (key, value) -> if (key !in setOf("verification", "native_completion")) put(key, value) }
+            put("ok", false); put("code", "background_delivery_required"); put("effect_state", "not_started"); put("fresh_screen", true)
+            put("error", "当前页面只在临时副屏中，收尾会销毁；尚未交付可持续使用的App状态。")
+            put("hint", "Only information returned to the user may finish here with delivery=read_result. For app_state, explicitly request phone_open for this same app with background=false and obtain native user confirmation for same-task transfer. If the physical screen must stay unchanged or transfer is refused/unavailable, finish needs_user or blocked. Do not relaunch or replay an uncertain transfer.")
+        }, current.jpeg)
         if (current.data["stable"]?.jsonPrimitive?.booleanOrNull == false) return DeviceToolResult.error("校验期间页面仍在变化，请等待稳定后重新检查。", "unstable_evidence")
         if (current.data.text("screen_id").isBlank()) return DeviceToolResult.error("无法取得可校验画面。", "unverified_goal")
         val expectedPackage = arguments.text("expected_package")
@@ -42,6 +49,19 @@ object DeviceCompletion {
         return if (matches(previous.data) && matches(current.data)) DeviceToolResult(JsonObject(current.data + ("verification" to "visible_facts".jp())))
         else DeviceToolResult.error("最新画面不符合声明的完成证据，请调整操作或诚实报告受阻。", "unverified_goal")
     }
+    /**
+     * What [verify] established, in the form the shared goal check reads (goal.js shownGoalReceipt): the
+     * named text was on the screen of the named app when the host read it again. Only a finish that
+     * named both carries it; a finish that named neither was checked against nothing.
+     */
+    fun shown(goal: String, arguments: JsonObject, checked: DeviceToolResult): DeviceToolResult {
+        val text = arguments.text("visible_text"); val expectedPackage = arguments.text("expected_package")
+        if (!checked.ok || checked.data.text("verification") != "visible_facts" || text.isBlank() || expectedPackage.isBlank() || checked.data.text("package_name") != expectedPackage) return checked
+        return DeviceToolResult(JsonObject(checked.data + ("native_completion" to buildJsonObject {
+            put("version", 1); put("predicate", "screen.shows"); put("checked", true); put("goal", goal); put("source", "ui_tree")
+            put("packageName", expectedPackage); put("screenId", checked.data.text("screen_id")); put("text", text.take(300))
+        })), checked.jpeg)
+    }
 }
 
 /** Progress describes the observed page, not the transport used to capture it. */
@@ -52,6 +72,7 @@ object DeviceProgress {
         val content = buildJsonObject {
             for (key in listOf("ok", "package_name", "window_title", "display_id", "window_width", "window_height", "apps", "total_apps", "next_offset")) data[key]?.let { put(key, it) }
             put("nodes", JsonArray(rows.map { row -> JsonObject(row.jsonObject.filterKeys { it != "node_id" }) }))
+            if (data.text("action") == "shell") for (key in listOf("stdout", "stderr", "exitCode", "done", "started", "timedOut", "cancelled")) data[key]?.let { put(key, it) }
             // An error class matters; launch/capture hints do not describe the page.
             if (!result.ok) data["code"]?.let { put("code", it) }
         }
@@ -100,12 +121,12 @@ class DeviceTaskLoop(
                 core?.event("feedback")
                 if (previous?.data?.text("code") == "app_not_found" && !discoveryRecovery) {
                     discoveryRecovery = true; recovery++
-                    history += message("The last open_app failed. Before concluding the app is unavailable, search ALL apps with list_apps(query=shorter name/alternate language/package fragment), inspect candidates and pagination, or use home + observe and launcher search. Never repeat the same failing arguments or open unrelated candidates. Do not install apps or change permissions. Keep the user's goal.")
+                    history += message("The app could not be opened by that name. Before concluding the app is unavailable, search all apps with phone_apps (a shorter name, another language, part of the package) and look through the candidates, or go to the home screen and use the launcher's search. Never repeat the same failing arguments or open unrelated candidates. Do not install apps or change permissions. Keep the user's goal.")
                     continue
                 }
                 if (!finalRecovery) {
                     finalRecovery = true; recovery++
-                    history += message("A final text reply is not a verified outcome. Use android_device action=finish with outcome=achieved, blocked or needs_user and summary. achieved requires latest screen_id and expected_package and/or exact visible_text grounded in returned nodes. If the goal cannot be checked from visible facts, use needs_user. Do not invent evidence.")
+                    history += message("A final text reply is not a verified outcome. Call phone_finish with outcome achieved, blocked or needs_user and a summary. achieved requires the latest screen id and expected_package and/or one exact quoted text of that screen. If the goal cannot be checked from visible facts, use needs_user. Do not invent evidence.")
                     continue
                 }
                 return DeviceOutcome(if (previous?.ok == false) "blocked" else "needs_user", turn.text.take(2000), "模型未提交可校验结果，未标记为完成。")
@@ -123,7 +144,7 @@ class DeviceTaskLoop(
                 else if (action in setOf("finish", "checkpoint")) {
                     if (action == "finish" && call.arguments.text("outcome") != "achieved" && previous?.data?.text("code") == "app_not_found" && !discoveryRecovery) {
                         discoveryRecovery = true
-                        DeviceToolResult.error("Before concluding the app is unavailable, search ALL apps using list_apps(query=shorter name/alternate name/package fragment) and inspect candidates/pagination, or home + observe and launcher search. Do not repeat failing arguments, install apps or change permissions. If still blocked or ambiguous, finish honestly; this recovery is offered only once.", "discovery_required")
+                        DeviceToolResult.error("Before concluding the app is unavailable, search all apps with phone_apps (a shorter name, another name, part of the package) and look through the candidates, or go to the home screen and use the launcher's search. Do not repeat failing arguments, install apps or change permissions. If still blocked or ambiguous, finish honestly; this recovery is offered only once.", "discovery_required")
                     }
                     else if (action == "finish" && call.arguments.text("outcome") != "achieved") DeviceToolResult(buildJsonObject { put("ok", true) })
                     else if (latestScreen?.data?.text("screen_id") != call.arguments.text("screen_id")) DeviceToolResult.error("请使用最近 screen_id。", "stale_evidence")
@@ -152,10 +173,12 @@ class DeviceTaskLoop(
             launches.record(call.arguments, result)
             if (result.data.text("code") == "foreground_window_unavailable") return DeviceOutcome("needs_user", error = result.data.text("error"))
             if (repeatedLaunch) return DeviceOutcome("blocked", error = result.data.text("error"))
-            if (action == "open_app" && launches.count(call.arguments) >= 2) history += message("You have already requested this same app twice. Do not call open_app for it again without a meaningful navigation action. Inspect the returned package_name, window_title and related_windows. A foldable app can show a main navigation pane and a different detail pane simultaneously; use observe(window_id=...) for a related pane. If the requested visible goal is already satisfied, call finish with evidence now. Otherwise navigate toward the remaining goal or finish blocked; repeatedly launching is not progress.")
+            if (action == "open_app" && launches.count(call.arguments) >= 2) history += message("You have already requested this same app twice. Do not open it again without a meaningful navigation step. Inspect the returned package_name, window_title and related_windows. A foldable app can show a main navigation pane and a different detail pane simultaneously; use phone_screen with window_id for a related pane. If the requested visible goal is already satisfied, call phone_finish with evidence now. Otherwise navigate toward the remaining goal or finish blocked; repeatedly launching is not progress.")
             previous = result
             if (result.data.text("code") == "user_declined") return DeviceOutcome("needs_user", error = "本步操作未获允许；已停止，未自动重试。")
-            if (result.data.text("screen_id").isNotBlank() && result.ok) latestScreen = result
+            // A refused step comes back with the screen as it is now; that screen is the latest one either way.
+            if (result.data.text("screen_id").isNotBlank() && (result.ok || result.data["fresh_screen"] == JsonPrimitive(true)))
+                latestScreen = if (result.ok) result else DeviceToolResult(JsonObject(result.data + ("ok" to JsonPrimitive(true))), result.jpeg)
             if (core?.active == false) return DeviceOutcome("blocked", error = "共享 Agent 已停止（${core.reason}）。已有步骤保留。")
             if (action == "finish" && result.ok) return DeviceOutcome(call.arguments.text("outcome"), call.arguments.text("summary"), verification = result.data.text("verification").ifBlank { null })
             if (action != "checkpoint") core?.observeDevice(action, result.ok, DeviceProgress.fingerprint(result))

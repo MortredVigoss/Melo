@@ -6,6 +6,51 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+import com.melo.android.data.MeloJson
+import kotlinx.serialization.json.*
+import okhttp3.ResponseBody
+import okio.Buffer
+import java.util.concurrent.TimeUnit
+
+/** Only known protocol identifiers survive. Error messages may echo private input. */
+data class ProviderErrorDiagnostic(val state: String, val code: String? = null, val type: String? = null, val param: String? = null, private val localMessage: String? = null) {
+    fun json() = buildJsonObject {
+        put("bodyState", state)
+        code?.let { put("providerCode", it) }; type?.let { put("providerType", it) }; param?.let { put("param", it) }
+    }
+    // This payload goes only to local Trace, never to the model or the Chat error.
+    fun traceJson() = JsonObject(json() + buildJsonObject { localMessage?.let { put("providerMessageLocalOnly", it) } })
+    fun summary(): String = listOfNotNull(code?.let { "服务端代码：$it" } ?: type?.let { "服务端类型：$it" }, param?.let { "拒绝字段：$it" }).joinToString("；")
+    companion object {
+        private val identifiers = setOf("invalid_request_error", "invalid_request", "invalid_argument", "invalid_value", "unsupported_parameter", "unsupported_value", "unknown_parameter", "model_not_found", "context_length_exceeded", "invalid_api_key", "authentication_error", "permission_error", "rate_limit_error", "insufficient_quota", "server_error", "api_error", "overloaded_error")
+        private val parameter = Regex("(?:messages|input|tools|model|stream|tool_choice|parallel_tool_calls|reasoning|temperature|max_tokens|max_output_tokens|max_completion_tokens|instructions|system|store|include)(?:\\[\\d{1,4}\\]|\\.[A-Za-z_][A-Za-z_0-9]{0,48}){0,12}")
+        fun read(body: ResponseBody?, credential: String): ProviderErrorDiagnostic {
+            if (body == null) return ProviderErrorDiagnostic("empty")
+            // A definitive HTTP status must survive slow, endless or malformed error bodies.
+            val source = body.source()
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(250)
+            val timeout = source.timeout()
+            timeout.deadlineNanoTime(if (timeout.hasDeadline()) minOf(timeout.deadlineNanoTime(), deadline) else deadline)
+            val buffer = Buffer()
+            try {
+                while (buffer.size <= 16_384L) {
+                    if (source.read(buffer, minOf(4096L, 16_385L - buffer.size)) == -1L) break
+                }
+            } catch (_: Exception) { return ProviderErrorDiagnostic("unavailable") }
+            if (buffer.size > 16_384L) return ProviderErrorDiagnostic("oversized")
+            if (buffer.size == 0L) return ProviderErrorDiagnostic("empty")
+            val raw = buffer.readUtf8()
+            val json = runCatching { MeloJson.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                ?: return ProviderErrorDiagnostic("unstructured", code = if (raw.contains("ServerDisconnectedError")) "upstream_disconnected" else null)
+            val error = (json["error"] as? JsonObject) ?: json
+            fun field(name: String) = (error[name] as? JsonPrimitive)?.contentOrNull
+                ?.takeUnless { credential.isNotEmpty() && it.contains(credential) }
+            val localMessage = (error["message"] as? JsonPrimitive)?.contentOrNull
+                ?.let { if (credential.isEmpty()) it else it.replace(credential, "[redacted]") }?.take(2000)
+            return ProviderErrorDiagnostic("parsed", field("code")?.takeIf { it in identifiers }, field("type")?.takeIf { it in identifiers }, field("param")?.takeIf { it.length <= 120 && parameter.matches(it) }, localMessage)
+        }
+    }
+}
 
 /** Safe diagnostic fields only. Provider bodies, URLs and credentials are not UI errors. */
 class ModelRequestFailure(
@@ -17,7 +62,7 @@ class ModelRequestFailure(
     cause: Throwable? = null,
 ) : IOException(message, cause) {
     companion object {
-        fun http(status: Int, id: String? = null): ModelRequestFailure {
+        fun http(status: Int, id: String? = null, diagnostic: ProviderErrorDiagnostic? = null): ModelRequestFailure {
             val requestId = id?.takeIf { it.matches(Regex("[A-Za-z0-9_.:-]{1,120}")) }
             val detail = when (status) {
                 400, 404, 422 -> "接口拒绝请求格式或所选模型，请核对模型与协议"
@@ -27,7 +72,7 @@ class ModelRequestFailure(
                 in 300..399 -> "模型接口返回 Redirect，已停止转发凭证"
                 else -> "模型服务返回请求错误"
             }
-            return ModelRequestFailure("MODEL_HTTP_$status", "http-response", "$detail（HTTP $status）。本次响应未触发工具；此前已执行步骤保留。" + requestId?.let { " Request ID: $it" }.orEmpty(), status, requestId)
+            return ModelRequestFailure("MODEL_HTTP_$status", "http-response", "$detail（HTTP $status）。" + diagnostic?.summary()?.takeIf { it.isNotEmpty() }?.let { "$it。" }.orEmpty() + "本次响应未触发工具；此前已执行步骤保留。" + requestId?.let { " Request ID: $it" }.orEmpty(), status, requestId)
         }
         fun network(error: IOException, phase: String): ModelRequestFailure {
             if (error is ModelRequestFailure) return error

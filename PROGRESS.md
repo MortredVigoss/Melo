@@ -131,6 +131,160 @@ iPhone：0.7.19 (51) 覆盖为 0.7.20 (52) 并首启。签名 11-14 已过期，
 验证：快速档因改到共享契约与公共边界扩为全量，`run-AosjeK` 全绿：JS 5,201 项（0 失败、0 跳过）、Android JVM / Lint / Debug / Release、Swift 编译与全部 41 组、共享渲染预检、设置浏览器验收，用时 239 秒；之后面板提示的修正单独跑快速档 `run-pUhuXa`（347 项全过）；iPhone 模拟器整包编译、桌面壳编译通过。提交 `adbb6145`（本地，未推送）。每个修复类测试都在去掉修复后确认会红。
 没有验证：真实麦克风、回声消除效果、识别准确率、真实模型（需要真机和用户在场）。桌面壳没有重编安装、手机没有重装（签名已到期），装上新版本之前用不了；桌面真实数据目录仍待用户恢复。[方案与实施记录](docs/realtime-voice-plan-20261116.md)
 
+## 2026-12-02 — Agent Board skill 库接入＋Fold6 装机（Qwen4 Max）
+
+Board room「统一所有AI MCP和skills」收尾：Melo Android 新增 board_skill_search / board_skill_get，读 Yang 的 Agent Board 私有 skill 库（Board HTTP 接口 agent-board 84a319a 已上线）。
+共享内核 tools.js 加两条 COMMON_TOOLS 声明＋boardSkillsRequest/boardSkillsResult 两个 op；config op 加 board 键（加法契约，iOS 收同一重建 bundle，Swift/桌面注册本轮未动）。
+Android：BoardSkillsAdapter 只做 HTTP/TLS/凭证，token 进 CredentialVault（id board:<sha256(endpoint)>），请求绑定凭证地址＋skills 路径；设置页加 Agent Board 区，保存 Search/Board 互相 merge 不清空对方。
+Core 482/482、JVM 350/350（含 BoardSkillsTest）、Lint/Debug/Release 全过；扩大快速档 run-M0vWJF 仅因本 WSL Playwright 环境红（23 browser-launch＋4 playwright-cli PDF）＋1 个单跑 35/35 过的 deadline 时序项。代码提交 14efa8fd（推送前脱敏：设置页示例去私有域名、回执去 adb 地址），随 docs 提交推送 origin claude/voice-bridge-20261108（Muse 卡 t261202-f77c）。
+Fold6 无线 adb 覆盖安装：装前后完整容器各 2646 文件逐个 hash 一致（0 增删改），3 库 quick_check ok，机上 base.apk SHA-256 与测试构建逐字节一致，冷启动 ok 无 FATAL；对话/连接/凭证/偏好原样。私人备份仅本机。
+装机时用户正在用手机（Amazon/OpenCode/X），未抢前台；Board 地址＋token 填写与真实 search/get 调用验证待手机空闲。[链路与证据](docs/board-skills-20261202.md)
+
+## 2026-11-16 — 用户授权安装后台交付修复Fold6（GPT-6.1 Sol）
+
+用户明确“帮我安装”；安装前备份/校验按用户要求转后台，成功回执后继续，02:39覆盖a18b23d6 Debug，install-r Success，base.apk SHA-256与已测试构建一致（7bc9c0e9…），版本仍0.10.13/37。
+前后完整内部容器各2,621文件与手机逐个hash一致，两个数据库quick_check正常；49对话181消息/50设备运行/2连接ID、默认连接、完整保存state及凭证保持，pet/background/shell偏好逐字节不变。
+原Accessibility列表/总开关保持且Melo绑定，主屏仍同一个OpenCode窗口；没有启动Melo/其他App、自动导航/transfer/自检/录音/模型请求，没有开关变更或推送。私人备份仅本机 `.tmp/fold6-delivery-install-20261116-a18b23d6/`。[安装边界](docs/android-background-delivery-20261116.md)
+
+## 2026-11-16 — 后台任务交付生命周期修复（GPT-6.1 Sol）
+
+用户要求继续修复“后台导航报告完成但打开Maps无导航”。私人trace证明开始/页面校验在临时副屏，收尾销毁内容；不据此推断OEM服务精确停止时刻，不重放那次操作。
+通用delivery=read_result/app_state；临时后台不能交付app_state或遗漏delivery，失败finish清旧proof。显式phone_open(background=false)经原生确认移动同一owned task到主屏，release后重新观察，不重新launch/不常驻副屏/不做Maps关键词规则。
+拒绝/撤权/取消/错App/非主屏零transfer，未知/cleanup失败封锁重发。修复Tree双读root Race及转移后Accessibility窗口到达的只读settle。
+JVM347/347、Core474/474、Lint/Debug/Release/R8、Native37/37＋真实Shizuku2/2与shell-UID全探针通过，含转移中撤权release仍执行/零新主屏读取。扩大Gate run-vCv74e JS3651过/27败/1取消/13跳，Swift未执行，不称全仓绿；详见[链路与证据](docs/android-background-delivery-20261116.md)。
+未装Fold6/新模型/手机任务/推送；API37和真实Maps/持续运行待用户新授权验收。坚持主屏不变时明确未完成，本阶段不新增永久后台lease。
+
+## 2026-11-16 — 静态桌宠与UI capability合并安装Fold6（GPT-6.1 Sol）
+
+按用户明确“做完一起安装”及后续不加重复按钮的方向，01:10覆盖安装372f94ef（含c45d001f），APK hash与已测试构建一致、install-r Success；版本仍0.10.13/37。
+前后完整容器各2,394文件与手机逐个hash一致，DB quick_check正常；49对话175消息/50设备运行/2连接/默认连接/完整保存state及凭证保持。pet/background/shell偏好逐字节不变，没有自动选静态或开启麦克风。
+原Accessibility保持并绑定；用户主屏仍同一小红书窗口，未前台启动Melo/其他App。备份停止桌宠，等用户下次打开Melo按原偏好恢复；未录音/任务/模型/推送。[安装与验收边界](docs/android-pet-static-20261116.md)
+
+## 2026-11-16 — 静态桌宠选项，复用原双击语音（GPT-6.1 Sol）
+
+用户最初要求按钮并授权完成后一并安装，随后要求复用桌宠/加静态选项并指出双击已有语音；最终不新增重复麦克风按钮或第二Service，原双击开始/单击发送/双击取消/长按保留。
+新增默认false静态显示偏好，内置皮肤提取一帧转ImageView并销毁自己的WebView，自定义图片保持；恢复动画不重建对话或重置原配置。语音/模型/确认链路不变。
+先byte-for-byte port原播放器初始化9aba77a6后改行为。冷启动暴露file-origin canvas taint，改本机AssetLoader同源并拒绝外部导航；保留首轮失败。透明合成截图的底层App色差断言改为实际可见drawable像素hash，不删核心稳定/无播放器断言。
+JVM344/344、Lint/Debug/Release/R8、30项Native及快速档run-Pti4Vy通过。ASR/耗电/实际Fold6静态待用户验收，不声称与纯按钮完全一样；授权安装随后执行，包含c45d001f UI capability。[链路/证据](docs/android-pet-static-20261116.md)
+
+## 2026-11-15 — Android UI capability-driven 整段输入（GPT-6.1 Sol）
+
+用户允许改且明确不得围绕计算器special-case。前后台统一导出原生actionList能力、outline交给模型，GUIDE优先最高粒度支持的工具与整段输入；editable不等于可写，不含App/表达式/关键词路由规则。
+写入前/Focus后复核能力，拒绝返回观察且不盲重试，accepted写入立即记applied；原secret/read-only/确认/身份/所有权规则保留，不新增canonical动作或权限。
+JVM341/341、Lint/Debug/Release/R8和21项Emulator Native通过；shell-UID后台探针覆盖unsupported零Focus/写入/提交及原操作/清理。初次APIguard Lint与并发Gradle缓存错误均保留日志，显式guard修复/串行验证后通过。
+快速档run-cCe6qv JS12/12与文档通过，证据[专项](docs/android-ui-capabilities-20261115.md)。未安装/碰真机/新模型/推送，未声称三星支持或速度已改善；未新增Batch，不能整段输入的控件仍可能逐步点击。voice入口未改。
+
+## 2026-11-15 — 用户授权覆盖安装 Fold6 keyguard 修复版（GPT-6.1 Sol）
+
+用户明确“覆盖啊”，23:30覆盖安装 `bbabc4d6` Debug APK，版本仍0.10.13/37；install -r Success，手机base.apk SHA-256与已测试构建一致（14fa13b1…）。
+重新完整容器备份，前后各2,339文件与手机逐个hash一致，两个数据库quick_check正常；48对话173消息/50设备运行/2连接ID、默认连接、完整保存state及凭证文件不变，无障碍列表与总开关保持、Melo绑定。
+私人证据仅本机 `.tmp/fold6-keyguard-install-20261115-bbabc4d6/`；未清数据/跑任务/模型/自动自检/改实验开关，未推送。用户下一步点一次建屏自检，实际API37结果仍待确认。[回执](docs/android-background-shizuku-20261115.md)
+
+## 2026-11-15 — 定向处理 keyguard 的 ApplicationSharedMemory 异常（GPT-6.1 Sol）
+
+用户诊断截图：keyguard / UID2000 / MainLooper=true / ApplicationSharedMemory not initialized，尚未到建屏。对照AOSP与Shizuku loader，改为直接读取KeyguardManager同源的IWindowManager.isKeyguardLocked，避开完整manager初始化依赖，不造共享内存、不禁用系统cache、不绕过锁屏。
+锁屏/息屏/查询失败仍零执行；UID/协议gate后release不依赖状态查询，确保能清理资源。JVM335/335、新边界5项、Lint/Debug/Release通过。
+新增Emulator-only opt-in真实Shizuku UserService集成：两次绑定/创建空屏/释放/解绑无残留；Binder/路由合计9项通过。首轮fixture授权前置失败已保留，实际Manager授权后通过；不是直接app_process冒充绑定验收。
+快速档run-HI8mSp JS12/12及文档通过，证据[专项](docs/android-background-shizuku-20261115.md)。测试仅API36/官方Shizuku fixture，API37/OneUI仍待真机；没有新安装授权，未碰用户手机/模型/推送，不称Fold6已修复。
+
+## 2026-11-15 — 用户授权安装 Fold6 自检诊断版（GPT-6.1 Sol）
+
+用户明确“安装”，22:24 覆盖安装 `9cc216ce` Debug APK，版本仍0.10.13/37；install -r Success，手机base.apk SHA-256与已检查构建一致（58ce4eae…）。
+重新完整备份内部容器，前后各2,339文件与手机逐个hash一致，两个数据库quick_check正常；48对话/173消息/50设备运行/2连接、默认连接、完整保存state与凭证文件不变。
+原无障碍启用列表与总开关保持，Melo已绑定；私人证据仅本机 `.tmp/fold6-diagnostic-install-20261115-9cc216ce/`。未清数据、未自动自检/开启后台或Shell、未跑任务/模型、未推送。
+安装不等于修复，下一步由用户点一次建屏自检，取完整stage/message/UID/Main Looper，后台保持关闭。[回执](docs/android-background-shizuku-20261115.md)
+
+## 2026-11-15 — Fold6 Shizuku 自检补齐失败步骤与原因（GPT-6.1 Sol）
+
+用户截图确认 system_api_unavailable / IllegalStateException；授权和 probe 已通过，根因尚未确认。固定空屏自检返回 stage、限长纯文本 cause、实际 UID 和 Main Looper 状态，不输出任务输入或任意任务异常内容。
+创建/释放异常保留首个失败步骤，cleanup 不覆盖；解绑失败附加到原结果。权限、flags、路由和主屏行为不变，无降级/重放。
+Android JVM330/330（新增5）、Lint/Debug通过；工具300秒超时打断Release，单独补完Release通过。快速档run-sqJbEj JS12/12与文档链接通过；证据与审计边界见[专项](docs/android-background-shizuku-20261115.md)。
+未安装、未操作手机/调用模型、未推送；实际Shizuku/Android17仍待诊断版安装授权和一次空屏自检，不称已修复。既有全量JS/WebGL失败未处理。
+
+## 2026-11-15 — 最新后台操作/提示版本覆盖安装 Fold6（GPT-6.1 Sol）
+
+用户：“我手机连上了 安装一下”。安装 `a638fecb` 的 Debug APK（版本号仍 0.10.13/37），无线 ADB 的 install -r 返回 Success，手机 base.apk SHA-256 与本机构建一致（fc0dc8c6…）。
+安装前停 Melo，完整内部容器备份到本机 `.tmp/fold6-background-status-install-20261115-2129/`；2,223 个文件逐个与手机 hash 一致、两个数据库 quick_check ok。安装后再回读逐文件校验，47 对话/171 消息/50 设备运行/2 连接 ID、默认连接及凭证文件保持。
+按安装前顺序恢复原无障碍启用清单，Melo 已绑定。未打开用户其他 App、未执行任务/命令、未调用模型、未自动开启后台/Shell或申请 Shizuku 授权；真实 Shizuku/Fold6 后台操作仍未验收。无推送。
+
+## 2026-11-15 — 后台状态条与最近步骤改为可读中文（GPT-6.1 Sol）
+
+用户同意把内部 tap/type_text 等提示改成人能读懂的说明。状态条显示“后台点击「搜索」”“后台输入文字”“后台向下滚动列表”等；最近步骤卡片记录相同说明，失败区分未执行、已执行但未确认、效果不明。
+输入框值、秘密字段标签和 Shell 命令不进状态条/最近步骤；完整 Shell 命令仍只在原生确认卡里展示。标签打码限长，只做展示，不做 App 名称或导航语言的规则匹配；权限/路由/结果不变。
+验证：formatter JVM 3 项、Android JVM/Lint/Debug/Release 通过；Emulator 悬浮窗/后台路由 9 项通过，含实际“正在后台点击”及最近卡片显示。没有手机操作、推送或安装。[展示链路与边界](docs/android-background-shizuku-20261115.md)
+
+## 2026-11-15 — 官方后台回归结果与凭证行测试时序修正（GPT-6.1 Sol）
+
+官方隔离 connected 188 项，8 个报告 failure：6 个未 opt-in 的真实模型/测速探测，两个实际失败为既有 WebGL 渲染用例和设置页凭证行。先前漏 fixture/report 参数的媒体、task report、语音用例在官方脚本下均通过。
+凭证行用例只等数据库更新就断言 LazyColumn 的新行和异步 produceState 说明；改为先滚到该行并等待原凭证说明，再保留全部原断言。单项 Emulator 通过，产品保存/凭证逻辑不改。
+未改既有 WebGL 断言，修正后未重跑全套，不称全仓绿灯。软件核心提交 `6cb69305`；本轮无手机操作、无推送、无安装。[边界与证据](docs/android-background-shizuku-20261115.md)
+
+## 2026-11-15 — 后台驱动与 Android Shell 核心链路接入（GPT-6.1 Sol）
+
+用户选定 Shizuku 后要求人在外面时继续做、不管其手机；本轮只开发和测试本机 Emulator，没有连接、操作或安装用户手机。
+后台驱动：独立 VirtualDisplay、指定 display 的 UiAutomation 树/图、节点点击/长按、输入回读/提交、scroll/collect、Back、释放。宿主双 Loop 接入 phone_open(background=true)，有独立 owner/instance/screen 身份；失败不退主屏，完成/handoff/取消释放后台，结束不回 Melo；后台步骤不能生成主屏缓存。
+独立 android_shell：单独开启、每条命令完整原生卡片确认真实 UID 和命令；2048 UTF-8 bytes/100–60000 ms/64 KiB 共同输出预算，helper 独立 session，核对 PID/PPID/PGRP/session/UID 后放行；timeout/暂停/取消/父管道 EOF 结束组，不重放、不承诺回滚。
+真实 Emulator 探测暴露并修复首次窗口交付时间差、重新注册的 window id 和启动动画 bounds：改为有界交付等待及 semantic/行上下文身份；长输入 submit-only 不再写回被截短的观察内容。另修租约建立跨数据库 I/O 的并发覆盖和自检解绑活跃任务的风险；秘密输入框不导出用户值。
+验证：JVM/Lint/Debug/Release、shared core 473/473；Emulator 52 项专项通过，真实驱动 fixture 覆盖启动/树/点击/中英文输入/指定屏触摸/滚动/长文本提交/图/Back/清理，主屏任务与 global focus 采样未变；命令 helper 正常退出/timeout/EOF 探测通过。
+门禁 `run-su1g8K`：JS 3691 项、28 fail（浏览器/PDF、SQLite 启动、media 时间断言）；手动 Emulator 全套 188 项、6 fail，含漏 fixture/report 参数。官方 connected 脚本已后台运行补齐条件；不称全绿。未验真实 Shizuku/Fold6/真实模型，后台坐标/预览/workflow 未实现。默认关闭、实验性，不推送不安装。[链路、边界和证据](docs/android-background-shizuku-20261115.md)
+
+## 2026-11-15 — 后台操作恢复：Shizuku 通道与建屏自检第一阶段（GPT-6.1 Sol）
+
+用户要求继续参照 dsh-Go 完成后台操作，选定先用 Shizuku。只读参照其绑定/生命周期机制并独立重写，不复制 AGPL 或 Phase 派生源码。
+第一阶段：手机助手页提供 Shizuku 状态、用户授权和建屏自检；独立 Binder UserService 验证调用者身份、实际 UID 和固定协议，只支持 probe/self_check，不支持模型调用、启动其他 App 或任意命令。
+自检创建一块空 VirtualDisplay 后 finally 释放屏与 ImageReader，再解除非 daemon UserService；拒绝锁屏，失败给稳定 code，不静默转到主屏。原前台驱动不变，后台任务同样不返回 Melo。
+验证：快速档 `run-4EWWLD` 通过；Android JVM、Lint、Debug、Release、Android 测试编译通过。新增 Binder Android 测试尚未运行，Shizuku 真机授权与实际建屏尚未验证；不能把编译通过当成后台可用。
+后续：后台 App 的读屏/输入与清理验证 → phone_* 接入 → 独立 android_shell。没有推送，没有安装，没有操作用户 App。[执行链路与边界](docs/android-background-shizuku-20261115.md)
+
+## 2026-11-15 — 按 dsh-Go 对齐的版本装到 Fold6（Claude）
+
+用户："先把当前的安装"。装的是 `e9e980db`（版本号仍 0.10.13 / 37），`adb install -r` 成功，手机上的 base.apk 与本机 APK 的 SHA-256 一致（`6953337e…`）。
+安装前停 Melo，`databases`、`shared_prefs`、`files` 整体备份到本机 `.tmp/fold6-phone-harness-install-20261115/`，1,889 个文件逐个与手机上的 SHA-256 一致，两个数据库 `quick_check` 为 ok；装后再读一遍：45 段对话、165 条消息、50 条设备运行、2 个连接的 ID 全部相同，凭证文件逐字节相同。Melo 的无障碍服务装后仍在启用列表并已绑定。
+没有做：没有在手机上跑任务，没有调用模型。文件读写、继续提速、接 Termux 还没开始。
+
+## 2026-11-15 — 手机 Agent 按 dsh-Go 逐项对齐：读屏与操作、悬浮窗、系统工具；任务结束不回 Melo（Claude）
+
+用户："完成任务后不要回到 Melo……返回 Melo 有什么意义呢你按照它那个逐项对齐,把我们的功能全部补好"。每项先读 dsh-Go 对应源码，再在 Melo 里重写；词表和包名表照抄，代码不复制。
+读屏与操作：发出系统请求后等处理它的 App 到前台、至少 1.2 秒再读（不再读到 Melo 自己）；点之前界面变了就拒绝并附上新屏幕，省一轮请求；点击照它的顺序（节点、可点的行、最后才手势；节点拒绝不再补一次手势）；输入回读，不一致不提交；动作后没变化、键盘弹出收起都说明；列表写明能往哪边滚；银行卡号、身份证号打码且不附截图；安装器、权限、安全中心和设置里的无障碍 / 权限 / 安全 / 隐私等页面只读；敏感词换成它的词表与长文本规则；`collect` 照它的停止与等待规则；截图上画元素编号。
+悬浮窗：底部状态条（在做什么、暂停、停止）、点开是最近几步和"告诉 Melo"输入框，输入随下一步结果交给模型；确认卡（停止 / 拒绝 / 允许，30 秒算拒绝）和交接卡（继续 / 停止，10 分钟）显示在当前 App 上，600 毫秒内、Melo 自己注入输入时、被别的窗口盖住时都不接受，无障碍点击不算。
+任务结束：Melo 不在前台时不再被带回（dsh-Go 默认带回，这里按用户决定）；在当前 App 上显示 10 秒提示，同时发带全文的通知，点击打开对话。研究类手机任务原来结束后会拉回 Melo，也去掉了。
+新工具：`phone_notify`、`phone_clipboard`、日历新建、闹钟重复日（限额照 dsh-Go）。
+没有照搬（等用户定或已暂缓）：整个设置与 SystemUI 只读、银行 / 支付 App 默认拒绝（它的 29 个包都是中国大陆的）、微信每次确认与三种确认模式、只发变化的行、本机 OCR、后台虚拟屏。
+检测：快速档 run-DrD5nT：JS 3,691 项里 27 项失败，都在 20 个桌面浏览器测试文件和 PDF 测试里（WSL 没有 Chrome，前几次门禁同样）；Android JVM / Lint / Debug / Release 通过；Android JVM 通过；Emulator 全套 178 项里 170 通过；其余是 6 个需显式开启的测试、1 个在 rebase 后的基线上同样失败的测试（AndroidFlowTest），以及 SharedSearchFlowTest 一个检索超时测试在全套里超时（单独跑 19 / 19 通过）
+没有验证：Fold6 上悬浮窗的位置和手感、Samsung 的通知样式、真实模型对新提示的反应。没有推送，没有安装。[计划与对照表](docs/android-phone-harness-plan-20261114.md)
+
+## 2026-11-15 — 导航导错的复盘；较低思考强度与收尾跳过核对（Claude）
+
+用户在 Fold6 上测"导航去公司"被导到 1 公里外的 Scots Club。原因在第一批我写的工具说明："已保存地点直接写 Home 或 Work"，dsh-Go 没有这句；地图把 Work 当关键词。意图又直接开始导航，屏幕上看不到终点，模型拿"驶出停车场"报完成，核对也通过。后两次同样发 `Work`；第四次模型从地图的已保存地点里选"工作"才对（99 秒、16 次请求）。
+我先加了两条按词匹配的规则，用户："太 hard code 了……我之前就让你去参考 DSH go……你又偷懒了"。两条已撤掉；对照 dsh-Go 源码，只保留导航意图先打开路线页（与 dsh-Go 的 `NavUris` 一致），说明改回"地名或地址"。App 列表改为任务之间缓存（dsh-Go 30 秒；这里保留到 App 有变化，因为任务之间常隔几分钟）。
+上一条留下的两项按用户同意做完："手机操作时的思考强度"（连接高级设置，默认不变，只影响回应手机步骤的请求）；只有手机步骤且 `phone_finish` 的屏幕证据由宿主核实时，收尾不再发核对请求。服务不认识这两类新字段时去掉重发一次。
+11-14 23:48 已按用户要求装到 Fold6（`c872168a` 加退路，不含本条两项）：完整备份并逐文件校验，对话、消息、凭证不变；无障碍服务被系统移出后已加回。
+用户决定：任务完成后不返回 Melo，用通知或悬浮窗说一下即可；接着"按照它那个逐项对齐,把我们的功能全部补好"。
+检测：Android JVM 通过；Emulator `ChatPhoneUseFlowTest` 10 / 10（含跳过核对）；shared core 473 / 473。没有验证：真实模型下各项快多少、较低强度对判断的影响。没有推送。[计划与复盘](docs/android-phone-harness-plan-20261114.md)
+
+## 2026-11-14 — 手机操作每一步慢：实测与 Android 提示词缓存（Claude）
+
+用户："我们先不做那个虚拟盘, 先把其他操作搞顺, 比如现在每次 模型操作手机很慢, 导航每一步都非常慢"。后台虚拟屏与 `android_shell` 按用户决定暂缓。
+先测再改。新增只在 Emulator 上显式开启的探测 `PhoneStepLatencyProbeTest`：模型秒回时，一步点击或滚动宿主用约 1.0 秒（原生 0.8 秒，其中 650 毫秒是固定等待）。10 月底的真实模型记录里每次模型请求 5 至 7 秒。所以一步的大头在等模型，不在点击本身。
+对照发现 Android 一直没有提示词缓存（桌面与 iPhone 有）、从不设置思考强度、任务收尾有 3 次请求。另外量了一屏内容：旧格式（Fold6 上仍在用）是新格式的 4 至 9 倍。
+本次改动：Android 加提示词缓存，规则与桌面一致。Anthropic 协议在 Tool 定义、系统指令、最后一条消息各放一个缓存标记，标记只加在发出的副本上；OpenAI 官方地址发 `prompt_cache_key`，其他兼容服务不发。探测确认一个任务里每次请求都以上一次的全部内容开头，缓存能逐步命中。
+评估后没有做：把固定等待改成"屏幕安静了就读"。每步最多省 0.3 秒，但会漏读点击后稍晚返回的内容，模型多跑一轮要 5 秒以上。
+等用户决定：装到 Fold6（上一条的改动才是导航变快的主要部分，装了才生效）；手机步骤用较低的思考强度（做成连接选项）；原生已核实完成证据时跳过"核对交付"。
+检测：快速档 `run-7oYUui` 通过（Linux 上不含 Android 阶段，另跑）；Android JVM / Lint / Debug / Release 通过；Emulator 全套 172 项里 165 通过，其余是 6 个需显式开启的测试（含新加的 2 个探测）和 1 个基线上同样失败的测试。上一条的提交是 `83c504ff`。
+没有验证：真实服务下缓存是否命中、命中后快多少；实体手机。没有推送，没有安装。[计划与实测](docs/android-phone-harness-plan-20261114.md)
+
+## 2026-11-14 — Android 手机 Agent 第一批：模型读文本大纲、14 个手机 Tool、新动作（Claude）
+
+用户："参照 dsh-Go 重构手机 Agent""尽量细致的参考他的代码，先学来他的实现，再进行自己的修改和二次开发"。分支 `claude/voice-bridge-20261108` 先 rebase 到 `origin/master@f75f139a`，15 个提交保留，原状态在 `backup/voice-bridge-pre-rebase-20261114`。
+许可：dsh-Go 是 AGPL-3.0，后台屏核心另外派生自只授权给它的 Phase。没有复制源码，逐文件读它的实现后在 Melo 里重写；已向用户说明直接移植需要 Melo 改用 AGPL 并取得 Phase 许可。
+模型看到的变了，原生执行与脚本缓存的数据没变：读屏从整份节点 JSON 改为一行回执加文本大纲（每个元素一行，带编号、新增与需确认标记）；模型看到 14 个按用途分开的 `phone_*` Tool，宿主换成原来的 `phone_action`，共享内核、回执和缓存不用改，iPhone 与桌面不受影响。
+新动作：按方向滚动、一次读完长列表、交给系统的请求（闹钟、计时器、导航、设置页、拨号盘、短信草稿、分享）、把一步交给用户、最近任务与通知栏、长按、输入后直接提交；按名字直接打开 App。
+安全规则进原生代码：认证器与密码管理器从不读取，权限授予与安装界面只读，密码框不导出不代填。系统设置保持可操作，与 dsh-Go 不同，是有意的。10-27 "普通点击跟随任务授权"不变。旧的独立手机循环保留（语音交接、设备页在用），换成同一组 Tool。
+rebase 带来两个测试失败（分支的测试早于 master "主 Agent 不直接持有检索工具"），改为经 `route_task` 派单。
+检测：Android JVM / Lint / Debug / Release 通过；shared core 466 / 466；Emulator 全套 170 项里 165 通过，其余是 4 个需显式开启的真实模型测试和 1 个基线上同样失败的测试。快速档 `run-ufRzfp` JS 28 项失败，都在 22 个与本批无关的文件里（WSL 没有 Chrome 的浏览器与 PDF 测试、`ttsRoutes` 的记忆库重复列），基线工作树复现；Swift 没有跑。
+没有验证：真实模型下的表现、Fold6（手机上仍是 rebase 前的构建）、设置页以外的系统请求只有单元测试。没有推送，没有安装。
+用户随后决定：后台虚拟屏暂缓，先解决"每一步都非常慢"。[计划与实测](docs/android-phone-harness-plan-20261114.md)
+
 ## 2026-11-14 — 12 个没有并入的本地分支全部并入 master（Claude）
 
 用户："检查一下这些没有提交的，全部都合并，然后 debug 一下，在 GitHub 上弄成最新最全版本。"
@@ -234,6 +388,20 @@ Android：一批网页并行读取（最多 3 个）、网页按窗口读取并�
 当前代码确认手机正文非增量、工具串行、模型阶段漏计，以及主/成员/收尾多次请求叠加；核验真实拦住无证据断言，优化保留证据与权限。
 [完整调用链、边界、优先序与验收指标](docs/response-latency-audit-20261109.md)；共享目标/路由测试 28/28 通过，脱敏证据在 `.tmp/response-latency-audit-20261109/`。
 没有新模型测速、产品修改、安装或推送；历史耗时不冒充当前版本验收。
+
+## 2026-11-08 — 语音交接分支装上 Fold6，数据与无障碍保持
+
+用户把手机连上电脑，按此前计划安装语音交接分支（Claude 执行）。备份仅本机；42 对话/147 消息/凭证保持，APK hash 一致。
+流程偏离：覆盖安装后系统把 Melo 无障碍移出启用列表（以往安装未见），已 adb 加回并核对 Bound；以后安装后需必查此项。
+未跑真机交接任务（用户正在用手机，未接管屏幕），未调用模型、未推送。
+
+## 2026-11-08 — 让语音助手把手机操作交给 Melo，确认也用说的
+
+用户要求按方案把自己的语音助手（dev.andrewzhou.voice）和 Melo 的手机操作连起来：语音里说"去小红书搜一下"，Melo 用自己的全局模型与规则执行，结果回给语音念出。Melo 不复制进语音 App。
+用户已授权实施；Claude（语音助手线程）实现，新分支 claude/voice-bridge-20261108，未合并、未推送、未装 Fold6。
+
+只服务按包名 + 签名证书 SHA-256 固定的调用方；敏感步骤的确认原样转给调用方，用户口头回答后完成的是同一个 approval（对话框 / 悬浮按钮那条），桥本身不能跳过确认。调用方解绑或消失即取消任务；锁屏直接拒绝。
+快速档 run-QKdYHB：Android JVM / Lint / Debug / Release 过（新增 PhoneTaskBridgeTest 5/5）；真机交接未验证。Final commit: `7dd8f0c`.
 
 ## 2026-11-07 — Agent 列表只留默认与自定义、任务空间改名、背景静止、无合同任务显示核验（Claude）
 
@@ -396,6 +564,58 @@ Codex：桌面 6 个 Agent 默认获得公开媒体 MCP。真实模型读到 Ins
 ## 2026-11-04 — 默认站内读取与 MCP 检索修复
 
 Codex：修复 MCP 目录、取消、结果交付与网页读取分级；小红书和抖音五个读工具默认授权现有和新 Agent，可单独撤销。已在当前桌面实连并核对 6 个 Agent、24 段聊天、734 条消息及附件引用。不登录实查得到小红书 546 字正文与抖音 288 字作者文案；真实模型自行搜→读→引用，回执 completed。日常门禁 `run-qe79QA` 全绿。未重装手机或推送。[审计、实施与验证](docs/mcp-retrieval-audit-20261104.md)，本地证据 `.tmp/mcp-reader-20261104/`。
+
+## 2026-11-01 — 让新皮肤成为同一只助手的外观
+
+用户选参考图里的可爱Rubber Duck并要求会动。沿用既有桌宠入口和语音，新增独立的八段基础动画；不把少量动画重复包装成旧皮肤百余动作。生成的公开小素材随Git，后续构建不靠本机缓存或先发布包。
+JVM219/Native13与8段透明/运动检查过，新增屏幕像素复验及实机展开可见；run-jJU6Il Android四项过，JS4651过/2既有素材失败/15跳过，独立Browser过/Swift Linux跳过，旧SQLite未复现不当作修复。0.10.13已装Fold6并选Duck，41对话144消息/设置/凭证保持，Pet只改skin并回原task；未发真实模型或录音。私人Trace仅本地，未推送。[实施/安装及边界](docs/android-rubber-duck-20261031.md)。
+
+## 2026-10-31 — 语音分段不能替用户决定发送
+
+用户继续授权并反馈未说完就结束、识别差。保持桌宠气泡输入，用户手动结束；系统ASR分段不会提交，每段文字累积，错误保留草稿可续录，旧回调不能发送或打断新会话。仍是系统引擎，不把已知识别文字Fixture误报为人声准确率提升。
+Core254/JVM217/Native41及Android Lint/Debug/Release/R8过；run-6mwwom JS4649过/3失败/15跳过（2既有素材、1未定位Desktop Sync SQLite启动失败），独立Browser过/Swift Linux跳过，真实失败保留不重跑掩盖。0.10.12已装Fold6，41对话144消息/设置/凭证保持，Pet及Accessibility恢复并回原task；未实机录音或请求模型，准确率/真实播放性能待验。不推送。[实施/安装与限制](docs/android-playback-completion-fix-20261031.md)。
+
+## 2026-10-31 — 让播放证据与主Loop终态共同决定完成
+
+用户明确授权修改。修复先终止设备后再要求纠偏的状态冲突，保留复杂目标的Goal Check；明确简单播放可复用匹配的原生状态省去额外模型评审，标题/Intent/全局音频信号不算播放证明。私人Trace仅本地。
+0.10.12（36）WIP，Core专项和首轮JVM/Debug过，生产Emulator/最终Gate及安装继续；未增加Notification Listener授权流程，系统/App不暴露状态时保持unknown。[实施及边界](docs/android-playback-completion-fix-20261031.md)。不推送。
+
+## 2026-10-31 — 定位已播放任务仍长时间后验的状态冲突
+
+用户报告已经播放、后续检查过久。Codex只读取匹配DB/完整本地Trace：58.789秒中，设备finish后额外37.4秒；8次模型调用48.664秒，2次Goal Check18.709秒。不是新版本验收通过就能证明真实播放任务正确。
+确认标题校验通过即终止设备Session、根Goal Check随后要求播放证据，补操作被DEVICE_TASK_FINISHED拒绝；现有Tree没有播放状态，不能独立推断暂停或播放。运行时尚未修改，统一终态及低成本播放证据为后续修复方向；私人数据仅本地，未扰动播放/调用模型/推送。
+
+## 2026-10-31 — 按实机反馈恢复桌宠直接说话
+
+用户试用0.10.10后明确取消录音面板，双击后只在桌宠气泡录音。此要求取代此前已批准的小面板交互，不需要再询问设计确认；权限/麦克风交接保持正确，录音由可见桌宠的Mic FGS管理，复用原ChatEngine。
+0.10.11（35）已装Fold6并验证桌面气泡真实录音/取消，前台仍Launcher；41对话/133消息、设置/凭证保持，未发送实际语音命令。JVM210/Native9、Lint/Debug/Release/R8过，run-XTQrM3 JS4644通过/2既有私有素材失败/15跳过，无隔离复测；独立Browser通过，Swift Linux明确跳过；不称全仓GREEN。0.10.10历史失败与Picker证据保留。[证据与边界](docs/android-pet-voice-image-20261031.md)。不推送，私人Trace仅本地。
+
+## 2026-10-31 — 让桌宠成为同一助手的语音入口，并支持自己的静态形象
+
+用户明确批准轻量录音面板、识别结束自动交给原ChatEngine、不逐条确认；静态PNG/JPG/WebP本机副本、透明预览和恢复内置。既有双击代码不是缺入口，重点是Mic生命周期/Session取消重复与快速完成Run不丢。
+0.10.10历史阶段，JVM210与构建过，API36新增Native6/6过：同一ChatEngine工具执行/下一条语音Cache重放、取消/停止、图片与两种尺寸。Fixture不冒充真实ASR；早期SystemUI ANR与错误测试参数已留档，原校验保持。已装Fold6并核对真实系统ASR启动/取消释放；41对话/133消息、模型设置与凭证保持，不称真实语音命令/音乐播放已过；Trace继续本地。[实施/边界](docs/android-pet-voice-image-20261031.md)。未推送。
+
+## 2026-10-31 — 用网页先定位内容，减少导航中的屏幕占用
+
+用户确认共享Core媒体Skill/定向链接打开，不另建子Loop，暂不自动回导航或保证后台播放；Trace仅本地。真实模型自测发现并修复“不要App内搜索”误禁全部Web Search，初版Fixture漏检的失败证据保留。
+0.10.9已装Fold6，真实ChatEngine+Bedrock/Brave任务49.918秒完成，HTTP412后补搜并直达B站天龙2，UI Tree与本地分发Trace均独立核对。原数据/连接/凭证保持；测试组件清理、亮屏恢复、助手重新绑定。手机已是Android17/OneUI9，不冒充8.5或行车导航/后台播放实测。
+Core248/JVM206/Emulator Native29过；首轮快速档JS4643过/3失败/15跳过（含未定位SQLite），Android/独立设置浏览器过，Swift跳过。最终同范围run-TplhZF JS4644过/2素材失败/15跳过，SQLite首轮失败留档；Fixture自动构建/安装/清理已接入，Filtered Connected未交付完整Task Report，不称全仓/Connected GREEN。[证据与限制](docs/android-web-media-handoff-20261031.md)。未推送。
+
+## 2026-10-30 — 将已验证的本地诊断修补交付到 Fold6
+
+用户明确要求安装。Codex仅使用运行时未变的已验收APK，先本机备份、再覆盖安装；安装包身份、启动与38段对话/126条消息保留已核对，Bedrock默认连接及凭证密文保持。原始备份不离开本机，没有模型请求、没有清数据或接管Maps；不以安装成功扩大既有任务验收。
+[安装与数据保留回执](docs/android-local-diagnostics-install-20261030.md)。不推送、不移动公开Tag。
+
+## 2026-10-29 — 切换到用户指定的 Bedrock Opus 5.5
+
+用户明确要求使用已有Bedrock Key，沿用此前us-west-2；真实最小请求与13Tools多轮Tool回填均200，无私人Chat/Trace外发、无设备或真实Search操作。此验收与前轮被阻止的Modal请求是不同服务/新授权，未绕过前轮拒绝。
+Fold6经用户解锁后已通过现有UI保存并默认选中Bedrock，手机Streaming连接测试成功；DB只读核对与当前Chat模型显示一致。原连接/Search/历史保留，临时输入法与保持亮屏设置已恢复。仅配置与文档，不改运行时、不安装APK、不推送。[参数与本轮验收边界](docs/android-bedrock-switch-20261029.md)。
+
+## 2026-10-28 — 从实际手机记录区分模型失败并补齐诊断缺口
+
+用户要求读最新记录，Codex只读取得两份一致DB和匹配Trace：0.10.8首条成功、Follow-up在Tool前HTTP400；上午旧请求为Modal HTTP500/断连。不能继续把所有错误归为同一个Timeout或认定History格式有错。
+本地诊断限时限量，UI只显示安全字段、详细原因去Key后仅留本地Trace，不进入后续模型上下文；新增多轮入口回归。JVM205/Native8与快速档run-SZ1Jty通过（含Lint/Debug/Release、JS11）。现有Key的公开合成多轮请求被自动审批以blocked by policy阻止，未执行、未绕过；因此真实400根因与修复尚未验收。未安装、未推送或发布。
+[事实与验证边界](docs/android-model-followup-debug-20261028.md)。
 
 ## 归档摘要（2026-11-10 压缩）
 

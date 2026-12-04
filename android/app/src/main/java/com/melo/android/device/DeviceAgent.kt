@@ -4,6 +4,7 @@ import com.melo.android.core.LoopTrace
 import com.melo.android.core.SharedCoreTurn
 import com.melo.android.core.SharedRunBudget
 import com.melo.android.core.SharedCoreRuntime
+import com.melo.android.core.value
 
 import android.content.Context
 import android.widget.Toast
@@ -16,7 +17,8 @@ import kotlinx.coroutines.flow.*
 import java.security.MessageDigest
 import kotlinx.serialization.json.*
 
-data class DeviceApproval(val id: String = newId(), val action: String)
+/** [kind] is "confirm" for one sensitive step, "handoff" when the user does a step himself and then lets Melo go on. */
+data class DeviceApproval(val id: String = newId(), val action: String, val kind: String = "confirm")
 data class DeviceRuntime(val running: Boolean = false, val runId: String? = null, val phase: String = "", val error: String? = null, val approval: DeviceApproval? = null, val chatId: String? = null, val scriptId: String? = null)
 internal data class ChatDeviceContext(val chat: Conversation, val connection: com.melo.android.data.Connection, val key: String, val instructions: String, val parentRunId: String, val budget: SharedRunBudget? = null, val scopeInstructions: String = instructions, val trace: LoopTrace.Scope? = null)
 
@@ -54,21 +56,30 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val cacheScope = MessageDigest.getInstance("SHA-256").digest("${current.agentId}|${current.projectId.orEmpty()}|0|${binding.scopeInstructions}".toByteArray()).joinToString("") { "%02x".format(it) }
         val run = DeviceRun(goal = current.messages.lastOrNull { it.role == "user" }?.content.orEmpty(), connectionName = "Chat 主 Loop", executionMode = "unified", modelRequests = 0,
             taskContext = DeviceTaskContext(current.id, current.agentId, current.projectId, binding.connection.id), parentRunId = binding.parentRunId)
-        repository.change { it.copy(deviceRuns = (it.deviceRuns + run).takeLast(50)) }
+        // Reserve the lease before repository I/O yields: another chat cannot replace this session while its row is saved.
         actionOwner = binding.parentRunId; job = owner
         mutable.value = DeviceRuntime(running = true, runId = run.id, chatId = current.id)
-        actionSession = DeviceActionSession(executor, cacheScope, run, persist = { updated ->
+        try { repository.change { it.copy(deviceRuns = (it.deviceRuns + run).takeLast(50)) } }
+        catch (error: Exception) {
+            try { withContext(NonCancellable) { save(run.copy(status = if (error is CancellationException) "cancelled" else "failed", finishedAt = now(), error = "设备租约建立失败：${error.javaClass.simpleName}")) } }
+            finally { actionOwner = null; job = null; mutable.update { it.copy(running = false, runId = null, error = "设备租约建立失败。") } }
+            throw error
+        }
+        val playbackRequired = SharedCoreRuntime.open(context).use { it.value("mediaGoal", buildJsonObject { put("goal", run.goal) }).jsonObject["requiresPlayback"]?.jsonPrimitive?.booleanOrNull == true }
+        val valid = {
+            val live = repository.data.value
+            val liveChat = live.chats.find { it.id == current.id }
+            owner.isActive && liveChat?.phoneUseEnabled == true && liveChat.agentId == current.agentId && liveChat.projectId == current.projectId &&
+                repository.instructions(liveChat, live) == binding.scopeInstructions && (executor !is MeloAccessibilityService || executor === DeviceAccess.service)
+        }
+        val routed = if (executor is MeloAccessibilityService) com.melo.android.device.background.RoutedDeviceExecutor(context, executor, allowed = valid) else executor
+        actionSession = DeviceActionSession(routed, cacheScope, run, playbackRequired = playbackRequired, persist = { updated ->
             val learned = repository.data.value.deviceRuns.find { it.id == updated.id }?.learnedScriptIds.orEmpty()
             save(updated.copy(learnedScriptIds = (updated.learnedScriptIds + learned).distinct()))
         },
             publish = { recipe -> repository.publishVerifiedScript(recipe, run.id, state.deviceScripts) },
             phase = { phase -> mutable.update { it.copy(phase = phase) } },
-            validateCurrent = {
-                val live = repository.data.value
-                val liveChat = live.chats.find { it.id == current.id }
-                owner.isActive && liveChat?.phoneUseEnabled == true && liveChat.agentId == current.agentId && liveChat.projectId == current.projectId &&
-                    repository.instructions(liveChat, live) == binding.scopeInstructions && (executor !is MeloAccessibilityService || executor === DeviceAccess.service)
-            },
+            validateCurrent = valid,
             scriptCurrent = { recipe -> repository.data.value.deviceScripts.any { it.id == recipe.id && it.revision == recipe.revision && it.enabled && it.verified && !it.invalidated } },
             onReplay = { recipe, replay -> repository.change { live -> live.copy(deviceScripts = live.deviceScripts.map { row ->
                 if (row.id != recipe.id || row.revision != recipe.revision) row else row.copy(hits = row.hits + 1,
@@ -80,7 +91,9 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
     }
     internal suspend fun closeActions(parentRunId: String, cancelled: Boolean) = withContext(NonCancellable + Dispatchers.Main.immediate) {
         if (actionOwner != parentRunId) return@withContext
-        try { actionSession?.close(cancelled, repository.data.value.runs.find { it.id == parentRunId }?.status == "completed") } finally {
+        try { actionSession?.close(cancelled, repository.data.value.runs.find { it.id == parentRunId }?.status == "completed") }
+        catch (error: Exception) { mutable.update { it.copy(error = "设备资源收尾失败：${error.javaClass.simpleName}；后台服务请在 Shizuku 中停止。") } }
+        finally {
             actionSession = null; actionOwner = null; job = null
             approvalReply?.cancel(); approvalReply = null
             mutable.update { it.copy(running = false, phase = "", approval = null, scriptId = null) }
@@ -102,6 +115,19 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val reply = CompletableDeferred<Boolean>(); approvalReply = reply
         mutable.update { it.copy(approval = pending, phase = "等待本步操作确认…") }
         return try { withTimeout(120_000) { reply.await() } }
+        finally { approvalReply = null; mutable.update { it.copy(approval = null) } }
+    }
+    /**
+     * The user takes one step over (a login, a code, a payment). True to go on, false to stop, null when
+     * nobody answered: unlike a confirmation, a wait that runs out is an answer for the model, not the end
+     * of the task.
+     */
+    suspend fun requestHandoff(reason: String, timeoutMs: Long = 300_000): Boolean? {
+        check(job?.isActive == true && approvalReply == null) { "没有可交接的设备任务。" }
+        val pending = DeviceApproval(action = reason, kind = "handoff")
+        val reply = CompletableDeferred<Boolean>(); approvalReply = reply
+        mutable.update { it.copy(approval = pending, phase = "等你操作：$reason") }
+        return try { withTimeoutOrNull(timeoutMs) { reply.await() } }
         finally { approvalReply = null; mutable.update { it.copy(approval = null) } }
     }
     /** One device lease; bind context before the first asynchronous boundary. */
@@ -175,6 +201,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
             LoopTrace.run(context, traceRunId, "device", trimmed, parent = binding?.trace, outcome = { _: Unit -> repository.data.value.deviceRuns.find { it.id == traceRunId }?.status ?: "unknown" }) {
             var run: DeviceRun? = null
             var begun = false
+            var activeExecutor: DeviceExecutor? = null
             var pendingCache: DeviceScript? = null
             var replaySuccess: DeviceScript? = null
             try {
@@ -188,7 +215,10 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                     require(selected.protocol != "fixture") { "Probe 需要支持 Tool Calling 的模型连接；本机脚本命中无需模型。" }
                     return selected to key
                 }
-                val device = executor ?: error("请先在 Android 设置中启用 Melo 手机助手的 Accessibility Service。")
+                val selectedExecutor = executor ?: error("请先在 Android 设置中启用 Melo 手机助手的 Accessibility Service。")
+                val device = if (selectedExecutor is MeloAccessibilityService) com.melo.android.device.background.RoutedDeviceExecutor(context, selectedExecutor,
+                    allowed = { self?.isActive == true && selectedExecutor === DeviceAccess.service }) else selectedExecutor
+                activeExecutor = device
                 val lookupStarted = System.nanoTime()
                 val environment = device.cacheEnvironment(displayId, state.deviceScripts.flatMap { it.packages() }.toSet())
                 val lookup = if (manualScript != null) CacheLookup(exact = CacheMatch(manualScript, supplied)) else if (forceProbe) CacheLookup() else TaskCacheRouter.lookup(trimmed, state.deviceScripts, cacheScope, environment)
@@ -316,7 +346,12 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                     }
                 }
             } finally {
-                if (begun) executor?.end()
+                if (begun) withContext(NonCancellable) {
+                    try { activeExecutor?.close() }
+                    catch (error: Exception) {
+                        mutable.update { it.copy(error = "后台资源释放未确认：${error.javaClass.simpleName}；请停止 Shizuku 中的 Melo 服务。") }
+                    }
+                }
                 approvalReply?.cancel(); approvalReply = null
                 released = self
                 mutable.update { it.copy(running = false, phase = "", approval = null, scriptId = null) }

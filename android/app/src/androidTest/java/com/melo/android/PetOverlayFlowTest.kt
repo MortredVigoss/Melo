@@ -38,9 +38,15 @@ class PetOverlayFlowTest {
     /** A finger-shaped touch event, like the ones `adb shell input` produces. */
     private fun inject(action: Int, x: Float, y: Float, downTime: Long) {
         val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
-        val coords = MotionEvent.PointerCoords().apply { this.x = x; this.y = y; pressure = 1f; size = 1f }
+        val coords = MotionEvent.PointerCoords()
+        coords.x = x; coords.y = y; coords.pressure = 1f; coords.size = 1f
         val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, 1, arrayOf(properties), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
-        assertTrue(automation.injectInputEvent(event, true)); event.recycle()
+        assertEquals(x, event.rawX, 0.01f); assertEquals(y, event.rawY, 0.01f)
+        // Test-only platform overload: do not wait for window animations between
+        // DOWN and UP. The public overload inserts a transition barrier that
+        // can stretch a 40ms finger tap into a long press on this Emulator.
+        val send = UiAutomation::class.java.getMethod("injectInputEvent", android.view.InputEvent::class.java, Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+        assertTrue(send.invoke(automation, event, false, false) as Boolean); event.recycle()
     }
     /** A stalled main thread would turn a synthetic tap into a long press (the UP is injected only after the DOWN is handled), so settle first. */
     private fun settle() { InstrumentationRegistry.getInstrumentation().waitForIdleSync() }
@@ -56,16 +62,22 @@ class PetOverlayFlowTest {
         while (SystemClock.uptimeMillis() < end) { SystemClock.sleep(60); inject(MotionEvent.ACTION_MOVE, x, y, down) }
         inject(MotionEvent.ACTION_UP, x, y, down)
     }
-    private fun bodyCenter() = state.body.let { it.exactCenterX() to it.exactCenterY() }
+    private fun bodyCenter(): Pair<Float, Float> {
+        settle(); SystemClock.sleep(400)
+        return state.body.let { it.exactCenterX() to it.exactCenterY() }
+    }
 
     private object FixtureSpeech : PetSpeechInput {
         var text = "你好，桌宠"
-        var started = 0
+        @Volatile var started = 0
+        private var listener: PetSpeechListener? = null
         override fun start(language: String, listener: PetSpeechListener) {
-            started++
-            Handler(Looper.getMainLooper()).postDelayed({ listener.onPartial("你好"); listener.onResult(text) }, 400)
+            this.listener = listener; started++; listener.onReady()
         }
-        override fun destroy() {}
+        fun finish() { Handler(Looper.getMainLooper()).post { listener?.let { it.onPartial("你好"); it.onResult(text) } } }
+        override fun stop() {}
+        override fun cancel() { listener = null }
+        override fun destroy() { listener = null }
     }
 
     @Before fun setup() {
@@ -85,9 +97,11 @@ class PetOverlayFlowTest {
             app.repository.change { it.copy(settings = it.settings.copy(activeConnection = fixture.id)) }
         }
         settingsBefore = app.petPreferences.value
-        app.petPreferences.update { it.copy(enabled = true, skin = "winter", sizeDp = 220, chatId = "", anchorX = -1, anchorY = -1, autoActions = true, speakReplies = true, speechLanguage = "") }
+        app.petPreferences.update { it.copy(enabled = true, skin = "winter", customImage = "", sizeDp = 220, chatId = "", anchorX = -1, anchorY = -1, autoActions = false, speakReplies = true, speechLanguage = "") }
         FixtureSpeech.started = 0
         PetOverlayService.speechInputFactory = { FixtureSpeech }
+        app.startActivity(Intent(app, DeviceFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitFor(message = "fixture foreground before overlay input") { automation.rootInActiveWindow?.packageName?.toString() == app.packageName }
         InstrumentationRegistry.getInstrumentation().runOnMainSync { PetOverlayService.start(app) }
         waitFor(timeout = 150_000, message = "pet window attached and first clip decoding") { state.attached && state.playing }
     }
@@ -120,16 +134,23 @@ class PetOverlayFlowTest {
         waitFor(message = "tap plays a click reaction") { state.mode == PetMode.CLICK && state.clip in catalog.animations.clicks }
         waitFor(message = "click clip decodes") { state.playing }
 
+        // Let the click reaction finish before sampling the next gesture target; each clip has its own body bounds.
+        waitFor(message = "click reaction returns to idle") { state.mode == PetMode.IDLE && state.playing }
+        settle(); SystemClock.sleep(400)
+
         // Drag → the window moves, the position is remembered and snapped to an edge.
         val windowBefore = android.graphics.Rect(state.window)
+        val (dragX, dragY) = bodyCenter()
         settle()
         val down = SystemClock.uptimeMillis()
-        inject(MotionEvent.ACTION_DOWN, x, y, down)
-        for (step in 1..8) { SystemClock.sleep(30); inject(MotionEvent.ACTION_MOVE, x - step * 40f, y - step * 25f, down) }
-        waitFor(message = "drag clip while moving") { state.mode == PetMode.DRAG }
-        inject(MotionEvent.ACTION_UP, x - 320f, y - 200f, down)
+        inject(MotionEvent.ACTION_DOWN, dragX, dragY, down)
+        try {
+            for (step in 1..8) { SystemClock.sleep(30); inject(MotionEvent.ACTION_MOVE, dragX - step * 40f, dragY - step * 25f, down) }
+            waitFor(message = "drag clip while moving") { state.mode == PetMode.DRAG }
+        } finally { inject(MotionEvent.ACTION_UP, dragX - 320f, dragY - 200f, down) }
         waitFor(message = "drag ends in idle") { state.mode == PetMode.IDLE }
         assertNotEquals(windowBefore.top, state.window.top)
+        waitFor(message = "body snapped to an edge after the UP handler finishes") { state.body.left <= 2 || state.body.right >= app.resources.displayMetrics.widthPixels - 2 }
         val saved = app.petPreferences.value
         assertTrue("anchor persisted", saved.anchorX >= -1000 && saved.anchorY >= 0)
         assertTrue(saved.edge == "left" || saved.edge == "right")
@@ -145,8 +166,11 @@ class PetOverlayFlowTest {
         // Double tap → listening → fixture transcript → Fixture model reply → bubble + dedicated chat.
         val (dx, dy) = bodyCenter()
         doubleTap(dx, dy)
-        waitFor(message = "double tap starts listening") { state.mode == PetMode.LISTEN }
+        waitFor(message = "double tap starts listening") { state.mode == PetMode.LISTEN && state.bubble == "我在听…" }
         assertEquals("我在听…", state.bubble)
+        bodyCenter().let { (x, y) -> tap(x, y) }
+        waitFor(message = "manual finish before final result") { state.bubble == "正在识别…" }
+        FixtureSpeech.finish()
         waitFor(message = "transcript handed to Melo") { state.transcript == FixtureSpeech.text }
         waitFor(message = "reply delivered") { state.reply.contains("这是本地 Fixture 回复") }
         waitFor(message = "bubble shows the beginning of the reply") { state.bubble.startsWith("这是本地 Fixture 回复") }
@@ -163,9 +187,15 @@ class PetOverlayFlowTest {
         // A second question reuses the same conversation.
         waitFor(message = "chain back in an interactive mode") { state.mode != PetMode.LISTEN && state.mode != PetMode.THINK }
         if (state.mode == PetMode.SPEAK) { val (sx, sy) = bodyCenter(); tap(sx, sy); waitFor(message = "tap stops reading") { state.mode == PetMode.IDLE } }
+        waitFor(message = "idle clip before the next voice gesture") { state.mode == PetMode.IDLE && state.playing }
+        settle(); SystemClock.sleep(400)
         FixtureSpeech.text = "第二个问题"
         val (ex, ey) = bodyCenter()
         doubleTap(ex, ey)
+        waitFor(message = "second recognizer listening") { FixtureSpeech.started == 2 && state.microphone }
+        bodyCenter().let { (x, y) -> tap(x, y) }
+        waitFor(message = "manual finish before final result") { state.bubble == "正在识别…" }
+        FixtureSpeech.finish()
         waitFor(message = "second reply") { state.reply.contains("第二个问题") }
         assertEquals(chatId, app.petPreferences.value.chatId)
         assertEquals(4, app.repository.data.value.chats.first { it.id == chatId }.messages.size)
