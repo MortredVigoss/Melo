@@ -25,6 +25,7 @@ import { mountVizBlocks } from '../../viz/vizRenderer.js';
 import { renderActiveToolCallsStrip as _renderActiveToolCallsStripFromModule } from './activeToolCallsStrip.js';
 import { getBootstrap, app, activeChat, activeChatAgentProfile, escapeHtml, truncate, icon, renderMessageRefs, liveSceneFor, renderSceneReplay, selectedMessagePresentation, renderWorkspaceExplorer } from "./context.js";
 import { chatState } from './state.js';
+import { conversationPose } from './conversationPortrait.js';
 import { topicDividers } from '../../../shared/conversationTopics.js';
 import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
@@ -295,7 +296,8 @@ function renderRegularChatPage() {
   const project = getBootstrap().projects.find(p=>p.id===chat?.projectId);
 
   const stars = ui`<i class="star-ice"></i><i class="star-fire"></i><i class="star-storm"></i>`;
-  const portrait = ui`<div class="conversation-figure melo-figure" aria-hidden="true">
+  const pose = getBootstrap().settings?.localPreferences?.motion === 'reduced' ? '' : conversationPose(chatState, chat?.id);
+  const portrait = ui`<div class="conversation-figure melo-figure" data-pose="${pose}" aria-hidden="true">
     <span class="star-orbit behind">${stars}</span>
     <i class="figure-layer figure-left"></i><i class="figure-layer figure-right"></i>
     <i class="figure-layer figure-body"></i><i class="figure-layer figure-rim"></i>

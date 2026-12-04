@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import ImageIO
+import AVFoundation
 
 /// Local artwork, reused by the launch scene and the conversation background.
 enum OpeningArtwork {
@@ -26,6 +27,7 @@ enum OpeningArtwork {
 
 struct ConversationPortrait: View {
     let composing: Bool
+    let pose: ConversationPose
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -35,7 +37,7 @@ struct ConversationPortrait: View {
         GeometryReader { space in
             if space.size.height > 90 {
                 let width = min(space.size.height * 0.90 * 204 / 129, space.size.width * 0.92, 370)
-                PortraitLayers(moving: scenePhase == .active && !reduceMotion && !workspaceReduceMotion)
+                PortraitLayers(moving: scenePhase == .active && !reduceMotion && !workspaceReduceMotion, pose: pose)
                     .frame(width: width, height: width * 129 / 204)
                     .opacity(reduceTransparency ? 0.5 : composing ? 0.87 : 1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -48,14 +50,20 @@ struct ConversationPortrait: View {
 
 private struct PortraitLayers: UIViewRepresentable {
     let moving: Bool
+    let pose: ConversationPose
     func makeUIView(context: Context) -> PortraitView { PortraitView() }
-    func updateUIView(_ view: PortraitView, context: Context) { view.setMoving(moving) }
-    static func dismantleUIView(_ view: PortraitView, coordinator: ()) { view.setMoving(false) }
+    func updateUIView(_ view: PortraitView, context: Context) { view.setPresentation(moving: moving, pose: pose) }
+    static func dismantleUIView(_ view: PortraitView, coordinator: ()) { view.setPresentation(moving: false, pose: .idle) }
 }
 
 private final class PortraitView: UIView {
     private let left = CALayer(), right = CALayer(), bodyLayer = CALayer(), rim = CALayer()
     private let stars = ShoulderStars()
+    private let poseLayer = AVPlayerLayer()
+    private var requestedPose = ConversationPose.idle
+    private var loadedPose = ConversationPose.idle
+    private var looper: AVPlayerLooper?
+    private var readiness: NSKeyValueObservation?
     private var wantsMotion = false
     // Share decoded textures across chat switches.
     private var decodedPixels = 0
@@ -69,6 +77,12 @@ private final class PortraitView: UIView {
             plane.contentsGravity = .resizeAspect
             layer.addSublayer(plane)
         }
+        poseLayer.videoGravity = .resizeAspect
+        poseLayer.isOpaque = false
+        poseLayer.backgroundColor = UIColor.clear.cgColor
+        poseLayer.opacity = 0.49
+        poseLayer.isHidden = true
+        layer.addSublayer(poseLayer)
         layer.addSublayer(stars.front)
         left.opacity = 0.51; right.opacity = 0.51; bodyLayer.opacity = 0.46; rim.opacity = 0.58
     }
@@ -90,12 +104,55 @@ private final class PortraitView: UIView {
             plane.bounds = CGRect(origin: .zero, size: bounds.size)
             plane.position = CGPoint(x: bounds.width * plane.anchorPoint.x, y: bounds.height * plane.anchorPoint.y)
         }
+        let side = bounds.height * 1.09
+        poseLayer.frame = CGRect(x: (bounds.width - side) / 2, y: bounds.height * 1.04 - side,
+                                 width: side, height: side)
         CATransaction.commit()
         stars.update(size: bounds.size, moving: wantsMotion && window != nil)
     }
     override func didMoveToWindow() { super.didMoveToWindow(); syncMotion() }
-    func setMoving(_ moving: Bool) { wantsMotion = moving; syncMotion() }
+    func setPresentation(moving: Bool, pose: ConversationPose) {
+        wantsMotion = moving
+        requestedPose = pose
+        syncMotion()
+    }
+
+    private func displayPose(_ ready: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        poseLayer.isHidden = !ready
+        for plane in [left, right, bodyLayer, rim] { plane.isHidden = ready }
+        stars.setPoseVisible(ready)
+        CATransaction.commit()
+    }
+
+    private func loadPose(_ pose: ConversationPose) {
+        guard pose != loadedPose else { return }
+        loadedPose = pose
+        readiness = nil
+        displayPose(false)
+        poseLayer.player?.pause()
+        looper?.disableLooping()
+        (poseLayer.player as? AVQueuePlayer)?.removeAllItems()
+        poseLayer.player = nil
+        looper = nil
+        guard pose != .idle, let url = OpeningArtwork.directory?.appendingPathComponent("pose-" + pose.rawValue + ".mov"),
+              FileManager.default.fileExists(atPath: url.path) else { return }
+        let player = AVQueuePlayer()
+        player.isMuted = true
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        poseLayer.player = player
+        readiness = poseLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self, weak player] _, _ in
+            DispatchQueue.main.async {
+                guard let self, let player, self.poseLayer.player === player else { return }
+                self.displayPose(self.poseLayer.isReadyForDisplay && player.status != .failed)
+            }
+        }
+        player.play()
+    }
     private func syncMotion() {
+        loadPose(wantsMotion && window != nil ? requestedPose : .idle)
         stars.update(size: bounds.size, moving: wantsMotion && window != nil)
         guard wantsMotion && window != nil else {
             left.removeAnimation(forKey: "sway"); right.removeAnimation(forKey: "sway"); return
@@ -136,6 +193,11 @@ private final class ShoulderStars {
                                       width: 1.0 / 12.0, height: 1.0 / 6.0))
     }
     private static let clearanceTexture = OpeningArtwork.image("star-clearance", pixels: 700)
+    private static let poseClearance = OpeningArtwork.image("pose-clearance", pixels: 700)
+    func setPoseVisible(_ visible: Bool) {
+        clearance.contents = visible ? Self.poseClearance : Self.clearanceTexture
+    }
+
     private var lastSize = CGSize.zero
     private var wasMoving = false
 

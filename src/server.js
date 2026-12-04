@@ -73,6 +73,7 @@ const MIME_TYPES = {
   '.icns': 'image/icns',
   '.webp': 'image/webp',
   '.m4a': 'audio/mp4',
+  '.webm': 'video/webm',
 };
 
 // Content types for files served via the signed endpoint. Covers what image /

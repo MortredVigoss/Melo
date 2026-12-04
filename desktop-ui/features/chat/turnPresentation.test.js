@@ -118,3 +118,18 @@ test('the banner labels and the stream errors are translated where they are show
   assert.equal(api.match(/chatStreamError\([^)]*, t\)/g)?.length, 3);
   assert.doesNotMatch(api, /chatStreamError\((payload|message\.payload|\{ code: 'STREAM_INTERRUPTED' \})\)/);
 });
+
+test('portrait follows the selected turn, tool work, background chats and completion', async () => {
+  const { conversationPose } = await import('./conversationPortrait.js');
+  const turn = createTurnPresentation('gesture-test');
+  const state = { activeTurn: turn, activeToolCalls: [], sending: true, streamingChatId: 'a' };
+  for (const [event, expected] of [['started','think'], ['reasoning','think'], ['tool_calls_start','work'],
+    ['tool_permission',''], ['tool_permission_closed','think'], ['delta',''], ['done','']]) {
+    receiveTurnPresentation(turn, event);
+    assert.equal(conversationPose(state, 'a'), expected, event);
+    assert.equal(conversationPose(state, 'b'), ['tool_permission','done'].includes(event) ? '' : 'work', event);
+  }
+  receiveTurnPresentation(turn, 'thinking');
+  state.sending = false;
+  assert.equal(conversationPose(state, 'b'), '');
+});

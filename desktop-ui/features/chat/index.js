@@ -4,6 +4,7 @@
 // listener entry points called at their original positions, the render()
 // hooks, the few questions app.js asks about the chat (isSending,
 // composerText, …) and the renderers.
+import { syncConversationPortrait } from './conversationPortrait.js';
 import {
   installChatController,
   chatActions,
@@ -113,6 +114,7 @@ export function installChatFeature(context) {
     captureThreadBeforeRender,
     restoreThreadScrollAfterRender,
     syncThreadViewport,
+    syncConversationPortrait,
     restoreComposerAfterRender(...args) {
       restoreComposerAfterRender(...args);
       overlays.sync();

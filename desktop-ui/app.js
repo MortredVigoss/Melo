@@ -4893,6 +4893,7 @@ function render({ background = false, changedSections = null } = {}) {
   // Mount Demon viz blocks (projectile, tree, ...) into the message bubbles
   // that carry a validated `viz` spec. Runs AFTER the DOM swap so it can
   // query freshly rendered `.viz-mount` shells and attach canvases/SVGs.
+  chatFeature.syncConversationPortrait();
   chatFeature.syncVizBlocks();
 
   // Viz cards just grew: pin the viewport to the message the user was
@@ -6221,7 +6222,10 @@ initBrowserVoices();
 // A live call outlives a hidden window (the user may talk while working
 // elsewhere) but not the page itself.
 window.addEventListener('pagehide', () => { chatFeature.stopVoiceCapture(); chatFeature.endVoiceCall(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) chatFeature.stopVoiceCapture(); });
+document.addEventListener('visibilitychange', () => {
+  chatFeature.syncConversationPortrait();
+  if (document.hidden) chatFeature.stopVoiceCapture();
+});
 document.addEventListener('change', event => {
   if (event.target.matches?.('[data-voice-language]')) {
     uiState.voiceLanguage = event.target.value;

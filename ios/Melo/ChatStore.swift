@@ -40,6 +40,18 @@ import Combine
     @Published private(set) var sendingChats: Set<String> = []
     func isSending(_ chatID: String?) -> Bool { chatID.map { sendingChats.contains($0) } ?? false }
     var anySending: Bool { !sendingChats.isEmpty }
+    func conversationPose(for chatID: String) -> ConversationPose {
+        guard anySending else { return .idle }
+        let record = runs[chatID].flatMap { run in executionRecords.last { $0.runId == run.runID } }
+        let sending = isSending(chatID) && record?.isFinished != true
+        let runningTool = record?.operations.contains { ["queued", "running", "in_progress"].contains($0.status) } == true
+        let memberWorking = record?.pipeline?.contains { $0.id.hasPrefix("team:") && $0.status == "running" } == true
+        return .current(sending: sending, otherSending: sendingChats.contains { $0 != chatID },
+                        needsUser: pendingDeviceAction != nil || pendingCapabilityRequest != nil || record?.needsUser == true,
+                        runningTool: runningTool || memberWorking || activeImageActions[chatID] != nil,
+                        replying: !(replyDrafts[chatID] ?? "").isEmpty)
+    }
+
     /// A team chosen for the next message of a chat. One-shot and local: it is
     /// cleared once that message is accepted, so a team never runs by surprise.
     @Published var pendingTeams: [String: PhoneTeamPlan] = [:]

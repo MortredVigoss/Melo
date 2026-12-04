@@ -4,6 +4,16 @@ import Foundation
 // steps are always kept, finished ones trimmed to the most recent.
 @main struct RunProgressTests {
     static func main() {
+        let cases: [(Bool, Bool, Bool, Bool, Bool, ConversationPose)] = [
+            (true, false, false, false, false, .think), (true, false, false, true, true, .work),
+            (false, true, false, false, false, .work), (true, true, false, false, false, .think),
+            (true, false, true, true, false, .idle), (true, false, false, false, true, .idle),
+            (false, false, false, true, true, .idle)
+        ]
+        for (sending, other, approval, tool, replying, pose) in cases {
+            assert(ConversationPose.current(sending: sending, otherSending: other, needsUser: approval,
+                                            runningTool: tool, replying: replying) == pose)
+        }
         var record = ExecutionRecord(chatId: "c", query: "q", requestedModel: "m")
         record.pipeline = (1...8).map { ExecutionStage(id: "s\($0)", name: "步骤 \($0)", status: $0 == 3 ? "running" : $0 == 5 ? "failed" : "completed", output: "第 \($0) 步\n详情") }
         record.pipeline?.append(ExecutionStage(id: "reply:render", name: "本机聊天渲染", status: "completed"))

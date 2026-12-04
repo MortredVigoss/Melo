@@ -1,5 +1,16 @@
 import Foundation
 
+enum ConversationPose: String {
+    case idle, think, work
+
+    static func current(sending: Bool, otherSending: Bool, needsUser: Bool, runningTool: Bool, replying: Bool) -> Self {
+        if needsUser { return .idle }
+        guard sending else { return otherSending ? .work : .idle }
+        if runningTool { return .work }
+        return replying ? .idle : .think
+    }
+}
+
 /// What a running reply is doing right now, for the chat itself (the task space
 /// shows the full record). Built only from the real execution record: model
 /// requests, searches, image work, phone data, team members, supplements.

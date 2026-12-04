@@ -1094,6 +1094,13 @@
 .conversation-figure .figure-body {opacity:.46}
 .conversation-figure :is(.figure-left,.figure-right) {opacity:.51}
 .conversation-figure .figure-rim {opacity:.58}
+.conversation-pose {
+  position:absolute; left:50%; bottom:-4%; height:109%; width:auto;
+  transform:translateX(-50%); opacity:0; pointer-events:none;
+}
+.conversation-figure.showing-pose > .conversation-pose { opacity:.49; }
+.conversation-figure.showing-pose > .star-orbit.behind { mask-image:url('/opening/pose-clearance.webp'); }
+.conversation-figure.showing-pose > .figure-layer { visibility:hidden; animation-play-state:paused; }
 .chat-thread:focus-within .conversation-figure,.neural-chat-home:focus-within .conversation-figure {opacity:.87}
 @media (max-height:700px) {
   .chat-thread > .conversation-figure {width:min(49%,53vh,360px)}
