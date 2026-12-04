@@ -362,4 +362,3 @@ class DeviceAnimationWatch(
         const val MAX_SOURCES = 64
     }
 }
-
