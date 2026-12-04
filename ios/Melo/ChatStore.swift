@@ -40,6 +40,14 @@ import Combine
     @Published private(set) var sendingChats: Set<String> = []
     func isSending(_ chatID: String?) -> Bool { chatID.map { sendingChats.contains($0) } ?? false }
     var anySending: Bool { !sendingChats.isEmpty }
+    @Published private var portraitTiers: [String: ReasoningAppearance] = [:]
+    func portraitTier(for chatID: String) -> ReasoningAppearance {
+        if !isSending(chatID), let background = executionRecords.last(where: { sendingChats.contains($0.chatId) && !$0.isFinished }) {
+            return portraitTiers[background.chatId] ?? .medium
+        }
+        return portraitTiers[chatID] ?? .medium
+    }
+
     func conversationPose(for chatID: String) -> ConversationPose {
         guard anySending else { return .idle }
         let record = runs[chatID].flatMap { run in executionRecords.last { $0.runId == run.runID } }
@@ -276,6 +284,10 @@ import Combine
     private func observe(_ value: ExecutionObservation, runID: String) {
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
         guard !executionRecords[index].terminal else { return }
+        if let tier = value.reasoningAppearance, memberJobs[runID] == nil {
+            let owner = executionRecords[index].chatId
+            if portraitTiers[owner] != tier { portraitTiers[owner] = tier }
+        }
         if value.operations.contains(where: { $0.name.contains("image_generation") }),
            var saved = checkpoint(runID), saved.supportsContinuation {
             saved.supportsContinuation = false
@@ -348,6 +360,7 @@ import Combine
         updatePreferences { $0.chatAgents[chatID] = id }
     }
     func selectModel(_ model: ConversationModel?, chatID: String) {
+        portraitTiers.removeValue(forKey: chatID)
         updatePreferences { if $0.chatModels == nil { $0.chatModels = [:] }; $0.chatModels?[chatID] = model }
     }
     func project(for chatID: String) -> PersonalProject? { preferences.projects?.first { $0.id == preferences.chatProjects?[chatID] } }
@@ -640,6 +653,10 @@ import Combine
         activeImageActions[chatID] = plan.makesImage ? plan.action : nil
         if teamPlan != nil { pendingTeams[chatID] = nil }
         if video != nil { pendingVideos[chatID] = nil }
+        let catalogModel = account.models.first { $0.id == chatGPTModel }
+        let defaultEffort = useChatGPT ? catalogModel?.default_reasoning_level ?? catalogModel?.default_reasoning_effort
+                                      : selectedConnection?.modelReasoningDefaults?[model]
+        portraitTiers[chatID] = ReasoningAppearance.level(defaultEffort) ?? .medium
         sendingChats.insert(chatID)
         callReplies.send((chatID, attempt, .started(voice: voiceTurn)))
         let supplements = PhoneSupplements()

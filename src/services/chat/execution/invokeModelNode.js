@@ -368,6 +368,7 @@ export function createInvokeModelNode(turn) {
         // user network-off or a non-Codex route keeps it off.
         nativeWebSearchEnabled: !toolFree && nativeFeaturesForScope(context.capabilityScope,context.requestToolPolicy).nativeWebSearchEnabled && leadNativeSearch,
         nativeImageGenerationEnabled: !context.requestToolPolicy?.toolsForbidden && !toolFree && !coreTurn.repairing && scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) && imageSettings(config).engine === 'codex-oauth',
+        onReasoningEffort: checkingGoal ? undefined : tier => sseEmitter?.('reasoning_effort', { tier, chatId: chat.id }),
         onExecutionEvent: event => {
           const observed = { ...event, id: event.id ? `${iteration}:${event.id}` : undefined };
           if (coreTurn.observeNative(observed)) recordUsage(budget, { toolCalls: 1 });

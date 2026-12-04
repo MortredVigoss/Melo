@@ -1,3 +1,4 @@
+import { payloadAppearance, reasoningAppearance } from './shared/reasoningAppearance.js';
 import { traceModelCall, traceProviderPayload, traceEvent } from './runtime/loopTrace.js';
 import { connectionForModel, resolvedModelCapabilities, normalizeModelCapabilities } from '../shared/agent/modelCapabilities.js';
 import { normalizeUsage } from './runtime/usage.js';
@@ -889,6 +890,7 @@ export async function createCodexResponsesReply({
   onReasoningDelta,
   onModelMetadata,
   onExecutionEvent,
+  onRequestAppearance,
   providerProfile = 'default',
   workspacePath = null,
   nativeWebSearchEnabled,
@@ -1003,6 +1005,7 @@ export async function createCodexResponsesReply({
 
   await ensureFetchKeepAliveConfigured();
   const fetchFn = _fetchImpl || fetch;
+  onRequestAppearance?.(payload);
   const response = await fetchFn(endpoint, {
     method: 'POST',
     headers: buildCodexResponsesHeaders({
@@ -1072,7 +1075,7 @@ export function apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile 
 }
 
 export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPrompt, messages,
-  functionTools, signal, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, nativeWebSearchEnabled = false, maxTokens, cacheScope, providerProfile,
+  functionTools, signal, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled = false, maxTokens, cacheScope, providerProfile,
   _fetchImpl = fetch } = {}) {
   const promptCacheKey = apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile, endpoint: 'responses' });
   const payload = {
@@ -1084,6 +1087,7 @@ export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPr
     ...((functionTools?.length || nativeWebSearchEnabled) ? { tools: [...(functionTools || []), ...(nativeWebSearchEnabled ? [{ type: 'web_search' }] : [])], tool_choice: 'auto', parallel_tool_calls: true } : {}),
   };
   await ensureFetchKeepAliveConfigured();
+  onRequestAppearance?.(payload);
   const response = await _fetchImpl(`${normalizeBaseUrl(baseUrl).replace(/\/responses$/, '')}/responses`, {
     method: 'POST', redirect: 'error', signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal),
     headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) }, body: await traceProviderPayload(payload),
@@ -1159,6 +1163,14 @@ export async function createOpenAICompatibleReply(options) {
 async function createOpenAICompatibleReplyInternal(options) {
   options = { ...options, modelCapabilities: { ...normalizeModelCapabilities(options.modelCapabilities), ...resolvedModelCapabilities(connectionForModel(options), options.model) } };
   if (options.modelCapabilities?.vision === false && messagesHaveInputImages(options.messages)) throw Object.assign(new Error('This model is configured without image input. Choose a vision model or update its capabilities.'), { code: 'MODEL_VISION_DISABLED' });
+  const fallback = reasoningAppearance(options.modelCapabilities.defaultReasoningEffort) ?? 'medium';
+  let lastAppearance;
+  function publishAppearance(value) {
+    if (value && value !== lastAppearance) {
+      lastAppearance = value;
+      options.onReasoningEffort?.(value);
+    }
+  }
   const record = createCapabilityRecorder({ config: options });
   let metadata = {};
   // `timeoutMs` (run budget, design audit C1): the caller's remaining run
@@ -1167,7 +1179,13 @@ async function createOpenAICompatibleReplyInternal(options) {
   const signal = Number.isFinite(timeoutMs) && timeoutMs > 0 ? withTimeoutSignal(timeoutMs, options.signal) : options.signal;
   try {
     const reply = await requestOpenAICompatibleReply({
-      ...options, signal, onModelMetadata: value => { metadata = { ...metadata, ...value }; options.onModelMetadata?.(value); },
+      ...options, signal,
+      onRequestAppearance: payload => publishAppearance(payloadAppearance(payload) ?? fallback),
+      onModelMetadata: value => {
+        publishAppearance(value?.reasoningAppearance);
+        metadata = { ...metadata, ...value };
+        options.onModelMetadata?.(value);
+      },
     });
     const reportedModel = /^[a-z0-9._:/-]{1,150}$/i.test(metadata.reportedModel || '') ? metadata.reportedModel : '';
     const receipt = {
@@ -1206,6 +1224,7 @@ async function requestOpenAICompatibleReply({
   onReasoningDelta,
   onModelMetadata,
   onExecutionEvent,
+  onRequestAppearance,
   providerProfile = 'default',
   workspacePath = null,
   nativeWebSearchEnabled,
@@ -1246,6 +1265,7 @@ async function requestOpenAICompatibleReply({
         onReasoningDelta,
         onModelMetadata,
         onExecutionEvent,
+        onRequestAppearance,
         providerProfile,
         workspacePath,
         nativeWebSearchEnabled,
@@ -1270,11 +1290,11 @@ async function requestOpenAICompatibleReply({
   const resolvedToolProtocol = nativeTools ? (toolProtocol || 'responses') : null;
   if (resolvedToolProtocol === 'responses' || apiProtocol === 'responses') {
     return createApiResponsesReply({ baseUrl, apiKey, model, systemPrompt, messages, functionTools, signal,
-      onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, nativeWebSearchEnabled, maxTokens, cacheScope, providerProfile });
+      onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled, maxTokens, cacheScope, providerProfile });
   }
   const protocol = apiProtocol || (new URL(baseUrl).hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
   if (protocol === 'anthropic' || resolvedToolProtocol === 'anthropic') {
-    return requestAnthropicReply({ baseUrl: normalizeBaseUrl(baseUrl), apiKey, model, systemPrompt, messages: normalizeProviderMessages(messages), signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal), onDelta, onModelMetadata, maxTokens: maxTokens ?? (providerProfile === 'fast' ? 1024 : undefined),
+    return requestAnthropicReply({ baseUrl: normalizeBaseUrl(baseUrl), apiKey, model, systemPrompt, messages: normalizeProviderMessages(messages), signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal), onDelta, onModelMetadata, onRequestAppearance, maxTokens: maxTokens ?? (providerProfile === 'fast' ? 1024 : undefined),
       ...(resolvedToolProtocol === 'anthropic' ? { tools: functionTools } : {}) });
   }
 
@@ -1300,6 +1320,7 @@ async function requestOpenAICompatibleReply({
   };
 
   await ensureFetchKeepAliveConfigured();
+  onRequestAppearance?.(payload);
   const response = await fetch(endpoint, {
     method: 'POST',
     redirect: 'error',
@@ -1329,7 +1350,7 @@ async function requestOpenAICompatibleReply({
   }
 
   const json = await response.json();
-  onModelMetadata?.({ reportedModel: json.model || '', responseId: json.id || '', usage: json.usage, finishReason: json.choices?.[0]?.finish_reason });
+  onModelMetadata?.({ ...(payloadAppearance(json) ? { reasoningAppearance: payloadAppearance(json) } : {}), reportedModel: json.model || '', responseId: json.id || '', usage: json.usage, finishReason: json.choices?.[0]?.finish_reason });
   if (chatTools) return chatCompletionsToolReply(json, { onDelta });
   const assistantText = extractAssistantText(json);
   if (typeof onDelta === 'function') {

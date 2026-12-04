@@ -404,7 +404,7 @@ struct ChatView: View {
             .onChange(of: chat?.messages.count) { _, _ in withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
             .onAppear { reader.scrollTo("bottom", anchor: .bottom) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-         .background { ConversationPortrait(composing: composerFocused, pose: store.conversationPose(for: chatID)) }
+         .background { ConversationPortrait(composing: composerFocused, pose: store.conversationPose(for: chatID), tier: store.portraitTier(for: chatID)) }
             VStack(spacing: 8) {
                 ImageComposerBar(plan: Binding(get: { imagePlan }, set: { imagePlan = $0 }), importID: $imageImportID, chatID: chatID, onPreview: { imagePreview = $0 }).id(chatID)
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false })

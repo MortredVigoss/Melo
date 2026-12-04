@@ -1,3 +1,4 @@
+import { payloadAppearance } from '../shared/reasoningAppearance.js';
 import { observeNativeItem } from '../tools/executionObservation.js';
 import { requestEnvironment } from '../runtime/requestScope.js';
 import { extractResponsesText, extractChatCompletionDelta, extractProviderErrorMessage } from './responseText.js';
@@ -318,6 +319,7 @@ export async function readCodexSseResponse(
     const summary = summaries.accept(event);
     if (summary) await onReasoningDelta?.(summary);
     if (event.response) onModelMetadata?.({
+      ...(payloadAppearance(event.response) ? { reasoningAppearance: payloadAppearance(event.response) } : {}),
       reportedModel: event.response.model, responseId: event.response.id, usage: event.response.usage,
       responseStatus: event.response.status || ({ 'response.completed': 'completed', 'response.done': 'completed', 'response.incomplete': 'incomplete', 'response.failed': 'failed' })[event.type],
       finishReason: event.response.incomplete_details?.reason || event.response.error?.code,
@@ -516,13 +518,15 @@ export async function readChatCompletionsSseResponse(
     if (event?.error) {
       throw new Error(extractProviderErrorMessage(event, 'Streaming provider request failed.'));
     }
+    const effort = payloadAppearance(event);
+    if (effort) metadata.reasoningAppearance = effort;
     if (event.model) metadata = { ...metadata, reportedModel: event.model, responseId: event.id || '' };
     if (event.usage) metadata.usage = event.usage;
     if (returnToolResponse) accumulateToolCalls(event);
     const finishReason = event.choices?.[0]?.finish_reason;
     if (finishReason) metadata.finishReason = finishReason;
     const toolFinish = returnToolResponse && finishReason === 'tool_calls' && toolCallsByIndex.size > 0;
-    if (event.model || event.usage || finishReason) onModelMetadata?.({ ...metadata, responseStatus: finishReason ? (finishReason === 'stop' || toolFinish ? 'completed' : 'incomplete') : 'in_progress' });
+    if (effort || event.model || event.usage || finishReason) onModelMetadata?.({ ...metadata, responseStatus: finishReason ? (finishReason === 'stop' || toolFinish ? 'completed' : 'incomplete') : 'in_progress' });
     if (finishReason && finishReason !== 'stop' && !toolFinish) {
       // Partial text must not be saved as a successful reply after a token
       // limit, content filter or unsupported native tool-only completion.

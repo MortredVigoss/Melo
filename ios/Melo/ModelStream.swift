@@ -30,6 +30,7 @@ struct ModelStreamDecoder {
     private var calls = [Int: [String: Any]]()
     private var blocks = [Int: [String: Any]]()
     private var partialInput = [Int: String]()
+    private(set) var reportedAppearance: ReasoningAppearance?
     private var reasoning = ""
     private var finishReason: String?
     private var usage = [String: Any]()
@@ -61,6 +62,8 @@ struct ModelStreamDecoder {
         }
         guard let value = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { throw Self.invalid }
         guard value["error"] == nil else { throw Self.interrupted }
+        let metadata = anthropic ? value["message"] as? [String: Any] ?? value : value
+        if let tier = ReasoningAppearance.reported(metadata) { reportedAppearance = tier }
         revision += 1
         if anthropic { try anthropicEvent(value) } else { try chatEvent(value) }
     }

@@ -9,6 +9,8 @@ struct ChatGPTModel: Decodable, Identifiable {
     var context_window: Int? = nil
     var input_modalities: [String]? = nil
     var output_modalities: [String]? = nil
+    var default_reasoning_level: String? = nil
+    var default_reasoning_effort: String? = nil
     var supports_reasoning_summaries: Bool? = nil
 }
 // Keep the existing connection identifier so conversation selections survive migration.
@@ -377,6 +379,7 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         request.httpBody = payload
         if observe {
             var requestObservation = ExecutionObservation(); requestObservation.requestKey = requestKey
+            requestObservation.reasoningAppearance = ReasoningAppearance.reported(body)
             requestObservation.stage(requestObservation.modelStageID, name: "模型请求", status: "running", output: "等待服务返回", model: model)
             let updates = self.updates, snapshot = requestObservation
             await MainActor.run { updates.onObservation?(snapshot) }

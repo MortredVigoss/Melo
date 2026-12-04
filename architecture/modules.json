@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 674,
-      "edges": 2230,
+      "modules": 675,
+      "edges": 2234,
       "roots": [
         "src",
         "desktop-ui",
@@ -1148,7 +1148,7 @@
         "knowledge": 5,
         "media": 24,
         "memory": 28,
-        "platform": 68,
+        "platform": 71,
         "projects": 10,
         "settings": 11,
         "sync": 2,
@@ -4129,7 +4129,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 61
+        "src": 62
       },
       "entryModules": [
         {
@@ -4344,6 +4344,12 @@
           ]
         },
         {
+          "module": "src/shared/reasoningAppearance.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "src/shared/serverText.js",
           "importedBy": [
             "agents",
@@ -4499,7 +4505,7 @@
         "agents": 53,
         "approvals": 34,
         "channels": 22,
-        "chat": 68,
+        "chat": 71,
         "desktop-shell": 16,
         "development": 9,
         "knowledge": 2,
@@ -4575,6 +4581,7 @@
           "src/server.imports.smoke.test.js",
           "src/shared/executionBoard.test.js",
           "src/shared/localServices.test.js",
+          "src/shared/reasoningAppearance.test.js",
           "src/shared/runtimeBehavior.test.js",
           "src/shared/serverText.test.js",
           "src/shared/userAgents.test.js",
