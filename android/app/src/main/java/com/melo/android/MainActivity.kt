@@ -89,19 +89,10 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
     var chatId by rememberSaveable { mutableStateOf<String?>(null) }
     var showHistory by rememberSaveable { mutableStateOf(false) }
     var executionChat by rememberSaveable { mutableStateOf<String?>(null) }
-    // Layout A (2026-11-06): the war room opens by itself at the live run's
-    // first observable step and hands back to the chat when it ends.
-    val warRoom = remember { WarRoomPresentation() }
-    val liveRun = data.runs.lastOrNull { it.chatId == chatId }
-    var shownExecution by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(liveRun?.id, liveRun?.status, liveRun?.sharedScene, page) {
-        // Never cover a prompt that needs the user; come back once it is answered.
-        if (executionChat != null && WarRoomPresentation.needsUser(liveRun)) { warRoom.stepAside(liveRun); executionChat = null }
-        else if (executionChat == null && page == Page.Chats && chatId != null && warRoom.shouldReturn(liveRun)) executionChat = chatId
-        else if (page == Page.Chats && chatId != null && warRoom.shouldOpen(liveRun, executionChat != null)) executionChat = chatId
-        else if (executionChat != null && warRoom.shouldClose(liveRun)) { val scheduled = warRoom.showing; delay(2600); if (warRoom.isCurrent(scheduled) && warRoom.shouldClose(liveRun)) executionChat = null }
+    val inspectedRun = data.runs.lastOrNull { executionChat != null && it.chatId == executionChat }
+    LaunchedEffect(executionChat, inspectedRun) {
+        if (WarRoomPresentation.needsUser(inspectedRun)) executionChat = null
     }
-    LaunchedEffect(executionChat) { warRoom.showingChanged(); if (shownExecution != null && executionChat == null) warRoom.userClosed(liveRun); shownExecution = executionChat }
     LaunchedEffect(requestedChat, runtime.initialized) {
         val target = requestedChat?.first
         if (runtime.initialized && target != null && data.chats.any { it.id == target }) { chatId = target; pageName = Page.Chats.name; showHistory = false; executionChat = null }
@@ -141,7 +132,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.fillMaxHeight().widthIn(max = 1040.dp).fillMaxWidth()) {
                 if (!runtime.initialized) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator(); Text("载入本机资料…") }
-                else if (executionChat != null) ExecutionScreen(data, executionChat!!, onOpen = { openUrl(context, it) }, onClose = { executionChat = null }, onInteract = { warRoom.touched = true })
+                else if (executionChat != null) ExecutionScreen(data, executionChat!!, onOpen = { openUrl(context, it) }, onClose = { executionChat = null })
                 else when (page) {
                     Page.Todo -> TodoScreen(organizer)
                     Page.Calendar -> CalendarScreen(organizer)
@@ -244,7 +235,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
         }
         handledRun = turn?.runId
     }
-    LaunchedEffect(chat.messages.size, turn?.partial?.length, deviceRuns.lastOrNull()?.steps?.size) { if (list.layoutInfo.totalItemsCount > 0) list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
+    LaunchedEffect(chat.messages.size, turn?.visibleDraft?.length, deviceRuns.lastOrNull()?.steps?.size) { if (list.layoutInfo.totalItemsCount > 0) list.animateScrollToItem(list.layoutInfo.totalItemsCount - 1) }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             val agent = data.agents.find { it.id == chat.agentId }
@@ -278,7 +269,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                 }
                 }
             }
-            if (turn != null) item { Column { if (turn.partial.isNotBlank()) ReplyContent(turn.partial); Text(if (turn.phase.isBlank()) "生成中 · 尚未保存为完整回复" else turn.phase, color = MeloMuted, style = MaterialTheme.typography.labelSmall) } }
+            if (turn != null) item { Column { if (turn.visibleDraft.isNotBlank()) ReplyContent(turn.visibleDraft); Text(if (turn.phase.isBlank()) "生成中 · 尚未保存为完整回复" else turn.phase, color = MeloMuted, style = MaterialTheme.typography.labelSmall) } }
             // The question is unanswered when the last message is the user's and the chat's last run has ended,
             // whatever it ended as. A failed model request ends as "blocked" or "partial" (its receipt), which
             // the old filter skipped: no retry was offered, or an older cancelled run's text was shown instead.

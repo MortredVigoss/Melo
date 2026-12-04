@@ -12,7 +12,7 @@ test('live steps come from the scene, keep running ones and the most recent fini
       { id: 'd', name: 'bash', status: 'running', command: 'npm run lint', startedAt: '2026-10-17T00:00:05Z' },
     ],
   };
-  const all = sceneSteps(scene);
+  const all = sceneSteps(scene, 6);
   assert.deepEqual(all.map(s => [s.title, s.detail, s.state]), [
     ['思考摘要', '再修改 app.js 的发送逻辑', 'running'],
     ['读取文件', 'src/a.js', 'done'],
@@ -20,7 +20,10 @@ test('live steps come from the scene, keep running ones and the most recent fini
     ['运行命令', 'npm test', 'failed'],
     ['运行命令', 'npm run lint', 'running'],
   ]);
-  assert.deepEqual(sceneSteps(scene, 3).map(s => s.detail), ['再修改 app.js 的发送逻辑', 'npm test', 'npm run lint']);
+  assert.deepEqual(sceneSteps(scene, 3).map(s => s.detail), ['desktop-ui/app.js', 'npm test', 'npm run lint']);
+  const parallel = {operations: Array.from({length: 8}, (_, i) => ({id: String(i), status: 'running'}))};
+  assert.deepEqual(sceneSteps(parallel).map(row => row.id), ['op:5', 'op:6', 'op:7']);
+  assert.equal(parallel.operations.length, 8);
   assert.equal(stepState('queued'), 'running');
   const html = renderRunSteps(sceneSteps({ operations: [{ id: 'x', name: 'bash', status: 'running', command: '<rm>' }] }), s => String(s).replaceAll('<', '&lt;'));
   assert.match(html, /运行命令/); assert.match(html, /&lt;rm>/); assert.doesNotMatch(html, /<rm>/);
@@ -41,7 +44,7 @@ test('U5: completed-only stages keep their chronological place among tool operat
       { id: 'b', name: 'bash', status: 'running', command: 'npm test', startedAt: '2026-10-18T00:00:06Z' },
     ],
   };
-  assert.deepEqual(sceneSteps(scene).map(s => s.id), ['stage:think', 'op:a', 'stage:model:1', 'op:b']);
+  assert.deepEqual(sceneSteps(scene, 6).map(s => s.id), ['stage:think', 'op:a', 'stage:model:1', 'op:b']);
   assert.ok(sceneSteps(scene).every(s => s.at), 'every step carries a time');
 });
 
@@ -85,7 +88,7 @@ test('live steps name stages, stop reasons, tools and refused calls in the inter
       ['整理已确认的内容', '已按上限整理并交付'],
     ]);
     // Without those names the steps print what the scene recorded: the English fallbacks and the codes.
-    assert.deepEqual(sceneSteps(scene).map(step => [step.title, step.detail]), [
+    assert.deepEqual(sceneSteps(scene, 6).map(step => [step.title, step.detail]), [
       ['Checking task delivery', ''],
       ['写入文件', 'path: notes.md'],
       ['加载工具说明', 'names: pdf'],
@@ -100,7 +103,9 @@ test('live steps name stages, stop reasons, tools and refused calls in the inter
 test('the chat view passes those names to the live steps and the pills', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./viewThread.js', import.meta.url), 'utf8');
-  assert.equal(source.match(/sceneSteps\(liveSceneFor\([^)]*\), 6, RUN_TEXT\)/g)?.length, 2, 'first paint and in-place update');
+  assert.match(source, /sceneSteps\(liveSceneFor\(chatId\), CHAT_STEP_LIMIT, RUN_TEXT\)/);
+  assert.match(source, /livePreviewHtml\(chat\?\.id\)/);
+  assert.match(source, /const html = livePreviewHtml\(chatId\)/);
   assert.match(source, /const RUN_TEXT = \{ stageName, stageOutput, toolName, callOutcome \}/);
   assert.match(source, /terminalIcon: icon\.terminal,\s+toolName,\s+callOutcome,/);
 });

@@ -25,6 +25,25 @@ final class ConnectionSaveTests: XCTestCase {
         capture("Conversation with keyboard")
     }
 
+    func testTaskSpaceOpensFromChatAndStaysClosedAfterReturning() {
+        app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-topics", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let advisory = app.alerts.buttons["知道了"]
+        if advisory.waitForExistence(timeout: 1) { advisory.tap() }
+        let skip = app.webViews.buttons["跳过"]
+        if skip.waitForExistence(timeout: 3) { skip.tap() }
+        if advisory.exists { advisory.tap() }
+        let inspect = app.buttons["打开任务空间"]
+        XCTAssertTrue(inspect.waitForExistence(timeout: 15))
+        XCTAssertTrue(inspect.isHittable)
+        inspect.tap()
+        let back = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS[c] %@", "回到对话", "Back to chat")).firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        back.tap()
+        XCTAssertTrue(inspect.waitForExistence(timeout: 10))
+        XCTAssertTrue(inspect.isHittable)
+    }
+
     private func saveConnection() {
         let save = app.buttons["connection.save"]
         let form = app.scrollViews.containing(.button, identifier: "connection.save").firstMatch

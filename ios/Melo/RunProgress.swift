@@ -19,8 +19,8 @@ enum RunProgress {
         default: return .running
         }
     }
-    /// Latest steps first-to-last, at most `limit`, running steps always kept.
-    static func steps(_ record: ExecutionRecord, limit: Int = 6) -> [RunStep] {
+    /// Latest steps first-to-last, at most `limit`, older events remain in the full execution record.
+    static func steps(_ record: ExecutionRecord, limit: Int = 3) -> [RunStep] {
         var timed: [(step: RunStep, at: String)] = []
         for stage in record.pipeline ?? [] where stage.id != "reply:render" {
             // A stage that is still running has no result yet: it shows what it was asked to do
@@ -41,11 +41,7 @@ enum RunProgress {
         let steps = timed.allSatisfy { !$0.at.isEmpty }
             ? timed.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element.step)
             : timed.map(\.step)
-        guard steps.count > limit else { return steps }
-        let runningIDs = Set(steps.filter { $0.state == .running }.map(\.id))
-        let keepFinished = max(0, limit - runningIDs.count)
-        let finishedIDs = Set(steps.filter { $0.state != .running }.suffix(keepFinished).map(\.id))
-        return steps.filter { runningIDs.contains($0.id) || finishedIDs.contains($0.id) }
+        return Array(steps.suffix(max(0, limit)))
     }
 
     /// Why the loop stopped itself, in words; the code stays next to them. Unknown codes are shown as they are.

@@ -371,6 +371,12 @@ final class AgentLoop: @unchecked Sendable {
     }
     /// An answer as it is shown while it is written: without the `[UNCERTAIN: …]` note the model may put
     /// at its end for the check, whether that note is complete or still arriving.
+    /// Keep the current readable draft until a revision catches up or a complete candidate arrives.
+    static func visibleDraft(previous: String, incoming: String, whole: Bool) -> String {
+        guard !incoming.isEmpty, whole || incoming.utf16.count >= previous.utf16.count else { return previous }
+        return incoming
+    }
+
     static func draftText(_ text: String) -> String {
         guard let open = text.range(of: "[UNCERTAIN:", options: [.backwards, .caseInsensitive]) else { return text }
         let rest = text[open.upperBound...]

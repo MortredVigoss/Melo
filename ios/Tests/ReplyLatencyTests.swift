@@ -109,6 +109,13 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         assert(drafting.leadHadDraft == [true, true] && !drafting.checkHadDraft)
         let shown = drafts.map { $0.0 + ($0.1 ? "|whole" : "|part") }
         assert(shown == ["|whole", "Let me look.|part", "|part", "|whole", "|whole", "The page|part", "The page says A. |part", "The page says A. |whole", "The page says A. |whole"], "\(shown)")
+        var visible = ""
+        let displayed = drafts.map { text, whole in
+            visible = AgentLoop.visibleDraft(previous: visible, incoming: text, whole: whole)
+            return visible
+        }
+        assert(displayed == ["", "Let me look.", "Let me look.", "Let me look.", "Let me look.", "Let me look.", "The page says A. ", "The page says A. ", "The page says A. "], "\(displayed)")
+        assert(AgentLoop.visibleDraft(previous: visible, incoming: "A.", whole: true) == "A.")
         assert(drafted.text.hasPrefix("The page says A."))
         assert(AgentLoop.draftText("Fact. [UNCERTAIN: claim]") == "Fact. " && AgentLoop.draftText("Fact. [uncertain: cla") == "Fact. ")
         assert(AgentLoop.draftText("See [UNCERTAIN: x] in the text, then more.") == "See [UNCERTAIN: x] in the text, then more.", "only a note at the end is the check's note")

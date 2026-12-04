@@ -189,15 +189,10 @@ export function fieldCoverage(snapshot, field) {
   return { field, rows, verified, total: rows.length, share: rows.length ? verified / rows.length : 0, outside: Number.isInteger(snapshot?.summary?.omitted) ? snapshot.summary.omitted : 0 };
 }
 
-// When the war room opens by itself: the run in this chat is live and has
-// done something observable (a tool call, an assignment, an evaluation). A
-// plain chat reply never opens it.
-export const sceneHasExecution = scene => !!scene && ((scene.operations || []).length > 0 || (scene.pipeline || []).some(stage => /^internal:\d|^task-evaluation:/.test(stage.id)));
 // The run is waiting on the user: a call held for permission, or an
 // assignment awaiting approval. The war room never covers that prompt.
 export const sceneNeedsUser = scene => !!scene && !sceneFinished(scene) && ((scene.operations || []).some(op => op.status === 'waiting')
   || (scene.pipeline || []).some(stage => /^routing:approval:/.test(stage.id) && ['waiting', 'running', 'queued'].includes(stage.status)));
-export const shouldAutoOpen = (scene, { opened = false, dismissed = false, autoOpened = false } = {}) => !!scene && !sceneFinished(scene) && !opened && !dismissed && !autoOpened && sceneHasExecution(scene) && !sceneNeedsUser(scene);
 export const finishedOperations = scene => (scene?.operations || []).filter(op => TERMINAL.includes(op.status)).map(op => op.id);
 
 // Where delivery stands, from the record alone. While the run is live: the

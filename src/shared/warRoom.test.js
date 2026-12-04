@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createExecutionScene, applyExecutionEvent, finishExecutionScene, moduleForOperation, EXECUTION_MODULES } from './executionScene.js';
-import { regionSummary, regionCalls, sceneActors, operationChip, deliveryGate, goalGate, traceList, sceneHasExecution, sceneNeedsUser, shouldAutoOpen, finishedOperations, deliveryStatus, DELIVERY_STATES, fieldCoverage } from './warRoom.js';
+import { regionSummary, regionCalls, sceneActors, operationChip, deliveryGate, goalGate, traceList, sceneNeedsUser, finishedOperations, deliveryStatus, DELIVERY_STATES, fieldCoverage } from './warRoom.js';
 import { sceneResources, sceneGoalReview } from './executionBoard.js';
 import { executionScene } from '../../shared/agent/execution.js';
 import { completionReceipt } from '../../shared/agent/completion.js';
@@ -122,25 +122,15 @@ test('tokens trace sums exactly the model calls it lists', () => {
   assert.equal(sceneResources(memberRun()).usageRecords, 0, 'no response reported usage: the count is unknown, not 0');
 });
 
-test('the war room opens by itself only for a live run that did something observable', () => {
-  const chat = createExecutionScene({ runId: 'plain', chatId: 'c' });
-  stage(chat, 'reply:render', 'running', { name: '回答' });
-  assert.equal(sceneHasExecution(chat), false); assert.equal(shouldAutoOpen(chat), false);
+test('waiting calls yield to the user and completion retains recorded operations', () => {
   const run = memberRun();
-  assert.equal(shouldAutoOpen(run), true);
-  assert.equal(shouldAutoOpen(run, { dismissed: true }), false);
-  assert.equal(shouldAutoOpen(run, { autoOpened: true }), false);
-  assert.equal(shouldAutoOpen(run, { opened: true }), false);
-  const evaluated = createExecutionScene({ runId: 'eval', chatId: 'c' }); stage(evaluated, 'task-evaluation:1', 'completed', { output: '发现 1' });
-  assert.equal(shouldAutoOpen(evaluated), true);
   // A call held for the user's permission: the war room never covers the prompt.
   const held = createExecutionScene({ runId: 'held', chatId: 'c' });
   op(held, 'write', 'files', 'file_write', 'waiting');
-  assert.equal(sceneNeedsUser(held), true); assert.equal(shouldAutoOpen(held), false);
+  assert.equal(sceneNeedsUser(held), true);
   op(held, 'write', 'files', 'file_write', 'running');
-  assert.equal(sceneNeedsUser(held), false); assert.equal(shouldAutoOpen(held), true, 'once answered, the run opens it');
+  assert.equal(sceneNeedsUser(held), false);
   finishExecutionScene(run, { status: 'completed' });
-  assert.equal(shouldAutoOpen(run), false);
   assert.deepEqual(finishedOperations(run).sort(), ['job-1:read', 'job-1:search', 'lead-calc', 'lead-notify'].sort());
 });
 

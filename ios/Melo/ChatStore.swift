@@ -28,10 +28,12 @@ import Combine
     /// out anew, so a long answer is updated less often; the whole text is always shown at the end.
     static func replyDraftInterval(characters: Int) -> TimeInterval { characters < 2_000 ? 0 : characters < 8_000 ? 0.3 : 0.6 }
     func showReplyDraft(_ text: String, chatID: String, whole: Bool, now: Date = Date()) {
-        guard !text.isEmpty else { clearReplyDraft(chatID); return }
+        let previous = replyDrafts[chatID] ?? ""
+        let visible = AgentLoop.visibleDraft(previous: previous, incoming: text, whole: whole)
+        guard visible != previous else { return }
         if !whole, let last = replyDraftShownAt[chatID], now.timeIntervalSince(last) < Self.replyDraftInterval(characters: text.utf16.count) { return }
         replyDraftShownAt[chatID] = now
-        if replyDrafts[chatID] != text { replyDrafts[chatID] = text }
+        replyDrafts[chatID] = visible
     }
     func clearReplyDraft(_ chatID: String) {
         replyDraftShownAt[chatID] = nil

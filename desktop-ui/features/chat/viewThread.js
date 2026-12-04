@@ -12,8 +12,7 @@ import { renderAgentAvatar } from '../../agentAvatar.js';
 import { renderModelReceipt } from "../../modelPresentation.js";
 import { visibleMessageWindow, ensureMessageInThreadWindow } from './threadWindow.js';
 import { isToolTraceMessage, renderToolTraceMessage } from './messageToolTrace.js';
-import { sceneSteps, renderRunSteps } from './runSteps.js';
-import { streamingDisplayText } from './streamingText.js';
+import { CHAT_STEP_LIMIT, sceneSteps, renderRunSteps } from './runSteps.js';
 import { isFailedRequest, failureDisplayText } from './providerFailureText.js';
 // A failed model request reads in the interface language; the stored text is untouched.
 const shownMessage = message => { const text = failureDisplayText(message); return text ? { ...message, content: text, blocks: undefined } : message; };
@@ -29,14 +28,23 @@ import { topicDividers } from '../../../shared/conversationTopics.js';
 import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
 
+function livePreviewHtml(chatId) {
+  const steps = sceneSteps(liveSceneFor(chatId), CHAT_STEP_LIMIT, RUN_TEXT);
+  const calls = chatState.activeToolCalls;
+  const fallback = steps.length ? [] : calls.filter(call => !call.handle).slice(-CHAT_STEP_LIMIT);
+  return renderActiveToolCallsStrip(fallback) + renderRunSteps(steps, escapeHtml, t);
+}
+
 function renderLiveRunSteps(chat) {
   const sent = (chatState.supplementsSent || []).map(text => `<p class="run-steps-note">${escapeHtml(t('补充已送达，会在下一步加入：{text}', { text }))}</p>`).join('');
-  return `<div class="run-steps-host" data-run-steps-chat="${escapeHtml(chat?.id || '')}">${renderRunSteps(sceneSteps(liveSceneFor(chat?.id), 6, RUN_TEXT), escapeHtml, t)}</div>${sent}`;
+  return `<div class="run-steps-host" data-run-steps-chat="${escapeHtml(chat?.id || '')}">${livePreviewHtml(chat?.id)}</div>${sent}`;
 }
 
 function patchLiveRunSteps(chatId) {
   const host = document.querySelector(`[data-run-steps-chat="${CSS.escape(chatId || '')}"]`);
-  if (host) host.innerHTML = renderRunSteps(sceneSteps(liveSceneFor(chatId), 6, RUN_TEXT), escapeHtml, t);
+  if (!host) return;
+  const html = livePreviewHtml(chatId);
+  if (host._stepsHtml !== html) { host.innerHTML = html; host._stepsHtml = html; }
 }
 
 function renderStreamingAssistantMessage(chat) {
@@ -47,11 +55,12 @@ function renderStreamingAssistantMessage(chat) {
   // Tool calls strip always shown while tools are running (even before text appears).
   // The live steps of this run (what it is doing now) sit under the newest output so
   // they stay in view; they are patched in place on scene events.
-  const toolStrip = renderActiveToolCallsStrip();
+  // Keep interactive output outside the rolling preview so a new step preserves keyboard focus.
+  const commands = renderActiveToolCallsStrip(chatState.activeToolCalls.filter(call => call.handle));
   const liveSteps = renderLiveRunSteps(chat);
 
   if (!chatState.streamingAssistantText) {
-    return toolStrip + liveSteps;
+    return commands + liveSteps;
   }
 
   // Strip any <tool_call>...</tool_call> XML blocks (and partial opening tags)
@@ -60,13 +69,13 @@ function renderStreamingAssistantMessage(chat) {
   // the raw JSON trailer never flashes in the streaming text on its way to
   // being turned into a Demon viz card after the stream settles; and the
   // `[UNCERTAIN: …]` marker on the last line (streamingText.js).
-  const displayText = streamingDisplayText(chatState.streamingAssistantText);
+  const displayText = chatState.streamingAssistantText;
 
   const { citations: streamCitations, cleanText: streamCleanText } =
     extractSourceCitations(displayText);
 
   return ui`
-    ${toolStrip}
+    ${commands}
     <article class="message assistant is-streaming">
       <div class="message-role">${renderAgentAvatar(activeChatAgentProfile() || {name:t("助手")}, escapeHtml, 24)} ${escapeHtml(activeChatAgentProfile()?.name || t("助手"))}</div>
       <div
@@ -116,7 +125,7 @@ function renderStreamingFast() {
 
   // The same strip passes the template applies, so the bubble never flashes
   // raw `<tool_call>` / `<viz-spec>` JSON or the uncertainty marker mid-stream.
-  const displayText = streamingDisplayText(chatState.streamingAssistantText);
+  const displayText = chatState.streamingAssistantText;
 
   const { citations: streamCitations, cleanText: streamCleanText } =
     extractSourceCitations(displayText);
@@ -382,8 +391,8 @@ function renderRegularChatPage() {
 // (deps injected).  The sibling also adds evidence-trail rendering under
 // each pill when the trail is informative (failure path OR multi-tier
 // fallback) — same heuristic as the G-1e prompt-side surfacing.
-function renderActiveToolCallsStrip() {
-  return _renderActiveToolCallsStripFromModule(chatState.activeToolCalls, {
+function renderActiveToolCallsStrip(calls) {
+  return _renderActiveToolCallsStripFromModule(calls, {
     escapeHtml,
     terminalIcon: icon.terminal,
     toolName,

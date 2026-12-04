@@ -31,13 +31,18 @@ test('the uncertainty marker never reaches the streaming bubble, complete or hal
 test('tool-call blocks and the viz trailer are still removed, whole or partial', () => {
   assert.equal(streamingDisplayText('Looking it up.<tool_call>{"name":"web_search"}</tool_call>'), 'Looking it up.');
   assert.equal(streamingDisplayText('Looking it up.<tool_call>{"name":"web_se'), 'Looking it up.');
+  assert.equal(streamingDisplayText('Looking it up.<tool_'), 'Looking it up.');
+  assert.equal(streamingDisplayText('1 < 2'), '1 < 2');
   assert.equal(streamingDisplayText('Chart below.<viz-spec>{"type":"bar"}</viz-spec>'), 'Chart below.');
   assert.equal(streamingDisplayText('Chart below.<VIZ-SPEC>{"type":'), 'Chart below.');
   assert.equal(streamingDisplayText(''), ''); assert.equal(streamingDisplayText(undefined), '');
 });
 
-test('the first paint and the in-place update of the bubble use the same clean-up', async () => {
+test('drafts and finals are cleaned on arrival, both renderers consume that same value', async () => {
+  const controller = await readFile(new URL('./controller.js', import.meta.url), 'utf8');
+  assert.match(controller, /visible = streamingDisplayText\(incomingDraft\)/);
+  assert.match(controller, /streamingAssistantText = streamingDisplayText\(message.payload.text\)/);
   const source = await readFile(new URL('./viewThread.js', import.meta.url), 'utf8');
-  assert.equal(source.match(/const displayText = streamingDisplayText\(chatState\.streamingAssistantText\);/g)?.length, 2);
+  assert.equal(source.match(/const displayText = chatState.streamingAssistantText;/g)?.length, 2);
   assert.doesNotMatch(source, /\.replace\(\/<tool_call>/, 'no second copy of the strip passes');
 });
