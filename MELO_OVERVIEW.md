@@ -926,3 +926,5 @@ Mac 覆盖安装和正式首启验收均已完成。17 项发布检查通过，�
 ### 2026-12-04 · 主路由分发与交付
 
 桌面和 iPhone 增加文字成员、整题只读交接直达验收、按已核实缺口续派及阶段计时。快速档 `run-9KnJZ9` 通过 3,173 项 JS、42 组 Swift、Android 与桌面设置浏览器验收。[范围与验收](docs/router-delivery-20261204.md)。
+
+主路由已随 master 的 `ae2418fa` 发布至原 Mac 与实体 iPhone。集成档 `run-CpcdIA` 全绿，Mac 正式实例和 iPhone 0.7.24（60）均已启动并完成数据回读。发布回执已补入[专项记录](docs/router-delivery-20261204.md)。

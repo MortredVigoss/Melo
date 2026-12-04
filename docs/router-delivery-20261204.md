@@ -17,3 +17,11 @@ iPhone 使用与桌面相同的检索完成条件决定成员答案能否直达�
 iPhone 两个专项 Swift 测试组 AgentLoopTests、ReplyLatencyTests 均通过，完整 App 的 iOS Simulator 无签名构建通过。工作副本下的 `.tmp/router-delivery/parity-swift.log` 与 `.tmp/router-delivery/verified-build.log` 保留回执。
 
 仓库按全部本次改动选择的快速回归 `run-9KnJZ9` 通过。3,173 项 JavaScript 检查全部通过，42 组 Swift 通过，Android JVM、Lint、Debug、Release 和桌面设置浏览器验收通过。无隔离重试。完整回执在 `.tmp/test-runs/run-9KnJZ9/summary.json`。
+
+## 合并与双端覆盖安装
+
+本机 master 保留原有提交，并于 `ae2418fa` 合入 `3ef5d4af`。从发布前的 GitHub master（`ea118fb2`）运行集成档，覆盖本次随主线发布的全部提交。最终 `run-CpcdIA` 的 5,253 项 JS、42 组 Swift、Android JVM/Lint/Debug/Release 和桌面设置浏览器均通过，零跳过、零隔离重试。向 GitHub 推送后已核对远端提交。首轮全量暴露独立工作树未接桌宠媒体及内置向量模型，已按本机现有资源补齐并验证；另有一个浏览器测试的服务首次启动失败，单独、并发及最终全集均通过。保留两次完整测试记录。
+
+实体 iPhone 从 0.7.24（59）原位更新至（60）。安装前两次完整容器备份的 768 个文件逐项一致，签名身份与钥匙串访问组已比对。安装后及首次启动后均回读 768 个文件并核对，保留 19 段对话、221 条消息、6 个 Agent、27 张原图、草稿及原连接配置。启动后差异为 9 个 iOS 缓存、2 份内容等价的 JSON 和启动事件日志。热点短暂中断后单独重做了首启回读。真机回执在发布工作树 `.tmp/router-release/phone/release-verification.json`。
+
+Mac 按正式仓库路径发布，17 项发布检查全部通过。原应用、偏好、本地数据目录、外部原图、WebKit、HTTP 存储和应用支持目录均已备份。覆盖后首次启动前，原数据目录 7,566 个文件与备份一致。普通启动后，正式窗口和本地服务加载 `ae2418fa`，继续使用原目录；33 段对话、752 条消息、6 个 Agent、1 个项目、20 张原图和 3 个模型连接均通过核对，原账号凭据文件指纹相同。5 处变化仅涉及运行锁、派生索引、导航和修订号。安装验收到应用启动、保存的账号配置与持久数据；本次未向模型服务商发出真实请求。Mac 回执见发布工作树 `.tmp/router-release/normal-ok.json`。
