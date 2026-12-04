@@ -155,6 +155,7 @@
   if (native) window.addEventListener('melo-opening-ringing', () => {
     if (!done && !userChoseSound) void enableSound('ambient');
   }, { once: true });
+  else if (window.webkit?.messageHandlers?.meloVoice) void enableSound('playback');
   function arrive() {
     const loading = manualLoadDeadline - performance.now();
     if (loading > 0) { endTimer = setTimeout(arrive, loading + 10); return; }
