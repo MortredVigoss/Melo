@@ -227,6 +227,9 @@ export const RUNTIME_MESSAGES = {
     "ko": "답변과 인용 정리",
     "es": "Organizando respuesta y citas"
   },
+  "stage.dispatch": {"zh":"分发任务","en":"Assigning task","ja":"タスクの割り当て","ko":"작업 배정","es":"Asignando tarea"},
+  "stage.redispatch": {"zh":"补派未完成事项","en":"Assigning missing work","ja":"未完了項目の割り当て","ko":"남은 작업 배정","es":"Asignando trabajo pendiente"},
+  "stage.textMember": {"zh":"文字成员作答","en":"Text member answering","ja":"文章担当が回答","ko":"텍스트 담당 응답","es":"Respuesta del miembro de texto"},
   "stage.delivery": {
     "zh": "核对任务交付",
     "en": "Checking task delivery",
