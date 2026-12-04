@@ -144,6 +144,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-05 — melo ui · iPhone 静音图标与手动开启
+
+iPhone 63 版已原位安装、正常启动并核对 19 段聊天、223 条消息、6 个 Agent、27 张图片与原签名组。用户随后在物理静音模式复现开场喇叭误亮和手动开启无声。64 版在 `ios/Melo/WorkspaceOpening.swift` 的本地静音样本探测与 `desktop-ui/opening/player.js` 中分别处理默认环境音、手动媒体播放和退出；迟到的探测不得覆盖用户选择。模拟器已验证静音初始斜杠、响铃自动播放与手动播放两条音轨。用户已授权只覆盖 iPhone 64。验收和发布记录见工作副本 `iphone-opening-mute-20261205/.tmp/mute/`。
+
 ### 2026-12-05 — melo ui · 《回廊》开场与手机静音模式
 
 开场使用 20 秒《回廊》近音钢琴和独立的定稿英文人声。桌面由喇叭开启，iPhone 专用开场使用环境音，随系统响铃／静音，可点按关闭。钢琴在台词下方降低音量，慢启动时只循环音乐，跳过或退至后台会停止。播放器在 `desktop-ui/opening/`，等待与原生入口在 `desktop-ui/openingHost.js` 和 `ios/Melo/WorkspaceOpening.swift`。隔离浏览器已跨越两个循环点，iPhone 模拟器已验收自动开启与关闭。横屏成片已导出到“文稿/New project/Melo UI 4.0 预览/开场英文语音”。用户已授权本次 Mac、iPhone 63 版原位更新与主线推送。发布证据见本次工作副本的 `.tmp/piano-opening/` 与主工作树的 `.tmp/piano-opening-20261205/`。

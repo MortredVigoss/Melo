@@ -40,7 +40,8 @@ import SwiftUI
                             WorkspaceOpening(language: InterfaceLanguage.resolve(interfaceLanguage).rawValue, finish: closeOpening)
                         }.ignoresSafeArea().transition(.opacity)
                          .task {
-                            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                            // A late explicit unmute can finish the two short cues after the visual reveal.
+                            do { try await Task.sleep(for: .seconds(16)) } catch { return }
                             closeOpening(false)
                          }
                     }

@@ -1,6 +1,7 @@
 import SwiftUI
 import WebKit
 import ImageIO
+import AudioToolbox
 
 /// Local artwork, reused by the launch scene and the conversation background.
 enum OpeningArtwork {
@@ -316,6 +317,41 @@ struct WorkspaceOpening: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let finish: (Bool) -> Void
         init(finish: @escaping (Bool) -> Void) { self.finish = finish }
+        private var probe: SystemSoundID = 0
+
+        // iOS exposes audio policy but no Ring/Silent switch position. In silent mode the
+        // system normally skips a UI sound immediately. Two timed silent samples avoid
+        // treating a cold or stalled callback as proof that the phone is ringing.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            cancelProbe()
+            guard let url = OpeningArtwork.directory?.appendingPathComponent("ringer-probe.wav"),
+                  AudioServicesCreateSystemSoundID(url as CFURL, &probe) == kAudioServicesNoError else { return }
+            sampleRinger(in: webView, remaining: 2)
+        }
+
+        private func sampleRinger(in webView: WKWebView, remaining: Int) {
+            let sound = probe
+            let start = ProcessInfo.processInfo.systemUptime
+            AudioServicesPlaySystemSoundWithCompletion(sound) { [weak self, weak webView] in
+                let elapsed = ProcessInfo.processInfo.systemUptime - start
+                DispatchQueue.main.async {
+                    guard let self, self.probe == sound, let webView else { return }
+                    guard (0.24...0.58).contains(elapsed) else { self.cancelProbe(); return }
+                    if remaining > 1 {
+                        self.sampleRinger(in: webView, remaining: remaining - 1)
+                    } else {
+                        self.cancelProbe()
+                        webView.evaluateJavaScript("window.dispatchEvent(new Event('melo-opening-ringing'))", completionHandler: nil)
+                    }
+                }
+            }
+        }
+
+        func cancelProbe() {
+            guard probe != 0 else { return }
+            AudioServicesDisposeSystemSoundID(probe)
+            probe = 0
+        }
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let command = message.body as? String,
                   command == "arrive" || command == "dismiss" else { return }
@@ -347,6 +383,7 @@ struct WorkspaceOpening: UIViewRepresentable {
     }
     func updateUIView(_ view: WKWebView, context: Context) {}
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.cancelProbe()
         view.navigationDelegate = nil
         view.configuration.userContentController.removeScriptMessageHandler(forName: "meloOpening")
         view.stopLoading()

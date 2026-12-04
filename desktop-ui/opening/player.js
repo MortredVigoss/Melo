@@ -35,7 +35,8 @@
   let context, bufferLoad, piano, bedGain;
   let scheduledVoice = [];
   let pianoOffset = 0, pianoStartedAt = 0;
-  let playbackRequest = 0, soundOn = false;
+  let playbackRequest = 0, soundOn = false, userChoseSound = false;
+  let finishVoiceAt = 0, manualLoadDeadline = 0;
   let sceneReady;
   const ready = new Promise(resolve => { sceneReady = resolve; });
 
@@ -66,6 +67,7 @@
   }
   function silence() {
     playbackRequest++;
+    finishVoiceAt = manualLoadDeadline = 0;
     setSound(false);
     for (const { source, cue, when } of scheduledVoice) {
       if (context.currentTime >= when) played.add(cue);
@@ -97,15 +99,17 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
   motion.addEventListener('change', () => { if (motion.matches) finish(); });
   window.addEventListener('pagehide', () => finish());
-  async function enableSound() {
+  async function enableSound(mode) {
     const request = ++playbackRequest;
+    if (native && mode === 'playback') manualLoadDeadline = performance.now() + 1200;
     setSound(true);
     try {
-      // The native opening follows iOS Ring/Silent and mixes with other audio.
-      if (native && navigator.audioSession) navigator.audioSession.type = 'ambient';
+      // Explicit unmute is media playback even when the physical switch is silent.
+      if (native && navigator.audioSession) navigator.audioSession.type = mode;
       context ??= new AudioContext();
       const [, [music, voice]] = await Promise.all([context.resume(), loadBuffers(context), ready]);
       if (done || request !== playbackRequest) return;
+      manualLoadDeadline = 0;
       const elapsed = Math.max(0, (performance.now() - startedAt) / 1000);
       const now = context.currentTime;
       bedGain = context.createGain();
@@ -119,15 +123,19 @@
       piano.connect(bedGain);
       pianoStartedAt = now;
       piano.start(now, pianoOffset);
+      const includeMissed = native && mode === 'playback';
+      let nextVoiceAt = now;
       for (const cue of cues) {
-        if (played.has(cue) || elapsed >= cue.end) continue;
-        const when = now + Math.max(0, cue.start - elapsed);
+        if (played.has(cue) || (!includeMissed && elapsed >= cue.end)) continue;
+        const when = Math.max(nextVoiceAt, now + cue.start - elapsed);
         const length = cue.end - cue.start;
         const source = context.createBufferSource();
         source.buffer = voice;
         source.connect(context.destination);
         scheduledVoice.push({ source, cue, when });
         source.start(when, cue.start, length);
+        nextVoiceAt = when + length + 0.45;
+        if (includeMissed) finishVoiceAt = when + length;
         // Ease the piano below the narrator, then return to its listening level.
         bedGain.gain.setValueAtTime(0.55, Math.max(now, when - 0.10));
         bedGain.gain.linearRampToValueAtTime(0.30, when);
@@ -140,10 +148,22 @@
   }
   sound.addEventListener('click', () => {
     if (done) return;
-    if (soundOn) silence(); else void enableSound();
+    userChoseSound = true;
+    if (soundOn) silence(); else void enableSound('playback');
   });
   if (motion.matches || document.hidden) { finish(); return; }
-  if (native) void enableSound();
+  if (native) window.addEventListener('melo-opening-ringing', () => {
+    if (!done && !userChoseSound) void enableSound('ambient');
+  }, { once: true });
+  function arrive() {
+    const loading = manualLoadDeadline - performance.now();
+    if (loading > 0) { endTimer = setTimeout(arrive, loading + 10); return; }
+    const tail = finishVoiceAt - (context?.currentTime || 0);
+    if (native && tail > 0) {
+      endTimer = setTimeout(() => finish(true), Math.min(tail * 1000 + 50, 4000));
+    } else if (native || parent === window) finish(true);
+    else parent.postMessage({ type: 'melo-opening-ready' }, parentOrigin);
+  }
   // CSS layers must be decoded before starting the shared reveal clock.
   const artwork = ['portrait.webp','hair-left.webp','hair-right.webp','rim.webp'].map(file => {
     const image = new Image();
@@ -155,9 +175,6 @@
     startedAt = performance.now();
     sceneReady();
     document.body.classList.add('play');
-    endTimer = setTimeout(() => {
-      if (native || parent === window) finish(true);
-      else parent.postMessage({ type: 'melo-opening-ready' }, parentOrigin);
-    }, duration * 1000);
+    endTimer = setTimeout(arrive, duration * 1000);
   }).catch(() => finish());
 })();

@@ -184,8 +184,9 @@ test('a slow workspace can hold the opening after the animation, then release it
   } finally { f.dom.window.close(); }
 });
 
-for (const iphone of [false, true]) {
-  const platform = iphone ? 'iPhone opening' : 'desktop opening';
+for (const platform of ['desktop', 'iPhone silent', 'iPhone ringing']) {
+  const iphone = platform.startsWith('iPhone');
+  const ringing = platform === 'iPhone ringing';
   test(platform + ' uses its sound default and can cancel a pending decode', async () => {
     const markup = await readFile(new URL('./opening/index.html', import.meta.url), 'utf8');
     const player = await readFile(new URL('./opening/player.js', import.meta.url), 'utf8');
@@ -218,10 +219,21 @@ for (const iphone of [false, true]) {
       };
       w.eval(player);
       await settle();
-      assert.equal(sound.getAttribute('aria-pressed'), String(iphone));
-      if (iphone) assert.equal(w.navigator.audioSession.type, 'ambient');
-      else sound.click();
+      assert.equal(sound.getAttribute('aria-pressed'), 'false');
+      assert.ok(sound.querySelector('.mute-slash'));
+      assert.equal(ctx, undefined);
+      if (ringing) {
+        w.dispatchEvent(new w.Event('melo-opening-ringing'));
+        assert.equal(w.navigator.audioSession.type, 'ambient');
+      } else {
+        sound.click();
+        if (iphone) assert.equal(w.navigator.audioSession.type, 'playback');
+      }
       sound.click();
+      if (iphone) {
+        w.dispatchEvent(new w.Event('melo-opening-ringing'));
+        assert.equal(sound.getAttribute('aria-pressed'), 'false');
+      }
       w.meloOpeningTracks = { piano: 'AA==', voice: 'AA==' };
       w.document.querySelector('script[src="audio-bank.js"]').dispatchEvent(new w.Event('load'));
       await settle();
@@ -230,15 +242,16 @@ for (const iphone of [false, true]) {
       pending[1]({ duration: 8.8 });
       await settle();
       assert.deepEqual(starts, []);
-      clock = 1000;
+      clock = iphone ? 7100 : 1000;
       sound.click();
+      if (iphone) assert.equal(w.navigator.audioSession.type, 'playback');
       await settle();
       assert.deepEqual(starts, [{loop:true,offset:0}, {loop:false,offset:0.45}, {loop:false,offset:5.10}]);
       ctx.currentTime = 1.5;
-      clock = 2500;
+      clock += 1500;
       sound.click();
       assert.equal(stops.length, 3);
-      clock = 3400;
+      clock += 900;
       sound.click();
       await settle();
       assert.deepEqual(starts.slice(3), [{loop:true,offset:1.5}, {loop:false,offset:5.10}]);
