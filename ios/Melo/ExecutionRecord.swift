@@ -106,7 +106,31 @@ struct ExecutionSource: Codable, Equatable, Identifiable {
         for value in incoming.queries where !sources[index].queries.contains(value) { sources[index].queries.append(value) }
     }
 }
+enum ReasoningAppearance: String, Equatable {
+    case low, medium, high, max
+
+    static func level(_ value: Any?) -> Self? {
+        switch (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "none", "minimal", "disabled", "low": return .low
+        case "medium": return .medium
+        case "high": return .high
+        case "xhigh", "max", "ultra": return .max
+        default: return nil
+        }
+    }
+
+    static func reported(_ body: [String: Any]) -> Self? {
+        if (body["thinking"] as? [String: Any])?["type"] as? String == "disabled" { return .low }
+        let reasoning = body["reasoning"] as? [String: Any]
+        let output = body["output_config"] as? [String: Any]
+        let generation = body["generationConfig"] as? [String: Any]
+        let thinking = generation?["thinkingConfig"] as? [String: Any]
+        return level(reasoning?["effort"] ?? body["reasoning_effort"] ?? output?["effort"] ?? thinking?["thinkingLevel"])
+    }
+}
+
 struct ExecutionObservation: Equatable {
+    var reasoningAppearance: ReasoningAppearance?
     var revision = 0
     var operations: [ExecutionOperation] = []
     var sources: [ExecutionSource] = []
@@ -287,6 +311,7 @@ struct ExecutionObservation: Equatable {
         let type = event["type"] as? String ?? ""
         summary(event)
         if let response = event["response"] as? [String: Any] {
+            if let tier = ReasoningAppearance.reported(response), tier != reasoningAppearance { reasoningAppearance = tier; revision += 1 }
             if let model = response["model"] as? String, model != returnedModel { returnedModel = model; revision += 1 }
             for item in response["output"] as? [[String: Any]] ?? [] { tool(item); summaryItem(item, done: type == "response.completed" && response["status"] as? String == "completed") }
         }

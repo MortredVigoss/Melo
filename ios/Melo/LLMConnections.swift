@@ -14,6 +14,7 @@ struct LLMConnection: Codable, Identifiable, Equatable {
     var contextWindows: [String: Int]?
     var modelCapabilities: [String: [String: Bool]]?
     var modelMetadata: [String: [String: Bool]]?
+    var modelReasoningDefaults: [String: String]?
     func capabilities(for model: String) -> [String: Bool] { (modelMetadata?[model] ?? [:]).merging(modelCapabilities?[model] ?? [:]) { _, explicit in explicit } }
     var providerID: String?
     var platform: String { providerID ?? id }
@@ -236,8 +237,8 @@ struct LLMConnectionsView: View {
                 SecureField(storedOriginal?.key.isEmpty == false ? "已保存密钥；留空保留" : "API Key", text: $key).meloInput()
             }
             Text("服务地址").font(.caption).foregroundStyle(.secondary)
-            TextField("服务 Base URL（HTTPS）", text: Binding(get: { draft.baseURL }, set: { draft.baseURL = $0; draft.modelCapabilities = nil; draft.modelMetadata = nil })).keyboardType(.URL).meloInput()
-            if draft.platform == "custom" { Picker("接口格式", selection: Binding(get: { draft.apiProtocol }, set: { draft.apiProtocol = $0; draft.modelCapabilities = nil; draft.modelMetadata = nil })) { Text("Chat Completions").tag("chat-completions"); Text("Anthropic Messages").tag("anthropic") } }
+            TextField("服务 Base URL（HTTPS）", text: Binding(get: { draft.baseURL }, set: { draft.baseURL = $0; draft.modelCapabilities = nil; draft.modelMetadata = nil; draft.modelReasoningDefaults = nil })).keyboardType(.URL).meloInput()
+            if draft.platform == "custom" { Picker("接口格式", selection: Binding(get: { draft.apiProtocol }, set: { draft.apiProtocol = $0; draft.modelCapabilities = nil; draft.modelMetadata = nil; draft.modelReasoningDefaults = nil })) { Text("Chat Completions").tag("chat-completions"); Text("Anthropic Messages").tag("anthropic") } }
             Text("模型 ID").font(.caption).foregroundStyle(.secondary)
             TextField(draft.platform == "doubao" ? "模型 ID 或 ep-… 接入点" : "模型 ID", text: $draft.model).meloInput()
             if !models.isEmpty { Picker("从列表选择", selection: $draft.model) { Text("选择或手填").tag(draft.model); ForEach(models.filter { $0 != draft.model }, id: \.self) { Text($0).tag($0) } } }
@@ -362,6 +363,12 @@ struct LLMConnectionsView: View {
             draft.models = models
             var metadata: [String: [String: Bool]] = [:]
             for row in rows { if let id = row["id"] as? String, let values = SharedLoopPolicy.value("modelCapabilities", ["action":"metadata", "row":row]) as? [String: Any] { metadata[id] = values.reduce(into: [:]) { if let flag = $1.value as? Bool { $0[$1.key] = flag } } } }
+            draft.modelReasoningDefaults = rows.reduce(into: [:]) { defaults, row in
+                guard let id = row["id"] as? String else { return }
+                let capabilities = row["capabilities"] as? [String: Any]
+                let value = row["default_reasoning_level"] ?? row["default_reasoning_effort"] ?? capabilities?["defaultReasoningEffort"]
+                if let tier = ReasoningAppearance.level(value) { defaults[id] = tier.rawValue }
+            }
             draft.modelMetadata = metadata
             var windows = draft.contextWindows ?? [:]
             for row in rows {

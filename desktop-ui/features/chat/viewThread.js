@@ -25,7 +25,7 @@ import { mountVizBlocks } from '../../viz/vizRenderer.js';
 import { renderActiveToolCallsStrip as _renderActiveToolCallsStripFromModule } from './activeToolCallsStrip.js';
 import { getBootstrap, app, activeChat, activeChatAgentProfile, escapeHtml, truncate, icon, renderMessageRefs, liveSceneFor, renderSceneReplay, selectedMessagePresentation, renderWorkspaceExplorer } from "./context.js";
 import { chatState } from './state.js';
-import { conversationPose } from './conversationPortrait.js';
+import { connectionAppearance, conversationPose } from './conversationPortrait.js';
 import { topicDividers } from '../../../shared/conversationTopics.js';
 import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
@@ -296,12 +296,20 @@ function renderRegularChatPage() {
   const project = getBootstrap().projects.find(p=>p.id===chat?.projectId);
 
   const stars = ui`<i class="star-ice"></i><i class="star-fire"></i><i class="star-storm"></i>`;
-  const pose = getBootstrap().settings?.localPreferences?.motion === 'reduced' ? '' : conversationPose(chatState, chat?.id);
-  const portrait = ui`<div class="conversation-figure melo-figure" data-pose="${pose}" aria-hidden="true">
-    <span class="star-orbit behind">${stars}</span>
+  const requestedPose = conversationPose(chatState, chat?.id);
+  const connection = connectionAppearance(getBootstrap().settings?.config, chat?.modelSelection);
+  const remembered = chatState.lastPortrait;
+  const tier = (chatState.sending && chatState.activeTurn?.tier)
+    || (remembered?.key === connection.key && remembered.chatId === chat?.id && remembered.tier) || connection.tier;
+  const still = getBootstrap().settings?.localPreferences?.motion === 'reduced';
+  const pose = still && tier !== 'max' ? '' : requestedPose;
+  const posterPose = tier === 'max' && requestedPose ? requestedPose : 'idle';
+  const portrait = ui`<div class="conversation-figure melo-figure" data-pose="${pose}" data-tier="${tier}" data-still="${still}" aria-hidden="true">
+    ${tier === 'low' ? '' : ui`<span class="star-orbit behind">${stars}</span>`}
     <i class="figure-layer figure-left"></i><i class="figure-layer figure-right"></i>
     <i class="figure-layer figure-body"></i><i class="figure-layer figure-rim"></i>
-    <span class="star-orbit">${stars}</span>
+    ${tier === 'medium' ? '' : ui`<img class="conversation-tier-still" alt="" src="/opening/pose-${tier}-${posterPose}.webp">`}
+    ${tier === 'low' ? '' : ui`<span class="star-orbit">${stars}</span>`}
   </div>`;
   if (!chat) {
     return ui`<section class="page is-chat neural-chat-home">${portrait}<div class="neural-chat-intro"><div class="neural-overview-kicker">A NEW CONNECTION</div><h1 class="page-title">此刻，你在想什么？</h1><p>与 Melo 一起，把想法延伸下去。</p></div>${renderComposerCard()}</section>`;

@@ -1,3 +1,4 @@
+import { payloadAppearance } from '../shared/reasoningAppearance.js';
 import { traceProviderPayload } from '../runtime/loopTrace.js';
 // Messages API only: no Anthropic agent runtime, shell, or provider tool loop.
 import { renderToolMessage, withAnthropicToolCache } from '../tools/toolProtocol.js';
@@ -62,13 +63,15 @@ export function anthropicRequestBody({ model, systemPrompt, messages, maxTokens 
 // When `tools` is supplied the reply is `{ protocol:'anthropic', text, content, stopReason }`
 // (text-only turns included) so the function-calling session can parse
 // `tool_use` blocks; without tools the reply stays a plain string.
-export async function requestAnthropicReply({ baseUrl, apiKey, model, systemPrompt, messages, signal, onDelta, onModelMetadata, maxTokens = 8192, fetchImpl = fetch, promptCache = true, tools = null, toolChoice = null }) {
+export async function requestAnthropicReply({ baseUrl, apiKey, model, systemPrompt, messages, signal, onDelta, onModelMetadata, onRequestAppearance, maxTokens = 8192, fetchImpl = fetch, promptCache = true, tools = null, toolChoice = null }) {
   const withTools = Array.isArray(tools);
   const finish = (text, content, stopReason) => withTools ? { protocol: 'anthropic', text, content, stopReason } : text;
+  const body = anthropicRequestBody({ model, systemPrompt, messages, maxTokens, stream: typeof onDelta === 'function', promptCache, tools: withTools ? tools : null, toolChoice });
+  onRequestAppearance?.(body);
   const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/messages`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    body: await traceProviderPayload(anthropicRequestBody({ model, systemPrompt, messages, maxTokens, stream: typeof onDelta === 'function', promptCache, tools: withTools ? tools : null, toolChoice })),
+    body: await traceProviderPayload(body),
   });
   if (!response.ok) {
     let detail = ''; try { detail = (await response.json()).error?.message || ''; } catch {}
@@ -76,13 +79,13 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
   }
   if (!response.headers.get('content-type')?.includes('text/event-stream')) {
     const data = await response.json();
-    onModelMetadata?.({ reportedModel: data.model, responseId: data.id, usage: data.usage, transport: 'anthropic-messages', finishReason: data.stop_reason, responseStatus: isCompleted(data.stop_reason, withTools) ? 'completed' : 'incomplete' });
+    onModelMetadata?.({ ...(payloadAppearance(data) ? { reasoningAppearance: payloadAppearance(data) } : {}), reportedModel: data.model, responseId: data.id, usage: data.usage, transport: 'anthropic-messages', finishReason: data.stop_reason, responseStatus: isCompleted(data.stop_reason, withTools) ? 'completed' : 'incomplete' });
     completed(data.stop_reason, { allowToolUse: withTools });
     const blocks = Array.isArray(data.content) ? data.content : [];
     const text = blocks.filter(c => c.type === 'text').map(c => c.text).join('');
     const hasToolUse = withTools && blocks.some(c => c.type === 'tool_use');
     if (!text.trim() && !hasToolUse) throw new Error('模型没有返回文字内容。');
-    onModelMetadata?.({ reportedModel: data.model || '', responseId: data.id || '', usage:data.usage, transport: 'anthropic-messages' });
+    onModelMetadata?.({ ...(payloadAppearance(data) ? { reasoningAppearance: payloadAppearance(data) } : {}), reportedModel: data.model || '', responseId: data.id || '', usage:data.usage, transport: 'anthropic-messages' });
     if (onDelta && text) await onDelta({ delta: text, text });
     return finish(text, blocks, data.stop_reason);
   }
@@ -102,7 +105,7 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     if (event.type === 'error') throw new Error(`模型流返回错误：${String(event.error?.message || '未知错误').slice(0, 400)}`);
     if (event.type === 'message_start') usage = {...(event.message?.usage || {})};
     if (event.type === 'message_delta' && event.usage) usage = {...usage,...event.usage};
-    if (event.type === 'message_start') onModelMetadata?.({ reportedModel: event.message?.model || '', responseId: event.message?.id || '', transport: 'anthropic-messages', usage, responseStatus: 'in_progress' });
+    if (event.type === 'message_start') onModelMetadata?.({ ...(payloadAppearance(event.message) ? { reasoningAppearance: payloadAppearance(event.message) } : {}), reportedModel: event.message?.model || '', responseId: event.message?.id || '', transport: 'anthropic-messages', usage, responseStatus: 'in_progress' });
     if (event.type === 'content_block_start') {
       const started = event.content_block || {};
       if (started.type === 'tool_use') {

@@ -19,6 +19,7 @@ import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
 import { consumeImageTask, restoreImageTask } from '../../imageControls.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
+import { connectionAppearance } from './conversationPortrait.js';
 import { createTurnPresentation, receiveTurnPresentation } from './turnPresentation.js';
 import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
 import { createVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
@@ -676,7 +677,10 @@ async function handleSendMessage(prepared = null) {
     modelSelection: activeChat()?.modelSelection || null });
   const retry = !prepared && chatState.composerRetry?.key === submissionKey(chatId) ? chatState.composerRetry : null;
   chatState.sending = true;
+  const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
   chatState.activeTurn = createTurnPresentation(prepared?.requestId || retry?.requestId || crypto.randomUUID());
+  chatState.activeTurn.tier = portraitConnection.tier;
+  chatState.lastPortrait = null;
   closeModelPicker();
   chatState.thinkingSince = Date.now();
   chatState.sendAbortController = new AbortController();
@@ -746,8 +750,12 @@ async function handleSendMessage(prepared = null) {
         callObserver?.onEvent(message.event, message.payload);
         if (message.event === 'execution_scene') { receiveExecutionScene(message.payload?.scene); patchLiveRunSteps(message.payload?.scene?.chatId); }
         const previousPhase = chatState.activeTurn?.phase;
+        const previousTier = chatState.activeTurn?.tier;
         receiveTurnPresentation(chatState.activeTurn, message.event, message.payload);
-        if (previousPhase !== chatState.activeTurn?.phase) render();
+        if (message.event === 'reasoning_effort' && chatState.activeTurn?.requestId === turnRequestId && chatState.activeTurn.tier) {
+          chatState.lastPortrait = { key: portraitConnection.key, tier: chatState.activeTurn.tier, chatId };
+        }
+        if (previousPhase !== chatState.activeTurn?.phase || previousTier !== chatState.activeTurn?.tier) render();
         const delivery = receiveReplyDelivery(replyDelivery, message.event, message.payload);
         if (delivery.speechDelta && !callObserver) _streamTtsPushChunk(delivery.speechDelta);
         if (typeof delivery.finalSpeechText === 'string' && _isTtsActive() && !callObserver) {

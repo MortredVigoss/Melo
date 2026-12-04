@@ -1094,10 +1094,16 @@
 .conversation-figure .figure-body {opacity:.46}
 .conversation-figure :is(.figure-left,.figure-right) {opacity:.51}
 .conversation-figure .figure-rim {opacity:.58}
+.conversation-tier-still,
 .conversation-pose {
   position:absolute; left:50%; bottom:-4%; height:109%; width:auto;
   transform:translateX(-50%); opacity:0; pointer-events:none;
 }
+.conversation-figure[data-tier="max"] > :is(.conversation-tier-still, .conversation-pose) { height:100%; bottom:0; }
+.conversation-figure .conversation-tier-still { opacity:.49; }
+.conversation-figure.showing-pose .conversation-tier-still,
+.conversation-figure:is([data-tier="low"],[data-tier="high"],[data-tier="max"]) > .figure-layer { visibility:hidden; animation-play-state:paused; }
+.conversation-figure:is([data-tier="high"],[data-tier="max"]) .star-orbit > i::before { mask-image:url('/opening/star-volume-rich.webp'); }
 .conversation-figure.showing-pose > .conversation-pose { opacity:.49; }
 .conversation-figure.showing-pose > .star-orbit.behind { mask-image:url('/opening/pose-clearance.webp'); }
 .conversation-figure.showing-pose > .figure-layer { visibility:hidden; animation-play-state:paused; }

@@ -9,6 +9,7 @@ export function receiveTurnPresentation(turn, event, payload = {}) {
   const identity = approval ? payload.turnRequestId : payload.turnRequestId || payload.requestId;
   if (identity && identity !== turn.requestId) return;
   if (payload.runId) turn.runId = payload.runId;
+  if (event === 'reasoning_effort' && ['low','medium','high','max'].includes(payload.tier)) turn.tier = payload.tier;
   if (event === 'started') turn.phase = 'waiting';
   else if (event === 'delta') turn.phase = 'replying';
   else if (event === 'reasoning' || event === 'speech_policy') turn.phase = 'thinking';

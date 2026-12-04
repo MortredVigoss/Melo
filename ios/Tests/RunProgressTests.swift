@@ -14,6 +14,11 @@ import Foundation
             assert(ConversationPose.current(sending: sending, otherSending: other, needsUser: approval,
                                             runningTool: tool, replying: replying) == pose)
         }
+        assert((ReasoningAppearance.reported(["model": "high", "reasoning": false]) ?? .medium) == .medium)
+        assert((ReasoningAppearance.reported(["reasoning_effort": "future"]) ?? .medium) == .medium)
+        assert(ReasoningAppearance.reported(["reasoning_effort": "LOW"]) == .low)
+        assert(ReasoningAppearance.reported(["output_config": ["effort": "high"]]) == .high)
+        assert(ReasoningAppearance.reported(["reasoning": ["effort": "xhigh"]]) == .max)
         var record = ExecutionRecord(chatId: "c", query: "q", requestedModel: "m")
         record.pipeline = (1...8).map { ExecutionStage(id: "s\($0)", name: "步骤 \($0)", status: $0 == 3 ? "running" : $0 == 5 ? "failed" : "completed", output: "第 \($0) 步\n详情") }
         record.pipeline?.append(ExecutionStage(id: "reply:render", name: "本机聊天渲染", status: "completed"))

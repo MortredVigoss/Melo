@@ -83,18 +83,18 @@ enum Network {
     /// second, and an empty string once a tool call starts. Never retried: a second request could be
     /// charged twice.
     static func streamPost(_ url: URL, token: String, body: Data, anthropic: Bool, session: URLSession = Network.session, headers: [String: String] = [:], timeout: TimeInterval = 120,
-                           onText: (@MainActor (String) -> Void)? = nil) async throws -> (data: Data, firstEventMs: Double?, firstTextMs: Double?) {
+                           onAppearance: (@MainActor (ReasoningAppearance) -> Void)? = nil, onText: (@MainActor (String) -> Void)? = nil) async throws -> (data: Data, firstEventMs: Double?, firstTextMs: Double?) {
         let parsed = LoopTrace.current == nil ? nil : (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         if let parsed, parsed["model"] != nil {
             return try await LoopTrace.model(purpose: "provider", input: parsed, snapshot: { (try? JSONSerialization.jsonObject(with: $0.data)) ?? ["unparsed": true] }) {
                 await LoopTrace.providerPayload(parsed)
-                return try await streamWithTrace(url, token: token, body: body, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onText: onText)
+                return try await streamWithTrace(url, token: token, body: body, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onAppearance: onAppearance, onText: onText)
             }
         }
-        return try await streamWithTrace(url, token: token, body: body, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onText: onText)
+        return try await streamWithTrace(url, token: token, body: body, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onAppearance: onAppearance, onText: onText)
     }
     private static func streamWithTrace(_ url: URL, token: String, body: Data, anthropic: Bool, session: URLSession, headers: [String: String], timeout: TimeInterval,
-                                        onText: (@MainActor (String) -> Void)?) async throws -> (data: Data, firstEventMs: Double?, firstTextMs: Double?) {
+                                        onAppearance: (@MainActor (ReasoningAppearance) -> Void)?, onText: (@MainActor (String) -> Void)?) async throws -> (data: Data, firstEventMs: Double?, firstTextMs: Double?) {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
@@ -121,7 +121,9 @@ enum Network {
                 }
                 continue
             }
+            let priorAppearance = decoder.reportedAppearance
             try decoder.accept(byte)
+            if let tier = decoder.reportedAppearance, tier != priorAppearance { await onAppearance?(tier) }
             guard revision != decoder.revision else { continue }
             revision = decoder.revision
             let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1000
@@ -386,7 +388,13 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         let meter = try PhoneModelMeter(estimate: RequestSizeEstimate.tokens(payload), outputLimit: allowance); defer { meter.finish() }
         // A check has no stage of its own (see `round`): it neither moves a stage nor shows a draft.
         let observed = input.goalReview == nil
-        let streamed = try await Network.streamPost(url, token: token, body: payload, anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onText: { [self] text in
+        if observed, let tier = ReasoningAppearance.reported(body) {
+            observation.reasoningAppearance = tier
+            await onObservation?(observation)
+        }
+        let streamed = try await Network.streamPost(url, token: token, body: payload, anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onAppearance: { [self] tier in
+            if observed { observation.reasoningAppearance = tier; onObservation?(observation) }
+        }, onText: { [self] text in
             if observed, !text.isEmpty {
                 // `stage` changes nothing when the stage already says so: this publishes once per request.
                 let before = observation.revision
@@ -399,6 +407,10 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         if observed { observation.firstResponse(eventMs: streamed.firstEventMs, textMs: streamed.firstTextMs) }
         try Task.checkCancellation()
         let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if observed, let receipt, let tier = ReasoningAppearance.reported(receipt), tier != observation.reasoningAppearance {
+            observation.reasoningAppearance = tier
+            await onObservation?(observation)
+        }
         var finishReason: String?
         if let receipt, input.goalReview == nil {
             let choices = receipt["choices"] as? [[String: Any]]

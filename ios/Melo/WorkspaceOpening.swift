@@ -28,6 +28,7 @@ enum OpeningArtwork {
 struct ConversationPortrait: View {
     let composing: Bool
     let pose: ConversationPose
+    let tier: ReasoningAppearance
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -37,7 +38,7 @@ struct ConversationPortrait: View {
         GeometryReader { space in
             if space.size.height > 90 {
                 let width = min(space.size.height * 0.90 * 204 / 129, space.size.width * 0.92, 370)
-                PortraitLayers(moving: scenePhase == .active && !reduceMotion && !workspaceReduceMotion, pose: pose)
+                PortraitLayers(moving: scenePhase == .active && !reduceMotion && !workspaceReduceMotion, pose: pose, tier: tier)
                     .frame(width: width, height: width * 129 / 204)
                     .opacity(reduceTransparency ? 0.5 : composing ? 0.87 : 1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -51,9 +52,10 @@ struct ConversationPortrait: View {
 private struct PortraitLayers: UIViewRepresentable {
     let moving: Bool
     let pose: ConversationPose
+    let tier: ReasoningAppearance
     func makeUIView(context: Context) -> PortraitView { PortraitView() }
-    func updateUIView(_ view: PortraitView, context: Context) { view.setPresentation(moving: moving, pose: pose) }
-    static func dismantleUIView(_ view: PortraitView, coordinator: ()) { view.setPresentation(moving: false, pose: .idle) }
+    func updateUIView(_ view: PortraitView, context: Context) { view.setPresentation(moving: moving, pose: pose, tier: tier) }
+    static func dismantleUIView(_ view: PortraitView, coordinator: ()) { view.setPresentation(moving: false, pose: .idle, tier: .medium) }
 }
 
 private final class PortraitView: UIView {
@@ -61,7 +63,9 @@ private final class PortraitView: UIView {
     private let stars = ShoulderStars()
     private let poseLayer = AVPlayerLayer()
     private var requestedPose = ConversationPose.idle
-    private var loadedPose = ConversationPose.idle
+    private var tier = ReasoningAppearance.medium
+    private let tierPoster = CALayer()
+    private var loadedAsset: String?
     private var looper: AVPlayerLooper?
     private var readiness: NSKeyValueObservation?
     private var wantsMotion = false
@@ -77,6 +81,10 @@ private final class PortraitView: UIView {
             plane.contentsGravity = .resizeAspect
             layer.addSublayer(plane)
         }
+        tierPoster.contentsGravity = .resizeAspect
+        tierPoster.opacity = 0.49
+        tierPoster.isHidden = true
+        layer.addSublayer(tierPoster)
         poseLayer.videoGravity = .resizeAspect
         poseLayer.isOpaque = false
         poseLayer.backgroundColor = UIColor.clear.cgColor
@@ -104,14 +112,24 @@ private final class PortraitView: UIView {
             plane.bounds = CGRect(origin: .zero, size: bounds.size)
             plane.position = CGPoint(x: bounds.width * plane.anchorPoint.x, y: bounds.height * plane.anchorPoint.y)
         }
-        let side = bounds.height * 1.09
-        poseLayer.frame = CGRect(x: (bounds.width - side) / 2, y: bounds.height * 1.04 - side,
+        let side = bounds.height * (tier == .max ? 1 : 1.09)
+        let bottom = bounds.height * (tier == .max ? 1 : 1.04)
+        poseLayer.frame = CGRect(x: (bounds.width - side) / 2, y: bottom - side,
                                  width: side, height: side)
+        tierPoster.frame = poseLayer.frame
         CATransaction.commit()
         stars.update(size: bounds.size, moving: wantsMotion && window != nil)
     }
     override func didMoveToWindow() { super.didMoveToWindow(); syncMotion() }
-    func setPresentation(moving: Bool, pose: ConversationPose) {
+    func setPresentation(moving: Bool, pose: ConversationPose, tier newTier: ReasoningAppearance) {
+        if tier != newTier || (newTier == .max && requestedPose != pose) {
+            let stillPose = newTier == .max ? pose.rawValue : "idle"
+            if tier != newTier { setNeedsLayout() }
+            tier = newTier
+            tierPoster.contents = tier == .medium ? nil : OpeningArtwork.image("pose-" + tier.rawValue + "-" + stillPose, pixels: 600)
+            stars.setTier(tier)
+            displayPose(false)
+        }
         wantsMotion = moving
         requestedPose = pose
         syncMotion()
@@ -121,14 +139,16 @@ private final class PortraitView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         poseLayer.isHidden = !ready
-        for plane in [left, right, bodyLayer, rim] { plane.isHidden = ready }
-        stars.setPoseVisible(ready)
+        tierPoster.isHidden = ready || tier == .medium
+        let hasPoster = tierPoster.contents != nil
+        for plane in [left, right, bodyLayer, rim] { plane.isHidden = ready || hasPoster }
+        stars.setPoseVisible(ready || hasPoster)
         CATransaction.commit()
     }
 
-    private func loadPose(_ pose: ConversationPose) {
-        guard pose != loadedPose else { return }
-        loadedPose = pose
+    private func loadPose(_ name: String?) {
+        guard name != loadedAsset else { return }
+        loadedAsset = name
         readiness = nil
         displayPose(false)
         poseLayer.player?.pause()
@@ -136,7 +156,7 @@ private final class PortraitView: UIView {
         (poseLayer.player as? AVQueuePlayer)?.removeAllItems()
         poseLayer.player = nil
         looper = nil
-        guard pose != .idle, let url = OpeningArtwork.directory?.appendingPathComponent("pose-" + pose.rawValue + ".mov"),
+        guard let name, let url = OpeningArtwork.directory?.appendingPathComponent(name + ".mov"),
               FileManager.default.fileExists(atPath: url.path) else { return }
         let player = AVQueuePlayer()
         player.isMuted = true
@@ -152,9 +172,12 @@ private final class PortraitView: UIView {
         player.play()
     }
     private func syncMotion() {
-        loadPose(wantsMotion && window != nil ? requestedPose : .idle)
+        let animate = wantsMotion && window != nil
+        let prefix = tier == .medium ? "pose-" : "pose-" + tier.rawValue + "-"
+        let playsPose = requestedPose != .idle || tier == .max
+        loadPose(animate && playsPose ? prefix + requestedPose.rawValue : nil)
         stars.update(size: bounds.size, moving: wantsMotion && window != nil)
-        guard wantsMotion && window != nil else {
+        guard animate && tier == .medium else {
             left.removeAnimation(forKey: "sway"); right.removeAnimation(forKey: "sway"); return
         }
         guard left.animation(forKey: "sway") == nil else { return }
@@ -182,6 +205,22 @@ private final class ShoulderStars {
     private let phases: [Double] = [2, 8, 14]
     private let spins: [Double] = [6.4, -7.2, 6.9]
     private static let atlas = OpeningArtwork.image("star-volume", pixels: 1728)
+    private static let richAtlas = OpeningArtwork.image("star-volume-rich", pixels: 1728)
+    private var tier = ReasoningAppearance.medium
+
+    func setTier(_ newTier: ReasoningAppearance) {
+        guard tier != newTier else { return }
+        tier = newTier
+        let texture = (tier == .high || tier == .max) ? Self.richAtlas : Self.atlas
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for group in [rear, front] {
+            group.isHidden = tier == .low
+            for sprite in group.sublayers ?? [] { sprite.sublayers?.first?.mask?.contents = texture }
+        }
+        CATransaction.commit()
+    }
+
     private static let palettes: [[UInt32]] = [
         [0xe0f0f2,0x8db9c5,0x487887,0x588593],
         [0xffe7c4,0xd8a66d,0x935531,0xa16d45],
@@ -225,7 +264,8 @@ private final class ShoulderStars {
         }
     }
 
-    func update(size: CGSize, moving: Bool) {
+    func update(size: CGSize, moving requestedMotion: Bool) {
+        let moving = requestedMotion && tier != .low
         guard size.width > 0, size.height > 0, size != lastSize || moving != wasMoving else { return }
         lastSize = size
         wasMoving = moving
