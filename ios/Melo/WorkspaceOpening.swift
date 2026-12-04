@@ -329,6 +329,8 @@ struct WorkspaceOpening: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // Only this bundled opening may start its ambient audio without a tap.
+        configuration.mediaTypesRequiringUserActionForPlayback = .video
         configuration.userContentController.add(context.coordinator, name: "meloOpening")
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator

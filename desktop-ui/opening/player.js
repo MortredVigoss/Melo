@@ -1,17 +1,16 @@
 // This page is bundled on iPhone and framed by the desktop shell. It never reads workspace data.
 (() => {
   const native = window.webkit?.messageHandlers?.meloOpening;
-  const parentOrigin = location.origin;
+  const parentOrigin = location.origin === 'null' ? '*' : location.origin;
   const skip = document.getElementById('skip');
   const sound = document.getElementById('sound');
-  const audio = document.querySelector('audio');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const copy = {
-    zh: ['打开工作空间', '本地 AI 工作空间', '跳过', '开场音效'],
-    en: ['Opening workspace', 'Local AI workspace', 'Skip', 'Opening sound'],
-    ja: ['ワークスペースを開く', 'ローカル AI ワークスペース', 'スキップ', '起動音'],
+    zh: ['打开工作空间', '欢迎使用 Melo Harness', '跳过', '开场声音'],
+    en: ['Opening workspace', 'Welcome to Melo Harness', 'Skip', 'Opening audio'],
+    ja: ['ワークスペースを開く', 'Melo Harness へようこそ', 'スキップ', '起動音'],
     ko: ['작업 공간 열기', '로컬 AI 작업 공간', '건너뛰기', '시작 효과음'],
-    es: ['Abriendo el espacio', 'Espacio de IA local', 'Omitir', 'Sonido de inicio'],
+    es: ['Abriendo el espacio', 'Te damos la bienvenida a Melo Harness', 'Omitir', 'Sonido de inicio'],
   };
   function setLanguage(value) {
     const base = (value || navigator.language).split(/[-_]/)[0];
@@ -25,14 +24,71 @@
   }
   setLanguage(new URLSearchParams(location.search).get('lang') || location.hash.slice(1));
   window.addEventListener('message', event => {
-    if (event.source === parent && event.origin === parentOrigin && event.data?.type === 'melo-opening-language') setLanguage(event.data.language);
+    if (event.source !== parent || event.origin !== location.origin) return;
+    if (event.data?.type === 'melo-opening-language') setLanguage(event.data.language);
+    if (event.data?.type === 'melo-opening-continue') finish(true);
   });
   let done = false, startedAt = 0, endTimer;
+  const duration = 8.8;
+  const cues = [{ start: 0.45, end: 1.714 }, { start: 5.10, end: 6.874 }];
+  const played = new Set();
+  let context, bufferLoad, piano, bedGain;
+  let scheduledVoice = [];
+  let pianoOffset = 0, pianoStartedAt = 0;
+  let playbackRequest = 0, soundOn = false;
+  let sceneReady;
+  const ready = new Promise(resolve => { sceneReady = resolve; });
+
+  // A local script can load from the bundled WKWebView file URL without network or file XHR.
+  function loadBuffers(ctx) {
+    if (!bufferLoad) {
+      const script = document.createElement('script');
+      script.src = 'audio-bank.js';
+      const loaded = new Promise((resolve, reject) => {
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Opening audio assets could not load'));
+      });
+      document.head.append(script);
+      bufferLoad = loaded.then(async () => {
+        const { piano, voice } = window.meloOpeningTracks;
+        const decode = data => ctx.decodeAudioData(Uint8Array.from(atob(data), c => c.charCodeAt(0)).buffer);
+        return Promise.all([decode(piano), decode(voice)]);
+      }).catch(error => { bufferLoad = null; throw error; }).finally(() => {
+        script.remove();
+        delete window.meloOpeningTracks;
+      });
+    }
+    return bufferLoad;
+  }
+  function setSound(on) {
+    soundOn = on;
+    sound.setAttribute('aria-pressed', String(on));
+  }
+  function silence() {
+    playbackRequest++;
+    setSound(false);
+    for (const { source, cue, when } of scheduledVoice) {
+      if (context.currentTime >= when) played.add(cue);
+      source.stop();
+      source.disconnect();
+    }
+    scheduledVoice = [];
+    if (piano) {
+      pianoOffset = (pianoOffset + context.currentTime - pianoStartedAt) % piano.loopEnd;
+      piano.stop();
+    }
+    piano?.disconnect();
+    bedGain?.disconnect();
+    piano = bedGain = null;
+    if (context?.state === 'running') context.suspend().catch(() => {});
+  }
   function finish(fade = false) {
     if (done) return;
     done = true;
     clearTimeout(endTimer);
-    audio.pause();
+    silence();
+    sceneReady();
+    if (context && context.state !== 'closed') context.close().catch(() => {});
     if (native) native.postMessage(fade ? 'arrive' : 'dismiss');
     else if (parent !== window) parent.postMessage({ type: 'melo-opening-end', fade }, parentOrigin);
   }
@@ -40,17 +96,54 @@
   window.addEventListener('keydown', event => { if (event.key === 'Escape') finish(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
   motion.addEventListener('change', () => { if (motion.matches) finish(); });
-  sound.addEventListener('click', async () => {
-    if (done || !startedAt) return;
-    if (audio.paused) {
-      try {
-        audio.currentTime = (performance.now() - startedAt) / 1000;
-        await audio.play();
-        sound.setAttribute('aria-pressed', 'true');
-      } catch { sound.setAttribute('aria-pressed', 'false'); }
-    } else { audio.pause(); sound.setAttribute('aria-pressed', 'false'); }
+  window.addEventListener('pagehide', () => finish());
+  async function enableSound() {
+    const request = ++playbackRequest;
+    setSound(true);
+    try {
+      // The native opening follows iOS Ring/Silent and mixes with other audio.
+      if (native && navigator.audioSession) navigator.audioSession.type = 'ambient';
+      context ??= new AudioContext();
+      const [, [music, voice]] = await Promise.all([context.resume(), loadBuffers(context), ready]);
+      if (done || request !== playbackRequest) return;
+      const elapsed = Math.max(0, (performance.now() - startedAt) / 1000);
+      const now = context.currentTime;
+      bedGain = context.createGain();
+      bedGain.connect(context.destination);
+      bedGain.gain.setValueAtTime(0.55, now);
+      piano = context.createBufferSource();
+      piano.buffer = music;
+      piano.loop = true;
+      // The source is a complete 20-second phrase. Ignore trailing MP3 decoder padding.
+      piano.loopEnd = Math.min(20, music.duration);
+      piano.connect(bedGain);
+      pianoStartedAt = now;
+      piano.start(now, pianoOffset);
+      for (const cue of cues) {
+        if (played.has(cue) || elapsed >= cue.end) continue;
+        const when = now + Math.max(0, cue.start - elapsed);
+        const length = cue.end - cue.start;
+        const source = context.createBufferSource();
+        source.buffer = voice;
+        source.connect(context.destination);
+        scheduledVoice.push({ source, cue, when });
+        source.start(when, cue.start, length);
+        // Ease the piano below the narrator, then return to its listening level.
+        bedGain.gain.setValueAtTime(0.55, Math.max(now, when - 0.10));
+        bedGain.gain.linearRampToValueAtTime(0.30, when);
+        bedGain.gain.setValueAtTime(0.30, when + length);
+        bedGain.gain.linearRampToValueAtTime(0.55, when + length + 0.35);
+      }
+    } catch {
+      if (request === playbackRequest) silence();
+    }
+  }
+  sound.addEventListener('click', () => {
+    if (done) return;
+    if (soundOn) silence(); else void enableSound();
   });
   if (motion.matches || document.hidden) { finish(); return; }
+  if (native) void enableSound();
   // CSS layers must be decoded before starting the shared reveal clock.
   const artwork = ['portrait.webp','hair-left.webp','hair-right.webp','rim.webp'].map(file => {
     const image = new Image();
@@ -60,7 +153,11 @@
   Promise.all([...document.images, ...artwork].map(image => image.decode())).then(() => {
     if (done) return;
     startedAt = performance.now();
+    sceneReady();
     document.body.classList.add('play');
-    endTimer = setTimeout(() => finish(true), 8800);
+    endTimer = setTimeout(() => {
+      if (native || parent === window) finish(true);
+      else parent.postMessage({ type: 'melo-opening-ready' }, parentOrigin);
+    }, duration * 1000);
   }).catch(() => finish());
 })();

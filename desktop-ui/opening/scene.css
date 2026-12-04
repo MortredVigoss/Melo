@@ -27,7 +27,10 @@ small { display:block; font:10px/1.5 ui-monospace,monospace; letter-spacing:.18e
 nav { position:absolute; z-index:1; top:max(10px,env(safe-area-inset-top)); right:max(14px,env(safe-area-inset-right)); display:flex; align-items:center; gap:4px; }
 button { min-width:44px; min-height:44px; padding:5px 10px; font:13px/1.1 -apple-system,BlinkMacSystemFont,sans-serif; background:transparent; border:0; color:#c4b59d; cursor:pointer; }
 button:focus-visible { outline:1px solid #d3b786; border-radius:8px; }
-#sound { opacity:.78; font-size:16px; }
+#sound { display:grid; place-items:center; opacity:.9; }
+#sound svg { width:21px; height:21px; }
+#sound .mute-slash { paint-order:stroke; filter:drop-shadow(0 1px 0 #080807); }
+#sound[aria-pressed=false] .waves, #sound[aria-pressed=true] .mute-slash { display:none; }
 #sound[aria-pressed=true] { color:#ffe2ac; opacity:1; }
 .play .arc { animation:draw 2.5s .2s ease-in-out forwards; }
 .play .inner { animation:draw 2.65s .3s ease-out forwards; }

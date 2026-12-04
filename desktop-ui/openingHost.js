@@ -17,13 +17,14 @@
   frame.src = '/opening/index.html?lang=' + encodeURIComponent(navigator.language);
   dialog.append(frame);
   document.body.append(dialog);
-  let fadeTimer, closing = false;
+  let deadline, fadeTimer, waitObserver, closing = false;
   const lifetime = new AbortController();
   const options = {signal: lifetime.signal};
   function close() {
     clearTimeout(deadline);
     clearTimeout(fadeTimer);
     observer.disconnect();
+    waitObserver?.disconnect();
     lifetime.abort();
     dialog.close();
     dialog.remove();
@@ -34,9 +35,24 @@
   const observer = new MutationObserver(setLanguage);
   observer.observe(document.documentElement, {attributes:true, attributeFilter:['lang']});
   frame.addEventListener('load', setLanguage, options);
-  const deadline = setTimeout(close, 11500);
+  deadline = setTimeout(close, 11500);
+  function releaseWhenReady() {
+    if (document.querySelector('#app .melo-launch')) return;
+    waitObserver.disconnect();
+    clearTimeout(deadline);
+    deadline = setTimeout(close, 1500);
+    frame.contentWindow.postMessage({ type: 'melo-opening-continue' }, location.origin);
+  }
   window.addEventListener('message', event => {
-    if (closing || event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.type !== 'melo-opening-end') return;
+    if (closing || event.origin !== location.origin || event.source !== frame.contentWindow) return;
+    if (event.data?.type === 'melo-opening-ready' && !waitObserver) {
+      clearTimeout(deadline);
+      waitObserver = new MutationObserver(releaseWhenReady);
+      waitObserver.observe(document.getElementById('app'), { childList: true, subtree: true });
+      releaseWhenReady();
+      return;
+    }
+    if (event.data?.type !== 'melo-opening-end') return;
     if (!event.data.fade) { close(); return; }
     closing = true;
     dialog.classList.add('arriving');

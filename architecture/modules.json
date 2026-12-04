@@ -24,7 +24,7 @@
       "tooling"
     ],
     "graph": {
-      "modules": 682,
+      "modules": 683,
       "edges": 2255,
       "roots": [
         "src",
@@ -3713,7 +3713,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 37,
+        "desktop-ui": 38,
         "src": 2
       },
       "entryModules": [
@@ -3903,6 +3903,7 @@
         "desktop-ui/neuralScene.js",
         "desktop-ui/neuralScene3D.js",
         "desktop-ui/neuralShell.js",
+        "desktop-ui/opening/audio-bank.js",
         "desktop-ui/opening/figure.css",
         "desktop-ui/opening/index.html",
         "desktop-ui/opening/player.js",

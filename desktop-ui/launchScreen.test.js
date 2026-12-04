@@ -129,3 +129,119 @@ test('only the local opening frame can end the presentation', () => {
     assert.equal(f.dialog(), null);
   } finally { f.dom.window.close(); }
 });
+
+test('the opening starts with a crossed-out speaker, and a rejected opt-in returns to mute', async () => {
+  const markup = await readFile(new URL('./opening/index.html', import.meta.url), 'utf8');
+  const player = await readFile(new URL('./opening/player.js', import.meta.url), 'utf8');
+  const dom = new JSDOM(markup, { url: 'http://localhost/opening/', runScripts: 'outside-only', pretendToBeVisual: true });
+  try {
+    const w = dom.window;
+    w.matchMedia = () => ({ matches: false, addEventListener() {} });
+    w.HTMLImageElement.prototype.decode = async () => {};
+    const sound = w.document.querySelector('#sound');
+    let plays = 0;
+    w.AudioContext = class {
+      state = 'suspended';
+      async resume() { plays++; throw new Error('Playback unavailable'); }
+      async close() {}
+    };
+    w.eval(player);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(plays, 0);
+    assert.equal(w.document.querySelector('script[src="audio-bank.js"]'), null);
+    assert.equal(sound.getAttribute('aria-pressed'), 'false');
+    assert.ok(sound.querySelector('.mute-slash'));
+    sound.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(plays, 1);
+    assert.equal(sound.getAttribute('aria-pressed'), 'false');
+  } finally { dom.window.close(); }
+});
+
+
+test('a slow workspace can hold the opening after the animation, then release it when ready', async () => {
+  const f = openingFixture();
+  try {
+    const frame = f.dialog().querySelector('iframe').contentWindow;
+    const continueMessages = [];
+    frame.postMessage = (message, origin) => { if (message.type === 'melo-opening-continue') continueMessages.push(origin); };
+    const launch = f.w.document.createElement('section');
+    launch.className = 'melo-launch';
+    f.w.document.querySelector('#app').append(launch);
+    const ready = source => f.w.dispatchEvent(new f.w.MessageEvent('message', {
+      origin: 'http://localhost', source, data: {type: 'melo-opening-ready'},
+    }));
+    ready(f.w); ready(frame); ready(frame);
+    assert.equal(continueMessages.length, 0);
+    launch.remove();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(continueMessages, ['http://localhost']);
+    assert.ok(f.dialog().open);
+    f.w.dispatchEvent(new f.w.MessageEvent('message', {
+      origin: 'http://localhost', source: frame, data: {type:'melo-opening-end',fade:false},
+    }));
+    assert.equal(f.dialog(), null);
+  } finally { f.dom.window.close(); }
+});
+
+for (const iphone of [false, true]) {
+  const platform = iphone ? 'iPhone opening' : 'desktop opening';
+  test(platform + ' uses its sound default and can cancel a pending decode', async () => {
+    const markup = await readFile(new URL('./opening/index.html', import.meta.url), 'utf8');
+    const player = await readFile(new URL('./opening/player.js', import.meta.url), 'utf8');
+    const dom = new JSDOM(markup, { url: 'http://localhost/opening/', runScripts: 'outside-only', pretendToBeVisual: true });
+    try {
+      const w = dom.window, sound = w.document.getElementById('sound');
+      const settle = () => new Promise(resolve => setImmediate(resolve));
+      let clock = 0, ctx;
+      Object.defineProperty(w.performance, 'now', { value: () => clock });
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.HTMLImageElement.prototype.decode = async () => {};
+      if (iphone) {
+        w.webkit = { messageHandlers: { meloOpening: { postMessage() {} } } };
+        Object.defineProperty(w.navigator, 'audioSession', { value: { type: 'auto' } });
+      }
+      const starts = [], stops = [], pending = [];
+      w.AudioContext = class {
+        constructor() { ctx = this; this.currentTime = 0; this.state = 'suspended'; }
+        async resume() { this.state = 'running'; }
+        async suspend() { this.state = 'suspended'; }
+        decodeAudioData() { return new Promise(resolve => pending.push(resolve)); }
+        createGain() { return { connect() {}, disconnect() {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {} } }; }
+        createBufferSource() {
+          return {
+            connect() {}, disconnect() {},
+            start(when, offset) { starts.push({ loop: Boolean(this.loop), offset }); },
+            stop() { stops.push(this); },
+          };
+        }
+      };
+      w.eval(player);
+      await settle();
+      assert.equal(sound.getAttribute('aria-pressed'), String(iphone));
+      if (iphone) assert.equal(w.navigator.audioSession.type, 'ambient');
+      else sound.click();
+      sound.click();
+      w.meloOpeningTracks = { piano: 'AA==', voice: 'AA==' };
+      w.document.querySelector('script[src="audio-bank.js"]').dispatchEvent(new w.Event('load'));
+      await settle();
+      assert.equal(pending.length, 2);
+      pending[0]({ duration: 20 });
+      pending[1]({ duration: 8.8 });
+      await settle();
+      assert.deepEqual(starts, []);
+      clock = 1000;
+      sound.click();
+      await settle();
+      assert.deepEqual(starts, [{loop:true,offset:0}, {loop:false,offset:0.45}, {loop:false,offset:5.10}]);
+      ctx.currentTime = 1.5;
+      clock = 2500;
+      sound.click();
+      assert.equal(stops.length, 3);
+      clock = 3400;
+      sound.click();
+      await settle();
+      assert.deepEqual(starts.slice(3), [{loop:true,offset:1.5}, {loop:false,offset:5.10}]);
+    } finally { dom.window.close(); }
+  });
+}
