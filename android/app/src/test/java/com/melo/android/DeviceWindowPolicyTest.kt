@@ -36,6 +36,15 @@ class DeviceWindowPolicyTest {
         }, { elapsed += it }, monotonicMillis = { elapsed }))
         assertEquals(6_000L, elapsed)
     }
+    @Test fun aFocusedAppMayReceiveItsAccessibleRootAfterItsFirstFrame() = runBlocking {
+        var elapsed = 0L
+        assertTrue(DeviceWindowPolicy.settleLaunch("target", {
+            DeviceForegroundWindow(if (elapsed < 4_500) "" else "target", focusedApplication = true)
+        }, { elapsed += it }, originPackage = "origin", monotonicMillis = { elapsed }))
+        assertEquals(4_500L, elapsed)
+        assertFalse(DeviceWindowPolicy.settleLaunch("target", { DeviceForegroundWindow("", blockingSystem = true) },
+            { fail("A focused system window blocks even when its root is missing") }))
+    }
     @Test fun aLateAccessibilityReadCannotRestartTheLaunchDeadline() = runBlocking {
         var elapsed = 0L
         assertFalse(DeviceWindowPolicy.settleLaunch("target", {

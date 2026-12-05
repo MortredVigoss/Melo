@@ -27,8 +27,9 @@ object DeviceWindowPolicy {
             val elapsed = monotonicMillis() - start
             if (window.blockingSystem || elapsed > WINDOW_DELIVERY_MS) return false
             if (window.packageName == expectedPackage) return true
-            if (window.focusedApplication && window.packageName != originPackage) return false
-            val budget = if (window.focusedApplication) LAUNCH_HANDOFF_MS else WINDOW_DELIVERY_MS
+            val identifiedApp = window.focusedApplication && window.packageName.isNotBlank()
+            if (identifiedApp && window.packageName != originPackage) return false
+            val budget = if (identifiedApp) LAUNCH_HANDOFF_MS else WINDOW_DELIVERY_MS
             val remaining = budget - elapsed
             if (remaining <= 0) return false
             pause(minOf(WINDOW_POLL_MS, remaining))
