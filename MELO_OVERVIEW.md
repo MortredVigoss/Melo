@@ -146,6 +146,8 @@
 
 ### 2026-12-05 — iPhone 灵动岛与后台回复
 
+对候选版 9cb951c8 的追加审计在模拟器跑了六种错误时序，发现回到前台后迟到的网络取消、Codex 流提前结束和 DNS 故障均会失去续行入口；另核对了并发卡片的汇总失败。[审计、复查与待修项](docs/iphone-background-failure-audit-20261205.md)。
+
 功能分支 `codex/compact-island-20261205`。切应用中断的追加修复覆盖离开活动状态与进入后台的区别、网络取消时的检查点、迟到授权的真实完成状态，以及持续授权的前台申请和错误编号。本次快速档 run-j4G7c7 通过 42 组 Swift 和 6 项 JS，模拟器验证切换时的网络取消能恢复原任务。ChatStore 的并发回复共用 ReplyBackgroundLifetime，前后台往返复用同一份持续后台申请，MeloApp 冷启动清理旧申请。IOSReplyBackground 使用单行短标题和进度。42 组 Swift 与 4 项 JS 通过，模拟器验证两条回复在后台保存与冷启动续行。真机灵动岛显示待验。[变更与回执](docs/iphone-compact-island-20261205.md)
 
 ### 2026-12-05 — melo ui · Mac 开场默认播放
