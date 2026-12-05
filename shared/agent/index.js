@@ -1,3 +1,4 @@
+import { usageBudget } from './usageBudget.js';
 import { taskEvaluationOperation } from './taskEvaluation.js';
 import { calculateNumber } from './arithmetic.js';
 import { internalRouting } from './internalRouting.js';
@@ -57,6 +58,7 @@ export function evaluate(input) {
       case 'contextWirePlan': value = contextWirePlan(input.context); break;
       case 'historyPage': value = historyPage(input.page); break;
       case 'loopLimits': value = resolveLoopLimits(input.limits); break;
+      case 'usageBudget': value = usageBudget(input); break;
       case 'budget': value = JSON.parse(JSON.stringify(budgetOperation(input))); break;
       case 'repeat': value = repeatOperation(input); break;
       case 'completion': value = completionResult(input.completion); break;

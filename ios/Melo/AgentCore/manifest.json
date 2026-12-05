@@ -1,8 +1,9 @@
 {
   "version": 1,
-  "sha256": "61562571f60fcdda4ad8351738bf1fd2f1d20bff4238dee7971f1c36fbaa40df",
+  "sha256": "67e13128f832d7617dc9f78a9619c8ddce52e0850b7f2b873bbeec73cb149d13",
   "sources": {
-    "shared/agent/index.js": "ed7952034f3a76a9ed5f28622aee89bff900a0f2914bc1e43b308190cd500457",
+    "shared/agent/index.js": "bc8be82285102b2625a379b9c6e12527392b52b4644e53ca41fbb527419f953c",
+    "shared/agent/usageBudget.js": "fb53816cd6460fcf5b13181a91153fa8af11376e3b16b5a58ca949bfe67557ee",
     "shared/agent/taskEvaluation.js": "b5823e0339885fbaa9cdb281a3be44464a26a38582f9964f9bba6f0b8501a8ce",
     "shared/agent/loopContract.js": "d8b2954243ff27c14a0b6c2ead88b61eb907f1e016a7bd4624aeb093201549d3",
     "shared/agent/arithmetic.js": "75ca6d76f16c4d4bb5d9302e1db0f1d63c8c5f75ce33cbbe3008c9536272d77e",
