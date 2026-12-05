@@ -1,6 +1,6 @@
 # 现有通话按钮直连实时语音模型
 
-2026-12-05；整批基准 `123e5858`，工作分支 `codex/direct-voice-20261205`，隔离工作副本 `.tmp/direct-voice-20261205/tree`。
+2026-12-05；入口修正 `884e900d`，刷新去重 `cbaf886a`；整批基准 `123e5858`，工作分支 `codex/direct-voice-20261205`，隔离工作副本 `.tmp/direct-voice-20261205/tree`。
 
 ## 用户决定与问题
 
@@ -17,7 +17,7 @@
 | iPhone 入口 | `ContentView.swift:ChatView` 原 waveform 按钮启动 / 挂断 `DirectVoiceController`，原 `voiceCallPanel` 显示状态、最后两条字幕、静音、打断和配置。听写与通话互斥。切对话、打开历史 / 设置、离开页面或切后台时释放连接。History 不增加入口。 |
 | 配置与权限 | `DirectVoiceController.start` → `LiveVoiceProfiles.load/validated`，成功后才 `SystemVoiceCallAudio.startDirect/requestMicrophone/begin`。无配置显示“请先配置实时语音 API”，不申请麦克风 / 系统语音识别、不连接普通聊天。`LiveVoiceSettings` 复用已有 Keychain；留空保留原密钥，更换主机 / 端口要求新密钥。system 选择显示“暂未启用”，不会降级成级联。 |
 | 音频上传 | 麦克风就绪 → `DirectVoiceSession.start` 建会话；供应商确认前丢弃 PCM，确认后 `VoiceCallTapState.consume` 转 16 kHz、按 640-byte / 20 ms 帧顺序发送。单连接支持多轮。|
-| 回放与字幕 | `LiveVoiceWire.directEvent` 解码事件 → `SystemVoiceCallAudio.playDirectPCM` 持续转换 / 分块播放（OpenAI 16 kHz、豆包 24 kHz）。`DirectVoiceController.append` 保留最多 60 段、每段最多 4000 字内存字幕；Mac 最多传 6 条、两端只显示最后两条。音频不落盘。 |
+| 回放与字幕 | `LiveVoiceWire.directEvent` 解码事件 → `SystemVoiceCallAudio.playDirectPCM` 持续转换 / 分块播放（OpenAI 16 kHz、豆包 24 kHz）。`DirectVoiceController.append` 保留最多 60 段、每段最多 4000 字内存字幕；Mac 最多传 6 条、两端只显示最后两条。音频不落盘。音频分块不触发 UI 发布；播放开始 / 停止和字幕变化才更新原面板。 |
 | 静音与插话 | 原静音按钮同时控制采集、清空待传 PCM、发供应商 mute/unmute。语音活动 / 供应商插话清空本机播放；手动打断丢弃该段后续输出，下一次用户开口再接收。半双工提示保持。 |
 | 普通聊天隔离 | `createDirectVoiceCall` 不提供 Agent observer、sendTurn 或语音消息写入。旧 utterance 事件被忽略；键盘草稿 / 图片任务保持。通话期间普通聊天自动朗读暂停，iPhone 复用 `LocalDeviceServices.callActive`，Mac 在已有流式朗读调用点检查通话状态。审批仍只能在原屏幕确认。 |
 | 关闭与异常 | `DirectVoiceController.end/fail` 取消音频回调、WebSocket 和任务；generation/sessionID 隔离旧回调。握手 8 秒超时、输入积压 1 秒、输出积压 10 秒、无效音频 / 断网均失败退出。界面允许从原按钮重试 / 改配置；不回退普通 Agent。JS 的 5 秒启动看门狗在原生开始回执后取消，不把等待系统权限误判为超时。 |
@@ -42,7 +42,7 @@
 - `existing-entry-ui.xcresult` / `.log`：iPhone 原按钮、原面板、空 API 阻止、配置返回重试、无新增 History 入口，共 2 项原生 UI 测试通过。截图在 `existing-entry-ui-images/`，已检查原按钮仍在听写旁边，未创建通话页。
 - `direct-boundaries.log` 及最终 Swift gate：真实 loopback WebSocket 对两家协议各验证多轮复用一会话、无 response.done 仍已返回首段音频、静音 / 未就绪 / 关闭 / 错误后计数不再上传、无效音频与断线不续播、超时 / 背压失败。夹具不代表真实供应商延迟。
 - 快速档 `tree/.tmp/test-runs/run-jtM2Nu/summary.json`：223/633 个 JS 文件、1613/1613 项，零失败 / 取消 / 跳过，42 Swift、Android JVM/Lint/Debug/Release 及设置浏览器通过，177.4 秒；副本 `existing-entry-quick-summary.json`。
-- `existing-entry-audit/diff.json`：相对同日 master 基准，20 条规则全部零新增。基准集成按 `123e5858` 进行中，最终结果回填；不以旧页面验收替代本次。
+- `existing-entry-audit/diff.json`：相对同日 master 基准，20 条规则全部零新增。基准集成 `tree/.tmp/test-runs/run-vE3DKX/summary.json`（`--base 123e5858`）：633/633 个 JS 文件、5305/5305 项，零失败 / 取消 / 跳过，无隔离复测；42 Swift、Android 与设置浏览器全部通过，229.1 秒。该档对应 `884e900d`，后续原生刷新去重单独验证，边界见末段。
 
 ## 前一版记录与交付边界
 
@@ -51,3 +51,9 @@
 使用方式：仍点输入框旁的「通话」。缺 API 时在原面板点「配置语音 API」，选择 GPT-Live / 豆包并填写其语音服务密钥；豆包还需音色 ID。保存后再次点原通话按钮开始，接通后连续说话；同一按钮挂断。设备配置不借用普通聊天 API，也不会在失败时换用普通聊天。
 
 尚未合入 master、未推送、未覆盖安装；正式账号和数据没有参与。真实通话速度与声学需配置对应服务后另验，不承诺未测得的公网延迟。覆盖安装须按总览逐次确认要求执行。
+
+最终复核发现原生 onChange 曾随每段 PCM 重复触发：在 `884e900d` 后补去重，音频事件直接回放返回，播放回调只在 playing 值改变时发布。此小修不改变协议、JS 或消息字段，单独补 Mac 编译、iPhone UI 与任务范围快速档；不重复全仓。前一基准集成的 JS / 共享协议覆盖仍有效，后续真正合入 master 前须以最终提交再做基准集成。
+
+最终去重源码验收：`existing-entry-mac-final-compile.log` 编译通过；`existing-entry-ui-final.xcresult` 两项原生 UI 再次通过；快速档 `tree/.tmp/test-runs/run-E1khVI/summary.json`：223/633 个 JS 文件、1613/1613 项，零失败 / 取消 / 跳过，42 Swift、Android 四项及设置浏览器均过，172.7 秒；副本 `existing-entry-final-quick-summary.json`。最终隔离 QA 包已更新原生二进制并签名，未启动真实通话。QA 应用已退出、端口 53145 无监听，专用模拟器 Shutdown。
+
+依开发规范 §6，将超过 500 行的 PROGRESS 旧条目归档到 `docs/handoffs/progress-archive-20261205.md`，原文仅调整相对链接与添加索引锚点；69 个条目逆向规范化比对无缺失，PROGRESS 353 行。证据 `progress-archive-receipt.txt`。这项只改文档，另跑文档范围检查，不触发产品全量。

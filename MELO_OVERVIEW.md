@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-用户已纠正：复用输入框旁现有通话按钮与原面板，仅接 GPT-Live / 豆包实时语音 API，未配置不可通话；本线程新增的独立窗口 / 页面 / History 入口已移除。分支 `codex/direct-voice-20261205`，基于 `6d4d47ca` 的纠正正在验收。Mac 编译与原按钮实点、iPhone 原按钮 / 配置阻止 / 无额外入口 2 项 UI、桌面定向 65 项通过；快速档 run-jtM2Nu 已通过（223 文件、1613 JS、42 Swift、Android / 浏览器、零跳过）；20 条审计规则零新增。基准集成待回填，旧页面结果不代表本次通过。未安装 / 推送 / 合并，真实 API、真机声学与延迟未验。专项为该分支 `docs/direct-voice-20261205.md`，工作副本 `.tmp/direct-voice-20261205/tree`，证据 `.tmp/direct-voice-20261205/`。其他线程 WIP 保留。
+用户纠正后已复用输入框现有通话按钮与原面板，仅接 GPT-Live / 豆包实时语音 API；缺 API 原位提示配置，不发起普通 Agent / TTS。新增独立窗口、语音页和 History 入口已移除。分支 `codex/direct-voice-20261205`：入口修正 `884e900d`，音频包不重复刷新 UI `cbaf886a`。最终快速 run-E1khVI（223 文件、1613 JS、42 Swift、Android / 浏览器、零失败或跳过）通过；入口版本基准集成 run-vE3DKX（5305 JS 和各阶段）通过，最后原生去重另补编译与 iPhone UI 2/2，没有重复全仓。Mac 原按钮实点、iPhone 原面板与 API 阻止均已验，20 条规则零新增。未合并 / 推送 / 安装，真实 API、声学和公网延迟未验，iPhone 仍前台通话；真正合并前需最终基准集成。专项为分支 `docs/direct-voice-20261205.md`；工作副本 `.tmp/direct-voice-20261205/tree`，证据 `.tmp/direct-voice-20261205/`。主线 master 保持 123e5858，其他线程 WIP 保留。
 
 11-30 本线程审计了内置 MCP、网页读页 CLI、桌宠与自更新构建工具。运行实例 7 项 MCP 均已连接；Discord 语音依赖、桌宠 Electron、PDF 渲染依赖和两处 Apple 工具用法需要处理。主线与自更新分支的范围及只读证据见[MCP、CLI 与运行时生命周期审计](docs/audit/mcp-cli-lifecycle-20261130.md)。本轮未改产品代码。
 
@@ -148,7 +148,7 @@
 
 ### 2026-12-05 — 设计 Melo · 现有通话按钮直连语音模型
 
-用户已纠正：复用输入框旁现有通话按钮与原面板，仅接 GPT-Live / 豆包实时语音 API，未配置不可通话；本线程新增的独立窗口 / 页面 / History 入口已移除。分支 `codex/direct-voice-20261205`，基于 `6d4d47ca` 的纠正正在验收。Mac 编译与原按钮实点、iPhone 原按钮 / 配置阻止 / 无额外入口 2 项 UI、桌面定向 65 项通过；快速档 run-jtM2Nu 已通过（223 文件、1613 JS、42 Swift、Android / 浏览器、零跳过）；20 条审计规则零新增。基准集成待回填，旧页面结果不代表本次通过。未安装 / 推送 / 合并，真实 API、真机声学与延迟未验。专项为该分支 `docs/direct-voice-20261205.md`，工作副本 `.tmp/direct-voice-20261205/tree`，证据 `.tmp/direct-voice-20261205/`。其他线程 WIP 保留。
+用户纠正后已复用输入框现有通话按钮与原面板，仅接 GPT-Live / 豆包实时语音 API；缺 API 原位提示配置，不发起普通 Agent / TTS。新增独立窗口、语音页和 History 入口已移除。分支 `codex/direct-voice-20261205`：入口修正 `884e900d`，音频包不重复刷新 UI `cbaf886a`。最终快速 run-E1khVI（223 文件、1613 JS、42 Swift、Android / 浏览器、零失败或跳过）通过；入口版本基准集成 run-vE3DKX（5305 JS 和各阶段）通过，最后原生去重另补编译与 iPhone UI 2/2，没有重复全仓。Mac 原按钮实点、iPhone 原面板与 API 阻止均已验，20 条规则零新增。未合并 / 推送 / 安装，真实 API、声学和公网延迟未验，iPhone 仍前台通话；真正合并前需最终基准集成。专项为分支 `docs/direct-voice-20261205.md`；工作副本 `.tmp/direct-voice-20261205/tree`，证据 `.tmp/direct-voice-20261205/`。主线 master 保持 123e5858，其他线程 WIP 保留。
 
 ### 2026-12-05 — melo ui · Mac 开场默认播放
 
@@ -1068,8 +1068,3 @@ Mac 覆盖安装和正式首启验收均已完成。17 项发布检查通过，�
 ### 2026-11-28 · RSI 原生构建与发布接续
 
 本线程在 `codex/rsi-tools-20261128` 接入同机 Xcode 沙箱、开发作业的 Mac/iPhone 签名准备、备份与原位更新、逐设备回执及独立恢复。手机沿用只读任务检查点。本机已登记工具链和原签名包。静态检查层级，用户暂缓测试和实际安装。[入口与当前边界](docs/rsi-native-release.md)
-
-
-### 2026-12-05 · 现有通话入口纠正（Codex，进行中）
-
-用户明确复用输入框现有通话按钮与面板，仅接实时语音 API；移除本线程上一版额外页面 / History 入口。执行链与审计边界已补入 [实施记录](docs/direct-voice-20261205.md)。分支 codex/direct-voice-20261205 基于 6d4d47ca 开始纠正，旧页面验收不代表新入口已验；正式安装与主线数据未动。
