@@ -17,6 +17,22 @@
 - 桌面使用隔离数据启动真实 Melo 服务，覆盖历史回放、来源、模型回执、审批让位、窗口收窄以及日志跟随。运行/降低动态/终态的帧数、手动翻阅、追加记录和恢复跟随由浏览器断言。截图及 8 秒交互演示在 `.tmp/task-space-orbit/`。
 - iPhone 17 Pro、iOS 26.4 模拟器的独立容器以合成对话核对 Swift → WKWebView。记录为 3 个步骤、4 行日志和 40 字符的本轮回答。立绘解码成功，使用 Canvas，5 个区域均可追溯。`.tmp/task-space-orbit/iphone-simulator.json`。
 - 原生界面测试从聊天点开任务空间，确认「最近步骤」可见，点「回到对话」后恢复聊天。测试截图在 `.tmp/orbit-ui-captures/`。
-- 外部服务、真实账号数据、实体手机和正式应用覆盖安装不在本次验收范围。
+- 上述记录使用隔离数据。正式设备的验收另见下节。
 
 快速档 `.tmp/test-runs/run-5cvJFK/summary.json` 通过。172 个 JS 文件共 1,049 项，零失败、零跳过；43 组 Swift、Android JVM/Lint/Debug/Release、共享资源一致性和桌面设置浏览器验收均通过。第一轮未定位 Java，已使用本机 JDK 21 和 Android SDK 完整重跑。模拟器原生点击测试还单独留存于 `.tmp/orbit-ui-render.xcresult`。分支基线 `c5ec309f`，发布前另跑基准集成档。
+
+## 双端原位升级
+
+产品提交 `657125a3` 从 `ebfdeb2c` 快进到本地和 GitHub 的 master，已回读远端完整 SHA。iPhone 保持 0.7.24，构建号从 66 递增到 67。
+
+基准集成使用 `npm test -- --base c5ec309f`。首次运行发现隔离树缺少 Git 忽略的桌宠素材和内置向量模型，已复用本机已有资源并按桌宠清单校验。第二次完整运行 `.tmp/test-runs/run-cVfYnJ/summary.json` 通过 642 个 JS 文件共 5,335 项测试，零失败、零跳过。43 组 Swift、Android JVM/Lint/Debug/Release、共享渲染资源和设置浏览器验收通过。
+
+实体 iPhone 先对同一应用容器进行两次独立备份，1,005 个文件的 SHA-256 一致。签名团队、应用标识和钥匙串访问组与 66 版一致。原位升级到 67 后、首次打开前，985 个持久化文件逐字节一致。首次打开后核对原有 19 段聊天、231 条消息、136 个执行记录、6 个 Agent、11 份草稿和 27 张原图，全部保留。用户继续使用期间追加了两条消息及一项任务。真机画面可见「任务空间」「最近步骤」「执行日志」「回到对话」，WKWebView 回执记录 5 个区域和 3 帧 Canvas 绘制。正式仓库的私有回执在 `.tmp/task-orbit-phone-20261205-tWU66X/release-verification.json`。
+
+Mac 正式发布从产品目录运行 `npm run release:verify`。第一次因私有备份程序将 umask 077 传给测试进程，文件夹具的执行位为 0700；安装步骤停止。将私有日志单独设为 0600、恢复进程正常权限后，全量 17 项检查通过，原位安装及应用签名均已核实。安装后、首次打开前，7,568 个用户文件与备份逐字节相同。用户允许 macOS 访问桌面文件夹后，正式服务回读运行版本 `657125a3d731` 与原数据路径。
+
+Mac 原生窗口从已有聊天进入任务空间，可以查看最近步骤、最终总结和执行日志，并返回聊天。正式服务页面另核对人物图解码、粒子画布和 3 个步骤。首启后 33 段聊天、752 条消息、3 个连接、6 个 Agent 和 20 张生成原图均保留。首启前后差异来自界面选择、派生索引、记忆调度和运行锁。私有汇总位于 `~/Library/Application Support/MeloDeviceBackups/task-space-orbit-mac-kdskco89/mac-final-receipt.json`。
+
+### GitHub 检查
+
+GitHub 的 File safety 通过。产品提交的跨平台工作流失败。与合并前相同范围的主线运行相比，本次新增 4 处 H10 桌面 JS 原始色值，均位于 `desktop-ui/taskSpaceOrbit.js` 的金色粒子和星芒绘制。Swift 的 `ModelStreamDecoder` 访问级别错误和 7 项 Linux 浏览器失败在旧主线也出现过，其中任务空间用例期望中文、在英文运行器收到英文本地化结果。Linux 这次另记录图片预算预留失败和工具审批测试超时；两套实现和对应测试未随本批修改。可对照[本次跨平台运行](https://github.com/MortredVigoss/Melo/actions/runs/47522120475)和[之前的全量运行](https://github.com/MortredVigoss/Melo/actions/runs/47517555240)。
