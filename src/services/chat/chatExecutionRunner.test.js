@@ -1,4 +1,5 @@
 const routeOptions = (scope = 'step') => ({ scope, context: null, benefit: { kind: 'specialized_context', reason: 'Keep this bounded specialist assignment separate from the remaining lead work.' } });
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import { runtimeStageOutput } from '../../../shared/agent/runtimeMessages.js';
 import { saveState, loadState } from '../../state/stateStore.js';
 // Smoke tests for chatExecutionRunner — sub-phase 7d-5δ commit 7c.
@@ -37,7 +38,7 @@ import { saveState, loadState } from '../../state/stateStore.js';
 
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -153,8 +154,8 @@ const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
 const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
 bootstrapBuiltinTools();
 
-after(() => {
-  try { rmSync(TEST_HOME, { recursive: true, force: true }); } catch {}
+after(async () => {
+  await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_MELO_HOME === undefined) {
     delete process.env.MELO_HOME;
   } else {

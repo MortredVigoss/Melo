@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 690,
-      "edges": 2283,
+      "modules": 692,
+      "edges": 2294,
       "roots": [
         "src",
         "desktop-ui",
@@ -1175,7 +1175,7 @@
         "projects": 1,
         "settings": 13,
         "sync": 4,
-        "tools": 29,
+        "tools": 34,
         "voice": 3
       },
       "httpRoutes": [
@@ -2716,8 +2716,8 @@
       "dependsOn": {
         "agents": 8,
         "approvals": 36,
-        "chat": 29,
-        "desktop-shell": 15,
+        "chat": 34,
+        "desktop-shell": 16,
         "development": 1,
         "knowledge": 3,
         "media": 2,
@@ -3736,7 +3736,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 41,
+        "desktop-ui": 42,
         "src": 2
       },
       "entryModules": [
@@ -3814,6 +3814,12 @@
           ]
         },
         {
+          "module": "desktop-ui/settingsCatalog.js",
+          "importedBy": [
+            "tools"
+          ]
+        },
+        {
           "module": "desktop-ui/usageBudget.js",
           "importedBy": [
             "settings"
@@ -3847,7 +3853,7 @@
         "knowledge": 1,
         "media": 5,
         "memory": 1,
-        "platform": 17,
+        "platform": 18,
         "projects": 5,
         "settings": 12,
         "sync": 2,
@@ -3865,7 +3871,7 @@
         "projects": 5,
         "settings": 9,
         "sync": 1,
-        "tools": 15,
+        "tools": 16,
         "voice": 2
       },
       "httpRoutes": [
@@ -3942,6 +3948,7 @@
         "desktop-ui/runtimePanel.js",
         "desktop-ui/searchPage.js",
         "desktop-ui/searchSettings.js",
+        "desktop-ui/settingsCatalog.js",
         "desktop-ui/sharedApi.js",
         "desktop-ui/styles.css",
         "desktop-ui/surfaceUnify.css",
@@ -4172,7 +4179,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 63
+        "src": 64
       },
       "entryModules": [
         {
@@ -4558,7 +4565,7 @@
         "approvals": 34,
         "channels": 22,
         "chat": 72,
-        "desktop-shell": 17,
+        "desktop-shell": 18,
         "development": 9,
         "knowledge": 2,
         "media": 16,
@@ -4848,6 +4855,7 @@
           "scripts/run-focused-tests.test.js",
           "scripts/run-unit-tests.test.js",
           "scripts/scope.test.js",
+          "scripts/settings-catalog.test.js",
           "scripts/swift-test-cache.test.js",
           "scripts/test-discovery.test.js",
           "scripts/test-impact.test.js",

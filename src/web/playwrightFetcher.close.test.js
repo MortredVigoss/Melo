@@ -13,3 +13,20 @@ test('unresponsive daemon reports closure failure within the configured wait',as
  await assert.rejects(waitForOwnedSessionExit('melo-pdf-p123-12345678',{uid:501,timeoutMs:100,now:()=>time,wait:async ms=>{time+=ms;},read:async()=> '3 501 node /cliDaemon.js melo-pdf-p123-12345678'}),/did not finish closing/);
  assert.equal(time,100);
 });
+
+test('failed CLI close signals only the matching daemon of the current user and confirms exit', async () => {
+  const name = 'melo-pdf-p123-12345678';
+  const signals = [];
+  let reads = 0;
+  await waitForOwnedSessionExit(name, {
+    uid: 501, wait: async () => {},
+    read: async () => [
+      '11 502 node /cliDaemon.js ' + name,
+      '12 501 node /cliDaemon.js melo-search-p123-87654321',
+      ...(reads++ < 2 ? ['13 501 node /cliDaemon.js ' + name] : []),
+    ].join('\n'),
+    terminate: pid => signals.push(pid),
+  });
+  assert.deepEqual(signals, [13]);
+  assert.equal(reads, 3);
+});

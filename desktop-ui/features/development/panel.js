@@ -87,7 +87,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
         ${running ? '' : ['prepare','inspect','screenshot','close'].map((k,i) => act('sim-'+k,['启动模拟器','读取界面','截取屏幕','结束模拟器'][i])).join(' ')}
         ${running ? '' : `<div class="config-form"><label>${escape(t('控件标识'))}<input data-sim-selector /></label><div class="inline-actions">${act('sim-tap','点击控件')} ${act('sim-assert','核对控件')}</div><label>${escape(t('模拟器输入'))}<input data-sim-text autocomplete="off" /></label>${act('sim-type','输入到模拟器')}</div>`}
         ${job.simulator.screenshot ? act('screen','查看最近截图') : ''}
-        ${state.screen?.id === job.id ? `<img alt="${escape(t('最近截图'))}" style="display:block;max-height:32rem;max-width:100%" src="${escape(state.screen.url)}">` : ''}
+        ${state.screen?.id === job.id ? `<img alt="${escape(t('最近截图'))}" class="development-screenshot" src="${escape(state.screen.url)}">` : ''}
         ${state.observation?.id === job.id ? `<pre>${escape(state.observation.text)}</pre>` : ''}</div>` : ''}
       ${job.error ? `<p role="alert">${escape(job.error)}</p>` : ''}
       <div class="inline-actions">

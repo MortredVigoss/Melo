@@ -1,3 +1,4 @@
+import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
 import { TASK_EVALUATION_POLICY, memberDeadlineMs } from '../../../../shared/agent/taskEvaluation.js';
 // Internal routing members as their own sub-agent loops (phases A2/A3, 2026-11-04).
 //
@@ -135,7 +136,7 @@ export async function runInternalMembers({ jobs = [], goal = '', background = ''
       pipeline(job, { status: 'failed', output: result.output, handoffStatus: 'partial' });
       return;
     }
-    pipeline(job, { status: 'running', input: job.task, ...(jobConfig?.model ? { model: jobConfig.model } : {}), ...(conversationForSearch ? { output: '本次改用对话连接检索：岗位连接没有验证过的原生搜索。' } : {}) });
+    pipeline(job, { status: 'running', input: job.task, ...(jobConfig?.model ? { model: jobConfig.model } : {}), ...(conversationForSearch ? { outputMessageId: 'output.searchConversationConnection', output: runtimeMessage('output.searchConversationConnection', config?.replyLanguage) } : {}) });
     const { share, reason } = memberShare(budget, [...running]);
     if (reason === 'LEAD_RESERVE') {
       const handoff = internalHandoff({ job, answer: 'Not started: the lead keeps its remaining budget for the answer. Continue with the evidence already gathered.', observations: [], limited: true });

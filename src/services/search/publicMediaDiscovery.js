@@ -1,3 +1,4 @@
+import { YOUTUBE_ORIGIN, youtubeWatchUrl } from '../../../shared/agent/media/publicPlatforms.js';
 import {searchPublicIndex} from './publicPlatformIndex.js';
 import {instagramProfilePosts} from './publicMediaBrowser.js';
 
@@ -15,7 +16,7 @@ export function youtubeCards(html,limit) {
       if(!video || !/^[\w-]{11}$/.test(video.videoId || ''))continue;
       const title=video.title?.runs?.map(t=>t.text).join('') || video.title?.simpleText;
       if(!title)continue;
-      rows.set(video.videoId,{title:title.slice(0,300),url:'https://www.youtube.com/watch?v='+video.videoId,snippet:''});
+      rows.set(video.videoId,{title:title.slice(0,300),url:youtubeWatchUrl(video.videoId),snippet:''});
       if(rows.size>=limit)return [...rows.values()];
     }
   }
@@ -25,7 +26,7 @@ export async function discoverPlatformPosts(platform,query,signal,{request=fetch
   if(platform.id==='youtube'){
     try{
       const timeout=AbortSignal.timeout(6500);
-      const res=await request('https://www.youtube.com/results?search_query='+encodeURIComponent(query),{
+      const res=await request(YOUTUBE_ORIGIN+'/results?search_query='+encodeURIComponent(query),{
         signal:signal?AbortSignal.any([signal,timeout]):timeout,credentials:'omit',redirect:'error',
         headers:{'user-agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'}});
       if(res.ok){

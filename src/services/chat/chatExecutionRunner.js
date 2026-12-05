@@ -98,7 +98,7 @@ export async function runChatAgentExecutionGraph({
     budget.hardDeadlineAt = budget.startedAt + Math.max(1, Math.ceil(requestedTimeout));
     budget.deadlineAt = Math.min(budget.deadlineAt, budget.hardDeadlineAt);
   }
-  const deadline = runDeadline(budget, { maxMs: Math.max(1, Math.ceil(requestedTimeout)) });
+  const deadline = runDeadline(budget, { ..._dependencies.deadlineClock, maxMs: Math.max(1, Math.ceil(requestedTimeout)) });
   const userSignal = signal || context.signal;
   signal = AbortSignal.any([userSignal, deadline.signal].filter(Boolean));
   const createReply = async options => {

@@ -36,3 +36,16 @@ export function replyLocale(chat = {}, userMessage = '', preferences = {}) {
     .find(value => detectReplyLanguage(value)) || '';
   return resolveReplyLocale({ ...preferences, agentLanguage: preferences.agentLanguage || chat.replyLanguage, text });
 }
+
+// Words of four letters or more in any alphabet; scripts written without spaces (kana, Han, Hangul, Thai) as
+// overlapping pairs. ASCII letters alone left an answer in Russian, Greek or Arabic without a single anchor,
+// and cut a Spanish word at its first accent.
+const EXCERPT_TOKEN = /\d+(?:[.,:]\d+)*|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]{2,}|(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}])(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}'’-]){3,}/gu;
+const EXCERPT_CJK = /^[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/u;
+export function visitEvidenceTokens(value, visit) {
+  for (const match of String(value).matchAll(EXCERPT_TOKEN)) {
+    const token = match[0];
+    if (!EXCERPT_CJK.test(token)) { if (visit(token.toLowerCase(), match.index) === false) return; continue; }
+    for (let i = 0; i + 2 <= token.length; i++) if (visit(token.slice(i, i + 2), match.index + i) === false) return;
+  }
+}

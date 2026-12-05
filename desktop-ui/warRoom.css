@@ -198,7 +198,7 @@ html[data-scene-host=phone] .war-voice { display: inline-flex; align-items: cent
 .war-top { grid-template-columns: minmax(0,1fr) auto; min-height: 50px; padding-block: 8px; }
 .war-brand b { font-size: 14px; font-weight: 600; }
 .war-stage { outline: none; display: grid; grid-template-columns: minmax(140px, 30%) minmax(0,1fr); gap: 12px 24px; align-items: center; }
-.war-portrait { position: relative; background: var(--palette-81ef715e34); border: 1px solid var(--wr-line); aspect-ratio: 2/3; width: 100%; align-self: center; max-height: 330px; overflow: hidden; border-radius: 14px; }
+.war-portrait { position: relative; background: var(--visual-orbit-space); border: 1px solid var(--wr-line); aspect-ratio: 2/3; width: 100%; align-self: center; max-height: 330px; overflow: hidden; border-radius: 14px; }
 .war-portrait canvas,.war-portrait img { position: absolute; inset: 0; width: 100%; height: 100%; }
 .war-portrait img { object-fit: contain; padding: 4.5%; z-index: 1; box-sizing: border-box; }
 .war-portrait.drawn img { visibility: hidden; }

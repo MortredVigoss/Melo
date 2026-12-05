@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pruneLocalTraces, withLoopTrace, traceEvent, traceModelCall, traceProviderPayload, createLoopTrace, readLocalTrace, currentLoopTrace, traceToolCall, traceToolDispatch } from './loopTrace.js';
-async function scratch(t) { const home = await mkdtemp(join(tmpdir(), 'melo-loop-trace-')); t.after(() => rm(home, { recursive: true, force: true })); return home; }
+import { pruneLocalTraces, withLoopTrace, traceEvent, traceModelCall, traceProviderPayload, createLoopTrace, readLocalTrace, waitForLoopTraceWrites, currentLoopTrace, traceToolCall, traceToolDispatch } from './loopTrace.js';
+async function scratch(t) { const home = await mkdtemp(join(tmpdir(), 'melo-loop-trace-')); t.after(async () => { await waitForLoopTraceWrites(home); await rm(home, { recursive: true, force: true }); }); return home; }
 test('real JSONL keeps model inputs, schemas, provider body, receipts and child identity without secrets', async t => {
   const home = await scratch(t); let root;
   await withLoopTrace({ home, runId: 'parent', goal: 'find venue then weather' }, async () => {
@@ -18,6 +18,7 @@ test('real JSONL keeps model inputs, schemas, provider body, receipts and child 
     });
     return { normalizedReply: { completion: { outcome: 'partial' } } };
   });
+  await waitForLoopTraceWrites(home);
   const trace = await readLocalTrace(root.directory); assert.equal(trace.complete, true); assert.equal(trace.manifest.status, 'partial');
   assert.equal(trace.events.find(row => row.runId === 'child').parentRunId, 'parent');
   assert.equal(trace.events.filter(row => row.type === 'run.finished').length, 2);
@@ -27,6 +28,7 @@ test('real JSONL keeps model inputs, schemas, provider body, receipts and child 
 test('parallel homes and scopes cannot steal each other across awaits', async t => {
   const homes = [await scratch(t), await scratch(t)], dirs = [];
   await Promise.all(homes.map((home, i) => withLoopTrace({ home, runId: 'run-' + i }, async () => { dirs[i] = currentLoopTrace().root.directory; await new Promise(r => setTimeout(r, i ? 1 : 5)); traceEvent('goal.updated', { marker: 'home-' + i }); })));
+  await Promise.all(homes.map(waitForLoopTraceWrites));
   for (let i = 0; i < 2; i++) { const raw = await readFile(join(dirs[i], 'events.jsonl'), 'utf8'); assert.ok(raw.includes('home-' + i)); assert.equal(raw.includes('home-' + (1 - i)), false); }
 });
 test('failed dispatch differs from a refusal and never becomes not_started', async t => {
@@ -36,6 +38,7 @@ test('failed dispatch differs from a refusal and never becomes not_started', asy
     await traceToolCall({ id: 'write' }, {}, { toolCallId: 'write-1' }, async () => { await traceToolDispatch('write'); return { ok: false, code: 'TIMEOUT' }; });
     await traceToolCall({ id: 'write' }, {}, { toolCallId: 'denied-1' }, async () => ({ ok: false, code: 'CAPABILITY_DENIED' }));
   });
+  await waitForLoopTraceWrites(home);
   const rows = (await readLocalTrace(root.directory)).events.filter(row => row.type === 'tool.result');
   assert.deepEqual(rows.map(row => row.data.effectState), ['unknown', 'not_started']);
 });
@@ -43,10 +46,11 @@ test('I/O failure and bounded queue degrade capture without throwing into Agent 
   const home = await scratch(t);
   const root = createLoopTrace({ home, runId: 'failure', traceId: 'failure', io: { appendFile: async () => { throw new Error('disk error'); } } });
   root.record({ type: 'run.started' });
-  const result = await root.finish({ outcome: 'blocked' }); assert.equal(result.complete, false); assert.ok(result.problems.includes('io_error'));
+  await root.finish({ outcome: 'blocked' }); await root.pending;
+  assert.equal(root.manifest.complete, false); assert.ok(root.manifest.problems.includes('io_error'));
   const capped = createLoopTrace({ home, runId: 'capped', traceId: 'capped', limits: { maxQueue: 1 } });
   capped.record({ type: 'run.started' }); capped.record({ type: 'model.response' }); await capped.finish({ outcome: 'unknown' });
-  assert.equal(capped.manifest.complete, false);
+  await capped.pending; assert.equal(capped.manifest.complete, false);
 });
 
 test('storage quota evicts the oldest completed trace before newer runs and preserves pinned and active runs', async t => {
@@ -61,4 +65,51 @@ test('storage quota evicts the oldest completed trace before newer runs and pres
   }
   await pruneLocalTraces(home, { now, limits: { maxRuns: 200, maxBytes: 30, retentionDays: 30 } });
   assert.deepEqual((await readdir(base)).sort(), ['active', 'keep', 'middle', 'new']);
+});
+
+test('a slow final append returns within the foreground budget and drains to a single complete manifest', async t => {
+  const home = await scratch(t);
+  const gate = Promise.withResolvers();
+  let appends = 0;
+  const root = createLoopTrace({ home, traceId: 'slow-final', limits: { flushMs: 5 }, io: {
+    appendFile: async (...args) => { appends++; await gate.promise; return appendFile(...args); },
+  } });
+  root.record({ type: 'run.started' });
+  const first = root.finish({ outcome: 'partial' });
+  assert.equal(root.finish({ outcome: 'completed' }), first);
+  let draining;
+  try {
+    const foreground = await first;
+    assert.equal(foreground.complete, false);
+    assert.ok(foreground.problems.includes('write_pending'));
+    assert.equal(root.manifest, null);
+    let drained = false;
+    draining = waitForLoopTraceWrites(home).then(() => { drained = true; });
+    await Promise.resolve();
+    assert.equal(drained, false);
+  } finally { gate.resolve(); }
+  await draining;
+  const trace = await readLocalTrace(root.directory);
+  assert.equal(trace.complete, true);
+  assert.equal(trace.manifest.status, 'partial');
+  assert.deepEqual(trace.events.map(row => row.type), ['run.started', 'run.finished']);
+  assert.equal(appends, 1);
+  assert.deepEqual(await root.finish(), trace.manifest);
+});
+
+test('a timed-out pre-dispatch checkpoint stays visible even when its event is eventually written', async t => {
+  const home = await scratch(t);
+  const gate = Promise.withResolvers();
+  const root = createLoopTrace({ home, traceId: 'late-before-dispatch', limits: { flushMs: 5 }, io: {
+    appendFile: async (...args) => { await gate.promise; return appendFile(...args); },
+  } });
+  root.record({ type: 'run.started' });
+  try { assert.equal(await root.flush({ beforeDispatch: true }), false); }
+  finally { gate.resolve(); }
+  await root.finish({ outcome: 'completed' });
+  await root.pending;
+  const trace = await readLocalTrace(root.directory);
+  assert.equal(trace.complete, false);
+  assert.deepEqual(trace.manifest.problems, ['write_timeout']);
+  assert.equal(trace.manifest.droppedEvents, 0);
 });

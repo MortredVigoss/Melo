@@ -1,15 +1,16 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
-import { readLocalTrace } from '../../runtime/loopTrace.js';
+import { readLocalTrace, waitForLoopTraceWrites } from '../../runtime/loopTrace.js';
 
 test('production desktop Loop writes real HTTP payload, Tool dispatch and the exact next-request feedback locally', async t => {
   const home = await mkdtemp(join(tmpdir(), 'melo-trace-http-'));
   const previous = process.env.MELO_HOME; process.env.MELO_HOME = home;
-  t.after(async () => { if (previous === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previous; await rm(home, { recursive: true, force: true }); });
+  t.after(async () => { if (previous === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previous; await removeTraceFixtureHome(home); });
   const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
   const { bootstrapBuiltinTools, registerTool, unregisterTool } = await import('../../tools/registry.js');
   const { createOpenAICompatibleReply } = await import('../../openai.js');
@@ -42,6 +43,7 @@ test('production desktop Loop writes real HTTP payload, Tool dispatch and the ex
     workspace: { rootPath: join(home, 'workspace'), exists: false, entries: [], filePaths: [], fileCount: 0, selectedFile: null, commandTemplates: [], commandRuns: [] }, connectors: [], skills: [], latestUserMessage: '读取本地测试资料', agentId: 'main',
     _dependencies: { getEmbedding: async () => null, createReply: options => createOpenAICompatibleReply({ ...options, stream: false, authMode: 'api-key', apiKey: 'sk-local-fixture-secret-only', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiProtocol: 'chat-completions' }) } });
   assert.equal(effects, 1); assert.ok(result.normalizedReply);
+  await waitForLoopTraceWrites(home);
   const ids = await readdir(join(home, 'traces')); assert.equal(ids.length, 1);
   const directory = join(home, 'traces', ids[0]); const trace = await readLocalTrace(directory); assert.equal(trace.complete, true, JSON.stringify(trace.errors));
   const eventTypes = trace.events.map(row => row.type);

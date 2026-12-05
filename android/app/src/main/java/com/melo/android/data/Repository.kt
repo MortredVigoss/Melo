@@ -16,7 +16,6 @@ import kotlinx.serialization.json.*
 import java.io.File
 
 class Repository(private val context: Context) {
-    init { com.melo.android.network.UsageBudget.initialize(context) { id -> mutable.value.settings.connections.find { it.id==id } } }
     private val storage = LocalStorage(context)
     private val mutex = Mutex()
     private val mutable = MutableStateFlow(AppData())

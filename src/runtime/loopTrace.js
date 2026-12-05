@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, appendFile, writeFile, rename, readFile, readdir, stat, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { traceOperation, expiredTraces, TRACE_LIMITS } from '../../shared/agent/trace.js';
 
@@ -20,6 +20,13 @@ const bounded = (work, ms = TRACE_LIMITS.flushMs) => new Promise(resolve => {
   const timer = setTimeout(() => resolve(false), ms);
   Promise.resolve(work).then(() => { clearTimeout(timer); resolve(true); }, () => { clearTimeout(timer); resolve(false); });
 });
+// A foreground turn may return while its trace is still draining. Offline readers
+// and owners deleting an isolated home can wait for that home's durable manifest.
+const finalizingByHome = new Map();
+export async function waitForLoopTraceWrites(home) {
+  const key = resolve(home);
+  while (finalizingByHome.has(key)) await Promise.all(finalizingByHome.get(key));
+}
 export const currentLoopTrace = () => scope.getStore() || null;
 export function createLoopTrace({ home, traceId = randomUUID(), runId = traceId, host = 'node', clock = () => performance.now(), io = {}, limits = {} }) {
   if (!home || !validId(traceId) || !validId(runId)) throw new Error('Invalid local trace destination.');
@@ -29,6 +36,46 @@ export function createLoopTrace({ home, traceId = randomUUID(), runId = traceId,
   let state = traceOperation({ action: 'create', context: { traceId, runId, scopeId: 'chat', spanId: runId }, now: clock(), maxEvents: quota.maxEvents }).trace;
   let writes = Promise.resolve(), queued = 0, bytes = 0, lost = 0, mediaOmitted = false, incomplete = false, finished = false, capped = false;
   const problems = new Set();
+  let batch = null, directoryReady = false, finishWait;
+  const savedArtifacts = new Set();
+  function lostWrites(count) {
+    incomplete = true;
+    lost += count;
+    problems.add('io_error');
+  }
+  function enqueue(line, artifact) {
+    if (!batch) {
+      const entries = [];
+      batch = entries;
+      writes = writes.then(async () => {
+        batch = null;
+        // Events submitted together share their directory lookup and JSONL append.
+        // Store artifacts first so every appended reference is already readable.
+        if (!directoryReady) {
+          await storage.mkdir(join(directory, 'artifacts'), { recursive: true, mode: 0o700 });
+          directoryReady = true;
+        }
+        const lines = [];
+        for (const entry of entries) {
+          const item = entry.artifact;
+          if (item && !savedArtifacts.has(item.ref)) {
+            try {
+              await storage.writeFile(join(directory, item.ref), item.json, { mode: 0o600, flag: 'wx' });
+            } catch (error) {
+              if (error.code !== 'EEXIST') { lostWrites(1); continue; }
+            }
+            savedArtifacts.add(item.ref);
+          }
+          lines.push(entry.line);
+        }
+        if (lines.length) {
+          try { await storage.appendFile(join(directory, 'events.jsonl'), lines.join(''), { mode: 0o600 }); }
+          catch { lostWrites(lines.length); }
+        }
+      }).catch(() => lostWrites(entries.length)).finally(() => { queued -= entries.length; });
+    }
+    batch.push({ line, artifact });
+  }
   const root = { traceId, runId, host, directory, manifest: null,
     get state() { return state; },
     get closed() { return finished; },
@@ -60,34 +107,45 @@ export function createLoopTrace({ home, traceId = randomUUID(), runId = traceId,
           else return null;
         }
         bytes += Buffer.byteLength(line) + (artifact ? Buffer.byteLength(artifact.json) : 0); queued++;
-        // All strings, paths and scope are captured before crossing this queue.
-        const capturedLine = line, capturedArtifact = artifact;
-        writes = writes.catch(() => {}).then(async () => {
-          await storage.mkdir(join(directory, 'artifacts'), { recursive: true, mode: 0o700 });
-          if (capturedArtifact) await storage.writeFile(join(directory, capturedArtifact.ref), capturedArtifact.json, { mode: 0o600, flag: 'wx' }).catch(error => { if (error.code !== 'EEXIST') throw error; });
-          await storage.appendFile(join(directory, 'events.jsonl'), capturedLine, { mode: 0o600 });
-        }).catch(() => { incomplete = true; lost++; problems.add('io_error'); }).finally(() => { queued--; });
+        enqueue(line, artifact);
         return record;
       } catch { incomplete = true; lost++; problems.add('invalid_event'); return null; }
     },
-    async flush() {
+    async flush({ beforeDispatch = false } = {}) {
       const ok = await bounded(writes, quota.flushMs);
-      if (!ok) { incomplete = true; problems.add('write_timeout'); }
+      if (!ok && beforeDispatch) { incomplete = true; problems.add('write_timeout'); }
       return ok;
     },
-    async finish(data = {}) {
-      if (finished) return root.manifest;
+    finish(data = {}) {
+      if (finished) return root.manifest ? Promise.resolve(root.manifest) : finishWait;
       root.record({ type: 'run.finished', data }, { runId, scopeId: 'chat', spanId: runId });
       finished = true;
-      await root.flush();
-      const manifest = { schemaVersion: 1, traceId, runId, host, status: data.outcome || 'unknown', finishedAt: new Date().toISOString(),
-        complete: !incomplete && !lost, droppedEvents: lost, problems: [...problems], bytes, lastSequence: state.sequence,
-        replayability: { policy: !incomplete && !lost, text: 'requires_artifact_validation', multimodal: mediaOmitted ? 'unavailable' : 'not_captured' }, pinned: false };
-      root.manifest = manifest;
-      const snapshot = JSON.stringify(manifest, null, 2);
-      writes = writes.catch(() => {}).then(async () => { await storage.mkdir(directory, { recursive: true, mode: 0o700 }); await storage.writeFile(join(directory, 'manifest.json.tmp'), snapshot, { mode: 0o600 }); await storage.rename(join(directory, 'manifest.json.tmp'), join(directory, 'manifest.json')); }).catch(() => { problems.add('manifest_io_error'); });
-      await bounded(writes, quota.flushMs);
-      return manifest;
+      const finishedAt = new Date().toISOString();
+      const snapshot = (complete, issues) => ({
+        schemaVersion: 1, traceId, runId, host, status: data.outcome || 'unknown', finishedAt,
+        complete, droppedEvents: lost, problems: issues, bytes, lastSequence: state.sequence,
+        replayability: { policy: complete, text: 'requires_artifact_validation', multimodal: mediaOmitted ? 'unavailable' : 'not_captured' }, pinned: false,
+      });
+      const key = resolve(home);
+      const pending = finalizingByHome.get(key) || new Set();
+      finalizingByHome.set(key, pending);
+      writes = writes.then(async () => {
+        const manifest = snapshot(!incomplete && !lost, [...problems]);
+        try {
+          await storage.writeFile(join(directory, 'manifest.json.tmp'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+          await storage.rename(join(directory, 'manifest.json.tmp'), join(directory, 'manifest.json'));
+          root.manifest = manifest;
+        } catch {
+          problems.add('manifest_io_error');
+          root.manifest = snapshot(false, [...problems]);
+        }
+      }).finally(() => {
+        pending.delete(writes);
+        if (!pending.size) finalizingByHome.delete(key);
+      });
+      pending.add(writes);
+      finishWait = bounded(writes, quota.flushMs).then(ok => ok ? root.manifest : snapshot(false, [...problems, 'write_pending']));
+      return finishWait;
     },
   };
   return root;
@@ -96,7 +154,7 @@ export function traceEvent(type, data = {}, payload, fields = {}) {
   const current = scope.getStore(); if (!current) return null;
   return current.root.record({ type, data, ...(payload === undefined ? {} : { payload }), ...fields }, current.context);
 }
-async function traceFlush() { return scope.getStore()?.root.flush(); }
+async function traceFlush() { return scope.getStore()?.root.flush({ beforeDispatch: true }); }
 export async function withLoopTrace({ home, runId = randomUUID(), kind = 'chat', goal, metadata = {} } = {}, work) {
   const inherited = scope.getStore();
   const parent = inherited?.root.closed ? null : inherited;
@@ -120,7 +178,7 @@ export async function withLoopTrace({ home, runId = randomUUID(), kind = 'chat',
     } finally { if (!parent) await pruneLocalTraces(home).catch(() => {}); }
   });
 }
-export async function traceModelCall(options, work) {
+export async function traceModelCall(options, work, { offlineReplay = false } = {}) {
   const parent = scope.getStore(); if (!parent || parent.modelSpan) return work(options);
   const spanId = parent.context.runId + ':model:' + randomUUID();
   const context = { ...parent.context, spanId, parentSpanId: parent.context.spanId };
@@ -131,7 +189,10 @@ export async function traceModelCall(options, work) {
     traceEvent('capabilities.snapshot', { source: 'model-adapter', purpose: options.purpose || 'loop', toolSchemaCaptured: Array.isArray(snapshot.tools) }, { tools: snapshot.tools });
     traceEvent('model.request.prepared', { model: options.model || null, purpose: options.purpose || 'loop', usageOrigin: 'unknown' }, snapshot);
     traceEvent('model.request.started', { source: 'model-adapter', providerDispatch: 'unknown' });
-    await traceFlush();
+    // A controlled offline replay can wait for every observation. Live model
+    // dispatch retains its deadline and reports a missing ordering guarantee.
+    if (offlineReplay) await parent.root.pending;
+    else await traceFlush();
     const originalDelta = options.onDelta;
     const onDelta = typeof originalDelta === 'function' ? (...args) => { if (first == null && (args[0]?.delta || args[0]?.text)) first = performance.now() - started; return originalDelta(...args); } : undefined;
     try {

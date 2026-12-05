@@ -94,7 +94,7 @@ test('war room shows only recorded facts, traces every number, opens on click, a
       child.once('exit', () => { clearTimeout(timer); fail(new Error(log.slice(-1500))); });
     });
     browser = await launchTestChrome(chromium);
-    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1280, height: 1000 } });
     page.setDefaultTimeout(10000);
     const errors = []; page.on('pageerror', error => errors.push(error.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     const index = await readFile('desktop-ui/index.html', 'utf8');

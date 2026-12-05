@@ -4,6 +4,7 @@ import android.app.Application
 import com.melo.android.chat.ChatEngine
 import com.melo.android.data.Repository
 import com.melo.android.device.DeviceAgent
+import com.melo.android.network.UsageBudget
 import com.melo.android.pet.PetPreferences
 
 class MeloApplication : Application() {
@@ -17,6 +18,7 @@ class MeloApplication : Application() {
     val visible get() = started > 0
     override fun onCreate() {
         super.onCreate()
+        UsageBudget.initialize(this) { id -> repository.data.value.settings.connections.find { it.id == id } }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: android.app.Activity) { started++ }
             override fun onActivityStopped(activity: android.app.Activity) { started = (started - 1).coerceAtLeast(0) }

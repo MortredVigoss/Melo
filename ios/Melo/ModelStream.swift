@@ -35,6 +35,10 @@ struct ModelStreamDecoder {
     private var finishReason: String?
     private var usage = [String: Any]()
 
+    init(anthropic: Bool) {
+        self.anthropic = anthropic
+    }
+
     private static let invalid = MeloError.message("模型响应格式无效，未保存为完整回答。")
     private static let interrupted = MeloError.message("模型流中断，未保存为完整回答。")
     private static let oversized = MeloError.message("响应超过当前版本的容量限制。")

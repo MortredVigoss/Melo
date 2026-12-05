@@ -3067,3 +3067,5 @@ select option {
 .input-dialog{background:var(--space-dialog);color:var(--text);border:1px solid var(--border);border-radius:var(--radius-lg);padding:24px;width:min(440px,90vw)}
 .input-dialog::backdrop{background:var(--palette-e1d0b86279)}
 .input-dialog input{width:100%}.input-dialog .inline-actions{justify-content:flex-end}.flash-toast{display:flex;align-items:center;gap:12px}
+
+.development-screenshot { display: block; max-height: 32rem; max-width: 100%; }

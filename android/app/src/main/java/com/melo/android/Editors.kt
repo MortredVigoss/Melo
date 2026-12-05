@@ -428,7 +428,22 @@ import com.melo.android.network.HostedSearchAdapter
         else {
             Text("${runs.size} 次请求 · 引用不代表已读取网页", color = MeloMuted, modifier = Modifier.padding(12.dp))
             SharedScene(buildJsonObject {
-                put("chat", buildJsonObject { put("id", chatId); put("messages", MeloJson.encodeToJsonElement(chat?.messages.orEmpty())) })
+                val runIds = runs.mapTo(mutableSetOf()) { it.id }
+                val linkedMessages = runs.mapNotNullTo(mutableSetOf()) { run ->
+                    run.sharedScene?.text("messageId")?.takeIf { it.isNotEmpty() }
+                }
+                put("chat", buildJsonObject {
+                    put("id", chatId)
+                    put("messages", buildJsonArray {
+                        for (message in chat?.messages.orEmpty()) {
+                            if (message.role != "assistant" || (message.runId !in runIds && message.id !in linkedMessages)) continue
+                            add(buildJsonObject {
+                                put("id", message.id); put("role", message.role); put("content", message.content)
+                                message.runId?.let { id -> put("metadata", buildJsonObject { put("runId", id) }) }
+                            })
+                        }
+                    })
+                })
                 put("scenes", JsonArray(runs.map { it.scene() })); put("runId", runs.last().id); put("still", data.settings.reduceMotion)
             }, Modifier.weight(1f).fillMaxWidth(), execution = true, onOpenUrl = onOpen, onClose = onClose, onInteract = onInteract)
         }

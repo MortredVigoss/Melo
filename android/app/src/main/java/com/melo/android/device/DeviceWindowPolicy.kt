@@ -1,22 +1,39 @@
 package com.melo.android.device
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 data class DeviceWindowIdentity(val id: Int, val packageName: String, val bounds: List<Int> = emptyList())
 data class DeviceWindowState(val id: Int, val focused: Boolean, val active: Boolean, val layer: Int, val rootVisible: Boolean, val excluded: Boolean = false)
-data class DeviceForegroundWindow(val packageName: String, val blockingSystem: Boolean = false)
+data class DeviceForegroundWindow(val packageName: String, val blockingSystem: Boolean = false, val focusedApplication: Boolean = false)
 
 object DeviceWindowPolicy {
-    /** Wait for window delivery, never relaunch or dismiss a foreground system dialog. */
-    suspend fun settleLaunch(expectedPackage: String, current: () -> DeviceForegroundWindow,
-                             pause: suspend () -> Unit = { delay(150) }): Boolean {
-        repeat(20) { attempt ->
+    private const val WINDOW_POLL_MS = 150L
+    private const val LAUNCH_HANDOFF_MS = 3_000L
+    private const val WINDOW_DELIVERY_MS = 10_000L
+
+    /** A cold app can take seconds to publish a readable window after focus leaves its launcher. */
+    suspend fun settleLaunch(
+        expectedPackage: String, current: () -> DeviceForegroundWindow,
+        pause: suspend (Long) -> Unit = { delay(it) }, originPackage: String = "",
+        monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000 }
+    ): Boolean {
+        val start = monotonicMillis()
+        while (true) {
+            currentCoroutineContext().ensureActive()
             val window = current()
+            currentCoroutineContext().ensureActive()
+            val elapsed = monotonicMillis() - start
+            if (window.blockingSystem || elapsed > WINDOW_DELIVERY_MS) return false
             if (window.packageName == expectedPackage) return true
-            if (window.blockingSystem) return false
-            if (attempt < 19) pause()
+            val identifiedApp = window.focusedApplication && window.packageName.isNotBlank()
+            if (identifiedApp && window.packageName != originPackage) return false
+            val budget = if (identifiedApp) LAUNCH_HANDOFF_MS else WINDOW_DELIVERY_MS
+            val remaining = budget - elapsed
+            if (remaining <= 0) return false
+            pause(minOf(WINDOW_POLL_MS, remaining))
         }
-        return false
     }
 
     /**

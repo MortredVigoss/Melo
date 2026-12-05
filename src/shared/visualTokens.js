@@ -15,6 +15,18 @@ const defaults = Object.freeze({
   "execution-files": "#b9b39b",
   "execution-tools": "#b69bcb",
   "execution-create": "#e88c62",
+  "orbit-space": "#000000",
+  "orbit-dust-amber": "#d3974e",
+  "orbit-dust-gold": "#eab567",
+  "orbit-dust-light": "#f3c683",
+  "orbit-dust-pale": "#ffe0a4",
+  "orbit-dust-ivory": "#fff2ca",
+  "orbit-star-trail": "#edba6a",
+  "orbit-star-ray": "#efbe76",
+  "orbit-star-core": "#fff3cb",
+  "orbit-halo-center": "#ffd88b",
+  "orbit-halo-middle": "#efa945",
+  "orbit-halo-edge": "#d97d29",
   "scene-060a10": "#060a10",
   "scene-ffe4a3": "#ffe4a3"
 });

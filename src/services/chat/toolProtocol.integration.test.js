@@ -4,9 +4,10 @@
 // body shapes, the second request carrying the tool results in the
 // protocol's own shape, and the persisted protocol-neutral tool chain being
 // rebuildable for the other protocols.
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -58,7 +59,7 @@ async function harness(t, { config: configOverrides, respond, env = {}, toolResu
     parametersSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] },
     requiresPermission: true, isConcurrencySafe: true,
     run: async args => { executions.push(args.query); return toolResult ? toolResult(args) : { ok: true, output: `found ${args.query}` }; } });
-  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(home, { recursive: true, force: true }); });
+  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await removeTraceFixtureHome(home); });
   const config = { authMode: 'api-key', apiKey: 'fixture-key', model: 'fixture-model',
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`, activeLlmProfileId: 'fixture', conversationModelSelected: true, ...configOverrides };
   const chat = { id: 'protocol-chat', title: 'Fixture', mode: 'chat', agentId: 'main', projectId: null,
@@ -243,7 +244,7 @@ test('responses: unchanged request shape and the same protocol-neutral chain is 
   registerTool({ id: 'fixture_lookup', name: 'Fixture lookup', description: 'Read the requested fixture entry.',
     parametersSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] },
     requiresPermission: false, isConcurrencySafe: true, run: async args => { executions.push(args.query); return { ok: true, output: `found ${args.query}` }; } });
-  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(home, { recursive: true, force: true }); });
+  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await removeTraceFixtureHome(home); });
   const config = { authMode: 'api-key', apiProtocol: 'responses', apiKey: 'fixture-key', model: 'fixture-model', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, activeLlmProfileId: 'fixture', conversationModelSelected: true };
   const text = '请调用工具读取本地代码并核对其中的内容';
   const chat = { id: 'responses-chat', title: 'Fixture', mode: 'chat', agentId: 'main', projectId: null, messages: [{ id: 'user-1', role: 'user', content: text, createdAt: new Date().toISOString() }], sessionMemory: [] };
@@ -326,7 +327,7 @@ test('responses: a result with meta.modelImage becomes an input_image user item 
   registerTool({ id: 'fixture_lookup', name: 'Fixture lookup', description: 'Read the requested fixture entry.',
     parametersSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer' } }, required: ['query'] },
     requiresPermission: false, isConcurrencySafe: true, run: async () => screenshotResult() });
-  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(home, { recursive: true, force: true }); });
+  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await removeTraceFixtureHome(home); });
   const config = { authMode: 'api-key', apiProtocol: 'responses', apiKey: 'fixture-key', model: 'fixture-model', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, activeLlmProfileId: 'fixture', conversationModelSelected: true };
   const text = '请查看网页截图并返回附件。';
   const chat = { id: 'responses-images-chat', title: 'Fixture', mode: 'chat', agentId: 'main', projectId: null, messages: [{ id: 'user-1', role: 'user', content: text, createdAt: new Date().toISOString() }], sessionMemory: [] };

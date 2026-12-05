@@ -35,3 +35,7 @@
 - 回归同时修复纯文本请求新增空 tools/tool_choice 的接口兼容问题，原 Network 断言保留。旧夹具补实际证据及合法核验回执；partial/无效核验坚持撤稿，保留执行次数、权限拒绝、协议报文、流式时序、引用和回执断言。成员/协议/历史续跑/朗读与补充交互复验日志分别为 `child-delivery-final.log`、`native-js-fixtures.log`、`tool-trace-final.log`、`browser-fixtures-final.log`，均在上述定向证据目录。中间失败日志保留在 `.tmp/test-runs/`，不计为通过。
 - 已重建并检查同源 agent core、iPhone 渲染资源及架构地图。Android 产品及 instrumentation 测试源码编译通过；未运行 Android instrumentation 或实体设备测试。未调用真实付费模型，因此没有宣称真实耗时或真实分工效果已达标。
 - 已完成本地实现和文档交接；本批未合并、推送或安装。后续合并前对实际组合内容运行一次 `npm test -- --base af0150a6`，真实模型代表任务与设备体验另行验收。
+
+## 合并与双端原位发布（2026-12-06，进行中）
+
+用户本轮明确授权直接合并 master、推送 GitHub、覆盖安装 Mac 与 iPhone，保留原数据，并要求不再跑测试。因此复用上一轮 `run-sQwuOg` 的验证，不重跑回归、集成或模拟器；合并最新主线 `3633330a` 后只执行必要的资源生成、编译、签名、备份完整性及安装后数据核对。上一轮测试结果不冒充当前合并版本的新测试结果。iPhone 实机读回为 0.7.24（67），本次构建号升为 68。

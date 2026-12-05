@@ -21,6 +21,8 @@ import org.junit.Assert.*
 
 /** Native fixtures run only on our emulator; never clear a personal phone. */
 class OrganizerFlowTest {
+    @get:org.junit.Rule val connections = FixtureConnections()
+
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<MeloApplication>()
     private var before: OrganizerData? = null
@@ -143,7 +145,7 @@ class OrganizerFlowTest {
             }
             server.start()
             val result = SharedChatAgent(app, ModelClient(true), true).reply(
-                connection = Connection(endpoint = server.url("/chat").toString(), model = "fixture", stream = false), key = "fixture-local-only",
+                connection = connections.register(Connection(endpoint = server.url("/chat").toString(), model = "fixture", stream = false)), key = "fixture-local-only",
                 messages = listOf(Message(role = "user", content = "Create a todo named Chat fixture")), instructions = "Local fixture, do not operate the phone.",
                 config = buildJsonObject {}, searchCredential = { "" }, phoneEnabled = false, runId = newId(), chatId = "fixture-organizer",
                 imageData = { "" }, invokePhone = { DeviceToolResult.error("not allowed", "NOT_ALLOWED") }, onPhase = {}

@@ -56,11 +56,11 @@ html:has(.melo-launch), body:has(.melo-launch) { margin: 0; min-height: 100%; ba
 }
 
 /* The local service may still be starting before the cinematic workspace is available. */
-body[data-native-launch="true"] .melo-launch:not([data-phase="error"]) { background:#080807; }
+body[data-native-launch="true"] .melo-launch:not([data-phase="error"]) { background:var(--opening-background); }
 body[data-native-launch="true"] .melo-launch:not([data-phase="error"]) :is(canvas,.melo-launch-core,.melo-launch-footer) { visibility:hidden; }
 .melo-opening-host {
   position:fixed; inset:0; margin:0; padding:0; border:0; max-width:none; max-height:none;
-  width:100%; height:100%; overflow:hidden; background:#080807; color-scheme:dark;
+  width:100%; height:100%; overflow:hidden; background:var(--opening-background); color-scheme:dark;
 }
 .melo-opening-host iframe { display:block; width:100%; height:100%; border:0; }
 .melo-opening-host::backdrop { background:transparent; }

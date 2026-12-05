@@ -1,6 +1,7 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { updateStateAtomically, loadState } from '../../state/stateStore.js';
@@ -15,7 +16,7 @@ const home = await mkdtemp(join(tmpdir(), 'melo-task-quality-'));
 process.env.MELO_HOME = home;
 process.env.MELO_TEST_MODE = '1';
 process.env.MELO_MOCK_RESPONSE = 'The work is ready for your review.';
-test.after(async () => { unregisterPlugin('task-quality'); await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+test.after(async () => { unregisterPlugin('task-quality'); await removeTraceFixtureHome(home, { maxRetries: 5, retryDelay: 100 }); });
 
 test('prepare is idempotent; real chat completion needs review and duplicate delivery never reruns', async () => {
   await updateStateAtomically(s => { s.tasks = [{ id: 'quality', title: 'Test task', summary: 'Summarize the work', owner: 'main', status: 'todo', runCount: 0 }]; });

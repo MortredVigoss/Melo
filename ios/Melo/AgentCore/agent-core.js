@@ -1085,6 +1085,62 @@ function internalRouting(input) {
 return { ROUTE_NAME, MAX_ASSIGNMENTS, MAX_MEMBER_ROUNDS, INTERNAL_JOB_ROLES, INTERNAL_JOB_LABELS, textMemberInstruction, DELEGATION_BENEFITS, ADAPTIVE_ROUTING_INSTRUCTIONS, memberCandidate, internalRouteCatalog, amendInternalCatalog, leadWithheldTools, startInternalJob, HANDOFF_CHARS, internalHandoff, internalRouting };
 })();
 
+modules["shared/agent/locale.js"] = (() => {
+function normalizeLocale(value, fallback = 'en') {
+  const base = String(value || '').replace('_', '-').split('-')[0].toLowerCase();
+  return ['zh','en','ja','ko','es','ar','ru'].includes(base) ? base : fallback;
+}
+function detectReplyLanguage(text = '') {
+  const value = String(text).replace(/```[\s\S]*?```|https?:\/\/\S+|@\w+/g, ' ').trim();
+  const count = pattern => (value.match(pattern) || []).length;
+  // One borrowed word does not decide the language (2026-11-10): "ありがとう是什么意思" and
+  // "鮨の匠这家店怎么样" are Chinese, "Café Sydney" and "Pokémon" are not Spanish. Kana or Hangul
+  // decide unless the text also uses characters only Chinese writes, and kana must be a real share
+  // of the CJK text; an accented letter counts for Spanish only after English has been ruled out.
+  const kana = count(/[\u3040-\u30ff]/gu), hangul = count(/[\uac00-\ud7af\u1100-\u11ff]/gu), han = count(/[\u3400-\u9fff]/gu);
+  const chineseOnly = /[这这么吗们没还给谁哪啊呢您你她它很什怎這麼嗎們沒還給誰]/u.test(value);
+  if (kana && !chineseOnly && kana * 5 >= kana + han) return 'ja';
+  if (hangul && !chineseOnly) return 'ko';
+  if (han || kana || hangul) return 'zh';
+  if (/[\u0600-\u06ff]/u.test(value)) return 'ar';
+  if (/[\u0400-\u04ff]/u.test(value)) return 'ru';
+  if (/[¿¡]|\b(?:hola|gracias|quiero|puedes|cómo|tiempo|mañana|ayuda|necesito|dime|cambia|imagen|fondo|dónde|cuánto|por favor)\b/iu.test(value)) return 'es';
+  if (/\b(?:the|please|hello|thanks|what|how|can|could|would|is|are|weather|help|show|explain|tell|about|does|did|when|where|why|who|which|find|give|make|write|and|of|for|with|you|your|this|that)\b/iu.test(value)) return 'en';
+  if (/[ñáéíóú]/iu.test(value)) return 'es';
+  if ((value.match(/[A-Za-z]+/g) || []).length >= 2 && /[A-Za-z]/.test(value)) return 'en';
+  return null;
+}
+function resolveReplyLocale({ agentLanguage, text = '', channelLanguage, interfaceLanguage, systemLanguage = 'en' } = {}) {
+  return normalizeLocale(agentLanguage, '') || detectReplyLanguage(text) || normalizeLocale(channelLanguage, '') || normalizeLocale(interfaceLanguage, '') || normalizeLocale(systemLanguage);
+}
+function localeOperation(input) {
+  return replyLocale(input.chat, input.text, input);
+}
+
+// Conversation language is request-local. An attachment-only turn inherits the
+// most recent user language; assistant prose never overrides the user's choice.
+function replyLocale(chat = {}, userMessage = '', preferences = {}) {
+  const text = [userMessage, ...(chat.messages || []).filter(row => row.role === 'user').reverse().map(row => typeof row.content === 'string' ? row.content : '')]
+    .find(value => detectReplyLanguage(value)) || '';
+  return resolveReplyLocale({ ...preferences, agentLanguage: preferences.agentLanguage || chat.replyLanguage, text });
+}
+
+// Words of four letters or more in any alphabet; scripts written without spaces (kana, Han, Hangul, Thai) as
+// overlapping pairs. ASCII letters alone left an answer in Russian, Greek or Arabic without a single anchor,
+// and cut a Spanish word at its first accent.
+const EXCERPT_TOKEN = /\d+(?:[.,:]\d+)*|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]{2,}|(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}])(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}'’-]){3,}/gu;
+const EXCERPT_CJK = /^[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/u;
+function visitEvidenceTokens(value, visit) {
+  for (const match of String(value).matchAll(EXCERPT_TOKEN)) {
+    const token = match[0];
+    if (!EXCERPT_CJK.test(token)) { if (visit(token.toLowerCase(), match.index) === false) return; continue; }
+    for (let i = 0; i + 2 <= token.length; i++) if (visit(token.slice(i, i + 2), match.index + i) === false) return;
+  }
+}
+
+return { normalizeLocale, detectReplyLanguage, resolveReplyLocale, localeOperation, replyLocale, visitEvidenceTokens };
+})();
+
 modules["shared/agent/evidence.js"] = (() => {
 // A delivery must retain the whole observation ledger, not only the last page.
 // Bodies go first to verified reads (ok + executed): those carry the facts the
@@ -1164,12 +1220,19 @@ return { mediaGoal, playbackGoalReceipt };
 modules["shared/agent/media/publicPlatforms.js"] = (() => {
 // Public media hosts recognized by Melo's video-link detector. The desktop
 // index and the portable planner use the same names and preferred domains.
+const videoHosts = Object.freeze({ youtube: 'www.youtube.com', bilibili: 'www.bilibili.com', douyin: 'www.douyin.com' });
+const YOUTUBE_ORIGIN = 'https://' + videoHosts.youtube;
+function youtubeWatchUrl(id) { return YOUTUBE_ORIGIN + '/watch?v=' + id; }
+function douyinVideoUrl(id) { return 'https://' + videoHosts.douyin + '/video/' + id; }
+function bilibiliVideoUrl(id, part) {
+  return 'https://' + videoHosts.bilibili + '/video/' + id + '/' + (part === '1' ? '' : '?p=' + part);
+}
 const PUBLIC_MEDIA_SERVER = 'melo-public-media';
 const MEDIA_PLATFORMS = Object.freeze([
   {id:'instagram', site:'instagram.com', hosts:['www.instagram.com','instagram.com'], names:/instagram|(?:^|[^a-z])ig(?:$|[^a-z])/i},
-  {id:'youtube', site:'youtube.com', hosts:['www.youtube.com','youtube.com','m.youtube.com','youtu.be'], names:/youtube|youtu\.be|油管/i},
+  {id:'youtube', site:'youtube.com', hosts:[videoHosts.youtube,'youtube.com','m.youtube.com','youtu.be'], names:/youtube|youtu\.be|油管/i},
   {id:'vimeo', site:'vimeo.com', hosts:['www.vimeo.com','vimeo.com','player.vimeo.com'], names:/vimeo/i},
-  {id:'bilibili', site:'bilibili.com', hosts:['www.bilibili.com','bilibili.com','m.bilibili.com','b23.tv'], names:/bilibili|哔哩哔哩|B站/i},
+  {id:'bilibili', site:'bilibili.com', hosts:[videoHosts.bilibili,'bilibili.com','m.bilibili.com','b23.tv'], names:/bilibili|哔哩哔哩|B站/i},
   {id:'tiktok', site:'tiktok.com', hosts:['www.tiktok.com','tiktok.com','m.tiktok.com','vm.tiktok.com','vt.tiktok.com'], names:/tiktok/i},
   {id:'x', site:'x.com', hosts:['x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com'], names:/twitter|推特|(?:^|[^a-z])x\.com|(?:在|上|用)\s*X\s*(?:上|搜|找|查)|\bon x\b/i},
   {id:'facebook', site:'facebook.com', hosts:['facebook.com','www.facebook.com','m.facebook.com','fb.watch'], names:/facebook|脸书|臉書|\bfb\b/i},
@@ -1184,7 +1247,7 @@ function mediaPlatformForHost(host) {
   return MEDIA_PLATFORMS.find(platform=>platform.hosts.includes(host));
 }
 
-return { PUBLIC_MEDIA_SERVER, MEDIA_PLATFORMS, mediaPlatformInText, mediaPlatformForHost };
+return { YOUTUBE_ORIGIN, youtubeWatchUrl, douyinVideoUrl, bilibiliVideoUrl, PUBLIC_MEDIA_SERVER, MEDIA_PLATFORMS, mediaPlatformInText, mediaPlatformForHost };
 })();
 
 modules["shared/agent/media/mediaPostRef.js"] = (() => {
@@ -1446,6 +1509,7 @@ return { ORGANIZER_TOOLS, organizerEffect, validateOrganizerTool, organizerIniti
 })();
 
 modules["shared/agent/media/appLinks.js"] = (() => {
+const { bilibiliVideoUrl, douyinVideoUrl, youtubeWatchUrl } = modules["shared/agent/media/publicPlatforms.js"];
 // Portable policy only. Native hosts own Intent dispatch and visible verification.
 const { getRequestNetworkPolicy } = modules["shared/agent/retrieval/requestPolicy.js"];
 const MEDIA_HANDOFF_SKILL = {
@@ -1475,16 +1539,16 @@ function mediaAppLink(url, { sources, requireSource = false } = {}) {
     if (!id) return invalid();
     const part = params.get('p') || '1';
     if (!/^[1-9]\d{0,3}$/u.test(part)) return invalid();
-    link = { provider: 'bilibili', packageName: 'tv.danmaku.bili', contentId: id, part: Number(part), url: `https://www.bilibili.com/video/${id}/${part === '1' ? '' : '?p=' + part}` };
+    link = { provider: 'bilibili', packageName: 'tv.danmaku.bili', contentId: id, part: Number(part), url: bilibiliVideoUrl(id, part) };
   } else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'].includes(host)) {
     const id = host === 'youtu.be' ? /^\/([A-Za-z0-9_-]{11})\/?$/u.exec(pathname)?.[1]
       : pathname === '/watch' ? params.get('v') : /^\/(?:shorts|live)\/([A-Za-z0-9_-]{11})\/?$/u.exec(pathname)?.[1];
     if (!id || !/^[A-Za-z0-9_-]{11}$/u.test(id)) return invalid();
-    link = { provider: 'youtube', packageName: 'com.google.android.youtube', contentId: id, url: `https://www.youtube.com/watch?v=${id}` };
+    link = { provider: 'youtube', packageName: 'com.google.android.youtube', contentId: id, url: youtubeWatchUrl(id) };
   } else if (['douyin.com', 'www.douyin.com', 'www.iesdouyin.com', 'iesdouyin.com'].includes(host)) {
     const id = /^\/(?:share\/)?video\/([1-9]\d{5,23})\/?$/u.exec(pathname)?.[1];
     if (!id) return invalid();
-    link = { provider: 'douyin', packageName: 'com.ss.android.ugc.aweme', contentId: id, url: `https://www.douyin.com/video/${id}` };
+    link = { provider: 'douyin', packageName: 'com.ss.android.ugc.aweme', contentId: id, url: douyinVideoUrl(id) };
   } else return invalid();
   if (requireSource && !(Array.isArray(sources) && sources.some(source => mediaAppLink(source)?.url === link.url))) {
     return invalid('MEDIA_SOURCE_UNVERIFIED', '该具体视频链接尚未出现在用户输入或本轮检索来源中；请先网页核对，不会接管手机屏幕。');
@@ -2156,49 +2220,6 @@ function goalReviewTally(review) {
 return { GOAL_REVIEW_LIMITS, normalizeGoalReview, goalReviewOf, goalReviewTally };
 })();
 
-modules["shared/agent/locale.js"] = (() => {
-function normalizeLocale(value, fallback = 'en') {
-  const base = String(value || '').replace('_', '-').split('-')[0].toLowerCase();
-  return ['zh','en','ja','ko','es','ar','ru'].includes(base) ? base : fallback;
-}
-function detectReplyLanguage(text = '') {
-  const value = String(text).replace(/```[\s\S]*?```|https?:\/\/\S+|@\w+/g, ' ').trim();
-  const count = pattern => (value.match(pattern) || []).length;
-  // One borrowed word does not decide the language (2026-11-10): "ありがとう是什么意思" and
-  // "鮨の匠这家店怎么样" are Chinese, "Café Sydney" and "Pokémon" are not Spanish. Kana or Hangul
-  // decide unless the text also uses characters only Chinese writes, and kana must be a real share
-  // of the CJK text; an accented letter counts for Spanish only after English has been ruled out.
-  const kana = count(/[\u3040-\u30ff]/gu), hangul = count(/[\uac00-\ud7af\u1100-\u11ff]/gu), han = count(/[\u3400-\u9fff]/gu);
-  const chineseOnly = /[这这么吗们没还给谁哪啊呢您你她它很什怎這麼嗎們沒還給誰]/u.test(value);
-  if (kana && !chineseOnly && kana * 5 >= kana + han) return 'ja';
-  if (hangul && !chineseOnly) return 'ko';
-  if (han || kana || hangul) return 'zh';
-  if (/[\u0600-\u06ff]/u.test(value)) return 'ar';
-  if (/[\u0400-\u04ff]/u.test(value)) return 'ru';
-  if (/[¿¡]|\b(?:hola|gracias|quiero|puedes|cómo|tiempo|mañana|ayuda|necesito|dime|cambia|imagen|fondo|dónde|cuánto|por favor)\b/iu.test(value)) return 'es';
-  if (/\b(?:the|please|hello|thanks|what|how|can|could|would|is|are|weather|help|show|explain|tell|about|does|did|when|where|why|who|which|find|give|make|write|and|of|for|with|you|your|this|that)\b/iu.test(value)) return 'en';
-  if (/[ñáéíóú]/iu.test(value)) return 'es';
-  if ((value.match(/[A-Za-z]+/g) || []).length >= 2 && /[A-Za-z]/.test(value)) return 'en';
-  return null;
-}
-function resolveReplyLocale({ agentLanguage, text = '', channelLanguage, interfaceLanguage, systemLanguage = 'en' } = {}) {
-  return normalizeLocale(agentLanguage, '') || detectReplyLanguage(text) || normalizeLocale(channelLanguage, '') || normalizeLocale(interfaceLanguage, '') || normalizeLocale(systemLanguage);
-}
-function localeOperation(input) {
-  return replyLocale(input.chat, input.text, input);
-}
-
-// Conversation language is request-local. An attachment-only turn inherits the
-// most recent user language; assistant prose never overrides the user's choice.
-function replyLocale(chat = {}, userMessage = '', preferences = {}) {
-  const text = [userMessage, ...(chat.messages || []).filter(row => row.role === 'user').reverse().map(row => typeof row.content === 'string' ? row.content : '')]
-    .find(value => detectReplyLanguage(value)) || '';
-  return resolveReplyLocale({ ...preferences, agentLanguage: preferences.agentLanguage || chat.replyLanguage, text });
-}
-
-return { normalizeLocale, detectReplyLanguage, resolveReplyLocale, localeOperation, replyLocale };
-})();
-
 modules["shared/agent/runtimeMessages.js"] = (() => {
 const { normalizeLocale } = modules["shared/agent/locale.js"];
 const RUNTIME_MESSAGES = {
@@ -2243,6 +2264,13 @@ const RUNTIME_MESSAGES = {
     "ja": "次の操作にはまだ許可が必要です。完了は確認されていません：",
     "ko": "다음 작업에는 아직 승인이 필요하며 완료가 확인되지 않았습니다:",
     "es": "La siguiente operación aún necesita tu permiso; no se ha confirmado su finalización:"
+  },
+  'output.searchConversationConnection': {
+    zh: '本次改用对话连接检索：岗位连接没有验证过的原生搜索。',
+    en: 'Using the conversation connection for search. Native search has not been verified on the member connection.',
+    ja: '会話の接続で検索します。メンバーの接続ではネイティブ検索を確認できていません。',
+    ko: '대화 연결로 검색합니다. 멤버 연결에서 기본 검색 기능이 확인되지 않았습니다.',
+    es: 'Se usa la conexión de la conversación para buscar. La búsqueda nativa de la conexión del miembro no está verificada.'
   },
   "deliveryUnverified": {"zh":"未核验","en":"Unverified","ja":"未検証","ko":"미검증","es":"Sin verificar"},
 
@@ -3257,6 +3285,7 @@ return { RUNTIME_MESSAGES, stopReasonText, runtimeMessage, executionMessage, run
 })();
 
 modules["shared/agent/goal.js"] = (() => {
+const { visitEvidenceTokens } = modules["shared/agent/locale.js"];
 const { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } = modules["shared/agent/taskEvaluation.js"];
 const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS } = modules["shared/agent/evidence.js"];
 const { isStandaloneGreeting } = modules["shared/agent/retrieval/intentRouter.js"];
@@ -3412,21 +3441,9 @@ const CLAIM_RULES = '\nThe candidate flagged one claim as uncertain; it is given
 // text, where titles and issue times are. The selection only chooses among
 // real observation text and is the same every time for the same inputs.
 const EXCERPT_SEGMENT = 500;
-// Words of four letters or more in any alphabet; scripts written without spaces (kana, Han, Hangul, Thai) as
-// overlapping pairs. ASCII letters alone left an answer in Russian, Greek or Arabic without a single anchor,
-// and cut a Spanish word at its first accent.
-const EXCERPT_TOKEN = /\d+(?:[.,:]\d+)*|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]{2,}|(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}])(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}'’-]){3,}/gu;
-const EXCERPT_CJK = /^[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/u;
-function eachToken(value, visit) {
-  for (const match of String(value).matchAll(EXCERPT_TOKEN)) {
-    const token = match[0];
-    if (!EXCERPT_CJK.test(token)) { if (visit(token.toLowerCase(), match.index) === false) return; continue; }
-    for (let i = 0; i + 2 <= token.length; i++) if (visit(token.slice(i, i + 2), match.index + i) === false) return;
-  }
-}
 function candidateAnchors(candidate) {
   const anchors = new Set();
-  eachToken(candidate, token => { anchors.add(token); return anchors.size < 512; });
+  visitEvidenceTokens(candidate, token => { anchors.add(token); return anchors.size < 512; });
   return anchors;
 }
 function evidenceExcerpt(body, limit, anchors) {
@@ -3435,7 +3452,7 @@ function evidenceExcerpt(body, limit, anchors) {
   if (body.length <= limit) return { text: body, excerpted: false };
   const count = Math.ceil(body.length / EXCERPT_SEGMENT), room = Math.max(1, Math.floor(limit / EXCERPT_SEGMENT));
   const found = Array.from({ length: count }, () => new Set());
-  if (anchors?.size) eachToken(body, (token, at) => { if (anchors.has(token)) found[Math.floor(at / EXCERPT_SEGMENT)].add(token); });
+  if (anchors?.size) visitEvidenceTokens(body, (token, at) => { if (anchors.has(token)) found[Math.floor(at / EXCERPT_SEGMENT)].add(token); });
   // A term that sits in few segments says more about where the answer came
   // from than a number that is everywhere on the page.
   const spread = new Map();

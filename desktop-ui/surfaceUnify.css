@@ -248,8 +248,15 @@ body .composer-overlay::backdrop { background:transparent; }
  .neural-shell[data-neural-stage=module] .neural-dashboard { display:none; }
 }
 
+/* A wrapped action bar, an unconfigured connection notice and a multiline
+   draft can coexist. Compact the surrounding space before the reading area
+   loses its last lines. Buttons and the notice retain their full content. */
+@media (max-height:660px) {
+ .neural-shell[data-neural-stage=detail] .neural-dashboard .page:has(>.chat-thread) { padding-block:4px; }
+ .neural-dashboard .chat-thread { gap:4px; }
+ .neural-dashboard .thread-footer .composer-shell > .alert { padding-block:4px; }
+}
 @media (max-height:550px) {
- .neural-dashboard .chat-thread { gap:8px; }
  .neural-dashboard .chat-files-panel:not([open]) { padding:0 4px; min-height:24px; }
  .neural-dashboard .composer-textarea { max-height:68px; }
 }

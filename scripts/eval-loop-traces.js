@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCoreTurn } from '../src/runtime/sharedAgentCore.js';
-import { withLoopTrace, currentLoopTrace, traceEvent, traceModelCall, readLocalTrace } from '../src/runtime/loopTrace.js';
+import { withLoopTrace, currentLoopTrace, traceEvent, traceModelCall, readLocalTrace, waitForLoopTraceWrites } from '../src/runtime/loopTrace.js';
 
 export async function inspectTrace(directory, labels = null) {
   const trace = await readLocalTrace(directory);
@@ -57,7 +57,7 @@ export async function createTraceFixtures(output, datasetPath = fileURLToPath(ne
         if (frame.cancel) { core.update('cancel'); break; }
         core.update('request'); if (core.status !== 'running') break;
         const calls = (frame.calls || []).map((call, i) => ({ id: 'call-' + round + '-' + i, name: call.name, arguments: call.arguments }));
-        const reply = await traceModelCall({ model: 'controlled-fixture', purpose: 'fixture', messages: history, tools: definitions }, async () => ({ text: frame.text || '', calls, simulated: true }));
+        const reply = await traceModelCall({ model: 'controlled-fixture', purpose: 'fixture', messages: history, tools: definitions }, async () => ({ text: frame.text || '', calls, simulated: true }), { offlineReplay: true });
         history.push({ role: 'assistant', content: reply.text, toolCalls: calls });
         if (!calls.length) { core.update('complete'); break; }
         core.update('calls', { calls });
@@ -79,6 +79,7 @@ export async function createTraceFixtures(output, datasetPath = fileURLToPath(ne
       }
       return { completion: { outcome: core.status === 'cancelled' ? 'cancelled' : core.status === 'blocked' ? 'blocked' : 'unknown', verification: 'not_evaluated', reason: core.reason } };
     });
+    await waitForLoopTraceWrites(output);
     await writeFile(join(directory, 'labels.json'), JSON.stringify({ version: 1, fixtureId: fixture.id, source: 'controlled-fixture', expected: fixture.expected }, null, 2));
     const report = await inspectTrace(directory, fixture.expected); reports.push({ id: fixture.id, directory, ...report });
   }

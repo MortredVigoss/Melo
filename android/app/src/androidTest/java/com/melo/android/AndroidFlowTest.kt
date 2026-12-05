@@ -70,7 +70,10 @@ class AndroidFlowTest {
         compose.onNodeWithText("连接名称").performTextReplacement(connectionName)
         compose.onNodeWithText("模型名称").performTextInput("fixture-model")
         compose.onNodeWithText("保存").performClick()
-        compose.onNodeWithText("连接「$connectionName」缺少本机 API 凭证，请在「系统 → 模型连接」中填写并保存。").assertExists()
+        val missingKeyMessage = "连接「$connectionName」缺少本机 API 凭证，请在「系统 → 模型连接」中填写并保存。"
+        compose.waitUntil(10_000) { app.engine.runtime.value.error != null }
+        assertEquals(missingKeyMessage, app.engine.runtime.value.error)
+        compose.onNodeWithText(missingKeyMessage).assertIsDisplayed()
         assertFalse(app.repository.data.value.settings.connections.any { it.name == connectionName })
         compose.onNodeWithText("知道了").performClick()
         compose.onNodeWithTag("connection-key").performScrollTo().performTextInput("local-fixture-secret-only")
@@ -348,7 +351,14 @@ class AndroidFlowTest {
         val rendered = AtomicReference(false)
         compose.waitUntil(15_000) {
             compose.activity.runOnUiThread {
-                find(compose.activity.window.decorView)?.evaluateJavascript("Number(document.querySelector('.execution-webgl')?.dataset.frames || 0) > 0") { rendered.set(it == "true") }
+                find(compose.activity.window.decorView)?.evaluateJavascript("""
+                    (() => {
+                        const card = document.querySelector('.war-portrait');
+                        return card?.dataset.mode === 'orbit' && Number(card.dataset.frames) > 0
+                            && card.querySelector('img').naturalWidth > 0
+                            && document.querySelector('.war-answer')?.textContent === 'Synced fixture answer';
+                    })()
+                """.trimIndent()) { rendered.set(it == "true") }
             }
             rendered.get()
         }

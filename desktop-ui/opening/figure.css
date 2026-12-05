@@ -32,15 +32,15 @@
   animation:melo-star-orbit 18s linear infinite;
 }
 .star-orbit .star-ice {
-  --mist:#e0f0f2,#8db9c5 44%,#487887 82%,#588593;
+  --mist:var(--opening-ice-1),var(--opening-ice-2) 44%,var(--opening-ice-3) 82%,var(--opening-ice-4);
   --spin:6.4s; --still:0% 0%; animation-delay:-2s;
 }
 .star-orbit .star-fire {
-  --mist:#ffe7c4,#d8a66d 44%,#935531 82%,#a16d45;
+  --mist:var(--opening-fire-1),var(--opening-fire-2) 44%,var(--opening-fire-3) 82%,var(--opening-fire-4);
   --spin:7.2s; --still:0% 40%; animation-delay:-8s;
 }
 .star-orbit .star-storm {
-  --mist:#eee4f8,#b2a1ca 44%,#74608d 82%,#807194;
+  --mist:var(--opening-storm-1),var(--opening-storm-2) 44%,var(--opening-storm-3) 82%,var(--opening-storm-4);
   --spin:6.9s; --still:0% 80%; animation-delay:-14s;
 }
 .star-orbit > i::before {

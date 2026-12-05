@@ -1,3 +1,5 @@
+import { douyinVideoUrl } from '../../shared/agent/media/publicPlatforms.js';
+import mediaEndpoints from '../shared/publicMediaEndpoints.json' with { type: 'json' };
 import {PUBLIC_MEDIA_SERVER} from '../../shared/agent/media/publicPlatforms.js';
 /**
  * MCP server manager.
@@ -411,9 +413,9 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
         return {ok:false,error:'INVALID_PLATFORM_URL',output:'Use a Douyin work ID or a Douyin URL.'};
       const started=Date.now();
       let publicUrl;
-      if(managed && mcpTool.name==='get_video_detail' && args?.video) publicUrl=/^\d+$/.test(args.video)?'https://www.douyin.com/video/'+args.video:args.video;
+      if(managed && mcpTool.name==='get_video_detail' && args?.video) publicUrl=/^\d+$/.test(args.video)?douyinVideoUrl(args.video):args.video;
       if(managed && mcpTool.name==='get_feed_detail' && /^[a-f0-9]{24}$/i.test(args?.feed_id || '') && !args?.load_all_comments)
-        publicUrl='https://www.xiaohongshu.com/explore/'+args.feed_id+(args.xsec_token?'?xsec_token='+encodeURIComponent(args.xsec_token):'');
+        publicUrl=mediaEndpoints.xiaohongshuNote+args.feed_id+(args.xsec_token?'?xsec_token='+encodeURIComponent(args.xsec_token):'');
       if(publicUrl){
         const item=await readPublicPost(publicUrl, {signal:context.signal});
         if(item) return {ok:true,output:JSON.stringify({...item,comments:'not_verified'}),completionSources:[item],evidenceTrail:[{tier:'public-page',outcome:'ok',method:serverName,reason:item.kind,latencyMs:Date.now()-started}]};

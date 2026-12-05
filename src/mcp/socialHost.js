@@ -1,3 +1,4 @@
+import mediaEndpoints from '../shared/publicMediaEndpoints.json' with { type: 'json' };
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -26,7 +27,7 @@ async function provisionSocial(id, cwd, signal) {
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const tmp = path + '.' + randomUUID() + '.tmp';
   try {
-    const resp = await fetch(`https://github.com/${spec.repo}/releases/download/${spec.tag}/${name}`, { signal });
+    const resp = await fetch(`${mediaEndpoints.githubOrigin}/${spec.repo}/releases/download/${spec.tag}/${name}`, { signal });
     if (!resp.ok) throw new Error(`${id} download: HTTP ${resp.status}`);
     let size = 0;
     await pipeline(Readable.fromWeb(resp.body), async function*(source) { for await(const part of source) { size+=part.length; if(size>80*1024*1024) throw new Error('MCP download too large'); yield part; } },createWriteStream(tmp,{flags:'wx',mode:0o700}),{signal});

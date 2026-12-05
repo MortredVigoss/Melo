@@ -353,6 +353,15 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     internal fun noteBackgroundStep(description: String) { board?.step(description) }
     internal fun hasPhoneMessage() = board?.hasSaid() == true
     internal fun foregroundPackage(): String { checkSession(); return identity(activeWindow()).packageName }
+    internal fun foregroundWindow(): DeviceForegroundWindow {
+        checkSession()
+        val current = readableWindows().firstOrNull()
+        return DeviceForegroundWindow(
+            current?.root?.packageName?.toString().orEmpty(),
+            blockingSystem = current?.isFocused == true && current.type == AccessibilityWindowInfo.TYPE_SYSTEM,
+            focusedApplication = current?.isFocused == true && current.type == AccessibilityWindowInfo.TYPE_APPLICATION
+        )
+    }
     internal fun backgroundFeedback(data: JsonObject): JsonObject {
         val said = board?.drainSaid().orEmpty()
         return if (said.isEmpty()) data else JsonObject(data + ("user_said" to JsonArray(said.map(::JsonPrimitive))))
@@ -591,6 +600,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             else if (!untargeted && action !in setOf("observe", "open_app", "open_link", "wait", "intent", "handoff")) requireFresh(arguments, contentSensitive)
             if (action in setOf("tap", "type_text", "submit_input", "swipe", "scroll", "collect") && observedReadOnly)
                 return@withContext DeviceToolResult.error(DeviceSafetyPolicy.READ_ONLY, "protected_surface")
+            val launchOrigin = if (action == "open_app" || action == "open_link") foregroundWindow().packageName else ""
             when (action) {
                 "open_link" -> {
                     val link = SharedCoreRuntime.open(this@MeloAccessibilityService).use { runtime ->
@@ -843,12 +853,9 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             if (launchTarget != null) {
                 var foreground = DeviceForegroundWindow("")
                 val ready = DeviceWindowPolicy.settleLaunch(launchTarget, current = {
-                    checkSession()
-                    val current = readableWindows().firstOrNull()
-                    foreground = DeviceForegroundWindow(current?.root?.packageName?.toString().orEmpty(),
-                        current?.isFocused == true && current.type == AccessibilityWindowInfo.TYPE_SYSTEM)
+                    foreground = foregroundWindow()
                     foreground
-                })
+                }, originPackage = launchOrigin)
                 if (!ready) return@withContext effectFailure(
                     "已请求打开 $launchTarget，但 Accessibility 未提供目标前台窗口；当前窗口为 ${foreground.packageName.ifBlank { "未知" }}。目标可能已经显示，不能据此认定未安装。已停止，不会操作替代窗口。", "foreground_window_unavailable", applied)
             }

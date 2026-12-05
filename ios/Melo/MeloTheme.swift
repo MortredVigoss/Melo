@@ -37,6 +37,12 @@ enum MeloTheme {
     static let panelRadius: CGFloat = 22.0
     static let neuralColors: [Color] = [Color(red: 232 / 255.0, green: 173 / 255.0, blue: 102 / 255.0), Color(red: 203 / 255.0, green: 114 / 255.0, blue: 123 / 255.0), Color(red: 174 / 255.0, green: 136 / 255.0, blue: 199 / 255.0), Color(red: 145 / 255.0, green: 179 / 255.0, blue: 187 / 255.0), Color(red: 206 / 255.0, green: 150 / 255.0, blue: 115 / 255.0)]
     static let success = Color(red: 214 / 255.0, green: 192 / 255.0, blue: 142 / 255.0)
+    static let openingBackground = Color(red: 8 / 255.0, green: 8 / 255.0, blue: 7 / 255.0)
+    static let openingStarPalettes: [[Color]] = [
+        [Color(red: 224 / 255.0, green: 240 / 255.0, blue: 242 / 255.0), Color(red: 141 / 255.0, green: 185 / 255.0, blue: 197 / 255.0), Color(red: 72 / 255.0, green: 120 / 255.0, blue: 135 / 255.0), Color(red: 88 / 255.0, green: 133 / 255.0, blue: 147 / 255.0)],
+        [Color(red: 255 / 255.0, green: 231 / 255.0, blue: 196 / 255.0), Color(red: 216 / 255.0, green: 166 / 255.0, blue: 109 / 255.0), Color(red: 147 / 255.0, green: 85 / 255.0, blue: 49 / 255.0), Color(red: 161 / 255.0, green: 109 / 255.0, blue: 69 / 255.0)],
+        [Color(red: 238 / 255.0, green: 228 / 255.0, blue: 248 / 255.0), Color(red: 178 / 255.0, green: 161 / 255.0, blue: 202 / 255.0), Color(red: 116 / 255.0, green: 96 / 255.0, blue: 141 / 255.0), Color(red: 128 / 255.0, green: 113 / 255.0, blue: 148 / 255.0)],
+    ]
 }
 
 enum MeloType {

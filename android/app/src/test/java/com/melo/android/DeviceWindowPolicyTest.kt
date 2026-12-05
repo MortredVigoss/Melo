@@ -1,7 +1,7 @@
 package com.melo.android
 
 import com.melo.android.device.*
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -29,6 +29,54 @@ class DeviceWindowPolicyTest {
         }, { pauses++ }))
         assertEquals(3, checks); assertEquals(2, pauses)
     }
+    @Test fun slowColdLaunchWaitsThroughTheUnfocusedSystemDecoration() = runBlocking {
+        var elapsed = 0L
+        assertTrue(DeviceWindowPolicy.settleLaunch("com.android.settings", {
+            DeviceForegroundWindow(if (elapsed < 6_000) "com.android.systemui" else "com.android.settings")
+        }, { elapsed += it }, monotonicMillis = { elapsed }))
+        assertEquals(6_000L, elapsed)
+    }
+    @Test fun aFocusedAppMayReceiveItsAccessibleRootAfterItsFirstFrame() = runBlocking {
+        var elapsed = 0L
+        assertTrue(DeviceWindowPolicy.settleLaunch("target", {
+            DeviceForegroundWindow(if (elapsed < 4_500) "" else "target", focusedApplication = true)
+        }, { elapsed += it }, originPackage = "origin", monotonicMillis = { elapsed }))
+        assertEquals(4_500L, elapsed)
+        assertFalse(DeviceWindowPolicy.settleLaunch("target", { DeviceForegroundWindow("", blockingSystem = true) },
+            { fail("A focused system window blocks even when its root is missing") }))
+    }
+    @Test fun aLateAccessibilityReadCannotRestartTheLaunchDeadline() = runBlocking {
+        var elapsed = 0L
+        assertFalse(DeviceWindowPolicy.settleLaunch("target", {
+            elapsed += 10_001
+            DeviceForegroundWindow("target", focusedApplication = true)
+        }, { fail("The read already consumed the deadline") }, monotonicMillis = { elapsed }))
+    }
+    @Test fun launchStopsAtAnotherFocusedAppDuringTheHandoff() = runBlocking {
+        var elapsed = 0L
+        assertFalse(DeviceWindowPolicy.settleLaunch("target", {
+            DeviceForegroundWindow(if (elapsed == 0L) "origin" else "another", focusedApplication = true)
+        }, { elapsed += it }, originPackage = "origin", monotonicMillis = { elapsed }))
+        assertEquals(150L, elapsed)
+    }
+    @Test fun launchDoesNotExtendItsWaitForTheOriginalAppToYieldFocus() = runBlocking {
+        var elapsed = 0L
+        assertFalse(DeviceWindowPolicy.settleLaunch("target", {
+            DeviceForegroundWindow("origin", focusedApplication = true)
+        }, { elapsed += it }, originPackage = "origin", monotonicMillis = { elapsed }))
+        assertEquals(3_000L, elapsed)
+    }
+    @Test fun cancellingWhileNoWindowHasFocusStopsEveryFurtherObservation() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        var reads = 0
+        val job = launch {
+            DeviceWindowPolicy.settleLaunch("target", { reads++; DeviceForegroundWindow("") },
+                { waiting.complete(Unit); awaitCancellation() })
+        }
+        waiting.await()
+        job.cancelAndJoin()
+        assertEquals(1, reads)
+    }
     @Test fun launchWaitDoesNotSkipAFocusedSystemDialog() = runBlocking {
         var checks = 0
         assertFalse(DeviceWindowPolicy.settleLaunch("com.tencent.mm", {
@@ -37,9 +85,10 @@ class DeviceWindowPolicyTest {
         assertEquals(1, checks)
     }
     @Test fun unavailableAppWindowHasABoundedWait() = runBlocking {
-        var checks = 0; var pauses = 0
-        assertFalse(DeviceWindowPolicy.settleLaunch("com.tencent.mm", { checks++; DeviceForegroundWindow("com.samsung.android.sidegesturepad") }, { pauses++ }))
-        assertEquals(20, checks); assertEquals(19, pauses)
+        var elapsed = 0L; var checks = 0; var pauses = 0
+        assertFalse(DeviceWindowPolicy.settleLaunch("com.tencent.mm", { checks++; DeviceForegroundWindow("com.samsung.android.sidegesturepad") },
+            { pauses++; elapsed += it }, monotonicMillis = { elapsed }))
+        assertEquals(10_000L, elapsed); assertEquals(pauses + 1, checks)
     }
     @Test fun focusedAppWithRedactedTreeWinsOverSamsungGestureDecoration() {
         val app = DeviceWindowState(1, focused = true, active = false, layer = 0, rootVisible = false)

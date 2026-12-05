@@ -1,3 +1,4 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -39,7 +40,7 @@ async function fixture(t, respond = () => ({bytes:blue})) {
     res.end(JSON.stringify(result.status ? {error:'fixture failure'} : {model:'fixture-image',data:[{b64_json:result.bytes.toString('base64')}]}));
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
-  t.after(async()=>{await drainPostTurnTasks(home);server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await rm(home,{recursive:true,force:true});});
+  t.after(async()=>{await drainPostTurnTasks(home);server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await removeTraceFixtureHome(home);});
   const baseUrl=`http://127.0.0.1:${server.address().port}/v1`;
   await writeFile(join(home,'config.json'),JSON.stringify({authMode:'local',model:'fixture-vision',baseUrl,apiKey:'fixture',
     imageSettings:{engine:'openai-api',profileId:'fixture',model:'fixture-image'},

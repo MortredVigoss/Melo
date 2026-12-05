@@ -181,6 +181,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
         if (board != null && (board.isPhonePaused() || board.hasPhoneMessage())) return DeviceToolResult(board.backgroundFeedback(buildJsonObject {
             put("ok", false); put("code", "delivery_interrupted"); put("effect_state", "not_started"); put("error", "确认期间任务暂停或收到新消息，未转移；先处理用户的新指示。")
         }))
+        val launchOrigin = board?.foregroundWindow()?.packageName.orEmpty()
         deliveryAttempted = true
         val response = try { peer.request(Bundle().apply { putString("op", "deliver"); putString("owner", owner); putString("screen", before.text("screen_id")) }) }
         catch (cancelled: CancellationException) { throw cancelled }
@@ -191,14 +192,13 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
         try { release() } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { return DeviceToolResult.error("任务可能已在主屏，但后台资源释放未确认，不能宣称交付完成。", "background_delivery_cleanup_failed") }
         if (!allowed()) return DeviceToolResult(JsonObject(DeviceToolResult.error("交付后授权或所属任务改变，未读取主屏。已转移的任务不撤销。", "device_scope_changed").data + ("effect_state" to JsonPrimitive("applied"))))
-        val control = foreground as? MeloAccessibilityService
-        val transferContext = currentCoroutineContext()
-        if (control != null && !DeviceWindowPolicy.settleLaunch(pkg, current = {
-                transferContext.ensureActive()
+        if (board != null && !DeviceWindowPolicy.settleLaunch(pkg, current = {
                 if (!allowed()) return@settleLaunch DeviceForegroundWindow("", blockingSystem = true)
-                DeviceForegroundWindow(runCatching { control.foregroundPackage() }.getOrDefault(""))
-            })) return DeviceToolResult(JsonObject(DeviceToolResult.error("同一任务已转移，但主屏窗口尚未提供可靠观察；未重新打开。", "foreground_delivery_observation_failed").data + ("effect_state" to JsonPrimitive("applied"))))
-        transferContext.ensureActive()
+                try { board.foregroundWindow() }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: IllegalStateException) { DeviceForegroundWindow("", blockingSystem = true) }
+            }, originPackage = launchOrigin)) return DeviceToolResult(JsonObject(DeviceToolResult.error("同一任务已转移，但主屏窗口尚未提供可靠观察；未重新打开。", "foreground_delivery_observation_failed").data + ("effect_state" to JsonPrimitive("applied"))))
+        currentCoroutineContext().ensureActive()
         if (!allowed()) return DeviceToolResult(JsonObject(DeviceToolResult.error("授权已改变，未读取主屏；已发生的转移不撤销。", "device_scope_changed").data + ("effect_state" to JsonPrimitive("applied"))))
         val observed = foreground.execute(buildJsonObject { put("action", "observe") })
         if (!observed.ok || observed.data.text("package_name") != pkg) return DeviceToolResult(JsonObject(

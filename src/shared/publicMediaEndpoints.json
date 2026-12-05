@@ -1,0 +1,18 @@
+{
+  "instagramOrigin": "https://www.instagram.com",
+  "xPublishOrigin": "https://publish.x.com",
+  "twitterOrigin": "https://twitter.com",
+  "duckDuckGoOrigin": "https://html.duckduckgo.com",
+  "bilibiliView": "https://api.bilibili.com/x/web-interface/view",
+  "qqVideoInfo": "https://vv.video.qq.com/getinfo",
+  "weiboStatus": "https://weibo.com/ajax/statuses/show",
+  "kuaishouVideo": "https://www.kuaishou.com/short-video/",
+  "xiaohongshuNote": "https://www.xiaohongshu.com/explore/",
+  "douyinPublicVideo": "https://jingxuan.douyin.com/m/video/",
+  "githubOrigin": "https://github.com",
+  "oEmbed": {
+    "vimeo": "https://vimeo.com/api/oembed.json?url=",
+    "tiktok": "https://www.tiktok.com/oembed?url=",
+    "x": "https://publish.twitter.com/oembed?omit_script=true&url="
+  }
+}

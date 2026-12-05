@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
+import { mkdtempSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -16,8 +17,8 @@ await test('voice turns through the request contract and the execution graph', a
   const home = mkdtempSync(join(tmpdir(), 'melo-voice-turn-'));
   const oldHome = process.env.MELO_HOME;
   process.env.MELO_HOME = home;
-  t.after(() => {
-    rmSync(home, { recursive: true, force: true });
+  t.after(async () => {
+    await removeTraceFixtureHome(home);
     if (oldHome === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = oldHome;
   });
   const get = path => import(pathToFileURL(join(root, path)));

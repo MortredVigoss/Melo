@@ -1,6 +1,7 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, access } from 'node:fs/promises';
+import { mkdtemp, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sendChatMessage } from './sendChatMessage.js';
@@ -17,7 +18,7 @@ const deferred = () => {
 };
 test.after(async () => {
   unregisterPlugin('lifecycle-test');
-  await rm(home, { recursive: true, force: true });
+  await removeTraceFixtureHome(home);
 });
 
 test('concurrent send, bystander append and retry preserve one ordered turn and captured home', async () => {

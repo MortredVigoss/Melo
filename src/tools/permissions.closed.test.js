@@ -18,14 +18,29 @@ async function withHome(fn) {
   try { return await fn(dir); } finally { if (previous === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previous; await rm(dir, { recursive: true, force: true }); }
 }
 const settle = async (turns = 20) => { for (let i = 0; i < turns; i++) await new Promise(resolve => setImmediate(resolve)); };
-const until = async check => { for (let i = 0; i < 400 && !check(); i++) await new Promise(resolve => setImmediate(resolve)); assert.equal(check(), true, 'condition reached'); };
 // Holds back only the two-minute prompt timers so a test can fire them; every other timer is real.
 function holdPromptTimers() {
   const real = globalThis.setTimeout, held = [];
   globalThis.setTimeout = (callback, delay, ...rest) => delay === 120_000 ? (held.push(callback), { unref() { return this; }, ref() { return this; }, hasRef() { return false; } }) : real(callback, delay, ...rest);
   return { held, restore() { globalThis.setTimeout = real; } };
 }
-const recorder = () => { const events = []; return { events, emit: (event, payload) => events.push([event, payload]) }; };
+function recorder() {
+  const events = [];
+  const first = Promise.withResolvers();
+  return {
+    events,
+    emit(event, payload) {
+      events.push([event, payload]);
+      first.resolve();
+    },
+    async waitForPrompt(decision) {
+      await Promise.race([first.promise, decision.then(() => assert.fail('Request ended before issuing a prompt'))]);
+      assert.equal(events.length, 1);
+      assert.equal(events[0][0], 'tool_permission');
+      return events[0][1];
+    },
+  };
+}
 
 test('a tool prompt that is cancelled or times out announces its closure; an answered one does not', async () => {
   await withHome(async () => {
@@ -34,9 +49,7 @@ test('a tool prompt that is cancelled or times out announces its closure; an ans
     const cancelled = recorder(), controller = new AbortController();
     const context = createRequestContext({ chatId: 'chat-a', requestId: 'turn-1', signal: controller.signal });
     const waiting = runWithRequestContext(context, () => perms.requestPermission('bash', { command: 'ls' }, cancelled.emit, controller.signal, 'chat-a'));
-    await until(() => cancelled.events.length === 1);
-    const prompt = cancelled.events[0][1];
-    assert.equal(cancelled.events[0][0], 'tool_permission');
+    const prompt = await cancelled.waitForPrompt(waiting);
     controller.abort();
     await assert.rejects(waiting, /Aborted/);
     assert.deepEqual(cancelled.events[1], ['tool_permission_closed', { requestId: prompt.requestId, reason: 'cancelled' }]);
@@ -48,7 +61,8 @@ test('a tool prompt that is cancelled or times out announces its closure; an ans
       const expired = recorder();
       const turn = createRequestContext({ chatId: 'chat-a', requestId: 'turn-2' });
       const pending = runWithRequestContext(turn, () => perms.requestPermission('bash', { command: 'ls' }, expired.emit, undefined, 'chat-a'));
-      await until(() => expired.events.length === 1 && timers.held.length === 1);
+      await expired.waitForPrompt(pending);
+      assert.equal(timers.held.length, 1);
       timers.held[0]();
       await assert.rejects(pending, /timed out after 120s/);
       assert.deepEqual(expired.events[1], ['tool_permission_closed', { requestId: expired.events[0][1].requestId, reason: 'timeout' }]);
@@ -60,7 +74,7 @@ test('a tool prompt that is cancelled or times out announces its closure; an ans
         const answered = recorder();
         const next = createRequestContext({ chatId: 'chat-a', requestId: 'turn-3-' + granted });
         const decision = runWithRequestContext(next, () => perms.requestPermission('bash', { command: 'ls' }, answered.emit, undefined, 'chat-a'));
-        await until(() => answered.events.length === 1);
+        await answered.waitForPrompt(decision);
         await perms.resolvePermission(answered.events[0][1].requestId, granted, 'once');
         if (granted) await decision; else await assert.rejects(decision, /denied/);
         await settle();
@@ -78,7 +92,8 @@ test('a task-scope card that is cancelled or times out announces its closure', a
       const expired = recorder();
       const turn = createRequestContext({ chatId: 'chat-b', requestId: 'turn-1' });
       const waiting = runWithRequestContext(turn, () => perms.requestTaskScopeApproval({ toolIds: ['clipboard'], task: 'save', label: '执行成员', chatId: 'chat-b', sseEmitter: expired.emit }));
-      await until(() => expired.events.length === 1 && timers.held.length === 1);
+      await expired.waitForPrompt(waiting);
+      assert.equal(timers.held.length, 1);
       timers.held[0]();
       assert.equal((await waiting).decision, 'timeout');
       assert.deepEqual(expired.events[1], ['tool_permission_closed', { requestId: expired.events[0][1].requestId, reason: 'timeout' }]);
@@ -86,7 +101,7 @@ test('a task-scope card that is cancelled or times out announces its closure', a
       const cancelled = recorder(), controller = new AbortController();
       const other = createRequestContext({ chatId: 'chat-b', requestId: 'turn-2', signal: controller.signal });
       const pending = runWithRequestContext(other, () => perms.requestTaskScopeApproval({ toolIds: ['clipboard'], task: 'save', chatId: 'chat-b', sseEmitter: cancelled.emit, signal: controller.signal }));
-      await until(() => cancelled.events.length === 1);
+      await cancelled.waitForPrompt(pending);
       controller.abort();
       assert.equal((await pending).decision, 'cancelled');
       assert.deepEqual(cancelled.events[1], ['tool_permission_closed', { requestId: cancelled.events[0][1].requestId, reason: 'cancelled' }]);
@@ -95,7 +110,7 @@ test('a task-scope card that is cancelled or times out announces its closure', a
       const answered = recorder();
       const third = createRequestContext({ chatId: 'chat-b', requestId: 'turn-3' });
       const decided = runWithRequestContext(third, () => perms.requestTaskScopeApproval({ toolIds: ['clipboard'], task: 'save', chatId: 'chat-b', sseEmitter: answered.emit }));
-      await until(() => answered.events.length === 1);
+      await answered.waitForPrompt(decided);
       await perms.resolvePermission(answered.events[0][1].requestId, false, 'task');
       assert.equal((await decided).decision, 'denied');
       assert.deepEqual(answered.events.map(event => event[0]), ['tool_permission']);
@@ -114,7 +129,8 @@ test('a file-safety prompt that is cancelled or times out announces its closure'
     try {
       const expired = recorder();
       const waiting = gate.requestWrite({ path: join(root, 'elsewhere', 'a.txt'), chatId: 'chat-c', sseEmitter: expired.emit, workspacePath: join(root, 'ws') });
-      await until(() => expired.events.length === 1 && timers.held.length === 1);
+      await expired.waitForPrompt(waiting);
+      assert.equal(timers.held.length, 1);
       assert.equal(expired.events[0][1].kind, 'file_safety');
       timers.held[0]();
       await assert.rejects(waiting, error => error.code === 'FILE_SAFETY_DENIED' && /timed out/.test(error.message));
@@ -122,7 +138,7 @@ test('a file-safety prompt that is cancelled or times out announces its closure'
 
       const cancelled = recorder(), controller = new AbortController();
       const pending = gate.requestWrite({ path: join(root, 'elsewhere', 'b.txt'), chatId: 'chat-c', sseEmitter: cancelled.emit, signal: controller.signal, workspacePath: join(root, 'ws') });
-      await until(() => cancelled.events.length === 1);
+      await cancelled.waitForPrompt(pending);
       controller.abort();
       await assert.rejects(pending, error => error.code === 'FILE_SAFETY_DENIED' && /aborted/i.test(error.message));
       assert.deepEqual(cancelled.events[1], ['tool_permission_closed', { requestId: cancelled.events[0][1].requestId, reason: 'cancelled' }]);
