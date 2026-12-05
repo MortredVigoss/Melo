@@ -54,7 +54,7 @@ test('real browser loads saved API telemetry through Melo routes, reads summarie
     // Layout A: the strip opens the full-screen war room; its numbers open the records behind them.
     await page.getByRole('button', { name: /进入任务空间/ }).click();
     const room = page.locator('#execution-war-room');
-    await room.locator('.war-gl canvas').waitFor();
+    await room.locator('.war-portrait canvas').waitFor();
     assert.match(await room.locator('.war-status [data-war-trace="tokens"]').innerText(), /输入 2,840 token/);
     await page.screenshot({ path: join(proof, 'overview.png') });
     await room.locator('.war-status [data-war-trace="tokens"]').click();
@@ -68,9 +68,9 @@ test('real browser loads saved API telemetry through Melo routes, reads summarie
     await room.locator('.war-regions [data-war-region="compute"]').click();
     const records = room.locator('.execution-reasoning-records');
     await records.waitFor(); assert.match(await records.innerText(), /225/); assert.match(await records.innerText(), /15 \* 15/);
-    const zoom = await room.locator('.war-gl').getAttribute('data-zoom');
+    const width = await room.locator('.war-portrait').evaluate(el => el.clientWidth);
     await records.hover(); await page.mouse.wheel(0, 200);
-    assert.equal(await room.locator('.war-gl').getAttribute('data-zoom'), zoom, 'scrolling a reading list never zooms the space');
+    assert.equal(await room.locator('.war-portrait').evaluate(el => el.clientWidth), width, 'scrolling a reading list never zooms the space');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: join(proof, 'narrow-summary.png') });

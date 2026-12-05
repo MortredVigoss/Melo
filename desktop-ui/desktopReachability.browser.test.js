@@ -120,14 +120,16 @@ test('desktop controls remain reachable through short windows, long content, ove
   assert.equal(await page.locator('.neural-dashboard').evaluate(el=>el.scrollLeft),0,'focus never shifts the entire surface sideways');
   await page.screenshot({path:join(proof,'after-settings.png')});
   await openChat();await page.locator('.atomic-button').click();
-  const room=page.locator('#execution-war-room');await room.locator('.war-gl canvas').waitFor();
+  const room=page.locator('#execution-war-room');await room.locator('.war-portrait canvas').waitFor();
   await visibleHit(room.locator('[data-war-close]'),'task close');
   await room.locator('.war-status [data-war-trace=calls]').click();
   await visibleHit(room.locator('[data-war-back]'),'task detail back');
   await visibleHit(room.locator('.war-trace button').last(),'last of 24 tool records');
   await room.locator('[data-war-back]').click();
-  const zoom=await room.locator('.war-zoom-value').innerText();await room.locator('[data-war-zoom=in]').click();
-  await page.waitForFunction(previous=>document.querySelector('.war-zoom-value').textContent!==previous,zoom);
+  await visibleHit(room.locator('[data-war-region=search]'),'search records');
+  await room.locator('[data-war-region=search]').click();
+  await visibleHit(room.locator('[data-war-back]'),'back from search');
+  await room.locator('[data-war-back]').click();
   await page.screenshot({path:join(proof,'after-task-space.png')});
   await room.locator('[data-war-close]').click();await room.waitFor({state:'hidden'});
   // Real animated and stationary projections both keep the core away from names.

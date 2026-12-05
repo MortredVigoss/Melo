@@ -1,6 +1,111 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "最近步骤": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近步骤"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent steps"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近のステップ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 단계"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasos recientes"
+          }
+        }
+      }
+    },
+    "最终总结": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最终总结"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Final summary"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最終まとめ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최종 요약"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resumen final"
+          }
+        }
+      }
+    },
+    "{count} 条新记录": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{count} 条新记录"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{count} new records"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい記録 {count} 件"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새 기록 {count}개"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{count} registros nuevos"
+          }
+        }
+      }
+    },
     "费用未知": {
       "extractionState": "manual",
       "localizations": {
@@ -78786,37 +78891,37 @@
         }
       }
     },
-    "三维画面暂不可用，执行记录仍可查看。": {
+    "任务面板暂时无法显示，可在下方查看执行记录。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "三维画面暂不可用，执行记录仍可查看。"
+            "value": "任务面板暂时无法显示，可在下方查看执行记录。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The 3D view is unavailable; execution records remain accessible."
+            "value": "The task panel could not load. Execution records are available below."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "3D 表示は利用できませんが、実行記録は確認できます。"
+            "value": "タスクパネルを表示できません。実行記録は以下で確認できます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "3D 화면은 사용할 수 없지만 실행 기록은 볼 수 있습니다."
+            "value": "작업 패널을 표시할 수 없습니다. 아래에서 실행 기록을 확인하세요."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La vista 3D no está disponible; puedes consultar los registros de ejecución."
+            "value": "No se pudo cargar el panel. Puedes consultar los registros a continuación."
           }
         }
       }

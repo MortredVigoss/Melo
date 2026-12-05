@@ -65,7 +65,7 @@ struct ExecutionWorkspace: View {
                 if renderFailed {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            Text("三维画面暂不可用，执行记录仍可查看。").foregroundStyle(.secondary)
+                            Text("任务面板暂时无法显示，可在下方查看执行记录。").foregroundStyle(.secondary)
                             Button("重新加载场景") { renderFailed = false; loading = true; generation += 1 }.buttonStyle(.bordered)
                             if records.isEmpty { Text("当前对话还没有任务记录。").foregroundStyle(.secondary) }
                             ForEach(records.reversed()) { record in
@@ -79,7 +79,7 @@ struct ExecutionWorkspace: View {
                         }.padding()
                     }
                 } else {
-                    ExecutionWebView(chatID: chatID, runID: runID, records: records, views: store.preferences.executionViews ?? [:], saveView: { id, value in
+                    ExecutionWebView(chatID: chatID, runID: runID, records: records, messages: store.chats.first { $0.id == chatID }?.messages ?? [], views: store.preferences.executionViews ?? [:], saveView: { id, value in
                         guard records.contains(where: { $0.runId == id }) else { return }
                         store.updatePreferences { if $0.executionViews == nil { $0.executionViews = [:] }; $0.executionViews?[id] = value }
                     }, still: reduceMotion || phase != .active, open: { sourcePage = SourcePage(url: $0) }, speechSettings: { showSpeechSettings = true }, loaded: { loading = false }, failure: { loading = false; renderFailed = true }, close: { dismiss() }, interacted: onInteract).id(generation)
@@ -107,6 +107,7 @@ struct ExecutionWebView: UIViewRepresentable {
     let chatID: String
     let runID: String?
     let records: [ExecutionRecord]
+    let messages: [ChatMessage]
     let views: [String: ExecutionViewPreference]
     let saveView: (String, ExecutionViewPreference) -> Void
     let still: Bool
@@ -140,7 +141,10 @@ struct ExecutionWebView: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {
         let encoder = JSONEncoder()
         guard let data = try? encoder.encode(records), let array = try? JSONSerialization.jsonObject(with: data) else { return }
-        var value: [String: Any] = ["interfaceLanguage": InterfaceLanguage.resolve(interfaceLanguage).rawValue, "chat": ["id": chatID, "messages": []], "scenes": array, "runId": runID as Any? ?? NSNull(), "still": still]
+        let linked = Set(records.compactMap(\.messageId))
+        let replies = messages.filter { $0.role == "assistant" && linked.contains($0.id) }
+            .map { ["id": $0.id, "role": $0.role, "content": $0.content] }
+        var value: [String: Any] = ["interfaceLanguage": InterfaceLanguage.resolve(interfaceLanguage).rawValue, "chat": ["id": chatID, "messages": replies], "scenes": array, "runId": runID as Any? ?? NSNull(), "still": still]
         if let viewData = try? encoder.encode(views), let saved = try? JSONSerialization.jsonObject(with: viewData) { value["views"] = saved }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-melo-preview-execution") { value["preview"] = ProcessInfo.processInfo.arguments.contains("-melo-preview-sources") ? "sources" : "overview" }

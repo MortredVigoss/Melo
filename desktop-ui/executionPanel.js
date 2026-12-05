@@ -16,6 +16,7 @@ const historyCursors = new Map();
 const attemptedVisibleScenes = new Set(), observedMessages = new WeakMap();
 let replayObserver;
 // The inspector opens on a user action. Scene updates only update the chat strip.
+const answersById = new Map(), answersByRun = new Map();
 let host, warRoom = null, currentChat = null, currentRun = null, opened = false, focus = null, more = false;
 let autoRun = null, pendingHandoff = null, loadedChat = null, lastPoll = 0, refreshChat = () => {}, uiStill = false;
 let selectionBusy = false, selectionError = '', slot = 0, renderNote = '';
@@ -207,7 +208,7 @@ function paint() {
   const history = [...scenes.values()].filter(s => s.chatId === currentChat).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (host?.isConnected) {
     host.hidden = !scene; host.classList.add('is-collapsed');
-    const header = ui`<strong>NEURAL / 任务空间</strong><span class="execution-status" role="status" aria-live="polite">${escapeHtml(headerStatus(scene))}</span>
+    const header = ui`<strong>任务空间</strong><span class="execution-status" role="status" aria-live="polite">${escapeHtml(headerStatus(scene))}</span>
     ${history.length > 1 ? ui`<select aria-label="选择历史任务" data-execution-history>${history.map(s => ui`<option value="${escapeHtml(s.runId)}" ${s.runId === currentRun ? 'selected' : ''}>${escapeHtml(s.query.slice(0, 24) || t("任务"))}</option>`).join('')}</select>` : ''}
     ${historyCursors.get(currentChat) ? ui`<button data-execution-action="older-scenes">更早的任务</button>` : ''}
     <button class="execution-voice" data-action="toggle-tts-autoplay" title="朗读设置">朗读设置</button>
@@ -215,7 +216,9 @@ function paint() {
     const element = host.querySelector('.execution-panel-header'); if (element && element.dataset.html !== header) { element.innerHTML = header; element.dataset.html = header; }
     updateButtons(); paintTiming(); applyButtonStyles(host);
   }
-  if (opened) warRoom?.render(scene, { leadName, still: uiStill, older: !!historyCursors.get(currentChat),
+  const linked = answersById.get(scene?.messageId);
+  const answer = linked && (!linked.metadata?.runId || linked.metadata.runId === scene?.runId) ? linked : answersByRun.get(scene?.runId);
+  if (opened) warRoom?.render(scene, { answer: answer?.content, leadName, still: uiStill, older: !!historyCursors.get(currentChat),
     history: history.map(s => ({ runId: s.runId, label: s.query.slice(0, 24) || t('任务') })),
     note: (selectionError || scene?.persistenceError || scene?.observationNote || renderNote || (sceneFinished(scene) ? t('执行已停止 · 回看记录') : scene ? t('只展示已记录的执行 · 不代表模型内部思维') : t('准备就绪 · 尚未搜索、计算或调用工具'))) + imageDeficit(scene) });
 }
@@ -273,6 +276,12 @@ async function loadScenes(chatId, { runId, before } = {}) {
 }
 export function syncExecutionPanel({ chat, still = false, onImageRetry = null, onSelectionChanged = () => {}, leadName: lead = '', hostManaged: managed = false } = {}) {
   imageRetryHandler = onImageRetry; leadName = String(lead || '').slice(0, 40); hostManaged = !!managed;
+  answersById.clear(); answersByRun.clear();
+  for (const message of chat?.messages || []) {
+    if (message.role !== 'assistant' || typeof message.content !== 'string') continue;
+    if (message.id) answersById.set(message.id, message);
+    if (message.metadata?.runId) answersByRun.set(message.metadata.runId, message);
+  }
   refreshChat = onSelectionChanged; uiStill = still;
   const next = document.querySelector('#execution-panel');
   if (next !== host) {

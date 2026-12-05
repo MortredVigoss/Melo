@@ -10,19 +10,18 @@ import { updateNeuralWorkspace } from './neuralDom.js';
 import { createExecutionScene, applyExecutionEvent, finishExecutionScene } from '../src/shared/executionScene.js';
 // The panel and the war room import browser paths; point them at the source files.
 const fileUrl = path => JSON.stringify(new URL(path, import.meta.url).href);
-// `renderer` stands in for the WebGL scene (jsdom has none, so without it the
-// war room runs in its no-3D fallback and never schedules animations).
-async function warRoomModule(renderer = null) {
+// Resolve production browser imports against this isolated test document.
+async function warRoomModule() {
   let code = (await readFile(new URL('./warRoom.js', import.meta.url), 'utf8'))
     .replace("'./i18n.js'", fileUrl('./i18n.js'))
+    .replace("'./taskSpaceOrbit.js'", fileUrl('./taskSpaceOrbit.js'))
     .replace("'./executionText.js'", fileUrl('./executionText.js'))
     .replace("'/shared/executionScene.js'", fileUrl('../src/shared/executionScene.js'))
     .replace("'/shared/executionBoard.js'", fileUrl('../src/shared/executionBoard.js'))
     .replace("'/shared/warRoom.js'", fileUrl('../src/shared/warRoom.js'));
-  if (renderer) code = code.replace("import('./warRoomScene3D.js')", `import(${JSON.stringify(renderer)})`);
   return `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
 }
-async function loadPanel({ renderer = null } = {}) {
+async function loadPanel() {
   const source = (await readFile(new URL('./executionPanel.js', import.meta.url), 'utf8'))
     .replace("'./buttonStyles.js'", fileUrl('./buttonStyles.js'))
     .replaceAll("'./i18n.js'", fileUrl('./i18n.js'))
@@ -31,7 +30,7 @@ async function loadPanel({ renderer = null } = {}) {
     .replace("'./executionDetails.js'", fileUrl('./executionDetails.js'))
     .replace("'/shared/executionBoard.js'", fileUrl('../src/shared/executionBoard.js'))
     .replace("'/shared/warRoom.js'", fileUrl('../src/shared/warRoom.js'))
-    .replace("'./warRoom.js'", JSON.stringify(await warRoomModule(renderer)));
+    .replace("'./warRoom.js'", JSON.stringify(await warRoomModule()));
   // A fresh module per test: the panel keeps module state (its war room) per document.
   return import(`data:text/javascript;base64,${Buffer.from(`${source}\n// load ${++loads}`).toString('base64')}`);
 }
@@ -360,14 +359,7 @@ test('the gate, rail and log say how the run actually ended, and counts past the
   }
 });
 
-// A stand-in for the WebGL scene: the calls the war room makes, nothing drawn.
-const fakeRenderer = `data:text/javascript;base64,${Buffer.from(`export function createWarRoomScene(host, callbacks) {
-  const view = { mode: 'global', region: null, zoom: 1 }, record = globalThis.__fakeRenderer = { callbacks, updates: 0, disposed: false };
-  return { get view() { return view; }, setStill() {}, setOpen() {}, update() { record.updates++; }, focusRegion(id) { view.region = id; }, setView(mode) { view.mode = mode; view.region = null; },
-    zoomBy() {}, rotateBy() {}, corePoint: () => ({ x: 400, y: 200, visible: true }), clawPoint: () => null, dispose() { record.disposed = true; } };
-}`).toString('base64')}`;
-
-test('candidate flights belong to their run and showing; coverage counts candidates in play; an older iPhone dispatch shows its task', async t => {
+test('candidate evidence appears immediately and stays with its run; coverage counts candidates in play; an older iPhone dispatch shows its task', async t => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost' });
   const originals = new Map();
   const install = (key, value) => { originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); };
@@ -377,7 +369,7 @@ test('candidate flights belong to their run and showing; coverage counts candida
   install('setTimeout', (fn, delay) => { timers.push({ fn, delay }); return timers.length; }); install('clearTimeout', id => { if (timers[id - 1]) timers[id - 1].cleared = true; });
   install('fetch', async () => ({ ok: true, json: async () => ({ scenes: [] }) }));
   t.after(() => { dom.window.close(); for (const [key, descriptor] of originals) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; } });
-  const panel = await loadPanel({ renderer: fakeRenderer });
+  const panel = await loadPanel();
   updateNeuralWorkspace(document.querySelector('#app'), `<div>${panel.renderExecutionPanel()}</div>`);
   panel.syncExecutionPanel({ chat: { id: 'chat', messages: [] } });
   await new Promise(resolve => setImmediate(resolve));
@@ -400,11 +392,11 @@ test('candidate flights belong to their run and showing; coverage counts candida
   document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
   assert.equal(room.hidden, false); assert.equal(room.dataset.run, 'run-a');
   admit(a, [row('a0', 'eligible', both), row('a1', 'eligible', both)]); panel.receiveExecutionScene(structuredClone(a));
-  assert.ok(timers.some(x => !x.cleared && x.delay >= 450), 'a flight for run A is waiting');
+  assert.ok(room.querySelector('[data-row-key="cand:a1"]'));
   panel.receiveExecutionScene(structuredClone(live('run-b', [row('b0', 'eligible', both)]))); await settle();
   assert.equal(room.dataset.run, 'run-b');
   fire();
-  assert.equal(document.querySelectorAll('.war-chip').length, 0, 'run A\'s candidate never flies into run B');
+  assert.equal(room.querySelector('[data-row-key="cand:a1"]'), null);
   // Closed while a flight waited, then reopened: the row was shown at closing; nothing flies afterwards.
   const c = live('run-c', [row('c0', 'eligible', both)]);
   panel.receiveExecutionScene(structuredClone(c)); await settle();
@@ -413,7 +405,7 @@ test('candidate flights belong to their run and showing; coverage counts candida
   document.querySelector('#execution-panel [data-execution-action="toggle"]').click(); assert.equal(room.hidden, false);
   fire();
   assert.equal(document.querySelectorAll('.war-chip').length, 0, 'no stale flight after reopening');
-  assert.equal(room.querySelector('[data-row-key="cand:c1"]')?.dataset.pending, 'false', 'the admitted row is shown');
+  assert.ok(room.querySelector('[data-row-key="cand:c1"]'), 'the admitted row is shown');
 
   // Coverage over candidates in play: a pending candidate without a place keeps 地点 below 100%.
   const d = live('run-d', [row('q', 'eligible', both), row('p', 'pending', { name: 'verified', place: 'missing' }), row('x', 'excluded', both)]);
@@ -429,7 +421,7 @@ test('candidate flights belong to their run and showing; coverage counts candida
   assert.match(room.querySelector('[data-cell="detail"]').textContent, /已核实 1 \/ 2/);
 });
 
-test('without a renderer a board run still opens every region; stopping motion shows waiting rows at once and nothing flies later', async t => {
+test('without Canvas a board run opens every region and source; still mode receives new records', async t => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost' });
   const originals = new Map();
   const install = (key, value) => { originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); };
@@ -464,54 +456,21 @@ test('without a renderer a board run still opens every region; stopping motion s
     const room = document.querySelector('#execution-war-room');
     document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
     await settle();
-    assert.equal(room.hidden, false); assert.ok(room.classList.contains('is-fallback'), 'the renderer could not start');
+    assert.equal(room.hidden, false); assert.equal(room.querySelector('.war-portrait').dataset.mode, 'portrait');
     assert.equal(room.querySelector('.war-band').dataset.mode, 'board');
-    const entries = [...room.querySelectorAll('.war-gl [data-war-region]')].map(el => el.dataset.warRegion);
+    const entries = [...room.querySelectorAll('[data-cell="regions"] [data-war-region]')].map(el => el.dataset.warRegion);
     assert.deepEqual(entries.slice().sort(), ['compute', 'create', 'files', 'search', 'tools'], 'five region entries on the stage');
-    room.querySelector('.war-gl [data-war-region="search"]').click();
+    room.querySelector('[data-cell="regions"] [data-war-region="search"]').click();
     assert.match(room.querySelector('[data-cell="detail"]').textContent, /Twilight Sessions|whatson\.example/, 'the region details (its sources) open without WebGL');
     room.querySelector('[data-war-back]').click();
-    room.remove(); document.querySelector('#app').innerHTML = '';
-  }
-  // 2. With a renderer: stopping motion while a flight waits shows the row at once; nothing flies later.
-  {
-    const panel = await loadPanel({ renderer: fakeRenderer });
-    updateNeuralWorkspace(document.querySelector('#app'), `<div>${panel.renderExecutionPanel()}</div>`);
-    panel.syncExecutionPanel({ chat: { id: 'chat2', messages: [] } });
-    await new Promise(resolve => setImmediate(resolve));
-    const a = live('motion-a', [row('a0')]); a.chatId = 'chat2';
-    panel.receiveExecutionScene(structuredClone(a)); await settle();
-    document.querySelector('#execution-panel [data-execution-action="toggle"]').click();
-    await settle();
-    admit(a, [row('a0'), row('a1')]); panel.receiveExecutionScene(structuredClone(a));
-    assert.equal(document.querySelector('[data-row-key="cand:a1"]')?.dataset.pending, 'true', 'the admitted row waits for its flight');
-    reducedNow = true; for (const fn of motion) fn();
-    assert.equal(document.querySelector('[data-row-key="cand:a1"]')?.dataset.pending, 'false', 'reduced motion: shown at once');
-    fire(); assert.equal(document.querySelectorAll('.war-chip').length, 0, 'and it never flies afterwards');
-    reducedNow = false;
-    // The app's own "still" setting does the same.
-    const b = live('motion-b', [row('b0')]); b.chatId = 'chat2';
-    panel.receiveExecutionScene(structuredClone(b)); await settle();
-    admit(b, [row('b0'), row('b1')]); panel.receiveExecutionScene(structuredClone(b));
-    assert.equal(document.querySelector('[data-row-key="cand:b1"]')?.dataset.pending, 'true');
-    panel.syncExecutionPanel({ chat: { id: 'chat2', messages: [] }, still: true });
-    assert.equal(document.querySelector('[data-row-key="cand:b1"]')?.dataset.pending, 'false', 'still: shown at once');
-    fire(); assert.equal(document.querySelectorAll('.war-chip').length, 0);
-    // The renderer loses its context: it is released, the stage lists the regions,
-    // and later updates never reach it again.
-    const renderer = globalThis.__fakeRenderer;
-    renderer.callbacks.onFailure();
-    assert.equal(renderer.disposed, true, 'released');
-    assert.ok(document.querySelector('#execution-war-room').classList.contains('is-fallback'));
-    assert.equal(document.querySelectorAll('.war-gl [data-war-region]').length, 5);
-    const updates = renderer.updates;
-    const c = live('motion-c', [row('c0')]); c.chatId = 'chat2';
-    panel.receiveExecutionScene(structuredClone(c)); await settle();
-    assert.equal(renderer.updates, updates, 'no update reaches a released renderer');
+    panel.syncExecutionPanel({chat:{id:'chat',messages:[]},still:true});
+    assert.equal(room.querySelector('.war-portrait').dataset.playing,'false');
+    admit(scene, [row('e0'),row('e1')]); panel.receiveExecutionScene(structuredClone(scene));
+    assert.ok(room.querySelector('[data-row-key="cand:e1"]'));
   }
 });
 
-test('a tap on empty space leaves the detail; the lead\'s finished call rises from the core, a member\'s waits for its spider', async t => {
+test('latest steps, chronological records and the bound answer advance independently', async t => {
   const dom = new JSDOM('<div id="app"></div>', { url: 'http://localhost' });
   const originals = new Map();
   const install = (key, value) => { originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); };
@@ -521,7 +480,7 @@ test('a tap on empty space leaves the detail; the lead\'s finished call rises fr
   install('setTimeout', (fn, delay) => { timers.push({ fn, delay }); return timers.length; }); install('clearTimeout', id => { if (timers[id - 1]) timers[id - 1].cleared = true; });
   install('fetch', async () => ({ ok: true, json: async () => ({ scenes: [] }) }));
   t.after(() => { dom.window.close(); for (const [key, descriptor] of originals) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; } });
-  const panel = await loadPanel({ renderer: fakeRenderer });
+  const panel = await loadPanel();
   updateNeuralWorkspace(document.querySelector('#app'), `<div>${panel.renderExecutionPanel()}</div>`);
   panel.syncExecutionPanel({ chat: { id: 'chat', messages: [] } });
   await new Promise(resolve => setImmediate(resolve));
@@ -540,19 +499,31 @@ test('a tap on empty space leaves the detail; the lead\'s finished call rises fr
   applyExecutionEvent(scene, { kind: 'operation', id: 'web:job-1:call_a', status: 'completed', resultSummary: '已读取网页' });
   applyExecutionEvent(scene, { kind: 'operation', id: 'lead-calc', status: 'completed', result: '4' });
   panel.receiveExecutionScene(structuredClone(scene));
-  assert.equal(room.querySelector('[data-row-key="op:web:job-1:call_a"]')?.dataset.pending, 'true', 'the member\'s row waits for its spider');
-  assert.equal(room.querySelector('[data-row-key="op:lead-calc"]')?.dataset.pending, 'true', 'the lead\'s row waits for its rise');
-  const early = timers.filter(x => !x.cleared && x.delay < 450);
-  assert.ok(early.length, "the lead flight is scheduled before the member returns");
-  for (const timer of early) { timer.cleared = true; timer.fn(); }
-  const chips = [...document.querySelectorAll('.war-chip')].map(el => el.textContent);
-  assert.equal(chips.length, 1); assert.match(chips[0], /2 \+ 2/);
-  // A tap on empty space leaves whatever detail is open.
+  assert.equal(room.querySelector('[data-row-key="op:web:job-1:call_a"]').dataset.status, 'completed');
+  assert.equal(room.querySelector('[data-row-key="op:lead-calc"]').dataset.status, 'completed');
+  assert.equal(room.querySelectorAll('.war-recent button').length, 3);
   room.querySelector('[data-war-trace="calls"]').click();
   assert.ok(room.querySelector('[data-cell="detail"]'));
-  globalThis.__fakeRenderer.callbacks.onEmptyTap();
-  assert.equal(room.querySelector('[data-cell="detail"]'), null, 'back to the board');
-  assert.notEqual(room.querySelector('.war-band').dataset.mode, 'detail');
+  room.querySelector('[data-war-back]').click();
+  assert.equal(room.querySelector('[data-cell="detail"]'), null);
+  panel.syncExecutionPanel({chat: {id:'chat',messages:[
+    {id:'a', role:'assistant',content:'<b>4</b>'},
+    {id:'b', role:'assistant',content:'from a different run'}]}});
+  applyExecutionEvent(scene, {kind:'pipeline',id:'reply:render',name:'本机聊天渲染',status:'completed',at:'2027-01-01T12:00:00Z'});
+  finishExecutionScene(scene, {status:'completed',message:{id:'a'}});
+  panel.receiveExecutionScene(structuredClone(scene));
+  assert.equal(room.querySelector('.war-result').hidden,false);
+  assert.equal(room.querySelector('.war-answer').textContent,'<b>4</b>');
+  assert.equal(room.querySelector('.war-answer b'),null);
+  panel.syncExecutionPanel({chat: {id:'chat',messages:[
+    {id:'a',role:'assistant',content:'wrong run',metadata:{runId:'other'}},
+    {id:'replacement',role:'assistant',content:'same run',metadata:{runId:scene.runId}}]}});
+  assert.equal(room.querySelector('.war-answer').textContent,'same run');
+  panel.syncExecutionPanel({chat: {id:'chat',messages:[{id:'a',role:'assistant',content:'wrong run',metadata:{runId:'other'}}]}});
+  assert.doesNotMatch(room.querySelector('.war-answer').textContent,/wrong run/);
+  assert.equal(room.querySelector('.war-log li:last-child').dataset.verb,'deliver');
+  assert.equal(room.querySelector('.war-recent [data-war-record="reply:render"], .war-log [data-war-record="reply:render"]'),null);
+  assert.equal(room.querySelector('.war-portrait').dataset.playing,'false');
 });
 
 // Agent audit 2026-11-10: the task space printed what the record holds: the
@@ -605,7 +576,7 @@ test('the task space names stages, reasons, refused calls and member hand-offs i
   // The records of the compute region: stages by their names and outputs in Chinese.
   // (No WebGL here: once the renderer has failed to load, the stage lists the five regions itself.)
   for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
-  room.querySelector('.war-fallback [data-war-trace="region:compute"]').click();
+  room.querySelector('[data-cell="regions"] [data-war-trace="region:compute"]').click();
   const stages = [...room.querySelectorAll('.war-trace li')].map(li => `${li.querySelector('b').textContent}｜${li.querySelector('em').textContent}`);
   assert.equal(stages.includes('执行已停止｜工具连续几轮失败'), true, stages.join(' / '));
   assert.equal(stages.includes('整理已确认的内容｜已按上限整理并交付'), true, stages.join(' / '));

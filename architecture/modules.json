@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 689,
-      "edges": 2278,
+      "modules": 690,
+      "edges": 2279,
       "roots": [
         "src",
         "desktop-ui",
@@ -3735,7 +3735,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 40,
+        "desktop-ui": 41,
         "src": 2
       },
       "entryModules": [
@@ -3944,6 +3944,7 @@
         "desktop-ui/sharedApi.js",
         "desktop-ui/styles.css",
         "desktop-ui/surfaceUnify.css",
+        "desktop-ui/taskSpaceOrbit.js",
         "desktop-ui/tokens.css",
         "desktop-ui/translations.js",
         "desktop-ui/undoToast.js",
@@ -5620,15 +5621,12 @@
         "desktop-ui/neuralSatellite.js",
         "desktop-ui/neuralScene.js",
         "desktop-ui/neuralScene3D.js",
+        "desktop-ui/task-space-melo.webp",
+        "desktop-ui/taskSpaceOrbit.js",
         "desktop-ui/tokens.css",
         "desktop-ui/translations.js",
         "desktop-ui/warRoom.css",
         "desktop-ui/warRoom.js",
-        "desktop-ui/warRoomCluster.js",
-        "desktop-ui/warRoomLayout.js",
-        "desktop-ui/warRoomParticles.js",
-        "desktop-ui/warRoomScene3D.js",
-        "desktop-ui/warRoomSpider.js",
         "ios/Melo/MeloTheme.swift",
         "ios/SceneSource/mobile.css",
         "ios/SceneSource/mobile.js",

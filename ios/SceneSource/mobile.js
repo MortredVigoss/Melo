@@ -1,6 +1,5 @@
 import { setLanguage } from './desktop-ui/i18n.js';
 import { renderExecutionPanel, syncExecutionPanel, receiveExecutionScene } from './desktop-ui/executionPanel.js';
-import './desktop-ui/warRoomScene3D.js';
 let previewStarted=false;
 let snapshot = { chat: {id: '', messages: []}, scenes: [] };
 const loadedSceneIDs = new Set();
@@ -38,13 +37,11 @@ const bridge = payload => window.__meloPost ? window.__meloPost(payload) : windo
 let renderAcknowledged=false;
 function acknowledgeRender(attempt=0) {
   if(renderAcknowledged) return;
-  // The war room is this screen: rendered once its stage has a size and the
-  // canvas drew a frame (or the 3D renderer fell back to the records).
-  const room=document.querySelector('#execution-war-room'), stage=room?.querySelector('.war-stage');
-  const frames=room?.querySelector('.war-gl')?.dataset.frames, fallback=room?.classList.contains('is-fallback');
-  if(room && !room.hidden && stage?.clientHeight>0 && (Number(frames)>0 || fallback)) {
+  const room=document.querySelector('#execution-war-room'), card=room?.querySelector('.war-portrait');
+  const frames=card?.dataset.frames, fallback=card?.dataset.mode==='portrait';
+  if(room && !room.hidden && card?.clientHeight>0 && (Number(frames)>0 || fallback)) {
     renderAcknowledged=true;
-    bridge({type:'rendered',frames:frames||'0',fallback,modules:document.querySelectorAll('.war-caption.is-region').length});
+    bridge({type:'rendered',frames:frames||'0',fallback,modules:room.querySelectorAll('[data-war-region]').length});
   } else if(attempt<40) setTimeout(()=>acknowledgeRender(attempt+1),200);
 }
 let restoring=false;
@@ -81,7 +78,13 @@ window.meloReceive = value => {
   if (value.preview && !previewStarted) {
     previewStarted=true;
     if(value.preview==='sources') setTimeout(()=>document.querySelector('[data-war-region="search"]')?.click(),500);
-    setTimeout(()=>bridge({type:'testReport',fallback:!!document.querySelector('#execution-war-room')?.classList.contains('is-fallback'),modules:document.querySelectorAll('.war-caption.is-region').length,sources:document.querySelectorAll('.execution-source').length,frames:document.querySelector('.execution-webgl')?.dataset.frames,mode:document.querySelector('.execution-webgl')?.dataset.mode}),1800);
+    setTimeout(()=>{
+      const card = document.querySelector('.war-portrait');
+      bridge({type:'testReport', fallback:card?.dataset.mode==='portrait', modules:document.querySelectorAll('[data-war-region]').length,
+        sources:document.querySelectorAll('.execution-source').length, frames:card?.dataset.frames, mode:card?.dataset.mode,
+        portraitLoaded:!!card?.querySelector('img')?.naturalWidth, recent:document.querySelectorAll('.war-recent button').length,
+        logRows:document.querySelectorAll('.war-log li').length, answerLength:document.querySelector('.war-answer')?.textContent.length});
+    },1800);
   }
 };
 document.addEventListener('click', event => {
@@ -95,8 +98,7 @@ document.addEventListener('click', event => {
 }, true);
 // 回到对话 belongs to the app: the native screen closes, the war room stays
 // ready for the next presentation. The first touch tells the app the user is
-// using it, so it is not closed for them when the run ends. Rotation and
-// pinch are the war room canvas's own pointer gestures.
+// using it, so it is not closed for them when the run ends.
 let interacted=false;
 document.addEventListener('click', event => {
   if(!event.target.closest('[data-war-close]')) return;

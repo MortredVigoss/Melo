@@ -1,9 +1,4 @@
-// Plan C (2026-11-05), layout A (2026-11-06): the full-screen war room in a
-// real browser against a real Melo server. Every figure on the band is
-// compared with the value the shared ledger computed for the same fixture,
-// every number opens exactly the records it counts, the war room opens on
-// a user click, spiders hand finished calls to their rows, and the
-// space rotates and zooms by drag, wheel, pinch, keys and buttons.
+// Exercise the production task workspace against persisted receipts and live updates.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
@@ -17,7 +12,6 @@ import { createExecutionRecorder } from '../src/services/chat/executionScenes.js
 import { createExecutionScene, applyExecutionEvent, finishExecutionScene } from '../src/shared/executionScene.js';
 import { updateTaskEvaluation, taskEvaluationSnapshot } from '../shared/agent/taskEvaluation.js';
 import { deliveryGate } from '../src/shared/warRoom.js';
-import { stageMargin } from './warRoomLayout.js';
 
 const goal = 'Find weekend music or outdoor events in Melbourne for two people';
 const observations = [
@@ -50,9 +44,9 @@ function events(upTo = Infinity) {
   ].slice(0, upTo);
 }
 
-test('war room shows only recorded facts, traces every number, opens on click, rotates and zooms without misclicks and fits a phone', { timeout: 120000 }, async () => {
+test('war room shows only recorded facts, traces every number, opens on click, animates only live tasks and fits a phone', { timeout: 120000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'melo-task-space-'));
-  const proof = resolve('.tmp/task-space-board-20261105');
+  const proof = resolve('.tmp/task-space-orbit');
   await mkdir(proof, { recursive: true });
   const recorder = createExecutionRecorder({ home, runId: 'board-run', chatId: 'board-chat' }, goal);
   recorder.scene.startedAt = at(0);
@@ -111,43 +105,43 @@ test('war room shows only recorded facts, traces every number, opens on click, r
       const chat = new URL(location.href).searchParams.get('chat');
       document.querySelector('#fixture').innerHTML = panel.renderExecutionPanel();
       const ids = { 'plain-chat': ['plain-answer', 'plain-run'], 'weather-chat': ['weather-answer', 'weather-run'], 'checked-chat': ['checked-answer', 'checked-run'] }[chat] || ['answer', 'board-run'];
-      panel.syncExecutionPanel({ chat: { id: chat, messages: [{ id: ids[0], role: 'assistant', content: 'x', metadata: { runId: ids[1] } }] }, leadName: 'Fixture Lead' });
+      panel.syncExecutionPanel({ chat: { id: chat, messages: [{ id: ids[0], role: 'assistant', content: chat === 'board-chat' ? '已核实两项活动，详情见来源。' : '回复', metadata: { runId: ids[1] } }] }, leadName: 'Fixture Lead' });
       window.fixtureReady = true;
     </script></body></html>` }));
     const open = async chat => {
       await page.goto(`${base}/task-space-fixture?chat=${chat}`); await page.waitForFunction(() => window.fixtureReady);
       const toggle = page.locator('#execution-panel [data-execution-action="toggle"]'); await toggle.waitFor();
       if (await page.locator('#execution-war-room').evaluate(el => el.hidden)) await toggle.click();
-      await page.locator('#execution-war-room .war-gl canvas').waitFor();
+      await page.locator('#execution-war-room .war-portrait canvas').waitFor();
     };
-    const room = page.locator('#execution-war-room'), gl = room.locator('.war-gl'), band = room.locator('.war-band'), detail = room.locator('[data-cell="detail"]');
+    const room = page.locator('#execution-war-room'), art = room.locator('.war-portrait'), band = room.locator('.war-band'), detail = room.locator('[data-cell="detail"]');
     const count = async () => Number((await detail.locator('.war-count').innerText()).match(/\d+/)[0]);
     const back = () => detail.locator('[data-war-back]').click();
-    // The global view's promise: every region's outline on the stage, its labels' room kept.
-    const framed = async label => {
-      const value = await page.waitForFunction(() => { const el = document.querySelector('#execution-war-room .war-gl'), b = el?.dataset.bounds?.split(',').map(Number); return b && b[4] === el.clientWidth && b[5] === el.clientHeight && el.dataset.bounds; }).then(handle => handle.jsonValue());
-      const [x0, y0, x1, y1, width, height] = value.split(',').map(Number), margin = stageMargin(width, height);
-      assert.ok(x0 >= margin.x - 3 && x1 <= width - margin.x + 3 && y0 >= margin.y - 3 && y1 <= height - margin.y + 3, `${label}: outlines span ${x0},${y0} – ${x1},${y1} on a ${width}×${height} stage`);
+    const framed = async () => {
+      await page.waitForFunction(() => document.querySelector('.war-portrait.drawn img')?.naturalWidth > 0);
+      const card = await art.boundingBox(), steps = await room.locator('.war-actions').boundingBox();
+      assert.ok(card.width >= 100 && card.height > card.width && card.x + card.width <= steps.x + 1);
+      assert.equal(await art.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 0, 0)');
+      assert.equal(await page.evaluate(() => document.querySelector('.war-content').scrollWidth > innerWidth), false);
     };
-    await open('board-chat');
-    await framed('the opening frame');
+    await open('board-chat'); await framed();
     await band.locator('[data-cell="gate"] .war-gate').waitFor();
     // Rail: only phases that happened, delivery last.
     assert.deepEqual(await room.locator('.war-rail li').evaluateAll(rows => rows.map(row => row.dataset.phase)), ['contract', 'evaluate', 'dispatch', 'review', 'deliver']);
     // Band figures equal the shared ledger's own numbers.
     const last = snapshots.at(-1), qualified = last.candidates.filter(r => ['primary', 'alternative', 'eligible'].includes(r.tier)), top = Math.max(...qualified.map(r => r.total));
-    assert.deepEqual(await band.locator('.war-cell').evaluateAll(cells => cells.map(cell => cell.dataset.cell)), ['log', 'dispatch', 'gate', 'heat', 'coverage', 'contract']);
+    assert.deepEqual(await band.locator('.war-cell').evaluateAll(cells => cells.map(cell => cell.dataset.cell)), ['log', 'dispatch', 'gate', 'heat', 'coverage', 'contract', 'regions']);
     const gate = deliveryGate(last);
     assert.deepEqual(await band.locator('.war-gate li .war-num').evaluateAll(rows => rows.map(row => row.textContent.replace(' ✓', ''))), gate.rows.map(row => row.value));
     assert.equal(await band.locator('.war-heat tbody tr[data-row-key]').count(), last.candidates.length);
     assert.equal(await band.locator('.war-heat td[data-s="verified"]').count(), last.candidates.reduce((sum, row) => sum + Object.values(row.fields).filter(v => v === 'verified').length, 0));
     assert.match(await band.locator('[data-war-trace="candidates:top"]').innerText(), new RegExp(String(top)));
     assert.match(await band.locator('[data-cell="dispatch"]').innerText(), /#1/);
-    assert.equal(await band.locator('.war-log li').first().getAttribute('data-verb'), 'deliver');
+    assert.equal(await band.locator('.war-log li').last().getAttribute('data-verb'), 'deliver');
     assert.equal(await band.locator('.war-log li[data-verb="evaluate"]').count(), 3);
     assert.match(await band.locator('.war-contract').innerText(), /名称 · 时间 · 地点 · 参与方式/);
-    await room.locator('.war-caption.is-core').waitFor();
-    assert.match(await room.locator('.war-caption.is-core').innerText(), /Fixture Lead/);
+    assert.equal(await room.locator('.war-recent li').count(),3);
+    assert.equal(await room.locator('.war-answer').innerText(),'已核实两项活动，详情见来源。');
     await page.screenshot({ path: join(proof, 'war-room-1280.png') });
     // Every number opens exactly the records it counts.
     const statusCalls = Number((await room.locator('.war-status [data-war-trace="calls"]').innerText()).match(/\d+/)[0]);
@@ -162,120 +156,52 @@ test('war room shows only recorded facts, traces every number, opens on click, r
     assert.equal(await count(), memberCalls); await back();
     const regionCalls = [];
     for (const id of ['search', 'files', 'compute', 'tools', 'create']) {
-      await room.locator(`.war-caption.is-region[data-war-region="${id}"]`).click();
+      await room.locator(`[data-war-region="${id}"]`).click();
       const calls = await detail.locator('.war-trace > li[data-status] button[data-war-record]').evaluateAll(rows => rows.filter(row => !/^(model|reply|task-evaluation|goal-check|internal)/.test(row.dataset.warRecord)).length);
       regionCalls.push(calls);
-      await page.waitForFunction(id => document.querySelector('#execution-war-room .war-gl').dataset.view === `region:${id}`, id); // a region click focuses the camera on it
       // Its sources, summaries and results sit in the detail list, never over the space.
       const over = await room.evaluate(el => { const stage = el.querySelector('.war-stage').getBoundingClientRect(); return [...el.querySelectorAll('.war-extra *')].filter(n => { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top < stage.bottom - 1 && r.bottom > stage.top + 1; }).map(n => n.className).slice(0, 3); });
       assert.deepEqual(over, [], `${id}: region records drawn over the space`);
       await back();
     }
-    // A tap on empty space (no region, no spider) leaves the detail.
-    await room.locator('.war-caption.is-region[data-war-region="compute"]').click();
-    await page.waitForFunction(() => document.querySelector('#execution-war-room .war-band').dataset.mode === 'detail');
-    const space = await gl.boundingBox();
-    await page.mouse.click(space.x + 14, space.y + 14);
-    await page.waitForFunction(() => document.querySelector('#execution-war-room .war-band').dataset.mode !== 'detail');
     assert.equal(regionCalls.reduce((a, b) => a + b, 0), statusCalls, 'the regions add up to the total; nothing counts twice');
     assert.equal(regionCalls[3], 0, 'no web search counts under 工具调用');
-    // Views: follow, free and global; a drag rotates and never opens a region.
-    await room.locator('[data-war-view="follow"]').click();
-    await page.waitForFunction(() => document.querySelector('#execution-war-room .war-gl').dataset.view === 'follow');
-    await room.locator('[data-war-view="global"]').click();
-    await page.waitForFunction(() => document.querySelector('#execution-war-room .war-gl').dataset.view === 'global');
-    const box = await room.locator('.war-gl canvas').boundingBox();
-    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [box.x + 30, box.y + box.height - 40]), 'CANVAS');
-    const camera = await gl.getAttribute('data-camera');
-    await page.mouse.move(box.x + 30, box.y + box.height - 40); await page.mouse.down();
-    await page.mouse.move(box.x + 260, box.y + box.height - 90, { steps: 12 }); await page.mouse.up();
-    await page.waitForFunction(() => document.querySelector('#execution-war-room .war-gl').dataset.view === 'free');
-    await page.waitForFunction(c => document.querySelector('#execution-war-room .war-gl').dataset.camera !== c, camera);
-    assert.equal(await band.getAttribute('data-mode'), 'board', 'a drag is not a click');
-    // Wheel, trackpad pinch (ctrl + wheel), two-finger pinch, keys and buttons all zoom.
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.wheel(0, -300);
-    await page.waitForFunction(() => Number(document.querySelector('#execution-war-room .war-gl').dataset.zoom) > 1.2);
-    await page.evaluate(() => { const canvas = document.querySelector('#execution-war-room .war-gl canvas'), r = canvas.getBoundingClientRect(), y = r.top + r.height / 2;
-      const fire = (type, id, x) => canvas.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, isPrimary: id === 11 }));
-      fire('pointerdown', 11, r.left + 300); fire('pointerdown', 12, r.left + 400); fire('pointermove', 11, r.left + 340); fire('pointermove', 12, r.left + 360); fire('pointerup', 11, r.left + 340); fire('pointerup', 12, r.left + 360); });
-    await page.waitForFunction(() => Number(document.querySelector('#execution-war-room .war-gl').dataset.zoom) < 1.2); // pinching in zooms out
-    await room.locator('[data-war-zoom="in"]').click();
-    assert.match(await room.locator('.war-zoom-value').innerText(), /%/);
-    await room.locator('.war-stage').focus(); const before = await gl.getAttribute('data-camera');
-    await page.keyboard.press('ArrowLeft'); await page.waitForFunction(c => document.querySelector('#execution-war-room .war-gl').dataset.camera !== c, before);
-    await page.keyboard.press('0'); await page.waitForFunction(() => document.querySelector('#execution-war-room .war-gl').dataset.view === 'global');
-    await page.screenshot({ path: join(proof, 'war-room-free-1280.png') });
-    // Back in the default view, any window size keeps all five regions on the stage.
-    for (const [width, height] of [[1024, 700], [1440, 900], [1920, 1080], [1280, 1000]]) { await page.setViewportSize({ width, height }); await framed(`${width}×${height}`); }
-    // After the user opens a live run, its spider hands each finished call to its row.
-    const live = async reduced => {
-      await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
-      await open('board-chat'); await room.locator('[data-war-close]').click();
-      assert.equal(await room.evaluate(el => el.hidden), true);
-      const scene = createExecutionScene({ runId: reduced ? 'live-reduced' : 'live-motion', chatId: 'board-chat', query: 'live', startedAt: at(0) });
-      for (const row of events(5)) applyExecutionEvent(scene, row);
-      // The lead's own call runs at the same time: the lead stays at the core.
-      applyExecutionEvent(scene, { kind: 'operation', id: 'lead-own', module: 'files', name: 'file_read', status: 'running', input: '/tmp/notes.md', at: at(5) });
-      await page.evaluate(scene => window.panel.receiveExecutionScene(scene), JSON.parse(JSON.stringify(scene)));
-      assert.equal(await room.isHidden(), true, 'live tool calls stay in chat');
-      await page.locator('#execution-panel [data-execution-action="toggle"]').click();
-      await page.waitForTimeout(1500);
-      const spiders = Number(await gl.getAttribute('data-spiders'));
-      for (const row of events(7).slice(5)) applyExecutionEvent(scene, row);
-      await page.evaluate(scene => window.panel.receiveExecutionScene(scene), JSON.parse(JSON.stringify(scene)));
-      // A chip of the call's own region: from the spider's claw, not a candidate from the core.
-      const flew = await page.waitForFunction(() => document.querySelectorAll('.war-chip[data-kind="search"]').length > 0, null, { timeout: 7000 }).then(() => true, () => false);
-      await page.waitForFunction(() => document.querySelector('[data-row-key="op:job-1:f1"]')?.dataset.pending === 'false', null, { timeout: 9000 });
-      return { spiders, flew };
-    };
-    const motion = await live(false);
-    assert.equal(motion.spiders, 1, 'only the running member walks out; the lead routes from the core even while its own call runs');
-    assert.equal(motion.flew, true, 'finished calls and newly admitted candidates fly to their rows');
-    const still = await live(true);
-    assert.equal(still.flew, false, 'reduced motion: rows appear without flights');
-    // A pick on the canvas is the user's own action, like a click on any control:
-    // the manually opened war room stays when the run ends instead of handing back.
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await open('board-chat'); await room.locator('[data-war-close]').click();
-    const picked = createExecutionScene({ runId: 'live-picked', chatId: 'board-chat', query: 'live', startedAt: at(0) });
-    for (const row of events(5)) applyExecutionEvent(picked, row);
-    await page.evaluate(scene => window.panel.receiveExecutionScene(scene), JSON.parse(JSON.stringify(picked)));
-    assert.equal(await room.isHidden(), true);
+    for (const [width,height] of [[1024,700],[1440,900],[393,852]]) {
+      await page.setViewportSize({width,height}); await framed();
+    }
+    await page.screenshot({path:join(proof,'war-room-393.png')});
+    await room.locator('[data-war-close]').click();
+    const live = createExecutionScene({runId:'live-orbit',chatId:'board-chat',query:'复核活动来源'});
+    for (let i=0;i<30;i++) applyExecutionEvent(live,{kind:'operation',id:'read-'+i,module:'search',name:'fetch_url',status:'completed',input:'source '+i});
+    const send = () => page.evaluate(scene=>window.panel.receiveExecutionScene(scene),JSON.parse(JSON.stringify(live)));
+    await send(); assert.equal(await room.isHidden(),true);
     await page.locator('#execution-panel [data-execution-action="toggle"]').click();
-    await page.waitForFunction(() => !document.querySelector('#execution-war-room').hidden && /files:/.test(document.querySelector('#execution-war-room .war-gl').dataset.regions || ''));
-    const centre = await gl.evaluate(el => { const [x, y] = el.dataset.regions.split(';').find(row => row.startsWith('files:')).slice(6).split(',').map(Number), box = el.getBoundingClientRect(); return { x: box.left + x, y: box.top + y }; });
-    await page.mouse.click(centre.x, centre.y);
-    await page.waitForFunction(() => document.querySelector('#execution-war-room .war-gl').dataset.view === 'region:files');
-    finishExecutionScene(picked, { status: 'completed', message: { id: 'answer' } });
-    await page.evaluate(scene => window.panel.receiveExecutionScene(scene), JSON.parse(JSON.stringify(picked)));
-    await page.waitForTimeout(3400);
-    assert.equal(await room.evaluate(el => el.hidden), false, 'picked on the canvas: the war room stays after the run ends');
-    await room.locator('[data-war-view="global"]').click();
-    // Phone width: the band scrolls sideways, no horizontal page overflow.
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.setViewportSize({ width: 393, height: 852 });
-    await page.waitForTimeout(400);
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    await page.waitForTimeout(2500); // the regions glide into the tall layout
-    await framed('393×852');
-    // The band below is a row of cards swiped left and right by touch, each coming to rest whole.
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-    const strip = await band.boundingBox();
-    const shown = () => band.evaluate(el => { const box = el.getBoundingClientRect(); const seen = [...el.querySelectorAll('.war-cell')].map(cell => { const r = cell.getBoundingClientRect(); return { part: Math.max(0, Math.min(r.right, box.right) - Math.max(r.left, box.left)), width: r.width }; }); const i = seen.reduce((best, row, k) => row.part > seen[best].part ? k : best, 0); return { index: i, whole: seen[i].part >= seen[i].width - 2 }; });
-    const swipe = async dx => { await cdp.send('Input.synthesizeScrollGesture', { x: Math.round(strip.x + strip.width / 2), y: Math.round(strip.y + 40), xDistance: dx, yDistance: 0, gestureSourceType: 'touch', speed: 1400 }); await page.waitForTimeout(800); };
-    assert.deepEqual(await shown(), { index: 0, whole: true });
-    await swipe(-Math.round(strip.width * .55));
-    assert.deepEqual(await shown(), { index: 1, whole: true }, 'a swipe brings the next card in and it settles whole');
-    await swipe(Math.round(strip.width * .55));
-    assert.deepEqual(await shown(), { index: 0, whole: true }, 'and back');
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }); await cdp.detach();
-    await page.screenshot({ path: join(proof, 'war-room-393.png') });
+    await art.scrollIntoViewIfNeeded();
+    await page.waitForFunction(()=>Number(document.querySelector('.war-portrait').dataset.frames)>6);
+    const frames = () => art.evaluate(el=>Number(el.dataset.frames));
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.waitForTimeout(180); const still = await frames(); await page.waitForTimeout(200);
+    assert.equal(await frames(),still);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.waitForFunction(f=>Number(document.querySelector('.war-portrait').dataset.frames)>f+2,still);
+    const logBody = room.locator('[data-cell="log"] .war-body');
+    assert.equal(await logBody.evaluate(el=>Math.round(el.scrollHeight-el.scrollTop-el.clientHeight)),0);
+    await logBody.evaluate(el=>el.scrollTop=0); await page.waitForTimeout(100);
+    applyExecutionEvent(live,{kind:'operation',id:'read-30',module:'search',name:'fetch_url',status:'running',input:'last page'});
+    await send(); assert.equal(await logBody.evaluate(el=>el.scrollTop),0);
+    await room.locator('[data-war-latest]').click();
+    assert.equal(await logBody.evaluate(el=>Math.round(el.scrollHeight-el.scrollTop-el.clientHeight)),0);
+    assert.equal(await room.locator('.war-recent li').count(),3);
+    await art.scrollIntoViewIfNeeded(); await page.screenshot({path:join(proof,'running-phone.png')});
+    finishExecutionScene(live,{status:'completed',message:{id:'answer',metadata:{completion:{outcome:'partial',goalState:'unverified'}}}});
+    await send(); assert.equal(await art.getAttribute('data-playing'),'false');
+    const stopped=await frames(); await page.waitForTimeout(200); assert.equal(await frames(),stopped);
+    assert.equal(await room.locator('.war-result').getAttribute('data-state'),'partial');
+    assert.doesNotMatch(await room.locator('.war-answer').innerText(),/已核实两项活动/);
     // A remembered region comes back on first open, camera and detail both, though the renderer loads after the restore.
     await page.evaluate(() => localStorage.setItem('melo-scene-view:board-run', JSON.stringify({ focus: 'compute', more: false, slot: 0, zoom: 1 })));
     await page.setViewportSize({ width: 1280, height: 1000 });
     await open('board-chat');
-    await page.waitForFunction(() => document.querySelector('#execution-war-room .war-gl').dataset.view === 'region:compute');
     assert.equal(await band.getAttribute('data-mode'), 'detail');
     assert.match(await detail.locator('header').innerText(), /分析与计算/);
     await page.evaluate(() => localStorage.removeItem('melo-scene-view:board-run'));
@@ -334,26 +260,12 @@ test('war room shows only recorded facts, traces every number, opens on click, r
     assert.match(await detail.locator('header').innerText(), /12 乘 7 的结果/);
     await back();
     assert.deepEqual(errors, []);
-    // Reduced motion switched off resumes drawing by itself (a history view, no new data).
+    // A device without Canvas still opens the source and requirement records.
+    await page.addInitScript(()=>{HTMLCanvasElement.prototype.getContext=()=>null;});
     await open('board-chat');
-    const frames = () => gl.evaluate(el => Number(el.dataset.frames || 0));
-    await page.waitForFunction(() => Number(document.querySelector('#execution-war-room .war-gl').dataset.frames) > 5);
-    await page.emulateMedia({ reducedMotion: 'reduce' }); await page.waitForTimeout(700);
-    const stopped = await frames(); await page.waitForTimeout(500);
-    assert.equal(await frames(), stopped, 'reduced motion: the loop stops');
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.waitForFunction(f => Number(document.querySelector('#execution-war-room .war-gl').dataset.frames) > f + 5, stopped, { timeout: 4000 });
-    // A lost WebGL context is final: the stage lists the regions, the labels go, and no frame is drawn again whatever arrives.
-    await gl.evaluate(el => el.querySelector('canvas').getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext());
-    await page.waitForFunction(() => document.querySelector('#execution-war-room').classList.contains('is-fallback'));
-    assert.equal(await room.locator('.war-gl [data-war-region]').count(), 5);
-    assert.equal(await room.locator('.war-caption').count(), 0, 'the renderer\'s labels went with it');
-    const lostAt = await frames();
-    const after = createExecutionScene({ runId: 'after-loss', chatId: 'board-chat', query: 'live', startedAt: at(0) });
-    for (const row of events(5)) applyExecutionEvent(after, row);
-    await page.evaluate(scene => window.panel.receiveExecutionScene(scene), JSON.parse(JSON.stringify(after)));
-    await page.setViewportSize({ width: 1100, height: 900 }); await page.waitForTimeout(1200);
-    assert.equal(await frames(), lostAt, 'no frame after the context was lost: not on new data, not on resize');
+    assert.equal(await art.getAttribute('data-mode'),'portrait');
+    assert.equal(await room.locator('[data-war-region]').count(),5);
+    await room.locator('[data-war-region="search"]').click(); await detail.waitFor();
   } finally {
     await browser?.close(); child.kill('SIGTERM');
     const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);

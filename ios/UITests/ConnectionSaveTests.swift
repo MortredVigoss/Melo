@@ -136,6 +136,9 @@ final class ConnectionSaveTests: XCTestCase {
         inspect.tap()
         let back = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS[c] %@", "回到对话", "Back to chat")).firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 15))
+        let steps = app.webViews.staticTexts["最近步骤"]
+        XCTAssertTrue(steps.waitForExistence(timeout: 12))
+        capture("Task workspace black gold")
         back.tap()
         XCTAssertTrue(inspect.waitForExistence(timeout: 10))
         XCTAssertTrue(inspect.isHittable)

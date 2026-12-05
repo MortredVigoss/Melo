@@ -762,7 +762,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 | 模块 | 实际文件 / 接口 | 当前边界 |
 | --- | --- | --- |
 | 公开摘要与 API 回执 | `src/providers/reasoningSummary.js`、`streams.js`、`anthropic.js`、`src/openai.js` → `src/services/chat/executionPipeline.js` → `src/shared/executionMetadata.js` / `executionScene.js`；`src/server.js` 提供 `/shared/executionMetadata.js` | 公开摘要 delta/done/part/item/terminal 去重合并，24,000 字符上限；token 缺失不补零，耗时为本机观测；不记录隐藏推理、凭证或完整响应体 |
-| 神经任务空间详情 | `desktop-ui/executionPanel.js` / `.css`、`executionDetails.js`；2026-11-06 起全屏作战大屏 `warRoom.js` / `warRoomScene3D.js` / `warRoomLayout.js`（原 `executionViewport.js` 已删除）；`ios/Melo/Scene/` 共享资源 | 最新回执、分轮可滚动摘要、完整详情；摘要滚轮不误触相机；历史仅读已存 sidecar，失败/取消保留已有回执；手机独立采集须另核对 |
+| 任务空间与执行详情 | `desktop-ui/executionPanel.js`、`warRoom.js`、`taskSpaceOrbit.js`、`ios/Melo/Scene/` | 黑金人物卡、最近三步、本轮回答与回执、按时间追加的日志；区域与来源仍可追溯。[实现及验收](docs/task-space-orbit-20261205.md) |
 | 阅读与输入 | `desktop-ui/app.js`、`styles.css`、`localSettings.css`、`neural.css`、`neuralGlass.css`、`executionPanel.css`；`ios/Melo/ContentView.swift` / `ReplyContentView.swift` | 标准正文 14px、2–4 行后内部滚动；重绘保留草稿/滚动，窗口折行与删字回缩；移除顶部 Quick actions，快捷键及输入区角色/模型保留；手机动态字体保留 |
 | 图片预览与保存 | `desktop-ui/attachmentCards.js` → `imagePreview.js`；`localSettings.js` 的 `nativeSettings('saveImage')` → `desktop-app/main.swift`；`ios/Melo/ImageViews.swift` 的 `ImageContextActions` / `ImagePhotoExport` | 桌面原生保存面板写原始字节，取消/失败可重试；来源限主框架本机 origin，解码与 64 MB 限制；手机长按预览/保存/分享/继续修改，照片仅按需申请添加权限 |
 
@@ -813,14 +813,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 - 副线统计沿用 `src`、`desktop-ui`、`desktop-app`、`scripts` 下 `js/mjs/cjs/ts/tsx/jsx/swift/sh/applescript/json/html/css` 文件的 `wc -l` 合计，含注释和空行，不含 `ios/` 及目录外内容；不是全平台总代码量，历史结果不代替实时统计。
 - 2026-10-15 用户最新决定：仅用户明确要求才运行 `git pp` 或等价脚本；不自动审查、重审或推送。测试、本地提交、已授权修复持续推进。被要求运行时仍保留推送门禁。
 - 保持现有暗色神经网络语言；“太空”增加内部密度与深度。导航悬停原位放大约 3–5% 并变亮，不偏移出屏。
-- 任务空间由真实执行事件驱动，支持并行、独立折叠和历史回看，及时展示结果。细线发光神经突触、深紫活动区、轻透来源卡片；未逐项验收的视觉目标不能写成已完成。
-- 2026-11-06 用户拍板布局 A：
-  - 任务空间展开为全屏作战大屏，聊天里收成一行。
-  - 星核是主 Agent；五个区域按 Melo 主界面配色细化。
-  - 执行由固定的低饱和紫色线框蜘蛛完成：出去就离开星核，必须碰到区域并在上面小幅移动转身，爪子扒下词条落到底部记录。
-  - 回复中有真实执行时自动弹出，遇到等待用户确认的提示让开；电脑和手机都能手动旋转、缩放。
-  - 工具调用区域只算本区域的调用，网页搜索归网页检索；屏上每个数字都能点开查看其记录。
-  - 默认画面完整显示五个区域；手机底部卡片左右滑动。
+- 2026-12-05 用户选定黑金任务空间。用户点开后，白袍全身 Melo 左侧站立，右侧展示最近三个真实步骤。完成后显示对应回答、缺口和来源。下方日志按时间滚动，翻查时保留位置，审批出现时让出界面。网页搜索仍计入网页检索，每项计数可追溯。此次替换了 2026-11-06 的全屏蛛网与相机设计；主界面导航另行维护。
 - 搜索来源网站默认最相关 5 个，展开最多 10 个；引用是额外标记，不先排除被引用网站。区分搜索命中、实际读取、最终引用，不编造淘汰理由。
 - 手机独立聊天与跨端同步分开；对话可选角色和模型。自有账号注册等待用户配置 Supabase，区别于模型平台 OAuth。
 - 本地语义检索不要求额外软件。“额外快速”默认关闭，仅按已配置连接分配判断任务，不改变回答模型。
@@ -1086,3 +1079,7 @@ Mac 覆盖安装和正式首启验收均已完成。17 项发布检查通过，�
 ### 2026-11-28 · RSI 原生构建与发布接续
 
 本线程在 `codex/rsi-tools-20261128` 接入同机 Xcode 沙箱、开发作业的 Mac/iPhone 签名准备、备份与原位更新、逐设备回执及独立恢复。手机沿用只读任务检查点。本机已登记工具链和原签名包。静态检查层级，用户暂缓测试和实际安装。[入口与当前边界](docs/rsi-native-release.md)
+
+### 2026-12-05 · 黑金人物任务空间实施交接
+
+本地分支 `codex/task-space-orbit-20261205`，基线 `c5ec309f`。电脑和手机的任务空间改用纯黑人物卡、金色粒子、三步近况、最终交付和可暂停跟随的日志。iPhone 只投影与当前对话回执匹配的回答。快速档 `run-5cvJFK` 通过 1,049 项 JS、43 组 Swift、Android 与桌面设置浏览器。隔离 iPhone 模拟器已验收聊天入口、返回和本轮回答。下一发布步骤为合并前基准集成。详见[链路、截图与验收](docs/task-space-orbit-20261205.md)。

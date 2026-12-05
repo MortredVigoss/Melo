@@ -14,12 +14,6 @@ test('phone adapter replays local evidence, persists the view and opens sources 
   install('fetch',(...args)=>window.fetch(...args));
   t.after(()=>{dom.window.close();for(const [key,value] of originals) { if(value) Object.defineProperty(globalThis,key,value);else delete globalThis[key]; }});
   const moduleURL = code => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`;
-  // WebGL itself is checked in the simulator and the browser suite; here the
-  // 3D scene is a stub that records what the war room asks of it.
-  const sceneCalls = [];
-  globalThis.__warSceneCalls = sceneCalls;
-  const renderer = moduleURL(`export const createWarRoomScene=(host)=>{const calls=globalThis.__warSceneCalls;host.dataset.frames='1';return {update(){},setStill(){},setOpen(v){calls.push(['open',v]);},setView(mode){calls.push(['view',mode]);},focusRegion(id){calls.push(['region',id]);},zoomBy(f){calls.push(['zoom',f]);},rotateBy(){},get view(){return {mode:'global',zoom:1,region:null};},clawPoint(){return null;},corePoint(){return {x:0,y:0,visible:true};},dispose(){}};};`);
-  t.after(() => { delete globalThis.__warSceneCalls; });
   const file = path => JSON.stringify(new URL(path, import.meta.url).href);
   const warRoomCode = (await readFile(new URL('../../desktop-ui/warRoom.js',import.meta.url),'utf8'))
     .replace("'./i18n.js'",file('../../desktop-ui/i18n.js'))
@@ -27,7 +21,7 @@ test('phone adapter replays local evidence, persists the view and opens sources 
     .replace("'/shared/executionScene.js'",file('../../src/shared/executionScene.js'))
     .replace("'/shared/executionBoard.js'",file('../../src/shared/executionBoard.js'))
     .replace("'/shared/warRoom.js'",file('../../src/shared/warRoom.js'))
-    .replace("'./warRoomScene3D.js'",JSON.stringify(renderer));
+    .replace("'./taskSpaceOrbit.js'",file('../../desktop-ui/taskSpaceOrbit.js'));
   const panelCode = (await readFile(new URL('../../desktop-ui/executionPanel.js',import.meta.url),'utf8'))
     .replace("'./buttonStyles.js'",file('../../desktop-ui/buttonStyles.js'))
     .replaceAll("'./i18n.js'",file('../../desktop-ui/i18n.js'))
@@ -39,8 +33,7 @@ test('phone adapter replays local evidence, persists the view and opens sources 
     .replace("'./warRoom.js'",JSON.stringify(moduleURL(warRoomCode)));
   const bridgeCode = (await readFile(new URL('../SceneSource/mobile.js',import.meta.url),'utf8'))
     .replace("'./desktop-ui/i18n.js'",file('../../desktop-ui/i18n.js'))
-    .replace("'./desktop-ui/executionPanel.js'",JSON.stringify(moduleURL(panelCode)))
-    .replace("'./desktop-ui/warRoomScene3D.js'",JSON.stringify(renderer));
+    .replace("'./desktop-ui/executionPanel.js'",JSON.stringify(moduleURL(panelCode)));
   await import(moduleURL(bridgeCode));
   assert.equal(events[0].type,'ready');
   assert.equal(document.documentElement.dataset.sceneHost,'phone');
@@ -80,14 +73,11 @@ test('phone adapter replays local evidence, persists the view and opens sources 
   assert.equal(room.querySelector('[data-cell="detail"] .war-count').textContent,'1 条记录','The status number opens exactly the calls it counts');
   assert.ok(room.querySelector('[data-session-event-id="r/tool/o/result"]'), 'The native scene and desktop inspector share canonical tool IDs');
   assert.ok(room.querySelector('[data-session-event-id="r/terminal/turn/finished"]'));
-  // Rotation and pinch are the canvas's own pointer gestures (the browser
-  // suite drives them); here the controls must reach the scene, and the
-  // canvas must keep every touch for itself.
-  room.querySelector('[data-war-zoom="in"]').click();
-  room.querySelector('[data-war-view="follow"]').click();
-  assert.ok(sceneCalls.some(([kind,value])=>kind==='zoom' && value>1));
-  assert.ok(sceneCalls.some(([kind,value])=>kind==='view' && value==='follow'));
-  assert.match(await readFile(new URL('../../desktop-ui/warRoom.css',import.meta.url),'utf8'),/\.war-gl canvas \{[^}]*touch-action: none/);
+  window.meloReceive({...payload,chat:{id:'c',messages:[{id:'correct',role:'assistant',content:'Forecast for this run'},{id:'another',role:'assistant',content:'Unrelated'}]},
+    scenes:[{...scene,status:'completed',sequence:4,messageId:'correct',completion:receipt}]});
+  assert.equal(room.querySelector('.war-answer').textContent,'Forecast for this run');
+  assert.equal(room.querySelector('.war-result').dataset.state,'partial');
+  assert.equal(room.querySelector('.war-portrait').dataset.playing,'false');
   // 回到对话 is the app's: the bridge asks it to close the screen, and the war room stays ready.
   room.querySelector('[data-war-close]').click();
   assert.ok(events.some(e=>e.type==='close')); assert.equal(room.hidden,false);

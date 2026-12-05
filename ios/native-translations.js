@@ -200,7 +200,7 @@ const rows = [
 ["在桌面创建任务并配置同步服务后，检查点会显示在这里。", "Create a task on desktop and configure sync to see checkpoints here.", "デスクトップでタスクを作成し同期を設定すると、ここにチェックポイントが表示されます。", "데스크톱에서 작업을 만들고 동기화를 설정하면 여기에 체크포인트가 표시됩니다.", "Crea una tarea en el escritorio y configura la sincronización para ver aquí sus puntos de control."],
 ["回到执行设备核对权限或验收结果", "Return to the execution device to check permissions or results", "実行端末で権限や結果を確認", "실행 기기에서 권한 또는 결과 확인", "Volver al dispositivo ejecutor para revisar permisos o resultados"],
 ["查看已同步对话", "View synced conversation", "同期済みの会話を表示", "동기화된 대화 보기", "Ver conversación sincronizada"],
-["三维画面暂不可用，执行记录仍可查看。", "The 3D view is unavailable; execution records remain accessible.", "3D 表示は利用できませんが、実行記録は確認できます。", "3D 화면은 사용할 수 없지만 실행 기록은 볼 수 있습니다.", "La vista 3D no está disponible; puedes consultar los registros de ejecución."],
+["任务面板暂时无法显示，可在下方查看执行记录。", "The task panel could not load. Execution records are available below.", "タスクパネルを表示できません。実行記録は以下で確認できます。", "작업 패널을 표시할 수 없습니다. 아래에서 실행 기록을 확인하세요.", "No se pudo cargar el panel. Puedes consultar los registros a continuación."],
 ["重新加载场景", "Reload scene", "シーンを再読み込み", "장면 새로 고침", "Recargar escena"],
 ["当前对话还没有任务记录。", "No task records in this conversation yet.", "この会話にはまだタスク記録がありません。", "이 대화에는 아직 작업 기록이 없습니다.", "Esta conversación aún no tiene registros de tareas."],
 ["语音设置", "Voice settings", "音声設定", "음성 설정", "Ajustes de voz"],

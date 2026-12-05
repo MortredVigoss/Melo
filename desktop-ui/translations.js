@@ -4,6 +4,9 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["最近步骤","Recent steps","最近のステップ","최근 단계","Pasos recientes"],
+["最终总结","Final summary","最終まとめ","최종 요약","Resumen final"],
+["{count} 条新记录","{count} new records","新しい記録 {count} 件","새 기록 {count}개","{count} registros nuevos"],
 ["费用未知", "Cost unknown", "費用不明", "비용 미확인", "Costo desconocido"],
 ["项目 ID", "Project ID", "プロジェクト ID", "프로젝트 ID", "ID de proyecto"],
 ["API Key ID", "API Key ID", "API キー ID", "API 키 ID", "ID de clave API"],
