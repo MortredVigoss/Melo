@@ -166,7 +166,8 @@ struct ChatGPTStream {
         }
     }
     func result() throws -> String {
-        guard completed, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty else { throw MeloError.message("连接中断或模型未返回完整文字，消息已保留，可以重试。") }
+        guard completed else { throw URLError(.networkConnectionLost) }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty else { throw MeloError.message("连接中断或模型未返回完整文字，消息已保留，可以重试。") }
         return text.isEmpty ? "图片已生成。" : text
     }
 }
@@ -203,7 +204,7 @@ struct ChatGPTSSE {
     }
     mutating func finish() throws -> String {
         // A missing delimiter is a truncated event, not a successful answer.
-        guard line.isEmpty, eventLines.isEmpty else { throw MeloError.message("回复传输中断，请重试。") }
+        guard line.isEmpty, eventLines.isEmpty else { throw URLError(.networkConnectionLost) }
         return try stream.result()
     }
 }

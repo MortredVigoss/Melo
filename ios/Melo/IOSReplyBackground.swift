@@ -72,11 +72,11 @@ import BackgroundTasks
         task.progress.totalUnitCount = Int64(total)
         task.progress.completedUnitCount = Int64(completed)
     }
-    func finish(success: Bool) {
+    func finish(result: ReplyBackgroundResult) {
         task.expirationHandler = nil
         // The system may briefly retain the finished card beside subsequent work.
-        task.updateTitle(InterfaceCopy.localized(success ? "回复已完成" : "已停止"), subtitle: "")
-        if !success { RuntimeDiagnostics.journal.recordBackground(.reportedFailure) }
-        task.setTaskCompleted(success: success)
+        task.updateTitle(InterfaceCopy.localized(result.title), subtitle: "")
+        if !result.systemSuccess { RuntimeDiagnostics.journal.recordBackground(.reportedFailure) }
+        task.setTaskCompleted(success: result.systemSuccess)
     }
 }

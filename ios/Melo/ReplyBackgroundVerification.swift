@@ -47,32 +47,7 @@ import UIKit
             try await waitUntil { requests == 3 }; reloaded.cancel()
             try await waitUntil { !reloaded.anySending }; reloaded.becameActive()
             guard cancellations == 2, effects == 1, !reloaded.anySending, reloaded.scenes(for: chatID).last?.status == "cancelled" else { throw VerificationError.failed("manual cancel") }
-            // URLSession can cancel a stream between willResignActive and didEnterBackground.
-            var calls = 0, disconnect = false
-            let switching = ChatStore(directory: root.appendingPathComponent("inactive-network"),
-                                      background: ReplyBackgroundLifetime(scheduler: VerificationScheduler()), replyLoader: { _, _ in
-                calls += 1
-                if calls == 1 {
-                    try await waitUntil { disconnect }
-                    throw URLError(.cancelled)
-                }
-                return ModelReply(text: "续行成功")
-            })
-            switching.becameActive()
-            let switchingChat = switching.newChat()!
-            switching.send("切换时网络中断", chatID: switchingChat)
-            try await waitUntil { calls == 1 }
-            let original = switching.scenes(for: switchingChat).last?.runId
-            switching.leavingForeground(); disconnect = true
-            try await waitUntil { !switching.anySending }
-            guard switching.canContinueReply(switchingChat), calls == 1 else { throw VerificationError.failed("inactive cancellation lost checkpoint") }
-            switching.becameActive(); switching.becameActive()
-            try await waitUntil { !switching.anySending }
-            guard calls == 2, switching.scenes(for: switchingChat).count == 1,
-                  switching.scenes(for: switchingChat).last?.runId == original,
-                  switching.chats.first?.messages.map(\.role) == ["user", "assistant"],
-                  switching.chats.first?.messages.last?.content == "续行成功" else { throw VerificationError.failed("inactive interruption resumed more than once") }
-            result["inactiveNetworkRecovery"] = "same run, single delivered reply"
+            result["networkRecovery"] = try await verifyInterruptions(root: root)
             // Existing records retain bytes while their file protection migrates.
             let legacy = root.appendingPathComponent("legacy.json"), bytes = Data("{\"keep\":true}".utf8)
             try bytes.write(to: legacy, options: [.atomic, .completeFileProtection])
@@ -145,6 +120,97 @@ import UIKit
         } catch { result["failure"] = error.localizedDescription }
         save()
     }
+    private enum Interruption: String, CaseIterable {
+        case inactive, cancelledAfterReturn, lostAfterReturn, apiEOF, codexEOF, dns, unreachableHost
+        case stopped, providerRejected, persistentDNS, foregroundOnly, systemExpired, childCancelled
+    }
+
+    /// Each case drives a real ChatStore through the same lifecycle callbacks as the app.
+    /// Each recovery must deliver once, with the original chat, question and run IDs.
+    private static func verifyInterruptions(root: URL) async throws -> [[String: Any]] {
+        var results = [[String: Any]]()
+        for scenario in Interruption.allCases {
+            var issued = 0, release = 0
+            let scheduler = VerificationScheduler()
+            let store = ChatStore(directory: root.appendingPathComponent(scenario.rawValue),
+                                  background: ReplyBackgroundLifetime(scheduler: scheduler), replyLoader: { _, _ in
+                issued += 1
+                let request = issued
+                guard request == 1 || scenario == .persistentDNS else { return ModelReply(text: "fixture complete") }
+                // The stopped case deliberately reports a transport error after the app cancels.
+                do { try await waitUntil { release >= request } }
+                catch is CancellationError { throw URLError(.networkConnectionLost) }
+                switch scenario {
+                case .apiEOF:
+                    var parser = ModelStreamDecoder(anthropic: false)
+                    for byte in "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n".utf8 { try parser.accept(byte) }
+                    _ = try parser.finish()
+                case .codexEOF, .providerRejected:
+                    var parser = ChatGPTSSE()
+                    let event = scenario == .codexEOF ? "{\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}" : "{\"type\":\"response.failed\"}"
+                    for byte in ("data: " + event + "\n\n").utf8 { try parser.accept(byte) }
+                    _ = try parser.finish()
+                case .childCancelled: throw CancellationError()
+                case .dns, .persistentDNS: throw URLError(.dnsLookupFailed)
+                case .unreachableHost: throw URLError(.cannotConnectToHost)
+                case .lostAfterReturn, .stopped: throw URLError(.networkConnectionLost)
+                default: throw URLError(.cancelled)
+                }
+                throw VerificationError.failed("incomplete stream accepted")
+            })
+            store.becameActive()
+            let chat = store.newChat()!
+            store.send("fixture question", chatID: chat)
+            try await waitUntil { issued == 1 }
+            let run = store.scenes(for: chat).last?.runId, question = store.chats.first?.messages.first?.id
+            let attempts = scenario == .persistentDNS ? 4 : 1
+            for request in 1...attempts {
+                if scenario != .foregroundOnly {
+                    store.leavingForeground()
+                    if scenario == .systemExpired { scheduler.grant?() }
+                    if scenario != .inactive { store.enteredBackground() }
+                }
+                if scenario == .cancelledAfterReturn || scenario == .lostAfterReturn { store.becameActive() }
+                if scenario == .stopped { store.cancel(chatID: chat) }
+                if scenario == .systemExpired { scheduler.lease.expirationHandler?() }
+                release = request
+                try await waitUntil { !store.anySending }
+                if scenario == .persistentDNS && request < attempts {
+                    guard store.canContinueReply(chat) else { throw VerificationError.failed("lost checkpoint before retry") }
+                    store.becameActive()
+                    try await waitUntil { issued == request + 1 }
+                }
+            }
+            store.becameActive(); store.becameActive()
+            try await waitUntil { !store.anySending }
+            let expected: (calls: Int, status: String, recoverable: Bool)
+            switch scenario {
+            case .stopped: expected = (1, "cancelled", false)
+            case .providerRejected: expected = (1, "failed", false)
+            case .persistentDNS: expected = (4, "interrupted", true)
+            case .foregroundOnly, .systemExpired, .childCancelled: expected = (1, "interrupted", true)
+            default: expected = (2, "completed", false)
+            }
+            let records = store.scenes(for: chat), messages = store.chats.first?.messages ?? []
+            guard records.count == 1, records.last?.runId == run, messages.first?.id == question,
+                  records.last?.status == expected.status, issued == expected.calls,
+                  store.canContinueReply(chat) == expected.recoverable,
+                  messages.map(\.role) == (expected.status == "completed" ? ["user", "assistant"] : ["user"]),
+                  expected.status != "completed" || messages.last?.content == "fixture complete" else {
+                throw VerificationError.failed("\(scenario.rawValue): calls=\(issued), status=\(records.last?.status ?? "-"), messages=\(messages.count)")
+            }
+            results.append(["case": scenario.rawValue, "calls": issued, "status": expected.status, "messages": messages.count])
+            if scenario == .systemExpired {
+                guard scheduler.lease.result == .paused, store.interruptionNotice(for: chat) != nil else { throw VerificationError.failed("system expiration receipt") }
+                store.continueReply(chat)
+                try await waitUntil { !store.anySending }
+                guard issued == 2, store.scenes(for: chat).last?.runId == run,
+                      store.scenes(for: chat).last?.status == "completed" else { throw VerificationError.failed("system expiration manual continuation") }
+            }
+        }
+        return results
+    }
+
     private static var coldStore: ChatStore?
     static func coldLaunch(resume: Bool) async {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -209,10 +275,22 @@ import UIKit
     func cancelPending(id: String) { system.cancelPending(id: id) }
 }
 @MainActor private final class VerificationScheduler: ReplyBackgroundScheduling {
+    let lease = VerificationLease()
+    var grant: (() -> Void)?
     var expiration: (() -> Void)?
     func beginShort(expiration: @escaping () -> Void) -> Int? { self.expiration = expiration; return 1 }
     func endShort(_ id: Int) { expiration = nil }
-    func requestContinued(id: String, launch: @escaping (ReplyBackgroundLease) -> Void) -> Bool { false }
+    func requestContinued(id: String, launch: @escaping (ReplyBackgroundLease) -> Void) -> Bool {
+        let lease = self.lease
+        grant = { launch(lease) }
+        return true
+    }
     func cancelPending(id: String) {}
+}
+@MainActor private final class VerificationLease: ReplyBackgroundLease {
+    var expirationHandler: (() -> Void)?
+    var result: ReplyBackgroundResult?
+    func update(completed: Int, total: Int) {}
+    func finish(result: ReplyBackgroundResult) { self.result = result }
 }
 #endif

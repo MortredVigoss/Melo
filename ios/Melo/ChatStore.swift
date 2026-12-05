@@ -121,7 +121,12 @@ import Combine
     private var automaticSyncTask: Task<Void, Never>?
     private var automaticSyncPending = false
     private let syncLoader: ((Data) async throws -> Data)?
-    private struct ActiveRun { let runID: String; let attempt: UUID; var task: Task<Void, Never>? }
+    private struct ActiveRun {
+        let runID: String
+        let attempt: UUID
+        var stopRequested = false
+        var task: Task<Void, Never>?
+    }
     private var runs: [String: ActiveRun] = [:]
     /// The internal member whose turn is running in each run (AgentLoopHooks.onMemberJob).
     private var memberJobs: [String: Int] = [:]
@@ -134,7 +139,7 @@ import Combine
     private var visibility = Visibility.unknown
     private var isBackground: Bool { visibility == .background }
     private var isLeavingOrBackground: Bool { visibility == .inactive || isBackground }
-    private var foregroundGeneration = 0
+    private var departureGeneration = 0
     private var cachedCheckpoints: [String: ReplyCheckpoint] = [:]
     private func checkpointFile(_ runID: String) -> URL {
         file.deletingLastPathComponent().appendingPathComponent("ReplyCheckpoints")
@@ -311,6 +316,10 @@ import Combine
         }
         let value = value.taggedForMember(memberJobs[runID])
         executionRecords[index].observe(value)
+        if value.pipeline.contains(where: { $0.id == value.modelStageID && $0.status == "completed" }) {
+            let owner = memberJobs[runID].map { "job-\($0):" } ?? ""
+            replyBackground.finishedStep(attempt: attempt, id: owner + value.modelStageID)
+        }
         if !value.operations.isEmpty || value.returnedModel != nil {
             replyBackground.update(attempt: attempt, completed: 1)
         }
@@ -755,11 +764,12 @@ import Combine
             takeSupplements: { supplements.take() },
             onSupplementsJoined: { [weak self] taken in self?.supplementsJoined(taken, chatID: chatID, runID: record.runId) })
         let replyBackground = self.replyBackground
-        let generationAtStart = foregroundGeneration
+        let generationAtStart = departureGeneration
+        let startedDuringDeparture = isLeavingOrBackground
         runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil)
         replyBackground.begin(attempt: attempt) { [weak self] automatic in
             guard let self else { return }
-            guard self.runs[chatID]?.attempt == attempt else { return }
+            guard let run = self.runs[chatID], run.attempt == attempt, !run.stopRequested else { return }
             self.pauseReply(record.runId, automatic: automatic, budget: runBudget)
             self.expiredRuns.insert(record.runId)
             self.finishRun(record.runId, state: "interrupted")
@@ -768,9 +778,10 @@ import Combine
         }
         let replyLanguage = PhoneReplyLanguage.resolve(clean, agent: selectedAgent.replyLanguage, history: (chats.first(where: { $0.id == chatID })?.messages ?? []).map { ["role": $0.role, "content": $0.content] })
         runs[chatID]?.task = Task { await PhoneReplyLanguage.$current.withValue(replyLanguage) { await PhoneContextBudget.$current.withValue(contextBudget) {
-            var completed = false
+            var outcome = ReplyBackgroundResult.failed
             defer {
-                replyBackground.finish(attempt: attempt, success: completed)
+                let completed = outcome == .delivered
+                replyBackground.finish(attempt: attempt, result: outcome)
                 if runs[chatID]?.attempt == attempt { runs[chatID] = nil }
                 callReplies.send((chatID, attempt, .finished))
                 sendingChats.remove(chatID); clearReplyDraft(chatID); activeImageActions[chatID] = nil; expiredRuns.remove(record.runId)
@@ -782,7 +793,7 @@ import Combine
                 // Run grants end with the run; its open cards close.
                 capabilityBroker.releaseRun(record.runId)
                 if completed { discardCheckpoint(record.runId) }
-                if foregroundGeneration != generationAtStart { resumeOnReturn(chatID) }
+                if outcome == .paused { resumeOnReturn(chatID) }
             }
             do {
                 try Task.checkCancellation()
@@ -846,7 +857,7 @@ import Combine
                 }
                 try Task.checkCancellation()
                 replyBackground.update(attempt: attempt, completed: 2)
-                guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, state: "interrupted"); return }
+                guard let position = chats.firstIndex(where: { $0.id == chatID }) else { outcome = .paused; finishRun(record.runId, state: "interrupted"); return }
                 let message = ChatMessage(role: "assistant", content: reply.text)
                 var attachments: [LocalImage] = []
                 // Web screenshots render under the reply like generated images, but only when the user asked to
@@ -887,23 +898,35 @@ import Combine
                 }
                 finishRun(record.runId, state: "completed", message: message, sources: reply.sources, completion: reply.completion)
                 LocalDeviceServices.shared.completed(text: reply.text, background: isBackground)
-                completed = true
-            } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
-            catch let failure as URLError where failure.code == .cancelled {
-                if !Task.isCancelled, isLeavingOrBackground, checkpoint(record.runId) != nil {
-                    pauseReply(record.runId, automatic: true, budget: runBudget); finishRun(record.runId, state: "interrupted"); return
+                outcome = .delivered
+            } catch {
+                // Stop intent and OS expiration win even if the transport reports a different error later.
+                let expired = expiredRuns.contains(record.runId)
+                if runs[chatID]?.stopRequested == true || (!expired && Task.isCancelled) {
+                    outcome = .withdrawn
+                    finishRun(record.runId, state: "cancelled")
+                    discardCheckpoint(record.runId)
+                    persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled")
+                    return
                 }
-                if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
-            catch {
-                if !expiredRuns.contains(record.runId), checkpoint(record.runId) != nil, ((error as? URLError)?.interruptsPhoneReply == true || checkpoint(record.runId)?.cursor.inFlightEffect != nil) {
-                    pauseReply(record.runId, automatic: isLeavingOrBackground, budget: runBudget)
+                if expired { outcome = .paused; return }
+                let network = error as? URLError
+                // A nested operation can cancel independently (for example, an account changed).
+                // Preserve its checkpoint for a manual, binding-checked continuation.
+                let childCancelled = error is CancellationError
+                if let saved = checkpoint(record.runId),
+                   network?.interruptsPhoneReply == true || network?.code == .cancelled || childCancelled || saved.cursor.inFlightEffect != nil {
+                    let crossedDeparture = startedDuringDeparture || generationAtStart != departureGeneration
+                    pauseReply(record.runId, automatic: crossedDeparture && !childCancelled, budget: runBudget)
+                    outcome = .paused
                     finishRun(record.runId, state: "interrupted")
                     return
                 }
-                if !expiredRuns.contains(record.runId) {
                 stage(record.runId, id: "reply:failure", name: "请求失败", status: "failed", output: String(error.localizedDescription.prefix(1000)))
-                finishRun(record.runId, state: "failed"); self.error = error.localizedDescription
-            }; persistToolTrace(runID: record.runId, chatID: chatID, status: "failed") }
+                finishRun(record.runId, state: "failed")
+                self.error = error.localizedDescription
+                persistToolTrace(runID: record.runId, chatID: chatID, status: "failed")
+            }
         } } }
     }
     /// Several photos + an edit request: one request per photo, two at a time, each
@@ -986,7 +1009,7 @@ import Combine
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
         executionRecords[index].recordToolCall(call)
         if call.executed {
-            replyBackground.finishedStep(attempt: attempt)
+            replyBackground.finishedStep(attempt: attempt, id: "tool:" + call.callId)
         }
         // Calls the loop refused (repeat guard, limits, budget) never reached a tool; show them too.
         if !call.executed { let row = RunProgress.unexecuted(call); stage(runID, id: "tool:\(call.callId)", name: row.name, status: row.status, output: row.output) }
@@ -1102,7 +1125,13 @@ import Combine
     }
     /// Stops one conversation's reply (or every reply when no conversation is given).
     func cancel(chatID: String? = nil) {
-        for (id, run) in runs where chatID == nil || id == chatID { discardCheckpoint(run.runID); rejectApprovals(chatID: id); run.task?.cancel() }
+        for (id, run) in runs where chatID == nil || id == chatID {
+            runs[id]?.stopRequested = true
+            discardCheckpoint(run.runID)
+            rejectApprovals(chatID: id)
+            run.task?.cancel()
+            replyBackground.finish(attempt: run.attempt, result: .withdrawn)
+        }
         LocalDeviceServices.shared.stopSpeech()
     }
     // Phone data tools: reads run directly once the user enabled the kind;
@@ -1315,17 +1344,18 @@ import Combine
         do { try persist(saved) } catch { self.error = error.localizedDescription }
     }
     func leavingForeground() {
-        if !isBackground { visibility = .inactive }
+        if !isLeavingOrBackground { departureGeneration += 1; visibility = .inactive }
         replyBackground.leavingForeground()
     }
     func enteredBackground() {
+        if !isLeavingOrBackground { departureGeneration += 1 }
         visibility = .background
         flushDrafts()
         saveExecutionRecords()
         replyBackground.enteredBackground()
     }
     func becameActive() {
-        visibility = .active; foregroundGeneration += 1
+        visibility = .active
         replyBackground.becameActive()
         for chat in chats { resumeOnReturn(chat.id) }
     }
@@ -1337,7 +1367,7 @@ import Combine
         guard !isSending(chatID), awaitingReply(chatID),
               scenes(for: chatID).last?.status == "interrupted" else { return nil }
         if let saved = recovery(for: chatID) {
-            return InterfaceCopy.localized(saved.canContinue ? "任务已暂停，进度已保存。" : "请先核对上一步操作的结果。")
+            return InterfaceCopy.localized(saved.canContinue ? "进度已保存，点继续可接着完成。" : "请先核对上一步操作的结果。")
         }
         return InterfaceCopy.localized("缺少续行记录，请先核对已执行的步骤。")
     }

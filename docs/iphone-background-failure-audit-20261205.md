@@ -29,4 +29,29 @@
 
 ## 证据与复查
 
-功能分支工作副本的 `.tmp/continuity-audit/cases.json` 保留六组模拟器结果，`probe-body.swift.txt` 为注入到临时副本的验证代码。临时 Debug 包沿用 MeloApp 的 `-melo-verify-background` 入口。工作副本 `.tmp/continuity-audit/lease-results.txt` 保留并发及授权收回两项结果。可从分支根目录运行 `xcrun swiftc ios/Melo/ReplyBackgroundLifetime.swift .tmp/continuity-audit/LeaseProbe.swift -o .tmp/continuity-audit/lease-probe && .tmp/continuity-audit/lease-probe` 复查。审计期间产品 Swift 源码与原手机安装均未改动。
+功能分支工作副本的 `.tmp/continuity-audit/cases.json` 保留六组模拟器结果，`probe-body.swift.txt` 为注入到临时副本的验证代码。临时 Debug 包沿用 MeloApp 的 `-melo-verify-background` 入口。工作副本 `.tmp/continuity-audit/lease-results.txt` 保留并发及授权收回两项结果。旧探针对应提交 `9cb951c8` 的 Swift 接口。修复后可运行下方的回归重现同一时序。审计期间产品 Swift 源码与原手机安装均未改动。
+
+## 修复执行范围
+
+沿系统前后台通知、每次发送的身份和停止意图、流终止、检查点保存、续行资格，到聊天记录与共享系统回执核对。两个协议共用可恢复的传输错误；用户取消、协议拒绝、未确认的写操作分别保留原有边界。验证包含回调晚到、重复切换、并发结果、冷启动与模拟器实际切换。
+
+## 修复后的对照结果
+
+iOS 26.4 模拟器跑正式 ChatStore、检查点落盘与两种协议解析器，受控传输分别制造以下 13 种时序。每次恢复都核对同一聊天、同一个问题和同一执行记录，已交付的聊天恰好有一条用户消息和一条完整回答。
+
+| 情况 | 最终状态 | 实际请求次数 |
+| --- | --- | --- |
+| 切换动画期间网络取消、回前台后才收到取消、回前台后才收到断线（3 项） | 三项都续行并交付一次 | 各 2 |
+| API 流提前结束、Codex 流提前结束、DNS 临时失败、主机暂时连不上（4 项） | 四项都续行并交付一次 | 各 2 |
+| 点停止后传输又报错 | 保持已取消 | 1 |
+| 提供方明确拒绝 | 显示失败及错误详情 | 1 |
+| 持续 DNS 故障且反复切换 | 保存进度，保留手动继续按钮 | 4（原请求加 3 次自动续行） |
+| 始终在前台时传输自行取消 | 保存进度，等待手动继续 | 1 |
+| 模型或工具子请求自身取消，但用户未按停止 | 保留进度供手动继续，续行时重新核对账号及权限 | 1 |
+| 系统持续授权到期 | 返回前台保持暂停；点继续后原任务完成 | 点继续前 1，之后 2 |
+
+共享系统卡片同时覆盖已获授权与授权晚到两种时序。一个聊天被主动停止、另一个成功时报告“部分回复已完成”；有真实失败时报告失败。授权到期时先保存可恢复进度。写操作结果不明时保留核对提示，已完成的写操作通过原有检查点回执去重。系统进度新增已完成的模型请求，重复收到同一步骤的通知只计一次。持续后台授权的到期回调没有原因参数，用户从系统卡片取消也走这条路径，因此该情况等待本人点继续。[Apple 后台任务说明](https://developer.apple.com/documentation/backgroundtasks/performing-long-running-tasks-on-ios-and-ipados)
+
+复查入口是 `ios/Tests/ReplyBackgroundTests.swift`、`ios/Tests/ChatGPTTests.swift`、`ios/Tests/ModelStreamTests.swift` 和 `python3 ios/scripts/verify-background-simulator.py <隔离模拟器 UUID>`。模拟器在 Melo 与系统设置之间切换，两条并发回复均在后台写入磁盘；进程终止后恢复同一任务，也只交付了一条回答。系统实际授予持续后台时间为 0 次，这部分的到期与混合完成值另用受控调度器验证。实体 iPhone 在锁屏、内存压力和真实移动网络下的表现仍需真机验收。
+
+最终快速档 `run-ai0wZh` 通过全部 42 组 Swift 和选中的 1,918 项 JS，JS 失败、取消和跳过均为 0。首次扩大回归时独立工作树缺少本机编译的 `dirfd_ops.node`，并发现旧进度回执仍使用原翻译，已构建原生依赖、保留旧翻译并全范围重跑。五种语言的应用包均含新旧回执。隔离工作树的 `.tmp/background-fixes-20261205/final-simulator.json` 和 `final-process.json` 分别保存 13 种场景及进程恢复的回执；对应 Swift 夹具已随修复提交。

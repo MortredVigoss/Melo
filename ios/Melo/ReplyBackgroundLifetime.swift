@@ -1,9 +1,27 @@
 import Foundation
 
+/// iOS accepts one Boolean per card. A withdrawn reply is neutral when the
+/// remaining work delivered; a genuine failure or pending reply still counts.
+struct ReplyBackgroundResult: OptionSet {
+    let rawValue: Int
+    static let delivered = Self(rawValue: 1)
+    static let withdrawn = Self(rawValue: 2)
+    static let paused = Self(rawValue: 4)
+    static let failed = Self(rawValue: 8)
+
+    var systemSuccess: Bool { contains(.delivered) && intersection([.failed, .paused]).isEmpty }
+    var title: String {
+        if contains(.failed) { return contains(.delivered) ? "部分回复失败" : "回复失败" }
+        if contains(.paused) { return contains(.delivered) ? "部分回复已暂停" : "回复已暂停" }
+        if contains(.delivered) { return contains(.withdrawn) ? "部分回复已完成" : "回复已完成" }
+        return "已停止"
+    }
+}
+
 @MainActor protocol ReplyBackgroundLease: AnyObject {
     var expirationHandler: (() -> Void)? { get set }
     func update(completed: Int, total: Int)
-    func finish(success: Bool)
+    func finish(result: ReplyBackgroundResult)
 }
 @MainActor protocol ReplyBackgroundScheduling: AnyObject {
     func beginShort(expiration: @escaping () -> Void) -> Int?
@@ -19,15 +37,15 @@ import Foundation
     private struct Reply {
         let onExpiration: (Bool) -> Void
         var milestone = 0
-        var steps = 0
-        var completed: Int { milestone + steps }
-        var total: Int { 3 + steps }
+        var steps: Set<String> = []
+        var completed: Int { milestone + steps.count }
+        var total: Int { 3 + steps.count }
     }
     private enum Phase { case active, inactive, background }
 
     private final class Request {
         let id = UUID().uuidString
-        var completedSuccessfully: Bool?
+        var result: ReplyBackgroundResult?
     }
 
     private let preparationDelay: Duration
@@ -41,7 +59,7 @@ import Foundation
     private var phase = Phase.active
     private var retiredCompleted = 0
     private var retiredTotal = 0
-    private var allSucceeded = true
+    private var outcomes: ReplyBackgroundResult = []
     var onProtectionChange: ((Protection) -> Void)?
     var protection: Protection { lease != nil ? .continued : shortID != nil ? .limited : .unavailable }
 
@@ -93,11 +111,11 @@ import Foundation
         request = ticket
         let accepted = scheduler.requestContinued(id: ticket.id) { [weak self] granted in
             guard let self, self.request === ticket else {
-                granted.finish(success: ticket.completedSuccessfully ?? false)
+                granted.finish(result: ticket.result ?? .failed)
                 return
             }
             if let existing = self.lease {
-                if existing !== granted { granted.finish(success: false) }
+                if existing !== granted { granted.finish(result: .failed) }
                 return
             }
             self.lease = granted
@@ -137,19 +155,18 @@ import Foundation
         reportProgress()
     }
 
-    func finishedStep(attempt: UUID) {
-        guard replies[attempt] != nil else { return }
-        replies[attempt]?.steps += 1
+    func finishedStep(attempt: UUID, id: String) {
+        guard replies[attempt]?.steps.insert(id).inserted == true else { return }
         reportProgress()
     }
 
-    func finish(attempt: UUID, success: Bool) {
+    func finish(attempt: UUID, result: ReplyBackgroundResult) {
         guard let reply = replies.removeValue(forKey: attempt) else { return }
-        retiredCompleted += success ? reply.total : reply.completed
-        retiredTotal += reply.total
-        allSucceeded = allSucceeded && success
+        retiredCompleted += result == .delivered ? reply.total : reply.completed
+        retiredTotal += result == .withdrawn ? reply.completed : reply.total
+        outcomes.formUnion(result)
         reportProgress()
-        if replies.isEmpty { release(success: allSucceeded) }
+        if replies.isEmpty { release(result: outcomes) }
     }
 
     private func reportProgress() {
@@ -158,7 +175,7 @@ import Foundation
             $0.completed += $1.completed
             $0.total += $1.total
         }
-        lease.update(completed: units.completed, total: units.total)
+        lease.update(completed: units.completed, total: max(1, units.total))
     }
 
     private func expire(automatic: Bool) {
@@ -166,26 +183,26 @@ import Foundation
         replies.removeAll()
         // Save each checkpoint before returning execution time to the OS. Late
         // per-attempt finish calls find no member and cannot affect another reply.
-        release(success: false) {
+        release(result: outcomes.union(.paused)) {
             for reply in expiring.values { reply.onExpiration(automatic) }
         }
     }
 
-    private func release(success: Bool, checkpoint: () -> Void = {}) {
+    private func release(result: ReplyBackgroundResult, checkpoint: () -> Void = {}) {
         preparation?.cancel()
         preparation = nil
         let ticket = request, oldLease = lease, oldShortID = shortID
-        ticket?.completedSuccessfully = success
+        ticket?.result = result
         request = nil
         lease = nil
         shortID = nil
         shortToken = nil
         retiredCompleted = 0
         retiredTotal = 0
-        allSucceeded = true
+        outcomes = []
         oldLease?.expirationHandler = nil
         checkpoint()
-        oldLease?.finish(success: success)
+        oldLease?.finish(result: result)
         if let ticket, oldLease == nil { scheduler.cancelPending(id: ticket.id) }
         if let oldShortID { scheduler.endShort(oldShortID) }
         onProtectionChange?(protection)

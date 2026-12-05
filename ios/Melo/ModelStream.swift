@@ -52,7 +52,7 @@ struct ModelStreamDecoder {
         // `event:` lines and `:` comments (keep-alives) carry nothing the reply needs.
     }
 
-    private mutating func dispatch() throws {
+    private mutating func dispatch(atEOF: Bool = false) throws {
         guard !eventLines.isEmpty else { return }
         let data = eventLines.joined(separator: "\n"); eventLines.removeAll(keepingCapacity: true)
         guard !closed else { return }
@@ -60,7 +60,10 @@ struct ModelStreamDecoder {
             guard !anthropic else { return }
             completed = true; closed = true; return
         }
-        guard let value = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { throw Self.invalid }
+        guard let value = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else {
+            if atEOF { throw URLError(.networkConnectionLost) }
+            throw Self.invalid
+        }
         guard value["error"] == nil else { throw Self.interrupted }
         let metadata = anthropic ? value["message"] as? [String: Any] ?? value : value
         if let tier = ReasoningAppearance.reported(metadata) { reportedAppearance = tier }
@@ -133,8 +136,11 @@ struct ModelStreamDecoder {
     /// The whole reply as non-streamed JSON. Throws when the stream stopped before its end:
     /// a reply that was cut is never handed on as an answer, and its tool calls are not run.
     mutating func finish() throws -> Data {
-        if !line.isEmpty { try accept(10) }
-        try dispatch()
+        if !line.isEmpty {
+            guard String(data: line, encoding: .utf8) != nil else { throw URLError(.networkConnectionLost) }
+            try accept(10)
+        }
+        try dispatch(atEOF: true)
         guard completed else { throw URLError(.networkConnectionLost) }
         if anthropic {
             for (index, raw) in partialInput where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

@@ -2,11 +2,12 @@ import Foundation
 
 @MainActor private final class FakeLease: ReplyBackgroundLease {
     var expirationHandler: (() -> Void)?
-    var completions: [Bool] = []
+    var outcomes: [ReplyBackgroundResult] = []
+    var completions: [Bool] { outcomes.map(\.systemSuccess) }
     var completed: [Int] = []
     var total: [Int] = []
     func update(completed: Int, total: Int) { self.completed.append(completed); self.total.append(total) }
-    func finish(success: Bool) { completions.append(success) }
+    func finish(result: ReplyBackgroundResult) { outcomes.append(result) }
 }
 @MainActor private final class FakeScheduler: ReplyBackgroundScheduling {
     var shortHandlers: [Int: () -> Void] = [:]
@@ -34,6 +35,7 @@ import Foundation
         await preparesOnlyUnfinishedForegroundReplies()
         inactiveShortExpiry()
         switchingAndConcurrentReplies()
+        sharedOutcomes()
         finishBeforeGrant()
         cancellationAndStaleGrants()
         fallbackAndRetry()
@@ -45,7 +47,7 @@ import Foundation
         let scheduler = FakeScheduler(), lifetime = ReplyBackgroundLifetime(scheduler: scheduler, preparationDelay: .zero)
         let quick = UUID(), long = UUID()
         lifetime.begin(attempt: quick) { _ in assertionFailure("Quick reply expired") }
-        lifetime.finish(attempt: quick, success: true)
+        lifetime.finish(attempt: quick, result: .delivered)
         lifetime.begin(attempt: long) { _ in assertionFailure("Prepared reply expired") }
         let limit = ContinuousClock.now.advanced(by: .seconds(2))
         while scheduler.identifiers.isEmpty && ContinuousClock.now < limit { await Task.yield() }
@@ -53,7 +55,7 @@ import Foundation
         let lease = FakeLease()
         scheduler.launches[scheduler.identifiers[0]]!(lease)
         lifetime.leavingForeground(); lifetime.enteredBackground()
-        lifetime.finish(attempt: long, success: true)
+        lifetime.finish(attempt: long, result: .delivered)
         assert(lease.completions == [true] && scheduler.identifiers.count == 1)
     }
 
@@ -101,26 +103,54 @@ import Foundation
         assert(scheduler.identifiers == [ticket] && scheduler.cancelled.isEmpty)
         lifetime.update(attempt: a, completed: 2)
         lifetime.update(attempt: a, completed: 0)
-        lifetime.finishedStep(attempt: b)
+        lifetime.finishedStep(attempt: b, id: "tool:1")
+        let reports = lease.completed.count
+        lifetime.finishedStep(attempt: b, id: "tool:1")
+        assert(lease.completed.count == reports)
         assert(lease.completed.last == 3 && lease.total.last == 7)
-        lifetime.finish(attempt: a, success: true); lifetime.finish(attempt: a, success: false)
-        lifetime.update(attempt: a, completed: 2); lifetime.finishedStep(attempt: a)
+        lifetime.finish(attempt: a, result: .delivered); lifetime.finish(attempt: a, result: .withdrawn)
+        lifetime.update(attempt: a, completed: 2); lifetime.finishedStep(attempt: a, id: "tool:late")
         assert(lease.completed.last == 4 && lease.completions.isEmpty)
-        lifetime.finish(attempt: b, success: true)
+        lifetime.finish(attempt: b, result: .delivered)
         assert(lease.completed.last == 7 && lease.completions == [true])
         assert(scheduler.cancelled.isEmpty && lifetime.protection == .unavailable)
+    }
+
+    static func sharedOutcomes() {
+        let pairs: [(ReplyBackgroundResult, ReplyBackgroundResult, Bool, String)] = [
+            (.withdrawn, .delivered, true, "部分回复已完成"),
+            (.delivered, .failed, false, "部分回复失败"),
+            (.delivered, .paused, false, "部分回复已暂停"),
+            (.withdrawn, .withdrawn, false, "已停止")
+        ]
+        for (first, second, success, title) in pairs {
+            for lateGrant in [false, true] {
+                let scheduler = FakeScheduler(), lifetime = ReplyBackgroundLifetime(scheduler: scheduler)
+                let a = UUID(), b = UUID(), lease = FakeLease()
+                lifetime.begin(attempt: a) { _ in assertionFailure() }
+                lifetime.begin(attempt: b) { _ in assertionFailure() }
+                lifetime.leavingForeground()
+                let grant = scheduler.launches[scheduler.identifiers[0]]!
+                if !lateGrant { grant(lease) }
+                lifetime.finish(attempt: a, result: first)
+                lifetime.finish(attempt: b, result: second)
+                if lateGrant { grant(lease) }
+                assert(lease.completions == [success] && lease.outcomes.map(\.title) == [title])
+                if !lateGrant { assert(lease.total.allSatisfy { $0 > 0 }) }
+            }
+        }
     }
 
     static func finishBeforeGrant() {
         let scheduler = FakeScheduler(), lifetime = ReplyBackgroundLifetime(scheduler: scheduler)
         let foreground = UUID(), queued = UUID()
         lifetime.begin(attempt: foreground) { _ in assertionFailure("Unexpected expiration") }
-        lifetime.finish(attempt: foreground, success: true)
+        lifetime.finish(attempt: foreground, result: .delivered)
         assert(scheduler.identifiers.isEmpty && scheduler.ended == [1])
         lifetime.begin(attempt: queued) { _ in assertionFailure("Unexpected expiration") }
         lifetime.leavingForeground(); lifetime.becameActive()
         let ticket = scheduler.identifiers.last!
-        lifetime.finish(attempt: queued, success: true)
+        lifetime.finish(attempt: queued, result: .delivered)
         let late = FakeLease()
         scheduler.launches[ticket]!(late)
         assert(scheduler.cancelled == [ticket] && late.completions == [true])
@@ -142,7 +172,7 @@ import Foundation
         let ticket = scheduler.identifiers.last!
         scheduler.launches[ticket]!(lease)
         // Stopping one chat must leave the others protected.
-        lifetime.finish(attempt: stopped, success: false)
+        lifetime.finish(attempt: stopped, result: .withdrawn)
         assert(lease.completions.isEmpty && lifetime.protection == .continued)
         let expire = lease.expirationHandler!
         expire(); expire()
@@ -154,11 +184,11 @@ import Foundation
         assert(next != ticket)
         let stale = FakeLease()
         scheduler.launches[ticket]!(stale); expire(); scheduler.shortHandlers[1]!()
-        lifetime.finish(attempt: a, success: false)
+        lifetime.finish(attempt: a, result: .withdrawn)
         assert(stale.completions == [false] && lifetime.protection == .limited)
         let current = FakeLease()
         scheduler.launches[next]!(current)
-        lifetime.finish(attempt: resumed, success: true)
+        lifetime.finish(attempt: resumed, result: .delivered)
         assert(current.completions == [true] && scheduler.cancelled.isEmpty)
     }
 
