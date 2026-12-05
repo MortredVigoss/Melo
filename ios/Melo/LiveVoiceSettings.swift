@@ -146,18 +146,22 @@ struct LiveVoiceSettings: View {
             LocalDeviceServices.shared.callActive = true
             #endif
             audio.onDirectPlayback = { [weak self] playing in
-                guard let self, self.generation == token else { return }
+                guard let self, self.generation == token, self.speaking != playing else { return }
                 defer { self.onChange?() }
                 self.speaking = playing
                 if self.phase != "hearing", connection.ready { self.phase = playing ? "speaking" : "listening" }
             }
             connection.onEvent = { [weak self] event in
                 guard let self, self.generation == token else { return }
+                // PCM packets do not change the UI. Playback transitions below
+                // publish once; captions publish only when provider text arrives.
+                if case .audio(let bytes) = event {
+                    if !self.outputSuppressed { audio.playDirectPCM(bytes, sampleRate: selected.provider == .openAI ? 16_000 : 24_000) }
+                    return
+                }
                 defer { self.onChange?() }
                 switch event {
                 case .ready: self.phase = "listening"
-                case .audio(let bytes):
-                    if !self.outputSuppressed { audio.playDirectPCM(bytes, sampleRate: selected.provider == .openAI ? 16_000 : 24_000) }
                 case .transcript(let user, let text, let final): self.append(user: user, text: text, final: final)
                 case .inputStarted:
                     self.userLine = nil
