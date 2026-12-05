@@ -591,6 +591,8 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             else if (!untargeted && action !in setOf("observe", "open_app", "open_link", "wait", "intent", "handoff")) requireFresh(arguments, contentSensitive)
             if (action in setOf("tap", "type_text", "submit_input", "swipe", "scroll", "collect") && observedReadOnly)
                 return@withContext DeviceToolResult.error(DeviceSafetyPolicy.READ_ONLY, "protected_surface")
+            val launchOrigin = if (action == "open_app" || action == "open_link")
+                readableWindows().firstOrNull()?.root?.packageName?.toString().orEmpty() else ""
             when (action) {
                 "open_link" -> {
                     val link = SharedCoreRuntime.open(this@MeloAccessibilityService).use { runtime ->
@@ -846,9 +848,10 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     checkSession()
                     val current = readableWindows().firstOrNull()
                     foreground = DeviceForegroundWindow(current?.root?.packageName?.toString().orEmpty(),
-                        current?.isFocused == true && current.type == AccessibilityWindowInfo.TYPE_SYSTEM)
+                        blockingSystem = current?.isFocused == true && current.type == AccessibilityWindowInfo.TYPE_SYSTEM,
+                        focusedApplication = current?.isFocused == true && current.type == AccessibilityWindowInfo.TYPE_APPLICATION)
                     foreground
-                })
+                }, originPackage = launchOrigin)
                 if (!ready) return@withContext effectFailure(
                     "已请求打开 $launchTarget，但 Accessibility 未提供目标前台窗口；当前窗口为 ${foreground.packageName.ifBlank { "未知" }}。目标可能已经显示，不能据此认定未安装。已停止，不会操作替代窗口。", "foreground_window_unavailable", applied)
             }
