@@ -66,8 +66,8 @@ class SharedSearchFlowTest {
     /**
      * The model of a routed reply, answering by the role of each request: the completion checker, the
      * research member (its scripted rounds in order) or the lead, which first assigns the lookup and
-     * then answers. Since 2026-11-07 the lead holds no retrieval tools, so this is the only way a
-     * search or a page read happens in a chat.
+     * then answers. The lead retains its retrieval tools. These cases deliberately assign the
+     * lookup to the research member to exercise the handoff.
      */
     private inner class Routed(private val protocol: String, private val member: List<MockResponse>, private val answer: MockResponse, private val check: MockResponse) : Dispatcher() {
         val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -84,14 +84,32 @@ class SharedSearchFlowTest {
         }
     }
     private fun toolNames(body: String): List<String> = MeloJson.parseToJsonElement(body).jsonObject["tools"]?.jsonArray.orEmpty().map { it.jsonObject.let { tool -> tool["function"]?.jsonObject?.text("name") ?: tool.text("name").ifBlank { tool.text("type") } } }
-    private fun review(protocol: String, complete: Boolean = false, evidence: String = "") = final(protocol, buildJsonObject {
+    private fun review(protocol: String, complete: Boolean = false, evidence: String = "", requirement: String = "Public facts") = final(protocol, buildJsonObject {
         put("decision", if (complete) "complete" else "partial"); put("reasonType", if (complete) "fulfilled" else "unavailable"); put("reason", "Fixture evidence check"); put("nextStep", "")
-        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Public facts"); put("status", if (complete) "met" else "missing"); put("evidenceIds", buildJsonArray { if (complete) add(evidence) }) }) })
+        put("requirements", buildJsonArray { add(buildJsonObject { put("text", requirement); put("status", if (complete) "met" else "missing"); put("evidenceIds", buildJsonArray { if (complete) add(evidence) }) }) })
     }.toString())
+
+    private fun assertDeliveredGap(run: RunRecord, gap: String, rejectedText: String) {
+        assertTrue(run.partial, run.partial.lineSequence().any { it == "- $gap" })
+        assertFalse(run.partial, run.partial.contains(rejectedText))
+        val chat = app.repository.data.value.chats.single { it.id == run.chatId }
+        assertEquals(run.partial, chat.messages.single { it.role == "assistant" && it.runId == run.id }.content)
+    }
+
+    private fun assertRecordedFailure(run: RunRecord, tool: String, code: String) {
+        val operation = run.sharedScene!!.getValue("operations").jsonArray.map { it.jsonObject }.single { it.text("name") == tool }
+        assertEquals("failed", operation.text("status"))
+        assertEquals(true, operation.getValue("hasReceipt").jsonPrimitive.boolean)
+        val result = MeloJson.parseToJsonElement(operation.text("output")).jsonObject
+        assertEquals(code, result.text("code"))
+        assertEquals(result.text("error"), operation.text("resultSummary"))
+        assertTrue(operation.text("resultSummary").isNotBlank())
+    }
 
     @Test fun threeProtocolsSearchPublicSourcesAndReturnToChatWithoutAnyDeviceRun() = runBlocking {
         for (protocol in listOf("chat-completions", "responses", "anthropic")) MockWebServer().use { model -> MockWebServer().use { backend ->
-            val routed = Routed(protocol, listOf(tool(protocol), final(protocol, "Fixture A https://fixture.invalid/menu 营业时间未核实。")), final(protocol), review(protocol))
+            val gap = "只有检索摘要，尚未核实餐厅当前是否营业"
+            val routed = Routed(protocol, listOf(tool(protocol), final(protocol, "Fixture A https://fixture.invalid/menu 营业时间未核实。")), final(protocol), review(protocol, requirement = gap))
             model.dispatcher = routed; model.start()
             backend.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"results":[{"title":"Fixture A","url":"https://fixture.invalid/menu","snippet":"Hours not verified"}]}""")); backend.start()
             val endpoint = backend.url("/search").toString()
@@ -102,7 +120,13 @@ class SharedSearchFlowTest {
             val run = send(id, "搜索 Surry Hills 当前营业的餐厅")
             assertEquals(run.error, "partial", run.status)
             assertEquals("GOAL_UNAVAILABLE", run.sharedScene?.get("completion")?.jsonObject?.text("reason"))
-            assertTrue(run.partial.contains("营业状态未知")); assertTrue(run.sources.contains("https://fixture.invalid/menu"))
+            assertDeliveredGap(run, gap, "[Fixture A]")
+            assertEquals(listOf("https://fixture.invalid/menu"), run.sources)
+            val source = run.sharedScene!!.getValue("sources").jsonArray.single().jsonObject
+            assertEquals("https://fixture.invalid/menu", source.text("url"))
+            assertEquals("snippet", source.text("reading"))
+            assertEquals("Hours not verified", source.text("snippet"))
+            assertEquals(false, source.getValue("accessed").jsonPrimitive.boolean)
             assertEquals(deviceCount, app.repository.data.value.deviceRuns.size); assertFalse(app.deviceAgent.runtime.value.running)
             // The lead retains its grants; the member receives only its scoped retrieval tools.
             val lead = toolNames(routed.of("lead").first())
@@ -154,12 +178,17 @@ class SharedSearchFlowTest {
 
     @Test fun modelCannotClaimSearchCompletionWithoutRunningTheTool() = runBlocking {
         MockWebServer().use { model -> MockWebServer().use { backend ->
-            model.enqueue(final("chat-completions")); model.enqueue(review("chat-completions")); model.start(); backend.start()
+            val gap = "未执行检索，尚无可核实的餐厅来源"
+            model.enqueue(final("chat-completions")); model.enqueue(review("chat-completions", requirement = gap)); model.start(); backend.start()
             val config = buildJsonObject { put("search", buildJsonObject { put("backend", "http"); put("endpoint", backend.url("/search").toString()) }) }
             val id = chat(model, config = config)
             val run = send(id, "搜索 Surry Hills 餐厅")
             assertEquals("blocked", run.status); assertEquals("GOAL_UNAVAILABLE", run.sharedScene!!.getValue("completion").jsonObject.text("reason")); assertEquals(0, backend.requestCount)
-            assertTrue(run.partial.contains("[Fixture A]")); assertEquals("unverified", run.sharedScene!!.getValue("completion").jsonObject.text("goalState"))
+            assertDeliveredGap(run, gap, "[Fixture A]")
+            assertFalse(run.partial.contains("https://fixture.invalid/menu"))
+            assertTrue(run.sources.isEmpty())
+            assertTrue(run.sharedScene!!.getValue("operations").jsonArray.none { it.jsonObject.text("name") == "web_search" })
+            assertEquals("unverified", run.sharedScene!!.getValue("completion").jsonObject.text("goalState"))
         } }
     }
 
@@ -443,7 +472,8 @@ class SharedSearchFlowTest {
 
     @Test fun aSlowSearchBackendIsOneFailedLookupNotTheEndOfTheRun() = runBlocking {
         MockWebServer().use { model -> MockWebServer().use { backend ->
-            val routed = Routed("chat-completions", listOf(tool("chat-completions"), final("chat-completions", "The search backend did not answer in time.")), final("chat-completions", "检索服务超时，未取得结果。"), review("chat-completions"))
+            val gap = "检索服务超时，未取得可核实的餐厅来源"
+            val routed = Routed("chat-completions", listOf(tool("chat-completions"), final("chat-completions", "The search backend did not answer in time.")), final("chat-completions", "检索服务超时，未取得结果。"), review("chat-completions", requirement = gap))
             model.dispatcher = routed; model.start()
             backend.enqueue(MockResponse().setBody("""{"results":[]}""").setBodyDelay(8, TimeUnit.SECONDS)); backend.start()
             val config = buildJsonObject { put("search", buildJsonObject { put("backend", "http"); put("endpoint", backend.url("/search").toString()); put("timeoutMs", 3000) }) }
@@ -453,7 +483,11 @@ class SharedSearchFlowTest {
             assertTrue(routed.of("member")[1].contains("SEARCH_TIMEOUT"))
             val completion = run.sharedScene!!.getValue("completion").jsonObject
             assertNotEquals("LIMIT_DELIVERED", completion.text("reason")); assertNotEquals("budget_exhausted", run.status)
-            assertEquals(run.error, "blocked", run.status); assertTrue(run.partial.contains("检索服务超时"))
+            assertEquals(run.error, "blocked", run.status)
+            assertDeliveredGap(run, gap, "未取得结果。")
+            assertRecordedFailure(run, "web_search", "SEARCH_TIMEOUT")
+            assertTrue(run.sources.isEmpty())
+            assertEquals(1, backend.requestCount)
             assertEquals(5, model.requestCount); assertEquals(2, routed.of("member").size)
             // The member wrote its own report; it was not cut off as if its allowance had run out.
             val handoff = routed.of("lead").last().let { body -> body.substring(maxOf(0, body.indexOf("memberReport") - 400), minOf(body.length, body.indexOf("memberReport") + 300)) }
@@ -464,13 +498,18 @@ class SharedSearchFlowTest {
     @Test fun anAddressTheBuildMayNotOpenFailsOneReadAndTheReplyContinues() = runBlocking {
         MockWebServer().use { model ->
             val address = "http://example.invalid/page"
+            val gap = "手机无法直接读取该 HTTP 地址，缺少已核实的页面正文"
             val routed = Routed("chat-completions", listOf(call("chat-completions", "fetch_url", "h1", buildJsonObject { put("url", address) }), final("chat-completions", "This address cannot be read on the phone.")),
-                final("chat-completions", "这个地址不是 HTTPS，手机无法直接读取。"), review("chat-completions"))
+                final("chat-completions", "这个地址不是 HTTPS，手机无法直接读取。"), review("chat-completions", requirement = gap))
             model.dispatcher = routed; model.start()
             val id = chat(model)
             val run = send(id, "读一下 $address 讲了什么")
             assertTrue(routed.of("member")[1].contains("FETCH_URL_UNSUPPORTED"))
-            assertNotEquals("failed", run.status); assertTrue(run.partial.contains("手机无法直接读取")); assertEquals(5, model.requestCount)
+            assertEquals("blocked", run.status)
+            assertDeliveredGap(run, gap, "这个地址不是 HTTPS")
+            assertRecordedFailure(run, "fetch_url", "FETCH_URL_UNSUPPORTED")
+            assertTrue(run.sources.isEmpty())
+            assertEquals(5, model.requestCount)
         }
     }
 
