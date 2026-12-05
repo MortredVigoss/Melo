@@ -2,18 +2,69 @@ import { chromium } from 'playwright-core';
 import { launchTestChrome } from '../src/testSupport/testChrome.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { mkdir,writeFile,mkdtemp } from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import assert from 'node:assert/strict';
 const dir=resolve('.tmp/settings-design-check');await mkdir(dir,{recursive:true});const home=await mkdtemp(join(dir,'home-'));await mkdir(join(home,'desktop'));
 await writeFile(join(home,'desktop/state.json'),JSON.stringify({chats:[{id:'fixture-chat',source:'desktop',title:'交互验收',agentId:'main',messages:[{id:'user-msg',role:'user',content:'验收',createdAt:new Date().toISOString()},{id:'assistant-msg',role:'assistant',content:'原角色的历史回复',createdAt:new Date().toISOString(),metadata:{agent:{id:'main',name:'Main agent'}}}]}],settings:{activeView:'settings'}}));
 await writeFile(join(home,'config.json'),JSON.stringify({smartRouting:{revision:0,defaultMode:'smart',allowCrossConnection:true,allowEscalation:true,tiers:{light:[],standard:[],strong:[]}}}));
-const child=spawn(process.execPath,['src/server.js','--host','127.0.0.1','--port','0'],{env:{...process.env,MELO_HOME:home,MELO_TEST_MODE:'1',MELO_MOCK_RESPONSE:'fixture response',MELO_DREAMING_ENABLED:'0',MELO_MEMORY_RUNTIME:'0',MELO_CDP_ENABLED:'false'},stdio:['ignore','pipe','pipe']});
+// Exercise the saved model connection and the production delivery check over
+// loopback. Sending one free-text answer to both requests gives the checker
+// invalid JSON and lets a draft flash on screen before the final message.
+const narrowPrompt = '窄屏真实点击发送验收';
+const narrowReply = 'fixture response';
+const modelCalls = [];
+const model = createServer(async (req, res) => {
+  if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
+    res.writeHead(404).end();
+    return;
+  }
+  let raw = '';
+  for await (const chunk of req) raw += chunk;
+  let body;
+  try { body = JSON.parse(raw); }
+  catch { res.writeHead(400).end('Invalid model request JSON'); return; }
+  if (!Array.isArray(body?.messages)) { res.writeHead(422).end('Model request is missing messages'); return; }
+  const checking = body.messages.some(message => message?.role === 'system' && typeof message.content === 'string' && message.content.includes("You are Melo's task completion checker"));
+  let content = narrowReply;
+  const userInput = body.messages.findLast(message => message?.role === 'user')?.content;
+  if (!checking && !JSON.stringify(userInput ?? '').includes(narrowPrompt)) {
+    res.writeHead(422).end('Unexpected input to the narrow-screen model');
+    return;
+  }
+  if (checking) {
+    let review;
+    try { review = JSON.parse(userInput); }
+    catch { res.writeHead(422).end('Invalid completion-check JSON'); return; }
+    if (review?.goal !== narrowPrompt || review.candidate !== narrowReply) {
+      res.writeHead(422).end('Unexpected goal or candidate in the completion check');
+      return;
+    }
+    content = JSON.stringify({
+      decision: 'complete', turnKind: 'answer', reasonType: 'self_contained',
+      reason: 'The reply acknowledges the received test message.', nextStep: '', evaluationValid: true, needsEvaluation: false,
+      requirements: [{ text: 'Acknowledge receipt of the narrow-screen test message', kind: 'response', status: 'met', evidenceIds: [] }],
+    });
+  }
+  modelCalls.push(checking ? 'check' : 'answer');
+  if (body.stream) {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end('data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content } }] }) + '\n\ndata: [DONE]\n\n');
+  } else {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }] }));
+  }
+});
+model.listen(0, '127.0.0.1');
+await once(model, 'listening');
+const modelUrl = 'http://127.0.0.1:' + model.address().port + '/v1';
+const child=spawn(process.execPath,['src/server.js','--host','127.0.0.1','--port','0'],{env:{...process.env,MELO_HOME:home,MELO_TEST_MODE:'1',MELO_MOCK_RESPONSE:'',MELO_DREAMING_ENABLED:'0',MELO_MEMORY_RUNTIME:'0',MELO_CDP_ENABLED:'false'},stdio:['ignore','pipe','pipe']});
 let logs='',browser;child.stderr.on('data',b=>logs+=b);const closed=once(child,'exit');
 try {
  const base=await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(new Error(logs)),15000);child.stdout.on('data',b=>{logs+=b;const m=logs.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/);if(m){clearTimeout(t);resolve(m[1]);}});child.once('exit',()=>{clearTimeout(t);reject(new Error(logs));});});
  const post=async(path,body)=>{const res=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});if(!res.ok)throw new Error(await res.text());return res.json();};
- const bootstrap=async()=>{const r=await fetch(base+'/api/bootstrap');return r.json();};
+ const bootstrap=async(options)=>{const r=await fetch(base+'/api/bootstrap',options);return r.json();};
  const created=await post('/api/agents/create-custom',{});const custom=created.customize.agents.find(a=>a.isCustom).id;
  await post('/api/agents/update',{agentId:custom,patch:{name:'验收角色',description:'修改前描述',rolePrompt:'使用简短中文回复'}});
  await post('/api/settings',{activeView:'settings'});
@@ -57,7 +108,7 @@ try {
  out.defaultModel={persisted:'gpt-6-astra',failedSaveRetained:true,cancelRestored:true,mobileFits:true};
  await page.setViewportSize({width:1440,height:1000});
  await page.screenshot({path:join(dir,'default-model-desktop.png')});
- await post('/api/settings/llm/save',{providerId:'local',id:'local',baseUrl:base+'/v1',model:'fixture-original'});await post('/api/settings/llm/activate',{id:'local'});
+ await post('/api/settings/llm/save',{providerId:'local',id:'local',baseUrl:modelUrl,model:'fixture-original'});await post('/api/settings/llm/activate',{id:'local'});
  await go({activeView:'model'});const llm=page.locator('[data-llm-connections]');await llm.waitFor();out.connection={before:await llm.locator('[name=model]').inputValue()};
  await page.locator('.model-prompt-settings>summary').click();const legacy=page.locator('#model-config-form');await legacy.locator('[data-action=form-settings-edit]').click();
  await legacy.locator('[name=systemPrompt]').fill('只修改系统提示词');await legacy.locator('[data-action=form-settings-save]').click();await legacy.locator('[data-edit-status=saved]').waitFor();
@@ -84,7 +135,31 @@ try {
  await page.setViewportSize(viewport);await page.waitForTimeout(1000);
  const metrics=await page.evaluate(()=>{const btn=document.querySelector('[data-form=composer] button[type=submit]'),card=document.querySelector('.composer-card');const r=btn.getBoundingClientRect(),c=card.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;return {send:{x:r.x,y:r.y,width:r.width,height:r.height},card:{x:c.x,y:c.y,width:c.width,height:c.height,scrollWidth:card.scrollWidth},centerReceivesClick:btn.contains(document.elementFromPoint(x,y)),fitsScreen:r.right<=innerWidth&&r.bottom<=innerHeight};});out.layout.push({viewport,...metrics});assert.equal(metrics.fitsScreen,true,JSON.stringify({viewport,...metrics}));assert.equal(metrics.centerReceivesClick,true);await page.screenshot({path:join(dir,`chat-${viewport.width}.png`)});
  }
- await page.locator('#composer').fill('窄屏真实点击发送验收');await page.locator('[data-form=composer] button[type=submit]').click();await page.waitForFunction(()=>document.body.textContent.includes('fixture response'));
+ await page.locator('#composer').fill(narrowPrompt);
+ const sendDeadline = performance.now() + 30000;
+ const timeLeft = () => {
+   const ms = Math.ceil(sendDeadline - performance.now());
+   assert.ok(ms > 0, 'Narrow-screen delivery exceeded its 30s deadline');
+   return ms;
+ };
+ const [sent] = await Promise.all([
+   page.waitForEvent('requestfinished', {
+     predicate: request => new URL(request.url()).pathname === '/api/chat/send/stream' && request.method() === 'POST',
+     timeout: timeLeft(),
+   }),
+   page.locator('[data-form=composer] button[type=submit]').click({ timeout: timeLeft() }),
+ ]);
+ assert.ok((await sent.response()).ok());
+ assert.equal(sent.postDataJSON().content, narrowPrompt);
+ const messages = (await bootstrap({ signal: AbortSignal.timeout(timeLeft()) })).activeChat.messages;
+ assert.equal(messages.at(-2)?.content, narrowPrompt);
+ const reply = messages.at(-1);
+ assert.equal(reply.role, 'assistant');
+ assert.equal(reply.content, narrowReply);
+ assert.equal(reply.metadata.completion.outcome, 'completed');
+ assert.deepEqual(modelCalls, ['answer', 'check']);
+ await page.locator('.message.assistant[data-message-id="' + reply.id + '"]').getByText(narrowReply, { exact: true }).waitFor({ timeout: timeLeft() });
+ out.narrowSend = { reply: reply.content, outcome: reply.metadata.completion.outcome, modelCalls };
  await page.setViewportSize({width:1440,height:1000});await go({activeView:'settings'});await page.locator('[data-tab=voice]').click();
  out.voice={openOptionsDisabled:await page.locator('[data-action=settings-voice-options]').isDisabled(),configLinkDisabled:await page.locator('[data-action=select-customize-item][data-id=openai-compatible]').isDisabled()};
  await page.screenshot({path:join(dir,'voice-readonly.png')});
@@ -213,4 +288,4 @@ try {
  assert.deepEqual(errors,[]);
  out.errors=errors;await writeFile(join(dir,'findings.json'),JSON.stringify(out,null,2));console.log(JSON.stringify(out,null,2));
 }catch(e){console.error(e.stack);if(browser){const pages=browser.contexts().flatMap(c=>c.pages());await pages[0]?.screenshot({path:join(dir,'failure.png')});}process.exitCode=1;}
-finally{await browser?.close();child.kill('SIGTERM');await closed;await writeFile(join(dir,'server.log'),logs);}
+finally{await browser?.close();child.kill('SIGTERM');await closed;await new Promise(resolve=>model.close(resolve));await writeFile(join(dir,'server.log'),logs);}
