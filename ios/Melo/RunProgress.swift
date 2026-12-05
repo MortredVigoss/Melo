@@ -3,10 +3,12 @@ import Foundation
 enum ConversationPose: String {
     case idle, think, work
 
-    static func current(intent: Self?, sending: Bool, hasAnswer: Bool) -> Self {
-        if let intent { return intent }
-        if sending { return .think }
-        return hasAnswer ? .work : .idle
+    static let readingHold: TimeInterval = 30
+
+    static func current(intent: Self?, sending: Bool, readingUntil: Date?, now: Date = Date()) -> Self {
+        if intent == .idle { return .idle }
+        if sending { return intent == .work ? .work : .think }
+        return readingUntil.map { now < $0 } == true ? .work : .idle
     }
 }
 

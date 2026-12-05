@@ -1,10 +1,16 @@
-// A typed draft takes precedence until submission. Reading belongs to this conversation.
-export function conversationPose(state, chatId, hasSavedAnswer = false) {
+const readingHoldMs = 30_000;
+
+// The saved answer's timestamp also survives switching chats or suspending the app.
+export function portraitReadingUntil(message) {
+  const finishedAt = message?.role === 'assistant' ? Date.parse(message.createdAt) : NaN;
+  return Number.isFinite(finishedAt) ? finishedAt + readingHoldMs : 0;
+}
+
+export function conversationPose(state, chatId, readingUntil = 0, now = Date.now()) {
   const intent = state.portraitPoses?.[chatId];
   if (intent === 'input') return '';
-  if (intent === 'work') return 'work';
-  if (state.sending && state.streamingChatId === chatId) return 'think';
-  return hasSavedAnswer ? 'work' : '';
+  if (state.sending && state.streamingChatId === chatId) return intent === 'work' ? 'work' : 'think';
+  return now < readingUntil ? 'work' : '';
 }
 
 export function connectionAppearance(config = {}, selection = {}) {
@@ -21,10 +27,21 @@ export function connectionAppearance(config = {}, selection = {}) {
 }
 
 // Change discrete artwork in place so typing never rebuilds the composer or moves its caret.
+let readingTimer;
 export function syncConversationPortrait(nextPose) {
+  clearTimeout(readingTimer);
   const figure = document.querySelector('.conversation-figure[data-pose]');
   if (!figure) return;
-  if (typeof nextPose === 'string') figure.dataset.pose = nextPose;
+  if (typeof nextPose === 'string') {
+    figure.dataset.pose = nextPose;
+    delete figure.dataset.readingUntil;
+  }
+  const deadline = Number(figure.dataset.readingUntil);
+  if (figure.dataset.pose === 'work' && deadline) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) figure.dataset.pose = '';
+    else readingTimer = setTimeout(syncConversationPortrait, Math.min(remaining, 2_147_483_647));
+  }
   const { tier, pose } = figure.dataset;
   const plate = figure.querySelector('.conversation-tier-still');
   const rim = figure.querySelector('.conversation-pose-rim');
