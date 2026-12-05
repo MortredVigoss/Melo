@@ -21,7 +21,7 @@
 
 ## 状态
 
-实现与验证完成，源码位于隔离分支 `codex/api-budgets-20261205`。共享规则检查点 `bdf2d294`；平台接入提交号见下方交接。未合并、未推送、未安装。
+实现与验证完成，源码位于隔离分支 `codex/api-budgets-20261205`。共享规则检查点 `bdf2d294`；平台接入提交 `0cc346e6`。未合并、未推送、未安装。
 
 ## 接入复核追加边界
 额度异常沿 `invokeModelNode` 到 finalize：禁止因检查失败当作完成、禁止耗尽后另发付费收尾；保留工具回执并标记未完成。iPhone `AgentLoop.saveBoundary` → `ChatStore.pauseReply(automatic:false)` 保存游标；继续需用户调整额度后手动恢复。整轮 TaskLocal 连接和任务标识覆盖压缩、图片与成员；Android独立设备任务使用同一额度任务上下文。`usage.js` 聚合优先使用请求时连接价格快照，不跨币种相加。诊断将本机额度与服务商余额、网络错误分开。

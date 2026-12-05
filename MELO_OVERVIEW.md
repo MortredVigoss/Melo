@@ -148,7 +148,7 @@
 
 ### 2026-12-05 — API 用量与预算实施（完成，待合并）
 
-用户授权服务商无关预算。隔离分支 `codex/api-budgets-20261205`，工作树 `.tmp/api-budgets-20261205/tree`，基准 `504dea7f`；共享规则检查点 `bdf2d294`。Node/Swift/Kotlin 请求预留/结算、三端连接设置、原生实时语音限额、桌面声明式官方账单接口与未知用量核对已接入。额度异常停止付费检查，桌面保留工具回执，iPhone 保存游标供手动继续；历史金额核对保留原币种。专项链路 `docs/api-budgets-20261205.md`。
+用户授权服务商无关预算。隔离分支 `codex/api-budgets-20261205`，工作树 `.tmp/api-budgets-20261205/tree`，基准 `504dea7f`；共享规则检查点 `bdf2d294`，实现提交 `0cc346e6`。Node/Swift/Kotlin 请求预留/结算、三端连接设置、原生实时语音限额、桌面声明式官方账单接口与未知用量核对已接入。额度异常停止付费检查，桌面保留工具回执，iPhone 保存游标供手动继续；历史金额核对保留原币种。专项链路 `docs/api-budgets-20261205.md`。
 
 最终快速档 `.tmp/test-runs/run-Un1pa5/summary.json`：5335 JS 全绿、0 失败/跳过，43 组 Swift、Android 和设置浏览器通过。Mac 当前原生编译 `mac-final-compile.log`、原生预算/语音定向与 iPhone 模拟器 `budget-ui-3.xcresult` 通过；截图已复核。证据目录 `.tmp/api-budgets-20261205/`。未安装正式应用、未调用付费 API、未合并或推送。官方管理入口在桌面，手机为本机预算；实际合并前需基准集成，其他线程 WIP 保留。
 
