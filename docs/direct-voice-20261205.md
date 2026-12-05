@@ -50,7 +50,7 @@
 
 使用方式：仍点输入框旁的「通话」。缺 API 时在原面板点「配置语音 API」，选择已有连接或「新增连接」，填写地址、任意模型 ID 和协议所需凭证。协议模板可编辑，也可从高级配置导入 JSON；模型与服务商名称没有白名单。保存后再次点原通话按钮开始，接通后连续说话；同一按钮挂断。设备配置不借用普通聊天 API，也不会在失败时换用普通聊天。
 
-尚未合入 master、未推送、未覆盖安装；正式账号和数据没有参与。真实通话速度与声学需配置对应服务后另验，不承诺未测得的公网延迟。覆盖安装须按总览逐次确认要求执行。
+开发阶段结束时未合入 master、未推送、未覆盖安装；正式账号和数据没有参与。后续合并授权与最终集成见文末。真实通话速度与声学需配置对应服务后另验，不承诺未测得的公网延迟。覆盖安装须按总览逐次确认要求执行。
 
 最终复核发现原生 onChange 曾随每段 PCM 重复触发：在 `884e900d` 后补去重，音频事件直接回放返回，播放回调只在 playing 值改变时发布。此小修不改变协议、JS 或消息字段，单独补 Mac 编译、iPhone UI 与任务范围快速档；不重复全仓。前一基准集成的 JS / 共享协议覆盖仍有效，后续真正合入 master 前须以最终提交再做基准集成。
 
@@ -116,3 +116,11 @@ Gemini 模板依据 [官方 Live API 协议](https://aistudio.google.com/api-ref
 - `extensible-voice-ui-final.xcresult`：2/2 原生 UI 通过，覆盖原按钮缺 API 阻止、无权限弹窗、自定义模型和编辑器、两条不同协议的独立连接保存 / 切换 / 重启恢复，以及第二条连接不能借用第一条密钥。模拟器为专用 QA，测试凭证是无效夹具，未测试真实厂商。截图在 `extensible-ui-final-attachments/` 并已目视复核。首次扩展 UI 测试的多余 swipeDown 关闭了设置页，删除该测试手势后完整重跑，两项均绿；没有删掉断言。
 - `extensible-voice-audit-final/diff.json`：20 条规则零新增。测试编译初轮的 throws / enum 比较写法已修正，之后真实回环和最终门禁通过。
 - 证据目录仍为工作树父目录 `.tmp/direct-voice-20261205/`。仅本地实现与验证完成，未合并 / 推送 / 覆盖正式安装。真实 API、真人声学、公网延迟和实体 iPhone 尚未验；合并前需要以最终候选提交跑基准集成一次。
+
+## 2026-12-05 · 用户授权合并与推送
+
+用户明确要求 `gitpush 合并master`。读取 origin/master 与本地 master 均为 `123e5858`，语音分支 HEAD `67e3cdbe`，仅比主线多本任务的六个提交，无分叉。按规范执行一次最终基准集成；通过后快进 master 并普通推送，回读 GitHub 分支 SHA。保留主工作树其他线程的总览 WIP，不合入它们的功能分支，不触发覆盖安装。测试与推送证据在 `.tmp/direct-voice-20261205/push-master-*`。
+
+最终基准集成 `run-svonuU` 已通过：633/633 个 JS 文件、5305/5305 项，失败 / 取消 / 跳过均为 0，无隔离复测；42 组 Swift、Android JVM / Lint / Debug / Release、设置浏览器和全部预检通过，250.8 秒。摘要在 `push-master-integration-summary.json`。测试开始与结束的运行文件 Git blob 均与实现 `67e3cdbe` 一致（`push-master-tested-blobs.json`），后续仅更新本文、总览与 PROGRESS，不重复集成。
+
+交付目标是 GitHub `MortredVigoss/Melo` 的 master，采用快进合并和普通 push。主工作树总览中的其他线程插入内容经过差异定位与校验，临时备份后原样恢复为 WIP；没有纳入本次提交。流程记录为 `push-master-local-merge.json`、`push-master.log` 与 `push-master-remote-receipt.json`，实际 GitHub SHA 以推送回读为准。真实 API 与声学边界沿用上文，不将仓库合并视为实机通话验收。
