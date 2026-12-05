@@ -24,7 +24,6 @@ const bridgeMessages = [];
 globalThis.webkit = { messageHandlers: { meloVoice: { postMessage: message => bridgeMessages.push(message) } } };
 globalThis.meloDirectVoiceAvailable = true;
 const { installChatFeature } = await import('./index.js');
-const { voiceCall: legacyVoiceCall } = await import('./controller.js');
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const agent = id => ({ id, name: id === 'main' ? 'Melo' : id });
@@ -176,7 +175,7 @@ test('the chat feature takes a narrow context (no uiState) and starts from its o
 test('registry: chat actions and the composer form are registered once; cross-page navigation stays in app.js', async () => {
   const h = harness();
   assert.deepEqual(Object.keys(h.feature.actions).sort(), [
-    'add-link-attachment', 'cancel-voice-input', 'delete-active-chat', 'interrupt-voice-call', 'jump-to-topic', 'mute-voice-call', 'pick-composer-attachment', 'pick-slash-skill',
+    'add-link-attachment', 'cancel-voice-input', 'configure-voice-call', 'delete-active-chat', 'interrupt-voice-call', 'jump-to-topic', 'mute-voice-call', 'pick-composer-attachment', 'pick-slash-skill',
     'remove-composer-attachment', 'restart-interrupted-send', 'run-chat-team', 'save-video-knowledge', 'scroll-thread-to-bottom',
     'select-chat-agent', 'speak-message', 'stop-chat-command', 'stop-send', 'thread-load-earlier', 'toggle-agent-selector', 'toggle-composer-attachment-menu',
     'toggle-voice-call', 'toggle-voice-input',
@@ -800,7 +799,7 @@ test('an older native shell shows an update message without starting a legacy ca
   assert.equal(h.calls.length, 0);
 });
 
-test('the voice entry opens a standalone native page without a chat model or a submitted draft', async t => {
+test('the existing voice toggle starts and ends direct audio without submitting a draft or requiring a chat model', async t => {
   const sse = server();
   const bootstrap = page();
   bootstrap.settings.config = { hasCredentials: false };
@@ -810,11 +809,16 @@ test('the voice entry opens a standalone native page without a chat model or a s
   restoreImageTask({ count: 3, references: [] });
   bridgeMessages.length = 0;
   await h.click('toggle-voice-call');
+  const start = bridgeMessages.find(m => m.action === 'callStart');
+  assert.equal(start.direct, true);
+  assert.equal(start.language, 'zh-CN');
+  assert.ok(document.querySelector('.voice-call-toggle.is-live'));
+  assert.ok(document.querySelector('.voice-call'));
+  assert.equal(document.querySelector('[data-voice-call-endpoint]'), null);
   await h.click('toggle-voice-call');
-  assert.deepEqual(bridgeMessages.filter(m => m.action.startsWith('call')), [
-    { action: 'callOpen', language: 'zh-CN' }, { action: 'callOpen', language: 'zh-CN' },
-  ]);
-  h.feature.handleVoiceCallBridgeEvent({ sessionID: 'stale', type: 'utterance', text: 'must not send' });
+  assert.equal(bridgeMessages.filter(m => m.action === 'callEnd' && m.sessionID === start.sessionID).length, 1);
+  assert.equal(bridgeMessages.some(m => m.action === 'callOpen'), false);
+  h.feature.handleVoiceCallBridgeEvent({ sessionID: start.sessionID, type: 'state', phase: 'speaking', lines: [{user:false,text:'late'}] });
   await flush();
   assert.equal(sse.streams.length, 0);
   assert.equal(h.calls.length, 0);
@@ -824,172 +828,128 @@ test('the voice entry opens a standalone native page without a chat model or a s
   assert.equal(document.querySelector('.voice-call'), null);
 });
 
-// Legacy turn integrations remain covered directly; the UI entry above no
-// longer starts this system-recognition/Agent pipeline.
-test('direct and delegated voice turns preserve a typed slash command and an image draft', async t => {
+test('direct transcripts and legacy utterances preserve slash commands and image drafts without any Agent or TTS request', async t => {
   let commands = 0;
   const sse = server();
-  const h = harness({responses:{'/api/voice-call/exchange':{ok:true}}, handleComposerCommand:async () => { commands++; return true; }});
+  const h = harness({ handleComposerCommand: async () => { commands++; return true; } });
   t.after(() => { h.feature.endVoiceCall(); consumeImageTask(); });
   h.feature.setComposerText('/mode code');
+  restoreImageTask({ count: 3, references: [] });
   bridgeMessages.length = 0;
-  legacyVoiceCall.start();
+  await h.click('toggle-voice-call');
   const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
-  const receive = detail => h.feature.handleVoiceCallBridgeEvent({sessionID,...detail});
-  receive({type:'state',phase:'listening'});
+  const receive = detail => h.feature.handleVoiceCallBridgeEvent({ sessionID, ...detail });
+  receive({ type: 'state', phase: 'listening', lines: [{user:true,text:'天气怎么样'}, {user:false,text:'<img src=x onerror=alert(1)>'}] });
   for (const direct of [true, false]) {
-    restoreImageTask({count:3,references:[]});
-    receive({type:'utterance',text:'天气怎么样',utteranceID: direct ? 1 : 2,
-      ...(direct ? {directID:crypto.randomUUID(),directAnswer:'请说出城市名'} : {})});
-    await flush(10);
-    if (direct) {
-      assert.equal(h.calls.filter(([path]) => path === '/api/voice-call/exchange').length,1);
-    } else {
-      assert.equal(sse.streams.length,1);
-      assert.equal(sse.streams[0].body.imageTask,undefined);
-      sse.send('done',{requestId:sse.streams[0].body.requestId,bootstrap:page()});
-      sse.close();
-      await flush();
-    }
-    assert.equal(commands,0);
-    assert.equal(h.feature.composerText(),'/mode code');
-    assert.equal(consumeImageTask()?.count,3);
+    receive({ type: 'utterance', text: '天气怎么样', utteranceID: direct ? 1 : 2,
+      ...(direct ? { directID: crypto.randomUUID(), directAnswer: '请说出城市名' } : {}) });
   }
+  await flush();
+  assert.equal(commands, 0);
+  assert.equal(sse.streams.length, 0);
+  assert.equal(h.calls.length, 0);
+  assert.equal(bridgeMessages.some(m => ['callPlay','callSpeak','callPlayDirect'].includes(m.action)), false);
+  assert.equal(h.feature.composerText(), '/mode code');
+  assert.equal(consumeImageTask()?.count, 3);
+  assert.match(document.querySelector('.voice-call-lines').textContent, /天气怎么样/);
+  assert.equal(document.querySelector('.voice-call-lines img'), null, 'captions are text, not HTML');
 });
 
-test('native voice answers persist once and pending approvals use the ordinary chat instead', async t => {
+test('direct voice cannot answer or bypass screen approvals and a failed API can be configured in the existing panel', async t => {
   const sse = server();
-  const h = harness({responses:{'/api/voice-call/exchange':{ok:true}}});
-  h.context.setToolPermissions([{requestId:'other-chat-approval',chatId:'chat-b'}]);
+  const h = harness();
+  h.context.setToolPermissions([{ requestId: 'awaiting-screen-confirmation', chatId: 'chat-a' }]);
   t.after(() => h.feature.endVoiceCall());
   bridgeMessages.length = 0;
-  legacyVoiceCall.start();
+  await h.click('toggle-voice-call');
   const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
-  const receive = detail => h.feature.handleVoiceCallBridgeEvent({sessionID,...detail});
-  receive({type:'state',phase:'listening'});
-  const turn = {type:'utterance',utteranceID:1,text:'你好',directID:crypto.randomUUID(),directAnswer:'你好呀！'};
-  receive(turn);
-  receive(turn);
-  await flush(10);
-  assert.equal(bridgeMessages.find(m => m.action === 'callStart').approvalPending,false);
-  const persisted = () => h.calls.filter(([path]) => path === '/api/voice-call/exchange');
-  assert.equal(persisted().length,1);
-  assert.equal(persisted()[0][2].chatId,'chat-a');
-  assert.equal(bridgeMessages.filter(m => m.action === 'callPlayDirect').length,1);
-  assert.equal(sse.streams.length,0);
-  h.context.setToolPermissions([{requestId:'awaiting-screen-confirmation',chatId:'chat-a'}]);
-  receive({...turn,utteranceID:2,directID:crypto.randomUUID()});
+  const receive = detail => h.feature.handleVoiceCallBridgeEvent({ sessionID, ...detail });
+  receive({ type: 'state', phase: 'listening' });
+  receive({ type: 'utterance', utteranceID: 1, text: '批准', directID: crypto.randomUUID(), directAnswer: '已经批准' });
+  receive({ type: 'state', phase: 'failed', error: '请先配置实时语音 API。' });
   await flush();
-  assert.equal(sse.streams.length,1);
-  assert.equal(sse.streams[0].body.voiceTurn,true);
-  assert.equal(persisted().length,1);
-  assert.equal(h.context.toolPermissions()[0].requestId,'awaiting-screen-confirmation');
-  sse.send('done',{requestId:sse.streams[0].body.requestId,bootstrap:page()});
-  sse.close();
-  await flush();
+  assert.equal(sse.streams.length, 0);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.context.toolPermissions()[0].requestId, 'awaiting-screen-confirmation');
+  assert.match(document.querySelector('.voice-call-error').textContent, /配置实时语音 API/);
+  assert.equal(document.querySelector('.voice-call-toggle.is-live'), null);
+  await h.click('configure-voice-call');
+  assert.deepEqual(bridgeMessages.at(-1), { action: 'callSettings', language: 'zh-CN' });
+  assert.equal(document.querySelector('[data-action="toggle-voice-input"]').disabled, false);
 });
 
-test('live voice call from the overview: the first sentence creates a new chat and the call moves into it', async t => {
+test('a direct call from the overview creates no chat and changing conversations hangs it up once', async t => {
   const sse = server();
-  const created = page({ chats: [chat('created-chat'), chat('chat-a')], selected: 'created-chat' });
-  // The overview, with an older chat still selected underneath it.
-  const h = harness({ overview: true, responses: {
-    '/api/chats': created,
-    '/api/voice-call/speech-plan': options => ({ ok: true, sentences: [options.body.text], serverVoice: false, condensed: false, language: 'zh' }),
-  } });
-  // One call engine serves every page: never leave it live for the next test.
+  const h = harness({ overview: true });
   t.after(() => h.feature.endVoiceCall());
-  const toggle = document.querySelector('.voice-call-toggle');
-  assert.ok(toggle, 'the call toggle is on the overview composer too');
-  assert.match(toggle.textContent, /通话/, 'it says what it does');
+  assert.match(document.querySelector('.voice-call-toggle').textContent, /通话/);
   bridgeMessages.length = 0;
-  legacyVoiceCall.start();
-  const sessionID = bridgeMessages.find(message => message.action === 'callStart').sessionID;
-  const ends = () => bridgeMessages.filter(message => message.action === 'callEnd' && message.sessionID === sessionID).length;
-  const spoken = text => bridgeMessages.some(message => message.action === 'callSpeak' && message.text === text);
-  h.feature.handleVoiceCallBridgeEvent({ sessionID, type: 'state', phase: 'listening', echoCancellation: true });
-  assert.match(document.querySelector('.voice-call-toggle.is-live')?.textContent || '', /挂断/, 'the toggle hangs up during the call');
-  h.feature.handleVoiceCallBridgeEvent({ sessionID, type: 'utterance', text: '今天几号' });
+  await h.click('toggle-voice-call');
+  const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
+  h.feature.handleVoiceCallBridgeEvent({ sessionID, type: 'state', phase: 'listening', lines: [{user:true,text:'今天几号'}] });
   await flush();
-  assert.deepEqual(h.calls.filter(([path]) => path === '/api/chats').map(([, method]) => method), ['POST'], 'one new chat, like a typed first message');
-  assert.equal(sse.streams.length, 1);
-  assert.equal(sse.streams[0].body.chatId, 'created-chat', 'not the chat selected under the overview');
-  assert.equal(sse.streams[0].body.voiceTurn, true);
-  assert.equal(ends(), 0, 'creating the chat did not hang up');
-  sse.send('reply_text', { text: '今天是十六号。', final: true });
-  sse.send('done', {});
-  sse.close();
-  await flush(12);
-  assert.ok(spoken('今天是十六号。'), 'the answer is read in the call');
-  assert.equal(ends(), 0, 'after its first turn the call still runs, now in the new chat');
-  assert.ok(document.querySelector('.voice-call-toggle.is-live'));
-  // A typed message in that chat is read by the call too: the call belongs to the new chat.
-  h.chat().composer = '再详细一点';
-  const typed = h.send();
-  await flush();
-  assert.equal(sse.streams[1].body.chatId, 'created-chat');
-  sse.send('reply_text', { text: '十一月十六号，星期一。', final: true });
-  sse.send('done', {});
-  sse.close();
-  await typed;
-  await flush(12);
-  assert.ok(spoken('十一月十六号，星期一。'), 'the typed reply is read by the call');
-  // Another chat: the call hangs up.
-  h.view('chat-a');
+  assert.equal(h.calls.filter(([path]) => path === '/api/chats').length, 0);
+  assert.equal(sse.streams.length, 0);
+  assert.match(document.querySelector('.voice-call-toggle.is-live').textContent, /挂断/);
+  h.view('chat-b');
   h.feature.checkVoiceCallContext();
-  assert.equal(ends(), 1);
+  h.feature.checkVoiceCallContext();
+  assert.equal(bridgeMessages.filter(m => m.action === 'callEnd' && m.sessionID === sessionID).length, 1);
   assert.equal(document.querySelector('.voice-call-toggle.is-live'), null);
 });
 
-test('live voice call: a spoken turn keeps the typed draft, carries voiceTurn and is read by the call, not by read-aloud', async () => {
+test('existing call controls drive mute and interruption, preserve dictation exclusivity, and leave typed sends ordinary', async t => {
   const sse = server();
-  const h = harness({ responses: {
-    '/api/voice-call/speech-plan': { ok: true, sentences: ['明天晴。'], serverVoice: true, condensed: false, language: 'zh' },
-    '/api/voice-call/speech': { ok: true, audio: Buffer.from('mp3').toString('base64'), mimeType: 'audio/mpeg' },
-  } });
+  const h = harness();
+  t.after(() => h.feature.endVoiceCall());
   h.chat().composer = '还没写完的草稿';
   h.context.render();
-  assert.ok(document.querySelector('[data-action="toggle-voice-call"]'), 'the call button sits beside dictation in the desktop app');
   bridgeMessages.length = 0;
-  legacyVoiceCall.start();
-  const start = bridgeMessages.find(message => message.action === 'callStart');
-  assert.ok(start, 'the native call engine is asked to start');
-  const sessionID = start.sessionID;
-  h.feature.handleVoiceCallBridgeEvent({ sessionID, type: 'state', phase: 'listening', echoCancellation: true });
-  assert.ok(document.querySelector('.voice-call'), 'the call panel is shown');
-  assert.ok(document.querySelector('[data-action="toggle-voice-input"]').disabled, 'dictation is off while the call owns the microphone');
-
-  h.feature.handleVoiceCallBridgeEvent({ sessionID, type: 'utterance', text: '明天天气怎么样' });
-  await flush();
-  assert.equal(sse.streams.length, 1);
-  const body = sse.streams[0].body;
-  assert.equal(body.voiceTurn, true);
-  assert.equal(body.content, '明天天气怎么样');
-  assert.equal(h.chat().composer, '还没写完的草稿', 'the typed draft is not taken by a spoken turn');
-  sse.send('started', { requestId: body.requestId, runId: 'run-voice' });
-  sse.send('tool_calls_start', { calls: [{ id: 't1', name: 'web_search' }] });
-  sse.send('reply_text', { text: '明天晴。', final: true });
-  await flush();
-  assert.ok(bridgeMessages.some(message => message.action === 'callSpeak' && message.text === '我查一下。'), 'the call says it is checking');
-  sse.send('done', { requestId: body.requestId, bootstrap: page() });
-  sse.close();
-  await flush(12);
-  assert.ok(h.calls.some(([path, method, payload]) => path === '/api/voice-call/speech-plan' && method === 'POST' && payload.text === '明天晴。' && payload.agentId === 'main'));
-  const play = bridgeMessages.find(message => message.action === 'callPlay');
-  assert.equal(play?.text, '明天晴。', 'the reply goes to the call engine in the Agent voice');
-  assert.equal(h.spoken.includes('stop'), true, 'read-aloud was stopped when the call started');
-
-  legacyVoiceCall.end();
-  assert.ok(bridgeMessages.some(message => message.action === 'callEnd' && message.sessionID === sessionID), 'hang-up reaches the engine');
-  // After the call, a typed send is an ordinary turn again.
+  await h.click('toggle-voice-call');
+  const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
+  const receive = detail => h.feature.handleVoiceCallBridgeEvent({ sessionID, ...detail });
+  receive({ type: 'state', phase: 'speaking', echoCancellation: true });
+  assert.ok(document.querySelector('[data-action="toggle-voice-input"]').disabled);
+  await h.click('mute-voice-call');
+  assert.deepEqual(bridgeMessages.at(-1), { action: 'callMute', sessionID, muted: true });
+  receive({ type: 'state', phase: 'speaking', muted: true });
+  await h.click('mute-voice-call');
+  assert.deepEqual(bridgeMessages.at(-1), { action: 'callMute', sessionID, muted: false });
+  await h.click('interrupt-voice-call');
+  assert.deepEqual(bridgeMessages.at(-1), { action: 'callInterrupt', sessionID });
+  assert.equal(h.chat().composer, '还没写完的草稿');
+  await h.click('toggle-voice-call');
+  assert.ok(bridgeMessages.some(m => m.action === 'callEnd' && m.sessionID === sessionID));
+  assert.equal(document.querySelector('[data-action="toggle-voice-input"]').disabled, false);
   h.chat().composer = 'typed after the call';
   const sending = h.send();
   await flush();
   assert.equal(sse.streams.at(-1).body.voiceTurn, undefined);
   assert.equal(h.chat().composer, '');
-  sse.send('done', {});
-  sse.close();
-  await sending;
+  sse.send('done', {}); sse.close(); await sending;
+});
+
+test('a typed reply during direct audio stays a normal chat response without overlapping read-aloud', async t => {
+  const sse = server();
+  const h = harness();
+  t.after(() => h.feature.endVoiceCall());
+  const speech = [];
+  h.context._isTtsActive = () => true;
+  h.context._streamTtsStart = async () => speech.push('start');
+  h.context._streamTtsPushChunk = () => speech.push('chunk');
+  h.context._streamTtsFlush = async () => speech.push('flush');
+  bridgeMessages.length = 0;
+  await h.click('toggle-voice-call');
+  const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
+  h.feature.handleVoiceCallBridgeEvent({ sessionID, type: 'state', phase: 'listening' });
+  h.chat().composer = 'typed during a call';
+  const sending = h.send();
+  await flush();
+  assert.equal(sse.streams[0].body.voiceTurn, undefined);
+  sse.send('reply_text', { text: 'normal chat reply', final: true });
+  sse.send('done', {}); sse.close(); await sending;
+  assert.deepEqual(speech, []);
+  assert.equal(bridgeMessages.some(m => ['callSpeak','callPlay'].includes(m.action)), false);
 });
 
 test('a running command shows bounded output as text and stops independently of the reply', async () => {

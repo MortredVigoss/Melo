@@ -248,11 +248,9 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var voiceInput = VoiceInput(engine: SystemSpeechInput())
     @AppStorage("melo.voiceLanguage") private var voiceLanguage = "system"
-    // Live voice call (2026-11-16): VoiceCallController; the end-of-speech wait in milliseconds.
-    @StateObject private var voiceCall = VoiceCallController()
-    @StateObject private var directVoice = DirectVoiceController()
-    @State private var showDirectVoice = false
-    @AppStorage("melo.voiceCallEndpoint") private var voiceCallEndpoint = 800.0
+    // The existing call button connects only to a configured realtime voice model.
+    @StateObject private var voiceCall = DirectVoiceController()
+    @State private var showVoiceSettings = false
     @State var chatID: String
     @State private var followReplyDraft = true
     @State private var historyVisible = ChatView.previewHistory
@@ -418,15 +416,17 @@ struct ChatView: View {
                     }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(2...4).padding(.horizontal, 10).padding(.vertical, 8).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
                     Button {
                         composerFocused = false
-                        voiceInput.cancel()
-                        voiceCall.end()
-                        LocalDeviceServices.shared.stopSpeech()
-                        showDirectVoice = true
+                        if voiceCall.active { voiceCall.end(clearTranscript: true) }
+                        else {
+                            voiceInput.cancel()
+                            LocalDeviceServices.shared.stopSpeech()
+                            voiceCall.start()
+                        }
                     } label: {
                         Image(systemName: voiceCall.active ? "phone.down.fill" : "waveform")
                             .font(MeloType.control()).foregroundStyle(voiceCall.active ? meloGold : meloAccent)
                             .frame(width: 44, height: 44).background(.white.opacity(0.05), in: Circle())
-                    }.sheet(isPresented: $showDirectVoice) { DirectVoiceView(call: directVoice) }
+                    }.accessibilityIdentifier("chat.voiceCall")
                      .accessibilityLabel(voiceCall.active ? InterfaceCopy.localized("挂断语音通话") : InterfaceCopy.localized("开始语音通话"))
                     Button {
                         composerFocused = false
@@ -472,7 +472,13 @@ struct ChatView: View {
         .onChange(of: chatID) { _, _ in store.selectedConversationID = chatID; store.preparePortraitTier(chatID); voiceInput.cancel(); voiceCall.end(); composerFocused = false }
         .onChange(of: historyVisible) { _, open in if open { voiceInput.cancel(); voiceCall.end(); composerFocused = false } }
         .onChange(of: settings) { _, open in if open { voiceInput.cancel(); voiceCall.end(); composerFocused = false } }
-        .onChange(of: voiceCallEndpoint) { _, value in voiceCall.updateEndpoint(value) }
+        .sheet(isPresented: $showVoiceSettings) {
+            NavigationStack {
+                ScrollView { LiveVoiceSettings(onSave: { showVoiceSettings = false }).padding(20) }
+                    .navigationTitle("实时语音 API")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showVoiceSettings = false }.accessibilityIdentifier("directVoice.settingsClose") } }
+            }
+        }
         .onChange(of: showExecution) { _, open in if open { voiceInput.cancel(); composerFocused = false } }
         .onChange(of: sourcePage?.id) { _, _ in voiceInput.cancel() }
         .alert("重命名对话", isPresented: $renaming) {
@@ -517,11 +523,10 @@ struct ChatView: View {
         }
     }
     private func useImage(_ image: LocalImage) { imagePlan.action = .auto; imagePlan.references = [ImageReference(id: image.id)] }
-    // Live voice call: status, what was just said, call controls. The war room may
-    // open over it during a reply; the call keeps listening underneath.
+    // Reuse the composer call panel; API transcripts never enter ChatStore.
     @ViewBuilder private var voiceCallPanel: some View {
-        let call = voiceCall.state
-        if voiceCall.active || (call.phase == "failed" && !voiceCall.message.isEmpty) {
+        let call = voiceCall
+        if voiceCall.active || (call.phase == "failed" && !voiceCall.error.isEmpty) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 10) {
                     Text(voiceCallTitle).font(.caption).foregroundStyle(meloGold).lineLimit(2)
@@ -529,32 +534,28 @@ struct ChatView: View {
                     if voiceCall.active {
                         if call.phase == "speaking" { Button("打断") { voiceCall.interrupt() }.font(.caption).frame(minHeight: 32) }
                         Button(call.muted ? InterfaceCopy.localized("取消静音") : InterfaceCopy.localized("静音")) { voiceCall.toggleMute() }.font(.caption).frame(minHeight: 32)
-                        Menu {
-                            Picker("说完后等待", selection: $voiceCallEndpoint) {
-                                Text("较快").tag(600.0); Text("标准").tag(800.0); Text("较慢").tag(1200.0)
-                            }
-                        } label: { Image(systemName: "timer").frame(minWidth: 32, minHeight: 32) }.accessibilityLabel("说完后等待")
                         Button("挂断") { voiceCall.end() }.font(.caption).frame(minHeight: 32)
                     }
                 }
-                if !call.partial.isEmpty { Text(call.partial).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading) }
                 ForEach(voiceCall.lines.suffix(2)) { line in
-                    (Text(line.fromUser ? InterfaceCopy.localized("你") : "Melo").foregroundStyle(meloGold) + Text("  " + line.text))
-                        .font(.caption).foregroundStyle(line.fromUser ? .primary : .secondary).lineLimit(3)
+                    (Text(line.user ? InterfaceCopy.localized("你") : "Melo").foregroundStyle(meloGold) + Text("  " + line.text))
+                        .font(.caption).foregroundStyle(line.user ? .primary : .secondary).lineLimit(3)
                 }
-                if !voiceCall.message.isEmpty { Text(voiceCall.message).font(.caption).foregroundStyle(meloGold) }
-                if voiceCall.active && call.noticeCode == "half-duplex" { Text("没有回声消除：Melo 说话时不会被打断，可以点「打断」。").font(MeloType.caption()).foregroundStyle(.secondary) }
-                if voiceCall.active { Text("通话中说的话会作为消息发出；需要确认的操作请在屏幕上点；系统语音识别可能需要联网。").font(MeloType.caption()).foregroundStyle(.secondary) }
+                if !voiceCall.error.isEmpty { Text(InterfaceCopy.localized(voiceCall.error)).font(.caption).foregroundStyle(meloGold) }
+                Button("配置语音 API") { voiceCall.end(clearTranscript: true); showVoiceSettings = true }
+                    .font(.caption).frame(minHeight: 32).accessibilityIdentifier("directVoice.configure")
+                if voiceCall.active && !call.echoCancellation { Text("没有回声消除：Melo 说话时不会被打断，可以点「打断」。").font(MeloType.caption()).foregroundStyle(.secondary) }
+                if voiceCall.active { Text("麦克风直接连接语音模型，字幕仅在本次通话中显示。").font(MeloType.caption()).foregroundStyle(.secondary) }
             }.padding(10).background(meloGold.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
         }
     }
     private var voiceCallTitle: String {
-        let call = voiceCall.state
+        let call = voiceCall
         switch call.phase {
         case "starting": return InterfaceCopy.localized("正在接通…")
         case "hearing": return InterfaceCopy.localized("正在听你说")
         case "speaking": return call.echoCancellation ? InterfaceCopy.localized("Melo 正在说 · 直接开口可以打断") : InterfaceCopy.localized("Melo 正在说 · 点「打断」可以插话")
-        case "listening": return call.muted ? InterfaceCopy.localized("已静音") : voiceCall.thinking ? InterfaceCopy.localized("正在思考…") : InterfaceCopy.localized("在听，请说")
+        case "listening": return call.muted ? InterfaceCopy.localized("已静音") : InterfaceCopy.localized("在听，请说")
         case "failed": return InterfaceCopy.localized("通话已结束")
         default: return InterfaceCopy.localized("语音通话")
         }

@@ -1,6 +1,76 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "配置语音 API": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置语音 API"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure voice API"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声 API を設定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성 API 설정"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurar API de voz"
+          }
+        }
+      }
+    },
+    "麦克风直接连接语音模型，字幕仅在本次通话中显示。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风直接连接语音模型，字幕仅在本次通话中显示。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio connects directly to your voice model. Captions appear only during this call."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声モデルに直接接続します。字幕はこの通話中だけ表示されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성 모델에 직접 연결합니다. 자막은 이번 통화 중에만 표시됩니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El audio se conecta directamente a tu modelo de voz. Los subtítulos solo aparecen durante esta llamada."
+          }
+        }
+      }
+    },
     "停止这条命令": {
       "extractionState": "manual",
       "localizations": {
@@ -68916,41 +68986,6 @@
         }
       }
     },
-    "关闭语音页面": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关闭语音页面"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close voice page"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音声画面を閉じる"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "음성 페이지 닫기"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cerrar página de voz"
-          }
-        }
-      }
-    },
     "实时语音": {
       "extractionState": "manual",
       "localizations": {
@@ -69161,41 +69196,6 @@
         }
       }
     },
-    "配置语音 API": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配置语音 API"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure voice API"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音声 API を設定"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "음성 API 설정"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configurar API de voz"
-          }
-        }
-      }
-    },
     "实时语音连接中断，请检查 API 配置和网络后重新连接。": {
       "extractionState": "manual",
       "localizations": {
@@ -69297,41 +69297,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "La reproducción de audio se ha retrasado. Cuelga y vuelve a conectar."
-          }
-        }
-      }
-    },
-    "直接连接所选语音模型，支持连续对话。字幕仅保留在本次通话页面。": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "直接连接所选语音模型，支持连续对话。字幕仅保留在本次通话页面。"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect directly to your voice model for continuous conversation. Captions stay on this call page."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選択した音声モデルに直接接続して会話を続けられます。字幕はこの通話画面だけに表示されます。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "선택한 음성 모델에 직접 연결하여 대화를 이어갑니다. 자막은 이 통화 화면에만 보관됩니다."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conecta directamente al modelo de voz para conversar. Los subtítulos se conservan solo en esta página de llamada."
           }
         }
       }

@@ -9,8 +9,6 @@ struct HistoryView: View {
     @State private var renameID: String?
     @State private var deleteID: String?
     @State private var title = ""
-    @StateObject private var directVoice = DirectVoiceController()
-    @State private var showDirectVoice = false
     @FocusState private var searchFocused: Bool
     private var filtered: [Conversation] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,13 +29,6 @@ struct HistoryView: View {
         VStack(spacing: 12) {
             HStack {
                 Text("对话记录").font(.title3.weight(.medium)); Spacer()
-                Button {
-                    searchFocused = false
-                    LocalDeviceServices.shared.stopSpeech()
-                    showDirectVoice = true
-                } label: { Image(systemName: "waveform").frame(width: 44, height: 44) }
-                    .accessibilityLabel("开始语音通话").accessibilityIdentifier("history.voice")
-                    .sheet(isPresented: $showDirectVoice) { DirectVoiceView(call: directVoice) }
                 Button { searchFocused = false; if let id = store.newChat() { open(id) } } label: { Label("新对话", systemImage: "square.and.pencil").font(.subheadline).frame(minHeight: 44) }.accessibilityIdentifier("history.new")
             }
             HStack {

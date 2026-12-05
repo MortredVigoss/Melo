@@ -353,6 +353,66 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
   return { start, end, setMuted, interrupt, setEndpoint, checkContext, adoptChat, receive, activeFor, observerFor, get state() { return state; } };
 }
 
+/** Composer adapter for native realtime audio. Never submits transcripts or
+ * observes ordinary Agent replies; the native session owns both audio directions. */
+export function createDirectVoiceCall({ env = globalThis, getContext, stopOtherAudio, readSettings, onChange }) {
+  let state = { ...idleState(), mode: 'direct' };
+  let owner = '';
+  let timer = null;
+  const clearTimer = () => { if (timer !== null) (env.clearTimeout || clearTimeout)(timer); timer = null; };
+  const emit = patch => { state = { ...state, ...patch }; onChange(state); };
+  const post = message => env.webkit?.messageHandlers?.meloVoice?.postMessage(message);
+  function start() {
+    if (voiceCallActive(state)) return;
+    clearTimer();
+    if (!voiceCallSupported(env) || env.meloDirectVoiceAvailable !== true) {
+      emit({ ...idleState(), mode: 'direct', phase: 'failed', error: t('当前安装的 Melo 还不支持语音通话，更新 Melo 后再试。') });
+      return;
+    }
+    stopOtherAudio();
+    owner = getContext();
+    const sessionID = env.crypto.randomUUID();
+    emit({ ...idleState(), mode: 'direct', sessionID, phase: 'starting' });
+    // A native acknowledgement arrives before microphone authorization. The
+    // timeout detects an incompatible shell, never an unanswered permission dialog.
+    timer = (env.setTimeout || setTimeout)(() => {
+      timer = null;
+      if (state.sessionID !== sessionID || state.phase !== 'starting') return;
+      try { post({ action: 'callEnd', sessionID }); } catch {}
+      emit({ phase: 'failed', error: t('当前安装的 Melo 还不支持语音通话，更新 Melo 后再试。') });
+    }, START_TIMEOUT_MS);
+    try { post({ action: 'callStart', sessionID, direct: true, language: readSettings()?.language || 'system' }); }
+    catch { clearTimer(); emit({ phase: 'failed', error: t('当前安装的 Melo 还不支持语音通话，更新 Melo 后再试。') }); }
+  }
+  function end() {
+    clearTimer();
+    if (!voiceCallActive(state)) return;
+    const sessionID = state.sessionID;
+    // Retire the session before posting; synchronous and delayed callbacks are ignored.
+    emit({ phase: 'ended', lines: [], partial: '', muted: false, error: '' });
+    try { post({ action: 'callEnd', sessionID }); } catch {}
+  }
+  function receive(detail = {}) {
+    if (!voiceCallActive(state) || detail.sessionID !== state.sessionID) return;
+    if (owner !== getContext()) { end(); return; }
+    // Legacy utterance/delegation/playback events cannot enter the Agent pipeline.
+    if (detail.type !== 'state') return;
+    if (![...LIVE_PHASES, 'failed', 'ended'].includes(detail.phase)) return;
+    clearTimer();
+    const lines = Array.isArray(detail.lines) ? detail.lines.slice(-LINE_LIMIT).map(line => ({ user: line.user === true, text: String(line.text || '').slice(-4000) })) : state.lines;
+    emit({ phase: detail.phase, muted: detail.muted === true, echoCancellation: detail.echoCancellation !== false,
+      error: String(detail.error || ''), lines: voiceCallActive(detail) ? lines : [], partial: '' });
+  }
+  function setMuted(muted) { if (voiceCallActive(state)) post({ action: 'callMute', sessionID: state.sessionID, muted: Boolean(muted) }); }
+  function interrupt() { if (voiceCallActive(state)) post({ action: 'callInterrupt', sessionID: state.sessionID }); }
+  function checkContext() { if (voiceCallActive(state) && owner !== getContext()) end(); }
+  // Compatibility with ordinary chat orchestration: direct calls own no Agent
+  // turns, create no chats, and never replace the user's normal message observer.
+  return { start, end, receive, setMuted, interrupt, checkContext,
+    activeFor: () => false, observerFor: () => null, adoptChat: () => {}, setEndpoint: () => {},
+    get state() { return state; } };
+}
+
 // ── View ─────────────────────────────────────────────────────────────────────
 
 export function voiceCallLabel(state) {
@@ -368,7 +428,7 @@ export function renderVoiceCallToggle(state, escapeHtml, { disabled = false, ico
   return ui`<button type="button" class="voice-call-toggle ${live ? 'is-live' : ''}" data-action="toggle-voice-call"
     ${disabled ? 'disabled' : ''} aria-pressed="${live}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">
     ${live ? ui`<span class="voice-call-dot" aria-hidden="true"></span><span class="toolbar-icon">${liveIcon}</span>` : ui`<span class="toolbar-icon">${icon}</span>`}
-    <span class="voice-call-toggle-label">${live ? '挂断' : '通话'}</span>
+    <span class="voice-call-toggle-label">${live ? t('挂断') : t('通话')}</span>
   </button>`;
 }
 
@@ -392,13 +452,14 @@ export function renderVoiceCall(state, escapeHtml, { endpointMs = 800 } = {}) {
       ${live ? ui`<span class="voice-call-actions">
         ${state.phase === 'speaking' ? ui`<button type="button" class="ghost-button" data-action="interrupt-voice-call">打断</button>` : ''}
         <button type="button" class="ghost-button" data-action="mute-voice-call" aria-pressed="${state.muted}">${state.muted ? t('取消静音') : t('静音')}</button>
-        <label class="voice-call-endpoint">${t('说完后等待')}<select data-voice-call-endpoint aria-label="${escapeHtml(t('说完后等待'))}">${endpointChoices}</select></label>
+        ${state.mode === 'direct' ? '' : ui`<label class="voice-call-endpoint">${t('说完后等待')}<select data-voice-call-endpoint aria-label="${escapeHtml(t('说完后等待'))}">${endpointChoices}</select></label>`}
       </span>` : ''}</div>
     ${state.partial ? ui`<div class="voice-preview-body">${escapeHtml(state.partial)}</div>` : ''}
     ${lines ? ui`<div class="voice-call-lines">${lines}</div>` : ''}
     ${state.error ? ui`<div class="voice-call-error">${escapeHtml(state.error)}</div>` : ''}
     ${live && state.notice === 'half-duplex' ? ui`<small>${t('没有回声消除：Melo 说话时不会被打断，可以点「打断」。')}</small>` : ''}
     ${live && state.notice === 'speech-failed' ? ui`<small>${t('这次回答没能读出来，内容在聊天里。')}</small>` : ''}
-    ${live ? ui`<small>${t('通话中说的话会作为消息发出；需要确认的操作请在屏幕上点；系统语音识别可能需要联网。')}</small>` : ''}
+    ${state.mode === 'direct' ? ui`<button type="button" class="ghost-button" data-action="configure-voice-call">配置语音 API</button>` : ''}
+    ${live ? ui`<small>${state.mode === 'direct' ? t('麦克风直接连接语音模型，字幕仅在本次通话中显示。') : t('通话中说的话会作为消息发出；需要确认的操作请在屏幕上点；系统语音识别可能需要联网。')}</small>` : ''}
   </div>`;
 }

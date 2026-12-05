@@ -4,6 +4,8 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["配置语音 API","Configure voice API","音声 API を設定","음성 API 설정","Configurar API de voz"],
+["麦克风直接连接语音模型，字幕仅在本次通话中显示。","Audio connects directly to your voice model. Captions appear only during this call.","音声モデルに直接接続します。字幕はこの通話中だけ表示されます。","음성 모델에 직접 연결합니다. 자막은 이번 통화 중에만 표시됩니다.","El audio se conecta directamente a tu modelo de voz. Los subtítulos solo aparecen durante esta llamada."],
 ["停止这条命令", "Stop this command", "このコマンドを停止", "이 명령 중지", "Detener este comando"],
 ["本机 Xcode 沙箱","Local Xcode sandbox","ローカル Xcode サンドボックス","로컬 Xcode 샌드박스","Entorno aislado de Xcode local"],
 ["隔离 Xcode 构建","Isolated Xcode build","分離 Xcode ビルド","격리된 Xcode 빌드","Compilación aislada de Xcode"],

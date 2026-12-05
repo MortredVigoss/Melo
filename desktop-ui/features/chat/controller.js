@@ -23,13 +23,13 @@ import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.j
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
 import { createTurnPresentation, receiveTurnPresentation } from './turnPresentation.js';
 import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
-import { createVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
+import { createDirectVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
 import { modelPanelPosition } from '../../modelPresentation.js';
 import { isRenderableViz } from '../../viz/vizRenderer.js';
 import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi } from './api.js';
 import { renderStreamingFast, patchLiveRunSteps } from './viewThread.js';
-import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate, icon, voiceCallSettings } from './context.js';
+import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate, icon } from './context.js';
 import { chatState, resetChatState } from './state.js';
 
 // Binds the narrow context and starts from fresh feature state. app.js calls
@@ -560,25 +560,10 @@ function voiceCallOnlyPartialChanged(next, previous) {
   return ['sessionID', 'phase', 'muted', 'replying', 'lines', 'error', 'notice', 'echoCancellation'].every(key => next[key] === previous[key]);
 }
 
-function pendingCallApproval(chatId) {
-  return toolPermissions().some(prompt => !prompt.chatId || prompt.chatId === chatId);
-}
-
-// Kept for existing turn/approval integrations; the visible call entry opens
-// the independent native voice page below.
-export const voiceCall = createVoiceCall({
+const voiceCall = createDirectVoiceCall({
   getContext: voiceCallContext,
-  getChatId: () => (isOverview() ? null : activeChat()?.id || null),
-  getAgentId: () => activeChatAgentProfile()?.id || '',
-  isReplying: () => chatState.sending && Boolean(chatState.streamingChatId) && chatState.streamingChatId === activeChat()?.id,
-  // The call's own chat; none yet (started on the overview or the new-chat page): this turn creates one.
-  sendTurn: (text, observer, chatId, direct) => handleSendMessage({ content: text, chatId: chatId || null, newChat: !chatId, voiceTurn: true, observer, direct }),
-  sendSupplement: text => sendSupplement(chatState.streamingChatId, text, { voiceTurn: true }),
-  stopReply: () => handleStopSending(),
   stopOtherAudio: () => { stopCurrentTts(); stopVoiceCaptureIfNeeded(); },
-  requestSpeechPlan: (body, signal) => chatApi.voiceCallSpeechPlan(body, signal),
-  requestSpeech: (body, signal) => chatApi.voiceCallSpeech(body, signal),
-  readSettings: () => ({ endpointMs: voiceCallEndpoint(), language: voiceLanguage() || currentLanguage(), ...(voiceCallSettings() || {}), weatherAllowed: activeChatAgentProfile()?.capabilities?.network === true, approvalPending: pendingCallApproval(isOverview() ? null : activeChat()?.id) }),
+  readSettings: () => ({ language: currentLanguage() }),
   onChange: state => {
     const partialOnly = voiceCallOnlyPartialChanged(state, chatState.voiceCall);
     chatState.voiceCall = state;
@@ -744,7 +729,7 @@ async function handleSendMessage(prepared = null) {
     }
 
     // Start streaming TTS session
-    if (_isTtsActive() && !callObserver) await _streamTtsStart();
+    if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) await _streamTtsStart();
 
     const result = await streamApi('/api/chat/send/stream', {
       method: 'POST',
@@ -775,8 +760,8 @@ async function handleSendMessage(prepared = null) {
         const paintsText = message.event === 'delta' || (message.event === 'reply_text' && message.payload?.final === true && typeof message.payload.text === 'string');
         if ((phaseChanged || previousTier !== chatState.activeTurn?.tier) && !paintsText) render();
         const delivery = receiveReplyDelivery(replyDelivery, message.event, message.payload);
-        if (delivery.speechDelta && !callObserver) _streamTtsPushChunk(delivery.speechDelta);
-        if (typeof delivery.finalSpeechText === 'string' && _isTtsActive() && !callObserver) {
+        if (delivery.speechDelta && !callObserver && !voiceCallActive(chatState.voiceCall)) _streamTtsPushChunk(delivery.speechDelta);
+        if (typeof delivery.finalSpeechText === 'string' && _isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) {
           setStreamTtsBuffer(delivery.finalSpeechText);
         }
         if (message.event === 'delta') {
@@ -864,7 +849,7 @@ async function handleSendMessage(prepared = null) {
         } else if (message.event === 'tool_calls_start') {
           incomingDraft = '';
           // Discard intermediate TTS text ("我正在搜索...")
-          if (!callObserver) _streamTtsOnToolCall();
+          if (!callObserver && !voiceCallActive(chatState.voiceCall)) _streamTtsOnToolCall();
           // Mark as running
           const calls = message.payload?.calls || [];
           for (const c of calls) {
@@ -987,7 +972,7 @@ async function handleSendMessage(prepared = null) {
       try { await chatApi.clearSpeechQueue(); } catch {}
       try { await chatApi.stopSpeech(); } catch {}
       _streamTtsReset();
-    } else if (_isTtsActive() && !callObserver) {
+    } else if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) {
       await _streamTtsFlush(); // sends accumulated text / remaining tail to TTS
     } else {
       _streamTtsReset();
@@ -1248,9 +1233,12 @@ export const chatActions = {
       notify({ level: 'error', text: t('当前安装的 Melo 还不支持语音通话，更新 Melo 后再试。'), scope: 'chat' });
       return;
     }
-    voiceInput.cancel();
-    stopCurrentTts();
-    globalThis.webkit?.messageHandlers?.meloVoice?.postMessage({ action: 'callOpen', language: currentLanguage() });
+    if (voiceCallActive(chatState.voiceCall)) voiceCall.end();
+    else voiceCall.start();
+  },
+  'configure-voice-call': () => {
+    voiceCall.end();
+    globalThis.webkit?.messageHandlers?.meloVoice?.postMessage({ action: 'callSettings', language: currentLanguage() });
   },
   'mute-voice-call': () => {
     voiceCall.setMuted(!chatState.voiceCall.muted);

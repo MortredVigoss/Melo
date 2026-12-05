@@ -3,7 +3,7 @@ setLanguage('zh-CN');
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { createVoiceCall, voiceCallActive, voiceCallSupported, renderVoiceCall, renderVoiceCallToggle } from './voiceCall.js';
+import { createDirectVoiceCall, createVoiceCall, voiceCallActive, voiceCallSupported, renderVoiceCall, renderVoiceCallToggle } from './voiceCall.js';
 import { VOICE_TURN, voiceCallPhrase } from '../shared/agent/voiceTurn.js';
 
 // Live voice call on the desktop page (2026-11-16). The native engine is a
@@ -92,7 +92,7 @@ test('start opens the native call with the contract timings and the chosen end-o
   assert.ok(voiceCallActive(f.call.state));
 });
 
-test('spoken latency marks use an action registered by the native shell', async () => {
+test('legacy spoken latency marks remain coherent but cannot drive the direct-only native shell', async () => {
   const f = started();
   f.native({type:'utterance',text:'你好'});
   await flush();
@@ -101,7 +101,9 @@ test('spoken latency marks use an action registered by the native shell', async 
   assert.deepEqual(marks.map(m => m.stage),['voiceTurn','firstText','finalAnswer']);
   assert.equal(new Set(marks.map(m => m.turn)).size,1);
   const shell = readFileSync(new URL('../desktop-app/main.swift',import.meta.url),'utf8');
-  assert.match(shell.match(/let callActions = \[[^\]]+\]/)?.[0] || '', /"callMark"/);
+  const actions = shell.match(/let callActions = \[[^\]]+\]/)?.[0] || '';
+  assert.match(actions, /"callStart"/);
+  assert.doesNotMatch(actions, /"callMark"|"callSpeak"|"callPlay"|"callPlayDirect"/);
 });
 
 test('a network permission change reaches the active native call once', () => {
@@ -627,4 +629,45 @@ test('live provider answer uses its own recorded audio once, while a delegated u
   assert.equal(sends.length,2);
   assert.equal(sends[1].direct,undefined);
   assert.equal(byAction(f.posted,'callPlayDirect').length,1);
+});
+
+
+test('direct call timeout ends native capture once; retries reject old session states and cancelled timers', () => {
+  const posted = [], timers = [], cleared = new Set();
+  let serial = 0;
+  const call = createDirectVoiceCall({
+    env: { meloDirectVoiceAvailable: true, crypto: { randomUUID: () => `direct-${++serial}` },
+      webkit: { messageHandlers: { meloVoice: { postMessage: m => posted.push(m) } } },
+      setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout: id => cleared.add(id) },
+    getContext: () => 'chat-a', stopOtherAudio() {}, readSettings: () => ({language:'en'}), onChange() {},
+  });
+  call.start(); const first = call.state.sessionID;
+  timers[0]();
+  assert.equal(call.state.phase, 'failed');
+  assert.equal(posted.filter(m => m.action === 'callEnd' && m.sessionID === first).length, 1);
+  call.end();
+  call.receive({ sessionID:first, type:'state', phase:'listening' });
+  assert.equal(call.state.phase, 'failed');
+  call.start(); const second = call.state.sessionID;
+  assert.notEqual(first, second);
+  call.receive({ sessionID:first, type:'state', phase:'failed', error:'old' });
+  assert.equal(call.state.phase, 'starting');
+  call.receive({ sessionID:second, type:'state', phase:'starting' });
+  assert.ok(cleared.has(2), 'native startup acknowledges before permission and network wait');
+  call.receive({ sessionID:second, type:'state', phase:'listening' });
+  call.end();
+  timers[1]();
+  call.receive({sessionID:second,type:'state',phase:'speaking',lines:[{text:'late'}]});
+  assert.equal(call.state.phase, 'ended');
+  assert.deepEqual(call.state.lines, []);
+  assert.equal(posted.filter(m => m.action === 'callEnd' && m.sessionID === second).length, 1);
+});
+
+
+test('the existing call toggle label follows the interface language', () => {
+  setLanguage('en');
+  try {
+    assert.match(renderVoiceCallToggle({phase:'idle'}, escapeHtml), /voice-call-toggle-label">Call</);
+    assert.match(renderVoiceCallToggle({phase:'listening'}, escapeHtml), /voice-call-toggle-label">Hang up</);
+  } finally { setLanguage('zh-CN'); }
 });

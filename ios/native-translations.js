@@ -5,18 +5,15 @@ export { NATIVE_INTERFACE_TERMS as interfaceTermKeys } from '../desktop-ui/inter
 // Chinese / English / Japanese / Korean / Spanish.
 const rows = [
 ["豆包 Seeduplex", "Doubao Seeduplex", "Doubao Seeduplex", "Doubao Seeduplex", "Doubao Seeduplex"],
-["关闭语音页面", "Close voice page", "音声画面を閉じる", "음성 페이지 닫기", "Cerrar página de voz"],
 ["实时语音","Live voice","リアルタイム音声","실시간 음성","Voz en tiempo real"],
 ["暂未启用","Disabled","未設定","사용 안 함","Desactivado"],
 ["请先配置实时语音 API。","Configure a live voice API first.","先にリアルタイム音声 API を設定してください。","먼저 실시간 음성 API를 설정하세요.","Configura primero una API de voz en tiempo real."],
 ["正在连接语音服务…","Connecting to voice service…","音声サービスに接続中…","음성 서비스에 연결 중…","Conectando al servicio de voz…"],
 ["可以说话了","Ready to talk","話しかけてください","이제 말씀하세요","Puedes hablar"],
 ["正在说话","Speaking","応答中","말하는 중","Hablando"],
-["配置语音 API","Configure voice API","音声 API を設定","음성 API 설정","Configurar API de voz"],
 ["实时语音连接中断，请检查 API 配置和网络后重新连接。","Voice connection lost. Check your API settings and network, then reconnect.","音声接続が切れました。API 設定とネットワークを確認して再接続してください。","음성 연결이 끊겼습니다. API 설정과 네트워크를 확인한 후 다시 연결하세요.","Se perdió la conexión de voz. Revisa la API y la red, y vuelve a conectar."],
 ["建议使用耳机，减少扬声器回声。","Use headphones to reduce speaker echo.","エコーを減らすため、ヘッドホンをおすすめします。","스피커 에코를 줄이려면 헤드폰을 사용하세요.","Usa auriculares para reducir el eco."],
 ["语音播放积压，请挂断后重新连接。","Audio playback is falling behind. Hang up and reconnect.","音声再生が遅れています。一度切断して再接続してください。","음성 재생이 지연되고 있습니다. 통화를 종료한 후 다시 연결하세요.","La reproducción de audio se ha retrasado. Cuelga y vuelve a conectar."],
-["直接连接所选语音模型，支持连续对话。字幕仅保留在本次通话页面。","Connect directly to your voice model for continuous conversation. Captions stay on this call page.","選択した音声モデルに直接接続して会話を続けられます。字幕はこの通話画面だけに表示されます。","선택한 음성 모델에 직접 연결하여 대화를 이어갑니다. 자막은 이 통화 화면에만 보관됩니다.","Conecta directamente al modelo de voz para conversar. Los subtítulos se conservan solo en esta página de llamada."],
 ["麦克风音频直接发送到所选语音服务，使用该服务的 API 额度。配置仅保存在这台设备上。","Microphone audio is sent directly to your voice service and uses its API quota. Settings are stored only on this device.","マイク音声は選択した音声サービスへ直接送信され、その API 枠を使用します。設定はこの端末だけに保存されます。","마이크 음성은 선택한 음성 서비스로 직접 전송되며 해당 API 사용량에 반영됩니다. 설정은 이 기기에만 저장됩니다.","El audio del micrófono se envía al servicio elegido y consume su cuota de API. La configuración se guarda solo en este dispositivo."],
 ["实时语音连接","Live voice connection","リアルタイム音声接続","실시간 음성 연결","Conexión de voz en tiempo real"],
 ["语音模型 ID","Voice model ID","音声モデル ID","음성 모델 ID","ID del modelo de voz"],
