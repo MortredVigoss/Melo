@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+12-05 本线程按用户选择实现 Melo 内独立实时语音页面：Mac 通话按钮打开原生窗口，iPhone 打开同源语音页；GPT-Live / 豆包直接传输持续音频，独立配置 API，无配置不通话。分支 `codex/direct-voice-20261205`，实现提交 `378c42db`。桌面入口 32 项、双协议连续流式与断连边界、Mac 编译、iPhone UI 2 项均通过；最终快速档 1610 JS 与基准集成 5302 JS、42 Swift、Android/浏览器通过。详见[独立语音实施与证据](docs/direct-voice-20261205.md)。未覆盖安装、未推送，真实账号和声学延迟未测。
+
 11-30 本线程审计了内置 MCP、网页读页 CLI、桌宠与自更新构建工具。运行实例 7 项 MCP 均已连接；Discord 语音依赖、桌宠 Electron、PDF 渲染依赖和两处 Apple 工具用法需要处理。主线与自更新分支的范围及只读证据见[MCP、CLI 与运行时生命周期审计](docs/audit/mcp-cli-lifecycle-20261130.md)。本轮未改产品代码。
 
 11-26 实时语音修复已合入并推送 GitHub master，产品提交 `d117f978`。Mac 正式发布检查 17/17 通过并已普通启动。iPhone 0.7.22（54）原位覆盖并首启。两端聊天、图片和原连接配置已核对。[发布与数据核对](docs/live-voice-dual-install-20261126.md)。
@@ -143,6 +145,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-05 — 设计 Melo · 独立实时语音页面
+
+用户选定 Melo 内独立页面，工作分支 `codex/direct-voice-20261205`。桌面 `callOpen → VoiceCallBridge` 与 iPhone `ChatView` 均接 `DirectVoiceController / DirectVoiceSession`；设备钥匙串 API 配置独立、无配置不启用，连续 PCM 上传与播放不等待系统转写和整句完成。独立 iPhone 正常入口 UI、Mac 隔离主界面交互及双端编译通过；双协议流式和失败后零上传、桌面 62 项专项通过。规则扫描相对当前 master 零增量。本地分支未合入 master。实现提交 `378c42db`；最终快速档 run-AX1uTF（1610 JS）与基准集成 run-WfN8fB（5302 JS）、42 Swift 及 Android/浏览器均通过。iPhone 零对话入口与旧桌面壳提示已补验；真实 API、声学与延迟仍未验。未安装、未推送。详见[执行链与证据](docs/direct-voice-20261205.md)。
 
 ### 2026-12-05 — melo ui · Mac 开场默认播放
 
