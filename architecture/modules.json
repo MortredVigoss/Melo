@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 683,
-      "edges": 2255,
+      "modules": 684,
+      "edges": 2256,
       "roots": [
         "src",
         "desktop-ui",
@@ -2353,7 +2353,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 104
+        "src": 105
       },
       "entryModules": [
         {
@@ -2809,8 +2809,10 @@
           "desktop-ui/viz/vizRenderer.test.js",
           "scripts/inspect-search-trail.test.js",
           "shared/agent/organizer.test.js",
+          "src/mcp/catalogSubscription.test.js",
           "src/mcp/init.test.js",
           "src/mcp/manager.test.js",
+          "src/mcp/markdownPdfHost.test.js",
           "src/mcp/publicMedia.test.js",
           "src/mcp/retrieval.test.js",
           "src/mcp/startup.test.js",

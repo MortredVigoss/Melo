@@ -212,7 +212,7 @@ async function readWithScrapling(url, {
   const cookieStr = resolveCookiesForUrl(url, config, cookies);
   const args = [
     'extract',
-    'stealthy-fetch',
+    'fetch',
     url,
     outputPath,
     '--network-idle',

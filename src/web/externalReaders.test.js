@@ -44,6 +44,7 @@ test('readUrlWithExternalReader: scrapling writes and reads markdown output file
 
   assert.equal(result.method, 'scrapling');
   assert.match(result.content, /stable extracted body/);
+  assert.deepEqual(seenArgs.slice(0, 3), ['extract', 'fetch', 'https://example.com/a']);
   assert.ok(outputPath.endsWith('content.md'));
   assert.deepEqual(seenArgs.slice(-2), ['-H', 'Cookie: session=abc']);
 });

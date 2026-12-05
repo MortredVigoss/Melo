@@ -133,7 +133,7 @@ export function renderAdvancedPage({
     ? '<div class="empty-state compact">No built-in MCP server presets registered.</div>'
     : (mcpPresets || []).map(preset => {
         const enabled = Boolean(preset?.enabled);
-        const cmdSummary = preset.transport==='in-process' ? 'Melo MCP · '+preset.version : preset.transport==='managed-http' ? 'HTTP · '+preset.version : `${preset?.command || ''} ${(preset?.args || []).join(' ')}`.trim();
+        const cmdSummary = ['in-process','bundled-stdio'].includes(preset.transport) ? 'Melo MCP · '+preset.version : preset.transport==='managed-http' ? 'HTTP · '+preset.version : `${preset?.command || ''} ${(preset?.args || []).join(' ')}`.trim();
         const stateChip = ui`<span class="chip ${enabled ? 'is-accent' : ''}">${enabled ? t('已启用') : t('已停用')}</span>`;
         const buttonLabel = enabled ? t('停用此服务') : t('启用此服务');
         const buttonClass = `small-button${enabled ? ' is-danger' : ' is-primary'}`;

@@ -23,6 +23,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
+  PLAYWRIGHT_CLI_PACKAGE,
   cleanupStalePlaywrightDaemons,
   createPlaywrightSession,
   defaultSocketPathLength,
@@ -83,7 +84,7 @@ async function cliUnavailableReason() {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
     try {
-      await promisify(execFile)('npx', ['-y', process.env.MELO_PLAYWRIGHT_CLI_PACKAGE || '@playwright/cli@0.1.11', '--version'], { timeout: 60_000 });
+      await promisify(execFile)('npx', ['-y', PLAYWRIGHT_CLI_PACKAGE, '--version'], { timeout: 60_000 });
       return false;
     } catch (error) { last = error; }
   }

@@ -99,7 +99,7 @@ test('getBuiltinMcpPresets exposes every built-in (browser + productivity)', () 
   assert.equal(ids.includes('browserless'), false);
   assert.ok(ids.includes('antv-chart'));
   assert.ok(ids.includes('markdown2pdf'));
-  // mermaid was added 2026-04-29 because @99xio/markdown2pdf-mcp's
+  // mermaid was added 2026-04-29 because markdown2pdf-mcp's
   // dependency graph doesn't include mermaid — bare ```mermaid```
   // blocks ship as plain text. mcp-mermaid (hustcc / antv-team
   // author, same as @antv/mcp-server-chart) renders to PNG via
@@ -157,8 +157,9 @@ test('buildEffectiveMcpServers adds mermaid preset when flag is set (pinned vers
 test('buildEffectiveMcpServers adds markdown2pdf preset when flag is set (pinned version)', () => {
   const eff = buildEffectiveMcpServers({}, { enableMarkdown2PdfMcp: true });
   assert.ok(eff.markdown2pdf);
-  assert.equal(eff.markdown2pdf.command, 'npx');
-  assert.deepEqual(eff.markdown2pdf.args, ['-y', '@99xio/markdown2pdf-mcp@2.2.0']);
+  assert.equal(eff.markdown2pdf.command, process.execPath);
+  assert.equal(eff.markdown2pdf.args.length, 1);
+  assert.ok(eff.markdown2pdf.args[0].endsWith('markdownPdfHost.js') && existsSync(eff.markdown2pdf.args[0]));
 });
 
 test('every preset args entry is version-pinned (no bare package name, no @latest)', () => {
@@ -177,6 +178,11 @@ test('every preset args entry is version-pinned (no bare package name, no @lates
       continue;
     }
     if(preset.transport==='managed-http') { assert.match(preset.version,/^v\d+\.\d+\.\d+$/); continue; }
+    if (preset.transport === 'bundled-stdio') {
+      assert.equal(preset.id, 'markdown2pdf');
+      assert.equal(preset.version, '2.3.0');
+      continue;
+    }
     const lastArg = preset.args[preset.args.length - 1];
     assert.match(
       lastArg,
@@ -360,7 +366,7 @@ test('reconcileMcpLifecycle: still-effective + still-enabled servers are NOT dis
   const stale = reconcileMcpLifecycle({
     effective: {
       'antv-chart':   { command: 'npx', args: ['-y', '@antv/mcp-server-chart'] },
-      'markdown2pdf': { command: 'npx', args: ['-y', '@99xio/markdown2pdf-mcp'] },
+      'markdown2pdf': { command: 'npx', args: ['-y', 'markdown2pdf-mcp'] },
     },
     activeNames: ['antv-chart', 'markdown2pdf'],
     disconnect: dc.fn,

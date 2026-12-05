@@ -48,6 +48,11 @@ test('bootstrap.mcpPresets all presets pin an exact npm or managed binary releas
       assert.equal(preset.args, undefined);
       continue;
     }
+    if (preset.transport === 'bundled-stdio') {
+      assert.equal(preset.id, 'markdown2pdf');
+      assert.equal(preset.version, '2.3.0');
+      continue;
+    }
     const lastArg = preset.args[preset.args.length - 1];
     assert.match(
       lastArg,

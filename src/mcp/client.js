@@ -16,7 +16,11 @@ export function httpEndpoint(input) {
 export class McpStdioClient {
   constructor({ command, args = [], env = {}, cwd, name = 'mcp-server', url, headers, onClose, onToolsChanged, localTransport, managed = false }) {
     this.transportKind = localTransport ? 'in-process' : url ? 'http' : 'stdio';
+    // A cold npx server installs its pinned package before reading initialize.
+    this.connectTimeout = this.transportKind === 'stdio' && ['npx', 'npx.cmd'].includes(command) ? 90000 : 15000;
     this.client = new Client({ name: 'melo', version: '1.0' }, {
+      // The manager re-lists and applies its allowlist when the catalog changes.
+      listChanged: onToolsChanged && { tools: { autoRefresh: false, debounceMs: 0, onChanged: onToolsChanged } },
       versionNegotiation: { mode: url && !managed ? 'auto' : 'legacy' },
     });
     if (localTransport) {
@@ -32,10 +36,9 @@ export class McpStdioClient {
       this.transport.stderr?.on('data', chunk => process.stderr.write(`[mcp:${name}] ${chunk}`));
     }
     this.client.onclose = () => onClose?.();
-    this.client.setNotificationHandler('notifications/tools/list_changed', () => onToolsChanged?.());
   }
   async connect() {
-    await this.client.connect(this.transport, { timeout: 15000 });
+    await this.client.connect(this.transport, { timeout: this.connectTimeout });
     return this.client.getServerCapabilities();
   }
   async listTools() { return (await this.client.listTools(undefined, { timeout: 15000, cache: 'refresh' })).tools; }

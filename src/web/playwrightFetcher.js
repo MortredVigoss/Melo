@@ -70,7 +70,7 @@ const DEFAULT_CLOSE_TIMEOUT_MS = 5_000;
 // versions on the same day). The MELO_PLAYWRIGHT_CLI_PACKAGE env
 // var is the escape hatch for ops who need to test against a newer
 // version. Bump this constant when the pin needs upgrading.
-const PLAYWRIGHT_CLI_PACKAGE = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE || '@playwright/cli@0.1.11';
+export const PLAYWRIGHT_CLI_PACKAGE = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE || '@playwright/cli@0.1.25';
 
 // ─── Daemon socket directory ─────────────────────────────────────────────────
 //

@@ -6,6 +6,7 @@
 // Playwright CLI, and they fail when the CLI is there and no PDF
 // comes out.
 
+import { PLAYWRIGHT_CLI_PACKAGE } from '../../web/playwrightFetcher.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, stat, readFile } from 'node:fs/promises';
@@ -734,7 +735,7 @@ async function playwrightCliUnavailableReason() {
   for (let attempt = 0; attempt < 3; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
     try {
-      await promisify(execFile)('npx', ['-y', process.env.MELO_PLAYWRIGHT_CLI_PACKAGE || '@playwright/cli@0.1.11', '--version'], { timeout: 60_000 });
+      await promisify(execFile)('npx', ['-y', PLAYWRIGHT_CLI_PACKAGE, '--version'], { timeout: 60_000 });
       return '';
     } catch (error) { last = error; }
   }
