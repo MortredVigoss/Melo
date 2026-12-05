@@ -45,8 +45,20 @@ final class ConnectionSaveTests: XCTestCase {
         picker.tap(); app.buttons["OpenAI GPT-Live"].tap()
         XCTAssertEqual(app.textFields["liveVoice.model"].value as? String, "gpt-live-1.1")
         app.buttons["liveVoice.save"].tap()
-        XCTAssertTrue(app.staticTexts["请填写安全 WebSocket 地址、语音模型和 API Key。豆包还需要音色 ID。"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["请填写安全 WebSocket 地址，以及协议要求的模型、凭证和音色。"].waitForExistence(timeout: 3))
         capture("Voice API configuration from composer")
+        app.buttons["liveVoice.add"].tap()
+        XCTAssertTrue(app.textFields["liveVoice.name"].exists)
+        let protocolPicker = app.buttons["liveVoice.protocol"]
+        protocolPicker.tap(); app.buttons["Gemini Live"].tap()
+        XCTAssertTrue((app.textFields["liveVoice.endpoint"].value as? String ?? "").contains("generativelanguage.googleapis.com"))
+        let model = app.textFields["liveVoice.model"]
+        model.tap(); model.typeText("future-model-2030\n")
+        XCTAssertEqual(model.value as? String, "future-model-2030")
+        app.buttons["协议配置（高级）"].tap()
+        XCTAssertTrue(app.textViews["liveVoice.protocolJSON"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["liveVoice.import"].exists)
+        capture("Custom voice connection and protocol editor")
         app.buttons["directVoice.settingsClose"].tap()
         XCTAssertTrue(entry.waitForExistence(timeout: 3))
         entry.tap()
@@ -147,6 +159,47 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertTrue(app.buttons["打开本机文件"].waitForExistence(timeout: 5))
         app.navigationBars["权限与文件"].buttons["完成"].tap()
         XCTAssertTrue(model.waitForExistence(timeout: 5))
+    }
+
+    func testCustomVoiceConnectionsPersistIndependently() {
+        continueAfterFailure = false
+        openSettings(); app.buttons["liveVoice.open"].tap()
+        let suffix = String(UUID().uuidString.prefix(6))
+        let firstName = "Future " + suffix, secondName = "Second " + suffix
+        func replace(_ id: String, _ value: String) {
+            let field = app.textFields[id]
+            field.tap(); field.typeKey("a", modifierFlags: .command); field.typeText(value + "\n")
+        }
+        app.buttons["liveVoice.add"].tap()
+        replace("liveVoice.name", firstName)
+        app.buttons["liveVoice.protocol"].tap(); app.buttons["Gemini Live"].tap()
+        replace("liveVoice.endpoint", "wss://voice.example.invalid/first")
+        replace("liveVoice.model", "future-model-2030")
+        app.secureTextFields["liveVoice.key"].tap()
+        app.secureTextFields["liveVoice.key"].typeText("first-fixture-secret\n")
+        app.buttons["liveVoice.save"].tap()
+        XCTAssertTrue(app.staticTexts["已保存，下次通话生效。"].waitForExistence(timeout: 4))
+        app.buttons["liveVoice.add"].tap()
+        replace("liveVoice.name", secondName)
+        replace("liveVoice.endpoint", "wss://voice.example.invalid/second")
+        replace("liveVoice.model", "another-future-model")
+        app.buttons["liveVoice.save"].tap()
+        XCTAssertTrue(app.staticTexts["请填写安全 WebSocket 地址，以及协议要求的模型、凭证和音色。"].waitForExistence(timeout: 3), "A new slot cannot reuse the previous connection's key")
+        app.secureTextFields["liveVoice.key"].tap()
+        app.secureTextFields["liveVoice.key"].typeText("second-fixture-secret\n")
+        app.buttons["liveVoice.save"].tap()
+        XCTAssertTrue(app.staticTexts["已保存，下次通话生效。"].waitForExistence(timeout: 4))
+        app.terminate(); openSettings(); app.buttons["liveVoice.open"].tap()
+        XCTAssertEqual(app.textFields["liveVoice.model"].value as? String, "another-future-model")
+        app.buttons["liveVoice.provider"].tap(); app.buttons[firstName].tap()
+        XCTAssertEqual(app.textFields["liveVoice.model"].value as? String, "future-model-2030")
+        XCTAssertEqual(app.textFields["liveVoice.endpoint"].value as? String, "wss://voice.example.invalid/first")
+        XCTAssertEqual(app.secureTextFields["liveVoice.key"].placeholderValue, "API Key（留空保留）")
+        app.buttons["liveVoice.save"].tap()
+        XCTAssertTrue(app.staticTexts["已保存，下次通话生效。"].waitForExistence(timeout: 4))
+        capture("Independent custom voice connections saved and reopened")
+        app.buttons["liveVoice.provider"].tap(); app.buttons["暂未启用"].tap()
+        app.buttons["liveVoice.save"].tap()
     }
 
     func testLiveVoiceSaveSwitchAndReopen() throws {

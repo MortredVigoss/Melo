@@ -4,6 +4,20 @@ export { NATIVE_INTERFACE_TERMS as interfaceTermKeys } from '../desktop-ui/inter
 // Native-only authored copy. User names, prompts and model output are never translated.
 // Chinese / English / Japanese / Korean / Spanish.
 const rows = [
+["语音连接操作失败，请检查配置后重试。", "Voice connection failed. Check the configuration and try again.", "音声接続に失敗しました。設定を確認して再試行してください。", "음성 연결에 실패했습니다. 설정을 확인하고 다시 시도하세요.", "La conexión de voz falló. Revisa la configuración e inténtalo de nuevo."],
+["请填写安全 WebSocket 地址，以及协议要求的模型、凭证和音色。", "Enter a secure WebSocket URL and the model, credentials and voice required by the protocol.", "安全な WebSocket URL と、プロトコルに必要なモデル、認証情報、音声を入力してください。", "보안 WebSocket 주소와 프로토콜에 필요한 모델, 인증 정보 및 음색을 입력하세요.", "Introduce una URL WebSocket segura y el modelo, las credenciales y la voz requeridos por el protocolo."],
+["实时语音协议配置无效，请检查 JSON、事件映射和 PCM16 采样率。", "Invalid voice protocol. Check the JSON, event mappings and PCM16 sample rates.", "音声プロトコルが無効です。JSON、イベント対応、PCM16 サンプルレートを確認してください。", "음성 프로토콜이 잘못되었습니다. JSON, 이벤트 매핑, PCM16 샘플레이트를 확인하세요.", "Protocolo de voz no válido. Revisa el JSON, los eventos y las frecuencias PCM16."],
+["支持 WebSocket JSON 和 Base64 PCM16 单声道。配置包含鉴权、采样率、发送模板及返回事件映射；其他传输或编码需要对应适配。", "Supports WebSocket JSON with mono Base64 PCM16. Configure authentication, sample rates, outgoing templates and incoming events. Other transports or codecs require an adapter.", "WebSocket JSON と Base64 PCM16 モノラルに対応します。認証、サンプルレート、送信テンプレート、受信イベントを設定できます。他の通信方式や形式にはアダプターが必要です。", "WebSocket JSON 및 Base64 PCM16 모노를 지원합니다. 인증, 샘플레이트, 전송 템플릿과 수신 이벤트를 설정합니다. 다른 전송 방식이나 코덱은 어댑터가 필요합니다.", "Admite WebSocket JSON con PCM16 mono en Base64. Configura autenticación, frecuencias, plantillas de envío y eventos recibidos. Otros transportes o códecs requieren un adaptador."],
+["导入协议 JSON", "Import protocol JSON", "プロトコル JSON を読み込む", "프로토콜 JSON 가져오기", "Importar JSON del protocolo"],
+["协议配置（高级）", "Protocol configuration (advanced)", "プロトコル設定（詳細）", "프로토콜 설정 (고급)", "Configuración del protocolo (avanzada)"],
+["模板只负责填入协议，可修改或导入其他服务的配置；模型 ID 不限名单。", "Templates fill in the protocol. Edit or import configurations for other services; any model ID can be entered.", "テンプレートはプロトコルを入力します。他のサービスの設定も編集・読み込みでき、モデル ID にリスト制限はありません。", "템플릿은 프로토콜을 입력합니다. 다른 서비스 설정을 편집하거나 가져올 수 있으며 모델 ID는 자유롭게 입력할 수 있습니다.", "Las plantillas rellenan el protocolo. Edita o importa configuraciones de otros servicios; puedes introducir cualquier ID de modelo."],
+["Custom WebSocket JSON", "Custom WebSocket JSON", "カスタム WebSocket JSON", "사용자 지정 WebSocket JSON", "WebSocket JSON personalizado"],
+["Seeduplex compatible", "Seeduplex compatible", "Seeduplex 互換", "Seeduplex 호환", "Compatible con Seeduplex"],
+["GPT-Live compatible", "GPT-Live compatible", "GPT-Live 互換", "GPT-Live 호환", "Compatible con GPT-Live"],
+["协议模板", "Protocol template", "プロトコルテンプレート", "프로토콜 템플릿", "Plantilla de protocolo"],
+["自定义连接", "Custom connection", "カスタム接続", "사용자 지정 연결", "Conexión personalizada"],
+["新增连接", "Add connection", "接続を追加", "연결 추가", "Añadir conexión"],
+["自定义实时语音", "Custom live voice", "カスタム音声接続", "사용자 지정 실시간 음성", "Voz en vivo personalizada"],
 ["豆包 Seeduplex", "Doubao Seeduplex", "Doubao Seeduplex", "Doubao Seeduplex", "Doubao Seeduplex"],
 ["实时语音","Live voice","リアルタイム音声","실시간 음성","Voz en tiempo real"],
 ["暂未启用","Disabled","未設定","사용 안 함","Desactivado"],

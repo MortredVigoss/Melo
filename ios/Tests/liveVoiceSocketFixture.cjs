@@ -9,9 +9,37 @@ const server = process.argv[2]
   : require('node:http').createServer(report);
 const wss = new WebSocketServer({ server });
 wss.on('connection',(ws,req) => {
-  const [kind, scenario] = req.url.slice(1).split('/');
+  const requestURL = new URL(req.url, 'http://localhost');
+  const [kind, scenario] = requestURL.pathname.slice(1).split('/');
   const live = kind === 'openAI';
   const send = obj => ws.send(JSON.stringify(obj));
+  if (kind === 'future' || kind === 'gemini') {
+    stats.extensibleSessions = (stats.extensibleSessions || 0) + 1;
+    let ready = false;
+    ws.on('close', () => { stats.extensibleClosed = (stats.extensibleClosed || 0) + 1; });
+    ws.on('message', raw => {
+      const e = JSON.parse(raw);
+      if (e.hello || e.setup) {
+        const valid = kind === 'future'
+          ? e.hello.engine === 'unlisted-model-2030' && req.headers['x-custom-token'] === 'fixture' && req.headers['x-app-id'] === 'melo-fixture'
+          : e.setup.model === 'models/unlisted-model-2030' && requestURL.searchParams.get('key') === 'fixture' && e.setup.generationConfig.responseModalities[0] === 'AUDIO';
+        if (!valid) { stats.bad++; ws.close(); return; }
+        if (scenario === 'wait') return;
+        ready = true; send(kind === 'future' ? {status:{phase:'connected'}} : {setupComplete:{}});
+      } else if (e.packet || e.realtimeInput?.audio) {
+        stats.extensibleFrames = (stats.extensibleFrames || 0) + 1;
+        if (!ready || Buffer.from(e.packet?.data || e.realtimeInput.audio.data, 'base64').length !== (kind === 'future' ? 960 : 640)) stats.bad++;
+        const data = Buffer.alloc(1280, 0x25).toString('base64');
+        send(kind === 'future' ? {payload:{chunks:[{pcm:data},{pcm:data}],text:'hello'}} : {
+          serverContent:{modelTurn:{parts:[{inlineData:{data,mimeType:'audio/pcm;rate=24000'}},{inlineData:{data,mimeType:'audio/pcm;rate=24000'}}]},outputTranscription:{text:'hello'}}
+        });
+      } else if (e.pause || e.realtimeInput?.audioStreamEnd) {
+        stats.extensibleMuted = (stats.extensibleMuted || 0) + 1;
+      } else if (e.resume) { stats.extensibleUnmuted = (stats.extensibleUnmuted || 0) + 1; }
+      else stats.bad++;
+    });
+    return;
+  }
   if (scenario?.startsWith('stream')) {
     stats.directSessions = (stats.directSessions || 0) + 1;
     let open = false, frames = 0;

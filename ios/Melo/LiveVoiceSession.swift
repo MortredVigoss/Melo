@@ -150,7 +150,7 @@ final class LiveVoiceSession {
     }
 
     static func request(_ profile: LiveVoiceProfile) -> URLRequest? {
-        guard let url = URL(string: profile.endpoint) else { return nil }
+        guard [.openAI, .doubao].contains(profile.provider), let url = URL(string: profile.endpoint) else { return nil }
         var request = URLRequest(url: url)
         if profile.provider == .openAI {
             request.setValue("Bearer " + profile.key, forHTTPHeaderField: "Authorization")
@@ -519,6 +519,7 @@ final class LiveVoiceHost {
 // arrives, independently of transcript punctuation or response completion.
 @MainActor final class DirectVoiceSession {
     let profile: LiveVoiceProfile
+    private var wire: RealtimeVoiceProtocol?
     var onEvent: ((DirectVoiceEvent) -> Void)?
     private let connection: URLSession
     private var socket: URLSessionWebSocketTask?
@@ -540,9 +541,35 @@ final class LiveVoiceHost {
         connection = URLSession(configuration: .ephemeral, delegate: LiveVoiceNoRedirect(), delegateQueue: nil)
     }
 
+    static func probe(_ profile: LiveVoiceProfile) async throws {
+        let session = DirectVoiceSession(profile: profile)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                var settled = false
+                session.onEvent = { event in
+                    guard !settled else { return }
+                    switch event {
+                    case .ready: settled = true; session.stop(); session.onEvent = nil; continuation.resume()
+                    case .failed, .closed: settled = true; session.stop(); session.onEvent = nil; continuation.resume(throwing: LiveVoiceError("实时语音连接中断，请检查 API 配置和网络后重新连接。"))
+                    default: break
+                    }
+                }
+                session.start()
+            }
+        } onCancel: {
+            Task { @MainActor in session.stop(); session.onEvent?(.failed) }
+        }
+    }
+
     func start() {
         guard socket == nil, !finished else { return }
-        guard let request = LiveVoiceSession.request(profile) else { fail(); return }
+        let request: URLRequest
+        do {
+            let wire = try profile.wireProtocol()
+            request = try wire.request(profile)
+            self.wire = wire
+        } catch { fail(); return }
         let ws = connection.webSocketTask(with: request)
         ws.maximumMessageSize = 2 * 1024 * 1024
         socket = ws
@@ -551,7 +578,8 @@ final class LiveVoiceHost {
         reader = Task { [weak self] in
             guard let self else { return }
             do {
-                try await send(LiveVoiceWire.directStart(profile), to: ws)
+                guard let start = try wire?.message("start", profile: profile) else { fail(); return }
+                try await send(start, to: ws)
                 while !Task.isCancelled, !finished {
                     let message = try await ws.receive()
                     guard !finished else { return }
@@ -562,7 +590,7 @@ final class LiveVoiceHost {
                     @unknown default: fail(); return
                     }
                     guard let item = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { fail(); return }
-                    if let event = LiveVoiceWire.directEvent(item, provider: profile.provider) { receive(event) }
+                    for event in wire?.events(item) ?? [] { receive(event) }
                 }
             } catch { if !finished { fail() } }
         }
@@ -571,7 +599,7 @@ final class LiveVoiceHost {
     func append(_ bytes: Data) {
         guard ready, !finished, !muted else { return }
         // A slow transport must fail visibly instead of replaying old speech later.
-        guard bytes.count % 2 == 0, audio.count + bytes.count <= 32_000 else { fail(); return }
+        guard bytes.count % 2 == 0, audio.count + bytes.count <= (wire?.inputRate ?? 16_000) * 2 else { fail(); return }
         audio.append(bytes)
     }
 
@@ -579,7 +607,13 @@ final class LiveVoiceHost {
         guard !finished, value != muted else { return }
         muted = value
         audio.removeAll(keepingCapacity: true)
-        if ready { enqueue(LiveVoiceWire.directMute(value, provider: profile.provider)) }
+        if ready { control(value ? "mute" : "unmute") }
+    }
+
+    private func control(_ name: String, delegationID: String = "") {
+        do {
+            if let event = try wire?.message(name, profile: profile, delegationID: delegationID) { enqueue(event) }
+        } catch { fail() }
     }
 
     private func enqueue(_ event: [String: Any]) {
@@ -595,16 +629,18 @@ final class LiveVoiceHost {
             ready = true
             handshake?.cancel(); handshake = nil
             lastPing = scheduler.now
-            if muted { enqueue(LiveVoiceWire.directMute(true, provider: profile.provider)) }
+            if muted { control("mute") }
             writer = Task { [weak self] in
                 guard let self else { return }
                 do {
                     while !Task.isCancelled, !finished {
                         if !controls.isEmpty { try await send(controls.removeFirst(), to: ws) }
-                        else if audio.count >= 640 {
-                            let packet = Data(audio.prefix(640))
-                            audio.removeFirst(640)
-                            try await send(LiveVoiceWire.append(packet, provider: profile.provider), to: ws)
+                        else if let wire, audio.count >= wire.inputRate / 50 * 2 {
+                            let frameBytes = wire.inputRate / 50 * 2
+                            let packet = Data(audio.prefix(frameBytes))
+                            audio.removeFirst(frameBytes)
+                            guard let message = try wire.message("append", profile: profile, audio: packet) else { fail(); return }
+                            try await send(message, to: ws)
                         } else { try await Task.sleep(nanoseconds: 10_000_000) }
                         if let pending = pingPending, scheduler.now - pending > 8 { fail(); return }
                         if scheduler.now - lastPing > 15, pingPending == nil {
@@ -620,8 +656,7 @@ final class LiveVoiceHost {
                 } catch { if !finished { fail() } }
             }
         case .delegation(let id):
-            enqueue(["type": "session.instructions.append", "delegation_id": id,
-                     "content": "This standalone voice session has no backend tools or private context. Explain that limit briefly and continue the spoken conversation. No task was executed."])
+            control("delegationReply", delegationID: id)
         case .failed: fail(); return
         case .closed: stop(); onEvent?(.closed); return
         default:

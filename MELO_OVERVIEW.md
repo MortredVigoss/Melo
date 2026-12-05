@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-用户纠正后已复用输入框现有通话按钮与原面板，仅接 GPT-Live / 豆包实时语音 API；缺 API 原位提示配置，不发起普通 Agent / TTS。新增独立窗口、语音页和 History 入口已移除。分支 `codex/direct-voice-20261205`：入口修正 `884e900d`，音频包不重复刷新 UI `cbaf886a`。最终快速 run-E1khVI（223 文件、1613 JS、42 Swift、Android / 浏览器、零失败或跳过）通过；入口版本基准集成 run-vE3DKX（5305 JS 和各阶段）通过，最后原生去重另补编译与 iPhone UI 2/2，没有重复全仓。Mac 原按钮实点、iPhone 原面板与 API 阻止均已验，20 条规则零新增。未合并 / 推送 / 安装，真实 API、声学和公网延迟未验，iPhone 仍前台通话；真正合并前需最终基准集成。专项为分支 `docs/direct-voice-20261205.md`；工作副本 `.tmp/direct-voice-20261205/tree`，证据 `.tmp/direct-voice-20261205/`。主线 master 保持 123e5858，其他线程 WIP 保留。
+用户纠正服务商只是举例后，现有通话按钮已改为可扩展的实时语音连接，不再以 GPT-Live / 豆包作为名单限制。`LiveVoiceProfile/Wire/Session/Settings` 使用 UUID 独立连接、自由模型 ID、可编辑 / 导入的 WebSocket JSON PCM16 协议；Mac / iPhone 共用设置。旧 Keychain 记录保留，新槽位不能借用旧密钥；没有 API 仍在原面板阻止通话。分支 `codex/direct-voice-20261205` 本轮实现和验证完成：`run-5zQGYW` 223 文件 / 1613 JS、42 Swift、Android / 浏览器均过；Mac 长 JSON 编辑框修正后的范围补验 `run-VodkJk` 4 文件 / 25 JS 和 42 Swift 全过。最终 Mac 编译、原按钮实点和协议文件导入、iPhone 独立连接保存 / 重启恢复与缺 API 阻止 UI 2/2 全过，20 条审计规则零新增。测试仅用隔离数据和回环；未合并 / 推送 / 安装，真实 API、声学、公网延迟未验，iPhone 仍前台通话，真正合并前需最终基准集成。专项为分支 `docs/direct-voice-20261205.md`；工作副本 `.tmp/direct-voice-20261205/tree`，证据 `.tmp/direct-voice-20261205/`。本轮源码与文档随本分支提交，其他线程 WIP 保留。
 
 11-30 本线程审计了内置 MCP、网页读页 CLI、桌宠与自更新构建工具。运行实例 7 项 MCP 均已连接；Discord 语音依赖、桌宠 Electron、PDF 渲染依赖和两处 Apple 工具用法需要处理。主线与自更新分支的范围及只读证据见[MCP、CLI 与运行时生命周期审计](docs/audit/mcp-cli-lifecycle-20261130.md)。本轮未改产品代码。
 

@@ -1,6 +1,114 @@
 import Foundation
 
 @main struct LiveVoiceRoutingTests {
+    static let futureProtocol = #"""
+    {"version":1,"transport":"websocket-json-pcm16","inputRate":24000,"outputRate":48000,
+     "headers":{"X-Custom-Token":"{{apiKey}}","X-App-ID":"melo-fixture"},
+     "start":{"hello":{"engine":"{{model}}"}},"append":{"packet":{"data":"{{audio}}"}},
+     "mute":{"pause":true},"unmute":{"resume":true},
+     "events":[{"kind":"ready","match":{"status.phase":"connected"}},
+               {"kind":"audio","exists":"payload.chunks","path":"payload.chunks.*.pcm"},
+               {"kind":"assistantText","exists":"payload.text","path":"payload.text"},
+               {"kind":"error","exists":"failure"}]}
+    """#
+
+    static func checkExtensibleProfiles() throws {
+        let legacy = Data(#"{"provider":"openAI","endpoint":"wss://voice.example/live","model":"old-model","voice":"","key":"old-secret"}"#.utf8)
+        let old = try JSONDecoder().decode(LiveVoiceProfile.self, from: legacy)
+        precondition(old.storageID == "openAI" && old.protocolJSON == nil)
+        _ = try old.validated()
+        var p = LiveVoiceProfile(.custom)
+        p.endpoint = "wss://voice.example/stream"; p.model = "future-unknown/2030"; p.key = "secret"
+        p.name = "My independent service"; p.protocolJSON = futureProtocol
+        let validated = try p.validated()
+        precondition(validated.model == p.model && validated.storageID != LiveVoiceProvider.custom.rawValue)
+        let decoded = try JSONDecoder().decode(LiveVoiceProfile.self, from: JSONEncoder().encode(p))
+        precondition(decoded == p)
+        let wire = try p.wireProtocol()
+        precondition(wire.inputRate == 24000 && wire.outputRate == 48000)
+        var same = p; same.key = ""; same.model = "new-model"
+        let retained = try same.retainingKey(from: p)
+        precondition(retained.key == "secret")
+        var other = same; other.connectionID = UUID().uuidString
+        precondition((try? other.retainingKey(from: p)) == nil, "Distinct connections never inherit another slot's key")
+        same.endpoint = "wss://elsewhere.example/stream"
+        precondition((try? same.retainingKey(from: p)) == nil)
+        same.endpoint = "wss://voice.example:444/stream"
+        precondition((try? same.retainingKey(from: p)) == nil)
+        for url in ["ws://voice.example/live", "https://voice.example/live", "wss://user:secret@voice.example/live", "wss://voice.example/live?key=secret"] {
+            var bad = p; bad.endpoint = url; precondition((try? bad.validated()) == nil)
+        }
+        for invalid in [futureProtocol.replacingOccurrences(of:"24000",with:"24001"),
+                        futureProtocol.replacingOccurrences(of:"48000",with:"96000"),
+                        futureProtocol.replacingOccurrences(of:"websocket-json-pcm16",with:"binary-mp3"),
+                        futureProtocol.replacingOccurrences(of:"{{audio}}",with:"{{unknown}}"),
+                        futureProtocol.replacingOccurrences(of:"X-Custom-Token",with:"Host"),
+                        futureProtocol.replacingOccurrences(of:"X-Custom-Token",with:"bad header"),
+                        futureProtocol.replacingOccurrences(of:"status.phase",with:"status..phase"),
+                        futureProtocol.replacingOccurrences(of:"\"kind\":\"ready\"",with:"\"kind\":\"unrecognized\"")] {
+            precondition((try? RealtimeVoiceProtocol(json: invalid)) == nil)
+        }
+        p.model = "model\"{{apiKey}}"; p.key = "secret{{model}}"
+        let start = try wire.message("start", profile:p)!
+        precondition((start["hello"] as? [String:String])?["engine"] == p.model, "Substitution is data, never recursive")
+        let request = try wire.request(p)
+        precondition(request.value(forHTTPHeaderField:"X-Custom-Token") == p.key)
+        let malformed = wire.events(["payload":["chunks":[["pcm":"bad"]]]])
+        precondition(malformed.count == 1)
+        guard case .failed? = malformed.first else { fatalError("Invalid PCM accepted") }
+        for preset in RealtimeVoiceProtocol.presets { _ = try RealtimeVoiceProtocol(json: RealtimeVoiceProtocol.template(preset)) }
+        p.protocolJSON = RealtimeVoiceProtocol.template("Gemini Live")
+        p.key = "a+b&c=?"; p.model = "future-model"
+        let gemini = try p.wireProtocol()
+        let url = try gemini.request(p).url!
+        precondition(URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first?.value == p.key)
+        precondition(url.absoluteString.contains("%2B"))
+        let setup = try gemini.message("start",profile:p)!["setup"] as! [String:Any]
+        precondition((setup["generationConfig"] as? [String:Any])?["speechConfig"] == nil, "Empty optional voice must not produce an invalid voiceName")
+        guard case .ready? = gemini.events(["setupComplete":[:]]).first else { fatalError("Missing Gemini ready") }
+    }
+
+    @MainActor static func checkExtensibleSessions(port: Int) async throws {
+        for kind in ["future", "gemini"] {
+            var profile = LiveVoiceProfile(.custom)
+            profile.protocolJSON = kind == "future" ? futureProtocol : RealtimeVoiceProtocol.template("Gemini Live")
+            profile.model = "unlisted-model-2030"; profile.key = "fixture"
+            profile.endpoint = "ws://127.0.0.1:\(port)/\(kind)/stream"
+            let session = DirectVoiceSession(profile:profile)
+            var audio = 0, texts = 0
+            session.onEvent = { event in
+                if case .audio(let bytes) = event { precondition(bytes.count == 1280); audio += 1 }
+                if case .transcript(_,let text,_) = event { precondition(text == "hello"); texts += 1 }
+                if case .failed = event { fatalError("Custom protocol session failed") }
+            }
+            session.start()
+            for _ in 0..<100 where !session.ready { try await Task.sleep(nanoseconds:10_000_000) }
+            precondition(session.ready)
+            let frame = Data(repeating:1,count:kind == "future" ? 960 : 640)
+            session.append(frame)
+            for _ in 0..<100 where audio < 2 { try await Task.sleep(nanoseconds:10_000_000) }
+            precondition(audio == 2 && texts == 1, "Every audio part is delivered before a turn finishes")
+            session.setMuted(true); session.append(frame)
+            try await Task.sleep(nanoseconds:40_000_000)
+            session.setMuted(false); session.append(frame)
+            for _ in 0..<100 where audio < 4 { try await Task.sleep(nanoseconds:10_000_000) }
+            precondition(audio == 4 && texts == 2)
+            session.stop(); session.append(frame)
+            try await DirectVoiceSession.probe(profile) // Same configured handshake; no microphone frames.
+            profile.endpoint = "ws://127.0.0.1:\(port)/\(kind)/wait"
+            let pendingProfile = profile
+            let pending = Task { try await DirectVoiceSession.probe(pendingProfile) }
+            try await Task.sleep(nanoseconds:60_000_000); pending.cancel()
+            do { try await pending.value; fatalError("Cancelled probe succeeded") } catch {}
+        }
+        try await Task.sleep(nanoseconds:60_000_000)
+        let (data,_) = try await URLSession.shared.data(from:URL(string:"http://127.0.0.1:\(port)")!)
+        let stats = try JSONDecoder().decode([String:Int].self,from:data)
+        precondition(stats["extensibleSessions"] == 6 && stats["extensibleClosed"] == 6)
+        precondition(stats["extensibleFrames"] == 4 && stats["extensibleMuted"] == 2 && stats["extensibleUnmuted"] == 1)
+        precondition(stats["bad"] == 0 && stats["earlyAudio"] == 0)
+    }
+
     @MainActor static func main() async throws {
         precondition(!LiveVoiceRoute.blocksDirectAnswer(chatID:"a",pendingChats:["b"]))
         precondition(LiveVoiceRoute.blocksDirectAnswer(chatID:"a",pendingChats:["b","a"]))
@@ -90,6 +198,7 @@ import Foundation
                          LiveVoiceRoute.decide(input,weatherAllowed:true))
         }
         checkPlaybackMetrics()
+        try checkExtensibleProfiles()
         var stored = LiveVoiceProfile(.openAI)
         stored.key = "fixture"
         stored.model = "configured-model"
@@ -156,6 +265,7 @@ import Foundation
         precondition(counts["directSessions"] == 2 && counts["directFrames"] == 6)
         precondition(counts["directMuted"] == 2 && counts["directUnmuted"] == 2 && counts["directClosed"] == 2)
         precondition(counts["earlyAudio"] == 0 && counts["bad"] == 0)
+        try await checkExtensibleSessions(port: port)
         for provider in [LiveVoiceProvider.openAI, .doubao] {
             precondition(LiveVoiceWire.directEvent(["type": provider == .openAI ? "session.created" : "session.started"], provider: provider) == nil)
             for scenario in ["stream-error", "stream-invalid", "stream-timeout", "stream-backpressure"] {

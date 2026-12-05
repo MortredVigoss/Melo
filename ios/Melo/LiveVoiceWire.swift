@@ -244,3 +244,219 @@ extension LiveVoiceWire {
         }
     }
 }
+
+/// A data-defined wire adapter. Provider names and model IDs are not part of
+/// dispatch: new JSON/PCM16 services can be configured without new Swift cases.
+struct RealtimeVoiceProtocol {
+    let inputRate: Int
+    let outputRate: Int
+    let requiredFields: Set<String>
+    private let document: [String: Any]
+    private let rules: [[String: Any]]
+    static let instructions = "Have a natural spoken conversation in the user's language. This voice session has no Melo tools, private chat context or external actions. Never claim an action was performed."
+    static let invalid = "实时语音协议配置无效，请检查 JSON、事件映射和 PCM16 采样率。"
+
+    init(json: String) throws {
+        guard json.utf8.count <= 65_536,
+              let doc = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              doc["version"] as? Int == 1, doc["transport"] as? String == "websocket-json-pcm16",
+              let input = doc["inputRate"] as? Int, let output = doc["outputRate"] as? Int,
+              (8_000...48_000).contains(input), input % 50 == 0, (8_000...48_000).contains(output),
+              let rules = doc["events"] as? [[String: Any]], !rules.isEmpty, rules.count <= 64,
+              rules.contains(where: { $0["kind"] as? String == "ready" }),
+              rules.contains(where: { $0["kind"] as? String == "audio" }),
+              doc["start"] is [String: Any], let append = doc["append"] as? [String: Any],
+              String(decoding: try JSONSerialization.data(withJSONObject: append), as: UTF8.self).contains("{{audio}}")
+        else { throw LiveVoiceError(Self.invalid) }
+        let kinds = Set(["ready", "audio", "userText", "assistantText", "inputStarted", "outputStarted", "outputDone", "interrupted", "closed", "error", "delegation"])
+        for rule in rules {
+            guard let kind = rule["kind"] as? String, kinds.contains(kind) else { throw LiveVoiceError(Self.invalid) }
+            let match = rule["match"] as? [String: Any] ?? [:]
+            let exists = rule["exists"] as? String
+            guard !match.isEmpty || exists != nil, match.keys.allSatisfy(Self.validPath), exists.map(Self.validPath) ?? true,
+                  match.values.allSatisfy({ $0 is String || $0 is NSNumber }) else { throw LiveVoiceError(Self.invalid) }
+            if ["audio", "userText", "assistantText", "delegation"].contains(kind) {
+                guard let path = rule["path"] as? String, Self.validPath(path) else { throw LiveVoiceError(Self.invalid) }
+            }
+        }
+        for key in ["headers", "query"] {
+            if let value = doc[key] {
+                guard let fields = value as? [String: String], fields.count <= 32,
+                      fields.allSatisfy({ !$0.key.isEmpty && $0.key.count <= 128 && $0.value.count <= 4096 && !$0.value.contains(where: \.isNewline) }) else { throw LiveVoiceError(Self.invalid) }
+                if key == "headers" {
+                    let reserved = ["host", "content-length", "connection", "upgrade"]
+                    for name in fields.keys {
+                        guard name.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || Array("!#$%&'*+-.^_`|~".utf8).contains($0) }),
+                              !reserved.contains(name.lowercased()), !name.lowercased().hasPrefix("sec-websocket-") else { throw LiveVoiceError(Self.invalid) }
+                    }
+                }
+            }
+        }
+        for key in ["mute", "unmute", "delegationReply"] {
+            if let value = doc[key], !(value is NSNull), !(value is [String: Any]) { throw LiveVoiceError(Self.invalid) }
+        }
+        if let required = doc["required"], !(required is [String]) { throw LiveVoiceError(Self.invalid) }
+        let required = Set(doc["required"] as? [String] ?? [])
+        guard required.isSubset(of: ["model", "voice", "apiKey"]) else { throw LiveVoiceError(Self.invalid) }
+        requiredFields = required.union(["model", "apiKey"].filter { json.contains("{{\($0)}}") })
+        document = doc; self.rules = rules; inputRate = input; outputRate = output
+        // Validate placeholder names before permission or network access.
+        _ = try render(doc, context: ["model":"m", "voice":"v", "apiKey":"k", "audio":"a", "delegationID":"d", "instructions":Self.instructions])
+    }
+
+    private static func validPath(_ path: String) -> Bool {
+        !path.isEmpty && path.count <= 256 && path.split(separator: ".", omittingEmptySubsequences: false).count <= 16 && !path.contains("..")
+    }
+
+    private func render(_ value: Any, context: [String: String]) throws -> Any? {
+        if let text = value as? String {
+            if text == "{{voice}}", context["voice"]?.isEmpty != false { return nil }
+            var result = "", remainder = text[...]
+            // One pass: a model/key containing braces is data, never a second template.
+            while let start = remainder.range(of: "{{") {
+                result += remainder[..<start.lowerBound]
+                guard let end = remainder[start.upperBound...].range(of: "}}"),
+                      let replacement = context[String(remainder[start.upperBound..<end.lowerBound])] else { throw LiveVoiceError(Self.invalid) }
+                result += replacement; remainder = remainder[end.upperBound...]
+            }
+            return result + remainder
+        }
+        if let fields = value as? [String: Any] {
+            var result = [String: Any]()
+            for (key, child) in fields { if let rendered = try render(child, context: context) { result[key] = rendered } }
+            return !fields.isEmpty && result.isEmpty ? nil : result
+        }
+        if let list = value as? [Any] { return try list.compactMap { try render($0, context: context) } }
+        return value
+    }
+
+    private func context(_ profile: LiveVoiceProfile, audio: Data = Data(), delegationID: String = "") -> [String: String] {
+        ["model":profile.model, "voice":profile.voice, "apiKey":profile.key, "audio":audio.base64EncodedString(), "delegationID":delegationID, "instructions":Self.instructions]
+    }
+
+    func message(_ name: String, profile: LiveVoiceProfile, audio: Data = Data(), delegationID: String = "") throws -> [String: Any]? {
+        guard let value = document[name], !(value is NSNull) else { return nil }
+        return try render(value, context: context(profile, audio: audio, delegationID: delegationID)) as? [String: Any]
+    }
+
+    func request(_ profile: LiveVoiceProfile) throws -> URLRequest {
+        guard var components = URLComponents(string: profile.endpoint), components.url != nil else { throw LiveVoiceError(Self.invalid) }
+        if let query = try render(document["query"] ?? [:], context: context(profile)) as? [String: String] {
+            var items = components.queryItems ?? []
+            for (name, value) in query.sorted(by: { $0.key < $1.key }) {
+                guard !items.contains(where: { $0.name == name }) else { throw LiveVoiceError(Self.invalid) }
+                items.append(URLQueryItem(name: name, value: value))
+            }
+            if !items.isEmpty {
+                components.queryItems = items
+                // Form-style API servers treat a bare plus as a space.
+                components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            }
+        }
+        guard let url = components.url else { throw LiveVoiceError(Self.invalid) }
+        var request = URLRequest(url: url)
+        let headers = try render(document["headers"] ?? [:], context: context(profile)) as? [String: String] ?? [:]
+        for (name, value) in headers {
+            guard !value.contains(where: \.isNewline) else { throw LiveVoiceError(Self.invalid) }
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        return request
+    }
+
+    private func values(_ root: Any, path: String) -> [Any] {
+        var current: [Any] = [root]
+        for segment in path.split(separator: ".").map(String.init) {
+            current = current.flatMap { value -> [Any] in
+                if segment == "*" { return value as? [Any] ?? [] }
+                if let fields = value as? [String: Any], let next = fields[segment], !(next is NSNull) { return [next] }
+                if let index = Int(segment), let list = value as? [Any], list.indices.contains(index) { return [list[index]] }
+                return []
+            }
+            if current.count > 1024 { return [] }
+        }
+        return current
+    }
+
+    func events(_ event: [String: Any]) -> [DirectVoiceEvent] {
+        var result = [DirectVoiceEvent]()
+        for rule in rules {
+            let matches = (rule["match"] as? [String: Any] ?? [:]).allSatisfy { path, expected in
+                values(event, path: path).contains { ($0 as? AnyHashable) == (expected as? AnyHashable) }
+            }
+            guard matches, (rule["exists"] as? String).map({ !values(event, path: $0).isEmpty }) ?? true else { continue }
+            let kind = rule["kind"] as! String
+            switch kind {
+            case "ready": result.append(.ready)
+            case "inputStarted": result.append(.inputStarted)
+            case "outputStarted": result.append(.outputStarted)
+            case "outputDone": result.append(.outputDone)
+            case "interrupted": result.append(.interrupted)
+            case "closed": result.append(.closed)
+            case "error": return [.failed]
+            default:
+                let entries = values(event, path: rule["path"] as! String)
+                if entries.isEmpty, kind == "audio" { return [.failed] }
+                for value in entries {
+                    guard let text = value as? String else { return [.failed] }
+                    if kind == "audio" {
+                        guard let bytes = Data(base64Encoded: text), !bytes.isEmpty, bytes.count % 2 == 0 else { return [.failed] }
+                        result.append(.audio(bytes))
+                    } else if kind == "delegation" { result.append(.delegation(text)) }
+                    else if !text.isEmpty { result.append(.transcript(user: kind == "userText", text: text, final: rule["final"] as? Bool == true)) }
+                }
+            }
+        }
+        return result
+    }
+
+    // Presets only supply editable data; runtime dispatch never checks these names.
+    static let presets = ["GPT-Live compatible", "Seeduplex compatible", "Gemini Live", "Custom WebSocket JSON"]
+    static func template(_ preset: String) -> String {
+        var doc: [String: Any] = ["version":1, "transport":"websocket-json-pcm16", "inputRate":16000, "outputRate":24000]
+        func rule(_ kind: String, _ type: String, path: String? = nil) -> [String: Any] {
+            var value: [String: Any] = ["kind":kind,"match":["type":type]]
+            if let path { value["path"] = path }; return value
+        }
+        if preset == "Gemini Live" {
+            doc["query"] = ["key":"{{apiKey}}"]
+            doc["start"] = ["setup":["model":"models/{{model}}", "generationConfig":["responseModalities":["AUDIO"], "speechConfig":["voiceConfig":["prebuiltVoiceConfig":["voiceName":"{{voice}}"]]]], "systemInstruction":["parts":[["text":"{{instructions}}"]]], "inputAudioTranscription":[:], "outputAudioTranscription":[:]]]
+            doc["append"] = ["realtimeInput":["audio":["mimeType":"audio/pcm;rate=16000", "data":"{{audio}}"]]]
+            doc["mute"] = ["realtimeInput":["audioStreamEnd":true]]
+            doc["events"] = [
+                ["kind":"ready","exists":"setupComplete"], ["kind":"error","exists":"error"],
+                ["kind":"interrupted","match":["serverContent.interrupted":true]],
+                ["kind":"audio","exists":"serverContent.modelTurn.parts.*.inlineData.data","path":"serverContent.modelTurn.parts.*.inlineData.data"],
+                ["kind":"userText","exists":"serverContent.inputTranscription.text","path":"serverContent.inputTranscription.text"],
+                ["kind":"assistantText","exists":"serverContent.outputTranscription.text","path":"serverContent.outputTranscription.text"],
+                ["kind":"outputDone","match":["serverContent.turnComplete":true]],
+            ]
+        } else {
+            let open = preset == "GPT-Live compatible", seed = preset == "Seeduplex compatible"
+            doc["outputRate"] = open ? 16000 : 24000
+            doc["headers"] = seed ? ["X-Api-Key":"{{apiKey}}"] : ["Authorization":"Bearer {{apiKey}}"]
+            if open {
+                doc["start"] = ["type":"session.start", "session":["model":"{{model}}", "instructions":"{{instructions}}", "audio":["format":["type":"audio/pcm","rate":16000], "output":["voice":"{{voice}}"]], "delegation":["type":"client"]]]
+                doc["delegationReply"] = ["type":"session.instructions.append", "delegation_id":"{{delegationID}}", "content":"{{instructions}}"]
+            } else if seed {
+                doc["required"] = ["voice"]
+                doc["start"] = ["type":"session.create", "session":["model":"{{model}}", "instructions":"{{instructions}}", "audio":["input":["format":["type":"pcm","rate":16000]], "output":["voice":"{{voice}}", "format":["type":"pcm_s16le","rate":24000]]], "tools":[]]]
+            } else {
+                doc["start"] = ["type":"session.start", "model":"{{model}}", "instructions":"{{instructions}}"]
+            }
+            doc["append"] = ["type":open ? "session.input_audio.append" : seed ? "input_audio_buffer.append" : "audio.append", "audio":"{{audio}}"]
+            doc["mute"] = ["type":open ? "session.input_audio.mute" : seed ? "input_audio_mute.commit" : "audio.mute"]
+            doc["unmute"] = ["type":open ? "session.input_audio.unmute" : seed ? "input_audio_unmute.commit" : "audio.unmute"]
+            var events = [rule("ready",open ? "session.started" : seed ? "session.created" : "ready"), rule("error","error"), rule("closed","session.closed"), rule("closed","session.finished"),
+                          rule("audio",open ? "session.output_audio.delta" : seed ? "response.output_audio.delta" : "audio.delta",path:"delta"),
+                          rule("userText",open ? "session.input_transcript.delta" : seed ? "conversation.item.input_audio_transcription.delta" : "input.text",path:"delta"),
+                          rule("assistantText",open ? "session.output_transcript.delta" : seed ? "response.output_text.delta" : "output.text",path:"delta")]
+            if open { events.append(rule("delegation","session.delegation.created",path:"delegation.id")) }
+            if seed {
+                var final = rule("userText","conversation.item.input_audio_transcription.completed",path:"transcript"); final["final"] = true
+                events += [final,rule("inputStarted","conversation.item.input_audio_transcription.started"),rule("outputStarted","response.output_audio.started"),rule("outputDone","response.output_audio.done"),rule("interrupted","response.canceled"),["kind":"error","match":["type":"response.done","response.status":"failed"]]]
+            }
+            doc["events"] = events
+        }
+        return String(decoding: try! JSONSerialization.data(withJSONObject: doc, options:[.prettyPrinted,.sortedKeys]),as:UTF8.self)
+    }
+}

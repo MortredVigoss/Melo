@@ -19,10 +19,10 @@ private final class VoiceCallTapState {
     private var muted = false
     private var cloudFeed: ((Data) -> Void)?
     private var cloudConverter: VoiceCallChunkConverter?
-    func setCloudFeed(_ feed: ((Data) -> Void)?) {
+    func setCloudFeed(_ feed: ((Data) -> Void)?, sampleRate: Double = 16_000) {
         lock.lock(); defer { lock.unlock() }
         cloudFeed = feed
-        cloudConverter = feed == nil ? nil : AVAudioFormat(commonFormat:.pcmFormatInt16,sampleRate:16_000,channels:1,interleaved:false).map(VoiceCallChunkConverter.init(output:))
+        cloudConverter = feed == nil ? nil : AVAudioFormat(commonFormat:.pcmFormatInt16,sampleRate:sampleRate,channels:1,interleaved:false).map(VoiceCallChunkConverter.init(output:))
     }
     private var playing = false
     private var detector = VoiceCallEnergyDetector()
@@ -143,13 +143,13 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
         }
     }
 
-    func startDirect(feed: @escaping (Data) -> Void, receive: @escaping (VoiceCallAudioEvent) -> Void) {
+    func startDirect(sampleRate: Double = 16_000, feed: @escaping (Data) -> Void, receive: @escaping (VoiceCallAudioEvent) -> Void) {
         stop()
         recognitionRequired = false
         let token = UUID(); session = token
         self.receive = receive
         tap.set(muted: false)
-        tap.setCloudFeed(feed)
+        tap.setCloudFeed(feed, sampleRate: sampleRate)
         requestMicrophone(token: token)
     }
 
