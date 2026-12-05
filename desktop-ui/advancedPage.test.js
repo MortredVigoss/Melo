@@ -108,13 +108,14 @@ test('renderAdvancedPage renders one toggle row per built-in MCP preset', () => 
         command: 'npx', args: ['-y', '@antv/mcp-server-chart'],
         description: 'AntV chart generator' },
       { id: 'markdown2pdf', flag: 'enableMarkdown2PdfMcp', enabled: true,
-        command: 'npx', args: ['-y', '@99xio/markdown2pdf-mcp'],
+        transport: 'bundled-stdio', version: '2.3.0',
         description: 'md→pdf converter' },
     ],
   }));
   // Both server ids appear.
   assert.match(html, /antv-chart/);
   assert.match(html, /markdown2pdf/);
+  assert.match(html, /Melo MCP · 2\.3\.0/);
   // Disabled row gets the Enable button (will flip on click).
   assert.match(html, /data-action="toggle-mcp-preset"[^>]*data-preset-id="antv-chart"[^>]*data-next-enabled="1"/);
   // Enabled row gets the Disable button.

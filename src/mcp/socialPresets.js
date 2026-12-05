@@ -1,11 +1,10 @@
 import {PUBLIC_MEDIA_SERVER} from '../../shared/agent/media/publicPlatforms.js';
 export const socialPresets = Object.freeze({
   'melo-xiaohongshu': {
-    platform: 'xiaohongshu', flag: 'enableXiaohongshuMcp', repo: 'xpzouying/xiaohongshu-mcp', tag: 'v2.7.3',
+    platform: 'xiaohongshu', flag: 'enableXiaohongshuMcp', repo: 'xpzouying/xiaohongshu-mcp', tag: 'v2.8.0',
     description: '小红书 · 搜索笔记，打开详情和评论。', tools: ['search_feeds','get_feed_detail'],
-    // v2.7.3 (2026-11-06): reports risk-control and login redirects during search.
-    // Hashes checked against the release digests and a local download on 2026-11-07.
-    hashes: { 'darwin-arm64':'a699eeba78a75ab118d623aa34db95479834de0f927d83316e17adbd1e74a9a2', 'linux-amd64':'8be6657a00c1b279fdc28dca8c3c12e7d4edb9ab1490fbe82e5ac6dbef5bf159', 'windows-amd64.exe':'e8963ebc3f04b3d54e02a4c51f61e1f47eea426e55b337dc30100f64e752426f' },
+    // SHA-256 digests of the upstream release binaries.
+    hashes: { 'darwin-arm64':'0153025d0c3b05d51e93f8d281fd05bbcc4c63727a9ff54f174c2449b674384b', 'linux-amd64':'6bdf39856c42afa0c60c226b82441817ec49511579ba7bbe3a87b164cb3d9cdd', 'windows-amd64.exe':'b687e45f5368c419b8657f93e3247bbec49cd6b11a71c6629b128365f53e54b2' },
   },
   'melo-douyin': {
     platform: 'douyin', flag: 'enableDouyinMcp', repo: 'yunsur/douyin-mcp', tag: 'v0.1.0',

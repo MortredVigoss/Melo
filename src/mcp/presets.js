@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+import product from '../../package.json' with { type: 'json' };
 import {PUBLIC_MEDIA_SERVER,MEDIA_PLATFORMS} from '../../shared/agent/media/publicPlatforms.js';
 // MCP server presets (browser + productivity), their version pins and the
 // effective-server merge. Moved out of manager.js (byte-for-byte port,
@@ -44,9 +46,8 @@ const BROWSER_MCP_PRESETS = {
 // closes (Codex 二轮 audit 2026-04-29). presets.test.js fails the gate for a
 // preset whose package is missing from this map or not an exact version.
 export const PINNED_VERSIONS = Object.freeze({
-  '@playwright/mcp':         '0.0.71',
+  '@playwright/mcp':         '0.0.86',
   '@antv/mcp-server-chart':  '0.9.10',
-  '@99xio/markdown2pdf-mcp': '2.2.0',
   'mcp-mermaid':             '0.4.1',
 });
 
@@ -87,8 +88,8 @@ const BUILTIN_MCP_PRESETS = {
     flag: 'enableAntvChartMcp',
   },
   'markdown2pdf': {
-    command: 'npx',
-    args: ['-y', '@99xio/markdown2pdf-mcp'],
+    command: process.execPath,
+    args: [fileURLToPath(new URL('./markdownPdfHost.js', import.meta.url))],
     description: 'Markdown → PDF converter with syntax highlighting.',
     flag: 'enableMarkdown2PdfMcp',
   },
@@ -129,7 +130,9 @@ export function getBuiltinMcpPresets() {
     ...BROWSER_MCP_PRESETS.playwright,
   });
   for (const [id, preset] of Object.entries(BUILTIN_MCP_PRESETS)) {
-    out.push({ id, ...preset });
+    out.push(id === 'markdown2pdf'
+      ? { id, ...preset, transport: 'bundled-stdio', version: product.dependencies['markdown2pdf-mcp'] }
+      : { id, ...preset });
   }
   for (const [id,s] of Object.entries(socialPresets)) out.push({id,flag:s.flag,description:s.description,transport:'managed-http',version:s.tag});
   out.push({id:PUBLIC_MEDIA_SERVER,flag:'enablePublicMediaMcp',transport:'in-process',version:'1.0.0',

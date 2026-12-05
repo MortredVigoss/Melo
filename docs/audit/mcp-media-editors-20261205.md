@@ -62,3 +62,23 @@
 - YouTube 使用本机 yt-dlp 忽略配置、禁用缓存和下载，读取[公开样本](https://www.youtube.com/watch?v=6o3m9Bw67Os)返回预期作品 ID。FFmpeg 测试只使用临时目录生成的测试片。未对真实用户素材做剪辑，也未连接付费服务。
 - 后续交付顺序建议为：先维护现有读页和媒体工具并保存同一批公开样本的前后结果；同时申请抖音官方能力；再做本地“切镜头 → 字幕 → 剪映新草稿”；最后按账户和预算开启 TikTok 深搜、Photoshop 或专业剪辑器。公开读页、私有账号分析、云端付费、修改素材和对外发布分别授权。
 - 复核命令可用 `curl -s http://127.0.0.1:43127/api/mcp/servers`（该 Mac 的实例端口）、`yt-dlp --version`、`ffmpeg -version`、`capcut --version` 和 `npm view @playwright/mcp version`。版本依据均为核对日的 npm/PyPI 元数据或上游正式发布。生产调用从[预设](../../src/mcp/presets.js)、[社交白名单](../../src/mcp/socialPresets.js)及[托管与校验](../../src/mcp/socialHost.js)进入。候选编辑器依据各自发布方文档，Melo 上安装、写回工程和实机导出均不在本次验证范围。
+
+## 12 月 5 日更新结果
+
+上面的版本表记录升级前的取样。更新后的高级设置仍使用原有 MCP ID 和 Agent 白名单。
+
+| 已更新的入口 | 新版本 | 实际验证 |
+| --- | --- | --- |
+| Playwright MCP / 读页 CLI / 驱动 | 0.0.86 / 0.1.25 / 1.65.2 | MCP 握手返回 25 项工具，打开本机测试页后从浏览器快照读回指定标题。CLI 的打开、关闭和重开走独立回归。 |
+| 小红书 MCP | v2.8.0 | 核对 macOS ARM、Linux x64 和 Windows x64 三份上游摘要，Mac 在空目录实际下载、校验和握手，确认两项白名单读工具。Melo 管理器实际只注册两项。访客公开笔记仍读回 546 字，账号内搜索与评论未登录验收。[发行文件](https://github.com/xpzouying/xiaohongshu-mcp/releases/tag/v2.8.0) |
+| Markdown 转 PDF | markdown2pdf-mcp 2.3.0、Puppeteer 26.0.0 | 同一作者的新包支持直接导入。旧命名空间的 2.2.0 能生成文件，但依赖的 Puppeteer 23 和 Chrome 131 已退出新版执行链。保留原服务名、文本和文件两个工具名、单次审批、输出目录与格式参数。新版渲染中文、代码块和分页可读，未开放新包的批量写入。图片沿用新版的自包含资源规则；远程图片默认不加载。系统 Chrome 可用时优先使用，也支持 Puppeteer 的配套浏览器。[上游仓库](https://github.com/2b3pro/markdown2pdf-mcp) · [npm 发布](https://www.npmjs.com/package/markdown2pdf-mcp) |
+| MCP SDK | 客户端、服务端 2.4.0 | 旧协议测试覆盖分页、调用取消和工具移除；现代 HTTP 通过官方订阅获得工具变化，再由 Melo 刷新目录并应用权限。 |
+| yt-dlp / FFmpeg、ffprobe / whisper.cpp | 2026.11.23 / 9.1 / 1.9.6 | YouTube 样本返回匹配的视频 ID 和字幕轨信息。合成 H.264 视频经 ffprobe 读到 1 秒，成功抽取 JPEG。复用原有 large-v3-turbo 模型，英文测试音频转写一致。 |
+| 剪映 CLI / Codex CLI | 0.39.0 / 0.174.0 | CapCut CLI 在临时草稿库建工程、加入视频，重新读取并通过 lint。Codex CLI 的旧启动器曾报 ENOENT，新启动器能报告版本。本次未用真实剪映草稿或发起模型请求。 |
+| Crawl4AI / Scrapling / Camoufox | 0.9.6 / 0.5.2 / 0.5.9 | 三个独立环境及所需浏览器均已更新，Melo 分别读回同一本地页面的标记。Scrapling 已移除旧子命令，仓库切换到新版命令。该 Mac 的 pipx 入口另保留一条旧名称兼容映射，已用升级前的宿主调用验证；下次 pipx 重装会重新生成入口。 |
+
+抖音 0.1.0、AntV 0.9.10 与 Mermaid 0.4.1 沿用。抖音访客页面返回 288 字作者文案，TikTok 经 Melo 公共读页工具返回 112 字作者文案。真实账号、付费服务与设备安装均不在这批验收内。安装前的 Python 环境保存在本工作副本的 `.tmp/mcp-refresh/backups/`。
+
+入口从高级设置的预设，经 MCP 管理器到 stdio 或托管 HTTP。PDF 的作用域在独立子进程内，使用私有渲染目录，用户显式配置的输出目录继续生效。网页读取另经过独立 Playwright CLI 和外部读取器。实测日志、临时草稿和 PDF 样本在本工作副本的 `.tmp/mcp-refresh/`。
+
+最终影响范围回归选中 377 个 JS 文件，3583 项通过，0 失败、0 跳过，耗时 131.9 秒。回执为 `.tmp/test-runs/run-fQxwu9/summary.json`。隔离 MCP 管理器实际注册小红书和 PDF 各两项工具。
