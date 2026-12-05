@@ -144,6 +144,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-05 — iPhone 灵动岛与后台回复
+
+功能分支 `codex/compact-island-20261205`。ChatStore 的并发回复共用 ReplyBackgroundLifetime，前后台往返复用同一份持续后台申请，MeloApp 冷启动清理旧申请。IOSReplyBackground 使用单行短标题和进度。42 组 Swift 与 4 项 JS 通过，模拟器验证两条回复在后台保存与冷启动续行。真机灵动岛显示待验。[变更与回执](docs/iphone-compact-island-20261205.md)
+
 ### 2026-12-05 — melo ui · Mac 开场默认播放
 
 Mac 正式窗口的开场默认播放《回廊》和定稿女声，点喇叭可静音。入口为 `desktop-ui/opening/player.js` 中的 Mac 原生桥。依用户指示本次小改动免测试后推送。前一轮 Mac 覆盖已完成，真实窗口加载原工作空间，33 段聊天、752 条消息、3 个模型连接、账号凭据与备份相符。iPhone 64 已覆盖并实际启动，安装后和首启后均核对 795 个持久文件；19 段聊天、223 条消息、连接设置及原钥匙串访问组保留。两端回执分别位于主树 `.tmp/piano-opening-20261205/` 和修复工作副本 `.tmp/mute/phone/`。

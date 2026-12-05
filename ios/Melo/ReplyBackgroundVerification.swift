@@ -60,12 +60,17 @@ import UIKit
 
             // A real iOS allowance, with a delayed transport. Switch to Settings
             // after the ready marker to test suspension without a debugger.
-            var sawBackground = false
-            var completedWhileBackground = false
+            var departures = 0, returns = 0, completedInBackground = 0
+            let counted = CountingSystemScheduler()
             let realDirectory = root.appendingPathComponent("real-allowance")
-            let real = ChatStore(directory: realDirectory, replyLoader: { _, _ in
+            let real = ChatStore(directory: realDirectory, background: ReplyBackgroundLifetime(scheduler: counted), replyLoader: { _, _ in
+                let deadline = ContinuousClock.now.advanced(by: .seconds(25))
+                while departures < 2 {
+                    guard ContinuousClock.now < deadline else { throw VerificationError.failed("second background transition missing") }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
                 try await Task.sleep(for: .seconds(12))
-                completedWhileBackground = UIApplication.shared.applicationState == .background
+                if UIApplication.shared.applicationState == .background { completedInBackground += 1 }
                 return ModelReply(text: "后台完整回答", sources: [], searched: false)
             })
             let resign = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
@@ -73,20 +78,38 @@ import UIKit
             }
             defer { NotificationCenter.default.removeObserver(resign) }
             let observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { sawBackground = true; real.enteredBackground() }
+                MainActor.assumeIsolated {
+                    real.enteredBackground(); departures += 1
+                    result["departures"] = departures; save()
+                }
             }
             defer { NotificationCenter.default.removeObserver(observer) }
-            let realChatID = real.newChat()!
-            real.send("切换应用仍继续", chatID: realChatID)
-            try await Task.sleep(for: .milliseconds(150))
+            let active = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    real.becameActive()
+                    if departures > 0 { returns += 1; result["returns"] = returns; save() }
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(active) }
+            let first = real.newChat()!
+            real.send("第一条后台回复", chatID: first)
+            let second = real.newChat()!
+            real.send("第二条后台回复", chatID: second)
+            guard first != second, real.isSending(first), real.isSending(second) else { throw VerificationError.failed("two independent chats") }
             result["backgroundProtection"] = real.replyBackgroundStatus
             result["phase"] = "ready-to-background"; save()
-            try await Task.sleep(for: .seconds(15))
+            while real.anySending { try await Task.sleep(for: .milliseconds(200)) }
             let snapshot = try JSONDecoder().decode(SyncSnapshot.self, from: Data(contentsOf: realDirectory.appendingPathComponent("conversations.json")))
-            guard sawBackground, completedWhileBackground, snapshot.chats.first?.messages.last?.content == "后台完整回答",
-                  snapshot.chats.first?.messages.count == 2, real.scenes(for: realChatID).last?.status == "completed" else { throw VerificationError.failed("real background allowance completion") }
-            result["phase"] = "complete"; result["sawBackground"] = sawBackground
-            result["completedWhileBackground"] = completedWhileBackground
+            guard departures >= 2, returns >= 1, completedInBackground == 2, counted.accepted <= 1,
+                  counted.attempted >= 1, counted.attempted <= departures, snapshot.chats.count == 2,
+                  [first, second].allSatisfy({ id in
+                      guard let chat = snapshot.chats.first(where: { $0.id == id }) else { return false }
+                      return chat.messages.count == 2 && chat.messages.last?.content == "后台完整回答" && real.scenes(for: id).last?.status == "completed"
+                  }) else { throw VerificationError.failed("shared background continuation or persisted replies") }
+            result["phase"] = "complete"; result["sawBackground"] = true
+            result["completedWhileBackground"] = completedInBackground
+            result["continuedRequests"] = counted.attempted; result["acceptedRequests"] = counted.accepted
+            result["systemGrants"] = counted.granted
             result["replyPersisted"] = true; result["passed"] = true
         } catch { result["failure"] = error.localizedDescription }
         save()
@@ -140,6 +163,19 @@ import UIKit
         case failed(String)
         var errorDescription: String? { if case let .failed(message) = self { return message }; return nil }
     }
+}
+@MainActor private final class CountingSystemScheduler: ReplyBackgroundScheduling {
+    let system = IOSReplyBackground()
+    var attempted = 0, accepted = 0, granted = 0
+    func beginShort(expiration: @escaping () -> Void) -> Int? { system.beginShort(expiration: expiration) }
+    func endShort(_ id: Int) { system.endShort(id) }
+    func requestContinued(id: String, launch: @escaping (ReplyBackgroundLease) -> Void) -> Bool {
+        attempted += 1
+        let ok = system.requestContinued(id: id) { lease in self.granted += 1; launch(lease) }
+        if ok { accepted += 1 }
+        return ok
+    }
+    func cancelPending(id: String) { system.cancelPending(id: id) }
 }
 @MainActor private final class VerificationScheduler: ReplyBackgroundScheduling {
     var expiration: (() -> Void)?

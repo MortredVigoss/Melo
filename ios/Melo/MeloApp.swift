@@ -3,6 +3,7 @@ import SwiftUI
 @main struct MeloApp: App {
     init() {
         PhoneAgentPermissions.initializeAtLaunch()
+        IOSReplyBackground.discardPreviousRequests()
     }
 
     @Environment(\.dynamicTypeSize) private var systemTextSize

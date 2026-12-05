@@ -121,11 +121,11 @@ import Combine
     private var automaticSyncTask: Task<Void, Never>?
     private var automaticSyncPending = false
     private let syncLoader: ((Data) async throws -> Data)?
-    private struct ActiveRun { let runID: String; let attempt: UUID; var task: Task<Void, Never>?; let background: ReplyBackgroundLifetime }
+    private struct ActiveRun { let runID: String; let attempt: UUID; var task: Task<Void, Never>? }
     private var runs: [String: ActiveRun] = [:]
     /// The internal member whose turn is running in each run (AgentLoopHooks.onMemberJob).
     private var memberJobs: [String: Int] = [:]
-    private var injectedBackground: ReplyBackgroundLifetime?
+    private let replyBackground: ReplyBackgroundLifetime
     private var expiredRuns: Set<String> = []
     private enum ApprovalItem { case device(DeviceActionRequest, CheckedContinuation<Bool, Never>), capability(CapabilityRequest) }
     private struct ApprovalRequest { let chatID: String?; let item: ApprovalItem }
@@ -209,7 +209,7 @@ import Combine
         self.replyLoader = replyLoader
         self.syncLoader = syncLoader
         imageLibrary = ImageLibrary(directory: (directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Melo")).appendingPathComponent("Images"))
-        injectedBackground = background
+        replyBackground = background ?? ReplyBackgroundLifetime(scheduler: IOSReplyBackground())
         file = (directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Melo")).appendingPathComponent("conversations.json")
         capabilityBroker = CapabilityElevationBroker(file: file.deletingLastPathComponent().appendingPathComponent(CapabilityElevationBroker.fileName))
         do {
@@ -248,6 +248,13 @@ import Combine
         }
         migrateLegacyReferences()
         wireCapabilityBroker()
+        replyBackground.onProtectionChange = { [weak self] protection in
+            switch protection {
+            case .continued: self?.replyBackgroundStatus = "可切换应用 · 后台继续，系统可随时停止"
+            case .limited: self?.replyBackgroundStatus = "已申请短时后台续行 · 时长由系统决定"
+            case .unavailable: self?.replyBackgroundStatus = "当前未获后台执行时间，请保持应用在前台"
+            }
+        }
     }
     private func scheduleDraftSave() {
         guard draftsReady else { return }
@@ -288,21 +295,7 @@ import Combine
             lastSceneSave = Date()
         } catch { self.error = "任务记录暂未保存，对话记录不受影响。" }
     }
-    /// One background allowance per running reply (iOS identifiers are per run).
-    private func makeBackground() -> ReplyBackgroundLifetime {
-        let lifetime: ReplyBackgroundLifetime
-        if let injected = injectedBackground, injected.runID == nil { lifetime = injected } else { lifetime = ReplyBackgroundLifetime(scheduler: IOSReplyBackground()) }
-        lifetime.onProtectionChange = { [weak self] protection in
-            switch protection {
-            case .continued: self?.replyBackgroundStatus = "可切换应用 · 后台继续，系统可随时停止"
-            case .limited: self?.replyBackgroundStatus = "已申请短时后台续行 · 时长由系统决定"
-            case .unavailable: self?.replyBackgroundStatus = "当前未获后台执行时间，请保持应用在前台"
-            }
-        }
-        return lifetime
-    }
-    private func background(forRun runID: String) -> ReplyBackgroundLifetime? { runs.values.first { $0.runID == runID }?.background }
-    private func observe(_ value: ExecutionObservation, runID: String) {
+    private func observe(_ value: ExecutionObservation, runID: String, attempt: UUID) {
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
         guard !executionRecords[index].terminal else { return }
         if let tier = value.reasoningAppearance, memberJobs[runID] == nil {
@@ -317,7 +310,7 @@ import Combine
         let value = value.taggedForMember(memberJobs[runID])
         executionRecords[index].observe(value)
         if !value.operations.isEmpty || value.returnedModel != nil {
-            background(forRun: runID)?.update(runID: runID, completed: 1, subtitle: "回复中")
+            replyBackground.update(attempt: attempt, completed: 1)
         }
         if Date().timeIntervalSince(lastSceneSave) > 0.5 { saveExecutionRecords() }
     }
@@ -720,7 +713,7 @@ import Combine
                 },
                 onToolCall: { [weak self] call in
                     var scoped = call; scoped.scopeId = callID
-                    self?.recordToolCall(scoped, runID: record.runId) })
+                    self?.recordToolCall(scoped, runID: record.runId, attempt: attempt) })
             let result = try await PhoneDeadline.run(seconds: child.remainingMs() / 1000) {
                 try await PhoneMemberWriters.run(enabled: writer) {
                     try await PhoneMemberLimits.$current.withValue(isLead ? nil : limits) {
@@ -755,17 +748,17 @@ import Combine
             traceRunID: record.runId,
             onStage: { [weak self] id, name, status, output in if isCurrent() { self?.stage(record.runId, id: id, name: name, status: status, output: output) } },
             onStageEvent: { [weak self] event in if isCurrent() { self?.stage(record.runId, id: event.id, name: event.name, status: event.status, output: event.output, input: event.input, role: event.role, rounds: event.rounds, evaluation: event.evaluation, goalReview: event.goalReview, startedAt: event.startedAt) } },
-            onToolCall: { [weak self] call in if isCurrent() { self?.recordToolCall(call, runID: record.runId) } },
+            onToolCall: { [weak self] call in if isCurrent() { self?.recordToolCall(call, runID: record.runId, attempt: attempt) } },
             onMemberJob: { [weak self] job in if isCurrent() { self?.memberJobs[record.runId] = job } },
             takeSupplements: { supplements.take() },
             onSupplementsJoined: { [weak self] taken in self?.supplementsJoined(taken, chatID: chatID, runID: record.runId) })
-        let replyBackground = makeBackground()
+        let replyBackground = self.replyBackground
         let generationAtStart = foregroundGeneration
-        runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil, background: replyBackground)
-        replyBackground.begin(runID: record.runId) { [weak self] in
+        runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil)
+        replyBackground.begin(attempt: attempt) { [weak self] automatic in
             guard let self else { return }
-            guard self.runs[chatID]?.runID == record.runId else { return }
-            self.pauseReply(record.runId, automatic: replyBackground.automaticRecovery, budget: runBudget)
+            guard self.runs[chatID]?.attempt == attempt else { return }
+            self.pauseReply(record.runId, automatic: automatic, budget: runBudget)
             self.expiredRuns.insert(record.runId)
             self.finishRun(record.runId, state: "interrupted")
             self.rejectApprovals(chatID: chatID)
@@ -775,8 +768,8 @@ import Combine
         runs[chatID]?.task = Task { await PhoneReplyLanguage.$current.withValue(replyLanguage) { await PhoneContextBudget.$current.withValue(contextBudget) {
             var completed = false
             defer {
-                replyBackground.finish(runID: record.runId, success: completed)
-                if runs[chatID]?.runID == record.runId { runs[chatID] = nil }
+                replyBackground.finish(attempt: attempt, success: completed)
+                if runs[chatID]?.attempt == attempt { runs[chatID] = nil }
                 callReplies.send((chatID, attempt, .finished))
                 sendingChats.remove(chatID); clearReplyDraft(chatID); activeImageActions[chatID] = nil; expiredRuns.remove(record.runId)
                 if completed && !isBackground { scheduleAutomaticSync() }
@@ -842,15 +835,15 @@ import Combine
                 if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
                 else if let teamPlan { reply = try await runTeam(teamPlan, task: clean, lead: selectedAgent, runID: record.runId, permissions: phonePermissions, budget: teamBudget, agents: teamAgents, context: resolvedContext, memory: memoryText, background: AgentTeam.background(messages: modelHistory, compact: ""), compact: compactSummary, ask: ask) }
                 else if let replyLoader { reply = try await replyLoader(modelHistory, instructions) }
-                else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), allowImageTool: resuming == nil && phonePermissions.allows(selectedAgent.id, .generateMedia), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onReceiving: { replyBackground.update(runID: record.runId, completed: 1, subtitle: "回复中") }) }
+                else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), allowImageTool: resuming == nil && phonePermissions.allows(selectedAgent.id, .generateMedia), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId, attempt: attempt) } }, onReceiving: { replyBackground.update(attempt: attempt, completed: 1) }) }
                 else if plan.makesImage {
-                    reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, onObservation: { self.observe($0, runID: record.runId) })
+                    reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId, attempt: attempt) } })
                 } else {
                     defer { account.setReplyStatus(nil, for: chatID) }
-                    reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
+                    reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId, attempt: attempt) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
                 }
                 try Task.checkCancellation()
-                replyBackground.update(runID: record.runId, completed: 2, subtitle: "保存中")
+                replyBackground.update(attempt: attempt, completed: 2)
                 guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, state: "interrupted"); return }
                 let message = ChatMessage(role: "assistant", content: reply.text)
                 var attachments: [LocalImage] = []
@@ -893,7 +886,6 @@ import Combine
                 finishRun(record.runId, state: "completed", message: message, sources: reply.sources, completion: reply.completion)
                 LocalDeviceServices.shared.completed(text: reply.text, background: isBackground)
                 completed = true
-                replyBackground.finish(runID: record.runId, success: true)
             } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch let failure as URLError where failure.code == .cancelled {
                 if !Task.isCancelled, isBackground, checkpoint(record.runId) != nil {
@@ -988,10 +980,12 @@ import Combine
         draft.text = ([draft.text.trimmingCharacters(in: .whitespacesAndNewlines)] + returned.map { String(localized: "补充：\($0)") }).filter { !$0.isEmpty }.joined(separator: "\n")
         composerDrafts[chatID] = draft
     }
-    private func recordToolCall(_ call: ExecutionToolCall, runID: String) {
+    private func recordToolCall(_ call: ExecutionToolCall, runID: String, attempt: UUID) {
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
         executionRecords[index].recordToolCall(call)
-        if call.executed { background(forRun: runID)?.finishedStep(runID: runID) }
+        if call.executed {
+            replyBackground.finishedStep(attempt: attempt)
+        }
         // Calls the loop refused (repeat guard, limits, budget) never reached a tool; show them too.
         if !call.executed { let row = RunProgress.unexecuted(call); stage(runID, id: "tool:\(call.callId)", name: row.name, status: row.status, output: row.output) }
         if Date().timeIntervalSince(lastSceneSave) > 0.5 { saveExecutionRecords() }
@@ -1320,18 +1314,18 @@ import Combine
     }
     func leavingForeground() {
         foregroundReady = false
-        for run in runs.values { run.background.leavingForeground() }
+        replyBackground.leavingForeground()
     }
     func enteredBackground() {
         foregroundReady = false
         isBackground = true
         flushDrafts()
         saveExecutionRecords()
-        for run in runs.values { run.background.enteredBackground() }
+        replyBackground.enteredBackground()
     }
     func becameActive() {
         isBackground = false; foregroundReady = true; foregroundGeneration += 1
-        for run in runs.values { run.background.becameActive() }
+        replyBackground.becameActive()
         for chat in chats { resumeOnReturn(chat.id) }
     }
     /// The last message that is not a tool trace is the user's: a reply is owed (retry is offered).
