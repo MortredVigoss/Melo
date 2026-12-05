@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 684,
-      "edges": 2256,
+      "modules": 689,
+      "edges": 2278,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 189,
+    "routes": 192,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -742,7 +742,7 @@
       ],
       "modules": {
         "desktop-ui": 29,
-        "shared": 48,
+        "shared": 49,
         "src": 66
       },
       "entryModules": [
@@ -953,6 +953,13 @@
           ]
         },
         {
+          "module": "shared/agent/usageBudget.js",
+          "importedBy": [
+            "platform",
+            "settings"
+          ]
+        },
+        {
           "module": "src/domain/chat/attachmentSummary.js",
           "importedBy": [
             "memory"
@@ -1149,7 +1156,7 @@
         "knowledge": 5,
         "media": 24,
         "memory": 28,
-        "platform": 71,
+        "platform": 72,
         "projects": 10,
         "settings": 11,
         "sync": 2,
@@ -1164,9 +1171,9 @@
         "development": 3,
         "media": 14,
         "memory": 12,
-        "platform": 34,
+        "platform": 36,
         "projects": 1,
-        "settings": 12,
+        "settings": 13,
         "sync": 4,
         "tools": 29,
         "voice": 3
@@ -1314,6 +1321,7 @@
           "shared/agent/tools.test.js",
           "shared/agent/trace.test.js",
           "shared/agent/turnReplay.test.js",
+          "shared/agent/usageBudget.test.js",
           "shared/agent/workflows.test.js",
           "src/http/executionRoutes.test.js",
           "src/openai.codex-inline-image.test.js",
@@ -1904,7 +1912,7 @@
       ],
       "modules": {
         "desktop-ui": 6,
-        "src": 13
+        "src": 14
       },
       "entryModules": [
         {
@@ -2018,6 +2026,12 @@
           ]
         },
         {
+          "module": "src/services/settings/providerBilling.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "src/shared/fastGeneration.js",
           "importedBy": [
             "chat"
@@ -2044,8 +2058,8 @@
       "dependsOn": {
         "agents": 3,
         "approvals": 1,
-        "chat": 12,
-        "desktop-shell": 8,
+        "chat": 13,
+        "desktop-shell": 9,
         "media": 1,
         "platform": 24,
         "sync": 3,
@@ -2061,7 +2075,7 @@
         "knowledge": 1,
         "media": 8,
         "memory": 14,
-        "platform": 15,
+        "platform": 16,
         "projects": 1,
         "sync": 1,
         "tools": 10,
@@ -2069,6 +2083,7 @@
       },
       "httpRoutes": [
         "POST /api/settings ← src/http/domainRoutes.js",
+        "POST /api/settings/billing ← src/http/domainRoutes.js",
         "GET /api/settings/cache ← src/http/domainRoutes.js",
         "POST /api/settings/cache/clear ← src/http/domainRoutes.js",
         "GET /api/settings/export ← src/http/domainRoutes.js",
@@ -2084,7 +2099,9 @@
         "POST /api/settings/local ← src/http/domainRoutes.js",
         "POST /api/settings/model ← src/http/domainRoutes.js",
         "POST /api/settings/model/oauth/start ← src/http/domainRoutes.js",
-        "POST /api/settings/model/options ← src/http/domainRoutes.js"
+        "POST /api/settings/model/options ← src/http/domainRoutes.js",
+        "GET /api/settings/usage ← src/http/domainRoutes.js",
+        "POST /api/settings/usage/reconcile ← src/http/domainRoutes.js"
       ],
       "desktopUi": [
         "desktop-ui/credentialChip.js",
@@ -2141,8 +2158,10 @@
           "src/codexAuth.executable.test.js",
           "src/config.codexCatalogMigration.test.js",
           "src/services/settings/agentDevicePermissions.test.js",
+          "src/services/settings/connectionDiagnosis.test.js",
           "src/services/settings/localData.test.js",
-          "src/services/settings/localSettings.test.js"
+          "src/services/settings/localSettings.test.js",
+          "src/services/settings/providerBilling.test.js"
         ],
         "swift": [
           "ios/Tests/CodexOAuthTests.swift",
@@ -2903,6 +2922,7 @@
           "src/web/originCheck.test.js",
           "src/web/overlayCloser.browser.test.js",
           "src/web/overlayCloser.test.js",
+          "src/web/playwrightFetcher.close.test.js",
           "src/web/playwrightSockets.test.js",
           "src/web/textUrls.test.js",
           "src/web/urlSigning.test.js"
@@ -3095,7 +3115,7 @@
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
-        "platform": 13,
+        "platform": 16,
         "settings": 8,
         "tools": 4,
         "voice": 1
@@ -3288,7 +3308,7 @@
         "chat": 3,
         "desktop-shell": 2,
         "media": 1,
-        "platform": 6,
+        "platform": 7,
         "projects": 1,
         "settings": 2
       },
@@ -3715,7 +3735,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 38,
+        "desktop-ui": 40,
         "src": 2
       },
       "entryModules": [
@@ -3793,6 +3813,12 @@
           ]
         },
         {
+          "module": "desktop-ui/usageBudget.js",
+          "importedBy": [
+            "settings"
+          ]
+        },
+        {
           "module": "desktop-ui/warRoom.js",
           "importedBy": [
             "chat"
@@ -3820,7 +3846,7 @@
         "knowledge": 1,
         "media": 5,
         "memory": 1,
-        "platform": 16,
+        "platform": 17,
         "projects": 5,
         "settings": 12,
         "sync": 2,
@@ -3836,7 +3862,7 @@
         "memory": 6,
         "platform": 2,
         "projects": 5,
-        "settings": 8,
+        "settings": 9,
         "sync": 1,
         "tools": 15,
         "voice": 2
@@ -3881,6 +3907,7 @@
         "desktop-ui/atomicButton.css",
         "desktop-ui/atomicButton.js",
         "desktop-ui/behaviorSettings.js",
+        "desktop-ui/billingTemplates.js",
         "desktop-ui/bootstrapPatch.js",
         "desktop-ui/buttonStyles.js",
         "desktop-ui/emerald.css",
@@ -3920,6 +3947,7 @@
         "desktop-ui/tokens.css",
         "desktop-ui/translations.js",
         "desktop-ui/undoToast.js",
+        "desktop-ui/usageBudget.js",
         "desktop-ui/warRoom.css",
         "desktop-ui/warRoom.js",
         "desktop-ui/warRoomCluster.js",
@@ -3979,6 +4007,8 @@
           "desktop-ui/taskPermissions.browser.test.js",
           "desktop-ui/taskSpaceBoard.browser.test.js",
           "desktop-ui/undoToast.test.js",
+          "desktop-ui/usageBudget.browser.test.js",
+          "desktop-ui/usageBudget.test.js",
           "desktop-ui/warRoomLayout.test.js",
           "src/index.cli.test.js",
           "src/index.memoryCli.test.js"
@@ -4093,6 +4123,8 @@
           "ios/Melo/Models.swift",
           "ios/Melo/NeuralField.swift",
           "ios/Melo/NeuralWebView.swift",
+          "ios/Melo/UsageBudget.swift",
+          "ios/Melo/UsageBudgetEditor.swift",
           "ios/Melo/WorkspaceOpening.swift"
         ],
         "counterparts": []
@@ -4115,6 +4147,7 @@
           "ios/Tests/ModelStreamTests.swift",
           "ios/Tests/ReplyLatencyTests.swift",
           "ios/Tests/SharedPolicyUnavailableTests.swift",
+          "ios/Tests/UsageBudgetTests.swift",
           "ios/Tests/VoiceCallFixtures.swift"
         ]
       },
@@ -4137,7 +4170,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 62
+        "src": 63
       },
       "entryModules": [
         {
@@ -4327,6 +4360,15 @@
           ]
         },
         {
+          "module": "src/runtime/usageLedger.js",
+          "importedBy": [
+            "chat",
+            "desktop-shell",
+            "media",
+            "voice"
+          ]
+        },
+        {
           "module": "src/shared/helpers.js",
           "importedBy": [
             "agents",
@@ -4497,14 +4539,14 @@
         "agents": 32,
         "approvals": 16,
         "channels": 6,
-        "chat": 34,
+        "chat": 36,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
         "media": 2,
         "memory": 19,
         "projects": 6,
-        "settings": 15,
+        "settings": 16,
         "sync": 2,
         "tools": 19,
         "voice": 1
@@ -4513,17 +4555,17 @@
         "agents": 53,
         "approvals": 34,
         "channels": 22,
-        "chat": 71,
-        "desktop-shell": 16,
+        "chat": 72,
+        "desktop-shell": 17,
         "development": 9,
         "knowledge": 2,
-        "media": 13,
+        "media": 16,
         "memory": 28,
         "projects": 23,
         "settings": 24,
         "sync": 6,
         "tools": 59,
-        "voice": 6
+        "voice": 7
       },
       "httpRoutes": [],
       "desktopUi": [],
@@ -4586,6 +4628,7 @@
           "src/runtime/testIsolation.test.js",
           "src/runtime/turnEffects.test.js",
           "src/runtime/usage.test.js",
+          "src/runtime/usageLedger.test.js",
           "src/server.imports.smoke.test.js",
           "src/shared/executionBoard.test.js",
           "src/shared/localServices.test.js",

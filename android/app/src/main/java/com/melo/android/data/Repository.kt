@@ -16,6 +16,7 @@ import kotlinx.serialization.json.*
 import java.io.File
 
 class Repository(private val context: Context) {
+    init { com.melo.android.network.UsageBudget.initialize(context) { id -> mutable.value.settings.connections.find { it.id==id } } }
     private val storage = LocalStorage(context)
     private val mutex = Mutex()
     private val mutable = MutableStateFlow(AppData())
@@ -122,6 +123,7 @@ class Repository(private val context: Context) {
     }
     suspend fun saveConnection(connection: Connection, newKey: String?) {
         require(connection.contextTokens in 4096..400000) { "Context capacity must be between 4096 and 400000 tokens." }
+        com.melo.android.network.UsageBudget.validate(connection.usageBudget)
         val replacement = newKey?.trim()?.takeIf(String::isNotBlank)
         val key = connectionKey(connection, replacement)
         ConnectionPolicy.validate(connection, key, BuildConfig.DEBUG)

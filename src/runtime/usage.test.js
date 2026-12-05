@@ -13,3 +13,10 @@ test('mixed models keep their own rates and missing rates stay unknown', () => {
  assert.equal(summarizePricedUsage(receipts,{a:rates.a}).estimatedCost,null);
  assert.equal(summarizePricedUsage([{...receipts[0],simulated:true}],rates).estimatedCost,null);
 });
+
+test('connection price snapshots override global model prices without mixing currencies',()=>{
+ const r={requestedModel:'shared-model',usage:{input:1,output:1,cached:0,cacheWrite:0},usageBilling:{cost:2,currency:'CNY'}};
+ assert.equal(summarizePricedUsage([r]).estimatedCost,2);assert.equal(summarizePricedUsage([r]).currency,'CNY');
+ assert.equal(summarizePricedUsage([r,{...r,usageBilling:{cost:1,currency:'USD'}}]).estimatedCost,null);
+ assert.equal(summarizePricedUsage([{...r,usageBilling:{cost:null,currency:'CNY'}}],{'shared-model':{input:1,output:1,cached:1,cacheWrite:1}}).estimatedCost,null);
+});

@@ -1,4 +1,5 @@
 export function connectionDiagnosis(error) {
+  if (String(error?.code || '').startsWith('BUDGET_')) return {code:'local_budget',guidance:'此连接的本机额度阻止了请求。请调整额度或核对未决用量后重试。'};
   const text = String(error?.message || error || '').toLowerCase();
   if (/simulat|模拟/.test(text)) return { code: 'simulated', guidance: '关闭模拟响应后重新测试；模拟输出不计入连通性验证。' };
   if (/quota|credit|balance|billing|insufficient|额度|余额/.test(text)) return { code: 'quota', guidance: '检查此 API 账号的额度与账单；消费端订阅不等于 API 额度。' };

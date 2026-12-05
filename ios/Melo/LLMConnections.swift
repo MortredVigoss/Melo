@@ -16,6 +16,7 @@ struct LLMConnection: Codable, Identifiable, Equatable {
     var modelMetadata: [String: [String: Bool]]?
     var modelReasoningDefaults: [String: String]?
     func capabilities(for model: String) -> [String: Bool] { (modelMetadata?[model] ?? [:]).merging(modelCapabilities?[model] ?? [:]) { _, explicit in explicit } }
+    var usageBudgetJSON: String?
     var providerID: String?
     var platform: String { providerID ?? id }
     static func newProfile(_ preset: Self, alongside profiles: [Self]) -> Self {
@@ -63,6 +64,7 @@ struct LLMConnection: Codable, Identifiable, Equatable {
     }
     func save(activate: Bool = false) throws {
         let endpoint = try endpoint()
+        _ = try NativeUsageBudget.policy(usageBudgetJSON)
         var profiles = try Self.saved()
         profiles.removeAll { $0.id == id }; profiles.append(self)
         if activate {
@@ -253,6 +255,7 @@ struct LLMConnectionsView: View {
             }
             if editing && profiles.first(where: { $0.id == selected })?.key.isEmpty == false { Toggle("清除此连接的已保存密钥", isOn: $clearKey).font(.caption) }
             }.disabled(!editing)
+            UsageBudgetEditor(json: Binding(get: { draft.usageBudgetJSON ?? "{}" }, set: { draft.usageBudgetJSON = $0 }), model:draft.model, connectionID:draft.id, editing:editing)
             HStack(spacing: 16) {
                 Button(authMode == "api" && activeID == selected ? "当前默认连接" : "设为默认连接") { runSave(activate: true) }.disabled(editing || profiles.first { $0.id == selected } == nil)
                 Button("测试已保存连接") { Task { await test() } }.disabled(editing || profiles.first { $0.id == selected } == nil)

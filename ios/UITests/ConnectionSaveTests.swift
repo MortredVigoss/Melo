@@ -3,6 +3,39 @@ import XCTest
 final class ConnectionSaveTests: XCTestCase {
     private let app = XCUIApplication()
 
+    func testUsageBudgetDecimalPersistsInExistingVoiceSettings() {
+        continueAfterFailure = false
+        openSettings(); app.buttons["liveVoice.open"].tap()
+        app.buttons["liveVoice.add"].tap()
+        for (id,value) in [("liveVoice.endpoint","wss://future.example/live"),("liveVoice.model","future-voice-model"),("liveVoice.voice","test-voice")] {
+            let input=app.textFields[id]; input.tap();input.typeText(value+"\n")
+        }
+        app.secureTextFields["liveVoice.key"].tap(); app.secureTextFields["liveVoice.key"].typeText("fixture-budget-key")
+        let budget=app.buttons["用量与预算"]
+        for _ in 0..<8 where !budget.isHittable { app.swipeUp() }
+        XCTAssertTrue(budget.exists); budget.tap()
+        let field=app.textFields["usage.limit.day.cost"]
+        for _ in 0..<8 where !field.isHittable { app.swipeUp() }
+        XCTAssertTrue(field.exists);field.tap()
+        if let value=field.value as? String, Double(value) != nil { field.typeText(String(repeating:XCUIKeyboardKey.delete.rawValue,count:value.count)) }
+        field.typeText("10.25")
+        XCTAssertEqual(field.value as? String,"10.25")
+        XCTAssertTrue(app.staticTexts["每日金额上限"].exists,"The field name remains visible after entering a value")
+        capture("Native voice budget decimal and local device scope")
+        let save=app.buttons["liveVoice.save"]
+        for _ in 0..<10 where !save.isHittable { app.swipeUp() }
+        save.tap()
+        XCTAssertTrue(app.staticTexts["已保存，下次通话生效。"].waitForExistence(timeout:5))
+        // Saving a quota must not trigger a call.
+        XCTAssertFalse(app.buttons["挂断语音通话"].exists)
+        app.terminate()
+        openSettings();app.buttons["liveVoice.open"].tap()
+        let reopened=app.buttons["用量与预算"]
+        for _ in 0..<8 where !reopened.isHittable { app.swipeUp() }
+        reopened.tap()
+        XCTAssertEqual(app.textFields["usage.limit.day.cost"].value as? String,"10.25")
+    }
+
     func testVoiceHasNoExtraHistoryEntry() {
         continueAfterFailure = false
         app.launchArguments = ["-melo-preview-section", "1", "-melo.liveVoice.provider.v1", "system", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]

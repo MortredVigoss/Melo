@@ -194,6 +194,8 @@ enum DirectVoiceEvent {
     case audio(Data)
     case transcript(user: Bool, text: String, final: Bool)
     case delegation(String)
+    case usage([String: Double], cumulative: Bool, id: String)
+    case budgetStopped(String)
     case failed
 }
 
@@ -268,13 +270,17 @@ struct RealtimeVoiceProtocol {
               doc["start"] is [String: Any], let append = doc["append"] as? [String: Any],
               String(decoding: try JSONSerialization.data(withJSONObject: append), as: UTF8.self).contains("{{audio}}")
         else { throw LiveVoiceError(Self.invalid) }
-        let kinds = Set(["ready", "audio", "userText", "assistantText", "inputStarted", "outputStarted", "outputDone", "interrupted", "closed", "error", "delegation"])
+        let kinds = Set(["ready", "audio", "userText", "assistantText", "inputStarted", "outputStarted", "outputDone", "interrupted", "closed", "error", "delegation", "usage"])
         for rule in rules {
             guard let kind = rule["kind"] as? String, kinds.contains(kind) else { throw LiveVoiceError(Self.invalid) }
             let match = rule["match"] as? [String: Any] ?? [:]
             let exists = rule["exists"] as? String
             guard !match.isEmpty || exists != nil, match.keys.allSatisfy(Self.validPath), exists.map(Self.validPath) ?? true,
                   match.values.allSatisfy({ $0 is String || $0 is NSNumber }) else { throw LiveVoiceError(Self.invalid) }
+            if kind == "usage" {
+                guard let fields=rule["meters"] as? [String:String], !fields.isEmpty, fields.count<=30, fields.values.allSatisfy(Self.validPath), rule["cumulative"] is Bool,
+                    rule["cumulative"] as? Bool == true || (rule["idPath"] as? String).map(Self.validPath) == true else { throw LiveVoiceError(Self.invalid) }
+            }
             if ["audio", "userText", "assistantText", "delegation"].contains(kind) {
                 guard let path = rule["path"] as? String, Self.validPath(path) else { throw LiveVoiceError(Self.invalid) }
             }
@@ -393,6 +399,13 @@ struct RealtimeVoiceProtocol {
             case "interrupted": result.append(.interrupted)
             case "closed": result.append(.closed)
             case "error": return [.failed]
+            case "usage":
+                var meters=[String:Double]()
+                for (metric,path) in rule["meters"] as? [String:String] ?? [:] {
+                    if let n=values(event,path:path).first as? Double, n.isFinite, n>=0 { meters[metric]=n }
+                }
+                let id=(rule["idPath"] as? String).flatMap { values(event,path:$0).first as? String } ?? ""
+                if !meters.isEmpty { result.append(.usage(meters,cumulative:rule["cumulative"] as? Bool == true,id:id)) }
             default:
                 let entries = values(event, path: rule["path"] as! String)
                 if entries.isEmpty, kind == "audio" { return [.failed] }

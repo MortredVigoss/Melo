@@ -313,6 +313,7 @@ import com.melo.android.network.HostedSearchAdapter
         var probe by remember(original.id) { mutableStateOf<String?>(null) }; var probing by remember { mutableStateOf(false) }
         var searchProof by remember(original.id) { mutableStateOf(original.searchProof) }
         var modelCapabilities by remember(original.id) { mutableStateOf(original.modelCapabilities) }
+        var usageBudget by remember(original.id) { mutableStateOf(original.usageBudget.toString()) }
         var models by remember(original.id) { mutableStateOf(original.models.joinToString("\n")) }
         var contextTokens by remember(original.id) { mutableStateOf(original.contextTokens.toString()) }
         var providerMenu by remember(original.id) { mutableStateOf(false) }
@@ -324,7 +325,7 @@ import com.melo.android.network.HostedSearchAdapter
             Triple("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "chat-completions"),
             Triple("自定义兼容服务", "", "chat-completions"))
         EditorDialog("模型连接", { if (!probing) editing = null }, { vm.engine.work {
-            vm.repository.saveConnection(original.copy(name = name.take(200), endpoint = endpoint.trim(), model = model.trim(), protocol = protocol, stream = stream, searchProof = searchProof, contextTokens = contextTokens.toIntOrNull() ?: 0, models = models.lines().map(String::trim).filter(String::isNotBlank).distinct(), modelCapabilities = modelCapabilities), key.takeIf(String::isNotBlank)); editing = null
+            vm.repository.saveConnection(original.copy(name = name.take(200), endpoint = endpoint.trim(), model = model.trim(), protocol = protocol, stream = stream, searchProof = searchProof, contextTokens = contextTokens.toIntOrNull() ?: 0, models = models.lines().map(String::trim).filter(String::isNotBlank).distinct(), modelCapabilities = modelCapabilities, usageBudget = Json.parseToJsonElement(usageBudget).jsonObject), key.takeIf(String::isNotBlank)); editing = null
         } }) {
             Text("连接方式 · API Key", color = MeloGold)
             Box {
@@ -340,6 +341,7 @@ import com.melo.android.network.HostedSearchAdapter
             }
             if (key.isNotBlank()) Text("先保存或取消当前密钥，再切换模型平台。", color = MeloMuted)
             Field("连接名称", name, { name = it })
+            UsageBudgetSettings(original, model, usageBudget) { usageBudget = it }
             Field("服务地址", endpoint, { endpoint = it; modelCapabilities = buildJsonObject {} })
             Text("填写完整请求地址，例如 https://example.com/v1/chat/completions；不会自动补充路径。", color = MeloMuted)
             OutlinedTextField(key, { key = it }, label = { Text(if (hasCredential == true) "新的 API 凭证（留空保留已保存凭证）" else "API 凭证（此设备尚未保存，必填）") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("connection-key"), singleLine = true)

@@ -16,6 +16,7 @@ suites['EditDraftTests']=['ios/Melo/EditDraft.swift']
 suites['EditDraftStorageTests']=['ios/Melo/EditDraft.swift','ios/Melo/EditDraftStorage.swift']
 suites['AgentEditTests']=shared+['ios/Melo/AgentProfile.swift','ios/Melo/AgentEditSession.swift']
 suites['LifecycleJournalTests']=['ios/Melo/Models.swift','ios/Melo/LifecycleJournal.swift']
+suites['UsageBudgetTests']=['ios/Melo/UsageBudget.swift']
 suites['VoiceInputTests']=['ios/Melo/VoiceInput.swift']
 suites['LiveVoiceRoutingTests']=['ios/Melo/LiveVoiceWeather.swift','ios/Melo/LiveVoiceWire.swift','ios/Melo/LiveVoiceSession.swift','ios/Melo/LiveVoiceProfile.swift','ios/Melo/VoiceCall.swift']
 suites['VoiceCallTests']=['ios/Melo/VoiceCall.swift','ios/Melo/VoiceTurnRules.swift','ios/Melo/SpeechText.swift','ios/Melo/AgentLoopContract.swift']  # live voice call: turn-taking engine + rules against fixtures.voiceTurn (reads shared/protocol/agent-loop.json)
@@ -48,6 +49,8 @@ def suite_sources():
     result = {}
     for name, inputs in suites.items():
         sources = list(inputs)
+        if 'ios/Melo/Network.swift' in sources or 'ios/Melo/LiveVoiceProfile.swift' in sources:
+            sources.append('ios/Melo/UsageBudget.swift')
         if name in ('VoiceCallTests', 'LiveVoiceRoutingTests'):
             sources.append('ios/Tests/VoiceCallFixtures.swift')
         if name in ['EditDraftTests','EditDraftStorageTests','AgentEditTests']:
@@ -128,7 +131,7 @@ def main():
                 raise subprocess.CalledProcessError(done.returncode, args, output=done.stdout)
         return run
     def compiler(sources):
-        return ['xcrun','swiftc'] + (['-D','MELO_TEST'] if 'ios/Melo/SharedAgentCore.swift' in sources else [])
+        return ['xcrun','swiftc'] + (['-D','MELO_TEST'] if 'ios/Melo/SharedAgentCore.swift' in sources or 'ios/Melo/UsageBudget.swift' in sources else [])
     built = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=compile_jobs()) as pool:
         pending = {name: pool.submit(prepare_suite, root, root/'.tmp/ios-test-cache', name, sources, toolchain, compiler(sources), compile_quietly(name))

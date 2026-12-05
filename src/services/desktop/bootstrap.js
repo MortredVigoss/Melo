@@ -1,3 +1,4 @@
+import { connectionUsageWarnings } from '../../runtime/usageLedger.js';
 import { toolCallingOverride } from '../../../shared/agent/runtimeBehavior.js';
 import { requestEnvironment } from '../../runtime/requestScope.js';
 import { behaviorStatus } from '../../runtime/runtimeBehavior.js';
@@ -306,6 +307,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
         provider: config.provider,
         imageSettings: resolvedImageSettings(config),
         llmConnections: publicLlmConnections(config),
+        usageBudgetWarnings: connectionUsageWarnings(config, ctx.home),
         agentRuntime: config.agentRuntime,
         behavior: config.behavior,
         behaviorStatus: behaviorStatus(config, ctx.env),

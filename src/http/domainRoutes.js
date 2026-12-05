@@ -1,3 +1,7 @@
+import { connectionBilling } from '../services/settings/providerBilling.js';
+import { readUsageLedger, reconcileUsage } from '../runtime/usageLedger.js';
+import { budgetSummary } from '../../shared/agent/usageBudget.js';
+import { resolveRuntimePaths } from '../runtime/paths.js';
 import {previewChatDeletion,listChatFiles,decideChatFiles,openChatFiles} from '../services/workspace/chatWorkspaceFiles.js';
 import { changeProjectLifecycle } from '../services/project/projectLifecycle.js';
 import { createRouteRegistry } from './routeRegistry.js';
@@ -24,6 +28,17 @@ import { wipeEmbeddingsForDimChange } from '../memory/store.js';
 import { getEmbeddingProvider } from '../memory/embedProviders/createEmbeddingProvider.js';
 
 const router = createRouteRegistry([
+    {method:'POST',paths:['/api/settings/usage/reconcile'],auth:'local-write',handler:async({request,response})=>{
+      const paths=resolveRuntimePaths(),body=await readJsonBody(request),config=await loadConfig(),profile=config.llmProfiles?.[body.connection];
+      if(!profile)throw new Error('Connection not found.');
+      reconcileUsage(paths.home,{...body,policy:profile.usageBudget||{}});sendJson(response,200,{ok:true});
+    }},
+    {method:'POST',paths:['/api/settings/billing'],auth:'local-write',handler:async({request,response})=>sendJson(response,200,await connectionBilling(await readJsonBody(request)))},
+    {method:'GET',paths:['/api/settings/usage'],auth:'local-read',handler:async({response,url})=>{
+      const paths=resolveRuntimePaths(), config=await loadConfig(), id=url.searchParams.get('id'), profile=config.llmProfiles?.[id];
+      if(!profile)throw new Error('Connection not found.');
+      sendJson(response,200,{...budgetSummary(readUsageLedger(paths.home),profile.usageBudget||{},{connection:id,now:Date.now()}),connectionId:id});
+    }},
     {method:'POST',paths:['/api/projects/lifecycle'],auth:'local-write',handler:async({request,response})=>sendBootstrapAfterCommit(response,await changeProjectLifecycle(await readJsonBody(request)))},
     {method:'POST',paths:['/api/chats/delete-preview'],auth:'local-write',handler:async({request,response})=>sendJson(response,200,await previewChatDeletion((await readJsonBody(request)).chatId))},
     {method:'GET',paths:['/api/workspace/retained'],auth:'local-read',handler:async({response})=>sendJson(response,200,await listChatFiles())},

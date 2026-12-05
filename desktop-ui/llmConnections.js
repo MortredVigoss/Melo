@@ -1,3 +1,4 @@
+import { renderUsageBudget, editUsageBudget, usageBudgetPayload, renderUsageSummary, renderUsageReconcile, renderBilling, renderBillingActions, applyBillingTemplate } from './usageBudget.js';
 import { escapeHtml } from './i18n.js';
 import { t, ui } from './i18n.js';
 import { EditSession, renderEditActions, paintEditActions } from './settingsEdit.js';
@@ -5,7 +6,7 @@ import { copyLinkText } from './linkActions.js';
 import { connectionModelOptions, modelLabel } from './modelPresentation.js';
 
 const editSession = new EditSession();
-const state = { selected: '', draft: null, busy: false, message: '', oauth: null, conflict: false, returnTo: null };
+const state = { selected: '', draft: null, busy: false, message: '', oauth: null, conflict: false, returnTo: null, extras: {} };
 const connections = config => config.llmConnections || { providers: [], profiles: [], activeId: '' };
 function draftFor(config) {
   if (state.draft && (editSession.editing || editSession.status === 'saving' || state.busy)) return state.draft;
@@ -21,7 +22,7 @@ function draftFor(config) {
   const provider = data.providers.find(p => p.id === (saved?.providerId || state.selected)) || data.providers[0];
   const legacy = !saved && !data.activeId && provider?.authMode === config.authMode &&
     (config.authMode === 'codex' || provider?.baseUrl === config.baseUrl);
-  return state.draft = { ...provider, ...(legacy ? {model: config.model || provider.model} : {}), ...saved, id: state.selected, providerId: provider?.id, apiKey: '', revision: saved?.revision || 0 };
+  return state.draft = { ...provider, ...(legacy ? {model: config.model || provider.model} : {}), ...saved, ...state.extras[state.selected], id: state.selected, providerId: provider?.id, apiKey: '', revision: saved?.revision || 0 };
 }
 function freshProfile(config, providerId, id) {
   const data = connections(config);
@@ -54,7 +55,12 @@ export function editLlmConnection(target, config) {
     }
     return true;
   }
+  if (target.dataset.usageCorrection) { const extra=state.extras[state.selected] ||= {};extra.usageCorrection ||= {};extra.usageCorrection[target.dataset.usageCorrection]=target.type==='checkbox'?target.checked:target.value;return true; }
+  if (target.hasAttribute?.('data-billing-parameter')) { const extra=state.extras[state.selected] ||= {};let values={};try{values=JSON.parse(extra.billingParameters||'{}');}catch{};const key=target.dataset.billingParameter;values[key]=/^(?:minorAmount|startUnix|endUnix)$/.test(key) && target.value.trim()!=='' ? Number(target.value) : target.value;extra.billingParameters=JSON.stringify(values);return true;}
+  if (target.hasAttribute?.('data-billing-parameters')) { (state.extras[state.selected] ||= {}).billingParameters=target.value;return true; }
+  if (target.hasAttribute?.('data-billing-confirm')) { (state.extras[state.selected] ||= {}).billingConfirm=target.checked;return true; }
   if (!editSession.editing) return true;
+  if (target.hasAttribute?.('data-billing-template')) { applyBillingTemplate(draftFor(config),target.value);editSession.change();return true; }
   if (target.dataset.action === 'llm-new-provider' && state.returnTo !== null) {
     if (state.draft.providerId !== target.value && connections(config).providers.some(p => p.id === target.value && p.authMode === 'api-key')) {
       state.draft = freshProfile(config, target.value, state.selected);
@@ -68,6 +74,7 @@ export function editLlmConnection(target, config) {
     input.value = target.value;
     return editLlmConnection(input, config);
   }
+  if (editUsageBudget(draftFor(config), target)) { editSession.change(); state.message=t('有未保存的修改'); paintEditActions(target.closest('[data-llm-connections]').querySelector('.settings-edit-toolbar'),editSession,{prefix:'llm',disabled:state.busy}); return true; }
   if (target.dataset.modelCapability) {
     const draft = draftFor(config);
     draft.modelCapabilities = { ...draft.modelCapabilities, [draft.model]: { ...draft.modelCapabilities?.[draft.model] } };
@@ -120,14 +127,16 @@ export function renderLlmConnections(config) {
       <details class="list-row-meta"><summary>模型能力</summary><p class="list-row-meta">模型能力按当前连接保存；自动读取目录或实测结果，未知能力不按名字推断。</p>
       ${[['vision','图片输入'],['reasoning','推理参数'],['imageGen','图片输出']].map(([key,label]) => `<label class="label">${escapeHtml(t(label))}<select class="config-select" data-model-capability="${key}">${[['',t('自动（目录或实测）')],['true',t('支持')],['false',t('不支持')]].map(([v,name])=>`<option value="${v}" ${String(draft.modelCapabilities?.[draft.model]?.[key] ?? '')===v?'selected':''}>${escapeHtml(name)}</option>`).join('')}</select></label>`).join('')}
 
-      </details></fieldset><div class="inline-actions">
+      </details>${provider.authMode === 'api-key' ? renderUsageBudget(draft)+renderBilling(draft) : ''}</fieldset>${state.usage?.connectionId === draft.id ? renderUsageSummary(state.usage)+renderUsageReconcile(state.usage,actionDisabled) : ''}<div class="inline-actions">
+        ${provider.authMode === 'api-key' ? ui`<button type="button" class="small-button" data-action="llm-usage" ${actionDisabled}>查看用量</button>` : ''}
         <button type="button" class="small-button" data-action="llm-models" ${actionDisabled}>加载模型列表</button>
         <button type="button" class="small-button" data-action="llm-test" ${actionDisabled}>测试实际请求</button>
         <button type="button" class="small-button is-primary" data-action="llm-activate" aria-pressed="${draft.id===active}" ${activateDisabled}>${draft.id===active ? t('当前默认连接') : t('设为默认连接')}</button>
         ${provider.oauth && provider.authMode !== 'codex' ? ui`<button type="button" class="small-button" data-action="llm-oauth" ${provider.id === 'chatgpt' ? locked : actionDisabled}>${provider.id === 'openrouter' ? t('用 OpenRouter 登录') : t('登录 ChatGPT')}</button>` : ''}
         ${saved && saved.id !== data.activeId ? ui`<button type="button" class="small-button" data-action="llm-remove" ${actionDisabled}>移除连接</button>` : ''}
       </div>
-      <p role="status" aria-live="polite" class="llm-connection-status">${escapeHtml(state.message || (test ? test.ok ? t('请求成功 · {ms} ms · 请求模型：{requested} · 返回模型：{reported} · {at}', { ms: test.latencyMs, requested: test.requestedModel, reported: test.reportedModel || t('服务未提供'), at: test.testedAt }) : t('请求失败：{error} · {guidance}', { error: test.error, guidance: test.guidance || "" }) : t('尚未进行此连接的真实请求测试')))}</p>
+      <p role="status" aria-live="polite" class="llm-connection-status">${escapeHtml(state.message || (test ? test.ok ? t('请求成功 · {ms} ms · 请求模型：{requested} · 返回模型：{reported} · {at}', { ms: test.latencyMs, requested: test.requestedModel, reported: test.reportedModel || t('服务未提供'), at: test.testedAt }) : t('请求失败：{error} · {guidance}', { error: test.error, guidance: t(test.guidance || "") }) : t('尚未进行此连接的真实请求测试')))}</p>
+      ${provider.authMode === 'api-key' ? renderBillingActions(draft,actionDisabled) : ''}
       <details class="llm-diagnostics"><summary>连接检查与能力说明</summary>
       <div class="inline-actions">
         <button type="button" class="small-button" data-action="llm-vision" ${actionDisabled}>测试图片识别</button>
@@ -182,18 +191,21 @@ export async function handleLlmConnection(action, { config, api, render, refresh
       await api('/api/settings/llm/remove', { method: 'POST', body: { id: draft.id } }); state.draft = null; state.selected = ''; state.message = t('连接已移除');
     } else {
       if(action==='llm-save') {
-        const saved = await api('/api/settings/llm/save', { method: 'POST', body: { ...draft, modelCapability: draft.modelCapabilities?.[draft.model] || {} } });
+        const saved = await api('/api/settings/llm/save', { method: 'POST', body: { ...draft, usageBudget: usageBudgetPayload(draft), billingConnector: draft.billingConnectorJSON === undefined ? draft.billingConnector : (draft.billingConnectorJSON.trim() === '{}' ? null : JSON.parse(draft.billingConnectorJSON)), modelCapability: draft.modelCapabilities?.[draft.model] || {} } });
         const updated = saved.profiles.find(p => p.id === draft.id);
-        state.draft = { ...draft, ...updated, apiKey: '', clearKey: false };
+        state.draft = { ...draft, ...updated, apiKey: '', billingKey: '', clearBillingKey: false, clearKey: false };
         try { globalThis.localStorage?.setItem('melo.lastSavedConnection', draft.id); } catch { /* Best-effort navigation preference. */ }
         state.returnTo = null; editSession.saved();
       }
-      if (action === 'llm-activate') {
+      if (action==='llm-usage-reconcile') { const correction=draft.usageCorrection || {};if(correction.cost==null || String(correction.cost).trim()==='')throw new Error(t('请填写已核对金额。'));await api('/api/settings/usage/reconcile',{method:'POST',body:{connection:draft.id,id:correction.id,cost:Number(correction.cost),quantities:JSON.parse(correction.quantities || '{}'),confirmed:correction.confirmed===true}});state.usage=await api('/api/settings/usage?id='+encodeURIComponent(draft.id));state.draft.usageCorrection=null;(state.extras[draft.id] ||= {}).usageCorrection=null;state.message=t('核对结果已保存。');
+      } else if (action.startsWith('llm-billing-')) { const result=await api('/api/settings/billing',{method:'POST',body:{id:draft.id,operation:action.slice('llm-billing-'.length),parameters:JSON.parse(draft.billingParameters || '{}'),confirm:draft.billingConfirm?'apply-provider-limit':null}}); state.draft.billingSnapshot=result;state.draft.billingConfirm=false;(state.extras[draft.id] ||= {}).billingConfirm=false;state.message=t('已读取供应商记录；与本机估价分开显示。');
+      } else if (action === 'llm-usage') { state.usage = await api('/api/settings/usage?id='+encodeURIComponent(draft.id)); state.message='';
+      } else if (action === 'llm-activate') {
         await api('/api/settings/llm/activate', { method: 'POST', body: { id: draft.id } }); state.message = t('已设为默认回答模型。Melo 的 Agent 指令与工具配置保留。');
       } else if (action === 'llm-test' || action === 'llm-vision' || action === 'llm-search' || action === 'llm-models') {
         state.message = action !== 'llm-models' ? t('正在发送真实模型请求…') : t('正在读取模型列表…'); render();
         const result = await api(`/api/settings/llm/${action === 'llm-models' ? 'models' : 'test'}`, { method: 'POST', body: { id: draft.id, modality: action === 'llm-search' ? 'search' : action === 'llm-vision' ? 'vision' : 'text' } });
-        state.message = action === 'llm-models' ? t('已读取 {count} 个模型；选择或手填模型 ID 后可测试。', { count: result.models.length }) : result.ok ? t('请求成功 · {ms} ms · 请求模型：{requested} · 返回模型：{reported} · 回答：{preview}', { ms: result.latencyMs, requested: result.requestedModel, reported: result.reportedModel || t('服务未提供'), preview: result.preview }) : t('请求失败：{error} · {guidance}', { error: result.error, guidance: result.guidance || "" });
+        state.message = action === 'llm-models' ? t('已读取 {count} 个模型；选择或手填模型 ID 后可测试。', { count: result.models.length }) : result.ok ? t('请求成功 · {ms} ms · 请求模型：{requested} · 返回模型：{reported} · 回答：{preview}', { ms: result.latencyMs, requested: result.requestedModel, reported: result.reportedModel || t('服务未提供'), preview: result.preview }) : t('请求失败：{error} · {guidance}', { error: result.error, guidance: t(result.guidance || "") });
       } else if (action === 'llm-oauth') {
         if (draft.providerId === 'chatgpt') await chatgptLogin();
         else {

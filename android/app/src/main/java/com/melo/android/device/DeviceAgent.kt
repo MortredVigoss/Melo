@@ -194,7 +194,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val supplied = parameters.toMap()
         val trimmed = goal.trim()
         mutable.value = DeviceRuntime(running = true, chatId = chatId)
-        job = scope.launch(start = CoroutineStart.LAZY) {
+        job = scope.launch(com.melo.android.network.UsageBudget.Task(binding?.parentRunId ?: newId()), start = CoroutineStart.LAZY) {
             val self = currentCoroutineContext()[Job]
             val traceRunId = newId()
             // The run this trace belongs to, by its own id: the shared state may already describe the next task.

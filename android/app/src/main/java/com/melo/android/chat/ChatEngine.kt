@@ -75,7 +75,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     while (isActive) { delay(1000); val partial = mutable.value.turns[chatId]?.partial.orEmpty(); repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id && it.status == "running") it.copy(partial = partial) else it }) } }
                 }
                 val selected = if (retry) chat.messages.take(chat.messages.indexOfLast { it.id == message.id } + 1) else chat.messages + message
-                val result = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO + com.melo.android.network.UsageBudget.Task(run.id)) {
                     if (connection.protocol == "fixture") client.reply(connection, key, selected, instructions, repository::imageData) { partial -> updateTurn(chatId) { it.withDraft(partial) } }
                     else withTimeout(com.melo.android.core.AgentLoopDefaults.deepDeadlineMs.toLong()) {
                         SharedChatAgent(context, client, BuildConfig.DEBUG).reply(connection, key, selected, instructions,

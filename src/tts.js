@@ -1,3 +1,4 @@
+import { beginUsage } from './runtime/usageLedger.js';
 /**
  * Text-to-Speech service.
  *
@@ -166,6 +167,9 @@ async function synthesizeViaMinimax(input, apiKey, voiceId, signal, groupId, { s
     ? `${MINIMAX_TTS_BASE}?GroupId=${encodeURIComponent(groupId)}`
     : MINIMAX_TTS_BASE;
   const voiceSetting = normalizeMinimaxVoiceSetting({ speed, pitch, vol });
+  const reservation=beginUsage({baseUrl:MINIMAX_TTS_BASE,apiKey,model:MINIMAX_TTS_MODEL,signal});
+  let complete=false,reportedUsage;
+  try {
   const res = await fetch(url, {
     method: 'POST',
     signal,
@@ -192,12 +196,15 @@ async function synthesizeViaMinimax(input, apiKey, voiceId, signal, groupId, { s
 
   if (!res.ok) throw new Error(`MiniMax TTS returned ${res.status}`);
   const data = await res.json();
+  reportedUsage=data.usage;
 
   // MiniMax returns hex-encoded audio in data.audio
   const hexAudio = data?.data?.audio;
   if (!hexAudio) throw new Error(`MiniMax TTS: empty audio in response`);
 
+  complete=true;
   return { buffer: Buffer.from(hexAudio, 'hex'), mimeType: 'audio/mpeg' };
+  } finally { reservation?.settle(reportedUsage,signal?.aborted?'cancelled':complete?'completed':'failed'); }
 }
 
 // ─── Main export ──────────────────────────────────────────────────────────────
@@ -269,6 +276,9 @@ export async function synthesizeSpeech(text, config = {}, options = {}) {
   const headers = { 'content-type': 'application/json' };
   if (apiKey) headers['authorization'] = `Bearer ${apiKey}`;
 
+  const reservation = beginUsage({baseUrl,apiKey,model,signal});
+  let completed=false;
+  try {
   let response;
   try {
     response = await fetch(`${baseUrl}/audio/speech`, {
@@ -286,7 +296,9 @@ export async function synthesizeSpeech(text, config = {}, options = {}) {
   const ab = await response.arrayBuffer().catch(() => null);
   if (!ab) return null;
 
+  completed=true;
   return { buffer: Buffer.from(ab), mimeType: format === 'wav' ? 'audio/wav' : 'audio/mpeg' };
+  } finally { reservation?.settle(null, signal?.aborted ? 'cancelled' : completed ? 'completed' : 'failed'); }
 }
 
 /**

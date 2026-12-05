@@ -1,4 +1,4 @@
-import { formatNumber } from './format.js';
+import { formatNumber, formatUsageCost } from './format.js';
 import { escapeHtml } from './i18n.js';
 export { renderExecutionTiming } from './executionTiming.js';
 import { t, ui, currentLanguage, runtimeCompletionText } from './i18n.js';
@@ -51,7 +51,7 @@ export function renderExecutionDetail(op, status) {
   const summary = op.channel === 'reasoning-summary';
   const output = ui`<pre class="execution-detail-output">${escapeHtml(runtimeStageOutput(op) || t("尚未返回输出"))}</pre>`;
   return ui`<button data-execution-action="close-inspector">关闭详情</button><strong>${escapeHtml(runtimeStageName(op))} · ${escapeHtml(status)}</strong>
-    ${op.handoff ? ui`<section><strong>成员交接记录</strong><p>${escapeHtml(op.agentId)} · ${escapeHtml(op.handoff.status)}</p>${op.handoff.completion?.summary ? `<p>${escapeHtml(runtimeCompletionText(op.handoff.completion))}</p>` : ''}<pre>${escapeHtml(op.handoff.conclusion)}</pre><p>证据与来源</p><pre>${escapeHtml((op.handoff.evidence||[]).join('\n'))}</pre><p>改动文件</p><pre>${escapeHtml((op.handoff.changedFiles||[]).join('\n'))}</pre><p>未完成事项</p><pre>${escapeHtml((op.handoff.unfinished||[]).join('\n'))}</pre><p>${op.handoff.usage?.unknown ? '用量未完整报告' : `${op.handoff.usage?.input??0} + ${op.handoff.usage?.output??0} tokens`} · ${op.handoff.usage?.estimatedCost==null?'费用未知':`${op.handoff.usage.estimatedCost}`}</p></section>` : ''}
+    ${op.handoff ? ui`<section><strong>成员交接记录</strong><p>${escapeHtml(op.agentId)} · ${escapeHtml(op.handoff.status)}</p>${op.handoff.completion?.summary ? `<p>${escapeHtml(runtimeCompletionText(op.handoff.completion))}</p>` : ''}<pre>${escapeHtml(op.handoff.conclusion)}</pre><p>证据与来源</p><pre>${escapeHtml((op.handoff.evidence||[]).join('\n'))}</pre><p>改动文件</p><pre>${escapeHtml((op.handoff.changedFiles||[]).join('\n'))}</pre><p>未完成事项</p><pre>${escapeHtml((op.handoff.unfinished||[]).join('\n'))}</pre><p>${op.handoff.usage?.unknown ? '用量未完整报告' : `${op.handoff.usage?.input??0} + ${op.handoff.usage?.output??0} tokens`} · ${escapeHtml(formatUsageCost(op.handoff.usage))}</p></section>` : ''}
     ${summary ? ui`<p>模型公开推理摘要 · 服务实际返回的概述</p>${output}` : ''}
     ${renderApi(op)}
     ${op.verification ? ui`<p>${escapeHtml(op.verification)} · ${op.exitCode == null ? t("尚无正常退出码") : `退出码 ${op.exitCode}`}；请结合实际输出核对检查范围。</p>` : ''}

@@ -43,6 +43,17 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
   const say = value => ({ protocol: 'chat-completions', text: value, message: { role: 'assistant', content: value } });
   const verdict = JSON.stringify({ decision: 'partial', evaluationValid: true, needsEvaluation: false, reasonType: 'unavailable', reason: 'fixture', requirements: [{ text: 'catalog', kind: 'external_fact', status: 'unavailable', evidenceIds: [] }] });
 
+  await t.test('API quota stops further paid checking while retaining delivered tool receipts',async()=>{
+    const {result,requests}=await turn('api-budget','Read the local fixture catalog and tell me the price.','native',(request,step)=>{
+      if(step===1)return native([[tool,{page:1}]]);
+      throw Object.assign(new Error('Connection budget reached; adjust its budget to continue.'),{code:'BUDGET_EXCEEDED'});
+    });
+    assert.equal(reads,1);assert.equal(requests.length,2,'no paid verification or delivery request after refusal');
+    assert.match(result.normalizedReply.content,/budget reached/);
+    assert.notEqual(result.normalizedReply.completion?.status,'completed');
+    assert.ok(result.normalizedReply.toolResults?.length || result.toolResults?.length,'tool receipts remain available');
+  });
+
   await t.test('a server that sends no call ids keeps working when the turn changes its session', async () => {
     // The second request runs on the session built once routing closed (a supplement arrived). Its first
     // synthesized id used to be call_1 again, and the turn ended on DUPLICATE_CALL_ID.

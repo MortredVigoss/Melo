@@ -696,6 +696,9 @@ final class AgentLoop: @unchecked Sendable {
                     guard next.changed else { throw error }
                     transcript = next.transcript; condensed = true
                     await hooks.onStage?("tool-chain:condense:\(iteration)", "工具结果已压缩", "completed", "早期工具输出已压缩以继续本轮。")
+                } catch let error as UsageBudgetFailure {
+                    try await saveBoundary()
+                    throw error
                 } catch is PhoneBudgetReached {
                     return try await deliverLimit("BUDGET_EXHAUSTED", fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
                 } catch is PhoneDeadline.Reached {

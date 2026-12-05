@@ -35,17 +35,20 @@ enum Network {
         let suffix = base.lastPathComponent == "mobile-sync" ? name + "-sync" : name
         return base.deletingLastPathComponent().appendingPathComponent(suffix)
     }
-    static func post(_ url: URL, token: String, body: Data, session: URLSession = Network.session, headers: [String: String] = [:], maxBytes: Int = 8 * 1024 * 1024, timeout: TimeInterval = 120, optionalExtension: Bool = false) async throws -> Data {
+    static func post(_ url: URL, token: String, body: Data, session: URLSession = Network.session, headers: [String: String] = [:], maxBytes: Int = 8 * 1024 * 1024, timeout: TimeInterval = 120, optionalExtension: Bool = false, usageModel: String? = nil) async throws -> Data {
         let parsed = LoopTrace.current == nil ? nil : (try? JSONSerialization.jsonObject(with:body)) as? [String: Any]
         if let parsed, parsed["model"] != nil {
             return try await LoopTrace.model(purpose:"provider",input:parsed,snapshot:{ (try? JSONSerialization.jsonObject(with:$0)) ?? ["unparsed":true] }) {
                 await LoopTrace.providerPayload(parsed)
-                return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension)
+                return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension,usageModel:usageModel)
             }
         }
-        return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension)
+        return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension,usageModel:usageModel)
     }
-    private static func postWithTrace(_ url: URL, token: String, body: Data, session: URLSession, headers: [String: String], maxBytes: Int, timeout: TimeInterval, optionalExtension: Bool) async throws -> Data {
+    private static func postWithTrace(_ url: URL, token: String, body: Data, session: URLSession, headers: [String: String], maxBytes: Int, timeout: TimeInterval, optionalExtension: Bool, usageModel: String?) async throws -> Data {
+        let usageReservation = try usageModel.map { try NativeUsageBudget.begin(endpoint:url.absoluteString,key:token,model:$0,reserve:["images":1]) } ?? NativeUsageBudget.beginRequest(url, token:token, body:body)
+        var usageFinished = false
+        defer { if !usageFinished { try? usageReservation?.settle(status: Task.isCancelled ? "cancelled" : "failed") } }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
@@ -58,6 +61,8 @@ enum Network {
         if LoopTrace.current?.model == true { LoopTrace.emit("model.provider.receipt",["httpStatus":http.statusCode],payload:(try? JSONSerialization.jsonObject(with:data))) }
         try validateResponse(http, data: data, optionalExtension: optionalExtension)
         guard data.count <= maxBytes else { throw MeloError.message("响应超过当前版本的容量限制。") }
+        let imageCount = usageModel == nil ? nil : ((try? JSONSerialization.jsonObject(with:data)) as? [String:Any])?["data"] as? [[String:Any]]
+        try usageReservation?.settle(data, quantities:imageCount.map { ["images":Double($0.count)] } ?? [:]); usageFinished = true
         return data
     }
     /// What an HTTP status means for a request, with the server's own explanation where it gave one.
@@ -95,6 +100,9 @@ enum Network {
     }
     private static func streamWithTrace(_ url: URL, token: String, body: Data, anthropic: Bool, session: URLSession, headers: [String: String], timeout: TimeInterval,
                                         onAppearance: (@MainActor (ReasoningAppearance) -> Void)?, onText: (@MainActor (String) -> Void)?) async throws -> (data: Data, firstEventMs: Double?, firstTextMs: Double?) {
+        let usageReservation = try NativeUsageBudget.beginRequest(url, token:token, body:body)
+        var usageFinished = false
+        defer { if !usageFinished { try? usageReservation?.settle(status: Task.isCancelled ? "cancelled" : "failed") } }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
@@ -137,8 +145,9 @@ enum Network {
         }
         if !streaming, LoopTrace.current?.model == true { LoopTrace.emit("model.provider.receipt", ["httpStatus": http.statusCode], payload: (try? JSONSerialization.jsonObject(with: data))) }
         try validateResponse(http, data: data)
-        guard streaming else { return (data, nil, nil) }
+        guard streaming else { try usageReservation?.settle(data); usageFinished = true; return (data, nil, nil) }
         data = try decoder.finish()
+        try usageReservation?.settle(data); usageFinished = true
         let visible = decoder.hasTools ? "" : decoder.text
         if visible != lastText { await onText?(visible) }
         if LoopTrace.current?.model == true { LoopTrace.emit("model.provider.receipt", ["httpStatus": http.statusCode, "streamed": true], payload: (try? JSONSerialization.jsonObject(with: data))) }
@@ -271,10 +280,11 @@ enum Network {
         }
         var loopHooks = hooks
         if loopHooks.onStatus == nil { loopHooks.onStatus = onStatus }
-        let loop = AgentLoop(transport: transport, tools: loopTools, budget: budget ?? PhoneRunBudget(), latestUserMessage: (requestHistory ?? messages).last(where: { $0.role == "user" })?.content ?? "", verification: verification, hooks: loopHooks)
+        let runBudget = budget ?? PhoneRunBudget()
+        let loop = AgentLoop(transport: transport, tools: loopTools, budget: runBudget, latestUserMessage: (requestHistory ?? messages).last(where: { $0.role == "user" })?.content ?? "", verification: verification, hooks: loopHooks)
         loop.goalHistory = requestHistory ?? messages
         do {
-            let outcome = try await loop.run()
+            let outcome = try await NativeUsageBudget.$taskID.withValue(NativeUsageBudget.taskID ?? runBudget.usageTaskID) { try await loop.run() }
             if outcome.stop != .answered {
                 // Only a request that was still open is closed here. "Tool limit" used to be written for every
                 // stop that was not the budget, a run of failed tools included, and "budget used up" for a

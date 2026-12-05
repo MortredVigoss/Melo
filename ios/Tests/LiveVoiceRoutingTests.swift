@@ -13,6 +13,12 @@ import Foundation
     """#
 
     static func checkExtensibleProfiles() throws {
+        let metered = futureProtocol.replacingOccurrences(of: "{\"kind\":\"ready\"", with: "{\"kind\":\"usage\",\"exists\":\"bill\",\"meters\":{\"activeSeconds\":\"bill.active\"},\"cumulative\":true},{\"kind\":\"ready\"")
+        let usageWire = try RealtimeVoiceProtocol(json:metered)
+        let events = usageWire.events(["bill":["active":1.5]])
+        guard case .usage(let quantities,let cumulative,_) = events.first else { fatalError("Usage event missing") }
+        precondition(quantities["activeSeconds"]==1.5 && cumulative)
+        precondition(usageWire.events(["bill":["active":-1]]).isEmpty)
         let legacy = Data(#"{"provider":"openAI","endpoint":"wss://voice.example/live","model":"old-model","voice":"","key":"old-secret"}"#.utf8)
         let old = try JSONDecoder().decode(LiveVoiceProfile.self, from: legacy)
         precondition(old.storageID == "openAI" && old.protocolJSON == nil)

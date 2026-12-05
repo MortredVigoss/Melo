@@ -519,6 +519,11 @@ final class LiveVoiceHost {
 // arrives, independently of transcript punctuation or response completion.
 @MainActor final class DirectVoiceSession {
     let profile: LiveVoiceProfile
+    private var usage: UsageReservation?
+    private var usageTimer: VoiceCallCancellable?
+    private var quantities=[String:Double]()
+    private var usageIDs=Set<String>()
+    private var usageStart: TimeInterval?
     private var wire: RealtimeVoiceProtocol?
     var onEvent: ((DirectVoiceEvent) -> Void)?
     private let connection: URLSession
@@ -551,6 +556,7 @@ final class LiveVoiceHost {
                     guard !settled else { return }
                     switch event {
                     case .ready: settled = true; session.stop(); session.onEvent = nil; continuation.resume()
+                    case .budgetStopped(let message): settled=true;session.stop();session.onEvent=nil;continuation.resume(throwing:UsageBudgetFailure(message:message))
                     case .failed, .closed: settled = true; session.stop(); session.onEvent = nil; continuation.resume(throwing: LiveVoiceError("实时语音连接中断，请检查 API 配置和网络后重新连接。"))
                     default: break
                     }
@@ -568,8 +574,14 @@ final class LiveVoiceHost {
         do {
             let wire = try profile.wireProtocol()
             request = try wire.request(profile)
+            let policy=try NativeUsageBudget.policy(profile.usageBudgetJSON)
+            let reserve=policy["reserve"] as? [String:Double] ?? [:]
+            if !(policy["limits"] as? [[String:Any]] ?? []).isEmpty && (reserve["seconds"] ?? 0)<=0 { throw UsageBudgetFailure(message:"Set a per-call duration reservation before enabling voice limits.") }
+            usage=try NativeUsageBudget.begin(endpoint:profile.endpoint,key:profile.key,model:profile.model,connectionID:profile.storageID,json:profile.usageBudgetJSON)
+            usageStart=scheduler.now
+            if let seconds=reserve["seconds"], seconds>0 { usageTimer=scheduler.schedule(after:seconds) { [weak self] in self?.budgetStop("语音已到本次预留上限，请调整额度后重新通话。") } }
             self.wire = wire
-        } catch { fail(); return }
+        } catch { budgetStop(error.localizedDescription); return }
         let ws = connection.webSocketTask(with: request)
         ws.maximumMessageSize = 2 * 1024 * 1024
         socket = ws
@@ -655,6 +667,13 @@ final class LiveVoiceHost {
                     }
                 } catch { if !finished { fail() } }
             }
+        case .usage(let meters, let cumulative, let id):
+            if !cumulative { guard !id.isEmpty, usageIDs.insert(id).inserted else { return } }
+            for (key,value) in meters { quantities[key]=cumulative ? max(quantities[key] ?? 0,value) : (quantities[key] ?? 0)+value }
+            let reserved=usage?.policy["reserve"] as? [String:Double] ?? [:]
+            if NativeUsageBudget.reachedVoiceReservation(quantities,reserved:reserved) { budgetStop("语音已到本次预留上限，请调整额度后重新通话。");return }
+            return
+        case .budgetStopped(let message): budgetStop(message);return
         case .delegation(let id):
             control("delegationReply", delegationID: id)
         case .failed: fail(); return
@@ -670,6 +689,8 @@ final class LiveVoiceHost {
         try await socket.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
+    private func budgetStop(_ message: String) { stop();onEvent?(.budgetStopped(message)) }
+
     private func fail() {
         guard !finished else { return }
         stop()
@@ -679,6 +700,10 @@ final class LiveVoiceHost {
     func stop() {
         guard !finished else { return }
         finished = true; ready = false
+        usageTimer?.cancel(); usageTimer=nil
+        if let usageStart { quantities["seconds"]=max(0,scheduler.now-usageStart) }
+        if let usage { do { try usage.settle(quantities:quantities) } catch { onEvent?(.budgetStopped(error.localizedDescription)) } }
+        usage=nil
         handshake?.cancel(); handshake = nil
         reader?.cancel(); writer?.cancel(); reader = nil; writer = nil
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil

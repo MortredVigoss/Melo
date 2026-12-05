@@ -116,7 +116,13 @@ export function evaluate(input) {
 const HALF_PAIR = /[\uD800-\uDFFF]/u, HALF_PAIRS = /[\uD800-\uDFFF]/gu;
 const wellFormed = (key, value) => typeof value === 'string' && HALF_PAIR.test(value) ? value.replace(HALF_PAIRS, '\uFFFD') : value;
 export function evaluateJSON(json) {
-  if (typeof json !== 'string' || json.length > 2_000_000) return JSON.stringify({ ok: false, error: { code: 'INPUT_LIMIT', message: 'Core input exceeds its JSON budget.' } });
-  try { return JSON.stringify(evaluate(JSON.parse(json)), wellFormed); }
+  if (typeof json !== 'string' || json.length > 64_000_000) return JSON.stringify({ ok: false, error: { code: 'INPUT_LIMIT', message: 'Core input exceeds its JSON budget.' } });
+  try {
+    const input = JSON.parse(json);
+    // The local accounting journal grows independently of any model context.
+    // Keep the existing model/tool envelope limit; bound the durable ledger separately.
+    if (json.length > 2_000_000 && input.op !== 'usageBudget') return JSON.stringify({ok:false,error:{code:'INPUT_LIMIT',message:'Core input exceeds its JSON budget.'}});
+    return JSON.stringify(evaluate(input), wellFormed);
+  }
   catch { return JSON.stringify({ ok: false, error: { code: 'INVALID_JSON', message: 'Core input is not valid JSON.' } }); }
 }

@@ -38,6 +38,8 @@ export function publicLlmConnections(config) {
     profiles: Object.entries(config.llmProfiles || {}).map(([id, p]) => ({
       id, providerId: p.providerId, name: p.name, nameKey: p.nameKey || '', authMode: p.authMode,
       apiProtocol: p.apiProtocol || 'chat-completions', baseUrl: p.baseUrl,
+      billingConnector: p.billingConnector || null, hasBillingKey: Boolean(p.billingKey), billingSnapshot: p.billingSnapshot || null,
+      usageBudget: p.usageBudget || null,
       model: p.model, hasKey: Boolean(p.apiKey), authKind: p.authKind || 'api-key',
       modelMetadata: p.modelMetadata || {}, modelCapabilities: p.modelCapabilities || {},
       models: p.models || [], revision: p.revision || 0, test: p.test || null, visionTest: p.visionTest || null, searchTest: p.searchTest || null,

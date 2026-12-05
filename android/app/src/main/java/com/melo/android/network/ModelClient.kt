@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-data class ModelReply(val text: String, val model: String?, val simulated: Boolean = false, val outcome: String = "completed", val stopReason: String? = null, val publicSummary: String? = null)
+data class ModelReply(val text: String, val model: String?, val simulated: Boolean = false, val outcome: String = "completed", val stopReason: String? = null, val publicSummary: String? = null, val usage: JsonObject? = null)
 
 object EndpointPolicy {
     private val fixtureHosts = setOf("127.0.0.1", "localhost", "10.0.2.2")
@@ -69,7 +69,11 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
         val request = Request.Builder().url(url).post(payload.toString().toRequestBody("application/json".toMediaType()))
             .header("Accept", if (connection.stream) "text/event-stream, application/json" else "application/json")
             .apply { if (connection.protocol == "anthropic") { header("x-api-key", key); header("anthropic-version", "2023-06-01") } else header("Authorization", "Bearer $key") }.build()
-        return suspendCancellableCoroutine { continuation ->
+        val reservation = UsageBudget.begin(connection)
+        var usage: JsonObject? = null
+        var completed = false
+        try {
+        val result: ModelReply = suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -109,6 +113,8 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
                 }
             })
         }
+        usage = result.usage; completed = true; return result
+        } finally { UsageBudget.settle(reservation, usage, if (completed) "completed" else if (!currentCoroutineContext().isActive) "cancelled" else "failed") }
     }
     suspend fun sync(endpoint: String, token: String, snapshot: Snapshot): JsonObject = withContext(Dispatchers.IO) {
         require(token.length >= 32) { "同步密钥至少需要 32 个字符。" }
@@ -151,7 +157,7 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
             require(text.isNotBlank()) { "模型没有返回文字内容。" }
             val summary = if (protocol == "responses") value["output"]?.jsonArray.orEmpty().filter { it.jsonObject.text("type") == "reasoning" }
                 .flatMap { it.jsonObject["summary"]?.jsonArray.orEmpty() }.filter { it.jsonObject.text("type") == "summary_text" }.joinToString("\n") { it.jsonObject.text("text") }.take(12000).ifBlank { null } else null
-            return ModelReply(text, value.text("model").ifBlank { null }, publicSummary = summary)
+            return ModelReply(text, value.text("model").ifBlank { null }, publicSummary = summary, usage = value["usage"] as? JsonObject)
         }
     }
 }
@@ -162,10 +168,12 @@ class StreamDecoder(private val protocol: String) {
     private var terminal = false
     private var stopped = false
     private var summary: String? = null
+    private var usage: JsonObject? = null
     fun accept(data: String) {
         if (data == "[DONE]") { terminal = true; return }
         val value = MeloJson.parseToJsonElement(data).jsonObject
         require((value["error"] == null || value["error"] == JsonNull) && value.text("type") !in setOf("error", "response.failed", "response.incomplete")) { "模型流返回错误或未完成，部分文字已保留。" }
+        (value["usage"] as? JsonObject)?.let { usage = JsonObject(usage.orEmpty() + it) }
         value.text("model").takeIf(String::isNotBlank)?.let { model = it }
         when (protocol) {
             "responses" -> when (value.text("type")) {
@@ -174,11 +182,11 @@ class StreamDecoder(private val protocol: String) {
                     val response = value["response"]?.jsonObject ?: error("缺少完成回执。")
                     val final = ModelClient.decodeResponse(response, "responses")
                     // The terminal output is authoritative; deltas may be missing or revised.
-                    text = final.text; model = final.model ?: model; summary = final.publicSummary; terminal = true; stopped = true
+                    text = final.text; model = final.model ?: model; summary = final.publicSummary; usage = final.usage; terminal = true; stopped = true
                 }
             }
             "anthropic" -> when (value.text("type")) {
-                "message_start" -> model = value["message"]?.jsonObject?.text("model")
+                "message_start" -> { model = value["message"]?.jsonObject?.text("model"); usage = value["message"]?.jsonObject?.get("usage") as? JsonObject }
                 "content_block_delta" -> { val delta = value["delta"]?.jsonObject; if (delta?.text("type") == "text_delta") text += delta.text("text") }
                 "message_delta" -> { val reason = value["delta"]?.jsonObject?.text("stop_reason").orEmpty(); if (reason.isNotEmpty()) { require(reason in setOf("end_turn", "stop_sequence")) { "模型回复未完成。" }; stopped = true } }
                 "message_stop" -> terminal = true
@@ -193,6 +201,6 @@ class StreamDecoder(private val protocol: String) {
     }
     fun finish(): ModelReply {
         require(stopped && (terminal || protocol == "chat-completions") && text.isNotBlank()) { "连接结束但缺少完整回复回执；部分文字已保留，可重试。" }
-        return ModelReply(text, model, publicSummary = summary)
+        return ModelReply(text, model, publicSummary = summary, usage = usage)
     }
 }

@@ -50,6 +50,7 @@ struct LiveVoiceSettings: View {
                 TextField("语音模型 ID", text: $draft.model).accessibilityIdentifier("liveVoice.model")
                 TextField("音色 ID", text: $draft.voice).accessibilityIdentifier("liveVoice.voice")
                 SecureField(LocalizedStringKey(stored ? "API Key（留空保留）" : "API Key"), text: $draft.key).accessibilityIdentifier("liveVoice.key")
+                UsageBudgetEditor(json: Binding(get: { draft.usageBudgetJSON ?? "{}" }, set: { draft.usageBudgetJSON = $0 }), model:draft.model, connectionID:draft.storageID)
                 DisclosureGroup("协议配置（高级）") {
                     Button("导入协议 JSON") { importing = true }.accessibilityIdentifier("liveVoice.import")
                     TextEditor(text: Binding(get: { draft.protocolJSON ?? defaultProtocol }, set: { draft.protocolJSON = $0; preset = "Custom WebSocket JSON" }))
@@ -201,6 +202,8 @@ struct LiveVoiceSettings: View {
                     self.outputSuppressed = false
                     audio.stopPlayback()
                 case .interrupted: audio.stopPlayback()
+                case .usage: break
+                case .budgetStopped(let message): self.fail(message)
                 case .failed: self.fail("实时语音连接中断，请检查 API 配置和网络后重新连接。")
                 case .closed: self.end()
                 default: break

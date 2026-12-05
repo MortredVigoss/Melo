@@ -1,3 +1,4 @@
+import { evaluateJSON } from './index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { budgetPolicy, usageBudget, usageMeters, meterCost } from './usageBudget.js';
@@ -53,7 +54,22 @@ test('confirmed reconciliation preserves original and is scoped to a connection'
  const input={action:'reconcile',state:failed,policy:p,id:'a',connection:'future-provider',now,cost:0.5,quantities:{tokens:5}};
  assert.throws(()=>usageBudget(input),{code:'BUDGET_RECONCILE'});
  assert.throws(()=>usageBudget({...input,confirmed:true,connection:'wrong'}),{code:'BUDGET_RECONCILE'});
- const fixed=usageBudget({...input,confirmed:true});
+ const fixed=usageBudget({...input,policy:{...p,currency:'CNY'},confirmed:true});
+ assert.equal(fixed.entries[0].currency,'CNY');assert.equal(fixed.entries[0].original.currency,'USD');
  assert.equal(fixed.entries[0].original.status,'cancelled');assert.equal(fixed.entries[0].original.cost,null);
  assert.equal(reserve(fixed,{policy:p,id:'b'}).entries.length,2);
+});
+
+test('local journals can exceed the model envelope without widening model/tool requests',()=>{
+ const padding='x'.repeat(2_000_001);
+ assert.equal(JSON.parse(evaluateJSON(JSON.stringify({version:1,op:'usageBudget',action:'policy',padding}))).ok,true);
+ assert.equal(JSON.parse(evaluateJSON(JSON.stringify({version:1,op:'hello',padding}))).error.code,'INPUT_LIMIT');
+});
+
+test('partial token prices cannot turn output or cache usage into free work',()=>{
+ const price={meters:[{metric:'input',price:1,per:1e6}]};
+ assert.equal(meterCost(price,{input:100,output:100,cached:0,cacheWrite:0}),null);
+ assert.equal(meterCost(price,{input:100,output:0,cached:1,cacheWrite:0}),null);
+ assert.equal(meterCost(price,{input:100,output:0,cached:0,cacheWrite:0}),0.0001);
+ assert.equal(meterCost({meters:[{metric:'requests',price:1,per:1}]},{requests:1,input:100}),1);
 });

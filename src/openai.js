@@ -1,3 +1,4 @@
+import { beginUsage } from './runtime/usageLedger.js';
 import { payloadAppearance, reasoningAppearance } from './shared/reasoningAppearance.js';
 import { traceModelCall, traceProviderPayload, traceEvent } from './runtime/loopTrace.js';
 import { connectionForModel, resolvedModelCapabilities, normalizeModelCapabilities } from '../shared/agent/modelCapabilities.js';
@@ -1177,6 +1178,7 @@ async function createOpenAICompatibleReplyInternal(options) {
   // time caps this one request on top of the per-transport 600 s ceilings.
   const timeoutMs = Number(options.timeoutMs);
   const signal = Number.isFinite(timeoutMs) && timeoutMs > 0 ? withTimeoutSignal(timeoutMs, options.signal) : options.signal;
+  const usageReservation = beginUsage(options);
   try {
     const reply = await requestOpenAICompatibleReply({
       ...options, signal,
@@ -1188,7 +1190,9 @@ async function createOpenAICompatibleReplyInternal(options) {
       },
     });
     const reportedModel = /^[a-z0-9._:/-]{1,150}$/i.test(metadata.reportedModel || '') ? metadata.reportedModel : '';
+    const usageEntry = usageReservation?.settle(metadata.usage);
     const receipt = {
+      ...(usageReservation ? { usageRequestId: usageReservation.id, connectionId: usageReservation.connectionId, usageBilling: { cost:usageEntry?.cost ?? null, currency:usageEntry?.currency || null } } : {}),
       requestedModel: options.model, reportedModel,
       usage: normalizeUsage(metadata.usage),
       transport: metadata.transport || (options.authMode === 'codex' ? 'codex-responses' : 'chat-completions'),
@@ -1203,6 +1207,7 @@ async function createOpenAICompatibleReplyInternal(options) {
     }
     return reply;
   } catch (error) {
+    usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed');
     if (options.providerProfile !== 'fast' && !isAbortError(error)) {
       await record('model', { ok: false, reason: 'provider-request-failed', provider: options.authMode || '' });
     }

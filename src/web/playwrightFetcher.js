@@ -37,6 +37,22 @@ const runningCliChildren = new Set();
 const ownerSuffix = `p${process.pid}-${randomBytes(4).toString('hex')}`;
 let closingSessions = false;
 
+// The CLI acknowledges close before its daemon finishes shutting down.
+// A completed close must also release the owned session process.
+export async function waitForOwnedSessionExit(name, {
+  timeoutMs = 5000, now = Date.now,
+  wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  read = () => new Promise((resolve, reject) => execFile('ps', ['-axo','pid=,uid=,command='], {timeout:1500,maxBuffer:4*1024*1024}, (error,stdout)=>error?reject(error):resolve(stdout))),
+  uid = process.getuid?.(),
+} = {}) {
+  if (!['darwin','linux'].includes(process.platform)) return;
+  const deadline=now()+timeoutMs;
+  while (selectOwnedDaemonPids(await read(), {uid,ownNames:new Set([name])}).length) {
+    if (now() >= deadline) throw new Error('Browser session did not finish closing: '+name);
+    await wait(Math.min(50,Math.max(1,deadline-now())));
+  }
+}
+
 export function cleanupStalePlaywrightDaemons({ includeOrphans = false, onlyOrphans = false } = {}) {
   if (!['darwin', 'linux'].includes(process.platform)) return;
   if (!onlyOrphans) {
@@ -288,6 +304,7 @@ export function createPlaywrightSession({
       if (!_browserOpen && !_closeRequested) return;
       try {
         await runCli(['close'], timeoutMs);
+        await waitForOwnedSessionExit(ownedSessionName,{timeoutMs});
       } catch (error) {
         debugWarn(debugScope, `[${sessionName}] close failed:`, error?.message || error);
       } finally {

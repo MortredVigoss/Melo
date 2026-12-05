@@ -52,6 +52,11 @@ function usageMeters(raw) {
 }
 function meterCost(price, quantities) {
   if (!price?.meters?.length) return null;
+  const tokenMeters=['input','output','cached','cacheWrite'];
+  const priced=new Set(price.meters.map(m=>m.metric));
+  // A partial token price must not quietly make another billed token class free.
+  // Per-call/duration/image tariffs can deliberately cover the whole request.
+  if (tokenMeters.some(m=>priced.has(m)) && tokenMeters.some(m=>!finite(quantities[m]) || quantities[m]>0 && !priced.has(m))) return null;
   let cost = 0;
   for (const m of price.meters) {
     if (!finite(quantities[m.metric])) return null;
@@ -115,7 +120,7 @@ function usageBudget(input) {
     const row=entries.find(e=>e.id===input.id && e.connection===input.connection);
     if (!row || input.confirmed !== true) fail('BUDGET_RECONCILE', 'Select a recorded request and confirm the correction.');
     if (!object(input.quantities) || Object.values(input.quantities).some(v=>!finite(v)) || !finite(input.cost)) fail('BUDGET_RECONCILE','Enter confirmed quantities and cost.');
-    row.original ||= {status:row.status,quantities:row.quantities,cost:row.cost};
+    row.original ||= {status:row.status,quantities:row.quantities,cost:row.cost,currency:row.currency};
     row.status='reconciled';row.quantities={...input.quantities,requests:1};row.cost=input.cost;row.currency=policy.currency;row.reconciledAt=input.now;row.source='manual';
   } else if (input.action === 'settle') {
     const row = entries.find(e=>e.id === input.id);
@@ -5964,8 +5969,14 @@ function evaluate(input) {
 const HALF_PAIR = /[\uD800-\uDFFF]/u, HALF_PAIRS = /[\uD800-\uDFFF]/gu;
 const wellFormed = (key, value) => typeof value === 'string' && HALF_PAIR.test(value) ? value.replace(HALF_PAIRS, '\uFFFD') : value;
 function evaluateJSON(json) {
-  if (typeof json !== 'string' || json.length > 2_000_000) return JSON.stringify({ ok: false, error: { code: 'INPUT_LIMIT', message: 'Core input exceeds its JSON budget.' } });
-  try { return JSON.stringify(evaluate(JSON.parse(json)), wellFormed); }
+  if (typeof json !== 'string' || json.length > 64_000_000) return JSON.stringify({ ok: false, error: { code: 'INPUT_LIMIT', message: 'Core input exceeds its JSON budget.' } });
+  try {
+    const input = JSON.parse(json);
+    // The local accounting journal grows independently of any model context.
+    // Keep the existing model/tool envelope limit; bound the durable ledger separately.
+    if (json.length > 2_000_000 && input.op !== 'usageBudget') return JSON.stringify({ok:false,error:{code:'INPUT_LIMIT',message:'Core input exceeds its JSON budget.'}});
+    return JSON.stringify(evaluate(input), wellFormed);
+  }
   catch { return JSON.stringify({ ok: false, error: { code: 'INVALID_JSON', message: 'Core input is not valid JSON.' } }); }
 }
 

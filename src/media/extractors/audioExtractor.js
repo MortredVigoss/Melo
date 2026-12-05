@@ -1,3 +1,4 @@
+import { beginUsage } from '../../runtime/usageLedger.js';
 import { DESKTOP_SERVICE_DEFAULTS } from '../../shared/localServices.js';
 import { PROVIDER_DEFAULTS } from '../../shared/modelCatalog.js';
 import { LOCAL_SERVICE_DEFAULTS } from '../../shared/localServices.js';
@@ -328,6 +329,7 @@ async function tryNativeTranscription(audioBuffer, attachment = {}, { signal } =
     if (!response.ok) return null;
 
     const payload = await response.json().catch(() => ({}));
+    billedUsage=payload.usage; billedSeconds=payload.duration; completed=true;
     const text = String(payload?.text || '').trim();
     return text || null;
   } catch {
@@ -439,6 +441,8 @@ export async function extractAudioContentFromBuffer(audioBuffer, attachment = {}
   });
 
   if (signal?.aborted) return null;
+  const reservation = beginUsage({baseUrl,apiKey,model:String(form.get('model') || ''),signal});
+  let billedUsage, billedSeconds, completed=false;
   try {
     const response = await fetch(`${baseUrl}/audio/transcriptions`, {
       method: 'POST',
@@ -481,7 +485,7 @@ export async function extractAudioContentFromBuffer(audioBuffer, attachment = {}
       return softFallback();
     }
     return null;
-  }
+  } finally { reservation?.settle(billedUsage, signal?.aborted ? 'cancelled' : completed ? 'completed' : 'failed', Number.isFinite(billedSeconds) && billedSeconds>=0 ? {seconds:billedSeconds} : {}); }
 }
 
 export async function extractAudioContent(attachment, context = {}, { suppressFallback = false, signal } = {}) {

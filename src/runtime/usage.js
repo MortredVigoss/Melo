@@ -20,10 +20,14 @@ export function summarizeUsage(receipts=[], rates=null) {
 // Preserve each request's model price, including verifier or role model changes.
 export function summarizePricedUsage(receipts = [], modelPricing = {}) {
   const total = summarizeUsage(receipts);
-  const costs = receipts.map(receipt => summarizeUsage([receipt], modelPricing?.[receipt.requestedModel]).estimatedCost);
-  if (costs.length && costs.every(cost => cost !== null)) {
-    total.estimatedCost = costs.reduce((sum, cost) => sum + cost, 0);
-    total.pricingSource = '用户填写的每百万 token 单价';
+  const prices = receipts.map(receipt => receipt.usageBilling
+    ? {cost: receipt.simulated ? null : receipt.usageBilling.cost, currency:receipt.usageBilling.currency}
+    : {cost:summarizeUsage([receipt],modelPricing?.[receipt.requestedModel]).estimatedCost,currency:'USD'});
+  const currencies = new Set(prices.map(p=>p.currency));
+  total.currency = currencies.size === 1 ? prices[0].currency : null;
+  if (prices.length && currencies.size === 1 && total.currency && prices.every(p=>typeof p.cost === 'number' && Number.isFinite(p.cost) && p.cost >= 0)) {
+    total.estimatedCost = prices.reduce((sum, p) => sum + p.cost, 0);
+    total.pricingSource = '用户填写的单价';
   }
   return total;
 }

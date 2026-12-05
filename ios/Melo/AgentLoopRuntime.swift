@@ -33,6 +33,8 @@ final class PhoneRunBudget: @unchecked Sendable {
     private var pendingInput = 0
     private var pendingOutput = 0
     private var maxTotalTokens: Int?
+    private var usageID = UUID().uuidString
+    var usageTaskID: String { parent?.usageTaskID ?? usageID }
     let parent: PhoneRunBudget?
     let now: () -> Double
 
@@ -86,7 +88,7 @@ final class PhoneRunBudget: @unchecked Sendable {
     /// `restore` / `restoreMember`; the shared policy never sees it.
     func resumeData() throws -> Data {
         Self.lock.lock(); defer { Self.lock.unlock() }
-        var saved = snapshot(); saved["savedAt"] = now()
+        var saved = snapshot(); saved["savedAt"] = now(); saved["usageTaskID"] = usageTaskID
         return try JSONSerialization.data(withJSONObject: saved)
     }
     /// The time a reply sat paused is not run time (2026-11-10). The deadline used to stay on the
@@ -103,6 +105,7 @@ final class PhoneRunBudget: @unchecked Sendable {
         let decoded = try JSONSerialization.jsonObject(with: data)
         guard let saved = decoded as? [String: Any], saved["parent"] is NSNull else { throw SharedAgentCoreError.invalidReply }
         Self.lock.lock(); defer { Self.lock.unlock() }
+        if let id=saved["usageTaskID"] as? String, !id.isEmpty { usageID=id }
         apply(saved)
         guard policyAvailable else { throw SharedAgentCoreError.invalidReply }
         restoredBudget = true

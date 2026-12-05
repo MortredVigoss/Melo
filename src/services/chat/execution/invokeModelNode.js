@@ -186,6 +186,7 @@ export function createInvokeModelNode(turn) {
     traceEvent('context.snapshot', { source: 'prepared-sections' }, { sections: graphState.promptSections, memory: graphState.memoryUsage || [], skillTools: (graphState.skillTools || []).map(tool => ({ id: tool.id, description: tool.description })) });
     let finalReply = '';
     let terminalReason = '';
+    let apiBudgetStopped = false;
     // G-1d slice 2 (2026-05-12): accumulate per-tool-call structured
     // metadata across loop iterations so the persisted assistant
     // message can carry the evidenceTrail history of all tools that
@@ -378,6 +379,14 @@ export function createInvokeModelNode(turn) {
         },
       });
       } catch (error) {
+        if (String(error?.code || '').startsWith('BUDGET_')) {
+          if (userSignal?.aborted) throw userSignal.reason;
+          apiBudgetStopped = true; terminalReason = 'BUDGET_EXHAUSTED';
+          const progress = coreTurn.observations.map(o=>o.summary || o.text || '').filter(Boolean).join('\n').slice(0,4000);
+          finalReply = [coreTurn.pendingCandidate, error.message, progress].filter(Boolean).join('\n\n');
+          sseEmitter?.('execution_event', {kind:'pipeline', id:'budget:api', module:'compute', status:'failed', output:error.message});
+          break;
+        }
         // Bug audit T7: the deadline most often lands in the middle of a
         // model request — the transport's AbortSignal.timeout throws a
         // TimeoutError. That is the budget running out, not a provider
@@ -788,8 +797,8 @@ export function createInvokeModelNode(turn) {
     // attaches it to the persisted assistantMessage.  Only emit when
     // non-empty so we don't pollute pure-text replies with empty arrays.
     const limitReason = terminalReason || coreTurn.reason;
-    let deliveredAtLimit = false, writtenAtLimit = false, limitNotes = '';
-    if (isDeliveryLimit(limitReason)) {
+    let deliveredAtLimit = apiBudgetStopped, writtenAtLimit = false, limitNotes = '';
+    if (!apiBudgetStopped && isDeliveryLimit(limitReason)) {
       const delivery = await runLimitDelivery({ task: coreTurn.goalState, observations: coreTurn.observations, reason: limitReason, candidate: coreTurn.pendingCandidate,
         fallback: finalReply || coreTurn.reply(latestUserMessage, config.replyLanguage), createReply, budget, signal, locale: config.replyLanguage,
         options: { ...config, ...modelOverrides, model: selectedModel, ...(privateTurn.answerConnection || {}), modelCapabilities: resolvedModelCapabilities(connectionForModel(config), selectedModel) } });

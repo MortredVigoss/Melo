@@ -1,5 +1,6 @@
 package com.melo.android.device
 
+import kotlinx.coroutines.isActive
 import com.melo.android.data.*
 import com.melo.android.core.LoopTrace
 import com.melo.android.data.Connection
@@ -24,6 +25,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
         require(connection.protocol in setOf("chat-completions", "responses", "anthropic")) { "手机助手需要支持 Tool Calling 的真实模型连接；自动验证使用隔离 HTTP Fixture。" }
         val full = limited(connection, payload(connection, history, taskInstructions, chatTools, toolSpecs, nativeWebSearch), outputLimit)
         suspend fun send(payload: JsonObject): DeviceTurn = LoopTrace.model(payload, snapshot = { turn: DeviceTurn -> JsonArray(turn.wire) }) {
+        val usageReservation = com.melo.android.network.UsageBudget.begin(connection)
         var providerReceipt: JsonObject? = null
         val request = Request.Builder().url(EndpointPolicy.validate(connection.endpoint, debug))
             .post(payload.toString().toRequestBody("application/json".toMediaType())).header("Accept", if (connection.stream) "text/event-stream, application/json" else "application/json")
@@ -73,6 +75,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                 }
             })
         } } finally {
+            com.melo.android.network.UsageBudget.settle(usageReservation, providerReceipt?.get("usage") as? JsonObject, if (!kotlinx.coroutines.currentCoroutineContext().isActive) "cancelled" else if (providerReceipt != null) "completed" else "failed")
             providerReceipt?.let { receipt -> LoopTrace.emit("model.provider.receipt", buildJsonObject { put("usageOrigin", if (receipt["usage"] is JsonObject) "provider" else "unknown") }, receipt) }
         }
         }

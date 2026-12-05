@@ -1,3 +1,4 @@
+import { beginUsage } from '../runtime/usageLedger.js';
 import { buildImagePromptText } from './imagePrompts.js';
 import sharp from 'sharp';
 import { normalizeLlmBaseUrl } from '../shared/llmProviders.js';
@@ -44,6 +45,9 @@ export async function generateApiImage({
     body = JSON.stringify(options);
     headers['Content-Type'] = 'application/json';
   }
+  const reservation = beginUsage({ ...connection, signal }, { reserve: { images: 1 } });
+  let billedUsage, billedImages;
+  try {
   const response = await fetchImpl(`${base}/images/${images.length ? 'edits' : 'generations'}`, {
     method: 'POST',
     headers,
@@ -110,10 +114,12 @@ export async function generateApiImage({
     usage = data.usage;
     reportedModel = data.model || '';
   }
+  billedUsage = usage; if(encoded)billedImages=1;
   if (!encoded) throw new Error('服务未返回完整图像；中间预览不会作为最终成果。');
   signal?.throwIfAborted();
   const buffer = await sharp(Buffer.from(encoded, 'base64'), { limitInputPixels: 80_000_000 })
     .png()
     .toBuffer();
   return { buffer, mimeType: 'image/png', requestedModel: connection.model, reportedModel, usage };
+  } finally { reservation?.settle(billedUsage, signal?.aborted ? 'cancelled' : billedImages ? 'completed' : 'failed', billedImages ? {images:billedImages} : {}); }
 }

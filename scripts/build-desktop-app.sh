@@ -37,6 +37,8 @@ swiftc \
   "$PROJECT_DIR/desktop-app/VoiceCallBridge.swift" \
   "$PROJECT_DIR/ios/Melo/VoiceCall.swift" \
   "$PROJECT_DIR/ios/Melo/SystemVoiceCallAudio.swift" \
+  "$PROJECT_DIR/ios/Melo/UsageBudget.swift" \
+  "$PROJECT_DIR/ios/Melo/UsageBudgetEditor.swift" \
   "$PROJECT_DIR/ios/Melo/LiveVoiceProfile.swift" \
   "$PROJECT_DIR/ios/Melo/LiveVoiceWeather.swift" \
   "$PROJECT_DIR/ios/Melo/LiveVoiceWire.swift" \
@@ -48,6 +50,7 @@ swiftc \
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+cp -R "$PROJECT_DIR/ios/Melo/AgentCore" "$APP_DIR/Contents/Resources/AgentCore"
 
 cp "$BUILD_DIR/$BIN_NAME" "$APP_DIR/Contents/MacOS/$BIN_NAME"
 chmod +x "$APP_DIR/Contents/MacOS/$BIN_NAME"

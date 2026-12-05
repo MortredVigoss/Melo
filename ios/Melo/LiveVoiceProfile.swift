@@ -38,6 +38,7 @@ struct LiveVoiceProfile: Codable, Equatable {
     var connectionID: String?
     var name: String?
     var protocolJSON: String?
+    var usageBudgetJSON: String?
     var storageID: String { connectionID ?? provider.rawValue }
     var title: String { name?.isEmpty == false ? name! : provider.title }
     func wireProtocol() throws -> RealtimeVoiceProtocol {
@@ -57,6 +58,7 @@ struct LiveVoiceProfile: Codable, Equatable {
     }
 
     func validated() throws -> Self {
+        _ = try NativeUsageBudget.policy(usageBudgetJSON)
         let wire = try wireProtocol()
         let fields = ["model":model, "voice":voice, "apiKey":key]
         guard provider != .system, let url = URLComponents(string: endpoint),

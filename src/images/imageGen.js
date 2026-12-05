@@ -1,3 +1,4 @@
+import { beginUsage } from '../runtime/usageLedger.js';
 /**
  * MiniMax image generation (T2I).
  *
@@ -114,6 +115,9 @@ export async function generateImageViaMinimax({ prompt, aspectRatio = '1:1', api
   // client gave up at), and the download had the limit but ignored the cancel.
   const limited = () => (signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs));
 
+  const reservation=beginUsage({baseUrl:MINIMAX_IMAGE_BASE,apiKey,model:MINIMAX_IMAGE_MODEL,signal},{reserve:{images:1}});
+  let generated=false;
+  try {
   const res = await fetch(url, {
     method: 'POST',
     signal: limited(),
@@ -146,6 +150,7 @@ export async function generateImageViaMinimax({ prompt, aspectRatio = '1:1', api
 
   // Download the generated image. MiniMax URLs are usually pre-signed and
   // short-lived, so caching them on disk is the right move.
+  generated=true;
   const imgRes = await fetch(imageUrl, {
     signal: limited(),
   });
@@ -174,6 +179,7 @@ export async function generateImageViaMinimax({ prompt, aspectRatio = '1:1', api
   }
 
   return { buffer, mimeType: sniffedMime, sourceUrl: imageUrl };
+  } finally { reservation?.settle(null,signal?.aborted ? 'cancelled' : generated ? 'completed' : 'failed',generated?{images:1}:{}); }
 }
 
 /**

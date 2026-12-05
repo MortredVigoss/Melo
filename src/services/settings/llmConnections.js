@@ -1,3 +1,5 @@
+import { validateBilling } from './providerBilling.js';
+import { budgetPolicy } from '../../../shared/agent/usageBudget.js';
 import { normalizeModelCapabilities, capabilitiesFromMetadata } from '../../../shared/agent/modelCapabilities.js';
 import sharp from 'sharp';
 import { randomInt } from 'node:crypto';
@@ -66,11 +68,16 @@ export function saveLlmProfile(patch, { oauthKey, expectedRevision, signal } = {
       }
     }
     if (model && patch.modelCapability) declarations[model] = normalizeModelCapabilities(patch.modelCapability);
+    const billingConnector = patch.billingConnector === null ? null : patch.billingConnector === undefined ? previous?.billingConnector : validateBilling(patch.billingConnector);
+    if(previous?.billingKey && billingConnector?.baseUrl !== previous?.billingConnector?.baseUrl && !patch.billingKey && !patch.clearBillingKey) throw new Error('Billing endpoint changed; enter its credential again or clear the old credential.');
     const next = {
       id, providerId: provider.id, name: String(patch.name || previous?.name || provider.name).slice(0, 100),
       nameKey: patch.name ? '' : previous?.nameKey || (!previous?.name ? provider.name : ''),
       authMode: provider.authMode, baseUrl, apiProtocol, model,
       apiKey: provider.authMode === 'codex' || patch.clearKey ? '' : incomingKey || previous?.apiKey || '',
+      billingConnector, billingKey: patch.clearBillingKey ? '' : String(patch.billingKey || previous?.billingKey || ''),
+      billingSnapshot: previous?.billingSnapshot || null,
+      usageBudget: patch.usageBudget == null ? previous?.usageBudget : budgetPolicy(patch.usageBudget),
       authKind: oauthKey ? 'oauth' : incomingKey || patch.clearKey ? 'api-key' : previous?.authKind || 'api-key',
       models: sameEndpoint ? previous.models || [] : [],
       modelMetadata: sameEndpoint ? previous.modelMetadata || {} : {}, modelCapabilities: declarations,

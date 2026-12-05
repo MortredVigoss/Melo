@@ -772,7 +772,7 @@ import Combine
             self.runs[chatID]?.task?.cancel()
         }
         let replyLanguage = PhoneReplyLanguage.resolve(clean, agent: selectedAgent.replyLanguage, history: (chats.first(where: { $0.id == chatID })?.messages ?? []).map { ["role": $0.role, "content": $0.content] })
-        runs[chatID]?.task = Task { await PhoneReplyLanguage.$current.withValue(replyLanguage) { await PhoneContextBudget.$current.withValue(contextBudget) {
+        runs[chatID]?.task = Task { await NativeUsageBudget.$taskID.withValue(runBudget.usageTaskID) { await NativeUsageBudget.$currentConnectionID.withValue(selectedConnection?.id) { await PhoneReplyLanguage.$current.withValue(replyLanguage) { await PhoneContextBudget.$current.withValue(contextBudget) {
             var completed = false
             defer {
                 replyBackground.finish(runID: record.runId, success: completed)
@@ -894,6 +894,9 @@ import Combine
                 LocalDeviceServices.shared.completed(text: reply.text, background: isBackground)
                 completed = true
                 replyBackground.finish(runID: record.runId, success: true)
+            } catch let failure as UsageBudgetFailure {
+                pauseReply(record.runId, automatic: false, budget: runBudget)
+                finishRun(record.runId, state: "interrupted"); self.error = failure.localizedDescription
             } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch let failure as URLError where failure.code == .cancelled {
                 if !Task.isCancelled, isBackground, checkpoint(record.runId) != nil {
@@ -910,7 +913,7 @@ import Combine
                 stage(record.runId, id: "reply:failure", name: "请求失败", status: "failed", output: String(error.localizedDescription.prefix(1000)))
                 finishRun(record.runId, state: "failed"); self.error = error.localizedDescription
             }; persistToolTrace(runID: record.runId, chatID: chatID, status: "failed") }
-        } } }
+        } } } } }
     }
     /// Several photos + an edit request: one request per photo, two at a time, each
     /// result linked to its own original. One failed photo does not drop the others.
