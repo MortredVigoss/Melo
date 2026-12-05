@@ -1,13 +1,13 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import {emptyCapabilities} from '../../domain/agent/capabilities.js';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { runChatAgentExecutionGraph } from './chatExecutionRunner.js';
-import { waitForLoopTraceWrites } from '../../runtime/loopTrace.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { runWithRequestContext } from '../../runtime/requestScope.js';
 import { registerTool, unregisterTool, getTool } from '../../tools/registryCore.js';
@@ -38,7 +38,7 @@ async function harness(t, respond, options={}) {
     parametersSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
     requiresPermission: true, isConcurrencySafe: true,
     run: async args => { executions.push(args.query); return options.toolResult?.(args) ?? options.outcome ?? { ok: true, output: `found ${args.query}` }; } });
-  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await waitForLoopTraceWrites(home); await rm(home, { recursive: true, force: true }); });
+  t.after(async () => { unregisterTool('fixture_lookup'); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await removeTraceFixtureHome(home); });
   const config = { authMode: 'api-key', apiProtocol: 'responses', apiKey: 'fixture-key', model: 'fixture-model',
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`, activeLlmProfileId: 'fixture', conversationModelSelected: true };
   const text = options.text || '请调用工具读取本地代码并核对其中的内容';

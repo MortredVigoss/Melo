@@ -1,6 +1,7 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // 2026-11-10 agent audit, second pass. Each case below runs the real execution graph against a fixture
@@ -9,7 +10,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
   const home = mkdtempSync(join(tmpdir(), 'melo-loop-fixes-'));
   const oldHome = process.env.MELO_HOME, oldCalling = process.env.MELO_FUNCTION_CALLING;
   process.env.MELO_HOME = home;
-  t.after(() => { rmSync(home, { recursive: true, force: true }); if (oldHome === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = oldHome; if (oldCalling === undefined) delete process.env.MELO_FUNCTION_CALLING; else process.env.MELO_FUNCTION_CALLING = oldCalling; });
+  t.after(async () => { await removeTraceFixtureHome(home); if (oldHome === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = oldHome; if (oldCalling === undefined) delete process.env.MELO_FUNCTION_CALLING; else process.env.MELO_FUNCTION_CALLING = oldCalling; });
   const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
   const { saveState } = await import('../../state/stateStore.js');
   const { bootstrapBuiltinTools, registerTool, unregisterTool } = await import('../../tools/registry.js'); bootstrapBuiltinTools();

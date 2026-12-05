@@ -3,9 +3,10 @@
 // `[auto]` marker in its very first system prompt; a remote-channel chat of the
 // same project does not. MELO_HOME is isolated exactly like
 // chatExecutionRunner.test.js (set before the dynamic import).
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,9 +21,9 @@ const store = await import('../../memory/store.js');
 const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
 bootstrapBuiltinTools();
 
-after(() => {
+after(async () => {
   store._resetStoreForTests();
-  try { rmSync(TEST_HOME, { recursive: true, force: true }); } catch {}
+  await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_MELO_HOME === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = ORIGINAL_MELO_HOME;
 });
 

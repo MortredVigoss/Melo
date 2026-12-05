@@ -1,8 +1,9 @@
-import {mkdtempSync,rmSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
+import {mkdtempSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
 
 await test('orchestration regressions stay inside their fixture home', async t => {
 const root=process.cwd();const home=mkdtempSync(join(tmpdir(),'melo-graph-review-'));
-const oldHome=process.env.MELO_HOME, oldCalling=process.env.MELO_FUNCTION_CALLING;process.env.MELO_HOME=home;process.env.MELO_FUNCTION_CALLING='legacy';t.after(()=>{rmSync(home,{recursive:true,force:true});if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
+const oldHome=process.env.MELO_HOME, oldCalling=process.env.MELO_FUNCTION_CALLING;process.env.MELO_HOME=home;process.env.MELO_FUNCTION_CALLING='legacy';t.after(async ()=>{await removeTraceFixtureHome(home);if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
 const get=p=>import(pathToFileURL(join(root,p)));
 const {runChatAgentExecutionGraph}=await get('src/services/chat/chatExecutionRunner.js');
 const {currentRequestContext}=await get('src/runtime/requestScope.js');

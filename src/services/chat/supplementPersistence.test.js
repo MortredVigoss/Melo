@@ -2,9 +2,10 @@
 // question's content AND its blocks, so the UI (messageVisibleText) and the
 // next turn's model history both carry it. Runs the real sendChatMessage
 // persistence path with the mocked model.
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -32,8 +33,8 @@ const { messageVisibleText } = await import('../../domain/message/messageBlocks.
 const { buildModelMessagesFromChat } = await import('./messageBuilder.js');
 const { searchHistory, _resetConversationIndexForTests } = await import('../../memory/conversationIndex.js');
 
-after(() => {
-  try { rmSync(TEST_HOME, { recursive: true, force: true }); } catch {}
+after(async () => {
+  await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_MELO_HOME === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = ORIGINAL_MELO_HOME;
   if (ORIGINAL_MOCK_RESPONSE === undefined) delete process.env.MELO_MOCK_RESPONSE; else process.env.MELO_MOCK_RESPONSE = ORIGINAL_MOCK_RESPONSE;
 });

@@ -25,9 +25,10 @@
 // The non-background path is already covered by the runner's own smoke
 // tests in chatExecutionRunner.test.js — no need to re-test it here.
 
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -101,8 +102,8 @@ writeFileSync(
 process.env.MELO_HOME = TEST_HOME;
 const { sendChatMessage } = await import('./sendChatMessage.js');
 
-after(() => {
-  try { rmSync(TEST_HOME, { recursive: true, force: true }); } catch {}
+after(async () => {
+  await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_MELO_HOME === undefined) {
     delete process.env.MELO_HOME;
   } else {

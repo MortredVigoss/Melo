@@ -1,8 +1,9 @@
+import { removeTraceFixtureHome } from '../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runSubAgent, withLegacyAgentFixture } from '../testSupport/directAgentFixture.js';
@@ -66,7 +67,7 @@ const connections = {
 
 for (const [name, connection] of Object.entries(connections)) test(`a member at its round limit delivers its findings on a ${name} connection`, async t => {
   const home = await mkdtemp(join(tmpdir(), 'melo-limit-protocol-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  t.after(() => removeTraceFixtureHome(home));
   const { hits, base } = await startProvider(t);
   let reads = 0;
   const tool = { id: 'limit_protocol_read', name: 'read', description: 'Read the fixture forecast', requiresPermission: false, readOnly: true,

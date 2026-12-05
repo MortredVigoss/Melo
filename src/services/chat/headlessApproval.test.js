@@ -3,9 +3,10 @@
 // reached the approval gate with a function and waited the full 120 s for a
 // prompt nobody could answer, holding the polling loop. The turn now marks
 // itself as having no approval surface; the live desktop stream still prompts.
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,8 +32,8 @@ const { resolveFileSafety } = await import('../../safety/fileSafetyGate.js');
 const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
 bootstrapBuiltinTools();
 
-after(() => {
-  try { rmSync(TEST_HOME, { recursive: true, force: true }); } catch {}
+after(async () => {
+  await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_HOME === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = ORIGINAL_HOME;
   if (ORIGINAL_MOCK === undefined) delete process.env.MELO_MOCK_RESPONSE; else process.env.MELO_MOCK_RESPONSE = ORIGINAL_MOCK;
 });

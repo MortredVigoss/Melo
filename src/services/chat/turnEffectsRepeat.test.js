@@ -1,4 +1,5 @@
-import {mkdtempSync,rmSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
+import {mkdtempSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
 // One parent test owns the fixture home: its t.after runs when every subtest has ended. A root-level after()
 // next to top-level `await test()` runs when the first test ends and handed the later ones the user's data
 // directory (2026-11-10 incident; see src/runtime/testIsolation.test.js).
@@ -9,7 +10,7 @@ await test('turn effects stay inside their fixture home',async t=>{
 // the physical executions; models and the action are fixtures.
 const root=process.cwd();const home=mkdtempSync(join(tmpdir(),'melo-turn-effects-'));
 const oldHome=process.env.MELO_HOME, oldCalling=process.env.MELO_FUNCTION_CALLING;process.env.MELO_HOME=home;process.env.MELO_FUNCTION_CALLING='legacy';
-t.after(()=>{try{unregisterTool(id);}catch{}rmSync(home,{recursive:true,force:true});if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
+t.after(async ()=>{try{unregisterTool(id);}catch{}await removeTraceFixtureHome(home);if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
 const get=p=>import(pathToFileURL(join(root,p)));
 const {runChatAgentExecutionGraph}=await get('src/services/chat/chatExecutionRunner.js');
 const {saveState}=await get('src/state/stateStore.js');

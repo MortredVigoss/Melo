@@ -1,6 +1,7 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -9,7 +10,7 @@ import { readLocalTrace, waitForLoopTraceWrites } from '../../runtime/loopTrace.
 test('production desktop Loop writes real HTTP payload, Tool dispatch and the exact next-request feedback locally', async t => {
   const home = await mkdtemp(join(tmpdir(), 'melo-trace-http-'));
   const previous = process.env.MELO_HOME; process.env.MELO_HOME = home;
-  t.after(async () => { if (previous === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previous; await waitForLoopTraceWrites(home); await rm(home, { recursive: true, force: true }); });
+  t.after(async () => { if (previous === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previous; await removeTraceFixtureHome(home); });
   const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
   const { bootstrapBuiltinTools, registerTool, unregisterTool } = await import('../../tools/registry.js');
   const { createOpenAICompatibleReply } = await import('../../openai.js');

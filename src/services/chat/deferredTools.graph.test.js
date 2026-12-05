@@ -1,4 +1,5 @@
-import {mkdtempSync,rmSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
+import {mkdtempSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
 // One parent test owns the fixture home and the fixture MCP server (see src/runtime/testIsolation.test.js).
 await test('deferred tool definitions through the graph stay inside their fixture home',async t=>{
 // 2026-11-10 latency audit L4, through the real execution graph on a native
@@ -16,7 +17,7 @@ let charts=0;
 registerMcpTools(Array.from({length:8},(_,index)=>({id:'mcp:fixturecharts:chart_'+index,name:'chart '+index,description:'Draw fixture chart '+index+' from rows of data. More detail follows here.',requiresPermission:false,readOnly:true,
  parametersSchema:{type:'object',properties:{rows:{type:'array',items:{type:'object',properties:{label:{type:'string'},value:{type:'number'}}},description:'Rows of the chart. '+'detail '.repeat(400)}},required:['rows']},
  run:async()=>{charts++;return {ok:true,output:'chart '+index+' drawn as chart-'+index+'.png'};}})));
-t.after(()=>{try{unregisterMcpServer('fixturecharts');}catch{}rmSync(home,{recursive:true,force:true});if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
+t.after(async ()=>{try{unregisterMcpServer('fixturecharts');}catch{}await removeTraceFixtureHome(home);if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
 const base={replyLanguage:'en',authMode:'unset',apiKey:'',baseUrl:'',model:'opaque',toolCalling:'native'};
 const calls=list=>({protocol:'chat-completions',text:'',message:{role:'assistant',content:'',tool_calls:list.map(([id,name,args])=>({id,type:'function',function:{name,arguments:JSON.stringify(args)}}))}});
 const say=text=>({protocol:'chat-completions',text,message:{role:'assistant',content:text}});

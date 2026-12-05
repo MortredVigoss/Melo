@@ -3,9 +3,10 @@
 // member saw every chat as a project-less desktop chat: a member of a project
 // chat could not read its own project and a telegram member could read desktop
 // rows. These tests run the real read_history tool through runSubAgent.
+import { removeTraceFixtureHome } from '../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -29,9 +30,9 @@ const { registerTool, unregisterTool, getTool } = await import('../tools/registr
 const { runSubAgent, runSkill } = await import('../testSupport/directAgentFixture.js');
 
 registerTool(readHistoryTool);
-after(() => {
+after(async () => {
   unregisterTool('read_history');
-  try { rmSync(TEST_HOME, { recursive: true, force: true }); } catch {}
+  await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_MELO_HOME === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = ORIGINAL_MELO_HOME;
 });
 

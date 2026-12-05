@@ -5,9 +5,10 @@
 //
 // MELO_HOME isolation follows sendChatMessage.test.js: mkdtemp before the
 // dynamic imports, restore after.
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,8 +40,8 @@ const { runChatAgentExecutionGraph } = await import('./chatExecutionRunner.js');
 const { loadState } = await import('../../state/stateStore.js');
 const { attachmentsDir, hydrateMessagesForModel } = await import('../../media/attachments.js');
 
-after(() => {
-  try { rmSync(TEST_HOME, { recursive: true, force: true }); } catch {}
+after(async () => {
+  await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_MELO_HOME === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = ORIGINAL_MELO_HOME;
   if (ORIGINAL_MOCK_RESPONSE === undefined) delete process.env.MELO_MOCK_RESPONSE; else process.env.MELO_MOCK_RESPONSE = ORIGINAL_MOCK_RESPONSE;
 });

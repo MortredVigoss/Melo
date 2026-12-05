@@ -1,6 +1,7 @@
+import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createReplyDelivery, receiveReplyDelivery } from '../../../desktop-ui/replyDelivery.js';
@@ -18,9 +19,9 @@ registerTool({
   parametersSchema: { type: 'object', properties: {} }, requiresPermission: false,
   run: async () => ({ ok: true, output: 'Release year: 2024.', meta: { url: 'https://example.test/release', coverage: 'full-text' } }),
 });
-after(() => {
+after(async () => {
   if (previousHome === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previousHome;
-  rmSync(home, { recursive: true, force: true });
+  await removeTraceFixtureHome(home);
 });
 
 function fixture(question) {
