@@ -283,7 +283,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         },onCall:{ _,_ in recorded+=1 })
         var codexStages:[String:String]=[:]
         let answered=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"查一下我明天的日程")],model:"gpt-6.1-sol",instructions:"",deviceTools:phone,onObservation:{ for stage in $0.pipeline { codexStages[stage.id]=stage.status } })
-        assert(answered.text=="明天 9 点看牙医。" && toolRounds==3 && executed==1 && recorded==1)
+        assert(!answered.text.contains("明天 9 点看牙医") && answered.text.contains("fixture delivery") && answered.completion?.outcome == "partial" && toolRounds==3 && executed==1 && recorded==1, "an unavailable check cannot confirm a time absent from the calendar evidence")
         // 2026-11-10: the tool round and the answer each have their own "模型请求" stage, and only the
         // answer has the formatting step. One shared stage showed both as done after the tool round.
         assert(codexStages["model:response"]=="completed" && codexStages["model:response:2"]=="completed" && codexStages["reply:format:2"]=="completed" && codexStages["reply:format"]==nil,"\(codexStages)")
@@ -304,9 +304,9 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         let looping=DeviceToolContext(policy:DeviceToolPolicy(enabled:[.calendar]),execute:{ _ in executed+=1; return "{\"ok\":true,\"newEventCount\":\(executed)}" })
         let limited=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"一直查")],model:"gpt-6.1-sol",instructions:"",deviceTools:looping)
         assert(limited.text.hasPrefix(AgentLoopContract.shared.toolLimitReplyZH) && toolRounds==AgentLoopContract.shared.maxIterations + 1 && executed==AgentLoopContract.shared.maxIterations)
-        assert(limited.text.contains("calendar_list_events"), "host fallback retains the executed-tool ledger")
+        assert(!limited.text.contains("calendar_list_events") && limited.completion?.completedSteps == executed, "executed tools remain in the receipt, not an unchecked transcript in the final answer")
         // Time-sensitive questions keep search available, while allowing phone data first.
-        // The final tool-free check preserves an unverified candidate rather than throwing it away.
+        // The final tool-free check keeps search/phone receipts, but withholds an unverified candidate.
         toolRounds=0; executed=0
         CodexFixture.handler={ request in
             toolRounds+=1
@@ -321,7 +321,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
             return (200,try sse([["type":"message","content":[["type":"output_text","text":"明天多云，日程空着。","annotations":[]]]]]))
         }
         let weather=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"悉尼明天天气怎么样")],model:"gpt-6.1-sol",instructions:"",deviceTools:DeviceToolContext(policy:DeviceToolPolicy(enabled:[.calendar]),execute:{ _ in executed+=1; return "{\"ok\":true,\"count\":0,\"events\":[]}" }))
-        assert(weather.text=="明天多云，日程空着。" && weather.searched && toolRounds==3 && executed==1)
+        assert(!weather.text.contains("明天多云") && weather.text.contains("fixture delivery") && weather.completion?.outcome == "partial" && weather.searched && toolRounds==3 && executed==1, "an empty search and unavailable check cannot confirm the forecast")
         // Without an enabled policy, no function tools are offered at all.
         toolRounds=0
         CodexFixture.handler={ request in

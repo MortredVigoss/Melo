@@ -1,3 +1,4 @@
+const routeOptions = (scope = 'step') => ({ scope, context: null, benefit: { kind: 'specialized_context', reason: 'Keep this bounded specialist assignment separate from the remaining lead work.' } });
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -16,9 +17,9 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
   const { beginSupplements, addSupplement, endSupplements } = await import('./supplements.js');
   const checker = request => String(request.systemPrompt).startsWith("You are Melo's task completion checker");
   const selfContained = JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation: false, turnKind: 'answer', reasonType: 'self_contained', reason: 'Answered.', requirements: [{ text: 'explanation', kind: 'response', status: 'met', evidenceIds: [] }] });
-  let reads = 0;
+  let reads = 0, onRead = () => {};
   const tool = 'loop_fixture_read';
-  registerTool({ id: tool, name: tool, description: 'Read the local fixture catalog', effect: 'read', capability: null, requiresPermission: false, parametersSchema: { type: 'object', properties: { page: { type: 'number' } } }, run: async args => { reads++; return { ok: true, output: `Catalog page ${args?.page ?? 0}: Model A, price 100 AUD, region AU, available now.` }; } });
+  registerTool({ id: tool, name: tool, description: 'Read the local fixture catalog', effect: 'read', capability: null, requiresPermission: false, parametersSchema: { type: 'object', properties: { page: { type: 'number' } } }, run: async args => { reads++; onRead(args); return { ok: true, output: `Catalog page ${args?.page ?? 0}: Model A, price 100 AUD, region AU, available now.` }; } });
   t.after(() => unregisterTool(tool));
   async function turn(id, goal, protocol, reply, extra = {}) {
     assert.equal(process.env.MELO_HOME, home, 'this test still runs inside its fixture home');
@@ -26,6 +27,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     reads = 0;
     const requests = [], events = [];
     const chat = { id, title: 'fixture', mode: 'chat', projectId: null, agentId: 'main', messages: [...(extra.history || []), { id: 'u-' + id, role: 'user', content: goal }], sessionMemory: [] };
+    onRead = args => extra.onRead?.(args, chat);
     const state = { projects: [], chats: [chat], tasks: [], approvals: [], artifacts: [], commandRuns: [], externalConnectors: [], agentProfiles: { main: { id: 'main', name: 'Fixture', model: 'opaque', tools: ['local-files'], skills: [], channels: {}, evaluationMode: 'quick', collaboration: { canDelegate: false } } }, projectAgentOverrides: {}, settings: { selectedProjectId: null, selectedChatId: chat.id, selectedAgentId: 'main', activeMode: 'chat', promptHistory: [] } };
     await saveState(state);
     beginSupplements(chat.id);
@@ -36,12 +38,17 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
           return reply(request, requests.filter(row => row.purpose === 'loop').length, chat);
         } } });
       return { result, requests, events };
-    } finally { endSupplements(chat.id); }
+    } finally { endSupplements(chat.id); onRead = () => {}; }
   }
   const text = (name, args, id) => '<tool_call>' + JSON.stringify({ ...(id === undefined ? {} : { id }), name, arguments: args }) + '</tool_call>';
   const native = list => ({ protocol: 'chat-completions', text: '', message: { role: 'assistant', content: '', tool_calls: list.map(([name, args]) => ({ type: 'function', function: { name, arguments: JSON.stringify(args) } })) } });
   const say = value => ({ protocol: 'chat-completions', text: value, message: { role: 'assistant', content: value } });
-  const verdict = JSON.stringify({ decision: 'partial', evaluationValid: true, needsEvaluation: false, reasonType: 'unavailable', reason: 'fixture', requirements: [{ text: 'catalog', kind: 'external_fact', status: 'unavailable', evidenceIds: [] }] });
+  const verifiedRead = request => {
+    const observations = JSON.parse(request.messages[0].content).observations;
+    const evidenceIds = observations.filter(row => row.ok === true && row.executed === true && row.type === 'tool').map(row => row.id);
+    assert.ok(evidenceIds.length, 'the fixture verdict must cite an executed read');
+    return JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'catalog price and region', kind: 'external_fact', status: 'met', evidenceIds }] });
+  };
 
   await t.test('API quota stops further paid checking while retaining delivered tool receipts',async()=>{
     const {result,requests}=await turn('api-budget','Read the local fixture catalog and tell me the price.','native',(request,step)=>{
@@ -54,15 +61,29 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     assert.ok(result.normalizedReply.toolResults?.length || result.toolResults?.length,'tool receipts remain available');
   });
 
+  await t.test('API quota reached during verification withholds the pending claim and makes no paid fallback request', async () => {
+    const { result, requests } = await turn('api-budget-check', 'Read the local fixture catalog and tell me the price.', 'legacy', (request, step) => {
+      if (checker(request)) throw Object.assign(new Error('Connection budget reached; adjust its budget to continue.'), { code: 'BUDGET_EXCEEDED' });
+      if (step === 1) return text(tool, { page: 1 }, 'quota-read');
+      return 'UNVERIFIED-PRICE: Model A costs 999 AUD.';
+    });
+    assert.equal(reads, 1);
+    assert.deepEqual(requests.map(row => row.purpose), ['loop', 'loop', 'goal-check'], 'no paid delivery or recheck follows the budget refusal');
+    assert.match(result.normalizedReply.content, /budget reached/);
+    assert.doesNotMatch(result.normalizedReply.content, /UNVERIFIED-PRICE|999 AUD|Catalog page/);
+    assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
+    assert.ok(result.normalizedReply.toolResults.some(row => row.toolCallId === 'quota-read' && row.ok));
+  });
+
   await t.test('a server that sends no call ids keeps working when the turn changes its session', async () => {
     // The second request runs on the session built once routing closed (a supplement arrived). Its first
     // synthesized id used to be call_1 again, and the turn ended on DUPLICATE_CALL_ID.
     const { result, requests } = await turn('ids-native', 'Read the local fixture catalog and tell me the price of Model A.', 'native', (request, step, chat) => {
-      if (checker(request)) return JSON.stringify({ decision: 'partial', evaluationValid: true, needsEvaluation: false, reasonType: 'unavailable', reason: 'fixture', requirements: [{ text: 'price', kind: 'external_fact', status: 'unavailable', evidenceIds: [] }] });
-      if (step === 1) { addSupplement(chat.id, 'Also say which region it is sold in.'); return native([[tool, { page: 1 }]]); }
+      if (checker(request)) return verifiedRead(request);
+      if (step === 1) return native([[tool, { page: 1 }]]);
       if (step === 2) return native([[tool, { page: 2 }]]);
       return say('Model A costs 100 AUD and is sold in AU.');
-    });
+    }, { onRead: (args, chat) => { if (args.page === 1) addSupplement(chat.id, 'Also say which region it is sold in.'); } });
     assert.equal(reads, 2, 'both reads ran');
     assert.match(result.normalizedReply.content, /100 AUD/);
     assert.equal(requests.filter(row => row.purpose === 'loop').length, 3);
@@ -70,7 +91,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
 
   await t.test('on the text protocol a repeated or numeric call id written by the model does not end the turn', async () => {
     const { result } = await turn('ids-text', 'Read the local fixture catalog and tell me the price of Model A.', 'legacy', (request, step) => {
-      if (checker(request)) return verdict;
+      if (checker(request)) return verifiedRead(request);
       if (step === 1) return text(tool, { page: 1 }, 'call_1');
       if (step === 2) return text(tool, { page: 2 }, 'call_1');
       if (step === 3) return text(tool, { page: 3 }, 7);
@@ -87,11 +108,11 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     const { result, requests } = await turn('ledger-supplement', 'Find products from the local catalog with verified prices and availability.', 'legacy', (request, step, chat) => {
       if (checker(request)) return JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation: false, reason: 'Checked.', requirements: [{ text: 'products', kind: 'external_fact', status: 'met', evidenceIds: ['catalog-read'] }] });
       if (step === 1) return text('task_progress', { action: 'contract', data: contract }, 'contract-1');
-      if (step === 2) { addSupplement(chat.id, 'Prices must be in AUD.'); return text(tool, { page: 1 }, 'catalog-read'); }
+      if (step === 2) return text(tool, { page: 1 }, 'catalog-read');
       if (step === 3) return text('task_progress', { action: 'contract', data: contract }, 'contract-2');
       if (step === 4) return text('task_progress', { action: 'batch', data: JSON.stringify({ items, gaps: [] }) }, 'batch-1');
       return 'Found Model A, Model B and Model C at 100 AUD each, all available.';
-    });
+    }, { onRead: (_args, chat) => addSupplement(chat.id, 'Prices must be in AUD.') });
     const sent = requests.filter(row => row.purpose === 'loop').map(row => row.messages).join('\n');
     assert.doesNotMatch(sent, /task_progress must be called alone by the lead with routing available|task_progress is not available/, 'the revised ledger calls were answered');
     assert.equal(result.normalizedReply.completion.task.evaluation.stale, false, 'the ledger was revised for the amended goal');
@@ -113,7 +134,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     assert.equal(result.normalizedReply.completion.reason, 'LIMIT_DELIVERED');
   });
 
-  await t.test('when its check cannot run either, the written answer is delivered and marked unverified', async () => {
+  await t.test('when its check cannot run either, the written answer is withheld and marked unverified', async () => {
     const answer = 'The sky is blue because air scatters short blue wavelengths of sunlight more than long red ones.';
     const { result, requests } = await turn('limit-unchecked', 'Explain in one sentence why the sky is blue.', 'legacy', request => {
       if (request.purpose === 'limit-check') throw new Error('fixture: the check request failed');
@@ -121,8 +142,8 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
       return answer;
     });
     assert.deepEqual(requests.map(row => row.purpose), ['loop', 'limit-check']);
-    assert.equal(result.normalizedReply.content.startsWith(answer), true, 'the answer is kept word for word');
-    assert.match(result.normalizedReply.content, /delivery check unavailable/i);
+    assert.doesNotMatch(result.normalizedReply.content, /air scatters short blue/);
+    assert.match(result.normalizedReply.content, /could not be checked/i);
     assert.equal(result.normalizedReply.completion.outcome, 'unverified');
     // The marker the answer carries on its last line is internal. With a note appended after it, it was no
     // longer at the end of the reply, where the finalize step looks for it, and stayed visible. (What becomes
@@ -132,9 +153,9 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
       request.onProviderResponse?.({ usage: { input_tokens: 380000 } });
       return answer + '\n[UNCERTAIN: air scatters blue light more than red]';
     });
-    assert.equal(marked.result.normalizedReply.content.startsWith(answer), true);
+    assert.doesNotMatch(marked.result.normalizedReply.content, /air scatters short blue/);
     assert.doesNotMatch(marked.result.normalizedReply.content, /UNCERTAIN/);
-    assert.match(marked.result.normalizedReply.content, /delivery check unavailable/i);
+    assert.match(marked.result.normalizedReply.content, /could not be checked/i);
   });
 
   await t.test('a supplement that arrives while an answer waits for its check sends the turn back to work', async () => {
@@ -151,6 +172,38 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     assert.doesNotMatch(checks[0].messages, /STALE/);
     assert.match(requests.filter(row => row.purpose === 'loop')[2].messages, /Also name the region/, 'the next work request carries the supplement');
     assert.match(result.normalizedReply.content, /sold in AU/);
+  });
+
+  await t.test('a successful check superseded by new user requirements cannot accept the old answer', async () => {
+    let reviews = 0;
+    const { result, requests, events } = await turn('supplement-during-check', 'Read the local catalog and tell me the price of Model A.', 'legacy', (request, step, chat) => {
+      if (checker(request)) {
+        const snapshot = JSON.parse(request.messages[0].content);
+        if (++reviews === 1) {
+          assert.match(snapshot.candidate, /OLD-PRICE-ONLY/);
+          addSupplement(chat.id, 'Also include the region where Model A is sold.');
+        } else {
+          assert.match(JSON.stringify(snapshot), /Also include the region/);
+          assert.match(snapshot.candidate, /sold in AU/);
+          assert.doesNotMatch(snapshot.candidate, /OLD-PRICE-ONLY/);
+        }
+        return JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [
+          { text: reviews === 1 ? 'price' : 'price and region', kind: 'external_fact', status: 'met', evidenceIds: ['original-read'] },
+        ] });
+      }
+      if (step === 1) return text(tool, { page: 1 }, 'original-read');
+      if (step === 2) return 'OLD-PRICE-ONLY: Model A costs 100 AUD.';
+      assert.match(JSON.stringify(request.messages), /Also include the region/);
+      return 'Model A costs 100 AUD and is sold in AU.';
+    });
+    assert.equal(reads, 1, 'the original successful read is reused');
+    assert.equal(reviews, 2, 'the superseded success cannot replace the new goal check');
+    assert.deepEqual(requests.map(row => row.purpose), ['loop', 'loop', 'goal-check', 'loop', 'goal-check']);
+    assert.equal(result.normalizedReply.content, 'Model A costs 100 AUD and is sold in AU.');
+    assert.equal(result.normalizedReply.completion.outcome, 'completed');
+    const reviewEvents = events.filter(event => /^goal-check:/.test(event.id || ''));
+    assert.equal(reviewEvents.filter(event => event.status === 'completed').length, 1, 'only the revised answer was accepted');
+    assert.ok(reviewEvents.some(event => event.status === 'failed' && /superseded check/.test(event.output || '')));
   });
 
   await t.test('the check\'s feedback stays part of the same turn and the check sees the conversation, not tool traffic', async () => {
@@ -186,8 +239,8 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
       if (checker(request)) return JSON.stringify({ decision: 'partial', evaluationValid: true, needsEvaluation: false, reasonType: 'unavailable', reason: 'fixture', requirements: [{ text: 'price', kind: 'external_fact', status: 'unavailable', evidenceIds: [] }] });
       if (member(request)) { seen.push(JSON.stringify(request.messages)); return seen.length === 1 ? 'FIRST-RUN-FINDING: the notes list Model A at 100 AUD; the region is still unknown.' : 'The region is AU.'; }
       lead++;
-      if (lead === 1) return text('route_task', { role: 'lookup', task: 'Read the notes and report the price of Model A.' }, 'route-1');
-      if (lead === 2) return text('route_task', { role: 'lookup', task: 'Now report the region of Model A.', resume: 'route-1' }, 'route-2');
+      if (lead === 1) return text('route_task', { ...routeOptions(), role: 'lookup', task: 'Read the notes and report the price of Model A.' }, 'route-1');
+      if (lead === 2) return text('route_task', { ...routeOptions(), role: 'lookup', task: 'Now report the region of Model A.', resume: 'route-1' }, 'route-2');
       return 'Model A costs 100 AUD in AU.';
     });
     assert.equal(seen.length, 2, 'both member runs started');
@@ -204,7 +257,8 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     });
     const loops = requests.filter(row => row.purpose === 'loop');
     assert.equal(loops.length <= 5, true, `the refusals are bounded: ${loops.length} requests`);
-    assert.match(result.normalizedReply.content, /could not assign/);
+    assert.match(result.normalizedReply.content, /incomplete/i);
+    assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
   });
 
   await t.test('what a member\'s tools did is kept with the saved reply', async () => {
@@ -213,7 +267,7 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     const { result } = await turn('member-record', 'Read my local notes about the fixture catalog and tell me the price of Model A.', 'legacy', request => {
       if (checker(request)) return JSON.stringify({ decision: 'partial', evaluationValid: true, needsEvaluation: false, reasonType: 'unavailable', reason: 'fixture', requirements: [{ text: 'price', kind: 'external_fact', status: 'unavailable', evidenceIds: [] }] });
       if (member(request)) return ++memberStep === 1 ? text('file_read', { path: 'notes.txt' }, 'member-read') : 'The notes could not be read.';
-      return ++lead === 1 ? text('route_task', { role: 'lookup', task: 'Read notes.txt and report the price of Model A.' }, 'route-1') : 'The notes could not be read.';
+      return ++lead === 1 ? text('route_task', { ...routeOptions(), role: 'lookup', task: 'Read notes.txt and report the price of Model A.' }, 'route-1') : 'The notes could not be read.';
     });
     const kept = result.normalizedReply.toolResults || [];
     const row = kept.find(entry => entry.toolCallId === 'job-1:member-read');
@@ -234,7 +288,8 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     });
     assert.ok(requests.some(row => row.purpose === 'limit-delivery'), 'without a pending answer the delivery is written from the evidence');
     assert.doesNotMatch(result.normalizedReply.content, /REJECTED-DRAFT/, 'the answer the check rejected is not delivered as if it stood');
-    assert.match(result.normalizedReply.content, /Catalog page 1/, 'what was read is still handed over');
+    assert.doesNotMatch(result.normalizedReply.content, /Catalog page 1/, 'raw private tool output is not a user-ready fallback');
+    assert.ok(result.normalizedReply.toolResults.some(row => row.toolCallId === 'read-1'), 'the execution receipt is still saved');
   });
 
   // 2026-11-10 pre-push review. The written answer that is delivered at a limit is checked like any answer,
@@ -247,14 +302,14 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     const check = claim => JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation: false, turnKind: 'task', reasonType: 'fulfilled', reason: 'checked', nextStep: '',
       requirements: [{ text: 'price', kind: 'external_fact', status: 'met', evidenceIds: ['read-1'] }], ...(claim ? { claim } : {}) });
     const asked = [];
-    const run = (id, limitCheck) => turn(id, goal, 'legacy', (request, step) => {
+    const run = (id, limitCheck, candidate = answered) => turn(id, goal, 'legacy', (request, step) => {
       if (request.purpose === 'limit-check') { asked.push(JSON.parse(request.messages[0].content).uncertainClaim); return limitCheck(); }
       if (request.purpose === 'limit-delivery') return 'Confirmed results: rewritten.';
       if (String(request.systemPrompt).startsWith('Review factual claims')) throw new Error('fixture: an answer delivered at a limit makes no verification request of its own');
       if (step === 1) return text(tool, { page: 1 }, 'read-1');
       // Writing the answer uses up the allowance for work; only the delivery reserve is left for its check.
       request.onProviderResponse?.({ usage: { input_tokens: 370000 } });
-      return answered;
+      return candidate;
     });
     const corrected = await run('limit-claim-corrected', () => check({ verdict: 'CORRECTED', evidenceId: 'read-1', evidenceQuote: 'price 100 AUD', originalClaim: 'Model A costs 999 AUD.', correction: 'Model A costs 100 AUD.' }));
     assert.deepEqual(corrected.requests.map(row => row.purpose), ['loop', 'loop', 'limit-check'], 'the answer is not rewritten and nothing else is asked');
@@ -263,18 +318,20 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     assert.deepEqual(corrected.result.verificationRecord, { verdict: 'CORRECTED', claim: 'the price of Model A', correction: 'Model A costs 100 AUD.' });
     assert.ok(corrected.events.some(event => event.id === 'claim:verdict' && event.outputMessageId === 'output.claimCorrected'), 'the run record says what became of the claim');
     assert.equal(corrected.result.normalizedReply.completion.reason, 'LIMIT_DELIVERED');
-    // A claim the check found no support for is marked, as on the ordinary path.
+    // A claim the check found no support for is withheld, as on the ordinary path.
     const unsupported = await run('limit-claim-unsupported', () => check({ verdict: 'UNVERIFIED' }));
-    assert.equal(unsupported.result.normalizedReply.content, 'Model A costs 999 AUD.\n\nNote: I could not fully verify part of this answer; it should not be treated as confirmed fact.');
+    assert.doesNotMatch(unsupported.result.normalizedReply.content, /999 AUD/);
+    assert.notEqual(unsupported.result.normalizedReply.completion.outcome, 'completed');
     assert.ok(unsupported.events.some(event => event.id === 'claim:verdict' && event.outputMessageId === 'output.claimUnverified'));
     // So is a claim nothing judged because the check could not run; what the delivery adds comes after it.
     const unchecked = await run('limit-claim-unchecked', () => { throw new Error('fixture: the check request failed'); });
-    assert.match(unchecked.result.normalizedReply.content, /^Model A costs 999 AUD\.\n\nNote: I could not fully verify part of this answer; it should not be treated as confirmed fact\.\n\n[^\n]*delivery check unavailable/iu);
+    assert.doesNotMatch(unchecked.result.normalizedReply.content, /999 AUD/);
+    assert.match(unchecked.result.normalizedReply.content, /could not be checked/);
     assert.doesNotMatch(unchecked.result.normalizedReply.content, /UNCERTAIN/);
     assert.equal(unchecked.result.normalizedReply.completion.outcome, 'unverified');
     // A claim the check verified leaves the answer exactly as written.
-    const verified = await run('limit-claim-verified', () => check({ verdict: 'VERIFIED', evidenceId: 'read-1', evidenceQuote: 'price 100 AUD' }));
-    assert.equal(verified.result.normalizedReply.content, 'Model A costs 999 AUD.');
+    const verified = await run('limit-claim-verified', () => check({ verdict: 'VERIFIED', evidenceId: 'read-1', evidenceQuote: 'price 100 AUD' }), 'Model A costs 100 AUD.\n[UNCERTAIN: the price of Model A]');
+    assert.equal(verified.result.normalizedReply.content, 'Model A costs 100 AUD.');
     assert.equal(verified.result.verificationRecord, null);
   });
 });

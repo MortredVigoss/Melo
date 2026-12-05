@@ -145,8 +145,7 @@ class MediaHandoffFlowTest {
                 val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
                 if (body.toString().contains("You are Melo's task completion checker")) return review(true)
                 val offered = body.getValue("tools").jsonArray.mapNotNull { it.jsonObject["function"]?.jsonObject?.text("name") }
-                // Since 2026-11-07 the lead routes every lookup: the research member holds web_search, the lead route_task.
-                // This test was written before that rule, with the lead searching the web itself.
+                // Delegation is optional; the lead and the scoped reader both retain authorized retrieval.
                 if (body.toString().contains("internal research specialist")) {
                     assertTrue("web_search" in offered); assertTrue(offered.none { it.startsWith("phone_") })
                     return if (++lookup == 1) call("web_search", "searched", buildJsonObject { put("query", "Bilibili fixture media episode 2") })
@@ -154,12 +153,12 @@ class MediaHandoffFlowTest {
                 }
                 // 2026-11-14: the skill names the phone tool the model is offered (phone_open with a url), not the canonical open_link.
                 assertTrue(body.toString().contains("web-media-handoff")); assertTrue(body.toString().contains("phone_open(url="))
-                assertTrue("route_task" in offered); assertFalse("web_search" in offered)
+                assertTrue("route_task" in offered); assertTrue("web_search" in offered)
                 return when (++round) {
                     1 -> call("phone_action", "forbidden-fallback", buildJsonObject { put("action", "open_app"); put("package_name", "com.android.chrome") })
                     2 -> {
                         assertTrue(body.toString().contains("MEDIA_LINK_REQUIRED"))
-                        call("route_task", "routed", buildJsonObject { put("role", "research"); put("task", "Find the Bilibili video Fixture media content episode 2") })
+                        call("route_task", "routed", buildJsonObject { put("role", "research"); put("task", "Find the Bilibili video Fixture media content episode 2"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
                     }
                     3 -> call("phone_action", "opened", buildJsonObject { put("action", "open_link"); put("url", url) })
                     4 -> {

@@ -79,7 +79,7 @@ class SharedSearchFlowTest {
             return when (role(body)) {
                 "check" -> check
                 "member" -> member[minOf(memberRound.getAndIncrement(), member.size - 1)]
-                else -> if (leadRound.getAndIncrement() == 0) call(protocol, "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Find the requested public facts") }) else answer
+                else -> if (leadRound.getAndIncrement() == 0) call(protocol, "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Find the requested public facts"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) }) else answer
             }
         }
     }
@@ -104,9 +104,9 @@ class SharedSearchFlowTest {
             assertEquals("GOAL_UNAVAILABLE", run.sharedScene?.get("completion")?.jsonObject?.text("reason"))
             assertTrue(run.partial.contains("营业状态未知")); assertTrue(run.sources.contains("https://fixture.invalid/menu"))
             assertEquals(deviceCount, app.repository.data.value.deviceRuns.size); assertFalse(app.deviceAgent.runtime.value.running)
-            // The lead routes and holds no retrieval tool; the member holds the retrieval tools and nothing else.
+            // The lead retains its grants; the member receives only its scoped retrieval tools.
             val lead = toolNames(routed.of("lead").first())
-            assertTrue(protocol, "route_task" in lead && "phone_tap" in lead); assertFalse("web_search" in lead); assertFalse("fetch_url" in lead)
+            assertTrue(protocol, "route_task" in lead && "phone_tap" in lead); assertTrue("web_search" in lead); assertTrue("fetch_url" in lead)
             assertFalse(routed.of("lead").first().contains("\"name\":\"phone_use\"")); assertFalse(routed.of("lead").first().contains("android_device"))
             assertEquals(protocol, listOf("fetch_url", "web_search"), toolNames(routed.of("member").first()).sorted())
             val lookup = backend.takeRequest(2, TimeUnit.SECONDS)!!
@@ -185,7 +185,7 @@ class SharedSearchFlowTest {
     @Test fun hostedProbeAndRealChatRequireCompletedReceiptAndInvalidateChangedConnection() = runBlocking {
         MockWebServer().use { model ->
             fun hosted() = MockResponse().setBody("""{"status":"completed","model":"fixture-model","output":[{"type":"web_search_call","status":"completed","action":{"sources":[{"title":"Fixture A","url":"https://fixture.invalid/menu"}]}},{"type":"message","content":[{"type":"output_text","text":"Fixture A；营业状态未知。"}]}]}""")
-            fun route() = call("responses", "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Find restaurants in Surry Hills") })
+            fun route() = call("responses", "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Find restaurants in Surry Hills"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
             // Probe, then one routed reply: the lead assigns, the member's request runs hosted search, the lead answers, the check.
             model.enqueue(hosted()); model.enqueue(route()); model.enqueue(hosted()); model.enqueue(final("responses", "Fixture A；营业状态未知。")); model.enqueue(review("responses")); model.start()
             val id = chat(model, "responses")
@@ -199,9 +199,9 @@ class SharedSearchFlowTest {
             assertEquals(deviceCount, app.repository.data.value.deviceRuns.size)
             val probe = MeloJson.parseToJsonElement(model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
             assertEquals(1, probe.getValue("tools").jsonArray.count { it.jsonObject.text("type") == "web_search" })
-            // Hosted search is retrieval too: the lead never holds it, the research member does.
+            // Hosted search stays granted to both the lead and a permitted research member.
             val lead = MeloJson.parseToJsonElement(model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
-            assertEquals(0, lead.getValue("tools").jsonArray.count { it.jsonObject.text("type") == "web_search" }); assertTrue(lead.toString().contains("route_task")); assertTrue(lead.toString().contains("todo_list"))
+            assertEquals(1, lead.getValue("tools").jsonArray.count { it.jsonObject.text("type") == "web_search" }); assertTrue(lead.toString().contains("route_task")); assertTrue(lead.toString().contains("todo_list"))
             val member = MeloJson.parseToJsonElement(model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
             assertEquals(1, member.getValue("tools").jsonArray.count { it.jsonObject.text("type") == "web_search" })
             assertTrue(member.getValue("include").jsonArray.any { it.jsonPrimitive.content == "web_search_call.action.sources" })
@@ -333,7 +333,7 @@ class SharedSearchFlowTest {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val member = request.body.readUtf8().contains("internal research specialist")
                     val response = if (member) call("chat-completions", "fetch_url", "s1", buildJsonObject { put("url", url) })
-                        else call("chat-completions", "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Read $url") })
+                        else call("chat-completions", "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", "Read $url"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
                     responded.set(android.os.SystemClock.elapsedRealtime()); return response
                 }
             }
@@ -484,7 +484,7 @@ class SharedSearchFlowTest {
             model.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = request.body.readUtf8(); bodies += body
-                    fun route(id: String, role: String) = Triple("route_task", id, buildJsonObject { put("role", role); put("task", "Read $url") })
+                    fun route(id: String, role: String) = Triple("route_task", id, buildJsonObject { put("role", role); put("task", "Read $url"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
                     return when {
                         body.contains("task completion checker") -> review("chat-completions", true, "job-1:w1:source:0")
                         body.contains("internal research specialist") -> if (member++ == 0) call("chat-completions", "fetch_url", "w1", buildJsonObject { put("url", url) }) else final("chat-completions", "19 degrees, partly cloudy.")

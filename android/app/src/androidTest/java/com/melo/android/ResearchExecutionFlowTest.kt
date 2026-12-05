@@ -35,9 +35,9 @@ class ResearchExecutionFlowTest {
             else -> """{"choices":[{"finish_reason":"stop","message":{"content":$encoded}}]}"""
         })
     }
-    // Since 2026-11-07 the lead holds no retrieval tools: it assigns the lookup to the research member,
+    // This fixture explicitly assigns a lookup step to the research member,
     // whose rounds run on the same model connection, and continues from the member's handoff.
-    private fun route(protocol: String, task: String = "Find the requested public facts") = tool(protocol, "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", task) })
+    private fun route(protocol: String, task: String = "Find the requested public facts") = tool(protocol, "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", task); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
     private fun selfContained(protocol: String) = final(protocol, buildJsonObject {
         put("decision", "complete"); put("turnKind", "answer"); put("reasonType", "self_contained"); put("reason", "Fixture answer"); put("nextStep", "")
         put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Greeting"); put("kind", "response"); put("status", "met"); put("evidenceIds", buildJsonArray {}) }) })
@@ -147,7 +147,7 @@ class ResearchExecutionFlowTest {
                 val request = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
                 assertFalse(request.contains("fixture-only-key"))
                 // The lead routes and keeps the phone tool; the member reads and holds no phone tool.
-                if (index == 0) { assertTrue(request.contains("route_task")); assertTrue(request.contains("\"name\":\"phone_use\"")); assertFalse(request.contains("\"name\":\"web_search\"")); assertFalse(request.contains("\"name\":\"fetch_url\"")) }
+                if (index == 0) { assertTrue(request.contains("route_task")); assertTrue(request.contains("\"name\":\"phone_use\"")); assertTrue(request.contains("\"name\":\"web_search\"")); assertTrue(request.contains("\"name\":\"fetch_url\"")) }
                 if (index in 1..3) { assertTrue(request.contains("internal research specialist")); assertTrue(request.contains("\"name\":\"fetch_url\"")); assertFalse(request.contains("\"name\":\"phone_use\"")) }
                 if (index == 6) { assertTrue(request.contains("task completion checker")); assertFalse(request.contains("\"name\":\"phone_use\"")) }
             }
@@ -221,7 +221,7 @@ class ResearchExecutionFlowTest {
             assertEquals("GET",search.method);assertEquals("fixture-brave-key",search.getHeader("X-Subscription-Token"));assertNull(search.getHeader("Authorization"))
             assertTrue(search.path!!.contains("q=Surry%20Hills%20brunch"))
             val first=model.takeRequest(2,TimeUnit.SECONDS)!!.body.readUtf8()
-            assertTrue(first.contains("route_task"));assertTrue(first.contains("\"name\":\"phone_use\""));assertFalse(first.contains("\"name\":\"web_search\""))
+            assertTrue(first.contains("route_task"));assertTrue(first.contains("\"name\":\"phone_use\""));assertTrue(first.contains("\"name\":\"web_search\""))
             val member=model.takeRequest(2,TimeUnit.SECONDS)!!.body.readUtf8()
             assertTrue(member.contains("\"name\":\"web_search\""));assertFalse(member.contains("\"name\":\"phone_use\""))
             val scene=scenes.last();assertEquals(listOf("web_search"),scene.getValue("operations").jsonArray.map{it.jsonObject.text("name")})

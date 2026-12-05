@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 690,
-      "edges": 2279,
+      "edges": 2283,
       "roots": [
         "src",
         "desktop-ui",
@@ -1302,6 +1302,7 @@
           "shared/agent/deliveryBudget.test.js",
           "shared/agent/execution.test.js",
           "shared/agent/goal.test.js",
+          "shared/agent/goalDelivery.test.js",
           "shared/agent/goalEvidence.test.js",
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",

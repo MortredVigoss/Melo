@@ -1,5 +1,47 @@
 import { normalizeLocale } from './locale.js';
 export const RUNTIME_MESSAGES = {
+  "deliveryClaimGap": {
+    "zh": "回答中标为不确定的事实仍未核实。",
+    "en": "The fact flagged as uncertain in the answer remains unverified.",
+    "ja": "回答で不確かとされた事実は、まだ確認できていません。",
+    "ko": "답변에서 불확실하다고 표시된 사실은 아직 확인되지 않았습니다.",
+    "es": "El dato marcado como incierto en la respuesta sigue sin verificarse."
+  },
+  "deliveryPartial": {
+    "zh": "任务尚未完成；缺少依据的结论未作为最终结果保留。",
+    "en": "The task is incomplete. Conclusions without supporting evidence have been withheld.",
+    "ja": "タスクは未完了です。根拠を確認できない結論は最終結果に含めていません。",
+    "ko": "작업이 완료되지 않았습니다. 근거가 없는 결론은 최종 결과에서 제외했습니다.",
+    "es": "La tarea está incompleta. Se han omitido las conclusiones sin respaldo."
+  },
+  "deliveryCheckFailed": {
+    "zh": "这次未能完成结果核对，暂时无法给出可靠结论。已有执行记录已保留，可以继续核实。",
+    "en": "The result could not be checked, so I cannot give a reliable conclusion yet. Execution records are preserved for further verification.",
+    "ja": "結果を確認できなかったため、信頼できる結論はまだ出せません。実行記録は保存され、確認を続けられます。",
+    "ko": "결과 검증을 완료하지 못해 아직 신뢰할 수 있는 결론을 제시할 수 없습니다. 실행 기록은 보존되어 추가로 확인할 수 있습니다.",
+    "es": "No se pudo verificar el resultado, así que aún no puedo dar una conclusión fiable. Los registros se conservan para continuar la verificación."
+  },
+  "deliveryConfirmed": {
+    "zh": "目前有依据的部分：",
+    "en": "Supported findings so far:",
+    "ja": "現時点で根拠を確認できた内容：",
+    "ko": "현재 근거가 확인된 내용:",
+    "es": "Resultados respaldados hasta ahora:"
+  },
+  "deliveryInput": {
+    "zh": "还需要你确认以下信息，才能继续：",
+    "en": "I need your input on the following before continuing:",
+    "ja": "続行するには、次の情報を確認してください：",
+    "ko": "계속하려면 다음 정보를 확인해 주세요:",
+    "es": "Necesito que aclares lo siguiente para continuar:"
+  },
+  "deliveryPermission": {
+    "zh": "以下操作仍需要你的授权，尚未确认完成：",
+    "en": "The following operation still needs your permission; it is not confirmed complete:",
+    "ja": "次の操作にはまだ許可が必要です。完了は確認されていません：",
+    "ko": "다음 작업에는 아직 승인이 필요하며 완료가 확인되지 않았습니다:",
+    "es": "La siguiente operación aún necesita tu permiso; no se ha confirmado su finalización:"
+  },
   "deliveryUnverified": {"zh":"未核验","en":"Unverified","ja":"未検証","ko":"미검증","es":"Sin verificar"},
 
   "deliveryGaps": {

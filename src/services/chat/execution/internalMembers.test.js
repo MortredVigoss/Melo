@@ -6,10 +6,11 @@ import { currentRequestContext, runWithRequestContext } from '../../../runtime/r
 import { createRunBudget, recordUsage, reserveDelivery, narrowBudget } from '../../../runtime/runBudget.js';
 import { runSubAgent as fixtureSubAgent } from '../../../testSupport/directAgentFixture.js';
 
+const routeOptions = { scope: 'step', benefit: { kind: 'specialized_context', reason: 'Isolate this member phase from the remaining task.' } };
 const goal = 'Find the venue forecast and the event list, then save a note';
 const tools = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write'];
 const catalog = internalRouteCatalog(goal, tools);
-const job = (role, task, index) => ({ ...startInternalJob({ catalog, goal, args: { role, task }, callId: `call-${index}` }), index, id: `job-${index}` });
+const job = (role, task, index) => ({ ...startInternalJob({ catalog, goal, args: { ...routeOptions, role, task }, callId: `call-${index}` }), index, id: `job-${index}` });
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
 test('a hosted-search job runs on the conversation connection when its role has another one; other jobs keep theirs', async () => {
@@ -165,7 +166,7 @@ test('B evaluation: every member draws from the original root pool, nested pools
 test('A4-1: a member with gated tools asks once on a task-scope card before starting, and runs whatever the answer is', async () => {
   const tools = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write', 'reminders_create', 'clipboard'];
   const catalog = internalRouteCatalog(goal, tools);
-  const exec = (task, index) => ({ ...startInternalJob({ catalog, goal, args: { role: 'execute', task }, callId: `exec-${index}` }), index, id: `job-${index}` });
+  const exec = (task, index) => ({ ...startInternalJob({ catalog, goal, args: { ...routeOptions, role: 'execute', task }, callId: `exec-${index}` }), index, id: `job-${index}` });
   const requests = []; let runs = 0; const events = [];
   const approvals = {
     tool: id => ({ reminders_create: { requiresPermission: true }, file_write: { requiresPermission: true, permissionGate: 'file-safety' }, clipboard: { requiresPermission: true } })[id] || { requiresPermission: false },
@@ -256,7 +257,7 @@ test('L3: readers hand off without their own completion check, a writing job kee
   const run = async options => { seen[options.roleId] = options.completionCheck; kinds[options.roleId] = options.receiptKind; return { ok: true, output: 'done', meta: { observations: [], effects: { successful: [], uncertain: [] } } }; };
   const everyTool = ['web_search', 'fetch_url', 'calculator', 'file_read', 'file_write', 'mcp:melo-public-media:search_posts'];
   const all = internalRouteCatalog(goal, everyTool);
-  const jobs = ['research', 'social', 'lookup', 'calculate', 'execute'].map((role, index) => ({ ...startInternalJob({ catalog: all, goal, args: { role, task: role + ' step' }, callId: `check-${index}` }), index: index + 1, id: `job-${role}` }));
+  const jobs = ['research', 'social', 'lookup', 'calculate', 'execute'].map((role, index) => ({ ...startInternalJob({ catalog: all, goal, args: { ...routeOptions, role, task: role + ' step' }, callId: `check-${index}` }), index: index + 1, id: `job-${role}` }));
   assert.equal(jobs.every(entry => !entry.error), true, JSON.stringify(jobs.map(entry => entry.error)));
   await runInternalMembers({ jobs, goal, run, config: { authMode: 'codex', model: 'm' }, approvals: { tool: () => null, check: async () => 'allow', request: async () => ({ decision: 'task' }) } });
   assert.deepEqual(seen, { 'job-research': false, 'job-social': false, 'job-lookup': false, 'job-calculate': false, 'job-execute': true });

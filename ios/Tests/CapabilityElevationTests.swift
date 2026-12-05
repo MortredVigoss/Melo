@@ -235,10 +235,12 @@ func code(_ envelope: String?) -> String? { envelope.map { PhoneToolEnvelope.par
         let ran = await passing.perform(ResponsesFunctionCall(callID: "y", name: "contacts_search", arguments: #"{"query":"张"}"#))
         assert(executed.value == 1 && ran.capability == grantAudit)
         let records = Box<[ExecutionToolCall]>([])
-        let outcome = try await AgentLoop(transport: OneCallTransport(), tools: AgentLoopTools(definitions: DeviceToolSpec.all.map(\.definition), instructions: "", perform: gated.perform),
-                                          budget: PhoneRunBudget(), latestUserMessage: "q", hooks: AgentLoopHooks(onToolCall: { records.value.append($0) })).run()
-        assert(outcome.text == "done" && records.value.count == 1 && records.value[0].executed == false && records.value[0].capability == denyAudit && records.value[0].code == "CAPABILITY_DENIED",
-               "the run record keeps the decision and marks the call as not executed")
+        let outcome = try await PhoneReplyLanguage.$current.withValue("en") {
+            try await AgentLoop(transport: OneCallTransport(), tools: AgentLoopTools(definitions: DeviceToolSpec.all.map(\.definition), instructions: "", perform: gated.perform),
+                                budget: PhoneRunBudget(), latestUserMessage: "q", hooks: AgentLoopHooks(onToolCall: { records.value.append($0) })).run()
+        }
+        assert(outcome.text.contains("could not be checked") && !outcome.text.contains("done") && outcome.completion?.outcome == "unverified" && outcome.completion?.reason == "GOAL_CHECK_UNAVAILABLE" && records.value.count == 1 && records.value[0].executed == false && records.value[0].capability == denyAudit && records.value[0].code == "CAPABILITY_DENIED",
+               "the run record keeps the decision and marks the call as not executed: \(outcome.text) \(String(describing: outcome.completion))")
         let encoded = try JSONDecoder().decode(ExecutionToolCall.self, from: JSONEncoder().encode(records.value[0]))
         assert(encoded.capability == denyAudit)
         let legacyRecord = #"{"iteration":0,"callId":"a","toolId":"open_url","argsDigest":"","argsHash":"","status":"ok","executed":true,"startedAt":"x","durationMs":1}"#

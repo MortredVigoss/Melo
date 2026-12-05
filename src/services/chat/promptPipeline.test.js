@@ -43,15 +43,30 @@ function fullPromptText(request) {
   return [request.systemPrompt, userText].join('\n\n');
 }
 
+function checkedAnswer(text) {
+  return JSON.stringify({ decision: 'complete', turnKind: 'answer', reasonType: 'self_contained', evaluationValid: true, needsEvaluation: false,
+    requirements: [{ text, kind: 'response', status: 'met', evidenceIds: [] }] });
+}
+
+function checkedReleaseRead(request, id) {
+  const input = JSON.parse(request.messages[0].content);
+  const source = input.observations.find(row => row.id === id && row.ok && row.executed);
+  assert.ok(source, 'the goal check must use the executed release-note read');
+  assert.match(source.text, /Release year: 2024\./);
+  return JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'fulfilled', evaluationValid: true, needsEvaluation: false,
+    requirements: [{ text: 'release year', kind: 'external_fact', status: 'met', evidenceIds: [id] }] });
+}
+
 test('retired Demon ignores legacy flags and strips new specs while file citations still work', async () => {
-  const input = fixture('请整理这段文字。');
+  const input = fixture('请整理这段文字（notes.txt 第 1 行）：已核对。');
   input.workspace.filePaths = ['notes.txt'];
   let prompt = '';
   const result = await runChatAgentExecutionGraph({
     ...input,
     demonMode: true, // Old clients and saved preferences cannot reactivate it.
     _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      if (!request.systemPrompt.includes("task completion checker")) prompt = request.systemPrompt;
+      if (request.systemPrompt.includes('task completion checker')) return checkedAnswer('整理用户提供的 notes.txt 第一行文字');
+      prompt = request.systemPrompt;
       return '资料写道：<cite src="notes.txt" lines="1">已核对</cite>。\n<viz-spec>{"kind":"tree","nodes":[{"id":"root","label":"Legacy"}]}</viz-spec>';
     } },
   });
@@ -91,7 +106,7 @@ test('real runner tool loop verifies fresh evidence before emitting the only fin
       if (next.finalSpeechText) spoken.push(next.finalSpeechText);
     },
     _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      if (request.systemPrompt.startsWith("You are Melo's task completion checker")) { goalChecks++; assert.equal(request.tools, undefined); assert.equal(request.onDelta, undefined); return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"release year","status":"missing","evidenceIds":[]}]}'; }
+      if (request.systemPrompt.startsWith("You are Melo's task completion checker")) { goalChecks++; assert.equal(request.tools, undefined); assert.equal(request.onDelta, undefined); return checkedReleaseRead(request, 'call1'); }
       if (request.systemPrompt.startsWith('Review factual claims')) {
         verifierCalls += 1;
         assert.equal(request.model, 'agent-pinned');
@@ -204,17 +219,22 @@ test('a confirmation in an existing conversation keeps tools available', async (
 test('abort during verification emits no final text', async () => {
   const controller = new AbortController();
   const events = [];
+  let work = 0, verifications = 0;
   await assert.rejects(runChatAgentExecutionGraph({
-    ...fixture('What is the release date?'), signal: controller.signal,
+    ...fixture('What is the release year?'), signal: controller.signal,
     sseEmitter: event => events.push(event),
     _dependencies: { getEmbedding: async () => null, createReply: async request => {
+      if (request.systemPrompt.startsWith("You are Melo's task completion checker")) return checkedReleaseRead(request, 'abort-read');
       if (request.systemPrompt.startsWith('Review factual claims')) {
+        verifications++;
         controller.abort(new Error('user stopped'));
         throw controller.signal.reason;
       }
-      return 'It might be 2025.\n[UNCERTAIN: release date]';
+      if (++work === 1) return '<tool_call>{"id":"abort-read","name":"test_reference","arguments":{}}</tool_call>';
+      return 'It shipped in 2024.\n[UNCERTAIN: release year]';
     } },
   }), /user stopped/);
+  assert.equal(work, 2); assert.equal(verifications, 1);
   assert.equal(events.includes('reply_text'), false);
 });
 
@@ -223,8 +243,9 @@ test('negative search reaches the model, with no approval or native search', asy
   let calls = 0;
   const result = await runChatAgentExecutionGraph({
     ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      if (!request.systemPrompt.includes("task completion checker")) calls += 1;
       assert.equal(request.nativeWebSearchEnabled, false);
+      if (request.systemPrompt.includes('task completion checker')) return checkedAnswer('回答标准大气压下水的沸点，遵守不搜索的要求');
+      calls += 1;
       return '100°C。';
     } },
   });
@@ -369,7 +390,9 @@ test('actual runner uses one tool-free progress report after the task round limi
   assert.equal(result.normalizedReply.completion.outcome, 'partial');
   assert.equal(result.normalizedReply.completion.reason, 'LIMIT_DELIVERED');
   assert.equal(result.normalizedReply.completion.limitReason, 'ROUND_LIMIT');
-  assert.match(result.normalizedReply.content, /More records remain/);
+  assert.match(result.normalizedReply.content, /The task is incomplete\./);
+  assert.match(result.normalizedReply.content, /Remaining records/);
+  assert.doesNotMatch(result.normalizedReply.content, /Read two records\./, 'an unchecked progress draft is not a verified finding');
 });
 
 test('self-contained delivery records a completed check instead of a failure badge', async () => {
@@ -397,14 +420,16 @@ test('the delivery check is announced before its request is sent and is closed w
   } } });
   assert.equal(passed.normalizedReply.completion.outcome, 'completed');
   assert.deepEqual(log.map(entry => entry.split(':').slice(0, 2).join(':')), ['stage:running', 'check-request', 'stage:completed']);
-  // A check request that fails ends the stage as failed; the answer is still delivered.
+  // A failed check closes its stage and replaces the unchecked answer with its limitation.
   log.length = 0;
   const failed = await runChatAgentExecutionGraph({ ...fixture('Explain how a leaf grows.'), sseEmitter: emitter, _dependencies: { getEmbedding: async () => null, createReply: async request => {
     if (!request.systemPrompt.includes('task completion checker')) return 'A leaf grows from a bud.';
     log.push('check-request');
     throw Object.assign(new Error('fixture provider failure'), { status: 503 });
   } } });
-  assert.match(failed.normalizedReply.content, /A leaf grows from a bud\./);
+  assert.doesNotMatch(failed.normalizedReply.content, /A leaf grows from a bud\./);
+  assert.match(failed.normalizedReply.content, /could not be checked/);
+  assert.equal(failed.normalizedReply.completion.outcome, 'unverified');
   assert.equal(log[0], 'stage:running'); assert.equal(log[1], 'check-request');
   assert.match(log.at(-1), /^stage:failed:GOAL_CHECK_/, 'no check stage is left running');
   assert.equal(log.filter(entry => entry.startsWith('stage:running')).length, 1);

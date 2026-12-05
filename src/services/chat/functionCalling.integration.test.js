@@ -71,12 +71,16 @@ async function harness(t, respond, options={}) {
   }));
   return { requests, events, executions, permissions, run };
 }
-// The lead routes, assigns, evaluates and reports (2026-11-07 review P1-2):
-// retrieval runs in a research member that calls the same metered endpoint.
-const routeCall = (id, task, role = 'research') => ({ ...fn(id, '', 'route_task'), arguments: JSON.stringify({ resume: null, role, task }) });
+// Explicit delegation fixtures exercise the same metered endpoint as direct lead work.
+const routeCall = (id, task, role = 'research') => ({ ...fn(id, '', 'route_task'), arguments: JSON.stringify({ resume: null, role, task, scope: 'step', context: null, benefit: { kind: 'specialized_context', reason: 'Isolate evidence gathering for this fixture step.' } }) });
 const memberBody = body => JSON.stringify(body).includes('You are the internal research specialist');
 const checkerRequest = body => { try { return JSON.parse(body.input[0].content[0].text); } catch { return {}; } };
 const observedId = (body, suffix) => (checkerRequest(body).observations || []).map(row => row.id).find(id => String(id).endsWith(suffix));
+const successfulReadReview = (body, description = 'Read the permitted fixture entries') => {
+  const evidenceIds = (checkerRequest(body).observations || []).filter(row => row.ok === true && row.executed === true && ['tool', 'source'].includes(row.type)).map(row => row.id);
+  assert.ok(evidenceIds.length, 'successful review requires actual executed observations');
+  return textReply(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: description, kind: 'external_fact', status: 'met', evidenceIds }] }));
+};
 
 test('a real HTTP connectivity reply finishes as an answer with no tools or approvals', async t => {
   const text = '这是更新后的连通性检查。请只回复：更新验证通过。不要调用工具。';
@@ -93,8 +97,25 @@ test('a real HTTP connectivity reply finishes as an answer with no tools or appr
   assert.equal(h.permissions.length, 0);
 });
 
+test('a short direct request still obeys refusal and cannot report the denied action as successful', async t => {
+  let work = 0;
+  const h = await harness(t, (_, body) => {
+    if (goalReviewBody(body)) return textReply(JSON.stringify({ decision: 'needs_user', reasonType: 'permission', reason: 'The requested operation was denied.',
+      requirements: [{ text: 'perform the requested operation', kind: 'external_effect', status: 'unavailable', evidenceIds: [] }] }));
+    assert.equal(memberBody(body), false, 'a short task need not create a member');
+    return ++work === 1 ? done([fn('denied-direct', 'B')]) : textReply('The operation succeeded.');
+  }, { text: 'Do it.' });
+  const result = await h.run();
+  assert.equal(h.permissions.length, 1, 'the real approval gate is still reached');
+  assert.equal(h.executions.length, 0, 'refusal prevents the underlying operation');
+  assert.equal(work, 2);
+  assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
+  assert.doesNotMatch(result.normalizedReply.content, /operation succeeded/);
+  assert.equal(h.events.some(row => /^internal:/.test(row.event?.id || '')), false);
+});
+
 test('main chat sends native definitions, authorizes valid calls and returns all outputs across three real HTTP turns', async t => {
-  const h = await harness(t, round => done(round === 1
+  const h = await harness(t, (round, body) => goalReviewBody(body) ? successfulReadReview(body) : done(round === 1
     ? [reasoning('rs-1'), fn('a', 'A'), fn('b', 'B'), fn('bad', 9), fn('hidden', 'secret', 'not_in_role')]
     : round === 2 ? [reasoning('rs-2'), fn('c', 'C')] : [message]));
   const result = await h.run();
@@ -132,13 +153,13 @@ test('natural recommendation reaches API-key search execution and retains return
   const venue = [{ ...message, content: [{ type: 'output_text', text: '[Fixture venue](https://example.com/venue)', annotations: [] }] }];
   const lead = [], member = [];
   const h = await harness(t, (_, body) => {
-    if (JSON.stringify(body).includes("You are Melo's task completion checker")) return done(venue);
+    if (goalReviewBody(body)) return successfulReadReview(body, 'The venue and its returned source link');
     if (memberBody(body)) { member.push(body); return done(member.length === 1 ? [searchCall] : venue); }
     lead.push(body); return done(lead.length === 1 ? [routeCall('route-1', 'Find well-reviewed Surry Hills restaurants and keep their source links.')] : venue);
   }, { text: 'Surry Hills 有什么好吃的饭店？' });
   const result = await h.run();
   assert.equal(searches, 1, JSON.stringify(h.requests.at(-1)?.body.input));
-  assert.ok(lead[0].tools.some(tool => tool.name === 'route_task') && !lead[0].tools.some(tool => tool.name === 'web_search'), 'the lead holds no search tool');
+  assert.ok(lead[0].tools.some(tool => tool.name === 'route_task') && lead[0].tools.some(tool => tool.name === 'web_search'), 'the lead keeps its authorized search tool alongside optional routing');
   assert.ok(member[0].tools.some(tool => tool.name === 'web_search'), 'the research member searches');
   assert.match(JSON.stringify(lead[0]), /retrieve public evidence/);
   assert.match(JSON.stringify(member[1].input), /https:\/\/example.com\/venue/);
@@ -187,7 +208,7 @@ test('responses whose assignments are all refused end the turn without running a
   registerTool({ ...webSearchTool, requiresPermission: false, run: async () => { searches++; return { ok: true, output: 'Fixture source' }; } });
   t.after(() => { unregisterTool('web_search'); if (original) registerTool(original); });
   const h = await harness(t, round => done(round <= 8
-    ? ['a', 'b'].map(id => ({ ...routeCall('invalid-' + id + '-' + round, 'Read source'), arguments: JSON.stringify({role:'research', task:'Read source', resume:'missing-assignment'}) }))
+    ? ['a', 'b'].map(id => ({ ...routeCall('invalid-' + id + '-' + round, 'Read source'), arguments: JSON.stringify({...JSON.parse(routeCall('schema', 'Read source').arguments), resume:'missing-assignment'}) }))
     : [message]), { text: 'Search both public sources' });
   const result = await h.run();
   assert.ok(h.requests[0].body.tools.some(tool => tool.name === 'route_task'), 'The real router must be offered by the host');
@@ -217,29 +238,29 @@ test('a turn deadline aborts an in-flight model request without executing a late
 
 
 test('a supplement typed during a tool step reaches the very next model request, and one typed while the answer is written sends the turn back to work', async t => {
-  const h = await harness(t, round => {
-    // The user types while the model request of this round is in flight.
-    if (round === 1) addSupplement('fixture-chat', '只核对 C，不要 A');
+  const h = await harness(t, (round, body) => {
+    if (goalReviewBody(body)) return successfulReadReview(body, 'Read C after the user amendment and summarize');
+    // The first amendment arrives after A actually executed; the second arrives while a draft is in flight.
     if (round === 2) addSupplement('fixture-chat', '最后再写个总结');
-    return done(round === 1 ? [fn('a', 'A')] : [message]);
-  });
+    return done(round === 1 ? [fn('a', 'A')] : round === 3 ? [fn('c', 'C')] : [message]);
+  }, { toolResult: args => { if (args.query === 'A') addSupplement('fixture-chat', '只核对 C，不要 A'); } });
   beginSupplements('fixture-chat');
   t.after(() => endSupplements('fixture-chat'));
   const result = await h.run();
   assert.equal(result.normalizedReply.content, '核对完成。');
   // Tool round, the answer written while the second supplement arrived, the answer written with it in view,
-  // and that answer's check. The stale answer used to be sent to the check instead (2026-11-10 audit).
-  assert.equal(h.requests.length, 4);
+  // the requested C read, the fresh summary, and its check. The stale answer is never checked.
+  assert.equal(h.requests.length, 5);
   assert.equal(JSON.stringify(h.requests[0].body).includes('只核对 C'), false);
   const next = JSON.stringify(h.requests[1].body.input);
   assert.ok(next.includes('只核对 C，不要 A'), 'the next model request carries the supplement');
   assert.ok(next.includes('found A'), 'the finished tool step is kept');
-  assert.deepEqual(h.executions, ['A']);
+  assert.deepEqual(h.executions, ['A', 'C']);
   assert.ok(h.events.some(e => e.type === 'execution_event' && e.event.id?.startsWith('supplement:') && e.event.output === '只核对 C，不要 A'));
   assert.deepEqual(usedSupplements('fixture-chat').map(e => e.text), ['只核对 C，不要 A', '最后再写个总结']);
   assert.match(JSON.stringify(h.requests[2].body.input), /最后再写个总结/, 'the work request after the second supplement carries it');
   assert.equal(goalReviewBody(h.requests[2].body), false, 'that request is work, not the check of the stale answer');
-  assert.equal(goalReviewBody(h.requests[3].body), true);
+  assert.equal(goalReviewBody(h.requests[4].body), true);
   assert.deepEqual(endSupplements('fixture-chat'), [], 'both supplements reached the model before the answer that was checked');
 });
 
@@ -350,7 +371,7 @@ test('tool ok and final prose are not goal verification', async t => {
 for (const count of [9, 32]) {
   test(`main chat executes and pairs all ${count} accepted calls before requesting the final answer`, async t => {
     const queries = Array.from({ length: count }, (_, i) => `batch-${i}`);
-    const h = await harness(t, round => done(round === 1
+    const h = await harness(t, (round, body) => goalReviewBody(body) ? successfulReadReview(body) : done(round === 1
       ? queries.map((query, i) => fn(`batch-call-${i}`, query))
       : [message]));
     const result = await h.run();
@@ -426,7 +447,8 @@ for (const mode of ['ambiguity', 'malformed', 'attempted-tool', 'repeated-missin
   });
   const result = await h.run();
   assert.deepEqual(h.executions, ['A']); assert.equal(h.permissions.length, 1);
-  assert.equal(result.normalizedReply.content, mode === 'changing-missing' ? '已有内容保留。改写 4' : '已有内容保留。');
+  assert.doesNotMatch(result.normalizedReply.content, /已有内容保留/, 'a rejected candidate cannot remain as a certain answer');
+  assert.match(result.normalizedReply.content, mode === 'ambiguity' ? /确认|input/ : ['repeated-missing', 'changing-missing'].includes(mode) ? /尚未完成|incomplete/ : /核对|checked/);
   // The same answer offered again after it was sent back gets that verdict again without a check request
   // (goal.js, merged from codex/reply-latency-20261109); an answer whose wording changed is checked every time.
   assert.equal(checks, mode === 'changing-missing' ? 3 : 1);
@@ -444,11 +466,12 @@ for (const mode of ['ambiguity', 'malformed', 'attempted-tool', 'repeated-missin
   }
 });
 
-test('a provider failure during the tool-free check preserves the candidate and executes nothing else', async t => {
+test('a provider failure during the tool-free check withholds the candidate and executes nothing else', async t => {
   let work = 0;
   const h = await harness(t, (_, body) => goalReviewBody(body) ? 'data: broken-json\n\n' : ++work === 1 ? done([fn('initial', 'A')]) : textReply('已经取得的结果。'));
   const result = await h.run();
-  assert.equal(result.normalizedReply.content, '已经取得的结果。');
+  assert.doesNotMatch(result.normalizedReply.content, /已经取得的结果/);
+  assert.match(result.normalizedReply.content, /核对|checked/);
   assert.equal(result.normalizedReply.completion.outcome, 'unverified');
   assert.equal(h.executions.length, 1); assert.equal(h.requests.length, 3);
 });
@@ -514,5 +537,6 @@ test('a coding chat reads its rules, streams a real command and continues the sa
   assert.ok(h.events.some(({type, event}) => type === 'command_finished' && event.handle === started.handle));
   assert.equal(stopLiveCommand(started.chatId, started.handle), false);
   assert.match(JSON.stringify(h.requests[1].body.input), /STOPPED_BY_USER|stopped by the user/i);
-  assert.match(result.normalizedReply.content, /核对完成/);
+  assert.doesNotMatch(result.normalizedReply.content, /核对完成/);
+  assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
 });

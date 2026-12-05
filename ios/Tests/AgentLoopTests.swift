@@ -38,6 +38,32 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
 
 @main struct AgentLoopTests {
     @MainActor static func main() async throws {
+        let routingInstructions = SharedLoopPolicy.value("internalRouting", ["action": "instructions"]) as! String
+        assert(!routingInstructions.isEmpty)
+        // Old disk cursors used strings; only a recorded true preserves whole-goal delivery.
+        // New nested routing metadata survives the same Codable round trip.
+        do {
+            let catalog = SharedLoopPolicy.value("internalRouting", ["action": "catalog", "goal": "Read the source", "tools": ["open_url"]]) as! [String: Any]
+            for flag in ["true", "false", "1", "0", ""] {
+                var saved = ["role": "research", "task": "Read the source", "callId": "old-reader"]
+                if !flag.isEmpty { saved["deliver"] = flag }
+                let restored = PhoneMemberCursor.restoredAssignment(saved)
+                let job = SharedLoopPolicy.value("internalRouting", ["action": "start", "catalog": catalog, "restore": true, "savedDeliver": restored["deliver"] as? Bool == true,
+                    "args": restored.filter { ["role", "task"].contains($0.key) }, "callId": "old-reader", "goal": "Read the source"]) as! [String: Any]
+                let trueFlag = flag == "true" || flag == "1"
+                assert(job["scope"] as? String == (trueFlag ? "goal" : "step"))
+                assert((job["deliver"] as? Bool == true) == trueFlag)
+            }
+            let actual = SharedLoopPolicy.value("internalRouting", ["action": "start", "catalog": catalog, "callId": "actual-reader", "goal": "Read the source",
+                "args": ["role": "research", "task": "Read the source", "scope": "goal", "context": "Resolved context", "benefit": ["kind": "specialized_context", "reason": "Read in an isolated source context."]]]) as! [String: Any]
+            let actualSaved = PhoneMemberCursor.savedAssignment(actual)
+            assert(actualSaved["deliver"] == "true" && PhoneMemberCursor.restoredAssignment(actualSaved)["deliver"] as? Bool == true)
+            let job: [String: Any] = ["role": "research", "task": "Read the source", "callId": "reader", "scope": "goal", "context": "A resolved place and date", "deliver": true, "submitted": true, "roundLimit": 6,
+                "benefit": ["kind": "independent_review", "reason": "Check the independently gathered evidence."]]
+            var cursor = PhoneMemberCursor(); cursor.assignments = [PhoneMemberCursor.savedAssignment(job)]
+            let decoded = try JSONDecoder().decode(PhoneMemberCursor.self, from: JSONEncoder().encode(cursor))
+            assert(NSDictionary(dictionary: PhoneMemberCursor.restoredAssignment(decoded.assignments[0])).isEqual(to: job))
+        }
         do {
             var now = 1000.0
             let original = PhoneRunBudget(deadlineMs: 60000, now: { now })
@@ -139,7 +165,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 // The lead's own read (a tool it keeps; retrieval goes to the research member).
                 if request.iteration == 0 { return calls([fc("lead-page", "read_history", "{}")]) }
                 if request.iteration == 3 { throw URLError(.networkConnectionLost) }
-                if request.internalJob == nil { return calls([fc("route","route_task",#"{"role":"execute","task":"Create the requested reminder"}"#)]) }
+                if request.internalJob == nil { return calls([fc("route","route_task",#"{"role":"execute","task":"Create the requested reminder","scope":"step","context":"Preserve the exact reminder title from the user.","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
                 return calls([fc("write","reminders_create",args)])
             }
             do {
@@ -155,6 +181,8 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"save the reminder","status":"met","evidenceIds":["job-1:write"]}]}"#) }
                 if let job = request.internalJob {
                     assert(job["role"] as? String == "execute")
+                    assert(job["scope"] as? String == "step" && (job["context"] as? String)?.contains("exact reminder title") == true)
+                    assert((job["benefit"] as? [String: String])?["kind"] == "specialized_context" && job["deliver"] as? Bool != true)
                     if request.iteration == 3 {
                         guard case .userText(let note)? = request.transcript.first else { preconditionFailure("Missing member progress") }
                         assert(note.contains("job-1:write") && !note.contains("lead-only-page-data") && !note.contains("lead-page"))
@@ -223,9 +251,9 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     return answer("68 °F")
                 default:
                     leads += 1
-                    if leads == 1 { return calls([fc("r1","route_task",#"{"role":"research","task":"Read the venue forecast"}"#)]) }
+                    if leads == 1 { return calls([fc("r1","route_task",#"{"role":"research","task":"Read the venue forecast","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
                     guard case .toolRound(_, let outputs) = request.transcript.last, let handoff = outputs.first?.modelOutput else { preconditionFailure("Missing real handoff") }
-                    if leads == 2 { assert(handoff.contains("20 °C")); return calls([fc("r2","route_task",#"{"role":"calculate","task":"Convert 20 °C to °F"}"#)]) }
+                    if leads == 2 { assert(handoff.contains("20 °C")); return calls([fc("r2","route_task",#"{"role":"calculate","task":"Convert 20 °C to °F","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
                     assert(handoff.contains("68")); return answer("Winter: 20 °C (68 °F)")
                 }
             }
@@ -245,14 +273,13 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let policy = SharedLoopPolicy.value("taskEvaluation", ["action": "policy"]) as? [String: Any]
             assert(policy?["defaultMode"] as? String == "quick" && AgentLoopHooks().evaluationMode == "quick")
         }
-        // The lead routes, assigns, evaluates and reports (2026-11-07 review P1-2):
-        // with a research member it holds no retrieval tool and no hosted search,
-        // a direct call is refused and a supplement preserves member ownership.
+        // Optional routing leaves the lead's granted retrieval tools available. A direct read,
+        // a scoped member and a later user amendment all use the same permission boundary.
         do {
             let log = Log()
             var h = hooks(log); h.internalRouting = true
-            var memberDone = false, taken = false, leadRounds = 0, refused = false, stillRouted = false
-            h.takeSupplements = { if memberDone && !taken { taken = true; return ["只要还在营业的"] }; return [] }
+            var memberDone = false, taken = false, leadRounds = 0, directRead = false, stillRouted = false
+            h.takeSupplements = { if memberDone && log.performed.contains(where: { $0.callID == "job-1:read" }) && !taken { taken = true; return ["只要还在营业的"] }; return [] }
             func offered(_ request: AgentLoopRequest) -> (names: [String], include: [String]) {
                 let body = request.scopedBody(["tools": [["type": "web_search"]] + WebPageToolSpec.all.map(\.definition.responsesDefinition), "include": ["web_search_call.action.sources", "reasoning.encrypted_content"]], responses: true)
                 return ((body["tools"] as? [[String: Any]] ?? []).map { $0["name"] as? String ?? $0["type"] as? String ?? "" }, body["include"] as? [String] ?? [])
@@ -268,33 +295,39 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 leadRounds += 1
                 let lead = offered(request)
                 if leadRounds == 1 {
-                    assert(lead.names.contains("route_task") && !lead.names.contains("open_url") && !lead.names.contains("web_screenshot") && !lead.names.contains("web_search"), "\(lead.names)")
-                    assert(lead.include == ["reasoning.encrypted_content"], "\(lead.include)")
+                    assert(lead.names.contains("route_task") && lead.names.contains("open_url") && lead.names.contains("web_screenshot") && lead.names.contains("web_search"), "\(lead.names)")
+                    assert(lead.include == ["web_search_call.action.sources", "reasoning.encrypted_content"], "\(lead.include)")
                     return calls([fc("direct")])
                 }
                 if leadRounds == 2 {
-                    guard case .toolRound(_, let outputs) = request.transcript.last else { preconditionFailure("Missing refusal") }
-                    refused = outputs.first?.modelOutput.contains("holds no retrieval tools") == true
-                    return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours"}"#)])
+                    guard case .toolRound(_, let outputs) = request.transcript.last else { preconditionFailure("Missing direct read receipt") }
+                    directRead = outputs.first?.modelOutput.contains("title") == true
+                    return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)])
                 }
-                stillRouted = !lead.names.contains("open_url") && !lead.names.contains("web_search") && lead.names.contains("route_task")
+                stillRouted = lead.names.contains("open_url") && lead.names.contains("web_search") && lead.names.contains("route_task")
                 return answer("The venue is open today.")
             }
             let loop = AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Check the venue page for today's opening hours", hooks: h)
-            loop.nativeSearchAvailable = true   // a Codex connection: hosted search goes to the member
+            loop.nativeSearchAvailable = true   // hosted search remains available to the lead too
             _ = try await loop.run()
-            assert(refused, "a direct lead read is refused")
-            assert(log.performed.map(\.callID) == ["job-1:read"], "only the member read a page: \(log.performed.map(\.callID))")
-            assert(stillRouted, "the updated request stays routed without restoring search to the lead")
+            assert(directRead, "a direct lead read executes under its existing grant")
+            assert(log.performed.map(\.callID) == ["direct", "job-1:read"], "lead and member reads are recorded: \(log.performed.map(\.callID))")
+            assert(stillRouted, "an amendment does not silently withhold the lead search tools")
         }
         // A single specialist can submit a complete candidate. One lead check sees
         // its actual observations; the lead never requests a second drafted answer.
-        for reading in ["extracted", "snippet"] {
+        for reading in ["extracted", "snippet"] { for paused in [false, true] {
             let hasPage = reading == "extracted"
             let log = Log(), query = "Read the Melbourne forecast", report = "Melbourne on Friday: 20 °C."
             let fallback = "I found a search snippet but could not verify the forecast on the page."
             var h = hooks(log); h.internalRouting = true
             h.onStageEvent = { log.events.append($0) }
+            var checkpoint: Data?
+            if paused { h.saveCursor = { cursor in
+                if cursor.iteration == 2 && cursor.member?.active == true {
+                    checkpoint = try JSONEncoder().encode(cursor); throw CancellationError()
+                }
+            } }
             var routes = 0, memberRounds = 0, reviews = 0
             let transport = ScriptedTransport { request in
                 if request.goalReview != nil {
@@ -302,33 +335,155 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast","kind":"external_fact","status":"met","evidenceIds":["job-1:read"]}]}"#)
                 }
                 if request.internalJob != nil {
+                    assert(request.internalJob?["scope"] as? String == "goal" && request.internalJob?["deliver"] as? Bool == true)
+                    assert((request.internalJob?["context"] as? String)?.contains("Melbourne and Friday") == true)
+                    assert((request.internalJob?["benefit"] as? [String: String])?["kind"] == "specialized_context")
                     memberRounds += 1
                     return memberRounds == 1 ? calls([fc("read")]) : answer(report)
                 }
                 routes += 1
-                return routes == 1 ? calls([fc("route","route_task",#"{"role":"research","task":"Read the Melbourne forecast"}"#)]) : answer(fallback)
+                return routes == 1 ? calls([fc("route","route_task",#"{"role":"research","task":"Read the forecast needed for the user’s plan","scope":"goal","context":"The conversation established Melbourne and Friday; keep those constraints.","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) : answer(fallback)
             }
             let payload = #"{"url":"https://a.example","reading":"\#(reading)","text":"The official Melbourne forecast for Friday has a daytime high of 20 °C."}"#
             let loop = AgentLoop(transport:transport,tools:loopTools(log){ _ in PhoneToolResult(output:PhoneToolEnvelope.success(payload)) },budget:PhoneRunBudget(),latestUserMessage:query,hooks:h)
-            let result = try await loop.run()
+            let result: AgentLoopOutcome
+            if paused {
+                do { _ = try await loop.run(); assertionFailure("Expected saved member pause") } catch is CancellationError {}
+                h.resumeCursor = try JSONDecoder().decode(PhoneReplyCursor.self, from: checkpoint!)
+                h.saveCursor = nil
+                result = try await AgentLoop(transport: transport, tools: loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.success(payload)) }, budget: PhoneRunBudget(), latestUserMessage: query, hooks: h).run()
+            } else { result = try await loop.run() }
             assert(routes == (hasPage ? 1 : 2) && reviews == 1 && memberRounds == 2 && log.performed.count == 1)
             assert(result.text == (hasPage ? report : fallback))
             if hasPage { assert(result.completion?.outcome == "completed") }
             assert(log.events.contains { $0.id.hasPrefix("dispatch:") && $0.startedAt != nil })
             assert(log.events.contains { $0.id.hasPrefix("goal-check:") && $0.status == "running" })
+        } }
+        // A direct lead hosted-search receipt reaches the ordinary original-goal check. Provider
+        // citations stay provider observations, never fabricated local page reads.
+        do {
+            let log = Log(); var h = hooks(log); h.internalRouting = true
+            var reviewed = false
+            let transport = ScriptedTransport { request in
+                if let review = request.goalReview {
+                    let rows = (review["messages"] as? [[String: String]]) ?? []
+                    let payload = object(rows.first?["content"] ?? "")
+                    let observations = payload["observations"] as? [[String: Any]] ?? []
+                    assert(observations.contains { $0["id"] as? String == "hosted-search:0" && $0["executed"] as? Bool == true })
+                    assert(observations.contains { $0["reading"] as? String == "provider" && $0["url"] as? String == "https://fixture.invalid/times" })
+                    reviewed = true
+                    return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"opening time","kind":"external_fact","status":"met","evidenceIds":["hosted-search:0:source:0"]}]}"#)
+                }
+                assert(request.internalJob == nil && request.textMemberInstruction == nil && request.leadWithheld.isEmpty)
+                return AgentRound(text: "The source lists opening at 09:00.", sources: [WebSource(title: "Opening times", url: "https://fixture.invalid/times")], searched: true)
+            }
+            let loop = AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "What time does it open?", hooks: h)
+            loop.nativeSearchAvailable = true
+            let result = try await loop.run()
+            assert(reviewed && transport.requests.count == 2 && result.searched && result.sources.count == 1 && log.performed.isEmpty)
+            assert(result.completion?.outcome == "completed" && result.text == "The source lists opening at 09:00.")
         }
         do {
             let log = Log(); var h = hooks(log); h.internalRouting = true
             let report = "递归是函数在更小的问题上调用自身，直到满足终止条件。"
             let transport = ScriptedTransport { request in
                 if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"定义","kind":"response","status":"met","evidenceIds":[]}]}"#) }
-                assert(request.textMemberInstruction != nil)
+                assert(request.textMemberInstruction == nil)
                 let scoped = request.scopedBody(["instructions":"Persona","input":"question","tools":[["type":"web_search"]]],responses:true)
-                assert((scoped["tools"] as? [[String:Any]])?.isEmpty == true && (scoped["instructions"] as? String)?.contains("Persona") == true && scoped["input"] as? String == "question")
+                assert((scoped["tools"] as? [[String:Any]])?.contains { $0["type"] as? String == "web_search" } == true && (scoped["instructions"] as? String)?.contains("Persona") == true && scoped["input"] as? String == "question")
+                assert((scoped["instructions"] as? String)?.contains(routingInstructions) == true)
                 return answer(report)
             }
             let result = try await AgentLoop(transport:transport,tools:loopTools(log),budget:PhoneRunBudget(),latestUserMessage:"用一句话解释什么是递归",hooks:h).run()
             assert(result.text == report && transport.requests.count == 2 && log.performed.isEmpty)
+        }
+        // A later restriction narrows the direct lead too, including native search and the
+        // parallel-read admission boundary. Resuming its checkpoint cannot restore a revoked grant.
+        for restriction in ["不要联网", "No tools"] { for paused in [false, true] {
+            let log = Log(); var h = hooks(log); h.internalRouting = true
+            var amended = false, checkpoint: Data?
+            h.takeSupplements = { if amended || log.performed.isEmpty { return [] }; amended = true; return [restriction] }
+            if paused { h.saveCursor = { cursor in
+                if cursor.iteration == 1 { checkpoint = try JSONEncoder().encode(cursor); throw CancellationError() }
+            } }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"public source","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
+                if request.iteration == 0 { return calls([fc("before", "read_history", "{}")]) }
+                if request.iteration == 1 {
+                    let scoped = request.scopedBody(["tools": [["type": "web_search"]] + WebPageToolSpec.all.map(\.definition.responsesDefinition), "include": ["web_search_call.action.sources", "reasoning.encrypted_content"]], responses: true)
+                    let names = (scoped["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String ?? $0["type"] as? String }
+                    assert(restriction == "No tools" ? names.isEmpty : Set(names).isSubset(of: ["calculator", "route_task", "task_progress"]) && names.contains("calculator"), "\(restriction): \(names)")
+                    assert(scoped["include"] as? [String] == ["reasoning.encrypted_content"])
+                    assert(request.leadWithheld.contains("native_web_search"))
+                    return calls([fc("denied-one"), fc("denied-two", "open_url", #"{"url":"https://b.example"}"#)])
+                }
+                return answer("UNSUPPORTED source summary.")
+            }
+            func make(_ hooks: AgentLoopHooks) -> AgentLoop {
+                let loop = AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Read the public source", hooks: hooks)
+                loop.nativeSearchAvailable = true; return loop
+            }
+            let result: AgentLoopOutcome
+            if paused {
+                do { _ = try await make(h).run(); assertionFailure("Expected saved restriction") } catch is CancellationError {}
+                h.resumeCursor = try JSONDecoder().decode(PhoneReplyCursor.self, from: checkpoint!)
+                h.saveCursor = nil; h.takeSupplements = nil
+                result = try await make(h).run()
+            } else { result = try await make(h).run() }
+            assert(log.performed.map(\.name) == ["read_history"], "neither forbidden parallel read starts")
+            assert(log.records.filter { $0.toolId == "open_url" }.allSatisfy { !$0.executed && $0.code == "CAPABILITY_DENIED" })
+            assert(!result.text.contains("UNSUPPORTED") && !result.searched)
+        } }
+        // A restriction received during the provider await invalidates the old proposal before
+        // either parallel reads, routing, a candidate or a completion verdict can commit.
+        for proposal in ["tools", "route", "candidate", "check"] {
+            let log = Log(); var h = hooks(log); h.internalRouting = true
+            var queued = false, joined = false, work = 0
+            h.takeSupplements = { if queued && !joined { joined = true; return ["No tools; explain that the request changed."] }; return [] }
+            h.onMemberJob = { log.memberJobs.append($0) }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil {
+                    if proposal == "check" && !joined { queued = true }
+                    return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"explanation","kind":"response","status":"met","evidenceIds":[]}]}"#)
+                }
+                work += 1
+                if work == 1 {
+                    if proposal != "check" { queued = true }
+                    if proposal == "tools" { return calls([fc("stale-one"), fc("stale-two", "open_url", #"{"url":"https://b.example"}"#)]) }
+                    if proposal == "route" { return calls([fc("stale-route", "route_task", #"{"role":"research","task":"Read the source","scope":"goal","benefit":{"kind":"specialized_context","reason":"Independent reading context."}}"#)]) }
+                    return answer("STALE unsupported answer.")
+                }
+                assert(request.leadWithheld.contains("open_url"))
+                assert(request.transcript.contains { if case .userText(let text) = $0 { return text.contains("No tools") }; return false })
+                return answer("The request changed before local execution.")
+            }
+            let result = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Explain the next step", hooks: h).run()
+            assert(joined && work == 2 && log.performed.isEmpty && log.memberJobs.isEmpty)
+            assert(result.text == "The request changed before local execution." && !result.text.contains("STALE"))
+        }
+        // A granted local calculation needs no routing round or member. Explicit no-tools
+        // restrictions still deny a model that attempts the same call anyway.
+        for denied in [false, true] {
+            let log = Log(); var h = hooks(log); h.internalRouting = true
+            h.onMemberJob = { log.memberJobs.append($0) }
+            var computed = 0, work = 0
+            h.onCalculation = { _, ok, _ in if ok { computed += 1 } }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(denied
+                    ? #"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"answer","kind":"response","status":"met","evidenceIds":[]}]}"#
+                    : #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"unit conversion","kind":"external_fact","status":"met","evidenceIds":["direct-calculation"]}]}"#) }
+                work += 1
+                assert(request.internalJob == nil && request.leadCalculator == !denied)
+                let body = request.scopedBody(["tools": []], responses: true)
+                let tools = body["tools"] as? [[String: Any]] ?? []
+                assert(tools.contains { $0["name"] as? String == "calculator" } == !denied)
+                return work == 1 ? calls([fc("direct-calculation", "calculator", #"{"action":"convert","value":20,"from":"celsius","to":"fahrenheit"}"#)]) : answer(denied ? "No tool was executed." : "20 °C is 68 °F.")
+            }
+            let result = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: denied ? "No tools; explain the conversion." : "Convert 20 Celsius to Fahrenheit.", hooks: h).run()
+            assert(computed == (denied ? 0 : 1) && log.memberJobs.isEmpty && log.performed.isEmpty && work == 2)
+            assert(log.records.first?.executed == !denied)
+            if denied { assert(log.records.first?.code == "CAPABILITY_DENIED") }
+            else { assert(result.text == "20 °C is 68 °F." && result.completion?.outcome == "completed", "\(result.text) \(String(describing: result.completion))") }
         }
         // Coordinator bookkeeping is portable, persists in the receipt and
         // never dispatches a physical tool. A dishonest 8/20 complete verdict
@@ -345,7 +500,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 if request.internalJob != nil { memberStep += 1; return memberStep == 1 ? calls([fc("catalog")]) : answer("Read the catalog.") }
                 step += 1
                 if step == 1 { return calls([fc("contract", "task_progress", #"{"action":"contract","data":"{\"category\":\"products\",\"explicitCount\":{\"value\":20,\"quote\":\"20 products\"}}"}"#)]) }
-                if step == 2 { return calls([fc("route", "route_task", #"{"role":"research","task":"Read the product catalog"}"#)]) }
+                if step == 2 { return calls([fc("route", "route_task", #"{"role":"research","task":"Read the product catalog","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
                 if step == 3 {
                     guard case .toolRound(_, let outputs) = request.transcript.last else { preconditionFailure("Missing real read") }
                     assert(!outputs.isEmpty)
@@ -386,7 +541,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             _ = try await retry.run()
             let failure = ScriptedTransport { request in
                 if request.internalJob != nil { throw URLError(.badServerResponse) }
-                if request.iteration == 0 { return calls([fc("r","route_task",#"{"role":"research","task":"Check the venue"}"#)]) }
+                if request.iteration == 0 { return calls([fc("r","route_task",#"{"role":"research","task":"Check the venue","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
                 if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue","status":"missing","evidenceIds":[]}]}"#) }
                 guard case .toolRound(_, let reports) = request.transcript.last else { preconditionFailure("No failed worker handoff") }
                 assert(reports.first?.modelOutput.contains("partial") == true)
@@ -394,13 +549,13 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             }
             let log = Log()
             let result = try await AgentLoop(transport:failure,tools:loopTools(log),budget:PhoneRunBudget(),latestUserMessage:"Research the venue and forecast",hooks:enabled).run()
-            assert(result.text.contains("verify") && log.performed.isEmpty && result.completion?.outcome != "completed")
+            assert(result.text.contains("venue") && !result.text.contains("Could not verify the venue.") && log.performed.isEmpty && result.completion?.outcome != "completed")
         }
         let plain = try await AgentLoop(transport: ScriptedTransport { _ in answer("Hello") }, tools: nil, budget: PhoneRunBudget(), latestUserMessage: "Hello").run()
         assert(plain.completion?.outcome == "completed" && plain.completion?.goalState == "not_applicable")
         let plainLog = Log()
         let plainTask = try await AgentLoop(transport: ScriptedTransport { input in
-            input.goalReview == nil ? answer("Trees grow new cells.") : answer(#"{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"Explain tree growth","status":"met","evidenceIds":[]}]}"#)
+            input.goalReview == nil ? answer("Trees grow new cells.") : answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"Explain tree growth","status":"met","evidenceIds":[]}]}"#)
         }, tools: loopTools(plainLog), budget: PhoneRunBudget(), latestUserMessage: "Explain tree growth", hooks: hooks(plainLog)).run()
         assert(plainTask.completion?.outcome == "completed")
         assert(plainLog.stages.contains { $0.id.hasPrefix("goal-check:") && $0.status == "completed" })
@@ -440,7 +595,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var configured = hooks(log); configured.maxTaskIterations = agent.maxTaskIterations
             let result = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Inspect my project", hooks: configured).run()
             assert(work == 2 && checks == 2 && reports == 1 && log.performed.count == 1)
-            assert(result.stop == .deliveredLimit && result.text.contains("Read one page; more work remains."))
+            assert(result.stop == .deliveredLimit && !result.text.contains("Read one page; more work remains.") && result.text.contains("inspect the task"))
             assert(result.completion?.reason == "LIMIT_DELIVERED" && result.completion?.outcome == "partial")
         }
 
@@ -495,7 +650,9 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 return answer(mode == "limit-reworded" ? "已有结果保留。（第 \(answers) 稿）" : "已有结果保留。")
             }
             let result = try await AgentLoop(transport: transport, tools: loopTools(log), budget: budget, latestUserMessage: "读这个页面").run()
-            assert(log.performed.count == 1 && result.text == (mode == "limit-reworded" ? "已有结果保留。（第 3 稿）" : "已有结果保留。"))
+            assert(log.performed.count == 1 && !result.text.contains("已有结果保留"), "rejected or unchecked draft must not be final: \(result.text)")
+            assert(mode == "ambiguity" ? result.text.contains("同日有两场") : result.text.contains(limited ? "任务尚未完成" : "未能完成结果核对"))
+            assert(result.finalRound?.text == result.text)
             assert(checks == (mode == "limit-reworded" ? 3 : 1), "\(mode): \(checks) checks")
             assert(answers == (limited ? 3 : 1), "\(mode): \(answers) answers; the correction allowance is the same either way")
             // A check that judged the answer keeps its verdict; one that gave none (failed, unreadable, or it
@@ -585,7 +742,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
         do {
             let log = Log()
             var first = true
-            let ok = ScriptedTransport { _ in if first { first = false; return calls((0..<32).map { fc("k\($0)", "read_history", #"{"limit":\#($0 + 1)}"#) }) }; return answer("好了") }
+            let ok = ScriptedTransport { request in if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"response","kind":"response","status":"met","evidenceIds":[]}]}"#) }; if first { first = false; return calls((0..<32).map { fc("k\($0)", "read_history", #"{"limit":\#($0 + 1)}"#) }) }; return answer("好了") }
             let outcome = try await AgentLoop(transport: ok, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "q").run()
             assert(outcome.text == "好了" && log.performed.count == 32)
             let tooMany = ScriptedTransport { _ in calls((0..<33).map { fc("m\($0)") }) }
@@ -683,11 +840,14 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(plainOutcome.stop == .answered && plainLog.performed.isEmpty)
         }
 
-        // 6. Supplements join before the second model call (no restart); unused ones are handed back.
+        // 6. Supplements join before the next model call, including one arriving before a final answer commits.
         do {
             let queue = PhoneSupplements()
             var n = 0
-            let transport = ScriptedTransport { _ in n += 1; return n == 1 ? calls([fc("p1")]) : answer("按补充写好了") }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"poem","kind":"response","status":"met","evidenceIds":[]}]}"#) }
+                n += 1; return n == 1 ? calls([fc("p1")]) : answer("按补充写好了")
+            }
             var joined: [String] = []
             var hookSet = AgentLoopHooks()
             hookSet.takeSupplements = { queue.take() }
@@ -703,7 +863,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var unusedHooks = AgentLoopHooks(); unusedHooks.takeSupplements = { unusedQueue.take() }
             _ = unusedQueue.add("再加一段")
             _ = try await AgentLoop(transport: ScriptedTransport { _ in answer("一次答完") }, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "不要使用工具，直接回答", hooks: unusedHooks).run()
-            assert(unusedQueue.end() == ["再加一段"], "an answer in one call leaves the supplement for the next message")
+            assert(unusedQueue.end().isEmpty && unusedQueue.used == ["再加一段"], "an in-flight final answer consumes the newer instruction before it can commit")
         }
 
         // 7. Request too large: older tool outputs are condensed once and the call retried; never on the first call.
@@ -712,6 +872,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var n = 0, rejected = false
             let big = String(repeating: "长", count: 2000)
             let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"response","kind":"response","status":"met","evidenceIds":[]}]}"#) }
                 n += 1
                 if request.iteration == 3 && !rejected { rejected = true; throw RequestTooLarge(message: "too large") }
                 return request.iteration < 3 ? calls([fc("big\(n)")]) : answer("压缩后完成")
@@ -757,7 +918,10 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
 
             func verify(_ verdict: [String: String], classification: PhoneIntent.Classification, reply: String) async throws -> (AgentLoopOutcome, ScriptedTransport) {
                 var n = 0
-                let transport = ScriptedTransport { _ in n += 1; return n == 1 ? calls([fc("v1", "open_url", #"{"url":"https://example.com/tower"}"#)]) : answer(reply) }
+                let transport = ScriptedTransport { request in
+                    if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"height","kind":"external_fact","status":"met","evidenceIds":["v1"]}]}"#) }
+                    n += 1; return n == 1 ? calls([fc("v1", "open_url", #"{"url":"https://example.com/tower"}"#)]) : answer(reply)
+                }
                 transport.completeReply = { system, _ in
                     if system == c.intentFallbackSystemPrompt { return "Factual" }
                     return String(data: try! JSONSerialization.data(withJSONObject: verdict), encoding: .utf8)!
@@ -774,16 +938,18 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let verified = try await verify(["verdict": "VERIFIED", "evidenceId": "tool:v1", "evidenceQuote": "333 米"], classification: factual, reply: "东京塔高 333 米。\n[UNCERTAIN: 高度]")
             assert(verified.0.text == "东京塔高 333 米。" && verified.0.verification?.verdict == "VERIFIED")
             let unsupported = try await verify(["verdict": "VERIFIED", "evidenceId": "tool:v1", "evidenceQuote": "999 米"], classification: factual, reply: "东京塔高 333 米。\n[UNCERTAIN: 高度]")
-            assert(unsupported.0.text == "东京塔高 333 米。\n\n" + c.unverifiedNoteZH, "a quote missing from the evidence is not support")
+            assert(!unsupported.0.text.contains("333") && unsupported.0.completion?.outcome != "completed", "a quote missing from the evidence is not support")
             let notNeeded = try await verify(["verdict": "VERIFIED"], classification: creative, reply: "秋风起。\n[UNCERTAIN: 季节]")
             assert(notNeeded.0.text == "秋风起。" && notNeeded.1.completions.isEmpty, "the marker is removed, no verifier call for creative work")
             let ambiguous = try await verify(["verdict": "VERIFIED", "evidenceId": "tool:v1", "evidenceQuote": "1958 年"], classification: PhoneIntent.Classification(taskType: nil, riskLevel: "normal"), reply: "1958 年建成。\n[UNCERTAIN: 年份]")
             assert(ambiguous.1.completions.map(\.system) == [c.verifierSystemPrompt] && ambiguous.0.verification?.verdict == "VERIFIED", "ambiguous wording uses the local fallback without an extra model call")
-            // An exhausted budget skips verification.
+            // An exhausted budget prevents another request; it does not verify the flagged claim.
             var clock = 0.0
             let late = ScriptedTransport { _ in clock = AgentLoopContract.shared.deadlineMs + 60_000; return answer("答案\n[UNCERTAIN: 数字]") }
             let lateOutcome = try await AgentLoop(transport: late, tools: nil, budget: PhoneRunBudget(now: { clock }), latestUserMessage: "q", verification: AgentVerification(question: "q", classification: factual)).run()
-            assert(lateOutcome.text == "答案" && late.completions.isEmpty)
+            assert(!lateOutcome.text.contains("答案") && late.completions.isEmpty)
+            assert(lateOutcome.verification?.verdict == "UNVERIFIED" && lateOutcome.verification?.reason == "budget-exhausted")
+            assert(lateOutcome.completion?.outcome != "completed" && lateOutcome.completion?.reason == "GOAL_CLAIM_UNVERIFIED")
         }
 
         // 2026-11-10 latency audit: the completion check judges the claim an answer
@@ -812,7 +978,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(corrected.0.text == "东京塔高 333 米。" && corrected.0.verification?.verdict == "CORRECTED" && corrected.0.verification?.reason == "completion-check", corrected.0.text)
             assert(corrected.1.completions.isEmpty, "no separate verifier request")
             let invented = try await merged(#","claim":{"verdict":"VERIFIED","evidenceId":"v1","evidenceQuote":"999 米"}"#)
-            assert(invented.0.text == "东京塔高 330 米。\n\n" + c.unverifiedNoteZH && invented.1.completions.isEmpty, "a quote that is not in the evidence leaves the claim unverified")
+            assert(!invented.0.text.contains("330") && invented.0.completion?.outcome != "completed" && invented.1.completions.isEmpty, "a quote that is not in the evidence leaves the claim unverified")
             // A check that did not judge the claim leaves the verifier request in place.
             let unjudged = try await merged("")
             assert(unjudged.1.completions.count == 1 && unjudged.0.verification?.verdict == "VERIFIED" && unjudged.0.text == "东京塔高 330 米。")
@@ -821,7 +987,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             // with such context the verifier is asked, as before the merge; without it nothing more is sent.
             let unverified = #","claim":{"verdict":"UNVERIFIED","evidenceId":"","evidenceQuote":""}"#
             let withMemory = try await merged(unverified, context: ["Memory: 东京塔高 333 米。"])
-            assert(withMemory.1.completions.count == 1 && withMemory.0.verification?.verdict == "VERIFIED" && withMemory.0.verification?.reason != "completion-check", "\(withMemory.1.completions.count) \(String(describing: withMemory.0.verification))")
+            assert(withMemory.1.completions.isEmpty && withMemory.0.completion?.outcome != "completed" && !withMemory.0.text.contains("330"), "\(withMemory.1.completions.count) \(String(describing: withMemory.0.verification))")
             let withoutMemory = try await merged(unverified)
             assert(withoutMemory.1.completions.isEmpty && withoutMemory.0.verification?.verdict == "UNVERIFIED" && withoutMemory.0.verification?.reason == "completion-check")
         }
@@ -912,7 +1078,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 try await AgentLoop(transport: partial, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "Find concert tickets").run()
             }
             assert(work == 1 && reports == 1 && checks == 1 && done.completion?.outcome == "partial" && done.completion?.reason == "LIMIT_DELIVERED")
-            assert(done.text.contains("Sydney") && done.text.contains("ticket availability"))
+            assert(!done.text.contains("Found the concert in Sydney") && done.text.contains("ticket availability"))
         }
 
         // 2026-11-10 audit. A member's own stop ends that member, not the reply. Three failed
@@ -927,13 +1093,13 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue hours","status":"missing","evidenceIds":[]}]}"#) }
                 if request.internalJob != nil { memberRounds += 1; return calls([fc("read-\(memberRounds)", "open_url", #"{"url":"https://a.example/page-\#(memberRounds)"}"#)]) }
                 leads += 1
-                if leads == 1 { return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours"}"#)]) }
+                if leads == 1 { return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
                 if case .toolRound(_, let outputs)? = request.transcript.last { handoff = outputs.first?.modelOutput ?? "" }
                 return answer("I could not open the venue page, so today's hours are unconfirmed.")
             }
             let tools = loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.failure("LOAD_FAILED", "The page could not be loaded.")) }
             let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "What are the venue's hours today?", hooks: h).run()
-            assert(leads == 2 && outcome.text.contains("unconfirmed"), "the lead answers after its member stopped: leads \(leads), \(outcome.text)")
+            assert(leads == 2 && outcome.text.contains("venue hours") && !outcome.text.contains("I could not open the venue page"), "the lead answers after its member stopped: leads \(leads), \(outcome.text)")
             assert(memberRounds == 3 && log.performed.count == 3 && writeUps == 1, "three failed rounds end the member with one write-up: \(memberRounds) \(writeUps)")
             assert(handoff.contains("partial"), "the handoff says the member did not finish: \(handoff)")
         }
@@ -948,12 +1114,12 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 assert(request.internalJob == nil, "a refused assignment starts no member")
                 leads += 1
                 if case .toolRound(_, let outputs)? = request.transcript.last { refusals += outputs.map(\.modelOutput) }
-                if leads == 1 { return calls([fc("r1", "route_task", #"{"role":"nobody","task":"Read the venue page"}"#)]) }
-                if leads == 2 { return calls([fc("r2", "route_task", #"{"role":"research","task":"Read the venue page"}"#), fc("r3", "route_task", #"{"role":"research","task":"Read the forecast"}"#)]) }
+                if leads == 1 { return calls([fc("r1", "route_task", #"{"role":"nobody","task":"Read the venue page","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
+                if leads == 2 { return calls([fc("r2", "route_task", #"{"role":"research","task":"Read the venue page","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#), fc("r3", "route_task", #"{"role":"research","task":"Read the forecast","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
                 return answer("I could not assign the lookups.")
             }
             let outcome = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Check the venue hours and the forecast", hooks: h).run()
-            assert(outcome.text.contains("could not assign") && log.performed.isEmpty, outcome.text)
+            assert(!outcome.text.contains("I could not assign the lookups.") && outcome.completion?.outcome != "completed" && log.performed.isEmpty, outcome.text)
             assert(refusals.count == 3 && refusals.allSatisfy { $0.contains("ROUTE_DENIED") && !$0.contains("not available in the current role") }, "\(refusals)")
             assert(refusals[0].contains("Invalid or unavailable internal job") && refusals[1].contains("called alone") && refusals[2].contains("called alone"), "\(refusals)")
         }
@@ -1039,7 +1205,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             }
             var h = hooks(log); h.maxTaskIterations = 80
             let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "Summarise the long pages", hooks: h).run()
-            assert(outcome.text.contains("Summary of the pages") && log.performed.count == 60 && checked >= 1, "\(outcome.text.prefix(60)) reads \(log.performed.count) checks \(checked)")
+            assert(!outcome.text.contains("Summary of the pages") && outcome.text.contains("summary") && log.performed.count == 60 && checked >= 1, "\(outcome.text.prefix(60)) reads \(log.performed.count) checks \(checked)")
         }
 
         // 10. Team members run on a narrowed child of the turn budget; their use lands on the parent.
@@ -1051,7 +1217,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let member = team.narrowed()
             assert(team.deadlineAt == 15 * 60_000 && member.maxToolCalls == 6 && team.maxToolCalls == 6)
             var n = 0
-            let transport = ScriptedTransport { _ in n += 1; return n <= 2 ? calls([fc("mm\(n)")]) : answer("成员完成") }
+            let transport = ScriptedTransport { request in if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"response","kind":"response","status":"met","evidenceIds":[]}]}"#) }; n += 1; return n <= 2 ? calls([fc("mm\(n)")]) : answer("成员完成") }
             let outcome = try await AgentLoop(transport: transport, tools: loopTools(Log()), budget: member, latestUserMessage: "q").run()
             assert(outcome.text == "成员完成" && turn.used.toolCalls == 6 && turn.used.providerCalls == 4 && team.used.toolCalls == 2)
             now = 16 * 60_000
@@ -1084,12 +1250,12 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     let evidence = object(rows.first?["content"] ?? "")["observations"] as? [[String: Any]] ?? []
                     assert(evidence.contains { $0["id"] as? String == "concert-1" })
                     assert(evidence.contains { ($0["text"] as? String ?? "").contains("Harbour Halloween Walk") })
-                    return answer("已确认：悉尼 31 日 Harbour Halloween Walk，18:00 开始。未核实：结束时间。下一步：核对官方页面。")
+                    return answer("悉尼 31 日 Harbour Halloween Walk，18:00 开始。\n\n未核实：结束时间。下一步：核对官方页面。")
                 }
                 if input.goalReview != nil {
                     checks += 1
                     return answer(rounds == 6
-                        ? #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对结束时间","requirements":[{"text":"当天活动","status":"met","evidenceIds":["concert-3"]},{"text":"完整开放时间","status":"missing","evidenceIds":[]}]}"#
+                        ? #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对结束时间","requirements":[{"text":"当天活动","kind":"external_fact","status":"met","evidenceIds":["concert-3:source:0"]},{"text":"完整开放时间","status":"missing","evidenceIds":[]}],"supportedPassages":[{"text":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。","evidenceId":"concert-3:source:0","evidenceQuote":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。"}]}"#
                         : #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"当天活动","status":"met","evidenceIds":["concert-3"]},{"text":"完整开放时间","status":"met","evidenceIds":["concert-7"]}]}"#)
                 }
                 if work < 7 {
@@ -1098,10 +1264,12 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 }
                 return answer("悉尼 31 日 Harbour Halloween Walk，完整开放时间 18:00–21:00。")
             }
-            let values = ["演出日历：31 日，Example Arena。", "场馆所在城市是悉尼。", "悉尼 31 日 Harbour Halloween Walk，18:00 开始，结束时间待核实。", "日期已再次核对。", "场馆地址已核对。", "活动页面仍缺结束时间。", "官方完整开放时间：18:00–21:00。"]
+            let values = ["演出日历：31 日，Example Arena。", "场馆所在城市是悉尼。", "悉尼 31 日 Harbour Halloween Walk，18:00 开始。\n\n结束时间待核实。", "日期已再次核对。", "场馆地址已核对。", "活动页面仍缺结束时间。", "官方完整开放时间：18:00–21:00。"]
             let tools = AgentLoopTools(definitions: DeviceToolSpec.all.map(\.definition) + WebPageToolSpec.all.map(\.definition), instructions: "", perform: { call in
                 log.performed.append(call)
-                return PhoneToolResult(output: PhoneToolEnvelope.success(values[log.performed.count - 1]))
+                let text = values[log.performed.count - 1]
+                let output = call.name == "open_url" ? String(decoding: try! JSONSerialization.data(withJSONObject: ["url": object(call.arguments)["url"] as? String ?? "", "reading": "extracted", "text": text]), as: UTF8.self) : text
+                return PhoneToolResult(output: PhoneToolEnvelope.success(output))
             })
             var configured = hooks(log); configured.maxTaskIterations = rounds
             let result = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "根据演出日历确定场馆城市，并给出当地 31 日活动和完整开放时间。", hooks: configured).run()
@@ -1154,7 +1322,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var again = hooks(log); again.resumeCursor = cursor
             let stopped = try await AgentLoop(transport: silent, tools: loopTools(log), budget: spent, latestUserMessage: "Read the page and summarise it", hooks: again).run()
             assert(stopped.stop == .budget && silent.requests.isEmpty, "\(stopped.stop)")
-            assert(stopped.text.contains("[read]") && stopped.text.contains("open_url"), "the notice lists what the paused reply had read: \(stopped.text)")
+            assert(!stopped.text.contains("[read]") && !stopped.text.contains("open_url") && log.performed.count == 1, "saved execution stays in its record, not an unchecked raw transcript: \(stopped.text)")
         }
 
         // Audit decision D1: an answer that is written when the allowance ends is delivered, not rewritten.
@@ -1185,12 +1353,12 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             // The check at the limit is a step of the record: running while it is asked, closed with its result.
             let delivery = checkedLog.stages.filter { $0.id == "limit:delivery" }
             assert(delivery.map(\.status) == ["running", "completed"] && delivery.last?.output == "已通过核对", "\(delivery)")
-            // When the check cannot run either, the answer is delivered as written and marked unverified.
+            // When the check cannot run, the unsupported candidate is withdrawn without a rewrite request.
             let (unchecked, uncheckedTransport, uncheckedLog) = try await limitRun { throw MeloError.message("fixture: the check request failed") }
             assert(kinds(uncheckedTransport) == ["loop", "check"], "\(kinds(uncheckedTransport))")
-            assert(unchecked.text.hasPrefix(written) && unchecked.text.count > written.count, "the answer is kept word for word, with the note: \(unchecked.text)")
+            assert(!unchecked.text.contains(written) && unchecked.text.contains("could not be checked"), unchecked.text)
             assert(unchecked.completion?.outcome == "unverified", "\(String(describing: unchecked.completion?.outcome))")
-            assert(uncheckedLog.stages.last { $0.id == "limit:delivery" }?.output == "未能核对，回答按原样送达")
+            assert(uncheckedLog.stages.last { $0.id == "limit:delivery" }?.output == "未能完成核对，仅交付可确认内容")
             // A team member runs the same loop under its own token allowance: its written answer is delivered too.
             let memberLog = Log()
             let memberTransport = ScriptedTransport { request in
@@ -1203,15 +1371,14 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(kinds(memberTransport) == ["loop", "check"] && member.text == written && member.stop == .deliveredLimit, "\(kinds(memberTransport)) \(member.text)")
             // The loop's own uncertainty marker never rides along, also when a note follows the answer.
             let (marked, _, _) = try await limitRun(reply: written + "\n[UNCERTAIN: the exact wavelengths]") { throw MeloError.message("fixture: the check request failed") }
-            assert(marked.text.hasPrefix(written) && !marked.text.contains("UNCERTAIN"), marked.text)
+            assert(!marked.text.contains(written) && !marked.text.contains("UNCERTAIN"), marked.text)
             // 2026-11-10 pre-push review: the claim that marker flags is not dropped with it. A claim nothing
             // judged is marked as not verified, and the delivery's own note comes after that.
-            assert(marked.text.hasPrefix(written + "\n\n" + AgentLoopContract.shared.unverifiedNoteEN + "\n\n") && marked.verification?.reason == "limit-delivery", marked.text)
+            assert(marked.text.contains("could not be checked") && marked.verification?.reason == "limit-delivery", marked.text)
 
             // The check at the limit judges the flagged claim like any completion check, and its verdict is
             // applied to the answer that is delivered. The marker used to be removed before the check, so the
             // claim was never judged and a wrong figure reached the user as written.
-            let noteZH = AgentLoopContract.shared.unverifiedNoteZH
             func claimRun(_ claim: String?) async throws -> (AgentLoopOutcome, ScriptedTransport) {
                 var step = 0
                 let transport = ScriptedTransport { request in
@@ -1239,9 +1406,12 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(fixed.stop == .deliveredLimit && fixed.text == "东京塔高 333 米。", "the correction is applied and the marker is gone: \(fixed.text)")
             assert(fixed.verification?.verdict == "CORRECTED" && fixed.verification?.reason == "completion-check" && fixed.completion?.reason == "LIMIT_DELIVERED", "\(String(describing: fixed.verification))")
             let (doubted, _) = try await claimRun(#","claim":{"verdict":"UNVERIFIED","evidenceId":"","evidenceQuote":""}"#)
-            assert(doubted.text == "东京塔高 330 米。\n\n" + noteZH && doubted.verification?.verdict == "UNVERIFIED", doubted.text)
+            assert(!doubted.text.contains("330") && doubted.verification?.verdict == "UNVERIFIED" && doubted.completion?.outcome != "completed", doubted.text)
+            let (missingClaim, missingClaimTransport) = try await claimRun("")
+            assert(!missingClaim.text.contains("330") && missingClaim.verification?.verdict == "UNVERIFIED" && missingClaim.completion?.outcome != "completed", "a complete checker response without a claim verdict is not claim evidence")
+            assert(kinds(missingClaimTransport) == ["loop", "loop", "check"] && missingClaimTransport.completions.isEmpty)
             let (unjudged, _) = try await claimRun(nil)
-            assert(unjudged.text.hasPrefix("东京塔高 330 米。\n\n" + noteZH + "\n\n") && !unjudged.text.contains("UNCERTAIN") && unjudged.completion?.outcome == "unverified", unjudged.text)
+            assert(!unjudged.text.contains("330") && !unjudged.text.contains("UNCERTAIN") && unjudged.completion?.outcome == "unverified", unjudged.text)
             let (sure, _) = try await claimRun(#","claim":{"verdict":"VERIFIED","evidenceId":"v1","evidenceQuote":"333 米"}"#)
             assert(sure.text == "东京塔高 330 米。" && sure.verification?.verdict == "VERIFIED", sure.text)
         }
@@ -1266,7 +1436,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(step == 3 && log.performed.map(\.callID) == ["read-1"], "\(step) \(log.performed.map(\.callID))")
             assert(transport.requests.contains { ($0.goalReview?["systemPrompt"] as? String ?? "").hasPrefix("The execution allowance is ending") }, "without a pending answer the delivery is written from the evidence")
             assert(!outcome.text.contains("REJECTED-DRAFT"), "the answer the check sent back is not delivered as if it stood: \(outcome.text)")
-            assert(outcome.text.contains("Catalog page 1"), "what was read is still handed over: \(outcome.text)")
+            assert(!outcome.text.contains("Catalog page 1") && !log.performed.isEmpty, "raw source output remains recorded without becoming an unchecked final answer: \(outcome.text)")
             // The failed write-up is a step of the record too.
             assert(log.stages.filter { $0.id == "limit:delivery" }.map(\.status) == ["running", "failed"])
         }
@@ -1297,7 +1467,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"hours","status":"met","evidenceIds":[]}]}"#) }
                 assert(request.internalJob == nil, "no member may start on what is left")
                 leadRounds += 1
-                if leadRounds == 1 { return AgentRound(text: "", calls: [fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours"}"#)], inputTokens: 300_000) }
+                if leadRounds == 1 { return AgentRound(text: "", calls: [fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)], inputTokens: 300_000) }
                 if case .toolRound(_, let outputs)? = request.transcript.last { told = outputs.first?.modelOutput.contains("did not start") == true }
                 return answer("I could not look this up within the remaining budget.")
             }
@@ -1319,21 +1489,23 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(reader["include"] as? [String] == ["reasoning.encrypted_content"], "\(String(describing: reader["include"]))")
             let searcher = AgentLoopRequest(iteration: 1, transcript: [], timeout: 1, internalJob: ["tools": ["open_url", "native_web_search"], "system": "member", "input": "task"]).scopedBody(base, responses: true)
             assert(searcher["include"] as? [String] == ["web_search_call.action.sources", "reasoning.encrypted_content"])
-            // A lead whose retrieval tools are with its members is not told to search and open pages itself.
+            // Revoked retrieval capabilities disappear without instructing a member to bypass the restriction.
             let withheld: Set<String> = ["open_url", "web_screenshot", "web_search", "native_web_search"]
             let lead = AgentLoopRequest(iteration: 0, transcript: [], timeout: 1, leadWithheld: withheld).scopedBody(base, responses: true)["instructions"] as? String ?? ""
-            assert(!lead.contains("你可以调用 web_search") && !lead.contains("你可以调用 open_url") && lead.contains("route_task") && lead.contains("不能凭记忆编造实时数据"), lead)
+            assert(!lead.contains("你可以调用 web_search") && !lead.contains("你可以调用 open_url") && lead.contains(routingInstructions), lead)
             assert(lead.contains(PhoneReadHistory.instructions) && lead.contains("人设"), "everything else stays")
-            assert(lead.components(separatedBy: ChatGPTRequest.routedSearchCapability).count == 2, "the routing rule is stated once")
+            assert(!lead.contains(ChatGPTRequest.routedSearchCapability), "revocation cannot ask a member to repeat the denied work")
             // The same on the two API protocols, where only the page tools are named.
             let system = Network.systemLine(toolInstructions: WebPageToolSpec.instructions) + "人设"
             let chat = AgentLoopRequest(iteration: 0, transcript: [], timeout: 1, leadWithheld: withheld).scopedBody(["messages": [["role": "system", "content": system], ["role": "user", "content": "q"]], "tools": WebPageToolSpec.all.map(\.definition.chatCompletionsDefinition)], responses: false)
             let chatSystem = (chat["messages"] as? [[String: Any]])?.first?["content"] as? String ?? ""
-            assert(!chatSystem.contains("你可以调用 open_url") && chatSystem.contains(ChatGPTRequest.routedSearchCapability) && (chat["messages"] as? [[String: Any]])?.count == 2, chatSystem)
+            assert(!chatSystem.contains("你可以调用 open_url") && chatSystem.contains(routingInstructions) && (chat["messages"] as? [[String: Any]])?.count == 2, chatSystem)
             let claude = AgentLoopRequest(iteration: 0, transcript: [], timeout: 1, leadWithheld: withheld).scopedBody(["system": system, "messages": [["role": "user", "content": "q"]], "tools": WebPageToolSpec.all.map(\.definition.anthropicDefinition)], responses: false, anthropic: true)
-            assert((claude["system"] as? String)?.contains(ChatGPTRequest.routedSearchCapability) == true && (claude["system"] as? String)?.contains("你可以调用 open_url") == false)
-            // Once the lead holds its tools again (routing closed), its instructions are the original ones.
-            assert(AgentLoopRequest(iteration: 0, transcript: [], timeout: 1).scopedBody(base, responses: true)["instructions"] as? String == instructions)
+            assert((claude["system"] as? String)?.contains(routingInstructions) == true && (claude["system"] as? String)?.contains("你可以调用 open_url") == false)
+            // With no restriction, granted capabilities and persona remain alongside the shared policy.
+            let ordinary = AgentLoopRequest(iteration: 0, transcript: [], timeout: 1).scopedBody(base, responses: true)
+            assert((ordinary["instructions"] as? String)?.hasPrefix(instructions) == true)
+            assert((ordinary["tools"] as? [[String: Any]])?.count == (base["tools"] as? [[String: Any]])?.count)
         }
 
         print("Agent loop tests passed: 10-call limit reply, 32-call batch and reused ids, budget (deadline/tokens/tool calls/timeout), repeat guard, envelopes and refusals, supplements without restart, condensation retry, cancellation trace, finalize verification, narrowed team budget, transcript rendering")

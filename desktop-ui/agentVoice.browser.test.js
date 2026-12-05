@@ -17,9 +17,23 @@ import {createServer} from 'node:http';
 // page (no audio is played), the chat runs against a fixture model.
 test('desktop read-aloud follows the Agent card: summary waits and rewrites, full streams, off is silent', {timeout:150000}, async t=>{
  const home=await mkdtemp(join(tmpdir(),'melo-agent-voice-'));let browser;
+ const modelRequests=[];
  const model=createServer(async(req,res)=>{let raw='';for await(const chunk of req)raw+=chunk;
+  const body=JSON.parse(raw);
+  modelRequests.push({path:req.url,stream:body.stream,checker:raw.includes("You are Melo's task completion checker"),keys:Object.keys(body)});
+  let pieces=['今天的结论是：','带伞。','原因是下午有雨，','气温二十度。'];
+  if(raw.includes("You are Melo's task completion checker")){
+   // This fixture rewrites weather supplied by the user; it does not invent a
+   // forecast or make a successful-delivery claim from an invalid checker reply.
+   const report=JSON.stringify({decision:'complete',turnKind:'answer',reasonType:'self_contained',reason:'The reminder restates the supplied weather.',requirements:[{text:'Based on the supplied rain and temperature, give an umbrella reminder',kind:'response',status:'met',evidenceIds:[]}]});
+   pieces=[report];
+  }
+  if(body.stream!==true){
+   res.setHeader('content-type','application/json');
+   res.end(JSON.stringify({choices:[{index:0,message:{role:'assistant',content:pieces.join('')},finish_reason:'stop'}]}));return;
+  }
   res.setHeader('content-type','text/event-stream');
-  for(const content of ['今天的结论是：','带伞。','原因是下午有雨，','气温二十度。'])res.write(`data: ${JSON.stringify({choices:[{index:0,delta:{content}}]})}\n\n`);
+  for(const content of pieces)res.write(`data: ${JSON.stringify({choices:[{index:0,delta:{content}}]})}\n\n`);
   res.end('data: [DONE]\n\n');
  });model.listen(0,'127.0.0.1');await once(model,'listening');
  const baseUrl=`http://127.0.0.1:${model.address().port}/v1`;
@@ -56,11 +70,12 @@ test('desktop read-aloud follows the Agent card: summary waits and rewrites, ful
   return tts.filter(r=>!['speak-stop','queue-clear'].includes(r.path));
  };
 
- const summary=await run('summary','明天要带伞吗');
+ const reminder='根据给定信息写一段带伞提醒：明天下午有雨，气温二十度。只使用这些给定信息，不查询外部资料。';
+ const summary=await run('summary',reminder);
  const voiceText=summary.filter(r=>r.path==='voice-text');
  assert.equal(voiceText.length,1,`summary mode asks what the Agent says out loud once: ${JSON.stringify(summary.map(r=>r.path))}`);
  assert.equal(voiceText[0].body.agentId,'main');
- assert.match(voiceText[0].body.text,/带伞/);
+ assert.match(voiceText[0].body.text,/带伞/,JSON.stringify(modelRequests));
  assert.equal(voiceText[0].response.mode,'summary');
  assert.equal(summary.some(r=>r.path==='queue-add'),false,'nothing is streamed sentence by sentence before the reply is complete');
  const spoken=summary.filter(r=>r.path==='speak-text');
@@ -69,13 +84,13 @@ test('desktop read-aloud follows the Agent card: summary waits and rewrites, ful
  assert.equal(spoken[0].body.text,voiceText[0].response.text,'what the server returned is what is spoken');
  assert.ok(summary.indexOf(voiceText[0])<summary.indexOf(spoken[0]));
 
- const full=await run('full','明天要带伞吗');
+ const full=await run('full',reminder);
  assert.equal(full.some(r=>r.path==='voice-text'),false,'full mode never rewrites');
  const streamed=full.filter(r=>['queue-add','speak-text'].includes(r.path));
  assert.ok(streamed.length>=1,`full mode reads the reply: ${JSON.stringify(full.map(r=>r.path))}`);
  assert.ok(streamed.every(r=>r.body.agentId==='main'),'every request names the Agent so its voice is used');
 
- const off=await run('off','明天要带伞吗');
+ const off=await run('off',reminder);
  assert.deepEqual(off.map(r=>r.path),[],'off mode reads nothing automatically');
  assert.deepEqual(errors,[]);
 });

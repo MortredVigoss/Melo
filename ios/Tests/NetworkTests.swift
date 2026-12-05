@@ -204,7 +204,9 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         assert((firstChat["tools"] as? [[String: Any]])?.count == 2 && firstChat["tool_choice"] as? String == "auto")
         assert(((firstChat["tools"] as? [[String: Any]])?.first?["function"] as? [String: Any])?["name"] as? String == "open_url")
         let systemLine = (firstChat["messages"] as? [[String: Any]])?.first?["content"] as? String
-        assert(systemLine?.contains("open_url") == true && systemLine?.contains("不能声称已经操作电脑、读取未提供的文件或执行工具") == false && systemLine?.hasSuffix("Role") == true)
+        let routingInstructions = SharedLoopPolicy.value("internalRouting", ["action": "instructions"]) as? String ?? ""
+        assert(systemLine?.contains("open_url") == true && systemLine?.contains("不能声称已经操作电脑、读取未提供的文件或执行工具") == false && systemLine?.contains("Role") == true)
+        assert(!routingInstructions.isEmpty && systemLine?.components(separatedBy: routingInstructions).count == 2, "the shared lead instructions join the persona exactly once")
         let secondChat = MockProtocol.requestBodies[1]["messages"] as! [[String: Any]]
         assert(secondChat.count == 6, "system, user, assistant(tool_calls), tool, tool, user(image)")
         assert(secondChat[2]["role"] as? String == "assistant" && (secondChat[2]["tool_calls"] as? [[String: Any]])?.count == 2 && secondChat[2]["content"] is NSNull)
@@ -291,7 +293,8 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         MockProtocol.payloads = [
             "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[\(shotCall("s1")),\(shotCall("s2")),\(shotCall("s3"))]}}]}",
             "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[\(shotCall("s4"))]}}]}",
-            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"done\"}}]}"]
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"done\"}}]}",
+            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"提供截图","kind":"external_fact","status":"met","evidenceIds":["s1","s2"]}]}"#]]]]), encoding: .utf8)!]
         let shots = try await Network.reply(messages: [ChatMessage(role: "user", content: "截图")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", tools: toolSet, session: session)
         assert(shots.text == "done" && performed.map(\.callID) == ["s1", "s2"], "third and fourth screenshots are refused without rendering: \(performed.map(\.callID))")
         let second = MockProtocol.requestBodies[1]["messages"] as! [[String: Any]]

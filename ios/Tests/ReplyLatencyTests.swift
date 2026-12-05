@@ -43,9 +43,15 @@ final class SentBackTransport: AgentModelTransport, @unchecked Sendable {
 /// Writes its answer in two pieces through the request's draft callback, as a streaming transport does.
 final class DraftTransport: AgentModelTransport, @unchecked Sendable {
     let offersTools = true; let timeoutCap: TimeInterval = 10
-    var work = 0, checkHadDraft = false, leadHadDraft = [Bool]()
+    var work = 0, checks = 0, verifications = 0, checkInputTokens = 0, checkHadDraft = false, leadHadDraft = [Bool]()
+    var checkClaim: [String: String]?
     func round(_ request: AgentLoopRequest) async throws -> AgentRound {
-        if request.goalReview != nil { checkHadDraft = checkHadDraft || request.onDraft != nil; return AgentRound(text: verdict("complete", evidence: ["a"])) }
+        if request.goalReview != nil {
+            checks += 1; checkHadDraft = checkHadDraft || request.onDraft != nil
+            var report = try JSONSerialization.jsonObject(with: Data(verdict("complete", evidence: ["a"]).utf8)) as! [String: Any]
+            report["claim"] = checkClaim
+            return AgentRound(text: String(data: try JSONSerialization.data(withJSONObject: report), encoding: .utf8)!, inputTokens: checkInputTokens)
+        }
         work += 1; leadHadDraft.append(request.onDraft != nil)
         if work == 1 {
             await request.onDraft?("Let me look.")
@@ -56,7 +62,7 @@ final class DraftTransport: AgentModelTransport, @unchecked Sendable {
         await request.onDraft?("The page says A. [UNCERTAIN: the page is cur")
         return AgentRound(text: "The page says A. [UNCERTAIN: the page is current]")
     }
-    func complete(system: String, messages: [ChatMessage], timeout: TimeInterval) async throws -> String { "" }
+    func complete(system: String, messages: [ChatMessage], timeout: TimeInterval) async throws -> String { verifications += 1; return "" }
 }
 final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
     let offersTools = true; let timeoutCap: TimeInterval = 10
@@ -95,7 +101,7 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
             assert(transport.work == 4, "one read and three answers either way: the allowance is the same (\(transport.work))")
             assert(transport.checks == (reworded ? 3 : 1), "check requests: \(transport.checks)")
             assert(outcome.completion?.outcome == "partial", "outcome: \(outcome.completion?.outcome ?? "nil")")
-            assert(outcome.text == (reworded ? "The page says A (wording 4)." : "The page says A."))
+            assert(!outcome.text.contains("The page says A") && outcome.text.contains("The task is incomplete.") && outcome.text.contains("requested result"), "a rejected draft is replaced by its unresolved requirement: \(outcome.text)")
             let started = checkStages.filter { $0.1 == "running" }.map(\.0)
             let verdicts = checkStages.filter { $0.1 != "running" }
             assert(started.count == transport.checks && Set(started).count == started.count, "only actual checks have a timed start")
@@ -109,7 +115,9 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         var drafts = [(String, Bool)]()
         var draftHooks = AgentLoopHooks()
         draftHooks.onDraft = { text, whole in drafts.append((text, whole)) }
-        let drafted = try await AgentLoop(transport: drafting, tools: quick, budget: PhoneRunBudget(), latestUserMessage: "Read the page and report", hooks: draftHooks).run()
+        let draftQuestion = "Read the page and report"
+        let draftVerification = AgentVerification(question: draftQuestion, classification: PhoneIntent.Classification(taskType: "factual", riskLevel: "normal"))
+        let drafted = try await AgentLoop(transport: drafting, tools: quick, budget: PhoneRunBudget(), latestUserMessage: draftQuestion, verification: draftVerification, hooks: draftHooks).run()
         assert(drafting.leadHadDraft == [true, true] && !drafting.checkHadDraft)
         let shown = drafts.map { $0.0 + ($0.1 ? "|whole" : "|part") }
         assert(shown == ["|whole", "Let me look.|part", "|part", "|whole", "|whole", "The page|part", "The page says A. |part", "The page says A. |whole", "The page says A. |whole"], "\(shown)")
@@ -120,7 +128,28 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         }
         assert(displayed == ["", "Let me look.", "Let me look.", "Let me look.", "Let me look.", "Let me look.", "The page says A. ", "The page says A. ", "The page says A. "], "\(displayed)")
         assert(AgentLoop.visibleDraft(previous: visible, incoming: "A.", whole: true) == "A.")
-        assert(drafted.text.hasPrefix("The page says A."))
+        assert(!drafted.text.contains("The page says A.") && drafted.text.contains("remains unverified"), "an empty independent verifier cannot confirm the streamed draft: \(drafted.text)")
+        assert(drafting.verifications == 1 && drafted.verification?.verdict == "UNVERIFIED" && drafted.completion?.outcome == "partial" && drafted.completion?.reason == "GOAL_CLAIM_UNVERIFIED")
+
+        // A checker can finish the goal while its real usage exhausts the remaining budget.
+        // An already evidenced claim is reused; an omitted claim verdict cannot turn into success
+        // merely because a separate verifier can no longer be requested.
+        for claimVerdict in ["VERIFIED", "CORRECTED", ""] {
+            let capped = DraftTransport(); capped.checkInputTokens = AgentLoopContract.shared.maxInputTokens
+            let fact = claimVerdict == "CORRECTED" ? "B" : "A"
+            if !claimVerdict.isEmpty {
+                capped.checkClaim = ["verdict": claimVerdict, "evidenceId": "a", "evidenceQuote": "Page a says \(fact). The page is current.", "originalClaim": "The page says A.", "correction": "The page says B."]
+            }
+            let source = AgentLoopTools(definitions: [openURL], instructions: "read", perform: { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Page a says \(fact). The page is current.")) })
+            let budget = PhoneRunBudget()
+            let cappedReply = try await AgentLoop(transport: capped, tools: source, budget: budget, latestUserMessage: draftQuestion, verification: draftVerification).run()
+            assert(budget.exhausted() != nil && budget.used.providerCalls == 3 && capped.work == 2 && capped.checks == 1 && capped.verifications == 0, "no request may follow the check that exhausted the budget")
+            if claimVerdict.isEmpty {
+                assert(!cappedReply.text.contains("The page says A") && cappedReply.verification?.verdict == "UNVERIFIED" && cappedReply.completion?.outcome == "partial" && cappedReply.completion?.reason == "GOAL_CLAIM_UNVERIFIED", "an unjudged claim at the budget boundary is not complete: \(cappedReply.text) \(String(describing: cappedReply.completion))")
+            } else {
+                assert(cappedReply.text.trimmingCharacters(in: .whitespacesAndNewlines) == "The page says \(fact)." && cappedReply.verification?.verdict == claimVerdict && cappedReply.completion?.outcome == "completed", "an evidence-backed claim is still reused without another request: \(cappedReply.text)")
+            }
+        }
         assert(AgentLoop.draftText("Fact. [UNCERTAIN: claim]") == "Fact. " && AgentLoop.draftText("Fact. [uncertain: cla") == "Fact. ")
         assert(AgentLoop.draftText("See [UNCERTAIN: x] in the text, then more.") == "See [UNCERTAIN: x] in the text, then more.", "only a note at the end is the check's note")
         assert(AgentLoop.draftText("No note here.") == "No note here." && AgentLoop.draftText("") == "")

@@ -5,9 +5,8 @@ export const TASK_EVALUATION_POLICY = Object.freeze({
   version: 1, maxCandidates: 200, maxUpdates: 64, maxInvalidUpdates: 3, maxFields: 16,
   primaryCount: 3, alternatives: 5, primaryScore: 75, alternativeScore: 60, evidenceScore: 20,
   checkpoint: { milliseconds: 180000, calls: 20 },
-  // The lead only routes, assigns, evaluates and reports, so members do the
-  // retrieval and get room for it (2026-11-07 review P1-2: 4 rounds / 8 calls
-  // stopped members before they had read their pages).
+  // Optional members retain their existing bounded allowance. A direct lead
+  // uses the normal turn limits; enabling delegation does not grant extra budget.
   member: { initialRounds: 6, increment: 2, maxRounds: 12, calls: 16, roundMilliseconds: 90000, deliveryReserveMs: AGENT_LOOP_CONTRACT.delivery.deadlineMs,
     inputTokens: 120000, leadInputReserve: 60000, minimumInput: 20000, parallel: 3 },
   // Without a count in the user's words the quick target applies (2026-11-07

@@ -1,5 +1,6 @@
 import { completionSummary } from '../../../../shared/agent/completion.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
+import { startGoal, stopGoal, goalReply } from '../../../../shared/agent/goal.js';
 // Chat execution graph — `finalize` node (architecture B2, 2026-10-20).
 // Mechanical move out of chatExecutionRunner.js: the body below is the
 // original node body, unchanged except for one indentation level. The
@@ -38,6 +39,11 @@ export function createFinalizeNode(turn) {
 
     let finalReplyText = parsed.cleanReply;
     let verificationRecord = null;
+    let failedClaimState = null;
+    const publishClaimVerdict = verdict => {
+      const outputMessageId = { VERIFIED: 'output.claimVerified', CORRECTED: 'output.claimCorrected', UNVERIFIED: 'output.claimUnverified' }[verdict];
+      if (outputMessageId) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'claim:verdict', module: 'compute', messageId: 'stage.claimCheck', status: verdict === 'UNVERIFIED' ? 'failed' : 'completed', outputMessageId });
+    };
 
     // The completion check already judged this exact claim against the turn's
     // observations (shared goal check, `claimReview`); only a claim no check
@@ -74,11 +80,17 @@ export function createFinalizeNode(turn) {
         );
       }
 
-      finalReplyText = applyVerificationToReply(parsed.cleanReply, verification, { channelKind });
+      if (verification.verdict === 'UNVERIFIED') {
+        // The standalone verifier follows the same rule as the goal checker:
+        // record the failed claim and withhold unsupported text, without another
+        // model request. The callback updates the host's completion receipt too.
+        graphState.rejectClaimForReply?.();
+        failedClaimState = stopGoal(startGoal(latestUserMessage), 'GOAL_CLAIM_UNVERIFIED');
+        finalReplyText = goalReply(failedClaimState, parsed.cleanReply, config.replyLanguage);
+      } else finalReplyText = applyVerificationToReply(parsed.cleanReply, verification, { channelKind });
       // What became of the sentence the answer flagged as uncertain is part of the run's record. It changed the
       // reply (a correction, or a "could not verify" note) and the task space showed nothing about it.
-      const verdictOutput = { VERIFIED: 'output.claimVerified', CORRECTED: 'output.claimCorrected', UNVERIFIED: 'output.claimUnverified' }[verification.verdict];
-      if (verdictOutput) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'claim:verdict', module: 'compute', messageId: 'stage.claimCheck', status: verification.verdict === 'UNVERIFIED' ? 'failed' : 'completed', outputMessageId: verdictOutput });
+      publishClaimVerdict(verification.verdict);
 
       // Persist CORRECTED verdicts so future turns can recall past mistakes.
       // UNVERIFIED is not stored — it carries no actionable information.
@@ -90,10 +102,19 @@ export function createFinalizeNode(turn) {
         };
       }
     }
+    // The shared delivery boundary may already have withdrawn the entire draft,
+    // including its marker. The check still happened: retain its real outcome in
+    // the execution panel without restoring the text or sending another request.
+    if (!shouldVerify && !parsed.hasMarker && graphState.claimReview) publishClaimVerdict(graphState.claimReview.verdict);
 
     // What a delivery at a limit adds after an answer that was already written (what is missing, how to
     // continue). It comes after the verdict so that the marker was still on the answer's last line above.
     if (typeof graphState.replyNotes === 'string' && graphState.replyNotes.trim()) finalReplyText = [finalReplyText, graphState.replyNotes].filter(part => String(part || '').trim()).join('\n\n');
+    if (failedClaimState) finalReplyText = goalReply(failedClaimState, finalReplyText, config.replyLanguage);
+    // The final persistence boundary runs after claim edits and delivery notes:
+    // neither may restore a candidate the goal check rejected. The shared helper
+    // is pure and idempotent; it never adds a provider request.
+    if (typeof graphState.goalReplyForText === 'function') finalReplyText = graphState.goalReplyForText(finalReplyText);
 
     // Demon viz-spec extraction:
     //   - Runs BEFORE normalization so the `<viz-spec>` trailer never

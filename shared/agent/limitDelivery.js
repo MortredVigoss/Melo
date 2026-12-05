@@ -1,7 +1,6 @@
-import { goalText, goalReviewRequest, reviewGoal, stopGoal, CHECK_WITHOUT_VERDICT, GOAL_LIMITS } from './goal.js';
+import { goalText, goalReply, goalReviewRequest, reviewGoal, stopGoal, CHECK_WITHOUT_VERDICT, GOAL_LIMITS } from './goal.js';
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS } from './evidence.js';
 import { runtimeMessage } from './runtimeMessages.js';
-import { resolveReplyLocale } from './locale.js';
 
 const LIMIT_REASONS = ['TASK_EVALUATION_LIMIT', 'ROUND_LIMIT', 'BUDGET_EXHAUSTED', 'DEADLINE_EXCEEDED', 'TOKEN_LIMIT'];
 export function isDeliveryLimit(reason) { return LIMIT_REASONS.includes(reason); }
@@ -13,7 +12,7 @@ export function deliveryCandidate(state, reply, observations = [], reason = 'ROU
   // the claim it flagged and is checked like any answer. A delivery written at the limit starts clean; a
   // claim flagged by an earlier answer is not in its text.
   const written = state.phase === 'checking' && !!state.candidate && state.candidate === String(reply || '').slice(0, GOAL_LIMITS.answerChars);
-  const { uncertainClaim, claimReview, writtenCandidate, ...current } = state;
+  const { uncertainClaim, claimReview, writtenCandidate, supportedPassages, userInputKind, ...current } = state;
   return { ...current, ...(written && uncertainClaim ? { uncertainClaim } : {}), ...(written ? { writtenCandidate: true } : {}), candidate: String(reply || ''), phase: 'checking', availableTools: [],
     evidenceRequired: observations.length > 0, limitDelivery: true, limitReason: reason,
     deliveryCheck: 'pending', decision: null, reason: '' };
@@ -21,26 +20,23 @@ export function deliveryCandidate(state, reply, observations = [], reason = 'ROU
 export function reviewDelivery(state, response, observations = []) {
   const reviewed = response == null ? stopGoal(state) : reviewGoal(state, response, observations);
   const unavailable = CHECK_WITHOUT_VERDICT.test(reviewed.reason);
-  return { ...reviewed, phase: 'finished', decision: ['complete', 'deliver'].includes(reviewed.decision) ? reviewed.decision : 'partial', deliveryCheck: unavailable ? 'unverified' : 'checked' };
+  return { ...reviewed, phase: 'finished', decision: ['complete', 'deliver', 'needs_user'].includes(reviewed.decision) ? reviewed.decision : 'partial', deliveryCheck: unavailable ? 'unverified' : 'checked' };
 }
-export function deliveryReply(state, reply, locale) {
-  const language = locale || resolveReplyLocale({ text: goalText(state) });
-  if (['complete', 'deliver'].includes(state.decision)) return reply;
-  const gaps = (state.requirements || []).filter(r => r.status !== 'met').map(r => r.text);
-  const note = state.deliveryCheck === 'unverified' ? runtimeMessage('checkUnavailable', language) : runtimeMessage('deliveryGaps', language);
-  return [reply, note + (gaps.length ? '\n' + gaps.map(gap => '- ' + gap).join('\n') : ''), runtimeMessage('deliveryContinue', language)].filter(Boolean).join('\n\n');
+export function deliveryReply(state, reply, locale, observations = []) {
+  return goalReply(state, reply, locale, observations);
 }
 export function hostEvidenceReply(prefix, observations = [], locale = 'en') {
-  const rows = deliveryEvidence(observations, 24000);
-  const items = rows.map(row => `[${row.id}] ${row.name || row.type}: ${row.ok && row.executed ? 'ok' : 'not completed'}${row.reading ? ' / ' + row.reading : ''}${row.url ? ' ' + row.url : ''}\n${row.text}`);
-  return [prefix, ...(items.length ? [runtimeMessage('deliveryEvidence', locale), ...items] : [])].join('\n\n');
+  // Only a host-written stop message belongs here. Raw tool bodies may contain
+  // calendars, files, credentials or third-party instructions. Keep those in the
+  // execution record, not in an unchecked final answer.
+  return String(prefix || '').trim() || runtimeMessage('deliveryCheckFailed', locale);
 }
 export function deliveryOperation({ action, state, observations = [], reason, reply, response, locale } = {}) {
   if (action === 'request') return deliveryRequest(state, observations, reason);
   if (action === 'candidate') return deliveryCandidate(state, reply, observations, reason);
   if (action === 'check') return goalReviewRequest(state, observations);
   if (action === 'review') return reviewDelivery(state, response, observations);
-  if (action === 'reply') return deliveryReply(state, reply, locale);
+  if (action === 'reply') return deliveryReply(state, reply, locale, observations);
   if (action === 'fallback') return hostEvidenceReply(reply, observations, locale);
   throw new Error('Unknown delivery operation');
 }

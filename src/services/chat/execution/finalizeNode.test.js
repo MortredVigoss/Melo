@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GRAPH_END } from '../../../agentGraph.js';
 import { createFinalizeNode } from './finalizeNode.js';
+import { startGoal, goalCandidate, stopGoal, goalReply } from '../../../../shared/agent/goal.js';
 
 function harness(overrides = {}) {
   const events = [];
@@ -82,6 +83,22 @@ test('finalize: completionForReply receives the reply text before normalization'
   assert.deepEqual(out.normalizedReply.completion, { status: 'complete' });
 });
 
+test('finalize: the final goal boundary removes rejected claims restored by notes before persistence and citation extraction', async () => {
+  const draft = 'The court is booked. Rain chance is 5%.';
+  const state = stopGoal(goalCandidate(startGoal('Check the weather and book the court'), { reply: draft, tools: ['open_url'] }));
+  let storedText, calls = 0;
+  const { finalize, events } = harness({ config: { replyLanguage: 'en' }, createReply: async () => { calls++; throw new Error('no additional request'); } });
+  const out = await finalize(base({ reply: goalReply(state, draft, 'en'), replyNotes: draft,
+    goalReplyForText: text => goalReply(state, text, 'en'),
+    completionForReply: text => { storedText = text; return { outcome: 'unverified' }; },
+  }));
+  assert.equal(calls, 0);
+  assert.doesNotMatch(out.normalizedReply.content, /court is booked|5%/);
+  assert.equal(storedText, out.normalizedReply.content);
+  assert.equal(events.at(-1).value.text, out.normalizedReply.content);
+  assert.deepEqual(out.normalizedReply.citations, []);
+});
+
 // 2026-11-10 latency audit L3: the completion check judges the claim an answer
 // flagged as uncertain against the turn's observations; finalize uses that
 // verdict instead of sending one more model request.
@@ -97,11 +114,12 @@ test('finalize: a claim the completion check verified needs no further request a
   assert.equal(out.verificationRecord, null);
 });
 
-test('finalize: a claim the completion check could not verify gets the note without a further request', async () => {
+test('finalize: a claim the completion check could not verify is withheld without a further request', async () => {
   const model = counting();
   const out = await harness({ createReply: model.createReply }).finalize(factual({ claimReview: { claim: '降雨概率 10%', verdict: 'UNVERIFIED', originalClaim: '', correction: '', evidenceId: '' } }));
   assert.equal(model.calls(), 0);
-  assert.match(out.normalizedReply.content, /未能核实/);
+  assert.match(out.normalizedReply.content, /unverified/);
+  assert.doesNotMatch(out.normalizedReply.content, /降雨概率 10%|15 到 19 度/);
 });
 
 // 2026-11-10 review of the merged check: the check reads the turn's observations only.
@@ -119,7 +137,8 @@ test('finalize: a claim the check could not verify still goes to the verifier wh
   // Blank context is no context: the check's verdict stands and nothing more is asked.
   const model = counting();
   const out = await harness({ createReply: model.createReply }).finalize(factual({ claimReview: unverified, memoryContext: '  ', dynamicContext: '', projectContext: undefined }));
-  assert.equal(model.calls(), 0); assert.match(out.normalizedReply.content, /未能核实/);
+  assert.equal(model.calls(), 0); assert.match(out.normalizedReply.content, /unverified/);
+  assert.doesNotMatch(out.normalizedReply.content, /降雨概率 10%/);
   // A verified or corrected verdict is final whatever context exists.
   const settled = counting();
   await harness({ createReply: settled.createReply }).finalize(factual({ memoryContext: '用户笔记', claimReview: { claim: '降雨概率 10%', verdict: 'VERIFIED', originalClaim: '', correction: '', evidenceId: 'job-1:read' } }));
@@ -146,6 +165,35 @@ test('finalize: without a check verdict for this claim the verifier still runs o
   const out = await harness({ createReply: model.createReply }).finalize(factual({ intent: 'chat', claimReview: { claim: '降雨概率 10%', verdict: 'UNVERIFIED', originalClaim: '', correction: '', evidenceId: '' } }));
   assert.equal(model.calls(), 0);
   assert.doesNotMatch(out.normalizedReply.content, /未能核实/);
+});
+
+test('finalize: a failed standalone verifier updates the receipt and cannot restore the draft through notes', async () => {
+  let state = { ...startGoal('Check the rain forecast'), decision: 'complete', phase: 'finished',
+    requirements: [{ text: 'Forecast page read', kind: 'external_fact', status: 'met', evidenceIds: ['read'] }] };
+  let calls = 0, rejections = 0;
+  const h = harness({ config: { replyLanguage: 'en' }, createReply: async () => { calls++; return JSON.stringify({ verdict: 'UNVERIFIED', correction: '', evidenceId: '' }); } });
+  const out = await h.finalize(factual({ replyNotes: 'Rain chance is 10%.',
+    rejectClaimForReply: () => { rejections++; state = stopGoal(state, 'GOAL_CLAIM_UNVERIFIED'); },
+    goalReplyForText: text => goalReply(state, text, 'en'),
+    completionForReply: () => ({ outcome: state.decision, reason: state.reason }),
+  }));
+  assert.equal(calls, 1, 'the existing verifier is the only request');
+  assert.equal(rejections, 1);
+  assert.deepEqual(out.normalizedReply.completion.outcome, 'partial');
+  assert.equal(out.normalizedReply.completion.reason, 'GOAL_CLAIM_UNVERIFIED');
+  assert.equal(state.requirements[0].status, 'met', 'verified work stays in the receipt');
+  assert.equal(state.requirements.at(-1).status, 'missing');
+  assert.doesNotMatch(out.normalizedReply.content, /10%|15 到 19/);
+  assert.match(out.normalizedReply.content, /unverified/);
+});
+
+test('finalize: a withdrawn draft keeps its existing claim verdict event without another model request', async () => {
+  const model = counting();
+  const h = harness({ createReply: model.createReply });
+  const out = await h.finalize(factual({ reply: 'The task is incomplete.', claimReview: { claim: '降雨概率 10%', verdict: 'UNVERIFIED', evidenceId: '' } }));
+  assert.equal(model.calls(), 0);
+  assert.doesNotMatch(out.normalizedReply.content, /10%/);
+  assert.deepEqual(h.events.filter(event => event.value?.id === 'claim:verdict').map(event => [event.value.status, event.value.outputMessageId]), [['failed', 'output.claimUnverified']]);
 });
 
 test('finalize: the verdict on the uncertain sentence is recorded as a stage of the run', async () => {

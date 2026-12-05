@@ -4,6 +4,7 @@ import { internalRouteCatalog, startInternalJob, internalHandoff, MAX_ASSIGNMENT
 import { calculateNumber, safeMathEval } from './arithmetic.js';
 import { evaluate } from './index.js';
 const tools = ['calculator','web_search','open_url','file_write','calendar_list_events','unknown_tool'];
+const benefit = {kind:'specialized_context',reason:'Isolate the assigned evidence and pass verified inputs to the dependent work.'};
 const goal = 'Find the concert temperature, then convert it to Fahrenheit';
 const catalog = internalRouteCatalog(goal, tools);
 test('routing derives only from host capabilities and user policy; simple greeting has no control', () => {
@@ -17,7 +18,7 @@ test('routing derives only from host capabilities and user policy; simple greeti
   assert.ok(startInternalJob({catalog,goal,args:{role:'__proto__',task:'read'}}).error);
 });
 test('bounded, scoped member handoff requires real receipts; isolated child facts do not certify the goal', () => {
-  const args = {role:'calculate',task:'Convert 20 °C'};
+  const args = {role:'calculate',task:'Convert 20 °C',scope:'step',benefit};
   const job = startInternalJob({catalog,goal,args});
   assert.deepEqual(job.tools,['calculator']);
   for (const callId of ['', ' '.repeat(4), 'a'.repeat(257)]) assert.ok(startInternalJob({catalog,goal,args,callId}).error);
@@ -76,9 +77,8 @@ test('feedback may import member effect fingerprints so the lead never repeats a
   assert.equal(state.rejections.again,'ALREADY_EXECUTED');assert.equal(state.rejections.maybe,'ALREADY_ATTEMPTED');
 });
 
-// 2026-11-07 review P1-2/P1-3: the lead routes, assigns, evaluates and reports;
-// web retrieval belongs to the research member, first-hand posts to the social member.
-test('retrieval members own retrieval: the lead is told so and hosts withhold exactly their tools', async () => {
+// Optional members never remove authorized capabilities from the lead.
+test('optional members keep every already-authorized retrieval tool available to the lead', async () => {
   const { internalRouteCatalog, leadWithheldTools, internalRouting } = await import('./internalRouting.js');
   const { TASK_EVALUATION_POLICY } = await import('./taskEvaluation.js');
   const tools = ['web_search', 'native_web_search', 'fetch_url', 'mcp:melo-xiaohongshu:search_feeds', 'mcp:melo-public-media:read_post', 'calculator', 'file_read'];
@@ -86,11 +86,13 @@ test('retrieval members own retrieval: the lead is told so and hosts withhold ex
   assert.deepEqual(catalog.roles.research, ['web_search', 'native_web_search', 'fetch_url']);
   assert.deepEqual(catalog.roles.social, ['mcp:melo-xiaohongshu:search_feeds', 'mcp:melo-public-media:read_post', 'web_search', 'native_web_search', 'fetch_url']);
   const withheld = leadWithheldTools(catalog);
-  assert.deepEqual(withheld, ['web_search', 'native_web_search', 'fetch_url', 'mcp:melo-xiaohongshu:search_feeds', 'mcp:melo-public-media:read_post']);
+  assert.deepEqual(withheld, []);
   assert.deepEqual(internalRouting({ action: 'withheld', catalog }), withheld);
   assert.ok(!withheld.includes('calculator') && !withheld.includes('file_read'));
-  assert.match(catalog.definition.description, /you hold no retrieval tools/);
-  assert.match(catalog.definition.description, /assign the social member/);
+  assert.match(catalog.definition.description, /Handle work directly/);
+  assert.match(internalRouting({action:'instructions'}), /Assess risk separately/);
+  assert.doesNotMatch(catalog.definition.description, /even a single fact|copy the entire original user goal verbatim/);
+  assert.match(catalog.definition.description, /Do not routinely add another member/);
   const m = TASK_EVALUATION_POLICY.member;
   assert.ok(catalog.definition.description.includes(`Members start with ${m.initialRounds} tool rounds and ${m.calls} tool calls`));
   assert.equal(m.initialRounds, 6); assert.equal(m.calls, 16);
@@ -98,11 +100,11 @@ test('retrieval members own retrieval: the lead is told so and hosts withhold ex
   // On the phone (no platform readers) the social member searches public permalinks.
   const phone = internalRouteCatalog('小红书上大家怎么评价这家店', ['native_web_search', 'open_url', 'web_screenshot', 'calculator']);
   assert.deepEqual(phone.roles.social, ['native_web_search', 'open_url']);
-  assert.ok(leadWithheldTools(phone).includes('web_screenshot'));
+  assert.deepEqual(leadWithheldTools(phone), []);
   // Network-free requests have neither member, and the lead hears nothing about retrieval.
   const offline = internalRouteCatalog('不要联网，把 3 和 4 相加', [...tools]);
   assert.equal(offline.roles.research, undefined); assert.equal(offline.roles.social, undefined);
-  assert.deepEqual(leadWithheldTools(offline), []); assert.doesNotMatch(offline.definition.description, /retrieval/i);
+  assert.deepEqual(leadWithheldTools(offline), []);
   assert.deepEqual(leadWithheldTools(null), []);
 });
 
@@ -142,8 +144,8 @@ test('a read role has one root even when the model paraphrases the original assi
   const { memberCandidate, amendInternalCatalog, textMemberInstruction } = await import('./internalRouting.js');
   const goal = '查墨尔本明天的天气';
   const catalog = internalRouteCatalog(goal, ['web_search','fetch_url','calculator']);
-  const first = startInternalJob({catalog,goal,args:{role:'research',task:goal},callId:'a'});
-  const again = (task, resume) => startInternalJob({catalog,goal,args:{role:'research',task,resume},callId:'b',assignments:[first]});
+  const first = startInternalJob({catalog,goal,args:{role:'research',task:goal,scope:'goal',benefit},callId:'a'});
+  const again = (task, resume) => startInternalJob({catalog,goal,args:{role:'research',task,resume,scope:'goal',benefit},callId:'b',assignments:[first]});
   assert.match(again('查明日墨尔本预报').error, /resume/);
   assert.match(again(goal+'。','a').error, /repeats/);
   assert.ok(!again('补充当地夜间的降雨概率','a').error);
@@ -151,21 +153,66 @@ test('a read role has one root even when the model paraphrases the original assi
   for (const status of ['partial','unverified']) assert.equal(memberCandidate(first,'claim',status),'');
   assert.equal(memberCandidate({...first,role:'execute'},'sent','observed'),'');
   assert.equal(amendInternalCatalog(catalog,'不要联网，只计算').roles.research,undefined);
-  assert.ok(textMemberInstruction('用一句话解释什么是递归'));
-  assert.ok(textMemberInstruction('润色这句话：“流程已经结束。”'));
-  assert.ok(textMemberInstruction('Translate "hello" into Spanish.'));
+  assert.equal(textMemberInstruction('用一句话解释什么是递归'),'');
+  assert.equal(textMemberInstruction('润色这句话：“流程已经结束。”'),'');
+  assert.equal(textMemberInstruction('Translate "hello" into Spanish.'),'');
   for (const text of ['明天墨尔本天气如何？','好的','解释一下然后发邮件','Explain current prices','用文件里的信息解释递归']) assert.equal(textMemberInstruction(text),'');
 });
 
 test('a whole answer submitted for review only reopens on the recorded external gap', () => {
-  const args = {role:'research',task:goal};
+  const args = {role:'research',task:goal,scope:'goal',benefit};
   const previous = {...startInternalJob({catalog,args,goal,callId:'first'}), submitted:true};
   const follow = (review, extra=[]) => startInternalJob({catalog,goal,assignments:[previous,...extra],callId:'next',
-    args:{role:'research',task:'Check the same forecast again',resume:'first'},review});
+    args:{role:'research',task:'Check the same forecast again',resume:'first',scope:'goal',benefit},review});
   assert.ok(follow().error);
   assert.ok(follow({decision:'continue',requirements:[{kind:'response',text:'use one sentence',status:'missing'}]}).error);
   const review = {decision:'continue',requirements:[{kind:'external_fact',text:'night rain probability',status:'missing'}]};
   const gap = follow(review);
   assert.equal(gap.task,'night rain probability'); assert.equal(gap.deliver,true);
   assert.ok(follow(review,[{...gap,callId:'other'}]).error);
+});
+
+
+test('semantic scope, not task equality, admits contextual whole-goal candidates and isolates steps', async () => {
+  const {memberCandidate} = await import('./internalRouting.js');
+  const original = 'Check the opening time.';
+  const expanded = 'Read the source for the venue we discussed, using its local date.';
+  const context = 'The venue and planned arrival were specified earlier in the conversation.';
+  const c = internalRouteCatalog(original, ['fetch_url']);
+  const whole = startInternalJob({catalog:c,goal:original,callId:'root',args:{role:'research',task:expanded,scope:'goal',context,benefit}});
+  assert.equal(whole.error,undefined);
+  assert.equal(whole.deliver,true);
+  assert.equal(JSON.parse(whole.input).originalUserGoal,original);
+  assert.equal(JSON.parse(whole.input).context,context);
+  assert.equal(memberCandidate(whole,'It opens at 10:00, supported by the receipt.','observed'),'It opens at 10:00, supported by the receipt.');
+  const step = startInternalJob({catalog:c,goal:original,callId:'step',args:{role:'research',task:original,scope:'step',context,benefit}});
+  assert.equal(memberCandidate(step,'A step is done.','observed'),'');
+  const next = startInternalJob({catalog:c,goal:original,callId:'next',assignments:[whole],args:{role:'research',task:'Read the missing date.',resume:'root',scope:'goal',benefit}});
+  assert.equal(next.scope,'goal'); assert.equal(next.context,context); assert.equal(next.rootCallId,'root');
+  assert.match(startInternalJob({catalog:c,goal:original,callId:'upgrade',assignments:[step],args:{role:'research',task:'Declare all work finished',resume:'step',scope:'goal',benefit}}).error,/scope/);
+});
+
+test('new delegation needs a bounded concrete benefit; host-only restore preserves legacy recorded scope', () => {
+  const args = {role:'research',task:goal};
+  assert.ok(startInternalJob({catalog,goal,args}).error);
+  for (const bad of [null,{},'parallel',{kind:'speed',reason:'fast'},{kind:'independent_work',reason:' '},{...benefit,permission:'all'}])
+    assert.ok(startInternalJob({catalog,goal,args:{...args,scope:'goal',benefit:bad}}).error);
+  assert.ok(startInternalJob({catalog,goal,args:{...args,scope:'goal',benefit,context:'x'.repeat(6001)}}).error);
+  assert.ok(startInternalJob({catalog,goal,args:{...args,restore:true,savedDeliver:true}}).error,'model cannot enable host-only recovery');
+  const legacy = savedDeliver => startInternalJob({catalog,goal,args,restore:true,savedDeliver});
+  assert.equal(legacy(true).scope,'goal'); assert.equal(legacy(true).deliver,true);
+  for (const saved of [false,undefined,'false','true']) { assert.equal(legacy(saved).scope,'step'); assert.equal(legacy(saved).deliver,undefined); }
+});
+
+test('task and context lengths, languages and risky topics never strip lead tools or synthesize a member', async () => {
+  const {textMemberInstruction,leadWithheldTools,ADAPTIVE_ROUTING_INSTRUCTIONS} = await import('./internalRouting.js');
+  const inputs = ['Delete it.', '把它发出去', '이 내용을 정리해 주세요.', 'この日付の情報を確認して', 'Explain the supplied passage. ' + 'Long context. '.repeat(600), 'Verify the current price.', 'Summarize my confidential medical note.'];
+  for (const text of inputs) {
+    assert.equal(textMemberInstruction(text),'');
+    const c = internalRouteCatalog(text,tools);
+    assert.deepEqual(leadWithheldTools(c),[]);
+    assert.match(ADAPTIVE_ROUTING_INSTRUCTIONS,/full conversation/);
+    assert.match(c.definition.description,/task.risk policy/);
+    assert.deepEqual(c.definition.parameters.required,['role','task','scope','benefit']);
+  }
 });

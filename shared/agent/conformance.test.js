@@ -135,3 +135,30 @@ test('host deadline extensions replay identically without reviving closed turns'
  assert.equal(evaluate({...request,state:closed}).error.code,'TURN_CLOSED');
  assert.equal(evaluate({...request,event:{...request.event,deadline:Infinity}}).error.code,'INVALID_DEADLINE');
 });
+
+test('adaptive whole-goal context and failed-delivery output agree across source and portable engines', () => {
+  const both = input => {
+    const result = evaluate({version:1,...input});
+    assert.deepEqual(bundled({version:1,...input}), result);
+    assert.equal(result.ok,true,JSON.stringify(result));
+    return result.value;
+  };
+  const goal = 'Check the time for the event we discussed.';
+  const catalog = both({op:'internalRouting',action:'catalog',goal,tools:['fetch_url']});
+  assert.deepEqual(both({op:'internalRouting',action:'withheld',catalog}),[]);
+  const job = both({op:'internalRouting',action:'start',catalog,goal,callId:'contextual',args:{
+    role:'research',task:'Read the event schedule for the resolved local date.',scope:'goal',context:'Earlier context identifies the venue and date.',
+    benefit:{kind:'specialized_context',reason:'The assigned reader owns the event document while the lead preserves the broader conversation.'}
+  }});
+  assert.equal(job.deliver,true);
+  assert.equal(both({op:'internalRouting',action:'candidate',job,answer:'Starts at 17:00.','status':'observed'}),'Starts at 17:00.');
+  let state = both({op:'goal',action:'start',goal});
+  const observations = [{id:'previous-date',type:'source',name:'fetch_url',ok:true,executed:true,reading:'extracted',url:'https://example.org/schedule',text:'Previous date: starts at 17:00. The requested date is not listed.'}];
+  state = both({op:'goal',action:'candidate',state,candidate:{reply:'It starts at 17:00 on the requested date.',tools:['fetch_url'],research:true},observations});
+  state.corrections=2;
+  state = both({op:'goal',action:'review',state,observations,response:JSON.stringify({decision:'continue',reasonType:'lookup_missing',nextStep:'Read the schedule for the requested date.',requirements:[{kind:'external_fact',text:'Requested date schedule',status:'missing',evidenceIds:[]}]})});
+  assert.equal(state.reason,'GOAL_CORRECTION_LIMIT');
+  const reply = both({op:'goal',action:'reply',state,observations,reply:state.candidate,locale:'en'});
+  assert.doesNotMatch(reply,/17:00/);
+  assert.match(reply,/Requested date schedule/);
+});

@@ -1,3 +1,4 @@
+const routeOptions = (scope = 'step') => ({ scope, context: null, benefit: { kind: 'specialized_context', reason: 'Keep this bounded specialist assignment separate from the remaining lead work.' } });
 import {mkdtempSync,rmSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
 // One parent test owns the fixture home: its t.after runs when every subtest has ended. A root-level after()
 // next to top-level `await test()` runs when the first test ends and handed the later ones the user's data
@@ -31,7 +32,7 @@ for(const mode of ['memberPages','leadThenMember'])await t.test('turn effects th
   if(o.systemPrompt.includes('You are the internal execute specialist')){member++;memberInputs.push(JSON.stringify(o.messages));if(member<=2)return call(id,{target:'next'},'click-'+member);return 'Paging finished.';}
   lead++;
   if(mode==='leadThenMember'&&lead===1)return call(id,{target:'next'},'lead-click');
-  if(lead===1||mode==='leadThenMember'&&lead===2)return call('route_task',{role:'execute',task:'Open the next page of the listing twice and report.'},'route1');
+  if(lead===1||mode==='leadThenMember'&&lead===2)return call('route_task',{...routeOptions(), role: 'execute', task:'Open the next page of the listing twice and report.'},'route1');
   return 'Done.';
  }}});
  assert.ok(member>=2,'the member ran at least two rounds');

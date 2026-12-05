@@ -20,7 +20,7 @@ test('delivery keeps early and recent evidence, URLs and read states in both ans
  const task=deliveryCandidate(goal,'已查到 Harbour Halloween Walk；开放时间未核实。',rows);
  assert.equal(JSON.parse(goalReviewRequest(task,rows).messages[0].content).observations.length,rows.length);
  const checked=reviewDelivery(task,partial,rows);assert.equal(checked.decision,'partial');
- const reply=deliveryReply(checked,task.candidate,'zh');assert.match(reply,/Harbour Halloween Walk/);assert.match(reply,/开放时间/);assert.match(reply,/继续/);
+ const reply=deliveryReply(checked,task.candidate,'zh',rows);assert.doesNotMatch(reply,/Harbour Halloween Walk/);assert.match(reply,/开放时间/);assert.match(reply,/继续/);
  const receipt=completionResult({goal:goal.original,reply,observations:rows,task:checked,terminalReason:'LIMIT_DELIVERED',locale:'zh'});
  assert.equal(receipt.outcome,'partial');assert.equal(receipt.reason,'LIMIT_DELIVERED');assert.match(receipt.summary,/部分完成.*轮数上限/);
 });
@@ -33,19 +33,19 @@ test('delivery completion requires checked evidence; unavailable or invented evi
  const checked=reviewDelivery(task,JSON.stringify({decision:'complete',reasonType:'fulfilled',requirements:[{text:'已确认的活动',status:'met',evidenceIds:['activities']}]}),observations);
  assert.equal(completionResult({reply:'Answer',observations,task:checked,terminalReason:'LIMIT_DELIVERED'}).outcome,'completed');
 });
-test('cancel and hard deadline invoke zero providers and retain host tool results',async()=>{
+test('cancel and hard deadline invoke zero providers and keep private tool results out of the reply',async()=>{
  for(const cancelled of [true,false]) {
   let now=0,calls=0;const budget=reserveDelivery(createRunBudget({now:()=>now}));
   const controller=new AbortController();if(cancelled)controller.abort();else now=budget.deadlineAt;
   const result=await runLimitDelivery({task:goal,observations,reason:'DEADLINE_EXCEEDED',fallback:'停止',budget,signal:controller.signal,locale:'zh',createReply:async()=>{calls++;return 'must not run';}});
-  assert.equal(calls,0);assert.match(result.reply,/Harbour Halloween Walk/);assert.match(result.reply,/calendar/);
+  assert.equal(calls,0);assert.equal(result.reply,'停止');assert.doesNotMatch(result.reply,/Harbour Halloween Walk|calendar|Concert/);
  }
 });
-test('delivery and check expose no ordinary or hosted tools, and checker failure keeps the answer',async()=>{
+test('delivery and check expose no ordinary or hosted tools, and checker failure withholds the answer',async()=>{
  const seen=[];const result=await runLimitDelivery({task:goal,observations,reason:'ROUND_LIMIT',fallback:'停止',budget:reserveDelivery(createRunBudget()),locale:'zh',options:{tools:[{name:'write'}],nativeImageGenerationEnabled:true},createReply:async options=>{seen.push(options);if(seen.length===1)return '已确认 Harbour Halloween Walk，开放时间待查。';throw new Error('checker unavailable');}});
  assert.equal(seen.length,2);assert.deepEqual(seen.map(r=>r.tools),[[],[]]);assert.ok(seen.every(r=>!r.nativeWebSearchEnabled&&!r.nativeImageGenerationEnabled));assert.equal(seen[0].maxTokens,8192);
- assert.equal(result.terminalReason,'LIMIT_DELIVERED');assert.match(result.reply,/Harbour Halloween Walk/);assert.equal(result.task.deliveryCheck,'unverified');
- assert.match(hostEvidenceReply('停止',observations,'zh'),/https:\/\/fixture.invalid\/events/);
+ assert.equal(result.terminalReason,'LIMIT_DELIVERED');assert.doesNotMatch(result.reply,/Harbour Halloween Walk/);assert.match(result.reply,/未能完成结果核对/);assert.equal(result.task.deliveryCheck,'unverified');
+ assert.equal(hostEvidenceReply('停止',observations,'zh'),'停止');
 });
 test('delivery evidence gives verified reads the body budget, keeps the ledger and dedupes repeated URLs', async () => {
   const { deliveryEvidence } = await import('./evidence.js');
@@ -81,4 +81,48 @@ test('a hard timeout during delivery remains a deadline stop and never requests 
  const result=await runLimitDelivery({task:goal,observations,reason:'BUDGET_EXHAUSTED',fallback:'Continue later.',budget:reserveDelivery(createRunBudget()),signal:controller.signal,options:{},locale:'en',
   createReply:async()=>{calls++;controller.abort(new DOMException('hard deadline','TimeoutError'));throw controller.signal.reason;}});
  assert.equal(calls,1);assert.equal(result.terminalReason,'DEADLINE_EXCEEDED');assert.match(result.reply,/Continue later/);
+});
+
+test('a pending answer cannot escape an unavailable check through answer/notes or a hard deadline', async () => {
+ const unsafe = 'The court is booked and Monday rain chance is 5%.';
+ for (const deadline of [false, true]) {
+  let now = 0, calls = 0;
+  const budget = reserveDelivery(createRunBudget({ now: () => now }));
+  if (deadline) now = budget.deadlineAt;
+  const result = await runLimitDelivery({ task: goal, observations, reason: 'ROUND_LIMIT', fallback: 'Run stopped.', candidate: unsafe,
+   budget, locale: 'en', createReply: async () => { calls++; throw new Error('checker unavailable'); } });
+  assert.equal(calls, deadline ? 0 : 1, 'no delivery rewrite and no extra check');
+  assert.equal(result.answer, result.reply);
+  assert.equal(result.notes, '');
+  assert.doesNotMatch(JSON.stringify({ reply: result.reply, answer: result.answer, notes: result.notes }), /court is booked|5%|Example Arena/);
+  assert.match(result.reply, /could not be checked/);
+ }
+});
+
+test('a limit answer preserves a supported public passage and excludes unchecked private data', async () => {
+ const fact = observations[2].text;
+ const unsafe = 'All bookings are confirmed.';
+ const privateRows = [...observations, { id: 'private', type: 'tool', name: 'calendar_list_events', ok: true, executed: true, output: 'Private access code: 938201.' }];
+ const check = JSON.stringify({ decision: 'partial', reasonType: 'unavailable', reason: 'Booking not verified.', requirements: [
+  { text: 'Activity details', kind: 'external_fact', status: 'met', evidenceIds: ['activities'] },
+  { text: 'Booking', kind: 'external_effect', status: 'missing', evidenceIds: [] },
+ ], supportedPassages: [{ text: fact, evidenceId: 'activities', evidenceQuote: fact }] });
+ let calls = 0;
+ const result = await runLimitDelivery({ task: goal, observations: privateRows, reason: 'ROUND_LIMIT', fallback: 'Run stopped.',
+  budget: reserveDelivery(createRunBudget()), locale: 'en', createReply: async () => ++calls === 1 ? `${fact}\n\n${unsafe}` : check });
+ assert.equal(calls, 2);
+ assert.ok(result.reply.includes(fact));
+ assert.doesNotMatch(result.reply, /All bookings are confirmed|938201/);
+ assert.match(result.reply, /Booking/);
+});
+
+test('an interrupted delivery discards the unchecked generated candidate and retains the host stop message', async () => {
+ const controller = new AbortController(); let calls = 0;
+ const result = await runLimitDelivery({ task: goal, observations, reason: 'ROUND_LIMIT', fallback: 'Stopped by the user.',
+  signal: controller.signal, budget: reserveDelivery(createRunBudget()), locale: 'en', createReply: async () => {
+   calls++; controller.abort(); return 'I sent the message successfully.';
+  } });
+ assert.equal(calls, 1);
+ assert.equal(result.reply, 'Stopped by the user.');
+ assert.equal(result.terminalReason, 'CANCELLED');
 });

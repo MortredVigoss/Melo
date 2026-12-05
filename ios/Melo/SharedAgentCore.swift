@@ -79,8 +79,12 @@ final class PhoneGoalState {
         if ["candidate", "review"].contains(action) { state = next }
         return next
     }
-    func deliveryText(_ reply: String, locale: String) throws -> String {
-        guard let value = SharedLoopPolicy.value("delivery", ["action": "reply", "state": state, "reply": reply, "locale": locale]) as? String else { throw SharedAgentCoreError.invalidReply }
+    func deliveryText(_ reply: String, locale: String, observations: [[String: Any]] = []) throws -> String {
+        guard let value = SharedLoopPolicy.value("delivery", ["action": "reply", "state": state, "reply": reply, "locale": locale, "observations": observations]) as? String else { throw SharedAgentCoreError.invalidReply }
+        return value
+    }
+    func safeReply(_ reply: String, locale: String, observations: [[String: Any]]) throws -> String {
+        guard let value = SharedLoopPolicy.value("goal", ["action": "reply", "state": state, "reply": reply, "locale": locale, "observations": observations]) as? String else { throw SharedAgentCoreError.invalidReply }
         return value
     }
     @discardableResult func update(_ action: String, _ fields: [String: Any] = [:]) throws -> [String: Any] {

@@ -118,7 +118,7 @@ class ChatPhoneUseFlowTest {
 
     @Test fun internalCalculationIsIsolatedAndReturnsToSelectedPersona() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(call("route_task","route",buildJsonObject { put("role","calculate"); put("task","Convert 20 Celsius to Fahrenheit") }))
+            server.enqueue(call("route_task","route",buildJsonObject { put("role","calculate"); put("task","Convert 20 Celsius to Fahrenheit"); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) }))
             server.enqueue(call("calendar_list_events","denied",buildJsonObject {}))
             server.enqueue(call("calculator","actual",buildJsonObject { put("action","convert"); put("value",20); put("from","celsius"); put("to","fahrenheit") }))
             fun text(answer: String) = MockResponse().setBody(buildJsonObject {
@@ -305,10 +305,9 @@ class ChatPhoneUseFlowTest {
             val followup = MeloJson.parseToJsonElement(requests.last().body.readUtf8()).jsonObject
             assertEquals(first["tools"], followup["tools"])
             val catalog = followup["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
-            // With a search backend configured the lead routes: since 2026-11-07 it holds route_task and no retrieval
-            // tool of its own. This test was written before that rule and listed web_search and fetch_url here.
+            // A configured search backend remains available to the lead alongside optional delegation.
             assertTrue(catalog.toString(), catalog.containsAll(listOf("route_task", "todo_list", "calendar_list_events") + PhoneTools.names))
-            assertFalse("web_search" in catalog); assertFalse("fetch_url" in catalog)
+            assertTrue("web_search" in catalog); assertTrue("fetch_url" in catalog)
             assertEquals(listOf("system", "user", "assistant", "user"), followup["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
             assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id }); assertEquals(3, server.requestCount)
             val trace = java.io.File(app.filesDir, "traces").listFiles()!!.filter { it.name !in previousTraceIds }.single { directory ->

@@ -7,12 +7,12 @@ import { requestTimeoutMs, budgetExhausted } from './runBudget.js';
 // provider used by its working loop; usage and cancellation remain Host-owned.
 //
 // `candidate` is an answer that was already written and was waiting for its check when the
-// allowance ended. It is the delivery: checked if the check can still run, delivered as written
-// either way. Asking the model to write the answer again from the tool results discarded it and,
+// allowance ended. It is checked if the check can still run, and only a supported answer is delivered
+// as written. Asking the model to write the answer again from the tool results discarded it and,
 // for an answer that had used no tools, produced an empty three-part form (2026-11-10 audit).
 //
-// For such an answer the result also carries `answer` (the text exactly as written) and `notes` (what
-// the delivery adds after it) apart. The caller's own last step still has to treat the answer like any
+// For such an answer the result also carries `answer` (the safe delivery text) and empty `notes`.
+// The caller's own last step still has to treat a supported answer like any
 // other: the lead applies the verdict on a claim the answer flagged as uncertain and removes the marker
 // from its last line. Joined here, the notes would leave that marker in the middle of the text, and
 // removing it here dropped the verdict: a claim the check had corrected was delivered uncorrected
@@ -20,9 +20,10 @@ import { requestTimeoutMs, budgetExhausted } from './runBudget.js';
 export async function runLimitDelivery({ task, observations, reason, fallback, candidate: pending = '', createReply, options, budget, signal, locale }) {
   let candidate = '', checkedTask = task;
   const written = String(pending || '').trim() ? String(pending) : '';
-  const delivered = state => written
-    ? { reply: deliveryReply(state, written, locale), answer: written, notes: deliveryReply(state, '', locale) }
-    : { reply: deliveryReply(state, candidate, locale) };
+  const delivered = state => {
+    const reply = deliveryReply(state, written || candidate, locale, observations);
+    return written ? { reply, answer: reply, notes: '' } : { reply };
+  };
   const parser = createFunctionCallingSession(options || {}, []);
   // The request carries no tools, but it must still travel on the connection's
   // own protocol. An empty tool list without a protocol is read by the provider
@@ -35,7 +36,7 @@ export async function runLimitDelivery({ task, observations, reason, fallback, c
       const unchecked = reviewDelivery(deliveryCandidate(task, written, observations, reason), null, observations);
       return { ...delivered(unchecked), task: unchecked, terminalReason: 'LIMIT_DELIVERED' };
     }
-    return { reply: hostEvidenceReply(candidate || fallback, observations, locale), task: checkedTask,
+    return { reply: hostEvidenceReply(fallback, observations, locale), task: checkedTask,
       terminalReason: signal?.aborted ? (signal.reason?.name === 'TimeoutError' ? 'DEADLINE_EXCEEDED' : 'CANCELLED') : reason };
   };
   if (signal?.aborted || !budget?.delivery || budgetExhausted(budget, undefined, { phase: 'delivery' })) return stopped();

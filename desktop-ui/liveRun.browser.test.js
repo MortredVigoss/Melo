@@ -10,8 +10,8 @@ import {launchTestChrome} from '../src/testSupport/testChrome.js';
 import {createServer} from 'node:http';
 
 // While a reply runs: the steps show in the chat, Agent/model stay changeable, and
-// text typed into the composer is a supplement. A plain one-step reply has no next
-// model call, so the supplement comes back and is sent as the next message.
+// text typed into the composer is a supplement. A supplement arriving while a
+// response is in flight invalidates that proposal and stays in the same turn.
 test('a running reply shows its steps, keeps controls usable and takes a supplement', {timeout:120000}, async t=>{
  const home=await mkdtemp(join(tmpdir(),'melo-live-run-'));let browser;
  const proof='.tmp/live-run-20261017/screenshots';await mkdir(proof,{recursive:true});
@@ -22,17 +22,26 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
  // Hold the actual model response until the browser submits its supplement.
  // A slow CI browser must not race against a fixed streaming duration.
  const model=createServer(async(req,res)=>{let raw='';for await(const chunk of req)raw+=chunk;const body=raw?JSON.parse(raw):{};
-  requests.push({path:req.url,body:JSON.stringify(body),toolResults:(body.input||[]).filter(item=>item.type==='function_call_output').length});
+  const outputs=(body.input||[]).filter(item=>item.type==='function_call_output');
+  requests.push({path:req.url,body:JSON.stringify(body),toolResults:outputs.length,outputs});
+  const historyArguments=query=>{
+   const definition=(body.tools||[]).find(tool=>tool.name==='search_history');
+   assert.ok(definition,'the fixture may only request a currently offered history tool');
+   return Object.fromEntries(Object.keys(definition.parameters.properties).map(key=>[key,key==='query'?query:null]));
+  };
   res.setHeader('content-type','text/event-stream');
   const pieces=['床前','明月','光，','疑是','地上','霜。'];
   if(raw.includes("You are Melo's task completion checker")){
    assert.equal(body.tools,undefined,'delivery checks cannot execute tools');
-   const report=JSON.stringify({decision:'partial',reasonType:'unavailable',reason:'Fixture history is empty',nextStep:'',requirements:[{text:'找出以前的五言诗',status:'unavailable',evidenceIds:[]}]});
+   const report=JSON.stringify({decision:'partial',reasonType:'unavailable',reason:'This fixture does not verify a complete historical poem.',nextStep:'',requirements:[{text:'找出以前的五言诗',status:'unavailable',evidenceIds:[]}]});
    res.end(`data: ${JSON.stringify({type:'response.completed',response:{id:'fixture-check',model:'fixture-model',status:'completed',output:[{type:'message',role:'assistant',id:'check',status:'completed',content:[{type:'output_text',text:report,annotations:[]}]}]}})}\n\n`);
   } else if(req.url.endsWith('/responses')&&raw.includes('查一下以前的诗')&&raw.includes('search_history')&&!(body.input||[]).some(item=>item.type==='function_call_output')){
-   // Step 1 of a two-step turn: a slow tool call, so the browser can add a supplement mid-turn.
+   // Hold a proposed call while the browser submits a supplement. The host must
+   // reject this superseded proposal before the actual history tool executes.
    await toolGate;
-   res.end(`data: ${JSON.stringify({type:'response.completed',response:{id:'fixture-tool',model:'fixture-model',status:'completed',output:[{type:'function_call',id:'item-poems',call_id:'call_poems',name:'search_history',arguments:JSON.stringify({query:'诗'}),status:'completed'}]}})}\n\n`);
+   res.end(`data: ${JSON.stringify({type:'response.completed',response:{id:'fixture-tool',model:'fixture-model',status:'completed',output:[{type:'function_call',id:'item-poems',call_id:'call_poems',name:'search_history',arguments:JSON.stringify(historyArguments('诗')),status:'completed'}]}})}\n\n`);
+  } else if(req.url.endsWith('/responses')&&raw.includes('查一下以前的诗')&&outputs.some(item=>item.call_id==='call_poems'&&item.output.includes('REQUEST_CHANGED'))&&!outputs.some(item=>item.call_id==='call_poems_replanned')){
+   res.end(`data: ${JSON.stringify({type:'response.completed',response:{id:'fixture-replanned',model:'fixture-model',status:'completed',output:[{type:'function_call',id:'item-poems-replanned',call_id:'call_poems_replanned',name:'search_history',arguments:JSON.stringify(historyArguments('五言诗')),status:'completed'}]}})}\n\n`);
   } else if(req.url.endsWith('/responses')){
    for(const delta of pieces){res.write(`data: ${JSON.stringify({type:'response.output_text.delta',delta})}\n\n`);if(!heldReply){heldReply=true;await replyGate;}}
    res.end(`data: ${JSON.stringify({type:'response.completed',response:{id:'fixture',model:'fixture-model',status:'completed',output:[{type:'message',role:'assistant',id:'m',status:'completed',content:[{type:'output_text',text:pieces.join(''),annotations:[]}]}]}})}\n\n`);
@@ -76,30 +85,40 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
  assert.equal(await composer.inputValue(),'','the composer is cleared after a supplement');
  releaseReply();
  await page.screenshot({path:join(proof,'supplement-sent.png')});
- // The reply had no further step, so the supplement is sent as the next message.
+ // Even a plain draft must incorporate the amendment before it is delivered.
  const boot=async()=>(await fetch(base+'/api/bootstrap')).json();
- let chat;for(let i=0;i<200;i++){chat=(await boot()).activeChat;assert.equal(chat?.id,chatId);if((chat?.messages||[]).length>=4)break;await sleep(100);}
- assert.deepEqual(chat.messages.map(m=>m.role),['user','assistant','user','assistant']);
- assert.equal(chat.messages[2].content,'改成五言');
+ let chat;for(let i=0;i<200;i++){chat=(await boot()).activeChat;assert.equal(chat?.id,chatId);if((chat?.messages||[]).length>=2)break;await sleep(100);}
+ assert.deepEqual(chat.messages.map(m=>m.role),['user','assistant'],'the amended draft is delivered in its original turn');
+ assert.equal(chat.messages[0].content,'不要使用工具，写一首关于月亮的诗\n\n补充：改成五言');
+ assert.equal(chat.messages[1].content,'床前明月光，疑是地上霜。');
  assert.ok(mainRequests().length>before,'the supplement reached the model');
  assert.ok(mainRequests().at(-1).body.includes('改成五言'));
  await page.locator('[data-action=stop-send]').waitFor({state:'detached',timeout:15000});
- // Two-step turn: a supplement typed during the tool step reaches the next model request
- // in the same turn and is saved with the question.
+ // During a proposed tool step the supplement also stays in the same turn. A
+ // new proposal must run before the model receives a real history result.
  await composer.fill('查一下以前的诗');await composer.press('Enter');
  await page.locator('[data-action=stop-send]').waitFor();
  await composer.fill('只要五言');await composer.press('Enter');
  await page.locator('.run-steps-note').filter({hasText:'只要五言'}).waitFor({timeout:5000});
  releaseTool();
- for(let i=0;i<200;i++){chat=(await boot()).activeChat;if((chat?.messages||[]).length>=6)break;await sleep(100);}
- assert.deepEqual(chat.messages.map(m=>m.role),['user','assistant','user','assistant','user','assistant'],'used in the same turn, not sent as another message');
- assert.equal(chat.messages[4].content,'查一下以前的诗\n\n补充：只要五言');
+ for(let i=0;i<200;i++){chat=(await boot()).activeChat;if((chat?.messages||[]).length>=4)break;await sleep(100);}
+ assert.deepEqual(chat.messages.map(m=>m.role),['user','assistant','user','assistant'],'used in the same turn, not sent as another message');
+ assert.equal(chat.messages[2].content,'查一下以前的诗\n\n补充：只要五言');
  const turn=requests.filter(r=>r.body.includes('查一下以前的诗'));
- assert.equal(turn.length,3,'tool step, follow-up request and tool-free delivery check');
+ assert.equal(turn.length,4,'superseded proposal, replan, actual tool result and tool-free delivery check');
  assert.equal(turn[0].body.includes('只要五言'),false);assert.equal(turn[0].toolResults,0);
- assert.ok(turn[1].body.includes('只要五言')&&turn[1].toolResults===1,'the follow-up request carries the tool result and the supplement');
- assert.ok(turn[2].body.includes("You are Melo's task completion checker")&&turn[2].body.includes('只要五言'),'the delivery check retains the supplement');
- assert.equal(JSON.parse(turn[2].body).tools,undefined);
+ assert.ok(turn[1].body.includes('只要五言')&&turn[1].toolResults===1,'the replan carries the superseded proposal receipt and supplement');
+ const superseded=JSON.parse(turn[1].outputs[0].output);
+ assert.equal(superseded.ok,false);assert.match(turn[1].outputs[0].output,/REQUEST_CHANGED/);
+ const executedRecords=chat.messages[3].toolResults||[];
+ assert.equal(executedRecords.some(row=>row.toolCallId==='call_poems'),false,'the obsolete proposal has no actual tool execution');
+ assert.equal(turn[2].toolResults,2);
+ const executed=turn[2].outputs.find(item=>item.call_id==='call_poems_replanned');
+ assert.ok(executed,'the new proposal has a real tool receipt');
+ assert.equal(JSON.parse(executed.output).ok,true,'the requested history lookup actually runs: '+executed.output);
+ assert.equal(executedRecords.filter(row=>row.toolCallId==='call_poems_replanned'&&row.ok).length,1,'only the new lookup is recorded as executed');
+ assert.ok(turn[3].body.includes("You are Melo's task completion checker")&&turn[3].body.includes('只要五言'),'the delivery check retains the supplement');
+ assert.equal(JSON.parse(turn[3].body).tools,undefined);
  await page.locator('[data-action=stop-send]').waitFor({state:'detached',timeout:15000});
  assert.deepEqual(errors,[]);
 });

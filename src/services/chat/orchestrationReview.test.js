@@ -1,3 +1,4 @@
+const routeOptions = (scope = 'step') => ({ scope, context: null, benefit: { kind: 'specialized_context', reason: 'Keep this bounded specialist assignment separate from the remaining lead work.' } });
 import {mkdtempSync,rmSync} from 'node:fs';import {test} from 'node:test';import assert from 'node:assert/strict';import {tmpdir} from 'node:os';import {join} from 'node:path';import {pathToFileURL} from 'node:url';
 
 await test('orchestration regressions stay inside their fixture home', async t => {
@@ -32,8 +33,8 @@ for(const mode of ['duplicate','lostReceipt','mainThenMember','legacySmartFixed'
   if(isMember){member++;if(mode==='unverifiedReport')return 'Record created, but I have no receipt.';if(mode==='lostReceipt'&&member===2)throw new Error('Simulated disconnect after write');return member%2===1?call(id,{value:'same'},'write'):'Record created.';}
   lead++;
   if(mode==='mainThenMember'&&lead===1)return call(id,{value:'same'},'lead-write');
-  if(lead===1 || ['legacySmartFixed','mainThenMember'].includes(mode)&&lead===2)return call('route_task',{role:'execute',task:'Create the single requested fixture record.'},'route1');
-  if(mode==='duplicate'&&lead===2){evidence='job-2:write';return call('route_task',{role:'execute',task:'Finish and verify the requested record.'},'route2');}
+  if(lead===1 || ['legacySmartFixed','mainThenMember'].includes(mode)&&lead===2)return call('route_task',{...routeOptions(), role: 'execute', task:'Create the single requested fixture record.'},'route1');
+  if(mode==='duplicate'&&lead===2){evidence='job-2:write';return call('route_task',{...routeOptions(), role: 'execute', task:'Finish and verify the requested record.'},'route2');}
   if(mode==='lostReceipt'&&lead===2){evidence='retry-write';return call(id,{value:'same'},'retry-write');}
   return 'The requested record is created.';
  }}});

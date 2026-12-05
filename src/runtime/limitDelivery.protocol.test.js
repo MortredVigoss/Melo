@@ -64,7 +64,7 @@ const connections = {
   'chat-completions with text tool calls': { apiProtocol: 'chat-completions', toolCalling: 'legacy', endpoint: 'chat' },
 };
 
-for (const [name, connection] of Object.entries(connections)) test(`a member at its round limit delivers its findings on a ${name} connection`, async t => {
+for (const [name, connection] of Object.entries(connections)) test(`a member at its round limit checks its findings on a ${name} connection`, async t => {
   const home = await mkdtemp(join(tmpdir(), 'melo-limit-protocol-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const { hits, base } = await startProvider(t);
@@ -86,7 +86,9 @@ for (const [name, connection] of Object.entries(connections)) test(`a member at 
   // The delivery and its check carry no tool definitions on any protocol.
   for (const hit of hits.slice(1)) assert.equal(hit.tools, null, JSON.stringify(hit));
   assert.equal(result.meta.completion.reason, 'LIMIT_DELIVERED');
-  assert.match(result.output, /harbour forecast is 19 C/);
+  assert.match(result.output, /wind speed/);
+  assert.match(result.output, /incomplete/);
+  assert.doesNotMatch(result.output, /harbour forecast is 19 C/, 'a partial verdict without supported passages cannot publish the candidate');
   assert.doesNotMatch(result.output, /LOOP_STOPPED/);
 });
 

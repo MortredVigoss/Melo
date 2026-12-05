@@ -58,6 +58,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get goalState() { return task; },
     get observations() { return observations; },
     acceptDelivery(value) { task = value; },
+    goalReply(reply, locale) { return task ? goalOperation({ action: 'reply', state: task, reply, locale, observations }) : reply; },
     // `kind` lets a host that knows what the turn was for (an internal job's
     // role) say so; otherwise it is inferred from the goal and the observations.
     receipt(goal, reply, terminalReason = state.reason, plan, citations = [], kind) { return completionResult({ goal: task ? goalText(task) : goal, reply, terminalReason, plan, citations, observations, task: goalSnapshot(task), ...(kind ? { kind } : {}) }); },
@@ -73,10 +74,11 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get pendingCandidate() { return task?.phase === 'checking' ? candidateReply : ''; },
     get task() { return goalSnapshot(task); },
     amend(text) { if (task) task = amendGoal(task, text); traceEvent('goal.updated', {}, goalSnapshot(task)); },
-    candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '' } = {}) {
+    candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '', excludedTools = [] } = {}) {
       candidateReply = reply;
       if (!task) return false;
-      task = goalCandidate(task, { reply, observations, research, uncertainClaim, context: { capabilities: tools, ...context }, tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])], roundsLeft: state.limits.rounds - state.rounds });
+      const excluded = new Set(excludedTools);
+      task = goalCandidate(task, { reply, observations, research, uncertainClaim, context: { capabilities: tools.filter(tool => !excluded.has(tool.id || tool.name)), ...context }, tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)), roundsLeft: state.limits.rounds - state.rounds });
       if (task.reviewReused) traceEvent('goal.check', { reused: true }, goalSnapshot(task));
       return task.phase === 'checking';
     },
