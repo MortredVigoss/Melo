@@ -1,6 +1,7 @@
 package com.melo.android
 
 import com.melo.android.data.*
+import com.melo.android.ui.scene
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -83,6 +84,21 @@ class SharedContractTest {
         val value = record.records.single().versions.single().value
         assertTrue(value.getValue("models").jsonArray.single().jsonObject.getValue("simulated").jsonPrimitive.boolean)
         assertEquals(listOf("https://example.com/doc"), run.sources)
+    }
+    @Test fun localAndPortableLegacyRunsIdentifyTheirSceneContractWithoutRewritingNewVersions() {
+        val run = RunRecord(chatId = "chat", prompt = "question", status = "completed", requestedModel = "fixture")
+        assertEquals(1, run.scene().getValue("version").jsonPrimitive.int)
+        val portable = JsonObject(run.messageMetadata().getValue("scene").jsonObject - "version")
+        val imported = run.copy(sharedScene = portable)
+        assertEquals(1, imported.scene().getValue("version").jsonPrimitive.int)
+        assertEquals(portable["operations"], imported.scene()["operations"])
+        for (key in listOf("sources", "artifacts", "selectedImageIds")) {
+            assertTrue(imported.scene().getValue(key).jsonArray.isEmpty())
+            assertTrue(run.scene().getValue(key).jsonArray.isEmpty())
+        }
+        assertFalse(portable.containsKey("version"))
+        val future = run.copy(sharedScene = JsonObject(portable + ("version" to JsonPrimitive(999))))
+        assertEquals(999, future.scene().getValue("version").jsonPrimitive.int)
     }
     @Test fun processDeathPreservesFinishedToolsAndInterruptsOnlyPendingObservations() {
         val scene = MeloJson.parseToJsonElement("""{"version":1,"runId":"r","status":"running","operations":[{"id":"s","name":"web_search","status":"completed","output":"Observed source"},{"id":"p","name":"phone_use","status":"running"}],"pipeline":[],"sources":[]}""").jsonObject

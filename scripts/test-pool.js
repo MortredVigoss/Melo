@@ -20,9 +20,10 @@
 // ten cores the 41 heavy files alone took 87 s three at a time and 111 s two
 // at a time, all passing in both runs.
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { cpus, loadavg } from 'node:os';
-import { resolve } from 'node:path';
+import { cpus, loadavg, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { parseTapSummary } from './test-tap-summary.js';
 
 // Detected from the test's own source, never from a list: a file named
@@ -78,7 +79,21 @@ export function nextJob(queue, heavy, used, limits, heavyRunning = 0) {
   return light >= 0 && free >= 1 - 1e-9 ? light : -1;
 }
 
-export async function runTestPool({ root = process.cwd(), files, env = { ...process.env }, limits = poolLimits({ env }), times = {}, timeoutMs = 120000, watchdogMs = 30 * 60_000, write = text => process.stdout.write(text), spawnTest = spawn } = {}) {
+// Each process owns the files it mutates, including its test server's usage ledger.
+function spawnIsolatedTest(command, args, options) {
+  const home = mkdtempSync(join(tmpdir(), 'melo-test-file-'));
+  const clean = () => rmSync(home, { recursive: true, force: true });
+  try {
+    const child = spawn(command, args, { ...options, env: { ...options.env, MELO_HOME: home, MELO_TEST_MODE: '1' } });
+    child.once('close', clean);
+    return child;
+  } catch (error) {
+    clean();
+    throw error;
+  }
+}
+
+export async function runTestPool({ root = process.cwd(), files, env = { ...process.env }, limits = poolLimits({ env }), times = {}, timeoutMs = 120000, watchdogMs = 30 * 60_000, write = text => process.stdout.write(text), spawnTest = spawnIsolatedTest } = {}) {
   const heavy = await heavyTests(root, files);
   const queue = poolOrder(files, heavy, times);
   const totals = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };

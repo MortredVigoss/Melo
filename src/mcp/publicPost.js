@@ -1,3 +1,4 @@
+import mediaEndpoints from '../shared/publicMediaEndpoints.json' with { type: 'json' };
 // Public post permalinks only. Never use browser sessions, cookies, a proxy, or
 // a service API key. A page can contain dozens of recommended posts: require
 // the requested ID in the detail record, not just in the HTML or page title.
@@ -24,12 +25,12 @@ export function publicPostSource(html, href) {
   if(platform==='douyin'){
     const v=assigned(html,'_SSR_DATA')?.data?.storeState?.detail?.videoData?.result;
     if(!v || String(v.gid)!==id || typeof v.title!=='string' || !v.title.trim()) return null;
-    return {url:'https://jingxuan.douyin.com/m/video/'+id,text:v.title.trim(),reading:'partial',kind:'author-caption'};
+    return {url:mediaEndpoints.douyinPublicVideo+id,text:v.title.trim(),reading:'partial',kind:'author-caption'};
   }
   const state=assigned(html,'__INITIAL_STATE__');
   const note=state?.note?.noteDetailMap?.[id]?.note || state?.noteData?.data?.noteData || state?.noteData?.data?.note;
   if(!note || (note.noteId || note.id)!==id || typeof note.desc!=='string' || !note.desc.trim()) return null;
-  return {url:'https://www.xiaohongshu.com/explore/'+id,text:note.desc.trim(),reading:'extracted',kind:'note-text'};
+  return {url:mediaEndpoints.xiaohongshuNote+id,text:note.desc.trim(),reading:'extracted',kind:'note-text'};
 }
 export async function readPublicPost(href,{signal,request=fetch}={}) {
   const timeout=AbortSignal.timeout(6500);
@@ -47,7 +48,7 @@ export async function readPublicPost(href,{signal,request=fetch}={}) {
       u.protocol='https:'; const current=postId(u,platform);
       if(current && expected && current!==expected)return null;
       expected ||= current;
-      if(platform==='douyin' && current)u=new URL('https://jingxuan.douyin.com/m/video/'+current);
+      if(platform==='douyin' && current)u=new URL(mediaEndpoints.douyinPublicVideo+current);
       const r=await request(u,{redirect:'manual',credentials:'omit',headers:{'user-agent':mobile,'accept':'text/html','accept-language':'zh-CN,zh;q=0.9'},signal:deadline});
       if(r.status>=300 && r.status<400){await r.body?.cancel();const loc=r.headers.get('location');if(!loc)return null;u=new URL(loc,u);continue;}
       if(!r.ok || !current || !/text\/html/i.test(r.headers.get('content-type')||'')){await r.body?.cancel();return null;}

@@ -7,6 +7,7 @@ import com.melo.android.chat.*
 import com.melo.android.core.*
 import com.melo.android.data.*
 import com.melo.android.network.ModelClient
+import com.melo.android.network.UsageBudget
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.*
@@ -15,8 +16,33 @@ import org.junit.Assert.*
 import java.util.concurrent.TimeUnit
 
 class ContextFlowTest {
+    @get:org.junit.Rule val connections = FixtureConnections()
+
     private val app get() = ApplicationProvider.getApplicationContext<MeloApplication>()
     @Before fun emulatorOnly() { Assume.assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone")) }
+    @Test fun reopeningStorageDoesNotChangeWhichConnectionAuthorizesRequests() = runBlocking {
+        app.repository.initialize()
+        val stale = Connection(name = "budget ownership fixture", model = "fixture-model")
+        val policy = Json.parseToJsonElement("""{"limits":[{"period":"day","metric":"requests","max":1}]}""").jsonObject
+        val saved = stale.copy(usageBudget = policy)
+        Repository(app).initialize()
+        app.repository.change { it.copy(settings = it.settings.copy(connections = it.settings.connections + saved)) }
+        try {
+            val reservation = checkNotNull(UsageBudget.begin(stale))
+            try {
+                assertEquals(policy, reservation.connection.usageBudget)
+                val limited = runCatching { UsageBudget.begin(stale) }.exceptionOrNull()
+                assertTrue("The saved policy must reject a second request: $limited", limited?.message.orEmpty().contains("budget", ignoreCase = true))
+            } finally {
+                UsageBudget.settle(reservation, null, "completed")
+            }
+        } finally {
+            app.repository.change { it.copy(settings = it.settings.copy(connections = it.settings.connections.filterNot { c -> c.id == stale.id })) }
+        }
+        val removed = runCatching { UsageBudget.begin(stale) }.exceptionOrNull()
+        assertEquals("连接已移除，请重新选择。", removed?.message)
+    }
+
     private fun transcript() = listOf(Message(id = "first", role = "user", content = "Original decision: retain account 427; never replace it.")) +
         (1..100).map { Message(id = "m$it", role = if (it % 2 == 0) "user" else "assistant", content = "Earlier quoted details. ".repeat(160)) } +
         listOf(Message(id = "current", role = "user", content = "Repeat the original account decision exactly."))
@@ -64,7 +90,7 @@ class ContextFlowTest {
             server.start(); server.enqueue(tool(protocol)); server.enqueue(final(protocol))
             server.enqueue(final(protocol, """{"decision":"complete","reasonType":"fulfilled","reason":"Original history read","nextStep":"","requirements":[{"text":"Original account decision","status":"met","evidenceIds":["history1"]}]}"""))
             val result = SharedChatAgent(app, ModelClient(true), true).reply(
-                Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = protocol, stream = false, contextTokens = 16000),
+                connections.register(Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = protocol, stream = false, contextTokens = 16000)),
                 "fixture-key", messages, "", buildJsonObject {}, { "" }, false, "context-$protocol", "context-chat", { error("No image loading") },
                 invokePhone = { error("Reading history cannot invoke a device") }, onPhase = {}, onContextLedger = { saved = it })
             assertEquals("Retain account 427.", result.text)

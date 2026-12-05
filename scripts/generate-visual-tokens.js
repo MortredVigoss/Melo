@@ -10,3 +10,17 @@ output+='\nconst sceneDefaults = Object.freeze('+JSON.stringify(sceneValues,null
 const path=new URL('../src/shared/visualTokens.js',import.meta.url);
 if(process.argv.includes('--check')) {if(await readFile(path,'utf8')!==output)throw new Error('Visual tokens are stale');}
 else await writeFile(path,output);
+
+// The standalone opening also runs inside a file-scoped WKWebView. Embed only
+// its own tokens, so it need not read the rest of the application bundle.
+const openingPath = new URL('../desktop-ui/opening/index.html', import.meta.url);
+const opening = await readFile(openingPath, 'utf8');
+const palette = [...css.matchAll(/(  --opening-[a-z0-9-]+: [^;]+;)/g)].map(match => match[1]).join('\n');
+const block = /<style id="opening-palette">[\s\S]*?<\/style>/;
+if (!palette || !block.test(opening)) throw new Error('Opening palette or stylesheet placeholder is missing');
+const themedOpening = opening.replace(block, '<style id="opening-palette">:root {\n' + palette + '\n}</style>');
+if (process.argv.includes('--check')) {
+  if (opening !== themedOpening) throw new Error('Opening palette is stale');
+} else if (opening !== themedOpening) {
+  await writeFile(openingPath, themedOpening);
+}

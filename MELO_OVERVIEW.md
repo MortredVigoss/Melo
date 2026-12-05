@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+12-06 修复 GitHub 主线 CI。人物卡颜色接入同一套主题，处理 Linux 浏览器、Swift 编译、并行预算与审批测试，以及 Android 模拟器发现的问题。保留原有历史审计基线。详细原因、验收范围和证据见[主线 CI 修复](docs/ci-repair-20261206.md)。
+
 12-05 现有通话按钮直连实时语音，实现 `67e3cdbe` 支持独立连接、任意模型 ID 和可编辑 / 导入的 WebSocket JSON PCM16 协议，服务商预设不是名单限制。用户已授权合入并推送 master；最终基准集成 `run-svonuU` 5305 项 JS、42 组 Swift、Android 和浏览器均通过，零失败 / 跳过。正式应用未覆盖，真实 API / 声学与实体 iPhone 通话待验。详见[实时语音实现与交付](docs/direct-voice-20261205.md)。
 
 11-30 本线程审计了内置 MCP、网页读页 CLI、桌宠与自更新构建工具。运行实例 7 项 MCP 均已连接；Discord 语音依赖、桌宠 Electron、PDF 渲染依赖和两处 Apple 工具用法需要处理。主线与自更新分支的范围及只读证据见[MCP、CLI 与运行时生命周期审计](docs/audit/mcp-cli-lifecycle-20261130.md)。本轮未改产品代码。

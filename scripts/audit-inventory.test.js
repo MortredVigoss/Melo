@@ -171,3 +171,19 @@ test('H2 explicitly exempts relevance tokenizers but still detects ad hoc langua
     assert.equal(inventory.rules.H2.hits[0].file,'src/services/chat/example.js');
   } finally {await rm(root,{recursive:true,force:true});}
 });
+
+test('H1 ignores encoded opening audio but detects adjacent real models and regexps', async () => {
+  const root = await fixture();
+  try {
+    const bank = ['SUQz', 'ZkxhQ'].map(signature => signature + 'A'.repeat(32) + '/o3AAAA/');
+    const line = 'window.meloOpeningTracks = ' + JSON.stringify({ piano: bank[0], voice: bank[1] }) + ';';
+    await put(root, 'desktop-ui/opening/audio-bank.js', [
+      line, line + " const model = 'gpt-4.1';", line + ' const family = /^claude-/i;',
+    ].join('\n'));
+    run(root);
+    const hits = (await latest(root)).rules.H1.hits.filter(hit => hit.file.endsWith('/audio-bank.js'));
+    assert.deepEqual(hits.map(hit => hit.line), [2, 3]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

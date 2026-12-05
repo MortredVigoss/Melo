@@ -1,3 +1,5 @@
+import { YOUTUBE_ORIGIN } from '../../../shared/agent/media/publicPlatforms.js';
+import mediaEndpoints from '../../shared/publicMediaEndpoints.json' with { type: 'json' };
 import {JSDOM} from 'jsdom';
 import {mediaLink} from './mediaPermalink.js';
 import {instagramCaption,youtubeSubtitles} from './publicMediaBrowser.js';
@@ -23,7 +25,7 @@ async function get(url,ctx) {
 async function json(url,ctx) {
   let endpoint=new URL(url);
   const trusted=new Set([endpoint.origin]);
-  if(endpoint.hostname==='publish.twitter.com')trusted.add('https://publish.x.com');
+  if(endpoint.hostname==='publish.twitter.com')trusted.add(mediaEndpoints.xPublishOrigin);
   for(let hop=0;hop<3;hop++){
     const r=await get(endpoint,ctx);
     if(r.status>=300 && r.status<400){
@@ -73,7 +75,7 @@ async function youtube(html,link,ctx) {
     const track=tracks.find(t=>t.languageCode==='en' && !t.kind) || tracks.find(t=>t.languageCode==='en') || tracks[0];
     let url;
     try{url=new URL(track.baseUrl);}catch{}
-    if(url?.origin==='https://www.youtube.com' && url.pathname==='/api/timedtext' && url.searchParams.get('v')===link.id){
+    if(url?.origin===YOUTUBE_ORIGIN && url.pathname==='/api/timedtext' && url.searchParams.get('v')===link.id){
       url.searchParams.set('fmt','json3');
       const captions=await json(url,ctx);
       const text=captions?.events?.flatMap(event=>(event.segs||[]).map(segment=>segment.utf8)).filter(s=>typeof s==='string').join(' ').trim();
@@ -114,7 +116,7 @@ function embeddedDetail(html,link) {
         for(const entry of Object.values(JSON.parse(match[1]))){
           const photo=entry?.photo;
           if(photo && new URLSearchParams(photo.share_info).get('photoId')===link.id){
-            const canonical={...link,url:'https://www.kuaishou.com/short-video/'+link.id};
+            const canonical={...link,url:mediaEndpoints.kuaishouVideo+link.id};
             return source(canonical,photo.caption,'author-caption');
           }
         }
@@ -167,13 +169,13 @@ async function apiSource(link,ctx) {
   const platform=link.platform.id;
   if(platform==='bilibili'){
     const key=link.id.startsWith('av')?'aid='+link.id.slice(2):'bvid='+encodeURIComponent(link.id);
-    const result=await json('https://api.bilibili.com/x/web-interface/view?'+key,ctx);
+    const result=await json(mediaEndpoints.bilibiliView+'?'+key,ctx);
     const d=result?.data;
     if(result?.code===0 && (d?.bvid===link.id || 'av'+d?.aid===link.id))
       return source(link,d.desc,'video-description') || source(link,d.title,'title','snippet');
   }
   if(platform==='qqvideo'){
-    const url='https://vv.video.qq.com/getinfo?vids='+encodeURIComponent(link.id)+'&platform=101001&otype=json';
+    const url=mediaEndpoints.qqVideoInfo+'?vids='+encodeURIComponent(link.id)+'&platform=101001&otype=json';
     const r=await get(url,ctx);
     if(r.ok){
       const data=await body(r,300000);
@@ -185,13 +187,13 @@ async function apiSource(link,ctx) {
     }else await r.body?.cancel();
   }
   if(platform==='weibo'){
-    const d=await json('https://weibo.com/ajax/statuses/show?id='+encodeURIComponent(link.id),ctx);
+    const d=await json(mediaEndpoints.weiboStatus+'?id='+encodeURIComponent(link.id),ctx);
     if(d && [d.idstr,d.mblogid].includes(link.id))
       return source(link,d.text_raw || JSDOM.fragment(d.text || '').textContent,'post-text',d.isLongText?'partial':'extracted');
   }
-  const embed={vimeo:'https://vimeo.com/api/oembed.json?url=',tiktok:'https://www.tiktok.com/oembed?url=',x:'https://publish.twitter.com/oembed?omit_script=true&url='}[platform];
+  const embed=mediaEndpoints.oEmbed[platform];
   if(embed){
-    const d=await json(embed+encodeURIComponent(platform==='x' ? link.url.replace(/^https:\/\/(?:www\.)?x\.com\//,'https://twitter.com/') : link.url),ctx);
+    const d=await json(embed+encodeURIComponent(platform==='x' ? link.url.replace(/^https:\/\/(?:www\.)?x\.com\//,mediaEndpoints.twitterOrigin+'/') : link.url),ctx);
     if (platform==='vimeo' && String(d?.video_id)===link.id)
       return source(link,d.description,'video-description') || source(link,d.title,'title','snippet');
     if (d?.html && ['x','tiktok'].includes(platform)){

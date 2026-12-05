@@ -1,3 +1,4 @@
+import mediaEndpoints from '../../shared/publicMediaEndpoints.json' with { type: 'json' };
 import {chromium} from 'playwright-core';
 import {mediaLink} from './mediaPermalink.js';
 
@@ -38,7 +39,7 @@ async function inGuestBrowser(platform, signal, work) {
 }
 export function instagramCaption(link,signal) {
   return inGuestBrowser('instagram',signal,async page=>{
-    await page.goto('https://www.instagram.com/p/'+link.id+'/embed/captioned/',{waitUntil:'domcontentloaded',timeout:10000});
+    await page.goto(mediaEndpoints.instagramOrigin+'/p/'+link.id+'/embed/captioned/',{waitUntil:'domcontentloaded',timeout:10000});
     await page.locator('.Caption').first().waitFor({state:'attached',timeout:6500});
     const data=await page.evaluate(()=>{
       const caption=document.querySelector('.Caption')?.cloneNode(true);
@@ -47,7 +48,7 @@ export function instagramCaption(link,signal) {
       caption.querySelectorAll('br').forEach(el=>el.replaceWith('\n'));
       return {url:document.querySelector('a.EmbeddedMedia')?.href,text:caption.textContent.trim()};
     });
-    if(new URL(page.url()).origin!=='https://www.instagram.com' || mediaLink(data?.url)?.id!==link.id || !data?.text) return null;
+    if(new URL(page.url()).origin!==mediaEndpoints.instagramOrigin || mediaLink(data?.url)?.id!==link.id || !data?.text) return null;
     return {url:link.url,text:data.text,kind:'author-caption',reading:'partial'};
   });
 }
@@ -70,11 +71,11 @@ export function instagramProfilePosts(handle,keywords,signal) {
   if(!/^[a-z0-9_.]{1,30}$/i.test(handle))return [];
   return inGuestBrowser('instagram',signal,async page=>{
     const path='/'+handle+'/';
-    await page.goto('https://www.instagram.com'+path,{waitUntil:'domcontentloaded',timeout:11000});
+    await page.goto(mediaEndpoints.instagramOrigin+path,{waitUntil:'domcontentloaded',timeout:11000});
     const cards=page.locator('main a[href*="/p/"],main a[href*="/reel/"]');
     await cards.first().waitFor({state:'attached',timeout:6500});
     const current=new URL(page.url());
-    if(current.origin!=='https://www.instagram.com' || current.pathname.toLowerCase()!==path.toLowerCase())return [];
+    if(current.origin!==mediaEndpoints.instagramOrigin || current.pathname.toLowerCase()!==path.toLowerCase())return [];
     const rows=await cards.evaluateAll(nodes=>nodes.slice(0,36).map(n=>({url:n.href,title:n.querySelector('img')?.alt || n.innerText || ''})));
     const terms=keywords.toLowerCase().split(/\s+/).filter(Boolean);
     const found=new Map();

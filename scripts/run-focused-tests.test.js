@@ -74,7 +74,7 @@ test('records where it runs', () => {
   assert.equal(result.code, 0, result.stdout + result.stderr);
   const seen = JSON.parse(await readFile(marker, 'utf8'));
   assert.notEqual(seen.home, callerHome, 'not the home the caller had');
-  assert.match(seen.home, /melo-focused-tests-/);
+  assert.match(seen.home, /melo-test-file-/);
   assert.equal(seen.mode, '1');
   assert.equal(seen.homeIsDirectory, true, 'the home existed while the test ran');
   await assert.rejects(stat(seen.home), { code: 'ENOENT' }, 'and is gone afterwards');

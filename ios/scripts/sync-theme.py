@@ -79,6 +79,12 @@ for name in ['control', 'card', 'panel']:
 identities = json.loads(subprocess.check_output(['node', '--input-type=module', '-e', "import {neuralIdentities} from './desktop-ui/neuralSatellite.js'; process.stdout.write(JSON.stringify(neuralIdentities))"], cwd=root))
 lines.append('    static let neuralColors: [Color] = [' + ', '.join(color(item['light']) for item in identities) + ']')
 lines.append('    static let success = '+color(resolve_token(palette['--state-ok'])))
+lines.append('    static let openingBackground = ' + color(palette['--opening-background']))
+lines.append('    static let openingStarPalettes: [[Color]] = [')
+for star in ('ice', 'fire', 'storm'):
+    stops = [color(palette[f'--opening-{star}-{stop}']) for stop in range(1, 5)]
+    lines.append('        [' + ', '.join(stops) + '],')
+lines.append('    ]')
 lines.append('}')
 lines += ['', 'enum MeloType {']
 for name in ['micro', 'eyebrow', 'meta', 'caption', 'label', 'row', 'control', 'symbol', 'brand', 'title', 'chatTitle', 'loginCode']:

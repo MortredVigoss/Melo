@@ -859,6 +859,34 @@
   --phone-type-chatTitle: 29px;
 }
 
+/* Opening artwork shares this palette with its standalone page and native layers. */
+:root {
+  --opening-background: #080807;
+  --opening-text: #e5cda3;
+  --opening-dial: #bb9761;
+  --opening-caption: #bf9f73;
+  --opening-glint: #fff1bc;
+  --opening-glint-soft: #edc384;
+  --opening-glint-halo: #ab774477;
+  --opening-signal: #ebc18b;
+  --opening-rule: #bba072;
+  --opening-button: #c4b59d;
+  --opening-focus: #d3b786;
+  --opening-sound: #ffe2ac;
+  --opening-ice-1: #e0f0f2;
+  --opening-ice-2: #8db9c5;
+  --opening-ice-3: #487887;
+  --opening-ice-4: #588593;
+  --opening-fire-1: #ffe7c4;
+  --opening-fire-2: #d8a66d;
+  --opening-fire-3: #935531;
+  --opening-fire-4: #a16d45;
+  --opening-storm-1: #eee4f8;
+  --opening-storm-2: #b2a1ca;
+  --opening-storm-3: #74608d;
+  --opening-storm-4: #807194;
+}
+
 /* Canvas and native scene identities; also generate server-side defaults. */
 :root {
   --visual-chat: #ba793b;
@@ -876,6 +904,18 @@
   --visual-execution-files: #b9b39b;
   --visual-execution-tools: #b69bcb;
   --visual-execution-create: #e88c62;
+  --visual-orbit-space: #000000;
+  --visual-orbit-dust-amber: #d3974e;
+  --visual-orbit-dust-gold: #eab567;
+  --visual-orbit-dust-light: #f3c683;
+  --visual-orbit-dust-pale: #ffe0a4;
+  --visual-orbit-dust-ivory: #fff2ca;
+  --visual-orbit-star-trail: #edba6a;
+  --visual-orbit-star-ray: #efbe76;
+  --visual-orbit-star-core: #fff3cb;
+  --visual-orbit-halo-center: #ffd88b;
+  --visual-orbit-halo-middle: #efa945;
+  --visual-orbit-halo-edge: #d97d29;
   --visual-scene-060a10: #060a10;
   --visual-scene-ffe4a3: #ffe4a3;
 }

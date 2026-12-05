@@ -39,7 +39,23 @@ test('desktop controls remain reachable through short windows, long content, ove
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   // Render the installed Mac's labelled Call control, without recording audio.
   await page.addInitScript(()=>{window.webkit={messageHandlers:{meloVoice:{postMessage(){}}}};});
+  // Optional settings data must never keep the chat application from starting.
+  const catalogRequests = [];
+  await page.route(/\/(billingTemplates|hostedMcpPresets)\.json$/, route => {
+    catalogRequests.push(route.request().url());
+    return route.fulfill({ status: 503, body: 'Unavailable' });
+  });
   await page.goto(base);await page.locator('#composer').waitFor();
+  const catalog = await page.evaluate(async () => {
+    const { billingTemplates, hostedMcpPresets } = await import('/settingsCatalog.js');
+    return { billing: billingTemplates.map(row => row.name), hosted: Object.keys(hostedMcpPresets) };
+  });
+  assert.ok(catalog.billing.includes('OpenAI management API'));
+  assert.ok(catalog.hosted.includes('Browserless'));
+  assert.deepEqual(catalogRequests, []);
+
+  // The native-call bridge also enables the opening. The workspace boots underneath it.
+  await page.locator('.melo-opening-host').waitFor({state:'hidden',timeout:15000});
   const visibleHit=async(locator,label)=>{
     await locator.scrollIntoViewIfNeeded();
     const metric=await locator.evaluate(el=>{const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2,hit=document.elementFromPoint(x,y);return {rect:r.toJSON(),viewport:[innerWidth,innerHeight],hit:!!hit&&(hit===el||el.contains(hit)),intercept:hit?.className};});

@@ -1,3 +1,5 @@
+import { visualColor, visualRgb } from '../src/shared/visualTokens.js';
+
 // The galaxy and the three orbiting stars share one clock. Depth selects the pass before or after the portrait.
 export function createGoldGalaxy(card) {
   const canvas = card.querySelector('canvas'),
@@ -19,7 +21,14 @@ export function createGoldGalaxy(card) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
-  const colours = ['#d3974e', '#eab567', '#f3c683', '#ffe0a4', '#fff2ca'];
+  const colours = ['amber', 'gold', 'light', 'pale', 'ivory'].map(shade => visualColor('orbit-dust-' + shade));
+  const background = visualColor('orbit-space');
+  const trail = visualColor('orbit-star-trail');
+  const ray = visualColor('orbit-star-ray');
+  const core = visualColor('orbit-star-core');
+  const haloCenter = `rgba(${visualRgb('orbit-halo-center')},.56)`;
+  const haloMiddle = `rgba(${visualRgb('orbit-halo-middle')},.23)`;
+  const haloEdge = `rgba(${visualRgb('orbit-halo-edge')},0)`;
   const dust = Array.from({ length: 736 }, () => {
     const u = random(),
       band = random(),
@@ -79,7 +88,7 @@ export function createGoldGalaxy(card) {
     // A handful of distinct co-moving sparks suggests direction without drawing an orbit.
     for (let i = 6; i > 0; i--) {
       const q = trailPosition(star, angle - i * 0.012, w, h);
-      g.fillStyle = '#edba6a';
+      g.fillStyle = trail;
       g.globalAlpha = (7 - i) * 0.054;
       disc(g, q.x, q.y, unit * (0.34 + (7 - i) * 0.07));
     }
@@ -89,12 +98,12 @@ export function createGoldGalaxy(card) {
     g.rotate(0.13 * Math.sin(angle) + 0.09);
     // A bounded halo belongs to the star only; the field beneath remains unpainted.
     const halo = g.createRadialGradient(0, 0, 0, 0, 0, r * 3.1);
-    halo.addColorStop(0, 'rgba(255,216,139,.56)');
-    halo.addColorStop(0.29, 'rgba(239,169,69,.23)');
-    halo.addColorStop(1, 'rgba(217,125,41,0)');
+    halo.addColorStop(0, haloCenter);
+    halo.addColorStop(0.29, haloMiddle);
+    halo.addColorStop(1, haloEdge);
     g.fillStyle = halo;
     disc(g, 0, 0, r * 3.1);
-    g.fillStyle = '#efbe76';
+    g.fillStyle = ray;
     g.beginPath();
     g.moveTo(0, -2.85 * r);
     g.quadraticCurveTo(0.2 * r, -0.24 * r, 2.1 * r, 0);
@@ -102,7 +111,7 @@ export function createGoldGalaxy(card) {
     g.quadraticCurveTo(-0.2 * r, 0.24 * r, -2.1 * r, 0);
     g.quadraticCurveTo(-0.2 * r, -0.24 * r, 0, -2.65 * r);
     g.fill();
-    g.fillStyle = '#fff3cb';
+    g.fillStyle = core;
     disc(g, 0, 0, 0.52 * r);
     g.restore();
     g.globalAlpha = 1;
@@ -111,7 +120,7 @@ export function createGoldGalaxy(card) {
     const f = (((seconds % period) + period) % period) / period,
       unit = Math.min(w / 320, h / 480);
     g.globalAlpha = 1;
-    g.fillStyle = '#000';
+    g.fillStyle = background;
     g.fillRect(0, 0, w, h);
     for (const d of dust) {
       const u = (d.u + f * d.speed) % 1,

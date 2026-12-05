@@ -154,6 +154,27 @@ enum LiveVoiceWeather {
     return chinese ? words.0 : words.1
   }
 
+  // Origins and API routes of the public service, kept apart from the forecast and permission logic.
+  private enum Endpoint {
+    case geocoding, forecast
+
+    func url(query: [URLQueryItem]) throws -> URL {
+      var components = URLComponents()
+      components.scheme = "https"
+      switch self {
+      case .geocoding:
+        components.host = "geocoding-api.open-meteo.com"
+        components.path = "/v1/search"
+      case .forecast:
+        components.host = "api.open-meteo.com"
+        components.path = "/v1/forecast"
+      }
+      components.queryItems = query
+      guard let url = components.url else { throw Failure.noForecast }
+      return url
+    }
+  }
+
   typealias Fetch = (URL) async throws -> Data
 
   static func download(_ url: URL) async throws -> Data {
@@ -172,17 +193,10 @@ enum LiveVoiceWeather {
     allowed: @MainActor () -> Bool = { true }
   ) async throws -> String {
     guard let city = query.city else { throw Failure.noForecast }
-    func url(_ address: String, _ fields: [URLQueryItem]) -> URL {
-      var components = URLComponents(string: address)!
-      components.queryItems = fields
-      return components.url!
-    }
-    let geo = url(
-      "https://geocoding-api.open-meteo.com/v1/search",
-      [
-        .init(name: "name", value: city), .init(name: "count", value: "5"),
-        .init(name: "language", value: query.chinese ? "zh" : "en"),
-      ])
+    let geo = try Endpoint.geocoding.url(query: [
+      .init(name: "name", value: city), .init(name: "count", value: "5"),
+      .init(name: "language", value: query.chinese ? "zh" : "en"),
+    ])
     try Task.checkCancellation()
     guard await allowed() else { throw Failure.noForecast }
     let places = try JSONDecoder().decode(Places.self, from: try await fetch(geo)).results ?? []
@@ -196,17 +210,15 @@ enum LiveVoiceWeather {
         || Double(place.population ?? 0) > 10 * Double(max(1, matches[1].population ?? 0))
     else { throw Failure.noForecast }
     try Task.checkCancellation()
-    let forecastURL = url(
-      "https://api.open-meteo.com/v1/forecast",
-      [
-        .init(name: "latitude", value: String(place.latitude)),
-        .init(name: "longitude", value: String(place.longitude)),
-        .init(name: "timezone", value: "auto"), .init(name: "forecast_days", value: "3"),
-        .init(
-          name: "daily",
-          value: "temperature_2m_min,temperature_2m_max,precipitation_probability_max,weather_code"),
-        .init(name: "current", value: "temperature_2m,precipitation,weather_code"),
-      ])
+    let forecastURL = try Endpoint.forecast.url(query: [
+      .init(name: "latitude", value: String(place.latitude)),
+      .init(name: "longitude", value: String(place.longitude)),
+      .init(name: "timezone", value: "auto"), .init(name: "forecast_days", value: "3"),
+      .init(
+        name: "daily",
+        value: "temperature_2m_min,temperature_2m_max,precipitation_probability_max,weather_code"),
+      .init(name: "current", value: "temperature_2m,precipitation,weather_code"),
+    ])
     guard await allowed() else { throw Failure.noForecast }
     let forecast = try JSONDecoder().decode(Forecast.self, from: try await fetch(forecastURL))
     try Task.checkCancellation()

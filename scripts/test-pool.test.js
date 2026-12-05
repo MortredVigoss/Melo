@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, access, rm } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
@@ -120,13 +120,25 @@ test('one failing file fails the run and its failure is reported; a silent crash
 test('the command line runs real test files and exits 1 when one fails', { timeout: 60000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'melo-pool-cli-')); t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'src')); await writeFile(join(root, 'package.json'), '{"type":"module"}');
-  await writeFile(join(root, 'src/one.test.js'), "import test from 'node:test';test('one',()=>{});");
-  await writeFile(join(root, 'src/two.test.js'), "import test from 'node:test';test('two',()=>{});");
+  for (const name of ['one', 'two']) {
+    await writeFile(join(root, `src/${name}.test.js`), `
+      import test from 'node:test';
+      import { writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      test('${name}', () => {
+        writeFileSync(join(process.env.MELO_HOME, 'usage-ledger.json'), '${name}', { flag: 'wx' });
+        writeFileSync('${name}.home', process.env.MELO_HOME);
+      });
+    `);
+  }
   const script = fileURLToPath(new URL('./run-test-pool.js', import.meta.url)), env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const passed = await promisify(execFile)(process.execPath, [script, 'src/one.test.js', 'src/two.test.js'], { cwd: root, env });
   assert.match(passed.stdout, /# tests 2\n# pass 2\n# fail 0/);
   assert.equal(poolFileTimes(passed.stdout).length, 2);
+  const homes = await Promise.all(['one', 'two'].map(name => readFile(join(root, name + '.home'), 'utf8')));
+  assert.notEqual(homes[0], homes[1]);
+  for (const home of homes) await assert.rejects(access(home), { code: 'ENOENT' });
   await writeFile(join(root, 'src/two.test.js'), "import test from 'node:test';test('two',()=>{throw Error('fixture must fail');});");
   await assert.rejects(promisify(execFile)(process.execPath, [script, 'src/one.test.js', 'src/two.test.js'], { cwd: root, env }), error => error.code === 1 && /fixture must fail/.test(error.stdout) && /# fail 1\n/.test(error.stdout));
   await assert.rejects(promisify(execFile)(process.execPath, [script], { cwd: root, env }), /Usage/);

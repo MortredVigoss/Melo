@@ -38,7 +38,7 @@ test('real browser loads saved API telemetry through Melo routes, reads summarie
       child.once('exit', () => { clearTimeout(timer); reject(new Error(log.slice(-1500))); });
     });
     browser = await launchTestChrome(chromium);
-    const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1200, height: 850 } });
     page.setDefaultTimeout(10000);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     const index = await readFile('desktop-ui/index.html', 'utf8');

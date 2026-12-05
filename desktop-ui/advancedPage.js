@@ -1,8 +1,10 @@
+import { hostedMcpPresets } from './settingsCatalog.js';
 import { renderBehaviorSettings } from './behaviorSettings.js';
 import { formatTime } from './format.js';
 import {renderConnectorManagement} from './managementActions.js';
 import {renderRetainedFiles} from './chatFiles.js';
 import { t, ui } from './i18n.js';
+
 /**
  * Advanced page renderer (Customize → Advanced).
  *
@@ -226,7 +228,7 @@ export function renderAdvancedPage({
             <details data-mcp-setup><summary>添加 HTTP MCP 服务</summary>
               <label>ID <input name="name" autocomplete="off"></label>
               <label>URL <input name="url" type="url" list="mcp-hosted-urls" placeholder="https://example.com/mcp"></label>
-              <datalist id="mcp-hosted-urls"><option value="https://mcp.browserless.io/mcp">Browserless</option><option value="https://mcp.tavily.com/mcp">Tavily</option><option value="https://mcp.firecrawl.dev/v2/mcp">Firecrawl</option></datalist>
+              <datalist id="mcp-hosted-urls">${Object.entries(hostedMcpPresets).map(([name, url]) => `<option value="${escapeHtml(url)}">${escapeHtml(name)}</option>`).join('')}</datalist>
               <label>Bearer token <input name="bearer" type="password" autocomplete="off"></label>
               <button type="button" class="small-button" data-action="manage-add-http-mcp">保存并连接</button>
             </details>

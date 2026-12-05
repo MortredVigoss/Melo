@@ -39,17 +39,33 @@ let closingSessions = false;
 
 // The CLI acknowledges close before its daemon finishes shutting down.
 // A completed close must also release the owned session process.
+function readProcessTable() {
+  return new Promise((resolve, reject) => {
+    execFile('ps', ['-axo', 'pid=,uid=,command='], { timeout: 1500, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout) => error ? reject(error) : resolve(stdout));
+  });
+}
+
 export async function waitForOwnedSessionExit(name, {
   timeoutMs = 5000, now = Date.now,
   wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
-  read = () => new Promise((resolve, reject) => execFile('ps', ['-axo','pid=,uid=,command='], {timeout:1500,maxBuffer:4*1024*1024}, (error,stdout)=>error?reject(error):resolve(stdout))),
-  uid = process.getuid?.(),
+  read = readProcessTable, uid = process.getuid?.(),
+  terminate,
 } = {}) {
-  if (!['darwin','linux'].includes(process.platform)) return;
-  const deadline=now()+timeoutMs;
-  while (selectOwnedDaemonPids(await read(), {uid,ownNames:new Set([name])}).length) {
-    if (now() >= deadline) throw new Error('Browser session did not finish closing: '+name);
-    await wait(Math.min(50,Math.max(1,deadline-now())));
+  if (!['darwin', 'linux'].includes(process.platform)) return;
+  const deadline = now() + timeoutMs;
+  const ownership = { uid, ownNames: new Set([name]) };
+  for (;;) {
+    const pids = selectOwnedDaemonPids(await read(), ownership);
+    if (!pids.length) return;
+    if (terminate) {
+      for (const pid of pids) {
+        try { terminate(pid); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+      terminate = undefined;
+    }
+    if (now() >= deadline) throw new Error('Browser session did not finish closing: ' + name);
+    await wait(Math.min(50, Math.max(1, deadline - now())));
   }
 }
 
@@ -87,6 +103,8 @@ const DEFAULT_CLOSE_TIMEOUT_MS = 5_000;
 // var is the escape hatch for ops who need to test against a newer
 // version. Bump this constant when the pin needs upgrading.
 export const PLAYWRIGHT_CLI_PACKAGE = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE || '@playwright/cli@0.1.25';
+// A pinned default may use its cached copy. Preserve registry resolution for operator overrides.
+const packageOptions = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE ? [] : ['--prefer-offline'];
 
 // ─── Daemon socket directory ─────────────────────────────────────────────────
 //
@@ -224,18 +242,13 @@ export function createPlaywrightSession({
     return new Promise((resolve, reject) => {
       const child = execFile(
         'npx',
-        ['-y', PLAYWRIGHT_CLI_PACKAGE, `-s=${ownedSessionName}`, '--raw', ...args],
+        [...packageOptions, '-y', PLAYWRIGHT_CLI_PACKAGE, `-s=${ownedSessionName}`, '--raw', ...args],
         { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, NODE_NO_WARNINGS: '1', ...playwrightSocketsEnv(ownedSessionName) } },
         (err, stdout) => {
           runningCliChildren.delete(child);
-          if (command === 'close') {
-            _browserOpen = false;
-            _closeRequested = false;
-          } else if (_browserOpen) {
-            closeSoon();
-          }
+          if (command !== 'close' && _browserOpen) closeSoon();
           if (err) {
-            if (err.killed || err.signal || /timed out|timeout/i.test(String(err.message || ''))) {
+            if (command !== 'close' && (err.killed || err.signal || /timed out|timeout/i.test(String(err.message || '')))) {
               _closeRequested = true;
               closeSoon(0);
             }
@@ -304,13 +317,16 @@ export function createPlaywrightSession({
       if (!_browserOpen && !_closeRequested) return;
       try {
         await runCli(['close'], timeoutMs);
-        await waitForOwnedSessionExit(ownedSessionName,{timeoutMs});
+        await waitForOwnedSessionExit(ownedSessionName, { timeoutMs });
       } catch (error) {
-        debugWarn(debugScope, `[${sessionName}] close failed:`, error?.message || error);
-      } finally {
-        _browserOpen = false;
-        _closeRequested = false;
+        debugWarn(debugScope, `[${sessionName}] CLI close failed:`, error?.message || error);
+        // A stalled CLI can leave its daemon behind. Recheck its exact session and
+        // owner before signalling, then wait for exit before allowing another open.
+        _closeRequested = true;
+        await waitForOwnedSessionExit(ownedSessionName, { timeoutMs, terminate: pid => process.kill(pid, 'SIGTERM') });
       }
+      _browserOpen = false;
+      _closeRequested = false;
     });
     _chain = result.catch(() => {});
     return result;

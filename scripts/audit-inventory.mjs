@@ -184,7 +184,11 @@ for (const rule of RULES) {
       // Exempt individual status/backend/binary tokens, never an entire line:
       // a real model literal beside a status still needs review.
       const candidate = rule.id === 'H1'
-        ? line.replace(/(['"])(?:whisper-(?:unavailable|error|cpp|cli)|llamacpp)\1/g, "''") : line;
+        ? line
+            // Offline audio is stored as quoted ID3 or FLAC base64. A slash
+            // inside its bytes cannot be a JavaScript model-name regexp.
+            .replace(/(["'])(?:SUQz|ZkxhQ)[A-Za-z0-9+/]{28,}={0,2}\1/g, "''")
+            .replace(/(['"])(?:whisper-(?:unavailable|error|cpp|cli)|llamacpp)\1/g, "''") : line;
       if (!rule.pattern.test(candidate)) continue;
       // The native shell cannot import JS configuration. Only its one numeric
       // default definition is allowed; duplicate initializers remain visible.

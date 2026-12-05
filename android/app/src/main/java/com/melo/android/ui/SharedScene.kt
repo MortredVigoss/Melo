@@ -149,9 +149,16 @@ import java.io.ByteArrayInputStream
     }
 }
 
-fun RunRecord.scene(): JsonObject = sharedScene?.let { JsonObject(it + mapOf("chatId" to chatId.jp(), "query" to prompt.jp(), "startedAt" to startedAt.jp(), "finishedAt" to (finishedAt?.jp() ?: JsonNull))) } ?: buildJsonObject {
-    put("runId", id); put("chatId", chatId); put("status", status); put("query", prompt)
+fun RunRecord.scene(): JsonObject = buildJsonObject {
+    // Portable v1 omits empty evidence lists and the display version.
+    put("version", 1)
+    val emptyEvidence = JsonArray(emptyList())
+    for (key in listOf("operations", "sources", "artifacts", "selectedImageIds")) put(key, emptyEvidence)
+    sharedScene?.forEach { (key, value) -> put(key, value) }
+    put("chatId", chatId); put("query", prompt)
     put("startedAt", startedAt); put("finishedAt", finishedAt?.jp() ?: JsonNull)
+    if (sharedScene != null) return@buildJsonObject
+    put("runId", id); put("status", status)
     put("requestedModel", requestedModel); put("returnedModel", reportedModel?.jp() ?: JsonNull)
     put("lastModule", "compute")
     val stages = buildJsonArray { add(buildJsonObject {

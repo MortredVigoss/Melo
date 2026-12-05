@@ -52,7 +52,7 @@ for (const projected of [false, true]) test(`historical ${projected ? 'scene-pro
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await launchTestChrome(chromium);
   try {
-    const page = await browser.newPage(); page.setDefaultTimeout(5000);
+    const page = await browser.newPage({ locale: 'zh-CN' }); page.setDefaultTimeout(5000);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(base); await page.waitForFunction(() => window.ready);
     await page.waitForFunction(() => document.querySelector('.message-image').naturalWidth === 320);

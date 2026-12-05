@@ -17,10 +17,11 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, watch, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import {
   _resetWhisperCppReadyForTests,
@@ -42,14 +43,14 @@ function ffmpegAvailable() {
 
 // ── Fake whisper-cli ─────────────────────────────────────────────────────────
 // Bash script: `--help` exits 0 fast (so checkWhisperCppReady passes), any
-// other invocation sleeps 99999s. If signal threading didn't reach the
-// execFile child, this test would hang past the node:test default timeout.
+// transcription publishes its PID and replaces the shell with sleep so the
+// test observes termination of the actual execFile child.
 
 const fakeBinDir = mkdtempSync(join(tmpdir(), 'melo-audio-signal-test-'));
 const fakeWhisperPath = join(fakeBinDir, 'fake-whisper-cli');
 writeFileSync(
   fakeWhisperPath,
-  '#!/bin/bash\nif [[ "$1" == "--help" ]]; then echo ok; exit 0; fi\nsleep 99999\n',
+  '#!/bin/bash\nif [[ "$1" == "--help" ]]; then echo ok; exit 0; fi\nprintf "%s" "$$" > "${0%/*}/pid.tmp"\nmv "${0%/*}/pid.tmp" "${0%/*}/running.pid"\nexec sleep 99999\n',
   { mode: 0o755 },
 );
 chmodSync(fakeWhisperPath, 0o755);
@@ -113,16 +114,13 @@ test('extractAudioContentFromBuffer: aborts fake whisper-cli child within budget
     return;
   }
 
-  // Abort delay must be large enough that the abort fires while execFile is
-  // actually in flight, not while pre-execFile setup (hasFfmpegLocal probe,
-  // mkdtemp, writeFile) is still running. 1500ms gives plenty of headroom
-  // — bisect-verified: with signal removed from execFile, the test hits
-  // the test-timeout instead of returning fast.
   const ac = new AbortController();
-  setTimeout(() => ac.abort(), 1500);
-
-  const start = Date.now();
-  const result = await extractAudioContentFromBuffer(
+  const ready = Promise.withResolvers();
+  const watcher = watch(fakeBinDir, (_event, file) => {
+    if (file === 'running.pid') ready.resolve();
+  });
+  const timeout = setTimeout(() => ready.reject(new Error('whisper-cli did not start')), 10000);
+  const work = extractAudioContentFromBuffer(
     silentWav,
     { fileName: 'test.wav', mimeType: 'audio/wav', url: 'data:audio/wav;base64,QUJD' },
     {
@@ -133,20 +131,32 @@ test('extractAudioContentFromBuffer: aborts fake whisper-cli child within budget
       suppressFallback: true,
     },
   );
-  const elapsed = Date.now() - start;
-
-  assert.equal(result, null);
-  // Fake whisper-cli sleeps 99999s. Without signal threading on execFile,
-  // the await blocks until the production 120s execFile timeout fires (or
-  // forever in tests). With it, abort SIGTERMs the child shortly after
-  // 1500ms and we return well within 4s.
-  assert.ok(elapsed < 4000, `whisper-cli abort should land within 4s of start, took ${elapsed}ms`);
-  // Anti-false-green: we MUST be returning past the 1500ms abort. If we
-  // returned earlier, an upstream signal check caught the abort before
-  // execFile ever ran.
-  assert.ok(elapsed >= 1500, `should not bail before abort fires, took ${elapsed}ms`);
-
-  _setWhisperCliForTests(null, null);
+  let pid;
+  try {
+    await Promise.race([ready.promise, work.then(() => { throw new Error('transcription returned before whisper-cli started'); })]);
+    pid = Number(readFileSync(join(fakeBinDir, 'running.pid'), 'utf8'));
+    assert.ok(Number.isSafeInteger(pid) && pid > 1);
+    process.kill(pid, 0);
+    const start = performance.now();
+    ac.abort();
+    const deadline = Promise.withResolvers();
+    const watchdog = setTimeout(() => deadline.reject(new Error('whisper-cli ignored cancellation for 4s')), 4000);
+    try { assert.equal(await Promise.race([work, deadline.promise]), null); }
+    finally { clearTimeout(watchdog); }
+    // An aborted JS promise alone does not prove that the child exited.
+    while (performance.now() - start < 4000) {
+      try { process.kill(pid, 0); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; pid = undefined; break; }
+      await delay(10);
+    }
+    assert.ok(!pid && performance.now() - start < 4000, 'whisper-cli must exit within 4s of cancellation');
+  } finally {
+    clearTimeout(timeout);
+    watcher.close();
+    ac.abort();
+    if (pid) { try { process.kill(pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; } }
+    _setWhisperCliForTests(null, null);
+  }
 });
 
 // ── OpenAI Whisper fetch is aborted by external signal ──────────────────────

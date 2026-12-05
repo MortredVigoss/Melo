@@ -76,9 +76,9 @@ class MediaHandoffFlowTest {
     private suspend fun complete(id: String) = withTimeout(40_000) { while (app.engine.runtime.value.turns.containsKey(id)) delay(40) }
     @Test fun liveBedrockChoosesWebBeforeAContentLink() = runBlocking {
         Assume.assumeTrue("Explicit opt-in only; ordinary tests never use a live key", InstrumentationRegistry.getArguments().getString("bedrockMediaSmoke") == "true")
-        val credential = app.repository.credential("bedrock-opus-smoke")
+        val credential = app.repository.credential(BenchCredentialSetup.CREDENTIAL_ID)
         check(credential.length >= 20) { "Configure the owned Emulator's existing Bedrock credential first" }
-        val connection = Connection(name = "Bedrock media smoke", endpoint = "https://bedrock-runtime.us-west-2.amazonaws.com/anthropic/v1/messages", model = "us.anthropic.claude-opus-5-5", protocol = "anthropic", stream = true, contextTokens = 400000)
+        val connection = Connection(id = BenchCredentialSetup.CREDENTIAL_ID, name = "Bedrock media smoke", endpoint = BenchCredentialSetup.ENDPOINT, model = "us.anthropic.claude-opus-5-5", protocol = "anthropic", stream = true, contextTokens = 400000)
         val goal = "在网页搜索 B站视频 Fixture media content，然后用哔哩哔哩打开找到的具体视频。不要在 App 内搜索，不要返回导航。这是隔离测试，页面和来源都明确标记 Fixture，不是真实视频播放。"
         val runId = newId(); val session = DeviceActionSession(checkNotNull(DeviceAccess.service), "media-live-fixture", DeviceRun(goal = goal, connectionName = connection.name), {}, {})
         val started = SystemClock.elapsedRealtime()

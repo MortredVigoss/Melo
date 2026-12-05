@@ -1,3 +1,4 @@
+import { youtubeWatchUrl } from '../../../shared/agent/media/publicPlatforms.js';
 import {mediaPostRef} from '../../../shared/agent/media/mediaPostRef.js';
 
 export function mediaLink(input) {
@@ -8,5 +9,5 @@ export function mediaLink(input) {
   url.hash='';
   const post=mediaPostRef(url.href);
   if(!post)return null;
-  return {...post,url:post.platform.id==='youtube'?'https://www.youtube.com/watch?v='+post.id:url.href};
+  return {...post,url:post.platform.id==='youtube'?youtubeWatchUrl(post.id):url.href};
 }

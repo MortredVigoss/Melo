@@ -1,3 +1,4 @@
+import { visitEvidenceTokens } from './locale.js';
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS } from './evidence.js';
 import { isStandaloneGreeting } from './retrieval/intentRouter.js';
@@ -150,21 +151,9 @@ const CLAIM_RULES = '\nThe candidate flagged one claim as uncertain; it is given
 // text, where titles and issue times are. The selection only chooses among
 // real observation text and is the same every time for the same inputs.
 const EXCERPT_SEGMENT = 500;
-// Words of four letters or more in any alphabet; scripts written without spaces (kana, Han, Hangul, Thai) as
-// overlapping pairs. ASCII letters alone left an answer in Russian, Greek or Arabic without a single anchor,
-// and cut a Spanish word at its first accent.
-const EXCERPT_TOKEN = /\d+(?:[.,:]\d+)*|[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]{2,}|(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}])(?:(?![\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f])[\p{L}\p{M}'’-]){3,}/gu;
-const EXCERPT_CJK = /^[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/u;
-function eachToken(value, visit) {
-  for (const match of String(value).matchAll(EXCERPT_TOKEN)) {
-    const token = match[0];
-    if (!EXCERPT_CJK.test(token)) { if (visit(token.toLowerCase(), match.index) === false) return; continue; }
-    for (let i = 0; i + 2 <= token.length; i++) if (visit(token.slice(i, i + 2), match.index + i) === false) return;
-  }
-}
 export function candidateAnchors(candidate) {
   const anchors = new Set();
-  eachToken(candidate, token => { anchors.add(token); return anchors.size < 512; });
+  visitEvidenceTokens(candidate, token => { anchors.add(token); return anchors.size < 512; });
   return anchors;
 }
 export function evidenceExcerpt(body, limit, anchors) {
@@ -173,7 +162,7 @@ export function evidenceExcerpt(body, limit, anchors) {
   if (body.length <= limit) return { text: body, excerpted: false };
   const count = Math.ceil(body.length / EXCERPT_SEGMENT), room = Math.max(1, Math.floor(limit / EXCERPT_SEGMENT));
   const found = Array.from({ length: count }, () => new Set());
-  if (anchors?.size) eachToken(body, (token, at) => { if (anchors.has(token)) found[Math.floor(at / EXCERPT_SEGMENT)].add(token); });
+  if (anchors?.size) visitEvidenceTokens(body, (token, at) => { if (anchors.has(token)) found[Math.floor(at / EXCERPT_SEGMENT)].add(token); });
   // A term that sits in few segments says more about where the answer came
   // from than a number that is everywhere on the page.
   const spread = new Map();

@@ -1,5 +1,12 @@
 import { normalizeLocale } from './locale.js';
 export const RUNTIME_MESSAGES = {
+  'output.searchConversationConnection': {
+    zh: '本次改用对话连接检索：岗位连接没有验证过的原生搜索。',
+    en: 'Using the conversation connection for search. Native search has not been verified on the member connection.',
+    ja: '会話の接続で検索します。メンバーの接続ではネイティブ検索を確認できていません。',
+    ko: '대화 연결로 검색합니다. 멤버 연결에서 기본 검색 기능이 확인되지 않았습니다.',
+    es: 'Se usa la conexión de la conversación para buscar. La búsqueda nativa de la conexión del miembro no está verificada.'
+  },
   "deliveryUnverified": {"zh":"未核验","en":"Unverified","ja":"未検証","ko":"미검증","es":"Sin verificar"},
 
   "deliveryGaps": {

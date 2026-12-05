@@ -32,7 +32,7 @@ test('image preview preserves original downloads, focus, zoom and retry feedback
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await launchTestChrome(chromium);
   try {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1200, height: 850 } });
     page.setDefaultTimeout(5000);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
     await page.goto(base); await page.waitForFunction(() => window.previewReady);

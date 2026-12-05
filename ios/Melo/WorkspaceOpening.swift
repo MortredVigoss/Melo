@@ -201,11 +201,6 @@ private final class ShoulderStars {
         CATransaction.commit()
     }
 
-    private static let palettes: [[UInt32]] = [
-        [0xe0f0f2,0x8db9c5,0x487887,0x588593],
-        [0xffe7c4,0xd8a66d,0x935531,0xa16d45],
-        [0xeee4f8,0xb2a1ca,0x74608d,0x807194],
-    ]
     private static let frames = (0...72).map { index -> NSValue in
         let tile = index % 72
         return NSValue(cgRect: CGRect(x: CGFloat(tile % 12) / 12, y: CGFloat(tile / 12) / 6,
@@ -224,17 +219,14 @@ private final class ShoulderStars {
         clearance.contents = Self.clearanceTexture
         rear.mask = clearance
         for group in [rear, front] {
-            for palette in Self.palettes {
+            for palette in MeloTheme.openingStarPalettes {
                 let sprite = CALayer()
                 let dust = CAGradientLayer()
                 dust.type = .radial
                 dust.startPoint = CGPoint(x: 0.30, y: 0.26)
                 dust.endPoint = CGPoint(x: 1, y: 1)
                 dust.locations = [0, 0.44, 0.82, 1]
-                dust.colors = palette.map {
-                    UIColor(red: CGFloat(($0 >> 16) & 255) / 255, green: CGFloat(($0 >> 8) & 255) / 255,
-                            blue: CGFloat($0 & 255) / 255, alpha: 1).cgColor
-                }
+                dust.colors = palette.map { UIColor($0).cgColor }
                 let volume = CALayer()
                 volume.contents = Self.atlas
                 dust.mask = volume

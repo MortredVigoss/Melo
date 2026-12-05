@@ -27,6 +27,7 @@ class PetVoiceImageFlowTest {
     private var before: AppData? = null
     private var prefs: PetSettings? = null
     private var services = ""
+    private var previousSizeOverride: String? = null
     private val images = mutableListOf<String>()
     private val inputs = CopyOnWriteArrayList<ControlledSpeech>()
     private val state get() = PetOverlayService.state.value
@@ -76,7 +77,7 @@ class PetVoiceImageFlowTest {
         waitFor("overlay removed") { !state.attached }
         PetOverlayService.speechInputFactory = null
         shell("am force-stop com.android.settings")
-        shell("wm size reset")
+        restoreDisplaySize()
         withTimeout(15_000) { while (app.engine.runtime.value.turns.isNotEmpty()) delay(50) }
         before?.let { original -> app.repository.change { original } }
         prefs?.let { original -> app.petPreferences.update { original } }
@@ -350,20 +351,29 @@ class PetVoiceImageFlowTest {
             assertEquals(1024, decoded.width); assertEquals(512, decoded.height); decoded.recycle()
         }
     }
+    private fun restoreDisplaySize() {
+        previousSizeOverride?.let { shell("wm size $it") }
+    }
     @Test fun changingViewportKeepsTheCustomPetVisibleAndDraggable() {
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-        val original = android.graphics.Rect(state.body)
+        val originalDisplay = state
+        val original = android.graphics.Rect(originalDisplay.body)
+        previousSizeOverride = Regex("Override size:\\s*(\\d+x\\d+)").find(shell("wm size"))?.groupValues?.get(1) ?: "reset"
+        val compactWidth = maxOf(200, originalDisplay.viewportWidth * 3 / 4)
+        val compactHeight = maxOf(200, originalDisplay.viewportHeight * 3 / 4)
         val x = original.exactCenterX(); val y = original.exactCenterY(); val down = SystemClock.uptimeMillis()
         finger(MotionEvent.ACTION_DOWN, x, y, down)
         for (i in 1..8) { SystemClock.sleep(35); finger(MotionEvent.ACTION_MOVE, x - i * 55, y - i * 45, down) }
         finger(MotionEvent.ACTION_UP, x - 440, y - 360, down)
         waitFor("drag moved the pet") { state.mode == PetMode.IDLE && state.body.top < original.top - 100 && app.petPreferences.value.anchorY == state.body.top }
-        shell("wm size 1856x2160")
-        waitFor("large viewport reflow") { state.viewportWidth == 1856 && state.viewportHeight == 2160 && state.body.right <= 1856 && state.body.bottom <= 2160 }
+        shell("wm size ${compactWidth}x${compactHeight}")
+        waitFor("compact viewport reflow") { state.viewportWidth == compactWidth && state.viewportHeight == compactHeight &&
+            android.graphics.Rect(0, 0, compactWidth, compactHeight).contains(state.body) }
         InstrumentationRegistry.getInstrumentation().waitForIdleSync(); SystemClock.sleep(400)
-        doubleTap(); waitFor("large viewport double tap") { inputs.size == 1 && state.microphone }; doubleTap()
-        shell("wm size reset")
-        waitFor("outer viewport reflow") { state.viewportWidth == 1080 && state.viewportHeight == 2400 && state.body.right <= 1080 && state.body.bottom <= 2400 }
+        doubleTap(); waitFor("compact viewport double tap") { inputs.size == 1 && state.microphone }; doubleTap()
+        restoreDisplaySize()
+        waitFor("full viewport reflow") { state.viewportWidth == originalDisplay.viewportWidth && state.viewportHeight == originalDisplay.viewportHeight &&
+            android.graphics.Rect(0, 0, originalDisplay.viewportWidth, originalDisplay.viewportHeight).contains(state.body) }
         InstrumentationRegistry.getInstrumentation().waitForIdleSync(); SystemClock.sleep(400)
         doubleTap(); waitFor("outer viewport double tap") { inputs.size == 2 && state.microphone }; doubleTap()
     }

@@ -24,7 +24,7 @@ export function productSearchPlan(text, { messages = [], search = 'hosted', tool
   return buildSharedSearchPlan({
     latestUserMessage: text,
     modelMessages,
-    config: search === 'http' ? { agentRuntime: { search: { backend: 'http', endpoint: 'https://search.example/api' } } } : {},
+    config: search === 'http' ? { agentRuntime: { search: { backend: 'http', endpoint: 'https://example.com/search' } } } : {},
     capabilities: { executors: [...tools], grants: [...tools], hostedSearch: search === 'hosted' ? 'verified' : 'unavailable', browserSearch: true },
   });
 }
