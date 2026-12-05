@@ -84,6 +84,10 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
     private var session = UUID()
     private var locale = "system"
     private var running = false
+    private var recognitionRequired = true
+    private var directConverter: VoiceCallChunkConverter?
+    private var directFrames: AVAudioFrameCount = 0
+    var onDirectPlayback: ((Bool) -> Void)?
     private var tapInstalled = false
     private var voiceProcessing = false
     private var observers: [NSObjectProtocol] = []
@@ -127,31 +131,48 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
         session = token
         self.locale = locale
         self.receive = receive
+        recognitionRequired = true
         SFSpeechRecognizer.requestAuthorization { [weak self] permission in
             DispatchQueue.main.async {
                 guard let self, self.session == token else { return }
                 guard permission == .authorized else {
                     self.emit(.failure("语音识别未获授权，请在系统设置中允许 Melo 使用语音识别。", recoverable: false)); return
                 }
-                AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
-                    DispatchQueue.main.async {
-                        guard let self, self.session == token else { return }
-                        guard granted else {
-                            self.emit(.failure("麦克风未获授权，请在系统设置中允许 Melo 使用麦克风。", recoverable: false)); return
-                        }
-                        self.begin(token: token)
-                    }
+                self.requestMicrophone(token: token)
+            }
+        }
+    }
+
+    func startDirect(feed: @escaping (Data) -> Void, receive: @escaping (VoiceCallAudioEvent) -> Void) {
+        stop()
+        recognitionRequired = false
+        let token = UUID(); session = token
+        self.receive = receive
+        tap.set(muted: false)
+        tap.setCloudFeed(feed)
+        requestMicrophone(token: token)
+    }
+
+    private func requestMicrophone(token: UUID) {
+        AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+            DispatchQueue.main.async {
+                guard let self, self.session == token else { return }
+                guard granted else {
+                    self.emit(.failure("麦克风未获授权，请在系统设置中允许 Melo 使用麦克风。", recoverable: false)); return
                 }
+                self.begin(token: token)
             }
         }
     }
 
     private func begin(token: UUID, enableVoiceProcessing: Bool = true) {
         let language = locale == "system" ? (Locale.preferredLanguages.first ?? Locale.current.identifier) : locale
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable else {
-            emit(.failure("当前语言的语音识别暂不可用，请检查网络或更换语言。", recoverable: false)); return
+        if recognitionRequired {
+            guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: language)), recognizer.isAvailable else {
+                emit(.failure("当前语言的语音识别暂不可用，请检查网络或更换语言。", recoverable: false)); return
+            }
+            self.recognizer = recognizer
         }
-        self.recognizer = recognizer
         do {
             #if os(iOS)
             let audioSession = AVAudioSession.sharedInstance()
@@ -208,7 +229,7 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
                 self.configurationChanged(token: token)
             })
             startRecognition()
-            emit(.ready(echoCancellation: voiceProcessing, onDevice: recognizer.supportsOnDeviceRecognition))
+            emit(.ready(echoCancellation: voiceProcessing, onDevice: recognizer?.supportsOnDeviceRecognition ?? false))
         } catch {
             teardown()
             emit(.failure("无法启动通话音频：\(error.localizedDescription)", recoverable: false))
@@ -236,6 +257,7 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
         teardown()
         rebuilds = []
         receive = nil
+        if !recognitionRequired { tap.setCloudFeed(nil) }
     }
 
     private func teardown() {
@@ -359,6 +381,8 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
 
     private func resetPlayback() {
         playbackToken = UUID()
+        directFrames = 0; directConverter = nil
+        onDirectPlayback?(false)
         queue.removeAll()
         current = nil
         currentScheduled = false
@@ -368,6 +392,34 @@ final class SystemVoiceCallAudio: NSObject, VoiceCallAudio, AVSpeechSynthesizerD
         synthesizer.stopSpeaking(at: .immediate)
         if engine.isRunning { player.stop() }
         tap.set(playing: false)
+    }
+
+    /// Schedule raw provider PCM directly on the echo-cancelled call graph.
+    /// The output stream shares one resampler, preserving fractional samples.
+    func playDirectPCM(_ bytes: Data, sampleRate: Double) {
+        guard running, !recognitionRequired, !bytes.isEmpty, bytes.count % 2 == 0,
+              let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate, channels: 1, interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(bytes.count / 2)),
+              let samples = buffer.int16ChannelData?[0] else { return }
+        buffer.frameLength = buffer.frameCapacity
+        bytes.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples, count: bytes.count))
+        if directConverter == nil { directConverter = VoiceCallChunkConverter(output: playbackFormat) }
+        guard let converted = directConverter?.convert(buffer) else { return }
+        guard Double(directFrames + converted.frameLength) / playbackFormat.sampleRate <= 10 else {
+            emit(.failure("语音播放积压，请挂断后重新连接。", recoverable: false)); return
+        }
+        let token = playbackToken
+        let frames = converted.frameLength
+        directFrames += frames
+        tap.set(playing: true)
+        player.scheduleBuffer(converted, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.playbackToken == token else { return }
+                self.directFrames -= min(self.directFrames, frames)
+                if self.directFrames == 0 { self.tap.set(playing: false); self.onDirectPlayback?(false) }
+            }
+        }
+        onDirectPlayback?(true)
     }
 
     private func playNext() {

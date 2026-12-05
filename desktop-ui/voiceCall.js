@@ -357,7 +357,7 @@ export function createVoiceCall({ env = globalThis, getContext, getChatId, getAg
 
 export function voiceCallLabel(state) {
   if (voiceCallActive(state)) return t('挂断语音通话');
-  return t('语音通话 · 说完自动发送，Melo 会读出回答');
+  return t('实时语音通话 · 独立配置语音 API');
 }
 
 /** The composer's call toggle (2026-11-16 redesign, option A): a labelled pill beside dictation,

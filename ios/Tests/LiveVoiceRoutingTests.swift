@@ -120,6 +120,76 @@ import Foundation
             in: .whitespacesAndNewlines)
         guard let port = Int(line) else { fatalError("Loopback provider failed to start") }
         for provider in [LiveVoiceProvider.openAI, .doubao] {
+            var profile = LiveVoiceProfile(provider)
+            profile.endpoint = "ws://127.0.0.1:\(port)/\(provider.rawValue)/stream"
+            profile.key = "fixture"; profile.model = "configured-model"; profile.voice = "fixture-voice"
+            let stream = DirectVoiceSession(profile: profile)
+            var received = 0, transcripts = 0
+            stream.onEvent = { event in
+                switch event {
+                case .audio: received += 1
+                case .transcript: transcripts += 1
+                default: break
+                }
+            }
+            stream.start()
+            stream.append(Data(repeating: 1, count: 640)) // pre-ready audio is discarded
+            for _ in 0..<100 where !stream.ready { try await Task.sleep(nanoseconds: 10_000_000) }
+            precondition(stream.ready)
+            stream.append(Data(repeating: 1, count: 640))
+            for _ in 0..<100 where received < 1 { try await Task.sleep(nanoseconds: 10_000_000) }
+            precondition(received == 1, "First audio must arrive before a complete response")
+            stream.setMuted(true)
+            stream.append(Data(repeating: 1, count: 640))
+            try await Task.sleep(nanoseconds: 60_000_000)
+            stream.setMuted(false)
+            stream.append(Data(repeating: 1, count: 1280))
+            for _ in 0..<100 where received < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+            precondition(received == 2 && transcripts == 2, "Two speech turns share one open socket")
+            stream.stop()
+            stream.append(Data(repeating: 1, count: 640))
+            try await Task.sleep(nanoseconds: 60_000_000)
+            precondition(received == 2 && !stream.ready)
+        }
+        let (streamStats, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)")!)
+        let counts = try JSONDecoder().decode([String:Int].self, from: streamStats)
+        precondition(counts["directSessions"] == 2 && counts["directFrames"] == 6)
+        precondition(counts["directMuted"] == 2 && counts["directUnmuted"] == 2 && counts["directClosed"] == 2)
+        precondition(counts["earlyAudio"] == 0 && counts["bad"] == 0)
+        for provider in [LiveVoiceProvider.openAI, .doubao] {
+            precondition(LiveVoiceWire.directEvent(["type": provider == .openAI ? "session.created" : "session.started"], provider: provider) == nil)
+            for scenario in ["stream-error", "stream-invalid", "stream-timeout", "stream-backpressure"] {
+                var profile = LiveVoiceProfile(provider)
+                profile.endpoint = "ws://127.0.0.1:\(port)/\(provider.rawValue)/\(scenario)"
+                profile.key = "fixture"; profile.model = "configured-model"; profile.voice = "fixture-voice"
+                let clock = ManualClock()
+                let stream = DirectVoiceSession(profile: profile, scheduler: clock)
+                var failures = 0, audio = 0
+                stream.onEvent = { event in
+                    if case .failed = event { failures += 1 }
+                    if case .audio = event { audio += 1 }
+                }
+                stream.start()
+                if scenario == "stream-timeout" {
+                    clock.advance(8)
+                } else {
+                    for _ in 0..<100 where !stream.ready { try await Task.sleep(nanoseconds: 10_000_000) }
+                    precondition(stream.ready)
+                    stream.append(Data(repeating: 0, count: scenario == "stream-backpressure" ? 32_002 : 640))
+                }
+                for _ in 0..<100 where failures == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+                precondition(failures == 1 && audio == 0 && !stream.ready, "Failed streams must not emit late audio")
+                let (beforeData, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)")!)
+                let before = try JSONDecoder().decode([String:Int].self, from: beforeData)
+                stream.append(Data(repeating: 0, count: 640)); stream.start(); stream.setMuted(true); stream.stop()
+                try await Task.sleep(nanoseconds: 60_000_000)
+                let (afterData, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)")!)
+                let after = try JSONDecoder().decode([String:Int].self, from: afterData)
+                precondition(failures == 1 && audio == 0)
+                precondition(before["directFrames"] == after["directFrames"] && before["directSessions"] == after["directSessions"], "Failed or stopped calls cannot upload or reconnect")
+            }
+        }
+        for provider in [LiveVoiceProvider.openAI, .doubao] {
             var p = LiveVoiceProfile(provider)
             p.model = "configured-model"
             p.key = "fixture"

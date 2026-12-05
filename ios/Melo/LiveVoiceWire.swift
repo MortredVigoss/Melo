@@ -187,3 +187,60 @@ enum LiveVoiceWire {
         return result
     }
 }
+
+// Direct calls let the voice model own turn timing. Text is display-only.
+enum DirectVoiceEvent {
+    case ready, inputStarted, outputStarted, outputDone, interrupted, closed
+    case audio(Data)
+    case transcript(user: Bool, text: String, final: Bool)
+    case delegation(String)
+    case failed
+}
+
+extension LiveVoiceWire {
+    static func directStart(_ profile: LiveVoiceProfile) -> [String: Any] {
+        var event = start(profile)
+        var session = event["session"] as! [String: Any]
+        session["instructions"] = "Have a natural, concise spoken conversation in the user's language. Listen while speaking and yield when the user interrupts. You are a standalone voice conversation. You have no access to Melo chats, files, current weather, external tools or actions. Answer conversational questions directly. If a request requires those capabilities, explain the limitation briefly. Never claim an external action was performed."
+        if profile.provider == .doubao { session["tools"] = [[String: Any]]() }
+        event["session"] = session
+        return event
+    }
+
+    static func directMute(_ muted: Bool, provider: LiveVoiceProvider) -> [String: Any] {
+        let type: String
+        if provider == .openAI { type = muted ? "session.input_audio.mute" : "session.input_audio.unmute" }
+        else { type = muted ? "input_audio_mute.commit" : "input_audio_unmute.commit" }
+        return ["type": type]
+    }
+
+    static func directEvent(_ event: [String: Any], provider: LiveVoiceProvider) -> DirectVoiceEvent? {
+        let type = event["type"] as? String ?? ""
+        switch (provider, type) {
+        case (.openAI, "session.started"), (.doubao, "session.created"): return .ready
+        case (_, "session.closed"), (_, "session.finished"): return .closed
+        case (_, "error"): return .failed
+        case (.openAI, "session.output_audio.delta"), (.doubao, "response.output_audio.delta"):
+            guard let encoded = event["delta"] as? String, let bytes = Data(base64Encoded: encoded),
+                  !bytes.isEmpty, bytes.count % 2 == 0 else { return .failed }
+            return .audio(bytes)
+        case (.openAI, "session.input_transcript.delta"), (.doubao, "conversation.item.input_audio_transcription.delta"):
+            return .transcript(user: true, text: event["delta"] as? String ?? "", final: false)
+        case (.doubao, "conversation.item.input_audio_transcription.completed"):
+            return .transcript(user: true, text: event["transcript"] as? String ?? "", final: true)
+        case (.openAI, "session.output_transcript.delta"), (.doubao, "response.output_text.delta"):
+            return .transcript(user: false, text: event["delta"] as? String ?? "", final: false)
+        case (.doubao, "conversation.item.input_audio_transcription.started"): return .inputStarted
+        case (.doubao, "response.output_audio.started"): return .outputStarted
+        case (.doubao, "response.output_audio.done"): return .outputDone
+        case (.doubao, "response.canceled"): return .interrupted
+        case (.doubao, "response.done"):
+            let status = (event["response"] as? [String: Any])?["status"] as? String
+            return status == "failed" ? .failed : nil
+        case (.openAI, "session.delegation.created"):
+            guard let id = (event["delegation"] as? [String: Any])?["id"] as? String else { return .failed }
+            return .delegation(id)
+        default: return nil
+        }
+    }
+}

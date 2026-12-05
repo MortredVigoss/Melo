@@ -10,7 +10,7 @@
   "shared/agent/goalReview.js": "01e94e84e86f0c70a3910e0a0c78ab04f1fbf9d7502daaa97e36c6d82d80f95b",
   "shared/agent/locale.js": "9b674c4b98fad301a8afdbd27a77ed70e493500800c0347f0a5f453aae4e7980",
   "desktop-ui/i18n.js": "996b83b29f27aed8fb9c7956f614ea1dc8f586375ca3608d9e593ead300a2314",
-  "desktop-ui/translations.js": "e4b1e4f1fe2af309990699056ee5f70160acffcd3f6c5f68db2eca8907e0cd16",
+  "desktop-ui/translations.js": "7d93219aa32ce13d33ddda55661d13e2acd1982cc46b2f01dc98601c2223501f",
   "desktop-ui/neuralScene3D.js": "3f7e7097460bc01238fd131529ad2e2d57ed3a3a321ef2f236682fab39446c82",
   "desktop-ui/neuralScene.js": "e182141dd50709555439522e67d59a374ae25db2288d3e0dc59c39f229bc60ec",
   "desktop-ui/neuralSatellite.js": "dce60310eda4e075b99503913484f495bb581cd70b0c588e865fffcb5ad5b54e",

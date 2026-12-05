@@ -22,7 +22,9 @@ globalThis.CSS = { escape: value => String(value).replace(/["\\]/g, '\\$&') };
 // The desktop shell's speech bridge (WKWebView): dictation runs through it.
 const bridgeMessages = [];
 globalThis.webkit = { messageHandlers: { meloVoice: { postMessage: message => bridgeMessages.push(message) } } };
+globalThis.meloDirectVoiceAvailable = true;
 const { installChatFeature } = await import('./index.js');
+const { voiceCall: legacyVoiceCall } = await import('./controller.js');
 
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const agent = id => ({ id, name: id === 'main' ? 'Melo' : id });
@@ -787,6 +789,43 @@ test('a chat that is not the one being answered neither supplements nor stops it
   assert.doesNotMatch(app.innerHTML, /另一段对话正在回复/);
 });
 
+test('an older native shell shows an update message without starting a legacy call', async t => {
+  const h = harness();
+  globalThis.meloDirectVoiceAvailable = undefined;
+  t.after(() => { globalThis.meloDirectVoiceAvailable = true; });
+  bridgeMessages.length = 0;
+  await h.click('toggle-voice-call');
+  assert.match(h.errors[0], /更新 Melo/);
+  assert.equal(bridgeMessages.length, 0);
+  assert.equal(h.calls.length, 0);
+});
+
+test('the voice entry opens a standalone native page without a chat model or a submitted draft', async t => {
+  const sse = server();
+  const bootstrap = page();
+  bootstrap.settings.config = { hasCredentials: false };
+  const h = harness({ bootstrap, overview: true });
+  t.after(() => { h.feature.endVoiceCall(); consumeImageTask(); });
+  h.feature.setComposerText('/mode code');
+  restoreImageTask({ count: 3, references: [] });
+  bridgeMessages.length = 0;
+  await h.click('toggle-voice-call');
+  await h.click('toggle-voice-call');
+  assert.deepEqual(bridgeMessages.filter(m => m.action.startsWith('call')), [
+    { action: 'callOpen', language: 'zh-CN' }, { action: 'callOpen', language: 'zh-CN' },
+  ]);
+  h.feature.handleVoiceCallBridgeEvent({ sessionID: 'stale', type: 'utterance', text: 'must not send' });
+  await flush();
+  assert.equal(sse.streams.length, 0);
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.feature.composerText(), '/mode code');
+  assert.equal(consumeImageTask()?.count, 3);
+  assert.ok(h.spoken.includes('stop'));
+  assert.equal(document.querySelector('.voice-call'), null);
+});
+
+// Legacy turn integrations remain covered directly; the UI entry above no
+// longer starts this system-recognition/Agent pipeline.
 test('direct and delegated voice turns preserve a typed slash command and an image draft', async t => {
   let commands = 0;
   const sse = server();
@@ -794,7 +833,7 @@ test('direct and delegated voice turns preserve a typed slash command and an ima
   t.after(() => { h.feature.endVoiceCall(); consumeImageTask(); });
   h.feature.setComposerText('/mode code');
   bridgeMessages.length = 0;
-  await h.click('toggle-voice-call');
+  legacyVoiceCall.start();
   const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
   const receive = detail => h.feature.handleVoiceCallBridgeEvent({sessionID,...detail});
   receive({type:'state',phase:'listening'});
@@ -824,7 +863,7 @@ test('native voice answers persist once and pending approvals use the ordinary c
   h.context.setToolPermissions([{requestId:'other-chat-approval',chatId:'chat-b'}]);
   t.after(() => h.feature.endVoiceCall());
   bridgeMessages.length = 0;
-  await h.click('toggle-voice-call');
+  legacyVoiceCall.start();
   const sessionID = bridgeMessages.find(m => m.action === 'callStart').sessionID;
   const receive = detail => h.feature.handleVoiceCallBridgeEvent({sessionID,...detail});
   receive({type:'state',phase:'listening'});
@@ -864,7 +903,7 @@ test('live voice call from the overview: the first sentence creates a new chat a
   assert.ok(toggle, 'the call toggle is on the overview composer too');
   assert.match(toggle.textContent, /通话/, 'it says what it does');
   bridgeMessages.length = 0;
-  await h.click('toggle-voice-call');
+  legacyVoiceCall.start();
   const sessionID = bridgeMessages.find(message => message.action === 'callStart').sessionID;
   const ends = () => bridgeMessages.filter(message => message.action === 'callEnd' && message.sessionID === sessionID).length;
   const spoken = text => bridgeMessages.some(message => message.action === 'callSpeak' && message.text === text);
@@ -912,7 +951,7 @@ test('live voice call: a spoken turn keeps the typed draft, carries voiceTurn an
   h.context.render();
   assert.ok(document.querySelector('[data-action="toggle-voice-call"]'), 'the call button sits beside dictation in the desktop app');
   bridgeMessages.length = 0;
-  await h.click('toggle-voice-call');
+  legacyVoiceCall.start();
   const start = bridgeMessages.find(message => message.action === 'callStart');
   assert.ok(start, 'the native call engine is asked to start');
   const sessionID = start.sessionID;
@@ -940,7 +979,7 @@ test('live voice call: a spoken turn keeps the typed draft, carries voiceTurn an
   assert.equal(play?.text, '明天晴。', 'the reply goes to the call engine in the Agent voice');
   assert.equal(h.spoken.includes('stop'), true, 'read-aloud was stopped when the call started');
 
-  await h.click('toggle-voice-call');
+  legacyVoiceCall.end();
   assert.ok(bridgeMessages.some(message => message.action === 'callEnd' && message.sessionID === sessionID), 'hang-up reaches the engine');
   // After the call, a typed send is an ordinary turn again.
   h.chat().composer = 'typed after the call';

@@ -12,6 +12,43 @@ wss.on('connection',(ws,req) => {
   const [kind, scenario] = req.url.slice(1).split('/');
   const live = kind === 'openAI';
   const send = obj => ws.send(JSON.stringify(obj));
+  if (scenario?.startsWith('stream')) {
+    stats.directSessions = (stats.directSessions || 0) + 1;
+    let open = false, frames = 0;
+    ws.on('close', () => { stats.directClosed = (stats.directClosed || 0) + 1; });
+    ws.on('message', raw => {
+      const event = JSON.parse(raw);
+      if (event.type === (live ? 'session.start' : 'session.create')) {
+        if ((live ? req.headers.authorization !== 'Bearer fixture' : req.headers['x-api-key'] !== 'fixture') || event.session.model !== 'configured-model') stats.bad++;
+        if (!live && event.session.tools.length !== 0) stats.bad++;
+        if (scenario === 'stream-timeout') return;
+        setTimeout(() => { if (ws.readyState === 1) { open = true; send({type: live ? 'session.started' : 'session.created'}); } }, 25);
+      } else if (event.type === (live ? 'session.input_audio.append' : 'input_audio_buffer.append')) {
+        if (!open) stats.earlyAudio++;
+        frames++;
+        stats.directFrames = (stats.directFrames || 0) + 1;
+        if (scenario === 'stream-error') {
+          send({type: 'error', error: {code: 'fixture_error'}});
+          send({type: live ? 'session.output_audio.delta' : 'response.output_audio.delta', delta: Buffer.alloc(640).toString('base64')});
+          return;
+        }
+        if (scenario === 'stream-invalid') {
+          send({type: live ? 'session.output_audio.delta' : 'response.output_audio.delta', delta: 'invalid audio'});
+          return;
+        }
+        if ([1, 3].includes(frames)) {
+          send({type:live ? 'session.input_transcript.delta' : 'conversation.item.input_audio_transcription.delta',delta:'hello'});
+          send({type:live ? 'session.output_audio.delta' : 'response.output_audio.delta',delta:Buffer.alloc(640, 0x25).toString('base64')});
+          // Deliberately never send response.done or session.closed. Playback must already work.
+        }
+      } else if (["session.input_audio.mute", "input_audio_mute.commit"].includes(event.type)) {
+        stats.directMuted = (stats.directMuted || 0) + 1;
+      } else if (["session.input_audio.unmute", "input_audio_unmute.commit"].includes(event.type)) {
+        stats.directUnmuted = (stats.directUnmuted || 0) + 1;
+      } else stats.bad++;
+    });
+    return;
+  }
   let ready = false, answered = false;
   ws.on('message',raw => {
     const event = JSON.parse(raw);

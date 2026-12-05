@@ -3,6 +3,60 @@ import XCTest
 final class ConnectionSaveTests: XCTestCase {
     private let app = XCUIApplication()
 
+    func testIndependentVoiceWithoutCreatingAChat() {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "1", "-melo.liveVoice.provider.v1", "system", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let advisory = app.alerts.buttons["知道了"]
+        if advisory.waitForExistence(timeout: 1) { advisory.tap() }
+        let skip = app.webViews.buttons["跳过"]
+        if skip.waitForExistence(timeout: 3) { skip.tap() }
+        if advisory.exists { advisory.tap() }
+        let entry = app.buttons["history.voice"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["这里还没有对话"].exists)
+        capture("Voice entry with no chats")
+        entry.tap()
+        XCTAssertTrue(app.buttons["directVoice.configure"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["directVoice.start"].exists)
+        app.buttons["关闭语音页面"].tap()
+        XCTAssertTrue(app.staticTexts["这里还没有对话"].waitForExistence(timeout: 3))
+    }
+
+    func testIndependentVoicePageRequiresItsOwnAPI() {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-topics", "-melo.liveVoice.provider.v1", "system", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let advisory = app.alerts.buttons["知道了"]
+        if advisory.waitForExistence(timeout: 1) { advisory.tap() }
+        let skip = app.webViews.buttons["跳过"]
+        if skip.waitForExistence(timeout: 3) { skip.tap() }
+        if advisory.exists { advisory.tap() }
+        let entry = app.buttons["开始语音通话"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        entry.tap()
+        let configure = app.buttons["directVoice.configure"]
+        XCTAssertTrue(configure.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["directVoice.start"].exists)
+        capture("Voice page without API")
+        configure.tap()
+        let picker = app.buttons["liveVoice.provider"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        picker.tap(); app.buttons["OpenAI GPT-Live"].tap()
+        XCTAssertEqual(app.textFields["liveVoice.model"].value as? String, "gpt-live-1.1")
+        app.buttons["liveVoice.save"].tap()
+        XCTAssertTrue(app.staticTexts["请填写安全 WebSocket 地址、语音模型和 API Key。豆包还需要音色 ID。"].waitForExistence(timeout: 3))
+        capture("Voice API configuration")
+        app.buttons["directVoice.settingsClose"].tap()
+        XCTAssertTrue(configure.waitForExistence(timeout: 3))
+        XCTAssertFalse(app.buttons["directVoice.start"].exists)
+        app.buttons["关闭语音页面"].tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 3))
+        entry.tap()
+        XCTAssertTrue(configure.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.alerts.count, 0, "Opening and configuring the page must not request microphone or speech permission")
+    }
+
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)

@@ -2381,37 +2381,37 @@
         }
       }
     },
-    "语音通话 · 说完自动发送，Melo 会读出回答": {
+    "实时语音通话 · 独立配置语音 API": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "语音通话 · 说完自动发送，Melo 会读出回答"
+            "value": "实时语音通话 · 独立配置语音 API"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Voice call · sent when you stop talking, Melo reads the answer aloud"
+            "value": "Live voice call · configure a separate voice API"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声通話 · 話し終えると送信され、Melo が回答を読み上げます"
+            "value": "リアルタイム音声通話 · 専用の音声 API を設定"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "음성 통화 · 말을 마치면 전송되고 Melo가 답변을 읽어 줍니다"
+            "value": "실시간 음성 통화 · 별도 음성 API 설정"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Llamada de voz · se envía al dejar de hablar y Melo lee la respuesta"
+            "value": "Llamada de voz en tiempo real · configura una API de voz independiente"
           }
         }
       }
@@ -68877,6 +68877,496 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pulsa Editar, elige un modelo y guarda. Configura otros proveedores o ID personalizados en Conectar un servicio de modelos; la disponibilidad se confirma con solicitudes reales."
+          }
+        }
+      }
+    },
+    "豆包 Seeduplex": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "豆包 Seeduplex"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doubao Seeduplex"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doubao Seeduplex"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doubao Seeduplex"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doubao Seeduplex"
+          }
+        }
+      }
+    },
+    "关闭语音页面": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭语音页面"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close voice page"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声画面を閉じる"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성 페이지 닫기"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar página de voz"
+          }
+        }
+      }
+    },
+    "实时语音": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时语音"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live voice"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リアルタイム音声"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실시간 음성"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voz en tiempo real"
+          }
+        }
+      }
+    },
+    "暂未启用": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未启用"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disabled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未設定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용 안 함"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Desactivado"
+          }
+        }
+      }
+    },
+    "请先配置实时语音 API。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先配置实时语音 API。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure a live voice API first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先にリアルタイム音声 API を設定してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "먼저 실시간 음성 API를 설정하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configura primero una API de voz en tiempo real."
+          }
+        }
+      }
+    },
+    "正在连接语音服务…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接语音服务…"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to voice service…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声サービスに接続中…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성 서비스에 연결 중…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectando al servicio de voz…"
+          }
+        }
+      }
+    },
+    "可以说话了": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可以说话了"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready to talk"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "話しかけてください"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이제 말씀하세요"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puedes hablar"
+          }
+        }
+      }
+    },
+    "正在说话": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在说话"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speaking"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "応答中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "말하는 중"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hablando"
+          }
+        }
+      }
+    },
+    "配置语音 API": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置语音 API"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configure voice API"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声 API を設定"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성 API 설정"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configurar API de voz"
+          }
+        }
+      }
+    },
+    "实时语音连接中断，请检查 API 配置和网络后重新连接。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时语音连接中断，请检查 API 配置和网络后重新连接。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice connection lost. Check your API settings and network, then reconnect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声接続が切れました。API 設定とネットワークを確認して再接続してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성 연결이 끊겼습니다. API 설정과 네트워크를 확인한 후 다시 연결하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se perdió la conexión de voz. Revisa la API y la red, y vuelve a conectar."
+          }
+        }
+      }
+    },
+    "建议使用耳机，减少扬声器回声。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建议使用耳机，减少扬声器回声。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use headphones to reduce speaker echo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エコーを減らすため、ヘッドホンをおすすめします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스피커 에코를 줄이려면 헤드폰을 사용하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa auriculares para reducir el eco."
+          }
+        }
+      }
+    },
+    "语音播放积压，请挂断后重新连接。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音播放积压，请挂断后重新连接。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio playback is falling behind. Hang up and reconnect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声再生が遅れています。一度切断して再接続してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "음성 재생이 지연되고 있습니다. 통화를 종료한 후 다시 연결하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La reproducción de audio se ha retrasado. Cuelga y vuelve a conectar."
+          }
+        }
+      }
+    },
+    "直接连接所选语音模型，支持连续对话。字幕仅保留在本次通话页面。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直接连接所选语音模型，支持连续对话。字幕仅保留在本次通话页面。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect directly to your voice model for continuous conversation. Captions stay on this call page."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択した音声モデルに直接接続して会話を続けられます。字幕はこの通話画面だけに表示されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "선택한 음성 모델에 직접 연결하여 대화를 이어갑니다. 자막은 이 통화 화면에만 보관됩니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecta directamente al modelo de voz para conversar. Los subtítulos se conservan solo en esta página de llamada."
+          }
+        }
+      }
+    },
+    "麦克风音频直接发送到所选语音服务，使用该服务的 API 额度。配置仅保存在这台设备上。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风音频直接发送到所选语音服务，使用该服务的 API 额度。配置仅保存在这台设备上。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone audio is sent directly to your voice service and uses its API quota. Settings are stored only on this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイク音声は選択した音声サービスへ直接送信され、その API 枠を使用します。設定はこの端末だけに保存されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마이크 음성은 선택한 음성 서비스로 직접 전송되며 해당 API 사용량에 반영됩니다. 설정은 이 기기에만 저장됩니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El audio del micrófono se envía al servicio elegido y consume su cuota de API. La configuración se guarda solo en este dispositivo."
           }
         }
       }

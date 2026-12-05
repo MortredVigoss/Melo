@@ -564,7 +564,9 @@ function pendingCallApproval(chatId) {
   return toolPermissions().some(prompt => !prompt.chatId || prompt.chatId === chatId);
 }
 
-const voiceCall = createVoiceCall({
+// Kept for existing turn/approval integrations; the visible call entry opens
+// the independent native voice page below.
+export const voiceCall = createVoiceCall({
   getContext: voiceCallContext,
   getChatId: () => (isOverview() ? null : activeChat()?.id || null),
   getAgentId: () => activeChatAgentProfile()?.id || '',
@@ -1242,8 +1244,13 @@ export const chatActions = {
     toggleVoiceInput();
   },
   'toggle-voice-call': () => {
-    if (voiceCallActive(chatState.voiceCall)) voiceCall.end();
-    else voiceCall.start();
+    if (globalThis.meloDirectVoiceAvailable !== true) {
+      notify({ level: 'error', text: t('当前安装的 Melo 还不支持语音通话，更新 Melo 后再试。'), scope: 'chat' });
+      return;
+    }
+    voiceInput.cancel();
+    stopCurrentTts();
+    globalThis.webkit?.messageHandlers?.meloVoice?.postMessage({ action: 'callOpen', language: currentLanguage() });
   },
   'mute-voice-call': () => {
     voiceCall.setMuted(!chatState.voiceCall.muted);

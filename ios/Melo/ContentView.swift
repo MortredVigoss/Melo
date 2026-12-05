@@ -250,6 +250,8 @@ struct ChatView: View {
     @AppStorage("melo.voiceLanguage") private var voiceLanguage = "system"
     // Live voice call (2026-11-16): VoiceCallController; the end-of-speech wait in milliseconds.
     @StateObject private var voiceCall = VoiceCallController()
+    @StateObject private var directVoice = DirectVoiceController()
+    @State private var showDirectVoice = false
     @AppStorage("melo.voiceCallEndpoint") private var voiceCallEndpoint = 800.0
     @State var chatID: String
     @State private var followReplyDraft = true
@@ -416,16 +418,15 @@ struct ChatView: View {
                     }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(2...4).padding(.horizontal, 10).padding(.vertical, 8).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
                     Button {
                         composerFocused = false
-                        if voiceCall.active { voiceCall.end() }
-                        else {
-                            voiceInput.cancel()
-                            voiceCall.start(chatID: chatID, store: store, locale: voiceLanguage, endpointMs: voiceCallEndpoint)
-                        }
+                        voiceInput.cancel()
+                        voiceCall.end()
+                        LocalDeviceServices.shared.stopSpeech()
+                        showDirectVoice = true
                     } label: {
                         Image(systemName: voiceCall.active ? "phone.down.fill" : "waveform")
                             .font(MeloType.control()).foregroundStyle(voiceCall.active ? meloGold : meloAccent)
                             .frame(width: 44, height: 44).background(.white.opacity(0.05), in: Circle())
-                    }.disabled(chat == nil || voiceInput.state.active || !store.storageReady)
+                    }.sheet(isPresented: $showDirectVoice) { DirectVoiceView(call: directVoice) }
                      .accessibilityLabel(voiceCall.active ? InterfaceCopy.localized("挂断语音通话") : InterfaceCopy.localized("开始语音通话"))
                     Button {
                         composerFocused = false

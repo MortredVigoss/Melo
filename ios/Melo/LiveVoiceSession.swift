@@ -149,7 +149,7 @@ final class LiveVoiceSession {
         finish(nil)
     }
 
-    private static func request(_ profile: LiveVoiceProfile) -> URLRequest? {
+    static func request(_ profile: LiveVoiceProfile) -> URLRequest? {
         guard let url = URL(string: profile.endpoint) else { return nil }
         var request = URLRequest(url: url)
         if profile.provider == .openAI {
@@ -512,5 +512,142 @@ final class LiveVoiceHost {
         recent = Data()
         hearing = false
         acceptsAudio = false
+    }
+}
+
+// Main-queue confined, one transport per call. Audio is delivered as each frame
+// arrives, independently of transcript punctuation or response completion.
+@MainActor final class DirectVoiceSession {
+    let profile: LiveVoiceProfile
+    var onEvent: ((DirectVoiceEvent) -> Void)?
+    private let connection: URLSession
+    private var socket: URLSessionWebSocketTask?
+    private var reader: Task<Void, Never>?
+    private var writer: Task<Void, Never>?
+    private var handshake: VoiceCallCancellable?
+    private let scheduler: VoiceCallScheduling
+    private var audio = Data()
+    private var controls = [[String: Any]]()
+    private(set) var ready = false
+    private(set) var muted = false
+    private var finished = false
+    private var lastPing: TimeInterval = 0
+    private var pingPending: TimeInterval?
+
+    init(profile: LiveVoiceProfile, scheduler: VoiceCallScheduling = MainQueueVoiceCallScheduling()) {
+        self.profile = profile
+        self.scheduler = scheduler
+        connection = URLSession(configuration: .ephemeral, delegate: LiveVoiceNoRedirect(), delegateQueue: nil)
+    }
+
+    func start() {
+        guard socket == nil, !finished else { return }
+        guard let request = LiveVoiceSession.request(profile) else { fail(); return }
+        let ws = connection.webSocketTask(with: request)
+        ws.maximumMessageSize = 2 * 1024 * 1024
+        socket = ws
+        ws.resume()
+        handshake = scheduler.schedule(after: 8) { [weak self] in self?.fail() }
+        reader = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await send(LiveVoiceWire.directStart(profile), to: ws)
+                while !Task.isCancelled, !finished {
+                    let message = try await ws.receive()
+                    guard !finished else { return }
+                    let bytes: Data
+                    switch message {
+                    case .data(let data): bytes = data
+                    case .string(let text): bytes = Data(text.utf8)
+                    @unknown default: fail(); return
+                    }
+                    guard let item = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { fail(); return }
+                    if let event = LiveVoiceWire.directEvent(item, provider: profile.provider) { receive(event) }
+                }
+            } catch { if !finished { fail() } }
+        }
+    }
+
+    func append(_ bytes: Data) {
+        guard ready, !finished, !muted else { return }
+        // A slow transport must fail visibly instead of replaying old speech later.
+        guard bytes.count % 2 == 0, audio.count + bytes.count <= 32_000 else { fail(); return }
+        audio.append(bytes)
+    }
+
+    func setMuted(_ value: Bool) {
+        guard !finished, value != muted else { return }
+        muted = value
+        audio.removeAll(keepingCapacity: true)
+        if ready { enqueue(LiveVoiceWire.directMute(value, provider: profile.provider)) }
+    }
+
+    private func enqueue(_ event: [String: Any]) {
+        guard controls.count < 32 else { fail(); return }
+        controls.append(event)
+    }
+
+    private func receive(_ event: DirectVoiceEvent) {
+        guard !finished else { return }
+        switch event {
+        case .ready:
+            guard !ready, let ws = socket else { return }
+            ready = true
+            handshake?.cancel(); handshake = nil
+            lastPing = scheduler.now
+            if muted { enqueue(LiveVoiceWire.directMute(true, provider: profile.provider)) }
+            writer = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    while !Task.isCancelled, !finished {
+                        if !controls.isEmpty { try await send(controls.removeFirst(), to: ws) }
+                        else if audio.count >= 640 {
+                            let packet = Data(audio.prefix(640))
+                            audio.removeFirst(640)
+                            try await send(LiveVoiceWire.append(packet, provider: profile.provider), to: ws)
+                        } else { try await Task.sleep(nanoseconds: 10_000_000) }
+                        if let pending = pingPending, scheduler.now - pending > 8 { fail(); return }
+                        if scheduler.now - lastPing > 15, pingPending == nil {
+                            lastPing = scheduler.now; pingPending = lastPing
+                            ws.sendPing { [weak self] error in
+                                Task { @MainActor in
+                                    guard let self, !self.finished else { return }
+                                    if error != nil { self.fail() } else { self.pingPending = nil }
+                                }
+                            }
+                        }
+                    }
+                } catch { if !finished { fail() } }
+            }
+        case .delegation(let id):
+            enqueue(["type": "session.instructions.append", "delegation_id": id,
+                     "content": "This standalone voice session has no backend tools or private context. Explain that limit briefly and continue the spoken conversation. No task was executed."])
+        case .failed: fail(); return
+        case .closed: stop(); onEvent?(.closed); return
+        default:
+            guard ready else { fail(); return }
+        }
+        onEvent?(event)
+    }
+
+    private func send(_ event: [String: Any], to socket: URLSessionWebSocketTask) async throws {
+        let data = try JSONSerialization.data(withJSONObject: event)
+        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    private func fail() {
+        guard !finished else { return }
+        stop()
+        onEvent?(.failed)
+    }
+
+    func stop() {
+        guard !finished else { return }
+        finished = true; ready = false
+        handshake?.cancel(); handshake = nil
+        reader?.cancel(); writer?.cancel(); reader = nil; writer = nil
+        socket?.cancel(with: .normalClosure, reason: nil); socket = nil
+        connection.invalidateAndCancel()
+        audio.removeAll(); controls.removeAll()
     }
 }

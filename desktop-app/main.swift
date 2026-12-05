@@ -341,6 +341,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
     let userContentController = WKUserContentController()
     userContentController.add(self, name: "meloVoice")
+    userContentController.addUserScript(WKUserScript(source: "window.meloDirectVoiceAvailable = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let configuration = WKWebViewConfiguration()
     configuration.userContentController = userContentController
     // Verification must not share the user's WebKit drafts, cookies or preferences.
@@ -691,12 +692,12 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       handleLocalSettings(payload, action: action); return
     }
     // Live voice call: it opens the microphone, so only Melo's own page may drive it.
-    let callActions = ["callStart", "callEnd", "callPlay", "callSpeak", "callStopPlayback", "callInterrupt", "callMute", "callTiming", "callPlayDirect", "callMark", "callBusy", "callWeatherAccess", "callSettings"]
+    let callActions = ["callOpen", "callStart", "callEnd", "callPlay", "callSpeak", "callStopPlayback", "callInterrupt", "callMute", "callTiming", "callPlayDirect", "callMark", "callBusy", "callWeatherAccess", "callSettings"]
     if callActions.contains(action) {
       guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
             url.scheme == "http", url.host == host, url.port == port else { return }
       if action == "callSettings" { voiceCall.showSettings(language:payload["language"] as? String); return }
-      if action == "callStart" {
+      if action == "callStart" || action == "callOpen" {
         // One owner of the microphone and the speakers at a time.
         voiceInput.cancel()
         ttsAudioPlayer?.stop()

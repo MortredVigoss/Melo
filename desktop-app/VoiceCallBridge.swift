@@ -9,7 +9,9 @@ import SwiftUI
 /// SystemVoiceCallAudio.swift). Every event goes back to the page as a
 /// `melo-voice-call` CustomEvent carrying the session id; messages for any
 /// other session are ignored. One call at a time.
-final class VoiceCallBridge {
+@MainActor final class VoiceCallBridge: NSObject, NSWindowDelegate {
+    private var directWindow: NSWindow?
+    private let directCall = DirectVoiceController()
     private var call: VoiceCall?
     private var sessionID = ""
     private var live: LiveVoiceHost?
@@ -36,11 +38,12 @@ final class VoiceCallBridge {
     }
     private let send: (String) -> Void
 
-    init(send: @escaping (String) -> Void) { self.send = send }
+    init(send: @escaping (String) -> Void) { self.send = send; super.init() }
 
-    var active: Bool { call != nil }
+    var active: Bool { call != nil || directCall.active }
 
     func handle(_ payload: [String: Any], action: String) {
+        if action == "callOpen" { showDirect(language: payload["language"] as? String); return }
         if action == "callStart" { start(payload); return }
         guard let call, payload["sessionID"] as? String == sessionID else { return }
         switch action {
@@ -92,10 +95,29 @@ final class VoiceCallBridge {
 
     /// Hang up (page message, navigation, app exit). The final state still reaches the page.
     func end() {
+        directCall.end()
         live?.reset(); live = nil; answer = nil; backendBusy = false; busyTurn = nil
         let ending = call
         ending?.end()
         if call === ending { call = nil }
+    }
+
+    private func showDirect(language: String?) {
+        if let directWindow, directWindow.isVisible { directWindow.makeKeyAndOrderFront(nil); return }
+        end()
+        let selected = InterfaceLanguage.resolve(language)
+        let view = DirectVoiceView(call: directCall, onClose: { [weak self] in self?.directWindow?.close() }).frame(minWidth: 370, idealWidth: 440, minHeight: 520, idealHeight: 640)
+            .environment(\.locale, Locale(identifier: selected.localeID))
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = InterfaceCopy.localized("实时语音", language: selected.rawValue)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center(); window.makeKeyAndOrderFront(nil)
+        directWindow = window
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === directWindow { directCall.end(clearTranscript: true) }
     }
 
     private func start(_ payload: [String: Any]) {

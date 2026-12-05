@@ -73,7 +73,7 @@ const rows = [
 ["语音通话", "Voice call", "音声通話", "음성 통화", "Llamada de voz"],
 ["开始语音通话", "Start voice call", "音声通話を開始", "음성 통화 시작", "Iniciar llamada de voz"],
 ["挂断语音通话", "End voice call", "音声通話を終了", "음성 통화 종료", "Terminar llamada de voz"],
-["语音通话 · 说完自动发送，Melo 会读出回答", "Voice call · sent when you stop talking, Melo reads the answer aloud", "音声通話 · 話し終えると送信され、Melo が回答を読み上げます", "음성 통화 · 말을 마치면 전송되고 Melo가 답변을 읽어 줍니다", "Llamada de voz · se envía al dejar de hablar y Melo lee la respuesta"],
+["实时语音通话 · 独立配置语音 API", "Live voice call · configure a separate voice API", "リアルタイム音声通話 · 専用の音声 API を設定", "실시간 음성 통화 · 별도 음성 API 설정", "Llamada de voz en tiempo real · configura una API de voz independiente"],
 ["语音通话需要 Melo 桌面版，浏览器里无法使用。", "Voice calls need the Melo desktop app; they are not available in a browser.", "音声通話には Melo デスクトップ版が必要です。ブラウザーでは使えません。", "음성 통화는 Melo 데스크톱 앱이 필요하며 브라우저에서는 사용할 수 없습니다.", "Las llamadas de voz requieren la app de escritorio de Melo; no funcionan en un navegador."],
 ["当前安装的 Melo 还不支持语音通话，更新 Melo 后再试。", "This installed Melo does not support voice calls yet. Update Melo and try again.", "インストール済みの Melo はまだ音声通話に対応していません。Melo を更新してからお試しください。", "설치된 Melo는 아직 음성 통화를 지원하지 않습니다. Melo를 업데이트한 뒤 다시 시도하세요.", "Esta versión instalada de Melo aún no admite llamadas de voz. Actualiza Melo e inténtalo de nuevo."],
 ["这句话没有发出去，请再说一次。", "That was not sent. Please say it again.", "送信されませんでした。もう一度話してください。", "전송되지 않았습니다. 다시 말씀해 주세요.", "No se envió. Dilo otra vez, por favor."],
