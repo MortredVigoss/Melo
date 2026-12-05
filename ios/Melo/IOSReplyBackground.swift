@@ -16,7 +16,10 @@ import BackgroundTasks
 
     func beginShort(expiration: @escaping () -> Void) -> Int? {
         let id = UIApplication.shared.beginBackgroundTask(withName: "Melo reply") {
-            MainActor.assumeIsolated { expiration() }
+            MainActor.assumeIsolated {
+                RuntimeDiagnostics.journal.recordBackground(.shortExpired)
+                expiration()
+            }
         }
         return id == .invalid ? nil : id.rawValue
     }
@@ -28,13 +31,24 @@ import BackgroundTasks
         guard BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main, launchHandler: { task in
             MainActor.assumeIsolated {
                 guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
+                RuntimeDiagnostics.journal.recordBackground(.granted)
                 launch(IOSContinuedReplyLease(task))
             }
-        }) else { return false }
+        }) else {
+            RuntimeDiagnostics.journal.recordBackground(.registrationFailed)
+            return false
+        }
         let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: InterfaceCopy.localized("回复中"), subtitle: "")
         request.strategy = .queue // A late grant attaches only to its still-active replies.
-        do { try BGTaskScheduler.shared.submit(request); return true }
-        catch { return false } // Same network request retains its short allowance.
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            RuntimeDiagnostics.journal.recordBackground(.submitted)
+            return true
+        } catch {
+            let failure = error as NSError
+            RuntimeDiagnostics.journal.recordBackground(.rejected, code: failure.domain == BGTaskScheduler.errorDomain ? failure.code : nil)
+            return false
+        }
     }
     func cancelPending(id: String) {
         if #available(iOS 26.0, *) { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.identifiers.processPrefix + id) }
@@ -46,7 +60,13 @@ import BackgroundTasks
     var expirationHandler: (() -> Void)?
     init(_ task: BGContinuedProcessingTask) {
         self.task = task; task.progress.totalUnitCount = 3
-        task.expirationHandler = { [weak self] in Task { @MainActor in self?.expirationHandler?() } }
+        task.expirationHandler = { [weak self] in
+            Task { @MainActor in
+                guard let handler = self?.expirationHandler else { return }
+                RuntimeDiagnostics.journal.recordBackground(.continuedExpired)
+                handler()
+            }
+        }
     }
     func update(completed: Int, total: Int) {
         task.progress.totalUnitCount = Int64(total)
@@ -56,6 +76,7 @@ import BackgroundTasks
         task.expirationHandler = nil
         // The system may briefly retain the finished card beside subsequent work.
         task.updateTitle(InterfaceCopy.localized(success ? "回复已完成" : "已停止"), subtitle: "")
+        if !success { RuntimeDiagnostics.journal.recordBackground(.reportedFailure) }
         task.setTaskCompleted(success: success)
     }
 }

@@ -47,6 +47,32 @@ import UIKit
             try await waitUntil { requests == 3 }; reloaded.cancel()
             try await waitUntil { !reloaded.anySending }; reloaded.becameActive()
             guard cancellations == 2, effects == 1, !reloaded.anySending, reloaded.scenes(for: chatID).last?.status == "cancelled" else { throw VerificationError.failed("manual cancel") }
+            // URLSession can cancel a stream between willResignActive and didEnterBackground.
+            var calls = 0, disconnect = false
+            let switching = ChatStore(directory: root.appendingPathComponent("inactive-network"),
+                                      background: ReplyBackgroundLifetime(scheduler: VerificationScheduler()), replyLoader: { _, _ in
+                calls += 1
+                if calls == 1 {
+                    try await waitUntil { disconnect }
+                    throw URLError(.cancelled)
+                }
+                return ModelReply(text: "续行成功")
+            })
+            switching.becameActive()
+            let switchingChat = switching.newChat()!
+            switching.send("切换时网络中断", chatID: switchingChat)
+            try await waitUntil { calls == 1 }
+            let original = switching.scenes(for: switchingChat).last?.runId
+            switching.leavingForeground(); disconnect = true
+            try await waitUntil { !switching.anySending }
+            guard switching.canContinueReply(switchingChat), calls == 1 else { throw VerificationError.failed("inactive cancellation lost checkpoint") }
+            switching.becameActive(); switching.becameActive()
+            try await waitUntil { !switching.anySending }
+            guard calls == 2, switching.scenes(for: switchingChat).count == 1,
+                  switching.scenes(for: switchingChat).last?.runId == original,
+                  switching.chats.first?.messages.map(\.role) == ["user", "assistant"],
+                  switching.chats.first?.messages.last?.content == "续行成功" else { throw VerificationError.failed("inactive interruption resumed more than once") }
+            result["inactiveNetworkRecovery"] = "same run, single delivered reply"
             // Existing records retain bytes while their file protection migrates.
             let legacy = root.appendingPathComponent("legacy.json"), bytes = Data("{\"keep\":true}".utf8)
             try bytes.write(to: legacy, options: [.atomic, .completeFileProtection])
@@ -96,12 +122,17 @@ import UIKit
             let second = real.newChat()!
             real.send("第二条后台回复", chatID: second)
             guard first != second, real.isSending(first), real.isSending(second) else { throw VerificationError.failed("two independent chats") }
+            // Stay in Melo long enough to exercise the production foreground preparation.
+            try await waitUntil(timeout: .seconds(12)) { counted.attempted == 1 }
+            guard departures == 0 else { throw VerificationError.failed("request did not start in foreground") }
+            let foregroundRequests = counted.attempted
+            result["foregroundRequests"] = foregroundRequests
             result["backgroundProtection"] = real.replyBackgroundStatus
             result["phase"] = "ready-to-background"; save()
             while real.anySending { try await Task.sleep(for: .milliseconds(200)) }
             let snapshot = try JSONDecoder().decode(SyncSnapshot.self, from: Data(contentsOf: realDirectory.appendingPathComponent("conversations.json")))
             guard departures >= 2, returns >= 1, completedInBackground == 2, counted.accepted <= 1,
-                  counted.attempted >= 1, counted.attempted <= departures, snapshot.chats.count == 2,
+                  counted.attempted >= foregroundRequests, counted.attempted <= foregroundRequests + departures, snapshot.chats.count == 2,
                   [first, second].allSatisfy({ id in
                       guard let chat = snapshot.chats.first(where: { $0.id == id }) else { return false }
                       return chat.messages.count == 2 && chat.messages.last?.content == "后台完整回答" && real.scenes(for: id).last?.status == "completed"
@@ -152,8 +183,8 @@ import UIKit
         } catch { try? save(["failure": error.localizedDescription]) }
     }
     // Wait for observable completion, not a timer that races the renderer/main actor.
-    private static func waitUntil(_ predicate: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    private static func waitUntil(timeout: Duration = .seconds(5), _ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while !predicate() {
             guard ContinuousClock.now < deadline else { throw VerificationError.failed("fixture state timed out") }
             try await Task.sleep(for: .milliseconds(10))

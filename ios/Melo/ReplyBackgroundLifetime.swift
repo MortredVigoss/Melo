@@ -23,25 +23,46 @@ import Foundation
         var completed: Int { milestone + steps }
         var total: Int { 3 + steps }
     }
+    private enum Phase { case active, inactive, background }
+
+    private final class Request {
+        let id = UUID().uuidString
+        var completedSuccessfully: Bool?
+    }
+
+    private let preparationDelay: Duration
+    private var preparation: Task<Void, Never>?
     private let scheduler: ReplyBackgroundScheduling
     private var replies: [UUID: Reply] = [:]
     private var shortID: Int?
     private var shortToken: UUID?
-    private var requestID: String?
+    private var request: Request?
     private var lease: ReplyBackgroundLease?
-    private var leaving = false
+    private var phase = Phase.active
     private var retiredCompleted = 0
     private var retiredTotal = 0
     private var allSucceeded = true
     var onProtectionChange: ((Protection) -> Void)?
     var protection: Protection { lease != nil ? .continued : shortID != nil ? .limited : .unavailable }
 
-    init(scheduler: ReplyBackgroundScheduling) { self.scheduler = scheduler }
+    init(scheduler: ReplyBackgroundScheduling, preparationDelay: Duration = .seconds(5)) {
+        self.scheduler = scheduler
+        self.preparationDelay = preparationDelay
+    }
 
     func begin(attempt: UUID, onExpiration: @escaping (Bool) -> Void) {
         precondition(replies[attempt] == nil)
         replies[attempt] = Reply(onExpiration: onExpiration)
         acquireShort()
+        if replies.count == 1, phase == .active {
+            // Fast foreground replies finish without asking for a system card.
+            // For longer replies, submit while foreground eligibility is certain.
+            preparation = Task { [weak self, preparationDelay] in
+                do { try await Task.sleep(for: preparationDelay) } catch { return }
+                guard !Task.isCancelled, let self, self.phase == .active else { return }
+                self.requestContinued()
+            }
+        }
         reportProgress()
         onProtectionChange?(protection)
     }
@@ -52,27 +73,36 @@ import Foundation
         shortToken = token
         shortID = scheduler.beginShort { [weak self] in
             guard let self, self.shortToken == token, self.lease == nil else { return }
-            if self.leaving { self.expire(automatic: true) }
+            if self.phase == .background { self.expire(automatic: true) }
             else { self.endShort(); self.onProtectionChange?(self.protection) }
         }
     }
 
     func leavingForeground() {
-        guard !leaving else { return }
-        leaving = true
-        guard !replies.isEmpty, requestID == nil else { return }
+        guard phase == .active else { return }
+        phase = .inactive
+        preparation?.cancel()
+        guard !replies.isEmpty else { return }
         acquireShort()
-        let ticket = UUID().uuidString
-        requestID = ticket
-        let accepted = scheduler.requestContinued(id: ticket) { [weak self] granted in
-            guard let self, self.requestID == ticket else { granted.finish(success: false); return }
+        requestContinued()
+    }
+
+    private func requestContinued() {
+        guard !replies.isEmpty, request == nil else { return }
+        let ticket = Request()
+        request = ticket
+        let accepted = scheduler.requestContinued(id: ticket.id) { [weak self] granted in
+            guard let self, self.request === ticket else {
+                granted.finish(success: ticket.completedSuccessfully ?? false)
+                return
+            }
             if let existing = self.lease {
                 if existing !== granted { granted.finish(success: false) }
                 return
             }
             self.lease = granted
             granted.expirationHandler = { [weak self] in
-                guard let self, self.requestID == ticket else { return }
+                guard let self, self.request === ticket else { return }
                 // Expiration can signify cancellation from the system's single progress UI.
                 self.expire(automatic: false)
             }
@@ -80,11 +110,11 @@ import Foundation
             self.endShort()
             self.onProtectionChange?(self.protection)
         }
-        if !accepted, requestID == ticket { requestID = nil }
+        if !accepted, request === ticket { request = nil }
     }
 
     func becameActive() {
-        leaving = false
+        phase = .active
         // Keep an admitted or queued request attached to its unfinished replies.
         // Resubmitting on each app switch can leave two system progress indicators.
         if !replies.isEmpty && protection == .unavailable {
@@ -94,7 +124,7 @@ import Foundation
     }
 
     func enteredBackground() {
-        leaving = true
+        phase = .background
         if !replies.isEmpty && protection == .unavailable { expire(automatic: true) }
     }
 
@@ -142,8 +172,11 @@ import Foundation
     }
 
     private func release(success: Bool, checkpoint: () -> Void = {}) {
-        let ticket = requestID, oldLease = lease, oldShortID = shortID
-        requestID = nil
+        preparation?.cancel()
+        preparation = nil
+        let ticket = request, oldLease = lease, oldShortID = shortID
+        ticket?.completedSuccessfully = success
+        request = nil
         lease = nil
         shortID = nil
         shortToken = nil
@@ -153,7 +186,7 @@ import Foundation
         oldLease?.expirationHandler = nil
         checkpoint()
         oldLease?.finish(success: success)
-        if let ticket { scheduler.cancelPending(id: ticket) }
+        if let ticket, oldLease == nil { scheduler.cancelPending(id: ticket.id) }
         if let oldShortID { scheduler.endShort(oldShortID) }
         onProtectionChange?(protection)
     }

@@ -30,13 +30,50 @@ import Foundation
 }
 
 @main @MainActor struct ReplyBackgroundTests {
-    static func main() {
+    static func main() async {
+        await preparesOnlyUnfinishedForegroundReplies()
+        inactiveShortExpiry()
         switchingAndConcurrentReplies()
         finishBeforeGrant()
         cancellationAndStaleGrants()
         fallbackAndRetry()
         coldLaunchCleanup()
         print("Reply background tests passed: single request across app switches and chats, progress, cancellation, retries, stale callbacks and cold launch")
+    }
+
+    static func preparesOnlyUnfinishedForegroundReplies() async {
+        let scheduler = FakeScheduler(), lifetime = ReplyBackgroundLifetime(scheduler: scheduler, preparationDelay: .zero)
+        let quick = UUID(), long = UUID()
+        lifetime.begin(attempt: quick) { _ in assertionFailure("Quick reply expired") }
+        lifetime.finish(attempt: quick, success: true)
+        lifetime.begin(attempt: long) { _ in assertionFailure("Prepared reply expired") }
+        let limit = ContinuousClock.now.advanced(by: .seconds(2))
+        while scheduler.identifiers.isEmpty && ContinuousClock.now < limit { await Task.yield() }
+        assert(scheduler.identifiers.count == 1, "Prepare the unfinished reply while the app is active")
+        let lease = FakeLease()
+        scheduler.launches[scheduler.identifiers[0]]!(lease)
+        lifetime.leavingForeground(); lifetime.enteredBackground()
+        lifetime.finish(attempt: long, success: true)
+        assert(lease.completions == [true] && scheduler.identifiers.count == 1)
+    }
+
+    static func inactiveShortExpiry() {
+        let scheduler = FakeScheduler(), lifetime = ReplyBackgroundLifetime(scheduler: scheduler)
+        let attempt = UUID()
+        var pauses: [Bool] = []
+        lifetime.begin(attempt: attempt) { pauses.append($0) }
+        lifetime.leavingForeground()
+        scheduler.shortHandlers[1]!()
+        assert(pauses.isEmpty && lifetime.protection == .unavailable)
+        lifetime.becameActive()
+        assert(lifetime.protection == .limited && pauses.isEmpty)
+        lifetime.leavingForeground()
+        scheduler.shortHandlers[2]!()
+        lifetime.enteredBackground()
+        assert(pauses == [true], "Checkpoint only after the app has actually entered the background")
+        let late = FakeLease()
+        scheduler.launches[scheduler.identifiers[0]]!(late)
+        assert(late.completions == [false], "An interrupted reply must still report failure")
     }
 
     static func switchingAndConcurrentReplies() {
@@ -71,7 +108,7 @@ import Foundation
         assert(lease.completed.last == 4 && lease.completions.isEmpty)
         lifetime.finish(attempt: b, success: true)
         assert(lease.completed.last == 7 && lease.completions == [true])
-        assert(scheduler.cancelled == [ticket] && lifetime.protection == .unavailable)
+        assert(scheduler.cancelled.isEmpty && lifetime.protection == .unavailable)
     }
 
     static func finishBeforeGrant() {
@@ -86,7 +123,7 @@ import Foundation
         lifetime.finish(attempt: queued, success: true)
         let late = FakeLease()
         scheduler.launches[ticket]!(late)
-        assert(scheduler.cancelled == [ticket] && late.completions == [false])
+        assert(scheduler.cancelled == [ticket] && late.completions == [true])
         assert(scheduler.ended == [1, 2])
     }
 
@@ -122,7 +159,7 @@ import Foundation
         let current = FakeLease()
         scheduler.launches[next]!(current)
         lifetime.finish(attempt: resumed, success: true)
-        assert(current.completions == [true] && scheduler.cancelled == [ticket, next])
+        assert(current.completions == [true] && scheduler.cancelled.isEmpty)
     }
 
     static func fallbackAndRetry() {
@@ -141,6 +178,7 @@ import Foundation
         lifetime.leavingForeground()
         assert(scheduler.identifiers.count == 2)
         lifetime.begin(attempt: second) { pauses.append($0) }
+        lifetime.enteredBackground()
         scheduler.shortHandlers[2]!(); scheduler.shortHandlers[2]!()
         assert(pauses == [true, true] && scheduler.ended == [1, 2])
         let stale = FakeLease()

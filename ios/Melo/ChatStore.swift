@@ -130,9 +130,11 @@ import Combine
     private enum ApprovalItem { case device(DeviceActionRequest, CheckedContinuation<Bool, Never>), capability(CapabilityRequest) }
     private struct ApprovalRequest { let chatID: String?; let item: ApprovalItem }
     private var approvalQueue: [ApprovalRequest] = []
-    private var isBackground = false
+    private enum Visibility { case unknown, active, inactive, background }
+    private var visibility = Visibility.unknown
+    private var isBackground: Bool { visibility == .background }
+    private var isLeavingOrBackground: Bool { visibility == .inactive || isBackground }
     private var foregroundGeneration = 0
-    private var foregroundReady = false
     private var cachedCheckpoints: [String: ReplyCheckpoint] = [:]
     private func checkpointFile(_ runID: String) -> URL {
         file.deletingLastPathComponent().appendingPathComponent("ReplyCheckpoints")
@@ -195,7 +197,7 @@ import Combine
         discardCheckpoint(runID)
     }
     private func resumeOnReturn(_ chatID: String) {
-        guard foregroundReady, !isBackground, let saved = recovery(for: chatID), saved.automatic,
+        guard visibility == .active, let saved = recovery(for: chatID), saved.automatic,
               saved.canContinue, saved.attempts < 3 else { return }
         continueReply(chatID)
     }
@@ -888,13 +890,13 @@ import Combine
                 completed = true
             } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch let failure as URLError where failure.code == .cancelled {
-                if !Task.isCancelled, isBackground, checkpoint(record.runId) != nil {
+                if !Task.isCancelled, isLeavingOrBackground, checkpoint(record.runId) != nil {
                     pauseReply(record.runId, automatic: true, budget: runBudget); finishRun(record.runId, state: "interrupted"); return
                 }
                 if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch {
                 if !expiredRuns.contains(record.runId), checkpoint(record.runId) != nil, ((error as? URLError)?.interruptsPhoneReply == true || checkpoint(record.runId)?.cursor.inFlightEffect != nil) {
-                    pauseReply(record.runId, automatic: isBackground, budget: runBudget)
+                    pauseReply(record.runId, automatic: isLeavingOrBackground, budget: runBudget)
                     finishRun(record.runId, state: "interrupted")
                     return
                 }
@@ -1313,18 +1315,17 @@ import Combine
         do { try persist(saved) } catch { self.error = error.localizedDescription }
     }
     func leavingForeground() {
-        foregroundReady = false
+        if !isBackground { visibility = .inactive }
         replyBackground.leavingForeground()
     }
     func enteredBackground() {
-        foregroundReady = false
-        isBackground = true
+        visibility = .background
         flushDrafts()
         saveExecutionRecords()
         replyBackground.enteredBackground()
     }
     func becameActive() {
-        isBackground = false; foregroundReady = true; foregroundGeneration += 1
+        visibility = .active; foregroundGeneration += 1
         replyBackground.becameActive()
         for chat in chats { resumeOnReturn(chat.id) }
     }
