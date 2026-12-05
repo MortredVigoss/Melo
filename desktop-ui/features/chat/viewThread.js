@@ -24,7 +24,7 @@ import { mountVizBlocks } from '../../viz/vizRenderer.js';
 import { renderActiveToolCallsStrip as _renderActiveToolCallsStripFromModule } from './activeToolCallsStrip.js';
 import { getBootstrap, app, activeChat, activeChatAgentProfile, escapeHtml, truncate, icon, renderMessageRefs, liveSceneFor, renderSceneReplay, selectedMessagePresentation, renderWorkspaceExplorer } from "./context.js";
 import { chatState } from './state.js';
-import { connectionAppearance, conversationPose } from './conversationPortrait.js';
+import { connectionAppearance, conversationPose, portraitReadingUntil } from './conversationPortrait.js';
 import { topicDividers } from '../../../shared/conversationTopics.js';
 import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
@@ -306,7 +306,9 @@ function renderRegularChatPage() {
 
   const stars = ui`<i class="star-ice"></i><i class="star-fire"></i><i class="star-storm"></i>`;
   const lastMessage = chat?.messages?.findLast(message => !isToolTraceMessage(message));
-  const requestedPose = conversationPose(chatState, chat?.id, lastMessage?.role === 'assistant');
+  const streamingHere = chatState.sending && chatState.streamingChatId === chat?.id;
+  const readingUntil = streamingHere ? 0 : portraitReadingUntil(lastMessage);
+  const requestedPose = conversationPose(chatState, chat?.id, readingUntil);
   const connection = connectionAppearance(getBootstrap().settings?.config, chat?.modelSelection);
   const remembered = chatState.portraitReports?.[chat?.id];
   const tier = (chatState.sending && chatState.streamingChatId === chat?.id && chatState.activeTurn?.tier)
@@ -314,7 +316,7 @@ function renderRegularChatPage() {
   const still = getBootstrap().settings?.localPreferences?.motion === 'reduced';
   const pose = requestedPose;
   const posterPose = pose || 'idle';
-  const portrait = ui`<div class="conversation-figure melo-figure" data-pose="${pose}" data-tier="${tier}" data-still="${still}" aria-hidden="true">
+  const portrait = ui`<div class="conversation-figure melo-figure" data-pose="${pose}" data-reading-until="${readingUntil}" data-tier="${tier}" data-still="${still}" aria-hidden="true">
     ${tier === 'low' ? '' : ui`<span class="star-orbit behind">${stars}</span>`}
     <i class="figure-layer figure-left"></i><i class="figure-layer figure-right"></i>
     <i class="figure-layer figure-body"></i><i class="figure-layer figure-rim"></i>

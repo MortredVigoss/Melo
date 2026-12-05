@@ -119,8 +119,8 @@ test('the banner labels and the stream errors are translated where they are show
   assert.doesNotMatch(api, /chatStreamError\((payload|message\.payload|\{ code: 'STREAM_INTERRUPTED' \})\)/);
 });
 
-test('portrait holds the visible answer in its chat until actual input and resets on the next send', async () => {
-  const { conversationPose } = await import('./conversationPortrait.js');
+test('portrait holds during streaming, then expires at the saved answer deadline', async () => {
+  const { conversationPose, portraitReadingUntil } = await import('./conversationPortrait.js');
   const turn = createTurnPresentation('gesture-test');
   const state = { activeTurn: turn, sending: true, streamingChatId: 'a', portraitPoses: {} };
   for (const event of ['started','reasoning','tool_calls_start','tool_permission','tool_permission_closed']) {
@@ -133,14 +133,22 @@ test('portrait holds the visible answer in its chat until actual input and reset
     receiveTurnPresentation(turn, event);
     assert.equal(conversationPose(state, 'a'), 'work', event);
   }
+  const saved = '2026-12-05T10:00:00.000Z';
+  const until = portraitReadingUntil({ role: 'assistant', createdAt: saved });
+  assert.equal(until, Date.parse(saved) + 30_000);
+  assert.equal(portraitReadingUntil({ role: 'user', createdAt: saved }), 0);
+  assert.equal(portraitReadingUntil({ role: 'assistant' }), 0);
+  assert.equal(conversationPose(state, 'a', until, until + 60_000), 'work');
   state.sending = false;
-  assert.equal(conversationPose(state, 'a'), 'work');
-  assert.equal(conversationPose(state, 'b', true), 'work');
+  assert.equal(conversationPose(state, 'a', until, until - 1), 'work');
+  assert.equal(conversationPose(state, 'a', until, until), '');
+  assert.equal(conversationPose(state, 'a', until, until + 60_000), '');
+  assert.equal(conversationPose(state, 'b', until, until - 1), 'work');
   state.portraitPoses.a = 'input';
-  assert.equal(conversationPose(state, 'a', true), '');
+  assert.equal(conversationPose(state, 'a', until, until - 1), '');
   delete state.portraitPoses.a;
   state.sending = true;
-  assert.equal(conversationPose(state, 'a', true), 'think');
+  assert.equal(conversationPose(state, 'a', until, until - 1), 'think');
 });
 
 test('Ultra thinking has a single rigid upward blade aligned in front of the face', async () => {

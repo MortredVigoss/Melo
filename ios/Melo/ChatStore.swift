@@ -76,9 +76,15 @@ import Combine
         if portraitIntents[chatID] == nil { portraitIntents[chatID] = .work }
     }
 
-    func conversationPose(for chatID: String) -> ConversationPose {
-        let last = chats.first { $0.id == chatID }?.messages.last { !PhoneToolTrace.isTrace($0) }
-        return .current(intent: portraitIntents[chatID], sending: isSending(chatID), hasAnswer: last?.role == "assistant")
+    func portraitReadingDeadline(for chatID: String) -> Date? {
+        guard !isSending(chatID), portraitIntents[chatID] != .idle,
+              let last = chats.first(where: { $0.id == chatID })?.messages.last(where: { !PhoneToolTrace.isTrace($0) }),
+              last.role == "assistant", let saved = ConversationHistory.parseTimestamp(last.createdAt) else { return nil }
+        return saved.addingTimeInterval(ConversationPose.readingHold)
+    }
+
+    func conversationPose(for chatID: String, readingUntil: Date?) -> ConversationPose {
+        .current(intent: portraitIntents[chatID], sending: isSending(chatID), readingUntil: readingUntil)
     }
 
     /// A team chosen for the next message of a chat. One-shot and local: it is

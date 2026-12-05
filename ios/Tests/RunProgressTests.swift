@@ -4,14 +4,19 @@ import Foundation
 // steps are always kept, finished ones trimmed to the most recent.
 @main struct RunProgressTests {
     static func main() {
-        let cases: [(ConversationPose?, Bool, Bool, ConversationPose)] = [
-            (nil, false, false, .idle), (nil, true, false, .think),
-            (nil, true, true, .think), (.work, true, false, .work),
-            (.work, false, true, .work), (nil, false, true, .work),
-            (.idle, false, true, .idle), (.idle, true, true, .idle)
+        let saved = Date(timeIntervalSince1970: 1_000)
+        let until = saved.addingTimeInterval(ConversationPose.readingHold)
+        assert(until.timeIntervalSince(saved) == 30)
+        let cases: [(ConversationPose?, Bool, Date?, Date, ConversationPose)] = [
+            (nil, false, nil, saved, .idle), (nil, true, until, saved, .think),
+            (.work, true, nil, until.addingTimeInterval(60), .work),
+            (.work, false, until, until.addingTimeInterval(-0.001), .work),
+            (.work, false, until, until, .idle), (nil, false, until, saved, .work),
+            (nil, false, until, until.addingTimeInterval(60), .idle),
+            (.idle, false, until, saved, .idle), (.idle, true, until, saved, .idle)
         ]
-        for (intent, sending, saved, expected) in cases {
-            assert(ConversationPose.current(intent: intent, sending: sending, hasAnswer: saved) == expected)
+        for (intent, sending, deadline, now, expected) in cases {
+            assert(ConversationPose.current(intent: intent, sending: sending, readingUntil: deadline, now: now) == expected)
         }
         assert((ReasoningAppearance.reported(["model": "high", "reasoning": false]) ?? .medium) == .medium)
         assert((ReasoningAppearance.reported(["reasoning_effort": "future"]) ?? .medium) == .medium)
