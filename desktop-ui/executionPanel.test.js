@@ -523,7 +523,7 @@ test('latest steps, chronological records and the bound answer advance independe
   assert.doesNotMatch(room.querySelector('.war-answer').textContent,/wrong run/);
   assert.equal(room.querySelector('.war-log li:last-child').dataset.verb,'deliver');
   assert.equal(room.querySelector('.war-recent [data-war-record="reply:render"], .war-log [data-war-record="reply:render"]'),null);
-  assert.equal(room.querySelector('.war-portrait').dataset.playing,'false');
+  assert.equal(room.querySelector('.war-portrait').dataset.playing,'true', 'the visible portrait keeps moving after delivery');
 });
 
 // Agent audit 2026-11-10: the task space printed what the record holds: the

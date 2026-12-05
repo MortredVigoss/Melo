@@ -44,7 +44,7 @@ function events(upTo = Infinity) {
   ].slice(0, upTo);
 }
 
-test('war room shows only recorded facts, traces every number, opens on click, animates only live tasks and fits a phone', { timeout: 120000 }, async () => {
+test('war room shows only recorded facts, traces every number, opens on click, keeps the visible orbit moving through delivery and replay and fits a phone', { timeout: 120000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'melo-task-space-'));
   const proof = resolve('.tmp/task-space-orbit');
   await mkdir(proof, { recursive: true });
@@ -117,6 +117,18 @@ test('war room shows only recorded facts, traces every number, opens on click, a
     const room = page.locator('#execution-war-room'), art = room.locator('.war-portrait'), band = room.locator('.war-band'), detail = room.locator('[data-cell="detail"]');
     const count = async () => Number((await detail.locator('.war-count').innerText()).match(/\d+/)[0]);
     const back = () => detail.locator('[data-war-back]').click();
+    const frames = () => art.evaluate(el => Number(el.dataset.frames));
+    const orbitPixels = () => art.locator('canvas').evaluate(async canvas => {
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', pixels)));
+    });
+    const expectOrbitMotion = async () => {
+      await art.scrollIntoViewIfNeeded();
+      const before = await orbitPixels();
+      const count = await frames();
+      await page.waitForFunction(n => Number(document.querySelector('.war-portrait').dataset.frames) > n + 2, count, { timeout: 3000 });
+      assert.notDeepEqual(await orbitPixels(), before, 'the stars actually move in the visible result');
+    };
     const framed = async () => {
       await page.waitForFunction(() => document.querySelector('.war-portrait.drawn img')?.naturalWidth > 0);
       const card = await art.boundingBox(), steps = await room.locator('.war-actions').boundingBox();
@@ -178,7 +190,6 @@ test('war room shows only recorded facts, traces every number, opens on click, a
     await page.locator('#execution-panel [data-execution-action="toggle"]').click();
     await art.scrollIntoViewIfNeeded();
     await page.waitForFunction(()=>Number(document.querySelector('.war-portrait').dataset.frames)>6);
-    const frames = () => art.evaluate(el=>Number(el.dataset.frames));
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.waitForTimeout(180); const still = await frames(); await page.waitForTimeout(200);
     assert.equal(await frames(),still);
@@ -194,8 +205,8 @@ test('war room shows only recorded facts, traces every number, opens on click, a
     assert.equal(await room.locator('.war-recent li').count(),3);
     await art.scrollIntoViewIfNeeded(); await page.screenshot({path:join(proof,'running-phone.png')});
     finishExecutionScene(live,{status:'completed',message:{id:'answer',metadata:{completion:{outcome:'partial',goalState:'unverified'}}}});
-    await send(); assert.equal(await art.getAttribute('data-playing'),'false');
-    const stopped=await frames(); await page.waitForTimeout(200); assert.equal(await frames(),stopped);
+    await send();
+    await expectOrbitMotion();
     assert.equal(await room.locator('.war-result').getAttribute('data-state'),'partial');
     assert.doesNotMatch(await room.locator('.war-answer').innerText(),/已核实两项活动/);
     // A remembered region comes back on first open, camera and detail both, though the renderer loads after the restore.
@@ -208,6 +219,8 @@ test('war room shows only recorded facts, traces every number, opens on click, a
     // An ordinary chat: no evaluation cells, no invented phases.
     await page.setViewportSize({ width: 1280, height: 1000 });
     await open('plain-chat');
+    await room.locator('.war-result:not([hidden])').waitFor();
+    await expectOrbitMotion(); // Reopened completed history has no live events to drive redraws.
     await band.locator('[data-cell="regions"]').waitFor();
     assert.equal(await band.getAttribute('data-mode'), 'plain');
     assert.equal(await band.locator('[data-cell="gate"], [data-cell="heat"]').count(), 0);

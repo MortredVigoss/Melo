@@ -347,7 +347,7 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
     const list = $('.war-recent');
     if (list.dataset.html !== html) { list.innerHTML = html || `<li class="war-empty">${escapeHtml(t('等待第一条执行记录'))}</li>`; list.dataset.html = html; }
     const finished = sceneFinished(scene);
-    const playing = String(!!(opened && scene && !finished && !ctx.still && scene.status !== 'waiting'));
+    const playing = String(opened && !ctx.still);
     if (card.dataset.playing !== playing) card.dataset.playing = playing;
     const result = $('.war-result'); result.hidden = !finished;
     if (!finished) return;
