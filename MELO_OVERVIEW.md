@@ -154,7 +154,7 @@
 
 ### 2026-12-06 — Melo 开场 · 选定 C 星空
 
-Mac 和 iPhone 共用星空开场。欢迎语约在 10.77 秒结束，工作区就绪即进入，等待时才在底部显示宿主提供的一行实际状态。淡入工作区提示，随后是 “Under the stars, I’m listening.” 和 “Welcome to Melo Harness”。三句旁白配原先的《回廊》循环钢琴。分支 `codex/opening-starlight-20261206`，基于 `dc62a7f1`。[开场实施与验证](docs/opening-and-chat-figure-20261204.md)。
+Mac 和 iPhone 共用星空开场。欢迎语约在 10.77 秒结束，工作区就绪即进入，等待时才在底部显示宿主提供的一行实际状态。淡入工作区提示，随后是 “Under the stars, I’m listening.” 和 “Welcome to Melo Harness”。三句旁白配原先的《回廊》循环钢琴。产品提交 `aaf12c19`、`d1b6a78d`。合并前集成 `run-CNM1Ff` 通过 5,372 项 JS、43 组 Swift 和设置浏览器验收。[开场实施与验证](docs/opening-and-chat-figure-20261204.md)。
 
 ### 2026-12-06 — 设计 Melo · 按任务结构分工与可信交付（已推送、双端已覆盖）
 
