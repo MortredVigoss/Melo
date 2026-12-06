@@ -19,7 +19,7 @@ function matchesTarget(target, title, artist) {
 export function playbackGoalReceipt(goal, observations = []) {
   const intent = mediaGoal(goal);
   if (!intent.simple) return null;
-  const row = observations.filter(row => row?.type === 'tool' && ['phone_action', 'phone_workflow'].includes(row.name)).at(-1);
+  const row = observations.filter(row => row?.type === 'tool' && ['phone_action', 'phone_workflow', 'run_workflow'].includes(row.name)).at(-1);
   const proof = row?.nativeCompletion;
   if (row?.ok !== true || row.executed !== true || row.nativeAction !== 'finish' || proof?.version !== 1 || proof.predicate !== 'media.playing' || proof.goal !== goal || proof.checked !== true ||
       !['media_session', 'ui_player_control'].includes(proof.source) || !proof.packageName || !proof.screenId || !proof.title || !row.id || !matchesTarget(intent.target, proof.title, proof.artist || '')) return null;

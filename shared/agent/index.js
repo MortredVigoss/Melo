@@ -30,7 +30,7 @@ import { toolEffect } from './toolEffects.js';
 import { PHONE_POLICY, phonePolicy } from './phonePolicy.js';
 import { mediaAppLink, mediaHandoffAction } from './media/appLinks.js';
 import { organizerCommand, ORGANIZER_TOOLS } from './organizer.js';
-import { workflowCatalog, prepareWorkflowCall } from './workflows.js';
+import { workflowCatalog, prepareWorkflowCall, formatWorkflowCatalog } from './workflows.js';
 import { traceOperation, tracedStart, tracedAdvance } from './trace.js';
 import { contextCost, contextPlan, contextWirePlan, historyPage } from './context.js';
 
@@ -79,6 +79,7 @@ export function evaluate(input) {
       case 'plan': value = planRequest(input.request); break;
       case 'actionEvidence': value = actionEvidence(input.plan, input.urls); break;
       case 'workflowCatalog': value = workflowCatalog(input.catalog); break;
+      case 'workflowCatalogText': value = formatWorkflowCatalog(input.entries); break;
       case 'workflowCall': value = prepareWorkflowCall(input.call); break;
       case 'catalog': value = toolCatalog(input.names); break;
       case 'validateTool': value = validateCommonTool(input.name, input.arguments); break;

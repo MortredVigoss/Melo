@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workflowCatalog, prepareWorkflowCall, validateWorkflowArguments } from './workflows.js';
+import { workflowCatalog, prepareWorkflowCall, validateWorkflowArguments, validateRunWorkflowArguments, formatWorkflowCatalog } from './workflows.js';
 import { evaluate } from './index.js';
 const environment = { layout: 'outer', appVersions: { 'fixture.app': 1 } };
 const script = { id: 'open-app', revision: 1, name: 'Open fixture', goalTemplate: 'Open fixture', scope: 'owner', enabled: true, verified: true, invalidated: false, parameters: [], cacheKind: 'action', environment, steps: [{ secret: 'never publish raw steps' }] };
@@ -60,4 +60,18 @@ test('Workflow reuse cannot bypass an existing research-before-phone dependency'
   turn.event({ type: 'calls', calls: [{ id: 'search', name: 'web_search', arguments: { query: 'requested facts' } }] });
   turn.event({ type: 'result', callId: 'search', ok: true }); turn.event({ type: 'request' });
   assert.deepEqual(turn.event({ type: 'calls', calls: [{ id: 'native', name: 'phone_workflow', arguments: args }] }).permitted, ['native']);
+});
+test('run_workflow resolves by name + params, formats compact catalog lines, and rejects ambiguous names', () => {
+  const named = { ...script, id: 'settings-search', name: 'settings_search', description: 'Search a keyword in Android Settings', parameters: ['keyword'], goalTemplate: 'Search {{keyword}} in Settings' };
+  const entries = catalog([named]);
+  assert.equal(formatWorkflowCatalog(entries), '- settings_search(keyword): Search a keyword in Android Settings');
+  assert.deepEqual(
+    prepareWorkflowCall({ catalog: entries, args: { name: 'settings_search', params: { keyword: 'Bluetooth' } } }),
+    { scriptId: 'settings-search', revision: 1, parameters: { keyword: 'Bluetooth' }, goal: 'Search Bluetooth in Settings' },
+  );
+  assert.throws(() => prepareWorkflowCall({ catalog: [...entries, ...entries], args: { name: 'settings_search', params: { keyword: 'Bluetooth' } } }), { code: 'WORKFLOW_NOT_AVAILABLE' });
+  assert.throws(() => validateRunWorkflowArguments({ name: '', params: {} }), { code: 'INVALID_TOOL_ARGUMENTS' });
+  assert.equal(evaluate({ version: 1, op: 'catalog', names: ['run_workflow'] }).value[0].name, 'run_workflow');
+  assert.equal(evaluate({ version: 1, op: 'validateTool', name: 'run_workflow', arguments: { name: 'settings_search', params: { keyword: 'Bluetooth' } } }).ok, true);
+  assert.equal(evaluate({ version: 1, op: 'toolEffect', name: 'run_workflow' }).value, 'write');
 });

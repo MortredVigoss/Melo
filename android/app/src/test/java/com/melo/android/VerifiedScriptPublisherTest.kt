@@ -27,7 +27,6 @@ class VerifiedScriptPublisherTest {
         assertEquals(listOf(ScriptStep("open_app", "fixture.app")), recipe.steps)
         assertEquals(ScriptAssertion("fixture.app"), recipe.completion)
         assertFalse(MeloJson.encodeToString(recipe).contains("runtime-"))
-        assertTrue(TaskCacheRouter.lookup("Open fixture then search songs", saved, "owner", environment).similar.isEmpty())
     }
     @Test fun dispatchAloneMissingScreenWrongPackageOrUnknownEnvironmentNeverPublish() = runBlocking {
         for (result in listOf(DeviceToolResult.error("launch failed"), screen("unrelated.app"), DeviceToolResult(JsonObject(screen().data - "screen_id")), DeviceToolResult(JsonObject(screen().data - "target_package")))) {

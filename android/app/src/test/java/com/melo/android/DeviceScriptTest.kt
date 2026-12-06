@@ -62,7 +62,6 @@ class DeviceScriptTest {
     @Test fun orphanSubmissionCannotPublishOrReplayResidualInput() {
         val orphan = script(steps = listOf(ScriptStep("open_app", "fixture.app"), ScriptStep("submit_input", "fixture.app", selector = NodeSelector(viewId = "fixture.app:id/target", editable = true))))
         assertTrue(runCatching { ScriptValidator.validate(orphan) }.isFailure)
-        assertNull(TaskCacheRouter.lookup(orphan.goalTemplate, listOf(orphan), "scope", environment).exact)
     }
     @Test fun changedInputStopsBeforeSubmission() = runBlocking {
         val target = NodeSelector(viewId = "fixture.app:id/target", editable = true)
@@ -106,34 +105,12 @@ class DeviceScriptTest {
         val cached = recorder.compile("scope", "source")!!.copy(environment = environment)
         assertTrue(cached.parameters.isEmpty())
         assertEquals(typed, cached.steps.single().text)
-        assertEquals(cached.id, TaskCacheRouter.lookup(goal, listOf(cached), "scope", environment).exact?.script?.id)
-        assertNull(TaskCacheRouter.lookup("Search another topic", listOf(cached), "scope", environment).exact)
-    }
-    @Test fun exactHitNormalizesRepresentationWithoutMergingDifferentIntent() {
-        val cached = script("打开蓝牙页面")
-        assertEquals(cached.id, TaskCacheRouter.lookup("  打开蓝牙页面  ", listOf(cached), "scope", environment).exact!!.script.id)
-        assertNull(TaskCacheRouter.lookup("打开蓝牙开关", listOf(cached), "scope", environment).exact)
-        assertNull(TaskCacheRouter.lookup("打开蓝牙页面", listOf(cached), "another-owner", environment).exact)
     }
     @Test fun templatesPreserveParameterCaseAndRejectAnExtendedGoal() {
         assertEquals(mapOf("query" to "WiFi"), GoalTemplate.bind("Search {{query}} in Settings", "Search WiFi in Settings"))
         assertEquals(mapOf("query" to "Ａ  B"), GoalTemplate.bind("Search {{query}} in Settings", "Search Ａ  B in Settings"))
         assertNull(GoalTemplate.bind("Search {{query}}", "Search WiFi then send a message"))
         assertNull(GoalTemplate.bind("{{a}}{{b}}", "ambiguous"))
-    }
-    @Test fun similarityIsOnlyACandidateAndEditedOrInvalidatedEntriesCannotAutoRun() {
-        val cached = script("打开系统设置")
-        val similar = TaskCacheRouter.lookup("打开手机设置", listOf(cached), "scope", environment)
-        assertNull(similar.exact); assertEquals(1, similar.similar.size)
-        assertNull(TaskCacheRouter.lookup(cached.goalTemplate, listOf(cached.copy(verified = false)), "scope", environment).exact)
-        assertNull(TaskCacheRouter.lookup(cached.goalTemplate, listOf(cached.copy(invalidated = true)), "scope", environment).exact)
-        assertTrue(TaskCacheRouter.lookup(cached.goalTemplate, listOf(cached.copy(invalidated = true)), "scope", environment).similar.isEmpty())
-        assertNull(TaskCacheRouter.lookup(cached.goalTemplate, listOf(cached.copy(enabled = false)), "scope", environment).exact)
-        val bilingual = script("Open Android Settings").copy(steps = listOf(ScriptStep("open_app", "com.android.settings")), completion = ScriptAssertion("com.android.settings", "设置", "设置"))
-        assertEquals(bilingual.id, TaskCacheRouter.lookup("打开设置", listOf(bilingual), "scope", environment).similar.single().id)
-    }
-    @Test fun ambiguousExactMatchesRequirePlanningInsteadOfPickingTheFirst() {
-        assertNull(TaskCacheRouter.lookup("Open fixture", listOf(script(), script()), "scope", environment).exact)
     }
     @Test fun unsupportedActionsCoordinatesUnknownFieldsAndFutureFormatsAreRejected() {
         assertTrue(runCatching { ScriptValidator.validate(script(steps = listOf(ScriptStep("bash", "fixture.app")))) }.isFailure)

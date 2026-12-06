@@ -73,7 +73,7 @@ export function shownGoalReceipt(goal, observations = []) {
   const rows = observations.filter(row => row?.type === 'tool');
   const row = rows.at(-1);
   const proof = row?.nativeCompletion;
-  if (!rows.length || rows.some(each => !['phone_action', 'phone_workflow'].includes(each.name) || each.nativeAction === 'shell')) return null;
+  if (!rows.length || rows.some(each => !['phone_action', 'phone_workflow', 'run_workflow'].includes(each.name) || each.nativeAction === 'shell')) return null;
   if (row.ok !== true || row.executed !== true || row.nativeAction !== 'finish' || proof?.version !== 1 || proof.predicate !== 'screen.shows' || proof.goal !== goal || proof.checked !== true ||
       proof.source !== 'ui_tree' || !proof.packageName || !proof.screenId || !proof.text || !row.id) return null;
   return { text: goal, kind: 'external_effect', status: 'met', evidenceIds: [row.id] };
@@ -252,7 +252,7 @@ export function goalReviewRequest(state, observations = []) {
   const evidence = state.limitDelivery && !state.writtenCandidate && !pinned.length ? deliveryEvidence(observations, DELIVERY_EVIDENCE_CHARS) : recent.map((row, index) => {
     const full = String(row.text || row.output || '');
     const share = Math.max(2000, Math.min(6000, Math.floor(remaining / (recent.length - index))));
-    const excerpt = evidenceExcerpt(full, Math.min(['phone_action', 'phone_workflow'].includes(row.name) ? 6000 : share, remaining), anchors); remaining -= excerpt.text.length;
+    const excerpt = evidenceExcerpt(full, Math.min(['phone_action', 'phone_workflow', 'run_workflow'].includes(row.name) ? 6000 : share, remaining), anchors); remaining -= excerpt.text.length;
     return { id: row.id, name: row.name, type: row.type, effect: row.effect, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
   }).reverse();
   evidence.push(...pinned);

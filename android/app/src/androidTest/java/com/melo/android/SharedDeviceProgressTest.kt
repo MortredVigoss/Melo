@@ -10,63 +10,65 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SharedDeviceProgressTest {
-    private suspend fun openCore() = SharedCoreTurn.open(ApplicationProvider.getApplicationContext<MeloApplication>(), newId(), newId(), listOf("android_device"), 30, callsPerRound = 1)
+    private suspend fun openCore() = SharedCoreTurn.open(ApplicationProvider.getApplicationContext<MeloApplication>(), newId(), newId(), listOf("phone_action"), 30, callsPerRound = 6)
     private fun args(action: String, vararg fields: Pair<String, String>) = buildJsonObject { put("action", action); fields.forEach { put(it.first, it.second) } }
     private fun screen(id: String = "s1", text: String = "Ready", pkg: String = "fixture.app") = DeviceToolResult(buildJsonObject {
         put("ok", true); put("screen_id", id); put("package_name", pkg); put("stable", true)
         put("nodes", buildJsonArray { add(buildJsonObject { put("node_id", "n1"); put("text", text) }) })
     })
-    private fun turn(id: String, arguments: JsonObject): DeviceTurn {
-        val call = DeviceCall(id, "android_device", arguments)
-        val wire = buildJsonObject { put("role", "assistant"); put("tool_calls", buildJsonArray { add(buildJsonObject {
-            put("id", id); put("type", "function"); put("function", buildJsonObject { put("name", "android_device"); put("arguments", arguments.toString()) })
-        }) }) }
-        return DeviceTurn("", listOf(call), listOf(wire))
+
+    private suspend fun step(core: SharedCoreTurn, callId: String, arguments: JsonObject, result: DeviceToolResult) {
+        core.request()
+        core.calls(listOf(callId to "phone_action"), mapOf(callId to arguments), requireAll = false)
+        core.result(callId, result.ok, code = result.data.text("code"), output = result.data.toString())
+        if (core.active) core.observeDevice(arguments.text("action"), result.ok, DeviceProgress.fingerprint(result))
     }
+
     @Test fun observationCannotResetRepeatedActionErrors() = runBlocking {
         openCore().use { core ->
-        var index = 0; var executed = 0
-        // Distinct valid targets isolate the error streak from duplicate-launch protection.
-        val result = DeviceTaskLoop("chat-completions", { turn("c${index}", args(if (index++ % 2 == 0) "open_app" else "observe", "app_name" to "Missing$index")) }, {
-            executed++; if (it.text("action") == "observe") screen() else DeviceToolResult.error("not found", "app_not_found")
-        }, {}, core = core).run("goal")
-        assertEquals("blocked", result.status); assertEquals(5, executed)
-        assertTrue(result.error!!.contains("REPEATED_DEVICE_FAILURE"))
+            var index = 0
+            while (core.active && index < 20) {
+                val obs = index % 2 == 1
+                val a = if (obs) args("observe") else args("open_app", "app_name" to "Missing$index")
+                val r = if (obs) screen() else DeviceToolResult.error("not found", "app_not_found")
+                step(core, "c${index++}", a, r)
+            }
+            assertFalse(core.active)
+            assertEquals("REPEATED_DEVICE_FAILURE", core.reason)
         }
     }
-    @Test fun repeatedSuccessfulObservationStopsWithoutBurningAllThirtySteps() = runBlocking {
+
+    @Test fun repeatedSuccessfulObservationWarnsThenStopsWithoutBurningAllThirtySteps() = runBlocking {
         openCore().use { core ->
-        var calls = 0
-        val result = DeviceTaskLoop("chat-completions", { turn("o${calls++}", args("observe")) }, { screen(id = newId()) }, {}, core = core).run("goal")
-        assertEquals("blocked", result.status); assertEquals(6, calls)
+            var calls = 0
+            var sawHint = false
+            while (core.active && calls < 30) {
+                step(core, "o${calls++}", args("observe"), screen(id = newId()))
+                if (core.recoveryHint.isNotBlank()) sawHint = true
+            }
+            assertTrue(sawHint)
+            assertFalse(core.active)
+            assertEquals("NO_PROGRESS", core.reason)
+            assertTrue(calls < 15)
         }
     }
-    @Test fun alternatingAlreadySeenScreensAndCatalogsStillCountsAsNoProgress() = runBlocking {
-        openCore().use { core ->
-        var calls = 0
-        val result = DeviceTaskLoop("chat-completions", { turn("c${calls}", args(if (calls++ % 2 == 0) "observe" else "list_apps", "query" to "Fixture")) }, {
-            if (it.text("action") == "observe") screen(id = newId()) else DeviceToolResult(buildJsonObject { put("ok", true); put("apps", JsonArray(emptyList())) })
-        }, {}, core = core).run("goal")
-        assertEquals("blocked", result.status); assertTrue(calls <= 8)
-        }
-    }
+
     @Test fun switchingCaptureModeCannotResetAnUnchangedSearchPage() = runBlocking {
         openCore().use { core ->
             var calls = 0
-            val result = DeviceTaskLoop("chat-completions", {
-                turn("metadata${calls}", args(if (calls++ % 2 == 0) "observe" else "wait"))
-            }, {
+            while (core.active && calls < 30) {
+                val a = args(if (calls % 2 == 0) "observe" else "wait")
                 val same = screen(id = newId(), text = "Query awaiting submission")
-                DeviceToolResult(JsonObject(same.data + buildJsonObject {
+                val r = DeviceToolResult(JsonObject(same.data + buildJsonObject {
                     put("screenshot_available", calls % 2 == 0)
                     put("observation_mode", if (calls % 2 == 0) "ui_tree_and_screenshot" else "ui_tree")
                     put("launch_dispatched", calls % 3 == 0)
                     put("window_id", calls)
                 }), if (calls % 2 == 0) "pixels-$calls" else null)
-            }, {}, core = core).run("Search fixture")
-            assertEquals("blocked", result.status); assertEquals(6, calls)
-            assertTrue(result.error.orEmpty().contains("NO_PROGRESS"))
+                step(core, "metadata${calls++}", a, r)
+            }
+            assertFalse(core.active)
+            assertEquals("NO_PROGRESS", core.reason)
         }
     }
-
 }

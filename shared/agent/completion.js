@@ -122,8 +122,8 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
 export const SOURCE_TEXT_CHARS = PAGE_WINDOW_CHARS + 200;
 export function completionObservation({ id, name, ok, executed, output = '', data = {}, sources = [], arguments: args = {}, declaration = {} } = {}) {
   const effect = toolEffect(name, args, declaration);
-  const effects = ['phone_action', 'phone_workflow'].includes(name) && Array.isArray(data.applied_effects) ? JSON.stringify(data.applied_effects).slice(0, 2400) : '';
-  const native = ['phone_action', 'phone_workflow', 'phone_use'].includes(name);
+  const effects = ['phone_action', 'phone_workflow', 'run_workflow'].includes(name) && Array.isArray(data.applied_effects) ? JSON.stringify(data.applied_effects).slice(0, 2400) : '';
+  const native = ['phone_action', 'phone_workflow', 'run_workflow', 'phone_use'].includes(name);
   const receipt = native ? Object.fromEntries(['status', 'verification', 'run_id', 'screen_id', 'package_name', 'action', 'code', 'error', 'media_playback', 'native_completion', 'completion_scope', 'pending_root_acceptance'].filter(key => data[key] != null).map(key => [key, data[key]])) : null;
   if (receipt && data.verification === 'visible_facts' && args.visible_text) receipt.checked_claim = { expected_package: args.expected_package, visible_text: args.visible_text };
   if (receipt && Array.isArray(data.nodes)) receipt.observed_texts = [...new Set(data.nodes.flatMap(row => [row.text, row.description]).filter(value => typeof value === 'string' && value.trim()))].slice(0, 64).map(value => value.slice(0, 300));

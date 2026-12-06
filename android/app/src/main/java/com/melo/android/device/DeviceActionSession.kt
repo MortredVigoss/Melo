@@ -15,6 +15,9 @@ internal class DeviceActionSession(
     private val scriptCurrent: (DeviceScript) -> Boolean = { true },
     private val onReplay: suspend (DeviceScript, ScriptReplay) -> Unit = { _, _ -> },
     private val playbackRequired: Boolean = false,
+    private val displayId: Int = 0,
+    private val screenshots: Boolean = false,
+    private val extractWorkflow: (suspend (List<RawToolStep>, CacheEnvironment?) -> DeviceScript?)? = null,
 ) {
     var run = initial; private set
     private var latest: DeviceToolResult? = null
@@ -23,10 +26,12 @@ internal class DeviceActionSession(
     private var closed = false
     private var verifiedSubgoal: DeviceOutcome? = null
     private var pendingScript: DeviceScript? = null
+    private var usedWorkflowReplay = false
+    private val rawTrace = mutableListOf<RawToolStep>()
     private val effects = mutableListOf<JsonObject>()
     private val launches = DeviceLaunchGuard()
     private val unsafeWorkflows = mutableSetOf<String>()
-    private val publisher = VerifiedScriptPublisher(scope, initial.id, { executor.cacheEnvironment(0, it) }, publish)
+    private val publisher = VerifiedScriptPublisher(scope, initial.id, { executor.cacheEnvironment(displayId, it) }, publish)
     private val recorder = ScriptRecorder(initial.goal)
     private var initialLayout: String? = null
     private val versions = mutableMapOf<String, Long>()
@@ -38,11 +43,12 @@ internal class DeviceActionSession(
     }
     private suspend fun native(args: JsonObject): DeviceToolResult {
         if (!validateCurrent()) return DeviceToolResult.error("所属对话、权限或设备连接已改变，未执行。", "device_scope_changed")
-        if (initialLayout == null) initialLayout = executor.cacheEnvironment(0, emptySet())?.layout
+        if (initialLayout == null) initialLayout = executor.cacheEnvironment(displayId, emptySet())?.layout
         // After the screen was moved, by Melo or by the user, an earlier proof no longer describes it.
         if (args.text("action") in DeviceTools.effects + setOf("collect", "handoff", "shell")) { verifiedSubgoal = null; pendingScript = null }
         val before = latest
         val result = executor.execute(args)
+        rawTrace += RawToolStep(args, before?.data, result)
         val action = args.text("action")
         if (action in DeviceTools.effects && (result.ok && result.data.text("effect_state") != "read" || result.data.text("effect_state") == "applied")) {
             val target = before?.data?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }.singleOrNull { it.text("node_id") == args.text("node_id") }
@@ -63,7 +69,7 @@ internal class DeviceActionSession(
             // A refused step comes back with the screen as it is now; that screen is the latest one either way.
             latest = if (result.ok) result else DeviceToolResult(JsonObject(result.data + ("ok" to JsonPrimitive(true))), result.jpeg)
         val pkg = result.data.text("package_name")
-        if (pkg.isNotBlank()) executor.cacheEnvironment(0, setOf(pkg))?.appVersions?.get(pkg)?.let { versions.putIfAbsent(pkg, it) }
+        if (pkg.isNotBlank()) executor.cacheEnvironment(displayId, setOf(pkg))?.appVersions?.get(pkg)?.let { versions.putIfAbsent(pkg, it) }
         recorder.record(args, result)
         publisher.record(args, result)
         return result
@@ -73,7 +79,7 @@ internal class DeviceActionSession(
         if (terminal && !(run.status == "achieved" && args.text("action") == "observe")) return DeviceToolResult.error("本轮设备工作已结束；请使用已有回执继续回答。", "DEVICE_TASK_FINISHED")
         if (!validateCurrent()) return DeviceToolResult.error("所属对话或权限已改变，未执行。", "device_scope_changed")
         try { DeviceTools.validate(args) } catch (error: IllegalArgumentException) { return DeviceToolResult.error(error.message.orEmpty(), "invalid_arguments") }
-        if (!begun) { executor.begin(0, false); begun = true }
+        if (!begun) { executor.begin(displayId, screenshots); begun = true }
         val action = args.text("action")
         if (action == "finish") { verifiedSubgoal = null; pendingScript = null }
         phase("手机 · $action")
@@ -95,10 +101,13 @@ internal class DeviceActionSession(
             } else res
         }
         launches.record(args, result)
-        if (action in setOf("checkpoint", "finish")) { recorder.record(args, result); publisher.record(args, result) }
+        if (action in setOf("checkpoint", "finish")) {
+            rawTrace += RawToolStep(args, latest?.data, result)
+            recorder.record(args, result); publisher.record(args, result)
+        }
         if (action == "finish" && result.ok && args.text("outcome") == "achieved" && !playbackRequired) {
             recorder.compileCanonical(scope, run.id)?.copy(cacheKind = "subflow")?.let { script ->
-                val env = executor.cacheEnvironment(0, script.packages())
+                val env = executor.cacheEnvironment(displayId, script.packages())
                 if (env != null && env.layout == initialLayout && versions.all { (pkg, version) -> env.appVersions[pkg] == version }) {
                     val bound = script.copy(environment = env)
                     if (env.supports(bound)) pendingScript = bound
@@ -128,10 +137,11 @@ internal class DeviceActionSession(
         if (closed) return DeviceToolResult.error("设备 Lease 已释放。", "DEVICE_TASK_CLOSED")
         if (terminal) return DeviceToolResult.error("本轮设备工作已结束。", "DEVICE_TASK_FINISHED")
         if (script.id in unsafeWorkflows) return DeviceToolResult.error("该 Workflow 已有步骤产生效果；不能从头重放，请根据现状继续。", "WORKFLOW_ALREADY_APPLIED")
-        if (!begun) { executor.begin(0, false); begun = true }
+        if (!begun) { executor.begin(displayId, screenshots); begun = true }
+        usedWorkflowReplay = true
         val started = System.nanoTime()
         val result = ScriptRunner(::native, onStep = { row -> run = run.copy(steps = run.steps + row); persist(run) }, onPhase = phase,
-            compatible = { validateCurrent() && scriptCurrent(script) && script.environment?.let { saved -> executor.cacheEnvironment(0, script.packages())?.let { it.layout == saved.layout && it.supports(script) } } == true }).run(script, parameters)
+            compatible = { validateCurrent() && scriptCurrent(script) && script.environment?.let { saved -> executor.cacheEnvironment(displayId, script.packages())?.let { it.layout == saved.layout && it.supports(script) } } == true }).run(script, parameters)
         if (result.unsafeToResume && result.outcome.status != "achieved") unsafeWorkflows += script.id
         if (result.outcome.status == "needs_user") {
             terminal = true; run = run.copy(status = "needs_user", error = result.outcome.error, finishedAt = now())
@@ -141,15 +151,18 @@ internal class DeviceActionSession(
         run = run.copy(scriptId = script.id, scriptRevision = script.revision, cacheId = if (result.outcome.status == "achieved") script.id else run.cacheId,
             cacheReplayMs = run.cacheReplayMs + (System.nanoTime() - started) / 1_000_000)
         persist(run)
+        val screenResult = result.lastScreen ?: latest
+        val failed = result.outcome.status != "achieved"
         return DeviceToolResult(buildJsonObject {
-            latest?.data?.forEach { (key, value) -> put(key, value) }
-            put("ok", result.outcome.status == "achieved"); put("status", result.outcome.status); put("run_id", run.id)
-            put("applied_effects", JsonArray(effects)); if (result.outcome.status == "achieved") put("cache_id", script.id)
+            screenResult?.data?.forEach { (key, value) -> put(key, value) }
+            put("ok", !failed); put("status", result.outcome.status); put("run_id", run.id)
+            put("applied_effects", JsonArray(effects)); if (!failed) put("cache_id", script.id)
             put("goal", GoalTemplate.render(script.goalTemplate, parameters)); put("verification", result.outcome.verification.orEmpty())
             put("summary", result.outcome.answer); put("completed_steps", result.completedSteps); put("unsafe_to_restart", result.unsafeToResume)
+            result.failedStep?.let { put("failed_step", it) }
             result.outcome.error?.let { put("error", it); put("code", "WORKFLOW_INCOMPLETE") }
-            put("hint", "This receipt covers only the workflow subgoal. Continue remaining work from current state; never repeat applied steps.")
-        }, latest?.jpeg)
+            put("hint", if (failed) "Workflow stopped on mismatch. Take over manually from the returned current screen without restarting the workflow." else "Workflow succeeded. Check the returned screen and continue any remaining work without repeating applied steps.")
+        }, screenResult?.jpeg)
     }
     suspend fun close(cancelled: Boolean = false, rootCompleted: Boolean = false) {
         if (closed) return
@@ -157,10 +170,20 @@ internal class DeviceActionSession(
         try {
             if (!terminal) {
                 val proof = verifiedSubgoal.takeIf { rootCompleted && !cancelled && validateCurrent() }
+                if (proof != null) {
+                    val extracted = if (!usedWorkflowReplay && !playbackRequired && extractWorkflow != null) {
+                        runCatching {
+                            val pkgs = rawTrace.mapNotNull { it.result.data.text("package_name").takeIf(String::isNotBlank) }.toSet()
+                            val env = executor.cacheEnvironment(displayId, pkgs)
+                            if (env != null && (initialLayout == null || env.layout == initialLayout)) extractWorkflow?.invoke(rawTrace.toList(), env) else null
+                        }.getOrNull()
+                    } else null
+                    val toPublish = extracted ?: pendingScript
+                    toPublish?.let { runCatching { publish(it) } }
+                }
                 run = if (proof != null) run.copy(status = "achieved", answer = proof.answer, verification = proof.verification, finishedAt = now())
                 else run.copy(status = if (cancelled) "cancelled" else "partial", finishedAt = now(), error = "设备步骤已保留；未提交经过校验的终态。")
                 persist(run)
-                if (proof != null) pendingScript?.let { publish(it) }
             }
         } finally { closed = true; if (begun) { begun = false; executor.close() } }
     }
