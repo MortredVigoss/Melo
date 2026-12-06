@@ -304,12 +304,34 @@ private final class ShoulderStars {
 
 struct WorkspaceOpening: UIViewRepresentable {
     let language: String
+    let workspaceReady: Bool
     let finish: (Bool) -> Void
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         let finish: (Bool) -> Void
         init(finish: @escaping (Bool) -> Void) { self.finish = finish }
         private var probe: SystemSoundID = 0
+        private var workspaceReady = false
+        private var waitingLabel = ""
+        private var welcomeFinished = false
+
+        func setWorkspace(ready: Bool, language: String, in webView: WKWebView) {
+            let label = ready ? "" : InterfaceCopy.localized("正在打开你的工作空间", language: language)
+            guard workspaceReady != ready || waitingLabel != label else { return }
+            workspaceReady = ready
+            waitingLabel = label
+            if welcomeFinished { sendWorkspace(to: webView) }
+        }
+
+        private func sendWorkspace(to webView: WKWebView) {
+            webView.callAsyncJavaScript("window.meloOpeningSetWorkspaceState({ready, label})",
+                                        arguments: ["ready": workspaceReady, "label": waitingLabel],
+                                        in: nil, in: .page, completionHandler: nil)
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            welcomeFinished = false
+        }
 
         // iOS exposes audio policy but no Ring/Silent switch position. In silent mode the
         // system normally skips a UI sound immediately. Two timed silent samples avoid
@@ -345,9 +367,19 @@ struct WorkspaceOpening: UIViewRepresentable {
             probe = 0
         }
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let command = message.body as? String,
-                  command == "arrive" || command == "dismiss" else { return }
-            finish(command == "arrive")
+            guard message.frameInfo.isMainFrame, let command = message.body as? String else { return }
+            switch command {
+            case "ready":
+                guard let webView = message.webView else { return }
+                welcomeFinished = true
+                sendWorkspace(to: webView)
+            case "arrive":
+                if welcomeFinished && workspaceReady { finish(true) }
+            case "dismiss":
+                finish(false)
+            default:
+                break
+            }
         }
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(false) }
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(false) }
@@ -366,6 +398,7 @@ struct WorkspaceOpening: UIViewRepresentable {
         view.backgroundColor = .clear
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.scrollView.isScrollEnabled = false
+        context.coordinator.setWorkspace(ready: workspaceReady, language: language, in: view)
         guard let directory = OpeningArtwork.directory,
               var page = URLComponents(url: directory.appendingPathComponent("index.html"), resolvingAgainstBaseURL: false)
         else { DispatchQueue.main.async { finish(false) }; return view }
@@ -373,7 +406,9 @@ struct WorkspaceOpening: UIViewRepresentable {
         if let url = page.url { view.loadFileURL(url, allowingReadAccessTo: directory) }
         return view
     }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.setWorkspace(ready: workspaceReady, language: language, in: view)
+    }
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.cancelProbe()
         view.navigationDelegate = nil

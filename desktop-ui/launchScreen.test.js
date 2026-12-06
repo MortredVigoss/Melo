@@ -159,28 +159,63 @@ test('the opening starts with a crossed-out speaker, and a rejected opt-in retur
 });
 
 
-test('a slow workspace can hold the opening after the animation, then release it when ready', async () => {
+test('welcome hands off to the rendered workspace and reports the live localized caption while waiting', async () => {
   const f = openingFixture();
   try {
-    const frame = f.dialog().querySelector('iframe').contentWindow;
-    const continueMessages = [];
-    frame.postMessage = (message, origin) => { if (message.type === 'melo-opening-continue') continueMessages.push(origin); };
-    const launch = f.w.document.createElement('section');
-    launch.className = 'melo-launch';
-    f.w.document.querySelector('#app').append(launch);
-    const ready = source => f.w.dispatchEvent(new f.w.MessageEvent('message', {
+    const app = f.w.document.getElementById('app');
+    const iframe = f.dialog().querySelector('iframe');
+    const frame = iframe.contentWindow;
+    const messages = [];
+    frame.postMessage = (message, origin) => { assert.equal(origin, 'http://localhost'); messages.push(message); };
+    const latest = type => messages.filter(message => message.type === type).at(-1);
+    const present = source => f.w.dispatchEvent(new f.w.MessageEvent('message', {
       origin: 'http://localhost', source, data: {type: 'melo-opening-ready'},
     }));
-    ready(f.w); ready(frame); ready(frame);
-    assert.equal(continueMessages.length, 0);
-    launch.remove();
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(continueMessages, ['http://localhost']);
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    app.innerHTML = '<section class="melo-launch"><p data-launch-caption>Loading conversations and preferences</p></section>';
+    iframe.dispatchEvent(new f.w.Event('load'));
+    const stateType = 'melo-opening-workspace-state';
+    assert.deepEqual({ ...latest(stateType) }, { type: stateType, ready: false, label: 'Loading conversations and preferences' });
+    present(f.w);
+    assert.equal(latest('melo-opening-continue'), undefined);
+    present(frame);
+    app.querySelector('[data-launch-caption]').textContent = '会話と設定を読み込み中';
+    await settle();
+    assert.equal(latest(stateType).label, '会話と設定を読み込み中');
+    assert.equal(latest('melo-opening-continue'), undefined);
+    app.replaceChildren();
+    await settle();
+    assert.equal(latest(stateType).ready, false);
+    assert.equal(latest('melo-opening-continue'), undefined);
+    app.innerHTML = '<div data-neural-key="workspace"></div>';
+    await settle();
+    present(frame);
+    assert.deepEqual({ ...latest(stateType) }, { type: stateType, ready: true, label: '' });
+    assert.equal(messages.filter(message => message.type === 'melo-opening-continue').length, 1);
     assert.ok(f.dialog().open);
     f.w.dispatchEvent(new f.w.MessageEvent('message', {
       origin: 'http://localhost', source: frame, data: {type:'melo-opening-end',fade:false},
     }));
     assert.equal(f.dialog(), null);
+  } finally { f.dom.window.close(); }
+});
+
+test('a workspace which is already available waits only for the welcome handoff', async () => {
+  const f = openingFixture();
+  try {
+    const frame = f.dialog().querySelector('iframe').contentWindow;
+    const messages = [];
+    frame.postMessage = message => messages.push(message.type);
+    f.w.document.getElementById('app').innerHTML = '<div data-neural-key="workspace"></div>';
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(messages.includes('melo-opening-continue'), false);
+    const present = source => f.w.dispatchEvent(new f.w.MessageEvent('message', {
+      origin: 'http://localhost', source, data: {type: 'melo-opening-ready'},
+    }));
+    present(f.w);
+    assert.equal(messages.includes('melo-opening-continue'), false);
+    present(frame);
+    assert.equal(messages.at(-1), 'melo-opening-continue');
   } finally { f.dom.window.close(); }
 });
 
@@ -255,6 +290,42 @@ for (const platform of ['desktop', 'iPhone silent', 'iPhone ringing']) {
       sound.click();
       await settle();
       assert.deepEqual(starts.slice(4), [{loop:true,offset:1.5}, {loop:false,offset:3.80}, {loop:false,offset:9.00}]);
+    } finally { dom.window.close(); }
+  });
+}
+
+for (const readyBeforeWelcome of [false, true]) {
+  test('iPhone hands off at the final voice cue with workspace readiness ' + readyBeforeWelcome, async () => {
+    const markup = await readFile(new URL('./opening/index.html', import.meta.url), 'utf8');
+    const player = await readFile(new URL('./opening/player.js', import.meta.url), 'utf8');
+    const dom = new JSDOM(markup, { url: 'file:///Opening/index.html', runScripts: 'outside-only', pretendToBeVisual: true });
+    try {
+      const w = dom.window, messages = [], timers = [];
+      w.webkit = { messageHandlers: { meloOpening: { postMessage: message => messages.push(message) } } };
+      w.matchMedia = () => ({ matches: false, addEventListener() {} });
+      w.HTMLImageElement.prototype.decode = async () => {};
+      w.setTimeout = (callback, ms) => { timers.push({callback, ms}); return timers.length; };
+      w.eval(player);
+      await new Promise(resolve => setImmediate(resolve));
+      const status = w.document.getElementById('workspace-status');
+      w.meloOpeningSetWorkspaceState({ ready: readyBeforeWelcome, label: 'Loading conversations and preferences' });
+      assert.equal(status.hidden, true);
+      assert.deepEqual(messages, []);
+      assert.equal(timers.length, 1);
+      assert.equal(timers[0].ms, 10774);
+      timers[0].callback();
+      if (!readyBeforeWelcome) {
+        assert.deepEqual(messages, ['ready']);
+        assert.equal(status.hidden, false);
+        assert.equal(status.textContent, 'Loading conversations and preferences');
+        w.meloOpeningSetWorkspaceState({ ready: false, label: '' });
+        assert.equal(status.hidden, true);
+        w.meloOpeningSetWorkspaceState({ ready: true, label: '' });
+      } else {
+        assert.equal(status.hidden, true);
+      }
+      w.meloOpeningSetWorkspaceState({ ready: true, label: '' });
+      assert.deepEqual(messages, ['ready', 'arrive']);
     } finally { dom.window.close(); }
   });
 }

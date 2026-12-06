@@ -19,6 +19,7 @@ import SwiftUI
     }()
     @Environment(\.scenePhase) private var scenePhase
     @State private var opening = true
+    @State private var workspaceAppeared = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("melo.reduceMotion") private var workspaceReducedMotion = false
 
@@ -32,15 +33,19 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             ContentView()
+                // ChatStore has already restored its local records when the workspace mounts.
+                .onAppear { workspaceAppeared = true }
                 .accessibilityHidden(showsOpening)
                 .overlay {
                     if showsOpening {
                         ZStack {
                             MeloTheme.openingBackground
-                            WorkspaceOpening(language: InterfaceLanguage.resolve(interfaceLanguage).rawValue, finish: closeOpening)
+                            WorkspaceOpening(language: InterfaceLanguage.resolve(interfaceLanguage).rawValue,
+                                             workspaceReady: workspaceAppeared, finish: closeOpening)
                         }.ignoresSafeArea().transition(.opacity)
-                         .task {
-                            // Allow the 13.5-second reveal and a late explicit unmute to finish its voice cues.
+                         .task(id: workspaceAppeared) {
+                            // Recover from an unresponsive opening page only once there is a workspace to show.
+                            guard workspaceAppeared else { return }
                             do { try await Task.sleep(for: .seconds(22)) } catch { return }
                             closeOpening(false)
                          }

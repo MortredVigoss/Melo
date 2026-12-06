@@ -3,6 +3,19 @@ import XCTest
 final class ConnectionSaveTests: XCTestCase {
     private let app = XCUIApplication()
 
+    func testWelcomeHandsOffToTheLocalWorkspace() {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "1", "-melo.reduceMotion", "NO",
+                               "-melo.interfaceLanguage", "en"]
+        app.launch()
+        let opening = app.webViews.firstMatch
+        XCTAssertTrue(opening.waitForExistence(timeout: 5))
+        XCTAssertTrue(opening.buttons["Skip"].waitForExistence(timeout: 4))
+        // The welcome ends at 10.774 s. A broken native handshake would wait for the 22 s watchdog.
+        XCTAssertTrue(opening.waitForNonExistence(timeout: 17))
+        XCTAssertTrue(app.buttons["history.new"].isHittable)
+    }
+
     func testUsageBudgetDecimalPersistsInExistingVoiceSettings() {
         continueAfterFailure = false
         openSettings(); app.buttons["liveVoice.open"].tap()

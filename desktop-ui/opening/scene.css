@@ -28,6 +28,7 @@ small { display:block; font:10px/1.5 ui-monospace,monospace; letter-spacing:.18e
 .signature div { font-size:clamp(72px,10.6vw,168px); letter-spacing:-.045em; line-height:1.14; }
 .signature p { font-size:clamp(12px,1.35vw,22px); margin:12px 0 0; font-family:"Songti SC",Georgia,serif; }
 .signature p::before { content:""; display:inline-block; width:2em; border-top:1px solid var(--opening-rule); vertical-align:middle; margin-right:1em; }
+#workspace-status { position:absolute; bottom:max(18px,env(safe-area-inset-bottom)); inset-inline:6%; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:center; color:var(--opening-caption); font:13px/1.5 -apple-system,BlinkMacSystemFont,sans-serif; }
 nav { position:absolute; z-index:1; top:max(10px,env(safe-area-inset-top)); right:max(14px,env(safe-area-inset-right)); display:flex; align-items:center; gap:4px; }
 button { min-width:44px; min-height:44px; padding:5px 10px; font:13px/1.1 -apple-system,BlinkMacSystemFont,sans-serif; background:transparent; border:0; color:var(--opening-button); cursor:pointer; }
 button:focus-visible { outline:1px solid var(--opening-focus); border-radius:8px; }

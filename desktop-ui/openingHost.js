@@ -17,14 +17,17 @@
   frame.src = '/opening/index.html?lang=' + encodeURIComponent(navigator.language);
   dialog.append(frame);
   document.body.append(dialog);
-  let deadline, fadeTimer, waitObserver, closing = false;
+  const app = document.getElementById('app');
+  let deadline, fadeTimer, closing = false, welcomeFinished = false, released = false;
+  let lastReady, lastLabel;
   const lifetime = new AbortController();
   const options = {signal: lifetime.signal};
   function close() {
+    if (!dialog.isConnected) return;
     clearTimeout(deadline);
     clearTimeout(fadeTimer);
     observer.disconnect();
-    waitObserver?.disconnect();
+    workspaceObserver.disconnect();
     lifetime.abort();
     dialog.close();
     dialog.remove();
@@ -34,23 +37,45 @@
   }
   const observer = new MutationObserver(setLanguage);
   observer.observe(document.documentElement, {attributes:true, attributeFilter:['lang']});
-  frame.addEventListener('load', setLanguage, options);
-  // Allow the full 13.5 s sequence plus time for loading local artwork.
-  deadline = setTimeout(close, 18000);
-  function releaseWhenReady() {
-    if (document.querySelector('#app .melo-launch')) return;
-    waitObserver.disconnect();
-    clearTimeout(deadline);
-    deadline = setTimeout(close, 1500);
-    frame.contentWindow.postMessage({ type: 'melo-opening-continue' }, location.origin);
+  function publishWorkspace(force = false) {
+    const launch = app.querySelector('.melo-launch');
+    const ready = !launch && Boolean(app.querySelector('[data-neural-key="workspace"]'));
+    const label = launch?.querySelector('[data-launch-caption]')?.textContent || '';
+    if (force || lastReady !== ready || lastLabel !== label) {
+      frame.contentWindow?.postMessage({ type: 'melo-opening-workspace-state', ready, label }, location.origin);
+      lastReady = ready;
+      lastLabel = label;
+    }
+    if (ready) workspaceObserver.disconnect();
+    else workspaceObserver.observe(app, { childList: true, subtree: true, characterData: true });
+    if (!welcomeFinished || released) return;
+    if (ready) {
+      released = true;
+      clearTimeout(deadline);
+      deadline = setTimeout(close, 1500);
+      frame.contentWindow?.postMessage({ type: 'melo-opening-continue' }, location.origin);
+    } else if (launch) {
+      // Real startup is still in progress. Errors and the player's Skip action reveal native recovery.
+      clearTimeout(deadline);
+      deadline = 0;
+    } else if (!deadline) {
+      // If rendering failed after the loader was removed, let the user return to the app.
+      deadline = setTimeout(close, 1500);
+    }
   }
+  const workspaceObserver = new MutationObserver(() => publishWorkspace());
+  workspaceObserver.observe(app, { childList: true, subtree: true, characterData: true });
+  frame.addEventListener('load', () => {
+    setLanguage();
+    publishWorkspace(true);
+  }, options);
+  // Recover if the local opening resources fail before the welcome handoff.
+  deadline = setTimeout(close, 18000);
   window.addEventListener('message', event => {
     if (closing || event.origin !== location.origin || event.source !== frame.contentWindow) return;
-    if (event.data?.type === 'melo-opening-ready' && !waitObserver) {
-      clearTimeout(deadline);
-      waitObserver = new MutationObserver(releaseWhenReady);
-      waitObserver.observe(document.getElementById('app'), { childList: true, subtree: true });
-      releaseWhenReady();
+    if (event.data?.type === 'melo-opening-ready') {
+      welcomeFinished = true;
+      publishWorkspace(true);
       return;
     }
     if (event.data?.type !== 'melo-opening-end') return;
