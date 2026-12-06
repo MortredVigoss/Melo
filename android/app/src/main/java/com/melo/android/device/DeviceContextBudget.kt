@@ -25,6 +25,64 @@ object DeviceContextBudget {
         if (previous != null && previous != current) dropBoundThinking(history)
         return current
     }
+
+    /**
+     * Cache-friendly sliding-window screen compaction (Phase D #2):
+     * Once at least `keepRecent + triggerExcess` full screen outlines accumulate in `history`,
+     * compacts all older screen tool outputs down to their compact 1-line JSON receipt in one
+     * batch, preserving the latest `keepRecent` full screen outlines intact. Batching compaction
+     * every `triggerExcess` steps avoids invalidating Anthropic's prompt cache on every single turn.
+     */
+    fun compactOldScreens(
+        history: MutableList<JsonObject>,
+        protocol: String,
+        keepRecent: Int = 3,
+        triggerExcess: Int = 9,
+    ): Boolean {
+        fun extractText(item: JsonObject): String? = when {
+            item.text("type") == "function_call_output" -> item.text("output")
+            item.text("role") == "tool" -> item.text("content")
+            item.text("role") == "user" -> (item["content"] as? JsonArray)
+                ?.firstOrNull { (it as? JsonObject)?.text("type") == "tool_result" }
+                ?.jsonObject?.let { tr ->
+                    when (val c = tr["content"]) {
+                        is JsonPrimitive -> c.content
+                        is JsonArray -> c.firstOrNull { (it as? JsonObject)?.text("type") == "text" }?.jsonObject?.text("text")
+                        else -> null
+                    }
+                }
+            else -> null
+        }
+
+        val screenIndices = history.indices.filter { idx ->
+            val text = extractText(history[idx]) ?: return@filter false
+            text.contains("\nScreen:\n")
+        }
+        if (screenIndices.size < keepRecent + triggerExcess) return false
+
+        val toCompact = screenIndices.dropLast(keepRecent)
+        var changed = false
+        for (idx in toCompact) {
+            val row = history[idx]
+            val raw = extractText(row) ?: continue
+            val receipt = DeviceModelText.receipt(raw) ?: continue
+            val brief = JsonObject(
+                receipt.filterKeys { it in setOf("ok", "action", "package_name", "screen_id", "code", "status") } +
+                    ("compacted" to JsonPrimitive(true))
+            ).toString()
+            history[idx] = when (protocol) {
+                "responses" -> JsonObject(row + ("output" to brief.jp()))
+                "anthropic" -> JsonObject(row + ("content" to JsonArray(row["content"]!!.jsonArray.map { item ->
+                    val obj = item as? JsonObject ?: return@map item
+                    if (obj.text("type") == "tool_result") JsonObject(obj + ("content" to brief.jp())) else item
+                })))
+                else -> JsonObject(row + ("content" to brief.jp()))
+            }
+            changed = true
+        }
+        if (changed && protocol == "anthropic") dropBoundThinking(history)
+        return changed
+    }
     fun compact(history: MutableList<JsonObject>, protocol: String, force: Boolean = false) {
         if (history.isEmpty()) return
         fun textLength(wire: String) = wire.replace(Regex("data:image/jpeg;base64,[A-Za-z0-9+/=]+"), "[current image]")

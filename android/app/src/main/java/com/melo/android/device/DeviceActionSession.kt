@@ -141,7 +141,7 @@ internal class DeviceActionSession(
         usedWorkflowReplay = true
         val started = System.nanoTime()
         val result = ScriptRunner(::native, onStep = { row -> run = run.copy(steps = run.steps + row); persist(run) }, onPhase = phase,
-            compatible = { validateCurrent() && scriptCurrent(script) && script.environment?.let { saved -> executor.cacheEnvironment(displayId, script.packages())?.let { it.layout == saved.layout && it.supports(script) } } == true }).run(script, parameters)
+            compatible = { validateCurrent() && scriptCurrent(script) && script.environment?.let { saved -> executor.cacheEnvironment(displayId, script.packages())?.let { it.layout.isNotBlank() && !it.layout.contains("hinge-pending") && it.layout == saved.layout } } == true }).run(script, parameters)
         if (result.unsafeToResume && result.outcome.status != "achieved") unsafeWorkflows += script.id
         if (result.outcome.status == "needs_user") {
             terminal = true; run = run.copy(status = "needs_user", error = result.outcome.error, finishedAt = now())

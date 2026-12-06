@@ -417,6 +417,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     val dynamicSys = if (internalJob != null) "" else listOf(dynamicTail, workflowTail).filter(String::isNotBlank).joinToString("\n\n")
                     val currentInstructions = listOf(staticSys, dynamicSys).filter(String::isNotBlank).joinToString("\n\n")
                     val beforeFit = if (connection.protocol == "anthropic") history.toList() else emptyList()
+                    DeviceContextBudget.compactOldScreens(history, connection.protocol)
                     currentChainStart = try { contextPolicy.fit(history, currentChainStart, currentInstructions, sent) } catch (error: IllegalStateException) {
                         // The chain of this turn no longer fits the model's context. That is a limit of the run,
                         // not a failed request: the member hands back with a write-up, the lead delivers what
