@@ -1,6 +1,53 @@
 import { EMBEDDING_DIMS } from './embeddings.js';
 import { debugWarn } from '../debug.js';
 
+function migrateMemoryHits(database) {
+  const indexes = `
+    CREATE INDEX IF NOT EXISTS idx_memory_hits_mid_time ON memory_hits(memory_id, hit_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_memory_hits_time ON memory_hits(hit_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_hits_request ON memory_hits(request_id,memory_id);
+  `;
+  const hasCascade = () => database.prepare('PRAGMA foreign_key_list(memory_hits)').all()
+    .some(fk => fk.table === 'memories' && fk.from === 'memory_id' && fk.on_delete === 'CASCADE');
+  const hasRequestId = () => database.prepare('PRAGMA table_info(memory_hits)').all()
+    .some(column => column.name === 'request_id');
+  if (hasCascade() && hasRequestId()) {
+    database.exec(indexes);
+    return;
+  }
+
+  // Another connection can migrate after the fast path reads the schema.
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const keepRequestId = hasRequestId();
+    if (!hasCascade()) {
+      database.exec(`
+        CREATE TABLE memory_hits__new (
+          memory_id TEXT NOT NULL,
+          hit_at TEXT NOT NULL,
+          query_hash TEXT,
+          rank INTEGER,
+          outcome TEXT,
+          request_id TEXT,
+          FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+        );
+        INSERT INTO memory_hits__new (memory_id, hit_at, query_hash, rank, outcome, request_id)
+          SELECT memory_id, hit_at, query_hash, rank, outcome, ${keepRequestId ? 'request_id' : 'NULL'}
+          FROM memory_hits WHERE memory_id IN (SELECT id FROM memories);
+        DROP TABLE memory_hits;
+        ALTER TABLE memory_hits__new RENAME TO memory_hits;
+      `);
+    } else if (!keepRequestId) {
+      database.exec('ALTER TABLE memory_hits ADD COLUMN request_id TEXT');
+    }
+    database.exec(indexes);
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 /**
  * Idempotent schema setup. Runs CREATE TABLE / migrations against the
  * provided database. Used by both `getDb()` (the cached production
@@ -69,50 +116,11 @@ function applyMemoryStoreSchema(database, vecLoaded) {
       query_hash      TEXT,
       rank            INTEGER,
       outcome         TEXT,
+      request_id      TEXT,
       FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
     );
-    CREATE INDEX IF NOT EXISTS idx_memory_hits_mid_time
-      ON memory_hits(memory_id, hit_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_memory_hits_time
-      ON memory_hits(hit_at);
   `);
-
-  // ── Migration: older databases created memory_hits without a FK to
-  //    memories(id).  Once per boot, check the schema and — if needed —
-  //    clean orphan hits and rebuild the table with the cascade constraint.
-  //    Safe to run repeatedly; a no-op after the first upgrade.
-  const hasFkCascade = database.prepare('PRAGMA foreign_key_list(memory_hits)').all()
-    .some(fk => fk.table === 'memories' && fk.from === 'memory_id' && fk.on_delete === 'CASCADE');
-  if (!hasFkCascade) {
-    database.exec(`
-      BEGIN;
-      DELETE FROM memory_hits
-       WHERE memory_id NOT IN (SELECT id FROM memories);
-      CREATE TABLE memory_hits__new (
-        memory_id       TEXT NOT NULL,
-        hit_at          TEXT NOT NULL,
-        query_hash      TEXT,
-        rank            INTEGER,
-        outcome         TEXT,
-        FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
-      );
-      INSERT INTO memory_hits__new (memory_id, hit_at, query_hash, rank, outcome)
-        SELECT memory_id, hit_at, query_hash, rank, outcome FROM memory_hits;
-      DROP TABLE memory_hits;
-      ALTER TABLE memory_hits__new RENAME TO memory_hits;
-      CREATE INDEX IF NOT EXISTS idx_memory_hits_mid_time
-        ON memory_hits(memory_id, hit_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_memory_hits_time
-        ON memory_hits(hit_at);
-      COMMIT;
-    `);
-  }
-
-  // Keep query diversity separate from per-turn idempotency. Legacy hits remain intact.
-  if (!database.prepare('PRAGMA table_info(memory_hits)').all().some(c => c.name === 'request_id')) {
-    database.exec('ALTER TABLE memory_hits ADD COLUMN request_id TEXT');
-  }
-  database.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_hits_request ON memory_hits(request_id,memory_id)');
+  migrateMemoryHits(database);
 
   // Embedding dimension metadata table
   database.exec(`CREATE TABLE IF NOT EXISTS _meta (key TEXT PRIMARY KEY, value TEXT);`);

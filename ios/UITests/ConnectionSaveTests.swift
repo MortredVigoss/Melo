@@ -8,11 +8,11 @@ final class ConnectionSaveTests: XCTestCase {
         app.launchArguments = ["-melo-preview-section", "1", "-melo.reduceMotion", "NO",
                                "-melo.interfaceLanguage", "en"]
         app.launch()
-        let opening = app.webViews.firstMatch
-        XCTAssertTrue(opening.waitForExistence(timeout: 5))
-        XCTAssertTrue(opening.buttons["Skip"].waitForExistence(timeout: 4))
+        // The app also hosts a WebView behind the opening. Select the opening's own action.
+        let skip = app.buttons["Skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 5))
         // The welcome ends at 10.774 s. A broken native handshake would wait for the 22 s watchdog.
-        XCTAssertTrue(opening.waitForNonExistence(timeout: 17))
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 17))
         XCTAssertTrue(app.buttons["history.new"].isHittable)
     }
 
