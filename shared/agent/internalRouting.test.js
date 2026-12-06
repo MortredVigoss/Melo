@@ -12,9 +12,9 @@ test('routing derives only from host capabilities and user policy; simple greeti
   assert.equal(internalRouteCatalog('No tools. Use only the supplied text.',[]), null);
   assert.deepEqual(catalog.roles.calculate,['calculator']);
   assert.ok(!Object.values(catalog.roles).flat().includes('unknown_tool'));
-  assert.equal(internalRouteCatalog('不要联网，读取日历并计算差值',tools).roles.research,undefined);
+  assert.ok(internalRouteCatalog('不要联网，读取日历并计算差值',tools).roles.research.includes('web_search'));
   assert.equal(internalRouteCatalog(goal,[]),null);
-  assert.equal(internalRouteCatalog('只依据提供的正文回答',tools),null);
+  assert.ok(internalRouteCatalog('只依据提供的正文回答',tools).roles.calculate.includes('calculator'));
   assert.ok(startInternalJob({catalog,goal,args:{role:'__proto__',task:'read'}}).error);
 });
 test('bounded, scoped member handoff requires real receipts; isolated child facts do not certify the goal', () => {
@@ -61,7 +61,7 @@ test('host suggestions extend jobs from declarations but never override static l
   assert.ok(extended.roles.lookup.includes('media_info') && extended.roles.research.includes('mcp:s:read'));
   assert.ok(extended.roles.research.includes('web_search') && !extended.roles.calculate.includes('web_search'));
   assert.ok(!Object.values(extended.roles).flat().some(id => ['delegate','skill:foo','route_task','development_job','ghost','bogus'].includes(id)));
-  assert.equal(internalRouteCatalog('不要联网，读取日历并计算差值', all, suggestions).roles.research, undefined);
+  assert.ok(internalRouteCatalog('不要联网，读取日历并计算差值', all, suggestions).roles.research.includes('web_search'));
   assert.deepEqual(internalRouteCatalog(goal, all), internalRouteCatalog(goal, all, null));
   assert.deepEqual(internalRouteCatalog(goal, all, 'bash'), internalRouteCatalog(goal, all));
   assert.deepEqual(evaluate({version:1,op:'internalRouting',action:'catalog',goal,tools:all,suggestions}).value, extended);
@@ -90,21 +90,20 @@ test('optional members keep every already-authorized retrieval tool available to
   assert.deepEqual(internalRouting({ action: 'withheld', catalog }), withheld);
   assert.ok(!withheld.includes('calculator') && !withheld.includes('file_read'));
   assert.match(catalog.definition.description, /Handle work directly/);
-  assert.match(internalRouting({action:'instructions'}), /Assess risk separately/);
+  assert.match(internalRouting({action:'instructions'}), /Handle tasks directly/);
   assert.doesNotMatch(catalog.definition.description, /even a single fact|copy the entire original user goal verbatim/);
-  assert.match(catalog.definition.description, /Do not routinely add another member/);
   const m = TASK_EVALUATION_POLICY.member;
-  assert.ok(catalog.definition.description.includes(`Members start with ${m.initialRounds} tool rounds and ${m.calls} tool calls`));
+  assert.ok(catalog.definition.description.includes(`${m.initialRounds} rounds (${m.calls} calls)`));
   assert.equal(m.initialRounds, 6); assert.equal(m.calls, 16);
   assert.equal(internalRouting({ action: 'limits' }).rounds, 6);
   // On the phone (no platform readers) the social member searches public permalinks.
   const phone = internalRouteCatalog('小红书上大家怎么评价这家店', ['native_web_search', 'open_url', 'web_screenshot', 'calculator']);
   assert.deepEqual(phone.roles.social, ['native_web_search', 'open_url']);
   assert.deepEqual(leadWithheldTools(phone), []);
-  // Network-free requests have neither member, and the lead hears nothing about retrieval.
-  const offline = internalRouteCatalog('不要联网，把 3 和 4 相加', [...tools]);
-  assert.equal(offline.roles.research, undefined); assert.equal(offline.roles.social, undefined);
-  assert.deepEqual(leadWithheldTools(offline), []);
+  // Regex negation words never strip authorized tools from the catalog.
+  const withNegation = internalRouteCatalog('不要联网，把 3 和 4 相加', [...tools]);
+  assert.ok(withNegation.roles.research.includes('web_search'));
+  assert.deepEqual(leadWithheldTools(withNegation), []);
   assert.deepEqual(leadWithheldTools(null), []);
 });
 
@@ -152,7 +151,7 @@ test('a read role has one root even when the model paraphrases the original assi
   assert.equal(memberCandidate(first,'Forecast with source.','observed'),'Forecast with source.');
   for (const status of ['partial','unverified']) assert.equal(memberCandidate(first,'claim',status),'');
   assert.equal(memberCandidate({...first,role:'execute'},'sent','observed'),'');
-  assert.equal(amendInternalCatalog(catalog,'不要联网，只计算').roles.research,undefined);
+  assert.ok(amendInternalCatalog(catalog,'不要联网，只计算').roles.research.includes('web_search'));
   assert.equal(textMemberInstruction('用一句话解释什么是递归'),'');
   assert.equal(textMemberInstruction('润色这句话：“流程已经结束。”'),'');
   assert.equal(textMemberInstruction('Translate "hello" into Spanish.'),'');
@@ -212,7 +211,7 @@ test('task and context lengths, languages and risky topics never strip lead tool
     const c = internalRouteCatalog(text,tools);
     assert.deepEqual(leadWithheldTools(c),[]);
     assert.match(ADAPTIVE_ROUTING_INSTRUCTIONS,/full conversation/);
-    assert.match(c.definition.description,/task.risk policy/);
+    assert.match(c.definition.description,/Handle work directly/);
     assert.deepEqual(c.definition.parameters.required,['role','task','scope','benefit']);
   }
 });

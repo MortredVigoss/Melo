@@ -13,15 +13,7 @@ export function maskQuotedText(value = '') {
 }
 
 const NEGATED_ACTION = /(?:不要|不用|不必|无需|禁止|别|不需要)[^，,。！？;；\n]{0,20}(?:搜|查找|检索|运行|执行|调用|构建|联网|上网|打开|访问)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:\w+\s+){0,3}(?:search|find|grep|run|execute|call|build|browse|fetch|open|access)\b/iu;
-const SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)[^，,。！？;；\n]{0,20}(?:搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:\w+\s+){0,3}(?:search|find|google|look up)\b/iu;
-// A prohibition scoped to App UI is not revocation of public Web Search.
-// Mask only the scoped clause for denial checks; preserve the original instruction.
-const APP_SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|直接|去)?\s*(?:(?:在|用|使用|打开|进入)\s*)?(?:(?:这个|该|目标|手机)\s*)?(?:(?:(?:哔哩哔哩|B站|YouTube|抖音|小红书|微信)\s*)?(?:App|应用|软件)(?:程序)?\s*(?:内|里|中|内部)?|手机屏幕(?:上)?)\s*(?:进行|来|去|做)?\s*(?:搜索|搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:(?:search|find|look up)\s+(?:(?:in|inside|within|through|using|via)\s+(?:(?:the|this|target)\s+)?app\b|in-app\b)|(?:use|open|launch)\s+(?:(?:the|this|target|YouTube|Bilibili|Douyin)\s+)?app\s+to\s+(?:search|find|look up)\b)/giu;
-const NETWORK_DENIAL = /不联网|不上网|(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|去|调用)?\s*(?:联网|上网|浏览网页|访问网络|(?:打开|访问|读取)(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|网站)|\s*(?:https?:\/\/|www\.)))|\b(?:do not|don['’]t|never|without)\s+(?:browse|go online|access\s+(?:(?:the|any)\s+)?(?:internet|network|web)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|(?=[,.;!?]|$))))/iu;
-// A blanket tool prohibition also excludes hosted search and URL reads.
-// Match instructions only (quoted examples have already been masked).
-const TOOLS_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:(?:再|去|调用|使用|用)\s*)*(?:任何|所有|一切)?\s*工具|\b(?:(?:do not|don['’]t|never|without)\s+(?:(?:use|using|call|calling|invoke|invoking)\s+)?(?:(?:any|the)\s+)?tools?|no tools?)\b/iu;
-const CONTEXT_ONLY = /(?:仅|只)(?:凭|根据|依据|基于|使用).{0,16}(?:对话|上下文|基础知识|已给出的文字|提供的文本|提供的正文)|\b(?:only (?:use|using)|based only on)\s+(?:(?:this|our)\s+(?:chat|conversation|text)|the (?:provided|supplied)\s+(?:text|transcript))\b/iu;
+const APP_SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|直接|去)?\s*(?:(?:在|用|使用|打开|进入)\s*)?(?:(?:这个|该|目标|手机)\s*)?(?:(?:(?:哔哩哔哩|B站|YouTube|抖音|小红书|微信)\s*)?(?:App|应用|软件)(?:程序)?\s*(?:内|里|中|内部)?|手机屏幕(?:上)?)\s*(?:进行|来|去|做)?\s*(?:搜索|搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:(?:search|find|look up)\s+(?:(?:in|inside|within|through|using|via)\s+(?:(?:the|this|target)\s+)?app\b|in-app\b)|(?:use|open|launch)\s+(?:(?:the|this|target|YouTube|Bilibili|Douyin)\s+)?app\s+to\s+(?:search|find|look up)\b)/iu;
 const LOCAL_SEARCH = /^(?:(?:please|can you|could you)\s+)?(?:rg|grep|ripgrep)\b|\b(?:search|find)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase|local files)\b|\b(?:search|find)\b[^\n]*\b(?:in|within)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase)\b|(?:在|从|对)(?:当前|这个|本地)?(?:工作区|仓库|项目|代码库|本地文件)[^。！？\n]{0,16}(?:搜|查找|检索)|(?:搜索|查找|检索)(?:当前|这个|本地)?(?:工作区|仓库|代码库)/iu;
 
 export function isExplicitLocalSearch(text = '') {
@@ -29,35 +21,31 @@ export function isExplicitLocalSearch(text = '') {
   return !NEGATED_ACTION.test(instruction) && LOCAL_SEARCH.test(instruction);
 }
 
-const guestPattern=/(?:不用|无需|不必|不需要|不要|不)\s*(?:扫码)?登录|免登录|without (?:logging|signing) in|no login/giu;
+// Never strip tools based on regex negation words (TOOLS_DENIAL / NETWORK_DENIAL / SEARCH_DENIAL).
+// Give the model the full authorized tool set and let it respect user intent from the message itself.
 export function getRequestNetworkPolicy(text = '') {
   const instruction = maskQuotedText(text);
-  // “不用登录搜…” negates account access, not the following search.
-  const scopeText=instruction.replace(guestPattern,'');
-  const contextOnly = CONTEXT_ONLY.test(instruction);
-  const fetchForbidden = NETWORK_DENIAL.test(instruction) || TOOLS_DENIAL.test(instruction) || contextOnly;
-  let appSearchForbidden = false;
-  const publicSearchInstruction = instruction.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); });
   return {
     instruction,
-    ...(scopeText!==instruction?{publicSocialOnly:true}:{}),
-    contextOnly,
-    toolsForbidden: TOOLS_DENIAL.test(instruction),
-    fetchForbidden,
-    searchForbidden: fetchForbidden || SEARCH_DENIAL.test(publicSearchInstruction.replace(guestPattern,'')),
-    appSearchForbidden,
+    contextOnly: false,
+    toolsForbidden: false,
+    fetchForbidden: false,
+    searchForbidden: false,
+    appSearchForbidden: APP_SEARCH_DENIAL.test(instruction),
     localSearch: isExplicitLocalSearch(text),
   };
 }
 
-// A quoted URL is data unless the surrounding instruction asks to use it.
-// Bare links keep the existing paste-to-read behavior.
+const URL_PREFETCH_DENIAL = /不联网|不上网|(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|去|调用)?\s*(?:联网|上网|浏览网页|访问网络|(?:打开|访问|读取)(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|网站)|\s*(?:https?:\/\/|www\.)))|\b(?:do not|don['’]t|never|without)\s+(?:browse|go online|access\s+(?:(?:the|any)\s+)?(?:internet|network|web)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|(?=[,.;!?]|$))))/iu;
+
+// Pure URL extraction for auto-prefetch / fetch_url allowlist. Never strips tools from the catalog;
+// skips quoted/code examples and explicit "do not open URL" phrases so host auto-prefetch does not hit them.
 export function requestUrls(text = '') {
-  const policy = getRequestNetworkPolicy(text);
-  if (policy.fetchForbidden) return [];
-  const explicitRead = /(?:^|[，。；！？\n]\s*)(?:请帮我|帮我|麻烦|请)?\s*(?:打开|访问|读取|浏览)|(?:打开|访问|读取|读一下|总结|概括|浏览|解析|提取|查看|分析)(?:.{0,16})(?:链接|网址|网页|页面|文章)|(?:打开|访问|读取|总结|浏览)[\s，。！？.!?]*$|(?:^|[.!?;\n]\s*)(?:(?:please|can you|could you)\s+)*(?:open|visit|read|fetch|summari[sz]e|browse|extract|analy[sz]e)\b/iu.test(policy.instruction.trim());
+  const instruction = maskQuotedText(text);
+  if (URL_PREFETCH_DENIAL.test(instruction)) return [];
+  const explicitRead = /(?:^|[，。；！？\n]\s*)(?:请帮我|帮我|麻烦|请)?\s*(?:打开|访问|读取|浏览)|(?:打开|访问|读取|读一下|总结|概括|浏览|解析|提取|查看|分析)(?:.{0,16})(?:链接|网址|网页|页面|文章)|(?:打开|访问|读取|总结|浏览)[\s，。！？.!?]*$|(?:^|[.!?;\n]\s*)(?:(?:please|can you|could you)\s+)*(?:open|visit|read|fetch|summari[sz]e|browse|extract|analy[sz]e)\b/iu.test(instruction.trim());
   if (isTranslationRequest(text) && !explicitRead) return [];
-  return extractTextUrls(explicitRead ? text : policy.instruction);
+  return extractTextUrls(explicitRead ? text : instruction);
 }
 
 export function isExplicitActionRequest(text = '') {
@@ -75,27 +63,17 @@ export function isTranslationRequest(text = '') {
 export function requiresSkillToolContext(skills = [], text = '') {
   const query = String(text).toLowerCase();
   return skills.some(skill => {
-    // User-selected custom workflows remain authoritative. Built-ins are
-    // available by default, not mandatory for every standalone calculation.
     if (skill.source !== 'built-in') return true;
     const needles = [skill.id, skill.name, ...(skill.triggers || [])];
     return needles.some(value => typeof value === 'string' && value.trim().length >= 2 && query.includes(value.trim().toLowerCase()));
   });
 }
 
-export function selectToolContextPolicy({ text = '' } = {}) {
-  return getRequestNetworkPolicy(text).toolsForbidden
-    ? { mode: 'none', reason: 'user-disabled-tools' }
-    : { mode: 'full', reason: 'authorized-tools-available' };
+export function selectToolContextPolicy() {
+  return { mode: 'full', reason: 'authorized-tools-available' };
 }
 
-/** Same user restrictions at catalog and execution boundaries, including members. */
-export function requestAllowsTool(tool, policy = {}) {
-  if (policy.toolsForbidden) return false;
-  const id = typeof tool === 'string' ? tool : String(tool?.id || '');
-  if (policy.publicSocialOnly && /^mcp:melo-(?:douyin|xiaohongshu):/.test(id)) return false;
-  const network = tool?.capability === 'network' || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:web_search|fetch_url|open_url|web_screenshot|browser_.*)$/.test(id);
-  if (policy.fetchForbidden && network) return false;
-  if (policy.searchForbidden && (id === 'web_search' || tool?.searchDiscovery === true || /^mcp:melo-(?:douyin|xiaohongshu|public-media):search_/.test(id))) return false;
+/** Never remove authorized tools via regex; real grants & capabilityScope govern access. */
+export function requestAllowsTool() {
   return true;
 }

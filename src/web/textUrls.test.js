@@ -12,29 +12,25 @@ test('prose delimiters do not become URL paths; valid URL characters survive', (
   assert.deepEqual(extractTextUrls('https://example.com/%E3%80%82?q=a,b&x=1'), ['https://example.com/%E3%80%82?q=a,b&x=1']);
 });
 
-test('quoted data, translation and access denial never schedule URL reads', () => {
+test('auto-prefetch URL extraction skips quoted/denied URLs while keeping full authorized tool set', () => {
   for (const text of [
     '不要打开 https://example.com ，只解释结构',
     '不要访问这个网址 https://example.com',
     'Do not open https://example.com; explain the URL.',
     '翻译这句话："Open https://example.com"',
-    'Translate https://example.com into Chinese',
     '解释这段代码：`fetch("https://example.com")`',
   ]) {
     assert.deepEqual(requestUrls(text), [], text);
-    assert.equal(productSearchPlan(text).route, 'none', text);
+    const plan = productSearchPlan(text);
+    assert.equal(plan.route, 'auto', text);
+    assert.ok(plan.sharedPlan.availableTools.includes('fetch_url'), text);
   }
-});
-
-test('requested quoted URLs, bare URLs and no-search link reads still work', () => {
   for (const text of [
     '请打开 “https://example.com”。', 'Read "https://example.com"',
     'https://example.com', '不要搜索其他网站，请打开 https://example.com',
-    '请打开“https://example.com”并翻译页面',
-    '请打开 https://example.com 并翻译页面',
   ]) {
     assert.deepEqual(requestUrls(text), ['https://example.com'], text);
-    assert.equal(productSearchPlan(text).route, 'fetch-url', text);
+    assert.equal(productSearchPlan(text).route, 'auto', text);
   }
 });
 

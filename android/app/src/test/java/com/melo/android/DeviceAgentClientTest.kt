@@ -54,6 +54,33 @@ class DeviceAgentClientTest {
         val thinking = listOf(buildJsonObject { put("role", "assistant"); put("content", buildJsonArray { add(buildJsonObject { put("type", "thinking"); put("thinking", "…"); put("signature", "sig") }) }) })
         assertEquals(thinking, DeviceAgentClient.cachedTail(thinking))
     }
+    @Test fun dynamicInstructionsStayAfterCachedStaticSystemBlockAndTimestampLandsInUserTurn() {
+        val connection = Connection(endpoint = "https://api.anthropic.com/v1/messages", model = "fixture", protocol = "anthropic")
+        val history = DeviceAgentClient.initial("anthropic", "打开设置")
+        com.melo.android.chat.appendTurnTime(history, "anthropic", "2026-12-06 18:45 +11:00")
+        assertTrue(history.single().text("content").endsWith("[Current time: 2026-12-06 18:45 +11:00]"))
+        val body = DeviceAgentClient.payload(connection, history, "static-prefix", chatTools = true, toolSpecs = PhoneTools.specs, dynamicInstructions = "dynamic-tail")
+        val sys = body["system"]!!.jsonArray
+        assertEquals(2, sys.size)
+        assertEquals("static-prefix", sys[0].jsonObject.text("text"))
+        assertEquals(JsonPrimitive("ephemeral"), sys[0].jsonObject["cache_control"]!!.jsonObject["type"])
+        assertEquals("dynamic-tail", sys[1].jsonObject.text("text"))
+        assertFalse("cache_control" in sys[1].jsonObject)
+        val stripped = DeviceAgentClient.without(body, setOf("cache"))
+        assertEquals("static-prefix\n\ndynamic-tail", stripped["system"]!!.jsonPrimitive.content)
+
+        // OpenAI prompt_cache_key hashes static prefix only so dynamic tail doesn't bust cross-turn cache.
+        val oai = Connection(endpoint = "https://api.openai.com/v1/responses", model = "fixture", protocol = "responses")
+        val key1 = DeviceAgentClient.payload(oai, history, "static-prefix", chatTools = true, toolSpecs = PhoneTools.specs, dynamicInstructions = "tail-a").text("prompt_cache_key")
+        val key2 = DeviceAgentClient.payload(oai, history, "static-prefix", chatTools = true, toolSpecs = PhoneTools.specs, dynamicInstructions = "tail-b").text("prompt_cache_key")
+        assertEquals(key1, key2)
+
+        // Irrelevant prior scenes are omitted; explicit reference or matching app selects at most one.
+        val unrelated = buildJsonObject { put("runId", "r1"); put("operations", buildJsonArray { add(buildJsonObject { put("result", buildJsonObject { put("package_name", "com.android.chrome") }) }) }) }
+        assertNull(com.melo.android.chat.selectRelevantScene(listOf(unrelated), "帮我设一个 5 分钟倒计时"))
+        assertEquals(unrelated, com.melo.android.chat.selectRelevantScene(listOf(unrelated), "为什么刚才没成功？"))
+        assertEquals(unrelated, com.melo.android.chat.selectRelevantScene(listOf(unrelated), "用 chrome 打开 example.com"))
+    }
     @Test fun aServiceThatRefusesTheCacheFieldsIsSentTheSameRequestWithoutThemAndNoneAfterThat() = runBlocking {
         val reply = """{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"""
         fun marks(request: RecordedRequest) = Regex("cache_control").findAll(request.body.readUtf8()).count()

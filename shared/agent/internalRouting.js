@@ -48,7 +48,7 @@ function suggestedTools(name, suggestions, tools) {
 export function textMemberInstruction() { return ''; }
 
 export const DELEGATION_BENEFITS = Object.freeze(['independent_work', 'specialized_context', 'independent_review']);
-export const ADAPTIVE_ROUTING_INSTRUCTIONS = 'Handle tasks directly with authorized tools by default; several sequential steps alone do not justify delegation. Use the full conversation, resolved references, constraints and capabilities. Delegate only for a concrete benefit: independent deliverables, specialized context/capabilities or justified independent review; weigh dependencies, extra calls and latency. Never classify simplicity by message/context length, topic keywords, language or provider. Assess risk separately: sensitive data, uncertainty, consequences, reversibility and external effects. High risk alone does not require members. Direct and delegated work keep the same approvals, budgets, evidence checks and effect deduplication; delegation grants no authority. Retrieve public or authorized local facts before asking for unresolved ambiguity, preferences, private input or permission. Check every original requirement and amendment before delivery; never assert unsupported facts or unconfirmed actions.';
+export const ADAPTIVE_ROUTING_INSTRUCTIONS = 'Handle tasks directly with authorized tools by default using the full conversation and constraints. Delegate via route_task only when independent work, specialized context, or independent review provides a clear benefit. Keep all permissions, confirmations, and evidence checks. Never repeat completed side effects.';
 
 // A handoff is a candidate only. The host must still run its ordinary original-goal
 // check against the actual observations and can send the missing part back for more work.
@@ -68,11 +68,7 @@ export function internalRouteCatalog(goal, tools = [], suggestions = null) {
   }
   if (!Object.keys(roles).length) return null;
   const m = TASK_EVALUATION_POLICY.member;
-  const description = 'Optional task delegation. Handle work directly unless a member has a concrete benefit under the task/risk policy. ' +
-    'scope=goal covers the entire current goal; scope=step covers only one part. Put relevant context, resolved references and verified inputs in context; do not expand the authorized goal. ' +
-    'A whole-goal read-only member returns a user-ready candidate for normal goal verification; accept sufficient output without rewriting. Steps pass verified outputs onward. Do not routinely add another member or unnecessary cross-checks. ' +
-    'Call route_task alone. For a specific missing requirement resume the latest call ID, preserving scope/context and prior findings. Never repeat completed or uncertain effects. Available jobs: ' + Object.keys(roles).join(', ') +
-    `. Members start with ${m.initialRounds} tool rounds and ${m.calls} tool calls; continuation grants ${m.increment} rounds, at most ${m.maxRounds} total. Use the existing turn budget. Multi-item discovery first defines task_progress, then submits evidence-backed candidates; count entities, not search hits.`;
+  const description = 'Optional delegation. Handle work directly unless a member has a clear benefit. Call alone. Available roles: ' + Object.keys(roles).join(', ') + `. Members start with ${m.initialRounds} rounds (${m.calls} calls).`;
   return { roles, definition: { name: ROUTE_NAME, description, parameters: { type: 'object', additionalProperties: false,
     properties: {
       resume: { type: 'string', description: 'Previous assignment call ID; only for a specific remaining gap, never repeat successful effects.' },

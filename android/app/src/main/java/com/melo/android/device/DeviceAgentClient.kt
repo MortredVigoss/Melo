@@ -18,12 +18,12 @@ import kotlin.coroutines.resumeWithException
 
 /** A separate tool channel; ordinary streaming chat retains its original decoder. */
 class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClient = ModelClient(debug).http) {
-    suspend fun next(connection: Connection, key: String, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false, outputLimit: Int? = null, onProgress: (String) -> Unit = {}, onText: (String) -> Unit = {}, callIds: MutableSet<String>? = null): DeviceTurn {
+    suspend fun next(connection: Connection, key: String, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false, outputLimit: Int? = null, onProgress: (String) -> Unit = {}, onText: (String) -> Unit = {}, callIds: MutableSet<String>? = null, dynamicInstructions: String = ""): DeviceTurn {
         fun hasImage(value: JsonElement): Boolean = when(value) { is JsonObject -> value["type"]?.jsonPrimitive?.contentOrNull in setOf("image", "image_url", "input_image") || value.values.any(::hasImage); is JsonArray -> value.any(::hasImage); else -> false }
         require(connection.modelCapabilities[connection.model]?.jsonObject?.get("vision")?.jsonPrimitive?.booleanOrNull != false || history.none { hasImage(it) }) { "此模型已设为不支持图片输入，请选择视觉模型或修改能力设置。" }
         ConnectionPolicy.validate(connection, key, debug)
         require(connection.protocol in setOf("chat-completions", "responses", "anthropic")) { "手机助手需要支持 Tool Calling 的真实模型连接；自动验证使用隔离 HTTP Fixture。" }
-        val full = limited(connection, payload(connection, history, taskInstructions, chatTools, toolSpecs, nativeWebSearch), outputLimit)
+        val full = limited(connection, payload(connection, history, taskInstructions, chatTools, toolSpecs, nativeWebSearch, dynamicInstructions), outputLimit)
         suspend fun send(payload: JsonObject): DeviceTurn = LoopTrace.model(payload, snapshot = { turn: DeviceTurn -> JsonArray(turn.wire) }) {
         val usageReservation = com.melo.android.network.UsageBudget.begin(connection)
         var providerReceipt: JsonObject? = null
@@ -116,7 +116,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                 }
                 // Only the Anthropic request carries markers; its system text goes back to the plain string it was.
                 val system = result["system"] as? JsonArray
-                if (system != null && system.any { "cache_control" in it.jsonObject }) result = JsonObject(result + ("system" to JsonPrimitive(system.joinToString("") { it.jsonObject.text("text") })))
+                if (system != null && system.any { "cache_control" in it.jsonObject }) result = JsonObject(result + ("system" to JsonPrimitive(system.joinToString("\n\n") { it.jsonObject.text("text") })))
                 result = JsonObject(result.filterKeys { it != "prompt_cache_key" }.mapValues { (key, value) -> if (key in setOf("messages", "tools")) strip(value) else value })
             }
             return result
@@ -201,13 +201,15 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             }
             return null
         }
-        fun payload(connection: Connection, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false): JsonObject = buildJsonObject {
+        fun payload(connection: Connection, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false, dynamicInstructions: String = ""): JsonObject = buildJsonObject {
             require(!nativeWebSearch || connection.protocol == "responses") { "当前 Adapter 尚未实现此协议的 Hosted Search。" }
             require(chatTools || taskInstructions.length <= 32_000) { "角色或项目指令超过手机任务预算，请减少资料后重试。" }
             put("model", connection.model); put("stream", connection.stream)
             // A standalone device task is given the phone tools and their guide. It always ends through phone_finish.
-            val instructions = if (chatTools) taskInstructions else taskInstructions + "\n\nYou are Melo's Android device assistant.\n" + PhoneTools.GUIDE +
+            val staticInstructions = if (chatTools) taskInstructions else taskInstructions + "\n\nYou are Melo's Android device assistant.\n" + PhoneTools.GUIDE +
                 "\nEnd every task with phone_finish and a concise summary in the user's language; a plain final message is not a result. You have at most 30 tool calls."
+            val dynamic = dynamicInstructions.trim()
+            val instructions = listOf(staticInstructions, dynamic).filter(String::isNotBlank).joinToString("\n\n")
             val function = buildJsonObject { put("name", ChatPhoneUse.name); put("description", ChatPhoneUse.description); put("parameters", ChatPhoneUse.schema) }
             val functions = (toolSpecs ?: if (chatTools) listOf(function) else PhoneTools.specs).map { JsonObject(it + ("strict" to JsonPrimitive(false))) }
             // Phone steps change the screen and stay one call per round. Any other chat round may
@@ -224,7 +226,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     // model's reasoning, and at 8000 a reasoning model ran out before it had written its
                     // answer; the request then failed as an invalid response.
                     put("instructions", instructions); if (!chatTools) put("max_output_tokens", minOf(8000, connection.contextTokens / 3)); put("store", false); put("input", JsonArray(history))
-                    promptCacheKey(connection, instructions, functions)?.let { put("prompt_cache_key", it) }
+                    promptCacheKey(connection, staticInstructions, functions)?.let { put("prompt_cache_key", it) }
                     effort?.let { put("reasoning", buildJsonObject { put("effort", it) }) }
                     val tools = buildJsonArray { functions.forEach { add(JsonObject(it + ("type" to "function".jp()))) }; if (nativeWebSearch) add(buildJsonObject { put("type", "web_search") }) }
                     if (tools.isNotEmpty()) { put("parallel_tool_calls", !serial); put("tools", tools) }
@@ -235,13 +237,12 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     put("include", buildJsonArray { add("reasoning.encrypted_content"); if (nativeWebSearch) add("web_search_call.action.sources") })
                 }
                 "anthropic" -> {
-                    // A chat answer may be as long as on the other hosts (8192 on desktop); 4096 was sized for
-                    // a single device action and cut long answers, which then failed as an invalid response.
-                    // Prompt caching, by the desktop rule (src/providers/anthropic.js): a breakpoint after the tool
-                    // definitions, one after the system text and one at the end of what is sent. Until 2026-11-14
-                    // Android set none, so every phone step had the service read the tools, the instructions and
-                    // every earlier screen again in full.
-                    put("system", if (instructions.isBlank()) JsonPrimitive(instructions) else buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", instructions); put("cache_control", CACHE_BREAKPOINT) }) })
+                    // Static system prompt gets a cache breakpoint; any per-turn dynamic tail goes in a
+                    // trailing block so it never invalidates the static prefix cache across turns.
+                    put("system", if (staticInstructions.isBlank() && dynamic.isBlank()) JsonPrimitive("") else buildJsonArray {
+                        if (staticInstructions.isNotBlank()) add(buildJsonObject { put("type", "text"); put("text", staticInstructions); put("cache_control", CACHE_BREAKPOINT) })
+                        if (dynamic.isNotBlank()) add(buildJsonObject { put("type", "text"); put("text", dynamic) })
+                    })
                     put("max_tokens", minOf(if (chatTools) 8192 else 4096, connection.contextTokens / 3)); put("messages", JsonArray(cachedTail(history)))
                     effort?.let { put("output_config", buildJsonObject { put("effort", it) }) }
                     if (serial && functions.isNotEmpty()) put("tool_choice", buildJsonObject { put("type", "auto"); put("disable_parallel_tool_use", true) })
@@ -252,7 +253,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                 }
                 else -> {
                     put("messages", JsonArray(listOf(buildJsonObject { put("role", "system"); put("content", instructions) }) + history))
-                    promptCacheKey(connection, instructions, functions)?.let { put("prompt_cache_key", it) }
+                    promptCacheKey(connection, staticInstructions, functions)?.let { put("prompt_cache_key", it) }
                     if (functions.isNotEmpty()) { put("parallel_tool_calls", !serial); put("tools", buildJsonArray { functions.forEach { spec -> add(buildJsonObject { put("type", "function"); put("function", spec) }) } }) }
                     effort?.let { put("reasoning_effort", it) }
                 }

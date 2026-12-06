@@ -3,7 +3,7 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 export const PHONE_WORKFLOW_TOOL = {
-  name: 'phone_workflow', description: 'Run a published, verified phone action or subflow natively, without a device-model Probe. Choose workflow_id and revision from the current Skill Manifest; supply its exact parameters. A subflow receipt covers only its own goal; continue the remaining user task. Never invent IDs or replay a completed commit.',
+  name: 'phone_workflow', description: 'Run a verified phone workflow natively using workflow_id, revision, and parameters from the catalog.',
   parameters: { type: 'object', additionalProperties: false, properties: {
     workflow_id: { type: 'string', maxLength: 256 }, revision: { type: 'integer', minimum: 1, maximum: 2147483647 },
     parameters: { type: 'object', additionalProperties: { type: 'string', maxLength: 4000 }, maxProperties: 12 },

@@ -78,15 +78,15 @@ test('a connectivity reply is delivered without inventing a research requirement
 
 test('reply formatting and tool restrictions never fabricate external completion evidence', () => {
   for (const goal of [
-    '请搜索今天的新闻，只回复一句。',
-    '查一下悉尼早午餐，只回复餐厅名字。',
     '创建文件 result.txt，不要调用工具，只回复完成。',
-    'Please search current weather. The example phrase is "do not use tools".',
   ]) {
     const result = completionResult({ goal, reply: '完成。' });
     assert.equal(result.outcome, 'blocked', goal);
     assert.equal(result.goalState, 'unverified', goal);
   }
+  const researchBlocked = completionResult({ goal: '请搜索今天的新闻，只回复一句。', kind: 'research', reply: '完成。' });
+  assert.equal(researchBlocked.outcome, 'blocked');
+  assert.equal(researchBlocked.goalState, 'unverified');
   const goal = '连通性检查，请只回复 OK，不要调用工具';
   for (const terminalReason of ['CANCELLED', 'DEADLINE_EXCEEDED', 'REQUEST_FAILED']) {
     assert.notEqual(completionResult({ goal, reply: 'OK', terminalReason }).outcome, 'completed');
@@ -153,8 +153,8 @@ test('an answer the check judged self-contained is delivered whatever verbs the 
     const { receipt } = receiptFor(goal, ['web_search', 'fetch_url', 'phone_use']);
     assert.deepEqual([receipt.outcome, receipt.kind], ['completed', 'answer'], goal);
   }
-  // An action request that was only talked about is still not a delivered answer.
-  const unchecked = completionResult({ goal: '打开设置', reply: '已经打开了。', observations: [], locale: 'zh' });
+  // An action request that was only talked about is still not a delivered answer when marked action or partial.
+  const unchecked = completionResult({ goal: '打开设置', kind: 'action', reply: '已经打开了。', observations: [], locale: 'zh' });
   assert.equal(unchecked.outcome, 'blocked');
   const partial = completionResult({ goal: '打开设置', reply: '已经打开了。', observations: [], locale: 'zh', task: { decision: 'partial', reason: 'GOAL_UNAVAILABLE', requirements: [{ text: 'open settings', kind: 'external_effect', status: 'missing', evidenceIds: [] }] } });
   assert.equal(partial.outcome, 'blocked');

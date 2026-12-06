@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import com.melo.android.core.SharedCoreTurn
 
 /** Built-in skill: instructions select a tool; only the host can grant device access. */
@@ -60,7 +61,7 @@ After successful phone_use continue this same conversation with a concise useful
         } }.toMutableList()
     }
 
-    fun context(instructions: String, at: ZonedDateTime = ZonedDateTime.now()) = instructions + "\nCurrent device local date/time: $at. Timezone: ${at.zone.id}.\n" + this.instructions
+    fun context(instructions: String, at: ZonedDateTime = ZonedDateTime.now()) = instructions + "\n" + this.instructions + "\nCurrent local date/time: ${DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX").format(at)}."
 
     fun receipt(run: DeviceRun, research: Boolean): DeviceToolResult = DeviceToolResult(buildJsonObject {
         put("ok", run.status == "achieved"); put("status", run.status); put("run_id", run.id)

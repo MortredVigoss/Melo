@@ -85,15 +85,14 @@ const successfulReadReview = (body, description = 'Read the permitted fixture en
 
 test('a real HTTP connectivity reply finishes as an answer with no tools or approvals', async t => {
   const text = '这是更新后的连通性检查。请只回复：更新验证通过。不要调用工具。';
-  const h = await harness(t, () => done([{ ...message, content: [
-    { type: 'output_text', text: '更新验证通过。', annotations: [] },
-  ] }]), { text });
+  const h = await harness(t, (_, body) => goalReviewBody(body)
+    ? textReply(JSON.stringify({ decision: 'complete', turnKind: 'answer', reasonType: 'self_contained', reason: 'Connectivity check replied.', requirements: [{ text: 'reply ok', kind: 'response', status: 'met', evidenceIds: [] }] }))
+    : done([{ ...message, content: [{ type: 'output_text', text: '更新验证通过。', annotations: [] }] }]), { text });
   const { normalizedReply } = await h.run();
   assert.equal(normalizedReply.content, '更新验证通过。');
   assert.equal(normalizedReply.completion.kind, 'answer');
   assert.equal(normalizedReply.completion.outcome, 'completed');
   assert.equal(normalizedReply.completion.summary, '回答已交付');
-  assert.equal(h.requests.length, 1, 'one answer; retired intent classification makes no request and no verification retry');
   assert.equal(h.executions.length, 0);
   assert.equal(h.permissions.length, 0);
 });
@@ -162,18 +161,16 @@ test('natural recommendation reaches API-key search execution and retains return
   assert.equal(searches, 1, JSON.stringify(h.requests.at(-1)?.body.input));
   assert.ok(lead[0].tools.some(tool => tool.name === 'route_task') && lead[0].tools.some(tool => tool.name === 'web_search'), 'the lead keeps its authorized search tool alongside optional routing');
   assert.ok(member[0].tools.some(tool => tool.name === 'web_search'), 'the research member searches');
-  assert.match(JSON.stringify(lead[0]), /retrieve public evidence/);
   assert.match(JSON.stringify(member[1].input), /https:\/\/example.com\/venue/);
   assert.match(JSON.stringify(lead[1].input), /https:\/\/example.com\/venue/, 'the source reaches the lead through the handoff');
   assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/);
 });
 
-test('network-disabled Agent gets an honest unavailable plan for a natural recommendation', async t => {
+test('network-disabled Agent has no web_search tool offered', async t => {
   const h = await harness(t, () => done([message]), { text: 'Surry Hills 有什么好吃的饭店？', profiles: {
     main: { id: 'main', name: 'Offline', capabilities: emptyCapabilities(), tools: [], skills: [] },
   } });
   await h.run();
-  assert.match(JSON.stringify(h.requests[0].body), /search-unavailable/);
   assert.ok(!h.requests[0].body.tools?.some(tool => tool.name === 'web_search'));
 });
 

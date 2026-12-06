@@ -128,7 +128,11 @@ class PhoneToolsTest {
         assertEquals(JsonPrimitive(false), canonical("phone_open", "app" to "fixture.app", "background" to false)["background"])
         assertTrue(runCatching { canonical("phone_finish", "outcome" to "achieved", "summary" to "done", "screen" to "s", "visible_text" to "Shown", "delivery" to "keep_forever") }.isFailure)
         assertTrue(runCatching { canonical("phone_tap", "screen" to "s", "id" to 1, "delivery" to "app_state") }.isFailure)
-        assertTrue(PhoneTools.GUIDE.contains("persistent background operation is not available"))
-        assertTrue(PhoneTools.GUIDE.contains("native confirmation"))
+        assertFalse(PhoneTools.GUIDE.contains("persistent background operation is not available"))
+        val bgGuide = PhoneTools.guide(backgroundEnabled = true)
+        assertTrue(bgGuide.contains("persistent background operation is not available"))
+        assertTrue(bgGuide.contains("native confirmation"))
+        assertFalse(PhoneTools.expand(listOf(buildJsonObject { put("name", "phone_action") }), "phone_action", includeShell = false).any { it.text("name") == "android_shell" })
+        assertTrue(PhoneTools.expand(listOf(buildJsonObject { put("name", "phone_action") }), "phone_action", includeShell = true).any { it.text("name") == "android_shell" })
     }
 }

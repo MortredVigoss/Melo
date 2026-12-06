@@ -27,7 +27,7 @@ import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { resolveLoopLimits } from './loopLimits.js';
 import { goalOperation } from './goal.js';
 import { toolEffect } from './toolEffects.js';
-import { PHONE_POLICY } from './phonePolicy.js';
+import { PHONE_POLICY, phonePolicy } from './phonePolicy.js';
 import { mediaAppLink, mediaHandoffAction } from './media/appLinks.js';
 import { organizerCommand, ORGANIZER_TOOLS } from './organizer.js';
 import { workflowCatalog, prepareWorkflowCall } from './workflows.js';
@@ -71,7 +71,7 @@ export function evaluate(input) {
       case 'delivery': value = deliveryOperation(input); break;
       case 'goal': value = goalOperation(input); break;
       case 'toolEffect': value = toolEffect(input.name, input.arguments, input.declaration); break;
-      case 'phonePolicy': value = PHONE_POLICY; break;
+      case 'phonePolicy': value = (input.background || input.mediaHandoff) ? phonePolicy({ background: input.background === true, mediaHandoff: input.mediaHandoff === true }) : PHONE_POLICY; break;
       case 'completionObservation': value = completionObservation(input.observation); break;
       case 'calculate': value = calculateNumber(input.arguments); break;
       case 'taskEvaluation': value = taskEvaluationOperation(input); break;
