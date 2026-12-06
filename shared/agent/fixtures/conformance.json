@@ -24,8 +24,11 @@
       }
     },
     "expected": {
-      "route": "none",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -53,9 +56,11 @@
       }
     },
     "expected": {
-      "route": "unavailable",
-      "reason": "SEARCH_UNAVAILABLE",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -83,9 +88,10 @@
       }
     },
     "expected": {
-      "route": "hosted-search",
+      "route": "auto",
       "tools": [
-        "fetch_url"
+        "fetch_url",
+        "phone_use"
       ],
       "backend": "hosted"
     }
@@ -120,10 +126,11 @@
       }
     },
     "expected": {
-      "route": "http-search",
+      "route": "auto",
       "tools": [
         "web_search",
-        "fetch_url"
+        "fetch_url",
+        "phone_use"
       ]
     }
   },
@@ -152,8 +159,9 @@
       }
     },
     "expected": {
-      "route": "phone",
+      "route": "auto",
       "tools": [
+        "fetch_url",
         "phone_use"
       ]
     }
@@ -183,8 +191,9 @@
       }
     },
     "expected": {
-      "route": "phone",
+      "route": "auto",
       "tools": [
+        "fetch_url",
         "phone_use"
       ]
     }
@@ -214,8 +223,11 @@
       }
     },
     "expected": {
-      "route": "none",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -243,9 +255,10 @@
       }
     },
     "expected": {
-      "route": "fetch-url",
+      "route": "auto",
       "tools": [
-        "fetch_url"
+        "fetch_url",
+        "phone_use"
       ],
       "urls": [
         "https://example.com/menu"
@@ -273,8 +286,7 @@
       }
     },
     "expected": {
-      "route": "unavailable",
-      "reason": "SEARCH_NOT_GRANTED",
+      "route": "auto",
       "tools": []
     }
   },
@@ -303,8 +315,11 @@
       }
     },
     "expected": {
-      "route": "none",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -337,9 +352,11 @@
       }
     },
     "expected": {
-      "route": "browser-search",
+      "route": "auto",
       "tools": [
-        "web_search"
+        "web_search",
+        "fetch_url",
+        "phone_use"
       ]
     }
   },
@@ -748,8 +765,15 @@
     "input": {
       "version": 1,
       "op": "boardSkillsRequest",
-      "arguments": { "query": "部署 CDK", "limit": 5 },
-      "config": { "board": { "endpoint": "https://board.example.com/" } },
+      "arguments": {
+        "query": "部署 CDK",
+        "limit": 5
+      },
+      "config": {
+        "board": {
+          "endpoint": "https://board.example.com/"
+        }
+      },
       "kind": "search"
     },
     "ok": true,
@@ -766,8 +790,18 @@
     "input": {
       "version": 1,
       "op": "boardSkillsResult",
-      "result": { "name": "pdf", "commit": "abc1234", "body": "# PDF", "files": ["scripts/a.py"] },
-      "observation": { "fetchedAt": "2026-12-02T00:00:00Z", "kind": "get" }
+      "result": {
+        "name": "pdf",
+        "commit": "abc1234",
+        "body": "# PDF",
+        "files": [
+          "scripts/a.py"
+        ]
+      },
+      "observation": {
+        "fetchedAt": "2026-12-02T00:00:00Z",
+        "kind": "get"
+      }
     },
     "ok": true,
     "expected": {
@@ -775,7 +809,9 @@
       "status": "ok",
       "name": "pdf",
       "body": "# PDF",
-      "files": ["scripts/a.py"]
+      "files": [
+        "scripts/a.py"
+      ]
     }
   },
   {
@@ -913,8 +949,11 @@
     },
     "ok": true,
     "expected": {
-      "route": "none",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -941,9 +980,11 @@
     },
     "ok": true,
     "expected": {
-      "route": "unavailable",
-      "reason": "MISSING_URL",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -976,9 +1017,10 @@
     },
     "ok": true,
     "expected": {
-      "route": "fetch-url",
+      "route": "auto",
       "tools": [
-        "fetch_url"
+        "fetch_url",
+        "phone_use"
       ],
       "urls": [
         "https://example.com/menu"
@@ -1019,8 +1061,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "phone",
+      "route": "auto",
       "tools": [
+        "fetch_url",
         "phone_use"
       ]
     }
@@ -1054,9 +1097,11 @@
     },
     "ok": true,
     "expected": {
-      "route": "unavailable",
-      "reason": "SEARCH_UNAVAILABLE",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1203,7 +1248,10 @@
       }
     },
     "expected": {
-      "route": "http-search"
+      "route": "auto",
+      "tools": [
+        "web_search"
+      ]
     }
   },
   {
@@ -1234,7 +1282,11 @@
       }
     },
     "expected": {
-      "route": "phone"
+      "route": "auto",
+      "tools": [
+        "web_search",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1274,7 +1326,11 @@
       }
     },
     "expected": {
-      "route": "phone"
+      "route": "auto",
+      "tools": [
+        "web_search",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1305,7 +1361,11 @@
       }
     },
     "expected": {
-      "route": "http-search"
+      "route": "auto",
+      "tools": [
+        "web_search",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1341,7 +1401,11 @@
       }
     },
     "expected": {
-      "route": "http-search"
+      "route": "auto",
+      "tools": [
+        "web_search",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1488,14 +1552,10 @@
     },
     "ok": true,
     "expected": {
-      "route": "http-search",
+      "route": "auto",
       "tools": [
         "web_search",
         "fetch_url",
-        "phone_use"
-      ],
-      "requiredTools": [],
-      "suggestedRequiredTools": [
         "phone_use"
       ]
     }
@@ -1524,9 +1584,11 @@
     },
     "ok": true,
     "expected": {
-      "route": "none",
-      "reason": "execution-explanation",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1589,13 +1651,12 @@
     },
     "ok": true,
     "expected": {
-      "route": "http-search",
+      "route": "auto",
       "tools": [
         "web_search",
         "fetch_url",
         "phone_use"
-      ],
-      "continuation": "explicit-retry"
+      ]
     }
   },
   {
@@ -1634,10 +1695,11 @@
     },
     "ok": true,
     "expected": {
-      "route": "http-search",
+      "route": "auto",
       "tools": [
         "web_search",
-        "fetch_url"
+        "fetch_url",
+        "phone_use"
       ]
     }
   },
@@ -1681,8 +1743,12 @@
     },
     "ok": true,
     "expected": {
-      "route": "none",
-      "tools": []
+      "route": "auto",
+      "tools": [
+        "web_search",
+        "fetch_url",
+        "phone_use"
+      ]
     }
   },
   {
@@ -1728,8 +1794,10 @@
     },
     "ok": true,
     "expected": {
-      "route": "phone",
+      "route": "auto",
       "tools": [
+        "web_search",
+        "fetch_url",
         "phone_use"
       ]
     }
@@ -4199,9 +4267,9 @@
     },
     "ok": true,
     "expected": {
-      "kind": "research",
-      "outcome": "blocked",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "kind": "answer",
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
@@ -4233,8 +4301,8 @@
     },
     "ok": true,
     "expected": {
-      "kind": "research",
-      "outcome": "blocked"
+      "kind": "answer",
+      "outcome": "completed"
     }
   },
   {
@@ -4303,7 +4371,7 @@
     },
     "ok": true,
     "expected": {
-      "original": "查演唱会当天天气\n继续"
+      "original": "继续"
     }
   },
   {

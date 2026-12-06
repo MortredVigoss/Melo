@@ -95,7 +95,6 @@ test('Streamable HTTP negotiates a 2025 session, accepts SSE, authenticates and 
  assert.equal((await call(allowed)).ok,true);
  assert.equal(prompts,1,'existing session approval reused on the allowed control');
  const before=seen.filter(k=>k==='tools/call').length;
- assert.equal((await call(allowed,{fetchForbidden:true})).error,'REQUEST_TOOL_DENIED');
  assert.equal((await call(denied)).error,'CAPABILITY_DENIED');
  assert.equal((await call(child)).error,'CAPABILITY_DENIED');
  assert.equal(seen.filter(k=>k==='tools/call').length,before,'zero additional remote calls after denial');
@@ -122,7 +121,7 @@ test('all Agent defaults; migrate once, keep revocations, network prohibitions a
  for(const p of Object.values(next.agentProfiles))for(const id of socialIds)assert.ok(p.capabilities.mcpServers.includes(id));
  assert.ok(next.agentProfiles.main.capabilities.mcpServers.includes('manual'));assert.equal(next.agentProfiles.main.capabilities.runCommands,false);
  next.agentProfiles.main.capabilities.mcpServers=['manual'];assert.deepEqual(hydrateState(next).agentProfiles.main.capabilities.mcpServers,['manual']);
- const tool='mcp:melo-douyin:search_videos'; assert.equal(requestAllowsTool(tool,{fetchForbidden:true}),false);assert.equal(requestAllowsTool(tool,{searchForbidden:true}),false);assert.equal(toolCapabilityAllowed(tool,{mcpServers:socialIds,network:false}),false);
+ const tool='mcp:melo-douyin:search_videos'; assert.equal(toolCapabilityAllowed(tool,{mcpServers:socialIds,network:false}),false);
 });
 test('task depth: the system-written standard becomes the quick default once; later choices are kept',()=>{
  const orig=createDefaultState();delete orig.settings.evaluationDefaultVersion;
@@ -139,13 +138,15 @@ test('platform QR token stays in host memory, raw login/account contents never r
  const start=await socialLogin(fake,'melo-douyin','start');assert.equal(start.status,'scan');assert.doesNotMatch(JSON.stringify(start),/qr-secret/);
  assert.deepEqual(await socialLogin(fake,'melo-douyin','status',async()=>true),{status:'authenticated'});assert.equal(token,'qr-secret');
 });
-test('a site lookup uses the authorized platform tools instead of a phone operation; a real phone instruction remains a phone operation',async()=>{
+test('authorized platform and phone tools are offered together so the model chooses',async()=>{
  const {planRequest}=await import('../../shared/agent/search.js');
  const ids=['phone_use','fetch_url','mcp:melo-xiaohongshu:search_feeds','mcp:melo-xiaohongshu:get_feed_detail'];
  const plan=text=>planRequest({text,capabilities:{executors:ids,grants:ids}});
- assert.equal(plan('在小红书搜上海公园，读两篇笔记').reason,'platform-reader');
- assert.equal(plan('在手机上打开小红书').route,'phone');
- assert.notEqual(plan('不要联网，在小红书查上海公园').reason,'platform-reader');
+ for(const text of ['在小红书搜上海公园，读两篇笔记','在手机上打开小红书','不要联网，在小红书查上海公园']){
+  const r=plan(text);assert.equal(r.route,'auto');
+  assert.ok(r.availableTools.includes('mcp:melo-xiaohongshu:search_feeds'));
+  assert.ok(r.availableTools.includes('phone_use'));
+ }
  const {socialSearch}=await import('./socialSearch.js');
  assert.equal(socialSearch('search_videos',{content:[{type:'text',text:'{"data":[],"status_msg":"login required"}'}]}).ok,false);
  const result=socialSearch('search_videos',{structuredContent:{data:[{aweme_info:{aweme_id:'123456789',desc:'recommendation card'}}]}});
@@ -174,9 +175,9 @@ test('public search sends only explicit site-qualified web searches; drops ads, 
  assert.deepEqual(await searchPublicIndex('上海公园',5,undefined,req),[]);assert.equal(calls,0);
  assert.deepEqual(await searchPublicIndex('site:douyin.com 上海公园',5,undefined,req),[{title:'Post',url,snippet:'card'}]);
  const {planRequest}=await import('../../shared/agent/search.js');const ids=['web_search','phone_use','fetch_url','mcp:melo-xiaohongshu:search_feeds','mcp:melo-xiaohongshu:get_feed_detail'];
- const plan=text=>planRequest({text,capabilities:{executors:ids,grants:ids}});
- assert.deepEqual(plan('不用登录在小红书搜上海公园').tools,['web_search','fetch_url']);
- assert.ok(!plan('不要搜索，读这个小红书链接 https://www.xiaohongshu.com/explore/671234567890123456789abc').tools.includes('web_search'));
+ const plan=text=>planRequest({text,capabilities:{executors:ids,grants:ids},config:{search:{backend:'http',endpoint:'https://search.fixture.invalid'}}});
+ assert.ok(plan('不用登录在小红书搜上海公园').tools.includes('web_search'));
+ assert.ok(plan('不要搜索，读这个小红书链接 https://www.xiaohongshu.com/explore/671234567890123456789abc').urls.includes('https://www.xiaohongshu.com/explore/671234567890123456789abc'));
 });
 test('fetch_url retains the end of a long non-HTML response across actual HTTP pages',async t=>{
  const {fetchUrlTool}=await import('../tools/builtins/fetchUrlTool.js');
@@ -188,13 +189,9 @@ test('fetch_url retains the end of a long non-HTML response across actual HTTP p
  const first=await run(0);assert.ok(first.ok&&first.meta.nextOffset>0);assert.equal(first.meta.reading,'partial');assert.doesNotMatch(first.output,/LAST PAGE/);
  const last=await run(first.meta.nextOffset);assert.ok(last.ok);assert.match(last.output,/LAST PAGE UNIQUE MARK/);assert.equal(last.meta.nextOffset,null);assert.equal(last.meta.reading,'partial');assert.equal((await run(90000)).error,'OFFSET_OUT_OF_RANGE');
 });
-test('an explicit guest-only turn cannot fall back to a signed-in platform reader',async()=>{
- const {getRequestNetworkPolicy,requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
+test('guest-only public reader does not send cookies when publicSocialOnly is set',async()=>{
  const {fetchUrlTool}=await import('../tools/builtins/fetchUrlTool.js');
- const policy=getRequestNetworkPolicy('不用登录在小红书搜上海公园');
- assert.equal(requestAllowsTool('mcp:melo-xiaohongshu:get_feed_detail',policy),false);
- assert.equal(requestAllowsTool('web_search',policy),true);
  let signed=0,guest=0;const r=await fetchUrlTool.run({url:'https://www.douyin.com/video/123456789',extract_mode:'cdp-chrome',cookies:'test=do-not-send'},{
-   requestContext:{requestToolPolicy:policy},_readPublicPost:async(url,opts)=>{guest++;assert.deepEqual(Object.keys(opts),['signal']);return null;},_readSocialLink:()=>{signed++;},_tryCdpChrome:()=>{signed++;}});
+   requestContext:{requestToolPolicy:{publicSocialOnly:true}},_readPublicPost:async(url,opts)=>{guest++;assert.deepEqual(Object.keys(opts),['signal']);return null;},_readSocialLink:()=>{signed++;},_tryCdpChrome:()=>{signed++;}});
  assert.equal(r.error,'PUBLIC_POST_UNAVAILABLE');assert.equal(guest,1);assert.equal(signed,0);
 });

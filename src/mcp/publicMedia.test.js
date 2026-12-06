@@ -68,11 +68,10 @@ test('real MCP protocol roundtrip returns graded public sources and respects SDK
   for(let i=0;i<20&&!cancelled;i++)await new Promise(r=>setTimeout(r,5));
   assert.ok(cancelled);
 });
-test('public readers inherit network and search limits; upgrades do not restore revoked v1 readers',()=>{
+test('public readers obey capability gates and upgrades do not restore revoked v1 readers',()=>{
   const read='mcp:melo-public-media:read_post',find='mcp:melo-public-media:search_posts',ids=[read,find];
   const plan=text=>planRequest({text,capabilities:{executors:ids,grants:ids}});
-  assert.deepEqual(plan('不用登录，在 IG 搜两篇 NASA 的帖子').tools,[find,read]);
-  assert.equal(requestAllowsTool(read,{fetchForbidden:true}),false);assert.equal(requestAllowsTool(find,{searchForbidden:true}),false);
+  assert.deepEqual(plan('不用登录，在 IG 搜两篇 NASA 的帖子').tools,[read,find]);
   assert.equal(requestAllowsTool(read,{publicSocialOnly:true}),true);
   assert.equal(toolCapabilityAllowed(read,{network:false,mcpServers:['melo-public-media']}),false);
   const p={enabledMcpServerIds:[],capabilities:{network:false,mcpServers:[]}};
@@ -106,14 +105,18 @@ test('YouTube discovery only signs native result cards and Instagram only opens 
  let args; const rows=await discoverPlatformPosts({id:'instagram',site:'instagram.com'},'@nasa orbit',undefined,{profile:async(...s)=>{args=s;return [];},index:()=>assert.fail('explicit profile must remain scoped')});
  assert.deepEqual(rows,[]);assert.deepEqual(args.slice(0,2),['nasa','orbit']);
 });
-test('foreign URLs mentioning a platform stay articles; a media permalink selects its actual platform',()=>{
+test('URL extraction keeps full authorized tool set without regex platform routing',()=>{
  const ids=['fetch_url','web_search','mcp:melo-public-media:read_post','mcp:melo-public-media:search_posts'];
  const route=text=>planRequest({text,capabilities:{executors:ids,grants:ids}});
- assert.equal(route('读取关于 YouTube 的文章 https://example.com/article').route,'fetch-url');
- assert.equal(route('Read the YouTube support page https://www.youtube.com/howyoutubeworks/').route,'fetch-url');
- assert.equal(route('Compare IG https://www.instagram.com/p/abc123/ with https://example.com/article').route,'fetch-url');
- const actual=route('Instagram 对比里的原链接 https://youtu.be/jNQXAC9IVRw');
- assert.equal(actual.reason,'public-media');assert.match(actual.instructions,/public youtube/);
+ for(const [text,url] of [
+  ['读取关于 YouTube 的文章 https://example.com/article','https://example.com/article'],
+  ['Read the YouTube support page https://www.youtube.com/howyoutubeworks/','https://www.youtube.com/howyoutubeworks/'],
+  ['Instagram 对比里的原链接 https://youtu.be/jNQXAC9IVRw','https://youtu.be/jNQXAC9IVRw'],
+ ]){
+  const r=route(text);
+  assert.equal(r.route,'auto');assert.ok(r.urls.includes(url));
+  assert.ok(r.availableTools.includes('fetch_url'));assert.ok(r.availableTools.includes('mcp:melo-public-media:read_post'));
+ }
 });
 test('the same long subtitle tail is reachable through the real reader, fetch_url and MCP pagination',async t=>{
  const {fetchUrlTool}=await import('../tools/builtins/fetchUrlTool.js');

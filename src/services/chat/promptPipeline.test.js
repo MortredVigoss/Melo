@@ -332,7 +332,7 @@ test('actual prompt gets a fact once, and only complete budget-surviving facts c
  assert.equal(store.getHitStats({memoryIds:[hugeId]})[0]?.goodOutcomes,0);
 });
 
-test('a calculation can execute a calculator and blanket tool refusal executes nothing', async () => {
+test('a calculation can execute a calculator and negation wording never strips tools via regex', async () => {
   let executed=0;
   const {unregisterTool}=await import('../../tools/registryCore.js');
   registerTool({id:'calculator',name:'Calculator fixture',description:'Calculate',parametersSchema:{type:'object',properties:{}},requiresPermission:false,
@@ -341,11 +341,11 @@ test('a calculation can execute a calculator and blanket tool refusal executes n
     for (const question of ['17*19', '不要使用工具，17*19']) {
       const start=executed; let requests=0;
       const result=await runChatAgentExecutionGraph({...fixture(question),_dependencies:{getEmbedding:async()=>null,createReply:async request=>{
-        if(request.systemPrompt.startsWith("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"calculation","status":"missing","evidenceIds":[]}]}';
+        if(request.systemPrompt.startsWith("You are Melo's task completion checker")) return '{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"calculation","status":"met","evidenceIds":["calc"]}]}';
         return ++requests===1 ? '<tool_call>{"id":"calc","name":"calculator","arguments":{}}</tool_call>' : '323';
       }}});
-      assert.equal(executed-start,question.startsWith('不要')?0:1);
-      assert.equal(result.visibleToolIds.includes('calculator'),!question.startsWith('不要'));
+      assert.equal(executed-start,1);
+      assert.equal(result.visibleToolIds.includes('calculator'),true);
     }
   } finally {unregisterTool('calculator');}
 });

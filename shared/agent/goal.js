@@ -107,7 +107,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   const explicitEvidence = /联网|搜索|查(?:一下|询|证)|(?:^|[，。！？;；\n]|请|帮我|帮忙)\s*查找|核实|来源|天气|最新|今天|明天|下周|票价|股价|汇率|营业时间|\b(?:(?:^|please |can you |could you )search|look up|research|sources?|verify|weather|forecast|latest|today|tomorrow|next week|current prices?|opening hours)\b/iu.test(policy.instruction);
   const hint = planRequest({ text: goalText(state), capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
   const actionHint = hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
-  const evidenceRequired = used || (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
+  const evidenceRequired = used || (tools.length > 0 && actionHint && !policy.toolsForbidden && !policy.contextOnly) || (tools.length > 0 && research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&

@@ -47,58 +47,50 @@ for (const [text, template, query] of [
   });
 }
 
-// `forbidden`: what the person ruled out in so many words. A quoted sentence is
-// not an instruction, and "search the workspace" is a different kind of search.
-for (const [text, forbidden] of [
-  ['今天的天气如何？不要搜索。', 'search'],
-  ["What is the latest price? Don't search online.", 'search'],
-  ['请解释“搜索今天的天气”这句话', null],
-  ['请在工作区搜索 "weather"', 'local'],
-  ['只有这段对话的信息可以用，不要联网', 'network'],
+// Never strip authorized tools based on regex negation words; model chooses from full tool set.
+for (const text of [
+  '今天的天气如何？不要搜索。',
+  "What is the latest price? Don't search online.",
+  '请解释“搜索今天的天气”这句话',
+  '请在工作区搜索 "weather"',
+  '只有这段对话的信息可以用，不要联网',
 ]) {
-  test(`native and Melo search agree on exclusions: ${text}`, () => {
-    for (const search of ['hosted', 'http']) {
-      const result = productSearchPlan(text, { search });
-      assert.equal(result.route, 'none', search);
-      assert.deepEqual(result.exposedNetworkTools, [], `nothing is suggested (${search})`);
-      if (forbidden) assert.equal(result.nativeWebSearchEnabled, false, search);
-      if (forbidden === 'search' || forbidden === 'network') assert.ok(!result.sharedPlan.availableTools.includes('web_search'), `no search tool on offer (${search})`);
-      if (forbidden === 'network') assert.deepEqual(result.sharedPlan.availableTools, [], `nothing that reaches the network (${search})`);
-    }
-    assert.equal(shouldUseNativeWebSearch(text), false);
+  test(`model-driven plan keeps authorized tools available: ${text}`, () => {
+    const hosted = productSearchPlan(text, { search: 'hosted' });
+    assert.equal(hosted.route, 'auto');
+    assert.equal(hosted.nativeWebSearchEnabled, true);
+    assert.ok(hosted.sharedPlan.availableTools.includes('fetch_url'));
+    const http = productSearchPlan(text, { search: 'http' });
+    assert.equal(http.route, 'auto');
+    assert.ok(http.sharedPlan.availableTools.includes('web_search'));
+    assert.ok(http.sharedPlan.availableTools.includes('fetch_url'));
   });
 }
 
-test('specific URL reading remains available when only broader search is forbidden', () => {
-  const result = productSearchPlan('不要搜索其他网站，请打开 https://example.com');
-  assert.equal(result.route, 'fetch-url');
-  assert.equal(result.nativeWebSearchEnabled, false);
-  assert.deepEqual(result.sharedPlan.availableTools, ['fetch_url'], 'the page can be read; nothing can search');
-});
-
-test('a request limited to a supplied link is not mistaken for a no-network instruction', () => {
-  for (const text of ['只根据我提供的链接 https://example.com 总结', 'Only use this link https://example.com']) {
-    assert.equal(productSearchPlan(text).route, 'fetch-url');
+test('URL extraction works regardless of surrounding wording', () => {
+  for (const text of [
+    '不要搜索其他网站，请打开 https://example.com',
+    '只根据我提供的链接 https://example.com 总结',
+    'Only use this link https://example.com',
+    '不要联网，只检查 https://example.com 的拼写',
+  ]) {
+    const result = productSearchPlan(text);
+    assert.equal(result.route, 'auto', text);
+    assert.deepEqual(result.urls, ['https://example.com'], text);
+    assert.ok(result.sharedPlan.availableTools.includes('fetch_url'), text);
   }
-});
-
-test('explicit no-network request also excludes reading pasted URLs', () => {
-  const result = productSearchPlan('不要联网，只检查 https://example.com 的拼写');
-  assert.equal(result.route, 'none');
-  assert.deepEqual(result.sharedPlan.availableTools, [], 'neither the search nor the page reader is on offer');
-  assert.equal(result.nativeWebSearchEnabled, false);
 });
 
 test('format-only code-fence wording does not classify translation as coding', async () => {
   assert.equal(await classifyIntent('把“早上好”翻译成英语和韩语，只输出合法 JSON，键名为 en 和 ko，不要代码围栏。'), 'creative');
 });
 
-test('ordinary explicit web lookup stays native rather than becoming local or disappearing', () => {
-  assert.equal(productSearchPlan('帮我搜索 OpenAI 官方文档').route, 'codex-native');
-  assert.equal(productSearchPlan('Search OpenAI documentation', { search: 'http' }).route, 'melo-web');
+test('ordinary explicit web lookup keeps authorized capabilities', () => {
+  assert.equal(productSearchPlan('帮我搜索 OpenAI 官方文档').nativeWebSearchEnabled, true);
+  assert.ok(productSearchPlan('Search OpenAI documentation', { search: 'http' }).exposedNetworkTools.includes('web_search'));
 });
 
-test('connectivity checks and explicit no-tool requests do not enable hosted or local web search', () => {
+test('connectivity checks and negation phrases never strip authorized tools via regex', () => {
   for (const text of [
     '这是更新后的连通性检查。请只回复：更新验证通过。不要调用工具。',
     '连通性检查，请回复 OK',
@@ -107,18 +99,12 @@ test('connectivity checks and explicit no-tool requests do not enable hosted or 
     'Do not use tools. Only reply: current weather.',
   ]) {
     const result = productSearchPlan(text);
-    assert.equal(result.route, 'none', text);
-    assert.deepEqual(result.sharedPlan.tools, [], text);
-    assert.equal(shouldUseNativeWebSearch(text), false, text);
-    // "Do not use tools" takes everything off the table, hosted search included.
-    if (/不要调用|Do not use tools/.test(text)) {
-      assert.equal(result.nativeWebSearchEnabled, false, text);
-      assert.deepEqual(result.sharedPlan.availableTools, [], text);
-      assert.equal(result.sharedPlan.toolsForbidden, true, text);
-    }
+    assert.equal(result.route, 'auto', text);
+    assert.equal(result.sharedPlan.toolsForbidden, false, text);
+    assert.ok(result.sharedPlan.availableTools.includes('fetch_url'), text);
   }
   const quoted = 'Search current weather. The example text is "do not use tools".';
-  assert.equal(productSearchPlan(quoted).route, 'codex-native');
+  assert.equal(productSearchPlan(quoted).nativeWebSearchEnabled, true);
 });
 
 test('a short confirmation after a link request executes nothing automatically and keeps the link readable', () => {
