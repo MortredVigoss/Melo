@@ -92,10 +92,13 @@ class DeviceTaskLoopTest {
         val result = DeviceTaskLoop("chat-completions", { turns.removeFirst() }, { calls++; screen() }, { traces += it }).run("goal")
         assertEquals(1, calls); assertEquals("needs_user", result.status); assertEquals("stale_evidence", traces[1].code)
     }
-    @Test fun completionRejectsMissingFactWrongPackageSubstringAndUnstableFrame() {
+    @Test fun completionAcceptsTolerantTextAndRejectsMissingFactWrongPackageAndUnstableFrame() {
         for (claim in listOf(args("finish", "outcome" to "achieved", "summary" to "done", "screen_id" to "s1"), args("finish", "outcome" to "anything", "summary" to "done")))
             assertTrue(runCatching { DeviceTools.validate(claim) }.isFailure)
-        assertFalse(DeviceCompletion.verify(finish(text = "Read"), screen(), screen()).ok)
+        // Tolerant matching: case-insensitive, whitespace-normalized, trailing ellipsis, substring match
+        assertTrue(DeviceCompletion.verify(finish(text = "ready…"), screen(text = "  Ready  "), screen(text = "Ready")).ok)
+        assertTrue(DeviceCompletion.verify(finish(text = "Read"), screen(text = "Ready"), screen(text = "Ready")).ok)
+        assertFalse(DeviceCompletion.verify(finish(text = "NotOnScreen"), screen(), screen()).ok)
         assertFalse(DeviceCompletion.verify(args("finish", "expected_package" to "wrong", "screen_id" to "s1"), screen(), screen()).ok)
         val unstable = DeviceToolResult(JsonObject(screen().data + ("stable" to JsonPrimitive(false))))
         assertFalse(DeviceCompletion.verify(finish(), screen(), unstable).ok)
@@ -157,7 +160,7 @@ class DeviceTaskLoopTest {
         assertEquals(1, traces.count { it.code == "discovery_required" })
         assertTrue(traces.any { it.action == "list_apps" && it.ok })
     }
-    @Test fun animatedScreensAndInterleavedObservationsCannotHideRepeatedLaunches() = runBlocking {
+    @Test fun animatedScreensAndInterleavedObservationsWarnThenStopRepeatedLaunches() = runBlocking {
         var decisions = 0; var launches = 0
         val traces = mutableListOf<DeviceStep>()
         val outcome = DeviceTaskLoop("chat-completions", { history ->
@@ -169,15 +172,46 @@ class DeviceTaskLoopTest {
             DeviceToolResult(observed.data, "changing-pixels-${newId()}")
         }, { traces += it }).run("Open fixture")
         assertEquals("blocked", outcome.status); assertEquals(2, launches)
-        assertEquals(5, decisions); assertEquals("repeated_launch", traces.last().code)
+        assertEquals(9, decisions); assertEquals("repeated_launch", traces.last().code)
     }
     @Test fun launchNameAndResolvedPackageShareTheSameAttemptBudget() = runBlocking {
-        val turns = ArrayDeque(listOf(turn("a", args("open_app", "app_name" to "Fixture")), turn("b", args("open_app", "package_name" to "fixture.app")), turn("c", args("open_app", "app_name" to "Fixture"))))
+        val turns = ArrayDeque(listOf(
+            turn("a", args("open_app", "app_name" to "Fixture")),
+            turn("b", args("open_app", "package_name" to "fixture.app")),
+            turn("c", args("open_app", "app_name" to "Fixture")),
+            turn("d", args("open_app", "package_name" to "fixture.app")),
+            turn("e", args("open_app", "app_name" to "Fixture")),
+        ))
         var launches = 0
         val result = DeviceTaskLoop("chat-completions", { turns.removeFirst() }, {
             launches++; DeviceToolResult(JsonObject(screen().data + ("target_package" to "fixture.app".jp())), "changing-$launches")
         }, {}).run("Open fixture")
         assertEquals("blocked", result.status); assertEquals(2, launches)
+    }
+    @Test fun phoneBatchGuardChainsTapIntoTypeTextAndStopsEarlyOnUnexpectedScreenChange() {
+        val guard = PhoneBatchGuard()
+        val inputNode = buildJsonObject { put("node_id", "n2"); put("view_id", "search_box"); put("editable", true); put("focused", true) }
+        val s1 = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "s1"); put("package_name", "com.app"); put("nodes", buildJsonArray { add(inputNode) }) })
+        val s2 = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "s2"); put("package_name", "com.app"); put("nodes", buildJsonArray { add(buildJsonObject { put("node_id", "n5"); put("view_id", "search_box"); put("editable", true); put("focused", true) }) }) })
+        val tapArgs = args("tap", "screen_id" to "s1", "node_id" to "n2")
+        val d1 = guard.prepare(tapArgs)
+        assertTrue(d1 is PhoneBatchGuard.Decision.Ready)
+        guard.record(tapArgs, s1)
+        // Tap changed screen from s1 -> s2 (same package, view_id search_box moved to n5)
+        val guard2 = PhoneBatchGuard()
+        guard2.prepare(tapArgs)
+        guard2.record(tapArgs, s2)
+        val typeArgs = args("type_text", "screen_id" to "s1", "node_id" to "n2", "text" to "coffee")
+        val d2 = guard2.prepare(typeArgs)
+        assertTrue(d2 is PhoneBatchGuard.Decision.Ready)
+        assertEquals("s2", (d2 as PhoneBatchGuard.Decision.Ready).arguments.text("screen_id"))
+        assertEquals("n5", d2.arguments.text("node_id"))
+        // Unexpected package change stops subsequent tap
+        val sOther = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "s3"); put("package_name", "com.other"); put("nodes", JsonArray(emptyList())) })
+        guard2.record(d2.arguments, sOther)
+        val d3 = guard2.prepare(args("tap", "screen_id" to "s1", "node_id" to "n9"))
+        assertTrue(d3 is PhoneBatchGuard.Decision.Skipped)
+        assertEquals("SCREEN_CHANGED_EARLY", (d3 as PhoneBatchGuard.Decision.Skipped).code)
     }
     @Test fun repeatedLaunchCanRecoverByFinishingWithVisibleEvidence() = runBlocking {
         val turns = ArrayDeque(listOf(turn("a", args("open_app", "package_name" to "fixture.app")), turn("b", args("open_app", "package_name" to "fixture.app")), turn("done", finish())))

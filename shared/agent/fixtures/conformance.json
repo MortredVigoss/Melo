@@ -2883,7 +2883,11 @@
         "roundSucceeded": false,
         "stagnant": 0,
         "progressKeys": [],
-        "reason": null
+        "reason": null,
+        "recoveryHints": {
+          "errors": true,
+          "stagnant": false
+        }
       },
       "event": {
         "type": "result",
@@ -2964,7 +2968,11 @@
         "progressKeys": [
           "same-evidence"
         ],
-        "reason": null
+        "reason": null,
+        "recoveryHints": {
+          "errors": false,
+          "stagnant": true
+        }
       },
       "event": {
         "type": "result",
@@ -3184,6 +3192,10 @@
           ],
           "unchanged": 2,
           "unresolvedErrors": 2
+        },
+        "recoveryHints": {
+          "errors": true,
+          "stagnant": false
         }
       },
       "now": 1000,
@@ -3261,6 +3273,10 @@
           ],
           "unchanged": 4,
           "unresolvedErrors": 0
+        },
+        "recoveryHints": {
+          "errors": false,
+          "stagnant": true
         }
       },
       "now": 1000,
@@ -5975,6 +5991,185 @@
     "ok": false,
     "expected": {
       "code": "INVALID_TOOL_ARGUMENTS"
+    }
+  },
+  {
+    "name": "production-loop: first error streak emits soft recovery hint",
+    "input": {
+      "version": 1,
+      "op": "advance",
+      "state": {
+        "version": 1,
+        "runId": "shared-run",
+        "turnId": "shared-turn",
+        "status": "running",
+        "startedAt": 1000,
+        "lastNow": 1000,
+        "deadline": 1201000,
+        "limits": {
+          "rounds": 10,
+          "callsPerRound": 32,
+          "errors": 3,
+          "stagnant": 5
+        },
+        "allowedTools": [
+          "read",
+          "write",
+          "web_search"
+        ],
+        "requiredTools": [],
+        "toolDependencies": {},
+        "successfulTools": [],
+        "pendingTools": {
+          "third": "read"
+        },
+        "rounds": 3,
+        "awaitingModel": false,
+        "hostToolSchemas": false,
+        "failures": [
+          [
+            "[\"read\",{}]",
+            {
+              "count": 2,
+              "errorClass": "NOT_FOUND",
+              "name": "read"
+            }
+          ]
+        ],
+        "pendingFingerprints": {
+          "third": "[\"read\",{}]"
+        },
+        "rejectionResults": {
+          "third": {
+            "ok": false,
+            "error": "REPEATED_FAILURE",
+            "output": "Tool \"read\" already failed 2 times with identical arguments (NOT_FOUND). It was not run again. Change the arguments or the approach, or tell the user what is blocking you."
+          }
+        },
+        "callIds": [
+          "failure0",
+          "failure1",
+          "third"
+        ],
+        "pending": [
+          "third"
+        ],
+        "permitted": [],
+        "phoneTasks": [],
+        "rejections": {
+          "third": "REPEATED_FAILURE"
+        },
+        "errors": 2,
+        "roundSucceeded": false,
+        "stagnant": 0,
+        "progressKeys": [],
+        "reason": null,
+        "recoveryHints": {
+          "errors": false,
+          "stagnant": false
+        }
+      },
+      "event": {
+        "type": "result",
+        "runId": "shared-run",
+        "turnId": "shared-turn",
+        "callId": "third",
+        "ok": false,
+        "code": "REPEATED_FAILURE"
+      },
+      "now": 1000
+    },
+    "ok": true,
+    "expected": {
+      "status": "running",
+      "errors": 0,
+      "recoveryHints": {
+        "errors": true,
+        "stagnant": false
+      }
+    }
+  },
+  {
+    "name": "device identical pixels first emit soft recovery hint",
+    "input": {
+      "version": 1,
+      "op": "advance",
+      "state": {
+        "version": 1,
+        "runId": "device-fixture",
+        "turnId": "turn-fixture",
+        "status": "running",
+        "startedAt": 1000,
+        "lastNow": 1000,
+        "deadline": 1201000,
+        "limits": {
+          "rounds": 30,
+          "callsPerRound": 1,
+          "errors": 3,
+          "stagnant": 5
+        },
+        "allowedTools": [
+          "android_device"
+        ],
+        "requiredTools": [],
+        "toolDependencies": {},
+        "successfulTools": [
+          "android_device"
+        ],
+        "pendingTools": {},
+        "rounds": 5,
+        "awaitingModel": false,
+        "hostToolSchemas": true,
+        "failures": [],
+        "pendingFingerprints": {},
+        "rejectionResults": {},
+        "callIds": [
+          "d0",
+          "d1",
+          "d2",
+          "d3",
+          "d4"
+        ],
+        "pending": [],
+        "permitted": [
+          "d4"
+        ],
+        "phoneTasks": [],
+        "rejections": {},
+        "errors": 0,
+        "roundSucceeded": true,
+        "stagnant": 0,
+        "progressKeys": [],
+        "reason": null,
+        "deviceProgress": {
+          "seen": [
+            "same-pixels"
+          ],
+          "unchanged": 4,
+          "unresolvedErrors": 0
+        },
+        "recoveryHints": {
+          "errors": false,
+          "stagnant": false
+        }
+      },
+      "now": 1000,
+      "event": {
+        "runId": "device-fixture",
+        "turnId": "turn-fixture",
+        "type": "device-observation",
+        "action": "observe",
+        "ok": true,
+        "progressKey": "same-pixels"
+      }
+    },
+    "ok": true,
+    "expected": {
+      "status": "running",
+      "recoveryHints": {
+        "errors": false,
+        "stagnant": true
+      }
     }
   }
 ]

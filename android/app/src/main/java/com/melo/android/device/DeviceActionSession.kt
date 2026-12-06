@@ -88,8 +88,12 @@ internal class DeviceActionSession(
                 if (checked.ok && action == "finish" && playbackRequired) DevicePlayback.verify(run.goal, args, checked)
                 else if (action == "finish") DeviceCompletion.shown(run.goal, args, checked) else checked
             }
-        } else if (action == "open_app" && launches.count(args) >= 2) DeviceToolResult.error("已反复请求打开同一 App；请根据已有结果改变策略。", "repeated_launch")
-        else native(args)
+        } else if (action == "open_app" && launches.count(args) >= 4) DeviceToolResult.error("已反复请求打开同一 App；请根据已有结果改变策略。", "repeated_launch")
+        else native(args).let { res ->
+            if (action == "open_app" && launches.count(args) >= 1 && res.ok) {
+                DeviceToolResult(JsonObject(res.data + ("hint" to JsonPrimitive("You have launched this app more than once. Inspect the current screen and related_windows instead of launching again."))), res.jpeg)
+            } else res
+        }
         launches.record(args, result)
         if (action in setOf("checkpoint", "finish")) { recorder.record(args, result); publisher.record(args, result) }
         if (action == "finish" && result.ok && args.text("outcome") == "achieved" && !playbackRequired) {

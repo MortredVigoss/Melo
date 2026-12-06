@@ -28,6 +28,7 @@ export function startTurn({ runId, turnId, allowedTools = [], requiredTools = []
     allowedTools: [...new Set(allowedTools.filter(identity))], requiredTools: [...new Set(requiredTools.filter(identity))], toolDependencies: Object.fromEntries(Object.entries(toolDependencies).filter(([name, needs]) => identity(name) && Array.isArray(needs)).map(([name, needs]) => [name, needs.filter(identity).slice(0, AGENT_LOOP_CONTRACT.guardLimits.dependencyTools)])), successfulTools: [], pendingTools: {}, rounds: 0, awaitingModel: false,
     hostToolSchemas: hostToolSchemas === true, failures: [], pendingFingerprints: {}, rejectionResults: {},
     callIds: [], pending: [], permitted: [], phoneTasks: [], rejections: {}, errors: 0, roundSucceeded: false, stagnant: 0, progressKeys: [], reason: null,
+    recoveryHints: { errors: false, stagnant: false }, recoveryHint: null,
   };
 }
 
@@ -45,7 +46,7 @@ export function advanceTurn(previous, event, now) {
   if (!Number.isFinite(now) || now < previous.lastNow) fail('INVALID_CLOCK', 'The Host clock must be monotonic.');
   if (event?.runId !== previous.runId || event?.turnId !== previous.turnId) fail('TURN_MISMATCH', 'The event belongs to another turn.');
   if (previous.status !== 'running') fail('TURN_CLOSED', 'The turn has ended; late events cannot issue effects.');
-  const state = { ...previous, lastNow: now, callIds: [...previous.callIds], pending: [...previous.pending], progressKeys: [...previous.progressKeys], phoneTasks: [...(previous.phoneTasks || [])], successfulTools: [...(previous.successfulTools || [])], pendingTools: { ...previous.pendingTools }, pendingFingerprints: { ...previous.pendingFingerprints }, pendingEffects: { ...previous.pendingEffects } };
+  const state = { ...previous, lastNow: now, callIds: [...previous.callIds], pending: [...previous.pending], progressKeys: [...previous.progressKeys], phoneTasks: [...(previous.phoneTasks || [])], successfulTools: [...(previous.successfulTools || [])], pendingTools: { ...previous.pendingTools }, pendingFingerprints: { ...previous.pendingFingerprints }, pendingEffects: { ...previous.pendingEffects }, recoveryHints: { errors: false, stagnant: false, ...(previous.recoveryHints || {}) } };
   const stop = reason => ({ ...state, status: 'blocked', reason, awaitingModel: false, pending: [], permitted: [] });
   if (event.type === 'cancel') return { ...state, status: 'cancelled', reason: 'CANCELLED', pending: [], permitted: [], awaitingModel: false };
   if (event.type === 'extend-deadline') {
@@ -72,6 +73,7 @@ export function advanceTurn(previous, event, now) {
         delete state.requestMode;
       }
       delete state.nativeRound;
+      state.recoveryHint = null;
       state.awaitingModel = true;
       return state;
     case 'hosted-call': {
@@ -185,9 +187,22 @@ export function advanceTurn(previous, event, now) {
         if (!state.progressKeys.includes(event.progressKey)) state.progressKeys.push(event.progressKey);
       }
       if (now >= state.deadline) return stop('DEADLINE_EXCEEDED');
-      // Let the Host drain the whole issued batch before closing the turn.
-      if (!state.pending.length && state.errors >= state.limits.errors) return stop('REPEATED_TOOL_FAILURE');
-      if (!state.pending.length && state.stagnant >= state.limits.stagnant) return stop('NO_PROGRESS');
+      // Soften hard stops: first occurrence emits a recovery hint and resets the streak so the model
+      // can pivot; only hard-stop if repeated failures or stagnation persist after the hint.
+      if (!state.pending.length && state.errors >= state.limits.errors) {
+        if (!state.recoveryHints.errors) {
+          state.recoveryHints.errors = true;
+          state.errors = 0;
+          state.recoveryHint = { kind: 'errors', message: 'Several consecutive tool errors occurred. Inspect the current state and try a different approach instead of repeating the same step.' };
+        } else return stop('REPEATED_TOOL_FAILURE');
+      }
+      if (!state.pending.length && state.stagnant >= state.limits.stagnant) {
+        if (!state.recoveryHints.stagnant) {
+          state.recoveryHints.stagnant = true;
+          state.stagnant = 0;
+          state.recoveryHint = { kind: 'stagnant', message: 'Several consecutive steps produced no new progress. Try a different control, scroll, or approach, or report what is blocking you.' };
+        } else return stop('NO_PROGRESS');
+      }
       return state;
     }
     case 'device-observation': {
@@ -198,8 +213,20 @@ export function advanceTurn(previous, event, now) {
       const unresolvedErrors = !event.ok ? prior.unresolvedErrors + 1 : resolves ? 0 : prior.unresolvedErrors;
       const repeated = prior.seen.includes(event.progressKey);
       state.deviceProgress = { seen: repeated ? prior.seen : [...prior.seen, event.progressKey], unchanged: repeated ? prior.unchanged + 1 : 0, unresolvedErrors };
-      if (unresolvedErrors >= state.limits.errors) return stop('REPEATED_DEVICE_FAILURE');
-      if (state.deviceProgress.unchanged >= state.limits.stagnant) return stop('NO_PROGRESS');
+      if (unresolvedErrors >= state.limits.errors) {
+        if (!state.recoveryHints.errors) {
+          state.recoveryHints.errors = true;
+          state.deviceProgress.unresolvedErrors = 0;
+          state.recoveryHint = { kind: 'errors', message: 'Several consecutive phone actions failed. Inspect the latest screen and try a different approach or control.' };
+        } else return stop('REPEATED_DEVICE_FAILURE');
+      }
+      if (state.deviceProgress.unchanged >= state.limits.stagnant) {
+        if (!state.recoveryHints.stagnant) {
+          state.recoveryHints.stagnant = true;
+          state.deviceProgress.unchanged = 0;
+          state.recoveryHint = { kind: 'stagnant', message: 'The screen has not changed for several steps. Try a different element, scroll, press back, or take a screenshot.' };
+        } else return stop('NO_PROGRESS');
+      }
       return state;
     }
     case 'complete':

@@ -327,8 +327,8 @@ test('a member that keeps repeating the same failing call is stopped locally aft
   registerTool(failingTool);
   try {
     const reply = makeFakeReply();
-    // The model re-issues the identical call five times with fresh ids.
-    for (let i = 1; i <= 5; i += 1) reply.queue.push(`<tool_call>{"id":"c${i}","name":"flaky_tool","arguments":{"q":"same"}}</tool_call>`);
+    // The model re-issues the identical call seven times with fresh ids.
+    for (let i = 1; i <= 7; i += 1) reply.queue.push(`<tool_call>{"id":"c${i}","name":"flaky_tool","arguments":{"q":"same"}}</tool_call>`);
     reply.queue.push('giving up');
     const res = await runSubAgent({ task: 't', config: validConfig(), allowedToolIds: ['flaky_tool'], replyFn: reply, maxIterations: 8 });
     assert.equal(calls.length, 2, 'the tool actually ran only twice');
@@ -336,7 +336,7 @@ test('a member that keeps repeating the same failing call is stopped locally aft
     assert.ok(repeated.length >= 1, 'later identical calls were answered locally');
     assert.equal(res.ok, false);
     assert.equal(res.meta.stopReason, 'REPEATED_TOOL_FAILURE');
-    assert.equal(reply.callLog.length, 3, 'Core stops without spending two more failing rounds and a prose round');
+    assert.equal(reply.callLog.length, 6, 'Core warns once at 3 failures then stops at 6 without spending more rounds');
   } finally {
     unregisterTool?.('flaky_tool');
   }

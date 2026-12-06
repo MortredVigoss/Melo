@@ -438,6 +438,63 @@
               }
             }
           ]
+        },
+        {
+          "type": "model",
+          "inputTokens": 10,
+          "outputTokens": 2,
+          "latencyMs": 5,
+          "calls": [
+            {
+              "id": "bad-3",
+              "name": "web_search",
+              "arguments": {
+                "query": "Surry Hills restaurants"
+              },
+              "receipt": {
+                "ok": false,
+                "code": "TEMPORARY_FAILURE"
+              }
+            }
+          ]
+        },
+        {
+          "type": "model",
+          "inputTokens": 10,
+          "outputTokens": 2,
+          "latencyMs": 5,
+          "calls": [
+            {
+              "id": "bad-4",
+              "name": "web_search",
+              "arguments": {
+                "query": "Surry Hills restaurants"
+              },
+              "receipt": {
+                "ok": false,
+                "code": "TEMPORARY_FAILURE"
+              }
+            }
+          ]
+        },
+        {
+          "type": "model",
+          "inputTokens": 10,
+          "outputTokens": 2,
+          "latencyMs": 5,
+          "calls": [
+            {
+              "id": "bad-5",
+              "name": "web_search",
+              "arguments": {
+                "query": "Surry Hills restaurants"
+              },
+              "receipt": {
+                "ok": false,
+                "code": "TEMPORARY_FAILURE"
+              }
+            }
+          ]
         }
       ],
       "expected": {
@@ -449,16 +506,19 @@
           "web_search"
         ],
         "rejected": [
+          "REPEATED_FAILURE",
+          "REPEATED_FAILURE",
+          "REPEATED_FAILURE",
           "REPEATED_FAILURE"
         ],
         "protocolErrors": [],
-        "modelCalls": 3,
-        "attemptedCalls": 3,
+        "modelCalls": 6,
+        "attemptedCalls": 6,
         "maxRepeat": 2,
         "readSources": 0,
-        "fixtureInputTokens": 30,
-        "fixtureOutputTokens": 6,
-        "simulatedElapsedMs": 15
+        "fixtureInputTokens": 60,
+        "fixtureOutputTokens": 12,
+        "simulatedElapsedMs": 30
       }
     },
     {

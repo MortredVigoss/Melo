@@ -678,20 +678,23 @@
         "summary": "Blocked · Goal completion is unverified"
       },
       "metrics": {
-        "modelCalls": 3,
-        "attemptedCalls": 3,
+        "modelCalls": 6,
+        "attemptedCalls": 6,
         "executedTools": [
           "web_search",
           "web_search"
         ],
         "rejected": [
+          "REPEATED_FAILURE",
+          "REPEATED_FAILURE",
+          "REPEATED_FAILURE",
           "REPEATED_FAILURE"
         ],
         "protocolErrors": [],
         "maxRepeat": 2,
-        "fixtureInputTokens": 30,
-        "fixtureOutputTokens": 6,
-        "simulatedElapsedMs": 15,
+        "fixtureInputTokens": 60,
+        "fixtureOutputTokens": 12,
+        "simulatedElapsedMs": 30,
         "readSources": 0
       },
       "events": [
@@ -780,6 +783,78 @@
         },
         {
           "version": 1,
+          "eventId": "eval-repeated-failure-stops/model/model%3A4/started",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "model",
+          "operationId": "model:4",
+          "phase": "started",
+          "model": "fixture",
+          "status": "running",
+          "at": "2023-11-14T22:13:21.015Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/model/model%3A4/finished",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "model",
+          "operationId": "model:4",
+          "phase": "finished",
+          "model": "fixture",
+          "status": "completed",
+          "at": "2023-11-14T22:13:21.020Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/model/model%3A5/started",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "model",
+          "operationId": "model:5",
+          "phase": "started",
+          "model": "fixture",
+          "status": "running",
+          "at": "2023-11-14T22:13:21.020Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/model/model%3A5/finished",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "model",
+          "operationId": "model:5",
+          "phase": "finished",
+          "model": "fixture",
+          "status": "completed",
+          "at": "2023-11-14T22:13:21.025Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/model/model%3A6/started",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "model",
+          "operationId": "model:6",
+          "phase": "started",
+          "model": "fixture",
+          "status": "running",
+          "at": "2023-11-14T22:13:21.025Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/model/model%3A6/finished",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "model",
+          "operationId": "model:6",
+          "phase": "finished",
+          "model": "fixture",
+          "status": "completed",
+          "at": "2023-11-14T22:13:21.030Z"
+        },
+        {
+          "version": 1,
           "eventId": "eval-repeated-failure-stops/tool/1%3Abad-0/started",
           "runId": "eval-repeated-failure-stops",
           "turnId": "eval-repeated-failure-stops",
@@ -858,6 +933,84 @@
         },
         {
           "version": 1,
+          "eventId": "eval-repeated-failure-stops/tool/4%3Abad-3/started",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "tool",
+          "operationId": "4:bad-3",
+          "phase": "started",
+          "name": "web_search",
+          "status": "running",
+          "at": "2023-11-14T22:13:21.020Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/tool/4%3Abad-3/result",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "tool",
+          "operationId": "4:bad-3",
+          "phase": "result",
+          "name": "web_search",
+          "status": "failed",
+          "resultState": "not_executed",
+          "code": "REPEATED_FAILURE",
+          "at": "2023-11-14T22:13:21.020Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/tool/5%3Abad-4/started",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "tool",
+          "operationId": "5:bad-4",
+          "phase": "started",
+          "name": "web_search",
+          "status": "running",
+          "at": "2023-11-14T22:13:21.025Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/tool/5%3Abad-4/result",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "tool",
+          "operationId": "5:bad-4",
+          "phase": "result",
+          "name": "web_search",
+          "status": "failed",
+          "resultState": "not_executed",
+          "code": "REPEATED_FAILURE",
+          "at": "2023-11-14T22:13:21.025Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/tool/6%3Abad-5/started",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "tool",
+          "operationId": "6:bad-5",
+          "phase": "started",
+          "name": "web_search",
+          "status": "running",
+          "at": "2023-11-14T22:13:21.030Z"
+        },
+        {
+          "version": 1,
+          "eventId": "eval-repeated-failure-stops/tool/6%3Abad-5/result",
+          "runId": "eval-repeated-failure-stops",
+          "turnId": "eval-repeated-failure-stops",
+          "kind": "tool",
+          "operationId": "6:bad-5",
+          "phase": "result",
+          "name": "web_search",
+          "status": "failed",
+          "resultState": "not_executed",
+          "code": "REPEATED_FAILURE",
+          "at": "2023-11-14T22:13:21.030Z"
+        },
+        {
+          "version": 1,
           "eventId": "eval-repeated-failure-stops/terminal/turn/finished",
           "runId": "eval-repeated-failure-stops",
           "turnId": "eval-repeated-failure-stops",
@@ -867,7 +1020,7 @@
           "status": "failed",
           "outcome": "blocked",
           "reason": "REPEATED_TOOL_FAILURE",
-          "at": "2023-11-14T22:13:21.015Z"
+          "at": "2023-11-14T22:13:21.030Z"
         }
       ],
       "score": {
