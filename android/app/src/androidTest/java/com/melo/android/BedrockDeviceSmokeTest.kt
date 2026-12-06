@@ -52,44 +52,25 @@ class BedrockDeviceSmokeTest {
         else if (target == "youtube") "打开 YouTube Music，在 App 内搜索浅影阿的牡丹亭，提交搜索并检查实际结果。不要播放、登录、购买或订阅。看到结果时报告歌曲和歌手；无结果或登录阻碍要如实报告。输入不等于提交，使用返回节点的 submit_input 或可见搜索按钮。"
         else "在当前测试页面找到 Fixture input，输入浅影阿 牡丹亭，然后使用输入框的 Search 动作提交。只有看到 Search result: 后面跟刚才完整的查询词才完成；不要播放或操作别的 App。"
         File(app.filesDir, "bedrock-smoke-result.json").writeText(buildJsonObject { put("target", target); put("status", "running") }.toString())
-        val steps = mutableListOf<DeviceStep>()
-        val recorder = ScriptRecorder(goal)
-        var modelCalls = 0
+        val beforeRunIds = app.repository.data.value.deviceRuns.map { it.id }.toSet()
         try {
             if (!realApp) { app.startActivity(Intent(app, DeviceFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); delay(1000) }
-            val service = DeviceAccess.service!!
-            withContext(Dispatchers.Main) { service.begin(0, true) }
-            val id = newId()
-            val result = withTimeout(240_000) {
-                LoopTrace.run(app, id, "device", goal, outcome = { outcome: DeviceOutcome -> outcome.status }) {
-                    SharedCoreTurn.open(app, id, id, listOf("android_device"), 20, callsPerRound = 1).use { core ->
-                        val client = DeviceAgentClient(true)
-                        DeviceTaskLoop("anthropic", { history -> modelCalls++; client.next(connection, key, history) }, service::execute, { steps += it }, maxSteps = 20, onResult = recorder::record, core = core).run(goal)
-                    }
-                }
+            withTimeout(240_000) {
+                check(withContext(Dispatchers.Main) { app.deviceAgent.start(goal, 0, true) })
+                while (app.deviceAgent.runtime.value.running) delay(100)
             }
-            var replayStatus = "not_tested"
-            val beforeReplay = modelCalls
-            if (!realApp && result.status == "achieved") {
-                val script = checkNotNull(recorder.compile("smoke", id)) { "Successful search was not recordable: ${recorder.unsupported}" }
-                app.startActivity(Intent(app, DeviceFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); delay(1000)
-                val fresh = service.execute(buildJsonObject { put("action", "observe") })
-                check(!fresh.data.toString().contains("Search result: 浅影阿 牡丹亭")) { "Fixture was not reset before replay" }
-                replayStatus = ScriptRunner(service::execute).run(script, mapOf("input_1" to "浅影阿 牡丹亭")).outcome.status
-                assertEquals("achieved", replayStatus); assertEquals(beforeReplay, modelCalls)
-            }
+            val run = checkNotNull(app.repository.data.value.deviceRuns.lastOrNull { it.id !in beforeRunIds && it.goal == goal })
             val report = buildJsonObject {
-                put("target", target); put("status", result.status); put("modelCalls", modelCalls); put("cacheReplay", replayStatus); put("cacheModelCalls", modelCalls - beforeReplay)
-                put("actions", JsonArray(steps.map { it.action.jp() })); put("error", result.error.orEmpty()); put("verification", result.verification.orEmpty()); put("summary", result.answer)
+                put("target", target); put("status", run.status); put("modelCalls", run.modelRequests ?: 0)
+                put("actions", JsonArray(run.steps.map { it.action.jp() })); put("error", run.error.orEmpty()); put("verification", run.verification.orEmpty()); put("summary", run.answer)
             }
             File(app.filesDir, "bedrock-smoke-result.json").writeText(report.toString())
-            assertTrue("Live task did not complete; inspect local smoke report and Trace", result.status == "achieved")
-            if (!realApp) assertTrue("Search was never submitted", steps.any { it.action == "submit_input" && it.ok })
+            assertTrue("Live task did not complete; inspect local smoke report and Trace", run.status == "achieved")
+            if (!realApp) assertTrue("Search was never submitted", run.steps.any { it.action == "submit_input" && it.ok })
         } catch (error: Exception) {
-            File(app.filesDir, "bedrock-smoke-result.json").writeText(buildJsonObject { put("target", target); put("status", "error"); put("errorType", error::class.simpleName); put("modelCalls", modelCalls); put("actions", JsonArray(steps.map { it.action.jp() })) }.toString())
+            File(app.filesDir, "bedrock-smoke-result.json").writeText(buildJsonObject { put("target", target); put("status", "error"); put("errorType", error::class.simpleName) }.toString())
             throw error
         } finally {
-            withContext(NonCancellable + Dispatchers.Main) { DeviceAccess.service?.end() }
             if (before.isBlank()) shell("settings delete secure enabled_accessibility_services") else shell("settings put secure enabled_accessibility_services $before")
         }
     }

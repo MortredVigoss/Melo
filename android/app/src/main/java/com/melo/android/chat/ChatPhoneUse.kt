@@ -19,7 +19,7 @@ object ChatPhoneUse {
      * One set, because the rule "after a failed phone action the remaining calls of the same response are not
      * executed" knew only `phone_use` until 2026-11-14 and so never applied.
      */
-    val actionTools = setOf(name, "phone_workflow", "phone_action")
+    val actionTools = setOf(name, "phone_workflow", "run_workflow", "phone_action")
     val schema = buildJsonObject {
         put("type", "object"); put("additionalProperties", false)
         put("properties", buildJsonObject {

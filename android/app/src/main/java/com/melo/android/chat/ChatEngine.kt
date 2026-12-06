@@ -131,7 +131,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     runs = current.runs.map { if (it.id == run.id) completed else it },
                     workspace = SyncProtocol.put(current.workspace, "message", assistant.id, completed.messageMetadata(), current.deviceId)) }
                 // A reply to phone work, while the user is in another app: say it there instead of bringing Melo back.
-                val phoneWork = (observed.sharedScene?.get("operations") as? JsonArray).orEmpty().any { (it as? JsonObject)?.text("name") in setOf("phone_action", "phone_workflow", "phone_use") }
+                val phoneWork = (observed.sharedScene?.get("operations") as? JsonArray).orEmpty().any { (it as? JsonObject)?.text("name") in setOf("phone_action", "phone_workflow", "run_workflow", "phone_use") }
                 if (phoneWork && !(context.applicationContext as com.melo.android.MeloApplication).visible) withContext(Dispatchers.Main) { PhoneResult.show(context, chatId, result.outcome, result.text) }
             } catch (error: Throwable) {
                 checkpoint?.cancel()

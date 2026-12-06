@@ -3,7 +3,7 @@ import { organizerEffect } from './organizer.js';
 // Unknown extensions remain conservative; concurrency is not a read-only claim.
 const READ = new Set(['file_read', 'glob', 'grep', 'read_history', 'search_history', 'web_search', 'fetch_url', 'open_url', 'web_screenshot', 'media_info', 'browser_snapshot', 'browser_read', 'browser_screenshot', 'calendar_list_events', 'reminders_list', 'contacts_search', 'contacts_get', 'location_get', 'get_location', 'location_current']);
 const COMPUTE = new Set(['calculator', 'translate']);
-const WRITE = new Set(['file_write', 'file_edit', 'file_delete', 'file_move', 'file_mkdir', 'xlsx', 'calendar_create_event', 'reminders_create', 'reminders_complete', 'phone_use', 'phone_workflow']);
+const WRITE = new Set(['file_write', 'file_edit', 'file_delete', 'file_move', 'file_mkdir', 'xlsx', 'calendar_create_event', 'reminders_create', 'reminders_complete', 'phone_use', 'phone_workflow', 'run_workflow']);
 
 export function toolEffect(name, args = {}, declaration = {}) {
   // Reading, waiting, and passing the screen to the user or to the host's own checks change nothing by themselves.

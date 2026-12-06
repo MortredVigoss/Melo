@@ -42,8 +42,8 @@ import kotlinx.coroutines.launch
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Text("手机助手", style = MaterialTheme.typography.headlineSmall, color = MeloGold)
-            Text("按目标优先查找操作缓存；未命中时由模型探索，验证成功后自动缓存。", color = MeloMuted)
-            TextButton(onClick = { scriptLibrary = true }) { Text("操作缓存 · ${data.deviceScripts.size}") }
+            Text("与对话共用同一 Agent 循环；已保存的工作流会作为工具提供给模型按需调用。", color = MeloMuted)
+            TextButton(onClick = { scriptLibrary = true }) { Text("已保存工作流 · ${data.deviceScripts.size}") }
             Text(if (connected) "Accessibility Service 已连接" else "需要启用 Accessibility Service", color = MeloGold)
             TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, enabled = !runtime.running) { Text("打开系统辅助功能设置") }
             Text("在「已安装的应用 / 服务」中找到「Melo 手机助手」并启用，然后返回这里。", color = MeloMuted)
@@ -54,8 +54,8 @@ import kotlinx.coroutines.launch
             if (displays.size > 1) { Text("操作屏幕"); displays.forEach { (id, label) -> FilterChip(displayId == id, { displayId = id }, label = { Text(label) }, enabled = !runtime.running) } }
             OutlinedTextField(goal, { goal = it }, label = { Text("希望手机帮你做什么？") }, placeholder = { Text("例如：打开设置，搜索蓝牙，停在搜索结果页面") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth().testTag("device-goal"), enabled = !runtime.running)
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text("向模型提供截图", Modifier.weight(1f)); Switch(screenshots, { screenshots = it }, enabled = !runtime.running) }
-            FilterChip(forceProbe, { forceProbe = !forceProbe }, label = { Text("强制 Probe") }, enabled = !runtime.running)
-            Text("缓存命中使用本机步骤。Similar 发送目标和候选脚本；Probe 才提供当前 Display 的界面文字${if (screenshots) "和截图" else ""}。可随时点击悬浮「停止 Melo」。Probe 最多 30 步、脚本最多 60 步，每次 10 分钟。", color = MeloMuted)
+            FilterChip(forceProbe, { forceProbe = !forceProbe }, label = { Text("跳过工作流") }, enabled = !runtime.running)
+            Text("使用当前活跃对话的角色指令、最近对话摘要与模型配置；可随时点击悬浮「停止 Melo」。", color = MeloMuted)
             Button(onClick = { if (runtime.running) agent.cancel() else agent.start(goal, displayId, screenshots, forceProbe = forceProbe) }, enabled = runtime.running || connected && goal.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 Text(if (runtime.running) "停止执行" else "开始执行")
             }

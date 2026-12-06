@@ -35,10 +35,13 @@ export function startTurn({ runId, turnId, allowedTools = [], requiredTools = []
 // phone_use and phone_workflow are two executors for the same granted phone
 // capability. This aliases evidence/prerequisites, never grants or goal success.
 function toolSucceeded(state, name) {
-  return state.successfulTools.includes(name) || name === 'phone_use' && state.allowedTools.includes('phone_workflow') && state.successfulTools.includes('phone_workflow');
+  return state.successfulTools.includes(name) || name === 'phone_use' && (
+    state.allowedTools.includes('phone_workflow') && state.successfulTools.includes('phone_workflow') ||
+    state.allowedTools.includes('run_workflow') && state.successfulTools.includes('run_workflow')
+  );
 }
 function prerequisites(state, name) {
-  return [...new Set([...(state.toolDependencies?.[name] || []), ...(name === 'phone_workflow' ? state.toolDependencies?.phone_use || [] : [])])];
+  return [...new Set([...(state.toolDependencies?.[name] || []), ...(name === 'phone_workflow' || name === 'run_workflow' ? state.toolDependencies?.phone_use || [] : [])])];
 }
 
 export function advanceTurn(previous, event, now) {

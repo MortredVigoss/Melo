@@ -211,11 +211,9 @@ class TaskCacheFlowTest {
         }, scriptId = legacy.id)
         assertNotEquals("achieved", failed.status); assertNull(app.repository.data.value.deviceScripts.single().environment)
         val known = cached(goal).copy(environment = environment.copy(layout = "other-fold-posture"))
-        val lookup = TaskCacheRouter.lookup(goal, listOf(known), cacheScope, environment)
-        assertNull(lookup.exact); assertNull(lookup.legacy)
-        assertNull(TaskCacheRouter.lookup(goal, listOf(legacy, legacy.copy(id = newId())), cacheScope, environment).legacy)
-        assertNull(TaskCacheRouter.lookup(goal, listOf(cached(goal), cached(goal), legacy), cacheScope, environment).legacy)
-        for (layout in listOf("", "hinge-pending")) assertNull(TaskCacheRouter.lookup(goal, listOf(legacy), cacheScope, environment.copy(layout = layout)).legacy)
+        assertFalse(environment.supports(known))
+        assertFalse(environment.supports(legacy))
+        for (layout in listOf("", "hinge-pending")) assertFalse(environment.copy(layout = layout).supports(cached(goal)))
     }
     @Test fun probePublishesCacheThenExactHitWorksWithoutAnyConnectionOrKey() = runBlocking {
         MockWebServer().use { server ->
@@ -358,10 +356,8 @@ class TaskCacheFlowTest {
         ui.onNodeWithTag("cache-confirm-delete").performClick()
         ui.waitUntil(10_000) { app.repository.data.value.deviceScripts.isEmpty() }
     }
-    @Test fun nativeIcuSupportsTemplateBindingsAndChineseCacheLookup() {
+    @Test fun nativeIcuSupportsTemplateBindings() {
         assertEquals(mapOf("query" to "WiFi"), GoalTemplate.bind("Search {{query}}", "Search WiFi"))
         assertEquals("{{b}}/literal", GoalTemplate.render("{{a}}/{{b}}", mapOf("a" to "{{b}}", "b" to "literal")))
-        val recipe = cached("打开系统设置")
-        assertEquals(recipe.id, TaskCacheRouter.lookup("打开手机设置", listOf(recipe), cacheScope, environment).similar.single().id)
     }
 }
