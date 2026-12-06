@@ -29,20 +29,30 @@ export function validateWorkflowArguments(args) {
       !object(args.parameters) || Object.keys(args.parameters).length > 12 || Object.entries(args.parameters).some(([key, value]) => !/^[A-Za-z][A-Za-z0-9_]{0,39}$/u.test(key) || !text(value, 4000))) fail('INVALID_TOOL_ARGUMENTS', 'Invalid phone workflow arguments.');
   return args;
 }
-function compatible(script, environment) {
+function compatible(script, environment, strictVersions = false) {
   const saved = script.environment;
-  return object(saved) && object(environment) && text(environment.layout, 500) && !environment.layout.includes('hinge-pending') && saved.layout === environment.layout &&
-    object(saved.appVersions) && Object.keys(saved.appVersions).length > 0 && Object.entries(saved.appVersions).every(([pkg, version]) => Number.isSafeInteger(version) && version >= 0 && environment.appVersions?.[pkg] === version);
+  if (!object(saved) || !object(environment) || !text(environment.layout, 500) || environment.layout.includes('hinge-pending') || saved.layout !== environment.layout) return false;
+  if (!object(saved.appVersions) || Object.keys(saved.appVersions).length === 0) return false;
+  return Object.entries(saved.appVersions).every(([pkg, version]) => {
+    if (!Number.isSafeInteger(version) || version < 0) return false;
+    const current = environment.appVersions?.[pkg];
+    if (!Number.isSafeInteger(current) || current < 0) return false;
+    return !strictVersions || current === version;
+  });
 }
-export function workflowCatalog({ scripts = [], scope, environment } = {}) {
+function versionChanged(script, environment) {
+  return Object.entries(script.environment?.appVersions || {}).some(([pkg, version]) => environment?.appVersions?.[pkg] !== version);
+}
+export function workflowCatalog({ scripts = [], scope, environment, strictVersions = false } = {}) {
   if (!Array.isArray(scripts) || !text(scope, 256)) return [];
   return scripts.slice(0, 100).filter(script => object(script) && script.scope === scope && script.enabled === true && script.verified === true && script.invalidated !== true &&
     text(script.id, 240) && Number.isSafeInteger(script.revision) && script.revision > 0 && script.revision <= 2147483647 && text(script.name, 100) && text(script.goalTemplate, 4000) &&
-    Array.isArray(script.parameters) && script.parameters.length <= 12 && script.parameters.every(name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/u.test(name)) && new Set(script.parameters).size === script.parameters.length && compatible(script, environment))
+    Array.isArray(script.parameters) && script.parameters.length <= 12 && script.parameters.every(name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/u.test(name)) && new Set(script.parameters).size === script.parameters.length && compatible(script, environment, strictVersions))
     .map(script => ({ id: 'script.' + script.id, revision: script.revision, name: script.name,
       description: text(script.description, 240) ? script.description.trim() : script.goalTemplate.slice(0, 160),
       goalTemplate: script.goalTemplate,
       kind: script.cacheKind || 'task', parameters: [...script.parameters],
+      ...(versionChanged(script, environment) ? { versionChanged: true } : {}),
       skill: { tool: 'phone_workflow', instruction: 'Reuse this verified action/subflow when it fits a part of the requested task. It executes native steps with fresh observations. Its success does not certify other requested work.' } }));
 }
 export function formatWorkflowCatalog(entries = []) {

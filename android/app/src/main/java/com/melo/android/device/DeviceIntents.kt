@@ -22,6 +22,26 @@ internal object DeviceIntents {
         "app_notifications" to Settings.ACTION_APP_NOTIFICATION_SETTINGS,
     )
     private const val MAPS = "com.google.android.apps.maps"
+    private const val CHROME = "com.android.chrome"
+
+    /** Only public http(s) URLs without credentials or private/loopback hosts may be opened via browser intent. */
+    fun isSafeBrowserUrl(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty() || text.length > 2048 || text.any(Char::isWhitespace)) return false
+        val uri = runCatching { java.net.URI(text) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "https" && scheme != "http") return false
+        if (!uri.rawUserInfo.isNullOrEmpty()) return false
+        val host = uri.host?.lowercase()?.trimEnd('.').orEmpty()
+        if (host.isBlank()) return false
+        if (host == "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host == "0.0.0.0" || host == "::1" || host == "[::1]") return false
+        if (host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) return false
+        val private172 = Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\.").containsMatchIn(host)
+        if (private172) return false
+        val bareIp6 = host.removePrefix("[").removeSuffix("]")
+        if (bareIp6 == "::1" || bareIp6.startsWith("fc") || bareIp6.startsWith("fd") || bareIp6.startsWith("fe80:")) return false
+        return true
+    }
 
     fun build(arguments: JsonObject): List<Intent> {
         fun int(name: String) = arguments.getValue(name).jsonPrimitive.int
@@ -71,6 +91,14 @@ internal object DeviceIntents {
                 if (page == "app_details") intent.data = Uri.fromParts("package", app, null)
                 if (page == "app_notifications") intent.putExtra(Settings.EXTRA_APP_PACKAGE, app)
                 listOf(intent)
+            }
+            "browser" -> {
+                val url = arguments.text("url").trim()
+                if (!isSafeBrowserUrl(url)) return emptyList()
+                val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                val pkg = arguments.text("package_name")
+                if (pkg.isNotBlank()) listOf(Intent(view).setPackage(pkg))
+                else listOf(Intent(view).setPackage(CHROME), view)
             }
             else -> emptyList()
         }

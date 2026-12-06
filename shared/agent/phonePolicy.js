@@ -23,7 +23,7 @@ export const PHONE_ACTION_TOOL = {
     max_pages: { type: 'integer', minimum: 1, maximum: 30 },
     timeout_ms: { type: 'integer', minimum: 100, maximum: 60000 },
     delivery: { type: 'string', enum: ['read_result', 'app_state'] },
-    kind: { type: 'string', enum: ['alarm', 'timer', 'calendar', 'navigate', 'settings', 'dial', 'sms', 'share'] },
+    kind: { type: 'string', enum: ['alarm', 'timer', 'calendar', 'navigate', 'settings', 'dial', 'sms', 'share', 'browser'] },
     hour: { type: 'integer', minimum: 0, maximum: 23 }, minute: { type: 'integer', minimum: 0, maximum: 59 }, seconds: { type: 'integer', minimum: 1, maximum: 86400 },
     mode: { type: 'string', enum: ['drive', 'walk', 'bike', 'transit'] }, page: { type: 'string', maxLength: 40 },
   } },

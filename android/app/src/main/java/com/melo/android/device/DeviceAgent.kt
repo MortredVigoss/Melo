@@ -96,7 +96,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         }
         if (actionOwner == binding.parentRunId) return actionSession
         if (held || executor == null) { mutable.update { it.copy(error = "手机正忙或 Accessibility Service 未连接。") }; return null }
-        val cacheScope = MessageDigest.getInstance("SHA-256").digest("${current.agentId}|${current.projectId.orEmpty()}|0|${binding.scopeInstructions}".toByteArray()).joinToString("") { "%02x".format(it) }
+        val cacheScope = MessageDigest.getInstance("SHA-256").digest("${current.agentId}|${current.projectId.orEmpty()}|0".toByteArray()).joinToString("") { "%02x".format(it) }
         val run = DeviceRun(goal = current.messages.lastOrNull { it.role == "user" }?.content.orEmpty(), connectionName = "Chat 主 Loop", executionMode = "unified", modelRequests = 0,
             taskContext = DeviceTaskContext(current.id, current.agentId, current.projectId, binding.connection.id), parentRunId = binding.parentRunId)
         // Reserve the lease before repository I/O yields: another chat cannot replace this session while its row is saved.
@@ -116,7 +116,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                 repository.instructions(liveChat, live) == binding.scopeInstructions && (executor !is MeloAccessibilityService || executor === DeviceAccess.service)
         }
         val routed = if (executor is MeloAccessibilityService) com.melo.android.device.background.RoutedDeviceExecutor(context, executor, allowed = valid) else executor
-        actionSession = DeviceActionSession(routed, cacheScope, run, playbackRequired = playbackRequired, persist = { updated ->
+        actionSession = DeviceActionSession(routed, cacheScope, run, playbackRequired = playbackRequired, screenshots = true, persist = { updated ->
             val learned = repository.data.value.deviceRuns.find { it.id == updated.id }?.learnedScriptIds.orEmpty()
             save(updated.copy(learnedScriptIds = (updated.learnedScriptIds + learned).distinct()))
         },
@@ -252,7 +252,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val connection = binding?.connection ?: standalone.connection
         val taskContext = chat?.let { DeviceTaskContext(it.id, it.agentId, it.projectId, connection?.id.orEmpty()) }
         val instructions = binding?.instructions ?: standalone.instructions
-        val cacheScope = MessageDigest.getInstance("SHA-256").digest("${chat?.agentId.orEmpty()}|${chat?.projectId.orEmpty()}|$displayId|${binding?.scopeInstructions ?: instructions}".toByteArray()).joinToString("") { "%02x".format(it) }
+        val cacheScope = MessageDigest.getInstance("SHA-256").digest("${chat?.agentId.orEmpty()}|${chat?.projectId.orEmpty()}|$displayId".toByteArray()).joinToString("") { "%02x".format(it) }
         val manualScript = scriptId?.let { id -> state.deviceScripts.find { it.id == id } }
         val supplied = parameters.toMap()
         val trimmed = goal.trim()
@@ -294,7 +294,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                                 compatible = {
                                     val live = repository.data.value.deviceScripts.find { it.id == manualScript.id }
                                     valid() && live != null && live.revision == manualScript.revision && live.enabled && live.verified && !live.invalidated &&
-                                        (manualScript.environment == null || device.cacheEnvironment(displayId, manualScript.packages())?.supports(manualScript) == true)
+                                        (manualScript.environment == null || device.cacheEnvironment(displayId, manualScript.packages())?.let { it.layout.isNotBlank() && !it.layout.contains("hinge-pending") && it.layout == manualScript.environment.layout } == true)
                                 },
                             ).run(manualScript, supplied)
                         }

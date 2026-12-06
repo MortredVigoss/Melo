@@ -29,7 +29,7 @@ object DeviceModelText {
                 !(key == "related_windows" && (value as? JsonArray)?.size.let { it == null || it < 2 }) &&
                 !(key == "media_playback" && (value as? JsonObject)?.text("state") == "unknown")
         })
-        val effects = (data["applied_effects"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.joinToString("; ") { effect ->
+        val effects = (data["applied_effects"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.takeLast(5).joinToString("; ") { effect ->
             val target = (effect["target"] as? JsonObject)?.let { row -> listOf("text", "description", "view_id").map(row::text).firstOrNull(String::isNotBlank) }.orEmpty()
             listOf(effect.text("action"), effect.text("target_package"), effect.text("opened_url"),
                 effect.text("input").takeIf(String::isNotBlank)?.let { "\"${it.take(80)}\"" }.orEmpty(), target.takeIf(String::isNotBlank)?.let { "on \"${it.take(60)}\"" }.orEmpty())

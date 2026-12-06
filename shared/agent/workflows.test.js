@@ -12,9 +12,13 @@ test('verified action catalog is independent of parent task status and intent wo
   assert.equal(JSON.stringify(entries).includes('secret'), false);
   assert.deepEqual(prepareWorkflowCall({ catalog: entries, args }), { scriptId: 'open-app', revision: 1, parameters: {}, goal: 'Open fixture' });
 });
-test('different fold posture/version, unbound legacy, disabled, invalidated, edited and other owner are not published', () => {
-  for (const patch of [{ environment: null }, { environment: { ...environment, layout: 'inner' } }, { environment: { ...environment, appVersions: { 'fixture.app': 2 } } }, { verified: false }, { enabled: false }, { invalidated: true }, { scope: 'another-owner' }]) assert.deepEqual(catalog([{ ...script, ...patch }]), []);
+test('different fold posture, missing app, unbound legacy, disabled, invalidated, edited and other owner are not published; app patch bumps are kept with versionChanged', () => {
+  for (const patch of [{ environment: null }, { environment: { ...environment, layout: 'inner' } }, { environment: { ...environment, appVersions: {} } }, { verified: false }, { enabled: false }, { invalidated: true }, { scope: 'another-owner' }]) assert.deepEqual(catalog([{ ...script, ...patch }]), []);
   assert.deepEqual(workflowCatalog({ scripts: [script], scope: 'owner', environment: { ...environment, layout: 'hinge-pending' } }), []);
+  // App updated version: still offered in catalog with versionChanged=true (ScriptRunner verifies live selectors + expect), unless strictVersions=true.
+  const bumped = catalog([{ ...script, environment: { ...environment, appVersions: { 'fixture.app': 2 } } }]);
+  assert.equal(bumped.length, 1); assert.equal(bumped[0].versionChanged, true);
+  assert.deepEqual(workflowCatalog({ scripts: [{ ...script, environment: { ...environment, appVersions: { 'fixture.app': 2 } } }], scope: 'owner', environment, strictVersions: true }), []);
 });
 test('workflow call rejects stale/deleted/ambiguous IDs and changed revisions', () => {
   for (const entries of [[], [...catalog([script]), ...catalog([script])]]) assert.throws(() => prepareWorkflowCall({ catalog: entries, args }), { code: 'WORKFLOW_NOT_AVAILABLE' });

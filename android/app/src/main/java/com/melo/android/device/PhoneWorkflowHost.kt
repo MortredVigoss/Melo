@@ -21,7 +21,7 @@ internal class PhoneWorkflowHost(
     private val directSession: (() -> DeviceActionSession?)? = null,
 ) {
     private val scope: String = explicitScope ?: binding?.let {
-        MessageDigest.getInstance("SHA-256").digest("${it.chat.agentId}|${it.chat.projectId.orEmpty()}|$displayId|${it.scopeInstructions}".toByteArray()).joinToString("") { b -> "%02x".format(b) }
+        MessageDigest.getInstance("SHA-256").digest("${it.chat.agentId}|${it.chat.projectId.orEmpty()}|$displayId".toByteArray()).joinToString("") { b -> "%02x".format(b) }
     }.orEmpty()
 
     private fun ownerCurrent(): Boolean {

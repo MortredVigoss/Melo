@@ -45,16 +45,21 @@ internal class PhoneBatchGuard {
         if (noNodeTarget && action in setOf("observe", "wait", "back", "home", "recents", "notifications", "scroll", "finish", "checkpoint")) {
             return Decision.Ready(JsonObject(args + ("screen_id" to JsonPrimitive(latestScreenId))))
         }
-        // Safe chaining for tap -> type_text / submit_input on the same editable input in the same app.
-        if (action in setOf("type_text", "submit_input") && lastAction in setOf("tap", "type_text") &&
-            initialPackage.isNotBlank() && latestPackage == initialPackage) {
+        // Safe chaining for tap -> type_text / submit_input on an editable input in the same app
+        // (including Android Settings' search intelligence overlay). Supports omitted node_id!
+        val compatiblePkg = initialPackage.isNotBlank() && (
+            latestPackage == initialPackage ||
+                (initialPackage == "com.android.settings" && latestPackage == "com.google.android.settings.intelligence")
+            )
+        if (action in setOf("type_text", "submit_input") && lastAction in setOf("tap", "type_text") && compatiblePkg) {
             val origId = args.text("node_id")
-            val origNode = initialNodes.singleOrNull { it.text("node_id") == origId }
+            val origNode = if (origId.isNotBlank()) initialNodes.singleOrNull { it.text("node_id") == origId } else null
             val origViewId = origNode?.text("view_id").orEmpty()
             val mapped = when {
-                latestNodes.any { it.text("node_id") == origId && it["editable"]?.jsonPrimitive?.booleanOrNull == true } -> origId
+                origId.isNotBlank() && latestNodes.any { it.text("node_id") == origId && it["editable"]?.jsonPrimitive?.booleanOrNull == true } -> origId
                 origViewId.isNotBlank() -> latestNodes.firstOrNull { it.text("view_id") == origViewId && it["editable"]?.jsonPrimitive?.booleanOrNull == true }?.text("node_id")
                 else -> latestNodes.singleOrNull { it["focused"]?.jsonPrimitive?.booleanOrNull == true && it["editable"]?.jsonPrimitive?.booleanOrNull == true }?.text("node_id")
+                    ?: latestNodes.singleOrNull { it["editable"]?.jsonPrimitive?.booleanOrNull == true && it["enabled"]?.jsonPrimitive?.booleanOrNull != false }?.text("node_id")
             }
             if (!mapped.isNullOrBlank()) {
                 return Decision.Ready(JsonObject(args + ("screen_id" to JsonPrimitive(latestScreenId)) + ("node_id" to JsonPrimitive(mapped))))
@@ -84,6 +89,7 @@ internal class PhoneBatchGuard {
             stoppedCode = "user_declined"
             stoppedMessage = "User declined the previous action; remaining batched actions were skipped."
         } else if (stepCount > 1 && latestPackage.isNotBlank() && newPkg.isNotBlank() && newPkg != latestPackage &&
+            !(latestPackage == "com.android.settings" && newPkg == "com.google.android.settings.intelligence") &&
             action !in setOf("open_app", "open_link", "intent", "home", "back")) {
             stoppedCode = "SCREEN_CHANGED_EARLY"
             stoppedMessage = "App changed unexpectedly to $newPkg after $action; remaining batched actions were skipped."

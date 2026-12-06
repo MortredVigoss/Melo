@@ -705,14 +705,27 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     }
                 }
                 "type_text" -> {
-                    val node = freshNode(arguments)
+                    val requestedId = arguments.text("node_id")
+                    val resolvedId = if (requestedId.isNotBlank()) requestedId else {
+                        val focused = nodes.entries.filter { (_, n) -> n.isEditable && n.isEnabled && n.isFocused }
+                        val editable = if (focused.size == 1) focused else nodes.entries.filter { (_, n) -> n.isEditable && n.isEnabled }
+                        if (editable.size != 1) throw DeviceExecutionException("stale_target", "无法唯一确定当前焦点输入框，请提供具体元素编号。")
+                        editable.single().key
+                    }
+                    val resolvedArgs = if (requestedId == resolvedId) arguments else JsonObject(arguments + ("node_id" to JsonPrimitive(resolvedId)))
+                    val node = freshNode(resolvedArgs)
                     require(node.isEditable) { "该节点不可编辑。" }
-                    if (DeviceSafetyPolicy.secretField(targets.getValue(arguments.text("node_id")))) return@withContext DeviceToolResult.error(DeviceSafetyPolicy.SECRET_FIELD, "secret_field")
+                    val targetMeta = targets.getValue(resolvedId)
+                    if (DeviceSafetyPolicy.secretField(targetMeta)) return@withContext DeviceToolResult.error(DeviceSafetyPolicy.SECRET_FIELD, "secret_field")
                     if ("set_text" !in NodeActions.read(node)) throw DeviceExecutionException("text_input_unavailable", "当前控件未提供整段文字写入，未修改内容。请根据返回的新观察选择可用控件，不要重复输入。")
-                    // Asking for input focus changes nothing on the page; it saves the model a tap and a round.
-                    if (!node.isFocused && node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) { delay(200); node.refresh() }
+                    // Auto-focus: try ACTION_FOCUS first; if the view ignores focus-only, safely click non-sensitive editable input once.
+                    if (!node.isFocused && node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) { delay(150); node.refresh() }
+                    if (!node.isFocused && node.isClickable && !DeviceTargetPolicy.needsConfirmation("tap", targetMeta)) {
+                        InjectGuard.mark(0)
+                        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { delay(200); node.refresh() }
+                    }
                     if (!node.isFocused) return@withContext DeviceToolResult.error("输入框没有 Focus，未修改文字。请先 tap 此输入框并使用返回的新 screen_id 和 node_id。", "input_not_focused")
-                    checkSession(); requireFresh(arguments, false); freshNode(arguments)
+                    checkSession(); requireFresh(resolvedArgs, false); freshNode(resolvedArgs)
                     if ("set_text" !in NodeActions.read(node)) throw DeviceExecutionException("text_input_unavailable", "输入框能力已改变，未写入或提交。请根据新观察选择可用操作。")
                     require(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, arguments.text("text")) })) { "此 App 不支持节点输入。" }
                     applied = true
@@ -730,13 +743,23 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         // The text is in from here on: whatever follows must not read as "nothing happened".
                         applied = true
                         delay(200)
-                        val refused = if (node.refresh()) submit(arguments, node, observedTarget = false) else DeviceToolResult.error("输入后输入框已改变，未提交。", "stale_target")
+                        val refused = if (node.refresh()) submit(resolvedArgs, node, observedTarget = false) else DeviceToolResult.error("输入后输入框已改变，未提交。", "stale_target")
                         if (refused?.data?.text("code") == "user_declined") return@withContext refused
                         notes["submitted"] = JsonPrimitive(refused == null)
                         if (refused != null) notes["hint"] = JsonPrimitive("The text is filled but was not submitted (${refused.data.text("code")}). Tap the visible search or send control on the returned screen; do not type again.")
                     }
                 }
-                "submit_input" -> submit(arguments, freshNode(arguments), observedTarget = true)?.let { return@withContext it }
+                "submit_input" -> {
+                    val requestedId = arguments.text("node_id")
+                    val resolvedId = if (requestedId.isNotBlank()) requestedId else {
+                        val focused = nodes.entries.filter { (_, n) -> n.isEditable && n.isEnabled && n.isFocused }
+                        val editable = if (focused.size == 1) focused else nodes.entries.filter { (_, n) -> n.isEditable && n.isEnabled }
+                        if (editable.size != 1) throw DeviceExecutionException("stale_target", "无法唯一确定当前焦点输入框，请提供具体元素编号。")
+                        editable.single().key
+                    }
+                    val resolvedArgs = if (requestedId == resolvedId) arguments else JsonObject(arguments + ("node_id" to JsonPrimitive(resolvedId)))
+                    submit(resolvedArgs, freshNode(resolvedArgs), observedTarget = true)?.let { return@withContext it }
+                }
                 "swipe" -> {
                     val start = point(arguments, "x", "y"); val end = point(arguments, "end_x", "end_y")
                     gesture(start.first, start.second, end.first, end.second, number(arguments, "duration_ms", 400).coerceIn(100, 1500).toLong(), verify = { checkSession(); requireFresh(arguments) })
@@ -1033,7 +1056,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             (if (readOnly) "\n(A system permission, security or install page: Melo reads it and does not act on it. If something must be done here, use phone_handoff.)" else "") +
             (if (labelled < 5 && entries.isNotEmpty()) "\n(Very little text on this screen, as in games and pages drawn without accessibility data. Ask for a screenshot with phone_screen image=true, or hand the step to the user.)" else "")
         var screenshotError: String? = null
-        val needsImage = screenshots && ObservationPolicy.needsScreenshot(entries, requestedScreenshot)
+        val needsImage = screenshots && ObservationPolicy.needsScreenshot(entries, requestedScreenshot, packageName)
         // A screen with a card or ID number goes without pixels: the number would be in them.
         val shot = if (needsImage && masked) { screenshotError = "本屏有银行卡号或身份证号，没有附截图。"; null }
             else if (needsImage) try { screenshot(windowId, rendered.marks, secretBoxes) } catch (e: CancellationException) { throw e } catch (e: Exception) { screenshotError = e.message ?: "截图不可用。"; null } else null
