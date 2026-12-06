@@ -239,22 +239,22 @@ for (const platform of ['desktop', 'iPhone silent', 'iPhone ringing']) {
       await settle();
       assert.equal(pending.length, 2);
       pending[0]({ duration: 20 });
-      pending[1]({ duration: 8.8 });
+      pending[1]({ duration: 13.5 });
       await settle();
       assert.deepEqual(starts, []);
       clock = iphone ? 7100 : 1000;
       sound.click();
       if (iphone) assert.equal(w.navigator.audioSession.type, 'playback');
       await settle();
-      assert.deepEqual(starts, [{loop:true,offset:0}, {loop:false,offset:0.45}, {loop:false,offset:5.10}]);
+      assert.deepEqual(starts, [{loop:true,offset:0}, {loop:false,offset:0.45}, {loop:false,offset:3.80}, {loop:false,offset:9.00}]);
       ctx.currentTime = 1.5;
       clock += 1500;
       sound.click();
-      assert.equal(stops.length, 3);
+      assert.equal(stops.length, 4);
       clock += 900;
       sound.click();
       await settle();
-      assert.deepEqual(starts.slice(3), [{loop:true,offset:1.5}, {loop:false,offset:5.10}]);
+      assert.deepEqual(starts.slice(4), [{loop:true,offset:1.5}, {loop:false,offset:3.80}, {loop:false,offset:9.00}]);
     } finally { dom.window.close(); }
   });
 }

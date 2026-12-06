@@ -35,7 +35,8 @@
   const observer = new MutationObserver(setLanguage);
   observer.observe(document.documentElement, {attributes:true, attributeFilter:['lang']});
   frame.addEventListener('load', setLanguage, options);
-  deadline = setTimeout(close, 11500);
+  // Allow the full 13.5 s sequence plus time for loading local artwork.
+  deadline = setTimeout(close, 18000);
   function releaseWhenReady() {
     if (document.querySelector('#app .melo-launch')) return;
     waitObserver.disconnect();
