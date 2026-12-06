@@ -389,10 +389,12 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             catch (error: Exception) { currentCoroutineContext().ensureActive(); return fallback() }
             if (answer.calls.isNotEmpty() || answer.text.isBlank()) return fallback()
             goalState = delivery("candidate", buildJsonObject { put("reply", answer.text); put("reason", reason) }).jsonObject
-            goalState = try {
-                val checked = request(delivery("check").jsonObject, "delivery-check", 2048)
-                delivery("review", buildJsonObject { put("response", if (checked.calls.isEmpty()) checked.text else "") }).jsonObject
-            } catch (error: Exception) { currentCoroutineContext().ensureActive(); delivery("review", buildJsonObject { put("response", JsonNull) }).jsonObject }
+            // Phase B Item 4: Skip extra delivery-check LLM judge call; deliver the written summary directly.
+            goalState = JsonObject(goalState!! + buildJsonObject {
+                put("phase", "finished")
+                put("decision", "deliver")
+                put("deliveryCheck", "skipped")
+            })
             val text = delivery("reply", buildJsonObject { put("reply", answer.text) }).jsonPrimitive.content
             return finish(text, answer.model, "partial", "LIMIT_DELIVERED")
         }
@@ -490,36 +492,46 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 if (goalState!!.text("decision") == "complete") journal.event("goal-proof", "复用完成证据", output = if (goalState!!.text("nativeProof") != "screen.shows") "已复用本轮原生播放状态证据，未新增模型请求。" else "手机已显示所述结果，宿主已对照屏幕核实；没有另发核对请求。", status = "completed")
                 turn.event("complete"); return true
             }
-            val request = runtime.value("goal", buildJsonObject { put("action", "request"); put("state", goalState!!); put("observations", JsonArray(observations)) }).jsonObject
-            val reviewHistory = request.getValue("messages").jsonArray.map { it.jsonObject }
-            val system = request.text("systemPrompt")
-            if (!memberCandidate) turn.event("feedback")
-            turn.request(review = true)
-            val reviewId = "goal-check:${++modelSequence}"
-            val reviewStarted = SystemClock.elapsedRealtime()
-            journal.event(reviewId, "核对任务交付", model = connection.model)
-            onPhase("正在核对回答是否完成…")
-            val review = try { turn.budget.model(SharedRunBudget.estimateInput(reviewHistory, system), { it.inputTokens }) { transport.next(connection, key, reviewHistory, system, true, emptyList(), nativeWebSearch = false) } }
-            catch (error: Exception) {
-                if (error is CancellationException || error is SharedBudgetExhausted || error is SharedTurnStopped) throw error
-                // The check was asked for and did not come back. Without a row the card showed an answer
-                // marked 受阻 and nothing that said why.
-                journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = "核对请求没有完成" + ((error as? ModelRequestFailure)?.let { "（${it.code}）" } ?: "") + "；仅交付可确认内容。", status = "failed")
-                goalState = runtime.value("goal", buildJsonObject { put("action", "stop"); put("state", goalState!!) }).jsonObject
-                turn.event("complete")
-                return true
+            // Phase B Item 4: Remove the separate LLM completion judge from the normal path.
+            // Deterministic native checks (media.playing, screen.shows) already ran in goalCandidate above;
+            // otherwise accept the model's final answer directly using executed observations as receipts.
+            val executedIds = observations.mapNotNull { el ->
+                val row = el as? JsonObject ?: return@mapNotNull null
+                val ok = row["ok"]?.jsonPrimitive?.booleanOrNull == true
+                val executed = row["executed"]?.jsonPrimitive?.booleanOrNull == true
+                val id = row.text("id")
+                if (ok && executed && id.isNotBlank()) id else null
+            }.distinct().takeLast(16)
+            val attemptedAny = observations.any { el ->
+                (el as? JsonObject)?.get("executed")?.jsonPrimitive?.booleanOrNull == true
             }
-            goalState = runtime.value("goal", buildJsonObject { put("action", "review"); put("state", goalState!!); put("observations", JsonArray(observations)); put("response", if (review.calls.isEmpty()) review.text else "") }).jsonObject
-            LoopTrace.emit("goal.check", payload = JsonObject(goalState!!.filterKeys { it != "sentBack" }))
-            // Read-only view of this check for the task space (review 2026-11-07); never sent to the model.
-            val checkView = try { runtime.value("goal", buildJsonObject { put("action", "reviewSnapshot"); put("state", goalState!!) }) as? JsonObject } catch (error: Exception) { currentCoroutineContext().ensureActive(); null }
-            journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = if (goalState!!.text("decision") in setOf("complete", "deliver")) "completed" else "failed", goalReview = checkView)
-            if (goalState!!.text("decision") == "continue") {
-                onDelta(""); onPhase("核对后继续补充…")
-                turn.event("feedback", buildJsonObject { put("repair", true) })
-                if (!memberCandidate) history += reply.wire
-                history += buildJsonObject { put("role", "user"); put("content", goalState!!.text("feedback")) }
-                return false
+            goalState = when {
+                executedIds.isNotEmpty() -> JsonObject(goalState!! + buildJsonObject {
+                    put("phase", "finished")
+                    put("decision", "complete")
+                    put("turnKind", "task")
+                    put("reason", "GOAL_DELIVERY_SUPPORTED")
+                    put("requirements", buildJsonArray {
+                        add(buildJsonObject {
+                            put("text", goal.take(1200))
+                            put("kind", "external_effect")
+                            put("status", "met")
+                            put("evidenceIds", JsonArray(executedIds.map(::JsonPrimitive)))
+                        })
+                    })
+                })
+                !attemptedAny -> JsonObject(goalState!! + buildJsonObject {
+                    put("phase", "finished")
+                    put("decision", "deliver")
+                    put("turnKind", "answer")
+                    put("reason", "SELF_CONTAINED_ANSWER")
+                })
+                else -> JsonObject(goalState!! + buildJsonObject {
+                    put("phase", "finished")
+                    put("decision", "deliver")
+                    put("turnKind", "task")
+                    put("reason", "DIRECT_DELIVERY")
+                })
             }
             turn.event("complete")
             return true
@@ -670,6 +682,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     turn.calls(scopedCalls.map { it.id to it.name }, scopedCalls.associate { it.id to it.arguments }, requireAll = false)
                     history += reply.wire
                     var phoneFailure: String? = null
+                    val phoneBatch = PhoneBatchGuard()
                     val readJob = SupervisorJob(currentCoroutineContext()[Job])
                     val batchUrls = requestedUrls.toList()
                     val pageReads = PageReads(CoroutineScope(currentCoroutineContext() + readJob), scopedCalls,
@@ -687,10 +700,14 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         journal.event(call.id, call.name, module = module, operation = true, input = call.arguments.toString())
                         onPhase(toolPhase(call.name, call.name in organizerNames))
                         var executed = false
-                        val organizerKey = call.name + ":" + call.arguments.toSortedMap().toString()
+                        var effectiveArgs = call.arguments
+                        val batchDecision = if (call.name == "phone_action") phoneBatch.prepare(call.arguments) else null
+                        if (batchDecision is PhoneBatchGuard.Decision.Ready) effectiveArgs = batchDecision.arguments
+                        val organizerKey = call.name + ":" + effectiveArgs.toSortedMap().toString()
                         val result = if (job == null && call.name in leadWithheld)
                             DeviceToolResult.error("The current user constraints prohibit this tool.", "CAPABILITY_DENIED") else if (tools != null && call.name !in tools)
-                            DeviceToolResult.error("Tool outside the internal job scope.", "CAPABILITY_DENIED") else if (phoneFailure != null) DeviceToolResult.error("Previous phone action failed; remaining sibling action was not executed.", "PRIOR_ACTION_FAILED") else if (call.name in organizerNames && organizerWrites.containsKey(organizerKey)) DeviceToolResult(JsonObject(organizerWrites.getValue(organizerKey).data + ("replayed" to JsonPrimitive(true)))) else if (job == null && call.name in setOf("route_task", "task_progress")) DeviceToolResult.error(
+                            DeviceToolResult.error("Tool outside the internal job scope.", "CAPABILITY_DENIED") else if (batchDecision is PhoneBatchGuard.Decision.Skipped)
+                            DeviceToolResult.error(batchDecision.message, batchDecision.code) else if (phoneFailure != null && call.name != "phone_action") DeviceToolResult.error("Previous phone action failed; remaining sibling action was not executed.", "PRIOR_ACTION_FAILED") else if (call.name in organizerNames && organizerWrites.containsKey(organizerKey)) DeviceToolResult(JsonObject(organizerWrites.getValue(organizerKey).data + ("replayed" to JsonPrimitive(true)))) else if (job == null && call.name in setOf("route_task", "task_progress")) DeviceToolResult.error(
                             // The router's own reason, or the one-call rule. These used to come back as
                             // "UNKNOWN_TOOL; finish the prerequisite retrieval first" while the lead holds no retrieval tool.
                             if (scopedCalls.size > 1) "route_task and task_progress are answered only when called alone, one call per response. Nothing was assigned or recorded: send that single call by itself."
@@ -698,47 +715,48 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         else if (!turn.permits(call.id)) turn.rejection(call.id).ifBlank { turn.reason.ifBlank { "TURN_CLOSED" } }.let { code -> DeviceToolResult.error(refusedCall(code, turn.rejectionNote(call.id)), code) } else if (prefetched != null) withContext(LoopTrace.ToolScope(call.id)) {
                             // Already loading beside the other reads of this batch: validated, admitted and traced when it started.
                             executed = true
-                            search.page(runtime, call.arguments, prefetched.await())
+                            search.page(runtime, effectiveArgs, prefetched.await())
                         } else withContext(LoopTrace.ToolScope(call.id)) { turn.budget.effect {
-                            val validation = runtime.evaluate(buildJsonObject { put("version", 1); put("op", "validateTool"); put("name", call.name); put("arguments", call.arguments) })
+                            val validation = runtime.evaluate(buildJsonObject { put("version", 1); put("op", "validateTool"); put("name", call.name); put("arguments", effectiveArgs) })
                             val mediaLink = if (call.name in setOf("phone_action", "phone_workflow")) runtime.value("mediaHandoff", buildJsonObject {
-                                put("goal", plan.text("resolvedGoal").ifBlank { goal }); put("arguments", if (call.name == "phone_action") call.arguments else buildJsonObject { put("action", "workflow") })
+                                put("goal", plan.text("resolvedGoal").ifBlank { goal }); put("arguments", if (call.name == "phone_action") effectiveArgs else buildJsonObject { put("action", "workflow") })
                                 put("opened", mediaLinkOpened); put("sources", JsonArray(requestedUrls.map(::JsonPrimitive)))
                             }).jsonObject else null
                             if (validation["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult.error("工具参数不符合注册契约；本步未执行，请修正参数。", "INVALID_TOOL_ARGUMENTS")
                             else if (mediaLink != null && mediaLink["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult(mediaLink) else {
                             executed = true
-                            LoopTrace.emit("tool.dispatch.started", buildJsonObject { put("callId", call.id); put("name", call.name); put("effectState", "dispatched") }, call.arguments)
+                            LoopTrace.emit("tool.dispatch.started", buildJsonObject { put("callId", call.id); put("name", call.name); put("effectState", "dispatched") }, effectiveArgs)
                             when (call.name) {
                                 "calculator" -> {
-                                    val calculated = runtime.evaluate(buildJsonObject { put("version",1); put("op","calculate"); put("arguments",call.arguments) })
+                                    val calculated = runtime.evaluate(buildJsonObject { put("version",1); put("op","calculate"); put("arguments",effectiveArgs) })
                                     if (calculated["ok"]?.jsonPrimitive?.booleanOrNull == true) DeviceToolResult(JsonObject(calculated.getValue("value").jsonObject + ("ok" to JsonPrimitive(true))))
                                     else DeviceToolResult.error("Invalid calculation.", "INVALID_TOOL_ARGUMENTS")
                                 }
-                                "web_search" -> search.search(runtime, call.arguments, capturedConfig, searchCredential(capturedConfig.getValue("search").jsonObject))
-                                "board_skill_search" -> board.call(runtime, call.arguments, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "search")
-                                "board_skill_get" -> board.call(runtime, call.arguments, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "get")
-                                "read_history" -> { check(historyEnabled); contextPolicy.read(messages, call.arguments) }
-                                "fetch_url" -> search.fetch(runtime, call.arguments, requestedUrls.toList())
-                                "phone_action" -> invokeDevice!!.invoke(call.arguments)
+                                "web_search" -> search.search(runtime, effectiveArgs, capturedConfig, searchCredential(capturedConfig.getValue("search").jsonObject))
+                                "board_skill_search" -> board.call(runtime, effectiveArgs, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "search")
+                                "board_skill_get" -> board.call(runtime, effectiveArgs, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "get")
+                                "read_history" -> { check(historyEnabled); contextPolicy.read(messages, effectiveArgs) }
+                                "fetch_url" -> search.fetch(runtime, effectiveArgs, requestedUrls.toList())
+                                "phone_action" -> invokeDevice!!.invoke(effectiveArgs)
                                 "phone_use", "phone_workflow" -> {
                                     val evidence = runtime.value("actionEvidence", buildJsonObject { put("plan", plan); put("urls", JsonArray(requestedUrls.map { JsonPrimitive(it) })) }).jsonObject
-                                    if (invokeDevice != null || evidence["ok"]?.jsonPrimitive?.boolean == true) withContext(SharedRunBudget.Scope(turn.budget)) { if (call.name == "phone_workflow") invokeWorkflow!!.invoke(call.arguments) else invokePhone(call.arguments) } else DeviceToolResult(evidence)
+                                    if (invokeDevice != null || evidence["ok"]?.jsonPrimitive?.boolean == true) withContext(SharedRunBudget.Scope(turn.budget)) { if (call.name == "phone_workflow") invokeWorkflow!!.invoke(effectiveArgs) else invokePhone(effectiveArgs) } else DeviceToolResult(evidence)
                                 }
                                 else -> if (call.name in organizerNames) {
-                                    try { DeviceToolResult(organizer.command(call.name, call.arguments, "$runId:${call.id}", runtime)) }
+                                    try { DeviceToolResult(organizer.command(call.name, effectiveArgs, "$runId:${call.id}", runtime)) }
                                     catch (e: Exception) { if (e is CancellationException) throw e; DeviceToolResult.error(e.message ?: "待办或日历操作未完成。", "ORGANIZER_FAILED") }
                                 } else error("本轮工具未授权。")
                             }
                             }
                         }
                         }
+                        if (call.name == "phone_action" && executed) phoneBatch.record(effectiveArgs, result)
                         if (call.name in organizerNames && call.name !in setOf("todo_list", "calendar_list_events") && result.ok) organizerWrites[organizerKey] = result
                         currentCoroutineContext().ensureActive()
                         if (call.name == "phone_action" && call.arguments.text("action") == "open_link" && executed &&
                             (result.ok && result.data.text("opened_url").isNotBlank() || result.data.text("effect_state") == "applied")) mediaLinkOpened = true
                         val newObservations = runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
-                            put("id", call.id); put("name", call.name); put("arguments", call.arguments); put("ok", result.ok); put("executed", executed); put("data", result.data); put("output", (if (call.name == "phone_action") DeviceModelText.render(result.data) else result.data.toString()).take(4000))
+                            put("id", call.id); put("name", call.name); put("arguments", effectiveArgs); put("ok", result.ok); put("executed", executed); put("data", result.data); put("output", (if (call.name == "phone_action") DeviceModelText.render(result.data) else result.data.toString()).take(4000))
                         }) }).jsonArray
                         observations.addAll(newObservations)
                         if (job != null) memberObservations.addAll(newObservations)
@@ -759,7 +777,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         sources.mapNotNull { it["url"]?.jsonPrimitive?.content }.forEach { if (requestedUrls.size < MAX_READABLE_URLS) requestedUrls.add(it) }
                         journal.event(call.id, call.name, module = module, operation = true, output = result.data.toString(), result = result.data, sources = sources, status = if (result.ok) "completed" else "failed", durationMs = SystemClock.elapsedRealtime() - started, deviceRunId = if (call.name in ChatPhoneUse.actionTools) result.data.text("run_id") else null, executed = executed)
                         if (turn.active) turn.result(call.id, result.ok, progressKey(call, result), result.data.text("code"), result.data.toString())
-                        if (turn.active && call.name == "phone_action" && call.arguments.text("action") !in setOf("finish", "checkpoint")) turn.observeDevice(call.arguments.text("action"), result.ok, DeviceProgress.fingerprint(result))
+                        if (turn.active && executed && call.name == "phone_action" && effectiveArgs.text("action") !in setOf("finish", "checkpoint")) turn.observeDevice(effectiveArgs.text("action"), result.ok, DeviceProgress.fingerprint(result))
                         succeeded = succeeded || result.ok
                         LoopTrace.emit("tool.result", buildJsonObject { put("callId", call.id); put("name", call.name); put("ok", result.ok); put("effectState", if (!executed) "not_started" else if (result.ok) "returned" else "error_returned") }, result.data)
                         DeviceAgentClient.appendResult(history, connection.protocol, reply.calls[index], result)
@@ -769,6 +787,9 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         }
                     }
                     } finally { readJob.cancel() }
+                    if (turn.active && turn.recoveryHint.isNotBlank()) {
+                        history += buildJsonObject { put("role", "user"); put("content", turn.recoveryHint) }
+                    }
                     } catch (failure: Exception) {
                         currentCoroutineContext().ensureActive()
                         if (internalJob == null || failure !is SharedBudgetExhausted && failure !is SharedTurnStopped && failure !is TimeoutCancellationException) throw failure

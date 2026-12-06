@@ -64,7 +64,7 @@ class ModelTransportLimitsTest {
         val connection = Connection(protocol = "responses", model = "m", contextTokens = 200_000)
         assertNull(DeviceAgentClient.payload(connection, emptyList(), "lead", chatTools = true, toolSpecs = listOf(tool("route_task")))["max_output_tokens"])
         assertNull(DeviceAgentClient.payload(connection, emptyList(), "checker", chatTools = true, toolSpecs = emptyList())["max_output_tokens"])
-        assertEquals(8000, DeviceAgentClient.payload(connection, DeviceAgentClient.initial("responses", "goal")).getValue("max_output_tokens").jsonPrimitive.int)
+        assertEquals(16384, DeviceAgentClient.payload(connection, DeviceAgentClient.initial("responses", "goal")).getValue("max_output_tokens").jsonPrimitive.int)
         assertEquals(4000, DeviceAgentClient.payload(connection.copy(contextTokens = 12_000), DeviceAgentClient.initial("responses", "goal")).getValue("max_output_tokens").jsonPrimitive.int)
     }
 

@@ -198,7 +198,7 @@ test('unchanged successful tool loop stops without publishing XML as an answer',
       return `<tool_call>{"id":"call${calls}","name":"test_reference","arguments":{}}</tool_call>`;
     } },
   });
-  assert.equal(calls, 6);
+  assert.equal(calls, 11);
   assert.match(result.normalizedReply.content, /several rounds brought nothing new/);
   assert.equal(result.normalizedReply.completion.reason, 'NO_PROGRESS');
   assert.doesNotMatch(result.normalizedReply.content, /<tool_call>/);

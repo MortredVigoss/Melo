@@ -187,8 +187,8 @@ test('main chat never executes calls from a truncated stream or a cancelled turn
 test('shared Core ends the production loop after repeated permanent failure receipts', async t => {
   const h = await harness(t, round => done([fn('failure-' + round, 'A')]), { outcome: { ok: false, output: 'fixture unavailable', error: 'FIXTURE_UNAVAILABLE' } });
   const result = await h.run();
-  assert.equal(h.requests.length, 3);
-  assert.equal(h.executions.length, 2, 'existing repeat guard suppresses the third identical failing effect');
+  assert.equal(h.requests.length, 6);
+  assert.equal(h.executions.length, 2, 'existing repeat guard suppresses identical failing effects after 2 runs');
   // The reply says why in words; the code stays in the receipt (2026-11-10: it used to be printed in the reply).
   assert.match(result.normalizedReply.content, /工具连续几轮失败/); assert.doesNotMatch(result.normalizedReply.content, /REPEATED_TOOL_FAILURE/);
   assert.equal(result.normalizedReply.completion.reason, 'REPEATED_TOOL_FAILURE');
@@ -205,22 +205,22 @@ test('responses whose assignments are all refused end the turn without running a
   unregisterTool('web_search');
   registerTool({ ...webSearchTool, requiresPermission: false, run: async () => { searches++; return { ok: true, output: 'Fixture source' }; } });
   t.after(() => { unregisterTool('web_search'); if (original) registerTool(original); });
-  const h = await harness(t, round => done(round <= 8
+  const h = await harness(t, round => done(round <= 12
     ? ['a', 'b'].map(id => ({ ...routeCall('invalid-' + id + '-' + round, 'Read source'), arguments: JSON.stringify({...JSON.parse(routeCall('schema', 'Read source').arguments), resume:'missing-assignment'}) }))
     : [message]), { text: 'Search both public sources' });
   const result = await h.run();
   assert.ok(h.requests[0].body.tools.some(tool => tool.name === 'route_task'), 'The real router must be offered by the host');
   assert.equal(searches, 0);
-  assert.equal(h.requests.length, 6, 'three refused responses close routing, three more identical failed calls end the turn');
+  assert.equal(h.requests.length, 9, 'three refused responses close routing, soft recovery hint at 3 errors, hard stop 3 failures later');
   assert.equal(h.executions.length, 0);
   assert.equal(h.permissions.length, 0);
   assert.equal(result.normalizedReply.completion.outcome, 'blocked'); assert.equal(result.normalizedReply.completion.reason, 'REPEATED_TOOL_FAILURE');
 });
 
-test('shared Core ends identical successful reads before the old ten-round cap', async t => {
+test('shared Core ends identical successful reads after one soft recovery hint', async t => {
   const h = await harness(t, round => done([fn('read-' + round, 'A')]));
   const result = await h.run();
-  assert.equal(h.requests.length, 6); assert.equal(h.executions.length, 6);
+  assert.equal(h.requests.length, 11); assert.equal(h.executions.length, 11);
   assert.match(result.normalizedReply.content, /连续几轮没有新进展/); assert.doesNotMatch(result.normalizedReply.content, /NO_PROGRESS/);
   assert.equal(result.normalizedReply.completion.reason, 'NO_PROGRESS');
 });
@@ -325,12 +325,12 @@ for (const failing of [false, true]) test(`shared main loop bounds ${failing ? '
   const h = await harness(t, round => done([fn(`repeat-${round}`, 'A')]), failing
     ? { toolResult: () => ({ ok: false, error: 'NOT_FOUND', output: 'missing' }) } : {});
   const result = await h.run();
-  assert.equal(h.requests.length, failing ? 3 : 6);
-  assert.equal(h.executions.length, failing ? 2 : 6);
-  assert.equal(h.permissions.length, failing ? 2 : 6);
+  assert.equal(h.requests.length, failing ? 6 : 11);
+  assert.equal(h.executions.length, failing ? 2 : 11);
+  assert.equal(h.permissions.length, failing ? 2 : 11);
   assert.match(result.normalizedReply.content, failing ? /工具连续几轮失败/ : /连续几轮没有新进展/);
   assert.equal(result.normalizedReply.completion.reason, failing ? 'REPEATED_TOOL_FAILURE' : 'NO_PROGRESS');
-  assert.equal(h.events.filter(e => e.type === 'tool_calls_done').length, failing ? 3 : 6, 'all executed and locally refused batches keep receipts');
+  assert.equal(h.events.filter(e => e.type === 'tool_calls_done').length, failing ? 6 : 11, 'all executed and locally refused batches keep receipts');
 });
 
 test('shared main loop admits 32 sibling calls', async t => {

@@ -104,20 +104,34 @@ test('cancel and deadline do not allow late tool results or new model requests',
   assert.equal(event(state, 'complete', {}, state.deadline).reason, 'DEADLINE_EXCEEDED');
   assert.throws(() => advanceTurn(state, { runId: 'foreign', turnId: state.turnId, type: 'cancel' }, state.lastNow), { code: 'TURN_MISMATCH' });
 });
-test('permanent failure stops after three executions and cannot burn ten model rounds', () => {
+test('permanent failure warns once with a recovery hint then stops on repeat', () => {
   let state = turn();
   for (let index = 0; index < 3; index++) {
     state = event(state, 'request');
     state = event(state, 'calls', { calls: [{ id: `c${index}`, name: 'read' }] });
     state = event(state, 'result', { callId: `c${index}`, ok: false });
   }
+  assert.equal(state.status, 'running');
+  assert.equal(state.recoveryHint?.kind, 'errors');
+  for (let index = 3; index < 6; index++) {
+    state = event(state, 'request');
+    state = event(state, 'calls', { calls: [{ id: `c${index}`, name: 'read' }] });
+    state = event(state, 'result', { callId: `c${index}`, ok: false });
+  }
   assert.equal(state.reason, 'REPEATED_TOOL_FAILURE');
-  assert.equal(state.rounds, 3);
+  assert.equal(state.rounds, 6);
   assert.throws(() => event(state, 'request'), { code: 'TURN_CLOSED' });
 });
-test('identical successful reads stop, new evidence allows progress, chats remain isolated', () => {
+test('identical successful reads warn once then stop, new evidence allows progress, chats remain isolated', () => {
   let state = turn(), independent = turn();
   for (let index = 0; index < 6; index++) {
+    state = event(state, 'request');
+    state = event(state, 'calls', { calls: [{ id: `c${index}`, name: 'read' }] });
+    state = event(state, 'result', { callId: `c${index}`, ok: true, progressKey: 'same-screen' });
+  }
+  assert.equal(state.status, 'running');
+  assert.equal(state.recoveryHint?.kind, 'stagnant');
+  for (let index = 6; index < 11; index++) {
     state = event(state, 'request');
     state = event(state, 'calls', { calls: [{ id: `c${index}`, name: 'read' }] });
     state = event(state, 'result', { callId: `c${index}`, ok: true, progressKey: 'same-screen' });
