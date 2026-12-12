@@ -152,6 +152,12 @@
 
 ## 4. 最新交接
 
+### 2026-12-12 — Melo UI · 阅读布局、人物与执行记录
+
+用户选定 A 统一规格、B 阅读界面、C 编程侧栏，追加四档人物、执行记录与文件改动预览，授权 Git PP 和仅 Mac 保留数据安装。产品分支 e3734e50，基准 4ce01ce6。[原审计](docs/ui-audit-20261212.md)与[执行链路、覆盖范围和证据](docs/ui-reading-20261212.md)。
+desktop-ui/features/chat 的运行记录接 executionPanel.js 与 executionDetails.js，沿用已有场景和文件片段。Ultra 三个姿态按完整图层组切换。iOS 布局已在模拟器核对，未装手机。快速档 run-jhPLtR（JS 3155 通过、0 失败、0 跳过），集成档 run-VICys0（JS 3155 通过、0 失败、0 跳过）。
+下一步核查 Git PP、Mac 原生安装及数据保留。专项日志在独立分支 .tmp/ui-reading-1212/，本机数据核对在主工作区 .tmp/ui-mac-20261212/。
+
 ### 2026-12-06 — Melo 星空开场已推送并覆盖 Mac 和 iPhone
 
 Mac 和 iPhone 共用星空开场。欢迎语约在 10.77 秒结束，工作区就绪即进入，等待时才在底部显示宿主提供的一行实际状态。淡入工作区提示，随后是 “Under the stars, I’m listening.” 和 “Welcome to Melo Harness”。三句旁白配原先的《回廊》循环钢琴。产品提交 `aaf12c19`、`d1b6a78d`，已随 `0690c474` 合并到 master。Mac 17/17 发布检查通过，iPhone 0.7.24（69）无线覆盖；两端原数据与工作区可操作性均已核对。合并前集成 `run-CNM1Ff` 通过 5,372 项 JS、43 组 Swift 和设置浏览器验收。[开场实施与验证](docs/opening-and-chat-figure-20261204.md)。
