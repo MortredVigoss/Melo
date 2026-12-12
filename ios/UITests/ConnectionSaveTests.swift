@@ -118,6 +118,87 @@ final class ConnectionSaveTests: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
+    private func launchCompact(large: Bool = false) {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-compact",
+                               "-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN",
+                               "-AppleLanguages", "(zh-Hans)", "-melo.textSize", large ? "larger" : "system"]
+        app.launch()
+        let advisory = app.alerts.buttons["知道了"]
+        if advisory.waitForExistence(timeout: 1) { advisory.tap() }
+        XCTAssertTrue(app.buttons["chat.execution"].firstMatch.waitForExistence(timeout: 12))
+    }
+
+    func testCompactExecutionDisclosures() {
+        launchCompact()
+        let details = app.buttons["chat.execution"].firstMatch
+        let file = app.buttons["chat.execution.file"].firstMatch
+        let copy = app.buttons["chat.execution.copy"].firstMatch
+        let receipt = app.staticTexts["chat.execution.receipt"].firstMatch
+        XCTAssertFalse(file.exists)
+        XCTAssertFalse(copy.exists)
+        XCTAssertFalse(receipt.exists)
+        XCTAssertFalse(app.staticTexts["+  gap: 12px;"].exists)
+        XCTAssertGreaterThanOrEqual(details.frame.height, 43)
+        capture("compact-01-summary")
+        details.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 3))
+        XCTAssertFalse(copy.exists)
+        XCTAssertFalse(receipt.exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "chat.execution.file").count, 1)
+        capture("compact-02-steps")
+        file.tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertTrue(receipt.exists)
+        XCTAssertTrue(app.staticTexts["+  gap: 12px;"].exists)
+        XCTAssertTrue(app.staticTexts["-  gap: 6px;"].exists)
+        XCTAssertTrue(copy.isHittable)
+        capture("compact-03-patch")
+        details.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
+        details.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 3))
+        XCTAssertFalse(copy.exists)
+        XCTAssertFalse(receipt.exists)
+        details.tap()
+        let input = app.descendants(matching: .any).matching(identifier: "chat.composer").firstMatch
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        input.typeText("first\nsecond")
+        let two = input.frame.height
+        input.typeText("\nthird")
+        let three = input.frame.height
+        input.typeText("\nfourth\nfifth")
+        XCTAssertTrue((input.value as? String)?.contains("fifth") == true)
+        XCTAssertGreaterThan(three, two)
+        XCTAssertEqual(three, input.frame.height, accuracy: 1)
+        XCTAssertTrue(app.buttons["chat.voiceCall"].isHittable)
+        XCTAssertTrue(app.buttons["chat.dismissKeyboard"].isHittable)
+        capture("compact-04-keyboard")
+        app.buttons["发送消息"].tap()
+        XCTAssertTrue(app.buttons["chat.stop"].waitForExistence(timeout: 5))
+        let running = app.buttons.matching(identifier: "chat.execution").element(boundBy: 1)
+        XCTAssertTrue(running.isHittable)
+        capture("compact-05-running")
+        running.tap()
+        XCTAssertTrue(app.buttons["chat.stop"].isHittable)
+        app.buttons["chat.stop"].tap()
+        XCTAssertTrue(app.buttons["chat.stop"].waitForNonExistence(timeout: 5))
+    }
+
+    func testCompactExecutionLargeText() {
+        launchCompact(large: true)
+        let details = app.buttons["chat.execution"].firstMatch
+        XCTAssertTrue(details.isHittable)
+        details.tap()
+        let file = app.buttons["chat.execution.file"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 4))
+        XCTAssertTrue(file.isHittable)
+        XCTAssertLessThanOrEqual(file.frame.maxX, app.frame.maxX)
+        XCTAssertTrue(app.buttons["chat.voiceCall"].isHittable)
+        capture("compact-06-large")
+    }
+
     func testOpeningHandsOffToAnEditableConversation() {
         app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-topics", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
         app.launch()

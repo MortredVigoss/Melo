@@ -152,6 +152,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-13 — Melo UI · iPhone 原生对话与两级详情
+
+独立分支 codex/ui-reading-20261212，基准 aa1dbfbd。手机 ContentView 与 RunProgressView 收起执行记录，点文件或差异后显示详情。输入框二至三行。现有同步不传本地修改前后源码。见分支 docs/ui-phone-compact-20261213.md 和 .tmp/ui-phone-compact-1213/。快速档 run-0u8gkg 通过 2650 项 JS、43 组 Swift。iPhone 17e 隔离模拟器 4 项原生测试通过。未合入、推送、真机测试或覆盖安装。
+
 ### 2026-12-13 — Melo UI · 两级执行详情与短输入框
 
 独立分支 codex/ui-reading-20261212，基准 3a762056。桌面执行详情按文件展开，代码单独加框，桌面输入区保留两到三行。任务空间复用共享场景，手机原生输入框不变。见分支 docs/ui-compact-20261213.md、.tmp/ui-compact-1213/。快速档 run-79Dd4z 通过 964 项，失败、跳过、取消均为零，Swift、Android、设置浏览器验收均通过。六组读写核对，七组预览以两种宽度验收。未合入、推送、覆盖安装或真机验收。

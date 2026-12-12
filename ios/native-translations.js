@@ -4,6 +4,7 @@ export { NATIVE_INTERFACE_TERMS as interfaceTermKeys } from '../desktop-ui/inter
 // Native-only authored copy. User names, prompts and model output are never translated.
 // Chinese / English / Japanese / Korean / Spanish.
 const rows = [
+["回复中的差异","Diff from reply","回答内の差分","답변의 변경 사항","Diferencias de la respuesta"],
 ["新建","Create","新規作成","새로 만들기","Crear"],
 ["团队、项目与知识","Team, project and knowledge","チーム、プロジェクト、ナレッジ","팀, 프로젝트 및 지식","Equipo, proyecto y conocimiento"],
 ["图片选项与听写语言","Image options and dictation language","画像オプションと音声入力言語","이미지 옵션 및 받아쓰기 언어","Opciones de imagen e idioma de dictado"],

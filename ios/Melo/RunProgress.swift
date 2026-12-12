@@ -21,7 +21,65 @@ struct RunStep: Equatable, Identifiable {
     let title: String
     let detail: String
     let state: State
+    var receipt: RunFileReceipt? = nil
 }
+
+/// A portable tool receipt describes a completed operation. A diff included
+/// in an answer is separate evidence, never a reason to claim a successful edit.
+struct RunFileReceipt: Equatable {
+    let path: String
+    let output: String
+
+    static func tool(_ name: String) -> String {
+        guard name.hasPrefix("[agent:") || name.hasPrefix("[skill:"),
+              let end = name.firstIndex(of: "]") else { return name }
+        return name[name.index(after: end)...].trimmingCharacters(in: .whitespaces)
+    }
+
+    init?(_ operation: ExecutionOperation) {
+        guard RunProgress.state(operation.status) == .done,
+              ["file_edit", "file_write"].contains(Self.tool(operation.name)) else { return nil }
+        let input = operation.input.split(separator: "\n")
+        let location = input.first { $0.hasPrefix("path:") || $0.hasPrefix("file_path:") }
+        path = location?.drop(while: { $0 != ":" }).dropFirst().trimmingCharacters(in: .whitespaces) ?? ""
+        output = operation.output.isEmpty ? operation.resultSummary : operation.output
+        guard !output.isEmpty || !path.isEmpty else { return nil }
+    }
+}
+
+struct ReplyPatch: Identifiable {
+    let id: Int
+    let text: String
+    var path: String? {
+        let headers = text.split(separator: "\n").filter { $0.hasPrefix("+++ ") }
+        guard headers.count == 1 else { return nil }
+        var value = headers[0].dropFirst(4).prefix(while: { $0 != "\t" })
+        if value.hasPrefix("b/") { value = value.dropFirst(2) }
+        return value.isEmpty || value == "/dev/null" ? nil : String(value)
+    }
+
+    // Do not pair an example with an unrelated edit, or guess which of
+    // several writes to the same file it shows. Keep its source label in UI.
+    static func links(steps: [RunStep], patches: [ReplyPatch]) -> [String: ReplyPatch] {
+        guard !patches.isEmpty else { return [:] }
+        var links: [String: ReplyPatch] = [:]
+        var ambiguous = Set<String>()
+        for patch in patches {
+            guard let path = patch.path, !path.isEmpty else { continue }
+            let matches = steps.filter { step in
+                guard let file = step.receipt else { return false }
+                return file.path == path || file.path.hasSuffix("/" + path)
+            }
+            guard matches.count == 1, let id = matches.first?.id else { continue }
+            if links[id] != nil { ambiguous.insert(id) }
+            links[id] = patch
+        }
+        for id in ambiguous { links[id] = nil }
+        return links
+    }
+}
+
+
 
 enum RunProgress {
     static func state(_ status: String) -> RunStep.State {
@@ -44,8 +102,15 @@ enum RunProgress {
         for operation in record.operations {
             let what: String = operation.query.isEmpty ? operation.input : operation.query
             let summary: String = operation.resultSummary.isEmpty ? what : what + " · " + operation.resultSummary
-            let title: String = operation.name == "native_web_search" ? String(localized: "联网搜索") : operation.name
-            timed.append((RunStep(id: "op:" + operation.id, title: title, detail: String(summary.prefix(80)), state: state(operation.status)), operation.startedAt ?? operation.finishedAt ?? ""))
+            let title: String
+            switch RunFileReceipt.tool(operation.name) {
+            case "native_web_search": title = String(localized: "联网搜索")
+            case "file_read": title = String(localized: "读取文件")
+            case "file_edit": title = String(localized: "修改文件")
+            case "file_write": title = String(localized: "写入文件")
+            default: title = operation.name
+            }
+            timed.append((RunStep(id: "op:" + operation.id, title: title, detail: String(summary.prefix(80)), state: state(operation.status), receipt: RunFileReceipt(operation)), operation.startedAt ?? operation.finishedAt ?? ""))
         }
         // In the order things happened, as on the desktop (runSteps.js). Stages and tool calls used to be
         // listed one group after the other, so with more steps than fit the most recent stages were the

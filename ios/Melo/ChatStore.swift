@@ -96,9 +96,12 @@ import Combine
     /// before its next model call (no restart); what is left is sent as the next message.
     @Published private(set) var pendingSupplements: [String: [String]] = [:]
     private var supplementQueues: [String: PhoneSupplements] = [:]
+    func liveExecution(for chatID: String) -> ExecutionRecord? {
+        guard let runID = runs[chatID]?.runID else { return nil }
+        return executionRecords.last { $0.chatId == chatID && $0.runId == runID }
+    }
     func liveSteps(for chatID: String) -> [RunStep] {
-        guard let runID = runs[chatID]?.runID, let record = executionRecords.last(where: { $0.runId == runID }) else { return [] }
-        return RunProgress.steps(record)
+        liveExecution(for: chatID).map { RunProgress.steps($0) } ?? []
     }
     @Published private(set) var pendingDeviceAction: DeviceActionRequest?
     /// Capability elevation card (2026-10-20); shares the approval queue with device writes.

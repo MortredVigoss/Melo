@@ -4,6 +4,33 @@ import Foundation
 // steps are always kept, finished ones trimmed to the most recent.
 @main struct RunProgressTests {
     static func main() {
+        var fileRun = ExecutionRecord(chatId: "chat", query: "Update CSS", requestedModel: "fixture")
+        let edit = ExecutionOperation(id: "write", module: "files", name: "[agent:a] file_edit",
+                                      status: "completed", input: "path: /temp/gallery.css", output: "Edited")
+        let patch = ReplyPatch(id: 1, text: "--- a/gallery.css\n+++ b/gallery.css\n@@ -1 +1 @@\n-0\n+1")
+        fileRun.operations = [edit]
+        let edits = RunProgress.steps(fileRun, limit: .max)
+        assert(edits.first?.receipt?.path == "/temp/gallery.css")
+        assert(ReplyPatch.links(steps: edits, patches: [patch])["op:write"]?.id == 1)
+        assert(ReplyPatch.links(steps: edits, patches: [patch, patch]).isEmpty)
+        assert(ReplyPatch.links(steps: edits, patches: [.init(id: 2, text: "+++ b/notgallery.css")]).isEmpty)
+        assert(ReplyPatch.links(steps: edits, patches: [.init(id: 3, text: "+++ b/gallery.css\n+++ b/other.css")]).isEmpty)
+        var repeated = edit
+        repeated.id = "write2"
+        fileRun.operations.append(repeated)
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [patch]).isEmpty)
+        for status in ["queued", "running", "cancelled", "failed", "interrupted"] {
+            repeated.status = status
+            assert(RunFileReceipt(repeated) == nil)
+        }
+        repeated.status = "done"
+        repeated.name = "file_read"
+        assert(RunFileReceipt(repeated) == nil)
+        repeated.name = "file_write"
+        assert(RunFileReceipt(repeated)?.output == "Edited")
+        repeated.name = "bash"
+        assert(RunFileReceipt(repeated) == nil)
+
         let saved = Date(timeIntervalSince1970: 1_000)
         let until = saved.addingTimeInterval(ConversationPose.readingHold)
         assert(until.timeIntervalSince(saved) == 30)
