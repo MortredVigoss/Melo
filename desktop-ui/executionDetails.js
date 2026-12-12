@@ -106,12 +106,31 @@ export function renderCodeChange(change) {
     '</div></div></section>';
 }
 
-export function renderPatchLines(patch) {
-  return '<div class="change-scroll" tabindex="0"><div class="change-lines">' +
-    String(patch || '—').split('\n').map(line => {
-      const content = /^[+-]/.test(line) && !/^(---|\+\+\+) /.test(line);
-      return diffRow(content ? line[0] : ' ', '', '', content ? line.slice(1) : line);
-    }).join('') + '</div></div>';
+const PAGE_LINES = 160;
+// Diff headers and SQL comments can both start with '--- '. Inside a
+// unified hunk the prefix is always a change, including '--- comment'.
+export function renderPatchLines(patch, requestedPage = 0) {
+  const lines = String(patch || '—').split('\n');
+  const count = Math.ceil(lines.length / PAGE_LINES);
+  const page = Math.max(0, Math.min(Number(requestedPage) || 0, count - 1));
+  const start = page * PAGE_LINES;
+  const rows = [];
+  let hunk = false;
+  for (let i = 0; i < Math.min(start + PAGE_LINES, lines.length); i++) {
+    const line = lines[i];
+    if (line.startsWith('diff --git ')) hunk = false;
+    if (line.startsWith('@@ ')) hunk = true;
+    if (i < start) continue;
+    const header = !hunk && ((line.startsWith('--- ') && lines[i+1]?.startsWith('+++ ')) ||
+      (line.startsWith('+++ ') && lines[i-1]?.startsWith('--- ')));
+    const content = !header && /^[+-]/.test(line);
+    rows.push(diffRow(content ? line[0] : ' ', '', '', content ? line.slice(1) : line));
+  }
+  const button = (label, index, disabled) => '<button type="button" class="small-button" data-patch-page="' +
+    index + '"' + (disabled ? ' disabled' : '') + '>' + escapeHtml(label) + '</button>';
+  const navigation = count > 1 ? '<div class="patch-page">' + button(t('上一页'), page-1, page===0) +
+    '<span>' + (page+1) + ' / ' + count + '</span>' + button(t('下一页'), page+1, page===count-1) + '</div>' : '';
+  return navigation + '<div class="change-scroll" tabindex="0"><div class="change-lines">' + rows.join('') + '</div></div>';
 }
 
 // Lazy per-file panels use the operation ID, never a path or an array index.

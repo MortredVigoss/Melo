@@ -3912,7 +3912,10 @@ function renderProjectArtifactShelf() {
 // Presentation only. Keep the current editor, file selection and task mounted.
 function renderCodePage() {
   const expanded = chatFeature.inspectorOpen();
-  const alert = approvalQueue().some(item => item.status === 'pending');
+  const queue = approvalQueue();
+  const pending = queue.filter(item => item.status === 'pending').length;
+  const uncertain = queue.filter(item => item.status === 'uncertain').length;
+  const review = pending || uncertain ? t('{0} 待确认 · {1} 待核对', {0:pending, 1:uncertain}) : '';
   const project = activeProject();
   const chat = activeChat();
   const workspace = uiState.bootstrap.workspace;
@@ -3939,12 +3942,12 @@ function renderCodePage() {
               <div class="inline-actions">
                 <button type="button" class="small-button" data-action="toggle-code-inspector"
                     aria-expanded="${expanded}" aria-controls="code-inspector">
-                  ${alert ? t('审批') + ' · ' : ''}${t('工作区')} <span aria-hidden="true">◫</span>
+                  ${review ? escapeHtml(review) + ' · ' : ''}${t('工作区')} <span aria-hidden="true">◫</span>
                 </button>
               </div>
             </div>
 
-            <div class="code-reading">
+            <div class="code-reading thread-scroll-region">
             ${
               chat && chat.messages.length
                 ? chatFeature.renderMessageList(chat)

@@ -114,7 +114,37 @@ test('desktop controls remain reachable through short windows, long content, ove
   if (!await page.locator('.composer-tools[open]').count()) await page.locator('.composer-tools > summary').click();
   await page.locator('[data-action=image-task-toggle]').click();
   await visibleHit(page.locator('.image-task-fields input[type=number]'),'image options');
-  await page.locator('.image-task-fields input[type=number]').fill('2');
+  const amount = page.locator('[data-image-task=count]');
+  assert.equal(await amount.evaluate(input=>input.form.id),'image-task-settings');
+  // Stop a valid fixture submit before transport. Let the invalid case
+  // reach the real handler, which must reopen and focus the offending field.
+  await page.evaluate(()=>{
+    window.probeSends=0;
+    window.probeListener=event=>{
+      if (!event.target.matches('[data-form=composer]')) return;
+      if (document.querySelector('[data-image-task=count]:invalid')) return;
+      window.probeSends++;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('submit',window.probeListener,true);
+  });
+  await amount.fill('2');
+  await amount.press('Enter');
+  assert.equal(await page.evaluate(()=>window.probeSends),0,'quantity Enter must not send');
+  await amount.fill('21');
+  await page.locator('.composer-tools').evaluate(el=>el.open=false);
+  await amount.waitFor({state:'hidden'});
+  const send=page.locator('[data-form=composer] button[type=submit]');
+  await send.click();
+  await amount.waitFor({timeout:4000});
+  await page.waitForFunction(()=>document.activeElement?.matches('[data-image-task=count]:invalid'),null,{timeout:4000});
+  assert.equal(await page.locator('#composer').inputValue(),draft);
+  await amount.fill('2');
+  await send.click();
+  assert.equal(await page.evaluate(()=>window.probeSends),1,'corrected draft submits exactly once');
+  await page.evaluate(()=>window.removeEventListener('submit',window.probeListener,true));
+  if (!await amount.isVisible()) await page.locator('.composer-tools > summary').click();
   await page.keyboard.press('Escape');
   await page.locator('.image-task-fields').waitFor({state:'hidden'});
   await page.locator('[data-action=toggle-composer-attachment-menu]').click();
@@ -141,6 +171,12 @@ test('desktop controls remain reachable through short windows, long content, ove
   assert.equal(await page.locator('.neural-dashboard').evaluate(el=>el.scrollLeft),0,'focus never shifts the entire surface sideways');
   await page.screenshot({path:join(proof,'after-settings.png')});
   await openChat();
+  const thread=page.locator('.chat-thread');
+  await page.locator('.message.assistant pre').first().scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector('.chat-thread[data-wide-visible]'),null,{timeout:4000});
+  await page.locator('.thread-scroll-region').evaluate(el=>el.scrollTop=0);
+  await page.waitForFunction(()=>!document.querySelector('.chat-thread[data-wide-visible]'),null,{timeout:4000});
+  assert.equal(await thread.locator('.conversation-figure').evaluate(el=>getComputedStyle(el).visibility),'visible');
   const file=page.locator('.message.assistant .file-record');
   await file.locator('summary').click();
   await visibleHit(file.locator('.change-line.is-add code'),'saved addition');

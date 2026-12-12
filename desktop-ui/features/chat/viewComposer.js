@@ -248,6 +248,7 @@ function renderComposerCard({ inline = false } = {}) {
       ${chatState.sending && !replyRunsElsewhere() ? ui`<div class="thinking-banner">${escapeHtml(thinkingLabel())}</div>` : ''}
 
       <div class="composer-card ${inline ? 'is-thread' : ''}">
+        <form hidden id="image-task-settings"><button type="submit" disabled></button></form>
         <form data-form="composer" class="composer-form">
           <div class="composer-core">
             ${footerMarkup}

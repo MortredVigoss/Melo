@@ -137,3 +137,18 @@ test('activity discloses the actual run, separating command records and successf
   assert.equal(patch.match(/is-context/g).length,2);
   assert.match(patch,/&lt;old&gt;/);
 });
+
+test('no execution before its first record and bounded rendering of a large unified diff',async()=>{
+  const {renderPatchLines}=await import('../../executionDetails.js');
+  assert.equal(renderActivity(null,String,s=>s,{}),'');
+  assert.equal(renderActivity({operations:[]},String,s=>s,{}),'');
+  const patch=['--- a.sql','+++ b.sql','@@ -1,1 +1,9998 @@','--- old','+++ new',...Array.from({length:9995},(_,i)=>'+'+i)].join('\n');
+  const first=renderPatchLines(patch);
+  assert.equal(first.match(/class="change-line /g).length,160);
+  assert.match(first,/is-remove.*<code>-- old/);
+  assert.match(first,/is-add.*<code>\+\+ new/);
+  assert.doesNotMatch(first,/<code>9994/);
+  const last=renderPatchLines(patch,62);
+  assert.equal(last.match(/class="change-line /g).length,80);
+  assert.match(last,/<code>9994/);
+});

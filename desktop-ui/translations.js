@@ -4,6 +4,9 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["补丁原文","Raw patch","パッチの原文","패치 원문","Parche original"],
+["已复制补丁","Patch copied","パッチをコピーしました","패치 복사 완료","Parche copiado"],
+["已选中原文，请手动复制。","Text selected. Copy it manually.","原文を選択しました。手動でコピーしてください。","원문을 선택했습니다. 직접 복사하세요.","Texto seleccionado. Cópialo manualmente."],
 ["推荐功能", "Suggested actions", "おすすめの機能", "추천 기능", "Acciones sugeridas"],
 ["历史提示词", "Prompt history", "プロンプト履歴", "프롬프트 기록", "Historial de instrucciones"],
 ["最近对话", "Recent chats", "最近の会話", "최근 대화", "Chats recientes"],

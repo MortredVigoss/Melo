@@ -54,12 +54,13 @@ export function renderRunSteps(steps, escapeHtml, translate = text => text, expa
 export function renderActivity(scene, escape, translate, text, fallback = '') {
   const steps = sceneSteps(scene, Infinity, text);
   const recent = steps.findLast(step => step.state === 'running') || steps.at(-1);
-  if (!recent && fallback) return fallback;
-  const heading = recent || { state: 'running', title: translate('正在思考'), detail: '' };
+  // The existing turn banner owns submission/waiting. Do not invent
+  // execution or thinking before the first public record has arrived.
+  if (!recent) return fallback;
+  const heading = recent;
   const run = escape(scene?.runId || '');
   const changes = renderChangeList(scene);
-  const rows = steps.length ? renderRunSteps(steps, escape, translate, true)
-    : '<p>' + escape(translate('等待执行记录')) + '</p>';
+  const rows = renderRunSteps(steps, escape, translate, true);
   const commandNote = scene?.operations?.some(op => op.name === 'bash' && !op.change)
     ? '<p class="list-row-meta">' + escape(translate('命令记录不包含逐行文件差异。')) + '</p>' : '';
   return '<details class="live-record" data-neural-key="progress-' + run + '" data-progress-run="' + run + '">' +

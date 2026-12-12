@@ -17,7 +17,7 @@ import { t } from '../../i18n.js';
 import { expandThreadWindow } from './threadWindow.js';
 import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
-import { consumeImageTask, restoreImageTask } from '../../imageControls.js';
+import { consumeImageTask, restoreImageTask, validateImageDraft } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
@@ -637,6 +637,7 @@ async function handleSendMessage(prepared = null) {
   const attachments = prepared ? [] : [...chatState.composerAttachments];
   if (!content && !attachments.length) return;
 
+  if (!prepared && !validateImageDraft()) return;
   const fromOverview = prepared ? false : isOverview();
   leaveOverview();
   if (!voiceTurn && content && (await handleComposerCommand())) {

@@ -532,17 +532,22 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .conversation-figure[data-tier=max] .conversation-pose-rim {opacity:.76}
 #app .conversation-figure[data-tier=max] :is(.conversation-tier-still,.conversation-pose-rim) {transition:none;transform:translateX(-50%)}
 #app .conversation-figure[data-tier=high] .star-orbit {opacity:.94}
-#app .chat-thread:has(.message) .thread-scroll-region {padding-right:clamp(148px,32%,351px)}
 #app .chat-thread:has(.message) .message {max-width:100%}
-#app .chat-thread .thread-scroll-region:has(:is(pre,table,.live-record[open],.file-record[open])) {padding-right:8px}
-#app .chat-thread:has(.thread-scroll-region :is(pre,table,.live-record[open],.file-record[open])) > .conversation-figure {visibility:hidden}
+/* Reserve width by message, independent of scroll position, so showing the
+   portrait cannot rewrap the text and move a code block back into view. */
+#app .chat-thread:has(.message) .thread-scroll-region {padding-right:8px}
+#app .chat-thread .message-list {--portrait-gap:clamp(148px,32%,351px)}
+#app .chat-thread .message-list > :is(.message,.run-steps-host):not(:has(pre,table,.live-record[open],.file-record[open])) {
+  max-width:calc(100% - var(--portrait-gap));margin-right:var(--portrait-gap);
+}
+#app .chat-thread[data-wide-visible] > .conversation-figure {visibility:hidden}
 #app .neural-dashboard .chat-thread .message-block-stack {min-width:0}
 @container (max-width:820px) {
   #app .composer-shell .model-picker-trigger {max-width:142px}
   #app .composer-shell .agent-chip-name {max-width:72px}
   #app .composer-shell :is(.composer-bottom-left,.composer-bottom-right) {gap:3px}
   #app .chat-thread > .conversation-figure {width:min(31%,36vh);right:-2%}
-  #app .chat-thread:has(.message) .thread-scroll-region {padding-right:24%}
+  #app .chat-thread .message-list {--portrait-gap:24%}
   #app .project-detail-header {grid-template-columns:minmax(0,1fr)}
   #app .project-detail-header > .inline-actions {grid-row:auto;grid-column:1/-1;justify-self:start}
 }
@@ -650,3 +655,8 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .page:has(.live-record) .execution-panel-header [data-execution-action=toggle]:is(:hover,:focus-visible) {
   color:var(--space-gold);background:var(--space-hover);
 }
+
+#app .image-task-fields input:invalid {outline:1px solid var(--danger)}
+#app .code-layout .thread-header [data-action=toggle-code-inspector] {height:auto;max-width:100%;white-space:normal}
+#app .patch-page {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}
+#app .patch-raw textarea {width:100%;box-sizing:border-box;height:240px;padding:12px;background:var(--bg);color:var(--text);font:12px/1.6 ui-monospace,monospace}

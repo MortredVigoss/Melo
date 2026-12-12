@@ -105,19 +105,19 @@ export function renderImageTaskControls(attachments = []) {
   return ui`<div class="image-task-options"><button type="button" class="small-button" data-action="image-task-toggle">${draft ? t("收起图片选项") : t("图片选项")}</button>${
     draft
       ? ui`<div class="image-task-fields">
-    <label>数量<input type="number" min="1" max="20" data-image-task="count" placeholder="按要求，默认 1" value="${esc(draft.count || '')}"></label>
-    <label>输入精度<select data-image-task="detail">${opts(
+    <label>数量<input form="image-task-settings" type="number" min="1" max="20" data-image-task="count" placeholder="按要求，默认 1" value="${esc(draft.count || '')}"></label>
+    <label>输入精度<select form="image-task-settings" data-image-task="detail">${opts(
             [
               ['auto', t("模型默认")],
               ['high', t("高清")],
               ['original', t("原图细节（模型需支持）")],
             ],
             draft.detail,
-          )}</select></label><label><input type="checkbox" data-image-task="ocr" ${draft.ocr ? 'checked' : ''}> OCR 交叉核对文字</label>
+          )}</select></label><label><input form="image-task-settings" type="checkbox" data-image-task="ocr" ${draft.ocr ? 'checked' : ''}> OCR 交叉核对文字</label>
     ${images
       .map((a) => {
         const ref = draft.references.find((r) => r.attachmentId === a.id) || { role: 'reference' };
-        return ui`<div class="image-reference-row"><span>${esc(a.title || t("参考图"))}</span><select aria-label="参考图用途" data-image-reference="${esc(a.id)}">${opts(
+        return ui`<div class="image-reference-row"><span>${esc(a.title || t("参考图"))}</span><select form="image-task-settings" aria-label="参考图用途" data-image-reference="${esc(a.id)}">${opts(
           [
             ['reference', t("原图参考")],
             ['subject', t("主体与身份")],
@@ -125,16 +125,33 @@ export function renderImageTaskControls(attachments = []) {
             ['composition', t("构图")],
           ],
           ref.role,
-        )}</select>${images.length ? ui`<details><summary>只查看指定区域（百分比）</summary>${['x', 'y', 'width', 'height'].map((k, i) => ui`<label>${[t("左"), t("上"), t("宽"), t("高")][i]}<input type="number" min="0" max="100" data-image-crop="${k}" data-image-reference-id="${esc(a.id)}" value="${ref.crop?.[k] ?? (i < 2 ? 0 : 100)}"></label>`).join('')}</details>` : ''}</div>`;
+        )}</select>${images.length ? ui`<details><summary>只查看指定区域（百分比）</summary>${['x', 'y', 'width', 'height'].map((k, i) => ui`<label>${[t("左"), t("上"), t("宽"), t("高")][i]}<input form="image-task-settings" type="number" min="0" max="100" data-image-crop="${k}" data-image-reference-id="${esc(a.id)}" value="${ref.crop?.[k] ?? (i < 2 ? 0 : 100)}"></label>`).join('')}</details>` : ''}</div>`;
       })
       .join('')}
-    ${images.length ? ui`<div class="inline-actions"><button type="button" class="small-button" data-action="image-mask">${draft.mask ? t("重画局部遮罩") : t("绘制局部遮罩")}</button>${draft.mask ? ui`<button class="small-button" data-action="image-mask-clear">移除遮罩</button><span>仅修改透明区域</span>` : ''}</div>` : ''}
-    ${draft.action !== 'analyze' ? ui`<label><input type="checkbox" data-image-task="inspect" ${draft.inspect ? 'checked' : ''}> 核对生成结果（每张额外一次视觉请求，不自动重生成）</label>` : ''}
+    ${images.length ? ui`<div class="inline-actions"><button type="button" class="small-button" data-action="image-mask">${draft.mask ? t("重画局部遮罩") : t("绘制局部遮罩")}</button>${draft.mask ? ui`<button type="button" class="small-button" data-action="image-mask-clear">移除遮罩</button><span>仅修改透明区域</span>` : ''}</div>` : ''}
+    ${draft.action !== 'analyze' ? ui`<label><input form="image-task-settings" type="checkbox" data-image-task="inspect" ${draft.inspect ? 'checked' : ''}> 核对生成结果（每张额外一次视觉请求，不自动重生成）</label>` : ''}
     <p class="list-row-meta">${draft.action === 'analyze' ? t("原图保留，裁切只用于本次识别。") : '保留你的完整要求，区分修改目标与保留项。核对是模型判断，结果会随图片显示；不自动重生成或跨平台重试。'}</p>
   </div>`
       : ''
   }</div>`;
 }
+// These fields belong to a separate draft. A disabled default submitter
+// prevents Enter on a number field from implicitly submitting the chat.
+export function validateImageDraft(doc = globalThis.document) {
+  const invalid = doc?.querySelector?.('.image-task-fields input:invalid');
+  if (!invalid) return true;
+  for (let node = invalid.parentElement; node; node = node.parentElement) {
+    if (node.matches('details')) node.open = true;
+  }
+  // Wait for the tools and image popovers to join the top layer.
+  doc.defaultView.requestAnimationFrame(() => doc.defaultView.requestAnimationFrame(() => {
+    if (!invalid.isConnected || invalid.validity.valid) return;
+    invalid.focus();
+    invalid.reportValidity();
+  }));
+  return false;
+}
+
 export function consumeImageTask() {
   const value = draft ? structuredClone(draft) : null;
   draft = null;

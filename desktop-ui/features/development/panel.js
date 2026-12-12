@@ -6,6 +6,49 @@ const phaseLabels = { preparing:'准备构建', building:'隔离构建', signing
 const releaseActive = row => !['completed','waiting','ready','interrupted','rolled_back'].includes(row.phase);
 const labels = { preparing: '准备中', created: '待开始', implementing: '实施中', testing: '验证中', reviewing: '审查中', awaiting_review: '待人工核对', awaiting_merge: '待合并', blocked: '受阻', cancelled: '已停止', interrupted: '已中断' };
 let timer;
+// Keep the recorded patch in the job payload. Build only the requested
+// page, and populate a single text field for raw mode on explicit request.
+function patchFor(element) {
+  const owner = element.closest('[data-patch-for]');
+  if (!owner || !state.detail || owner.dataset.patchFor !== state.detail.job.id ||
+      owner.dataset.patchVersion !== String(state.detail.job.revision)) return null;
+  return String(state.detail.diff || '');
+}
+globalThis.document?.addEventListener('toggle', event => {
+  const panel = event.target;
+  if (!panel.matches?.('[data-patch-for],.patch-raw')) return;
+  const patch = patchFor(panel);
+  if (patch === null) return;
+  if (panel.matches('.patch-raw')) {
+    panel.querySelector('textarea').value = panel.open ? patch : '';
+    panel.querySelector('[role=status]').textContent = '';
+  } else {
+    panel.querySelector('.patch-preview').innerHTML = panel.open ? renderPatchLines(patch) : '';
+    if (!panel.open) panel.querySelector('.patch-raw').open = false;
+  }
+}, true);
+globalThis.document?.addEventListener('click', async event => {
+  const button = event.target.closest?.('[data-patch-page],[data-patch-copy]');
+  if (!button) return;
+  const patch = patchFor(button);
+  if (patch === null) return;
+  if (button.hasAttribute('data-patch-page')) {
+    const preview = button.closest('.patch-preview');
+    preview.innerHTML = renderPatchLines(patch, button.dataset.patchPage);
+    preview.querySelector('.change-scroll').focus({preventScroll:true});
+    preview.scrollIntoView({block:'nearest'});
+    return;
+  }
+  const raw = button.closest('.patch-raw');
+  try {
+    await navigator.clipboard.writeText(patch);
+    raw.querySelector('[role=status]').textContent = t('已复制补丁');
+  } catch {
+    raw.querySelector('textarea').select();
+    raw.querySelector('[role=status]').textContent = t('已选中原文，请手动复制。');
+  }
+});
+
 function capture() {
   const form = globalThis.document?.querySelector('[data-development-form]');
   if (form) for (const key of Object.keys(state.draft)) state.draft[key] = form.querySelector(`[name="${key}"]`)?.value ?? state.draft[key];
@@ -96,7 +139,14 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
         <button class="small-button" type="button" data-action="development-stop" data-id="${job.id}" ${state.busy || !running ? 'disabled' : ''}>停止</button>
         <button class="small-button" type="button" data-action="development-recover" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>核对中断状态</button>
       </div>
-      <details><summary>候选改动</summary>${renderPatchLines(detail.diff)}</details>
+      <details data-patch-for="${escape(job.id)}" data-patch-version="${escape(String(job.revision))}">
+        <summary>候选改动</summary><div class="patch-preview"></div>
+        <details class="patch-raw"><summary>补丁原文</summary>
+          <textarea readonly wrap="off" aria-label="补丁原文"></textarea>
+          <button type="button" class="small-button" data-patch-copy>复制全部</button>
+          <span role="status"></span>
+        </details>
+      </details>
       ${detail.runs.map(run => `<details><summary>${escape(run.argv.join(' '))} · ${escape(run.status)} · ${escape(String(run.exitCode ?? '—'))}</summary><pre>${escape(run.log)}</pre>${run.truncated ? `<p>${t('仅显示日志末尾，完整日志保留在本机。')}</p>` : ''}</details>`).join('')}
       ${job.review ? `<details open><summary>${t('审查记录')}</summary><p>${escape(job.review.summary)}</p></details>` : ''}
       ${job.status === 'awaiting_review' ? ui`<p>测试、执行或权限相关文件有改动，请核对完整 diff 与验证范围后确认。</p><p>${escape(job.sensitiveFiles.join(', '))}</p><button class="small-button" type="button" data-action="development-approve" data-id="${job.id}" data-head="${job.headSha}" ${state.busy ? 'disabled' : ''}>已核对此版本</button>` : ''}
