@@ -144,6 +144,62 @@ test('chat composer grows from two to four visual lines and scrolls without losi
     assert.equal((await setLines(12)).height, 88, 'home composer also caps at four lines');
     await composer.fill('');
     report.lines = { two, three, four, long }; report.widthBefore = wide;
+    // Code mode and directory size are context, never a count of edited files.
+    const change = await fetch(base + '/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ activeView: 'chat', activeMode: 'code', selectedChatId: 'density-chat' }) });
+    assert.ok(change.ok);
+    await page.reload();
+    await page.locator('.code-thread-card .thread-header').waitFor();
+    const setFiles = count => page.evaluate(async n => {
+      const { getBootstrap, render } = await import('/features/chat/context.js');
+      getBootstrap().workspace.fileCount = n;
+      render();
+    }, count);
+    await setFiles(0);
+    const tags = page.locator('.code-layout .thread-header .chip');
+    assert.deepEqual(await tags.allTextContents(), ['编程模式']);
+    await setFiles(12);
+    assert.deepEqual(await tags.allTextContents(), ['编程模式', '工作区文件 · 12']);
+    for (const width of [1024, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.waitForFunction(w => {
+        const header = document.querySelector('.code-layout .thread-header');
+        return header && header.getBoundingClientRect().right <= w && (w > 460 || getComputedStyle(header).display === 'grid');
+      }, width);
+      const bounds = await page.evaluate(() => {
+        const header = document.querySelector('.code-layout .thread-header');
+        const title = header.querySelector('h1').getBoundingClientRect();
+        const meta = header.querySelector('.thread-meta').getBoundingClientRect();
+        const controls = [...header.querySelectorAll('.chip,button'), document.querySelector('[data-action=neural-back]')];
+        return { gap: meta.top - title.bottom, overflow: header.scrollWidth - header.clientWidth,
+          sameRow: header.querySelector('button').getBoundingClientRect().top < title.bottom,
+          shapes: controls.map(n => [n.offsetHeight, getComputedStyle(n).borderRadius]) };
+      });
+      assert.ok(bounds.gap >= 11.9 && bounds.gap <= 16, JSON.stringify(bounds));
+      assert.ok(bounds.sameRow && bounds.overflow <= 1, JSON.stringify(bounds));
+      assert.deepEqual(bounds.shapes, Array(4).fill([32, '8px']));
+    }
+    // The action on a field row must match the adjacent select, not the compact tag size.
+    for (const [activeView, row] of [['agent', '.agent-page-header'], ['model', '.llm-connection-navigation']]) {
+      const result = await fetch(base + '/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ activeView, activeMode: 'chat' }) });
+      assert.ok(result.ok);
+      await page.setViewportSize({ width: 800, height: 600 });
+      await page.reload();
+      const group = page.locator(row).first();
+      await group.waitFor();
+      if (activeView === 'model') await group.locator('select').first().selectOption('api-key');
+      const action = group.locator('button').first();
+      await action.waitFor();
+      const input = group.locator('select').last();
+      const box = await input.boundingBox(), adjacent = await action.boundingBox();
+      assert.equal(box.height, 40);
+      assert.equal(adjacent.height, box.height);
+      assert.ok(Math.abs(box.y - adjacent.y) < 1, JSON.stringify({ activeView, box, adjacent }));
+      for (const control of [input, action]) {
+        assert.equal(await control.evaluate(n => getComputedStyle(n).borderRadius), '8px');
+      }
+    }
     assert.deepEqual(errors, []);
     await writeFile(join(proof, process.env.MELO_DENSITY_COMPARE === '1' ? 'comparison.json' : 'browser-results.json'), JSON.stringify(report, null, 2));
   } catch (error) {

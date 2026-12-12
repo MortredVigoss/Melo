@@ -3919,23 +3919,22 @@ function renderCodePage() {
   const project = activeProject();
   const chat = activeChat();
   const workspace = uiState.bootstrap.workspace;
+  const title = escapeHtml(chat?.title || `${project?.name || 'Melo'} code workspace`);
 
   return ui`
     <section class="page page-code">
       <div class="code-layout" data-inspector="${expanded}">
         <div class="code-main">
           <section class="surface-card code-thread-card">
-            <div class="thread-header">
+            <div class="thread-header${review ? ' has-review' : ''}">
               <div>
-                <h1 class="page-title compact">
-                  ${escapeHtml(chat?.title || `${project?.name || 'Melo'} code workspace`)}
-                </h1>
+                <h1 class="page-title compact" title="${title}">${title}</h1>
                 <div class="thread-meta">
-                  <span class="chip is-accent">CODE</span>
+                  <span class="chip is-accent">${t("编程模式")}</span>
                   ${
                     project ? ui`<span class="chip">${escapeHtml(project.name)}</span>` : ''
                   }
-                  <span class="chip">${t("文件")} · ${workspace.fileCount || 0}</span>
+                  ${workspace.fileCount > 0 ? ui`<span class="chip">${t("工作区文件")} · ${workspace.fileCount}</span>` : ''}
                 </div>
               </div>
 

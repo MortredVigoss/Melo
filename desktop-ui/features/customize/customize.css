@@ -153,7 +153,7 @@
 
 .skill-tab {
   padding: 7px 14px;
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   border: 1px solid var(--border);
   background: var(--palette-14926f741f);
   color: var(--text-muted);

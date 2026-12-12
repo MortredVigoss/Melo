@@ -1644,6 +1644,7 @@ const rows = [
 ["编辑中", "Editing", "編集中", "편집 중", "Editando"],
 ["排队运行", "Queue run", "実行をキューに追加", "실행 대기열에 추가", "Poner en cola la ejecución"],
 ["排队保存", "Queue save", "保存をキューに追加", "저장 대기열에 추가", "Poner en cola el guardado"],
+["编程模式", "Code mode", "コードモード", "코드 모드", "Modo de código"],
 ["代码模式已就绪", "Ready to work in code mode", "コードモードの準備ができました", "코드 모드 준비 완료", "Listo para trabajar en modo código"],
 ["浏览文件、运行安全的本地命令，并把成果放在对话旁边。", "Browse files, run safe local commands, and keep artifacts beside the conversation.", "ファイルを見て、安全なローカルコマンドを実行し、成果物を会話のそばに置きます。", "파일을 둘러보고 안전한 로컬 명령을 실행하며 결과물을 대화 옆에 둡니다.", "Explora archivos, ejecuta comandos locales seguros y mantén los artefactos junto a la conversación."],
 ["工作区文件", "Files", "ファイル", "파일", "Archivos"],

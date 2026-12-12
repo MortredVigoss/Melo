@@ -152,11 +152,15 @@
 
 ## 4. 最新交接
 
+### 2026-12-13 — Melo UI · 桌面控件与标题留白
+
+工作副本 codex/ui-reading-20261212，基于 bedbf460，聊天下方保留一个任务入口、明确编程模式与工作区文件数，统一标签和按钮的直边圆角与标题间距。链路与证据见工作副本 docs/ui-geometry-20261213.md 和 .tmp/ui-geometry-1213/。桌面 24 份样式及 30 类、66 组截图实测，另 6 组任务样例。已覆盖 Agent 及模型表单行、知识库与技能操作区、窄窗和重复计时。最终快速档 run-xtLRZt，2356 项 JS 全过，0 跳过，设置浏览器与 Android 通过。详见 checked/metrics.json。分支预览，集成档待合入前执行，未重试 Git PP、未推送或安装。
+
 ### 2026-12-12 — Melo UI · 阅读布局、人物与执行记录
 
 用户选定 A 统一规格、B 阅读界面、C 编程侧栏，追加四档人物、执行记录与文件改动预览，授权 Git PP 和仅 Mac 保留数据安装。产品分支 e3734e50，基准 4ce01ce6。[原审计](docs/ui-audit-20261212.md)与[执行链路、覆盖范围和证据](docs/ui-reading-20261212.md)。
 desktop-ui/features/chat 的运行记录接 executionPanel.js 与 executionDetails.js，沿用已有场景和文件片段。Ultra 三个姿态按完整图层组切换。iOS 布局已在模拟器核对，未装手机。快速档 run-jhPLtR（JS 3155 通过、0 失败、0 跳过），集成档 run-VICys0（JS 3155 通过、0 失败、0 跳过）。
-下一步核查 Git PP、Mac 原生安装及数据保留。专项日志在独立分支 .tmp/ui-reading-1212/，本机数据核对在主工作区 .tmp/ui-mac-20261212/。
+评审与发布进展　本机 master bedbf460 含修复 cc011596，0b8bea61 的 Git PP 为 C，按 §9 不自行重跑。远端 master 实查 4ce01ce6。快速 run-Otmw3V 与集成 run-zDK21H 各 3156 JS 通过、0 失败或跳过，43 组 Swift 通过。extra.log、extraqa.log 覆盖图片草稿、人物避让、长聊天、审批和万行补丁。首轮发布在安装前因浏览器通信目录不一致停下，按当前浏览器配置设置 PWTEST_SOCKETS_DIR 后重跑，5380 项单测及完整发布通过。Mac 已备份并原位安装，签名、两个入口受控启动和安装后账户/连接/密钥、33 段对话 752 条消息、6 个 Agent、1 个项目核对一致。证据见主仓 .tmp/ui-mac-20261212/{pp.log,release.log,installed.json}。iPhone 未安装。12-13 07:21 日常原生页面已就绪，五个入口与输入栏正常，启动后原数据比对一致（native-check.json、after-launch.json）。
 
 ### 2026-12-06 — Melo 星空开场已推送并覆盖 Mac 和 iPhone
 
