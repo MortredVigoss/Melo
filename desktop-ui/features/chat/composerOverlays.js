@@ -24,7 +24,7 @@ export function installComposerOverlays(doc = globalThis.document) {
   const layout = () => {
     scheduled = false;
     for (const [panel, { anchor, details }] of active) {
-      if (!panel.isConnected || !anchor.isConnected || (details && !details.open)) hide(panel);
+      if (!panel.isConnected || !anchor.isConnected || panel.parentElement.closest('details:not([open])') || (details && !details.open)) hide(panel);
       else position(panel, anchor);
     }
   };
@@ -40,24 +40,32 @@ export function installComposerOverlays(doc = globalThis.document) {
       return;
     }
     const selectors = [
+      ['.reading-menu[open] > .reading-options', panel => panel.parentElement.querySelector('summary')],
       ['.conversation-context[open] > .conversation-context-menu', panel => panel.parentElement.querySelector('summary')],
-      ['.image-task-fields', panel => panel.parentElement.querySelector('[data-action="image-task-toggle"]')],
+      ['.image-task-fields', panel => panel.closest('.composer-tools')?.querySelector('summary') || panel.parentElement.querySelector('[data-action="image-task-toggle"]')],
       ['.composer-attachment-menu', panel => panel.parentElement.querySelector('[data-action="toggle-composer-attachment-menu"]')],
       ['.tts-voice-panel', panel => panel.parentElement.querySelector('button')],
     ];
     for (const [selector, getAnchor] of selectors) for (const panel of doc.querySelectorAll(selector)) {
       const anchor = getAnchor(panel);
+      if (panel.parentElement.closest('details:not([open])')) continue;
       if (!anchor || typeof panel.showPopover !== 'function') continue;
       panel.classList.add('composer-overlay');
       panel.setAttribute('popover', 'manual');
       if (!panel.matches(':popover-open')) panel.showPopover();
-      active.set(panel, { anchor, details: panel.closest('.conversation-context') });
+      const details = panel.matches('.image-task-fields') ? null : panel.parentElement.closest('.conversation-context,.reading-menu');
+      active.set(panel, { anchor, details });
       position(panel, anchor);
       observer?.observe(panel); observer?.observe(anchor);
     }
   };
   doc.addEventListener('toggle', event => {
-    if (event.target.matches?.('.conversation-context')) sync();
+    if (event.target.matches?.('.reading-menu,.conversation-context')) {
+      if (!event.target.open) {
+        for (const child of event.target.querySelectorAll('details[open]')) child.open = false;
+      }
+      sync();
+    }
   }, true);
   doc.addEventListener('pointerdown', event => {
     if (event.target.closest?.('[data-execution-action=toggle]')) {
@@ -76,8 +84,13 @@ export function installComposerOverlays(doc = globalThis.document) {
     if (!panel.isConnected) { hide(panel); return; }
     event.preventDefault(); event.stopPropagation();
     if (details) { details.open = false; hide(panel); }
+    else if (panel.matches('.image-task-fields')) panel.parentElement.querySelector('[data-action=image-task-toggle]').click();
     else anchor.click(); // Use the existing owner to close rendered menus.
     if (anchor.isConnected) anchor.focus({ preventScroll: true });
+  }, true);
+  doc.addEventListener('click', event => {
+    const menu = event.target.closest?.('.chat-more');
+    if (menu && event.target.closest('button')) menu.open = false;
   }, true);
   win.addEventListener('resize', schedule);
   doc.addEventListener('scroll', schedule, true);

@@ -139,10 +139,29 @@ struct PageHeading: View {
     let eyebrow: String
     let title: String
     let detail: String
+    var createLabel: LocalizedStringKey? = nil
+    var createID = ""
+    var onCreate: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(eyebrow).font(MeloType.caption(weight: .semibold)).tracking(3).foregroundStyle(meloAccent)
-            Text(LocalizedStringKey(title)).font(MeloType.title(weight: .medium, design: .rounded))
+            HStack(spacing: 12) {
+                Text(LocalizedStringKey(title)).font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if let createLabel, let onCreate {
+                    Button(action: onCreate) {
+                        ViewThatFits(in: .horizontal) {
+                            Label("新建", systemImage: "plus").fixedSize()
+                            Image(systemName: "plus")
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+                        .background(meloGold.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(meloGold)
+                    }.accessibilityLabel(Text(createLabel)).accessibilityIdentifier(createID)
+                }
+            }
             Text(LocalizedStringKey(detail)).font(.subheadline).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -213,9 +232,9 @@ struct AgentsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                PageHeading(eyebrow: "AGENTS", title: "不同Agent，同样默契。", detail: "为每一种工作，选择合适的思考方式。")
-                Button { editing = AgentStarter.newAgent() } label: { Label("创建你的Agent", systemImage: "plus").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(20).background(meloAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 20)) }
-                    .accessibilityIdentifier("agents.create")
+                PageHeading(eyebrow: "AGENTS", title: "Agent", detail: "为每一种工作，选择合适的思考方式。",
+                            createLabel: "创建你的Agent", createID: "agents.create",
+                            onCreate: { editing = AgentStarter.newAgent() })
                 ForEach(AgentProfile.userFacing(store.preferences.agents)) { agent in
                     VStack(alignment: .leading, spacing: 18) {
                         HStack { AgentAvatar(agent: agent, size: 48); Spacer(); Button { editing = agent } label: { Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).padding(8) }.accessibilityLabel("查看\(agent.name)") }
@@ -289,14 +308,26 @@ struct ChatView: View {
     private var chat: Conversation? { store.chats.first { $0.id == chatID } }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Button { withAnimation(.easeInOut(duration: 0.3)) { historyVisible.toggle() } } label: { VStack(spacing: 3) { Image(systemName: "sidebar.left").font(MeloType.control(weight: .light)); Text("历史").font(MeloType.meta()) }.frame(width: 40, height: 44) }.accessibilityLabel("展开历史对话")
-                VStack(alignment: .leading, spacing: 3) { Text("WORKSPACE / CHAT").font(MeloType.eyebrow()).tracking(1.5).foregroundStyle(meloGold); Button { editedTitle = chat?.title ?? ""; renaming = true } label: { HStack(spacing: 6) { Text(chat?.title ?? CapabilityCopy.localized(InterfaceTerm.conversation.key)).font(.subheadline).lineLimit(1); Image(systemName: "pencil").font(.caption2).foregroundStyle(meloGold) } }.foregroundStyle(.primary).accessibilityLabel("重命名当前对话") }
-                Spacer()
-                Button { settings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 36, height: 38) }.accessibilityLabel("模型设置")
-            }.padding(.horizontal, 16).padding(.vertical, 9).background(meloBackground.opacity(0.3)).overlay(alignment: .bottom) { Rectangle().fill(meloGold.opacity(0.13)).frame(height: 0.5) }
+            HStack(spacing: 8) {
+                Button { withAnimation(.easeInOut(duration: 0.3)) { historyVisible.toggle() } } label: {
+                    Image(systemName: "sidebar.left").frame(width: 44, height: 44)
+                }.accessibilityLabel("展开历史对话")
+                Button { editedTitle = chat?.title ?? ""; renaming = true } label: {
+                    Text(chat?.title ?? CapabilityCopy.localized(InterfaceTerm.conversation.key))
+                        .font(.headline).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.foregroundStyle(.primary).accessibilityLabel("重命名当前对话")
+                Button { settings = true } label: {
+                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                }.accessibilityLabel("模型设置")
+            }.padding(.horizontal, 12).padding(.vertical, 4)
+                .overlay(alignment: .bottom) { Divider() }
             ConversationControls(chatID: chatID, settings: { settings = true })
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+        GeometryReader { viewport in
+            // Keep the reading surface and the figure disjoint, even while scrolling.
+            let portraitHeight = composerFocused || viewport.size.height < 272
+                ? CGFloat.zero : min(138, max(94, viewport.size.height * 0.31))
+            VStack(spacing: 0) {
         ScrollViewReader { reader in
             let dividers = TopicDividers.dividers(chatID: chatID, messages: chat?.messages ?? [])
             ScrollView {
@@ -350,8 +381,8 @@ struct ChatView: View {
                                     }
                                 }
                             }
-                        }.padding(14).padding(.leading, 10)
-                        .background(message.role == "user" ? meloGold.opacity(0.065) : meloBackground.opacity(0.3), in: RoundedRectangle(cornerRadius: 22))
+                        }.padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 10)
+                        .background(message.role == "user" ? meloGold.opacity(0.065) : Color.clear, in: RoundedRectangle(cornerRadius: 22))
                         .overlay(alignment: .leading) {
                             VStack(spacing: 6) { Circle().fill(meloGold.opacity(0.7)).frame(width: 4, height: 4); Rectangle().fill(LinearGradient(colors: [meloGold.opacity(0.3), meloGold.opacity(0.04)], startPoint: .top, endPoint: .bottom)).frame(width: 0.5) }.padding(.vertical, 20).padding(.leading, 10)
                         }.id(message.id)
@@ -400,27 +431,34 @@ struct ChatView: View {
             .onChange(of: chat?.messages.count) { _, _ in withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
             .onAppear { reader.scrollTo("bottom", anchor: .bottom) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-         .background {
+         if portraitHeight > 0 {
              let until = store.portraitReadingDeadline(for: chatID)
              let dates = scenePhase == .active ? [Date.distantPast] + [until].compactMap { $0 } : [.distantPast]
              TimelineView(.explicit(dates)) { _ in
                  ConversationPortrait(composing: composerFocused, pose: store.conversationPose(for: chatID, readingUntil: until),
                                       tier: store.portraitTier(for: chatID))
-             }
+             }.frame(height: portraitHeight)
          }
-            VStack(spacing: 8) {
-                ImageComposerBar(plan: Binding(get: { imagePlan }, set: { imagePlan = $0 }), importID: $imageImportID, chatID: chatID, onPreview: { imagePreview = $0 }).id(chatID)
-                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+            }
+        }
+            VStack(alignment: .leading, spacing: 3) {
                 voiceInputPanel
                 voiceCallPanel
-                HStack(alignment: .bottom, spacing: 8) {
                     if deviceSpeech.speechFailed { Text(deviceSpeech.speechStatus).font(.caption2).foregroundStyle(.red) }
                     if deviceSpeech.speechActive { Button { LocalDeviceServices.shared.stopSpeech() } label: { Image(systemName: "speaker.slash") }.accessibilityLabel("停止朗读") }
-                    AtomicButton(busy: store.isSending(chatID)) { executionRunID = nil; showExecution = true }.disabled(needsUser)
                     TextField(store.isSending(chatID) ? "输入补充要求" : "给\(store.agent(for: chatID).name)发消息", text: Binding(get: { draft }, set: { value in
                         if value != draft && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { store.beganPortraitInput(chatID) }
                         draft = value
-                    }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(2...4).padding(.horizontal, 10).padding(.vertical, 8).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+                    }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(1...4).padding(.horizontal, 10).padding(.vertical, 7)
+                ImageComposerBar(plan: Binding(get: { imagePlan }, set: { imagePlan = $0 }),
+                                 importID: $imageImportID, chatID: chatID,
+                                 onPreview: { imagePreview = $0 }, languageOptions: {
+                        Picker("语音识别语言", selection: $voiceLanguage) {
+                            Text("中文").tag("zh-CN"); Text("English").tag("en-US"); Text("系统语言").tag("system")
+                        }
+                        .disabled(voiceInput.state.active)
+                    }, actions: {
+                    AtomicButton(busy: store.isSending(chatID)) { executionRunID = nil; showExecution = true }.disabled(needsUser)
                     Button {
                         composerFocused = false
                         if voiceCall.active { voiceCall.end(clearTranscript: true) }
@@ -432,7 +470,7 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: voiceCall.active ? "phone.down.fill" : "waveform")
                             .font(MeloType.control()).foregroundStyle(voiceCall.active ? meloGold : meloAccent)
-                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: Circle())
+                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
                     }.accessibilityIdentifier("chat.voiceCall")
                      .accessibilityLabel(voiceCall.active ? InterfaceCopy.localized("挂断语音通话") : InterfaceCopy.localized("开始语音通话"))
                     Button {
@@ -448,25 +486,26 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: voiceInput.state.recording ? "stop.fill" : "mic.fill")
                             .font(MeloType.control()).foregroundStyle(voiceInput.state.active ? meloGold : meloAccent)
-                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: Circle())
+                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
                     }.disabled(voiceInput.state.status == "stopping" || voiceCall.active)
                      .accessibilityLabel(voiceInput.state.active ? "停止语音输入" : "语音输入，转为文字后确认发送")
-                    Button { let text = draft; if store.isSending(chatID) { store.supplement(text, chatID: chatID); draft = ""; return }; store.send(text, chatID: chatID, imageTask: imagePlan); if store.isSending(chatID) { composerFocused = false; draft = ""; imagePlan = ImageTaskPlan(model: imagePlan.model, size: imagePlan.size, quality: imagePlan.quality, connectionID: imagePlan.connectionID) } } label: { Image(systemName: store.isSending(chatID) ? "text.badge.plus" : "arrow.up").font(.headline).frame(width: 44, height: 44).background(meloAccent, in: Circle()).foregroundStyle(.black) }.disabled(chat == nil || imageImportID != nil || voiceInput.state.active || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (store.isSending(chatID) || ((imagePlan.references.isEmpty || imagePlan.makesImage) && store.pendingVideos[chatID] == nil))) || !store.storageReady).accessibilityLabel(store.isSending(chatID) ? "补充到正在进行的回复" : "发送消息")
+                    Button { let text = draft; if store.isSending(chatID) { store.supplement(text, chatID: chatID); draft = ""; return }; store.send(text, chatID: chatID, imageTask: imagePlan); if store.isSending(chatID) { composerFocused = false; draft = ""; imagePlan = ImageTaskPlan(model: imagePlan.model, size: imagePlan.size, quality: imagePlan.quality, connectionID: imagePlan.connectionID) } } label: { Image(systemName: store.isSending(chatID) ? "text.badge.plus" : "arrow.up").font(.headline).frame(width: 44, height: 44).background(meloAccent, in: RoundedRectangle(cornerRadius: 13)).foregroundStyle(.black) }.disabled(chat == nil || imageImportID != nil || voiceInput.state.active || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (store.isSending(chatID) || ((imagePlan.references.isEmpty || imagePlan.makesImage) && store.pendingVideos[chatID] == nil))) || !store.storageReady).accessibilityLabel(store.isSending(chatID) ? "补充到正在进行的回复" : "发送消息")
+                    })
+                    .id(chatID)
+                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+            }
+            .padding(9)
+            .background(MeloTheme.inset, in: RoundedRectangle(cornerRadius: 21))
+            .overlay { RoundedRectangle(cornerRadius: 21).stroke(meloGold.opacity(0.22), lineWidth: 0.8) }
+            .padding(.horizontal, 12)
+            HStack(spacing: 8) {
+                Text("回复可能有误，请核实重要信息").font(.caption2).foregroundStyle(.secondary)
+                if composerFocused {
+                    Spacer(minLength: 0)
+                    Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { composerFocused = false }
+                        .labelStyle(.iconOnly).frame(width: 44, height: 44).accessibilityIdentifier("chat.dismissKeyboard")
                 }
-                HStack {
-                    if composerFocused {
-                        Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { composerFocused = false }
-                            .font(.caption).frame(minHeight: 32).accessibilityIdentifier("chat.dismissKeyboard")
-                    }
-                    Menu {
-                        Picker("语音识别语言", selection: $voiceLanguage) {
-                            Text("中文").tag("zh-CN"); Text("English").tag("en-US"); Text("系统语言").tag("system")
-                        }
-                    } label: { Text(voiceLanguage == "zh-CN" ? "听写 · 中文" : voiceLanguage == "en-US" ? "听写 · English" : "听写 · 系统语言").font(.caption2) }.disabled(voiceInput.state.active)
-                    Spacer()
-                    Text("回复可能有误，请核实重要信息").font(MeloType.meta()).foregroundStyle(.tertiary)
-                }
-            }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 6).background(meloBackground.opacity(0.65))
+            }.padding(.horizontal, 18).padding(.vertical, composerFocused ? 0 : 5)
         }
         .onAppear { store.selectedConversationID = chatID; store.preparePortraitTier(chatID) }
         .onDisappear { voiceInput.cancel(); voiceCall.end(); store.flushDrafts() }

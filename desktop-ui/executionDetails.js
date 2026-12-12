@@ -44,10 +44,91 @@ export function renderReasoningRecords(scene, statusNames) {
   stages.push(...(scene?.operations || []).filter(op => op.module === 'compute'));
   return ui`<div class="execution-reasoning-records" aria-label="公开推理摘要记录">${stages.map(stage => ui`<button data-execution-action="inspect" data-operation="${escapeHtml(stage.id)}"><b>${escapeHtml(stage.expression || runtimeStageName(stage, currentLanguage()))} · ${escapeHtml(statusNames[stage.status] || stage.status)}</b><p>${escapeHtml(stage.result || runtimeStageOutput(stage) || t("等待返回"))}</p><small>${escapeHtml(executionApiLine(stage))} · 展开详情</small></button>`).join('')}</div>`;
 }
+
+// Work only with the redacted operation receipt. No second read of the working
+// tree: a later modification must not rewrite an earlier run's preview.
+// A final newline terminates a line and must not count as an extra addition.
+const asLines = text => text.match(/[^\n]*\n|[^\n]+$/g) || [];
+function changedLines(before, after) {
+  const a = asLines(before), b = asLines(after);
+  let head = 0, endA = a.length, endB = b.length;
+  while (head < endA && head < endB && a[head] === b[head]) head++;
+  while (endA > head && endB > head && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+  const m = endA - head, n = endB - head;
+  const entries = [];
+  let removed = 0, added = 0;
+  // Bound the table even on thousands of newlines in a short receipt.
+  const coarse = m * n > 250000;
+  const table = coarse ? null : new Uint16Array((m + 1) * (n + 1));
+  const at = (i, j) => i * (n + 1) + j;
+  if (table) for (let i = m - 1; i >= 0; --i) for (let j = n - 1; j >= 0; --j) {
+    table[at(i,j)] = a[head+i] === b[head+j] ? table[at(i+1,j+1)] + 1
+      : Math.max(table[at(i+1,j)], table[at(i,j+1)]);
+  }
+  const row = (mark, left, right, line) => entries.push({mark, left, right, line});
+  for (let i = Math.max(0, head - 2); i < head; i++) row(' ',i+1,i+1,a[i]);
+  let i = 0, j = 0;
+  while (i < m || j < n) {
+    if (!coarse && i < m && j < n && a[head+i] === b[head+j]) {
+      row(' ',head+i+1,head+j+1,a[head+i]); i++; j++;
+    } else if (i < m && (coarse || j === n || table[at(i+1,j)] >= table[at(i,j+1)])) {
+      row('-',head+i+1,'',a[head+i++]); removed++;
+    } else {
+      row('+','',head+j+1,b[head+j++]); added++;
+    }
+  }
+  for (let k = 0; k < 2 && endA+k < a.length; k++) row(' ',endA+k+1,endB+k+1,a[endA+k]);
+  return { entries, added, removed, coarse };
+}
+
+function diffRow(mark, left, right, line) {
+  const kind = mark === '+' ? 'is-add' : mark === '-' ? 'is-remove' : 'is-context';
+  return '<span class="change-line ' + kind + '"><i>' + left + '</i><i>' + right +
+    '</i><b>' + mark + '</b><code>' + escapeHtml(line.replace(/\r?\n$/, '')) + '</code></span>';
+}
+
+export function renderCodeChange(change) {
+  if (!change) return '';
+  const before = String(change.before ?? ''), after = String(change.after ?? '');
+  const fragment = change.kind === 'replacement';
+  const kind = fragment ? t('实际替换片段') : change.kind === 'created' ? t('新建文件') : t('文件覆盖');
+  const note = change.truncated ? t('长内容已截断') : '';
+  const { entries, added, removed, coarse } = changedLines(before, after);
+  const caption = [kind, fragment ? t('片段行号') : '', note, coarse ? t('大段替换') : ''].filter(Boolean).join(' · ');
+  const rows = entries.length > 400 ? [...entries.slice(0,200), null, ...entries.slice(-200)] : entries;
+  const preview = added || removed
+    ? rows.map(row => row ? diffRow(row.mark,row.left,row.right,row.line) :
+      diffRow(' ','','',t('长内容已截断'))).join('')
+    : '<span class="no-diff">' + escapeHtml(t('可见片段无差异')) + '</span>';
+  return '<section class="code-change"><div class="change-caption"><span>' + escapeHtml(caption) +
+    '</span><span class="is-add">+' + added + '</span><span class="is-remove">−' + removed +
+    '</span></div><div class="change-scroll" tabindex="0"><div class="change-lines">' + preview +
+    '</div></div></section>';
+}
+
+export function renderPatchLines(patch) {
+  return '<div class="change-scroll" tabindex="0"><div class="change-lines">' +
+    String(patch || '—').split('\n').map(line => {
+      const content = /^[+-]/.test(line) && !/^(---|\+\+\+) /.test(line);
+      return diffRow(content ? line[0] : ' ', '', '', content ? line.slice(1) : line);
+    }).join('') + '</div></div>';
+}
+
+// Lazy per-file panels use the operation ID, never a path or an array index.
+export function renderChangeList(scene) {
+  const edits = (scene?.operations || []).filter(op =>
+    op.change && ['completed','succeeded','done'].includes(op.status));
+  return edits.map(op => '<details class="file-record" data-change-run="' + escapeHtml(scene.runId) +
+    '" data-change-id="' + escapeHtml(op.id) + '"><summary><span>' +
+    escapeHtml(t(op.change.kind === 'created' ? '新建文件' : '已修改')) + '</span><b>' +
+    escapeHtml(op.change.path) + '</b></summary><div class="change-host"></div></details>').join('');
+}
+
+
 export function renderExecutionDetail(op, status) {
   // v1 portable scenes carry the handoff in output, preserving old readers.
   if(!op.handoff&&typeof op.output==='string')try{const h=JSON.parse(op.output);if(h&&typeof h.subtask==='string'&&typeof h.conclusion==='string'&&Array.isArray(h.evidence)&&Array.isArray(h.changedFiles)&&Array.isArray(h.unfinished))op={...op,handoff:h};}catch{}
-  const change = op.change;
+  const change = op.change && !['failed','cancelled','interrupted','waiting','running','queued'].includes(op.status) ? op.change : null;
   const summary = op.channel === 'reasoning-summary';
   const output = ui`<pre class="execution-detail-output">${escapeHtml(runtimeStageOutput(op) || t("尚未返回输出"))}</pre>`;
   return ui`<button data-execution-action="close-inspector">关闭详情</button><strong>${escapeHtml(runtimeStageName(op))} · ${escapeHtml(status)}</strong>
@@ -56,7 +137,7 @@ export function renderExecutionDetail(op, status) {
     ${renderApi(op)}
     ${op.verification ? ui`<p>${escapeHtml(op.verification)} · ${op.exitCode == null ? t("尚无正常退出码") : `退出码 ${op.exitCode}`}；请结合实际输出核对检查范围。</p>` : ''}
     <pre>${escapeHtml(op.command || op.input || '')}</pre>
-    ${change ? ui`<p>${escapeHtml(change.path)} · ${change.kind === 'replacement' ? t("实际替换片段") : change.kind === 'created' ? t("新建文件") : t("文件覆盖")}${change.truncated ? ' · '+t('长内容已截断') : ''}</p><div class="execution-diff"><section><b>修改前</b><pre>${escapeHtml(change.before || t("（空）"))}</pre></section><section><b>修改后</b><pre>${escapeHtml(change.after || t("（空）"))}</pre></section></div>` : ''}
+    ${change ? ui`<p>${escapeHtml(change.path)}</p>${renderCodeChange(change)}` : ''}
     ${summary ? '' : output}`;
 }
 

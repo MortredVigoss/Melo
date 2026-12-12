@@ -15,6 +15,8 @@ test('desktop controls remain reachable through short windows, long content, ove
   await mkdir(proof, { recursive:true }); await mkdir(join(home, 'desktop'));
   const run = createExecutionRecorder({home, chatId:'layout-chat', runId:'layout-run'}, '核对布局与长记录');
   for (let i=0;i<24;i++) run.event({kind:'operation',id:`step-${i}`,module:'search',name:'fetch_url',status:'completed',input:`https://fixture.invalid/${i}`,resultSummary:`第 ${i+1} 份记录：${'可滚动的长记录。'.repeat(60)}`});
+  run.event({kind:'operation',id:'edit-1',module:'tools',name:'file_edit',status:'completed',
+    change:{path:'src/example.js',kind:'replacement',before:'const a = "<old>";',after:'const a = "<new>";'}});
   await run.finish('completed', {id:'layout-answer'});
   await writeFile(join(home, 'desktop/state.json'), JSON.stringify({
     chats:[{id:'layout-chat', source:'desktop', agentId:'main', title:'布局验收 · '+ '较长的聊天标题'.repeat(12), messages:[
@@ -76,7 +78,7 @@ test('desktop controls remain reachable through short windows, long content, ove
   for(const [width,height] of [[1440,900],[1280,800],[900,600],[800,500],[1024,640]]) {
     await page.setViewportSize({width,height});
     await page.waitForFunction(([w,h])=>{const shell=document.querySelector('.neural-shell'),dashboard=document.querySelector('.neural-dashboard');return shell.clientWidth===w&&shell.clientHeight===h&&Math.abs(dashboard.getBoundingClientRect().right-(w-16))<2;},[width,height]);
-    for(const [selector,label] of [['[data-action=toggle-model-picker]','模型'],['.atomic-button','任务空间'],['[data-action=toggle-voice-call]','通话'],['[data-action=toggle-voice-input]','听写'],['[data-form=composer] button[type=submit]','发送'],['.conversation-context:last-of-type > summary','项目与知识']]) await visibleHit(page.locator(selector),`${width}×${height} ${label}`);
+    for(const [selector,label] of [['[data-action=toggle-model-picker]','模型'],['.atomic-button','任务空间'],['[data-action=toggle-voice-call]','通话'],['[data-action=toggle-voice-input]','听写'],['[data-form=composer] button[type=submit]','发送'],['.composer-tools > summary','工具']]) await visibleHit(page.locator(selector),`${width}×${height} ${label}`);
     assert.equal(await page.locator('#composer').inputValue(),draft);
     const reading=await page.locator('.thread-scroll-region').evaluate(el=>({width:el.clientWidth,scrollWidth:el.scrollWidth,height:el.clientHeight}));
     assert.ok(reading.height>=60,`reading space ${width}×${height}: ${JSON.stringify(reading)}`);
@@ -97,6 +99,8 @@ test('desktop controls remain reachable through short windows, long content, ove
   await visibleHit(page.locator('.agent-selector-row').first(),'Agent option');
   await page.keyboard.press('Escape');
   await page.locator('.agent-selector-dropdown').waitFor({state:'hidden'});
+  await page.locator('.composer-tools > summary').click();
+  await visibleHit(page.locator('.conversation-context:last-of-type > summary'),'项目与知识');
   const context=page.locator('.conversation-context').last();
   await context.locator('summary').click();
   const menu=context.locator('.conversation-context-menu');
@@ -107,6 +111,7 @@ test('desktop controls remain reachable through short windows, long content, ove
   await page.keyboard.press('Escape');
   assert.equal(await context.getAttribute('open'),null);
   assert.equal(await page.locator('#composer').inputValue(),draft);
+  if (!await page.locator('.composer-tools[open]').count()) await page.locator('.composer-tools > summary').click();
   await page.locator('[data-action=image-task-toggle]').click();
   await visibleHit(page.locator('.image-task-fields input[type=number]'),'image options');
   await page.locator('.image-task-fields input[type=number]').fill('2');
@@ -135,12 +140,19 @@ test('desktop controls remain reachable through short windows, long content, ove
   await method.selectOption('codex');await page.locator('[data-connection-method=codex]').waitFor();
   assert.equal(await page.locator('.neural-dashboard').evaluate(el=>el.scrollLeft),0,'focus never shifts the entire surface sideways');
   await page.screenshot({path:join(proof,'after-settings.png')});
-  await openChat();await page.locator('.atomic-button').click();
+  await openChat();
+  const file=page.locator('.message.assistant .file-record');
+  await file.locator('summary').click();
+  await visibleHit(file.locator('.change-line.is-add code'),'saved addition');
+  assert.equal(await file.locator('.change-line.is-remove code').textContent(),'const a = "<old>";');
+  assert.equal(await file.locator('.change-line.is-add code').textContent(),'const a = "<new>";');
+  await file.locator('summary').click();
+  await page.locator('.atomic-button').click();
   const room=page.locator('#execution-war-room');await room.locator('.war-portrait canvas').waitFor();
   await visibleHit(room.locator('[data-war-close]'),'task close');
   await room.locator('.war-status [data-war-trace=calls]').click();
   await visibleHit(room.locator('[data-war-back]'),'task detail back');
-  await visibleHit(room.locator('.war-trace button').last(),'last of 24 tool records');
+  await visibleHit(room.locator('.war-trace button').last(),'last tool record');
   await room.locator('[data-war-back]').click();
   await visibleHit(room.locator('[data-war-region=search]'),'search records');
   await room.locator('[data-war-region=search]').click();

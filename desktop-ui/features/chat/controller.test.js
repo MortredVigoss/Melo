@@ -175,9 +175,9 @@ test('the chat feature takes a narrow context (no uiState) and starts from its o
 test('registry: chat actions and the composer form are registered once; cross-page navigation stays in app.js', async () => {
   const h = harness();
   assert.deepEqual(Object.keys(h.feature.actions).sort(), [
-    'add-link-attachment', 'cancel-voice-input', 'configure-voice-call', 'delete-active-chat', 'interrupt-voice-call', 'jump-to-topic', 'mute-voice-call', 'pick-composer-attachment', 'pick-slash-skill',
+    'add-link-attachment', 'cancel-voice-input', 'close-code-inspector', 'configure-voice-call', 'delete-active-chat', 'interrupt-voice-call', 'jump-to-topic', 'mute-voice-call', 'pick-composer-attachment', 'pick-slash-skill',
     'remove-composer-attachment', 'restart-interrupted-send', 'run-chat-team', 'save-video-knowledge', 'scroll-thread-to-bottom',
-    'select-chat-agent', 'speak-message', 'stop-chat-command', 'stop-send', 'thread-load-earlier', 'toggle-agent-selector', 'toggle-composer-attachment-menu',
+    'select-chat-agent', 'speak-message', 'stop-chat-command', 'stop-send', 'thread-load-earlier', 'toggle-agent-selector', 'toggle-code-inspector', 'toggle-composer-attachment-menu',
     'toggle-voice-call', 'toggle-voice-input',
   ]);
   assert.deepEqual(Object.keys(h.feature.forms), ['composer']);

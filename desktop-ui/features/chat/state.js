@@ -11,6 +11,7 @@ function createChatState() {
   return {
     // The running reply: one at a time across all chats.
     sending: false,
+    inspectorOpen: false,
     sendAbortController: null,
     activeTurn: null,
     portraitPoses: Object.create(null),

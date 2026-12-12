@@ -1090,12 +1090,12 @@ function searchBucketsForRender() {
     return [
       {
         id: 'suggestions',
-        title: 'Suggested functions',
+        title: t('推荐功能'),
         items: results.features || results.suggestions || [],
       },
       {
         id: 'recent-prompts',
-        title: 'Prompt history',
+        title: t('历史提示词'),
         items: results.promptHistory || [],
       },
       {
@@ -1110,12 +1110,12 @@ function searchBucketsForRender() {
       },
       {
         id: 'recent-chats',
-        title: 'Recent chats',
+        title: t('最近对话'),
         items: results.chatThreads || [],
       },
       {
         id: 'recent-projects',
-        title: 'Projects',
+        title: t('项目'),
         items: results.projects || [],
       },
     ].filter(bucket => bucket.items.length);
@@ -1123,13 +1123,13 @@ function searchBucketsForRender() {
 
   return [
     { id: 'features', title: 'Functions', items: results.features || [] },
-    { id: 'prompt-history', title: 'Prompt history', items: results.promptHistory || [] },
+    { id: 'prompt-history', title: t('历史提示词'), items: results.promptHistory || [] },
     { id: 'skills', title: t('技能'), items: results.skills || [] },
     { id: 'connectors', title: t('连接器'), items: results.connectors || [] },
     { id: 'chat-threads', title: 'Chats', items: results.chatThreads || [] },
     { id: 'chat-hits', title: 'Messages', items: results.chatHits || [] },
     { id: 'memory-items', title: 'Memory', items: results.memoryItems || [] },
-    { id: 'projects', title: 'Projects', items: results.projects || [] },
+    { id: 'projects', title: t('项目'), items: results.projects || [] },
     { id: 'artifacts', title: 'Artifacts', items: results.artifacts || [] },
     { id: 'files', title: 'Workspace files', items: mergedSearchFileItems() },
   ].filter(bucket => bucket.items.length);
@@ -3026,45 +3026,45 @@ function paletteCommands() {
   return [
     {
       id: 'palette-new-chat',
-      title: 'New chat',
-      subtitle: 'Start a fresh local conversation',
+      title: t('新对话'),
+      subtitle: t('开始新对话'),
       keywords: 'new chat conversation',
       action: 'new-chat',
     },
     {
       id: 'palette-open-projects',
-      title: 'Open Projects',
-      subtitle: 'Go to the project workspace',
+      title: t('项目'),
+      subtitle: t('打开项目工作区'),
       keywords: 'projects view',
       action: 'open-view',
       payload: { view: 'projects' },
     },
     {
       id: 'palette-open-search',
-      title: 'Open Search',
-      subtitle: 'Search chats, memory, projects, artifacts, and files',
+      title: t('搜索'),
+      subtitle: t('搜索对话、记忆、项目、知识与文件'),
       keywords: 'search view',
       action: 'open-view',
       payload: { view: 'search' },
     },
     {
       id: 'palette-open-runtime',
-      title: 'Open Advanced / MCP Runtime',
-      subtitle: 'Inspect MCP servers, plugins, tools, resources, and prompts',
+      title: t('工具与任务'),
+      subtitle: t('查看 MCP、插件、工具和资源'),
       keywords: 'advanced runtime mcp browser tools resources prompts plugins',
       action: 'open-runtime',
     },
     {
       id: 'palette-open-agents',
-      title: 'Open Agent',
+      title: t('Agent'),
       subtitle: t('设置 Agent 的人设、能力与消息渠道'),
       keywords: 'agent agents persona capabilities channels',
       action: 'open-agents',
     },
     {
       id: 'palette-mode-chat',
-      title: 'Switch to Chat mode',
-      subtitle: 'General collaboration and discussion',
+      title: t('对话'),
+      subtitle: t('切换到对话模式'),
       keywords: 'mode chat',
       action: 'switch-mode',
       payload: { mode: 'chat' },
@@ -3909,14 +3909,17 @@ function renderProjectArtifactShelf() {
   `;
 }
 
+// Presentation only. Keep the current editor, file selection and task mounted.
 function renderCodePage() {
+  const expanded = chatFeature.inspectorOpen();
+  const alert = approvalQueue().some(item => item.status === 'pending');
   const project = activeProject();
   const chat = activeChat();
   const workspace = uiState.bootstrap.workspace;
 
   return ui`
     <section class="page page-code">
-      <div class="code-layout">
+      <div class="code-layout" data-inspector="${expanded}">
         <div class="code-main">
           <section class="surface-card code-thread-card">
             <div class="thread-header">
@@ -3929,20 +3932,19 @@ function renderCodePage() {
                   ${
                     project ? ui`<span class="chip">${escapeHtml(project.name)}</span>` : ''
                   }
-                  <span class="chip">${workspace.fileCount || 0} files indexed</span>
+                  <span class="chip">${t("文件")} · ${workspace.fileCount || 0}</span>
                 </div>
               </div>
 
               <div class="inline-actions">
-                <button class="small-button" data-action="open-view" data-view="projects">
-                  Project
-                </button>
-                <button class="small-button" data-action="open-view" data-view="customize">
-                  Connectors
+                <button type="button" class="small-button" data-action="toggle-code-inspector"
+                    aria-expanded="${expanded}" aria-controls="code-inspector">
+                  ${alert ? t('审批') + ' · ' : ''}${t('工作区')} <span aria-hidden="true">◫</span>
                 </button>
               </div>
             </div>
 
+            <div class="code-reading">
             ${
               chat && chat.messages.length
                 ? chatFeature.renderMessageList(chat)
@@ -3964,16 +3966,22 @@ function renderCodePage() {
             }
 
             ${chatFeature.renderThreadArtifactStrip(uiState.bootstrap.activeChatArtifacts || [])}
+            </div>
             ${chatFeature.renderComposer({ inline: true })}
           </section>
         </div>
 
-        <div class="code-sidebar">
+        <div class="code-sidebar" id="code-inspector" ${expanded ? '' : 'hidden'}>
+          <div class="inline-actions">
+            <button class="small-button" data-action="open-view" data-view="projects">项目</button>
+            <button class="small-button" data-action="open-view" data-view="customize">连接器</button>
+            <button type="button" class="small-button" data-action="close-code-inspector" aria-label="关闭">×</button>
+          </div>
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Project context</div>
-                <h2 class="pane-title">${escapeHtml(project?.name || 'No active project')}</h2>
+                <div class="eyebrow">项目</div>
+                <h2 class="pane-title">${escapeHtml(project?.name || t('未选择项目'))}</h2>
               </div>
             </div>
 
@@ -3987,7 +3995,7 @@ function renderCodePage() {
                     <span class="chip">${project.artifactCount} artifacts</span>
                   </div>
                   <div class="subsection">
-                    <div class="meta-block-label">Instructions</div>
+                    <div class="meta-block-label">项目指令</div>
                     <div class="detail-copy">${escapeHtml(project.instructions)}</div>
                   </div>
                 `
@@ -3998,7 +4006,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Workspace</div>
+                <div class="eyebrow">工作区</div>
                 <h2 class="pane-title">工作区文件</h2>
               </div>
               <span class="chip">${workspace.fileCount || 0}</span>
@@ -4009,7 +4017,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Context</div>
+                <div class="eyebrow">上下文</div>
                 <h2 class="pane-title">选中的文件</h2>
               </div>
             </div>
@@ -4033,7 +4041,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Reusable outputs</div>
+                <div class="eyebrow">成果库</div>
                 <h2 class="pane-title">项目成果</h2>
               </div>
               <button class="small-button" data-action="open-view" data-view="artifacts">
@@ -4064,7 +4072,7 @@ function renderChatsPage() {
           id="chat-search"
           type="search"
           value="${escapeHtml(uiState.chatSearch)}"
-          placeholder="Search chats..."
+          placeholder="搜索对话"
         />
 
         <div class="chat-list">
@@ -4297,14 +4305,14 @@ function renderArtifactsPage() {
                           data-action="start-edit-artifact"
                           data-artifact-id="${active.id}"
                         >
-                          Edit
+                          编辑
                         </button>
                         <button
                           class="small-button is-danger"
                           data-action="delete-artifact"
                           data-artifact-id="${active.id}"
                         >
-                          Delete
+                          删除
                         </button>
                         ${
                           uiState.bootstrap.workspace?.selectedFilePath
@@ -4401,7 +4409,7 @@ function renderCommandPalette() {
             class="palette-input"
             type="text"
             value="${escapeHtml(uiState.commandPalette.query)}"
-            placeholder="Search actions, files, projects, approvals, and worker lanes..."
+            placeholder="搜索操作、文件、项目与审批"
           />
         </div>
         <div class="palette-list">

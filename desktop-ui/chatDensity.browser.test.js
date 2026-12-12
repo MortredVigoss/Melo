@@ -73,8 +73,8 @@ test('chat composer grows from two to four visual lines and scrolls without losi
     await page.keyboard.press('Escape');
     await page.locator('#command-palette-input').waitFor({ state: 'hidden' });
     const roleBounds = await page.locator('.composer-conversation-choice').boundingBox();
-    const optionsBounds = await page.locator('.image-task-options > button').boundingBox();
-    assert.ok(Math.abs(roleBounds.y - optionsBounds.y) < 2, 'image options share the role row instead of covering the textarea');
+    const optionsBounds = await page.locator('.composer-tools > summary').boundingBox();
+    assert.ok(Math.abs(roleBounds.y - optionsBounds.y) < 2, 'the image options launcher shares the role row instead of covering the textarea');
     await page.screenshot({ path: join(proof, 'desktop-after.png') });
     const setLines = async count => { await composer.fill(Array.from({ length: count }, (_, i) => `第 ${i + 1} 行`).join('\n')); return metrics(); };
     const two = await setLines(2), three = await setLines(3), four = await setLines(4), long = await setLines(12);
@@ -118,12 +118,17 @@ test('chat composer grows from two to four visual lines and scrolls without losi
     await page.screenshot({ path: join(proof, 'narrow-four-lines.png') });
     // The compact image options open as a popover, keeping the reply area stable.
     const heightBeforeOptions = (await metrics()).readingHeight;
-    await page.locator('.image-task-options > button').click();
+    await page.locator('.composer-tools > summary').click();
+    const option = page.locator('.image-task-options > button');
+    assert.ok(await option.isVisible());
+    await option.click();
     await page.locator('.image-task-fields').waitFor();
     assert.equal((await metrics()).readingHeight, heightBeforeOptions);
     const imageOptions = await page.locator('.image-task-fields').boundingBox();
     assert.ok(imageOptions.x >= 0 && imageOptions.x + imageOptions.width <= 390);
-    await page.locator('.image-task-options > button').click();
+    await page.keyboard.press('Escape');
+    await page.locator('.image-task-fields').waitFor({state:'hidden'});
+    await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1200, height: 850 });
     await setLines(3);
     // Layout A: the composer's task-space button opens the full-screen war room over the chat.

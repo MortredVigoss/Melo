@@ -1,3 +1,4 @@
+import { renderPatchLines } from '../../executionDetails.js';
 import { t, ui } from '../../i18n.js';
 
 const state = { jobs: [], detail: null, loaded: false, loading: false, busy: false, error: '', draft: { nextGoal: '', repetitions: '1', totalTokens: '200000', minutes: '90', metric: 'tokens', acceptance: '', nativeMode: 'off', nativeApp: '', requiredControl: '', repository: '', goal: '', agentId: '', reviewerId: '', commands: '[["npm","test"]]', image: 'melo-development:local' } };
@@ -95,7 +96,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
         <button class="small-button" type="button" data-action="development-stop" data-id="${job.id}" ${state.busy || !running ? 'disabled' : ''}>停止</button>
         <button class="small-button" type="button" data-action="development-recover" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>核对中断状态</button>
       </div>
-      <details><summary>候选改动</summary><pre>${escape(detail.diff || '—')}</pre></details>
+      <details><summary>候选改动</summary>${renderPatchLines(detail.diff)}</details>
       ${detail.runs.map(run => `<details><summary>${escape(run.argv.join(' '))} · ${escape(run.status)} · ${escape(String(run.exitCode ?? '—'))}</summary><pre>${escape(run.log)}</pre>${run.truncated ? `<p>${t('仅显示日志末尾，完整日志保留在本机。')}</p>` : ''}</details>`).join('')}
       ${job.review ? `<details open><summary>${t('审查记录')}</summary><p>${escape(job.review.summary)}</p></details>` : ''}
       ${job.status === 'awaiting_review' ? ui`<p>测试、执行或权限相关文件有改动，请核对完整 diff 与验证范围后确认。</p><p>${escape(job.sensitiveFiles.join(', '))}</p><button class="small-button" type="button" data-action="development-approve" data-id="${job.id}" data-head="${job.headSha}" ${state.busy ? 'disabled' : ''}>已核对此版本</button>` : ''}

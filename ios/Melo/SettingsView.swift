@@ -31,7 +31,7 @@ struct SettingsContent: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("系统设置")
-                    .font(.largeTitle.weight(.semibold))
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(MeloTheme.text)
                     .accessibilityAddTraits(.isHeader)
                 Button { connections = true } label: {

@@ -4,6 +4,7 @@
 // listener entry points called at their original positions, the render()
 // hooks, the few questions app.js asks about the chat (isSending,
 // composerText, …) and the renderers.
+import { chatState } from './state.js';
 import { syncConversationPortrait } from './conversationPortrait.js';
 import {
   installChatController,
@@ -62,6 +63,7 @@ export function installChatFeature(context) {
   const overlays = installComposerOverlays();
   return {
     actions: chatActions,
+    inspectorOpen: () => chatState.inspectorOpen,
     forms: chatForms,
     // 'click', before the action dispatch: outside clicks close the attachment
     // menu (true when it closed it) and the Agent picker; the chat files

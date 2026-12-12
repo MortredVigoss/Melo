@@ -43,11 +43,12 @@ export function syncConversationPortrait(nextPose) {
     else readingTimer = setTimeout(syncConversationPortrait, Math.min(remaining, 2_147_483_647));
   }
   const { tier, pose } = figure.dataset;
+  // Ultra uses three fixed pairs of locally bundled images. Never write a new
+  // src to one half while the other half still represents a different pose.
+  if (tier === 'max') return;
   const plate = figure.querySelector('.conversation-tier-still');
-  const rim = figure.querySelector('.conversation-pose-rim');
   const base = '/opening/pose-' + tier + '-' + (pose || 'idle');
   if (plate && (tier !== 'medium' || pose)) {
     if (plate.getAttribute('src') !== base + '.webp') plate.src = base + '.webp';
   }
-  if (rim && rim.getAttribute('src') !== base + '-rim.webp') rim.src = base + '-rim.webp';
 }

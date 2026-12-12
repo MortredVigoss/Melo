@@ -427,3 +427,226 @@ body :is(.conversation-context-menu,.language-menu) {
   #app .local-settings-tabs button { padding-inline: 9px; }
   .local-profile-summary { gap: 12px; }
 }
+
+/* Reading surfaces: spacing follows the actual dashboard, including collapsed rails. */
+#app .neural-dashboard {
+  --reading-inset: clamp(16px, 2.6cqi, 24px);
+  --reading-size: 36px;
+}
+#app .neural-dashboard :is(.page,.local-settings) {padding:var(--reading-inset);}
+#app .neural-dashboard :is(.page,.local-settings) h1.page-title {
+  font:600 22px/30px var(--body-font);letter-spacing:-.02em;text-align:left;margin:0;
+}
+#app .neural-dashboard h2.pane-title {font-size:16px;line-height:24px}
+#app .neural-dashboard .inline-actions {align-items:center;gap:8px;flex-wrap:wrap}
+#app .neural-dashboard :is(.small-button,.settings-edit-button,.settings-save-button,.local-settings-title button) {
+  font-size:13px;min-height:32px;border-radius:8px;padding:5px 12px;line-height:20px;
+}
+#app .neural-dashboard :is(.input,.config-input,.config-select):not(textarea):not([type=checkbox]):not([type=radio]):not([type=file]) {
+  min-height:40px;padding-block:7px;border-radius:10px;font-size:14px;
+}
+#app .page-grid:has(.chat-list) {grid-template-columns:minmax(0,1fr)}
+#app :is(.chat-list,.chat-row,.chat-row__body) {min-width:0}
+#app .chat-row__meta {flex-shrink:0}
+#app .project-detail-header {align-items:start;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px}
+#app .project-detail-heading {display:contents}
+#app .project-detail-header :is(.project-back-button,.page-kicker) {grid-column:1/-1;justify-self:start}
+#app .project-detail-header .page-title {grid-row:2;align-self:center;overflow-wrap:anywhere}
+#app .project-detail-header > .inline-actions {grid-row:2;grid-column:2;align-self:center}
+#app .project-detail-header:has([role=alert]) {grid-template-columns:minmax(0,1fr)}
+#app .project-detail-header:has([role=alert]) .inline-actions {grid-column:1/-1;grid-row:auto}
+#app .project-detail-header [role=alert] {padding:16px;border-radius:12px;background:var(--smoke-control)}
+#app .project-detail-header [role=alert] p {margin:0 0 10px}
+#app .artifact-list-panel .artifact-card {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:12px 14px;min-height:0;
+  align-items:center;justify-items:start;text-align:left;border-radius:10px;background:transparent;border-color:transparent;
+}
+#app .artifact-card .thread-meta {grid-area:1/2;margin:0;flex-wrap:wrap}
+#app .artifact-list-panel .artifact-card .pane-title {grid-area:1/1;font-size:14px;margin:0;overflow-wrap:anywhere}
+#app .artifact-list-panel .artifact-card .card-summary {
+  grid-column:1/-1;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:0;
+  color:var(--space-muted);font-size:13px;line-height:1.55;overflow-wrap:anywhere;
+}
+#app .artifact-list-panel .artifact-card:is(:hover,.is-active) {background:var(--smoke-control);border-color:var(--smoke-rim)}
+#app .agent-page-header {justify-content:space-between;align-items:center;text-align:left}
+#app .agent-page-header :is(select,.small-button):not([multiple]) {min-height:36px;border-radius:10px;padding-block:5px}
+#app .agent-page-header > .inline-actions {min-width:0}
+
+/* One compositing layer for the field. Keep the textarea drop and recording rings. */
+#app :is(.chat-thread,.code-main,.neural-chat-home) .composer-shell {width:100%;max-width:none}
+#app .composer-card {border:1px solid var(--smoke-rim);border-radius:19px;padding:10px 12px;box-shadow:var(--smoke-highlight)}
+#app .composer-card:focus-within {border-color:var(--space-gold)}
+#app .composer-input-frame:not(.is-recording,.is-drop-target) {background:transparent;border-color:transparent;box-shadow:none}
+#app .composer-shell .composer-actions {align-items:center;gap:6px;display:flex;flex-wrap:wrap}
+#app .composer-shell :is(.composer-bottom-left,.composer-bottom-right) {display:flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;margin:0;flex-wrap:wrap}
+#app .composer-shell .composer-bottom-right {margin-left:auto;justify-content:flex-end}
+#app .composer-shell .composer-status-copy {display:none}
+#app .composer-shell .composer-conversation-choice {min-height:0;margin:0;padding:0;min-width:0;width:auto}
+#app .composer-shell :is(.reading-control,.model-picker-trigger,[data-action=toggle-agent-selector]) {
+  display:inline-flex;align-items:center;justify-content:center;border-radius:10px;gap:6px;
+  padding:0 9px;min-height:36px;height:36px;font-size:13px;line-height:18px;
+}
+#app .composer-shell :is(.agent-selector-caption,.model-picker-trigger small) {display:none}
+#app .composer-shell :is(.agent-chip-name,.reading-control small) {text-overflow:ellipsis;white-space:nowrap;max-width:108px;overflow:hidden}
+#app .composer-shell .reading-control small {max-width:84px;color:var(--space-gold)}
+#app .composer-shell [data-action=toggle-agent-selector] {background:transparent;border:1px solid transparent;box-shadow:none;max-width:174px}
+#app .composer-shell [data-action=toggle-agent-selector]:hover {background:var(--smoke-control)}
+#app .composer-shell .composer-icon-button {width:40px;height:40px;border-radius:12px}
+#app .reading-control {display:inline-flex;align-items:center;justify-content:center;min-width:36px;min-height:36px;border-radius:10px;cursor:pointer;list-style:none;white-space:nowrap}
+.reading-menu summary::-webkit-details-marker {display:none}
+#app .reading-menu[open] > summary,#app .reading-menu > summary:hover {background:var(--smoke-control)}
+#app .reading-options.composer-overlay {min-width:min(236px,calc(100vw - 32px));padding:6px;margin:0}
+#app .reading-options :is(.small-button,.conversation-context > summary,.reading-language) {
+  width:100%;min-height:38px;display:flex;justify-content:flex-start;align-items:center;gap:8px;
+  margin:0;background:transparent;box-shadow:none;border:0;border-radius:8px;padding:7px 10px;cursor:pointer;font-size:14px;
+}
+#app .reading-options .image-task-options {position:static;display:block;width:100%;margin:0;padding:0}
+#app .reading-options > .conversation-context {display:block;margin:0}
+#app .reading-options .reading-language {font-size:12px;color:var(--space-muted);border-top:1px solid var(--space-edge-soft)}
+#app .reading-language select {margin-left:auto;min-height:36px}
+#app .reading-options :is(.small-button,.conversation-context > summary):hover {background:var(--smoke-control)}
+#app .reading-options [data-action=delete-active-chat] {color:var(--danger)}
+#app .model-picker-panel {overflow:auto;overscroll-behavior:contain}
+#app .model-help summary {font-size:12px;color:var(--space-muted);cursor:pointer}
+#app .thread-header .thread-title-caret,#app .thread-header .thread-meta:empty {display:none}
+#app .chat-thread {grid-template-rows:auto auto minmax(0,1fr) auto;gap:8px}
+#app .chat-thread .thread-header {align-items:center}
+#app .chat-thread .chat-files-panel:not([open]) {border:0;padding:0;margin:0}
+#app .chat-thread .chat-files-panel > summary {font-size:13px;color:var(--space-muted)}
+#app .thread-scroll-region {min-height:0;overscroll-behavior:contain}
+#app .message.assistant:not(.is-highlighted) .message-bubble {background:transparent;box-shadow:none;border-color:transparent;padding:0}
+#app .message.assistant .message-bubble {font-size:14px;line-height:1.7}
+@container workspace (min-width:960px) {
+  #app .message.assistant .message-bubble {font-size:16px}
+}
+#app .message.user .message-bubble {border-radius:16px 16px 5px 16px;font-size:14px}
+#app .message-list {gap:24px}
+#app .chat-thread > .conversation-figure {width:min(42%,46vh,450px);right:0;bottom:calc(100% - 10px)}
+#app .conversation-figure .conversation-tier-still {opacity:.74}
+#app .conversation-figure .figure-body {opacity:.7}
+#app .conversation-figure :is(.figure-left,.figure-right) {opacity:.74}
+#app .conversation-figure .figure-rim {opacity:.85}
+#app .conversation-figure[data-tier=low] .conversation-tier-still {opacity:.63}
+#app .conversation-figure[data-tier=high] .conversation-tier-still {opacity:.82}
+#app .conversation-figure[data-tier=max] .conversation-tier-still {opacity:.9}
+#app .conversation-figure[data-tier=max] .conversation-pose-rim {opacity:.76}
+#app .conversation-figure[data-tier=max] :is(.conversation-tier-still,.conversation-pose-rim) {transition:none;transform:translateX(-50%)}
+#app .conversation-figure[data-tier=high] .star-orbit {opacity:.94}
+#app .chat-thread:has(.message) .thread-scroll-region {padding-right:clamp(148px,32%,351px)}
+#app .chat-thread:has(.message) .message {max-width:100%}
+#app .chat-thread .thread-scroll-region:has(:is(pre,table,.live-record[open],.file-record[open])) {padding-right:8px}
+#app .chat-thread:has(.thread-scroll-region :is(pre,table,.live-record[open],.file-record[open])) > .conversation-figure {visibility:hidden}
+#app .neural-dashboard .chat-thread .message-block-stack {min-width:0}
+@container (max-width:820px) {
+  #app .composer-shell .model-picker-trigger {max-width:142px}
+  #app .composer-shell .agent-chip-name {max-width:72px}
+  #app .composer-shell :is(.composer-bottom-left,.composer-bottom-right) {gap:3px}
+  #app .chat-thread > .conversation-figure {width:min(31%,36vh);right:-2%}
+  #app .chat-thread:has(.message) .thread-scroll-region {padding-right:24%}
+  #app .project-detail-header {grid-template-columns:minmax(0,1fr)}
+  #app .project-detail-header > .inline-actions {grid-row:auto;grid-column:1/-1;justify-self:start}
+}
+@media(max-height:620px) {
+  #app .neural-dashboard .page:has(>.chat-thread) {padding:6px 16px}
+  #app .chat-thread {gap:4px}
+  #app .message-list {gap:12px}
+  #app .message.assistant .message-bubble {font-size:14px}
+  #app .composer-card {padding:6px 9px}
+  #app .composer-input-frame {padding-block:1px}
+  #app .composer-shell .composer-textarea {min-height:36px;max-height:60px}
+}
+@media(max-width:960px) {
+  #app .neural-shell.is-overview .neural-dashboard {margin-left:60px;max-width:calc(100% - 186px)}
+  #app .neural-shell.is-overview .composer-shell :is(.composer-bottom-left,.composer-bottom-right) {gap:2px}
+  #app .composer-shell .model-picker-trigger {max-width:126px}
+}
+
+/* Model connections keep the original controls, edit lock and validation state. */
+#app .page-model .model-connection-summary {padding:0;border:0;box-shadow:none;background:transparent;margin:8px 0 18px}
+#app .model-connection-summary > div {display:flex;align-items:baseline;gap:9px;min-width:0;flex-wrap:wrap}
+#app .model-connection-summary > div strong {font-size:14px;line-height:20px;color:var(--space-gold)}
+#app .model-connection-summary > div :is(small,span) {font-size:12px;margin:0;overflow-wrap:anywhere}
+#app .neural-dashboard .llm-connections {padding:16px 20px}
+#app .llm-connections > .header-row {margin-bottom:8px}
+#app .llm-connections .config-form {max-width:none;gap:12px}
+#app .llm-connections .llm-connection-navigation {align-items:flex-end;gap:8px;padding:0 0 12px;margin-bottom:12px}
+#app .llm-connection-navigation :is(button,.llm-method-select),#app .llm-connection-body > .label > select {height:36px;min-height:36px;padding-block:4px;border-radius:10px}
+#app .llm-connection-body > .label,#app .connection-readout {display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+#app .llm-connection-body > .label > select {width:68%}
+#app .llm-connections .llm-auth-card {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0;background:none;border:0}
+#app .llm-auth-card .list-row-meta {display:none}
+#app .llm-auth-card button {margin-left:auto}
+#app .llm-connections .settings-edit-toolbar {margin:0;padding-block:6px}
+#app .llm-connections .settings-connection-fields {gap:10px;min-inline-size:0}
+#app .llm-connections fieldset:disabled > .label:has([data-action=llm-pick-model]) {display:none}
+#app .llm-connections fieldset:disabled .config-input {background:transparent;border:0;box-shadow:none;color:var(--space-text);opacity:1;padding:0;min-height:28px}
+#app .connection-readout {font-size:14px;padding-block:4px}
+#app .connection-readout strong {overflow-wrap:anywhere}
+#app .llm-connection-body > .inline-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#app .llm-connections .llm-connection-status {margin:0}
+#app .llm-connections details > summary {color:var(--space-muted);cursor:pointer;font-size:13px}
+#app .page-code {height:100%;min-height:0;overflow:hidden}
+#app .code-layout {display:grid;position:relative;grid-template-columns:minmax(0,1fr);gap:16px;min-height:0;height:100%;grid-template-rows:minmax(0,1fr)}
+#app .code-layout :is(.code-main,.code-thread-card) {min-width:0;min-height:0;height:100%}
+#app .code-layout .code-thread-card {display:flex;flex-direction:column;padding:0;border:0;box-shadow:none;background:transparent;gap:12px}
+#app .code-layout .code-reading {flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#app .code-layout .code-sidebar[hidden] {display:none}
+#app .code-layout .code-sidebar:not([hidden]) {
+  display:flex;flex-direction:column;order:0;align-self:stretch;grid-template-columns:none;min-height:0;
+  gap:16px;overflow:auto;overscroll-behavior:contain;padding:0 8px 12px 16px;border-left:1px solid var(--space-edge-soft);
+}
+#app .code-sidebar > * {flex:none;min-width:0;overflow-wrap:anywhere}
+#app .code-sidebar .inspector-card {padding:10px 0;background:none;border:0;box-shadow:none}
+#app .code-sidebar > .inline-actions {position:sticky;top:0;background:var(--space-floating);padding:8px;z-index:2}
+#app .code-sidebar .inline-actions [data-action=close-code-inspector] {margin-left:auto}
+#app .code-layout .composer-shell {flex:none;max-height:46%;overflow:auto;scrollbar-width:thin}
+@container (min-width:944px) {
+  #app .code-layout[data-inspector=true] {grid-template-columns:minmax(0,1fr) minmax(265px,30%)}
+}
+@container (max-width:943.99px) {
+  #app .code-layout .code-sidebar:not([hidden]) {
+    position:absolute;inset:0 0 0 auto;width:min(400px,100%);background:var(--space-floating);
+    box-shadow:var(--shadow);border-radius:15px;z-index:5;padding:12px;
+  }
+}
+
+
+#app .conversation-figure[data-tier=high] .star-orbit > i::before {filter:brightness(1.25)}
+#app .conversation-figure[data-tier=max] .star-orbit > i::before {filter:brightness(1.55)}
+#app .conversation-figure[data-tier=max] .star-orbit > i {width:18cqw}
+#app .composer-tools > summary::marker,#app .reading-options > details > summary::marker {content:""}
+#app .neural-dashboard .llm-connection-navigation .llm-method-select {height:36px;min-height:36px}
+#app .code-layout .thread-header {min-width:0;flex-wrap:wrap}
+#app .code-layout .thread-header .page-title {min-width:0;max-width:100%}
+#app .code-layout .thread-header > div:first-child {overflow:hidden}
+#app .chat-thread .message-list {padding-top:8px}
+#app .chat-thread .thread-header .thread-meta:not(:has(*)) {display:none}
+#app .chat-thread .message.assistant .message-bubble p {line-height:1.68}
+#app .live-record .activity-body .activity-steps {margin:0}
+@media (max-height:620px) {
+  #app .neural-dashboard .chat-thread .thread-header .page-title {font-size:17px}
+  #app .chat-thread .message.assistant .message-bubble p {line-height:1.5}
+  #app .chat-thread .message-list {padding-top:0;gap:10px}
+}
+
+/* The inline record owns progress. Leave one low-contrast row for elapsed
+   time, run history and the task space. Preserve the full header on replay. */
+#app :is(.chat-thread,.code-thread-card):has(.live-record) #execution-panel:not([hidden]) {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between;
+  background:transparent;border:0;border-radius:0;box-shadow:none;margin:0;padding:0;
+  width:100%;grid-column:1/-1;min-height:0;
+}
+#app .page:has(.live-record) .execution-panel-header {
+  border:0;min-height:0;padding:0;max-width:100%;gap:6px;flex-wrap:wrap;margin-left:auto;
+}
+#app .page:has(.live-record) .execution-panel-header strong {display:none}
+#app .page:has(.live-record) .execution-panel-header:not(:has(select)) .execution-status {
+  position:absolute;inline-size:1px;block-size:1px;clip-path:inset(50%);overflow:hidden;
+}
+#app .page:has(.live-record) .execution-timing-host {order:-1;padding:0;min-width:0}
+#app .page:has(.live-record) .execution-panel-header [data-execution-action=toggle] {
+  min-height:30px;background:transparent;border-color:transparent;color:var(--space-muted);
+}
+#app .page:has(.live-record) .execution-panel-header [data-execution-action=toggle]:is(:hover,:focus-visible) {
+  color:var(--space-gold);background:var(--space-hover);
+}

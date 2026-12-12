@@ -1099,9 +1099,24 @@ function retryMissingImages({ chatId, query, task }) {
   handleSendMessage({ chatId, content: query || '继续图片任务', imageTask: task });
 }
 
+// Code mode keeps the same editor, workspace and session during disclosure.
+function toggleInspector({trigger}) {
+  const layout = trigger.closest('.code-layout');
+  if (!layout) return;
+  const button = layout.querySelector('[data-action="toggle-code-inspector"]');
+  const expanded = trigger === button && layout.dataset.inspector !== 'true';
+  chatState.inspectorOpen = expanded;
+  layout.dataset.inspector = String(expanded);
+  button.setAttribute('aria-expanded', String(expanded));
+  layout.querySelector('.code-sidebar').hidden = !expanded;
+  (expanded ? layout.querySelector('[data-action="close-code-inspector"]') : button).focus();
+}
+
 // Click actions (formerly `case` branches of app.js's click dispatch),
 // registered once by app.js through the feature registry.
 export const chatActions = {
+  'close-code-inspector': toggleInspector,
+  'toggle-code-inspector': toggleInspector,
   'delete-active-chat': async () => {
     if(activeChat()) await handleDeleteChat(activeChat().id);
   },

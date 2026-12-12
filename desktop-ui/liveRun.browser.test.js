@@ -72,6 +72,12 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
  await page.locator('[data-action=stop-send]').waitFor();
  assert.equal(await page.locator('[data-action=stop-send]').evaluate(el=>!!el.closest('[inert]')),false,'click-to-send keeps stop interactive');
  await page.locator('.run-steps .run-step').first().waitFor({timeout:10000});
+ const record=page.locator('.live-record');
+ assert.equal(await record.getAttribute('open'),null);
+ await record.locator(':scope > summary').first().click();
+ await record.locator('.activity-steps .run-step').first().waitFor();
+ assert.ok(await record.locator('.activity-body').isVisible());
+ await record.locator(':scope > summary').first().click();
  assert.ok(await page.locator('.run-steps').isVisible()&&await page.locator('.run-steps').evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}),'steps are in view');
  assert.equal(await page.locator('[data-action=toggle-agent-selector]').isDisabled(),false,'Agent selector stays usable');
  assert.equal(await page.locator('[data-action=toggle-voice-input]').isDisabled(),false,'voice input stays usable');

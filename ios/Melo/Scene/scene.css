@@ -7,6 +7,7 @@
    reads it); it loads after this file, so the --text / --border / --radius-*
    values it also defines still win exactly as before. */
 :root {
+  --change-add: #8fdbad;
   /* Black-gold palette (emerald.css) */
   --bg: #0c0b09;
   --bg-soft: #221e18;
@@ -1059,6 +1060,55 @@
 .execution-image-progress progress {width:90px;height:5px;accent-color:var(--palette-928a48cbe9);}
 .execution-image-progress small {flex-basis:100%;font-size:var(--font-size-10px);color:var(--palette-a4a997b6bb);}
 [data-execution-timing-run] {flex-basis:100%;min-width:0;}
+
+/* Distinct reading, operation and source-code surfaces. The +/- markers also
+   convey changes with colour disabled. */
+.live-record,.file-record,.code-change {min-width:0;max-width:100%;box-sizing:border-box}
+.live-record,.file-record {margin:8px 0;border:1px solid var(--space-edge-raised);border-radius:13px;background:var(--space-hover)}
+.live-record > summary,.file-record > summary {
+  display:flex;gap:10px;align-items:center;min-height:42px;padding:5px 13px;
+  list-style:none;cursor:pointer;font-size:13px;
+}
+:is(.live-record,.file-record) > summary::-webkit-details-marker {display:none}
+:is(.live-record,.file-record) > summary::after {content:"›";font-size:18px;line-height:1;color:var(--space-muted)}
+:is(.live-record,.file-record)[open] > summary::after {transform:rotate(90deg)}
+.live-record > summary > .run-steps {margin:0;padding:0;border:0;flex:1;min-width:0}
+.live-record > summary .run-step {align-items:center;grid-template-columns:14px auto minmax(0,1fr)}
+.live-record > summary .run-step-title {max-width:16em;overflow:hidden;text-overflow:ellipsis}
+.live-label,.file-record > summary span {color:var(--space-gold);flex-shrink:0}
+.live-count {font-variant-numeric:tabular-nums;color:var(--space-muted)}
+.live-record .activity-body {border-top:1px solid var(--space-edge-soft);margin:0;padding:10px 14px;max-height:min(46vh,460px);overflow:auto;overscroll-behavior:contain}
+.activity-body .activity-steps {display:grid;list-style:none;padding:6px 0;border:0;gap:10px;font-size:13px}
+.activity-body .run-step {grid-template-columns:16px minmax(0,1fr);gap:3px 8px}
+.activity-body .run-step-title,.activity-body .run-step-detail {white-space:pre-wrap;overflow-wrap:anywhere}
+.activity-body .run-step-detail {grid-column:2;color:var(--space-muted)}
+.change-list:empty {display:none}
+.change-list {width:100%;min-width:0;flex-basis:100%}
+.file-record summary b {font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;flex:1;min-width:0}
+.file-record[open] > summary {border-bottom:1px solid var(--space-edge-soft)}
+.code-change {display:block;overflow:hidden;margin:0;padding:0}
+.change-host .code-change {border-radius:0 0 12px 12px}
+.change-caption {display:flex;align-items:center;gap:12px;font:12px/1.5 ui-monospace,monospace;padding:8px 12px;color:var(--space-muted)}
+.change-caption span:first-child {margin-right:auto}
+.change-scroll {max-height:360px;overflow:auto;overscroll-behavior:contain;min-width:0;max-width:100%;background:var(--bg);padding-block:6px}
+.change-lines {width:max-content;min-width:100%;font:12px/1.75 ui-monospace,Menlo,monospace;text-align:left}
+.change-line {display:grid;grid-template-columns:4ch 4ch 2ch auto;gap:6px;padding-inline:6px 16px}
+.change-line i {font-style:normal;opacity:.55;text-align:right;user-select:none}
+.change-line b {text-align:center;user-select:none}
+.change-line code {white-space:pre;tab-size:4;font:inherit;color:inherit;background:transparent;border:0;padding:0}
+.change-line.is-add,.change-caption .is-add {color:var(--change-add,lightgreen)}
+.change-line.is-remove,.change-caption .is-remove {color:var(--danger)}
+.change-line:is(.is-add,.is-remove) {background:color-mix(in srgb,currentColor 11%,transparent)}
+.no-diff {padding:8px 14px}
+.activity-body .run-step-detail {overflow:visible}
+.live-record > summary > .run-steps .run-step-title {white-space:nowrap}
+.live-record > summary > .run-steps .run-step-detail {min-width:0}
+.live-record > summary,.file-record > summary {scroll-margin-block:8px}
+.live-record .activity-body .file-record {margin-top:0;background:var(--bg)}
+@media (max-height:620px) {
+  .live-record .activity-body {max-height:37vh;padding:6px 8px}
+  .live-record > summary,.file-record > summary {min-height:34px;padding:3px 9px}
+}
 
 /* War room (layout A, 2026-11-06): the full-screen task space. Every colour
    is an existing Melo token; the aliases below only shorten them. */

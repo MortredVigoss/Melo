@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sceneSteps, renderRunSteps, stepState } from './runSteps.js';
+import { sceneSteps, renderRunSteps, stepState, renderActivity } from './runSteps.js';
 
 test('live steps come from the scene, keep running ones and the most recent finished ones', () => {
   const scene = {
@@ -103,9 +103,37 @@ test('live steps name stages, stop reasons, tools and refused calls in the inter
 test('the chat view passes those names to the live steps and the pills', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./viewThread.js', import.meta.url), 'utf8');
-  assert.match(source, /sceneSteps\(liveSceneFor\(chatId\), CHAT_STEP_LIMIT, RUN_TEXT\)/);
+  assert.match(source, /const scene = liveSceneFor\(chatId\)/);
+  assert.match(source, /renderActivity\(scene, escapeHtml, t, RUN_TEXT,/);
+  assert.match(source, /slice\(-CHAT_STEP_LIMIT\)/);
   assert.match(source, /livePreviewHtml\(chat\?\.id\)/);
   assert.match(source, /const html = livePreviewHtml\(chatId\)/);
   assert.match(source, /const RUN_TEXT = \{ stageName, stageOutput, toolName, callOutcome \}/);
   assert.match(source, /terminalIcon: icon\.terminal,\s+toolName,\s+callOutcome,/);
+});
+
+test('activity discloses the actual run, separating command records and successful changes', async () => {
+  const { escapeHtml } = await import('../../i18n.js');
+  const { renderCodeChange, renderPatchLines } = await import('../../executionDetails.js');
+  const change = { kind:'replacement', path:'<path>', before:'line\n<old>\nend', after:'line\n<new>\nend' };
+  const scene = {runId:'r',operations:[
+    { id:'read',name:'file_read',status:'completed', input:'index.js'},
+    { id:'bad',name:'file_write',status:'failed',change:{path:'do-not-show-as-edited'}},
+    { id:'edit',name:'file_edit',status:'completed',change},
+    { id:'check',name:'bash',command:'npm test',status:'running'},
+  ]};
+  const markup=renderActivity(scene,escapeHtml,s=>s,{toolName:v=>'local-'+v});
+  assert.match(markup, /<summary>.*local-bash.*npm test.*<\/summary>/);
+  assert.match(markup, /activity-steps.*local-file_read.*index.js/);
+  assert.equal(markup.match(/class="file-record"/g).length,1);
+  assert.match(markup, /data-change-id="edit".*&lt;path&gt;/);
+  assert.doesNotMatch(markup, /<path>|<old>|<new>|data-change-id="bad"/);
+  const diff=renderCodeChange(change);
+  assert.match(diff, /is-remove.*<b>-<\/b><code>&lt;old&gt;/);
+  assert.match(diff, /is-add.*<b>\+<\/b><code>&lt;new&gt;/);
+  assert.match(diff, /is-context.*<code>end/);
+  assert.match(renderCodeChange({kind:'created',after:'a\nb\n'}), /is-add">\+2</);
+  const patch=renderPatchLines('--- a\n+++ b\n-<old>\n+new');
+  assert.equal(patch.match(/is-context/g).length,2);
+  assert.match(patch,/&lt;old&gt;/);
 });

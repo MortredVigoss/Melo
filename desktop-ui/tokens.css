@@ -7,6 +7,7 @@
    reads it); it loads after this file, so the --text / --border / --radius-*
    values it also defines still win exactly as before. */
 :root {
+  --change-add: #8fdbad;
   /* Black-gold palette (emerald.css) */
   --bg: #0c0b09;
   --bg-soft: #221e18;

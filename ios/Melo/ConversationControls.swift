@@ -68,17 +68,13 @@ struct ConversationControls: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+        HStack(spacing: 6) {
                 Menu {
                     ForEach(AgentProfile.userFacing(store.preferences.agents, keep: store.agent(for: chatID).id)) { agent in
                         Button { store.selectAgent(agent.id, chatID: chatID) } label: { Label(agent.name, systemImage: store.agent(for: chatID).id == agent.id ? "checkmark" : agent.symbol) }
                     }
                     Text("切换只影响之后的回复；历史消息保持原Agent。")
-                } label: { HStack(spacing: 6) { AgentAvatar(agent: store.agent(for: chatID), size: 22); Text("Agent · " + store.agent(for: chatID).name); Image(systemName: "chevron.down").font(MeloType.meta()) }.font(.caption).padding(9).background(MeloTheme.inset, in: Capsule()) }.accessibilityLabel("选择对话Agent")
-                Button { team = true } label: { Label(store.pendingTeams[chatID].map { "团队 · \($0.members.count) 人" } ?? "团队", systemImage: "person.3").font(.caption).padding(11).background(store.pendingTeams[chatID] == nil ? MeloTheme.inset : meloGold.opacity(0.18), in: Capsule()) }.accessibilityLabel(store.pendingTeams[chatID] == nil ? "选择团队协作" : "下一条消息将由团队执行，点按修改")
-                    // Its own presentation anchor: two sheets on one view do not both present.
-                    .sheet(isPresented: $team) { TeamSheet(chatID: chatID) }
+                } label: { HStack(spacing: 6) { AgentAvatar(agent: store.agent(for: chatID), size: 22); Text(store.agent(for: chatID).name).lineLimit(1); Image(systemName: "chevron.down").font(MeloType.meta()) }.font(.subheadline).padding(.horizontal, 8).frame(minHeight: 44) }.accessibilityLabel("选择对话Agent")
                 Menu {
                     Button { store.selectModel(nil, chatID: chatID) } label: { Label("沿用Agent或系统默认", systemImage: current == nil ? "checkmark" : "gearshape") }
                     if account.signedIn {
@@ -94,10 +90,28 @@ struct ConversationControls: View {
                         }
                     }
                     Button("管理连接与模型列表", systemImage: "slider.horizontal.3", action: settings)
-                } label: { Label([usesChatGPT ? "Codex OAuth" : (connections.first { $0.id == (current?.connectionID ?? activeID) }?.name ?? "API"), modelLabel].filter { !$0.isEmpty }.joined(separator:" · "), systemImage: "cpu").font(.caption).lineLimit(1).padding(11).background(MeloTheme.inset, in: Capsule()) }.accessibilityLabel("选择对话模型")
-                Button { context = true } label: { Label("项目与知识\(store.knowledge(for: chatID).isEmpty ? "" : " · \(store.knowledge(for: chatID).count)")", systemImage: "paperclip").font(.caption).padding(11).background(MeloTheme.inset, in: Capsule()) }
-            }.padding(.horizontal, 16).padding(.vertical, 6)
-        }.onAppear { load() }.onChange(of: defaultMode) { _, _ in load() }.onReceive(NotificationCenter.default.publisher(for: Notification.Name("MeloConnectionsChanged"))) { _ in load() }
+                } label: {
+                    Label(modelLabel.isEmpty ? (usesChatGPT ? "Codex OAuth" : "API") : modelLabel, systemImage: "cpu")
+                        .font(.subheadline).lineLimit(1).padding(.horizontal, 8).frame(minHeight: 44)
+                }.accessibilityLabel("选择对话模型").accessibilityValue(modelLabel)
+                Spacer(minLength: 0)
+                Menu {
+                    Button { team = true } label: {
+                        Label(store.pendingTeams[chatID].map { "团队 · \($0.members.count) 人" } ?? "团队", systemImage: "person.3")
+                    }
+                    Button { context = true } label: {
+                        Label("项目与知识\(store.knowledge(for: chatID).isEmpty ? "" : " · \(store.knowledge(for: chatID).count)")", systemImage: "paperclip")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                        .overlay(alignment: .topTrailing) {
+                            if store.pendingTeams[chatID] != nil || !store.knowledge(for: chatID).isEmpty {
+                                Circle().fill(meloGold).frame(width: 6, height: 6).padding(7)
+                            }
+                        }
+                }.accessibilityLabel("团队、项目与知识")
+                 .sheet(isPresented: $team) { TeamSheet(chatID: chatID) }
+            }.padding(.horizontal, 13).onAppear { load() }.onChange(of: defaultMode) { _, _ in load() }.onReceive(NotificationCenter.default.publisher(for: Notification.Name("MeloConnectionsChanged"))) { _ in load() }
         .task { if account.signedIn && account.models.isEmpty { await account.loadModels() } }
         .sheet(isPresented: $context) { ConversationContextPicker(chatID: chatID) }
         Text(capability).font(.caption2).foregroundStyle(MeloTheme.soft).padding(.horizontal, 18).padding(.bottom, 3)

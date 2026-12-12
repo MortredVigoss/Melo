@@ -12,7 +12,7 @@ import { renderAgentAvatar } from '../../agentAvatar.js';
 import { renderModelReceipt } from "../../modelPresentation.js";
 import { visibleMessageWindow, ensureMessageInThreadWindow } from './threadWindow.js';
 import { isToolTraceMessage, renderToolTraceMessage } from './messageToolTrace.js';
-import { CHAT_STEP_LIMIT, sceneSteps, renderRunSteps } from './runSteps.js';
+import { CHAT_STEP_LIMIT, renderActivity } from './runSteps.js';
 import { isFailedRequest, failureDisplayText } from './providerFailureText.js';
 // A failed model request reads in the interface language; the stored text is untouched.
 const shownMessage = message => { const text = failureDisplayText(message); return text ? { ...message, content: text, blocks: undefined } : message; };
@@ -30,10 +30,9 @@ import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
 
 function livePreviewHtml(chatId) {
-  const steps = sceneSteps(liveSceneFor(chatId), CHAT_STEP_LIMIT, RUN_TEXT);
-  const calls = chatState.activeToolCalls;
-  const fallback = steps.length ? [] : calls.filter(call => !call.handle).slice(-CHAT_STEP_LIMIT);
-  return renderActiveToolCallsStrip(fallback) + renderRunSteps(steps, escapeHtml, t);
+  const scene = liveSceneFor(chatId);
+  const fallback = chatState.activeToolCalls.filter(call => !call.handle).slice(-CHAT_STEP_LIMIT);
+  return renderActivity(scene, escapeHtml, t, RUN_TEXT, renderActiveToolCallsStrip(fallback));
 }
 
 function renderLiveRunSteps(chat) {
@@ -45,7 +44,29 @@ function patchLiveRunSteps(chatId) {
   const host = document.querySelector(`[data-run-steps-chat="${CSS.escape(chatId || '')}"]`);
   if (!host) return;
   const html = livePreviewHtml(chatId);
-  if (host._stepsHtml !== html) { host.innerHTML = html; host._stepsHtml = html; }
+  if (host._stepsHtml === html) return;
+  const prior = host.querySelector('.live-record');
+  const fragment = document.createElement('template');
+  fragment.innerHTML = html;
+  const next = fragment.content.querySelector('.live-record');
+  if (prior && next && prior.dataset.progressRun === next.dataset.progressRun) {
+    // Keep native disclosure state, focused summary and any opened diff nodes.
+    prior.querySelector('summary').innerHTML = next.querySelector('summary').innerHTML;
+    const body = prior.querySelector('.activity-body');
+    const updated = next.querySelector('.activity-body');
+    // Do not detach a focused file summary or reset a horizontally scrolled diff.
+    const scroll = body.scrollTop;
+    const files = new Map([...body.querySelectorAll('.file-record')].map(node => [node.dataset.changeId, node]));
+    for (const child of [...body.children]) if (!child.matches('.file-record')) child.remove();
+    for (const file of updated.querySelectorAll('.file-record')) {
+      if (!files.delete(file.dataset.changeId)) body.append(file);
+      else file.remove();
+    }
+    for (const stale of files.values()) stale.remove();
+    body.append(...updated.childNodes);
+    body.scrollTop = scroll;
+  } else host.replaceChildren(fragment.content);
+  host._stepsHtml = html;
 }
 
 function renderStreamingAssistantMessage(chat) {
@@ -320,8 +341,11 @@ function renderRegularChatPage() {
     ${tier === 'low' ? '' : ui`<span class="star-orbit behind">${stars}</span>`}
     <i class="figure-layer figure-left"></i><i class="figure-layer figure-right"></i>
     <i class="figure-layer figure-body"></i><i class="figure-layer figure-rim"></i>
-    <img class="conversation-tier-still" alt="" ${tier === 'medium' && !pose ? '' : ui`src="/opening/pose-${tier}-${posterPose}.webp"`}>
-    ${tier === 'max' ? ui`<img class="conversation-pose-rim" alt="" src="/opening/pose-max-${posterPose}-rim.webp">` : ''}
+    ${tier === 'max' ? ['idle','think','work'].map(key => ui`
+      <span class="portrait-frame" data-frame="${key}">
+        <img class="conversation-tier-still" alt="" src="/opening/pose-max-${key}.webp">
+        <img class="conversation-pose-rim" alt="" src="/opening/pose-max-${key}-rim.webp">
+      </span>`).join('') : ui`<img class="conversation-tier-still" alt="" ${tier === 'medium' && !pose ? '' : ui`src="/opening/pose-${tier}-${posterPose}.webp"`}>`}
     ${tier === 'low' ? '' : ui`<span class="star-orbit">${stars}</span>`}
   </div>`;
   if (!chat) {
@@ -344,7 +368,9 @@ function renderRegularChatPage() {
               }
             </div>
           </div>
-          <div class="inline-actions">
+          <details class="reading-menu chat-more">
+            <summary aria-label="更多操作" class="reading-control">•••</summary>
+            <div class="reading-options">
             <button class="small-button" type="button" data-action="delete-active-chat">删除此对话</button>
             <button
               class="small-button is-outline"
@@ -355,7 +381,8 @@ function renderRegularChatPage() {
             >
               存为技能
             </button>
-          </div>
+            </div>
+          </details>
         </div>
 
         <details class="chat-files-panel" ${chatState.chatFilesOpen ? 'open' : ''}><summary data-action="toggle-chat-files">对话文件</summary>${renderWorkspaceExplorer()}${getBootstrap().workspace.selectedFile ? ui`<pre>${escapeHtml(getBootstrap().workspace.selectedFile.content)}</pre>` : ''}</details>

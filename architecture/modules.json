@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 692,
-      "edges": 2294,
+      "edges": 2297,
       "roots": [
         "src",
         "desktop-ui",
@@ -747,6 +747,12 @@
       },
       "entryModules": [
         {
+          "module": "desktop-ui/executionDetails.js",
+          "importedBy": [
+            "development"
+          ]
+        },
+        {
           "module": "desktop-ui/executionPanel.js",
           "importedBy": [
             "desktop-shell"
@@ -1168,7 +1174,7 @@
         "approvals": 1,
         "channels": 9,
         "desktop-shell": 14,
-        "development": 3,
+        "development": 4,
         "media": 14,
         "memory": 12,
         "platform": 36,
@@ -4947,7 +4953,7 @@
       ],
       "dependsOn": {
         "agents": 4,
-        "chat": 3,
+        "chat": 4,
         "desktop-shell": 1,
         "platform": 9,
         "settings": 1
