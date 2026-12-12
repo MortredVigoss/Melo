@@ -47,6 +47,6 @@ export function supportsRequirement(row, kind) {
       row.ok !== true || row.executed !== true || ['snippet','unread','unknown','metadata','blocked','unavailable'].includes(row.reading)) return false;
   if (kind !== 'external_effect') return true;
   if (row.type !== 'tool') return false;
-  return !['read', 'compute'].includes(row.effect) ||
+  return row.effect === 'write' ||
     (['phone_action','phone_workflow'].includes(row.name) && row.nativeAction === 'finish' && row.nativeCompletion?.checked === true);
 }

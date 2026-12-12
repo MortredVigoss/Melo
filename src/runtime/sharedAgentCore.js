@@ -109,9 +109,10 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
       for (const { call, result } of pairs) {
         const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
         const executed = started && result?.ok === true && (state.draining || state.permitted).includes(call.id);
-        if (executed && !['read', 'compute'].includes(effectOf(call))) writes += 1;
+        const effect = effectOf(call);
+        if (executed && !['read', 'compute'].includes(effect)) writes += 1;
         observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
-          output: result?.output, arguments: call.arguments, declaration: declaration(call.name), data: { url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
+          output: result?.output, arguments: call.arguments, declaration: { effect }, data: { url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
         if (state.status !== 'running') continue;
         const progressKey = createHash('sha256').update(JSON.stringify([call.name, toolCallFingerprint(call.name, call.arguments), result?.status, result?.output])).digest('hex');

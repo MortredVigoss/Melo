@@ -114,7 +114,7 @@ export async function handleChatRoutes(request, response, url) {
           ...requestIdentity(context), ...result,
           unusedSupplements: unused.map(entry => entry.text), // legacy clients
           unusedSupplementIds: unused.map(entry => entry.id),
-          usedSupplementIds: supplementRun.used.map(entry => entry.id),
+          usedSupplementIds: result.assistantMessage?.metadata?.usedSupplementIds ?? supplementRun.used.map(entry => entry.id),
         });
         response.end();
       } catch (error) {

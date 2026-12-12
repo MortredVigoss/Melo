@@ -175,10 +175,15 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
 
         let jpeg = Data([0xFF, 0xD8, 0xFF])
         var performed: [ResponsesFunctionCall] = []
+        // Exercise the real page receipt. A text-only tool response has no
+        // source URL and cannot certify that the requested page was read.
+        let pagePayload = WebPageText.openResult(url: "https://a.example", finalURL: "https://a.example",
+                                                 title: "Example", description: "", text: "page text", page: 1)
+        assert(json(pagePayload)["url"] as? String == "https://a.example" && json(pagePayload)["text"] as? String == "page text")
         let toolSet = PhoneToolSet(definitions: WebPageToolSpec.all.map(\.definition), instructions: WebPageToolSpec.instructions, perform: { call in
             performed.append(call)
             if call.name == "web_screenshot" { return PhoneToolResult(output: #"{"ok":true,"screenshot":"attached"}"#, imageJPEG: jpeg, imageURL: "https://a.example") }
-            return PhoneToolResult(output: #"{"ok":true,"text":"page text"}"#)
+            return PhoneToolResult(output: WebPageText.envelope(pagePayload))
         })
         // Chat Completions: tool_calls round, assistant echoed verbatim, one tool message per call, screenshot as a user image message, then the answer.
         MockProtocol.requestBodies = []
@@ -212,7 +217,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         assert(secondChat[2]["role"] as? String == "assistant" && (secondChat[2]["tool_calls"] as? [[String: Any]])?.count == 2 && secondChat[2]["content"] is NSNull)
         // Tool results reach the model as the shared envelope (2026-10-19); the tool's own JSON is its `output`.
         let toolContent = json(secondChat[3]["content"] as? String ?? "")
-        assert(secondChat[3]["role"] as? String == "tool" && secondChat[3]["tool_call_id"] as? String == "call_a" && toolContent["status"] as? String == "ok" && toolContent["output"] as? String == #"{"ok":true,"text":"page text"}"#)
+        assert(secondChat[3]["role"] as? String == "tool" && secondChat[3]["tool_call_id"] as? String == "call_a" && toolContent["status"] as? String == "ok" && toolContent["output"] as? String == pagePayload)
         assert(systemLine?.contains(AgentLoopContract.shared.contractNote) == true, "the envelope note joins the tool instructions")
         assert(secondChat[4]["tool_call_id"] as? String == "call_b")
         let chatImage = secondChat[5]["content"] as? [[String: Any]]

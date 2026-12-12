@@ -379,7 +379,13 @@ test('a stopped or failed turn returns its supplements to the composer instead o
   assert.equal(h.chat().composer, 'still typing', 'even explicit recovery cannot overwrite the active draft');
   h.chat().composer = '';
   await h.click('recover-chat-draft', restore);
-  assert.equal(h.chat().composer, 'first\n补充：and second', 'restored draft plus the returned supplement');
+  assert.equal(h.chat().composer, 'first');
+  assert.equal(h.chat().composerRetry.requestId, sse.streams[0].body.requestId);
+  assert.equal(h.chat().recoveries.length, 1);
+  h.chat().composer = '';
+  await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+  assert.equal(h.chat().composer, '补充：and second');
+  assert.equal(h.chat().composerRetry, null);
   assert.equal(h.chat().recoveries.length, 0);
 });
 
@@ -1132,3 +1138,44 @@ test('a new draft or chat selection prevents even an acknowledged unused follow-
     assert.equal(h.chat().recoveries[0].content, 'extra');
   }
 });
+
+for (const visible of [false, true]) {
+  test('lost final event preserves request identity and reconciles a delayed amendment, saved reply visible = ' + visible, async () => {
+    const sse = server(), h = harness();
+    const send = globalThis.fetch;
+    let ack, supplementId;
+    globalThis.fetch = (path, init) => {
+      if (path !== '/api/chat/supplement') return send(path, init);
+      supplementId = JSON.parse(init.body).supplementId;
+      return new Promise(resolve => { ack = resolve; });
+    };
+    const attachment = { id:'a', title:'file', kind:'file' };
+    Object.assign(h.chat(), { composer:'save file', composerAttachments:[attachment] });
+    const first = h.send(); await flush();
+    const original = sse.streams[0].body;
+    h.chat().composer = 'add appendix';
+    const extra = h.send(); await flush();
+    assert.ok(supplementId);
+    if (visible) h.state.bootstrap.activeChat.messages.push(message('saved', 'assistant', 'saved', {
+      metadata:{turnRequestId:original.requestId, usedSupplementIds:[supplementId]},
+    }));
+    sse.close(); await first;
+    assert.ok(h.refreshes());
+    ack(new Response('{}', { status:200 })); await extra;
+    assert.equal(sse.streams.length, 1);
+    if (!visible) {
+      assert.equal(h.chat().composer, 'save file');
+      assert.deepEqual(h.chat().composerAttachments, [attachment]);
+      assert.deepEqual(h.chat().recoveries.map(r => r.content), ['补充：add appendix']);
+      h.state.bootstrap.settings.activeMode = 'code';
+      h.state.bootstrap.activeChat.agentId = 'research';
+      const retry = h.send(); await flush();
+      assert.deepEqual(sse.streams[1].body, original);
+      sse.send('done', {replayed:true, messageSaved:true, usedSupplementIds:[supplementId]});
+      sse.close(); await retry;
+    }
+    assert.equal(h.chat().composer, '');
+    assert.equal(h.chat().composerRetry, null);
+    assert.equal(h.chat().recoveries.length, 0, 'the saved supplement must never reappear');
+  });
+}

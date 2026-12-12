@@ -143,6 +143,13 @@ test('real HTTP and SSE handlers in memory bind amendments and replay the commit
   assert.equal(replay.outcome, done.outcome);
   assert.equal(replay.assistantMessage.id, done.assistantMessage.id);
   assert.ok(replay.bootstrap.settings);
+  const again = await post('/api/chat/send/stream', body);
+  const repeated = JSON.parse(again.raw.split('event: done\ndata: ')[1].split('\n')[0]);
+  assert.equal(repeated.replayed, true);
+  assert.deepEqual(repeated.usedSupplementIds, done.usedSupplementIds);
+  const saved = repeated.bootstrap.activeChat.messages.find(row => row.id === done.assistantMessage.id);
+  assert.equal(saved.metadata.turnRequestId, body.requestId);
+  assert.deepEqual(saved.metadata.usedSupplementIds, done.usedSupplementIds);
 });
 
 for (const failed of [false, true]) {
@@ -168,7 +175,11 @@ for (const failed of [false, true]) {
     const result = await sendChatMessage(options);
     assert.equal(result.messageSaved, true);
     assert.equal(Boolean(result.assistantMessage.metadata?.executionError), failed);
-    assert.equal((await sendChatMessage(options)).replayed, true);
+    let extraExecutions = 0;
+    const replay = await sendChatMessage({ ...options, onDelta: () => { extraExecutions++; } });
+    assert.equal(replay.replayed, true);
+    assert.equal(extraExecutions, 0);
+    assert.deepEqual(replay.assistantMessage.metadata.usedSupplementIds, ['alias-note']);
     const state = await loadState({ home: TEST_HOME });
     const questions = state.chats.find(chat => chat.id === chatId).messages.filter(m => m.role === 'user' && m.content.startsWith(requestId));
     assert.equal(questions.length, 1);
@@ -176,3 +187,31 @@ for (const failed of [false, true]) {
     assert.equal(messageVisibleText(questions[0]), questions[0].content);
   });
 }
+
+test('lost delivery followed by same-payload replay cannot repeat an external write', async t => {
+  const { appendFile, readFile } = await import('node:fs/promises');
+  const chatId = 'sup-chat-1', requestId = 'lost-delivery';
+  const run = beginSupplements(chatId);
+  t.after(() => endSupplements(chatId, run));
+  const entry = addSupplement(chatId, 'include the appendix');
+  takeSupplements(chatId);
+  const output = join(TEST_HOME, 'write-counter.txt');
+  let executions = 0;
+  const send = () => {
+    let written = false;
+    return sendChatMessage({ chatId, requestId, content:'save the report', skipBootstrap:true,
+      onDelta: async () => {
+        if (written) return;
+        written = true;
+        executions++;
+        await appendFile(output, 'saved\n');
+      } });
+  };
+  await send(); // Simulate the client losing the committed reply.
+  assert.equal(executions, 1);
+  const retry = await send();
+  assert.equal(retry.replayed, true);
+  assert.deepEqual(retry.assistantMessage.metadata.usedSupplementIds, [entry.id]);
+  assert.equal(executions, 1);
+  assert.equal(await readFile(output, 'utf8'), 'saved\n');
+});

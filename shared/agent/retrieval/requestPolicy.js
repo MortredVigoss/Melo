@@ -12,7 +12,7 @@ const NEGATED_ACTION = /(?:不要|不用|不必|无需|禁止|别|不需要)[^�
 // action ("don't use X to search"), but stop at an independent command.
 const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<![分识区特])别|\b(?:do not|don['’]t|never|without|no need to)\b)\s*/giu;
 const NOT_A_DENIAL = /(?:别|不要)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
-const SEARCH_DENIAL = /禁止(?:(?:再|直接|去|自行|主动|帮我|联网|上网|在线|全网|网页|网络)\s*){0,4}(?:(?:在|通过|使用|用|调用|进行|做)[^，,。！？;；\n]{0,18}|(?:\w+\s+){0,4})(?:搜|查找|检索|\b(?:search|find|google(?!\s+maps)|look up|web_search)\b)|\bno (?:web |online )?search(?:es|ing)?\b/iu;
+const SEARCH_DENIAL = /禁止(?:(?:再|直接|去|自行|主动|自动|擅自|私自|一切|所有|任何|任何形式的|任何形式|帮我|联网|上网|在线|全网|网页|网络)\s*){0,4}(?:(?:在|通过|使用|用|调用|进行|做)[^，,。！？;；\n]{0,18}|(?:\w+\s+){0,4})(?:搜|查找|检索|\b(?:search|find|google(?!\s+maps)|look up|web_search)\b)|\bno (?:web |online )?search(?:es|ing)?\b/iu;
 const STOP_SEARCH = /禁止(?:再)?查(?:了)?(?=$|[\s，,。.!！？?；;])|(?:^|[，,。.!！？?；;\n])\s*(?:(?:请)?停止(?:搜索|查询|检索)|(?:please )?stop (?:searching|looking it up)\b)/iu;
 const LINK_ONLY = /(?:只|仅)(?:看|读(?:取)?|根据|依据|基于|使用)(?:我提供的|这个|该|所给的)?(?:链接|网址|网页)|\bonly (?:use|read|open|fetch) (?:the |this |that |provided )*(?:link|url|webpage)\b/iu;
 // A prohibition scoped to App UI is not revocation of public Web Search.

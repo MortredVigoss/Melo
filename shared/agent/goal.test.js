@@ -313,3 +313,44 @@ test('a translation echo cannot use the fast path merely because it looks like a
     assert.equal(state.phase, 'checking');
   }
 });
+
+function checkEvidence(rows, kind, id, accepted) {
+  const verdict = { decision: 'complete', turnKind: 'task', reasonType: 'fulfilled',
+    requirements: [{ text: '交付', kind, status: 'met', evidenceIds: [id] }] };
+  const checked = reviewGoal(candidate(startGoal(goal), rows), JSON.stringify(verdict), rows);
+  assert.equal(checked.decision === 'complete', accepted, id + ' review');
+  // Recheck even a forged complete verdict at both delivery boundaries.
+  for (const terminalReason of ['', 'LIMIT_DELIVERED']) {
+    const receipt = completionResult({ goal, reply:'已核对', observations:rows, task:verdict, terminalReason });
+    assert.equal(receipt.outcome === 'completed', accepted, id + ' receipt ' + terminalReason);
+  }
+}
+
+for (const [command, effect] of [['ls -la','read'], ['npm test','compute'], ['custom command','unknown']]) {
+  test(command + ' cannot certify an external write via the host adapter', async () => {
+    const { bashTool } = await import('../../src/tools/builtins/bashTool.js');
+    const core = createCoreTurn({allowedTools:['bash'], tools:[bashTool], clock:()=>1});
+    const call = {name:'bash', id:'command', arguments:{command}};
+    core.update('request'); core.update('calls', {calls:[call]});
+    core.results([{call, result:{ok:true, output:'success'}}]);
+    assert.equal(core.observations[0].executed, true);
+    checkEvidence(core.observations, 'external_effect', call.id, false);
+    assert.equal(core.observations[0].effect, effect);
+  });
+}
+
+for (const name of ['fetch_url', 'open_url']) {
+  test(name + ' parent and source enforce the same reading quality', () => {
+    for (const reading of ['snippet','unread','metadata','blocked','unknown','unavailable','extracted']) {
+      const data = { url:'https://fixture.invalid/weather', text:'Forecast for concert day.', reading };
+      const rows = completionObservation({ id:'page', name, data, output:JSON.stringify(data), executed:true, ok:true });
+      assert.equal(rows.length, 2);
+      for (const row of rows) {
+        checkEvidence(rows, 'external_fact', row.id, reading === 'extracted');
+        assert.equal(row.reading, reading);
+      }
+    }
+    const empty = completionObservation({id:'empty', name, ok:true, executed:true, output:'no page'});
+    checkEvidence(empty, 'external_fact', 'empty', false);
+  });
+}

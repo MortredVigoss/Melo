@@ -160,6 +160,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-13 — Mellow架构审计新 · D 级问题修复
+
+eef3f1b0 的一次 git pp 评审 D 已阻断推送。按用户要求在独立分支 codex/mellow-pp-20261213 修复。getRequestNetworkPolicy 约束托管与 HTTP 禁搜，stateStore 用原清单哈希和检查点 ID 验证断写迁移，handleSendMessage 回查同请求回复并单独保留补充，completionObservation 和 supportsRequirement 约束写入与网页证据。修前 15 项失败，修后 145 项聚焦、102 项交付和 553 项共享核心通过。快速档 run-4Vvs2q 通过 4092 项 JS，集成档 run-5o27Pm 通过 5562 项 JS。两档均无失败、取消或跳过，43 组 Swift 和 Android JVM、Lint、Debug、Release 通过。 H1–H20 无新增。详见[执行与回归记录](docs/mellow-review-fixes-20261213.md)及原项目 .tmp/mellow-d-fixes-20261213/。本轮未验证真机或真实模型，未重跑 pp 或安装。后续整合须保留并行 UI 交接，推送和安装待用户明确指令。
+
 ### 2026-12-13 — Mellow架构审计新 · 原项目推送前复核
 
 GitHub master 实查 4ce01ce6，原项目 bedbf460。已导入 17662563，保留本机 6 个 UI 提交和 94f9a613 的桌面架构改动。独立 UI 预览分支和其他线程的未提交总览不在本批。原候选 dc2aa9ee 仅更新交接。上次受权限限制的复验为 5,354 项通过、178 项失败，未安装。

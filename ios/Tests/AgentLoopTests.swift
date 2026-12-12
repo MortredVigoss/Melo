@@ -29,7 +29,15 @@ func calls(_ list: [ResponsesFunctionCall]) -> AgentRound { AgentRound(text: "",
 func answer(_ text: String) -> AgentRound { AgentRound(text: text, estimatedInputTokens: 100) }
 func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:] }
 
-@MainActor func loopTools(_ log: Log, output: @escaping (ResponsesFunctionCall) -> PhoneToolResult = { _ in PhoneToolResult(output: PhoneToolEnvelope.success(#"{"title":"page"}"#)) }) -> AgentLoopTools {
+func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult {
+    guard call.name == "open_url", let url = object(call.arguments)["url"] as? String else {
+        return PhoneToolResult(output: PhoneToolEnvelope.success(#"{"title":"page"}"#))
+    }
+    return PhoneToolResult(output: WebPageText.envelope(WebPageText.openResult(
+        url: url, finalURL: url, title: "page", description: "", text: text, page: 1)))
+}
+
+@MainActor func loopTools(_ log: Log, output: @escaping (ResponsesFunctionCall) -> PhoneToolResult = { pageFixture($0, text: "Fixture page body.") }) -> AgentLoopTools {
     AgentLoopTools(definitions: WebPageToolSpec.all.map(\.definition) + [PhoneReadHistory.definition], instructions: "tools", perform: { call in log.performed.append(call); return output(call) })
 }
 @MainActor func hooks(_ log: Log) -> AgentLoopHooks {
@@ -330,8 +338,15 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             } }
             var routes = 0, memberRounds = 0, reviews = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil {
+                if let review = request.goalReview {
                     reviews += 1
+                    let rows = review["messages"] as? [[String: String]]
+                    let payload = object(rows?.first?["content"] ?? "")
+                    assert(payload["candidate"] as? String == (hasPage ? report : fallback))
+                    let evidence = payload["observations"] as? [[String: Any]] ?? []
+                    for id in ["job-1:read", "job-1:read:source:0"] {
+                        assert(evidence.contains { $0["id"] as? String == id && $0["reading"] as? String == reading }, id)
+                    }
                     return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast","kind":"external_fact","status":"met","evidenceIds":["job-1:read"]}]}"#)
                 }
                 if request.internalJob != nil {
@@ -354,8 +369,15 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 result = try await AgentLoop(transport: transport, tools: loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.success(payload)) }, budget: PhoneRunBudget(), latestUserMessage: query, hooks: h).run()
             } else { result = try await loop.run() }
             assert(routes == (hasPage ? 1 : 2) && reviews == 1 && memberRounds == 2 && log.performed.count == 1)
-            assert(result.text == (hasPage ? report : fallback))
-            if hasPage { assert(result.completion?.outcome == "completed") }
+            if hasPage {
+                assert(result.text == report && result.completion?.outcome == "completed")
+            } else {
+                // The lead's fallback is checked above. The fake checker then
+                // cites the snippet's parent as proof. Reject that verdict.
+                assert(result.text.contains("The result could not be checked") && !result.text.contains("20 °C"), result.text)
+                assert(result.completion?.outcome == "unverified" && result.completion?.reason == "GOAL_EVIDENCE_INVALID",
+                       "\(String(describing: result.completion))")
+            }
             assert(log.events.contains { $0.id.hasPrefix("dispatch:") && $0.startedAt != nil })
             assert(log.events.contains { $0.id.hasPrefix("goal-check:") && $0.status == "running" })
         } }
@@ -716,7 +738,9 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let log = Log()
             var n = 0
             let transport = ScriptedTransport { _ in n += 1; return calls([fc("c\(n)", "open_url", #"{"url":"https://a.example/\#(n)"}"#)]) }
-            let outcome = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "一直查", hooks: hooks(log)).run()
+            // Keep the exact minimal payload used by the envelope round-trip assertion below.
+            let titleOnly = loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.success(#"{"title":"page"}"#)) }
+            let outcome = try await AgentLoop(transport: transport, tools: titleOnly, budget: PhoneRunBudget(), latestUserMessage: "一直查", hooks: hooks(log)).run()
             assert(outcome.stop == .toolLimit && outcome.text.hasPrefix(c.toolLimitReplyZH) && transport.requests.count == c.maxIterations + 1 && log.performed.count == c.maxIterations && log.records.count == c.maxIterations)
             let english = try await AgentLoop(transport: ScriptedTransport { _ in n += 1; return calls([fc("e\(n)", "open_url", #"{"url":"https://a.example/\#(n)"}"#)]) }, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "keep going").run()
             assert(english.text.hasPrefix(c.toolLimitReplyEN))
@@ -926,7 +950,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     if system == c.intentFallbackSystemPrompt { return "Factual" }
                     return String(data: try! JSONSerialization.data(withJSONObject: verdict), encoding: .utf8)!
                 }
-                let tools = loopTools(Log()) { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Tokyo Tower: 东京塔高 333 米，1958 年建成。")) }
+                let tools = loopTools(Log()) { pageFixture($0, text: "Tokyo Tower: 东京塔高 333 米，1958 年建成。") }
                 let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "东京塔有多高？",
                                                   verification: AgentVerification(question: "东京塔有多高？", classification: classification)).run()
                 return (outcome, transport)
@@ -969,7 +993,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     return n == 1 ? calls([fc("v1", "open_url", #"{"url":"https://example.com/tower"}"#)]) : answer(reply)
                 }
                 transport.completeReply = { _, _ in #"{"verdict":"VERIFIED","evidenceId":"tool:v1","evidenceQuote":"333 米"}"# }
-                let tools = loopTools(Log()) { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Tokyo Tower: 东京塔高 333 米，1958 年建成。")) }
+                let tools = loopTools(Log()) { pageFixture($0, text: "Tokyo Tower: 东京塔高 333 米，1958 年建成。") }
                 let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "东京塔有多高？",
                                                   verification: AgentVerification(question: "东京塔有多高？", classification: factual, contextBlocks: context)).run()
                 return (outcome, transport)
@@ -1395,7 +1419,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     return AgentRound(text: "东京塔高 330 米。\n[UNCERTAIN: 东京塔的确切高度]", inputTokens: 31_000)
                 }
                 transport.completeReply = { _, _ in #"{"verdict":"VERIFIED","evidenceId":"tool:v1","evidenceQuote":"333 米"}"# }
-                let tools = loopTools(Log()) { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Tokyo Tower: 东京塔高 333 米，1958 年建成。")) }
+                let tools = loopTools(Log()) { pageFixture($0, text: "Tokyo Tower: 东京塔高 333 米，1958 年建成。") }
                 let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(maxInputTokens: 40_000), latestUserMessage: "东京塔有多高？",
                                                   verification: AgentVerification(question: "东京塔有多高？", classification: AgentLoop.classify("东京塔有多高？", history: []))).run()
                 assert(transport.completions.isEmpty, "an answer delivered at a limit makes no verification request of its own")

@@ -119,7 +119,10 @@ export function chatReceipt(assistantMessage) {
 
 // Capture used entries in the turn before the atomic write queue resolves
 // symlinks in its home. The request must keep its original home and ID.
-function appendUsedSupplements(chat, userMessage, used) {
+function appendUsedSupplements(chat, userMessage, assistantMessage, used) {
+  // Written in the same transaction as the terminal reply and run ledger.
+  // Even [] distinguishes a committed reply from an in-progress image.
+  assistantMessage.metadata.usedSupplementIds = used.map(entry => entry.id);
   const question = used.length ? chat.messages.find(message => message.id === userMessage.id) : null;
   if (!question) return userMessage;
   question.content += '\n\n补充：' + used.map(entry => entry.text).join('\n');
@@ -451,7 +454,7 @@ async function executeChatTurn({
       signal?.throwIfAborted();
       if (traceMessage) latestChat.messages.push(traceMessage);
       latestChat.messages.push(assistantMessage);
-      appendUsedSupplements(latestChat, userMessage, used);
+      appendUsedSupplements(latestChat, userMessage, assistantMessage, used);
       completeChatRun(latestState, context, assistantMessage);
       latestChat.updatedAt = nowIso();
       refreshChatMemorySummary(latestChat);
@@ -553,7 +556,7 @@ async function executeChatTurn({
     const replyIndex = latestChat.messages.findIndex(m => m.id === assistantMessage.id);
     if (replyIndex >= 0) latestChat.messages[replyIndex] = assistantMessage;
     else latestChat.messages.push(assistantMessage);
-    appendUsedSupplements(latestChat, userMessage, used);
+    appendUsedSupplements(latestChat, userMessage, assistantMessage, used);
     completeChatRun(latestState, context, assistantMessage);
     latestChat.updatedAt = nowIso();
     refreshChatMemorySummary(latestChat);

@@ -19,13 +19,13 @@ export function settleSupplements(turn, receipt, success) {
     if (!success) {
       // Previously consumed entries belong to the saved question. Return the
       // rest, including pending requests and legacy responses without receipts.
-      if (!receipt?.messageSaved || !used.has(entry.id)) recover.push(entry.text);
+      if (!receipt?.messageSaved || !used.has(entry.id)) recover.push(entry);
     } else if (index >= 0 && entry.status === 'accepted') {
       followUp.push(entry.text);
     } else if (!used.has(entry.id) && (entry.status !== 'accepted' || receipt?.usedSupplementIds)) {
-      recover.push(entry.text);
+      recover.push(entry);
     }
   }
-  for (const row of unused) recover.push(row.text);
+  for (const row of unused) recover.push(row);
   return { followUp, recover };
 }

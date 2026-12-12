@@ -194,3 +194,92 @@ test('v1 sidecar migration only accepts files belonging to the same conversation
   invalidateThreadCheckpointCache(null,{threadsDir});
   assert.equal((await loadState({home})).chats[0].messages[0].content,'original');
 });
+
+async function unindexedWorkspace(t, chats) {
+  const home = await mkdtemp(join(tmpdir(), 'melo-unindexed-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const ctx = { home, stateFilePath: join(home, 'desktop/state.json'), threadsDir: join(home, 'desktop/threads'), storePath: join(home, 'desktop/store.sqlite') };
+  await mkdir(ctx.threadsDir, { recursive: true });
+  await atomicWriteJson(ctx.stateFilePath, { _storageFormat: 3, _revision: 7, chats });
+  return ctx;
+}
+
+for (const stageMessages of [false, true]) {
+  test('pre-index V3 cold load and retry after EIO, staged messages = ' + stageMessages, async t => {
+    const ctx = await unindexedWorkspace(t, stageMessages ? [{ id:'empty', checkpointId:null }] : []);
+    const original = await readFile(ctx.stateFilePath, 'utf8');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const state = await loadState({ home: ctx.home });
+      if (stageMessages) state.chats.find(c => c.id === 'empty').messages.push({ id:'draft-' + attempt, role:'user', content:'not committed' });
+      await assert.rejects(persistStateAtomically(state, { ctx, _writeState: async () => {
+        throw Object.assign(new Error('manifest commit failed'), { code: 'EIO' });
+      } }), { code: 'EIO' });
+      invalidateThreadCheckpointCache(null, ctx);
+      assert.equal(await readFile(ctx.stateFilePath, 'utf8'), original);
+      const cold = await loadState({ home: ctx.home });
+      assert.equal(cold._revision, 7);
+      assert.ok(cold.chats.every(chat => !chat.messages.length));
+    }
+    await updateStateAtomically(state => { state.settings.savedAfterRetry = true; }, { home: ctx.home });
+    invalidateThreadCheckpointCache(null, ctx);
+    assert.equal((await loadState({ home: ctx.home }))._revision, 8);
+    assert.deepEqual(await readdir(ctx.threadsDir), []);
+  });
+}
+
+test('an interrupted migration cannot authorize foreign history or a different manifest', async t => {
+  const ctx = await unindexedWorkspace(t, [{ id:'empty', checkpointId:null }]);
+  const state = await loadState({ home:ctx.home });
+  state.chats[0].messages.push({ id:'draft', role:'user', content:'not committed' });
+  await assert.rejects(persistStateAtomically(state, { ctx, _writeState: async () => { throw new Error('stop'); } }), /stop/);
+  const foreign = join(ctx.threadsDir, 'foreign--' + 'a'.repeat(64) + '.json');
+  await atomicWriteJson(foreign, { messages: ['unrelated'] });
+  const before = await readFile(foreign);
+  let mutations = 0;
+  const refuse = async () => {
+    invalidateThreadCheckpointCache(null, ctx);
+    await assert.rejects(updateStateAtomically(() => { mutations++; }, {home:ctx.home}), {code:'STATE_MANIFEST_INVALID'});
+    assert.equal(mutations, 0);
+  };
+  await refuse();
+  assert.deepEqual(await readFile(foreign), before);
+  await rm(foreign);
+  await atomicWriteJson(ctx.stateFilePath, { _storageFormat:3, _revision:8, chats:[] });
+  await refuse();
+});
+
+test('an interrupted partial checkpoint batch stays invisible and a corrupted staged file is never collected', async t => {
+  const ctx = await unindexedWorkspace(t, [{id:'a', checkpointId:null}, {id:'b', checkpointId:null}]);
+  const before = await readFile(ctx.stateFilePath);
+  const candidate = await loadState({home:ctx.home});
+  for (const chat of candidate.chats) chat.messages.push({ id:chat.id, role:'user', content:'staged only' });
+  await assert.rejects(persistStateAtomically(candidate, {ctx, _writeState:async () => { throw new Error('stop'); }}), /stop/);
+  const names = await readdir(ctx.threadsDir);
+  assert.equal(names.length, 2);
+  // Recreate the on-disk prefix after only one of the two atomic renames.
+  await rm(join(ctx.threadsDir, names[1]));
+  invalidateThreadCheckpointCache(null, ctx);
+  const cold = await loadState({home:ctx.home});
+  assert.ok(cold.chats.every(chat => !chat.messages.length));
+  const path = join(ctx.threadsDir, names[0]);
+  const edited = JSON.parse(await readFile(path));
+  edited.messages[0].content = 'other history';
+  await atomicWriteJson(path, edited);
+  invalidateThreadCheckpointCache(null, ctx);
+  let mutations = 0;
+  await assert.rejects(updateStateAtomically(() => { mutations++; }, {home:ctx.home}), {code:'STATE_CHECKPOINT_INVALID'});
+  assert.equal(mutations, 0);
+  assert.deepEqual(await readFile(ctx.stateFilePath), before);
+  assert.deepEqual(JSON.parse(await readFile(path)), edited);
+});
+
+test('a foreign predecessor alone still blocks unindexed V3 writes', async t => {
+  const ctx = await unindexedWorkspace(t, []);
+  const path = join(ctx.home, 'desktop/backups/previous-state.json');
+  await atomicWriteJson(path, { _storageFormat:3, _revision:6, chats:[] });
+  const backup = await readFile(path);
+  let writes = 0;
+  await assert.rejects(updateStateAtomically(() => { writes++; }, {home:ctx.home}), {code:'STATE_MANIFEST_INVALID'});
+  assert.equal(writes, 0);
+  assert.deepEqual(await readFile(path), backup);
+});

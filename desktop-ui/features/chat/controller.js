@@ -637,15 +637,12 @@ async function handleSendMessage(prepared = null) {
   // Live voice call: a spoken turn carries voiceTurn and keeps the typed draft;
   // while a call listens in this chat it reads the reply itself (no read-aloud).
   const callObserver = prepared?.observer || voiceCall.observerFor(chatId);
-  const submittedMode = getBootstrap().settings.activeMode;
-  const submissionKey = targetChatId => JSON.stringify({ chatId: targetChatId, content, attachments, imageTask, teamPlan,
-    mode: submittedMode,
-    agentId: activeChat()?.agentId || getBootstrap()?.settings?.selectedAgentId,
-    modelSelection: activeChat()?.modelSelection || null });
-  // Capture this before awaiting the stream. A different active Agent at
-  // failure time must not give an unchanged resend a new request identity.
+  // Compare the editable draft only. A refresh may switch the default mode,
+  // model or agent. An unchanged retry must replay the original wire payload.
+  const submissionKey = targetChatId => JSON.stringify({ chatId: targetChatId, content, attachments, imageTask, teamPlan });
   let submittedKey = submissionKey(chatId);
   const retry = !prepared && chatState.composerRetry?.key === submittedKey ? chatState.composerRetry : null;
+  const submittedMode = retry ? retry.mode : getBootstrap().settings.activeMode;
   chatState.sending = true;
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
   chatState.activeTurn = createTurnPresentation(prepared?.requestId || retry?.requestId || crypto.randomUUID());
@@ -918,23 +915,40 @@ async function handleSendMessage(prepared = null) {
     }
     try {
       await refreshBootstrap();
+      // Only the committed assistant receipt for this exact turn can settle
+      // a lost final event. Optimistic questions and partial images cannot.
+      const saved = activeChat()?.id === chatId && activeChat()?.messages?.find(row =>
+        row.role === 'assistant' && row.metadata?.turnRequestId === turnRequestId &&
+        Array.isArray(row.metadata.usedSupplementIds));
+      if (saved) {
+        receipt = { messageSaved: true, replayed: true, usedSupplementIds: saved.metadata.usedSupplementIds };
+        if (chatState.composerRetry?.requestId === turnRequestId) chatState.composerRetry = null;
+        return;
+      }
     } catch {
       if (previousBootstrap && (!chatId || viewingChat(chatId))) {
         setBootstrap(previousBootstrap);
       }
     }
     if (!voiceTurn) {
-      const retry = !prepared ? { requestId: turnRequestId, chatId, key: submittedKey,
+      const retry = !prepared ? { requestId: turnRequestId, chatId, key: submittedKey, mode: submittedMode,
         interrupted: error.code === 'REQUEST_INTERRUPTED' } : null;
       failedDraft = { content, attachments, retry, imageTask };
     }
     notify({level:'error',text:error.message});
   } finally {
     const { followUp, recover } = settleSupplements(turn, receipt, sendSucceeded);
-    if (failedDraft || recover.length) {
-      const draft = failedDraft || { content: '', attachments: [] };
-      draft.content = [draft.content, ...recover.map(text => t('补充：{text}', { text }))].filter(Boolean).join('\n');
-      recoverDraft(turn, draft);
+    if (receipt?.messageSaved && receipt.usedSupplementIds?.length) {
+      const consumed = new Set(receipt.usedSupplementIds);
+      chatState.recoveries = chatState.recoveries.filter(row => row.chatId !== chatId ||
+        row.requestId !== turnRequestId || !consumed.has(row.supplementId));
+    }
+    if (failedDraft) recoverDraft(turn, failedDraft);
+    // Keep each amendment separate so a later same-ID replay can retire
+    // precisely the consumed entries without touching an edited draft.
+    for (const { id, text } of recover) {
+      recoverDraft(turn, { content: t('补充：{text}', { text }), attachments: [],
+        requestId: turnRequestId, supplementId: id });
     }
     chatState.delivery = null;
     chatState.sending = false;

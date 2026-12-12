@@ -152,8 +152,9 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   if (name === 'open_url') {
     try { page = JSON.parse(output); } catch { page = {}; }
   }
-  const reads = ['fetch_url', 'open_url'].includes(name)
-    ? [{ url: page.url || page.finalUrl, text: page.text, reading: ['snippet','unread','partial'].includes(page.reading) ? page.reading : page.truncated ? 'partial' : 'extracted' }]
+  const pageRead = name === 'fetch_url' || name === 'open_url';
+  const reads = pageRead
+    ? [{ url: page?.url || page?.finalUrl, text: page?.text, reading: page?.reading || 'extracted' }]
     : name === 'web_search' || name?.startsWith('mcp:') ? sources : [];
   for (const [index, source] of reads.slice(0, 16).entries()) {
     if (!url(source.url)) continue;
@@ -165,10 +166,18 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
     // At 16 000 characters the last fifth of a full desktop window was invisible to the
     // completion check, which then reported facts read there as missing (2026-11-10).
     const text = String(source.text || source.content || ''), truncated = text.length > SOURCE_TEXT_CHARS;
-    const kind = source.reading || 'extracted';
+    let kind = source.reading || 'extracted';
+    if (pageRead) {
+      if (!text.trim()) kind = 'unread';
+      else if (kind === 'extracted' && page.truncated) kind = 'partial';
+      else if (!['extracted','partial','snippet','unread','metadata','blocked','unavailable'].includes(kind)) kind = 'unknown';
+    }
     rows.push({ id: `${rows[0].id}:source:${index}`, type: 'source', ok: true, executed: true,
       url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind === 'extracted' && truncated ? 'partial' : kind, ...(truncated ? { truncated: true } : {}) });
   }
+  // A page tool ID is an alias for its own source, never a second proof
+  // with a stronger reading status. No valid URL/body means no reading.
+  if (pageRead) rows[0].reading = rows[1]?.reading || 'unread';
   return rows;
 }
 

@@ -135,3 +135,20 @@ test('hosted and HTTP search use the current instruction, while still enforcing 
     assert.equal(offline.nativeWebSearchEnabled,false);
   }
 });
+
+for (const search of ['hosted', 'http']) {
+  test(search + ' honors explicit search prohibitions with modifiers', () => {
+    for (const directive of ['禁止一切搜索', '不要自动搜索', '请勿擅自进行网络检索', '不要做任何搜索']) {
+      const text = directive + '，今天墨尔本天气如何？';
+      const policy = getRequestNetworkPolicy(text);
+      const plan = productSearchPlan(text, { search });
+      assert.equal(plan.nativeWebSearchEnabled, false, directive);
+      assert.ok(!plan.exposedNetworkTools.includes('web_search'), directive);
+      assert.equal(policy.searchForbidden, true, directive);
+      for (const id of ['web_search', 'native_web_search']) assert.equal(requestAllowsTool(id, policy), false);
+    }
+    for (const text of ['解释“禁止一切搜索”，请搜索原文', '不要自动下载，请搜索天气', '不要忘记搜索天气']) {
+      assert.equal(getRequestNetworkPolicy(text).searchForbidden, false, text);
+    }
+  });
+}
