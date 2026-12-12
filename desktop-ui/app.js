@@ -277,6 +277,8 @@ const icon = {
   link: '<svg viewBox="0 0 24 24"><path d="m10 14 4-4"/><path d="M7.5 15.5 5 18a3 3 0 1 1-4.2-4.2L3.3 11.3"/><path d="m16.5 8.5 2.5-2.5a3 3 0 1 1 4.2 4.2l-2.5 2.5"/></svg>',
   speak: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a9 9 0 0 1 0 12"/></svg>',
   speakOff: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>',
+  workspace: '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>',
+  backToBranch: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 6-6 6 6 6M4 12h16"/></svg>',
   code: '<svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5 10.5 19"/></svg>',
   eye: '<svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff:
@@ -3930,7 +3932,7 @@ function renderCodePage() {
               <div>
                 <h1 class="page-title compact" title="${title}">${title}</h1>
                 <div class="thread-meta">
-                  <span class="chip is-accent">${t("编程模式")}</span>
+                  <span class="chip is-accent">${icon.code}${t("编程模式")}</span>
                   ${
                     project ? ui`<span class="chip">${escapeHtml(project.name)}</span>` : ''
                   }
@@ -3941,7 +3943,7 @@ function renderCodePage() {
               <div class="inline-actions">
                 <button type="button" class="small-button" data-action="toggle-code-inspector"
                     aria-expanded="${expanded}" aria-controls="code-inspector">
-                  ${review ? escapeHtml(review) + ' · ' : ''}${t('工作区')} <span aria-hidden="true">◫</span>
+                  ${icon.workspace}${review ? escapeHtml(review) + ' · ' : ''}${t('工作区')}
                 </button>
               </div>
             </div>
@@ -4153,7 +4155,7 @@ function renderArtifactsPage() {
       <div class="page-grid">
         <div class="header-row">
           <div>
-            <h1 class="page-title compact">${uiState.artifactCollection==='results'?term('artifacts'):term('knowledge')}</h1><p class="page-kicker">知识由你主动保存和选用。成果来自回复中的代码块，不自动加入知识上下文。</p><div class="inline-actions"><button class="small-button" data-action="artifact-collection" data-collection="knowledge">${term('knowledge')}</button><button class="small-button" data-action="artifact-collection" data-collection="results">${term('artifacts')}</button></div>
+            <h1 class="page-title compact">${uiState.artifactCollection==='results'?term('artifacts'):term('knowledge')}</h1><p class="page-kicker">知识由你主动保存和选用。成果来自回复中的代码块，不自动加入知识上下文。</p><div class="inline-actions"><button class="small-button" data-action="artifact-collection" data-collection="knowledge" aria-pressed="${uiState.artifactCollection!=='results'}">${term('knowledge')}</button><button class="small-button" data-action="artifact-collection" data-collection="results" aria-pressed="${uiState.artifactCollection==='results'}">${term('artifacts')}</button></div>
           </div>
 
           <div class="inline-actions">
@@ -4827,7 +4829,7 @@ function render({ background = false, changedSections = null } = {}) {
         ${renderSyncConflicts(uiState.bootstrap.agentSettingsConflicts,escapeHtml,true)}
         ${renderSyncConflicts(uiState.bootstrap.projectMemoryConflicts,escapeHtml,'project-memory')}
         ${uiState.bootstrap.agentPersonaRecoveries?.length ? ui`<details><summary>本机人设恢复副本</summary><p>冲突选择前保留的全文；可复制到 Agent 编辑器后明确保存。</p>${uiState.bootstrap.agentPersonaRecoveries.map(row=>`<details><summary>${escapeHtml(row.key)} · ${escapeHtml(row.createdAt)}</summary><pre tabindex="0">${escapeHtml(JSON.stringify(row.agents,null,2))}</pre></details>`).join('')}</details>` : ''}
-        <div class="neural-dashboard-label"><span>${uiState.neuralOverview ? 'CONSTELLATION / OVERVIEW' : 'WORKSPACE / '+neuralGroup.toUpperCase()}</span><button data-action="neural-back">${neuralStage==='detail'?t("返回分支"):t("返回总览")} ↗</button></div>
+        <div class="neural-dashboard-label"><span>${uiState.neuralOverview ? 'CONSTELLATION / OVERVIEW' : 'WORKSPACE / '+neuralGroup.toUpperCase()}</span><button data-action="neural-back">${icon.backToBranch}${neuralStage==='detail'?t("返回分支"):t("返回总览")}</button></div>
         <div class="content-shell${_isChatView ? ' is-chat-view' : ''}">
           ${pageHtml}
           <div class="content-scrollbar" aria-hidden="true">

@@ -77,6 +77,13 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
  await record.locator(':scope > summary').first().click();
  await record.locator('.activity-steps .run-step').first().waitFor();
  assert.ok(await record.locator('.activity-body').isVisible());
+ const layout=await record.evaluate(el=>{
+  const outer=getComputedStyle(el),body=getComputedStyle(el.querySelector('.activity-body'));
+  return [outer.backgroundColor,outer.backgroundImage,outer.boxShadow,outer.borderTopWidth,
+    body.borderInlineStartWidth,parseFloat(body.paddingInlineStart)];
+ });
+ assert.deepEqual(layout.slice(0,5),['rgba(0, 0, 0, 0)','none','none','0px','1px']);
+ assert.ok(layout[5]>=10,'expanded steps are indented beside a single vertical guide');
  await record.locator(':scope > summary').first().click();
  assert.ok(await page.locator('.run-steps').isVisible()&&await page.locator('.run-steps').evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}),'steps are in view');
  assert.equal(await page.locator('[data-action=toggle-agent-selector]').isDisabled(),false,'Agent selector stays usable');

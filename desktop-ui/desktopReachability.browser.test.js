@@ -180,12 +180,23 @@ test('desktop controls remain reachable through short windows, long content, ove
   const file=page.locator('.message.assistant .file-record');
   await file.locator('summary').click();
   await visibleHit(file.locator('.change-line.is-add code'),'saved addition');
+  const changeStyles=await file.evaluate(el=>{
+    const row=kind=>getComputedStyle(el.querySelector('.change-line.'+kind)).color;
+    const plain=[el,el.querySelector('.change-scroll')].every(node=>{
+      const s=getComputedStyle(node);
+      return s.backgroundColor==='rgba(0, 0, 0, 0)' && s.backgroundImage==='none' && s.borderLeftWidth==='0px';
+    });
+    return {plain,add:row('is-add'),remove:row('is-remove')};
+  });
+  assert.ok(changeStyles.plain,'saved edits use the same unboxed surface as live edits');
+  assert.notEqual(changeStyles.add,changeStyles.remove);
   assert.equal(await file.locator('.change-line.is-remove code').textContent(),'const a = "<old>";');
   assert.equal(await file.locator('.change-line.is-add code').textContent(),'const a = "<new>";');
   await file.locator('summary').click();
   await page.locator('.atomic-button').click();
   const room=page.locator('#execution-war-room');await room.locator('.war-portrait canvas').waitFor();
   await visibleHit(room.locator('[data-war-close]'),'task close');
+  assert.equal(await room.locator('.war-cell').first().evaluate(el=>getComputedStyle(el).borderLeftWidth),'0px');
   await room.locator('.war-status [data-war-trace=calls]').click();
   await visibleHit(room.locator('[data-war-back]'),'task detail back');
   await visibleHit(room.locator('.war-trace button').last(),'last tool record');

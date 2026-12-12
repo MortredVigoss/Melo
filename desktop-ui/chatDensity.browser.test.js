@@ -178,6 +178,18 @@ test('chat composer grows from two to four visual lines and scrolls without losi
       assert.ok(bounds.gap >= 11.9 && bounds.gap <= 16, JSON.stringify(bounds));
       assert.ok(bounds.sameRow && bounds.overflow <= 1, JSON.stringify(bounds));
       assert.deepEqual(bounds.shapes, Array(4).fill([32, '8px']));
+      await page.mouse.move(1, 1);
+      const ink = await page.evaluate(() => {
+        const nodes = [document.querySelector('.code-layout .thread-meta .chip'),
+          document.querySelector('[data-action=neural-back]'), document.querySelector('[data-action=toggle-code-inspector]')];
+        return nodes.map(node => {
+          const s = getComputedStyle(node);
+          return { color: s.color, clear: s.backgroundImage === 'none' && s.backgroundColor === 'rgba(0, 0, 0, 0)' };
+        });
+      });
+      assert.ok(ink.every(item => item.clear), JSON.stringify(ink));
+      assert.notEqual(ink[0].color, ink[1].color, 'metadata must not look actionable');
+      assert.equal(ink[1].color, ink[2].color, 'back and workspace share an action role');
     }
     // The action on a field row must match the adjacent select, not the compact tag size.
     for (const [activeView, row] of [['agent', '.agent-page-header'], ['model', '.llm-connection-navigation']]) {
@@ -195,11 +207,34 @@ test('chat composer grows from two to four visual lines and scrolls without losi
       const box = await input.boundingBox(), adjacent = await action.boundingBox();
       assert.equal(box.height, 40);
       assert.equal(adjacent.height, box.height);
+      assert.equal(await action.evaluate(node => getComputedStyle(node).backgroundImage), 'none');
       assert.ok(Math.abs(box.y - adjacent.y) < 1, JSON.stringify({ activeView, box, adjacent }));
       for (const control of [input, action]) {
         assert.equal(await control.evaluate(n => getComputedStyle(n).borderRadius), '8px');
       }
     }
+    // Selection survives rerender. Destructive options in the detached dialog
+    // remain distinct even when the user chooses to keep the files.
+    const artifacts = await fetch(base + '/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ activeView: 'artifacts' }) });
+    assert.ok(artifacts.ok);
+    await page.reload();
+    const results = page.locator('[data-action=artifact-collection][data-collection=results]');
+    await results.click();
+    assert.equal(await results.getAttribute('aria-pressed'), 'true');
+    assert.equal(await results.evaluate(el => getComputedStyle(el).textDecorationLine), 'underline');
+    assert.equal(await page.locator('[data-collection=knowledge]').getAttribute('aria-pressed'), 'false');
+    await page.evaluate(async () => {
+      const { askFileDecision } = await import('/chatFiles.js');
+      window.pendingFileDecision = askFileDecision({ title: 'Example', exists: true });
+    });
+    const options = page.locator('dialog.chat-file-dialog button');
+    const colors = await options.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color));
+    assert.equal(colors.length, 3);
+    assert.equal(colors[1], colors[2]);
+    assert.notEqual(colors[0], colors[1]);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.pendingFileDecision), 'cancel');
     assert.deepEqual(errors, []);
     await writeFile(join(proof, process.env.MELO_DENSITY_COMPARE === '1' ? 'comparison.json' : 'browser-results.json'), JSON.stringify(report, null, 2));
   } catch (error) {
