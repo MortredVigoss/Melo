@@ -224,13 +224,26 @@ document.addEventListener('toggle', event => {
     record.scrollIntoView({block: box.height > viewport.clientHeight ? 'start' : 'nearest', inline:'nearest'});
   });
   if (!record.matches('.file-record')) return;
-  const scene = scenes.get(record.dataset.changeRun);
-  if (!scene || scene.chatId !== currentChat) return;
-  const op = appliedEdits(scene).find(row => row.id === record.dataset.changeId);
-  if (op) {
-    record.querySelector('.change-host').innerHTML = renderCodeChange(op.change);
-  }
+  displayChange(record, 0);
 }, true);
+function displayChange(record, page) {
+  const scene = scenes.get(record.dataset.changeRun);
+  if (!scene || scene.chatId !== currentChat || !record.open) return;
+  const op = appliedEdits(scene).find(row => row.id === record.dataset.changeId);
+  const target = record.querySelector(':scope > .change-host');
+  if (op && target) {
+    target.innerHTML = renderCodeChange(op.change, page);
+    return target;
+  }
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest?.('[data-change-page]');
+  const record = button?.closest('.file-record');
+  if (!record) return;
+  const target = displayChange(record, button.dataset.changePage);
+  target?.querySelector('.change-scroll')?.focus({preventScroll:true});
+  target?.scrollIntoView({block:'nearest'});
+});
 function paintTiming(liveOnly = false) {
   if (document.hidden) return;
   const update = (node, scene) => {

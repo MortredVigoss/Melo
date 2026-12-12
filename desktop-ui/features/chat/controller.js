@@ -17,7 +17,7 @@ import { t } from '../../i18n.js';
 import { expandThreadWindow } from './threadWindow.js';
 import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
-import { consumeImageTask, restoreImageTask, validateImageDraft } from '../../imageControls.js';
+import { imageTaskForSend, selectImageDraft, restoreImageTask, validateImageDraft } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
@@ -637,8 +637,12 @@ async function handleSendMessage(prepared = null) {
   const attachments = prepared ? [] : [...chatState.composerAttachments];
   if (!content && !attachments.length) return;
 
-  if (!prepared && !validateImageDraft()) return;
   const fromOverview = prepared ? false : isOverview();
+  const composerOwner = fromOverview ? null : getBootstrap()?.settings?.selectedChatId || null;
+  if (!prepared) {
+    selectImageDraft(composerOwner);
+    if (!validateImageDraft()) return;
+  }
   leaveOverview();
   if (!voiceTurn && content && (await handleComposerCommand())) {
     return;
@@ -648,7 +652,7 @@ async function handleSendMessage(prepared = null) {
   // block to decide between flushing the buffered TTS tail (good run) and
   // dropping it (aborted run — a half-finished sentence would otherwise
   // play seconds after the Stop click).
-  const imageTask = prepared?.imageTask || (voiceTurn ? null : consumeImageTask());
+  const imageTask = imageTaskForSend(prepared, composerOwner);
   const teamPlan = prepared?.teamPlan || null;
   let sendWasAborted = false;
   let sendError = '';
@@ -662,7 +666,7 @@ async function handleSendMessage(prepared = null) {
   }
 
   // prepared.newChat: a voice call started without a chat; like a typed first message, it creates one.
-  let chatId = prepared?.chatId || (fromOverview || prepared?.newChat ? null : getBootstrap()?.settings?.selectedChatId || null);
+  let chatId = prepared?.chatId || (prepared?.newChat ? null : composerOwner);
   // Live voice call: a spoken turn carries voiceTurn and keeps the typed draft;
   // while a call listens in this chat it reads the reply itself (no read-aloud).
   const callObserver = prepared?.observer || voiceCall.observerFor(chatId);
@@ -945,7 +949,7 @@ async function handleSendMessage(prepared = null) {
     }
     if (!prepared) chatState.composerRetry = { requestId: turnRequestId, chatId, key: submissionKey(chatId),
       interrupted: error.code === 'REQUEST_INTERRUPTED' };
-    if (!voiceTurn) restoreImageTask(imageTask);
+    if (!prepared && imageTask) restoreImageTask(imageTask, chatId || composerOwner, true);
     chatState.composerAttachmentMenuOpen = false;
     notify({level:'error',text:error.message});
   } finally {

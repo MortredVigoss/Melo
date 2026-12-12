@@ -32,6 +32,9 @@ import Foundation
         assert(!RunProgress.shouldFollow(true, reading: "history"))
         assert(!RunProgress.shouldFollow(false, reading: nil))
         assert(RunProgress.shouldFollow(true, reading: nil))
+        let literalB = ReplyPatch(id: 7, text: "--- b/config.json\n+++ b/config.json\n@@ -1 +1 @@\n-1\n+2")
+        assert(literalB.path == "b/config.json")
+        assert(code.path == "config.json")
         var repeated = edit
         repeated.id = "write2"
         fileRun.operations.append(repeated)

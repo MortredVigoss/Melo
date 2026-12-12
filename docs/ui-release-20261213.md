@@ -28,3 +28,16 @@
 临时 iPhone 17e 模拟器的 testCompactExecutionDisclosures 和 testCompactExecutionLargeText 通过，覆盖折叠和两步展开、复制按钮、两至三行输入及大字体。证据为 `check-ui2.xcresult`。没有在物理设备上安装。
 
 修正版快速档 `run-XnNyuN` 通过 977 项 JS、43 组 Swift 及设置页交互检查。全量集成记录见 `run-mcWPBY`，不沿用首个候选的集成结果。
+
+## 第二轮推送前评审与本地修复
+
+第二个候选 `172c5c0b` 已通过集成 `run-mcWPBY`（5,376 项 JS、43 组 Swift、Android 和浏览器）及隔离目录内的 Mac 发布验证。用户授权的第二次 Git PP 评级仍为 C。已停止推送与实际覆盖，取消该版 iPhone 签名，不复用旧构建的结果。核对依据为 `pre-review2.txt`。原数据未迁移。
+
+- 开发任务从执行中转入待确认时，精简结果只负责更新进度。进入待确认会获取完整详情，版本变化重置已读状态。用户展开本版补丁后才可确认。缺少变更、加载中、加载失败、点击未读内容或切换任务时均不提交确认。浏览器测试用精简响应模拟状态交接，并检查确认请求次数，见 `approval3.log`。
+- 图片选项随对话保留，首页待发草稿单独保存。隐藏面板不改变草稿归属。预制任务只用明确传入的图片参数。失败时尝试退回原对话，不覆盖用户已新建的草稿。数量和裁切边界按实际值验证。以模拟发送检查搜索切换、新建对话、新建首页与预制任务，原对话的 8 张和核对选项不会传给目标对话。见 `images3.log`、`owner3.log` 和 `desktop-ui/features/chat/controller.test.js`。
+- 已记录的代码变更按每页 160 行展示，补齐原来只看首尾遗漏的部分。450 行回执逐页核对，见 `receipts3.log`。iPhone 依据成对路径判断 Git 补丁的目录前缀，避免把真实的 b/ 目录映射到根目录，见 `paths3.log`。
+- 临时 iPhone 17e 模拟器的两级展开及大字体检查通过，见 `check-ui3.xcresult`。随后快速检查 `run-nETDiP` 发现三条提示缺少五语词条，已补齐并更新 iPhone 共享语言文件。语言与聊天交互 37 项测试通过，见 `strings3.log`。没有运行真实模型或批准真实任务。
+
+桌面短窗口模拟验证见 `paging3.log` 和 `paging-check/middle-450.png`。实际点击三页分别显示 160、160、130 行，前后翻页和折叠重开通过。iPhone 模拟器截图在 `phone-check3/`。本次快速档 `run-FwFEVl` 通过 1,020 项 JS、28 组 Swift、Android 与浏览器检查。
+
+以远端 master 的 `4ce01ce6` 为基线，集成档 `run-TjF8bE` 通过 5,380 项 JS、43 组 Swift、Android 与浏览器检查。本轮只完成本地修复和验证。第二次评审拦截之后没有自动重试，Mac 与 iPhone 均未覆盖。

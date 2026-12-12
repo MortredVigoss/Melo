@@ -13,6 +13,26 @@ let draft = null,
   settingsDraft = null,
   status = '',
   busy = false;
+// Keep pending options with the conversation, including navigation via
+// search, deep links and new-chat creation. The overview owns a distinct draft.
+const pendingImages = new Map();
+let draftOwner = null;
+export function selectImageDraft(owner) {
+  owner = owner || null;
+  if (owner === draftOwner) return;
+  if (draft) pendingImages.set(draftOwner, draft);
+  draftOwner = owner;
+  draft = pendingImages.get(owner) ?? null;
+  pendingImages.delete(owner);
+  optionsOpen = false;
+}
+
+export function imageTaskForSend(prepared, owner) {
+  // Replays, prepared tasks and voice turns may only send explicit options.
+  if (prepared) return prepared.imageTask ?? null;
+  return consumeImageTask(owner);
+}
+
 const opts = (items, value) =>
   items
     .map(
@@ -110,7 +130,8 @@ export function syncImageOptions(doc) {
   }
 }
 
-export function renderImageTaskControls(attachments = []) {
+export function renderImageTaskControls(attachments = [], owner = draftOwner) {
+  selectImageDraft(owner);
   const images = attachments.filter((a) => a.kind === 'image');
   if (draft) {
     draft.references = draft.references.filter((r) => images.some((a) => a.id === r.attachmentId));
@@ -119,10 +140,10 @@ export function renderImageTaskControls(attachments = []) {
       delete draft.maskSourceId;
     }
   }
-  return ui`<div class="image-task-options"><button type="button" class="small-button" data-action="image-task-toggle" aria-expanded="${optionsOpen}">${optionsOpen ? t("收起图片选项") : t("图片选项")}</button>${
+  return ui`<div class="image-task-options" data-neural-key="image-options:${esc(JSON.stringify(draftOwner))}"><button type="button" class="small-button" data-action="image-task-toggle" aria-expanded="${optionsOpen}">${optionsOpen ? t("收起图片选项") : t("图片选项")}</button>${
     draft
       ? ui`<div class="image-task-fields" ${optionsOpen ? '' : 'hidden'}>
-    <label>数量<input form="image-task-settings" type="number" min="1" max="20" data-image-task="count" placeholder="按要求，默认 1" value="${esc(draft.count || '')}"></label>
+    <label>数量<input form="image-task-settings" type="number" min="1" max="20" data-image-task="count" placeholder="按要求，默认 1" value="${esc(draft.count ?? '')}"></label>
     <label>输入精度<select form="image-task-settings" data-image-task="detail">${opts(
             [
               ['auto', t("模型默认")],
@@ -142,7 +163,7 @@ export function renderImageTaskControls(attachments = []) {
             ['composition', t("构图")],
           ],
           ref.role,
-        )}</select>${images.length ? ui`<details><summary>只查看指定区域（百分比）</summary>${['x', 'y', 'width', 'height'].map((k, i) => ui`<label>${[t("左"), t("上"), t("宽"), t("高")][i]}<input form="image-task-settings" type="number" min="0" max="100" data-image-crop="${k}" data-image-reference-id="${esc(a.id)}" value="${ref.crop?.[k] ?? (i < 2 ? 0 : 100)}"></label>`).join('')}</details>` : ''}</div>`;
+        )}</select>${images.length ? ui`<details><summary>只查看指定区域（百分比）</summary>${['x', 'y', 'width', 'height'].map((k, i) => ui`<label>${[t("左"), t("上"), t("宽"), t("高")][i]}<input form="image-task-settings" type="number" min="0" max="100" step="any" required data-image-crop="${k}" data-image-reference-id="${esc(a.id)}" value="${ref.crop?.[k] ?? (i < 2 ? 0 : 100)}"></label>`).join('')}</details>` : ''}</div>`;
       })
       .join('')}
     ${images.length ? ui`<div class="inline-actions"><button type="button" class="small-button" data-action="image-mask">${draft.mask ? t("重画局部遮罩") : t("绘制局部遮罩")}</button>${draft.mask ? ui`<button type="button" class="small-button" data-action="image-mask-clear">移除遮罩</button><span>仅修改透明区域</span>` : ''}</div>` : ''}
@@ -156,7 +177,29 @@ export function renderImageTaskControls(attachments = []) {
 // These fields belong to a separate draft. A disabled default submitter
 // prevents Enter on a number field from implicitly submitting the chat.
 export function validateImageDraft(doc = globalThis.document) {
-  const invalid = doc?.querySelector?.('.image-task-fields input:invalid');
+  if (!draft) return true;
+  const fields = doc?.querySelector?.('.image-task-fields');
+  for (const input of fields?.querySelectorAll('input') || []) input.setCustomValidity('');
+  let invalid;
+  if (draft.count != null && (!Number.isInteger(draft.count) || draft.count < 1 || draft.count > 20)) {
+    invalid = fields?.querySelector('[data-image-task=count]');
+    if (!invalid) return false;
+    invalid.setCustomValidity(t('请输入 1 到 20 之间的整数。'));
+  }
+  for (const ref of draft.references || []) {
+    if (invalid || !ref.crop) continue;
+    const { x, y, width, height } = ref.crop;
+    const key = !Number.isFinite(x) || x < 0 || x >= 100 ? 'x'
+      : !Number.isFinite(y) || y < 0 || y >= 100 ? 'y'
+      : !Number.isFinite(width) || width <= 0 || x + width > 100 ? 'width'
+      : !Number.isFinite(height) || height <= 0 || y + height > 100 ? 'height' : '';
+    if (!key) continue;
+    invalid = [...(fields?.querySelectorAll('[data-image-crop]') || [])].find(input =>
+      input.dataset.imageReferenceId === ref.attachmentId && input.dataset.imageCrop === key);
+    if (!invalid) return false;
+    invalid.setCustomValidity(t('裁切区域必须在图片范围内。'));
+  }
+  invalid ??= fields?.querySelector('input:invalid');
   if (!invalid) return true;
   setImageOptionsOpen(true, doc);
   for (let node = invalid.parentElement; node; node = node.parentElement) {
@@ -172,20 +215,36 @@ export function validateImageDraft(doc = globalThis.document) {
   return false;
 }
 
-export function consumeImageTask() {
+export function consumeImageTask(owner = draftOwner) {
+  if (owner !== draftOwner) {
+    const value = pendingImages.get(owner);
+    pendingImages.delete(owner);
+    return value ? structuredClone(value) : null;
+  }
   const value = draft ? structuredClone(draft) : null;
   clearImageTask();
   return value;
 }
-export function restoreImageTask(value) {
+export function restoreImageTask(value, owner = draftOwner, onlyIfEmpty = false) {
+  const restored = value ? { ...structuredClone(value), action: 'auto' } : null;
+  if (owner !== draftOwner) {
+    if (onlyIfEmpty && pendingImages.has(owner)) return;
+    if (restored) pendingImages.set(owner, restored);
+    else pendingImages.delete(owner);
+    return;
+  }
+  if (onlyIfEmpty && draft) return;
   optionsOpen = false;
-  draft = value ? { ...structuredClone(value), action: 'auto' } : null;
+  draft = restored;
 }
 export function clearImageTask() {
   optionsOpen = false;
   draft = null;
 }
 export function handleImageInput(target, config) {
+  if (target.dataset.imageTask || target.dataset.imageCrop) {
+    for (const field of target.closest?.('.image-task-fields')?.querySelectorAll('input') || []) field.setCustomValidity('');
+  }
   if (target.dataset.imageSetting) {
     if (!settingsEdit.editing || busy) return true;
     settingsEdit.change();
@@ -268,10 +327,11 @@ export async function handleImageAction(action, { config, attachments, api, rend
       render();
       return true;
     }
+    const owner = draft;
     const value = await drawMask(source.url);
-    if (value) {
-      draft.mask = value;
-      draft.maskSourceId = source.id;
+    if (value && owner) {
+      owner.mask = value;
+      owner.maskSourceId = source.id;
     }
   }
   render();

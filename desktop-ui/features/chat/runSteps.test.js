@@ -159,3 +159,16 @@ test('no execution before its first record and bounded rendering of a large unif
   assert.equal(last.match(/class="change-line /g).length,80);
   assert.match(last,/<code>9994/);
 });
+
+test('an entire long receipt is readable, including the middle, without rendering all pages', async () => {
+  const {renderCodeChange} = await import('../../executionDetails.js');
+  const lines = Array.from({length:450}, (_,i) => 'row-' + i);
+  const change = { kind:'created', after:lines.join('\n') };
+  const pages = [0,1,2].map(i => renderCodeChange(change, i));
+  assert.match(pages[0], /data-change-page="1"/);
+  assert.doesNotMatch(pages[0], /row-224</);
+  assert.match(pages[1], /row-224</);
+  assert.match(pages[2], /row-449</);
+  assert.deepEqual(pages.flatMap(html => [...html.matchAll(/<code>(row-\d+)<\/code>/g)].map(m => m[1])), lines);
+  assert.equal(renderCodeChange(change,999), pages[2]);
+});

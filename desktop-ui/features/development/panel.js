@@ -6,6 +6,29 @@ const phaseLabels = { preparing:'准备构建', building:'隔离构建', signing
 const releaseActive = row => !['completed','waiting','ready','interrupted','rolled_back'].includes(row.phase);
 const labels = { preparing: '准备中', created: '待开始', implementing: '实施中', testing: '验证中', reviewing: '审查中', awaiting_review: '待人工核对', awaiting_merge: '待合并', blocked: '受阻', cancelled: '已停止', interrupted: '已中断' };
 let timer;
+let inspected = null, evidenceGeneration = 0;
+const liveJob = job => ['implementing', 'testing', 'reviewing'].includes(job?.status);
+const canConfirm = () => Boolean(inspected && inspected === state.detail &&
+  state.detail.job.status === 'awaiting_review' && state.detail.job.headSha &&
+  state.detail.diff?.trim() && !state.loading && !state.busy);
+function updateApprovalButton() {
+  const button = globalThis.document?.querySelector('[data-action="development-approve"]');
+  if (button) button.disabled = !canConfirm();
+}
+// A list can still say "reviewing" when the compact details already
+// describe the next revision. Compact details never include evidence.
+async function loadDetail(api, id, compact = false) {
+  const url = '/api/development/job?id=' + encodeURIComponent(id);
+  let detail = await api(url + (compact ? '&compact=1' : ''));
+  if (compact && !liveJob(detail.job)) detail = await api(url);
+  if (detail.job.id !== id) throw new Error(t('请刷新后重试'));
+  return detail;
+}
+function replaceDetail(detail) {
+  evidenceGeneration++;
+  inspected = null;
+  state.detail = detail;
+}
 // Keep the recorded patch in the job payload. Build only the requested
 // page, and populate a single text field for raw mode on explicit request.
 function patchFor(element) {
@@ -26,6 +49,8 @@ globalThis.document?.addEventListener('toggle', event => {
   } else {
     panel.querySelector('.patch-preview').innerHTML = panel.open ? renderPatchLines(patch) : '';
     if (!panel.open) panel.querySelector('.patch-raw').open = false;
+    inspected = panel.open && patch.trim() ? state.detail : null;
+    updateApprovalButton();
   }
 }, true);
 globalThis.document?.addEventListener('click', async event => {
@@ -57,20 +82,30 @@ function capture() {
 export async function refreshDevelopment({ api, render }) {
   if (state.loading) return;
   capture(); state.loading = true;
+  updateApprovalButton();
+  const previous = state.detail;
   try {
-    const result = await api('/api/development/jobs?compact=1'); state.jobs = result.jobs; state.loaded = true;
-    if (state.detail) {
-      state.releases = (await api('/api/development/releases?id=' + encodeURIComponent(state.detail.job.id))).releases;
-      const row = state.jobs.find(item => item.id === state.detail.job.id);
-      if (!row || row.revision !== state.detail.job.revision || (row.headSha && row.headSha !== state.detail.job.headSha)) {
-        const compact = row && ['implementing', 'testing', 'reviewing'].includes(row.status) ? '&compact=1' : '';
-        state.detail = await api(`/api/development/job?id=${encodeURIComponent(state.detail.job.id)}${compact}`);
+    const result = await api('/api/development/jobs?compact=1');
+    state.jobs = result.jobs; state.loaded = true;
+    if (previous && previous === state.detail) {
+      const job = previous.job;
+      const row = state.jobs.find(item => item.id === job.id);
+      const releases = await api('/api/development/releases?id=' + encodeURIComponent(job.id));
+      if (state.detail !== previous) return;
+      state.releases = releases.releases;
+      if (!row || row.revision !== job.revision || row.status !== job.status ||
+          (job.status === 'awaiting_review' && !previous.diff?.trim())) {
+        const next = await loadDetail(api, job.id, liveJob(row));
+        if (state.detail !== previous) return;
+        replaceDetail(next);
       }
     }
     state.error = '';
-  } catch (error) { state.error = error.message; }
+  } catch (error) {
+    if (state.detail === previous) { replaceDetail(null); state.error = error.message; }
+  }
   finally {
-    state.loading = false; render(); clearTimeout(timer);
+    state.loading = false; render(); updateApprovalButton(); clearTimeout(timer);
     if (state.releaseSubmitted || state.releases?.some(releaseActive) || state.jobs.some(job => ['implementing', 'testing', 'reviewing'].includes(job.status) || job.comparisonState === 'running')) timer = setTimeout(() => {
       state.releaseSubmitted = false;
       if (globalThis.document?.querySelector('[data-development-panel]')) refreshDevelopment({ api, render });
@@ -140,7 +175,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
         <button class="small-button" type="button" data-action="development-stop" data-id="${job.id}" ${state.busy || !running ? 'disabled' : ''}>停止</button>
         <button class="small-button" type="button" data-action="development-recover" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>核对中断状态</button>
       </div>
-      <details data-neural-key="candidate:${escape(JSON.stringify([job.id, job.revision, job.headSha]))}" data-patch-for="${escape(job.id)}" data-patch-version="${escape(String(job.revision))}" data-patch-head="${escape(job.headSha || '')}">
+      <details data-neural-key="candidate:${escape(JSON.stringify([job.id, job.revision, job.headSha, evidenceGeneration]))}" data-patch-for="${escape(job.id)}" data-patch-version="${escape(String(job.revision))}" data-patch-head="${escape(job.headSha || '')}">
         <summary>候选改动</summary><div class="patch-preview"></div>
         <details class="patch-raw"><summary>补丁原文</summary>
           <textarea readonly wrap="off" aria-label="补丁原文"></textarea>
@@ -150,7 +185,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
       </details>
       ${detail.runs.map(run => `<details><summary>${escape(run.argv.join(' '))} · ${escape(run.status)} · ${escape(String(run.exitCode ?? '—'))}</summary><pre>${escape(run.log)}</pre>${run.truncated ? `<p>${t('仅显示日志末尾，完整日志保留在本机。')}</p>` : ''}</details>`).join('')}
       ${job.review ? `<details open><summary>${t('审查记录')}</summary><p>${escape(job.review.summary)}</p></details>` : ''}
-      ${job.status === 'awaiting_review' ? ui`<p>测试、执行或权限相关文件有改动，请核对完整 diff 与验证范围后确认。</p><p>${escape(job.sensitiveFiles.join(', '))}</p><button class="small-button" type="button" data-action="development-approve" data-revision="${escape(String(job.revision))}" data-id="${job.id}" data-head="${job.headSha}" ${state.busy ? 'disabled' : ''}>已核对此版本</button>` : ''}
+      ${job.status === 'awaiting_review' ? ui`<p>测试、执行或权限相关文件有改动，请核对完整 diff 与验证范围后确认。</p><p>${escape(job.sensitiveFiles.join(', '))}</p><button class="small-button" type="button" data-action="development-approve" data-revision="${escape(String(job.revision))}" data-id="${job.id}" data-head="${job.headSha}" ${!canConfirm() ? 'disabled' : ''}>已核对此版本</button>` : ''}
       ${job.status === 'awaiting_merge' ? ui`<p>候选已通过本作业配置的 Linux 验证和审查。尚未合并；导出时会重新核对版本和证据。</p><button class="small-button" type="button" data-action="development-export" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>导出候选包</button>` : ''}
       ${job.status === 'awaiting_merge' ? ui`<section><h4>原生发布</h4><div class="inline-actions">${act('prepare-mac','准备 Mac 版本')}${act('phones','选择 iPhone')}</div>
       ${(state.devices || []).map(d => `<button class="small-button" data-action="development-prepare-iphone" data-id="${escape(job.id)}" data-device="${escape(d.id)}">${escape(t('准备 iPhone 版本'))} · ${escape(d.name)} · ${escape(d.id.slice(-6))}</button>`).join('')}
@@ -171,12 +206,14 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
 export async function handleDevelopment(action, trigger, context) {
   if (!action?.startsWith('development-')) return false;
   if (state.busy) return true;
+  const approvalReady = canConfirm();
   capture(); state.busy = true; state.error = '';
+  updateApprovalButton();
   try {
     const operation = action.slice('development-'.length), id = trigger.dataset.id;
     if (operation === 'approve') {
       const job = state.detail?.job;
-      if (!job || id !== job.id || job.status !== 'awaiting_review' ||
+      if (!approvalReady || !job || id !== job.id || job.status !== 'awaiting_review' ||
           trigger.dataset.head !== job.headSha || trigger.dataset.revision !== String(job.revision)) {
         await refreshDevelopment(context);
         return true;
@@ -216,7 +253,7 @@ export async function handleDevelopment(action, trigger, context) {
       const hash = state.detail.job.simulator.screenshot.hash;
       const { dataUrl } = await context.api('/api/development/screenshot?id=' + encodeURIComponent(id) + '&hash=' + encodeURIComponent(hash));
       state.screen = { id, url: dataUrl };
-    } else if (operation === 'open') { state.detail = await context.api(`/api/development/job?id=${encodeURIComponent(id)}`); state.bundle = null; state.releases = []; state.devices = null; }
+    } else if (operation === 'open') { replaceDetail(null); replaceDetail(await loadDetail(context.api, id)); state.bundle = null; state.releases = []; state.devices = null; }
     else if (operation === 'create') {
       const job = await context.api('/api/development/create', { method: 'POST', body: { repository: state.draft.repository, goal: state.draft.goal, agentId: state.draft.agentId, reviewerId: state.draft.reviewerId, image: state.draft.image,
         commands: JSON.parse(state.draft.commands), iteration: state.draft.nextGoal || state.draft.acceptance ? { nextGoal: state.draft.nextGoal, acceptance: state.draft.acceptance, repetitions: Number(state.draft.repetitions), totalTokens: Number(state.draft.totalTokens), minutes: Number(state.draft.minutes), metric: state.draft.metric } : null,
@@ -241,6 +278,6 @@ export async function handleDevelopment(action, trigger, context) {
     }
     await refreshDevelopment(context);
   } catch (error) { state.error = error.message; }
-  finally { state.busy = false; context.render(); }
+  finally { state.busy = false; context.render(); updateApprovalButton(); }
   return true;
 }

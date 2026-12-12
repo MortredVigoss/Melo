@@ -87,7 +87,7 @@ function diffRow(mark, left, right, line) {
     '</i><b>' + mark + '</b><code>' + escapeHtml(line.replace(/\r?\n$/, '')) + '</code></span>';
 }
 
-export function renderCodeChange(change) {
+export function renderCodeChange(change, requestedPage = 0) {
   if (!change) return '';
   const before = String(change.before ?? ''), after = String(change.after ?? '');
   const fragment = change.kind === 'replacement';
@@ -95,18 +95,27 @@ export function renderCodeChange(change) {
   const note = change.truncated ? t('长内容已截断') : '';
   const { entries, added, removed, coarse } = changedLines(before, after);
   const caption = [kind, fragment ? t('片段行号') : '', note, coarse ? t('大段替换') : ''].filter(Boolean).join(' · ');
-  const rows = entries.length > 400 ? [...entries.slice(0,200), null, ...entries.slice(-200)] : entries;
+  const count = Math.max(1, Math.ceil(entries.length / PAGE_LINES));
+  const page = Math.max(0, Math.min(Math.trunc(Number(requestedPage)) || 0, count - 1));
+  const rows = entries.slice(page * PAGE_LINES, (page + 1) * PAGE_LINES);
   const preview = added || removed
-    ? rows.map(row => row ? diffRow(row.mark,row.left,row.right,row.line) :
-      diffRow(' ','','',t('长内容已截断'))).join('')
+    ? rows.map(row => diffRow(row.mark,row.left,row.right,row.line)).join('')
     : '<span class="no-diff">' + escapeHtml(t('可见片段无差异')) + '</span>';
   return '<section class="code-change"><div class="change-caption"><span>' + escapeHtml(caption) +
     '</span><span class="is-add">+' + added + '</span><span class="is-remove">−' + removed +
-    '</span></div><div class="change-scroll" tabindex="0"><div class="change-lines">' + preview +
+    '</span></div>' + pageButtons('change', page, count) +
+    '<div class="change-scroll" tabindex="0"><div class="change-lines">' + preview +
     '</div></div></section>';
 }
 
 const PAGE_LINES = 160;
+function pageButtons(kind, page, count) {
+  const button = (label, index, disabled) => '<button type="button" class="small-button" data-' + kind + '-page="' +
+    index + '"' + (disabled ? ' disabled' : '') + '>' + escapeHtml(label) + '</button>';
+  return count > 1 ? '<div class="patch-page">' + button(t('上一页'), page-1, page===0) +
+    '<span>' + (page+1) + ' / ' + count + '</span>' + button(t('下一页'), page+1, page===count-1) + '</div>' : '';
+}
+
 // Diff headers and SQL comments can both start with '--- '. Inside a
 // unified hunk the prefix is always a change, including '--- comment'.
 export function renderPatchLines(patch, requestedPage = 0) {
@@ -126,10 +135,7 @@ export function renderPatchLines(patch, requestedPage = 0) {
     const content = !header && /^[+-]/.test(line);
     rows.push(diffRow(content ? line[0] : ' ', '', '', content ? line.slice(1) : line));
   }
-  const button = (label, index, disabled) => '<button type="button" class="small-button" data-patch-page="' +
-    index + '"' + (disabled ? ' disabled' : '') + '>' + escapeHtml(label) + '</button>';
-  const navigation = count > 1 ? '<div class="patch-page">' + button(t('上一页'), page-1, page===0) +
-    '<span>' + (page+1) + ' / ' + count + '</span>' + button(t('下一页'), page+1, page===count-1) + '</div>' : '';
+  const navigation = pageButtons('patch', page, count);
   return navigation + '<div class="change-scroll" tabindex="0"><div class="change-lines">' + rows.join('') + '</div></div>';
 }
 

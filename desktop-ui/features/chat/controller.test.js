@@ -553,6 +553,27 @@ test('draft isolation per chat: a supplement only goes to the chat whose reply i
   await sending;
 });
 
+test('image options stay in their chat through search, new chats and prepared sends', async () => {
+  for (const route of ['search', 'create', 'overview', 'prepared']) {
+    const sse = server();
+    const h = harness({ responses: { '/api/chats': page({ chats: [chat('new')], selected: 'new' }) } });
+    restoreImageTask({ count: 8, inspect: true, references: [] });
+    if (route === 'search') { h.feature.prepareThreadNavigation({ autoFollow: false }); h.view('chat-b'); }
+    if (route === 'create') { await h.feature.createChat(); h.context.render(); }
+    if (route === 'overview') { h.feature.resetComposerForNewChatHome(); h.state.overview = true; h.view(null); }
+    h.chat().composer = '画一张图';
+    const sending = route === 'prepared' ? h.feature.sendMessage({ chatId: 'chat-b', content: '画一张图' }) : h.send();
+    await flush();
+    assert.equal(sse.streams.length, 1, route);
+    assert.ok(!sse.streams[0].body.imageTask, route);
+    sse.send('done', {}); sse.close(); await sending;
+    h.state.overview = false; h.state.bootstrap = page(); h.view('chat-a');
+    const restored = consumeImageTask();
+    assert.equal(restored?.count, 8, route);
+    assert.equal(restored.inspect, true, route);
+  }
+});
+
 test('createChat clears the draft and attachments only after the chat exists', async () => {
   const h = harness({ responses: { '/api/chats': new Error('offline') } });
   Object.assign(h.chat(), { composer: 'draft', composerAttachments: [{ id: 'private-file' }] });

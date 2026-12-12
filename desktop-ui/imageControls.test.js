@@ -11,7 +11,7 @@ import {
   restoreImageTask,
   handleImageInput,
   handleImageAction,
-  clearImageTask,
+  clearImageTask, imageTaskForSend, selectImageDraft, validateImageDraft,
 } from './imageControls.js';
 
 test('image options keep engine, model and reference choices visible and in sync with submitted task', async () => {
@@ -96,4 +96,39 @@ test('closing image options preserves all draft settings until explicit reset', 
   restoreImageTask(task);
   await handleImageAction('image-task-clear',context);
   assert.equal(consumeImageTask(), null);
+});
+
+test('search, overview, prepared turns and late retries keep image options with their own chat', () => {
+  const a = {action:'auto', count:8, inspect:true, references:[]};
+  renderImageTaskControls([], 'a');
+  restoreImageTask(a);
+  renderImageTaskControls([], 'b');
+  assert.equal(imageTaskForSend(null, 'b'), null);
+  renderImageTaskControls([], null);
+  assert.equal(imageTaskForSend(null, null), null);
+  renderImageTaskControls([], 'a');
+  assert.equal(imageTaskForSend({content:'prepared'}, 'a'), null);
+  assert.deepEqual(imageTaskForSend({imageTask:{count:1}}, 'a'), {count:1});
+  assert.deepEqual(imageTaskForSend(null, 'a'), a);
+  selectImageDraft('b');
+  restoreImageTask(a, 'a', true);
+  assert.equal(consumeImageTask(), null);
+  selectImageDraft('a');
+  restoreImageTask({...a, count:4});
+  restoreImageTask(a, 'a', true);
+  assert.equal(consumeImageTask().count, 4);
+  selectImageDraft(null);
+});
+
+test('image draft limits survive redraw and combined percentage bounds are checked without the form', () => {
+  restoreImageTask({count:0, references:[]});
+  assert.match(renderImageTaskControls([]), /data-image-task="count"[^>]*value="0"/);
+  assert.equal(validateImageDraft(null), false);
+  for (const crop of [{x:50,y:0,width:100,height:100},{x:0,y:60,width:1,height:41},{x:0,y:0,width:0,height:10}]) {
+    restoreImageTask({references:[{attachmentId:'a',crop}]});
+    assert.equal(validateImageDraft(null),false);
+  }
+  restoreImageTask({count:20,references:[{attachmentId:'a',crop:{x:50,y:1,width:50,height:99}}]});
+  assert.equal(validateImageDraft(null), true);
+  clearImageTask();
 });

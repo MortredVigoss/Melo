@@ -86,7 +86,11 @@ struct ReplyPatch: Identifiable {
         var path: String?
         if headers.count == 2, let index = headers.max() {
             var value = lines[index].dropFirst(4).prefix(while: { $0 != "\t" })
-            if value.hasPrefix("b/") { value = value.dropFirst(2) }
+            let original = lines[index - 1].dropFirst(4).prefix(while: { $0 != "\t" })
+            // In a plain unified diff "b/" may be a real directory.
+            if original.hasPrefix("a/") && value.hasPrefix("b/") {
+                value = value.dropFirst(2)
+            }
             if !value.isEmpty && value != "/dev/null" { path = String(value) }
         }
         return Presentation(lines: lines, headers: headers, path: path)

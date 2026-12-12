@@ -271,7 +271,7 @@ function renderComposerCard({ inline = false } = {}) {
                   <div class="reading-options">
                 ${renderTeamPanel({scope:'chat',lead:activeChatAgentProfile(),agents:conversationAgents(data,{overview:isOverview(),newProjectId:newChatSelection().projectId}),plan:team,disabled:false,escapeHtml})}
                 ${renderConversationContext({chat:!isOverview()?activeChat():null,projectId:newChatSelection().projectId,artifactIds:newChatSelection().artifactIds,projects:data.projects,artifacts:data.artifacts},escapeHtml)}
-                    ${renderImageTaskControls(chatState.composerAttachments)}
+                    ${renderImageTaskControls(chatState.composerAttachments, isOverview() ? null : data.settings.selectedChatId || null)}
                     <label class="reading-language">语音识别语言
                 <select class="voice-language" aria-label="语音识别语言" data-voice-language ${voiceInputActive(chatState.voice) || chatState.agentSelectionSaving ? 'disabled' : ''}>
                   ${[['zh-CN', t("中文")], ['en-US', 'English'], ['system', t("系统语言")]].map(([value, label]) => ui`<option value="${value}" ${(voiceLanguage() || 'system') === value ? 'selected' : ''}>${label}</option>`).join('')}

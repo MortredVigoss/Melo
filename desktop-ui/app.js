@@ -26,7 +26,7 @@ import { renderLocalSettings, installLocalSettings, applyLocalAppearance, should
 import { installImagePreview } from './imagePreview.js';
 import { renderSyncConflicts } from './syncConflicts.js';
 import { renderReplyDocument } from './replyDocument.js';
-import { renderImageSettings, clearImageTask, handleImageInput, handleImageAction } from './imageControls.js';
+import { renderImageSettings, handleImageInput, handleImageAction } from './imageControls.js';
 import { renderLlmConnections, editLlmConnection, handleLlmConnection } from './llmConnections.js';
 import { renderSearchSettings, editSearchSettings, handleSearchSettings } from './searchSettings.js';
 import { renderExecutionPanel, syncExecutionPanel, receiveExecutionScene, renderSceneReplay, selectedMessagePresentation, liveSceneFor, cancelLiveScene } from './executionPanel.js';
@@ -5254,7 +5254,6 @@ document.addEventListener('click', async event => {
     try { await handleImageAction(action, { config: uiState.bootstrap.settings.config, attachments: chatFeature.composerAttachments(), api, render, refresh: () => loadBootstrap(uiState.searchQuery, { quiet: true }) }); } catch (error) { notify({level:'error',text:error.message}); }
     return;
   }
-  if (['new-chat', 'open-chat'].includes(action)) clearImageTask();
 
   if (action?.startsWith('behavior-settings-')) { event.preventDefault(); await handleBehaviorSettings(action,{api,render,refresh:()=>loadBootstrap(uiState.searchQuery,{quiet:true})}); return; }
   if (action?.startsWith('llm-') && trigger.tagName === 'BUTTON') {
