@@ -117,8 +117,9 @@ export function chatReceipt(assistantMessage) {
   return { assistantMessage, outcome, messageSaved: true, bootstrap: null };
 }
 
-function appendUsedSupplements(chat, userMessage) {
-  const used = usedSupplements(chat.id);
+// Capture used entries in the turn before the atomic write queue resolves
+// symlinks in its home. The request must keep its original home and ID.
+function appendUsedSupplements(chat, userMessage, used) {
   const question = used.length ? chat.messages.find(message => message.id === userMessage.id) : null;
   if (!question) return userMessage;
   question.content += '\n\n补充：' + used.map(entry => entry.text).join('\n');
@@ -439,6 +440,7 @@ async function executeChatTurn({
     // writes (other chats, poller, UI edits) can't undo the append. We
     // re-find the chat inside the mutator to avoid writing based on a
     // snapshot that's already stale by the time the queue gets to us.
+    const used = usedSupplements(chat.id);
     let latestChat = null;
     await updateStateAtomically(s => {
       const latestState = ensureSelectedEntities(s);
@@ -449,7 +451,7 @@ async function executeChatTurn({
       signal?.throwIfAborted();
       if (traceMessage) latestChat.messages.push(traceMessage);
       latestChat.messages.push(assistantMessage);
-      appendUsedSupplements(latestChat, userMessage);
+      appendUsedSupplements(latestChat, userMessage, used);
       completeChatRun(latestState, context, assistantMessage);
       latestChat.updatedAt = nowIso();
       refreshChatMemorySummary(latestChat);
@@ -534,6 +536,7 @@ async function executeChatTurn({
   // writes or artifact pushes). `latestChat` captures the in-queue chat
   // reference so the post-save indexing below sees the same record we
   // just wrote.
+  const used = usedSupplements(chat.id);
   let latestChat = null;
   await updateStateAtomically(s => {
     const latestState = ensureSelectedEntities(s);
@@ -550,7 +553,7 @@ async function executeChatTurn({
     const replyIndex = latestChat.messages.findIndex(m => m.id === assistantMessage.id);
     if (replyIndex >= 0) latestChat.messages[replyIndex] = assistantMessage;
     else latestChat.messages.push(assistantMessage);
-    appendUsedSupplements(latestChat, userMessage);
+    appendUsedSupplements(latestChat, userMessage, used);
     completeChatRun(latestState, context, assistantMessage);
     latestChat.updatedAt = nowIso();
     refreshChatMemorySummary(latestChat);

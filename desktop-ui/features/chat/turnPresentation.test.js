@@ -171,3 +171,33 @@ test('Ultra thinking has a single rigid upward blade aligned in front of the fac
   assert.ok(centers.every(x => x > 0.55 && x < 0.61));
   assert.ok(Math.max(...centers) - Math.min(...centers) < 0.015);
 });
+
+test('SSE done lets a normal response finish instead of aborting it before EOF', async () => {
+  let cancelled = 0, close;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: done\ndata: {"messageSaved":true}\n\n'));
+      close = setImmediate(() => controller.close());
+    },
+    cancel() { cancelled++; clearImmediate(close); },
+  });
+  assert.equal((await stream(body)).messageSaved, true);
+  assert.equal(cancelled, 0);
+  assert.equal(body.locked, false);
+});
+
+test('SSE done remains final when the transport hangs or fails after the receipt', { timeout: 3000 }, async () => {
+  for (const hangs of [true, false]) {
+    let cancelled = 0;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: done\ndata: {"messageSaved":true}\n\n'));
+        if (!hangs) setImmediate(() => controller.error(new Error('late failure')));
+      },
+      cancel() { cancelled++; },
+    });
+    assert.equal((await stream(body)).messageSaved, true);
+    assert.equal(cancelled, hangs ? 1 : 0);
+    assert.equal(body.locked, false);
+  }
+});

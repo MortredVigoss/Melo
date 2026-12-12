@@ -126,6 +126,19 @@ async function streamApi(path, options = {}) {
         }
 
         if (message.event === 'done') {
+          // The receipt is final, but EOF can arrive in the next network task.
+          // Let the HTTP request finish normally before falling back to cancel.
+          let timer;
+          try {
+            await Promise.race([
+              reader.closed,
+              new Promise(resolve => { timer = setTimeout(resolve, 250); }),
+            ]);
+          } catch {
+            // A late transport error cannot invalidate a committed reply.
+          } finally {
+            clearTimeout(timer);
+          }
           return message.payload;
         } else if (message.event === 'error') {
           throw chatStreamError(message.payload, t);
