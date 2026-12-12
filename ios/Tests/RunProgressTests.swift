@@ -7,7 +7,7 @@ import Foundation
         var fileRun = ExecutionRecord(chatId: "chat", query: "Update CSS", requestedModel: "fixture")
         let edit = ExecutionOperation(id: "write", module: "files", name: "[agent:a] file_edit",
                                       status: "completed", input: "path: /temp/gallery.css", output: "Edited")
-        let patch = ReplyPatch(id: 1, text: "--- a/gallery.css\n+++ b/gallery.css\n@@ -1 +1 @@\n-0\n+1")
+        let patch = ReplyPatch(id: 1, text: "--- /temp/gallery.css\n+++ /temp/gallery.css\n@@ -1 +1 @@\n-0\n+1")
         fileRun.operations = [edit]
         let edits = RunProgress.steps(fileRun, limit: .max)
         assert(edits.first?.receipt?.path == "/temp/gallery.css")
@@ -15,6 +15,23 @@ import Foundation
         assert(ReplyPatch.links(steps: edits, patches: [patch, patch]).isEmpty)
         assert(ReplyPatch.links(steps: edits, patches: [.init(id: 2, text: "+++ b/notgallery.css")]).isEmpty)
         assert(ReplyPatch.links(steps: edits, patches: [.init(id: 3, text: "+++ b/gallery.css\n+++ b/other.css")]).isEmpty)
+        let code = ReplyPatch(id: 4, text: "--- a/config.json\n+++ b/config.json\n@@ -1 +1 @@\n--- old\n+++ new")
+        assert(code.path == "config.json" && code.presentation.headers == [0, 1])
+        let multiple = ReplyPatch(id: 5, text: code.text + "\n--- a/other\n+++ b/other\n@@ -0,0 +1 @@\n+1")
+        assert(multiple.path == nil && multiple.presentation.headers == [0, 1, 5, 6])
+        var nested = edit
+        nested.input = "path: tests/config.json"
+        fileRun.operations = [nested]
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [code]).isEmpty)
+        nested.input = "path: ./config.json"
+        fileRun.operations = [nested]
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [code])["op:write"]?.id == 4)
+        let noRoot = ReplyPatch(id: 6, text: "--- a/gallery.css\n+++ b/gallery.css\n@@ -1 +1 @@\n-0\n+1")
+        assert(ReplyPatch.links(steps: edits, patches: [noRoot]).isEmpty)
+        fileRun.operations = [edit]
+        assert(!RunProgress.shouldFollow(true, reading: "history"))
+        assert(!RunProgress.shouldFollow(false, reading: nil))
+        assert(RunProgress.shouldFollow(true, reading: nil))
         var repeated = edit
         repeated.id = "write2"
         fileRun.operations.append(repeated)

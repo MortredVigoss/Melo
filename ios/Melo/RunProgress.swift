@@ -50,25 +50,65 @@ struct RunFileReceipt: Equatable {
 struct ReplyPatch: Identifiable {
     let id: Int
     let text: String
-    var path: String? {
-        let headers = text.split(separator: "\n").filter { $0.hasPrefix("+++ ") }
-        guard headers.count == 1 else { return nil }
-        var value = headers[0].dropFirst(4).prefix(while: { $0 != "\t" })
-        if value.hasPrefix("b/") { value = value.dropFirst(2) }
-        return value.isEmpty || value == "/dev/null" ? nil : String(value)
+    // Parse only when the disclosure needs the patch. A code line inside a
+    // hunk can look exactly like a header, even across a page boundary.
+    struct Presentation {
+        let lines: [String]
+        let headers: Set<Int>
+        let path: String?
     }
+
+    var presentation: Presentation {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var headers = Set<Int>()
+        var old = 0, new = 0
+        func count(_ range: Substring) -> Int {
+            let parts = range.split(separator: ",")
+            return parts.count == 2 ? Int(parts[1]) ?? 0 : 1
+        }
+        for (i, line) in lines.enumerated() {
+            if line.hasPrefix("diff --git ") { old = 0; new = 0; continue }
+            if line.hasPrefix("@@ ") {
+                let parts = line.split(separator: " ", maxSplits: 3)
+                if parts.count >= 3 { old = count(parts[1]); new = count(parts[2]) }
+                continue
+            }
+            if old > 0 || new > 0 {
+                if old > 0 && (line.hasPrefix("-") || line.hasPrefix(" ")) { old -= 1 }
+                if new > 0 && (line.hasPrefix("+") || line.hasPrefix(" ")) { new -= 1 }
+                continue
+            }
+            if line.hasPrefix("--- "), i + 1 < lines.count, lines[i+1].hasPrefix("+++ ") {
+                headers.insert(i)
+                headers.insert(i+1)
+            }
+        }
+        var path: String?
+        if headers.count == 2, let index = headers.max() {
+            var value = lines[index].dropFirst(4).prefix(while: { $0 != "\t" })
+            if value.hasPrefix("b/") { value = value.dropFirst(2) }
+            if !value.isEmpty && value != "/dev/null" { path = String(value) }
+        }
+        return Presentation(lines: lines, headers: headers, path: path)
+    }
+    var path: String? { presentation.path }
 
     // Do not pair an example with an unrelated edit, or guess which of
     // several writes to the same file it shows. Keep its source label in UI.
     static func links(steps: [RunStep], patches: [ReplyPatch]) -> [String: ReplyPatch] {
         guard !patches.isEmpty else { return [:] }
+        func relative(_ path: String) -> Substring {
+            path.hasPrefix("./") ? path.dropFirst(2) : path[...]
+        }
         var links: [String: ReplyPatch] = [:]
         var ambiguous = Set<String>()
         for patch in patches {
             guard let path = patch.path, !path.isEmpty else { continue }
             let matches = steps.filter { step in
                 guard let file = step.receipt else { return false }
-                return file.path == path || file.path.hasSuffix("/" + path)
+                // No workspace root is available in a portable receipt.
+                // Only remove an explicit current-directory prefix.
+                return relative(file.path) == relative(path)
             }
             guard matches.count == 1, let id = matches.first?.id else { continue }
             if links[id] != nil { ambiguous.insert(id) }
@@ -82,6 +122,10 @@ struct ReplyPatch: Identifiable {
 
 
 enum RunProgress {
+    static func shouldFollow(_ following: Bool, reading: String?) -> Bool {
+        following && reading == nil
+    }
+
     static func state(_ status: String) -> RunStep.State {
         switch status {
         case "completed", "done", "succeeded": return .done

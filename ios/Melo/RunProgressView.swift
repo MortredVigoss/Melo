@@ -11,7 +11,7 @@ struct RunDisclosure: View {
     var status: String? = nil
     var background: String = ""
     var stop: (() -> Void)? = nil
-    var inspect: () -> Void = {}
+    var requiresForeground = false
     private var expanded: Bool { selection == key }
 
     var body: some View {
@@ -19,7 +19,7 @@ struct RunDisclosure: View {
             HStack(spacing: 6) {
                 Button {
                     if expanded { selection = nil }
-                    else { selection = key; inspect() }
+                    else { selection = key }
                 } label: {
                     HStack(spacing: 7) {
                         if let status {
@@ -38,6 +38,11 @@ struct RunDisclosure: View {
                         .foregroundStyle(meloAccent).accessibilityIdentifier("chat.stop")
                 }
             }
+            if requiresForeground && !background.isEmpty {
+                Label { Text(verbatim: background) } icon: { Image(systemName: "exclamationmark.triangle") }
+                    .font(.caption).foregroundStyle(meloGold).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("chat.execution.foregroundWarning")
+            }
             if expanded {
                 let steps = record.map { RunProgress.steps($0, limit: .max) } ?? []
                 let links = ReplyPatch.links(steps: steps, patches: patches)
@@ -48,7 +53,7 @@ struct RunDisclosure: View {
                                    reader: reader, anchor: key + ":patch:" + String(patch.id))
                     }
                     if let record { ExecutionTimingView(record: record) }
-                    if !background.isEmpty {
+                    if !requiresForeground && !background.isEmpty {
                         Text(verbatim: background).font(.caption).foregroundStyle(meloGold)
                     }
                 }.padding(.leading, 12).padding(.bottom, 5)
@@ -140,7 +145,8 @@ private struct ReplyPatchView: View {
     @ScaledMetric(relativeTo: .caption) private var lineHeight = 18.0
 
     var body: some View {
-        let lines = patch.text.components(separatedBy: "\n")
+        let presentation = patch.presentation
+        let lines = presentation.lines
         let pages = max(1, (lines.count + pageSize - 1) / pageSize)
         let current = min(page, pages - 1)
         let first = current * pageSize
@@ -167,7 +173,7 @@ private struct ReplyPatchView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(first..<min(first + pageSize, lines.count), id: \.self) { i in
                             let line = lines[i]
-                            let header = line.hasPrefix("+++ ") || line.hasPrefix("--- ")
+                            let header = presentation.headers.contains(i)
                             let color: Color = header ? .secondary : line.hasPrefix("+") ? .green : line.hasPrefix("-") ? .red : .primary
                             Text(verbatim: line.isEmpty ? " " : line).foregroundStyle(color)
                         }

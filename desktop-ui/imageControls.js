@@ -9,6 +9,7 @@ const esc = (value) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 let draft = null,
+  optionsOpen = false,
   settingsDraft = null,
   status = '',
   busy = false;
@@ -93,6 +94,22 @@ export function renderImageSettings(config) {
     </fieldset><p role="status" aria-live="polite">${esc(status)}</p>
   </div></section>`;
 }
+// The popover belongs to the menu. Its inputs stay mounted so the next
+// explicit send can still validate a collapsed draft.
+export function setImageOptionsOpen(open, doc = globalThis.document) {
+  optionsOpen = Boolean(open && draft);
+  syncImageOptions(doc);
+}
+export function syncImageOptions(doc) {
+  const button = doc?.querySelector?.('[data-action="image-task-toggle"]');
+  const fields = doc?.querySelector?.('.image-task-fields');
+  if (fields && fields.hidden === optionsOpen) fields.hidden = !optionsOpen;
+  if (button && button.getAttribute('aria-expanded') !== String(optionsOpen)) {
+    button.setAttribute('aria-expanded', String(optionsOpen));
+    button.textContent = optionsOpen ? t("收起图片选项") : t("图片选项");
+  }
+}
+
 export function renderImageTaskControls(attachments = []) {
   const images = attachments.filter((a) => a.kind === 'image');
   if (draft) {
@@ -102,9 +119,9 @@ export function renderImageTaskControls(attachments = []) {
       delete draft.maskSourceId;
     }
   }
-  return ui`<div class="image-task-options"><button type="button" class="small-button" data-action="image-task-toggle">${draft ? t("收起图片选项") : t("图片选项")}</button>${
+  return ui`<div class="image-task-options"><button type="button" class="small-button" data-action="image-task-toggle" aria-expanded="${optionsOpen}">${optionsOpen ? t("收起图片选项") : t("图片选项")}</button>${
     draft
-      ? ui`<div class="image-task-fields">
+      ? ui`<div class="image-task-fields" ${optionsOpen ? '' : 'hidden'}>
     <label>数量<input form="image-task-settings" type="number" min="1" max="20" data-image-task="count" placeholder="按要求，默认 1" value="${esc(draft.count || '')}"></label>
     <label>输入精度<select form="image-task-settings" data-image-task="detail">${opts(
             [
@@ -130,6 +147,7 @@ export function renderImageTaskControls(attachments = []) {
       .join('')}
     ${images.length ? ui`<div class="inline-actions"><button type="button" class="small-button" data-action="image-mask">${draft.mask ? t("重画局部遮罩") : t("绘制局部遮罩")}</button>${draft.mask ? ui`<button type="button" class="small-button" data-action="image-mask-clear">移除遮罩</button><span>仅修改透明区域</span>` : ''}</div>` : ''}
     ${draft.action !== 'analyze' ? ui`<label><input form="image-task-settings" type="checkbox" data-image-task="inspect" ${draft.inspect ? 'checked' : ''}> 核对生成结果（每张额外一次视觉请求，不自动重生成）</label>` : ''}
+    <button type="button" class="small-button" data-action="image-task-clear">${t("清空")}</button>
     <p class="list-row-meta">${draft.action === 'analyze' ? t("原图保留，裁切只用于本次识别。") : '保留你的完整要求，区分修改目标与保留项。核对是模型判断，结果会随图片显示；不自动重生成或跨平台重试。'}</p>
   </div>`
       : ''
@@ -140,9 +158,11 @@ export function renderImageTaskControls(attachments = []) {
 export function validateImageDraft(doc = globalThis.document) {
   const invalid = doc?.querySelector?.('.image-task-fields input:invalid');
   if (!invalid) return true;
+  setImageOptionsOpen(true, doc);
   for (let node = invalid.parentElement; node; node = node.parentElement) {
     if (node.matches('details')) node.open = true;
   }
+  invalid.dispatchEvent(new Event('melo:reveal-image-draft', { bubbles: true }));
   // Wait for the tools and image popovers to join the top layer.
   doc.defaultView.requestAnimationFrame(() => doc.defaultView.requestAnimationFrame(() => {
     if (!invalid.isConnected || invalid.validity.valid) return;
@@ -154,13 +174,15 @@ export function validateImageDraft(doc = globalThis.document) {
 
 export function consumeImageTask() {
   const value = draft ? structuredClone(draft) : null;
-  draft = null;
+  clearImageTask();
   return value;
 }
 export function restoreImageTask(value) {
+  optionsOpen = false;
   draft = value ? { ...structuredClone(value), action: 'auto' } : null;
 }
 export function clearImageTask() {
+  optionsOpen = false;
   draft = null;
 }
 export function handleImageInput(target, config) {
@@ -203,14 +225,11 @@ export function handleImageInput(target, config) {
 }
 export async function handleImageAction(action, { config, attachments, api, render, refresh }) {
   if (!action.startsWith('image-')) return false;
-  if (action === 'image-task-toggle')
-    draft = draft
-      ? null
-      : {
-          action: 'auto',
-          references: [],
-          detail: 'auto',
-        };
+  if (action === 'image-task-toggle') {
+    draft ??= { action: 'auto', references: [], detail: 'auto' };
+    optionsOpen = !optionsOpen;
+  }
+  if (action === 'image-task-clear') clearImageTask();
   if (action === 'image-mask-clear' && draft) delete draft.mask;
   if (action.startsWith('image-settings-') && busy) return true;
   if (action === 'image-settings-edit') { settingsEdit.begin();status=''; }

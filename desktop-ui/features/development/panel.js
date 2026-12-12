@@ -11,7 +11,8 @@ let timer;
 function patchFor(element) {
   const owner = element.closest('[data-patch-for]');
   if (!owner || !state.detail || owner.dataset.patchFor !== state.detail.job.id ||
-      owner.dataset.patchVersion !== String(state.detail.job.revision)) return null;
+      owner.dataset.patchVersion !== String(state.detail.job.revision) ||
+      owner.dataset.patchHead !== (state.detail.job.headSha || '')) return null;
   return String(state.detail.diff || '');
 }
 globalThis.document?.addEventListener('toggle', event => {
@@ -61,7 +62,7 @@ export async function refreshDevelopment({ api, render }) {
     if (state.detail) {
       state.releases = (await api('/api/development/releases?id=' + encodeURIComponent(state.detail.job.id))).releases;
       const row = state.jobs.find(item => item.id === state.detail.job.id);
-      if (!row || row.revision !== state.detail.job.revision) {
+      if (!row || row.revision !== state.detail.job.revision || (row.headSha && row.headSha !== state.detail.job.headSha)) {
         const compact = row && ['implementing', 'testing', 'reviewing'].includes(row.status) ? '&compact=1' : '';
         state.detail = await api(`/api/development/job?id=${encodeURIComponent(state.detail.job.id)}${compact}`);
       }
@@ -139,7 +140,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
         <button class="small-button" type="button" data-action="development-stop" data-id="${job.id}" ${state.busy || !running ? 'disabled' : ''}>停止</button>
         <button class="small-button" type="button" data-action="development-recover" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>核对中断状态</button>
       </div>
-      <details data-patch-for="${escape(job.id)}" data-patch-version="${escape(String(job.revision))}">
+      <details data-neural-key="candidate:${escape(JSON.stringify([job.id, job.revision, job.headSha]))}" data-patch-for="${escape(job.id)}" data-patch-version="${escape(String(job.revision))}" data-patch-head="${escape(job.headSha || '')}">
         <summary>候选改动</summary><div class="patch-preview"></div>
         <details class="patch-raw"><summary>补丁原文</summary>
           <textarea readonly wrap="off" aria-label="补丁原文"></textarea>
@@ -149,7 +150,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
       </details>
       ${detail.runs.map(run => `<details><summary>${escape(run.argv.join(' '))} · ${escape(run.status)} · ${escape(String(run.exitCode ?? '—'))}</summary><pre>${escape(run.log)}</pre>${run.truncated ? `<p>${t('仅显示日志末尾，完整日志保留在本机。')}</p>` : ''}</details>`).join('')}
       ${job.review ? `<details open><summary>${t('审查记录')}</summary><p>${escape(job.review.summary)}</p></details>` : ''}
-      ${job.status === 'awaiting_review' ? ui`<p>测试、执行或权限相关文件有改动，请核对完整 diff 与验证范围后确认。</p><p>${escape(job.sensitiveFiles.join(', '))}</p><button class="small-button" type="button" data-action="development-approve" data-id="${job.id}" data-head="${job.headSha}" ${state.busy ? 'disabled' : ''}>已核对此版本</button>` : ''}
+      ${job.status === 'awaiting_review' ? ui`<p>测试、执行或权限相关文件有改动，请核对完整 diff 与验证范围后确认。</p><p>${escape(job.sensitiveFiles.join(', '))}</p><button class="small-button" type="button" data-action="development-approve" data-revision="${escape(String(job.revision))}" data-id="${job.id}" data-head="${job.headSha}" ${state.busy ? 'disabled' : ''}>已核对此版本</button>` : ''}
       ${job.status === 'awaiting_merge' ? ui`<p>候选已通过本作业配置的 Linux 验证和审查。尚未合并；导出时会重新核对版本和证据。</p><button class="small-button" type="button" data-action="development-export" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>导出候选包</button>` : ''}
       ${job.status === 'awaiting_merge' ? ui`<section><h4>原生发布</h4><div class="inline-actions">${act('prepare-mac','准备 Mac 版本')}${act('phones','选择 iPhone')}</div>
       ${(state.devices || []).map(d => `<button class="small-button" data-action="development-prepare-iphone" data-id="${escape(job.id)}" data-device="${escape(d.id)}">${escape(t('准备 iPhone 版本'))} · ${escape(d.name)} · ${escape(d.id.slice(-6))}</button>`).join('')}
@@ -173,6 +174,14 @@ export async function handleDevelopment(action, trigger, context) {
   capture(); state.busy = true; state.error = '';
   try {
     const operation = action.slice('development-'.length), id = trigger.dataset.id;
+    if (operation === 'approve') {
+      const job = state.detail?.job;
+      if (!job || id !== job.id || job.status !== 'awaiting_review' ||
+          trigger.dataset.head !== job.headSha || trigger.dataset.revision !== String(job.revision)) {
+        await refreshDevelopment(context);
+        return true;
+      }
+    }
     if (operation === 'file-pilot') {
       const pilot = await context.api('/api/development/file-pilot');
       // Fill only blank fields. capture() before a refresh reads the actual form.

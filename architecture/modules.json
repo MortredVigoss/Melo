@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 692,
-      "edges": 2298,
+      "edges": 2299,
       "roots": [
         "src",
         "desktop-ui",
@@ -1160,7 +1160,7 @@
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
-        "media": 24,
+        "media": 25,
         "memory": 28,
         "platform": 72,
         "projects": 10,
@@ -3129,7 +3129,7 @@
       },
       "usedBy": {
         "channels": 3,
-        "chat": 24,
+        "chat": 25,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,
@@ -4008,6 +4008,7 @@
           "desktop-ui/committedSave.browser.test.js",
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
+          "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
           "desktop-ui/galaxyBackdrop.browser.test.js",

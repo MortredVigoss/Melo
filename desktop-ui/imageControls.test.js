@@ -82,3 +82,18 @@ test('image settings share registry defaults while keeping saved opaque model ID
   assert.match(renderImageSettings({imageSettings:{engine:'openai-api',model:'custom-image-endpoint'}}), /value="custom-image-endpoint"/);
   assert.match(renderImageSettings({imageSettings:{engine:'codex-oauth',codexModel:'custom-language-endpoint'}}), /value="custom-language-endpoint"/);
 });
+
+test('closing image options preserves all draft settings until explicit reset', async () => {
+  const task = { action:'auto', count:3, detail:'high', ocr:true, inspect:true, mask:'fixture', maskSourceId:'one',
+    references:[{ attachmentId:'one', role:'subject', crop:{ x:10, y:5, width:80, height:90 } }] };
+  const context = { config:{}, attachments:[{ id:'one', kind:'image' }], render() {} };
+  restoreImageTask(task);
+  for (let i = 0; i < 2; i++) {
+    await handleImageAction('image-task-toggle',context);
+    renderImageTaskControls(context.attachments);
+  }
+  assert.deepEqual(consumeImageTask(), task);
+  restoreImageTask(task);
+  await handleImageAction('image-task-clear',context);
+  assert.equal(consumeImageTask(), null);
+});

@@ -132,6 +132,18 @@ test('desktop controls remain reachable through short windows, long content, ove
   await amount.fill('2');
   await amount.press('Enter');
   assert.equal(await page.evaluate(()=>window.probeSends),0,'quantity Enter must not send');
+  await page.keyboard.press('Escape');
+  await amount.waitFor({state:'hidden'});
+  await visibleHit(page.locator('.composer-tools [data-voice-language]'), 'language after closing image options');
+  await page.locator('[data-action=image-task-toggle]').click();
+  assert.equal(await amount.inputValue(), '2');
+  await page.locator('.composer-tools > summary').click();
+  await amount.waitFor({state:'hidden'});
+  await page.locator('.composer-tools > summary').click();
+  await visibleHit(page.locator('[data-action=image-task-toggle]'), 'image options after reopening tools');
+  assert.equal(await amount.isVisible(), false);
+  await page.locator('[data-action=image-task-toggle]').click();
+  assert.equal(await amount.inputValue(), '2');
   await amount.fill('21');
   await page.locator('.composer-tools').evaluate(el=>el.open=false);
   await amount.waitFor({state:'hidden'});

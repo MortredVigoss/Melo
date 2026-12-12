@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { readFile } from 'node:fs/promises';
+import { launchTestChrome } from '../src/testSupport/testChrome.js';
+
+test('development confirmation and expanded patch belong to the same job and revision', async t => {
+  const browser = await launchTestChrome(chromium);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('**/*', async route => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<main></main>' });
+    if (!/^\/[\w./-]+\.js$/.test(pathname) || pathname.includes('..')) return route.abort();
+    return route.fulfill({ contentType: 'text/javascript', body: await readFile(pathname.startsWith('/shared/') ? pathname.slice(1) : 'desktop-ui' + pathname) });
+  });
+  await page.goto('http://local.test/');
+  await page.evaluate(async () => {
+    const { renderDevelopmentPanel, handleDevelopment } = await import('/features/development/panel.js');
+    const { escapeHtml } = await import('/i18n.js');
+    const { updateNeuralWorkspace } = await import('/neuralDom.js');
+    const jobs = ['first', 'second'].map(id => ({ id, revision: 1, headSha: id + '1', status: 'awaiting_review',
+      goal: id, baseSha: 'base', workspace: 'sample', tests: [], commands: [], sensitiveFiles: ['app.js'] }));
+    const context = {
+      escapeHtml,
+      async api(path) {
+        if (path.startsWith('/api/development/jobs?')) return { jobs: structuredClone(jobs) };
+        if (path.startsWith('/api/development/releases?')) return { releases: [] };
+        if (!path.startsWith('/api/development/job?')) throw Error(path);
+        const job = structuredClone(jobs.find(j => j.id === new URL(path, location.href).searchParams.get('id')));
+        return { job, runs: [], diff: '--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+' + job.headSha };
+      },
+      render() { updateNeuralWorkspace(document.querySelector('main'), renderDevelopmentPanel(context)); },
+    };
+    window.openJob = id => handleDevelopment('development-open', { dataset: { id } }, context);
+    window.revise = () => {
+      jobs[1].revision++;
+      jobs[1].headSha = 'second2';
+      return handleDevelopment('development-refresh', { dataset: {} }, context);
+    };
+    window.redraw = context.render;
+    context.render();
+  });
+  const details = page.locator('[data-patch-for]');
+  const raw = details.locator('textarea');
+  const preview = details.locator('.patch-preview');
+  const check = async head => {
+    assert.equal(await page.locator('[data-action=development-approve]').getAttribute('data-head'), head);
+    assert.equal(await details.evaluate(el => el.open), false);
+    assert.equal(await preview.textContent(), '');
+    assert.equal(await raw.inputValue(), '');
+    await details.locator(':scope > summary').click();
+    await preview.getByText(head, { exact: false }).first().waitFor({ timeout: 2500 });
+    await details.locator('.patch-raw summary').click();
+    await page.waitForFunction(h => document.querySelector('.patch-raw textarea').value.endsWith(h), head, { timeout: 2500 });
+  };
+  await page.evaluate(() => window.openJob('first'));
+  await check('first1');
+  await page.evaluate(() => window.redraw());
+  assert.ok((await raw.inputValue()).endsWith('first1'));
+  await page.evaluate(() => window.openJob('second'));
+  await check('second1');
+  await page.evaluate(() => window.revise());
+  await check('second2');
+});

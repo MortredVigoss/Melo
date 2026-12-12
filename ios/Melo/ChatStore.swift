@@ -302,13 +302,20 @@ import Combine
         let lifetime: ReplyBackgroundLifetime
         if let injected = injectedBackground, injected.runID == nil { lifetime = injected } else { lifetime = ReplyBackgroundLifetime(scheduler: IOSReplyBackground()) }
         lifetime.onProtectionChange = { [weak self] protection in
-            switch protection {
-            case .continued: self?.replyBackgroundStatus = "可切换应用 · 后台继续，系统可随时停止"
-            case .limited: self?.replyBackgroundStatus = "已申请短时后台续行 · 时长由系统决定"
-            case .unavailable: self?.replyBackgroundStatus = "当前未获后台执行时间，请保持应用在前台"
-            }
+            self?.replyBackgroundStatus = Self.backgroundText(protection)
         }
         return lifetime
+    }
+    private static func backgroundText(_ protection: ReplyBackgroundLifetime.Protection) -> String {
+        switch protection {
+        case .continued: return "可切换应用 · 后台继续，系统可随时停止"
+        case .limited: return "已申请短时后台续行 · 时长由系统决定"
+        case .unavailable: return "当前未获后台执行时间，请保持应用在前台"
+        }
+    }
+    func backgroundNotice(for chatID: String) -> (text: String, requiresForeground: Bool) {
+        guard let protection = runs[chatID]?.background.protection else { return ("", false) }
+        return (Self.backgroundText(protection), protection == .unavailable)
     }
     private func background(forRun runID: String) -> ReplyBackgroundLifetime? { runs.values.first { $0.runID == runID }?.background }
     private func observe(_ value: ExecutionObservation, runID: String) {

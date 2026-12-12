@@ -413,11 +413,12 @@ struct ChatView: View {
                             }.padding(.horizontal, 12).accessibilityIdentifier("chat.replyDraft")
                         }
                         let run = store.liveExecution(for: chatID)
+                        let notice = store.backgroundNotice(for: chatID)
                         RunDisclosure(selection: $readingExecution, key: run?.runId ?? chatID, reader: reader,
                                       record: run, patches: parts.patches,
                                       status: store.activeImageAction(for: chatID).map { $0.title + "…" } ?? account.replyStatus(for: chatID),
-                                      background: store.replyBackgroundStatus, stop: { store.cancel(chatID: chatID) },
-                                      inspect: { followReplyDraft = false })
+                                      background: notice.text, stop: { store.cancel(chatID: chatID) },
+                                      requiresForeground: notice.requiresForeground)
                             .id(run?.runId ?? chatID).padding(.horizontal, 8)
                         ForEach(Array((store.pendingSupplements[chatID] ?? []).enumerated()), id: \.offset) { _, text in
                             Text("补充已送达，会在下一步加入：\(text)").font(.caption2).foregroundStyle(meloGold).lineLimit(2)
@@ -449,19 +450,25 @@ struct ChatView: View {
             .accessibilityIdentifier("chat.messages")
             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in followReplyDraft = false })
             .onChange(of: store.isSending(chatID)) { _, sending in
-                readingExecution = nil
-                if sending { followReplyDraft = true }
+                if sending {
+                    readingExecution = nil
+                    followReplyDraft = true
+                } else if let key = readingExecution, chat?.messages.contains(where: { $0.id == key }) != true {
+                    readingExecution = nil
+                }
             }
             .onChange(of: chatID) { _, _ in readingExecution = nil }
             // The keyboard and the figure both resize this viewport after send.
             // Follow until the user starts reading a previous message or a file.
             .onChange(of: viewport.size.height) { _, _ in
-                if store.isSending(chatID) && followReplyDraft && readingExecution == nil {
+                if store.isSending(chatID) && RunProgress.shouldFollow(followReplyDraft, reading: readingExecution) {
                     reader.scrollTo("bottom", anchor: .bottom)
                 }
             }
-            .onChange(of: store.replyDrafts[chatID]) { _, _ in if followReplyDraft { reader.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: store.replyDrafts[chatID]) { _, _ in if RunProgress.shouldFollow(followReplyDraft, reading: readingExecution) { reader.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: chat?.messages.count) { _, _ in
+                guard readingExecution == nil else { return }
+                if store.isSending(chatID) && !followReplyDraft { return }
                 if store.isSending(chatID) { reader.scrollTo("bottom", anchor: .bottom) }
                 else { withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
             }
