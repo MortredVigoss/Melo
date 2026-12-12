@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 692,
-      "edges": 2297,
+      "edges": 2298,
       "roots": [
         "src",
         "desktop-ui",
@@ -1158,7 +1158,7 @@
         "agents": 35,
         "approvals": 5,
         "channels": 2,
-        "desktop-shell": 22,
+        "desktop-shell": 23,
         "knowledge": 5,
         "media": 24,
         "memory": 28,
@@ -3814,6 +3814,12 @@
           ]
         },
         {
+          "module": "desktop-ui/neuralDom.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "desktop-ui/runtimePanel.js",
           "importedBy": [
             "tools"
@@ -3869,7 +3875,7 @@
       "usedBy": {
         "agents": 10,
         "approvals": 8,
-        "chat": 22,
+        "chat": 23,
         "development": 1,
         "media": 6,
         "memory": 6,

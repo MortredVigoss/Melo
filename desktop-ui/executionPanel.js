@@ -3,7 +3,7 @@ import { escapeHtml } from './i18n.js';
 import { t, ui, currentLanguage, runtimeCompletionText } from './i18n.js';
 // Names of stages and calls, reason codes and refused calls in the interface language (agent audit 2026-11-10).
 import { stageName as runtimeStageName, stageOutput as runtimeStageOutput, callStatus } from './executionText.js';
-import { renderCodeChange, renderChangeList, renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
+import { appliedEdits, renderCodeChange, renderChangeList, renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
 import { EXECUTION_MODULES, sessionEvents, moduleActivity, projectPhoneToolStages, sceneFinished, finishExecutionScene, visibleSceneSources, sourceReadingLabel, sceneSourceUrl } from '/shared/executionScene.js';
 import { sceneMembers, operationVerb } from '/shared/executionBoard.js';
 import { sceneNeedsUser } from '/shared/warRoom.js';
@@ -37,7 +37,7 @@ function watchPrompts() {
 export const renderExecutionPanel = () => ui`<section id="execution-panel" class="execution-panel is-collapsed" data-neural-key="execution-panel" data-execution-owned="true" aria-label="三维任务空间" hidden></section>`;
 export function renderSceneReplay(message) {
   const id = message.role === 'assistant' && message.metadata?.runId;
-  return id ? ui`<div class="change-list" data-changes-run="${escapeHtml(id)}"></div><button type="button" class="message-scene-replay" data-execution-action="replay" data-run="${escapeHtml(id)}">◌ 回看任务空间</button><div data-execution-timing-run="${escapeHtml(id)}">${renderExecutionTiming(scenes.get(id))}</div>` : '';
+  return id ? ui`<div class="change-list" data-execution-owned="true" data-changes-run="${escapeHtml(id)}"></div><button type="button" class="message-scene-replay" data-execution-action="replay" data-run="${escapeHtml(id)}">◌ 回看任务空间</button><div data-execution-timing-run="${escapeHtml(id)}">${renderExecutionTiming(scenes.get(id))}</div>` : '';
 }
 const selectedScene = () => {
   const scene = scenes.get(currentRun); if (!scene) return null;
@@ -108,7 +108,11 @@ function ensureWarRoom() {
   warRoom = createWarRoom({
     onClose: () => { setOpen(false); },
     onRegionChange: id => { focus = id; rememberView(); },
-    recordDetail: id => { const scene = selectedScene(), op = [...(scene?.operations || []), ...(scene?.pipeline || [])].find(item => item.id === id); return op ? renderExecutionDetail(op, callStatus(op, statusNames[op.status])) : ''; },
+    recordDetail: id => {
+      const scene = selectedScene();
+      const op = [...(scene?.operations || []), ...(scene?.pipeline || [])].find(item => item.id === id);
+      return op ? renderExecutionDetail(op, callStatus(op, statusNames[op.status]), scene.runId) : '';
+    },
     regionExtra,
     traceExtra: key => key === 'calls' ? renderSessionEvents(sessionEvents(selectedScene())) : key === 'tokens' ? renderExecutionSignal(selectedScene()) : '',
   });
@@ -204,7 +208,13 @@ function paintReceipts() {
 }
 document.addEventListener('toggle', event => {
   const record = event.target;
-  if (!record.matches?.('.live-record[open],.file-record[open]')) return;
+  if (!record.matches?.('.live-record,.change-record,.file-record')) return;
+  if (!record.open) {
+    // Reopening the first level must not reveal code from an earlier visit.
+    for (const file of record.querySelectorAll('.file-record[open]')) file.open = false;
+    record.querySelector(':scope > .change-host')?.replaceChildren();
+    return;
+  }
   // On explicit expansion only. Keep the top of tall panels reachable in
   // short windows, without following later tool updates away from the reader.
   const viewport = record.closest('.thread-scroll-region,.code-reading');
@@ -216,8 +226,8 @@ document.addEventListener('toggle', event => {
   if (!record.matches('.file-record')) return;
   const scene = scenes.get(record.dataset.changeRun);
   if (!scene || scene.chatId !== currentChat) return;
-  const op = scene.operations.find(row => row.id === record.dataset.changeId);
-  if (op?.change && ['completed','succeeded','done'].includes(op.status)) {
+  const op = appliedEdits(scene).find(row => row.id === record.dataset.changeId);
+  if (op) {
     record.querySelector('.change-host').innerHTML = renderCodeChange(op.change);
   }
 }, true);

@@ -12,6 +12,7 @@ import { renderAgentAvatar } from '../../agentAvatar.js';
 import { renderModelReceipt } from "../../modelPresentation.js";
 import { visibleMessageWindow, ensureMessageInThreadWindow } from './threadWindow.js';
 import { isToolTraceMessage, renderToolTraceMessage } from './messageToolTrace.js';
+import { updateNeuralWorkspace } from '../../neuralDom.js';
 import { CHAT_STEP_LIMIT, renderActivity } from './runSteps.js';
 import { isFailedRequest, failureDisplayText } from './providerFailureText.js';
 // A failed model request reads in the interface language; the stored text is untouched.
@@ -45,27 +46,9 @@ function patchLiveRunSteps(chatId) {
   if (!host) return;
   const html = livePreviewHtml(chatId);
   if (host._stepsHtml === html) return;
-  const prior = host.querySelector('.live-record');
-  const fragment = document.createElement('template');
-  fragment.innerHTML = html;
-  const next = fragment.content.querySelector('.live-record');
-  if (prior && next && prior.dataset.progressRun === next.dataset.progressRun) {
-    // Keep native disclosure state, focused summary and any opened diff nodes.
-    prior.querySelector('summary').innerHTML = next.querySelector('summary').innerHTML;
-    const body = prior.querySelector('.activity-body');
-    const updated = next.querySelector('.activity-body');
-    // Do not detach a focused file summary or reset a horizontally scrolled diff.
-    const scroll = body.scrollTop;
-    const files = new Map([...body.querySelectorAll('.file-record')].map(node => [node.dataset.changeId, node]));
-    for (const child of [...body.children]) if (!child.matches('.file-record')) child.remove();
-    for (const file of updated.querySelectorAll('.file-record')) {
-      if (!files.delete(file.dataset.changeId)) body.append(file);
-      else file.remove();
-    }
-    for (const stale of files.values()) stale.remove();
-    body.append(...updated.childNodes);
-    body.scrollTop = scroll;
-  } else host.replaceChildren(fragment.content);
+  // Reconcile by run and step ID, preserving the focused summary and scroll
+  // position. The execution panel owns the contents of an expanded code view.
+  updateNeuralWorkspace(host, html);
   host._stepsHtml = html;
 }
 

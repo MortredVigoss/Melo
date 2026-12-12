@@ -114,7 +114,7 @@ test('the chat view passes those names to the live steps and the pills', async (
 
 test('activity discloses the actual run, separating command records and successful changes', async () => {
   const { escapeHtml } = await import('../../i18n.js');
-  const { renderCodeChange, renderPatchLines } = await import('../../executionDetails.js');
+  const { renderCodeChange, renderPatchLines, renderChangeList } = await import('../../executionDetails.js');
   const change = { kind:'replacement', path:'<path>', before:'line\n<old>\nend', after:'line\n<new>\nend' };
   const scene = {runId:'r',operations:[
     { id:'read',name:'file_read',status:'completed', input:'index.js'},
@@ -128,6 +128,13 @@ test('activity discloses the actual run, separating command records and successf
   assert.equal(markup.match(/class="file-record"/g).length,1);
   assert.match(markup, /data-change-id="edit".*&lt;path&gt;/);
   assert.doesNotMatch(markup, /<path>|<old>|<new>|data-change-id="bad"/);
+  assert.equal(markup.match(/&lt;path&gt;/g).length,1,'the timeline contains the edit only once');
+  assert.doesNotMatch(markup,/<details[^>]* open|class="code-change"/);
+  const saved=renderChangeList({ ...scene,operations:[...scene.operations,{...scene.operations[2],id:'edit-again'}] });
+  assert.match(saved,/^<details class="change-record"><summary>.* · 1<\/span><\/summary>/);
+  assert.equal(saved.match(/class="file-record"/g).length,2,'separate edits to the same file can be inspected independently');
+  assert.doesNotMatch(saved,/<details[^>]* open|class="code-change"|do-not-show-as-edited/);
+  assert.equal(renderChangeList({operations:scene.operations.slice(0,2)}),'');
   const diff=renderCodeChange(change);
   assert.match(diff, /is-remove.*<b>-<\/b><code>&lt;old&gt;/);
   assert.match(diff, /is-add.*<b>\+<\/b><code>&lt;new&gt;/);

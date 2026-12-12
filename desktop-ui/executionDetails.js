@@ -133,21 +133,38 @@ export function renderPatchLines(patch, requestedPage = 0) {
   return navigation + '<div class="change-scroll" tabindex="0"><div class="change-lines">' + rows.join('') + '</div></div>';
 }
 
-// Lazy per-file panels use the operation ID, never a path or an array index.
-export function renderChangeList(scene) {
-  const edits = (scene?.operations || []).filter(op =>
-    op.change && ['completed','succeeded','done'].includes(op.status));
-  return edits.map(op => '<details class="file-record" data-change-run="' + escapeHtml(scene.runId) +
-    '" data-change-id="' + escapeHtml(op.id) + '"><summary><span>' +
-    escapeHtml(t(op.change.kind === 'created' ? '新建文件' : '已修改')) + '</span><b>' +
-    escapeHtml(op.change.path) + '</b></summary><div class="change-host"></div></details>').join('');
+// A path can have multiple independent edits. Expand by run and operation,
+// never by the path, and never show a planned or failed edit as applied.
+function hasAppliedChange(op) {
+  return op.change && ['completed', 'succeeded', 'done'].includes(op.status);
 }
 
+export function appliedEdits(scene) {
+  return (scene?.operations || []).filter(hasAppliedChange);
+}
 
-export function renderExecutionDetail(op, status) {
+export function renderFileRecord(runId, op) {
+  const label = op.change.kind === 'created' ? '新建文件' : '修改文件';
+  return '<details class="file-record" data-change-run="' + escapeHtml(runId) +
+    '" data-change-id="' + escapeHtml(op.id) + '"><summary><span>' + escapeHtml(t(label)) +
+    '</span><b>' + escapeHtml(op.change.path) +
+    '</b></summary><div class="change-host" data-execution-owned="true"></div></details>';
+}
+
+export function renderChangeList(scene) {
+  const edits = appliedEdits(scene);
+  if (!edits.length) return '';
+  const files = new Set(edits.map(op => op.change.path));
+  return '<details class="change-record"><summary><span>' + escapeHtml(t('执行详情')) +
+    '</span><span class="live-count">' + escapeHtml(t('改动文件')) + ' · ' + files.size +
+    '</span></summary><div class="activity-body">' +
+    edits.map(op => renderFileRecord(scene.runId, op)).join('') + '</div></details>';
+}
+
+export function renderExecutionDetail(op, status, runId) {
   // v1 portable scenes carry the handoff in output, preserving old readers.
   if(!op.handoff&&typeof op.output==='string')try{const h=JSON.parse(op.output);if(h&&typeof h.subtask==='string'&&typeof h.conclusion==='string'&&Array.isArray(h.evidence)&&Array.isArray(h.changedFiles)&&Array.isArray(h.unfinished))op={...op,handoff:h};}catch{}
-  const change = op.change && !['failed','cancelled','interrupted','waiting','running','queued'].includes(op.status) ? op.change : null;
+  const file = hasAppliedChange(op) ? renderFileRecord(runId, op) : '';
   const summary = op.channel === 'reasoning-summary';
   const output = ui`<pre class="execution-detail-output">${escapeHtml(runtimeStageOutput(op) || t("尚未返回输出"))}</pre>`;
   return ui`<button data-execution-action="close-inspector">关闭详情</button><strong>${escapeHtml(runtimeStageName(op))} · ${escapeHtml(status)}</strong>
@@ -156,7 +173,7 @@ export function renderExecutionDetail(op, status) {
     ${renderApi(op)}
     ${op.verification ? ui`<p>${escapeHtml(op.verification)} · ${op.exitCode == null ? t("尚无正常退出码") : `退出码 ${op.exitCode}`}；请结合实际输出核对检查范围。</p>` : ''}
     <pre>${escapeHtml(op.command || op.input || '')}</pre>
-    ${change ? ui`<p>${escapeHtml(change.path)}</p>${renderCodeChange(change)}` : ''}
+    ${file}
     ${summary ? '' : output}`;
 }
 

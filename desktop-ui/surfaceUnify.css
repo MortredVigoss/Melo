@@ -323,7 +323,6 @@ body .composer-overlay::backdrop { background:transparent; }
 }
 @media (max-height:550px) {
  .neural-dashboard .chat-files-panel:not([open]) { padding:0 4px; min-height:24px; }
- .neural-dashboard .composer-textarea { max-height:68px; }
 }
 @media (max-height:660px) and (min-width:701px) {
  /* A completed task summary shares the Agent row on short windows. Its
@@ -343,9 +342,6 @@ body .composer-overlay::backdrop { background:transparent; }
  .neural-dashboard .execution-panel.is-collapsed .execution-status { flex:1; order:0; }
  .neural-dashboard .execution-timing-host { padding:0 6px 4px; }
  .neural-dashboard .execution-timing { font-size:var(--font-size-10px); line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-}
-@media (max-height:550px) and (min-width:701px) {
- .neural-dashboard .composer-shell:has(>.execution-panel:not([hidden])) .composer-textarea { max-height:48px; }
 }
 
 @media (max-width:1000px) {
@@ -596,8 +592,12 @@ body :is(.conversation-context-menu,.language-menu) {
 }
 
 /* One compositing layer for the field. Keep the textarea drop and recording rings. */
-#app :is(.chat-thread,.code-main,.neural-chat-home) .composer-shell {width:100%;max-width:none}
-#app .composer-card {border:1px solid var(--smoke-rim);border-radius:19px;padding:10px 12px;box-shadow:var(--smoke-highlight)}
+#app :is(.chat-thread,.code-main,.neural-chat-home) .composer-shell {width:100%;max-width:860px;margin-inline:auto}
+#app .composer-card {border:1px solid var(--smoke-rim);border-radius:16px;padding:6px 10px;box-shadow:var(--smoke-highlight)}
+#app .composer-card .composer-core {gap:3px;min-width:0}
+#app .composer-card .composer-input-frame {padding:1px 4px}
+#app .composer-card .composer-textarea {line-height:18px;font-size:var(--font-size-13px)}
+#app .composer-card .composer-textarea:focus {box-shadow:none}
 #app .composer-card:focus-within {border-color:var(--space-gold)}
 #app .composer-input-frame:not(.is-recording,.is-drop-target) {background:transparent;border-color:transparent;box-shadow:none}
 #app .composer-shell .composer-actions {align-items:center;gap:6px;display:flex;flex-wrap:wrap}
@@ -681,8 +681,6 @@ body :is(.conversation-context-menu,.language-menu) {
   #app .message-list {gap:12px}
   #app .message.assistant .message-bubble {font-size:14px}
   #app .composer-card {padding:6px 9px}
-  #app .composer-input-frame {padding-block:1px}
-  #app .composer-shell .composer-textarea {min-height:36px;max-height:60px}
 }
 @media(max-width:960px) {
   #app .neural-shell.is-overview .neural-dashboard {margin-left:60px;max-width:calc(100% - 186px)}
@@ -781,47 +779,64 @@ body :is(.conversation-context-menu,.language-menu) {
 /* Chat and coding share a continuous reading surface. Each disclosure has a
    full-size hit target, but only its content and the open guide are visible. */
 #app #execution-panel,
-#app :is(.live-record,.file-record,.change-host .code-change,.change-scroll) {
+#app :is(.live-record,.change-record,.file-record,.change-scroll) {
   background:transparent;border:0;border-radius:0;box-shadow:none;
 }
-#app .live-record {margin-block:12px}
-#app .file-record {margin-block:0 6px}
-#app :is(.live-record,.file-record) > summary {
-  display:flex;align-items:center;gap:9px;min-height:36px;padding:4px 0;
+#app .live-record {margin-block:6px}
+#app .change-record {margin:0;min-width:0}
+#app .change-record > summary {cursor:pointer;list-style:none;font-size:var(--type-body)}
+#app .change-record > summary::-webkit-details-marker {display:none}
+#app .live-record > summary .live-count,#app .change-record > summary > span:first-child {
+  color:var(--action-ink);white-space:nowrap;flex-shrink:0;
+}
+#app .file-record {margin:0}
+#app .activity-steps > .edit-step {min-width:0;list-style:none}
+#app .activity-steps .file-record > summary {min-height:30px;padding-block:2px}
+#app .activity-steps .file-record > summary::before {
+  content:"✓";width:12px;flex:none;color:var(--space-muted);text-align:center;
+}
+#app .change-record .activity-body {max-height:min(46vh,460px);overflow:auto;overscroll-behavior:contain}
+#app :is(.live-record,.change-record,.file-record) > summary {
+  display:flex;align-items:center;gap:9px;min-height:32px;padding:3px 0;
   color:var(--space-muted);border:0;line-height:1.5;
 }
-#app :is(.live-record,.file-record) > summary::after {
+#app :is(.live-record,.change-record,.file-record) > summary::after {
   content:"";width:6px;height:6px;flex:none;margin:0 6px 0 1px;
   border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);
 }
-#app :is(.live-record,.file-record)[open] > summary::after {transform:translateY(-2px) rotate(135deg)}
-#app :is(.live-record,.file-record) > summary:focus-visible,
+#app :is(.live-record,.change-record,.file-record)[open] > summary::after {transform:translateY(-2px) rotate(135deg)}
+#app :is(.live-record,.change-record,.file-record) > summary:focus-visible,
 #app .change-scroll:focus-visible {outline:2px solid var(--space-gold);outline-offset:-2px}
 #app .live-record > summary .run-steps {flex:0 1 auto;font-size:var(--type-body)}
 #app .live-record > summary .run-step {gap:6px;grid-template-columns:12px minmax(0,auto) minmax(0,1fr)}
 #app .live-record > summary .run-step:not(:has(.run-step-detail)) {grid-template-columns:12px minmax(0,1fr)}
 #app .live-record > summary .run-step-detail {max-width:32ch}
+#app .live-record > summary .run-step-title {min-width:0}
+#app .live-record > summary {white-space:nowrap}
+/* The current step is already listed in the expanded timeline. */
+#app .live-record[open] > summary .run-steps {display:none}
 #app .live-record .run-step-icon {display:grid;place-items:center;align-self:center}
 #app .live-label {font-weight:500;color:var(--space-text)}
 #app .live-count {padding-inline-start:9px;border-inline-start:1px solid var(--guide-line);line-height:1.2;font-size:var(--type-small);color:var(--space-muted)}
-#app .live-record .activity-body {
+#app :is(.live-record,.change-record) .activity-body {
   margin:4px 0 6px 6px;padding:0 6px 2px 16px;border:0;
   border-inline-start:1px solid var(--guide-line);
   scrollbar-width:thin;scrollbar-color:var(--guide-line) transparent;
 }
-#app .file-record > summary span {color:var(--space-muted)}
+#app .file-record > summary span {color:var(--action-ink)}
 #app .file-record > summary b {
   flex:0 1 auto;color:var(--space-text);font-weight:500;line-height:1.6;
 }
-#app :is(.live-record,.file-record) > summary:is(:hover,:focus-visible),
+#app :is(.live-record,.change-record,.file-record) > summary:is(:hover,:focus-visible),
 #app .live-record > summary:is(:hover,:focus-visible) .live-label,
 #app .file-record > summary:is(:hover,:focus-visible) b {color:var(--space-gold)}
 #app .file-record > summary:is(:hover,:focus-visible) b {text-decoration:underline;text-underline-offset:3px}
-#app .file-record .change-host {margin:0}
-#app .change-caption {padding:3px 0 6px;gap:8px;color:var(--space-muted);font-family:inherit}
-#app .change-scroll {padding-block:4px;border-block:1px solid var(--space-edge-soft)}
+#app .file-record .change-host:not(:empty) {margin:5px 0 8px}
+#app .change-caption {padding:7px 10px;gap:8px;color:var(--space-muted);font-family:inherit}
+#app .change-scroll {padding-block:4px;border-top:1px solid var(--space-edge-soft)}
+#app .patch-preview > .change-scroll {border:1px solid var(--space-edge-raised);border-radius:var(--control-radius)}
 #app .change-line:is(.is-add,.is-remove) {background:color-mix(in srgb,currentColor 8%,transparent)}
-#app .live-record .activity-body .activity-steps {margin:0;padding:6px 0;gap:8px}
+#app :is(.live-record,.change-record) .activity-body .activity-steps {margin:0;padding:6px 0;gap:8px}
 #app .activity-steps .run-step {
   grid-template-columns:12px minmax(0,auto) minmax(0,1fr);align-items:baseline;gap:2px 9px;
 }
@@ -830,19 +845,18 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .activity-steps .is-failed :is(.run-step-icon,.run-step-title) {color:var(--state-error)}
 #app .activity-steps .is-running .run-step-title {color:var(--space-text)}
 @container workspace (max-width:560px) {
-  #app .live-record .activity-body {margin-inline-start:4px;padding-inline:10px 2px}
+  #app :is(.live-record,.change-record) .activity-body {margin-inline-start:4px;padding-inline:10px 2px}
   #app .activity-steps .run-step {grid-template-columns:12px minmax(0,1fr)}
   #app .activity-steps .run-step-detail {grid-column:2}
   #app .change-line {grid-template-columns:3.5ch 3.5ch 1.5ch auto;gap:4px;padding-inline:0 6px}
 }
 @media (max-height:620px) {
-  #app :is(.live-record,.file-record) > summary {min-height:32px;padding-block:2px}
-  #app .live-record {margin-block:6px}
+  #app :is(.live-record,.change-record,.file-record) > summary {min-height:32px;padding-block:2px}
 }
 @media (forced-colors:active) {
-  #app .live-record .activity-body {border-inline-start-color:CanvasText}
+  #app :is(.live-record,.change-record) .activity-body {border-inline-start-color:CanvasText}
   #app :is(.button-secondary,.button-ghost) {color:ButtonText;border-color:ButtonText}
-  #app :is(.live-record,.file-record) > summary {color:LinkText}
+  #app :is(.live-record,.change-record,.file-record) > summary {color:LinkText}
 }
 @media (max-height:620px) {
   #app .neural-dashboard .chat-thread .thread-header .page-title {font-size:17px}

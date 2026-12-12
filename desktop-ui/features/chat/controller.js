@@ -304,8 +304,8 @@ function syncComposerTextareaHeight() {
   }
 
   const computedStyle = window.getComputedStyle(composer);
-  const minHeight = Number.parseFloat(computedStyle.minHeight) || 48;
-  const maxHeight = Number.parseFloat(computedStyle.maxHeight) || 88;
+  const minHeight = Number.parseFloat(computedStyle.minHeight) || 40;
+  const maxHeight = Number.parseFloat(computedStyle.maxHeight) || 58;
   const scrollTop = composer.scrollTop;
 
   composer.style.height = 'auto';
