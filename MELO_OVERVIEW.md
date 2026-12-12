@@ -152,6 +152,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-13 — Melo UI · 70 版双端发布
+
+授权 Git PP、Mac 和 iPhone 保留数据覆盖。候选基于 UI 216d0ecb，排除独立批次评审未过的 17662563 与 eef3f1b0，主工作区和其他线程改动保留。Mac 及 iPhone 两份设备备份核对完成，iOS 70 签名构建已完成。快速档 run-ALBMlE 通过，集成档 run-0Acs1W 已过 43 组 Swift、Android 和预检。版本范围与后续核验见 docs/ui-release-20261213.md。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
+
 ### 2026-12-13 — Melo UI · iPhone 原生对话与两级详情
 
 独立分支 codex/ui-reading-20261212，基准 aa1dbfbd。手机 ContentView 与 RunProgressView 收起执行记录，点文件或差异后显示详情。输入框二至三行。现有同步不传本地修改前后源码。见分支 docs/ui-phone-compact-20261213.md 和 .tmp/ui-phone-compact-1213/。快速档 run-0u8gkg 通过 2650 项 JS、43 组 Swift。iPhone 17e 隔离模拟器 4 项原生测试通过。未合入、推送、真机测试或覆盖安装。
