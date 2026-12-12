@@ -55,6 +55,10 @@ export function goalReviewOf(state, correctionLimit = 0) {
 export function goalReviewTally(review) {
   const rows = review?.requirements || [];
   const count = status => rows.filter(row => row.status === status).length;
+  // Restored records can disagree with their headline. Do not show "passed"
+  // beside an unresolved item, or an external result with no receipt.
+  const passed = ['complete', 'deliver'].includes(review?.decision) &&
+    rows.every(row => row.status === 'met' && (!['external_fact', 'external_effect'].includes(row.kind) || row.evidenceIds?.length));
   return { total: rows.length, met: count('met'), missing: count('missing'), unavailable: count('unavailable'),
-    evidence: new Set(rows.flatMap(row => row.evidenceIds)).size, passed: ['complete', 'deliver'].includes(review?.decision) };
+    evidence: new Set(rows.flatMap(row => row.evidenceIds)).size, passed };
 }

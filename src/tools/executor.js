@@ -1,3 +1,4 @@
+import { measureStage } from '../runtime/performanceTrace.js';
 import { openLiveCommand } from './liveCommand.js';
 import { reserveTurnEffect } from '../runtime/turnEffects.js';
 import { traceToolCall, traceToolDispatch } from '../runtime/loopTrace.js';
@@ -278,7 +279,7 @@ async function runObservedTool(tool, args, options = {}) {
         if (!tool.observesOwnLifecycle) options.observe?.('running');
         await traceToolDispatch(tool.id);
         if (controller.signal.aborted) throw cancelError;
-        return tool.run(args, context);
+        return measureStage('tool.run', () => tool.run(args, context));
       })),
       cancelled,
     ]);

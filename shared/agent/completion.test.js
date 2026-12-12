@@ -204,3 +204,17 @@ test('a requested URL may contain Chinese text or end in punctuation, and a long
   assert.deepEqual(result('墨尔本有多少人口', encodeURI(melbourne), { citations: [{ url: melbourne }] }), read);
   assert.deepEqual(result('墨尔本有多少人口', encodeURI(melbourne), { reply: '见 https://zh.wikipedia.org/wiki/悉尼。' }), missing);
 });
+
+test('normal and reserved delivery agree on checked feedback, remaining gaps and execution evidence', () => {
+  const context = { text: 'Explain the earlier decision', kind: 'context', status: 'met', evidenceIds: [] };
+  const receiptFor = (terminalReason, turnKind, requirements) => receipt({ reply: 'A response', terminalReason, observations: [source],
+    task: { decision: 'complete', turnKind, reason: 'GOAL_DELIVERY_SUPPORTED', deliveryCheck: 'checked', requirements } });
+  for (const terminal of ['', 'LIMIT_DELIVERED']) {
+    assert.equal(receiptFor(terminal, 'feedback', [context]).outcome, 'completed');
+    const verified = { text: 'Read the menu', kind: 'external_fact', status: 'met', evidenceIds: [source.id] };
+    assert.equal(receiptFor(terminal, 'task', [verified]).outcome, 'completed');
+    assert.equal(receiptFor(terminal, 'task', [verified, { ...context, status: 'missing' }]).outcome, 'partial');
+    assert.equal(receiptFor(terminal, 'task', [verified, { ...verified, evidenceIds: [] }]).outcome, 'partial');
+    assert.equal(receiptFor(terminal, 'task', [{ ...verified, kind: 'external_effect' }]).outcome, 'partial');
+  }
+});

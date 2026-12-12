@@ -38,3 +38,33 @@ test('a second request for the same chat neither wipes the running turn\'s suppl
   assert.deepEqual(endSupplements(chat, second), []);
   assert.equal(addSupplement(chat, 'nobody is running'), null);
 });
+
+test('supplement ids are idempotent within the owner turn, never fall through to a newer one or another home', async () => {
+  const { runWithRequestContext } = await import('../../runtime/requestScope.js');
+  const chatId = 'delayed-ack';
+  const first = { home: 'one', requestId: 'a' };
+  const second = { home: 'one', requestId: 'b' };
+  const third = { home: 'two', requestId: 'b' };
+  const handles = [first, second, third].map(binding => beginSupplements(chatId, binding));
+  const add = (binding, text) => addSupplement(chatId, text, { ...binding, supplementId: 's1' });
+  const take = binding => runWithRequestContext(binding, () => takeSupplements(chatId).map(row => row.text));
+  try {
+    const entry = add(first, 'late');
+    assert.equal(entry.id, 's1');
+    assert.equal(add(first, 'late'), entry);
+    assert.equal(add(first, 'different'), null);
+    assert.equal(addSupplement(chatId, 'half id', first), null);
+    assert.ok(add(third, 'different home'));
+    assert.deepEqual(take(first), ['late']);
+    assert.equal(add(first, 'late'), entry, 'a retry after consumption is still deduplicated');
+    assert.deepEqual(take(first), []);
+    endSupplements(chatId, handles[0]);
+    assert.equal(add(first, 'delayed'), null, 'old request id after same-chat restart');
+    assert.ok(add(second, 'new'));
+    assert.deepEqual(take(first), []);
+    assert.deepEqual(take(second), ['new']);
+    assert.deepEqual(take(third), ['different home']);
+  } finally {
+    for (const handle of handles) endSupplements(chatId, handle);
+  }
+});

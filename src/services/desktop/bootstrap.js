@@ -7,7 +7,7 @@ import { isAgentChannelAvailable } from '../../shared/channelAvailability.js';
 import {projectText} from '../../domain/project/projectService.js';
 import {capabilityMigrationPreview,migrationOptions} from '../agent/capabilityMigration.js';
 import {CAPABILITY_LABELS} from '../../domain/agent/capabilities.js';
-import { pendingPersonaRecords } from '../chat/portableWorkspace.js';
+import { pendingPersonaRecords, pendingKnowledgeRecords } from '../chat/portableWorkspace.js';
 import { startStage } from '../../runtime/performanceTrace.js';
 import { imageSettings as resolvedImageSettings } from '../../images/imageSettings.js';
 import { publicLlmConnections } from '../../shared/llmProviders.js';
@@ -362,6 +362,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
     chats: chats.map(summarizeChat),
     activeChat: selectedChat,
     syncPendingPersonas: pendingPersonaRecords(state),
+    syncPendingKnowledge: pendingKnowledgeRecords(state),
     agentPersonaRecoveries: state.agentPersonaRecoveries || [],
     projectMemoryConflicts: (state.projectMemorySync?.records || []).filter(r=>r.versions.length>1),
     agentSettingsConflicts: (state.agentSettingsSync?.records || []).filter(r=>r.versions.length>1),

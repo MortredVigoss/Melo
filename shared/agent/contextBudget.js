@@ -122,6 +122,17 @@ function requiredIndices(messages) {
     // call/output/reasoning item. Fail closed if too large.
     for (let index = latestUser; index < messages.length; index += 1) indices.add(index);
   }
+  // Live corrections are user input too. Reserve them before optional recall,
+  // and keep the latest repair instruction attached to the draft it critiques.
+  for (let index = latestUser + 1; index < messages.length; index++) {
+    const message = messages[index];
+    if (message.role !== 'user' || !message.isSupplement) continue;
+    if (message.isLoopFeedback) {
+      if (index !== messages.length - 1) continue;
+      if (messages[index - 1]?.role === 'assistant') indices.add(index - 1);
+    }
+    indices.add(index);
+  }
   // Keep the newest tool-call/result pair together, including error evidence.
   const last = messages.length - 1;
   if (messages[last]?.isToolResult) {
@@ -168,12 +179,16 @@ export function attachTurnContextToMessages(messages = [], turnContext = '') {
 export function fitRequestContext({ sections = [], messages = [], totalTokens = 60000, outputReserve = 8000, toolDefinitions = [], turnContextPlacement = 'system', preserveHistory = false }) {
   const inputLimit = Math.floor(totalTokens - outputReserve);
   const seen = new Set();
+  const requiredText = new Set(sections.filter(section => section.required).map(section => section.text?.trim()));
   const toolTokens = toolDefinitions.length ? Math.ceil(estimateTextTokens(JSON.stringify(toolDefinitions)) * 4 / 3) : 0;
   const diagnostics = { totalTokens, outputReserve, toolTokens, droppedSections: [], truncatedSections: [], duplicateSections: [] };
   const unique = sections.filter(section => {
     if (!section.text?.trim()) return false;
     const key = section.text.trim();
-    if (seen.has(key)) { diagnostics.duplicateSections.push(section.id); return false; }
+    if (seen.has(key) || (!section.required && requiredText.has(key))) {
+      diagnostics.duplicateSections.push(section.id);
+      return false;
+    }
     seen.add(key);
     return true;
   });

@@ -28561,6 +28561,41 @@
         }
       }
     },
+    "以下资料超出同步长度限制，全文已保留在本机。请缩短或拆分资料，其他对话可继续同步。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下资料超出同步长度限制，全文已保留在本机。请缩短或拆分资料，其他对话可继续同步。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These documents are too long to sync. The full text is saved on this device. Shorten or split them to sync them. Other chats can still sync."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以下の資料は同期できる長さを超えています。全文はこの端末に保存されています。短くするか分割してください。他の会話は引き続き同期できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다음 자료는 동기화할 수 있는 길이를 초과해 전체 내용이 이 기기에 저장되었습니다. 자료를 줄이거나 나눠 주세요. 다른 대화는 계속 동기화할 수 있습니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estos documentos son demasiado largos para sincronizarlos. El texto completo se conserva en este dispositivo. Acórtalos o divídelos para sincronizarlos. Los demás chats pueden seguir sincronizándose."
+          }
+        }
+      }
+    },
     "部分 Agent 人设或关联配置尚未同步：旧版协议无法无损表示。全文已保留在本机，其他对话继续同步。": {
       "extractionState": "manual",
       "localizations": {
@@ -54352,6 +54387,76 @@
           "stringUnit": {
             "state": "translated",
             "value": "Añadido; se aplicará en el siguiente paso: {text}"
+          }
+        }
+      }
+    },
+    "恢复草稿": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复草稿"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore draft"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下書きを復元"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "초안 복원"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recuperar borrador"
+          }
+        }
+      }
+    },
+    "请先处理当前草稿，再恢复之前的内容。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先处理当前草稿，再恢复之前的内容。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish or clear the current draft before restoring the previous one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今の下書きを送信するか消去してから、以前の内容を復元してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전 내용을 복원하기 전에 현재 초안을 보내거나 지워 주세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Envía o borra el borrador actual antes de recuperar el anterior."
           }
         }
       }

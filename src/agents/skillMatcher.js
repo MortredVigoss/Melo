@@ -396,6 +396,52 @@ export function matchSkillsForMessage(skills, messageOrMessages, options = {}) {
   return result;
 }
 
+// Tool discovery is not activation. A disabled skill never competes for a
+// slot, and neither a fallback nor the assistant's own words should insert
+// an unrelated workflow into the current prompt. The caller supplies the
+// current user instruction with quoted data masked and explicit retries
+// resolved. Recent conversation is used solely to rank a crowded catalog.
+const NEGATED_SKILL = /(?:不要|不用|别|禁止|无需|不必)\s*(?:再)?(?:使用|用|调用|运行|执行)?\s*|\b(?:do not|don['’]t|never|without|skip)\s+(?:(?:use|using|run|call|invoke)\s+)?(?:the\s+)?/giu;
+
+export function selectTurnSkills(skills, instruction, history, options = {}) {
+  const maxKeep = options.maxKeep ?? DEFAULT_MAX_KEEP;
+  // Scope opt-outs to their direct object. "Use Publisher without logging
+  // in" still asks for Publisher. This does not revoke callable tools.
+  const lower = instruction.toLowerCase();
+  const optOuts = Array.from(lower.matchAll(NEGATED_SKILL), match => match.index + match[0].length);
+  const skipPrompts = optOuts.some(offset => /^(?:(?:any )?skills(?=\s|$|[.!?,])|(?:任何)?技能)/u.test(lower.slice(offset)));
+  const names = skill => [skill.name, skill.id].filter(Boolean);
+  const matches = (values, text) => values.some(value => hasWordMatch(text, value));
+  const prompts = [], executable = [];
+  for (const skill of skills) {
+    if (!skill?.enabled) continue;
+    if (skill.type === 'executable') {
+      executable.push(skill);
+      continue;
+    }
+    if (skipPrompts) continue;
+    const triggers = skill.triggers || [];
+    const tags = skill.tags || [];
+    const signals = [...names(skill), ...triggers];
+    const byDefault = tags.includes('always-on') || (!triggers.length && !tags.length);
+    if (!byDefault && !matches(signals, instruction)) continue;
+    if (optOuts.some(offset => signals.some(value =>
+      lower.startsWith(value.toLowerCase(), offset) && hasWordMatch(lower.slice(offset, offset + value.length + 1), value)))) continue;
+    prompts.push(skill);
+  }
+
+  // A named skill or explicit trigger must not be displaced by a long
+  // built-in list, a stale match or the search index's token length limit.
+  function prioritize(candidates, rankHistory) {
+    if (candidates.length <= maxKeep) return candidates;
+    const named = candidates.filter(skill => matches(names(skill), instruction));
+    const triggered = candidates.filter(skill => matches(skill.triggers || [], instruction));
+    const ranked = rankHistory ? matchSkillsForMessage(candidates, history, { ...options, minKeep: 0 }) : [];
+    return [...new Set([...named, ...triggered, ...ranked, ...candidates])].slice(0, maxKeep);
+  }
+  return [...prioritize(prompts, false), ...prioritize(executable, true)];
+}
+
 // Re-export helpers so callers can build an index / clear the cache via
 // the matcher module without tracking two extra imports.
 export { buildSkillIndex } from './skillIndex.js';

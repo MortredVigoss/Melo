@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 692,
-      "edges": 2297,
+      "modules": 698,
+      "edges": 2332,
       "roots": [
         "src",
         "desktop-ui",
@@ -279,7 +279,7 @@
       ],
       "modules": {
         "desktop-ui": 13,
-        "src": 43
+        "src": 44
       },
       "entryModules": [
         {
@@ -309,6 +309,12 @@
           "importedBy": [
             "platform",
             "tools"
+          ]
+        },
+        {
+          "module": "src/agents/delegationTargets.js",
+          "importedBy": [
+            "chat"
           ]
         },
         {
@@ -559,17 +565,17 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 35,
+        "chat": 37,
         "desktop-shell": 10,
         "memory": 10,
-        "platform": 53,
+        "platform": 56,
         "settings": 3,
         "tools": 21
       },
       "usedBy": {
         "approvals": 2,
         "channels": 6,
-        "chat": 35,
+        "chat": 36,
         "desktop-shell": 12,
         "development": 4,
         "platform": 32,
@@ -649,6 +655,7 @@
           "src/agents/collaboration.test.js",
           "src/agents/memberBackground.test.js",
           "src/agents/memberHistoryScope.test.js",
+          "src/agents/memberParallelism.test.js",
           "src/agents/repeatGuard.test.js",
           "src/agents/reviewRegressions.test.js",
           "src/agents/skillDrafting.test.js",
@@ -741,9 +748,9 @@
         "ios/Tests/SharedAgentCoreTests.swift"
       ],
       "modules": {
-        "desktop-ui": 29,
-        "shared": 49,
-        "src": 66
+        "desktop-ui": 31,
+        "shared": 50,
+        "src": 67
       },
       "entryModules": [
         {
@@ -942,6 +949,7 @@
         {
           "module": "shared/agent/toolEffects.js",
           "importedBy": [
+            "agents",
             "platform"
           ]
         },
@@ -1155,27 +1163,27 @@
         }
       ],
       "dependsOn": {
-        "agents": 35,
+        "agents": 36,
         "approvals": 5,
         "channels": 2,
         "desktop-shell": 22,
         "knowledge": 5,
         "media": 24,
         "memory": 28,
-        "platform": 72,
+        "platform": 75,
         "projects": 10,
         "settings": 11,
         "sync": 2,
-        "tools": 46,
-        "voice": 6
+        "tools": 47,
+        "voice": 7
       },
       "usedBy": {
-        "agents": 35,
+        "agents": 37,
         "approvals": 1,
         "channels": 9,
         "desktop-shell": 14,
         "development": 4,
-        "media": 14,
+        "media": 15,
         "memory": 12,
         "platform": 36,
         "projects": 1,
@@ -1204,6 +1212,7 @@
         "desktop-ui/features/chat/api.js",
         "desktop-ui/features/chat/chat.css",
         "desktop-ui/features/chat/composerOverlays.js",
+        "desktop-ui/features/chat/composerSelectors.js",
         "desktop-ui/features/chat/context.js",
         "desktop-ui/features/chat/controller.js",
         "desktop-ui/features/chat/conversationContext.js",
@@ -1218,6 +1227,7 @@
         "desktop-ui/features/chat/streamingText.js",
         "desktop-ui/features/chat/threadWindow.js",
         "desktop-ui/features/chat/transferCopy.js",
+        "desktop-ui/features/chat/turnDelivery.js",
         "desktop-ui/features/chat/turnPresentation.js",
         "desktop-ui/features/chat/viewComposer.js",
         "desktop-ui/features/chat/viewMessage.js",
@@ -1321,6 +1331,7 @@
           "shared/agent/phoneSteps.test.js",
           "shared/agent/portability.test.js",
           "shared/agent/research.test.js",
+          "shared/agent/retrieval/instructionText.test.js",
           "shared/agent/taskContract.test.js",
           "shared/agent/taskEvaluation.test.js",
           "shared/agent/taskReplay.test.js",
@@ -1330,6 +1341,7 @@
           "shared/agent/turnReplay.test.js",
           "shared/agent/usageBudget.test.js",
           "shared/agent/workflows.test.js",
+          "src/http/chatRoutes.test.js",
           "src/http/executionRoutes.test.js",
           "src/openai.codex-inline-image.test.js",
           "src/openai.codex-input.test.js",
@@ -1362,6 +1374,7 @@
           "src/services/chat/execution/finalizeNode.test.js",
           "src/services/chat/execution/internalMembers.test.js",
           "src/services/chat/execution/internalRoles.test.js",
+          "src/services/chat/execution/turnToolPolicy.test.js",
           "src/services/chat/executionDetail.test.js",
           "src/services/chat/executionPipeline.test.js",
           "src/services/chat/executionScenes.test.js",
@@ -2728,14 +2741,14 @@
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 59,
+        "platform": 60,
         "projects": 5,
         "settings": 10
       },
       "usedBy": {
         "agents": 21,
         "approvals": 2,
-        "chat": 46,
+        "chat": 47,
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
@@ -2840,6 +2853,7 @@
           "src/mcp/manager.test.js",
           "src/mcp/markdownPdfHost.test.js",
           "src/mcp/publicMedia.test.js",
+          "src/mcp/reconcile.test.js",
           "src/mcp/retrieval.test.js",
           "src/mcp/startup.test.js",
           "src/mcp/toolId.test.js",
@@ -3118,7 +3132,7 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 14,
+        "chat": 15,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
@@ -3321,7 +3335,7 @@
       },
       "usedBy": {
         "channels": 5,
-        "chat": 6,
+        "chat": 7,
         "desktop-shell": 2,
         "media": 1,
         "platform": 1
@@ -3742,7 +3756,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 42,
+        "desktop-ui": 43,
         "src": 2
       },
       "entryModules": [
@@ -3953,6 +3967,7 @@
         "desktop-ui/openingHost.js",
         "desktop-ui/runtimePanel.js",
         "desktop-ui/searchPage.js",
+        "desktop-ui/searchSession.js",
         "desktop-ui/searchSettings.js",
         "desktop-ui/settingsCatalog.js",
         "desktop-ui/sharedApi.js",
@@ -4017,6 +4032,7 @@
           "desktop-ui/neuralScene.test.js",
           "desktop-ui/neuralWorkspace.test.js",
           "desktop-ui/runtimeRefactor.test.js",
+          "desktop-ui/searchSession.test.js",
           "desktop-ui/searchSettings.test.js",
           "desktop-ui/sharedUi.test.js",
           "desktop-ui/taskPermissions.browser.test.js",
@@ -4282,9 +4298,11 @@
         {
           "module": "src/runtime/performanceTrace.js",
           "importedBy": [
+            "agents",
             "chat",
             "desktop-shell",
-            "projects"
+            "projects",
+            "tools"
           ]
         },
         {
@@ -4430,7 +4448,6 @@
           "module": "src/shared/userAgents.js",
           "importedBy": [
             "agents",
-            "chat",
             "desktop-shell",
             "settings"
           ]
@@ -4567,10 +4584,10 @@
         "voice": 1
       },
       "usedBy": {
-        "agents": 53,
+        "agents": 56,
         "approvals": 34,
         "channels": 22,
-        "chat": 72,
+        "chat": 75,
         "desktop-shell": 18,
         "development": 9,
         "knowledge": 2,
@@ -4579,7 +4596,7 @@
         "projects": 23,
         "settings": 24,
         "sync": 6,
-        "tools": 59,
+        "tools": 60,
         "voice": 7
       },
       "httpRoutes": [],
@@ -5004,6 +5021,7 @@
         "js": [
           "desktop-ui/features/development/panel.test.js",
           "src/development/agent.test.js",
+          "src/development/gitOutput.test.js",
           "src/development/iteration.test.js",
           "src/development/nativeRelease.test.js",
           "src/development/service.test.js",
@@ -5496,7 +5514,8 @@
         "mobile-sync/projectMemoryProtocol.js",
         "mobile-sync/protocol.js",
         "mobile-sync/taskProtocol.js",
-        "mobile-sync/workspaceProtocol.js"
+        "mobile-sync/workspaceProtocol.js",
+        "src/services/chat/portableWorkspace.js"
       ],
       "features": [
         "sync"
@@ -5570,7 +5589,6 @@
       ],
       "note": "两端读同一用例 ios/Tests/Fixtures/conversation-topics.json；桌面经 /shared/conversationTopics.js 提供给页面。",
       "desktopConsumers": [
-        "desktop-ui/features/chat/controller.js",
         "desktop-ui/features/chat/index.js",
         "shared/agent/index.js",
         "shared/conversationTopics.js"

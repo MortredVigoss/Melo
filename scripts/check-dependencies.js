@@ -108,6 +108,7 @@ export const BOOTSTRAP_FREE_MODULES = Object.freeze([
   'services/agent/agentMutations.js',
   'services/agent/channelConnection.js', // returns updateAgentProfile's receipt
   'state/commitReceipt.js',
+  'services/chat/sendChatMessage.js',
 ]);
 // Composition roots and transport may build the page query.
 const BOOTSTRAP_COMPOSERS = /^(?:http\/|services\/desktop\/|desktopStore\.js$|server\.js$|index\.js$)/;
@@ -119,7 +120,6 @@ const BOOTSTRAP_COMPOSERS = /^(?:http\/|services\/desktop\/|desktopStore\.js$|se
 export const BOOTSTRAP_LEGACY_IMPORTERS = Object.freeze([
   'services/approval/approvalMutations.js', // approval create/reject/execute
   'services/chat/chatMutations.js', // chat create/update/delete
-  'services/chat/sendChatMessage.js', // chat reply payload embeds the bootstrap
   'services/connector/externalConnectorMutations.js', // external connector commands
   'services/settings/desktopSettings.js', // desktop settings, connector toggles, launch state
   'services/settings/localProfile.js', // local profile save

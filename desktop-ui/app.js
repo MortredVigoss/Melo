@@ -45,6 +45,7 @@ import { promoteTextUrlsToAttachments } from '/shared/urlDetector.js';
 import { extractTextUrls } from '/shared/textUrls.js';
 import { renderCopyLinkButton, copyLinkText } from './linkActions.js';
 import { createSearchPageRenderer } from './searchPage.js';
+import { createSearchSession, searchContext } from './searchSession.js';
 import { createScrollPreservation } from './scrollPreservation.js';
 import { renderTeamPanel, collectTeamPlan, noteTeamMemberToggle } from './teamPanel.js';
 import { routeHttpUrlClick } from './anchorRouting.js';
@@ -184,8 +185,8 @@ const uiState = {
 };
 
 let contentScrollbarHideTimer = 0;
-let activeSearchFileSource = null;
-let activeSearchFileSequence = 0;
+const searchSession = createSearchSession(window, bgRender);
+let pageSuspended = false;
 let activeEditableContextTarget = null;
 let activeCopyContextTarget = null;
 let activeAudioContextUrl = null;
@@ -204,7 +205,7 @@ let activeAudioContextUrl = null;
 // don't drop it — it fires as soon as the user goes idle.
 let lastUserKeystrokeAt = 0;
 let lastUserScrollAt = 0;
-let deferredRenderPending = false;
+let deferredRenderTimer = null;
 const TYPING_GUARD_WINDOW_MS = 500;
 const TYPING_GUARD_DEFER_CHECK_MS = 120;
 // Scroll guard window — must cover macOS trackpad momentum scroll, which
@@ -227,21 +228,20 @@ function userIsActivelyScrolling() {
 }
 
 function scheduleDeferredRender() {
-  if (deferredRenderPending) return;
-  deferredRenderPending = true;
+  if (deferredRenderTimer !== null || pageSuspended) return;
   const tick = () => {
     if (userIsActivelyTyping() || userIsActivelyScrolling()) {
-      window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
+      deferredRenderTimer = window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
       return;
     }
-    deferredRenderPending = false;
+    deferredRenderTimer = null;
     // Deferred path is itself a background render — keep recursing the same
     // guard until the user is truly idle (otherwise a sustained typing burst
     // every 400 ms would bypass the guard on the first tick we happen to
     // sample between keystrokes).
     render({ background: true });
   };
-  window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
+  deferredRenderTimer = window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
 }
 
 const icon = {
@@ -339,7 +339,7 @@ const chatFeature = installChatFeature({
   getBootstrap: () => uiState.bootstrap,
   // The optimistic user message and the restore after a failed send replace
   // the page data without a render, exactly as the moved code did.
-  setBootstrap: payload => { uiState.bootstrap = payload; },
+  setBootstrap: acceptBootstrap,
   app, api, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts,
   refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
   activeChat,
@@ -935,8 +935,9 @@ function filteredChats() {
 }
 
 function searchResults() {
+  const results = uiState.bootstrap?.search;
   return (
-    uiState.bootstrap?.search || {
+    results && results.query?.trim() === uiState.searchQuery.trim() ? results : {
       query: uiState.searchQuery,
       items: [],
       suggestions: [],
@@ -1279,19 +1280,19 @@ function startSelectedFileEdit() {
 }
 
 async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}) {
+  if (pageSuspended) return;
+  // Scope cancellation to search reads. Other bootstrap readers may be
+  // recovering a committed save or a chat and keep their existing semantics.
+  const searching = searchContext(uiState.bootstrap) !== null;
+  const signal = searching ? searchSession.beginRead() : null;
   if (!quiet && !uiState.bootstrap) {
     uiState.loading = true;
     bgRender();
   }
 
-  if (quiet) {
+  if (quiet && searching) {
     uiState.searchLoading = true;
-    // Only render the "loading" state when the user is actually looking at
-    // search — background polls on other views would otherwise trigger an
-    // unnecessary re-render that can disturb scroll mid-gesture.
-    if (uiState.bootstrap?.settings?.activeView === 'search') {
-      render({ background: true });
-    }
+    bgRender();
   }
 
   let changedSections = null;
@@ -1301,7 +1302,8 @@ async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}
       ? `?q=${encodeURIComponent(normalizedQuery)}`
       : '';
     const firstBootstrap = !uiState.bootstrap;
-    const incoming = await api(`/api/bootstrap${suffix}`);
+    const incoming = await api(`/api/bootstrap${suffix}`, { signal });
+    if (pageSuspended || (signal && !searchSession.isCurrent(signal))) return;
     if (olderBootstrap(incoming, uiState.bootstrap)) return;
     changedSections = changedBootstrapSections(uiState.bootstrap, incoming);
     uiState.bootstrap = incoming;
@@ -1309,37 +1311,37 @@ async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}
     if (firstBootstrap) {
       uiState.neuralOverview = uiState.bootstrap.settings.activeView === 'chat' && !uiState.bootstrap.settings.selectedChatId;
     }
-    // Only sync searchQuery from the server response when the user hasn't typed
-    // something newer while the request was in-flight. Full innerHTML re-renders
-    // recreate the input element, so overwriting with a stale value discards any
-    // characters the user typed during the round-trip.
-    if (uiState.searchQuery.trim() === normalizedQuery || !normalizedQuery) {
-      uiState.searchQuery = normalizedQuery;
-    }
+    // The input, including any trailing space, is owned by the user.
     uiState.error = '';
     syncSelectedArtifact();
-    syncSearchFileStream(normalizedQuery);
+    if (normalizedQuery === uiState.searchQuery.trim()) syncSearchFileStream(normalizedQuery);
   } catch (error) {
-    stopSearchFileStream();
+    if (pageSuspended || (signal && !searchSession.isCurrent(signal))) return;
+    if (searching) stopSearchFileStream();
     uiState.error = error.message;
   } finally {
-    uiState.loading = false;
-    uiState.searchLoading = false;
-    // When `quiet` is set, this is a background poll (runtime refresh every
-    // 4s while a TG/DC channel is enabled). Tag the render as background so
-    // the typing-guard in render() can defer it if the user is mid-keystroke
-    // in a config input — prevents the "cursor jumps between Discord Bot
-    // token fields" symptom.
-    render({ background: quiet, changedSections });
+    // A superseded read cannot dismiss the newer loading indicator or
+    // tear down its input. Keep the typing/scroll guards on quiet refresh.
+    if (!pageSuspended && (!signal || searchSession.finishRead(signal))) {
+      uiState.loading = false;
+      if (searching) {
+        uiState.searchLoading = false;
+        changedSections?.add('search');
+      }
+      render({ background: quiet, changedSections });
+    }
   }
 }
 
+function invalidateSearch() {
+  searchSession.invalidate();
+  uiState.searchLoading = false;
+  uiState.searchFileLoading = false;
+  uiState.searchFileHits = [];
+}
+
 function stopSearchFileStream() {
-  if (activeSearchFileSource) {
-    activeSearchFileSource.close();
-    activeSearchFileSource = null;
-  }
-  activeSearchFileSequence += 1;
+  searchSession.stopStream();
   uiState.searchFileLoading = false;
   uiState.searchFileHits = [];
 }
@@ -1366,67 +1368,60 @@ function syncSearchFileStream(query = uiState.searchQuery) {
     return;
   }
 
-  if (activeSearchFileSource) {
-    activeSearchFileSource.close();
-    activeSearchFileSource = null;
-  }
-
-  const projectId =
-    uiState.bootstrap?.activeProject?.id ||
-    uiState.bootstrap?.settings?.selectedProjectId ||
-    '';
-  const sequence = activeSearchFileSequence + 1;
-  activeSearchFileSequence = sequence;
-  uiState.searchFileHits = [];
-  uiState.searchFileLoading = true;
-
+  const projectId = searchContext(uiState.bootstrap);
   const url = new URL('/api/search/files', window.location.origin);
   url.searchParams.set('q', normalizedQuery);
   if (projectId) {
     url.searchParams.set('projectId', projectId);
   }
 
+  if (searchSession.hasStream(url.toString())) return;
   const source = new EventSource(url.toString());
-  activeSearchFileSource = source;
+  searchSession.attach(source);
+  uiState.searchFileHits = [];
+  uiState.searchFileLoading = true;
 
   // File-grouped events arrive on 'group' — one event per file, each
   // carrying `filePath` + `subtitle` + up to 3 representative `hits`.
   // (The transitional per-line 'hit' event was retired in P3 follow-up
   // #3; both server and smoke harness now speak 'group' only.)
   source.addEventListener('group', event => {
-    if (sequence !== activeSearchFileSequence) {
+    if (!searchSession.owns(source)) {
       return;
     }
 
     try {
       mergeStreamedFileGroup(JSON.parse(event.data));
-      bgRender();
+      searchSession.queuePaint();
     } catch {}
   });
 
   const finish = () => {
-    if (sequence !== activeSearchFileSequence) {
+    if (!searchSession.owns(source)) {
       return;
     }
 
     uiState.searchFileLoading = false;
-    if (activeSearchFileSource === source) {
-      activeSearchFileSource.close();
-      activeSearchFileSource = null;
-    }
-    bgRender();
+    searchSession.finishStream(source);
   };
 
   source.addEventListener('done', finish);
   source.addEventListener('error', finish);
-  render();
+  // loadBootstrap paints the new subscription in its guarded final render.
 }
 
 function scheduleSearchRefresh() {
-  window.clearTimeout(scheduleSearchRefresh.timer);
-  scheduleSearchRefresh.timer = window.setTimeout(() => {
-    loadBootstrap(uiState.searchQuery, { quiet: true });
-  }, 180);
+  searchSession.schedule(() => loadBootstrap(uiState.searchQuery, { quiet: true }));
+}
+
+function acceptBootstrap(payload) {
+  const previous = searchContext(uiState.bootstrap);
+  const next = searchContext(payload);
+  uiState.bootstrap = payload;
+  if (previous !== next) {
+    invalidateSearch();
+    if (previous !== null && next !== null && uiState.searchQuery.trim()) scheduleSearchRefresh();
+  }
 }
 
 function openExternalUrl(url) {
@@ -1744,7 +1739,7 @@ function applyBootstrap(payload) {
   if (chatFeature.voiceCaptureActive() && ['activeView', 'selectedChatId', 'selectedProjectId'].some(key => payload?.settings?.[key] !== uiState.bootstrap?.settings?.[key])) chatFeature.stopVoiceCapture();
   const prevProjectId = uiState.bootstrap?.settings?.selectedProjectId || null;
   const nextProjectId = payload?.settings?.selectedProjectId || null;
-  uiState.bootstrap = payload;
+  acceptBootstrap(payload);
   announceUsageBudgets(payload?.settings?.config?.usageBudgetWarnings, notify);
   chatFeature.checkVoiceCallContext();
   memoryFeature.onBootstrap(uiState.bootstrap);
@@ -1765,7 +1760,7 @@ function applyBootstrap(payload) {
 function applyBootstrapPreservingDrafts(payload, { background = false } = {}) {
   if (olderBootstrap(payload, uiState.bootstrap)) return;
   const changedSections = changedBootstrapSections(uiState.bootstrap, payload);
-  uiState.bootstrap = payload;
+  acceptBootstrap(payload);
   announceUsageBudgets(payload?.settings?.config?.usageBudgetWarnings, notify);
   chatFeature.checkVoiceCallContext();
   memoryFeature.onBootstrap(uiState.bootstrap);
@@ -4706,6 +4701,7 @@ function bgRender(opts = {}) {
 }
 
 function render({ background = false, changedSections = null } = {}) {
+  if (pageSuspended) return;
   if (uiState.loading && !uiState.bootstrap) {
     window.MeloLaunch?.show({ phase: 'workspace' }, () => loadBootstrap());
     return;
@@ -4892,7 +4888,8 @@ function render({ background = false, changedSections = null } = {}) {
   // restores selection + focus, which this generic path deliberately doesn't
   // touch — we only care about scrollTop here).
   restoreFormTextareaScrolls(_savedTextareaScrolls);
-  agentsFeature.syncRuntimeRefresh();
+  syncThinkingTimer();
+  agentsFeature.syncRuntimeRefresh({ paused: pageSuspended || document.hidden });
   syncSearchFieldFocus();
   syncFileEditorGoToLine();
   chatFeature.restoreComposerAfterRender(_savedComposerScroll);
@@ -5361,6 +5358,7 @@ document.addEventListener('click', async event => {
         }
         break;
       case 'clear-search-query':
+        invalidateSearch();
         uiState.searchQuery = '';
         chatFeature.clearHighlightedMessage();
         uiState.shouldFocusSearch = true;
@@ -5743,6 +5741,7 @@ document.addEventListener('input', event => {
   if (customizeFeature.handleInput(target)) return;
 
   if (target.id === 'global-search') {
+    invalidateSearch();
     uiState.searchQuery = target.value;
     render();
     scheduleSearchRefresh();
@@ -6236,8 +6235,26 @@ initBrowserVoices();
 // Stop capture when the page leaves; reopening a chat never restarts listening.
 // A live call outlives a hidden window (the user may talk while working
 // elsewhere) but not the page itself.
-window.addEventListener('pagehide', () => { chatFeature.stopVoiceCapture(); chatFeature.endVoiceCall(); });
+window.addEventListener('pagehide', () => {
+  pageSuspended = true;
+  window.clearTimeout(deferredRenderTimer);
+  deferredRenderTimer = null;
+  syncThinkingTimer();
+  invalidateSearch();
+  agentsFeature.syncRuntimeRefresh({ paused: true });
+  chatFeature.stopVoiceCapture();
+  chatFeature.endVoiceCall();
+});
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  pageSuspended = false;
+  syncThinkingTimer();
+  agentsFeature.syncRuntimeRefresh({ paused: document.hidden });
+  loadBootstrap(uiState.searchQuery, { quiet: true });
+});
 document.addEventListener('visibilitychange', () => {
+  syncThinkingTimer();
+  agentsFeature.syncRuntimeRefresh({ paused: pageSuspended || document.hidden });
   chatFeature.syncConversationPortrait();
   if (document.hidden) chatFeature.stopVoiceCapture();
 });
@@ -6255,8 +6272,17 @@ installImagePreview({ saveNativeImage: window.webkit?.messageHandlers?.meloVoice
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(uiState.bootstrap)render();});
 window.addEventListener('melo-open-settings',()=>patchSettings({activeView:'settings'}));
 
-// A silent provider must still advance the visible wait timer.
-setInterval(() => {
-  if (!chatFeature.isSending() || document.hidden) return;
-  for (const node of document.querySelectorAll('.thinking-banner, .neural-activity')) node.textContent = chatFeature.thinkingLabel();
-}, 1000);
+// A silent provider must still advance the visible wait timer. There is
+// nothing to update while idle, in a hidden window or after pagehide.
+let thinkingTimer = null;
+function syncThinkingTimer() {
+  if (pageSuspended || document.hidden || !chatFeature.isSending()) {
+    if (thinkingTimer !== null) clearInterval(thinkingTimer);
+    thinkingTimer = null;
+    return;
+  }
+  if (thinkingTimer !== null) return;
+  thinkingTimer = setInterval(() => {
+    for (const node of document.querySelectorAll('.thinking-banner, .neural-activity')) node.textContent = chatFeature.thinkingLabel();
+  }, 1000);
+}

@@ -334,22 +334,20 @@ test('hygiene contract: webSearchTool.isConcurrencySafe is false', () => {
 });
 
 test('hygiene contract: SWR background refresh deduplicates by cache key', async () => {
-  // Source-level pin: the dedup machinery must exist in webSearchTool.js.
-  // We grep the source rather than instrumenting the cache because the
-  // refresh path is fire-and-forget through queueMicrotask — observability
-  // would require module mocks. The static pattern is robust enough.
+  // Complement the live SQLite interleavings in webSearchTool.crossHome.test.js.
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(new URL('./webSearchTool.js', import.meta.url), 'utf8');
-  assert.match(src, /_backgroundRefreshInFlight/, 'in-flight Set must exist');
+  assert.match(src, /_backgroundRefreshInFlight = new Map\(/, 'in-flight owners must be tracked');
+  assert.match(src, /refreshId\(capturedHome, buildCacheKey\(q, intent\)\)/, 'coalescing is local to one home');
   assert.match(src, /_backgroundRefreshInFlight\.has\(/, 'must check before scheduling');
-  assert.match(src, /_backgroundRefreshInFlight\.add\(/, 'must register on schedule');
+  assert.match(src, /_backgroundRefreshInFlight\.set\(refreshKey, flight\)/, 'must register on schedule');
   assert.match(src, /_backgroundRefreshInFlight\.delete\(/, 'must clean up after refresh');
   // Pin the cleanup is in `.finally` (not just `.then`) so failed refreshes
   // also release the slot — otherwise a flaky refresh would block all
   // future refreshes for that key forever.
   assert.match(
     src,
-    /\.finally\(\(\) => _backgroundRefreshInFlight\.delete/,
+    /\.finally\(\(\) => \{\s*if \(_backgroundRefreshInFlight\.get\(refreshKey\) === flight\) _backgroundRefreshInFlight\.delete\(refreshKey\)/,
     'cleanup must live in .finally so failures release the slot too',
   );
 });

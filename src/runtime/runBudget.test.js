@@ -186,3 +186,62 @@ test('extendBudget: a root budget grows to a plan (max of remaining and requeste
   assert.equal(remainingMs(child), 60_000);
   assert.equal(extendBudget(null, { deadlineMs: 1 }).extended, false);
 });
+
+test('a team-limited member can work, finish and check once, without overrunning its parent', async () => {
+  const { reserveDelivery, memberTokenLimit, modelOutputLimit, workRemainingMs } = await import('./runBudget.js');
+  const { budgetedMemberReply } = await import('./memberReply.js');
+  const now = virtualClock();
+  const root = reserveDelivery(createRunBudget({ now }));
+  const team = narrowBudget(root, { deadlineMs: 60000, maxInputTokens: 10000, maxTotalTokens: 10000 });
+  const member = reserveDelivery(memberTokenLimit(narrowBudget(team, { deadlineMs: 180000 }), 32000));
+  assert.equal(workRemainingMs(member), 30000);
+  assert.equal(budgetExhausted(member), null);
+  const work = modelOutputLimit(member, { inputTokens: 100 });
+  assert.ok(work > 0);
+  assert.equal(budgetExhausted(member, undefined, { inputTokens: 100, outputTokens: work + 1 }).reason, 'total-tokens');
+  assert.equal(narrowBudget(member).maxTotalTokens, work + 101);
+  const caps = [];
+  const reply = budgetedMemberReply(async request => {
+    assert.equal(request.timeoutMs, 30000);
+    assert.ok(team.pendingInput + team.pendingOutput + team.used.inputTokens + (team.used.outputTokens || 0) < 10000);
+    caps.push(request.maxTokens);
+    request.onProviderResponse({ usage: { input: 100, output: 50 } });
+    return 'ok';
+  }, member);
+  const request = phase => reply({ budgetPhase: phase, maxTokens: phase === 'delivery-check' ? 2048 : 8192 });
+  await request('work');
+  now.advance(30000);
+  await assert.rejects(request('work'), { code: 'BUDGET_EXHAUSTED' });
+  for (const phase of ['delivery', 'delivery-check']) {
+    await request(phase);
+    await assert.rejects(request(phase), { code: 'BUDGET_EXHAUSTED' });
+  }
+  assert.equal(caps.length, 3);
+  assert.deepEqual(caps.slice(1), [5000, 1250]);
+  assert.equal(team.used.inputTokens, 300);
+  assert.equal(team.used.outputTokens, 150);
+  assert.equal(root.used.providerCalls, 3);
+  assert.equal(team.pendingInput + team.pendingOutput, 0);
+  now.advance(30000);
+  assert.equal(requestTimeoutMs(member, { phase: 'delivery' }), 0);
+  assert.equal(budgetExhausted(team).reason, 'deadline');
+  assert.equal(budgetExhausted(root), null);
+});
+
+test('a delivery may use a smaller draft while a large tool catalog cannot escape admission', async () => {
+  const { reserveDelivery, memberTokenLimit } = await import('./runBudget.js');
+  const { budgetedMemberReply } = await import('./memberReply.js');
+  const member = reserveDelivery(memberTokenLimit(narrowBudget(createRunBudget({ now: 1 })), 32000));
+  recordUsage(member, { inputTokens: 19500 });
+  const calls = [];
+  const reply = budgetedMemberReply(async request => {
+    calls.push(request.maxTokens);
+    request.onProviderResponse({ usage: { input: 4700, output: 100 } });
+    return 'draft';
+  }, member);
+  await assert.rejects(reply({ tools: [], functionTools: [{ description: 'x'.repeat(5000) }] }), { code: 'BUDGET_EXHAUSTED' });
+  await reply({ budgetPhase: 'delivery', maxTokens: 8192, messages: [{ role: 'user', content: 'a'.repeat(14000) }] });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0] > 0 && calls[0] < 8192);
+  assert.equal(member.pendingOutput, 0);
+});

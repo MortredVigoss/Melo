@@ -82,12 +82,15 @@ test('run budget (C1): a member runs on a child budget — timeout ≤ parent re
  const {createRunBudget,remainingMs,budgetExhausted}=await import('../runtime/runBudget.js');
  const {runWithRequestContext,currentRequestContext}=await import('../runtime/requestScope.js');
  let now=0;const parentBudget=createRunBudget({now:()=>now,overrides:{deadlineMs:120000,maxInputTokens:32000}});
- now=50000; // 10 s of work plus 60 s delivery left; the member's own timeout is 3 min
- let child;
+ now=50000; // 70 s remain. The narrowed member reserves half for delivery.
+ let child, timeout;
  const member=await runWithRequestContext(createRequestContext({budget:parentBudget}),()=>runConfiguredMember({profile:profile('scout',{timeoutMs:180000}),parentCapabilities:caps,config:{},task:'look',
-  run:opts=>runSubAgent({...opts,replyFn:async request=>{child=currentRequestContext().budget;assert.ok(request.timeoutMs<=10000,'request timeout is cut to the parent remainder');
+  run:opts=>runSubAgent({...opts,replyFn:async request=>{child=currentRequestContext().budget;timeout=request.timeoutMs;
    request.onProviderResponse?.({requestedModel:request.model,usage:{input:700,output:5,cached:0,cacheWrite:0}});return JSON.stringify({conclusion:'Seen',evidence:[],changedFiles:[],unfinished:[]});}})}));
  assert.equal(member.handoff.status,'completed');
+ assert.equal(remainingMs(parentBudget),70000);
+ assert.equal(child.delivery.deadlineMs,35000);
+ assert.equal(timeout,35000,'request time excludes delivery and cannot outlive the parent');
  assert.equal(child.parent,parentBudget);assert.ok(remainingMs(child)<=remainingMs(parentBudget));assert.ok(child.deadlineAt<=parentBudget.deadlineAt);
  assert.equal(child.used.inputTokens,700);assert.equal(parentBudget.used.inputTokens,700,'member usage lands on the parent');assert.equal(parentBudget.used.providerCalls,1);
  // Once the parent pool is gone a new member stops before its first request.
@@ -95,4 +98,58 @@ test('run budget (C1): a member runs on a child budget — timeout ≤ parent re
  const starved=await runWithRequestContext(createRequestContext({budget:parentBudget}),()=>runConfiguredMember({profile:profile('late'),parentCapabilities:caps,config:{},task:'more',
   run:opts=>runSubAgent({...opts,replyFn:async()=>{throw new Error('must not request');}})}));
  assert.equal(starved.ok,false);assert.equal(starved.error,'BUDGET_EXHAUSTED');assert.equal(budgetExhausted(parentBudget).reason,'input-tokens');
+});
+
+test('handoff consumption isolates null, empty and malformed replies and keeps host failures authoritative',async()=>{
+  const {createMemberHandoff} = await import('./handoff.js');
+  for (const output of ['null','{}','', '   ', '{"status":"completed","conclusion":"","review":"approve"}'])
+    assert.equal(createMemberHandoff('task',{ok:true,output},{}).status,'failed',output);
+  const response=JSON.stringify({status:'completed',conclusion:'done',review:'approve',unfinished:[]});
+  const handoff=createMemberHandoff('task',{ok:true,output:response,meta:{completion:{version:1,outcome:'partial',summary:'missing'}}},{});
+  assert.equal(handoff.status,'failed');
+  assert.equal(handoff.review,null);
+  assert.equal(createMemberHandoff('task',{ok:true,output:'plain text'},{}).status,'completed');
+});
+
+test('delegation blocks a stale self target even if ancestry was supplied as an empty list',async()=>{
+  const {capabilityScopeForProfile} = await import('../domain/agent/capabilityScope.js');
+  const ctx={agentId:'main',ancestry:[],capabilities:caps,collaboration:{canDelegate:true,delegateTargets:['main']},
+    agentProfiles:{main:profile('main')},config:{},requestContext:{capabilityScope:capabilityScopeForProfile(profile('main'))}};
+  assert.equal((await delegateTask({agentId:'main',task:'draft'},ctx)).error,'DELEGATION_DENIED');
+});
+
+test('a delegated member that hits a hard budget returns a structured failure handoff for history',async()=>{
+  const {capabilityScopeForProfile} = await import('../domain/agent/capabilityScope.js');
+  const {createRunBudget}=await import('../runtime/runBudget.js');
+  const {runWithRequestContext}=await import('../runtime/requestScope.js');
+  const {projectToolResultForPersist}=await import('../services/chat/toolResultProjection.js');
+  const budget=createRunBudget({overrides:{maxInputTokens:1}});
+  budget.used.inputTokens=1;
+  const parent={capabilityScope:capabilityScopeForProfile(profile('main')),budget};
+  const ctx={agentId:'main',capabilities:caps,collaboration:{canDelegate:true,delegateTargets:['peer']},
+    agentProfiles:{peer:profile('peer')},allowedToolIds:[],config:{authMode:'unset',model:'fixture',modelResolvedForTurn:true}};
+  const result=await runWithRequestContext(parent,()=>delegateTask({agentId:'peer',task:'draft'},ctx));
+  assert.equal(result.ok,false);
+  assert.equal(result.error,'BUDGET_EXHAUSTED');
+  assert.equal(budget.used.providerCalls,0);
+  const persisted=projectToolResultForPersist({id:'call',name:'delegate'},result);
+  assert.equal(persisted.handoff?.status,'budget-exceeded');
+  assert.equal(persisted.member.agentId,'peer');
+  assert.equal(JSON.parse(result.output).status,persisted.handoff.status);
+});
+
+test('native and text delegation advertise the same authorized targets without leaking across requests',async()=>{
+  const {scopeDelegationTools}=await import('./delegationTargets.js');
+  const {delegateTool}=await import('./delegate.js');
+  const tools=[delegateTool,{id:'file_read'}];
+  const before=JSON.stringify(delegateTool);
+  const [a]=scopeDelegationTools(tools,['peer-1','peer-2']);
+  const [b]=scopeDelegationTools(tools,['peer-3']);
+  assert.deepEqual(a.parametersSchema.properties.agentId.enum,['peer-1','peer-2']);
+  assert.equal(a.examples[0].agentId,'peer-1');
+  assert.match(a.parametersSchema.properties.agentId.description,/peer-2/);
+  assert.doesNotMatch(JSON.stringify(b),/peer-1|peer-2|custom-1/);
+  assert.deepEqual(scopeDelegationTools(tools,[]),[tools[1]]);
+  assert.equal(JSON.stringify(delegateTool),before);
+  assert.equal(a.run,delegateTool.run);
 });

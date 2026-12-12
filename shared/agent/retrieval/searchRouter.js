@@ -1,6 +1,6 @@
-import { getRequestNetworkPolicy } from './requestPolicy.js';
+import { getRequestNetworkPolicy, requestUrls } from './requestPolicy.js';
 
-import { extractTextUrls } from '../media/textUrls.js';
+import { routingActions } from './instructionText.js';
 import { publicLookupIntent } from './publicLookupIntent.js';
 
 // The configurable search triggers and the "is this a hosted-search turn" check.
@@ -94,12 +94,10 @@ function latestUserMessageText(messages = []) {
   return '';
 }
 
-const extractUrlsFromText = extractTextUrls;
-
 function scoreWebSearchIntent(text = '') {
   const policy = getRequestNetworkPolicy(text);
   if (policy.searchForbidden || policy.localSearch) return 0;
-  const query = policy.instruction.trim();
+  const query = routingActions(policy.instruction).trim();
   if (!query) return 0;
   const intent = publicLookupIntent(query);
   if (intent === 'app' || intent === 'text') return 0;
@@ -125,8 +123,8 @@ function shouldUseNativeWebSearch(messagesOrText = [], { authMode = 'codex' } = 
   if (!text) return false;
   const policy = getRequestNetworkPolicy(text);
   if (policy.searchForbidden || policy.localSearch) return false;
-  if (extractUrlsFromText(text).length) return false;
-  if (DEEP_RESEARCH_PATTERN.test(text) || EXPLICIT_LOCAL_SEARCH_PATTERN.test(text)) return false;
+  if (requestUrls(text).length) return false;
+  if (DEEP_RESEARCH_PATTERN.test(policy.instruction) || EXPLICIT_LOCAL_SEARCH_PATTERN.test(policy.instruction)) return false;
   const score = scoreWebSearchIntent(text);
   return score >= 3 || (score >= 2 && EXPLICIT_SEARCH.test(policy.instruction));
 }

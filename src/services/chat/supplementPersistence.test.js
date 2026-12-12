@@ -69,3 +69,78 @@ test('a used supplement lands in the stored question content, its blocks, the vi
   const hits = searchHistory('五言绝句', { audience: 'desktop' });
   assert.ok(hits.some(hit => hit.messageId === question.id), 'the supplement is searchable');
 });
+
+test('a saved provider failure preserves amendments on the original question, including on replay', async () => {
+  const chatId = 'sup-chat-1', requestId = 'saved-failure';
+  beginSupplements(chatId);
+  addSupplement(chatId, '保留已经读到的补充');
+  takeSupplements(chatId);
+  const options = { chatId, requestId, content: '保存失败回复', skipBootstrap: true };
+  let attempts = 0;
+  try {
+    const result = await sendChatMessage({ ...options, onDelta: async () => {
+      attempts++;
+      throw Object.assign(new Error('synthetic upstream failure'), { code: 'PROVIDER_ERROR' });
+    } });
+    assert.equal(attempts, 1);
+    assert.equal(result.outcome, 'failed');
+    assert.equal(result.messageSaved, true);
+    assert.ok(result.assistantMessage.metadata.executionError);
+    const second = await sendChatMessage(options);
+    assert.equal(second.replayed, true);
+    assert.equal(second.outcome, 'failed');
+    assert.equal(second.assistantMessage.id, result.assistantMessage.id);
+  } finally {
+    endSupplements(chatId);
+  }
+  const state = await loadState({ home: TEST_HOME });
+  const questions = state.chats.find(chat => chat.id === chatId).messages.filter(m => m.role === 'user' && m.content.startsWith(options.content));
+  assert.equal(questions.length, 1);
+  assert.equal(messageVisibleText(questions[0]), '保存失败回复\n\n补充：保留已经读到的补充');
+});
+
+test('real HTTP and SSE handlers in memory bind amendments and replay the committed reply', async () => {
+  const { createRequestContext } = await import('../../runtime/requestContext.js');
+  const { runWithRequestContext } = await import('../../runtime/requestScope.js');
+  const { handleChatRoutes } = await import('../../http/chatRoutes.js');
+  const { Readable } = await import('node:stream');
+  const { EventEmitter } = await import('node:events');
+  const post = async (pathname, body, onWrite) => {
+    const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST' });
+    let code, raw = '';
+    const response = Object.assign(new EventEmitter(), {
+      setHeader() {},
+      writeHead(value) { code = value; },
+      write(chunk) { raw += chunk; onWrite?.(raw); return true; },
+      end(chunk = '') { raw += chunk; this.writableFinished = true; this.writableEnded = true; },
+    });
+    const context = createRequestContext({ home: TEST_HOME });
+    await runWithRequestContext(context, () => handleChatRoutes(request, response, { pathname }));
+    assert.ok(response.writableFinished, 'the route ended the response');
+    return { code, raw };
+  };
+  const body = { chatId: 'sup-chat-1', requestId: 'in-process', content: 'hello' };
+  const amend = { ...body, supplementId: 'extra-1', content: 'adjust it' };
+  const started = Promise.withResolvers();
+  const stream = post('/api/chat/send/stream', body, raw => {
+    if (raw.includes('event: started')) started.resolve();
+  });
+  await Promise.race([started.promise, stream]);
+  const acks = await Promise.all([amend, amend, { ...amend, requestId: 'not-this-turn' }].map(input => post('/api/chat/supplement', input)));
+  assert.deepEqual(acks.map(ack => ack.code), [200, 200, 409]);
+  for (const ack of acks.slice(0, 2)) assert.equal(JSON.parse(ack.raw).id, 'extra-1');
+  const result = await stream;
+  assert.equal(result.code, 200);
+  const done = JSON.parse(result.raw.split('event: done\ndata: ')[1].split('\n')[0]);
+  assert.equal(done.requestId, body.requestId);
+  assert.equal(done.outcome, 'completed');
+  assert.equal(done.messageSaved, true);
+  assert.ok(done.bootstrap.settings);
+  assert.deepEqual([...done.usedSupplementIds, ...done.unusedSupplementIds], ['extra-1']);
+  assert.equal((await post('/api/chat/supplement', amend)).code, 409);
+  const replay = JSON.parse((await post('/api/chat/send', body)).raw);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.outcome, done.outcome);
+  assert.equal(replay.assistantMessage.id, done.assistantMessage.id);
+  assert.ok(replay.bootstrap.settings);
+});

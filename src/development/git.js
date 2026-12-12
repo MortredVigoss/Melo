@@ -8,7 +8,7 @@ export function createGit(env) {
   const invoke = async (args, cwd, extra = {}, { raw = false } = {}) => {
     const result = await command('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'credential.helper=', ...args], { cwd, env: { ...environment, ...extra } });
     const trimmed = requireSuccess(result);
-    return raw ? result.output : trimmed;
+    return raw ? result.stdout : trimmed;
   };
   const privateGit = (job, args, options) => invoke(['--git-dir', job.gitDir, '--work-tree', job.workspace, ...args], job.workspace, {}, options);
   return {
@@ -39,7 +39,7 @@ export function createGit(env) {
       return { treeSha, headSha };
     },
     diff(job) { return privateGit(job, ['diff', '--no-ext-diff', '--no-textconv', job.baseSha, job.headSha || job.baseSha, '--']); },
-    async changed(job) { return (await privateGit(job, ['diff', '--name-only', '-z', job.baseSha, job.headSha, '--'])).split('\0').filter(Boolean); },
+    async changed(job) { return (await privateGit(job, ['diff', '--name-only', '-z', job.baseSha, job.headSha, '--'], { raw: true })).split('\0').filter(Boolean); },
   };
 }
 

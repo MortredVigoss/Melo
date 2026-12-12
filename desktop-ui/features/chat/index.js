@@ -53,13 +53,13 @@ import {
   isSending,
   getState,
 } from './controller.js';
-import { renderRegularChatPage, renderMessageList, renderThreadArtifactStrip, syncVizBlocks } from './viewThread.js';
+import { renderStreamingFast, patchLiveRunSteps, renderRegularChatPage, renderMessageList, renderThreadArtifactStrip, syncVizBlocks } from './viewThread.js';
 import { renderComposerCard, renderAgentSelectorDropdown, thinkingLabel } from './viewComposer.js';
 
 import { installComposerOverlays } from './composerOverlays.js';
 
 export function installChatFeature(context) {
-  installChatController(context);
+  installChatController(context, { renderStreamingFast, patchLiveRunSteps });
   const overlays = installComposerOverlays();
   return {
     actions: chatActions,

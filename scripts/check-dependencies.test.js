@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findCycles, checkDependencies, checkLayerDirections, checkBootstrapBoundary, BOOTSTRAP_FREE_MODULES, BOOTSTRAP_LEGACY_IMPORTERS } from './check-dependencies.js';
+import { resolve } from 'node:path';
+import { sourceGraph, findCycles, checkDependencies, checkLayerDirections, checkBootstrapBoundary, BOOTSTRAP_FREE_MODULES, BOOTSTRAP_LEGACY_IMPORTERS } from './check-dependencies.js';
 test('cycle detector reports a real cycle and leaves a directed acyclic graph alone',()=>{
   assert.deepEqual(findCycles(new Map([['a',['b']],['b',['c']],['c',['a']]])),[['a','b','c']]);
   assert.deepEqual(findCycles(new Map([['a',['b','c']],['b',['c']],['c',[]]])),[]);
 });
 test('production source imports remain acyclic and config has no execution dependencies', async()=>{
   assert.equal((await checkDependencies()).cycles,0);
+});
+test('the desktop UI import graph stays acyclic including chat controller and renderers', async () => {
+  const graph = await sourceGraph(resolve('desktop-ui'));
+  assert.ok(graph.has(resolve('desktop-ui/features/chat/controller.js')));
+  assert.deepEqual(findCycles(graph), []);
 });
 test('persistence and domain cannot grow new application dependencies',()=>{
   assert.throws(()=>checkLayerDirections(new Map([['/src/state/store.js',['/src/services/chat/send.js']]]),'/src'),/Persistence depends/);
@@ -31,7 +37,7 @@ test('migrated business modules cannot reach the desktop bootstrap and the legac
 });
 test('the production bootstrap exception list is pinned and does not overlap migrated modules',()=>{
   // Lower this number as modules migrate; never raise it.
-  assert.ok(BOOTSTRAP_LEGACY_IMPORTERS.length<=11,`legacy bootstrap importers grew to ${BOOTSTRAP_LEGACY_IMPORTERS.length}`);
-  for(const entry of ['services/project/projectMutations.js','services/agent/agentMutations.js'])assert.ok(BOOTSTRAP_FREE_MODULES.includes(entry),entry);
+  assert.ok(BOOTSTRAP_LEGACY_IMPORTERS.length<=10,`legacy bootstrap importers grew to ${BOOTSTRAP_LEGACY_IMPORTERS.length}`);
+  for(const entry of ['services/project/projectMutations.js','services/agent/agentMutations.js','services/chat/sendChatMessage.js'])assert.ok(BOOTSTRAP_FREE_MODULES.includes(entry),entry);
   assert.deepEqual(BOOTSTRAP_FREE_MODULES.filter(entry=>BOOTSTRAP_LEGACY_IMPORTERS.includes(entry)),[]);
 });

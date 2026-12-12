@@ -54,7 +54,6 @@ import { ensureSelectedEntities } from '../../state/stateSelections.js';
 import { findProjectById } from '../../state/stateLookups.js';
 import { effectiveAgentProfile } from '../../state/agentProfiles.js';
 import { refreshChatMemorySummary } from '../../memory/chatThreadContext.js';
-import { getDesktopBootstrap } from '../desktop/bootstrap.js';
 import { scanRecentChatsForSkillProposals } from '../skill/proposalScan.js';
 import { allAgentIdsFromProfiles } from '../../domain/agent/agentLibrary.js';
 import { buildWorkspaceSnapshot } from '../workspace/workspaceSnapshot.js';
@@ -105,6 +104,29 @@ function isAbortError(error) {
   );
 }
 
+// A saved provider error is replayable but is not a successful delivery.
+// Keep the raw completion receipt on the message, alongside this transport-neutral result.
+export function chatReceipt(assistantMessage) {
+  const { executionError, completion } = assistantMessage.metadata || {};
+  const status = completion?.outcome;
+  let outcome = 'completed';
+  if (executionError) outcome = 'failed';
+  else if (status === 'cancelled' || status === 'interrupted') outcome = status;
+  else if (status === 'partial' || status === 'unverified' || status === 'needs_user') outcome = 'partial';
+  else if (status && status !== 'completed') outcome = 'failed';
+  return { assistantMessage, outcome, messageSaved: true, bootstrap: null };
+}
+
+function appendUsedSupplements(chat, userMessage) {
+  const used = usedSupplements(chat.id);
+  const question = used.length ? chat.messages.find(message => message.id === userMessage.id) : null;
+  if (!question) return userMessage;
+  question.content += '\n\n补充：' + used.map(entry => entry.text).join('\n');
+  // The next prompt and the UI prefer blocks to content.
+  question.blocks = normalizeMessageBlocks([], question.content);
+  return question;
+}
+
 export function sendChatMessage(options) {
   validateChatRequest(options);
   const context = options.context || createRequestContext({
@@ -122,8 +144,7 @@ export function sendChatMessage(options) {
     return scheduleChatTurn(context, async () => {
       const { record, replay, turnBinding } = await beginChatRun(options, context);
       if (replay) return {
-        bootstrap: options.skipBootstrap ? null : await getDesktopBootstrap(),
-        assistantMessage: replay, requestId: record.requestId, runId: record.runId, replayed: true,
+        ...chatReceipt(replay), requestId: record.requestId, runId: record.runId, replayed: true,
       };
       const identity = requestIdentity(context);
       const emit = (event, data) => options.sseEmitter?.(event, { ...identity, ...data });
@@ -192,7 +213,6 @@ async function executeChatTurn({
   sseEmitter,
   agentId = null,
   background = false,
-  skipBootstrap = false,
   channelContext = null,
   providerProfile = 'default',
   voiceTurn = false,
@@ -429,6 +449,7 @@ async function executeChatTurn({
       signal?.throwIfAborted();
       if (traceMessage) latestChat.messages.push(traceMessage);
       latestChat.messages.push(assistantMessage);
+      appendUsedSupplements(latestChat, userMessage);
       completeChatRun(latestState, context, assistantMessage);
       latestChat.updatedAt = nowIso();
       refreshChatMemorySummary(latestChat);
@@ -449,14 +470,12 @@ async function executeChatTurn({
     // Index new messages (fire and forget)
     try {
       tagChatScope(latestChat.id, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
-      indexMessage(latestChat.id, latestChat.title, userMessage, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
+      const question = latestChat.messages.find(message => message.id === userMessage.id) || userMessage;
+      indexMessage(latestChat.id, latestChat.title, question, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
       indexMessage(latestChat.id, latestChat.title, assistantMessage, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
     } catch {}
 
-    return {
-      bootstrap: skipBootstrap ? null : await getDesktopBootstrap(),
-      assistantMessage,
-    };
+    return chatReceipt(assistantMessage);
   }
 
   executionRecorder?.event({ kind: 'pipeline', id: 'reply:save', messageId: 'stage.save', status: 'running', outputMessageId: 'output.saving' });
@@ -531,16 +550,7 @@ async function executeChatTurn({
     const replyIndex = latestChat.messages.findIndex(m => m.id === assistantMessage.id);
     if (replyIndex >= 0) latestChat.messages[replyIndex] = assistantMessage;
     else latestChat.messages.push(assistantMessage);
-    // Supplements used during the turn become part of the question in the transcript.
-    const used = usedSupplements(chat.id);
-    const question = used.length ? latestChat.messages.find(m => m.id === userMessage.id) : null;
-    if (question) {
-      question.content = `${question.content}\n\n补充：${used.map(entry => entry.text).join('\n')}`;
-      // Blocks are what the UI and the next turn's model history read
-      // (messageVisibleText prefers them); rebuild them from the amended
-      // content or the supplement is invisible from the next turn on (audit L1).
-      question.blocks = normalizeMessageBlocks([], question.content);
-    }
+    appendUsedSupplements(latestChat, userMessage);
     completeChatRun(latestState, context, assistantMessage);
     latestChat.updatedAt = nowIso();
     refreshChatMemorySummary(latestChat);
@@ -628,8 +638,5 @@ async function executeChatTurn({
     config,
   });
 
-  return {
-    bootstrap: skipBootstrap ? null : await getDesktopBootstrap(),
-    assistantMessage,
-  };
+  return chatReceipt(assistantMessage);
 }

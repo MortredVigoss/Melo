@@ -7,7 +7,7 @@ import { mediaGoal } from './media/playback.js';
 import { getRequestNetworkPolicy, requestAllowsTool } from './retrieval/requestPolicy.js';
 import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { intentOperation } from './retrieval/intentRouter.js';
-import { multilingualImageAction } from './imageLanguage.js';
+import { affirmativeImageText, imageDiscussion, multilingualImageAction } from './imageLanguage.js';
 import { localeOperation } from './locale.js';
 import { modelCapabilityOperation } from './modelCapabilities.js';
 import { PROVIDER_DEFAULTS } from './providerDefaults.js';
@@ -63,6 +63,8 @@ export function evaluate(input) {
       case 'repeat': value = repeatOperation(input); break;
       case 'completion': value = completionResult(input.completion); break;
       case 'teamCompletion': value = teamCompletion(input.team); break;
+      case 'affirmativeImageText': value = affirmativeImageText(input.text); break;
+      case 'imageDiscussion': value = imageDiscussion(input.text); break;
       case 'imageLanguage': value = multilingualImageAction(input.text, input.hasInputImage); break;
       case 'locale': value = localeOperation(input); break;
       case 'providerDefaults': value = PROVIDER_DEFAULTS; break;

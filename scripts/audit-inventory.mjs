@@ -34,14 +34,14 @@ const SKIP = /(?:^|\/)(?:node_modules|dist|build|\.tmp)(?:\/|$)|\.test\.js$|\.te
 // Generated bundles and data files: scanned for nothing, listed as skipped.
 const GENERATED = /^(?:ios\/Melo\/AgentCore\/agent-core\.js|ios\/Melo\/Scene\/scene\.js|shared\/agent\/loopContract\.js|desktop-ui\/translations\.js|ios\/native-translations\.js)$/;
 
-async function walk(dir, out) {
+async function walk(dir, out, ext = EXT) {
   let entries;
   try { entries = await readdir(resolve(root, dir), { withFileTypes: true }); }
   catch (error) { if (error.code === 'ENOENT') return out; throw error; }
   for (const entry of entries) {
     const path = `${dir}/${entry.name}`;
-    if (entry.isDirectory()) { if (!SKIP.test(path + '/')) await walk(path, out); }
-    else if (EXT.test(entry.name) && !SKIP.test(path)) out.push(path);
+    if (entry.isDirectory()) { if (!SKIP.test(path + '/')) await walk(path, out, ext); }
+    else if (entry.isFile() && ext.test(entry.name) && !SKIP.test(path)) out.push(path);
   }
   return out;
 }
@@ -169,7 +169,19 @@ async function markdown(dir, out) {
 }
 const docText = await (async () => { const out = []; for (const f of await markdown('docs', [])) out.push(await readFile(resolve(root, f), 'utf8')); for (const f of ['README.md', 'AGENTS.md', 'CLAUDE.md']) if (existsSync(resolve(root, f))) out.push(await readFile(resolve(root, f), 'utf8')); return out.join('\n'); })();
 
-const inventory = { version: 1, date: today, commit: await commit(), roots: ROOTS, filesScanned: files.length, skippedGenerated: files.filter(f => GENERATED.test(f)), rules: {}, ledger: [] };
+// These hosts have different languages and independent verification. Count
+// first-party sources, keeping them out of the H1–H20 denominators and deltas.
+const hostInventory = {};
+for (const [dir, ext, verification] of [
+  ['android/app/src/main', /\.(?:kt|java|xml)$/, 'npm run check:android'],
+  ['native', /\.(?:cc|cpp|mm|h|c)$/, 'npm run build:native + native tests'],
+  ['desktop-pet/adapters', /\.(?:[cm]?js|ts|swift)$/, 'desktop-pet/tests'],
+  ['desktop-pet/dialog', /\.(?:[cm]?js|ts|swift)$/, 'desktop-pet/tests'],
+]) {
+  const paths = (await walk(dir, [], ext)).sort();
+  hostInventory[dir] = { paths, verification, status: 'inventory-only' };
+}
+const inventory = { version: 1, date: today, commit: await commit(), roots: ROOTS, hostInventory, filesScanned: files.length, skippedGenerated: files.filter(f => GENERATED.test(f)), rules: {}, ledger: [] };
 for (const rule of RULES) {
   const hits = [];
   let scanned = 0;
@@ -250,6 +262,9 @@ const rows = Object.entries(inventory.rules).sort((a, b) => severityOrder[a[1].s
 const lines = [`# 规则扫描清单 · ${today}`, '', `提交 \`${inventory.commit}\`；扫描 ${inventory.filesScanned} 个正式文件（${ROOTS.join('、')}，不含测试 / dist / node_modules），生成物按规则跳过：${inventory.skippedGenerated.join('、') || '无'}。每条规则对其范围内的全部文件逐行应用；"命中"表示需要看，不等于 bug。`, '',
   '| 规则 | 级别 | 命中 | 文件数 | 扫描文件 | 说明 |', '| --- | --- | --- | --- | --- | --- |'];
 for (const [id, rule] of rows) lines.push(`| ${id} ${rule.title} | ${rule.severity} | ${rule.count}${diff ? ` (新 ${diff.rules[id].new} / 关 ${diff.rules[id].closed})` : ''} | ${rule.files} | ${rule.scanned} | ${rule.note} |`);
+lines.push('', '## 单独验证的宿主源码', '', '以下仅登记文件，未执行上述规则或对应构建。详见 JSON 的 hostInventory。', '',
+  '| 路径 | 文件数 | 独立验证 |', '| --- | --- | --- |');
+for (const [dir, host] of Object.entries(hostInventory)) lines.push('| ' + dir + ' | ' + host.paths.length + ' | ' + host.verification + ' |');
 lines.push('', '## 已知问题台账（机器探针）', '', '| 编号 | 问题 | 位置 | 状态 |', '| --- | --- | --- | --- |');
 for (const item of inventory.ledger) lines.push(`| ${item.id} | ${item.title} | \`${item.file}\` | ${item.status === 'open' ? '🔴 open' : '✅ closed'} |`);
 lines.push('', '## 命中最多的文件（每条规则前 5）', '');

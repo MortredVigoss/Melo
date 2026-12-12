@@ -12,6 +12,7 @@
 
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,11 +42,7 @@ const server = createServer((request, response) => {
   });
 });
 
-let context;
-before(async () => {
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  // Local mode: the main base URL is the transcription endpoint, no key.
-  context = { config: { authMode: 'local', apiKey: '', baseUrl: `http://127.0.0.1:${server.address().port}/v1` } };
+before(() => {
   // No whisper.cpp on this path, whatever the machine has installed. The
   // on-device recogniser is out too: the bytes below are not audio, so the
   // conversion it needs fails (or ffmpeg is absent) before it is asked.
@@ -54,7 +51,7 @@ before(async () => {
 after(async () => {
   _setWhisperCliForTests(null, null);
   _resetWhisperCppReadyForTests();
-  await new Promise(resolve => server.close(resolve));
+  if (server.listening) await new Promise(resolve => server.close(resolve));
   if (previousHome === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previousHome;
   for (const name of ENV_NAMES) if (previousEnv[name] !== undefined) process.env[name] = previousEnv[name];
   try { rmSync(HOME, { recursive: true, force: true }); } catch {}
@@ -64,6 +61,13 @@ function audio(id, fill) {
   return { id, kind: 'audio', mimeType: 'audio/ogg', fileName: `${id}.ogg`, url: `data:audio/ogg;base64,${Buffer.alloc(2048, fill).toString('base64')}` };
 }
 const send = async attachment => {
+  // Only the two integration cases need a socket. Propagate a bind error
+  // to the actual caller, leaving cache-only assertions independent.
+  if (!server.listening) {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+  }
+  const context = { config: { authMode: 'local', apiKey: '', baseUrl: `http://127.0.0.1:${server.address().port}/v1` } };
   const message = { role: 'user', content: 'listen', attachments: [attachment] };
   await enrichMessageWithMediaContext(message, context);
   return message.extractedMedia;

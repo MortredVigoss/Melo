@@ -1,3 +1,4 @@
+import { measureStage } from '../runtime/performanceTrace.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../shared/agent/modelCapabilities.js';
 
 import { runLimitDelivery } from '../runtime/limitDelivery.js';
@@ -13,6 +14,7 @@ import {currentRequestContext,runWithRequestContext} from '../runtime/requestSco
 import {narrowCapabilityScope,missingCapabilityScope,toolsForCapabilityScope,nativeFeaturesForScope} from '../domain/agent/capabilityScope.js';
 import {memberTokenLimit,createRunBudget,narrowBudget,reserveDelivery,budgetExhausted,recordUsage} from '../runtime/runBudget.js';
 import {HANDOFF_INSTRUCTION} from './handoff.js';
+import { delegationTargetIds, scopeDelegationTools } from './delegationTargets.js';
 import { delegatedConfig } from './delegatedConfig.js';
 import { projectToolResultForPersist } from '../services/chat/toolResultProjection.js';
 import { redactToolArgs } from '../tools/toolInvocationRecord.js';
@@ -209,12 +211,11 @@ async function runSubAgentLoop({
     return { ok: false, output: 'Sub-agent task cannot be empty.' };
   }
 
-  // A member is shown `delegate` only when a call from it could be accepted: its own settings allow
-  // delegation, name a target, and leave depth below both its own limit and the chain's. It used to be shown
-  // whenever the chain had depth left; the call was then refused, and a refused delegation marks the member
-  // as failed whatever it answers afterwards (2026-11-10 audit).
-  const mayDelegate = collaboration?.canDelegate === true && (collaboration.delegateTargets || []).length > 0 && depth < Math.min(maxDepth, Number(collaboration.maxDelegationDepth) || maxDepth);
-  const allowedTools = toolsForCapabilityScope(resolveAllowedTools(allowedToolIds, agentProfile ? 0 : depth,extraTools),currentRequestContext().capabilityScope).filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy)).filter(t=>t.id==='delegate'?mayDelegate:t.id!=='agent'||depth<maxDepth);
+  // Match the executor's target, ancestry and depth checks before exposing
+  // the tool. A forbidden call cannot be repaired by a later prose answer.
+  const targets = delegationTargetIds({ collaboration, agentId: agentProfile?.id || roleId, agentProfiles, ancestry, depth, maxDepth });
+  const visible = toolsForCapabilityScope(resolveAllowedTools(allowedToolIds, agentProfile ? 0 : depth,extraTools),currentRequestContext().capabilityScope);
+  const allowedTools = scopeDelegationTools(visible.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy)), targets);
   const providerConfig = delegatedConfig(config);
   const functionSession = createFunctionCallingSession(providerConfig, allowedTools);
   const contextBudget = resolveContextBudget(requestEnvironment(), { config: providerConfig });
@@ -235,9 +236,10 @@ async function runSubAgentLoop({
     typeof roleSystem === 'string' ? roleSystem.trim() : '',
     'You are a focused sub-agent. Your job is to complete the specific task assigned to you.',
     'Be concise and action-oriented. Use tools when needed.',
-    'When you have finished the task, provide a clear summary of what you did and the result.',
-    // Output hard constraints (mirror the main agent so voice/plain-text channels stay consistent)
-    'Final output hard constraints: do NOT use markdown emphasis (** * __ _), headings (# ## ###), blockquotes (>), or horizontal rules. Rely on word choice and sentence structure for emphasis. Backticks are allowed only inside actual code blocks.',
+    // An assigned role already defines the handoff format. In particular a
+    // whole-goal reader may need to return the user's requested structured text.
+    !agentProfile && !roleSystem ? 'When you have finished the task, provide a clear summary of what you did and the result.' : '',
+    !agentProfile && !roleSystem ? 'Final output hard constraints: do NOT use markdown emphasis (** * __ _), headings (# ## ###), blockquotes (>), or horizontal rules. Rely on word choice and sentence structure for emphasis. Backticks are allowed only inside actual code blocks.' : '',
     toolsPrompt,
   ].filter(Boolean).join('\n\n');
 
@@ -258,6 +260,7 @@ async function runSubAgentLoop({
   let iterations = 0;
   let failedTools = 0;
   let deniedTools = 0;
+  let authorityDenied = false, wrongRole = false;
   const runBudget = currentRequestContext().budget;
   const coreTurn = createCoreTurn({ budget: runBudget, goal: task, tools: allowedTools, allowedTools: allowedTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
   const toolResults = [];
@@ -306,7 +309,7 @@ async function runSubAgentLoop({
     }
     let rawReply;
     const hostedRequested = nativeWebSearch !== false && !toolFree && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled;
-    try { rawReply = await createReply({
+    try { rawReply = await measureStage('member.model.request', () => createReply({
       ...(toolFree ? { maxTokens: 2048 } : functionSession.requestOptions()),
       ...(toolFree ? { maxTokens: 2048 } : Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) > 0 ? { maxTokens: Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) } : {}),
       onProviderResponse,
@@ -332,7 +335,7 @@ async function runSubAgentLoop({
       // Native tools obey the same inherited capability snapshot as local tools.
       workspacePath: toolFree ? null : workspacePath,
       // No onDelta for sub-agents — output goes through tool result
-    }); }
+    })); }
     catch (error) {
       if (signal?.aborted) throw error;
       if (error.code === 'BUDGET_EXHAUSTED' || budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
@@ -481,10 +484,19 @@ async function runSubAgentLoop({
 
     toolResults.push(...allResults.map(({call,result})=>projectToolResultForPersist(call,result)));
     failedTools += allResults.filter(r=>r.result.ok === false).length;
-    // Scope violations are not ordinary failures: a member that tried to call
-    // a tool outside its whitelist or capability scope stays a failed role
-    // even after a prose reply, so the parent can see the attempt.
-    deniedTools += allResults.filter(r=>r.result.ok === false && ['TOOL_NOT_WHITELISTED','CAPABILITY_DENIED','PERMISSION_DENIED','DELEGATION_DENIED'].includes(r.result.error)).length;
+    // Never erase an authorization refusal. A read-only routing member
+    // may correct a wrong-role call in a later round with a permitted tool.
+    // Keep the rejection in history; prose and same-batch calls cannot fix it.
+    const denied = allResults.filter(({result}) => result.ok === false &&
+      ['TOOL_NOT_WHITELISTED','CAPABILITY_DENIED','PERMISSION_DENIED','DELEGATION_DENIED'].includes(result.error));
+    deniedTools += denied.length;
+    if (denied.length) {
+      authorityDenied ||= denied.some(({result}) => result.error !== 'TOOL_NOT_WHITELISTED');
+      wrongRole ||= denied.some(({result}) => result.error === 'TOOL_NOT_WHITELISTED');
+    } else if (wrongRole && completionCheck === false && allResults.some(({call,result}) =>
+      allowSet.has(call.name) && !call.rejectedResult && result.ok === true && result.meta?.executionStarted !== false)) {
+      wrongRole = false;
+    }
     loopMessages = functionSession.append(loopMessages, turn, allResults);
     const simulatorImages = allResults.filter(({ call, result }) => call.name === 'candidate_simulator' && result.meta?.modelImage);
     if (simulatorImages.length && resolvedModelCapabilities(connectionForModel(providerConfig), providerConfig.model).vision === true) {
@@ -530,7 +542,7 @@ async function runSubAgentLoop({
   const completion = coreTurn.receipt(task, finalOutput, terminalReason, undefined, readSources, completionCheck === false ? receiptKind : undefined);
   const exhausted = completion.outcome !== 'completed';
   return {
-    ok: !exhausted && deniedTools === 0 && completion.outcome === 'completed',
+    ok: !exhausted && !authorityDenied && !wrongRole,
     ...(completion.outcome !== 'completed' ? { error: terminalReason === 'BUDGET_EXHAUSTED' ? 'BUDGET_EXHAUSTED' : 'GOAL_INCOMPLETE' } : {}),
     output: finalOutput,
     meta: { ...(signal?.aborted ? { aborted: true } : {}), depth, iterations, toolCalls: totalToolCalls, failedTools, deniedTools, exhausted, ...(completion.outcome === 'budget_exhausted' ? { budgetExceeded: true } : {}), stopReason: terminalReason, effects: coreTurn.effects, toolResults, observations: memberEvidence(coreTurn.observations), completion },

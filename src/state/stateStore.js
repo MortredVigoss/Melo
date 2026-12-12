@@ -8,11 +8,11 @@ import { backupLegacyState } from './storageMigration.js';
 import { createRequestContext } from '../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../runtime/requestScope.js';
 import { realpathSync } from 'node:fs';
-import { checkpointCacheGeneration, pruneThreadCheckpoints } from '../memory/checkpointer.js';
+import { checkpointCacheGeneration, pruneThreadCheckpoints, verifyCommittedThreads } from '../memory/checkpointer.js';
 import { syncDerivedSnapshot } from '../memory/derivedIndex.js';
 import { dispatchDerivedCommit } from './derivedDispatcher.js';
 // Serialized state transactions. Business services mutate the latest state; snapshots are read-only.
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, stat, rm } from 'node:fs/promises';
 import { ownSnapshot, commitSnapshot, unchangedChats, metadataJson } from './ownedSnapshot.js';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -56,6 +56,7 @@ function markSyncedFor(home) {
 const stateQueues = new Map();
 const committedByHome = new Map();
 const loadingByHome = new Map();
+const pendingProbes = new Map();
 const MAX_RESIDENT_HOMES = 8;
 const snapshotSource = Symbol('stateSnapshotSource');
 const fingerprint = raw => createHash('sha256').update(raw).digest('hex');
@@ -82,6 +83,97 @@ function captureLoadContext(home = getMeloHome()) {
   return { home, stateFilePath, threadsDir, storePath, getAgentMarkdownPaths };
 }
 
+const previousManifest = ctx => join(dirname(ctx.stateFilePath), 'backups', 'previous-state.json');
+const referenceDigest = chats => fingerprint(JSON.stringify(chats.map(c => [c.id, c.checkpointId])));
+function invalidManifest() {
+  return Object.assign(new Error('聊天清单缺失或损坏。已停止写入并保留历史文件，请核对数据目录并从有效备份恢复。'),
+    { code: 'STATE_MANIFEST_INVALID' });
+}
+
+async function requireCompatibleHistory(ctx, legacyIds = new Set()) {
+  try {
+    // Legacy checkpoints used <chat-id>.json, never the compound digest
+    // names. A plausible inline document must not authorize removing files
+    // belonging to another generation, even if it has no version field.
+    const allowed = new Set([...legacyIds].map(id => encodeURIComponent(id) + '.json'));
+    for (const name of await readdir(ctx.threadsDir)) {
+      if (!name.endsWith('.json')) continue;
+      if (!allowed.has(name) || /--[a-f0-9]{64}\.json$/.test(name)) throw invalidManifest();
+      const checkpoint = JSON.parse(await readFile(join(ctx.threadsDir, name), 'utf8'));
+      if (!Array.isArray(checkpoint?.messages) || (checkpoint.threadId && encodeURIComponent(checkpoint.threadId) + '.json' !== name)) throw invalidManifest();
+    }
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  try {
+    await stat(previousManifest(ctx));
+    throw invalidManifest();
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+async function validateManifest(parsed, ctx) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalidManifest();
+  const version = Object.hasOwn(parsed, '_storageFormat') ? parsed._storageFormat : 1;
+  if (Object.hasOwn(parsed, '_revision') && (!Number.isSafeInteger(parsed._revision) || parsed._revision < 0)) throw invalidManifest();
+  if (version > 3) throw Object.assign(new Error('This state was written by a newer Melo storage version.'), { code: 'STATE_VERSION_UNSUPPORTED' });
+  if (![1, 2, 3].includes(version)) throw invalidManifest();
+  if (!Array.isArray(parsed.chats)) {
+    // Older, unrevisioned agent-only imports do not have a chat table.
+    if (Object.hasOwn(parsed, 'chats') || parsed._revision != null || parsed._chatIndexHash != null) throw invalidManifest();
+    return requireCompatibleHistory(ctx);
+  }
+  if (version < 2) {
+    if (Object.hasOwn(parsed, '_chatIndexHash')) throw invalidManifest();
+    const legacyIds = new Set();
+    for (const chat of parsed.chats) {
+      if (!chat || typeof chat !== 'object' || Array.isArray(chat) || chat.checkpointId != null ||
+          (Object.hasOwn(chat, 'messages') && !Array.isArray(chat.messages))) throw invalidManifest();
+      if (!Object.hasOwn(chat, 'id')) continue; // Some original inline imports generated IDs on load.
+      if (typeof chat.id !== 'string' || !chat.id.trim() || legacyIds.has(chat.id)) throw invalidManifest();
+      legacyIds.add(chat.id);
+    }
+    return requireCompatibleHistory(ctx, legacyIds);
+  }
+  const ids = new Set();
+  for (const chat of parsed.chats) {
+    if (!chat || typeof chat.id !== 'string' || !chat.id.trim() || ids.has(chat.id) ||
+        !(chat.checkpointId === null || (typeof chat.checkpointId === 'string' &&
+          chat.checkpointId.startsWith(chat.id + '--') && /^[a-f0-9]{64}$/.test(chat.checkpointId.slice(chat.id.length + 2))))) throw invalidManifest();
+    ids.add(chat.id);
+  }
+  if (Object.hasOwn(parsed, '_chatIndexHash')) {
+    if (parsed._chatIndexHash !== referenceDigest(parsed.chats)) throw invalidManifest();
+  } else if (!parsed.chats.some(c => c.checkpointId)) {
+    await requireCompatibleHistory(ctx);
+  }
+}
+
+// Keep a single verified predecessor. A legitimate deletion or clearing a
+// transcript retires the previous copy as well; never auto-import an orphan.
+async function preservePredecessor(ctx, source, chats, unchanged) {
+  let raw;
+  try { raw = await readFile(ctx.stateFilePath, 'utf8'); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    if (source?.fingerprint) throw invalidManifest();
+    await requireCompatibleHistory(ctx);
+    return [];
+  }
+  if (source?.fingerprint && source.fingerprint !== fingerprint(raw)) {
+    throw Object.assign(new Error('State changed during the transaction.'), { code: 'STATE_CONFLICT', statusCode: 409 });
+  }
+  const { parsed } = parseStatePayload(raw);
+  await validateManifest(parsed, ctx);
+  if (!(Number(parsed._storageFormat) >= 2) || !Array.isArray(parsed.chats)) return [];
+  await verifyCommittedThreads(parsed.chats, ctx.threadsDir);
+  if (Number(parsed._storageFormat) !== 3) return [];
+  const next = new Map(chats.map(chat => [chat.id, chat]));
+  if (parsed.chats.some(c => !next.has(c.id) || (c.checkpointId && !unchanged.has(c.id) && !next.get(c.id).messages.length))) {
+    await rm(previousManifest(ctx), { force: true });
+    return [];
+  }
+  await atomicWriteJson(previousManifest(ctx), parsed);
+  return parsed.chats.map(c => c.checkpointId).filter(Boolean);
+}
+
 async function readSnapshot({ persistRepair = false, maintenance = false, previousChats = [], home: requestedHome } = {}) {
   // Capture once at entry. Any later getMeloHome() reads inside this
   // function (or any function it awaits into) would be a §6 violation
@@ -94,7 +186,7 @@ async function readSnapshot({ persistRepair = false, maintenance = false, previo
     const raw = await measureStage('state.manifest.read', () => readFile(stateFilePath, 'utf8'));
     manifestFound = true;
     const { parsed, repaired } = parseStatePayload(raw);
-    if (Number(parsed._storageFormat) > 3) throw Object.assign(new Error('This state was written by a newer Melo storage version.'), { code: 'STATE_VERSION_UNSUPPORTED' });
+    await validateManifest(parsed, ctx);
     const state = measureStageSync('state.normalize', () => hydrateState(parsed));
     const alreadySyncedThisHome = isMarkdownSyncedFor(home);
     const markdownImported = Number(parsed._storageFormat) >= 3 || alreadySyncedThisHome
@@ -106,7 +198,7 @@ async function readSnapshot({ persistRepair = false, maintenance = false, previo
         await queueAgentMarkdownPrime(state, home, getAgentMarkdownPaths);
       }
     }
-    const threadRepaired = await measureStage('state.threads.hydrate', () => hydrateChatThreads(state, { threadsDir, previousChats }));
+    const threadRepaired = await measureStage('state.threads.hydrate', () => hydrateChatThreads(state, { threadsDir, previousChats, deferHistory: true }));
     // Legacy manifests store messages in checkpoints. Classify generated
     // snippets only after their source replies have actually been hydrated.
     if(Array.isArray(parsed.artifacts))state.artifacts=migrateLegacyResults(parsed.artifacts,state.chats);
@@ -125,6 +217,7 @@ async function readSnapshot({ persistRepair = false, maintenance = false, previo
     return state;
   } catch (error) {
     if (!manifestFound && error && typeof error === 'object' && error.code === 'ENOENT') {
+      await requireCompatibleHistory(ctx);
       const state = createDefaultState();
       await importAgentMarkdownFiles(state, getAgentMarkdownPaths);
       if (maintenance) {
@@ -167,34 +260,64 @@ function ownCommitted(entry) {
   return snapshot;
 }
 
-async function readCommitted(ctx) {
+// Synchronous fan-out (e.g. bootstrap subscribers) can share one freshness
+// check. Close admission *before* submitting stat, so a later call cannot
+// join a probe started before an external manifest replacement. Only the
+// committed entry is shared — ownCommitted still runs for every caller.
+function readCommitted(ctx) {
+  const pending = pendingProbes.get(ctx.home);
+  if (pending) return pending;
+  const probe = Promise.resolve().then(() => {
+    pendingProbes.delete(ctx.home);
+    return probeCommitted(ctx);
+  });
+  pendingProbes.set(ctx.home, probe);
+  return probe;
+}
+
+async function probeCommitted(ctx) {
   const stamp = await manifestStamp(ctx);
   const cached = committedByHome.get(ctx.home);
   if (cached && cached.stamp === stamp && cached.generation === checkpointCacheGeneration(ctx.threadsDir)
       && Date.now() - cached.loadedAt < 30_000) return cached;
   // Only cold/externally changed loads coalesce. Reads never join the write
   // queue and can observe the previous committed revision during a slow write.
-  if (loadingByHome.has(ctx.home)) return loadingByHome.get(ctx.home);
+  const loading = loadingByHome.get(ctx.home);
+  if (loading) {
+    // A later reader may see a replacement even after this load's final
+    // stat was submitted. Its observation invalidates this attempt for all.
+    loading.stamps.add(stamp);
+    return loading.promise;
+  }
+  const stamps = new Set();
   const current = currentRequestContext();
   const context = current?.home === ctx.home ? current : createRequestContext({ ...current, home: ctx.home });
   const promise = runWithRequestContext(context, async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const before = await manifestStamp(ctx);
-      let state;
-      try { state = await readSnapshot({ home: ctx.home, previousChats: cached?.generation === checkpointCacheGeneration(ctx.threadsDir) ? cached.state.chats : [] }); }
-      catch (error) {
-        if (before !== await manifestStamp(ctx)) continue;
-        throw error;
-      }
+      stamps.clear();
+      const before = attempt === 0 ? stamp : await manifestStamp(ctx);
+      stamps.add(before);
+      const generation = checkpointCacheGeneration(ctx.threadsDir);
+      const previous = committedByHome.get(ctx.home);
+      const previousChats = previous?.generation === generation ? previous.state.chats : [];
+      let state, failure;
+      try { state = await readSnapshot({ home: ctx.home, previousChats }); }
+      catch (error) { failure = error; }
+      // Checkpoints can be invalidated independently of state.json. Never
+      // stamp a stale transcript (or a stale read error) with a newer generation.
       const after = await manifestStamp(ctx);
-      if (before !== after) continue;
-      return publishCommitted(ctx, state, after, new Set(state.chats.filter(chat => cached?.state.chats.includes(chat)).map(chat => chat.id)), { refreshed: true });
+      if (stamps.size !== 1 || before !== after || generation !== checkpointCacheGeneration(ctx.threadsDir)
+          || previous !== committedByHome.get(ctx.home)) continue;
+      if (failure) throw failure;
+      const reusable = new Set(previousChats);
+      const unchanged = new Set(state.chats.filter(chat => reusable.has(chat)).map(chat => chat.id));
+      return publishCommitted(ctx, state, after, unchanged, { refreshed: true });
     }
     throw Object.assign(new Error('State is changing; retry the read.'), { code: 'STATE_CONFLICT', statusCode: 409 });
   });
-  loadingByHome.set(ctx.home, promise);
+  loadingByHome.set(ctx.home, { stamps, promise });
   try { return await promise; }
-  finally { if (loadingByHome.get(ctx.home) === promise) loadingByHome.delete(ctx.home); }
+  finally { if (loadingByHome.get(ctx.home)?.promise === promise) loadingByHome.delete(ctx.home); }
 }
 
 export async function readStateSnapshot({ persistRepair = true, home = getMeloHome() } = {}) {
@@ -224,6 +347,9 @@ export function loadState({ home = getMeloHome() } = {}) {
  */
 export async function persistStateAtomically(state, { ctx = null, capturedStatePath = null, _writeState = atomicWriteJson } = {}) {
   ctx = ctx || captureLoadContext(capturedStatePath ? dirname(dirname(capturedStatePath)) : getMeloHome());
+  const unchanged = Number(state._storageFormat) >= 2 && !state[snapshotSource]?.requiresRepair
+    ? unchangedChats(state, state[snapshotSource]?.base) : new Set();
+  const predecessor = await preservePredecessor(ctx, state[snapshotSource], state.chats, unchanged);
   if (Array.isArray(state.chatRuns)) {
     const chatIds = new Set(state.chats.map(chat => chat.id));
     state.chatRuns = state.chatRuns.filter(run => chatIds.has(run.chatId));
@@ -231,16 +357,18 @@ export async function persistStateAtomically(state, { ctx = null, capturedStateP
   compactChatRuns(state, state[snapshotSource]?.committedRuns, ctx.home);
   if (!(Number(state._storageFormat) >= 2)) await backupLegacyState(ctx);
   if (state._storageFormat !== 3) await backupAgentState(ctx);
-  const unchanged = Number(state._storageFormat) >= 2 && !state[snapshotSource]?.requiresRepair
-    ? unchangedChats(state, state[snapshotSource]?.base) : new Set();
   const { keepThreadIds } = await measureStage('state.threads.persist', () => persistChatThreads(state.chats, { threadsDir: ctx.threadsDir, unchanged }));
   const next = { ...state, ...serializeAgentState(state), _storageFormat: 3, _revision: (Number(state._revision) || 0) + 1,
     chats: state.chats.map(serializeChatForPersistence) };
+  next._chatIndexHash = referenceDigest(next.chats);
+  await validateManifest(next, ctx);
+  await verifyCommittedThreads(next.chats.filter(chat => !unchanged.has(chat.id)), ctx.threadsDir);
   // The manifest is the commit point: a failed write cannot publish staged
   // message files, and the previous committed checkpoints still exist.
   await measureStage('state.manifest.commit', () => _writeState(ctx.stateFilePath, next));
   state._storageFormat = next._storageFormat;
   state._revision = next._revision;
+  state._chatIndexHash = next._chatIndexHash;
   state[snapshotSource] = { home: ctx.home, fingerprint: fingerprint(`${JSON.stringify(next, null, 2)}\n`), requiresRepair: false, committedRuns: structuredClone(state.chatRuns || []) };
   // Publish the same Agent representation that reached disk, while retaining
   // full runtime transcripts (the manifest contains checkpoint references only).
@@ -254,7 +382,7 @@ export async function persistStateAtomically(state, { ctx = null, capturedStateP
     console.warn(`Derived snapshot deferred: ${error.message}`);
   }
   try {
-    await pruneThreadCheckpoints(keepThreadIds, { threadsDir: ctx.threadsDir });
+    await pruneThreadCheckpoints([...keepThreadIds, ...predecessor], { threadsDir: ctx.threadsDir });
   } catch (error) {
     console.warn(`Checkpoint cleanup deferred: ${error.message}`);
   }

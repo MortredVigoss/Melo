@@ -2,6 +2,16 @@ export function createTurnPresentation(requestId) {
   return { requestId, runId: '', phase: 'submitting' };
 }
 
+// Older hosts sent saved model failures in ordinary done frames. Never let
+// transport success override an explicit failure or an incomplete delivery.
+export function deliveryPhase(payload = {}) {
+  const metadata = payload.assistantMessage?.metadata;
+  if (metadata?.executionError || payload.messageSaved === false) return 'error';
+  const status = payload.outcome ?? metadata?.completion?.outcome ?? 'completed';
+  if (status === 'cancelled') return 'stopped';
+  return status === 'completed' ? 'complete' : 'error';
+}
+
 export function receiveTurnPresentation(turn, event, payload = {}) {
   if (!turn) return;
   // Approval requestId belongs to the approval, not the chat submission.
@@ -25,7 +35,7 @@ export function receiveTurnPresentation(turn, event, payload = {}) {
     else if (turn.phase === 'checking') turn.phase = 'thinking';
   }
   else if (event === 'reply_text' && payload.final) turn.phase = 'finishing';
-  else if (event === 'done') turn.phase = 'complete';
+  else if (event === 'done') turn.phase = deliveryPhase(payload);
   else if (event === 'error') turn.phase = 'error';
   else if (event === 'aborted') turn.phase = 'stopped';
 }

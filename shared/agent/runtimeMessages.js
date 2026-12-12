@@ -14,6 +14,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "작업이 완료되지 않았습니다. 근거가 없는 결론은 최종 결과에서 제외했습니다.",
     "es": "La tarea está incompleta. Se han omitido las conclusiones sin respaldo."
   },
+  "deliveryCheckTooLong": {
+    "zh": "内容过长，无法完整核对。请将任务拆成几部分，逐段核实。",
+    "en": "The content is too long to check in full. Please split the task into smaller parts for verification.",
+    "ja": "内容が長すぎて全体を確認できません。タスクを分けて、部分ごとに確認してください。",
+    "ko": "내용이 너무 길어 전체를 확인할 수 없습니다. 작업을 나누어 각 부분을 확인해 주세요.",
+    "es": "El contenido es demasiado largo para verificarlo por completo. Divide la tarea en partes más pequeñas para revisarlas por separado."
+  },
   "deliveryCheckFailed": {
     "zh": "这次未能完成结果核对，暂时无法给出可靠结论。已有执行记录已保留，可以继续核实。",
     "en": "The result could not be checked, so I cannot give a reliable conclusion yet. Execution records are preserved for further verification.",

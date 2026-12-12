@@ -26,3 +26,15 @@ test('cost display uses the recorded currency and never relabels another currenc
  assert.equal(formatUsageCost({estimatedCost:1,currency:'EUR'}),'1.00000 EUR');
  assert.ok(!formatUsageCost({estimatedCost:1,currency:null}).includes('USD'));
 });
+
+test('reconciliation pages list missing meters independently of the recent price log',async()=>{
+  const {renderUsageReconcile}=await import('./usageBudget.js');
+  const corrections=Array.from({length:55},(_,i)=>({id:'x'+i,model:'m',status:'failed',at:Date.now(),cost:0.01,missing:['tokens']}));
+  const dom=new JSDOM(renderUsageReconcile({corrections,recent:[]},'',{page:2,id:'x50'}));
+  const find=key=>dom.window.document.querySelector('[data-usage-correction="'+key+'"]');
+  assert.equal(find('page').options.length,3);
+  assert.equal(find('id').value,'x50');
+  assert.equal(find('id').options.length,6);
+  assert.match(find('id').textContent,/tokens/);
+  dom.window.close();
+});

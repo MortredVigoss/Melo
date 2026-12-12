@@ -21,20 +21,24 @@ import { consumeImageTask, restoreImageTask, validateImageDraft } from '../../im
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
-import { createTurnPresentation, receiveTurnPresentation } from './turnPresentation.js';
+import { createTurnPresentation, receiveTurnPresentation, deliveryPhase } from './turnPresentation.js';
 import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
 import { createDirectVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
 import { modelPanelPosition } from '../../modelPresentation.js';
 import { isRenderableViz } from '../../viz/vizRenderer.js';
 import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi } from './api.js';
-import { renderStreamingFast, patchLiveRunSteps } from './viewThread.js';
-import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate, icon } from './context.js';
+import { createTurnDelivery, settleSupplements } from './turnDelivery.js';
+import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
+import { slashPaletteMatches, replyRunsElsewhere, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
+export { slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint, isPdfAttachment, attachmentIcon, attachmentLabel } from './composerSelectors.js';
 import { chatState, resetChatState } from './state.js';
 
 // Binds the narrow context and starts from fresh feature state. app.js calls
 // this once at startup (through ./index.js); tests call it per case.
-export function installChatController(context) {
+let renderStreamingFast, patchLiveRunSteps;
+export function installChatController(context, view) {
+  ({ renderStreamingFast, patchLiveRunSteps } = view);
   bindChatContext(context);
   resetChatState();
 }
@@ -181,32 +185,6 @@ function parseSlashQuery(composerValue) {
   return match ? match[1].toLowerCase() : null;
 }
 
-// Skills that match the current slash query, ranked: exact id match first,
-// then prefix matches on id, then prefix matches on name, then substring
-// matches. Only enabled skills participate (a disabled skill can't be
-// invoked anyway, so including it would be misleading).
-function slashPaletteMatches() {
-  const all = getBootstrap()?.customize?.skills || [];
-  const query = (chatState.slashPalette.query || '').toLowerCase();
-  const pool = all.filter(s => s.enabled);
-  if (!query) return pool.slice(0, 12);
-
-  const scored = [];
-  for (const skill of pool) {
-    const id = String(skill.id || '').toLowerCase();
-    const name = String(skill.name || '').toLowerCase();
-    let score = 0;
-    if (id === query) score = 100;
-    else if (id.startsWith(query)) score = 80;
-    else if (name.startsWith(query)) score = 60;
-    else if (id.includes(query)) score = 40;
-    else if (name.includes(query)) score = 20;
-    if (score > 0) scored.push({ skill, score });
-  }
-  scored.sort((a, b) => b.score - a.score || a.skill.id.localeCompare(b.skill.id));
-  return scored.slice(0, 12).map(s => s.skill);
-}
-
 function voiceBridgeSupported() {
   return Boolean(globalThis.webkit?.messageHandlers?.meloVoice);
 }
@@ -324,33 +302,8 @@ function setVoiceState(patch = {}) {
   };
 }
 
-function isPdfAttachment(attachment = {}) {
-  const mimeType = String(attachment?.mimeType || '').toLowerCase();
-  const fileName = String(attachment?.fileName || attachment?.title || attachment?.url || '');
-  return mimeType.includes('pdf') || /\.pdf(?:\?|$)/i.test(fileName);
-}
-
 function isPdfFile(file) {
   return String(file?.type || '').toLowerCase().includes('pdf') || /\.pdf$/i.test(file?.name || '');
-}
-
-function attachmentIcon(kind, attachment = null) {
-  if (attachment && isPdfAttachment(attachment)) return icon.file;
-  switch (kind) {
-    case 'image':
-      return icon.image;
-    case 'video':
-      return icon.video;
-    case 'audio':
-      return icon.audio;
-    case 'link':
-    default:
-      return icon.link;
-  }
-}
-
-function attachmentLabel(attachment) {
-  return attachment.title || attachment.fileName || `${attachment.kind} attachment`;
 }
 
 function formatFileSize(bytes) {
@@ -547,14 +500,6 @@ function voiceCallContext() {
   return [settings.activeView, settings.selectedProjectId, settings.selectedChatId, agentId].join('|');
 }
 
-const VOICE_CALL_ENDPOINT_KEY = 'melo-voice-call-endpoint';
-export function voiceCallEndpoint() {
-  try {
-    const value = Number(localStorage.getItem(VOICE_CALL_ENDPOINT_KEY));
-    return VOICE_CALL_ENDPOINTS.includes(value) ? value : 800;
-  } catch { return 800; }
-}
-
 // Partial words change only the transcript line; anything else re-renders.
 function voiceCallOnlyPartialChanged(next, previous) {
   return ['sessionID', 'phase', 'muted', 'replying', 'lines', 'error', 'notice', 'echoCancellation'].every(key => next[key] === previous[key]);
@@ -589,36 +534,60 @@ async function handleCreateChat({
   projectId = newChatSelection().projectId ?? null,
   agentId = newChatSelection().agentId || 'main',
 } = {}) {
+  const revision = chatState.draftRevision;
   const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:newChatSelection().model, contextArtifactIds:newChatSelection().artifactIds });
-  chatState.composer = '';
-  chatState.composerAttachments = [];
-  resetComposerHistoryNavigation();
-  applyBootstrap(payload);
-}
-
-// A supplement for the reply running in this chat. The server adds it before the
-// next model step; if the turn has no further step it comes back and is sent next.
-async function sendSupplement(chatId, text, { voiceTurn = false } = {}) {
-  if (!voiceTurn) chatState.composer = '';
-  try {
-    const response = await chatApi.postSupplement(chatId, text);
-    if (response.ok) (chatState.supplementsSent ||= []).push(text);
-    else (chatState.supplementsAfterTurn ||= []).push(text);
-  } catch { (chatState.supplementsAfterTurn ||= []).push(text); }
-  // The turn may have ended while the request was in flight: send it as the next message now.
-  if (!chatState.sending && chatState.supplementsAfterTurn?.length) {
-    const queued = chatState.supplementsAfterTurn.splice(0);
-    chatState.supplementsSent = [];
-    await handleSendMessage({ chatId, content: queued.join('\n'), ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) });
-    return;
+  if (revision === chatState.draftRevision && (chatState.composer || chatState.composerAttachments.length)) {
+    chatState.composer = '';
+    chatState.composerAttachments = [];
+    resetComposerHistoryNavigation();
   }
-  render();
+  applyBootstrap(payload);
+  return payload.settings.selectedChatId;
 }
 
-// A reply runs in one chat at a time. Anywhere else (another chat, or the new-chat page) the
-// composer neither supplements nor stops a reply the user is not looking at.
-export function replyRunsElsewhere() {
-  return chatState.sending && Boolean(chatState.streamingChatId) && (isOverview() || chatState.streamingChatId !== activeChat()?.id);
+// A late ack may update only its originating turn. Settlement already
+// returned pending text to that chat if no server receipt accounted for it.
+async function sendSupplement(chatId, text) {
+  const turn = chatState.delivery;
+  if (!turn || turn.closed || turn.chatId !== chatId) return;
+  const entry = { id: crypto.randomUUID(), text, status: 'pending' };
+  turn.entries.push(entry);
+  chatState.composer = '';
+  turn.revision = chatState.draftRevision;
+  render();
+  try {
+    const response = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id);
+    entry.status = response.ok ? 'accepted' : 'rejected';
+  } catch { entry.status = 'unknown'; }
+  if (chatState.delivery === turn && !turn.closed && activeChat()?.id === chatId) bgRender();
+}
+
+function viewingChat(chatId) {
+  return getBootstrap()?.settings?.activeView === 'chat' &&
+    (isOverview() ? null : activeChat()?.id || null) === chatId;
+}
+
+function draftAvailable(turn) {
+  return viewingChat(turn.chatId) && chatState.draftRevision === turn.revision &&
+    !chatState.composer && !chatState.composerAttachments.length;
+}
+
+function restoreDraft({ content, attachments, retry, imageTask }) {
+  chatState.composer = content;
+  chatState.composerAttachments = attachments;
+  chatState.composerRetry = retry || null;
+  chatState.composerAttachmentMenuOpen = false;
+  if (imageTask) restoreImageTask(imageTask);
+  resetComposerHistoryNavigation();
+}
+
+function recoverDraft(turn, draft) {
+  if (!draft.content && !draft.attachments.length) return;
+  if (draft.retry && draftAvailable(turn) && chatState.delivery === turn) {
+    restoreDraft(draft);
+  } else {
+    chatState.recoveries.push({ ...draft, chatId: turn.chatId, id: crypto.randomUUID() });
+  }
 }
 
 async function handleSendMessage(prepared = null) {
@@ -640,7 +609,7 @@ async function handleSendMessage(prepared = null) {
   if (!prepared && !validateImageDraft()) return;
   const fromOverview = prepared ? false : isOverview();
   leaveOverview();
-  if (!voiceTurn && content && (await handleComposerCommand())) {
+  if (!prepared && content && (await handleComposerCommand())) {
     return;
   }
 
@@ -648,11 +617,13 @@ async function handleSendMessage(prepared = null) {
   // block to decide between flushing the buffered TTS tail (good run) and
   // dropping it (aborted run — a half-finished sentence would otherwise
   // play seconds after the Stop click).
-  const imageTask = prepared?.imageTask || (voiceTurn ? null : consumeImageTask());
+  const imageTask = prepared?.imageTask || (voiceTurn || prepared?.followUp ? null : consumeImageTask());
   const teamPlan = prepared?.teamPlan || null;
   let sendWasAborted = false;
   let sendError = '';
   let sendSucceeded = false;
+  let receipt = null;
+  let failedDraft = null;
   const replyDelivery = createReplyDelivery();
   let incomingDraft = '';
   function showReadingPose() {
@@ -666,11 +637,15 @@ async function handleSendMessage(prepared = null) {
   // Live voice call: a spoken turn carries voiceTurn and keeps the typed draft;
   // while a call listens in this chat it reads the reply itself (no read-aloud).
   const callObserver = prepared?.observer || voiceCall.observerFor(chatId);
+  const submittedMode = getBootstrap().settings.activeMode;
   const submissionKey = targetChatId => JSON.stringify({ chatId: targetChatId, content, attachments, imageTask, teamPlan,
-    mode: getBootstrap()?.settings?.activeMode,
+    mode: submittedMode,
     agentId: activeChat()?.agentId || getBootstrap()?.settings?.selectedAgentId,
     modelSelection: activeChat()?.modelSelection || null });
-  const retry = !prepared && chatState.composerRetry?.key === submissionKey(chatId) ? chatState.composerRetry : null;
+  // Capture this before awaiting the stream. A different active Agent at
+  // failure time must not give an unchanged resend a new request identity.
+  let submittedKey = submissionKey(chatId);
+  const retry = !prepared && chatState.composerRetry?.key === submittedKey ? chatState.composerRetry : null;
   chatState.sending = true;
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
   chatState.activeTurn = createTurnPresentation(prepared?.requestId || retry?.requestId || crypto.randomUUID());
@@ -686,12 +661,15 @@ async function handleSendMessage(prepared = null) {
   const turnRequestId = chatState.activeTurn.requestId;
   resetStreamingAssistant();
   chatState.streamingChatId = chatId;
-  if (!voiceTurn) {
+  if (!voiceTurn && !prepared?.followUp) {
     chatState.composer = '';
     resetComposerHistoryNavigation();
     chatState.composerAttachments = [];
     chatState.composerAttachmentMenuOpen = false;
   }
+  const turn = createTurnDelivery(chatId, turnRequestId, chatState.draftRevision);
+  chatState.delivery = turn;
+  chatState.lastDelivery = null;
   if (chatId) {
     applyOptimisticUserMessage({
       chatId,
@@ -703,8 +681,9 @@ async function handleSendMessage(prepared = null) {
 
   try {
     if (!chatId) {
-      await handleCreateChat();
-      chatId = getBootstrap().settings.selectedChatId;
+      chatId = await handleCreateChat();
+      turn.chatId = chatId;
+      submittedKey = submissionKey(chatId);
       // The call that spoke this first sentence moves into the chat it created.
       if (voiceTurn) voiceCall.adoptChat(chatId, callObserver);
       previousBootstrap = cloneBootstrapState(getBootstrap());
@@ -742,11 +721,12 @@ async function handleSendMessage(prepared = null) {
         ...(imageTask ? { imageTask } : {}),
         ...(teamPlan ? {teamPlan} : {}),
         ...(voiceTurn ? { voiceTurn: true } : {}),
-        mode: getBootstrap().settings.activeMode,
+        mode: submittedMode,
       },
       signal: chatState.sendAbortController.signal,
       onEvent: message => {
-        if (message.event === 'delta' && replyDelivery.finalReceived) return;
+        if (chatState.delivery !== turn || (message.event === 'delta' && replyDelivery.finalReceived)) return;
+        const visibleChat = viewingChat(chatId);
         callObserver?.onEvent(message.event, message.payload);
         if (message.event === 'execution_scene') { receiveExecutionScene(message.payload?.scene); patchLiveRunSteps(message.payload?.scene?.chatId); }
         const previousPhase = chatState.activeTurn?.phase;
@@ -759,7 +739,7 @@ async function handleSendMessage(prepared = null) {
         if (phaseChanged && chatState.activeTurn?.phase === 'checking') incomingDraft = '';
         // Paint text and its new status together; the first token used to rebuild the chat twice.
         const paintsText = message.event === 'delta' || (message.event === 'reply_text' && message.payload?.final === true && typeof message.payload.text === 'string');
-        if ((phaseChanged || previousTier !== chatState.activeTurn?.tier) && !paintsText) render();
+        if ((phaseChanged || previousTier !== chatState.activeTurn?.tier) && !paintsText && (visibleChat || message.event === 'done')) render();
         const delivery = receiveReplyDelivery(replyDelivery, message.event, message.payload);
         if (delivery.speechDelta && !callObserver && !voiceCallActive(chatState.voiceCall)) _streamTtsPushChunk(delivery.speechDelta);
         if (typeof delivery.finalSpeechText === 'string' && _isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) {
@@ -771,7 +751,7 @@ async function handleSendMessage(prepared = null) {
           const visible = streamingDisplayText(incomingDraft);
           // Keep the readable snapshot until the replacement catches up; a shorter final wins below.
           if (visible.length < chatState.streamingAssistantText.length || visible === chatState.streamingAssistantText) {
-            if (phaseChanged) render();
+            if (phaseChanged && visibleChat) render();
             return;
           }
           chatState.streamingAssistantText = visible;
@@ -781,7 +761,7 @@ async function handleSendMessage(prepared = null) {
           // rebuild. Falls back to render() the first time through (DOM
           // shell doesn't exist yet) or when the bubble node can't be
           // found. This is what kills the 闪屏 the user reported.
-          if (phaseChanged || !renderStreamingFast()) render();
+          if (visibleChat && (phaseChanged || !renderStreamingFast())) render();
         } else if (message.event === 'tool_permission') {
           // Tool permission request: show dialog. Two payload shapes:
           //   tool-runner  → { requestId, toolId, args }
@@ -845,7 +825,7 @@ async function handleSendMessage(prepared = null) {
           if (message.payload?.final === true && typeof message.payload.text === 'string') {
             chatState.streamingAssistantText = streamingDisplayText(message.payload.text);
             if (chatState.streamingAssistantText.trim()) showReadingPose();
-            if (phaseChanged || !renderStreamingFast()) render();
+            if (visibleChat && (phaseChanged || !renderStreamingFast())) render();
           }
         } else if (message.event === 'tool_calls_start') {
           incomingDraft = '';
@@ -861,7 +841,7 @@ async function handleSendMessage(prepared = null) {
               chatState.activeToolCalls.push({ id: c.id, name: c.name, arguments: c.arguments, status: 'running' });
             }
           }
-          render();
+          if (visibleChat) render();
         } else if (['command_started', 'tool_output', 'command_finished'].includes(message.event)) {
           const { chatId: owner, callId, handle, text } = message.payload || {};
           if (owner !== chatId || !handle) return;
@@ -869,10 +849,10 @@ async function handleSendMessage(prepared = null) {
           if (!call) return;
           if (message.event === 'command_started') {
             Object.assign(call, { handle, liveText: '', commandActive: true, stopPending: false });
-            bgRender();
+            if (visibleChat) bgRender();
           } else if (handle === call.handle && message.event === 'command_finished') {
             call.commandActive = false;
-            bgRender();
+            if (visibleChat) bgRender();
           } else if (handle === call.handle && call.commandActive && typeof text === 'string') {
             call.liveText = text.slice(-4096);
             const output = document.getElementById(`command-output-${handle}`);
@@ -900,24 +880,29 @@ async function handleSendMessage(prepared = null) {
           }
           // Clear completed calls after a short delay so user sees the checkmarks
           setTimeout(() => {
+            if (chatState.delivery !== turn) return;
             chatState.activeToolCalls = chatState.activeToolCalls.filter(t => t.status === 'running');
-            bgRender();
+            if (viewingChat(chatId)) bgRender();
           }, 1800);
-          bgRender();
+          if (visibleChat) bgRender();
         }
       },
     });
 
-    sendSucceeded = true;
-    if (result?.unusedSupplements?.length) (chatState.supplementsAfterTurn ||= []).push(...result.unusedSupplements);
-    if (!prepared) chatState.composerRetry = null;
-    notifyLocalCompletion();
-    if (result?.bootstrap) {
-      applyBootstrap(result.bootstrap);
-    } else {
-      await refreshBootstrap();
+    receipt = result;
+    turn.closed = true;
+    sendSucceeded = deliveryPhase(result) === 'complete';
+    if (!prepared && chatState.composerRetry?.chatId === chatId) chatState.composerRetry = null;
+    // A refresh failure after commit cannot make the user resubmit the command.
+    try {
+      if (sendSucceeded && !result.replayed) notifyLocalCompletion();
+      if (result.bootstrap) applyBootstrap(result.bootstrap);
+      else await refreshBootstrap();
+    } catch (error) {
+      notify({ level: 'error', text: error.message });
     }
   } catch (error) {
+    turn.closed = true;
     sendError = error?.message || '';
     if (isAbortError(error)) {
       sendWasAborted = true;
@@ -934,30 +919,27 @@ async function handleSendMessage(prepared = null) {
     try {
       await refreshBootstrap();
     } catch {
-      if (previousBootstrap) {
+      if (previousBootstrap && (!chatId || viewingChat(chatId))) {
         setBootstrap(previousBootstrap);
       }
     }
-    // A spoken turn that failed stays in the call panel; the typed draft is not replaced.
     if (!voiceTurn) {
-      chatState.composer = content;
-      chatState.composerAttachments = attachments;
+      const retry = !prepared ? { requestId: turnRequestId, chatId, key: submittedKey,
+        interrupted: error.code === 'REQUEST_INTERRUPTED' } : null;
+      failedDraft = { content, attachments, retry, imageTask };
     }
-    if (!prepared) chatState.composerRetry = { requestId: turnRequestId, chatId, key: submissionKey(chatId),
-      interrupted: error.code === 'REQUEST_INTERRUPTED' };
-    if (!voiceTurn) restoreImageTask(imageTask);
-    chatState.composerAttachmentMenuOpen = false;
     notify({level:'error',text:error.message});
   } finally {
+    const { followUp, recover } = settleSupplements(turn, receipt, sendSucceeded);
+    if (failedDraft || recover.length) {
+      const draft = failedDraft || { content: '', attachments: [] };
+      draft.content = [draft.content, ...recover.map(text => t('补充：{text}', { text }))].filter(Boolean).join('\n');
+      recoverDraft(turn, draft);
+    }
+    chatState.delivery = null;
     chatState.sending = false;
-    // Supplements the turn could not use are sent as the next message of the same chat.
-    // A stopped or failed turn returns every supplement to the composer instead of dropping it.
-    const followUp = sendSucceeded ? (chatState.supplementsAfterTurn || []) : [];
-    const returned = sendSucceeded ? [] : [...(chatState.supplementsSent || []), ...(chatState.supplementsAfterTurn || [])];
-    chatState.supplementsSent = [];
-    chatState.supplementsAfterTurn = [];
-    if (returned.length) chatState.composer = [chatState.composer.trim(), ...returned.map(text => t('补充：{text}', { text }))].filter(Boolean).join('\n');
-    if (followUp.length && chatId) setTimeout(() => handleSendMessage({ chatId, content: followUp.join('\n'), ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) }), 0);
+    chatState.lastDelivery = turn.requestId;
+    resetStreamingAssistant();
     chatState.activeTurn = null;
     chatState.sendAbortController = null;
     chatState.thinkingSince = 0;
@@ -978,7 +960,18 @@ async function handleSendMessage(prepared = null) {
     } else {
       _streamTtsReset();
     }
-    resetStreamingAssistant();
+    // Only an acknowledged unused amendment on the same visible, unchanged
+    // chat may continue. No automatic retry after failure, replay or a switch.
+    if (followUp.length) setTimeout(() => {
+      const content = followUp.join('\n');
+      if (receipt?.replayed || !chatId || !draftAvailable(turn) || chatState.lastDelivery !== turn.requestId ||
+          chatState.sending || chatState.agentSelectionSaving) {
+        chatState.recoveries.push({ id: crypto.randomUUID(), chatId, content, attachments: [] });
+        bgRender();
+        return;
+      }
+      handleSendMessage({ chatId, content, followUp: true, ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) });
+    }, 0);
     render();
     callObserver?.onSettled({ ok: sendSucceeded, aborted: sendWasAborted, error: sendError });
   }
@@ -1120,6 +1113,16 @@ export const chatActions = {
   'toggle-code-inspector': toggleInspector,
   'delete-active-chat': async () => {
     if(activeChat()) await handleDeleteChat(activeChat().id);
+  },
+  'recover-chat-draft': ({ trigger }) => {
+    const index = chatState.recoveries.findIndex(row => row.id === trigger.dataset.draftId && viewingChat(row.chatId));
+    if (index < 0 || chatState.sending) return;
+    if (chatState.composer || chatState.composerAttachments.length) {
+      notify({ text: t('请先处理当前草稿，再恢复之前的内容。') });
+      return;
+    }
+    restoreDraft(chatState.recoveries.splice(index, 1)[0]);
+    render();
   },
   'restart-interrupted-send': async () => {
     chatState.composerRetry = null;
@@ -1764,4 +1767,4 @@ export function isSending() {
 // Tests and diagnostics.
 export const getState = () => chatState;
 
-export { prepareThreadNavigation, slashPaletteMatches, isPdfAttachment, attachmentIcon, attachmentLabel, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };
+export { prepareThreadNavigation, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };

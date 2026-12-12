@@ -25,7 +25,7 @@ export function createChatApi(api) {
     voiceCallSpeech: (body, signal) => api('/api/voice-call/speech', { method: 'POST', body, signal }),
     stopCommand: (chatId, handle) => api('/api/chat/command/stop', { method: 'POST', body: { chatId, handle } }),
     // A supplement for the running reply; the caller reads response.ok.
-    postSupplement: (chatId, content) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, body: JSON.stringify({ chatId, content }) }),
+    postSupplement: (chatId, content, requestId, supplementId) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, body: JSON.stringify({ chatId, content, requestId, supplementId }) }),
   };
 }
 
@@ -96,7 +96,6 @@ async function streamApi(path, options = {}) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let donePayload = null;
 
   try {
     while (true) {
@@ -127,7 +126,7 @@ async function streamApi(path, options = {}) {
         }
 
         if (message.event === 'done') {
-          donePayload = message.payload;
+          return message.payload;
         } else if (message.event === 'error') {
           throw chatStreamError(message.payload, t);
         } else if (message.event === 'aborted') {
@@ -136,8 +135,7 @@ async function streamApi(path, options = {}) {
       }
     }
 
-    if (!donePayload) throw chatStreamError({ code: 'STREAM_INTERRUPTED' }, t);
-    return donePayload;
+    throw chatStreamError({ code: 'STREAM_INTERRUPTED' }, t);
   } finally {
     try {
       await reader.cancel();

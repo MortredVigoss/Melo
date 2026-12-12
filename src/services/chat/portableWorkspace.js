@@ -1,3 +1,4 @@
+import { syncSchema } from '../../../mobile-sync/syncContract.generated.js';
 import {emptyCapabilities} from '../../domain/agent/capabilities.js';
 import { projectDeletionMarkers } from '../../../mobile-sync/projectLifecycle.js';
 import { assertProjectIdle, deleteProjectState, moveChatProject } from '../../domain/project/projectLifecycle.js';
@@ -20,6 +21,17 @@ function agentValue(profile, previous) {
   const fields = encodeV1Persona(profile.instructions, previous);
   if (!fields) return null;
   return portableAgent({name:profile.name,subtitle:profile.description,...fields,symbol:profile.symbol || 'person.crop.square',avatarData:profile.avatarData?.split(',')[1] || '',mood:profile.mood,model:profile.model});
+}
+// A document can be valid locally and too large for a v1 field. Defer
+// only that register; never truncate the document or advance its clock.
+const knowledgeFields = syncSchema.$defs.knowledge.properties;
+function exceedsKnowledgeLimit(note) {
+  return ['content','title','kind','language'].some(key =>
+    typeof note[key] === 'string' && note[key].length > knowledgeFields[key]['x-maxUtf16Length']);
+}
+export function pendingKnowledgeRecords(state) {
+  return (state.artifacts || []).filter(note => !note.deletedAt && exceedsKnowledgeLimit(note))
+    .map(note => ({id:note.id, name:note.title}));
 }
 export function pendingPersonaRecords(state) {
   const pending = [];
@@ -158,14 +170,17 @@ export function refreshPortableWorkspace(state,{config={},scenes=new Map()}={}) 
   const device=state.mobileWorkspaceDevice ||= randomUUID();
   const workspace=validateWorkspace(withoutDeletedChatContext(state.mobileWorkspaceSync, state.mobileDeletedChats)) || {version:1,records:[]};
   const holds = state.mobilePersonaSyncHolds ||= {};
+  const knowledgeHolds = state.mobileKnowledgeSyncHolds ||= {};
+  const liveNotes = new Set((state.artifacts || []).map(note => note.id));
+  for (const [key, held] of Object.entries(knowledgeHolds)) if (!liveNotes.has(held.id)) delete knowledgeHolds[key];
   const liveChats = new Set((state.chats || []).filter(chat=>!chat.externalThreadKey).map(chat=>chat.id));
   for (const [key,held] of Object.entries(holds)) if (held.kind === 'conversation' && !liveChats.has(held.id)) delete holds[key];
-  function hold(kind,id,name) {
+  function hold(kind,id,name,registers = holds) {
     const key = `${kind}:${id}`;
-    holds[key] ||= {kind,id,name,base:structuredClone(workspace.records.find(row=>row.kind===kind&&row.id===id) || null)};
+    registers[key] ||= {kind,id,name,base:structuredClone(workspace.records.find(row=>row.kind===kind&&row.id===id) || null)};
   }
-  function put(kind,id,value) {
-    const key = `${kind}:${id}`, held = holds[key];
+  function put(kind,id,value,registers = holds) {
+    const key = `${kind}:${id}`, held = registers[key];
     if (!held) { putWorkspace(workspace,kind,id,value,device); return; }
     // A withheld edit branches from the last observed record, not from a
     // remote update that arrived while the local document could not sync.
@@ -178,7 +193,7 @@ export function refreshPortableWorkspace(state,{config={},scenes=new Map()}={}) 
     clock[device] = Math.max(0,...clocks.map(clock=>clock[device] || 0)) + 1;
     const candidate = {version:1,records:[{kind,id,versions:[{clock,value:portableValue(kind,value)}]}]};
     workspace.records = mergeWorkspaces(workspace,candidate).records;
-    delete holds[key];
+    delete registers[key];
   }
   const unavailableAgents = new Set(), unavailableProjects = new Set();
   for(const id of allAgentIdsFromProfiles(state.agentProfiles || {})) {
@@ -197,7 +212,16 @@ export function refreshPortableWorkspace(state,{config={},scenes=new Map()}={}) 
   }
   for(const note of state.artifacts || []) {
     if(typeof note.content!=='string')continue;
-    putWorkspace(workspace,'knowledge',note.id,{title:note.title,content:note.content,deleted:!!note.deletedAt,kind:note.kind,language:note.language,projectId:note.projectId},device);
+    const oversized = exceedsKnowledgeLimit(note);
+    if (oversized && !note.deletedAt) {
+      hold('knowledge',note.id,note.title,knowledgeHolds);
+      continue;
+    }
+    // A v1 tombstone need not carry an unrepresentable document. Local
+    // undo still uses the intact soft-deleted artifact.
+    const value = oversized ? { title:'',content:'',deleted:true,kind:'note',language:'text',projectId:note.projectId }
+      : {title:note.title,content:note.content,deleted:!!note.deletedAt,kind:note.kind,language:note.language,projectId:note.projectId};
+    put('knowledge',note.id,value,knowledgeHolds);
   }
   for(const chat of state.chats.filter(c=>!c.externalThreadKey)) {
     if (unavailableAgents.has(chat.agentId || 'main') || unavailableProjects.has(chat.projectId)) hold('conversation',chat.id,chat.title);
@@ -260,6 +284,7 @@ export function applyPortableWorkspace(state,workspace,{config={},home,resolvedK
     if(r.kind==='knowledge') {
       if (r.id.startsWith('pld_')) continue;
       let note=state.artifacts.find(n=>n.id===r.id);
+      if (note && exceedsKnowledgeLimit(note) && (!note.deletedAt || v.deleted)) continue;
       if(!note){note={id:r.id,chatId:null,createdAt:now};state.artifacts.push(note);}
       Object.assign(note,{title:v.title,content:v.content,kind:v.kind,language:v.language,projectId:v.projectId});
       if(v.deleted)note.deletedAt ||= now;else delete note.deletedAt;

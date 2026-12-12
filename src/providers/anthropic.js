@@ -90,7 +90,7 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     return finish(text, blocks, data.stop_reason);
   }
   let buffer = '', text = '', reason = '', stopped = false, count = 0;
-  let usage = {};
+  let usage = {}, receivedOutput = false;
   // Streaming tool_use blocks: `content_block_start` opens the block, the
   // `input_json_delta` events carry partial JSON, `content_block_stop` closes
   // it. Text blocks are kept too so the assembled `content` mirrors the
@@ -104,8 +104,14 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
     const event = JSON.parse(raw);
     if (event.type === 'error') throw new Error(`模型流返回错误：${String(event.error?.message || '未知错误').slice(0, 400)}`);
     if (event.type === 'message_start') usage = {...(event.message?.usage || {})};
-    if (event.type === 'message_delta' && event.usage) usage = {...usage,...event.usage};
-    if (event.type === 'message_start') onModelMetadata?.({ ...(payloadAppearance(event.message) ? { reasoningAppearance: payloadAppearance(event.message) } : {}), reportedModel: event.message?.model || '', responseId: event.message?.id || '', transport: 'anthropic-messages', usage, responseStatus: 'in_progress' });
+    if (event.type === 'message_delta' && event.usage) {
+      usage = {...usage,...event.usage};
+      receivedOutput ||= Number.isFinite(event.usage.output_tokens);
+      // Each usage delta is cumulative. A lost message_stop must not settle
+      // against message_start or turn the last observed count into a final bill.
+      onModelMetadata?.({usage, usageIncomplete:true, responseStatus:'in_progress'});
+    }
+    if (event.type === 'message_start') onModelMetadata?.({ ...(payloadAppearance(event.message) ? { reasoningAppearance: payloadAppearance(event.message) } : {}), reportedModel: event.message?.model || '', responseId: event.message?.id || '', transport: 'anthropic-messages', usage, usageIncomplete:true, responseStatus: 'in_progress' });
     if (event.type === 'content_block_start') {
       const started = event.content_block || {};
       if (started.type === 'tool_use') {
@@ -142,7 +148,7 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
       }
     }
     if (event.type === 'message_delta' && event.delta?.stop_reason) reason = event.delta.stop_reason;
-    if (event.type === 'message_stop') { onModelMetadata?.({ usage, finishReason: reason, responseStatus: isCompleted(reason, withTools) ? 'completed' : 'incomplete' }); completed(reason, { allowToolUse: withTools }); stopped = true; }
+    if (event.type === 'message_stop') { onModelMetadata?.({ usage, usageIncomplete:!receivedOutput, finishReason: reason, responseStatus: isCompleted(reason, withTools) ? 'completed' : 'incomplete' }); completed(reason, { allowToolUse: withTools }); stopped = true; }
   };
   const reader = response.body.getReader();
   try {

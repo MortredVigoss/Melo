@@ -55,7 +55,18 @@ export function editLlmConnection(target, config) {
     }
     return true;
   }
-  if (target.dataset.usageCorrection) { const extra=state.extras[state.selected] ||= {};extra.usageCorrection ||= {};extra.usageCorrection[target.dataset.usageCorrection]=target.type==='checkbox'?target.checked:target.value;return true; }
+  if (target.dataset.usageCorrection) {
+    const extra = state.extras[state.selected] ||= {};
+    const correction = extra.usageCorrection ||= {};
+    const field = target.dataset.usageCorrection;
+    if (field === 'page') extra.usageCorrection = {page:target.value};
+    else if (field === 'id' && correction.id !== target.value) extra.usageCorrection = {page:correction.page, id:target.value};
+    else {
+      correction[field] = target.type === 'checkbox' ? target.checked : target.value;
+      if (field !== 'confirmed') correction.confirmed = false;
+    }
+    return true;
+  }
   if (target.hasAttribute?.('data-billing-parameter')) { const extra=state.extras[state.selected] ||= {};let values={};try{values=JSON.parse(extra.billingParameters||'{}');}catch{};const key=target.dataset.billingParameter;values[key]=/^(?:minorAmount|startUnix|endUnix)$/.test(key) && target.value.trim()!=='' ? Number(target.value) : target.value;extra.billingParameters=JSON.stringify(values);return true;}
   if (target.hasAttribute?.('data-billing-parameters')) { (state.extras[state.selected] ||= {}).billingParameters=target.value;return true; }
   if (target.hasAttribute?.('data-billing-confirm')) { (state.extras[state.selected] ||= {}).billingConfirm=target.checked;return true; }
@@ -131,7 +142,7 @@ export function renderLlmConnections(config) {
       <details class="list-row-meta"><summary>模型能力</summary><p class="list-row-meta">模型能力按当前连接保存；自动读取目录或实测结果，未知能力不按名字推断。</p>
       ${[['vision','图片输入'],['reasoning','推理参数'],['imageGen','图片输出']].map(([key,label]) => `<label class="label">${escapeHtml(t(label))}<select class="config-select" data-model-capability="${key}">${[['',t('自动（目录或实测）')],['true',t('支持')],['false',t('不支持')]].map(([v,name])=>`<option value="${v}" ${String(draft.modelCapabilities?.[draft.model]?.[key] ?? '')===v?'selected':''}>${escapeHtml(name)}</option>`).join('')}</select></label>`).join('')}
 
-      </details>${provider.authMode === 'api-key' ? renderUsageBudget(draft)+renderBilling(draft) : ''}</fieldset>${state.usage?.connectionId === draft.id ? renderUsageSummary(state.usage)+renderUsageReconcile(state.usage,actionDisabled) : ''}<div class="inline-actions">
+      </details>${provider.authMode === 'api-key' ? renderUsageBudget(draft)+renderBilling(draft) : ''}</fieldset>${state.usage?.connectionId === draft.id ? renderUsageSummary(state.usage)+renderUsageReconcile(state.usage,actionDisabled,draft.usageCorrection || {}) : ''}<div class="inline-actions">
         ${provider.authMode === 'api-key' ? ui`<button type="button" class="small-button" data-action="llm-usage" ${actionDisabled}>查看用量</button>` : ''}
         <button type="button" class="small-button" data-action="llm-models" ${actionDisabled}>加载模型列表</button>
         <button type="button" class="small-button" data-action="llm-test" ${actionDisabled}>测试实际请求</button>

@@ -1,9 +1,9 @@
 import { mediaPostRef } from './media/mediaPostRef.js';
 import { mediaPlatformInText, PUBLIC_MEDIA_SERVER } from './media/publicPlatforms.js';
 import { getRequestNetworkPolicy, requestUrls } from './retrieval/requestPolicy.js';
-import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
+import { routingActions } from './retrieval/instructionText.js';
+import { hasLookupAction, publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { normalizeRuntimeConfig } from './tools.js';
-import { extractTextUrls } from './media/textUrls.js';
 
 // A restriction on one control (e.g. Close navigation) is not revocation of the
 // entire device capability. Only explicit phone/screen-wide prohibitions hide it.
@@ -45,6 +45,20 @@ export function resolvedRequestGoal(text = '', messages = []) {
   return continuedRequest(text, messages)?.task || text;
 }
 
+// Resolve a deictic link against the conversation immediately preceding
+// this request. Tool/system payloads and old topics are not user operands.
+function previousUrls(text, messages) {
+  const rows = messages.slice(-8);
+  if (rows.at(-1)?.role === 'user' && rows.at(-1).content === text) rows.pop();
+  for (const row of rows.reverse()) {
+    if (!['user','assistant'].includes(row?.role) || typeof row.content !== 'string') continue;
+    const urls = requestUrls(row.content);
+    if (urls.length) return urls.slice(0,8);
+    if (row.role === 'user') break;
+  }
+  return [];
+}
+
 // Requests and capability/config snapshots are data; this module does no IO.
 function buildRequestPlan({ text = '', messages = [], capabilities = {}, config = {} } = {}) {
   const continued = continuedRequest(text, messages);
@@ -58,7 +72,7 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
   const grants = new Set(capabilities.grants || []);
   const available = name => executors.has(name) && grants.has(name);
   const instruction = policy.instruction.trim();
-  const newAction = /(?:^|[。！？;；\n])\s*(?:现在|这次|那就|重新|请|帮我|please|now)\s*[^。！？\n]*(?:打开|导航|操作|搜索|查找|\bopen\b|\bnavigate\b|\bsearch\b)/iu.test(instruction);
+  const newAction = hasLookupAction(instruction) || /(?:^|[。！？;；\n])\s*(?:现在|这次|那就|重新|请|帮我|please|now)\s*[^。！？\n]*(?:打开|导航|操作|搜索|查找|\bopen\b|\bnavigate\b|\bsearch\b)/iu.test(instruction);
   const explanation = !newAction && /(?:为什么|为何).{0,40}(?:没有|没|未|不|调用|打开|导航)|(?:上一次|上一轮|刚才|之前).{0,40}(?:工具|检索|来源|执行|导航)|(?:调用了什么工具|用了哪些工具|做了什么\s*research)|\b(?:why (?:did|didn't|did not)|which tools did you|what (?:tools|research) did you)\b/iu.test(instruction);
   const conceptual = /(?:如何|怎么).{0,12}(?:实现|设计)|(?:解释|分析).{0,24}(?:流程|功能|实现)|\b(?:how (?:does|would).{0,40}(?:work|implement)|what does .{0,24} mean)\b/iu.test(instruction);
   const devicePattern = /(?:打开|启动|进入|操作|点击|滑动|输入|发微信|发消息|用手机|在手机|用小红书|在小红书|用微信|在微信|(?:用|在|使用)\s*(?:Google Maps|谷歌地图)|(?:查看|读取|请在).{0,16}(?:测试页面|屏幕|手机))|\b(?:open|launch|tap|swipe|on my phone|in (?:wechat|xiaohongshu|google maps)|use (?:my phone|xiaohongshu|google maps))\b/iu;
@@ -71,14 +85,17 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
   if (followUp.test(policy.instruction.trim())) for (const prior of previous.slice(-8).reverse()) {
     const priorPolicy = getRequestNetworkPolicy(prior);
     if (priorPolicy.fetchForbidden || priorPolicy.localSearch || phoneDenied.test(priorPolicy.instruction)) break;
-    if (devicePattern.test(priorPolicy.instruction)) { appFollowUp = true; break; }
+    if (devicePattern.test(routingActions(priorPolicy.instruction))) { appFollowUp = true; break; }
     if (!followUp.test(priorPolicy.instruction.trim())) break;
   }
   const namedPhone = /(?:手机|微信|小红书|炉石|Google Maps|谷歌地图)|(?:打开|启动|进入).{0,16}设置/iu.test(policy.instruction);
-  const explicitDevice = !phoneDenied.test(instruction) && ((devicePattern.test(instruction) && (available('phone_use') || namedPhone)) || appFollowUp || navigation);
+  // A built-in calendar can supply the date/location for public research.
+  // "Open" alone does not request screen control for such a local read.
+  const actions = routingActions(instruction);
+  const explicitDevice = !phoneDenied.test(instruction) && ((devicePattern.test(actions) && (available('phone_use') || namedPhone)) || appFollowUp || navigation);
   let urls = requestUrls(text);
-  const linkReference = /(?:打开链接|读取链接|这个链接|链接里|\b(?:open|read|fetch) (?:this |the )?link\b)/iu.test(policy.instruction);
-  if (!urls.length && linkReference) urls = [...new Set(messages.slice(-8).flatMap(message => typeof message.content === 'string' ? extractTextUrls(message.content) : []))].slice(0, 8);
+  const linkReference = /(?:(?:打开|读取|浏览|访问)(?:这个|该)?(?:链接|网页|网址)|这个链接|链接里|\b(?:open|read|fetch) (?:this |the )?(?:link|url|webpage)\b)/iu.test(policy.instruction);
+  if (!urls.length && linkReference && !policy.fetchForbidden) urls = previousUrls(text,messages);
   const lookup = publicLookupRequest(text, messages, config.webSearchTriggers);
   const base = { route: 'none', reason: 'conversation', tools: [], requiredTools: [], backend: null, urls, network: { searchForbidden: policy.searchForbidden, fetchForbidden: policy.fetchForbidden }, instructions: '' };
   if (explanation) return { ...base, reason: 'execution-explanation', urls: [], instructions: 'Explain the previous turn using its recorded execution evidence. Do not repeat its actions. Missing historical details must be stated as unknown.' };
@@ -96,7 +113,7 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
   const searchId = 'mcp:melo-'+platform+':'+(platform==='douyin'?'search_videos':'search_feeds');
   const detailId = 'mcp:melo-'+platform+':'+(platform==='douyin'?'get_video_detail':'get_feed_detail');
   const platformRead = /搜|查|找|笔记|帖子|内容|推荐|攻略|视频|评价|评论|\b(?:find|search|read|recommend|reviews?|posts?|videos?)\b/iu.test(instruction) || socialURL;
-  const deviceInstruction = instruction.replace(/(?:无需|不用|不必|不需要|不要)\s*(?:扫码)?登录|不登录|without (?:logging|signing) in/giu,'');
+  const deviceInstruction = actions.replace(/(?:无需|不用|不必|不需要|不要)\s*(?:扫码)?登录|不登录|without (?:logging|signing) in/giu,'');
   const operateDevice = /手机|屏幕|滑动|点击|发布|发帖|私信|点赞|收藏|登录|扫码|\b(?:phone|screen|tap|swipe|post to|like the|send message)\b/iu.test(deviceInstruction);
   const mediaLinks=urls.map(mediaPostRef);
   const sameMedia=mediaLinks.length && mediaLinks[0] && mediaLinks.every(link=>link?.platform.id===mediaLinks[0].platform.id);
@@ -130,7 +147,7 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
   if (explicitDevice && !(lookup && (navigation || NAVIGATION_DENIED.test(instruction)))) return available('phone_use')
     ? { ...base, route: 'phone', tools: ['phone_use'], requiredTools: ['phone_use'], instructions: 'Use phone_use only for the requested app or phone task. Keep native confirmations. Return observed evidence and uncertainties.' }
     : { ...base, route: 'unavailable', reason: 'PHONE_UNAVAILABLE' };
-  if (/(?:实现|编写|算法|\bimplement|\bwrite|\balgorithm)/iu.test(policy.instruction) && !/(?:联网|网上|谷歌|最新|\blatest|\bgoogle|\bweb search)/iu.test(policy.instruction)) return base;
+  if (!newAction && /(?:实现|编写|算法|\bimplement|\bwrite|\balgorithm)/iu.test(policy.instruction) && !/(?:联网|网上|谷歌|最新|\blatest|\bgoogle|\bweb search)/iu.test(policy.instruction)) return base;
   if (!lookup) return base;
   const research = { depth: /深度|深入|多来源|交叉核对|\b(?:deep research|compare sources|multiple sources)\b/iu.test(instruction) ? 'deep' : 'standard', navigate: lookup && navigation };
   if (!grants.has('web_search')) return { ...base, research, route: 'unavailable', reason: 'SEARCH_NOT_GRANTED' };

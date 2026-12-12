@@ -507,7 +507,7 @@ test('a member is offered delegate only when a call from it could be accepted', 
     reply.queue.push('done', '{"decision": "complete", "reasonType": "self_contained", "requirements": [{"text": "x", "status": "met", "evidenceIds": []}]}');
     await runSubAgent({ task: 'inner', config: validConfig(), depth: 1, maxDepth: 2, replyFn: reply, allowedToolIds: ['delegate', 'file_read'],
       capabilities: normalizeCapabilities({ readFiles: true, delegate: true }),
-      agentProfile: { id: 'member', name: 'Member', instructions: 'member persona' }, collaboration });
+      agentProfile: { id: 'member', name: 'Member', instructions: 'member persona' }, agentProfiles:{other:{id:'other'}}, collaboration });
     const prompt = reply.callLog[0].systemPrompt;
     assert.match(prompt, /### file_read\b/, 'the fixture lists tools');
     return /### delegate\b/i.test(prompt);
@@ -545,4 +545,66 @@ test('a tool call with unreadable arguments is never run: the model gets INVALID
   } finally {
     unregisterTool('count_tool');
   }
+});
+
+test('timings separate writer queue, member model requests and dispatched tools without arguments', async t => {
+  const { withPerformanceTrace } = await import('../runtime/performanceTrace.js');
+  const { withWorkspaceWriter } = await import('./workspaceScheduling.js');
+  const { tool, calls } = makeRecordingTool('timing_fixture_tool');
+  registerTool(tool);
+  t.after(()=>unregisterTool(tool.id));
+  const rows = [], reply = makeFakeReply();
+  reply.queue.push('<tool_call>{"id":"call","name":"timing_fixture_tool","arguments":{}}</tool_call>', 'done');
+  await withPerformanceTrace({onTiming:row=>rows.push(row)}, () => withWorkspaceWriter('.', null, () =>
+    runSubAgent({task:'private-timing-query',config:validConfig(),allowedToolIds:[tool.id],replyFn:reply})));
+  assert.equal(calls.length, 1);
+  const count = stage => rows.filter(row=>row.stage===stage).length;
+  assert.equal(count('workspace.writer.wait'), 1);
+  assert.equal(count('member.model.request'), reply.callLog.length);
+  assert.equal(count('tool.run'), 1);
+  assert.ok(rows.every(row=>row.durationMs>=0));
+  assert.doesNotMatch(JSON.stringify(rows), /private-timing-query|timing_fixture_tool|sk-test/);
+});
+
+test('configured children never see an unreachable delegation cycle, retired lane or missing profile', async () => {
+  const { bootstrapBuiltinTools } = await import('../tools/registry.js');bootstrapBuiltinTools();
+  const { normalizeCapabilities } = await import('../domain/agent/capabilities.js');
+  const capabilities = normalizeCapabilities({delegate:true,readFiles:true});
+  const member = {id:'member',name:'Member',capabilities};
+  const agentProfiles = Object.fromEntries(['main','member','peer','research'].map(id=>[id,{...member,id}]));
+  for (const [delegateTargets, expected] of [[['main','member','research','missing'],false],[['peer','main'],true]]) {
+    const reply=makeFakeReply();reply.queue.push('done');
+    await runSubAgent({task:'inner',depth:1,maxDepth:2,allowedToolIds:['delegate','file_read'],agentProfile:member,agentProfiles,
+      config:validConfig(),replyFn:reply,capabilities,ancestry:['main','member'],
+      collaboration:{canDelegate:true,delegateTargets,maxDelegationDepth:2}});
+    const prompt=reply.callLog[0].systemPrompt;
+    assert.equal(/### delegate\b/i.test(prompt),expected);
+    if(expected){
+      assert.match(prompt,/"peer"/);
+      assert.doesNotMatch(prompt,/custom-1/);
+    }
+  }
+});
+
+test('a read-only member can correct a wrong-role tool next round but cannot erase its denial record', async()=>{
+  const fixture=makeRecordingTool('member_read');
+  const refused=makeRecordingTool('member_blocked');
+  const unauthorized=makeRecordingTool('not_in_role');
+  fixture.tool.effect='read';refused.tool.effect='read';
+  refused.tool.run=async()=>({ok:false,error:'PERMISSION_DENIED',output:'permission denied'});
+  const turn = (id,name) => '<tool_call>'+JSON.stringify({id,name,arguments:{}})+'</tool_call>';
+  for (const row of [fixture,refused,unauthorized]) registerTool(row.tool);
+  try {
+    const wrong=turn('x','not_in_role'), good=turn('r','member_read'), denied=turn('d','member_blocked');
+    for (const [steps,expected] of [[[wrong,good],true],[[good,wrong],false],[[wrong],false],[[wrong+'\n'+good],false],[[denied,good],false]]) {
+      const reply=makeFakeReply();reply.queue.push(...steps,'Observation');
+      const result=await runSubAgent({task:'Read a value',config:validConfig(),allowedToolIds:['member_read','member_blocked'],
+        replyFn:reply,roleSystem:'Read one authorized value.',completionCheck:false,receiptKind:'answer'});
+      assert.equal(result.ok,expected,JSON.stringify(steps));
+      assert.equal(result.meta.deniedTools,1);
+      assert.equal(result.meta.toolResults.some(row=>!row.ok),true);
+      assert.doesNotMatch(reply.callLog[0].systemPrompt,/do NOT use markdown emphasis/);
+    }
+    assert.equal(unauthorized.calls.length,0);
+  }finally{for(const row of [fixture,refused,unauthorized]) unregisterTool(row.tool.id);}
 });

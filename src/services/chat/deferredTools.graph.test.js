@@ -11,10 +11,12 @@ const oldHome=process.env.MELO_HOME, oldCalling=process.env.MELO_FUNCTION_CALLIN
 const get=p=>import(pathToFileURL(join(root,p)));
 const {runChatAgentExecutionGraph}=await get('src/services/chat/chatExecutionRunner.js');
 const {saveState}=await get('src/state/stateStore.js');
+const {beginSupplements,addSupplement,endSupplements}=await get('src/services/chat/supplements.js');
 const {bootstrapBuiltinTools}=await get('src/tools/registry.js');bootstrapBuiltinTools();
 const {registerMcpTools,unregisterMcpServer}=await get('src/tools/mcpRegistry.js');
 let charts=0;
 registerMcpTools(Array.from({length:8},(_,index)=>({id:'mcp:fixturecharts:chart_'+index,name:'chart '+index,description:'Draw fixture chart '+index+' from rows of data. More detail follows here.',requiresPermission:false,readOnly:true,
+ ...(index<2?{capability:'network'}:{}),
  parametersSchema:{type:'object',properties:{rows:{type:'array',items:{type:'object',properties:{label:{type:'string'},value:{type:'number'}}},description:'Rows of the chart. '+'detail '.repeat(400)}},required:['rows']},
  run:async()=>{charts++;return {ok:true,output:'chart '+index+' drawn as chart-'+index+'.png'};}})));
 t.after(async ()=>{try{unregisterMcpServer('fixturecharts');}catch{}await removeTraceFixtureHome(home);if(oldHome===undefined)delete process.env.MELO_HOME;else process.env.MELO_HOME=oldHome;if(oldCalling===undefined)delete process.env.MELO_FUNCTION_CALLING;else process.env.MELO_FUNCTION_CALLING=oldCalling;});
@@ -34,6 +36,14 @@ async function turn(mode,config=base){
   if(String(o.systemPrompt).startsWith("You are Melo's task completion checker"))return JSON.stringify({decision:'partial',evaluationValid:true,needsEvaluation:false,reasonType:'unavailable',reason:'fixture',requirements:[{text:'chart',kind:'external_effect',status:'unavailable',evidenceIds:[]}]});
   requests.push({tools:names(o),loader:(o.functionTools||[]).find(tool=>(tool.function?.name||tool.name)==='load_tools'),messages:JSON.stringify(o.messages)});
   const step=requests.length;
+  if(mode==='revoke'){
+   if(step===1){
+    assert.ok(addSupplement(chat.id,'不要联网，只能使用本地工具。'));
+    return calls([['load-0','load_tools',{names:['mcp__fixturecharts__chart_0']}]]);
+   }
+   if(step===2)return calls([['load-1','load_tools',{names:['mcp__fixturecharts__chart_1','mcp__fixturecharts__chart_2']}]]);
+   if(step===3)return calls([['chart-2','mcp__fixturecharts__chart_2',{rows:[{label:'A',value:3}]}]]);
+  }
   if(mode==='load'){if(step===1)return calls([['load-1','load_tools',{names:['mcp__fixturecharts__chart_2']}]]);if(step===2)return calls([['chart-1','mcp__fixturecharts__chart_2',{rows:[{label:'A',value:3}]}]]);}
   if(mode==='unloaded'&&step===1)return calls([['chart-1','mcp__fixturecharts__chart_2',{rows:[{label:'A',value:3}]}]]);
   if(mode==='off'&&step===1)return calls([['chart-1','mcp__fixturecharts__chart_2',{rows:[{label:'A',value:3}]}]]);
@@ -55,6 +65,24 @@ await t.test('the lead loads one MCP definition on demand and then runs the tool
  assert.equal(charts,1,'the loaded tool ran once');
  assert.match(requests[2].messages,/chart 2 drawn/);
  assert.deepEqual(fixtureNames(requests[2].tools),['mcp__fixturecharts__chart_2']);
+});
+await t.test('a network opt-out removes names from load_tools while the remaining local tools still work',async()=>{
+ const run=beginSupplements('deferred-revoke');
+ try{
+  const {requests}=await turn('revoke');
+  const loaderText=o=>o.loader.function?.description||o.loader.description;
+  assert.match(loaderText(requests[0]),/mcp__fixturecharts__chart_0/);
+  assert.match(loaderText(requests[0]),/mcp__fixturecharts__chart_1/);
+  for(const request of requests.slice(1)){
+   assert.doesNotMatch(loaderText(request),/mcp__fixturecharts__chart_[01]/);
+   assert.match(loaderText(request),/mcp__fixturecharts__chart_2/);
+   assert.ok(!fixtureNames(request.tools).some(name=>/chart_[01]$/.test(name)));
+  }
+  assert.deepEqual(fixtureNames(requests[2].tools),['mcp__fixturecharts__chart_2']);
+  assert.match(requests[2].messages,/restricted/);
+  assert.match(requests[3].messages,/chart 2 drawn/);
+  assert.equal(charts,1);
+ }finally{endSupplements('deferred-revoke',run);}
 });
 await t.test('a listed tool called before loading does not run and the lead is told how to load it',async()=>{
  const {requests}=await turn('unloaded');

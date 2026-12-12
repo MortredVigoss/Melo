@@ -14,7 +14,7 @@ import { isToolTraceMessage } from './messageToolTrace.js';
 import { renderMessageToolResults as _renderMessageToolResultsFromModule } from './messageToolResults.js';
 import { speakingState, escapeHtml, truncate, icon, renderTextBlock, extractTextUrls } from './context.js';
 import { chatState } from './state.js';
-import { attachmentLabel, isPdfAttachment } from './controller.js';
+import { attachmentLabel, isPdfAttachment } from './composerSelectors.js';
 
 function parseRenderableMessageBlocks(value = '') {
   const blocks = [];

@@ -7,14 +7,15 @@ export function budgetedMemberReply(reply, budget) {
   return async options => {
     options.signal?.throwIfAborted();
     const phase = options.budgetPhase || 'work';
-    const input = estimateMessagesTokens(options.messages || []) + Math.ceil(estimateTextTokens((options.systemPrompt || '') + JSON.stringify(options.tools || options.functionTools || [])) * 4 / 3) + 32;
+    const input = estimateMessagesTokens(options.messages || []) + Math.ceil(estimateTextTokens((options.systemPrompt || '') + JSON.stringify(options.tools?.length ? options.tools : options.functionTools || [])) * 4 / 3) + 32;
     const limit = modelOutputLimit(budget, { phase, inputTokens: input, cap: options.maxTokens });
-    if (limit === 0 || (phase !== 'work' && limit != null && limit < options.maxTokens)) throw Object.assign(new Error('Member delivery allowance cannot be spent by another request.'), { code: 'BUDGET_EXHAUSTED' });
+    if (limit === 0) throw Object.assign(new Error('Member delivery allowance cannot be spent by another request.'), { code: 'BUDGET_EXHAUSTED' });
+    const timeoutMs = requestTimeoutMs(budget, { phase, ...(options.timeoutMs ? { cap: options.timeoutMs } : {}) });
     const admission = admitModel(budget, { phase, inputTokens: input, outputTokens: limit || 0 });
     if (!admission.allowed) throw Object.assign(new Error('Member model request exceeds its remaining allowance.'), { code: 'BUDGET_EXHAUSTED', exhausted: admission.exhausted });
     let receipt, response;
     try {
-      response = await reply({ ...options, ...(limit == null ? {} : { maxTokens: limit }), timeoutMs: requestTimeoutMs(budget, { phase, ...(options.timeoutMs ? { cap: options.timeoutMs } : {}) }),
+      response = await reply({ ...options, ...(limit == null ? {} : { maxTokens: limit }), timeoutMs,
         onProviderResponse: value => { receipt = value; options.onProviderResponse?.(value); } });
       options.signal?.throwIfAborted();
       return response;

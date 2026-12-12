@@ -51,7 +51,9 @@ export function normalizeCollaboration(value={}) {
 }
 export function intersectCollaboration(a,b) {
   a=normalizeCollaboration(a);b=normalizeCollaboration(b);
-  return {...(a.maxTaskIterations !== undefined || b.maxTaskIterations !== undefined ? {maxTaskIterations:Math.min(a.maxTaskIterations ?? C.loop.maxIterations,b.maxTaskIterations ?? C.loop.maxIterations)} : {}),canDelegate:a.canDelegate&&b.canDelegate,delegateTargets:a.delegateTargets.filter(id=>b.delegateTargets.includes(id)),
+  // The default is chosen after merging. An absent setting imposes no
+  // additional cap on the explicit global or project round count.
+  return {...(a.maxTaskIterations !== undefined || b.maxTaskIterations !== undefined ? {maxTaskIterations:Math.min(a.maxTaskIterations ?? C.guardLimits.maxRounds,b.maxTaskIterations ?? C.guardLimits.maxRounds)} : {}),canDelegate:a.canDelegate&&b.canDelegate,delegateTargets:a.delegateTargets.filter(id=>b.delegateTargets.includes(id)),
     ...Object.fromEntries(['maxDelegationDepth','maxIterations','maxTokens','timeoutMs'].map(key=>[key,Math.min(a[key],b[key])])),
     ...((b.jobModels||a.jobModels)?{jobModels:b.jobModels||a.jobModels}:{})};
 }

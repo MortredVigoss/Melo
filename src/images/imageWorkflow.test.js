@@ -369,3 +369,13 @@ test('several photos with an edit request edit each photo once, each result pair
   const combine = inferImageTask('把这三张合成一张海报', messages, null);
   assert.notEqual(combine.separately, true);
 });
+
+test('discussion of an attached picture is not implicit consent to edit it', () => {
+  const photo=[{role:'user',content:[{type:'image_url'}]}];
+  for (const text of ['你为什么把图片的背景换成红的了？','不要换背景，只说怎么处理','翻译下面这句：“把这张图换背景。”','修图教程，如何替换背景','这张图换背景的 prompt 怎么写','Why did you crop this photo?', 'How do I crop the bottom of this image?']) {
+    assert.ok(!['edit','generate'].includes(inferImageTask(text,photo,null)?.action),text);
+  }
+  for (const text of ['你为什么换了背景？请把这张图的背景改回白色。','请分别把这两张图的背景换成白色。','可以帮我把这张图换背景吗？','请帮我把背景换成蓝色，别改脸','不要修改人物的脸，把图片换背景','把这张图里的字改成“如何修图”','Can you crop this photo?']) {
+    assert.equal(inferImageTask(text,photo,null)?.action,'edit',text);
+  }
+});

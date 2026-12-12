@@ -245,7 +245,17 @@ function classifyQueryIntent(rawQuery) {
 // signal from the previous home's directory.
 const WEB_SEARCH_DEBUG_LOG_MAX_BYTES = 256 * 1024;
 const _webSearchDebugDirReady = new Map(); // logPath → true once mkdir succeeded
-const _backgroundRefreshInFlight = new Set();
+// Background work belongs to one physical cache and one query. Clearing
+// that cache or committing a newer foreground result retires its writer.
+const _backgroundRefreshInFlight = new Map();
+const refreshId = (home, key) => JSON.stringify([home, key]);
+
+function retireRefresh(id) {
+  const flight = _backgroundRefreshInFlight.get(id);
+  if (!flight) return;
+  _backgroundRefreshInFlight.delete(id);
+  flight.controller.abort();
+}
 
 function webSearchDebugLogPath() {
   // §6 闭环: same captured-home context as cacheDbPath() — when a SWR
@@ -757,6 +767,13 @@ function ttlForIntent(intent) {
   return searchLimits().cacheTtlMs;
 }
 
+// Search rows share a table, not a TTL. Compare against the same cutoffs
+// as the read path, including when a profile reverses their usual order.
+const QUERY_CUTOFF_SQL = 'CASE WHEN time_sensitive = 1 THEN ? ELSE ? END';
+function queryCutoffs(now) {
+  return [now - ttlForIntent({timeSensitive:true}), now - ttlForIntent(null)];
+}
+
 /**
  * Read a fresh (within intent-TTL) row.  `intent` is computed by the caller
  * and threaded through so we don't re-run the regex here.
@@ -809,7 +826,8 @@ function getStaleCachedSearch(query, intent) {
   }
 }
 
-function setCachedSearch(query, provider, results, contentMap, intent) {
+function setCachedSearch(query, provider, results, contentMap, intent, refreshSignal) {
+  if (refreshSignal?.aborted) return;
   try {
     const db = getCacheDb();
     const contentObj = Object.fromEntries(contentMap.entries());
@@ -828,6 +846,7 @@ function setCachedSearch(query, provider, results, contentMap, intent) {
       intent?.kind || 'general',
       intent?.timeSensitive ? 1 : 0,
     );
+    if (!refreshSignal) retireRefresh(refreshId(resolveCacheHome(), key));
   } catch (error) {
     debugWarn('web_search', `cache write failed for "${query}":`, error?.message || error);
   }
@@ -1390,18 +1409,12 @@ async function fetchResultContents(urls, signal, {
     // cancels in-flight too).  Pass internalAc.signal to fetchViaJina
     // instead of the bare outer signal.
     const internalAc = new AbortController();
-    if (signal) {
-      if (signal.aborted) internalAc.abort();
-      else {
-        const fwd = () => internalAc.abort();
-        signal.addEventListener('abort', fwd, { once: true });
-      }
-    }
 
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(hardDeadline);
+      signal?.removeEventListener('abort', finish);
       // Cancel any Jina fetch still in flight — the .then bodies will
       // see internalAc.signal.aborted and short-circuit, and node's
       // fetch() will reject pending HTTP with AbortError so the socket
@@ -1410,6 +1423,10 @@ async function fetchResultContents(urls, signal, {
       resolveOuter();
     };
     const hardDeadline = setTimeout(finish, JINA_HARD_DEADLINE_MS);
+    // Retire the callback as well as the transport. A late response from
+    // a non-cooperative reader must not restore an invalidated cache row.
+    if (signal?.aborted) return finish();
+    signal?.addEventListener('abort', finish, { once: true });
 
     for (const url of needFetch) {
       const validators = condGetCandidates.get(url) || {};
@@ -1541,6 +1558,7 @@ async function fetchResultContents(urls, signal, {
         debugWarn('web_search', `${plannedTier} fallback failed for ${url}:`, err?.message || err);
         continue;
       }
+      if (signal?.aborted) break;
       if (body?.content && body.content.length >= 100) {
         results.set(url, body);
         setCachedUrlContent(url, body.content);
@@ -2088,11 +2106,13 @@ export const webSearchTool = {
         // G-1c follow-up #1: don't queue SWR if signal already aborted —
         // belt-and-braces with the abort gate above (covers the case where
         // the signal flips during getStaleCachedSearch).
-        const refreshKey = buildCacheKey(q, intent);
+        const capturedHome = resolveCacheHome();
+        const refreshKey = refreshId(capturedHome, buildCacheKey(q, intent));
         if (signal?.aborted) {
           writeWebSearchDebugLine(`[cache] span=${spanId} hit=stale refresh=skipped-aborted`);
         } else if (!_backgroundRefreshInFlight.has(refreshKey)) {
-          _backgroundRefreshInFlight.add(refreshKey);
+          const flight = { home: capturedHome, intent, createdAt: stale.createdAt, controller: new AbortController() };
+          _backgroundRefreshInFlight.set(refreshKey, flight);
           // Stage 2c B 留账 闭环 (2026-05-18): pass the DI seams through
           // so the background refresh path is testable (real stale-SWR
           // test in webSearchTool.swrAbort.test.js needs to assert the
@@ -2112,12 +2132,13 @@ export const webSearchTool = {
           // some future feature flips MELO_HOME between schedule and
           // execution.  Production single-home callers: capturedHome ===
           // current getMeloHome(), so behavior is identical to pre-fix.
-          const capturedHome = getMeloHome();
           queueMicrotask(() => {
             _homeCaptureContext.run(capturedHome, () => {
-              _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps)
+              _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps, flight.controller.signal)
                 .catch(err => debugWarn('web_search', `SWR refresh failed for "${q}":`, err?.message || err))
-                .finally(() => _backgroundRefreshInFlight.delete(refreshKey));
+                .finally(() => {
+                  if (_backgroundRefreshInFlight.get(refreshKey) === flight) _backgroundRefreshInFlight.delete(refreshKey);
+                });
             });
           });
         } else {
@@ -2557,7 +2578,7 @@ export const webSearchTool = {
 // only here because stale was served) and without awaiters outside the
 // cache write.  If we throw, the stale row still stands — safe fallback.
 
-async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps = {}) {
+async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps, signal) {
   // Stage 2c B 留账 闭环 (2026-05-18): thread the parent run()'s DI seams
   // into the background refresh too.  Pre-fix the refresh used module-
   // default impls (real Jina / DDG / Playwright net), so its end-to-end
@@ -2570,10 +2591,10 @@ async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedD
     _searchViaPlaywright, _searchViaDdg, _isPlaywrightCliAvailable,
     _fetchViaJina, _fetchViaPlaywrightCli, _fetchViaCdpChrome,
   } = refreshDeps;
-  const serp = await raceSerpProviders(q, limit, null, {
+  const serp = await raceSerpProviders(q, limit, signal, {
     _searchViaPlaywright, _searchViaDdg, _isPlaywrightCliAvailable,
   });
-  if (!serp.results.length) return;
+  if (signal.aborted || !serp.results.length) return;
   const smartUrls = selectContentUrls(serp.results, q, {
     timeSensitive: intent.timeSensitive,
     allowBlockedDomains,
@@ -2585,10 +2606,11 @@ async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedD
   // refreshed.  fallbackTier is dropped here: the SWR write goes through
   // setCachedSearch which doesn't surface trail info to the user, and
   // adding it would require widening the cache schema.
-  const cfResult = await fetchResultContents(smartUrls, null, {
+  const cfResult = await fetchResultContents(smartUrls, signal, {
     _fetchViaPlaywrightCli, _isPlaywrightCliAvailable,
     _fetchViaJina, _fetchViaCdpChrome,
   }).catch(() => ({ items: [], fallbackTier: null }));
+  if (signal.aborted) return;
   const contentItems = cfResult.items;
   const contentMap = new Map(
     contentItems.map(c => [c.url, c.content]).filter(([, v]) => v),
@@ -2600,7 +2622,7 @@ async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedD
   } catch {
     // rerank failure doesn't block the refresh.
   }
-  setCachedSearch(q, serp.provider, results, contentMap, intent);
+  setCachedSearch(q, serp.provider, results, contentMap, intent, signal);
 }
 
 // ─── Health-check surface for `melo doctor` ─────────────────────────────────
@@ -2645,8 +2667,8 @@ export async function getCacheStats() {
       'SELECT COUNT(*) AS c, MIN(created_at) AS oldest, MAX(created_at) AS newest FROM web_search_cache',
     ).get();
     const sFresh = db.prepare(
-      'SELECT COUNT(*) AS c FROM web_search_cache WHERE created_at > ?',
-    ).get(now - searchLimits().cacheTtlMs);
+      'SELECT COUNT(*) AS c FROM web_search_cache WHERE created_at > ' + QUERY_CUTOFF_SQL,
+    ).get(...queryCutoffs(now));
     searchStats = {
       rows: Number(sRow?.c || 0),
       freshRows: Number(sFresh?.c || 0),
@@ -2701,11 +2723,17 @@ export function clearCache(scope = 'all') {
       const r = db.prepare('DELETE FROM url_content_cache').run();
       deleted += Number(r.changes || 0);
     }
+    const now = Date.now();
     if (scope === 'stale') {
-      const now = Date.now();
-      const r1 = db.prepare('DELETE FROM web_search_cache WHERE created_at <= ?').run(now - searchLimits().cacheTtlMs);
+      const r1 = db.prepare('DELETE FROM web_search_cache WHERE created_at <= ' + QUERY_CUTOFF_SQL)
+        .run(...queryCutoffs(now));
       const r2 = db.prepare('DELETE FROM url_content_cache WHERE fetched_at <= ?').run(now - searchLimits().urlCacheTtlMs);
       deleted = Number(r1.changes || 0) + Number(r2.changes || 0);
+    }
+    const home = resolveCacheHome();
+    // Each refresh can write both query and URL rows.
+    for (const [id, flight] of _backgroundRefreshInFlight) {
+      if (flight.home === home && (scope !== 'stale' || flight.createdAt <= now - ttlForIntent(flight.intent))) retireRefresh(id);
     }
     return { ok: true, deleted, scope };
   } catch (error) {

@@ -6,6 +6,7 @@ import { planRequest } from './search.js';
 import { toolEffect } from './toolEffects.js';
 import { startGoal, goalSnapshot, CHECK_WITHOUT_VERDICT } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
+import { supportsRequirement } from './evidence.js';
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -30,6 +31,26 @@ function relevant(source, goal) {
   return keys.length > 0 && matched.length / keys.length >= 0.5;
 }
 
+// One receipt policy for normal and budget-limited reviews. A checked
+// explanation can be complete without a tool. A single successful step
+// cannot outweigh a remaining gap or a missing external receipt.
+function checkedRequirements(task, rows) {
+  const requirements = task?.requirements || [];
+  const evidenceIds = [...new Set(requirements.flatMap(row => row.evidenceIds || []))];
+  if (task?.decision !== 'complete' || !requirements.length) return { supported: false, evidenceIds };
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const external = row => !['response', 'context', 'constraint'].includes(row.kind);
+  const conversational = ['answer', 'feedback', 'clarification'].includes(task.turnKind);
+  const supported = (conversational || requirements.some(external)) && requirements.every(row => {
+    if (row.status !== 'met') return false;
+    const ids = row.evidenceIds || [];
+    if (!external(row)) return ids.every(id => byId.has(id));
+    return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact')) &&
+      (row.kind !== 'external_effect' || ids.some(id => supportsRequirement(byId.get(id), row.kind)));
+  });
+  return { supported, evidenceIds };
+}
+
 export function completionReceipt({ goal = '', kind = 'answer', reply = '', citations = [], observations = [], terminalReason = '', verifiedActions = [], task } = {}) {
   // The checked speech act outranks a lexical route hint in persisted records.
   if (['answer', 'feedback', 'clarification'].includes(task?.turnKind)) kind = 'answer';
@@ -41,27 +62,22 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
   const performed = rows.filter(row => row?.ok === true && row.executed === true);
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
-    const evidenceIds = [...new Set((task?.requirements || []).flatMap(row => row.evidenceIds || []))];
-    const supported = task?.decision === 'complete' && evidenceIds.length > 0 && evidenceIds.every(id => performed.some(row => row.id === id));
+    const { supported, evidenceIds } = checkedRequirements(task, rows);
     const selfContained = task?.decision === 'deliver' && !performed.length;
     return { ...base, outcome: task?.deliveryCheck === 'unverified' ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
-      goalState: supported ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
+      goalState: supported && task.deliveryCheck !== 'unverified' ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
   }
   if (terminalReason === 'CANCELLED') return { ...base, outcome: 'cancelled', reason: terminalReason };
   if (/BUDGET|DEADLINE|ROUND_LIMIT|TOKEN_LIMIT/u.test(terminalReason)) return { ...base, outcome: 'budget_exhausted', reason: terminalReason };
   if (terminalReason) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: terminalReason };
   if (!String(reply).trim()) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'NO_FINAL_ANSWER' };
   if (task?.decision && task.decision !== 'deliver') {
-    const evidenceIds = [...new Set((task.requirements || []).flatMap(row => row.evidenceIds || []))];
-    const conversational = ['answer', 'feedback', 'clarification'].includes(task.turnKind) && task.requirements?.length && task.requirements.every(row => row.status === 'met' && (row.evidenceIds?.length || ['response', 'context', 'constraint'].includes(row.kind)));
-    const external = row => !row.kind || ['external_fact', 'external_effect'].includes(row.kind);
-    const positive = task.requirements?.some(row => external(row) && row.evidenceIds?.length && row.evidenceIds.every(id => performed.some(observation => observation.id === id)));
-    const supported = task.decision === 'complete' && (positive || conversational) && (task.requirements || []).every(row => (row.evidenceIds || []).every(id => (external(row) ? performed : rows).some(observation => observation.id === id)));
+    const { supported, evidenceIds } = checkedRequirements(task, rows);
     // The answer was delivered and its check gave no verdict (the request failed, the verdict could not be
     // read, the content was too long to check). That is "unverified", the outcome a limit delivery already
     // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
     const unchecked = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
-    return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : unchecked ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
+    return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : unchecked ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.decision === 'complete' ? 'GOAL_COVERAGE_MISSING' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
   }
   if (task?.decision === 'deliver' && kind === 'research' && !performed.length) return { ...base, outcome: 'completed', goalState: 'unverified', reason: 'ANSWERED_WITHOUT_SOURCES' };
   if (kind === 'answer') return { ...base, outcome: 'completed', goalState: 'not_applicable', reason: 'ANSWER_DELIVERED' };

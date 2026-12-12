@@ -5,22 +5,22 @@ import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
 import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
-import { toolEffect } from '../../shared/agent/toolEffects.js';
+import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
 
 /** Node Host for the same reducer packaged for Android / iOS. */
-export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, goal, tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
+export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, goal, messages = [], tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
   const initial = tracedStart({ runId, turnId, allowedTools, requiredTools, toolDependencies, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
   let state = initial.state;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
   observe(initial.events);
   const advance = event => {
-    if (state.status === 'running' && Number.isFinite(budget?.deadlineAt) && budget.deadlineAt > state.deadline && budget.deadlineAt > clock()) {
+    if (state.status === 'running' && !state.draining && Number.isFinite(budget?.deadlineAt) && budget.deadlineAt > state.deadline && budget.deadlineAt > clock()) {
       const extension = tracedAdvance(state, { type: 'extend-deadline', runId, turnId, deadline: Math.ceil(budget.deadlineAt) }, clock());
       state = extension.state; observe(extension.events);
     }
     const next = tracedAdvance(state, event, clock()); state = next.state; observe(next.events); };
   const observations = [];
-  let task = typeof goal === 'string' ? startGoal(goal, runId) : null;
+  let task = typeof goal === 'string' ? startGoal(goal, runId, messages) : null;
   let candidateReply = '';
   const declaration = name => tools.find(tool => tool.id === name || tool.functionName === name) || {};
   // The same refinement the host's effect ledger applies (turnEffects.js): a tool with an unknown effect
@@ -107,13 +107,15 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     },
     results(pairs) {
       for (const { call, result } of pairs) {
-        if (result?.ok === true && !['read', 'compute'].includes(effectOf(call))) writes += 1;
-        observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed: result?.ok === true && result?.meta?.executionStarted !== false,
+        const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
+        const executed = started && result?.ok === true && (state.draining || state.permitted).includes(call.id);
+        if (executed && !['read', 'compute'].includes(effectOf(call))) writes += 1;
+        observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
           output: result?.output, arguments: call.arguments, declaration: declaration(call.name), data: { url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
         if (state.status !== 'running') continue;
         const progressKey = createHash('sha256').update(JSON.stringify([call.name, toolCallFingerprint(call.name, call.arguments), result?.status, result?.output])).digest('hex');
-        advance({ type: 'result', runId, turnId, callId: call.id, ok: result?.ok === true, code: result?.code, error: result?.error, output: String(result?.output || '').slice(0, 500), progressKey });
+        advance({ type: 'result', runId, turnId, callId: call.id, ok: result?.ok === true, code: interruptionCode(result) || result?.code || result?.meta?.code, error: result?.error, ...(!started ? { executionStarted: false } : {}), output: String(result?.output || '').slice(0, 500), progressKey });
       }
       return state.status;
     },

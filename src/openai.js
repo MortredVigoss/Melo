@@ -1190,7 +1190,7 @@ async function createOpenAICompatibleReplyInternal(options) {
       },
     });
     const reportedModel = /^[a-z0-9._:/-]{1,150}$/i.test(metadata.reportedModel || '') ? metadata.reportedModel : '';
-    const usageEntry = usageReservation?.settle(metadata.usage);
+    const usageEntry = usageReservation?.settle(metadata.usage, 'completed', {}, metadata.usageIncomplete);
     const receipt = {
       ...(usageReservation ? { usageRequestId: usageReservation.id, connectionId: usageReservation.connectionId, usageBilling: { cost:usageEntry?.cost ?? null, currency:usageEntry?.currency || null } } : {}),
       requestedModel: options.model, reportedModel,
@@ -1207,7 +1207,7 @@ async function createOpenAICompatibleReplyInternal(options) {
     }
     return reply;
   } catch (error) {
-    usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed');
+    usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed', {}, metadata.usageIncomplete);
     if (options.providerProfile !== 'fast' && !isAbortError(error)) {
       await record('model', { ok: false, reason: 'provider-request-failed', provider: options.authMode || '' });
     }

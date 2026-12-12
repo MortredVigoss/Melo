@@ -51,6 +51,101 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     return JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'catalog price and region', kind: 'external_fact', status: 'met', evidenceIds }] });
   };
 
+  await t.test('a calendar lookup is only an intermediate fact when the user wanted the forecast', async () => {
+    const log = [];
+    const fixture = 'loop_event_lookup';
+    registerTool({ id:fixture, name:fixture, description:'Offline agenda and forecast records', effect:'read',
+      capability:null, requiresPermission:false, parametersSchema:{type:'object',properties:{record:{type:'string'}}},
+      run: async ({record}) => {
+        log.push(record);
+        return {ok:true,output:record === 'calendar' ? '演唱会 12 月 19 日 19:30，艺术中心。' : '艺术中心 12 月 19 日晚小雨，18°C。'};
+      } });
+    try {
+      const {result, requests} = await turn('concert-forecast', '我下周演唱会的时候天气怎么样？', 'legacy', (request, step) => {
+        if (checker(request)) {
+          const ready = log.includes('forecast');
+          return JSON.stringify({ decision:ready ? 'complete' : 'partial', turnKind:'task', reasonType:ready ? 'fulfilled' : 'lookup_missing',
+            requirements:[
+              {text:'演出时间和地点',kind:'external_fact',status:'met',evidenceIds:['agenda']},
+              {text:'演出时天气',kind:'external_fact',status:ready?'met':'missing',evidenceIds:ready?['weather']:[]},
+            ] });
+        }
+        if (step === 1) return text(fixture,{record:'calendar'},'agenda');
+        if (step === 2) return '演唱会 12 月 19 日在艺术中心。';
+        if (step === 3) return text(fixture,{record:'forecast'},'weather');
+        return '12 月 19 日晚艺术中心有小雨，18°C。';
+      });
+      assert.deepEqual(log,['calendar','forecast']);
+      assert.equal(requests.filter(row=>row.check).length,2);
+      assert.match(result.normalizedReply.content,/18°C/u);
+      assert.equal(result.normalizedReply.completion.outcome,'completed');
+    } finally { unregisterTool(fixture); }
+  });
+
+  await t.test('amendments narrow the actual execution context and the next prompt together', async () => {
+    const { currentRequestContext } = await import('../../runtime/requestScope.js');
+    const seen = [];
+    const { requests } = await turn('disable-midway','Read the local fixture catalog and check the web.', 'legacy', (request,step,chat) => {
+      if (checker(request)) return verifiedRead(request);
+      if (step === 1) { addSupplement(chat.id, '不要联网。'); return text(tool,{page:1},'old'); }
+      if (step === 2) { addSupplement(chat.id, '价格用澳元。'); return 'obsolete'; }
+      if (step === 3) return text(tool,{page:2},'local');
+      return 'Model A costs 100 AUD.';
+    },{onRead:(args,chat)=>{
+      const policy=currentRequestContext().requestToolPolicy;
+      seen.push([args.page,policy.fetchForbidden,policy.searchForbidden]);
+      addSupplement(chat.id,'不要再使用任何工具。');
+    }});
+    assert.deepEqual(seen,[[2,true,true]]);
+    const prompts=requests.filter(row=>row.purpose==='loop').map(row=>[row.system, row.first].join('\n'));
+    assert.equal(prompts.length,4);
+    assert.doesNotMatch(prompts[2],/## Search Routing/u);
+    assert.match(prompts[3],/explicitly prohibited tools/u);
+    assert.doesNotMatch(prompts[3],/Enabled capabilities:|Handle tasks directly with authorized tools|loop_fixture_read/u);
+  });
+
+  await t.test('an isolated inline translation needs one request, a factual explanation still gets checked', async () => {
+    for (const [id, goal, answer, expected] of [
+      ['phrase', '请把 Good morning 翻译成中文。', '早上好。', ['loop']],
+      ['explain', '用一句话解释递归。', '递归指函数直接或间接地调用自身。', ['loop', 'goal-check']],
+    ]) {
+      const { result, requests } = await turn(id, goal, 'legacy', request => checker(request) ? selfContained : answer);
+      assert.deepEqual(requests.map(row => row.purpose), expected);
+      assert.equal(result.normalizedReply.content, answer);
+    }
+  });
+
+  await t.test('long requests and replies reach the real graph checker with both tails intact', async () => {
+    const question = 'Summarize '.padEnd(12000, 'x') + 'Q';
+    const answer = 'Summary '.padEnd(24000, 'y') + 'A';
+    const { result, requests } = await turn('long-full-check', question, 'legacy', request => checker(request) ? selfContained : answer);
+    assert.deepEqual(requests.map(row => row.purpose), ['loop', 'goal-check']);
+    const review = JSON.parse(requests[1].first);
+    assert.equal(review.goal, question);
+    assert.equal(review.candidate, answer);
+    assert.equal(result.normalizedReply.content, answer);
+  });
+
+  await t.test('a work admission refusal spends only the delivery reserve, not another work request',async()=>{
+    const {currentRequestContext}=await import('../../runtime/requestScope.js');
+    for (const left of [0,1]) {
+      const {result,requests,events}=await turn('local-reserve-'+left,'Read the local fixture catalog and tell me the price.','legacy',(request,step)=>{
+        if (request.purpose==='limit-delivery') return 'Model A costs 100 AUD.';
+        if (request.purpose==='limit-check') return verifiedRead(request);
+        if (step===1) return text(tool,{page:1},'one-read');
+        throw new Error('unexpected additional work request');
+      },{onRead:()=>{
+        const budget=currentRequestContext().budget;
+        budget.used.inputTokens=budget.maxInputTokens-budget.delivery.inputTokens-left;
+      }});
+      assert.equal(reads,1);
+      assert.deepEqual(requests.map(row=>row.purpose),['loop','limit-delivery','limit-check']);
+      assert.ok(events.some(e=>e.id==='budget:exhausted'));
+      assert.ok(!events.some(e=>e.id==='budget:api'));
+      assert.match(result.normalizedReply.content,/100 AUD/);
+    }
+  });
+
   await t.test('API quota stops further paid checking while retaining delivered tool receipts',async()=>{
     const {result,requests}=await turn('api-budget','Read the local fixture catalog and tell me the price.','native',(request,step)=>{
       if(step===1)return native([[tool,{page:1}]]);
@@ -60,6 +155,15 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     assert.match(result.normalizedReply.content,/budget reached/);
     assert.notEqual(result.normalizedReply.completion?.status,'completed');
     assert.ok(result.normalizedReply.toolResults?.length || result.toolResults?.length,'tool receipts remain available');
+  });
+
+  await t.test('unverifiable account usage cannot spend the delivery reserve', async () => {
+    const { result, requests } = await turn('api-budget-unknown', 'Read the local fixture catalog.', 'legacy', () => {
+      throw Object.assign(new Error('Connection budget unknown.'), { code: 'BUDGET_UNKNOWN' });
+    });
+    assert.deepEqual(requests.map(row => row.purpose), ['loop']);
+    assert.match(result.normalizedReply.content, /budget unknown/);
+    assert.notEqual(result.normalizedReply.completion?.outcome, 'completed');
   });
 
   await t.test('API quota reached during verification withholds the pending claim and makes no paid fallback request', async () => {

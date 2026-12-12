@@ -435,3 +435,55 @@ test('the delivery check is announced before its request is sent and is closed w
   assert.match(log.at(-1), /^stage:failed:GOAL_CHECK_/, 'no check stage is left running');
   assert.equal(log.filter(entry => entry.startsWith('stage:running')).length, 1);
 });
+
+async function preparedTurn(question, { history = [], skills = [], connectors = [] } = {}) {
+  const input = fixture(question);
+  input.chat.messages.unshift(...history.map(([role, content], i) => ({ role, content, id: 'past-' + i })));
+  let prompt;
+  const result = await runChatAgentExecutionGraph({ ...input, skills, connectors, _dependencies: {
+    getEmbedding: async () => null,
+    createReply: async request => {
+      if (request.systemPrompt.includes('task completion checker')) return checkedAnswer(question);
+      prompt ??= fullPromptText(request);
+      return 'Done.';
+    },
+  } });
+  return { prompt, result };
+}
+
+test('a blanket tool prohibition, including a retry, removes conflicting approval and connector advertisements', async () => {
+  const connectors = [{ id: 'alpha', type: 'external-mcp', name: 'Alpha', enabled: true, prompt: 'ALPHA_PROMPT', manifest: { tools: [{ name: 'alpha_call' }] } }];
+  for (const [text, history] of [['Do not use tools. Only say OK.', []], ['retry', [['user', 'Do not use tools. Only say OK.'], ['assistant', 'OK']]]]) {
+    const { result, prompt } = await preparedTurn(text, { history, connectors });
+    assert.equal(result.toolContextPolicy.mode, 'none', text);
+    assert.deepEqual(result.visibleToolIds, []);
+    assert.match(prompt, /explicitly prohibited tools/);
+    assert.doesNotMatch(prompt, /Curated local commands are available|External connector tools are available|ALPHA_PROMPT/);
+  }
+});
+
+test('prompt skills only activate on the current user instruction, not fallback, quoted data or the previous topic', async () => {
+  const deploy = { id: 'publish-helper', name: 'Publisher', type: 'prompt', enabled: true, triggers: ['deploy'], systemPrompt: 'DEPLOY_INSTRUCTIONS' };
+  const skills = [deploy, { ...deploy, id: 'audit-helper', name: 'Auditor', triggers: ['audit'], systemPrompt: 'AUDIT_INSTRUCTIONS' }];
+  const history = [['user', 'Please deploy my package.'], ['assistant', 'I will also audit it.']];
+  for (const text of ['Calculate 17 times 19.', 'Translate "deploy" into Chinese.', 'Do not deploy. Just explain.']) {
+    const { prompt } = await preparedTurn(text, { history, skills });
+    assert.doesNotMatch(prompt, /DEPLOY_INSTRUCTIONS|AUDIT_INSTRUCTIONS/, text);
+  }
+  for (const text of ['Please deploy the package.', 'retry']) {
+    const { prompt } = await preparedTurn(text, { history, skills });
+    assert.match(prompt, /DEPLOY_INSTRUCTIONS/, text);
+    assert.doesNotMatch(prompt, /AUDIT_INSTRUCTIONS/, text);
+  }
+});
+
+test('an explicitly named authorized executable skill survives catalog crowding and stays a tool', async () => {
+  const skills = Array.from({ length: 18 }, (_, i) => ({
+    id: 'basic-' + i, name: 'Basic ' + i, type: 'executable', enabled: true, source: 'melo-bundle',
+  }));
+  skills.push({ id: 'publish-helper', name: 'Publisher', type: 'executable', enabled: true,
+    triggers: ['deploy'], systemPrompt: 'PRIVATE_EXECUTABLE_BODY' });
+  const { result, prompt } = await preparedTurn('Use publish-helper for this package.', { skills });
+  assert.ok(result.visibleToolIds.includes('skill:publish-helper'));
+  assert.doesNotMatch(prompt, /PRIVATE_EXECUTABLE_BODY/);
+});

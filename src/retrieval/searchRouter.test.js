@@ -122,3 +122,16 @@ test('web_screenshot is withheld only on a turn where the person turned networki
   assert.equal(requestAllowsTool(shot, getRequestNetworkPolicy('不要联网，2+2 等于几')), false);
   assert.equal(requestAllowsTool({ id: 'calculator' }, getRequestNetworkPolicy('不要联网，2+2 等于几')), true);
 });
+
+test('hosted and HTTP search use the current instruction, while still enforcing the turn restrictions', () => {
+  const text = '示例 “https://example.org”。现在请搜索最新天气。';
+  assert.equal(shouldUseNativeWebSearch(text),true);
+  for (const search of ['hosted','http']) {
+    const result = productSearchPlan(text,{search});
+    assert.equal(result.route, search === 'hosted' ? 'codex-native' : 'melo-web');
+    assert.deepEqual(result.urls,[]);
+    const offline = productSearchPlan('请查天气，do not go online',{search});
+    assert.deepEqual(offline.sharedPlan.availableTools,[]);
+    assert.equal(offline.nativeWebSearchEnabled,false);
+  }
+});

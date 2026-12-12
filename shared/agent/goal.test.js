@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startGoal, goalCandidate, goalReviewRequest, reviewGoal, goalSnapshot, amendGoal } from './goal.js';
+import { startGoal, goalCandidate, goalReviewRequest, reviewGoal, goalSnapshot, amendGoal, goalOperation, goalReply } from './goal.js';
 import { completionObservation, completionResult, teamCompletion } from './completion.js';
 import { createCoreTurn } from '../../src/runtime/sharedAgentCore.js';
 
@@ -200,4 +200,116 @@ test('a one-word confirmation after a question is checked; the same word as a fi
   assert.equal(phase([]), 'finished');
   const greeting = goalCandidate(startGoal('你好'), { reply: '你好！', observations: [], tools: ['reminders_create'], roundsLeft: 4, context: { messages: [{ role: 'user', content: '你好' }] } });
   assert.deepEqual([greeting.phase, greeting.decision], ['finished', 'deliver']);
+});
+
+test('only unambiguous inline translation without evidence, history, risk or amendments can skip the check', () => {
+  const primary = '请把 Good morning 翻译成中文。';
+  const check = (question = primary, reply = '早上好。', extra = {}, change = state => state) => {
+    const messages = [{ role: 'user', content: question }];
+    return goalCandidate(change(startGoal(question, '', messages)), {
+      reply, context: { messages }, tools: ['file_read', 'file_write', 'web_search'], ...extra,
+    });
+  };
+  for (const state of [check(), check('将 “Autumn leaves” 译成中文', '秋叶。'), check('Translate “小船” into English.', 'Small boat.')]) {
+    assert.equal(state.decision, 'deliver');
+    assert.equal(state.reason, 'SELF_CONTAINED_ANSWER');
+  }
+  for (const state of [
+    check('翻译工作区的readme.md并保存译文'),
+    check('请把 Good morning 翻译成中文并发给同事。'),
+    check('Translate the file README.md in this project.'),
+    check('请把 “investment” 翻译成中文。', '投资。'),
+    check('请把 the file 翻译成中文。', '文件。'),
+    check('用一句话解释什么是递归。'),
+    check(primary, '早上好。我还发了邮件。'),
+    check(primary, '早上好。', { research: true }),
+    check(primary, '早上好。', { uncertainClaim: 'greeting' }),
+    check(primary, '早上好。', { observations: [{ type: 'tool', ok: false }] }),
+    check(primary, '早上好。', { context: { messages: [{ role: 'user', content: primary, attachments: [{}] }] } }),
+    check(primary, '早上好。', { context: { messages: [{ role: 'assistant', content: 'Ready' }, { role: 'user', content: primary }] } }),
+    check(primary, '早上好。', {}, state => amendGoal(state, '再保存到文件中。')),
+  ]) assert.equal(state.phase, 'checking', state.original);
+});
+
+test('a full host message lets the checker inspect both tails across the detached size limits', () => {
+  const question = 'x'.repeat(12000) + '尾', answer = 'y'.repeat(24000) + '终';
+  const messages = [{ role: 'user', content: question }];
+  const state = goalOperation({ action: 'start', goal: question, messages });
+  const checking = goalOperation({ action: 'candidate', state, candidate: { reply: answer, tools: ['file_read'], context: { messages } } });
+  assert.equal(checking.phase, 'checking');
+  const request = JSON.parse(goalReviewRequest(checking).messages[0].content);
+  assert.equal(request.goal, question);
+  assert.equal(request.candidate, answer);
+  assert.equal(reviewGoal(checking, 'bad JSON').decision, 'partial');
+  const accepted = reviewGoal(checking, report('complete', [], { reasonType: 'self_contained' }));
+  assert.equal(accepted.decision, 'deliver');
+  assert.equal(goalReply(accepted, answer), answer);
+});
+
+test('a truncated original or answer cannot be certified by a later check', () => {
+  const excess = 'x'.repeat(96001);
+  for (const [question, answer] of [[excess, 'unseen-tail'], ['概括这段话', excess]]) {
+    const messages = [{ role: 'user', content: question }];
+    const state = goalCandidate(startGoal(question, '', messages), { reply: answer, tools: ['file_read'], context: { messages } });
+    assert.equal(state.reason, 'GOAL_CHECK_TRUNCATED');
+    assert.equal(reviewGoal(state, report('complete', [], { reasonType: 'self_contained' })).decision, 'partial');
+    assert.match(goalReply(state, answer, 'zh'), /拆成/);
+    assert.doesNotMatch(goalReply(state, answer, 'en'), /unseen-tail|xxxx/);
+  }
+});
+
+test('a public lookup gap continues from a completed prerequisite even when the checker omits nextStep', () => {
+  const question = '我下周演唱会的时候天气怎么样？';
+  const first = candidate(startGoal(question));
+  const found = { text: '演出日期', kind: 'external_fact', status: 'met', evidenceIds: ['calendar'] };
+  const gap = { text: '演出当天天气', kind: 'external_fact', status: 'missing', evidenceIds: [] };
+  const prerequisiteOnly = JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'lookup_missing', requirements: [found] });
+  assert.equal(reviewGoal(first, prerequisiteOnly, calendar).decision, 'continue');
+  for (const decision of ['partial', 'complete']) {
+    const conflicting = JSON.stringify({ decision, turnKind: 'task', reasonType: 'fulfilled', requirements: [found, gap] });
+    assert.equal(reviewGoal(first, conflicting, calendar).decision, 'continue');
+    const unavailable = JSON.stringify({ decision: 'partial', turnKind: 'task', reasonType: 'unavailable', requirements: [found, gap] });
+    assert.equal(reviewGoal(first, unavailable, calendar).decision, 'partial');
+  }
+  for (const decision of ['partial', 'needs_user', 'continue', 'complete']) {
+    const verdict = JSON.stringify({ decision, turnKind: 'task', reasonType: 'lookup_missing', nextStep: '', requirements: [found, gap] });
+    const next = reviewGoal(first, verdict, calendar);
+    assert.equal(next.decision, 'continue', decision);
+    assert.equal(next.corrections, 1);
+    assert.match(next.feedback, /演出当天天气/);
+    assert.equal(reviewGoal({ ...first, corrections: 2 }, verdict, calendar).reason, 'GOAL_CORRECTION_LIMIT');
+    assert.equal(reviewGoal({ ...first, availableTools: [] }, verdict, calendar).reason, 'GOAL_NO_NEXT_STEP');
+    assert.equal(goalCandidate(next, { reply: '完成了。', tools: [] }).phase, 'checking', 'a correction cannot opt out of review');
+    const observations = [...calendar, ...weather];
+    const corrected = goalCandidate(next, { reply: '当天约 18 度，降雨概率 20%。', tools: ['open_url'], research: true, observations });
+    assert.equal(corrected.decision, null);
+    const payload = JSON.parse(goalReviewRequest(corrected, observations).messages[0].content);
+    assert.deepEqual(payload.requirements, [], 'the old missing flag must not become a requirement for a new draft');
+    const checked = reviewGoal(corrected, JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'fulfilled',
+      requirements: [found, { ...gap, status: 'met', evidenceIds: ['weather:source:0'] }] }), observations);
+    assert.equal(checked.decision, 'complete');
+    assert.equal(goalReply(checked, corrected.candidate), corrected.candidate);
+  }
+});
+
+test('a prerequisite read, a search snippet and a response label cannot manufacture final evidence', () => {
+  const review = (rows, kind, id, extra = {}) => reviewGoal(candidate(startGoal(goal), rows),
+    JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'fulfilled',
+      requirements: [{ text: '交付', kind, status: 'met', evidenceIds: id ? [id] : [] }], ...extra }), rows);
+  assert.equal(review(calendar, 'external_effect', 'calendar').reason, 'GOAL_EVIDENCE_INVALID');
+  for (const reading of ['snippet', 'unread', 'metadata']) {
+    const rows = [{ ...weather.at(-1), reading }];
+    assert.equal(review(rows, 'external_fact', rows[0].id).reason, 'GOAL_EVIDENCE_INVALID');
+  }
+  assert.equal(review(calendar, 'response', '', { turnKind: 'answer', reasonType: 'self_contained' }).reason, 'GOAL_COVERAGE_MISSING');
+  const written = completionObservation({ id: 'write', name: 'file_write', ok: true, executed: true, output: 'Saved the report.' });
+  assert.equal(review(written, 'external_effect', 'write').decision, 'complete');
+});
+
+test('a translation echo cannot use the fast path merely because it looks like a short phrase', () => {
+  for (const [question, reply] of [['将 “Autumn leaves” 译成中文', 'Autumn Leaves.'], ['Translate “小船” into English.', '小船。'],
+    ['请把 Good morning 翻译成中文。', 'GOOD MORNING!']]) {
+    const state = goalCandidate(startGoal(question), { reply, tools: ['file_read'], context: { messages: [{ role: 'user', content: question }] } });
+    assert.equal(state.phase, 'checking');
+  }
 });

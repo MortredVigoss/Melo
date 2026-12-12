@@ -81,3 +81,116 @@ test('legacy inline messages migrate with an intact original backup before publi
   invalidateThreadCheckpointCache(null, { threadsDir: join(home, 'desktop/threads') });
   assert.equal((await loadState({ home })).chats[0].messages[0].id, 'legacy-message');
 });
+
+test('missing, malformed or detached manifests never authorize checkpoint cleanup', async t => {
+  for (const fault of ['missing', 'no chat array', 'empty replacement', 'missing reference', 'detached reference', 'wrong digest']) {
+    const ctx = await fixture(t);
+    const raw = await readFile(ctx.stateFilePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const names = await readdir(ctx.threadsDir);
+    const cp = join(ctx.threadsDir, names[0]);
+    const original = await readFile(cp);
+    if (fault === 'missing') await rm(ctx.stateFilePath);
+    else {
+      if (fault === 'no chat array') delete parsed.chats;
+      if (fault === 'empty replacement') parsed.chats = [];
+      if (fault === 'missing reference') delete parsed.chats[0].checkpointId;
+      if (fault === 'detached reference') parsed.chats[0].checkpointId = null;
+      if (fault === 'wrong digest') parsed._chatIndexHash = '0'.repeat(64);
+      await atomicWriteJson(ctx.stateFilePath, parsed);
+    }
+    let mutations = 0;
+    await assert.rejects(updateStateAtomically(() => { mutations++; }, {home:ctx.home}), {code:'STATE_MANIFEST_INVALID'}, fault);
+    assert.equal(mutations, 0);
+    assert.deepEqual(await readdir(ctx.threadsDir), names);
+    assert.deepEqual(await readFile(cp), original);
+    if (fault === 'missing') await assert.rejects(stat(ctx.stateFilePath), {code:'ENOENT'});
+  }
+});
+
+test('checkpoint version, identity, body and hash must match before hydration or a warm write', async t => {
+  for (const fault of ['messages', 'identity', 'version', 'edited', 'warm edit']) {
+    const ctx = await fixture(t);
+    const raw = await readFile(ctx.stateFilePath);
+    const cp = join(ctx.threadsDir, (await readdir(ctx.threadsDir))[0]);
+    const data = JSON.parse(await readFile(cp));
+    if (fault === 'messages') delete data.messages;
+    if (fault === 'identity') data.threadId = 'other';
+    if (fault === 'version') data.version++;
+    if (fault.includes('edit')) data.messages[0].content = 'same length?';
+    await atomicWriteJson(cp, data);
+    if (fault !== 'warm edit') invalidateThreadCheckpointCache(null,{threadsDir:ctx.threadsDir});
+    await assert.rejects(updateStateAtomically(state => { state.settings.changed = true; }, {home:ctx.home}), {code:'STATE_CHECKPOINT_INVALID'}, fault);
+    assert.deepEqual(await readFile(ctx.stateFilePath), raw);
+    assert.deepEqual(JSON.parse(await readFile(cp)), data);
+  }
+});
+
+test('one validated predecessor survives corruption, repair and two cold reads; explicit deletion retires it', async t => {
+  const ctx = await fixture(t);
+  const { home, stateFilePath, threadsDir } = ctx;
+  const previousPath = join(home,'desktop/backups/previous-state.json');
+  await updateStateAtomically(state => {
+    state.chats[0].messages[0].attachments = [{id:'img',kind:'image',url:'/api/media/attachments/img.png',storage:'file',mimeType:'image/png'}];
+  }, {home});
+  const old = JSON.parse(await readFile(stateFilePath));
+  await updateStateAtomically(state => {state.chats[0].messages.push({id:'next',role:'assistant',content:'second'});}, {home});
+  assert.deepEqual(JSON.parse(await readFile(previousPath)),old);
+  const predecessor = join(threadsDir, old.chats[0].checkpointId+'.json');
+  const previousBytes = await readFile(predecessor);
+  await rm(stateFilePath);
+  await assert.rejects(updateStateAtomically(()=>{}, {home}),{code:'STATE_MANIFEST_INVALID'});
+  assert.deepEqual(await readFile(predecessor),previousBytes);
+  // Recovery is an explicit operation outside the normal launch/commit path.
+  await atomicWriteJson(stateFilePath,JSON.parse(await readFile(previousPath)));
+  for (let i=0;i<2;i++) {
+    invalidateThreadCheckpointCache(null,{threadsDir});
+    const state = await loadState({home});
+    assert.equal(state.chats[0].messages.length,1);
+    assert.equal(state.chats[0].messages[0].content,'Committed message');
+    assert.equal(state.chats[0].messages[0].attachments[0].id,'img');
+  }
+  await updateStateAtomically(state => {state.chats=[];}, {home});
+  assert.deepEqual(await readdir(threadsDir),[]);
+  await assert.rejects(stat(previousPath),{code:'ENOENT'});
+  invalidateThreadCheckpointCache(null,{threadsDir});
+  assert.equal((await loadState({home})).chats.length,0);
+});
+
+test('legacy or invalid manifest replacements cannot claim unrelated existing history',async t=>{
+  const ctx=await fixture(t);
+  const files=await readdir(ctx.threadsDir);
+  const path=join(ctx.threadsDir,files[0]);
+  const original=await readFile(path);
+  for (const replacement of [
+    {chats:[]},{_storageFormat:1,chats:[]},{_storageFormat:1,chats:[{id:'other',messages:[]}]},
+    {chats:[{id:'kept',messages:[{id:'another',content:'other'}]}]},
+    {chats:[{id:files[0].slice(0,-5)}]}, {_storageFormat:null,chats:[]},
+    {_storageFormat:-1,chats:[]},{_storageFormat:0,chats:[]},{_storageFormat:true,chats:[]},
+    {_storageFormat:'3',chats:[]},{_storageFormat:3,_revision:-1,chats:[]},
+    {chats:null},{chats:[null]},{chats:[{id:'a',messages:{}}]},{chats:[{id:'a'},{id:'a'}]},
+  ]) {
+    await atomicWriteJson(ctx.stateFilePath,replacement);
+    let mutations=0;
+    await assert.rejects(updateStateAtomically(s=>{mutations++;s.settings.edited=true;},{home:ctx.home}),{code:'STATE_MANIFEST_INVALID'});
+    assert.equal(mutations,0);
+    assert.deepEqual(await readFile(path),original);
+    assert.deepEqual(JSON.parse(await readFile(ctx.stateFilePath)),replacement);
+  }
+});
+
+test('v1 sidecar migration only accepts files belonging to the same conversation',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'melo-v1-sidecar-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const threadsDir=join(home,'desktop/threads'),path=join(threadsDir,'legacy.json');
+  await atomicWriteJson(join(home,'desktop/state.json'),{_storageFormat:1,chats:[{id:'legacy',messages:[]}]});
+  await atomicWriteJson(path,{threadId:'legacy',messages:[{id:'message',role:'user',content:'original'}]});
+  const orphan=join(threadsDir,'orphan.json');
+  await atomicWriteJson(orphan,{threadId:'orphan',messages:[{id:'other',role:'user',content:'recoverable'}]});
+  await assert.rejects(updateStateAtomically(()=>{},{home}),{code:'STATE_MANIFEST_INVALID'});
+  assert.equal(JSON.parse(await readFile(orphan)).messages[0].content,'recoverable');
+  await rm(orphan);
+  await updateStateAtomically(()=>{},{home});
+  invalidateThreadCheckpointCache(null,{threadsDir});
+  assert.equal((await loadState({home})).chats[0].messages[0].content,'original');
+});

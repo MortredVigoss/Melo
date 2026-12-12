@@ -208,3 +208,76 @@ test('a retired built-in lane cannot join a team, even when an old plan lists it
  await assert.rejects(runAgentTeam({plan:{members:['research','scout']},task:'t',lead:old,config:{},run}),/research/);
  assert.equal(started,0);
 });
+
+test('team summary reserves the remaining plan allowance and reconciles input and output', async () => {
+  const {currentRequestContext} = await import('../runtime/requestScope.js');
+  const {recordUsage, chargedInputTokens} = await import('../runtime/runBudget.js');
+  for (const [before,input,output,expectedCalls,over,cached=0] of [
+    [29999,500,100,0,false], [30000,500,100,0,true], [10000,500,100,1,false],
+    [20000,9990,120,1,true], [20000,9990,120,1,true,9000],
+  ]) {
+    let pool, calls=0;
+    const result=await runAgentTeam({plan:{members:['scout'],maxTokens:30000},task:'compare',lead,config:{model:'fixture'},
+      run:async({onProviderResponse})=>{
+        const budget=currentRequestContext().budget;
+        pool=budget.parent;
+        recordUsage(budget,{providerCalls:1,inputTokens:before-1000,outputTokens:1000});
+        onProviderResponse({requestedModel:'fixture',usage:{input:before-1000,output:1000,cached:0,cacheWrite:0}});
+        return {ok:true,output:'member finding'};
+      },
+      replyFn:async options=>{
+        calls++;
+        options.onProviderResponse({requestedModel:'fixture',usage:{input,output,cached,cacheWrite:0}});
+        return 'Lead summary';
+      }});
+    assert.equal(calls,expectedCalls);
+    assert.equal(result.usage.input+result.usage.output,before+calls*(input+output));
+    const charged = chargedInputTokens({usage:{input,cached}});
+    assert.equal(pool.used.inputTokens+pool.used.outputTokens,before+calls*(charged+output));
+    assert.equal(pool.pendingInput||0,0);
+    assert.equal(pool.pendingOutput||0,0);
+    assert.equal(result.budgetExceeded,over);
+    assert.equal(result.ok,!over);
+    if (!calls||over) assert.match(result.summary,/member finding/);
+  }
+});
+
+test('review cannot accept unfinished work based on a contradictory approval', async () => {
+  for (const unresolved of ['maker','critic']) {
+    const team=await runAgentTeam({plan:{members:['maker','critic'],mode:'review-loop',maxRounds:1},task:'fixture',config:{},
+      run:async({roleId})=>({ok:true,output:JSON.stringify({status:'completed',conclusion:'draft',review:roleId==='critic'?'approve':null,unfinished:roleId===unresolved?['Missing test']:[]})})});
+    assert.equal(team.accepted,false);
+    assert.equal(team.ok,false);
+    assert.match(team.summary,/Missing test/);
+  }
+});
+
+test('a repaired review round retires an old limit for continuation while preserving the history', async()=>{
+  let builds = 0;
+  const team = await runAgentTeam({plan:{members:['maker','critic'],mode:'review-loop',maxRounds:2},task:'fixture',config:{},recoverPartials:true,
+    run:async({roleId})=>{
+      if(roleId==='maker'&&++builds===1)return {ok:false,output:'partial',meta:{completion:{version:1,outcome:'partial',reason:'LIMIT_DELIVERED'}}};
+      return {ok:true,output:JSON.stringify({conclusion:'result',review:builds===2?'approve':'revise',unfinished:[]})};
+    }});
+  assert.equal(team.results.length,4);
+  assert.equal(team.accepted,true);
+  assert.equal(team.needsContinuation,false);
+});
+
+test('valid user-facing links survive summary fallback while a fenced JSON handoff does not',async()=>{
+  const run = async()=>({ok:true,output:handoffOutput('a finding')});
+  const summarize = text=>runAgentTeam({plan:{members:['scout']},task:'link please',lead,config:{},run,replyFn:async()=>text});
+  const markdown = '[Source](https://fixture.invalid) — dates and prices.';
+  assert.equal((await summarize(markdown)).summary,markdown);
+  const fenced = String.fromCharCode(96).repeat(3);
+  assert.match((await summarize(fenced+'json\n{"conclusion":"raw"}\n'+fenced)).summary,/a finding/);
+});
+
+test('malformed team membership or stale self-assignment cannot trigger member work', async () => {
+  assert.throws(()=>validateTeamPlan({members:'abc'}));
+  let runs=0;
+  await assert.rejects(runAgentTeam({plan:{members:['main']},task:'fixture',config:{},
+    lead:{...lead,collaboration:{...lead.collaboration,delegateTargets:['main']}},
+    run:async()=>{runs++;return {ok:true,output:'done'};},replyFn:async()=>''}),{code:'DELEGATION_DENIED'});
+  assert.equal(runs,0);
+});

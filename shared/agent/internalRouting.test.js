@@ -216,3 +216,78 @@ test('task and context lengths, languages and risky topics never strip lead tool
     assert.deepEqual(c.definition.parameters.required,['role','task','scope','benefit']);
   }
 });
+
+test('continuations keep significant input differences, and a recorded review gap wins over the dispatcher wording', () => {
+  const follow = (task, next, options = {}) => {
+    const args = {role:'research', task, scope:'goal', benefit};
+    const first = startInternalJob({catalog, goal, callId:'root', args});
+    return startInternalJob({catalog, goal, callId:'next', assignments:[{...first, submitted:!!options.review}],
+      args:{...args, resume:'root', task:next}, ...options});
+  };
+  for (const [a,b] of [['Check 1.25', 'Check 12.5'], ['Look up A-B','Look up AB'],
+    ['Open /a/b', 'Open /ab'], ['Read ID aBc', 'Read ID abc'], ['Look up AB C','Look up A BC']])
+    assert.equal(follow(a,b).task,b);
+  assert.match(follow('查温度','查温度。').error,/repeats/);
+  const review = {decision:'continue',requirements:[{kind:'external_fact',text:'Find a dated source',status:'missing'}]};
+  assert.equal(follow(goal,goal,{review}).task,'Find a dated source');
+  assert.ok(follow(goal,goal,{review:{decision:'continue',requirements:[]}}).error);
+});
+
+test('new continuation inputs survive a full earlier context without growing the limit', () => {
+  const args = {role:'research', task:goal, scope:'step', benefit, context:'a'.repeat(6000)};
+  const root = startInternalJob({catalog,goal,args,callId:'root'});
+  const update = 'Correction: use the dates from the user’s last message.';
+  const next = startInternalJob({catalog,goal,args:{...args,resume:'root',task:'Check the latest date',context:update},assignments:[root],callId:'new'});
+  assert.ok(next.context.length <= 6000);
+  assert.ok(next.context.includes(update));
+  assert.equal(JSON.parse(next.input).context,next.context);
+});
+
+test('a computation job does not require an unavailable calculator or forbid requested cross-checks', () => {
+  const c = internalRouteCatalog('Translate the supplied text', ['translate'], {translate:'calculate'});
+  const job = startInternalJob({catalog:c,goal:'Translate',args:{role:'calculate',task:'Translate',scope:'goal',benefit}});
+  assert.deepEqual(job.tools,['translate']);
+  assert.doesNotMatch(job.system,/Use the calculator on supplied|do not read further sources/);
+  assert.doesNotMatch(c.definition.description,/Call route_task alone\./);
+});
+
+test('the handoff bound covers escaped task, answer and ID even without evidence rows', async () => {
+  const { HANDOFF_CHARS } = await import('./internalRouting.js');
+  const task = '"'.repeat(3000);
+  const job = {role:'lookup',tools:['file_read'],task,callId:'"'.repeat(256)};
+  const handoff = internalHandoff({job,answer:'\n'.repeat(3000)+'body'});
+  assert.ok(handoff.length <= HANDOFF_CHARS, String(handoff.length));
+  const value = JSON.parse(handoff);
+  assert.equal(value.assignmentId,job.callId);
+  assert.ok(value.memberReport.length > 0 && value.task.length > 0);
+});
+
+test('amendments also narrow opaque tools from the host declaration, and cannot restore them later', async()=>{
+  const {amendInternalCatalog}=await import('./internalRouting.js');
+  const {getRequestNetworkPolicy,requestAllowsTool}=await import('./retrieval/requestPolicy.js');
+  const extra={id:'mcp:custom:lookup_data',capability:'network'};
+  const original=internalRouteCatalog('Read the latest data and calculate',[extra.id,'calculator'],{[extra.id]:'execute'});
+  const amendment='不要联网，继续计算。';
+  const policy=getRequestNetworkPolicy(amendment);
+  const restricted=new Set([extra].filter(tool=>!requestAllowsTool(tool,policy)).map(tool=>tool.id));
+  assert.ok(restricted.has(extra.id));
+  assert.deepEqual(original.roles.execute,[extra.id]);
+  const amended=amendInternalCatalog(original,amendment,restricted);
+  assert.deepEqual(amended.roles,{calculate:['calculator']});
+  assert.deepEqual(amendInternalCatalog(amended,'Now read it').roles,amended.roles);
+  assert.equal(amendInternalCatalog(original,amendment,new Set([extra.id,'calculator'])),null);
+});
+
+test('the router distinguishes quoted restrictions from real instructions and keeps planning separate from execution',()=>{
+  const available=['file_read','web_search','fetch_url','todo_create'];
+  const quote=internalRouteCatalog('请检索“不要联网”一词的含义。',available);
+  assert.ok(quote.roles.research.includes('web_search'));
+  assert.equal(internalRouteCatalog('不要联网，只读本地文件。',available).roles.research,undefined);
+  assert.equal(internalRouteCatalog('不要使用任何工具。',available),null);
+  const plan='只拟一个计划，不要创建待办。';
+  const assigned=startInternalJob({catalog:internalRouteCatalog(plan,available),goal:plan,callId:'plan',
+    args:{role:'execute',task:'Consider the requested plan.',scope:'goal',benefit}});
+  assert.equal(assigned.deliver,undefined);
+  assert.equal(JSON.parse(assigned.input).originalUserGoal,plan);
+  assert.match(assigned.system,/Planning or explaining an action does not authorize performing it/);
+});

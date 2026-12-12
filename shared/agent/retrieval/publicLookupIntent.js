@@ -1,4 +1,5 @@
 import { getRequestNetworkPolicy } from './requestPolicy.js';
+import { instructionSteps, routingActions } from './instructionText.js';
 // Public recommendations need fresh evidence; mentioning a venue alone does
 // not authorize a lookup. Input is the quote-masked current user instruction.
 // App/phone tasks stay with their explicitly requested host, never a search
@@ -8,11 +9,19 @@ const EXPLANATION = /(?:为什么|为何).{0,40}(?:没有|没|未|不|调用)|(?
 const WRITING = /(?:翻译|润色|改写|编写|写一|虚构|小说|算法)|\b(?:translate|rewrite|proofread|fictional|algorithm|implement|write)\b/iu;
 const PUBLIC_SUBJECT = /餐厅|餐馆|饭店|吃饭|好吃|咖啡|早午餐|酒店|住宿|景点|好玩|旅游|游玩|笔记本|手机|相机|耳机|餐饮|\b(?:brunch|restaurants?|caf[eé]s?|hotels?|accommodation|places? to (?:eat|visit|stay)|laptops?|headphones?|cameras?)\b/iu;
 const RECOMMEND = /推荐|有什么|有啥|哪些|哪家|哪间|哪个好|哪款|哪里|附近|值得|适合|去哪|\b(?:recommend|recommendations?|best|good|where|which|nearby|suggest|suggestions?|any)\b/iu;
-const NEW_ACTION = /(?:^|[。！？;；\n])\s*(?:现在|这次|请|帮我|please|now).{0,60}(?:搜索|查找|推荐|\bsearch\b|\brecommend\b)/iu;
+// A direct new action can follow a retrospective question or precede a
+// writing task. A noun such as "binary search" is not an imperative.
+const LOOKUP_ACTION = /^(?:(?:现在|这次|那就|请|帮我|麻烦|先|再|然后|联网|上网|please\b|now\b|first\b)\s*)*(?:搜索|搜一下|查|推荐|\b(?:search|look up|find|recommend|google)\b)/iu;
+const EXPLAIN_TOPIC = /解释|说明|\bexplain\b/iu;
+
+export function hasLookupAction(instruction = '') {
+  return instructionSteps(instruction).some(step => LOOKUP_ACTION.test(step) && !EXPLANATION.test(step));
+}
 
 export function publicLookupIntent(instruction = '') {
   if (APP_SEARCH.test(instruction)) return 'app';
-  if (!NEW_ACTION.test(instruction) && (EXPLANATION.test(instruction) || WRITING.test(instruction))) return 'text';
+  if ((EXPLANATION.test(instruction) || WRITING.test(instruction) || EXPLAIN_TOPIC.test(instruction)) &&
+      !hasLookupAction(instruction)) return 'text';
   return PUBLIC_SUBJECT.test(instruction) && RECOMMEND.test(instruction) ? 'recommendation' : null;
 }
 
@@ -28,12 +37,12 @@ const LOOKUP_SLOT = /^(?:(?:\d{4}[-/])?\d{1,2}[-/]\d{1,2}|(?:\d{4}年)?\d{1,2}�
 const LOOKUP_ACK = /^(?:ok|okay|yes|sure|continue|go ahead|好|好的|继续)[\s!.?。！？]*$/iu;
 
 export function publicLookupRequest(text = '', messages = [], triggers = []) {
-  const direct = value => {
-    const policy = getRequestNetworkPolicy(value);
+  const direct = policy => {
     if (policy.searchForbidden || policy.localSearch) return false;
-    const intent = publicLookupIntent(policy.instruction);
+    const publicText = routingActions(policy.instruction);
+    const intent = publicLookupIntent(publicText);
     if (intent === 'app' || intent === 'text') return false;
-    if (intent === 'recommendation' || PUBLIC_LOOKUP.test(policy.instruction)) return true;
+    if (intent === 'recommendation' || PUBLIC_LOOKUP.test(publicText)) return true;
     // Saved custom patterns remain advisory; weights no longer force a route
     // or change completion status. Invalid configuration cannot stop a turn.
     return (Array.isArray(triggers) ? triggers : []).some(entry => {
@@ -43,7 +52,7 @@ export function publicLookupRequest(text = '', messages = [], triggers = []) {
   };
   const policy = getRequestNetworkPolicy(text);
   if (policy.searchForbidden || policy.localSearch) return false;
-  if (direct(text)) return true;
+  if (direct(policy)) return true;
   const follows = value => LOOKUP_SLOT.test(value.trim()) || LOOKUP_ACK.test(value.trim()) || publicLookupFollowUp(value);
   if (!follows(policy.instruction)) return false;
   const previous = messages.filter(row => row?.role === 'user' && typeof row.content === 'string').map(row => row.content);
@@ -51,7 +60,7 @@ export function publicLookupRequest(text = '', messages = [], triggers = []) {
   for (const prior of previous.slice(-8).reverse()) {
     const restriction = getRequestNetworkPolicy(prior);
     if (restriction.searchForbidden || restriction.localSearch) break;
-    if (direct(prior)) return true;
+    if (direct(restriction)) return true;
     if (!follows(restriction.instruction)) break;
   }
   return false;

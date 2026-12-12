@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startGoal, goalReviewRequest } from './goal.js';
+import { startGoal, goalCandidate, goalReviewRequest, reviewGoal } from './goal.js';
 import { completionResult } from './completion.js';
 import { deliveryRequest, deliveryCandidate, reviewDelivery, deliveryReply, hostEvidenceReply } from './limitDelivery.js';
 import { runLimitDelivery } from '../../src/runtime/limitDelivery.js';
@@ -125,4 +125,26 @@ test('an interrupted delivery discards the unchecked generated candidate and ret
  assert.equal(calls, 1);
  assert.equal(result.reply, 'Stopped by the user.');
  assert.equal(result.terminalReason, 'CANCELLED');
+});
+
+test('a final budget check cannot erase a requirement for external evidence', () => {
+  const state = goalCandidate(startGoal('查一下明天天气'), { reply: '明天 35°C。', research: true, tools: ['web_search'] });
+  const report = JSON.stringify({ decision: 'complete', turnKind: 'answer', reasonType: 'self_contained',
+    requirements: [{ text: '预报', kind: 'response', status: 'met', evidenceIds: [] }] });
+  assert.equal(state.evidenceRequired, true);
+  const normal = reviewGoal(state, report);
+  assert.equal(normal.reason, 'GOAL_COVERAGE_MISSING');
+  const final = reviewDelivery(deliveryCandidate(state, state.candidate), report);
+  assert.equal(final.decision, 'partial');
+  assert.equal(final.reason, normal.reason);
+  assert.doesNotMatch(deliveryReply(final, state.candidate, 'zh'), /35°C/);
+});
+
+test('a new limit answer is checked independently after its writer received the previous gaps', () => {
+  const prior = { ...goal, decision: 'continue', explanation: 'needs details',
+    requirements: [{ text: 'details', kind: 'external_fact', status: 'missing', evidenceIds: [] }] };
+  assert.deepEqual(JSON.parse(deliveryRequest(prior, observations).messages[0].content).knownGaps, prior.requirements);
+  const check = deliveryCandidate(prior, 'Here are the details.', observations);
+  assert.deepEqual(JSON.parse(goalReviewRequest(check, observations).messages[0].content).requirements, []);
+  assert.equal(check.explanation, '');
 });

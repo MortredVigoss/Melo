@@ -19,7 +19,7 @@ import { voiceCallActive, voiceCallSupported, renderVoiceCallToggle, renderVoice
 import { turnLabel } from './turnPresentation.js';
 import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
 import { chatState } from './state.js';
-import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './controller.js';
+import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './composerSelectors.js';
 
 function thinkingLabel() {
   if (!chatState.sending) {
@@ -228,6 +228,12 @@ function renderComposerCard({ inline = false } = {}) {
   return ui`
     <div class="composer-shell">
       ${renderExecutionPanel()}
+      ${chatState.recoveries.filter(row => row.chatId === (composerChat?.id || null)).map(row => ui`
+        <div class="alert">
+          <span>${escapeHtml(row.content.slice(0, 100))} ${escapeHtml(row.attachments.map(attachmentLabel).join(', ').slice(0, 100))}</span>
+          <button type="button" class="small-button" data-action="recover-chat-draft" data-draft-id="${escapeHtml(row.id)}" ${chatState.sending ? 'disabled' : ''}>${t('恢复草稿')}</button>
+        </div>
+      `).join('')}
       ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send">已核对，作为新请求重新执行</button></div>` : ''}
       ${
         !conversationConnectionReady(data.settings.config, composerChat ? composerChat.modelSelection : newChatSelection().model)

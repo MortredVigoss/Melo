@@ -39,3 +39,12 @@ test('cache clearing removes only generated cache files and never follows symlin
 test('all local settings routes are wired to the server dispatcher',()=>{
  for(const [method,path] of [['POST','local'],['GET','export'],['POST','import-preview'],['POST','import'],['GET','cache'],['POST','cache/clear']]) assert.equal(matchesDomainRoute({method},new URL('http://localhost/api/settings/'+path)),true,path);
 });
+
+test('a portable archive refuses to silently omit local-only oversized knowledge',async t=>{
+ const home=await mkdtemp(join(tmpdir(),'melo-archive-long-')),before=process.env.MELO_HOME;
+ process.env.MELO_HOME=home;
+ t.after(async()=>{before===undefined?delete process.env.MELO_HOME:process.env.MELO_HOME=before;await rm(home,{recursive:true,force:true});});
+ await updateStateAtomically(s=>{s.artifacts=[{id:'large',kind:'note',title:'Large',content:'x'.repeat(200001)}];});
+ await assert.rejects(exportLocalArchive(),{code:'KNOWLEDGE_EXPORT_PENDING'});
+ assert.equal((await loadState()).artifacts[0].content.length,200001);
+});

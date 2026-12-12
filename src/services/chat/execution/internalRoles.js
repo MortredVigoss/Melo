@@ -8,7 +8,7 @@
 import { toolEffect } from '../../../../shared/agent/toolEffects.js';
 import { declaredCapabilityRequirement, legacyCapabilityRequirement } from '../../../domain/agent/capabilities.js';
 
-const NEVER = new Set(['route_task', 'delegate', 'agent', 'development_job', 'fake']);
+const NEVER = new Set(['route_task', 'delegate', 'agent', 'development_job', 'fake', 'task_progress']);
 const BROWSER_READ = new Set(['browser_open', 'browser_snapshot', 'browser_wait_for', 'browser_close']);
 const BROWSER_ACT = new Set(['browser_click', 'browser_fill']);
 // Network tools that read a fact about this device rather than a web source.
@@ -36,8 +36,8 @@ export function suggestInternalRole(tool) {
   if (id.startsWith('mcp:')) return tool.readOnly === true ? null : 'execute';
   const effect = toolEffect(id, {}, tool);
   const keys = requirementKeys(tool);
-  if (effect === 'compute') return 'calculate';
   if (BROWSER_ACT.has(id) || effect === 'write' || keys.some(key => EXECUTE_KEYS.includes(key))) return 'execute';
+  if (effect === 'compute') return 'calculate';
   if (keys.includes('network')) {
     if (effect === 'read' || tool.uiModule === 'search' || tool.readOnly === true || BROWSER_READ.has(id)) return 'research';
     return LOCAL_FACTS.has(id) ? 'lookup' : null;

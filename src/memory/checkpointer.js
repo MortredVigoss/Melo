@@ -1,4 +1,5 @@
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { getMeloHome } from '../config.js';
@@ -88,6 +89,49 @@ function remember(threadId, payload, explicitThreadsDir) {
   return payload;
 }
 
+// V2+ manifests address immutable files by the digest of the original
+// payload. The disk writer substitutes the compound id for the chat id.
+const verifiedFiles = new Map();
+function checkpointError(chatId, missing = false) {
+  return Object.assign(new Error(missing
+    ? `Missing committed checkpoint for chat ${chatId}.`
+    : `聊天 ${chatId} 的历史文件与清单不符。已停止写入并保留原件，请从有效备份恢复。`),
+    { code: missing ? 'STATE_CHECKPOINT_MISSING' : 'STATE_CHECKPOINT_INVALID' });
+}
+
+async function verifiedCheckpoint(chatId, checkpointId, threadsDir, validateOnly) {
+  const path = checkpointPathFor(checkpointId, threadsDir);
+  let parsed;
+  try {
+    const info = await stat(path, { bigint: true });
+    const stamp = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+    if (validateOnly && verifiedFiles.get(path) === stamp) return;
+    parsed = JSON.parse(await readFile(path, 'utf8'));
+    if (parsed?.version !== THREAD_CHECKPOINT_VERSION || parsed.threadId !== checkpointId ||
+        !Array.isArray(parsed.messages) || !parsed.messages.length ||
+        parsed.messages.some(m => !m || typeof m.id !== 'string' || !m.id)) throw checkpointError(chatId);
+    const digest = createHash('sha256').update(JSON.stringify({ ...parsed, threadId: chatId })).digest('hex');
+    if (checkpointId !== `${chatId}--${digest}`) throw checkpointError(chatId);
+    verifiedFiles.set(path, stamp);
+    if (verifiedFiles.size > 8192) verifiedFiles.delete(verifiedFiles.keys().next().value);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw checkpointError(chatId, true);
+    if (error instanceof SyntaxError) throw checkpointError(chatId);
+    throw error;
+  }
+  return parsed;
+}
+
+// During a commit, recheck the immutable files before allowing any cleanup.
+// A change to an already loaded file invalidates its prior verification.
+export async function verifyCommittedThreads(chats, threadsDir) {
+  const rows = chats.filter(row => row.checkpointId);
+  for (let i = 0; i < rows.length; i += 32) {
+    await Promise.all(rows.slice(i, i + 32).map(row =>
+      verifiedCheckpoint(row.id, row.checkpointId, threadsDir, true)));
+  }
+}
+
 function normalizeCheckpoint(payload = {}) {
   return {
     version: Number(payload?.version) || THREAD_CHECKPOINT_VERSION,
@@ -114,7 +158,8 @@ function normalizeCheckpoint(payload = {}) {
  *     leak across MELO_HOME flips. When omitted, falls back to lazy
  *     resolution from current `getMeloHome()`.
  */
-export async function loadThreadCheckpoint(threadId, { threadsDir } = {}) {
+export async function loadThreadCheckpoint(threadId, { threadsDir, committedChatId } = {}) {
+  if (committedChatId) return verifiedCheckpoint(committedChatId, threadId, threadsDir, false);
   const normalizedThreadId = String(threadId || '').trim();
   if (!normalizedThreadId) {
     return null;
@@ -190,6 +235,7 @@ export async function pruneThreadCheckpoints(keepThreadIds = [], { threadsDir } 
     }
 
     bucket.delete(threadId);
+    verifiedFiles.delete(join(dir, entry.name));
     await rm(join(dir, entry.name), { force: true });
   }
 }

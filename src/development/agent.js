@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runSubAgent } from '../agents/subAgent.js';
-import { createHandoff } from '../agents/handoff.js';
+import { createMemberHandoff } from '../agents/handoff.js';
 import { capabilityScopeForProfile, narrowCapabilityScope } from '../domain/agent/capabilityScope.js';
 import { normalizeCapabilities } from '../domain/agent/capabilities.js';
 import { createRequestContext } from '../runtime/requestContext.js';
@@ -88,7 +88,7 @@ export function createDevelopmentAgents({ run = runSubAgent } = {}) {
     implement: options => invoke(options),
     async review(options) {
       const result = await invoke({ ...options, reviewing: true });
-      const handoff = createHandoff(options.job.goal, result, null);
+      const handoff = createMemberHandoff(options.job.goal, result, null);
       const inspected = result.sourceReads.includes('@evidence') && result.sourceReads.some(path => (options.job.changedFiles || []).includes(path));
       return { verdict: inspected && result.ok && handoff.status === 'completed' && handoff.review === 'approve' ? 'approve' : 'revise', summary: inspected ? handoff.conclusion : 'Review did not inspect both verification evidence and a changed source file.', evidence: handoff.evidence, sourceReads: result.sourceReads, unfinished: handoff.unfinished, agentId: options.job.reviewerId };
     },

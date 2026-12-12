@@ -146,3 +146,58 @@ test('explicit Use connector command still queues approval, never silently execu
   });
   assert.equal(quoted, null);
 });
+
+function connector(id, toolName) {
+  return { id, name: id + ' MCP', type: 'external-mcp', enabled: true, manifest: { tools: [{ name: toolName }] } };
+}
+function planWithConnectors(text, connectors) {
+  return planChatGraphAction({ latestUserMessage: text, activeAgentProfile: profile, agentConnectors: connectors });
+}
+
+test('a generic connector name does not intercept a local command, web search or unrelated request', () => {
+  const connectors = [connector('alpha', 'status'), connector('beta', 'search'), connector('gamma', 'get')];
+  assert.equal(planWithConnectors('run git status', connectors)?.payload.templateId, 'git-status');
+  assert.equal(planWithConnectors('search the workspace for TODO', connectors)?.payload.templateId, 'search-text');
+  for (const text of ['Search release notes online', 'Show my budget', 'Use docs.search as an example']) {
+    assert.equal(planWithConnectors(text, connectors), null, text);
+  }
+});
+
+test('only the exact, unambiguous connector target can request approval', () => {
+  const connectors = [connector('Alpha', 'docs.search'), connector('Beta', 'docs.search')];
+  for (const text of ['Use docs.search on Beta MCP to look up guidance', '请调用 Beta MCP / docs.search {"query":"alpha"}']) {
+    const action = planWithConnectors(text, connectors);
+    assert.equal(action?.payload.connectorId, 'Beta');
+    assert.equal(action?.requiresApproval, true);
+  }
+  for (const text of ['Call docs.search', 'Call docs.search on Missing MCP', 'Use docs.search_extended on Alpha MCP']) {
+    assert.equal(planWithConnectors(text, connectors), null, text);
+  }
+  assert.deepEqual(planWithConnectors('Call docs.search {"query":"Beta MCP"}', connectors.slice(0, 1))?.payload.input, { query: 'Beta MCP' });
+});
+
+test('a local approval template must cover the entire action and respect an explicit tool opt-out', () => {
+  for (const text of ['请查看工作目录中的 README', '请执行构建计划的第二步', 'Run git status and explain the changes',
+    'Run npm run build:docs', 'run ls src', 'Show working directory examples', 'Show working directory. No tools.',
+    '请在工作区搜索 "test" 并修改结果', 'rg "TODO" src/']) {
+    assert.equal(plan(text), null, text);
+  }
+  assert.equal(planWithConnectors('Call docs.search on Alpha MCP. No tools.', [connector('Alpha', 'docs.search')]), null);
+});
+
+test('legacy profiles without local-command cannot be intercepted by the local template planner', () => {
+  assert.equal(planChatGraphAction({ latestUserMessage: 'git status', activeAgentProfile: { tools: ['projects'] } }), null);
+});
+
+test('literal connector and workspace operands are preserved without silently dropping arguments', () => {
+  const connectorSet = [connector('Smoke', 'docs.search')];
+  for (const text of ['Call Smoke MCP / docs.search/v2', 'Call Smoke MCP / docs.search:other', 'Call Smoke MCP docs.search {"bad":}']) {
+    assert.equal(planWithConnectors(text, connectorSet), null, text);
+  }
+  assert.equal(plan('search for release notes in the workspace')?.payload.query, 'release notes');
+  assert.equal(plan('rg "don’t"')?.payload.query, 'don’t');
+  assert.equal(plan('Search the workspace for TODO and then edit the result'), null);
+  assert.equal(plan('Search the workspace for TODO and replace it with DONE'), null);
+  assert.equal(plan('请在工作区搜索 TODO 并修复错误'), null);
+  assert.equal(plan('请在工作区搜索 "TODO"')?.payload.query, 'TODO');
+});

@@ -39,11 +39,11 @@ const fail = message => { throw new Error(message); };
 const integer = (v, low, high) => Number.isInteger(v) && v >= low && v <= high;
 const ruleOps = ['eq','includes','gte','lte','after','before'];
 const readObservation = row => row && row.ok === true && row.executed === true && row.type !== 'handoff' &&
-  !['snippet','unknown','provider','unavailable','blocked','metadata'].includes(row.reading) &&
+  !['snippet','unread','unknown','provider','unavailable','blocked','metadata'].includes(row.reading) &&
   !['web_search','native_web_search'].includes(row.name) && str(row.text || row.output, 200000);
 
 export const TASK_PROGRESS_DEFINITION = Object.freeze({ name: TASK_PROGRESS_NAME,
-  description: `Track multi-item discovery/recommendation tasks using the original user's goal. Call alone. First action=contract; later batch after real reads, never count search hits or specialist prose. Simple facts/calculations/actions need no entity quota. data is JSON: contract {category:events|products|other,unit,mode:quick|standard|deep,explicitCount?:{value,quote},requiredFields?:[],constraints?:[{field,op:eq|includes|gte|lte|after|before,value,quote}],coverage?:[]}. Quotes must be exact user text; explicit counts/constraints cannot be lowered. Without an explicit count the target is soft: stop when the host says ready_for_review; a cited adjustment lowers it, and two batches with new reads but no new eligible entity end the search. Only a contract without an explicit count may be revised in the same turn, keeping every recorded condition. Include every user condition; resolve relative dates/timezone with authorized context. Events require public participation, actual local date/place; products require model/region/price/currency/availability. batch {items:[{fields:{name:{value,evidence:[{id,quote}]},...},match:0..40,diversity:0..10,reason,tags:[],conflicts:[],excludeReason?}],gaps:[],adjustment?:{reason,evidence:[{id,quote}]}}. Prefer one item.evidence=[{id,quote}] with the full source row supporting its fields; fields can be primitive values to avoid repeating that quote. Otherwise use per-field {value,evidence}. Quote actual executed observation text supporting each field. coverage contains optional short category tags (such as outdoor or music), never full instructions; every coverage tag must appear in candidate.tags when fulfilled. Use ISO offset dates, comparable numeric price, participation=public and availability=available only when source supports it. Same event/model is one entity, even across URLs: list a repeat again with the new site's evidence; the host keeps the first verified source (normally top-ranked), lets later sites fill only missing fields, and counts repeats as reads that added nothing. Host returns counts, score reasons, missing fields, next batch and stop advice. Score cannot override hard conditions. At final delivery, present 3 primary options with reasons and 2–5 eligible title/link alternatives unless the user asks otherwise. Explicit counts are mandatory; insufficient results must be partial. Use returned evidence IDs in final checks.`,
+  description: `Track multi-item discovery/recommendation tasks using the original user's goal. Call alone. First action=contract; later batch after real reads, never count search hits or specialist prose. Simple facts/calculations/actions need no entity quota. data is JSON: contract {category:events|products|other,unit,mode:quick|standard|deep,explicitCount?:{value,quote},requiredFields?:[],constraints?:[{field,op:eq|includes|gte|lte|after|before,value,quote}],coverage?:[]}. Quotes must be exact user text; explicit counts/constraints cannot be lowered. Without an explicit count the target is soft: stop when the host says ready_for_review; a cited adjustment lowers it, and two batches with new reads but no new eligible entity end the search. In the same turn you may add missed requirements, keeping every recorded condition and any explicit quantity unchanged. Include every user condition; resolve relative dates/timezone with authorized context. Events require public participation, actual local date/place; products require model/region/price/currency/availability. batch {items:[{fields:{name:{value,evidence:[{id,quote}]},...},match:0..40,diversity:0..10,reason,tags:[],conflicts:[],excludeReason?}],gaps:[],adjustment?:{reason,evidence:[{id,quote}]}}. Prefer one item.evidence=[{id,quote}] with the full source row supporting its fields; fields can be primitive values to avoid repeating that quote. Otherwise use per-field {value,evidence}. Quote actual executed observation text supporting each field. coverage contains optional short category tags (such as outdoor or music), never full instructions; every coverage tag must appear in candidate.tags when fulfilled. Use ISO offset dates, comparable numeric price, participation=public and availability=available only when source supports it. Same event/model is one entity, even across URLs: list a repeat again with the new site's evidence; the host keeps the first verified source (normally top-ranked), lets later sites fill only missing fields, and counts repeats as reads that added nothing. Host returns counts, score reasons, missing fields, next batch and stop advice. Score cannot override hard conditions. At final delivery, present 3 primary options with reasons and 2–5 eligible title/link alternatives unless the user asks otherwise. Explicit counts are mandatory; insufficient results must be partial. Use returned evidence IDs in final checks.`,
   parameters: { type: 'object', properties: { action: { type: 'string', enum: ['contract','batch','status'] }, data: { type: 'string', description: 'JSON object for the selected action; {} for status.' } }, required: ['action','data'], additionalProperties: false },
 });
 
@@ -168,17 +168,23 @@ export function updateTaskEvaluation(previous, args, { goal = '', revision = 1, 
     let state = { ...before, updates: before.updates + 1, invalidUpdates: 0, closed: before.updates + 1 >= p.maxUpdates, error: null, resourceUse,
       checkpoint: Number(resourceUse.elapsedMs) >= p.checkpoint.milliseconds || Number(resourceUse.toolCalls) >= p.checkpoint.calls };
     if (args.action === 'contract') {
-      // Only the user's own count is frozen (2026-11-07 review P1-1). A contract
-      // without one may be corrected in the same turn by adding requirements
-      // (a condition, field, coverage tag or a missed user count); it keeps its
-      // category and every recorded condition, field and coverage tag, so a
-      // revision can never shrink what a candidate must prove. The target
-      // still comes from the host's mode.
+      // A hard count freezes the quantity, not omissions in the first
+      // contract. A revision may only add requirements and must requalify
+      // existing results under all of them.
       const frozen = before.contract && before.contract.revision === revision;
-      if (frozen && before.contract.explicitCount) fail('Contract is frozen for this user revision: the user stated the count. Never lower the user goal.');
       const contract = contractFor({ ...data, mode }, goal, revision);
-      const kept = rule => contract.constraints.some(next => next.field === rule.field && next.op === rule.op && next.value === rule.value);
-      if (frozen && (contract.category !== before.contract.category || before.contract.constraints.some(rule => !kept(rule)) ||
+      const includesRule = (target, rule) => target.constraints.some(next =>
+        rule.field === next.field && rule.op === next.op && rule.value === next.value);
+      if (frozen && before.contract.explicitCount) {
+        const previous = before.contract;
+        const addsRule = contract.constraints.some(rule => !includesRule(previous, rule)) ||
+          contract.requiredFields.some(field => !previous.requiredFields.includes(field)) ||
+          contract.coverage.some(tag => !previous.coverage.includes(tag));
+        if (!addsRule || contract.explicitCount?.value !== previous.explicitCount.value ||
+            contract.explicitCount.quote !== previous.explicitCount.quote || contract.unit !== previous.unit)
+          fail('Contract is frozen for this user revision: the user stated the count. Never lower the user goal.');
+      }
+      if (frozen && (contract.category !== before.contract.category || before.contract.constraints.some(rule => !includesRule(contract, rule)) ||
         before.contract.requiredFields.some(field => !contract.requiredFields.includes(field)) || before.contract.coverage.some(tag => !contract.coverage.includes(tag))))
         fail('A revised contract may only add requirements: keep the category and every recorded condition, required field and coverage tag. Never lower the user goal.');
       state.contract = contract; state.stale = false; state.gaps = []; state.batches = []; state.adjustment = null;

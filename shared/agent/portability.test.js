@@ -54,3 +54,17 @@ test('a quoted foreign word or an accented name does not change the reply langua
   assert.equal(resolveReplyLocale({ agentLanguage: 'ja', text: 'What time does Café Sydney open?' }), 'ja');
   assert.equal(resolveReplyLocale({ text: 'BigBang 31', interfaceLanguage: 'ko' }), 'ko');
 });
+
+test('the portable image predicates distinguish discussion, constraints and an explicit follow-up', async () => {
+  const {evaluateJSON} = await import('./index.js');
+  const read=(op,text)=>JSON.parse(evaluateJSON(JSON.stringify({version:1,op,text}))).value;
+  for (const text of ['你为什么换了背景？','不要换背景，只说怎么处理','What prompt should I use to replace the background?']) {
+    assert.equal(read('imageDiscussion',text),true);
+  }
+  for (const text of ['不要换背景，把人物调亮','你为什么换了背景？请把这张图的背景改回白色。','能帮我把背景换成红色吗？']) {
+    assert.equal(read('imageDiscussion',text),false);
+  }
+  const positive=read('affirmativeImageText','请分别调整这两张图的亮度，别改脸。');
+  assert.match(positive,/分别调整/u);
+  assert.doesNotMatch(positive,/改脸/u);
+});

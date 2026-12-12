@@ -26,9 +26,13 @@ export function installAgentsController(context) {
   resetAgentsState();
   window.clearTimeout(agentRuntimeRefreshTimer);
   agentRuntimeRefreshTimer = 0;
+  runtimeRefresh = null;
+  runtimePaused = false;
 }
 
 let agentRuntimeRefreshTimer = 0;
+let runtimeRefresh = null;
+let runtimePaused = false;
 
 function selectedAgentProfile() {
   return agentProfileById(getBootstrap()?.settings?.selectedAgentId || 'main');
@@ -248,21 +252,31 @@ function selectedAgentNeedsRuntimeRefresh() {
   return Boolean(discordChannel?.enabled);
 }
 
-function syncAgentRuntimeRefresh() {
-  window.clearTimeout(agentRuntimeRefreshTimer);
-
-  if (!selectedAgentNeedsRuntimeRefresh()) {
+function syncAgentRuntimeRefresh({ paused = false } = {}) {
+  runtimePaused = paused || !selectedAgentNeedsRuntimeRefresh();
+  if (runtimePaused) {
+    window.clearTimeout(agentRuntimeRefreshTimer);
+    agentRuntimeRefreshTimer = 0;
     return;
   }
-
+  // Rendering is not a clock. Keep the current deadline, and only rearm
+  // after the pending refresh settles, even if it rendered synchronously.
+  if (agentRuntimeRefreshTimer || runtimeRefresh) return;
   agentRuntimeRefreshTimer = window.setTimeout(async () => {
-    if (!selectedAgentNeedsRuntimeRefresh()) {
-      return;
-    }
-
+    agentRuntimeRefreshTimer = 0;
+    if (!selectedAgentNeedsRuntimeRefresh()) return;
+    const owner = {};
+    runtimeRefresh = owner;
     try {
       await refreshBootstrap();
-    } catch {}
+    } catch {
+      // A transient failure should not permanently disable polling.
+    } finally {
+      if (owner === runtimeRefresh) {
+        runtimeRefresh = null;
+        if (!runtimePaused) syncAgentRuntimeRefresh();
+      }
+    }
   }, 4000);
 }
 
@@ -662,7 +676,7 @@ export function captureBeforeRender() {
   captureAgentEditorState();
 }
 export const restoreScrollAfterRender = () => restoreAgentScrollState();
-export const syncRuntimeRefresh = () => syncAgentRuntimeRefresh();
+export const syncRuntimeRefresh = options => syncAgentRuntimeRefresh(options);
 export const restoreEditorAfterRender = () => restoreAgentEditorState();
 
 // settingsFormEditors ownership of the agent-profile-update form: this

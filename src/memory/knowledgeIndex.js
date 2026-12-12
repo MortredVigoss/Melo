@@ -101,7 +101,15 @@ async function queryVector({home,query,provider,signal,timeoutMs}) {
  finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
 export async function searchKnowledge({home,namespace='knowledge',documents,query,limit=8,signal,provider=new BuiltinEmbedProvider(),queryTimeoutMs=75}) {
- const allowed=new Map(documents.map(d=>[d.id,d]));if(!allowed.size)return [];
+ signal?.throwIfAborted();
+ // Pin text across cooperative yields and share the revision with the cold path.
+ const allowed=new Map(documents.map(({id,title,content})=>[id,{id,title,content,revision:hash(content)}]));
+ if(!allowed.size)return [];
+ let work=0;
+ async function yieldToRequests(){
+  await new Promise(resolve=>setImmediate(resolve));
+  signal?.throwIfAborted();
+ }
  const rows=[];let lexical=[];
  let db;
  try {
@@ -109,23 +117,32 @@ export async function searchKnowledge({home,namespace='knowledge',documents,quer
   if(db){
    const marks=[...allowed].map(()=>'?').join(',');
    const stored=db.prepare(`SELECT c.*,d.title,d.revision FROM knowledge_chunks c JOIN knowledge_documents d ON c.namespace=d.namespace AND c.document_id=d.id WHERE c.namespace=? AND c.document_id IN (${marks})`).all(namespace,...allowed.keys());
-   const revisions=new Map(documents.map(d=>[d.id,hash(d.content)]));
-   rows.push(...stored.filter(row=>row.revision===revisions.get(row.document_id)&&row.title===(allowed.get(row.document_id).title||row.document_id)));
+   rows.push(...stored.filter(row=>row.revision===allowed.get(row.document_id).revision&&row.title===(allowed.get(row.document_id).title||row.document_id)));
    const terms=[...new Set(tokens(query))].slice(0,40).map(t=>'"'+t.replaceAll('"','""')+'"').join(' OR ');
    if(terms)lexical=db.prepare(`SELECT c.key,bm25(knowledge_fts) AS score FROM knowledge_fts JOIN knowledge_chunks c ON knowledge_fts.key=c.key WHERE knowledge_fts MATCH ? AND c.namespace=? AND c.document_id IN (${marks}) ORDER BY score LIMIT 40`).all(terms,namespace,...allowed.keys());
   }
  }catch{/* Missing or busy derived index: use the current selected source text. */}finally{db?.close();}
  const indexed=new Set(rows.map(r=>r.document_id));
- for(const doc of documents)if(!indexed.has(doc.id))for(const chunk of knowledgeChunks(doc.content))rows.push({...chunk,key:hash(JSON.stringify([namespace,doc.id,hash(doc.content),chunk.start])),document_id:doc.id,title:doc.title||doc.id});
+ for(const doc of allowed.values())if(!indexed.has(doc.id))for(const chunk of knowledgeChunks(doc.content)){
+  if(++work%128===0)await yieldToRequests();
+  rows.push({...chunk,key:hash(JSON.stringify([namespace,doc.id,doc.revision,chunk.start])),document_id:doc.id,title:doc.title||doc.id});
+ }
  const terms=new Set(tokens(query)),rank=new Map(lexical.map((r,i)=>[r.key,1/(i+1)]));
- for(const row of rows)if(!rank.has(row.key))rank.set(row.key,tokens(row.title+' '+row.text).filter(t=>terms.has(t)).length/Math.max(1,tokens(row.text).length));
+ for(const row of rows)if(!rank.has(row.key)){
+  if(++work%128===0)await yieldToRequests();
+  rank.set(row.key,tokens(row.title+' '+row.text).filter(t=>terms.has(t)).length/Math.max(1,tokens(row.text).length));
+ }
  const hasVectors=rows.some(row=>row.vector&&row.model===provider.modelId);
  const vector=hasVectors?await queryVector({home,query,provider,signal,timeoutMs:queryTimeoutMs}):null;
- const results=rows.map(row=>{
+ signal?.throwIfAborted();
+ const results=[];
+ for(const row of rows){
+  if(++work%128===0)await yieldToRequests();
   let semantic=0,used=false;
   if(vector&&row.vector&&row.model===provider.modelId){try{semantic=Math.max(0,cosineSimilarity(vector,JSON.parse(row.vector)));used=true;}catch{}}
-  return {documentId:row.document_id,title:row.title,start:row.start,end:row.end,text:row.text,score:(rank.get(row.key)||0)+semantic,semantic:used};
- }).sort((a,b)=>b.score-a.score||a.documentId.localeCompare(b.documentId)||a.start-b.start);
+  results.push({documentId:row.document_id,title:row.title,start:row.start,end:row.end,text:row.text,score:(rank.get(row.key)||0)+semantic,semantic:used});
+ }
+ results.sort((a,b)=>b.score-a.score||a.documentId.localeCompare(b.documentId)||a.start-b.start);
  const selected=[];for(const row of results){if(selected.some(s=>s.documentId===row.documentId&&Math.abs(s.start-row.start)<1000))continue;selected.push(row);if(selected.length>=Math.max(1,Math.min(20,limit)))break;}
  return selected;
 }

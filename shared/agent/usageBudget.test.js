@@ -73,3 +73,62 @@ test('partial token prices cannot turn output or cache usage into free work',()=
  assert.equal(meterCost(price,{input:100,output:0,cached:0,cacheWrite:0}),0.0001);
  assert.equal(meterCost({meters:[{metric:'requests',price:1,per:1}]},{requests:1,input:100}),1);
 });
+
+test('admission folds disjoint pages like one ledger, including unknown and task limits',()=>{
+  const p={limits:[{period:'day',metric:'tokens',max:40},{period:'task',metric:'requests',max:3}],reserve:{tokens:10},timeZone:'Australia/Melbourne'};
+  const args={connection:'future-provider',task:'task',now,policy:p};
+  const a=reserve(undefined,{policy:p}), b=reserve(undefined,{policy:p,id:'b'});
+  const combined={version:1,entries:[...a.entries,...b.entries]};
+  const priorLimits=usageBudget({...args,action:'limits',state:a}).limits;
+  const page=usageBudget({...args,action:'summary',state:b,priorLimits});
+  assert.deepEqual(page.limits,usageBudget({...args,action:'summary',state:combined}).limits);
+  assert.equal(page.limits[0].used,20);
+  const full=reserve(b,{id:'c',policy:p,priorLimits});
+  assert.throws(()=>reserve(full,{id:'d',policy:p,priorLimits}),{code:'BUDGET_EXCEEDED'});
+  assert.throws(()=>reserve(b,{id:'c',policy:p,priorLimits:[]}),{code:'BUDGET_LEDGER'});
+  const cancelled=usageBudget({...args,action:'settle',id:'a',state:a,status:'cancelled'});
+  const unknown=usageBudget({...args,action:'limits',state:cancelled}).limits;
+  assert.throws(()=>reserve(b,{id:'c',policy:p,priorLimits:unknown}),{code:'BUDGET_UNKNOWN'});
+  assert.equal(a.entries[0].status,'pending');
+});
+
+test('unknown token quantities block even for a priced call outside the last 100 records',()=>{
+  const p={...policy,limits:[{period:'month',metric:'tokens',max:5000}]};
+  const args={connection:'future-provider',task:'task',now,policy:p};
+  const failed=usageBudget({...args,action:'settle',id:'a',state:reserve(undefined,{policy:p}),status:'failed'});
+  assert.equal(failed.entries[0].cost,2);
+  const state={version:1,entries:[...failed.entries,...Array.from({length:110},(_,i)=>({...failed.entries[0],id:'ok'+i,quantities:{requests:1,tokens:1}}))]};
+  const summary=usageBudget({...args,action:'summary',state});
+  assert.equal(summary.recent.length,100);
+  assert.equal(summary.recent.some(r=>r.id==='a'),false);
+  assert.equal(summary.unknown,0);
+  assert.equal(summary.limits[0].unknown,1);
+  assert.deepEqual(summary.corrections.map(r=>[r.id,r.missing]),[['a',['tokens']]]);
+  assert.throws(()=>reserve(state,{id:'retry',policy:p}),{code:'BUDGET_UNKNOWN'});
+  const correction={...args,action:'reconcile',state,id:'a',cost:2,confirmed:true};
+  assert.throws(()=>usageBudget({...correction,quantities:{}}),{code:'BUDGET_RECONCILE'});
+  const fixed=usageBudget({...correction,quantities:{tokens:21}});
+  assert.equal(usageBudget({...args,action:'summary',state:fixed}).corrections.length,0);
+  assert.equal(reserve(fixed,{id:'retry',policy:p}).entries.at(-1).status,'pending');
+});
+
+test('no-limit admission skips calendar aggregation but keeps the request and duplicate guard',()=>{
+  const row = {id:'old',connection:'future-provider',get at(){throw new Error('unexpected reporting pass');}};
+  const state={version:1,entries:[row]};
+  const updated=reserve(state,{policy:{}});
+  assert.equal(updated.entries.length,2);
+  assert.equal(state.entries.length,1);
+  assert.throws(()=>reserve(updated,{policy:{}}),{code:'BUDGET_DUPLICATE'});
+});
+
+test('calendar windows are scoped to connection and local date even through DST and a new month',()=>{
+  const n=Date.UTC(2026,10,30,13,0), p={limits:[{period:'month',metric:'requests',max:1}],timeZone:'Australia/Melbourne'};
+  const first=reserve(undefined,{policy:p,now:n-1});
+  assert.throws(()=>reserve(first,{id:'b',policy:{...p,timeZone:'UTC'},now:n}),{code:'BUDGET_EXCEEDED'});
+  assert.equal(reserve(first,{id:'b',policy:p,now:n}).entries.length,2);
+  assert.equal(reserve(first,{id:'c',policy:p,connection:'independent',now:n-1}).entries.length,2);
+  const summer=Date.UTC(2026,9,3,16,0);
+  const daily={...p,limits:[{period:'day',metric:'requests',max:1}]};
+  const before=reserve(undefined,{policy:daily,now:summer-1});
+  assert.throws(()=>reserve(before,{id:'b',policy:daily,now:summer}),{code:'BUDGET_EXCEEDED'});
+});
