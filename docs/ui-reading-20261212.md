@@ -28,3 +28,13 @@
 - 初次预检发现本机环境未带 JDK 路径。提供现有 JAVA_HOME 和 ANDROID_HOME 后修复了动作注册、翻译与密度检查。设置验收发现同模型多账号时连接名被隐藏，已恢复，五账号验收通过。原测试的连接 ID、全局默认、界面显示三项核对均保留。
 
 两档结果保存在 .tmp/test-runs/ 对应子目录的 summary.json。快速档 run-jhPLtR（JS 3155 通过、0 失败、0 跳过），集成档 run-VICys0（JS 3155 通过、0 失败、0 跳过）。
+
+## 2026-12-13 推送前评审和修正
+
+0b8bea61 的 Git PP 推送前评审为 C，已阻止该次推送。以下修复在原范围内继续完成。评审日志位于主工作区 .tmp/ui-mac-20261212/pp.log，本机开发证据位于分支 .tmp/ui-reading-1212/。未经用户再次明确要求，不重跑 Git PP。
+
+- 图片草稿独立于发送表单。imageControls.js:validateImageDraft 把错误字段所在的工具层和裁切组选项打开并显示校验错误。desktopReachability.browser.test.js 实测数量 2 按回车零提交，输入 21 收起后点击发送能重新定位，修正后发送表单只触发一次。验证止于界面提交，未向线上模型发送。
+- features/development/panel.js 按任务和版本核对补丁。展开后 executionDetails.js:renderPatchLines 每页最多生成 160 行。原文在需要时装入只读文本框，复制失败可手动复制。extraqa.log 验证一万行的折叠状态零代码行、首屏 160 行、翻页和原文一致。runSteps.test.js 覆盖 SQL 注释与文件头标记。
+- app.js:renderCodePage 使用与普通对话相同的 thread-scroll-region。工作区展开按钮同时列出待确认和待核对计数。extraqa.cjs 用 130 条样例消息验证追加历史后保留位置、回到底部后跟随长回复、提交延迟时没有虚构的运行步骤。runSteps.js 仅在有记录时显示执行状态，未收到事件时沿用会话阶段提示。
+- conversationPortrait.js 观察当前滚动区域，宽内容进入视野时避让，滚离时恢复。不同消息独立保留排版宽度。extra.log 覆盖可见范围转换，proof.log 与 actual.log 为复核后的记录。
+- 代码修复 cc011596。快速档 run-Otmw3V（JS 3156 通过、0 失败、0 跳过）、集成档 run-zDK21H（JS 3156 通过、0 失败、0 跳过）。两档从 4ce01ce6 计算本次全部改动，命令与上文相同。现场验收不涵盖实际云模型及 iPhone 设备。
