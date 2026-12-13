@@ -108,6 +108,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "답변을 생성하지 못했습니다. 다시 시도해 주세요.",
     "es": "No se pudo generar una respuesta. Inténtalo de nuevo."
   },
+  "imagePermissionRevoked": {
+    "zh": "已按你的最新要求停止后续图片请求。",
+    "en": "Further image requests have stopped as requested.",
+    "ja": "ご要望に従い、以降の画像リクエストを停止しました。",
+    "ko": "요청에 따라 추가 이미지 요청을 중지했습니다.",
+    "es": "Se han detenido las solicitudes de imágenes restantes como pediste."
+  },
   "mediaDenied": {
     "zh": "此 Agent 未开启生成媒体能力。请在 Agent 设置中开启后重试。",
     "en": "Media generation is disabled for this Agent. Enable it in Agent settings and retry.",

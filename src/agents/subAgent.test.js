@@ -655,3 +655,28 @@ test('revocation during tool preparation reaches the last dispatch boundary',asy
   assert.equal(result.error,'REQUEST_TOOL_DENIED');
   assert.equal(result.meta.executionStarted,false);
 });
+
+test('remote PDF capability is checked with the actual arguments again after preparation',async t=>{
+  const {executeTool}=await import('../testSupport/directAgentFixture.js');
+  const {pdfTool}=await import('../tools/builtins/pdfTool.js');
+  const {createRequestContext}=await import('../runtime/requestContext.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const context=createRequestContext({chatId:'pdf',requestId:'pdf-policy'});
+  const run=beginSupplements('pdf',context,'read');
+  t.after(()=>endSupplements('pdf',run));
+  const {tool,calls}=makeRecordingTool('fixture_pdf');
+  tool.capability=pdfTool.capability;
+  const requestContext={...context,requestToolPolicy:supplementPolicy('pdf',{},context)};
+  const remote={action:'read',path:'https://example.invalid/a.pdf'};
+  const result=await executeTool(tool,remote,{requestContext,sseEmitter:(event,row)=>{
+    if(event==='execution_event' && row.status==='running')
+      addSupplement('pdf','不要联网',{home:context.home,requestId:'pdf-policy',supplementId:'stop'});
+  }});
+  assert.equal(run.queued.length,1);
+  assert.equal(calls.length,0);
+  assert.equal(result.error,'REQUEST_TOOL_DENIED');
+  assert.equal(result.meta.executionStarted,false);
+  assert.equal((await executeTool(tool,remote,{requestContext})).error,'REQUEST_TOOL_DENIED');
+  assert.equal((await executeTool(tool,{action:'read',path:'a.pdf'},{requestContext})).ok,true);
+  assert.equal(calls.length,1);
+});

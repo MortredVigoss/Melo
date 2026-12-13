@@ -245,3 +245,19 @@ test('a delivery may use a smaller draft while a large tool catalog cannot escap
   assert.ok(calls[0] > 0 && calls[0] < 8192);
   assert.equal(member.pendingOutput, 0);
 });
+
+test('raw input charges propagate across siblings while weighted input stays independent',async()=>{
+  const {admitModel,settleModel,modelOutputLimit}=await import('./runBudget.js');
+  const parent=createRunBudget({overrides:{maxTotalTokens:10000,maxInputTokens:8000}});
+  const a=narrowBudget(parent,{}), b=narrowBudget(parent,{});
+  const first=admitModel(a,{inputTokens:6000,outputTokens:1000});
+  assert.ok(first.allowed);
+  assert.equal(admitModel(b,{inputTokens:4000}).allowed,false);
+  settleModel(a,first.claim,{inputTokens:600,rawInputTokens:6000,outputTokens:500});
+  assert.equal(parent.used.inputTokens,600);
+  assert.equal(parent.used.rawInputTokens,6000);
+  assert.equal(narrowBudget(parent,{}).maxTotalTokens,3500);
+  assert.equal(modelOutputLimit(b,{inputTokens:3000}),499);
+  assert.equal(admitModel(b,{inputTokens:4000}).allowed,false);
+  assert.equal(admitModel(b,{inputTokens:3000,outputTokens:400}).allowed,true);
+});

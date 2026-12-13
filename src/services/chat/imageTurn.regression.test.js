@@ -192,3 +192,25 @@ for (const [generated,expected] of [[0,'failed'],[1,'partial'],[2,'completed']])
     assert.equal(f.requests.length,2,'replay must not dispatch again');
   });
 }
+
+test('revocation while generating stops the next image and preserves the first receipt on replay',async t=>{
+  const {beginSupplements,addSupplement,endSupplements}=await import('./supplements.js');
+  let revoked;
+  const f=await fixture(t,n=>{
+    if(n===1) revoked=addSupplement('chat','不要再使用工具',{home:f.home,requestId:'revoke',supplementId:'stop'});
+    return {bytes:blue};
+  });
+  const options={content:'生成两张海报',imageTask:{action:'generate',count:2}};
+  const run=beginSupplements('chat',f.context('revoke'),options.content);
+  t.after(()=>endSupplements('chat',run));
+  const result=await f.send('revoke',options);
+  assert.ok(revoked);
+  assert.equal(f.requests.length,1);
+  assert.equal(result.outcome,'partial');
+  const saved=(await f.state()).chats[0].messages.find(row=>row.id===result.assistantMessage.id);
+  assert.equal(saved.metadata.completion.completedSteps,1);
+  assert.equal(saved.metadata.completion.evidenceIds.length,1);
+  assert.equal(saved.metadata.completion.reason,'IMAGE_PERMISSION_REVOKED');
+  assert.equal((await f.send('revoke',options)).outcome,'partial');
+  assert.equal(f.requests.length,1);
+});

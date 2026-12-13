@@ -412,3 +412,69 @@ test('a complete source keeps its review capacity across the compact goal bounda
   delete legacy.goalLimit;
   assert.equal(JSON.parse(goalReviewRequest(candidate(legacy)).messages[0].content).goal, original);
 });
+
+test('effect receipts cover the actual operation and each requested destination at review and delivery',()=>{
+  const goal='请分别创建文件 a.txt 和 b.txt', reply='已成功创建 a.txt 和 b.txt。';
+  const write=(id,path)=>completionObservation({id,name:'file_write',ok:true,executed:true,arguments:{path},output:reply});
+  const a=write('w','a.txt'),both=[...a,...write('v','b.txt')];
+  const row=(text,...evidenceIds)=>({text,status:'met',kind:'external_effect',evidenceIds});
+  for(const [observations,requirements,expected] of [
+    [a,[row('创建文件 a.txt','w'),row('创建文件 b.txt','w')],false],
+    [a,[row('创建文件 a.txt 和 b.txt','w')],false],
+    [a,[row('创建文件 a.txt','w')],false],
+    [both,[row('删除文件 a.txt','w'),row('创建文件 b.txt','v')],false],
+    [both,[row('创建文件 a.txt','w'),row('创建文件 b.txt','v')],true],
+    [both,[row('创建文件 a.txt 和 b.txt','w','v')],true],
+  ]){
+    const state=goalCandidate(startGoal(goal),{reply,tools:['file_write'],observations});
+    const verdict={decision:'complete',reasonType:'fulfilled',turnKind:'task',requirements};
+    const checked=reviewGoal(state,JSON.stringify(verdict),observations);
+    assert.equal(checked.decision==='complete',expected,JSON.stringify(requirements));
+    const task={...goalSnapshot(checked),...verdict};
+    assert.equal(completionResult({goal,reply,task,observations}).outcome==='completed',expected);
+  }
+});
+
+test('file evidence retains path, operation and explicit coverage through limit delivery',()=>{
+  const observation=(name,args)=>completionObservation({id:'w',name,ok:true,executed:true,arguments:args,output:'Done'});
+  const written=observation('file_write',{path:'out/a.txt',content:'never include this body'});
+  assert.doesNotMatch(JSON.stringify(written),/never include this body/);
+  for(const [goal,observations,kind,ok] of [
+    ['Create file out/a.txt',written,'external_effect',true],
+    ['Create file other/a.txt',written,'external_effect',false],
+    ['请创建文件 out/a.txt 和 out/b.txt',written,'external_fact',false],
+    ['把 out/a.txt 发给小明',written,'external_effect',false],
+    ['创建文件 “report 1.pdf”',observation('pdf',{action:'write',path:'report 1.pdf'}),'external_effect',true],
+    ['修改文件 report.txt',observation('file_write',{path:'report.txt'}),'external_effect',false],
+    ['创建文件 README',observation('file_write',{path:'LICENSE'}),'external_effect',false],
+    ['移动 a.txt 到 b.txt',observation('file_move',{src:'a.txt',dst:'b.txt'}),'external_effect',true],
+    ['移动 a.txt 到 b.txt',observation('file_move',{src:'b.txt',dst:'a.txt'}),'external_effect',false],
+    ['读取模板 template.txt 后创建文件 out/a.txt',written,'external_effect',true],
+  ]){
+    const task={decision:'complete',turnKind:'task',requirements:[{kind,status:'met',text:goal,evidenceIds:['w']}]};
+    const result=completionResult({goal,reply:'Done',task,observations,terminalReason:'LIMIT_DELIVERED'});
+    assert.equal(result.outcome==='completed',ok,goal);
+  }
+});
+
+test('isolated candidate receipts identify the edited file independently of test commands',()=>{
+  const handoff='Read relevant source, make changes, add meaningful regression coverage. Use only candidate tools. The controller will run these mandatory checks independently: [["node","check.cjs"]].';
+  for(const [goal,name,args,ok] of [
+    ['Implement this goal in the isolated candidate: Make the candidate return 2. '+handoff,'candidate_write',{path:'app.cjs'},true],
+    ['Write app.cjs. '+handoff,'candidate_write',{path:'app.cjs'},true],
+    ['Write check.cjs. '+handoff,'candidate_write',{path:'app.cjs'},false],
+    ['Edit app.cjs and run node check.cjs','candidate_edit',{path:'app.cjs'},true],
+    ['Delete app.cjs','candidate_write',{path:'app.cjs',remove:true},true],
+    ['Delete app.cjs','candidate_write',{path:'app.cjs'},false],
+    ['Write "delete.txt" and "edit.txt"','candidate_write',{path:'delete.txt'},false],
+    ['Write "delete.txt"','candidate_write',{path:'delete.txt'},true],
+  ]){
+    const observations=completionObservation({id:'w',name,ok:true,executed:true,arguments:args,declaration:{effect:'write'},output:'Done'});
+    const state=goalCandidate(startGoal(goal),{reply:'Done',tools:[name],observations});
+    const verdict={decision:'complete',reasonType:'fulfilled',turnKind:'task',
+      requirements:[{kind:'external_effect',status:'met',text:goal,evidenceIds:['w']}]};
+    const checked=reviewGoal(state,JSON.stringify(verdict),observations);
+    assert.equal(checked.decision==='complete',ok,goal);
+    assert.equal(completionResult({goal,reply:'Done',task:verdict,observations}).outcome==='completed',ok,goal);
+  }
+});

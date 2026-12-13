@@ -309,3 +309,29 @@ test('a running team observes network revocation in the current actor and the ne
     assert.equal(run.used.length,0);
   } finally {endSupplements(chatId,run);}
 });
+
+test('team cached input discounts cannot fund another request beyond the raw total',async()=>{
+  const {currentRequestContext}=await import('../runtime/requestScope.js');
+  const {reserveDelivery,memberTokenLimit}=await import('../runtime/runBudget.js');
+  const {budgetedMemberReply}=await import('../runtime/memberReply.js');
+  const {estimateTextTokens,estimateMessagesTokens}=await import('../memory/tokenEstimate.js');
+  const messages=[{role:'user',content:'中'.repeat(6000)}];
+  const input=estimateMessagesTokens(messages)+Math.ceil(estimateTextTokens('[]')*4/3)+32;
+  let raw=0, budget, stopped;
+  await runAgentTeam({plan:{members:['scout'],maxTokens:30000},task:'fixture',config:{model:'fixture'},
+    run:async({onProviderResponse,maxTokens})=>{
+      budget=reserveDelivery(memberTokenLimit(currentRequestContext().budget,maxTokens||32000));
+      const reply=budgetedMemberReply(async options=>{
+        options.onProviderResponse({requestedModel:'fixture',usage:{input,output:250,cached:input-100,cacheWrite:0}});
+        raw+=input+250;
+        return 'ok';
+      },budget);
+      try { for(let i=0;i<4;i++) await reply({messages,maxTokens:300,onProviderResponse}); }
+      catch(error){stopped=error.code;}
+      return {ok:true,output:'member result'};
+    }});
+  assert.ok(raw>0 && raw<=30000,'raw total '+raw);
+  assert.equal(stopped,'BUDGET_EXHAUSTED');
+  assert.equal(budget.used.rawInputTokens+budget.used.outputTokens,raw);
+  assert.ok(budget.used.inputTokens<budget.used.rawInputTokens);
+});

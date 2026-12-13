@@ -12,7 +12,7 @@ import { checkpointCacheGeneration, pruneThreadCheckpoints, verifyCommittedThrea
 import { syncDerivedSnapshot } from '../memory/derivedIndex.js';
 import { dispatchDerivedCommit } from './derivedDispatcher.js';
 // Serialized state transactions. Business services mutate the latest state; snapshots are read-only.
-import { readFile, readdir, stat, lstat, rm, rename } from 'node:fs/promises';
+import { readFile, readdir, stat, lstat, rm, link } from 'node:fs/promises';
 import { ownSnapshot, commitSnapshot, unchangedChats, metadataJson } from './ownedSnapshot.js';
 import { dirname, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -100,7 +100,8 @@ const migrationPath = ctx => join(dirname(ctx.stateFilePath), 'backups', 'pendin
 async function requireCompatibleHistory(ctx, { legacyIds = new Set(), raw, original, initial = {} } = {}) {
   // A plan alone cannot distinguish an interrupted first write from lost
   // committed history. The first manifest must consume its unique staging
-  // file by rename. Even if cleanup fails, its old plan has no authority.
+  // token before publication. A staged manifest left behind by interrupted
+  // cleanup is never a token, even when its path matches the old plan.
   let source = raw === undefined ? null : fingerprint(raw);
   const stagePath = token => join(dirname(ctx.stateFilePath), 'first-' + token + '.pending');
   const pending = new Map();
@@ -110,7 +111,8 @@ async function requireCompatibleHistory(ctx, { legacyIds = new Set(), raw, origi
     if (raw === undefined && typeof plan?.source === 'string' &&
         /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(plan.source)) {
       const path = stagePath(plan.source);
-      if ((await lstat(path)).isFile()) {
+      if ((await lstat(path)).isFile() &&
+          await readFile(path, 'utf8') === JSON.stringify({ source: plan.source }, null, 2) + '\n') {
         initial.path = path;
         source = plan.source;
       }
@@ -205,6 +207,10 @@ async function validateManifest(parsed, ctx, raw) {
 
 // Keep a single verified predecessor. A legitimate deletion or clearing a
 // transcript retires the previous copy as well; never auto-import an orphan.
+function stateConflict() {
+  return Object.assign(new Error('State changed during the transaction.'), { code: 'STATE_CONFLICT', statusCode: 409 });
+}
+
 async function preservePredecessor(ctx, source, chats, unchanged) {
   let raw;
   try { raw = await readFile(ctx.stateFilePath, 'utf8'); }
@@ -214,9 +220,7 @@ async function preservePredecessor(ctx, source, chats, unchanged) {
     const initial = {};
     return { initial, planMigration: await requireCompatibleHistory(ctx, { initial }) };
   }
-  if (source?.fingerprint && source.fingerprint !== fingerprint(raw)) {
-    throw Object.assign(new Error('State changed during the transaction.'), { code: 'STATE_CONFLICT', statusCode: 409 });
-  }
+  if (source?.fingerprint !== undefined && source.fingerprint !== fingerprint(raw)) throw stateConflict();
   const { parsed } = parseStatePayload(raw);
   const planMigration = await validateManifest(parsed, ctx, raw);
   if (!(Number(parsed._storageFormat) >= 2) || !Array.isArray(parsed.chats)) return { planMigration };
@@ -276,6 +280,7 @@ async function readSnapshot({ persistRepair = false, maintenance = false, previo
     if (!manifestFound && error && typeof error === 'object' && error.code === 'ENOENT') {
       await requireCompatibleHistory(ctx);
       const state = createDefaultState();
+      state[snapshotSource] = { home, fingerprint: null };
       await importAgentMarkdownFiles(state, getAgentMarkdownPaths);
       if (maintenance) {
         markSyncedFor(home);
@@ -423,8 +428,14 @@ export async function persistStateAtomically(state, { ctx = null, capturedStateP
   // The manifest is the commit point: a failed write cannot publish staged
   // message files, and the previous committed checkpoints still exist.
   await measureStage('state.manifest.commit', async () => {
-    await _writeState(initial?.path || ctx.stateFilePath, next);
-    if (initial?.path) await rename(initial.path, ctx.stateFilePath);
+    if (!initial) return _writeState(ctx.stateFilePath, next);
+    // A preflight read cannot exclude a restore during checkpoint staging.
+    // Publish a complete inode only if the destination is still absent.
+    const stage = initial.path || join(dirname(ctx.stateFilePath), 'first-' + randomUUID() + '.pending');
+    await _writeState(stage, next);
+    try { await link(stage, ctx.stateFilePath); }
+    catch (error) { throw error.code === 'EEXIST' ? stateConflict() : error; }
+    finally { await rm(stage, { force: true }).catch(() => {}); }
   });
   state._storageFormat = next._storageFormat;
   state._revision = next._revision;
@@ -458,10 +469,10 @@ export async function saveState(state, { ctx = null, capturedStatePath = null } 
   return enqueueStateWrite(async () => {
     if (source) {
       const current = await readFile(captured.stateFilePath, 'utf8').catch(error => {
-        if (error.code === 'ENOENT') return '';
+        if (error.code === 'ENOENT') return null;
         throw error;
       });
-      if (source.home !== home || fingerprint(current) !== source.fingerprint) {
+      if (source.home !== home || (current === null ? null : fingerprint(current)) !== source.fingerprint) {
         const error = new Error('State changed since this snapshot was read. Use updateStateAtomically.');
         error.code = 'STATE_CONFLICT';
         error.statusCode = 409;
@@ -495,8 +506,11 @@ export async function updateStateAtomically(mutator, { home = getMeloHome() } = 
     );
     if (!isMarkdownSyncedFor(ctx.home)) markSyncedFor(ctx.home);
     const before = measureStageSync('state.compare.before', () => metadataJson(latestState));
+    const source = latestState[snapshotSource];
     const candidateState = await mutator(latestState);
     const nextState = ensureSelectedEntities(candidateState || latestState);
+    // A replacement object (including structuredClone) must use this read version.
+    nextState[snapshotSource] = source;
     // No-op commands (retries, empty cleanup, identical settings) do not
     // rewrite the manifest or rebuild derived indexes.
     if (nextState._storageFormat !== 3 || latestState[snapshotSource]?.requiresRepair || measureStageSync('state.compare.after', () => metadataJson(nextState)) !== before || unchangedChats(nextState, latestState[snapshotSource]?.base).size !== nextState.chats.length) {

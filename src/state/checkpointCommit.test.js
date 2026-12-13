@@ -386,3 +386,59 @@ test('a leftover first-save plan cannot authorize initialization after a committ
     }
   }
 });
+
+for (const replace of [false, true]) {
+  test('restoring a workspace during initialization preserves history and predecessor, replacement = '+replace, async t => {
+    const ctx = await unindexedWorkspace(t, []);
+    await rm(ctx.stateFilePath);
+    const saved = await fixture(t);
+    const manifest = JSON.parse(await readFile(saved.stateFilePath));
+    const previous = join(ctx.home,'desktop/backups/previous-state.json');
+    const name = (await readdir(saved.threadsDir))[0];
+    const bytes = await readFile(join(saved.threadsDir,name));
+    await assert.rejects(updateStateAtomically(async state => {
+      await atomicWriteJson(join(ctx.threadsDir,name),JSON.parse(bytes));
+      await atomicWriteJson(previous,manifest);
+      await atomicWriteJson(ctx.stateFilePath,manifest);
+      state.settings.language = 'en';
+      if (replace) return structuredClone(state);
+    },ctx),{code:'STATE_CONFLICT',statusCode:409});
+    for (const path of [previous,ctx.stateFilePath]) assert.deepEqual(JSON.parse(await readFile(path)),manifest);
+    assert.deepEqual(await readFile(join(ctx.threadsDir,name)),bytes);
+    invalidateThreadCheckpointCache(null,ctx);
+    assert.equal((await loadState(ctx)).chats[0].messages[0].id,'original');
+  });
+}
+
+test('exclusive initial publication cannot clobber a manifest installed during staging', async t => {
+  const ctx = await unindexedWorkspace(t, []);
+  await rm(ctx.stateFilePath);
+  const state = await loadState(ctx);
+  state.chats = [newChat('staged')];
+  const foreign = {_storageFormat:3,_revision:88,chats:[]};
+  await assert.rejects(persistStateAtomically(state,{ctx,_writeState:async(path,next)=>{
+    await atomicWriteJson(path,next);
+    await atomicWriteJson(ctx.stateFilePath,foreign);
+  }}),{code:'STATE_CONFLICT',statusCode:409});
+  assert.deepEqual(JSON.parse(await readFile(ctx.stateFilePath)),foreign);
+});
+
+test('a staged manifest is never an unused first-save token after interrupted cleanup', async t=>{
+  const ctx=await unindexedWorkspace(t,[]);
+  await rm(ctx.stateFilePath);
+  const state=await loadState(ctx);
+  state.chats=[newChat('kept')];
+  const pending=join(ctx.home,'desktop/backups/pending-checkpoints.json');
+  let marker, stage;
+  await persistStateAtomically(state,{ctx,_writeState:async(path,next)=>{
+    stage=path;
+    marker=JSON.parse(await readFile(pending));
+    await atomicWriteJson(path,next);
+  }});
+  await atomicWriteJson(stage,JSON.parse(await readFile(ctx.stateFilePath)));
+  await atomicWriteJson(pending,marker);
+  await rm(ctx.stateFilePath);
+  invalidateThreadCheckpointCache(null,ctx);
+  await assert.rejects(updateStateAtomically(()=>{},ctx),{code:'STATE_MANIFEST_INVALID'});
+  assert.equal((await readdir(ctx.threadsDir)).length,1);
+});

@@ -6,7 +6,7 @@ import { planRequest } from './search.js';
 import { toolEffect } from './toolEffects.js';
 import { startGoal, goalSnapshot, goalEffectIds, CHECK_WITHOUT_VERDICT } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
-import { supportsRequirement } from './evidence.js';
+import { supportsRequirement, effectBinding, effectsCovered } from './evidence.js';
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -46,9 +46,8 @@ function checkedRequirements(task, rows, goal) {
     if (row.status !== 'met') return false;
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
-    return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact')) &&
-      (row.kind !== 'external_effect' || ids.some(id => effects.has(id)));
-  });
+    return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact'));
+  }) && effectsCovered(requirements, effects, rows, conversational ? '' : goal);
   return { supported, evidenceIds };
 }
 
@@ -149,6 +148,8 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   if (native) rows[0].nativeAction = args.action;
   if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
   if (ok !== true || executed !== true) return rows;
+  const binding = effect === 'write' && effectBinding(name, args);
+  if (binding) rows[0].binding = binding;
   let page = data;
   if (name === 'open_url') {
     try { page = JSON.parse(output); } catch { page = {}; }

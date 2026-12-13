@@ -69,7 +69,7 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   const ambient=currentRequestContext();
   const resolved=await resolveCapabilityContext(ambient || options.requestContext);
   if (!resolved) return missingCapabilityScope();
-  if (!requestAllowsTool(tool, resolved.requestToolPolicy)) return finalizeToolResult(requestDenial());
+  if (!requestAllowsTool(tool, resolved.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
   // Grants are never baked into a scope: every call is checked against the
   // grant-free view, and live grants (or a user prompt) are consulted only when
   // that view denies — so a revocation applies to the very next call.
@@ -82,6 +82,7 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
     try { outcome=await requestCapabilityElevation({scope:capabilityScope,tool,args,context:resolved,sseEmitter:options.sseEmitter,signal:options.signal}); }
     catch { outcome={allowed:false}; }
     if (!outcome.allowed) return finalizeToolResult(outcome.result || {ok:false,error:'CAPABILITY_DENIED',output:`Agent ${capabilityScope.agentId} is not allowed to execute ${tool.id}.`,meta:{denied:true,executionStarted:false}});
+    if (!requestAllowsTool(tool, resolved.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
     capabilityScope=outcome.scope;
     capabilityElevation=outcome.meta;
   }
@@ -164,6 +165,8 @@ async function runObservedTool(tool, args, options = {}) {
       });
     }
   }
+
+  if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
 
   // ── Abort guard ──────────────────────────────────────────────────────────────
   if (signal?.aborted) {
@@ -284,7 +287,7 @@ async function runObservedTool(tool, args, options = {}) {
         await traceToolDispatch(tool.id);
         if (controller.signal.aborted) throw cancelError;
         // Approvals, workspace resolution and tracing can all yield.
-        if (!requestAllowsTool(tool, requestContext.requestToolPolicy)) return requestDenial();
+        if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return requestDenial();
         return measureStage('tool.run', () => tool.run(args, context));
       })),
       cancelled,

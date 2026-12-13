@@ -263,14 +263,15 @@ import Combine
             self?.flushDrafts()
         }
     }
-    func flushDrafts() {
+    @discardableResult func flushDrafts() -> Bool {
         draftSaveTask?.cancel(); draftSaveTask = nil
-        guard draftsReady, storageReady else { return }
+        guard draftsReady, storageReady else { return false }
         do {
             let live = Set(chats.map(\.id))
             let drafts = composerDrafts.filter { live.contains($0.key) }
             try BackgroundReplyStorage.write(JSONEncoder().encode(drafts), to: draftsFile)
-        } catch { self.error = "草稿暂未保存，请保留当前页面后重试。" }
+            return true
+        } catch { self.error = "草稿暂未保存，请保留当前页面后重试。"; return false }
     }
     private func migrateLegacyReferences() {
         guard executionReady, storageReady else { return }
@@ -665,7 +666,14 @@ import Combine
                   let idx = executionRecords.firstIndex(where: { $0.runId == prior.runID && $0.status == "interrupted" }) else {
                 fail(InterfaceCopy.localized("恢复前请核对原对话的连接、Agent 和权限。")); return
             }
-            guard prior.supplements.allSatisfy({ supplements.add($0) }) else {
+            var draft = composerDrafts[chatID] ?? ConversationDraft()
+            if let recovered = supplements.restore(prior.supplements, draft: draft.text) {
+                draft.text = recovered
+                composerDrafts[chatID] = draft
+                // Persist before retiring the continuation. Never resume with a prefix.
+                guard flushDrafts() else { fail("草稿暂未保存，请保留当前页面后重试。"); return }
+                finishWithSavedProgress(chatID)
+                guard recovery(for: chatID) == nil else { return }
                 fail(InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。"))
                 return
             }

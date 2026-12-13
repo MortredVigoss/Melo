@@ -1,6 +1,6 @@
 import { visitEvidenceTokens } from './locale.js';
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
-import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement } from './evidence.js';
+import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered } from './evidence.js';
 import { classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
 import { playbackGoalReceipt } from './media/playback.js';
 import { getRequestNetworkPolicy, isTranslationRequest, requestUrls } from './retrieval/requestPolicy.js';
@@ -309,7 +309,7 @@ export function goalReviewRequest(state, observations = []) {
     const share = Math.floor(allowance / (cited.size - pinned.length));
     const selected = body.length <= Math.min(share, Math.max(2000,excerpt.length+800)) ? body : excerpt;
     const visible = text(selected, allowance); remaining -= visible.length;
-    pinned.push({ id:actual.id, name:actual.name, type:actual.type, effect:actual.effect, ok:actual.ok, executed:actual.executed, url:actual.url, reading:actual.reading, text:visible,
+    pinned.push({ id:actual.id, name:actual.name, type:actual.type, effect:actual.effect, binding:actual.binding, ok:actual.ok, executed:actual.executed, url:actual.url, reading:actual.reading, text:visible,
       excerpted:selected !== body, truncated:visible.length < selected.length || selected !== body });
   }
   // A few observations share the whole allowance instead of 2 000 characters
@@ -322,7 +322,7 @@ export function goalReviewRequest(state, observations = []) {
     const full = String(row.text || row.output || '');
     const share = Math.max(2000, Math.min(6000, Math.floor(remaining / (recent.length - index))));
     const excerpt = evidenceExcerpt(full, Math.min(['phone_action', 'phone_workflow'].includes(row.name) ? 6000 : share, remaining), anchors); remaining -= excerpt.text.length;
-    return { id: row.id, name: row.name, type: row.type, effect: row.effect, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
+    return { id: row.id, name: row.name, type: row.type, effect: row.effect, binding: row.binding, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
   }).reverse();
   evidence.push(...pinned);
   return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), observations: evidence }) }] };
@@ -372,8 +372,10 @@ export function reviewGoal(state, raw, observations = []) {
   }
   const external = row => ['external_fact', 'external_effect'].includes(row.kind);
   if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
-      row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id)) ||
-      row.status === 'met' && row.kind === 'external_effect' && row.evidenceIds.length && !row.evidenceIds.some(id => effectEvidence.has(id)))) return finish('partial', 'GOAL_EVIDENCE_INVALID');
+      row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
+      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && turnKind === 'task' ? goalText(state) : '')) {
+    return finish('partial', 'GOAL_EVIDENCE_INVALID');
+  }
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);
   let decision = report.decision;
   // A user revision can supersede a discovery task entirely (e.g. switch

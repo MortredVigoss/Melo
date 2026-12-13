@@ -110,10 +110,19 @@ export function requestTimeoutMs(budget, { cap = DEFAULT_REQUEST_TIMEOUT_CAP_MS,
   return Math.max(0, Math.min(cap, left));
 }
 
+// The input allowance can discount cached reads. Total-token caps count
+// provider volume, plus the full reservations of in-flight siblings.
+const rawInput = budget => budget.used.rawInputTokens ?? budget.used.inputTokens;
+const totalCommitted = budget => rawInput(budget) + (budget.used.outputTokens || 0)
+  + (budget.pendingInput || 0) + (budget.pendingOutput || 0);
+
 /** Add usage to the budget and every ancestor (members/skills count toward the parent). */
-export function recordUsage(budget, { inputTokens = 0, outputTokens = 0, toolCalls = 0, providerCalls = 0 } = {}) {
+export function recordUsage(budget, { inputTokens = 0, rawInputTokens = inputTokens, outputTokens = 0, toolCalls = 0, providerCalls = 0 } = {}) {
   for (let node = budget; node; node = node.parent) {
-    if (node.maxTotalTokens != null) node.used.outputTokens = (node.used.outputTokens || 0) + Math.max(0, Number(outputTokens) || 0);
+    if (node.maxTotalTokens != null) {
+      node.used.rawInputTokens = rawInput(node) + Math.max(0, Number(rawInputTokens) || 0, Number(inputTokens) || 0);
+      node.used.outputTokens = (node.used.outputTokens || 0) + Math.max(0, Number(outputTokens) || 0);
+    }
     node.used.inputTokens += Math.max(0, Number(inputTokens) || 0);
     node.used.toolCalls += Math.max(0, Number(toolCalls) || 0);
     node.used.providerCalls += Math.max(0, Number(providerCalls) || 0);
@@ -137,7 +146,7 @@ export function budgetExhausted(budget, now, { phase = 'work', inputTokens = 0, 
   if (time >= deadline) return build('deadline', budget.deadlineAt - budget.startedAt, time - budget.startedAt);
   if (budget.used.inputTokens + (budget.pendingInput || 0) + inputTokens >= tokenLimit) return build('input-tokens', budget.maxInputTokens, budget.used.inputTokens);
   if (budget.maxTotalTokens != null) {
-    const total = budget.used.inputTokens + (budget.used.outputTokens || 0) + (budget.pendingInput || 0) + (budget.pendingOutput || 0) + inputTokens + outputTokens;
+    const total = totalCommitted(budget) + inputTokens + outputTokens;
     const limit = budget.maxTotalTokens - heldTokens(reserve);
     if (total >= limit) return build('total-tokens', budget.maxTotalTokens, total);
   }
@@ -166,7 +175,7 @@ export function narrowBudget(parent, child = {}) {
   return {
     startedAt,
     deadlineAt: Math.min(...candidates),
-    ...((positiveInt(child.maxTotalTokens) || parent.maxTotalTokens != null) ? { maxTotalTokens: limit(child.maxTotalTokens, parent.maxTotalTokens == null ? Infinity : parent.maxTotalTokens - parent.used.inputTokens - (parent.used.outputTokens || 0) - (parent.pendingInput || 0) - (parent.pendingOutput || 0) - heldTokens(parent.delivery)) } : {}),
+    ...((positiveInt(child.maxTotalTokens) || parent.maxTotalTokens != null) ? { maxTotalTokens: limit(child.maxTotalTokens, parent.maxTotalTokens == null ? Infinity : parent.maxTotalTokens - totalCommitted(parent) - heldTokens(parent.delivery)) } : {}),
     maxInputTokens: limit(child.maxInputTokens, parent.maxInputTokens - parent.used.inputTokens - (parent.pendingInput || 0) - (parent.delivery?.inputTokens || 0)),
     maxToolCalls: limit(child.maxToolCalls, parent.maxToolCalls - parent.used.toolCalls),
     used: { inputTokens: 0, toolCalls: 0, providerCalls: 0 },
@@ -284,7 +293,7 @@ export function modelOutputLimit(budget, { phase = 'work', inputTokens = 0, cap 
     if (node.maxTotalTokens == null) continue;
     const reserve = node === budget && phase !== 'work' ? null : node.delivery;
     const held = heldTokens(reserve);
-    left = Math.min(left, node.maxTotalTokens - held - node.used.inputTokens - (node.used.outputTokens || 0) - (node.pendingInput || 0) - (node.pendingOutput || 0) - inputTokens - 1);
+    left = Math.min(left, node.maxTotalTokens - held - totalCommitted(node) - inputTokens - 1);
   }
   if (budget?.delivery && phase === 'delivery' && !budget.delivery.checked) {
     // A large delivery prompt or a sibling may have used some headroom.

@@ -864,6 +864,22 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(plainOutcome.stop == .answered && plainLog.performed.isEmpty)
         }
 
+        // A pre-limit checkpoint must recover as a single editable draft, never a prefix.
+        do {
+            let legacy = (1...9).map { " 第\($0)段原文 " }
+            let expected = (["已有草稿"] + legacy).joined(separator: "\n")
+            let restored = PhoneSupplements()
+            assert(restored.restore(legacy, draft: "已有草稿") == expected)
+            assert(restored.queued.isEmpty && restored.used.isEmpty)
+            assert(restored.restore(legacy, draft: expected) == expected)
+            assert(restored.restore(Array(legacy.prefix(8)), draft: "已有草稿") == nil)
+            assert(restored.take() == legacy.prefix(8).map { JSText.trim($0) })
+            let long = ["first", String(repeating: "原", count: AgentLoopContract.shared.supplementMaxChars + 1)]
+            let second = PhoneSupplements()
+            assert(second.restore(long, draft: "") == long.joined(separator: "\n"))
+            assert(second.queued.isEmpty)
+        }
+
         // A supplement must fit intact. The model sees the wrapper, the
         // review goal consumes only the original user text.
         do {

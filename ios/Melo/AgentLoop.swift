@@ -1408,6 +1408,20 @@ private final class DeadlineRace<T>: @unchecked Sendable {
         guard admission?.reserveSupplement(clean) == true else { return false }
         queued.append(clean); return true
     }
+    /// Try the entire checkpoint against a private admission ledger before dispatch.
+    /// On overflow, preserve even whitespace and repeated entries in the editable draft.
+    func restore(_ pending: [String], draft: String) -> String? {
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal)
+        guard pending.allSatisfy({ trial.add($0) }) else {
+            let block = pending.joined(separator: "\n")
+            // A crash after the draft write but before closing the old run can retry here.
+            if draft == block || draft.hasSuffix("\n" + block) { return draft }
+            return draft.isEmpty ? block : draft + "\n" + block
+        }
+        admission = trial.admission
+        queued = trial.queued
+        return nil
+    }
     func take() -> [String] { let taken = queued; queued = []; used += taken; return taken }
     /// Ends the turn: the supplements that were never used.
     func end() -> [String] { let left = queued; queued = []; return left }

@@ -202,3 +202,40 @@ npm run test:development:journey
 ```
 
 尚未在真实服务商、用户工作区、物理设备或长后台运行中验收，未进行整机断电测试。未重新执行推送审查、整合、推送或覆盖安装。
+
+## 第五轮 · eaa41adc 推送前复核
+
+- 状态加载 → 修改 → 保留前代 → 首次发布。将缺失视为版本，外部恢复和抢先发布均应冲突，保留历史与失败重试凭据。
+- 用户原文及补充 → 搜索分句 → 能力解析 → 审批后执行与图片逐次派发。撤权不追溯在途请求，只保留实际交付，后续生成、编辑、复核都要再检查。
+- 工具真实参数与成功回执 → 逐项核对操作及目标 → 最终完成判定。团队成员与汇总按原始总量及折算输入分别检查，余额不足停止新调用。
+- 手机历史检查点 → 整批试装 → 超限全文写入可编辑草稿 → 持久化后退出旧续跑。失败保留原检查点，不能部分执行或自动重发。
+- 限本轮七项反例及相邻边界。在隔离目录用假服务、临时存储和 Swift 测试验证，红灯后改实现，生成物、快速和集成门禁通过后本地提交。发现用户数据风险、范围外改动或未解红灯时停止提交。无真实账户、设备安装、合并或再推送。
+
+### 第五轮执行链路和覆盖范围
+
+- `src/state/stateStore.js` 的 `readSnapshot` → `ownCommitted` → `updateStateAtomically` / `saveState` → `preservePredecessor` → `persistStateAtomically`。缺失是单独的版本，替换整个对象也沿用事务的读版本。恢复发生在保留前代前就返回 `STATE_CONFLICT`（409），不删备份、不收集线程。首次发布在同目录暂存并以硬链接独占创建 `state.json`，抢先创建同样冲突。只有原令牌仍在才认可未完成的迁移计划，遗留的清单不能授权删除历史。边界止于本机文件系统和进程缓存，未模拟物理断电或其他文件系统。
+- `shared/agent/retrieval/requestPolicy.js` 的 `getRequestNetworkPolicy` → 用户及补充的限制 → `src/tools/executor.js` 的 `executeToolWithTraceContext` / `runObservedTool`。与 `pdfTool.capability(args)` 一起验证目录、实际参数、授权和派发，拒绝返回 `REQUEST_TOOL_DENIED`，标记未执行。覆盖托管搜索和 HTTP 路由、本地文件、远程读及审批中的写。手机共用检索规则，不推断设备系统权限已通过。
+- `invokeModelNode.js` 经 `supplementPolicy` 将当前请求的限制传给 `imageTask.js:runImageTaskWithReceipt` 和 `imageEditFastPath.js:tryImageEditFastPath`。在生成、编辑、本地引擎准备完成和视觉复核前检查。保留已返回的图片、回执与重放结果，不主动撤销在途服务商调用。没有完成全部工作时按实际产物返回部分完成或阻止。
+- `src/runtime/sharedAgentCore.js:results` → `completion.js:completionObservation` → `evidence.js:effectsCovered` → `goal.js:reviewGoal` / `completion.js:checkedRequirements`。只从成功工具参数提取操作与路径，限制单条路径长度，不传文件正文。分别检查逐项要求及目标中的显式文件操作，涵盖限额交付。路径采用相对前缀和 Unicode 规范化，未解析符号链接，未对任意自然语言或第三方操作做语义保证。
+- `src/agents/team.js:runAgentTeam` → `src/runtime/memberReply.js:budgetedMemberReply` 和 `chatExecutionRunner.js` → `shared/agent/runBudget.js` 的 `modelOutputLimit` / `admitModel` / `settleModel`。祖先与同级预留输入和输出，折算输入单独记账。原始总量不足时拒绝新请求，沿用现有本地摘要路径。覆盖缓存、并发和子预算，不保证服务商真实用量始终低于预估。
+- `ios/Melo/ChatStore.swift:startReply` 校验绑定、权限和历史后调用 `AgentLoop.swift:PhoneSupplements.restore`。完整试装失败则保留 `ConversationDraft.imagePlan` 和原输入，`flushDrafts` 原子持久化成功后才用 `finishWithSavedProgress` 关闭旧任务，失败不续跑。输入框仍经 `ContentView.swift` 的 `composerDrafts` 绑定。Swift 覆盖九条旧补充、超长、已保存重试和八条正常恢复，未做真机后台及旧版本升级验收。
+
+### 第五轮复现与验证
+
+原仓 `.tmp/mellow-fixes-eaa41adc-20261213/` 保留本轮日志。修复前 `red.log` 记录历史覆盖、搜索、远程 PDF、目标和 33,168 / 30,000 用量，`image-red.log` 显示绑定补充后仍然发出两次，`vision-red.log` 和 `boundaries.log` 覆盖复核、快速编辑及兄弟预算。Swift 新恢复接口的首次编译未通过，添加实现后 `swift-green.log` 通过。修正了图片输入、补充队列和授权选项的测试夹具。后续 `edges.log` 和 `edge-green.log` 暴露错分“申请表”“别人”与限额交付的目标遗漏，均纳入最终定向回归。共享核心 561 项及定向 354 项通过，手机共享核心与清单逐字节一致，`ios-build.log` 记录首版模拟器无签名编译。首次两档结果为 `run-1AlsmB` 和 `run-lXGVTD`，下方列出后续变化与最终回执。
+
+### 补充边界 · 独立候选文件与验证命令
+
+第一版两档通过后，`scripts/verify-development-journey.mjs` 运行到候选写入成功，交付却被 `GOAL_EVIDENCE_INVALID` 拦截。`src/development/agent.js:candidateTools` 提供 `candidate_write` 和 `candidate_edit`，其中删除通过 `remove` 指定。沿 `sharedAgentCore.results` 追踪到 `evidence.js` 的文件名和动作核验，在该层区分实际写入、读源与后续独立的测试命令，防止误把测试文件要求为写入目标。补测错目标、删除、文件名含动作词及原始完整交接，不调整真实控制器的验收断言。现有两个预备回执不作为最终结果。
+
+实际控制器测试未改。开发模型使用本地固定回复，临时 Git 仓库经浏览器、HTTP、工具执行与容器验证，写入和复核后状态为 `awaiting_merge`，基准提交和原文件未变。对照回执 `journey-before-candidate.log`、`candidate-red.log`、`candidate-green.log` 与 `journey.log`。重建后 `build.log` 和 `focused-final.log` 分别通过 562 项、359 项。为保证最终代码一致，重新执行影响计划和两档回归。
+
+### 第五轮最终验证
+
+快速档 `run-LbIcNa` 选中 569/651 个文件，5101 项 JS 通过。集成档 `run-jKah4n` 覆盖 651/651 个文件，5621 项 JS 通过。两档均无失败、跳过、取消或复测，均通过 43 组 Swift、Android JVM / Lint / Debug / Release、共享渲染和设置浏览器验收。
+
+基准为 `eaa41adc`。原仓证据目录保留 `quick-summary.json`、`integration-summary.json` 和本轮 34 个非文档文件的 `tested-files.sha256`。初次审批夹具误用未支持的选项导致超时，改用现有本轮授权选项后，真实执行次数为零，审批中撤回联网权限的用例通过。
+
+`cold-probe.mjs` 与 `cold-result.json` 覆盖 12 次独立进程检查及一个并发写入进程。验证首次写失败、重试、清理故障、清单丢失以及外部恢复。抢先恢复的清单、备份与对话在冷启动时逐字节一致。`ios-rebuild.log` 验证共享资源更新后的模拟器无签名编译，专用构建目录已清理。
+
+验证仅使用临时数据及模拟服务。未进行物理设备、真实服务商或长后台验收。未重新运行推送预审、合并、推送或安装。

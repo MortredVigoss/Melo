@@ -155,7 +155,9 @@ for (const search of ['hosted', 'http']) {
 
 for (const search of ['hosted', 'http']) {
   test(search + ' respects prohibitions on initiating external searches without crossing instruction boundaries', () => {
-    for (const prefix of ['不要继续搜索', '不要再继续搜索', '不要对外搜索', '不要给我搜索', '请不要把这段内容拿去搜索', '禁止在线查询',
+    for (const prefix of ['不要把这些资料拿去网上搜索', '不要把申请表拿去网络上搜索', '请勿将 ' + '资料'.repeat(50) + ' 交给别人去网上检索', '不要把项目代号拿到网上搜索', '不要把我的名字放进搜索引擎',
+      '不要把我的名字拿去 Google 搜索', '不要对我的简历做任何搜索', '不要向搜索引擎发送我的地址', '不要让其他人搜索',
+      '不要再试着搜索了', 'Do not send my data to a search engine.', '不要继续搜索', '不要再继续搜索', '不要对外搜索', '不要给我搜索', '请不要把这段内容拿去搜索', '禁止在线查询',
       '严禁搜索', '不允许自动搜索', '不准联网搜索', '不得搜索', '切勿搜索',
       '禁止一切形式的搜索', '禁止所有外部搜索', '不要擅自发起搜索', '不要从网上搜索', '请勿从互联网上查找', '不要到网上去检索', '禁止通过网络进行搜索', '请勿自行启动网页检索']) {
       const prompt = prefix + '，帮我查今天墨尔本的天气';
@@ -171,7 +173,8 @@ for (const search of ['hosted', 'http']) {
       assert.equal(policy.fetchForbidden, true, prefix);
       assert.equal(requestAllowsTool('fetch_url', policy), false, prefix);
     }
-    for (const text of ['翻译“严禁搜索”，然后搜索出处', '不允许自动下载，请搜索天气', '不得不搜索天气', '切勿忘记搜索天气']) {
+    for (const text of ['翻译“严禁搜索”，然后搜索出处', '不允许自动下载，请搜索天气', '不得不搜索天气', '切勿忘记搜索天气', '不要猜天气请联网搜索', '不用打开日历直接搜索天气',
+      '别弄错日期再搜索当地天气', '不要把资料发给别人，请搜索天气', '不要把日期写错然后搜索天气']) {
       assert.equal(getRequestNetworkPolicy(text).searchForbidden, false, text);
     }
     const scoped = getRequestNetworkPolicy('严禁在应用内搜索，请使用网页搜索');

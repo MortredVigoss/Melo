@@ -1,3 +1,4 @@
+import { runtimeMessage } from '../../../shared/agent/runtimeMessages.js';
 import { affirmativeImageText, imageDiscussion, multilingualImageAction } from '../../../shared/agent/imageLanguage.js';
 import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, formatImageReview } from '../../images/imagePrompts.js';
 import sharp from 'sharp';
@@ -106,6 +107,7 @@ export async function runImageTaskWithReceipt({
   selectedModel,
   home,
   dependencies = {},
+  imageAllowed = () => true,
 }) {
   if (!task || task.action === 'analyze') return null;
   task = validateImageTask(task);
@@ -197,7 +199,14 @@ export async function runImageTaskWithReceipt({
   // otherwise the first photo is the base and the rest are references, repeated count times.
   const separately = task.separately === true && task.action === 'edit' && images.length > 1;
   const jobs = separately ? images.map(image => [image]) : Array.from({ length: task.count }, () => images);
+  let revoked = false;
+  const permitted = remote => {
+    if (!imageAllowed(remote)) revoked = true;
+    return !revoked;
+  };
   for (let index = 0; index < jobs.length; index++) {
+    signal?.throwIfAborted();
+    if (!permitted(engine !== 'sdcpp')) break;
     const jobImages = jobs[index];
     const jobBefore = separately ? await saveImageArtifact(workspace.rootPath, jobImages[0].buffer, { prefix: 'reference', signal }) : before;
     signal?.throwIfAborted();
@@ -226,6 +235,10 @@ export async function runImageTaskWithReceipt({
       }
     };
     observe('running');
+    if (!permitted(engine !== 'sdcpp')) {
+      observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+      break;
+    }
     let generated = false;
     try {
       let result;
@@ -278,6 +291,10 @@ export async function runImageTaskWithReceipt({
       else if (engine === 'sdcpp') {
         const { generateWithSdcpp } = await import('../../images/sdcppEngine.js');
         await mkdir(join(workspace.rootPath, 'generated'), { recursive: true });
+        if (!permitted(false)) {
+          observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+          break;
+        }
         const local = await generateWithSdcpp({
           prompt,
           config,
@@ -322,6 +339,7 @@ export async function runImageTaskWithReceipt({
           /* A detached UI cannot revoke a saved image. */
         }
       if (task.inspect || (task.action === 'edit' && settings.inspectEdits)) {
+        if (!permitted(true)) break;
         const checkId = `${id}:inspect`;
         let vision;
         try {
@@ -340,6 +358,10 @@ export async function runImageTaskWithReceipt({
           status: 'running',
           model: vision.model,
         });
+        if (!permitted(true)) {
+          emit({kind:'pipeline',id:checkId,messageId:'stage.imageCheck',status:'cancelled',errorCode:'IMAGE_PERMISSION_REVOKED'});
+          break;
+        }
         try {
           const report = await (dependencies.reply || createOpenAICompatibleReply)({
             ...vision,
@@ -396,9 +418,12 @@ export async function runImageTaskWithReceipt({
       observe('failed', { output: message, errorCode: 'IMAGE_GENERATION_FAILED' });
     }
   }
+  if (revoked) reviews.push(runtimeMessage('imagePermissionRevoked', config.replyLanguage || 'zh'));
   const reply = [...links, separately ? `已逐张修改 ${links.length}/${jobs.length} 张。` : `已成功生成 ${links.length}/${task.count} 张。`, ...reviews, ...failures].join(
     '\n\n',
   );
   sseEmitter?.('reply_text', { text: reply, final: true });
-  return { reply, completion: imageCompletion(artifacts.map(row => row.id), jobs.length, reviewIncomplete || failures.length > 0) };
+  const completion = imageCompletion(artifacts.map(row => row.id), jobs.length, revoked || reviewIncomplete || failures.length > 0);
+  if (revoked) completion.reason = 'IMAGE_PERMISSION_REVOKED';
+  return { reply, completion };
 }

@@ -105,7 +105,7 @@ export function createInvokeModelNode(turn) {
     // See imageEditFastPath.js for the gating + pipeline. Failures /
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
-    const imageAllowed = () => requestAllowsTool('image',currentPolicy());
+    const imageAllowed = (remote = false) => requestAllowsTool(remote ? { id: 'image', capability: 'network' } : 'image', currentPolicy());
     let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
     // Image references are matched against model parts by URL, so the task
@@ -122,7 +122,7 @@ export function createInvokeModelNode(turn) {
       completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }),
     };
     if (task && task.action !== 'analyze') {
-      const { reply, completion } = await runImageTaskWithReceipt({task,config,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
+      const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
       return { reply, completionForReply: () => completion, next: 'finalize' };
     }
     if (task?.action === 'analyze') {
@@ -139,6 +139,7 @@ export function createInvokeModelNode(turn) {
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
     const editedImages = [];
     const fastPathReply = !imageAllowed() || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+      imageAllowed,
       onArtifact: id => editedImages.push(id),
       config: { ...config, model:selectedModel },
       messages: graphState.modelMessages,

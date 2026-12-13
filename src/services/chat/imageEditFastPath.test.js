@@ -673,3 +673,15 @@ test('a translation, a critique and a tutorial never dispatch a legacy edit', as
   }
   assert.deepEqual(edits,[]);
 });
+
+test('withdrawal at the edit start event prevents the paid fast path dispatch',async t=>{
+  const ws=await mkdtemp(join(tmpdir(),'melo-edit-revoke-'));
+  t.after(()=>rm(ws,{recursive:true,force:true}));
+  let allowed=true, edits=0;
+  const result=await tryImageEditFastPath({config:codexConfig(),messages:buildEditMessages(),workspace:{rootPath:ws},
+    sseEmitter:(_,event)=>{if(event.status==='running')allowed=false;},imageAllowed:()=>allowed,
+    editFn:async()=>{edits++;throw Error('should not dispatch');}});
+  assert.equal(allowed,false);
+  assert.equal(edits,0);
+  assert.equal(result,null);
+});

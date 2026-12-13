@@ -844,11 +844,23 @@ const explicitDenial = /严禁|切勿|不得(?!不)|不允许|不准|不可以|�
 const NEGATED_ACTION = /(?:不要|不用|不必|无需|禁止|别|不需要)[^，,。！？;；\n]{0,20}(?:搜|查找|检索|运行|执行|调用|构建|联网|上网|打开|访问)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:\w+\s+){0,3}(?:search|find|grep|run|execute|call|build|browse|fetch|open|access)\b/iu;
 // Match the action the user negated. Keep a provider/method on that
 // action ("don't use X to search"), but stop at an independent command.
-const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<![分识区特])别|\b(?:do not|don['’]t|never|without|no need to)\b)\s*/giu;
+const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<![分识区特])别(?!人|的|处)|\b(?:do not|don['’]t|never|without|no need to)\b)\s*/giu;
 const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
 // Handle a negated action within its own instruction, including disposal
 // constructions (把…拿去搜). Do not consume a later affirmative clause.
-const NEGATED_LOOKUP = /禁止(?:再|继续|接着|进一步|对外|替我|给我|帮我|主动|擅自|私自|随意|直接|自行|自动|使用|通过|进行|发起|去|到|在|向|公开|外部|网络|全网|网上|在线|上网|联网|网页|互联网|任何|一切|的|\s)*(?:(?:把|将|拿|用|针对|基于)[^，,。！？;；\n]{1,64}?(?:拿去|用来|用于|去|来|进行))?(?:搜|查找|检索|查询)/u;
+const LOOKUP_CLAUSE = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|请(?=(?:直接|再|去|联网|上网|帮我|使用|搜|查|检索))|\b(?:but|instead|then|please)\b/iu;
+const LOOKUP_VERB = /搜|查找|检索|查询|\b(?:search|google(?!\s+maps)|look up|web_search)\b/iu;
+const LOOKUP_PREFIX = /^(?:再|继续|接着|进一步|对外|替我|给我|帮我|主动|擅自|私自|随意|直接|自行|自动|使用|通过|进行|发起|去|到|在|向|公开|外部|网络|全网|网上|在线|上网|联网|网页|互联网|任何|一切|的|尝试|试着|\s)*(?:搜|查找|检索|查询)/u;
+function negatedLookup(instruction) {
+  return instruction.split(LOOKUP_CLAUSE).some(clause =>
+    clause.split('禁止').slice(1).some(action => {
+      if (LOOKUP_PREFIX.test(action)) return true;
+      // Match the object and its destination as a single operation. An
+      // unrelated negative verb (e.g. 不要猜天气) cannot take this branch.
+      return /^(?:再|继续|直接|擅自|随意|帮我|替我|给我|\s)*(?:把|将|拿|用|针对|基于|对|向|让|通过|使用|send\b|submit\b|upload\b|put\b)/iu.test(action)
+        && LOOKUP_VERB.test(action);
+    }));
+}
 const SEARCH_DENIAL = /禁止(?:(?:再|直接|去|自行|主动|自动|擅自|私自|发起|启动|外部|公开|(?:一切|所有|任何)(?:形式的?|类型的?|的)?|帮我|联网|上网|在线|全网|网页|网络|(?:从|到|去|在)(?:互联网|因特网|网络|全网|网)(?:上|中)?|网上)\s*){0,4}(?:(?:在|通过|使用|用|调用|进行|做)[^，,。！？;；\n]{0,18}|(?:\w+\s+){0,4})(?:搜|查找|检索|\b(?:search|find|google(?!\s+maps)|look up|web_search)\b)|\bno (?:web |online )?search(?:es|ing)?\b/iu;
 const STOP_SEARCH = /禁止(?:再)?查(?:了)?(?=$|[\s，,。.!！？?；;])|(?:^|[，,。.!！？?；;\n])\s*(?:(?:请)?停止(?:搜索|查询|检索)|(?:please )?stop (?:searching|looking it up)\b)/iu;
 const LINK_ONLY = /(?:只|仅)(?:看|读(?:取)?|根据|依据|基于|使用)(?:我提供的|这个|该|所给的)?(?:链接|网址|网页)|\bonly (?:use|read|open|fetch) (?:the |this |that |provided )*(?:link|url|webpage)\b/iu;
@@ -892,7 +904,7 @@ function getRequestNetworkPolicy(text = '') {
     contextOnly,
     toolsForbidden,
     fetchForbidden,
-    searchForbidden: fetchForbidden || NEGATED_LOOKUP.test(publicSearchInstruction) || SEARCH_DENIAL.test(publicSearchInstruction) ||
+    searchForbidden: fetchForbidden || negatedLookup(publicSearchInstruction) || SEARCH_DENIAL.test(publicSearchInstruction) ||
       STOP_SEARCH.test(publicSearchInstruction) || LINK_ONLY.test(direct),
     appSearchForbidden,
     localSearch: localOnly(instruction),
@@ -939,11 +951,26 @@ function selectToolContextPolicy({ text = '', policy } = {}) {
 }
 
 /** Same user restrictions at catalog and execution boundaries, including members. */
-function requestAllowsTool(tool, policy = {}) {
+function requestAllowsTool(tool, policy = {}, args) {
   if (policy.toolsForbidden) return false;
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
   if (policy.publicSocialOnly && /^mcp:melo-(?:douyin|xiaohongshu):/.test(id)) return false;
-  const network = tool?.capability === 'network' || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:web_search|fetch_url|open_url|web_screenshot|browser_.*)$/.test(id);
+  if (policy.fetchForbidden && tool?.capability != null) {
+    // Catalogs have no concrete action. At dispatch a dynamic declaration
+    // must resolve successfully, including every required capability.
+    const dynamic = typeof tool.capability === 'function';
+    if (!dynamic || args !== undefined) {
+      let required;
+      try { required = dynamic ? tool.capability(args) : tool.capability; }
+      catch { return false; }
+      if (Array.isArray(required)) {
+        if (!required.length || required.some(key => typeof key !== 'string' || key === 'network')) return false;
+      } else if (Array.isArray(required?.anyOf)) {
+        if (!required.anyOf.some(key => typeof key === 'string' && key !== 'network')) return false;
+      } else if (required !== null && (typeof required !== 'string' || required === 'network')) return false;
+    }
+  }
+  const network = /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:web_search|fetch_url|open_url|web_screenshot|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
   if (policy.searchForbidden && (id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || /^mcp:melo-(?:douyin|xiaohongshu|public-media):search_/.test(id))) return false;
   return true;
@@ -1375,7 +1402,7 @@ function deliveryEvidence(observations = [], chars = 24000) {
   return rows.map((row, index) => {
     const raw = bodies[index];
     const limit = primary[index] ? allowance : short;
-    return { id: row.id, name: row.name, type: row.type, effect: row.effect,
+    return { id: row.id, name: row.name, type: row.type, effect: row.effect, binding: row.binding,
       ok: row.ok === true, executed: row.executed === true, url: row.url,
       reading: row.reading, text: raw.slice(0, limit), truncated: row.truncated === true || raw.length > limit };
   });
@@ -1392,7 +1419,108 @@ function supportsRequirement(row, kind) {
   return row.type === 'tool' && row.nativeAction !== 'finish' && row.effect === 'write';
 }
 
-return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, supportsRequirement };
+// Keep only the actual resource identifiers of successful calls. Never
+// infer destinations from the assistant's prose or a tool's output text.
+const fileOperations = new Map([
+  ['file_write','write'], ['file_edit','edit'], ['file_delete','delete'],
+  ['file_move','move'], ['file_mkdir','mkdir'], ['file_restore','restore'],
+  ['xlsx','write'], ['pdf','write'], ['candidate_write','write'], ['candidate_edit','edit'],
+]);
+function resourcePath(value) {
+  if (typeof value !== 'string' || !value || value.length > 1024 || /[\0\r\n]|:\/\//u.test(value)) return null;
+  return value.replace(/^(?:\.\/)+/u,'').normalize('NFC');
+}
+function effectBinding(name, args) {
+  const operation = name === 'candidate_write' && args?.remove === true ? 'delete' : fileOperations.get(name);
+  if (!operation) return undefined;
+  if (operation === 'move') return { operation, source: resourcePath(args?.src), target: resourcePath(args?.dst) };
+  return { operation, target: resourcePath(args?.path) };
+}
+
+// Recognize explicit file operands, keeping the full directory and case.
+// Quoted paths may include spaces. Source files from an earlier read are
+// outside the write clause. Do not treat an arbitrary URL as a local path.
+const actions = [
+  ['write', /创建|新建|写入|生成|另存为|保存|导出|\b(?:create|write|save|export|generate)(?:d|s)?\b/iu],
+  ['edit', /编辑|修改|更新|更改|\b(?:edit(?:s|ed)?|modify|modified|update[ds]?|changed?)\b/iu],
+  ['delete', /删除|移除|\b(?:delete|remove)(?:d|s)?\b/iu],
+  ['move', /移动|重命名|\b(?:move|rename)(?:d|s)?\b/iu],
+  ['restore', /还原|恢复|\brestore(?:d|s)?\b/iu],
+  ['send', /发送|发给|上传|\b(?:send|sent|upload|email)\b/iu],
+  // Commands and source reads introduce inputs, not additional destinations.
+  ['input', /读取|查看|参考|打开|执行|运行|验证|\b(?:read|open|inspect|run|execute|verify|test)\b/iu],
+];
+// An action word inside a file name (e.g. edit.txt) is an operand.
+const actionWords = new RegExp('(?<![./_-])(' + actions.map(([,pattern]) => pattern.source).join('|') + ')(?![./_-])','iu');
+function requestedFiles(text) {
+  const requests = [];
+  let operation;
+  const parts = String(text || '').split(actionWords);
+  for (let i = 0; i < parts.length; i += 2) {
+    if (i) operation = actions.find(([,pattern])=>pattern.test(parts[i-1]))?.[0];
+    if (operation === 'input') continue;
+    const body = parts[i].replace(/https?:\/\/[^\s，。；]+/giu,' ');
+    const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
+    const paths = [];
+    const unquoted = body.replace(/["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu, (_,name) => {
+      if (/[./]/u.test(name) || directory || /文件|\bfiles?\b/iu.test(body)) paths.push(resourcePath(name));
+      return ' ';
+    });
+    const names = unquoted.replace(/文件夹|文件|目录|以及|和|与|并且|分别|路径|到|为|至|[。！？]/gu,' ');
+    for (const match of names.matchAll(/(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{1,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))/giu)) {
+      paths.push(resourcePath(match[1]));
+    }
+    // A file can be named without an extension. Only infer an operand
+    // here when a file/directory label is followed by a literal name.
+    if (!paths.length) {
+      const label = /(?:文件夹|文件|目录|\b(?:files?|directory|folder)\b)\s*(?:[:：]\s*)?([A-Za-z0-9_./-]+(?:\s*(?:和|与|、|,|\band\b)\s*[A-Za-z0-9_./-]+)*)/iu.exec(unquoted);
+      if (label) paths.push(...label[1].split(/\s*(?:和|与|、|,|\band\b)\s*/iu).map(resourcePath));
+    }
+    if (paths.length) requests.push({ operation: directory && operation === 'write' ? 'mkdir' : operation, paths });
+    else if (operation === 'send' && requests.length && !requests.at(-1).operation) requests.at(-1).operation = 'send';
+  }
+  return requests;
+}
+
+function covers(requests, receipts) {
+  return requests.every(({operation,paths})=>{
+    if (operation === 'move' && paths.length === 2) {
+      return receipts.some(row => row.binding?.operation === 'move' &&
+        paths[0] && paths[0] === row.binding.source && paths[1] && paths[1] === row.binding.target);
+    }
+    return paths.every(path => path && receipts.some(row => row.binding?.target === path &&
+      (!operation || row.binding.operation === operation)));
+  });
+}
+
+// Both the model's verdict and the host's final receipt must meet the
+// same coverage condition. Missing requirements can still request work.
+function effectsCovered(requirements, eligible, observations, completeGoal = '') {
+  const byId = new Map(observations.map(row => [row.id,row]));
+  const cited = new Set();
+  const unbound = new Map();
+  for (const row of requirements) {
+    if (row.kind !== 'external_effect' || row.status !== 'met') continue;
+    const proofs = (row.evidenceIds || []).filter(id => eligible.has(id)).map(id => byId.get(id));
+    if (!proofs.length) return false;
+    const requests = requestedFiles(row.text);
+    if (!covers(requests,proofs)) return false;
+    if (!requests.length) {
+      const operation = actions.find(([key,pattern]) => key !== 'input' && pattern.test(row.text))?.[0];
+      const match = proofs.find(proof => (!proof.binding || !operation || proof.binding.operation === operation) &&
+        (!unbound.has(proof.id) || unbound.get(proof.id) === row.text));
+      if (!match) return false;
+      unbound.set(match.id,row.text);
+    }
+    for (const proof of proofs) cited.add(proof);
+  }
+  if (!completeGoal) return true;
+  // A checker may omit the second file from its requirement list.
+  const explicit = requestedFiles(completeGoal).filter(request => request.operation);
+  return covers(explicit,[...cited]);
+}
+
+return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, supportsRequirement, effectBinding, effectsCovered };
 })();
 
 modules["shared/agent/media/playback.js"] = (() => {
@@ -2570,6 +2698,13 @@ const RUNTIME_MESSAGES = {
     "ko": "답변을 생성하지 못했습니다. 다시 시도해 주세요.",
     "es": "No se pudo generar una respuesta. Inténtalo de nuevo."
   },
+  "imagePermissionRevoked": {
+    "zh": "已按你的最新要求停止后续图片请求。",
+    "en": "Further image requests have stopped as requested.",
+    "ja": "ご要望に従い、以降の画像リクエストを停止しました。",
+    "ko": "요청에 따라 추가 이미지 요청을 중지했습니다.",
+    "es": "Se han detenido las solicitudes de imágenes restantes como pediste."
+  },
   "mediaDenied": {
     "zh": "此 Agent 未开启生成媒体能力。请在 Agent 设置中开启后重试。",
     "en": "Media generation is disabled for this Agent. Enable it in Agent settings and retry.",
@@ -3533,7 +3668,7 @@ return { RUNTIME_MESSAGES, stopReasonText, runtimeMessage, executionMessage, run
 modules["shared/agent/goal.js"] = (() => {
 const { visitEvidenceTokens } = modules["shared/agent/locale.js"];
 const { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } = modules["shared/agent/taskEvaluation.js"];
-const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement } = modules["shared/agent/evidence.js"];
+const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered } = modules["shared/agent/evidence.js"];
 const { classifyRisk, isStandaloneGreeting } = modules["shared/agent/retrieval/intentRouter.js"];
 const { playbackGoalReceipt } = modules["shared/agent/media/playback.js"];
 const { getRequestNetworkPolicy, isTranslationRequest, requestUrls } = modules["shared/agent/retrieval/requestPolicy.js"];
@@ -3842,7 +3977,7 @@ function goalReviewRequest(state, observations = []) {
     const share = Math.floor(allowance / (cited.size - pinned.length));
     const selected = body.length <= Math.min(share, Math.max(2000,excerpt.length+800)) ? body : excerpt;
     const visible = text(selected, allowance); remaining -= visible.length;
-    pinned.push({ id:actual.id, name:actual.name, type:actual.type, effect:actual.effect, ok:actual.ok, executed:actual.executed, url:actual.url, reading:actual.reading, text:visible,
+    pinned.push({ id:actual.id, name:actual.name, type:actual.type, effect:actual.effect, binding:actual.binding, ok:actual.ok, executed:actual.executed, url:actual.url, reading:actual.reading, text:visible,
       excerpted:selected !== body, truncated:visible.length < selected.length || selected !== body });
   }
   // A few observations share the whole allowance instead of 2 000 characters
@@ -3855,7 +3990,7 @@ function goalReviewRequest(state, observations = []) {
     const full = String(row.text || row.output || '');
     const share = Math.max(2000, Math.min(6000, Math.floor(remaining / (recent.length - index))));
     const excerpt = evidenceExcerpt(full, Math.min(['phone_action', 'phone_workflow'].includes(row.name) ? 6000 : share, remaining), anchors); remaining -= excerpt.text.length;
-    return { id: row.id, name: row.name, type: row.type, effect: row.effect, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
+    return { id: row.id, name: row.name, type: row.type, effect: row.effect, binding: row.binding, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
   }).reverse();
   evidence.push(...pinned);
   return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), observations: evidence }) }] };
@@ -3905,8 +4040,10 @@ function reviewGoal(state, raw, observations = []) {
   }
   const external = row => ['external_fact', 'external_effect'].includes(row.kind);
   if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
-      row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id)) ||
-      row.status === 'met' && row.kind === 'external_effect' && row.evidenceIds.length && !row.evidenceIds.some(id => effectEvidence.has(id)))) return finish('partial', 'GOAL_EVIDENCE_INVALID');
+      row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
+      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && turnKind === 'task' ? goalText(state) : '')) {
+    return finish('partial', 'GOAL_EVIDENCE_INVALID');
+  }
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);
   let decision = report.decision;
   // A user revision can supersede a discovery task entirely (e.g. switch
@@ -4741,10 +4878,19 @@ function requestTimeoutMs(budget, { cap = DEFAULT_REQUEST_TIMEOUT_CAP_MS, now, p
   return Math.max(0, Math.min(cap, left));
 }
 
+// The input allowance can discount cached reads. Total-token caps count
+// provider volume, plus the full reservations of in-flight siblings.
+const rawInput = budget => budget.used.rawInputTokens ?? budget.used.inputTokens;
+const totalCommitted = budget => rawInput(budget) + (budget.used.outputTokens || 0)
+  + (budget.pendingInput || 0) + (budget.pendingOutput || 0);
+
 /** Add usage to the budget and every ancestor (members/skills count toward the parent). */
-function recordUsage(budget, { inputTokens = 0, outputTokens = 0, toolCalls = 0, providerCalls = 0 } = {}) {
+function recordUsage(budget, { inputTokens = 0, rawInputTokens = inputTokens, outputTokens = 0, toolCalls = 0, providerCalls = 0 } = {}) {
   for (let node = budget; node; node = node.parent) {
-    if (node.maxTotalTokens != null) node.used.outputTokens = (node.used.outputTokens || 0) + Math.max(0, Number(outputTokens) || 0);
+    if (node.maxTotalTokens != null) {
+      node.used.rawInputTokens = rawInput(node) + Math.max(0, Number(rawInputTokens) || 0, Number(inputTokens) || 0);
+      node.used.outputTokens = (node.used.outputTokens || 0) + Math.max(0, Number(outputTokens) || 0);
+    }
     node.used.inputTokens += Math.max(0, Number(inputTokens) || 0);
     node.used.toolCalls += Math.max(0, Number(toolCalls) || 0);
     node.used.providerCalls += Math.max(0, Number(providerCalls) || 0);
@@ -4768,7 +4914,7 @@ function budgetExhausted(budget, now, { phase = 'work', inputTokens = 0, outputT
   if (time >= deadline) return build('deadline', budget.deadlineAt - budget.startedAt, time - budget.startedAt);
   if (budget.used.inputTokens + (budget.pendingInput || 0) + inputTokens >= tokenLimit) return build('input-tokens', budget.maxInputTokens, budget.used.inputTokens);
   if (budget.maxTotalTokens != null) {
-    const total = budget.used.inputTokens + (budget.used.outputTokens || 0) + (budget.pendingInput || 0) + (budget.pendingOutput || 0) + inputTokens + outputTokens;
+    const total = totalCommitted(budget) + inputTokens + outputTokens;
     const limit = budget.maxTotalTokens - heldTokens(reserve);
     if (total >= limit) return build('total-tokens', budget.maxTotalTokens, total);
   }
@@ -4797,7 +4943,7 @@ function narrowBudget(parent, child = {}) {
   return {
     startedAt,
     deadlineAt: Math.min(...candidates),
-    ...((positiveInt(child.maxTotalTokens) || parent.maxTotalTokens != null) ? { maxTotalTokens: limit(child.maxTotalTokens, parent.maxTotalTokens == null ? Infinity : parent.maxTotalTokens - parent.used.inputTokens - (parent.used.outputTokens || 0) - (parent.pendingInput || 0) - (parent.pendingOutput || 0) - heldTokens(parent.delivery)) } : {}),
+    ...((positiveInt(child.maxTotalTokens) || parent.maxTotalTokens != null) ? { maxTotalTokens: limit(child.maxTotalTokens, parent.maxTotalTokens == null ? Infinity : parent.maxTotalTokens - totalCommitted(parent) - heldTokens(parent.delivery)) } : {}),
     maxInputTokens: limit(child.maxInputTokens, parent.maxInputTokens - parent.used.inputTokens - (parent.pendingInput || 0) - (parent.delivery?.inputTokens || 0)),
     maxToolCalls: limit(child.maxToolCalls, parent.maxToolCalls - parent.used.toolCalls),
     used: { inputTokens: 0, toolCalls: 0, providerCalls: 0 },
@@ -4915,7 +5061,7 @@ function modelOutputLimit(budget, { phase = 'work', inputTokens = 0, cap = Infin
     if (node.maxTotalTokens == null) continue;
     const reserve = node === budget && phase !== 'work' ? null : node.delivery;
     const held = heldTokens(reserve);
-    left = Math.min(left, node.maxTotalTokens - held - node.used.inputTokens - (node.used.outputTokens || 0) - (node.pendingInput || 0) - (node.pendingOutput || 0) - inputTokens - 1);
+    left = Math.min(left, node.maxTotalTokens - held - totalCommitted(node) - inputTokens - 1);
   }
   if (budget?.delivery && phase === 'delivery' && !budget.delivery.checked) {
     // A large delivery prompt or a sibling may have used some headroom.
@@ -4991,7 +5137,7 @@ const { planRequest } = modules["shared/agent/search.js"];
 const { toolEffect } = modules["shared/agent/toolEffects.js"];
 const { startGoal, goalSnapshot, goalEffectIds, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
 const { PAGE_WINDOW_CHARS } = modules["shared/agent/pageWindow.js"];
-const { supportsRequirement } = modules["shared/agent/evidence.js"];
+const { supportsRequirement, effectBinding, effectsCovered } = modules["shared/agent/evidence.js"];
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -5031,9 +5177,8 @@ function checkedRequirements(task, rows, goal) {
     if (row.status !== 'met') return false;
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
-    return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact')) &&
-      (row.kind !== 'external_effect' || ids.some(id => effects.has(id)));
-  });
+    return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact'));
+  }) && effectsCovered(requirements, effects, rows, conversational ? '' : goal);
   return { supported, evidenceIds };
 }
 
@@ -5134,6 +5279,8 @@ function completionObservation({ id, name, ok, executed, output = '', data = {},
   if (native) rows[0].nativeAction = args.action;
   if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
   if (ok !== true || executed !== true) return rows;
+  const binding = effect === 'write' && effectBinding(name, args);
+  if (binding) rows[0].binding = binding;
   let page = data;
   if (name === 'open_url') {
     try { page = JSON.parse(output); } catch { page = {}; }

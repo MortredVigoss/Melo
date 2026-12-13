@@ -395,3 +395,20 @@ test('image delivery reports actual saved outputs for none, some and all jobs',a
     assert.equal(result.completion.evidenceIds.length,count);
   }
 });
+
+test('revoking permission during the review event retains the edit without dispatching vision',async t=>{
+  const {runImageTaskWithReceipt}=await import('../services/chat/imageTask.js');
+  const root=await mkdtemp(join(tmpdir(),'melo-image-revoke-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  let allowed=true, edits=0, reviews=0;
+  const result=await runImageTaskWithReceipt({task:{action:'edit',inspect:true,count:2},config:{authMode:'codex',model:'chosen'},
+    messages:[{role:'user',content:[{type:'text',text:'把原图背景改成绿色'},{type:'image_url',image_url:{url}}]}],workspace:{rootPath:root},imageAllowed:()=>allowed,
+    attachments:[{id:'original',kind:'image',url}],
+    sseEmitter:(_,event)=>{if(event.messageId==='stage.imageCheck' && event.status==='running')allowed=false;},
+    dependencies:{edit:async()=>{edits++;return {buffer:png};},reply:async()=>{reviews++;return 'unused';}}});
+  assert.equal(allowed,false);
+  assert.equal(edits,1);
+  assert.equal(reviews,0);
+  assert.equal(result.completion.outcome,'partial');
+  assert.equal(result.completion.reason,'IMAGE_PERMISSION_REVOKED');
+});

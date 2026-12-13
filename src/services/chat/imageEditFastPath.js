@@ -221,6 +221,7 @@ export async function tryImageEditFastPath({
   onDelta,
   sseEmitter,
   onArtifact,
+  imageAllowed = () => true,
   editFn = editAndSaveImageViaCodex,
 } = {}) {
   // Gate 1: Codex OAuth only.
@@ -290,6 +291,10 @@ export async function tryImageEditFastPath({
   };
   if (signal?.aborted) return null;
   observe('running');
+  if (!imageAllowed(true)) {
+    observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+    return null;
+  }
   let result;
   try {
     result = await editFn({

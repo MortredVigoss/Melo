@@ -178,3 +178,14 @@ test('a request to stop searching still allows reading the supplied page', () =>
     assert.equal(publicLookupRequest(text),true,text);
   }
 });
+
+test('request network restrictions resolve multi-capability declarations at dispatch',()=>{
+  const deny=policy('不要联网');
+  const tool={id:'fixture',capability:args=>args.remote?['readFiles','network']:['readFiles']};
+  assert.equal(requestAllowsTool(tool,deny),true);
+  assert.equal(requestAllowsTool(tool,deny,{remote:false}),true);
+  assert.equal(requestAllowsTool(tool,deny,{remote:true}),false);
+  assert.equal(requestAllowsTool({capability:['readFiles','network']},deny),false);
+  assert.equal(requestAllowsTool({capability:{anyOf:['network']}},deny),false);
+  assert.equal(requestAllowsTool({capability:()=>{throw Error('unresolved');}},deny,{}),false);
+});
