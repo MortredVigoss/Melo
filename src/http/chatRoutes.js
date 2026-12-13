@@ -67,11 +67,11 @@ export async function handleChatRoutes(request, response, url) {
       let entry;
       try {
         entry = addSupplement(String(body?.chatId || ''), body?.content, {
-          requestId: body?.requestId, supplementId: body?.supplementId,
+          requestId: body?.requestId, supplementId: body?.supplementId, afterId: body?.afterId,
         });
       } catch (error) {
         if (error.code !== 'SUPPLEMENT_TOO_LONG') throw error;
-        sendJson(response, error.statusCode, {code:error.code, error:error.message, maxChars:error.maxChars});
+        sendJson(response, error.statusCode, {code:error.code, error:error.message, maxChars:error.maxChars, limit:error.maxChars});
         return;
       }
       sendJson(response, entry ? 200 : 409, entry ? { id: entry.id } : { error: serverText('noActiveReply') });

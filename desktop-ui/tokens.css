@@ -56,6 +56,10 @@
   --type-small: 12px;
   --type-section: 15px;
   --type-pane: 17px;
+  /* Compact desktop controls share a straight edge, including read-only tags. */
+  --control-radius: 8px;
+  --control-height: 32px;
+  --title-meta-gap: 12px;
 }
 
 /* Shared palette and exact type/layer scales. Existing cascade and values are preserved. */

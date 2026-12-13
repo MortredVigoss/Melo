@@ -117,7 +117,13 @@
 .file-record summary b {font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;flex:1;min-width:0}
 .file-record[open] > summary {border-bottom:1px solid var(--space-edge-soft)}
 .code-change {display:block;overflow:hidden;margin:0;padding:0}
-.change-host .code-change {border-radius:0 0 12px 12px}
+/* Only expanded source code receives a frame, shared with the task room. */
+.change-host .code-change {
+  border:1px solid var(--space-edge-raised);border-radius:var(--control-radius);background:transparent;
+}
+.war-room .file-record {background:none;border:none;border-radius:0}
+.war-room .file-record > summary {padding-inline:0}
+.war-room .file-record > summary:focus-visible {outline:2px solid var(--space-gold);outline-offset:-2px}
 .change-caption {display:flex;align-items:center;gap:12px;font:12px/1.5 ui-monospace,monospace;padding:8px 12px;color:var(--space-muted)}
 .change-caption span:first-child {margin-right:auto}
 .change-scroll {max-height:360px;overflow:auto;overscroll-behavior:contain;min-width:0;max-width:100%;background:var(--bg);padding-block:6px}

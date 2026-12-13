@@ -12,7 +12,14 @@ export function askFileDecision({title='',rootPath='',exists=false,projectFilesP
     const actions=document.createElement('div');actions.className='inline-actions';
     const finish=value=>{dialog.close();dialog.remove();resolve(value);};
     for(const [value,label] of [['cancel','取消'],['keep',retained?'保留文件':exists?'删除对话，保留文件':'删除对话'],...(exists?[['delete',retained?'删除文件':'同时删除文件']]:[])]) {
-      const button=document.createElement('button');button.type='button';button.className='small-button';button.textContent=t(label);button.addEventListener('click',()=>finish(value));actions.append(button);
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='small-button';
+      // "Keep files" still deletes the chat unless this is a retained folder.
+      button.classList.toggle('is-danger',value==='delete'||(value==='keep'&&!retained));
+      button.textContent=t(label);
+      button.addEventListener('click',()=>finish(value));
+      actions.append(button);
     }
     dialog.append(heading,description,help,path);
     if(projectFilesPreserved){const note=document.createElement('p');note.textContent=t('项目工作区的文件会保留。');dialog.append(note);}

@@ -82,7 +82,7 @@
   padding: 4px;
   border: 1px solid var(--palette-350ef69dbf);
   background: var(--palette-37b0b11038);
-  border-radius: 16px;
+  border-radius: calc(var(--control-radius) + 4px);
   margin-bottom: 12px;
   overflow-x: auto;
   scrollbar-width: none;
@@ -100,7 +100,7 @@
   align-items: flex-start;
   gap: 4px;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--control-radius);
   border: 1px solid transparent;
   background: transparent;
   color: var(--palette-25e3354468);

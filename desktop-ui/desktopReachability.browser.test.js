@@ -73,7 +73,23 @@ test('desktop controls remain reachable through short windows, long content, ove
     await page.screenshot({path:join(proof,'after-chat-branches-800x500.png')});
     await history.click();await page.locator('.message.assistant').waitFor();
   };
-  await openChat();await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#composer').fill(draft);
+  await openChat();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  // A file menu must leave the top layer when it closes. In a short
+  // window, reusing it as the Agent chip can cover the send button.
+  await page.locator('[data-action=toggle-composer-attachment-menu]').click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-action=pick-composer-attachment][data-accept*="pdf"]').click(),
+  ]);
+  await chooser.setFiles({name:'local-copy.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-fixture')});
+  const remove = page.locator('[data-action=remove-composer-attachment]');
+  await remove.waitFor();
+  assert.equal(await page.locator('.agent-chip-anchor:popover-open').count(),0);
+  await remove.click();
+  await remove.waitFor({state:'detached'});
+  await page.locator('#composer').fill(draft);
+  await visibleHit(page.locator('[data-form=composer] button[type=submit]'),'send after removing a file');
   const metrics=[];
   for(const [width,height] of [[1440,900],[1280,800],[900,600],[800,500],[1024,640]]) {
     await page.setViewportSize({width,height});
@@ -132,6 +148,18 @@ test('desktop controls remain reachable through short windows, long content, ove
   await amount.fill('2');
   await amount.press('Enter');
   assert.equal(await page.evaluate(()=>window.probeSends),0,'quantity Enter must not send');
+  await page.keyboard.press('Escape');
+  await amount.waitFor({state:'hidden'});
+  await visibleHit(page.locator('.composer-tools [data-voice-language]'), 'language after closing image options');
+  await page.locator('[data-action=image-task-toggle]').click();
+  assert.equal(await amount.inputValue(), '2');
+  await page.locator('.composer-tools > summary').click();
+  await amount.waitFor({state:'hidden'});
+  await page.locator('.composer-tools > summary').click();
+  await visibleHit(page.locator('[data-action=image-task-toggle]'), 'image options after reopening tools');
+  assert.equal(await amount.isVisible(), false);
+  await page.locator('[data-action=image-task-toggle]').click();
+  assert.equal(await amount.inputValue(), '2');
   await amount.fill('21');
   await page.locator('.composer-tools').evaluate(el=>el.open=false);
   await amount.waitFor({state:'hidden'});
@@ -177,15 +205,50 @@ test('desktop controls remain reachable through short windows, long content, ove
   await page.locator('.thread-scroll-region').evaluate(el=>el.scrollTop=0);
   await page.waitForFunction(()=>!document.querySelector('.chat-thread[data-wide-visible]'),null,{timeout:4000});
   assert.equal(await thread.locator('.conversation-figure').evaluate(el=>getComputedStyle(el).visibility),'visible');
-  const file=page.locator('.message.assistant .file-record');
+  const changes=page.locator('.message.assistant .change-record');
+  const file=changes.locator('.file-record');
+  await changes.waitFor();
+  assert.equal(await changes.getAttribute('open'),null);
+  assert.equal(await file.isVisible(),false);
+  assert.equal(await changes.locator('.code-change').count(),0);
+  await changes.locator(':scope > summary').press('Enter');
+  await file.waitFor();
+  assert.equal(await file.getAttribute('open'),null);
+  assert.equal(await changes.locator('.code-change').count(),0);
   await file.locator('summary').click();
   await visibleHit(file.locator('.change-line.is-add code'),'saved addition');
+  const changeStyles=await file.evaluate(el=>{
+    const row=kind=>getComputedStyle(el.querySelector('.change-line.'+kind)).color;
+    const plain=[el,el.querySelector('.change-scroll')].every(node=>{
+      const s=getComputedStyle(node);
+      return s.backgroundColor==='rgba(0, 0, 0, 0)' && s.backgroundImage==='none' && s.borderLeftWidth==='0px';
+    });
+    const frame=getComputedStyle(el.querySelector('.code-change'));
+    return {plain,border:frame.borderWidth,style:frame.borderStyle,add:row('is-add'),remove:row('is-remove')};
+  });
+  assert.ok(changeStyles.plain,'the file row and inner scroller have no extra frame');
+  assert.equal(changeStyles.border,'1px');
+  assert.equal(changeStyles.style,'solid');
+  assert.notEqual(changeStyles.add,changeStyles.remove);
   assert.equal(await file.locator('.change-line.is-remove code').textContent(),'const a = "<old>";');
   assert.equal(await file.locator('.change-line.is-add code').textContent(),'const a = "<new>";');
-  await file.locator('summary').click();
+  await changes.locator(':scope > summary').click();
+  await changes.locator('.code-change').waitFor({state:'detached'});
+  await changes.locator(':scope > summary').click();
+  assert.equal(await file.getAttribute('open'),null,'reopening the list does not reveal earlier code');
+  await changes.locator(':scope > summary').click();
   await page.locator('.atomic-button').click();
   const room=page.locator('#execution-war-room');await room.locator('.war-portrait canvas').waitFor();
   await visibleHit(room.locator('[data-war-close]'),'task close');
+  assert.equal(await room.locator('.war-cell').first().evaluate(el=>getComputedStyle(el).borderLeftWidth),'0px');
+  await room.locator('.war-log [data-war-record="edit-1"]').click();
+  const taskFile=room.locator('.file-record');
+  await taskFile.waitFor();
+  assert.equal(await taskFile.getAttribute('open'),null);
+  assert.equal(await taskFile.locator('.code-change').count(),0);
+  await taskFile.locator('summary').click();
+  await visibleHit(taskFile.locator('.change-line.is-add code'),'task file after second click');
+  await room.locator('[data-war-back]').click();
   await room.locator('.war-status [data-war-trace=calls]').click();
   await visibleHit(room.locator('[data-war-back]'),'task detail back');
   await visibleHit(room.locator('.war-trace button').last(),'last tool record');

@@ -17,8 +17,9 @@ import { renderTeamPanel } from '../../teamPanel.js';
 import { voiceInputSupported, voiceInputActive, voiceInputLabel, renderVoiceInput } from '../../voiceInput.js';
 import { voiceCallActive, voiceCallSupported, renderVoiceCallToggle, renderVoiceCall } from '../../voiceCall.js';
 import { turnLabel } from './turnPresentation.js';
-import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
+import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, truncate, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
 import { chatState } from './state.js';
+import { selectEditor, readingAttachments } from './drafts.js';
 import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './composerSelectors.js';
 
 function thinkingLabel() {
@@ -78,7 +79,7 @@ function renderComposerAttachmentMenu() {
   }
 
   return ui`
-    <div class="composer-attachment-menu">
+    <div class="composer-attachment-menu" data-neural-key="composer-attachment-menu">
       <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="image/*">
         <span class="chip-icon">${icon.image}</span>
         图片文件
@@ -193,6 +194,7 @@ function renderSlashPalette() {
 }
 
 function renderComposerCard({ inline = false } = {}) {
+  selectEditor();
   const data = getBootstrap();
   const composerChat = !isOverview() ? activeChat() : null;
   const project = data.projects.find(p=>p.id===(composerChat ? composerChat.projectId : newChatSelection().projectId));
@@ -228,13 +230,13 @@ function renderComposerCard({ inline = false } = {}) {
   return ui`
     <div class="composer-shell">
       ${renderExecutionPanel()}
-      ${chatState.recoveries.filter(row => row.chatId === (composerChat?.id || null)).map(row => ui`
-        <div class="alert">
-          <span>${escapeHtml(row.content.slice(0, 100))} ${escapeHtml(row.attachments.map(attachmentLabel).join(', ').slice(0, 100))}</span>
-          <button type="button" class="small-button" data-action="recover-chat-draft" data-draft-id="${escapeHtml(row.id)}" ${chatState.sending ? 'disabled' : ''}>${t('恢复草稿')}</button>
-        </div>
-      `).join('')}
-      ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send">已核对，作为新请求重新执行</button></div>` : ''}
+      ${chatState.recoveredDrafts.length ? ui`<button class="small-button" type="button" data-action="recover-chat-draft" ${chatState.sending || readingAttachments(chatState.draftOwner) ? 'disabled' : ''}>${t('切换未发送的草稿')}</button>` : ''}
+      ${[...(chatState.imageRetries.get(composerChat?.id)?.values() || [])].map(item=>ui`<div class="inline-actions run-steps-note" role="status">
+        <span title="${escapeHtml(item.content)}">${t('补图未确认')} · ${escapeHtml(truncate(item.content, 14))}</span>
+        <button type="button" class="small-button" data-action="restart-interrupted-send" data-retry-mode="resume" data-image-request="${escapeHtml(item.requestId)}" ${chatState.sending?'disabled':''}>${t('按原请求重试')}</button>
+        <button type="button" class="small-button" data-action="restart-interrupted-send" data-retry-mode="new" data-image-request="${escapeHtml(item.requestId)}" ${chatState.sending?'disabled':''}>${t('重新执行（可能再次计费）')}</button>
+      </div>`).join('')}
+      ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send" data-request="${escapeHtml(chatState.composerRetry.requestId)}">已核对，作为新请求重新执行</button></div>` : ''}
       ${
         !conversationConnectionReady(data.settings.config, composerChat ? composerChat.modelSelection : newChatSelection().model)
           ? ui`
@@ -255,7 +257,7 @@ function renderComposerCard({ inline = false } = {}) {
 
       <div class="composer-card ${inline ? 'is-thread' : ''}">
         <form hidden id="image-task-settings"><button type="submit" disabled></button></form>
-        <form data-form="composer" class="composer-form">
+        <form data-form="composer" data-editor-epoch="${chatState.editorEpoch}" class="composer-form">
           <div class="composer-core">
             ${footerMarkup}
             <div class="composer-actions">
@@ -277,7 +279,7 @@ function renderComposerCard({ inline = false } = {}) {
                   <div class="reading-options">
                 ${renderTeamPanel({scope:'chat',lead:activeChatAgentProfile(),agents:conversationAgents(data,{overview:isOverview(),newProjectId:newChatSelection().projectId}),plan:team,disabled:false,escapeHtml})}
                 ${renderConversationContext({chat:!isOverview()?activeChat():null,projectId:newChatSelection().projectId,artifactIds:newChatSelection().artifactIds,projects:data.projects,artifacts:data.artifacts},escapeHtml)}
-                    ${renderImageTaskControls(chatState.composerAttachments)}
+                    ${renderImageTaskControls(chatState.composerAttachments, isOverview() ? null : data.settings.selectedChatId || null)}
                     <label class="reading-language">语音识别语言
                 <select class="voice-language" aria-label="语音识别语言" data-voice-language ${voiceInputActive(chatState.voice) || chatState.agentSelectionSaving ? 'disabled' : ''}>
                   ${[['zh-CN', t("中文")], ['en-US', 'English'], ['system', t("系统语言")]].map(([value, label]) => ui`<option value="${value}" ${(voiceLanguage() || 'system') === value ? 'selected' : ''}>${label}</option>`).join('')}
@@ -285,7 +287,7 @@ function renderComposerCard({ inline = false } = {}) {
                     </label>
                   </div>
                 </details>
-      <div class="composer-conversation-choice agent-chip-anchor">${renderAgentSelectorChip()}${chatState.agentSelectionSaving?ui`<span class="list-row-meta" role="status" aria-live="polite">正在切换Agent…</span>`:''}</div>
+      <div class="composer-conversation-choice agent-chip-anchor" data-neural-key="composer-agent-choice">${renderAgentSelectorChip()}${chatState.agentSelectionSaving?ui`<span class="list-row-meta" role="status" aria-live="polite">正在切换Agent…</span>`:''}</div>
                 <span class="composer-status-copy">${escapeHtml(composerHintText({ inline }))}</span>
               </div>
 

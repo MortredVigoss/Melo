@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { effectiveAgentProfile } from '../../state/agentProfiles.js';
 import { allAgentIdsFromProfiles } from '../../domain/agent/agentLibrary.js';
 import { isKnowledgeArtifact } from '../../domain/artifact/artifactService.js';
 import { importModelSelection } from './portableWorkspace.js';
@@ -65,4 +67,25 @@ export function selectedMaterials(state, chat) {
 // by a model it did not run on (2026-11-10 audit).
 export function turnModel(config = {}, env = {}, agentModel = '') {
   return (config.conversationModelSelected ? config.model : config.activeLlmProfileId ? '' : env.MELO_MODEL || '') || agentModel || config.model;
+}
+
+// Opaque precondition for a continuation, not a credential. Use the same
+// target project, agent and model resolution as executeChatTurn. Never hash
+// secrets, pass them to the renderer, or look up a different window's agent.
+export function continuationKey(state, chat, defaults, env, models = new Map()) {
+  const project = chat.projectId && state.projects.find(p => p.id === chat.projectId && !p.deletedAt && !p.deleted);
+  if (chat.projectId && !project) return null;
+  const id = chat.agentId || 'main';
+  const scope = JSON.stringify([chat.projectId || null, id]);
+  if (!models.has(scope)) models.set(scope, effectiveAgentProfile(state, id, chat.projectId)?.model || '');
+  let config;
+  try { config = conversationConfig(defaults, chat.modelSelection); }
+  catch { return null; } // Missing or replaced connection.
+  const mode = state.settings.selectedChatId === chat.id ? state.settings.activeMode : chat.mode;
+  const choice = chat.modelSelection;
+  const key = [chat.id, chat.projectId || null, id, mode || chat.mode, models.get(scope),
+    choice?.profileId || choice?.portable?.connectionID || config.activeLlmProfileId || '',
+    choice?.mode || '', choice?.model || '', config.authMode, config.baseUrl, config.apiProtocol,
+    turnModel(config,env,models.get(scope)), chat.contextArtifactIds || [], project?.knowledgeIds || []];
+  return createHash('sha256').update(JSON.stringify(key)).digest('hex');
 }

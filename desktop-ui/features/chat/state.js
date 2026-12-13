@@ -23,17 +23,25 @@ function createChatState() {
     streamingAssistantText: '',
     // activeToolCalls: array of { id, name, arguments, status:'running'|'ok'|'error', output? }
     activeToolCalls: [],
-    delivery: null,
-    get supplementsSent() {
-      return this.delivery?.entries.filter(row => row.status === 'accepted').map(row => row.text) || [];
-    },
-    // Keep stale sends recoverable in their original conversation, without
-    // replacing a newer draft or automatically sending anything.
-    recoveries: [],
-    // Saved identity, mode and task options of a failed send. An unchanged
+    // Supplements typed while a reply runs: delivered to the server
+    // (supplementsSent) or kept for the next message (supplementsAfterTurn).
+    supplementsSent: [],
+    supplementsAfterTurn: [],
+    // { requestId, chatId, key, interrupted } of a failed send: an unchanged
     // resend in the same chat reuses the request id (sendRecovery).
     composerRetry: null,
-    // The composer draft (one draft; the chat it is sent to is decided at send time).
+    restartRisk: null,
+    pendingNotes: null,
+    // Per-chat drafts and a separate, temporary new-chat editor.
+    draftOwner: null,
+    editorEpoch: 0,
+    imageRetries: new Map(),
+    draftLifetimes: new Map(),
+    drafts: new Map(),
+    recoveredDrafts: [],
+    pendingTurns: new Map(),
+    followUps: [],
+    followUpPending: false,
     get draftRevision() { return draftRevision; },
     get composer() { return composer; },
     set composer(text) {

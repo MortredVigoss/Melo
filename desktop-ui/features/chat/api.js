@@ -25,7 +25,7 @@ export function createChatApi(api) {
     voiceCallSpeech: (body, signal) => api('/api/voice-call/speech', { method: 'POST', body, signal }),
     stopCommand: (chatId, handle) => api('/api/chat/command/stop', { method: 'POST', body: { chatId, handle } }),
     // A supplement for the running reply; the caller reads response.ok.
-    postSupplement: (chatId, content, requestId, supplementId) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, body: JSON.stringify({ chatId, content, requestId, supplementId }) }),
+    postSupplement: (chatId, content, requestId, supplementId, afterId) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ chatId, content, requestId, supplementId, afterId }) }),
   };
 }
 
@@ -66,11 +66,35 @@ function parseEventStreamBlock(block) {
       payload: JSON.parse(raw),
     };
   } catch {
+    if (event === 'done') return null;
     return {
       event,
       payload: { value: raw },
     };
   }
+}
+
+// The server sends done before it closes the HTTP response. Let the browser
+// finish that response even when done and EOF arrive in separate packets.
+// Ignore late bytes/errors and bound cleanup if the peer never closes.
+async function drainDeliveredStream(reader, deferred) {
+  const guard = setTimeout(() => { void reader.cancel().catch(() => {}); }, deferred ? 2000 : 250);
+  if (deferred) guard.unref?.();
+  try {
+    while (!(await reader.read()).done) { /* no events after delivery */ }
+  } catch { /* the request has already completed */ }
+  finally {
+    clearTimeout(guard);
+    reader.releaseLock();
+  }
+}
+
+// Restrict the translation to transport failures. Explicit server
+// errors and client rendering errors keep their own codes.
+function transportError(error, signal) {
+  if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return error;
+  if (signal?.aborted) return new DOMException('The request was stopped.', 'AbortError');
+  return chatStreamError({code:'STREAM_INTERRUPTED'}, t);
 }
 
 async function streamApi(path, options = {}) {
@@ -82,7 +106,7 @@ async function streamApi(path, options = {}) {
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
-  });
+  }).catch(error => { throw transportError(error, options.signal); });
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
@@ -90,16 +114,20 @@ async function streamApi(path, options = {}) {
   }
 
   if (!response.body) {
-    throw new Error('Streaming request returned no response body.');
+    throw transportError(null, options.signal);
   }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let delivered = false;
 
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      let packet;
+      try { packet = await reader.read(); }
+      catch (error) { throw transportError(error, options.signal); }
+      const { done, value } = packet;
       if (done) {
         break;
       }
@@ -121,26 +149,20 @@ async function streamApi(path, options = {}) {
           continue;
         }
 
-        if (typeof options.onEvent === 'function') {
-          options.onEvent(message);
-        }
-
         if (message.event === 'done') {
-          // The receipt is final, but EOF can arrive in the next network task.
-          // Let the HTTP request finish normally before falling back to cancel.
-          let timer;
-          try {
-            await Promise.race([
-              reader.closed,
-              new Promise(resolve => { timer = setTimeout(resolve, 250); }),
-            ]);
-          } catch {
-            // A late transport error cannot invalidate a committed reply.
-          } finally {
-            clearTimeout(timer);
-          }
-          return message.payload;
-        } else if (message.event === 'error') {
+          const payload = message.payload;
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
+          const turn = payload.turnRequestId || payload.requestId;
+          if (turn && options.body?.requestId && turn !== options.body.requestId) continue;
+          // Delivery precedes painting. Even a rejected async view callback
+          // cannot undo a committed turn or cause another paid request.
+          delivered = true;
+          try { Promise.resolve(options.onEvent?.(message)).catch(() => {}); }
+          catch { /* caller still applies the committed bootstrap */ }
+          return payload;
+        }
+        options.onEvent?.(message);
+        if (message.event === 'error') {
           throw chatStreamError(message.payload, t);
         } else if (message.event === 'aborted') {
           throw new DOMException('The request was stopped.', 'AbortError');
@@ -148,15 +170,17 @@ async function streamApi(path, options = {}) {
       }
     }
 
-    throw chatStreamError({ code: 'STREAM_INTERRUPTED' }, t);
+    throw transportError(null, options.signal);
   } finally {
-    try {
-      await reader.cancel();
-    } catch {}
-
-    try {
+    if (delivered) {
+      // Interactive views may paint a committed result immediately.
+      // Other callers get a closed or cancelled response before return.
+      const draining = drainDeliveredStream(reader, options.deferDrain);
+      if (!options.deferDrain) await draining;
+    } else {
+      try { await reader.cancel(); } catch {}
       reader.releaseLock();
-    } catch {}
+    }
   }
 }
 

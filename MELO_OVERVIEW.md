@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-- 12-13 原项目 master 到 eaa41adc 时预审 D，未推送。在独立分支 codex/mellow-pp-20261213 上以 a3e6736d 为起点做跨轮修复，覆盖存储、指令生效和交付核验。未合并或安装。详见[修复与证据](docs/mellow-review-fixes-20261213.md)。
+- 12-14 本机整合架构 ad5f54c4 及 UI 91e0f1ae，完整集成通过。此前 Git PP 的 D 记录未被新评审替代，未推送、未覆盖安装。详见[本机整合](docs/local-ui-integration-20261213.md)与[架构记录](docs/mellow-review-fixes-20261213.md)。
 
 - 12-13 Mac 发布复核使用原主线 bedbf460 及桌面候选 94f9a613。本机 UI 另行保留，发布状态见第 4 节。
 
@@ -162,6 +162,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-13 — Melo UI · 本机整合
+
+12-14 本机整合以架构 ad5f54c4 及 UI 91e0f1ae 为父提交。保留完成判定、补充权限、草稿和变参计费确认，重建共享核心与手机场景。快速 JS 5497 项，合盖中断的设置验收已补测。集成 run-pO5scn 全部 652 文件、5715 项 JS、43 组 Swift、Android、设置浏览器均通过。见[整合记录](docs/local-ui-integration-20261213.md)和 .tmp/local-integration-1213/。未运行 Git PP，未推送、覆盖或验收真机。
+
 ### 2026-12-13 — Mellow架构审计新 · 跨轮复核与修复
 
 独立分支基于 a3e6736d。stateStore / checkpointer 按版本发布、成功后轮换备份并核对清理范围。requestPolicy / imageTool / invokeModelNode 和 iPhone ChatStore / AgentLoop 在派发时核对用户限制。共享 evidence / goal / completion 按原始文件和操作核对实际回执。[跨轮复现与验收](docs/mellow-review-fixes-20261213.md)含证据路径。定向 414 项、共享核心 565 项通过。快速档 `run-qLxuya` 选中 525/651 个文件，4635 项 JS 通过。集成档 `run-LM8gLL` 自 `4ce01ce6` 覆盖 651/651 个文件，5634 项 JS 通过。两档均无失败、跳过、取消或复测，均通过 43 组 Swift 和 Android JVM / Lint / Debug / Release，集成档另通过共享渲染资源检查和设置页浏览器验收。四份 D 的 29 条发现（含重复和测试建议）已对应到本次执行记录，详见原项目 `.tmp/mellow-fixes-a3e6736d-20261213/review-map.md`。未重新预审、合并、推送或安装。
@@ -203,12 +207,31 @@ run-xHX0Nd 的 JS 5,545 项通过，设置浏览器验收在窄屏发送等待�
 ### 2026-12-13 — Mac 保留现有界面的发布验证
 
 用户再次授权 git pp 与 Mac 覆盖，手机不部署。GitHub master 4ce01ce6，桌面候选 94f9a613。一次 Git PP 在预评级时应用服务初始化遭拒，未推送。本机已有 6 个本地 UI 提交，独立整合以保留界面和聊天草稿，重建模块图与共享渲染。114 个文件 1,535 项定向通过。正式验证 5,352 通过、180 失败，补齐临时副本的外部资源链接后新增两项单独通过。Mac 编译及监听权限未恢复，未进入安装。原程序、内核、配置和快捷方式指纹一致。后续需在具备正常系统权限的 Mac 环境发布。证据位于桌面候选的 .tmp/desktop-release-20261213。
+### 2026-12-13 — Melo UI · 70 版双端发布
+
+独立分支 codex/ui-reading-20261212。f7f0c484 的 Git PP 评为 D，未推送，远端 4ce01ce6。用户已确定变参须明确提示计费风险并确认，未知上下文留独立草稿。不再自行 Git PP，不覆盖设备。追加 8 项已按用户选择修正。定向 177、临时 Chrome、两组 Swift 通过。快速档 run-yYw55c（439/645 个文件，3,682 项 JS 通过，0 项跳过，43 组 Swift 通过），集成档 run-gVttIL（645/645 个文件，5,456 项 JS 通过，0 项跳过，43 组 Swift 通过）。两档零失败，集成档的 Android 与设置浏览器检查通过。见 docs/ui-turn-order-20261213.md。仅追加本地提交，未再次 Git PP 或覆盖设备。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
+
+### 2026-12-13 — Melo UI · iPhone 原生对话与两级详情
+
+独立分支 codex/ui-reading-20261212，基准 aa1dbfbd。手机 ContentView 与 RunProgressView 收起执行记录，点文件或差异后显示详情。输入框二至三行。现有同步不传本地修改前后源码。见分支 docs/ui-phone-compact-20261213.md 和 .tmp/ui-phone-compact-1213/。快速档 run-0u8gkg 通过 2650 项 JS、43 组 Swift。iPhone 17e 隔离模拟器 4 项原生测试通过。未合入、推送、真机测试或覆盖安装。
+
+### 2026-12-13 — Melo UI · 两级执行详情与短输入框
+
+独立分支 codex/ui-reading-20261212，基准 3a762056。桌面执行详情按文件展开，代码单独加框，桌面输入区保留两到三行。任务空间复用共享场景，手机原生输入框不变。见分支 docs/ui-compact-20261213.md、.tmp/ui-compact-1213/。快速档 run-79Dd4z 通过 964 项，失败、跳过、取消均为零，Swift、Android、设置浏览器验收均通过。六组读写核对，七组预览以两种宽度验收。未合入、推送、覆盖安装或真机验收。
+
+### 2026-12-13 — Melo UI · 执行记录与文字操作
+
+以独立分支 codex/ui-reading-20261212 的 2f912617 为基准。桌面对话、编程执行记录以缩进和间隔分层。信息用中性文字，次要操作用浅金文字和图标。详见分支 docs/ui-plain-20261213.md、.tmp/ui-plain-1213/。本地验证完成。桌面 30 类界面共 66 组视口、6 组文件差异、独立弹窗和键盘操作已复核。快速档 run-YgOFAe 通过 798 项和设置浏览器验收。未合并、推送或安装，合并前仍需集成档。
+
+### 2026-12-13 — Melo UI · 桌面控件与标题留白
+
+工作副本 codex/ui-reading-20261212，基于 bedbf460，聊天下方保留一个任务入口、明确编程模式与工作区文件数，统一标签和按钮的直边圆角与标题间距。链路与证据见工作副本 docs/ui-geometry-20261213.md 和 .tmp/ui-geometry-1213/。桌面 24 份样式及 30 类、66 组截图实测，另 6 组任务样例。已覆盖 Agent 及模型表单行、知识库与技能操作区、窄窗和重复计时。最终快速档 run-xtLRZt，2356 项 JS 全过，0 跳过，设置浏览器与 Android 通过。详见 checked/metrics.json。分支预览，集成档待合入前执行，未重试 Git PP、未推送或安装。
 
 ### 2026-12-12 — Melo UI · 阅读布局、人物与执行记录
 
 用户选定 A 统一规格、B 阅读界面、C 编程侧栏，追加四档人物、执行记录与文件改动预览，授权 Git PP 和仅 Mac 保留数据安装。产品分支 e3734e50，基准 4ce01ce6。[原审计](docs/ui-audit-20261212.md)与[执行链路、覆盖范围和证据](docs/ui-reading-20261212.md)。
 desktop-ui/features/chat 的运行记录接 executionPanel.js 与 executionDetails.js，沿用已有场景和文件片段。Ultra 三个姿态按完整图层组切换。iOS 布局已在模拟器核对，未装手机。快速档 run-jhPLtR（JS 3155 通过、0 失败、0 跳过），集成档 run-VICys0（JS 3155 通过、0 失败、0 跳过）。
-下一步核查 Git PP、Mac 原生安装及数据保留。专项日志在独立分支 .tmp/ui-reading-1212/，本机数据核对在主工作区 .tmp/ui-mac-20261212/。
+评审与发布进展　本机 master bedbf460 含修复 cc011596，0b8bea61 的 Git PP 为 C，按 §9 不自行重跑。远端 master 实查 4ce01ce6。快速 run-Otmw3V 与集成 run-zDK21H 各 3156 JS 通过、0 失败或跳过，43 组 Swift 通过。extra.log、extraqa.log 覆盖图片草稿、人物避让、长聊天、审批和万行补丁。首轮发布在安装前因浏览器通信目录不一致停下，按当前浏览器配置设置 PWTEST_SOCKETS_DIR 后重跑，5380 项单测及完整发布通过。Mac 已备份并原位安装，签名、两个入口受控启动和安装后账户/连接/密钥、33 段对话 752 条消息、6 个 Agent、1 个项目核对一致。证据见主仓 .tmp/ui-mac-20261212/{pp.log,release.log,installed.json}。iPhone 未安装。12-13 07:21 日常原生页面已就绪，五个入口与输入栏正常，启动后原数据比对一致（native-check.json、after-launch.json）。
 
 ### 2026-12-12 — Mac 桌面架构与发布
 

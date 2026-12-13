@@ -28,7 +28,7 @@ const { installChatFeature } = await import('./index.js');
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const agent = id => ({ id, name: id === 'main' ? 'Melo' : id });
 const message = (id, role, content, extra = {}) => ({ id, role, content, createdAt: '2026-10-19T00:00:00.000Z', ...extra });
-const chat = (id, messages = [], extra = {}) => ({ id, title: `Chat ${id}`, agentId: 'main', mode: 'chat', projectId: null, messages, updatedAt: '2026-10-19T00:00:00.000Z', ...extra });
+const chat = (id, messages = [], extra = {}) => ({ id, title: `Chat ${id}`, continuationKey:'a'.repeat(64), agentId: 'main', mode: 'chat', projectId: null, messages, updatedAt: '2026-10-19T00:00:00.000Z', ...extra });
 function page({ chats = [chat('chat-a', [message('q', 'user', 'hi'), message('r', 'assistant', 'hello')]), chat('chat-b', [message('q2', 'user', 'other')])], selected = 'chat-a', marker = '' } = {}) {
   return {
     marker,
@@ -55,13 +55,19 @@ function server({ supplementOk = true, supplementStatus } = {}) {
     assert.equal(url, '/api/chat/send/stream');
     const stream = { body, controller: null };
     streams.push(stream);
-    const readable = new ReadableStream({ start(controller) { stream.controller = controller; } });
+    const readable = new ReadableStream({
+      start(controller) { stream.controller = controller; },
+      cancel() { stream.cancelled = true; },
+    });
     init.signal?.addEventListener('abort', () => stream.controller.error(new DOMException('The operation was aborted.', 'AbortError')));
     return new Response(readable, { headers: { 'content-type': 'text/event-stream' } });
   };
   const current = () => streams.at(-1);
   return {
     streams, supplements,
+    // Match the current server's positive completion and continuation policy.
+    // Keep send('done', ...) for raw, partial, malformed and legacy receipts.
+    complete(payload = {}) { this.send('done', {outcome:'completed', supplementRequiresReview:false, ...payload}); },
     send(event, payload = {}) { current().controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)); },
     close() { current().controller.close(); },
   };
@@ -83,6 +89,9 @@ function harness({ bootstrap = page(), responses = {}, overview = false, handleC
       const value = responses[path];
       if (value instanceof Error) throw value;
       if (typeof value === 'function') return value(options);
+      if (path === '/api/chats' && value && !Object.hasOwn(value, 'createdChatId')) {
+        return structuredClone({...value,createdChatId:value.activeChat.id});
+      }
       return structuredClone(value ?? state.bootstrap);
     },
     render: () => { renders++; paint(); },
@@ -311,8 +320,9 @@ test('done with unusedSupplements sends them as the next message of the same cha
   // Typed while the reply runs, in the same chat: a supplement, not a new message.
   h.chat().composer = 'also mention costs';
   await h.send();
-  assert.deepEqual(sse.supplements, [{ chatId: 'chat-a', content: 'also mention costs', requestId: sse.streams[0].body.requestId, supplementId: sse.supplements[0].supplementId }]);
   assert.match(sse.supplements[0].supplementId, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(sse.supplements, [{ chatId: 'chat-a', content: 'also mention costs',
+    requestId:sse.streams[0].body.requestId, supplementId:sse.supplements[0].supplementId }]);
   assert.equal(h.chat().composer, '');
   assert.deepEqual(h.chat().supplementsSent, ['also mention costs']);
   assert.match(document.querySelector('.run-steps-note').textContent, /补充已送达.*also mention costs/);
@@ -372,21 +382,19 @@ test('a stopped or failed turn returns its supplements to the composer instead o
   h.chat().composer = 'still typing';
   sse.send('error', { code: 'MODEL_ERROR', message: 'upstream failed' });
   await sending;
-  assert.equal(h.chat().composer, 'still typing', 'the newer draft must survive the failed send');
-  assert.equal(h.errors.length, 1);
-  const restore = document.querySelector('[data-action="recover-chat-draft"]').outerHTML;
-  await h.click('recover-chat-draft', restore);
-  assert.equal(h.chat().composer, 'still typing', 'even explicit recovery cannot overwrite the active draft');
-  h.chat().composer = '';
-  await h.click('recover-chat-draft', restore);
+  assert.equal(h.chat().composer, 'still typing', 'do not overwrite the newer draft');
+  await h.click('recover-chat-draft');
   assert.equal(h.chat().composer, 'first');
   assert.equal(h.chat().composerRetry.requestId, sse.streams[0].body.requestId);
-  assert.equal(h.chat().recoveries.length, 1);
-  h.chat().composer = '';
-  await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
-  assert.equal(h.chat().composer, '补充：and second');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer, 'and second');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer, 'still typing');
+  assert.equal(h.errors.length, 1);
+  assert.deepEqual(h.chat().recoveredDrafts.map(d => d.composer), ['first','and second']);
   assert.equal(h.chat().composerRetry, null);
-  assert.equal(h.chat().recoveries.length, 0);
+  assert.equal(h.chat().recoveredDrafts[1].pendingNotes[0].id, sse.supplements[0].supplementId);
+  assert.equal(sse.streams.length, 1, 'cycling does not send either draft');
 });
 
 test('a failed send restores the draft and attachments, keeps the retry identity for that chat only', async () => {
@@ -407,6 +415,9 @@ test('a failed send restores the draft and attachments, keeps the retry identity
   // Draft isolation per chat: the banner and the retry identity belong to chat A.
   h.view('chat-b');
   assert.equal(document.querySelector('[data-action="restart-interrupted-send"]'), null);
+  assert.equal(h.chat().composer, '');
+  assert.deepEqual(h.chat().composerAttachments, []);
+  h.chat().composer = 'deploy it'; // The same text deliberately typed again in B.
   const resend = h.send();
   await flush();
   assert.equal(sse.streams[1].body.chatId, 'chat-b');
@@ -561,12 +572,123 @@ test('draft isolation per chat: a supplement only goes to the chat whose reply i
   assert.equal(sse.streams.length, 1, 'and not sent while a reply runs');
   assert.equal(h.chat().composer, 'meant for b', 'the draft stays in the composer');
   h.view('chat-a');
+  assert.equal(h.chat().composer, '');
   await h.send();
-  assert.deepEqual(sse.supplements, [{ chatId: 'chat-a', content: 'meant for b', requestId: sse.streams[0].body.requestId, supplementId: sse.supplements[0].supplementId }]);
+  assert.deepEqual(sse.supplements, [], 'switching to A never copies or submits text from B');
+  h.chat().composer = 'meant for b';
+  await h.send();
   assert.ok(sse.supplements[0].supplementId);
+  assert.deepEqual(sse.supplements, [{ chatId: 'chat-a', content: 'meant for b',
+    requestId:sse.streams[0].body.requestId, supplementId:sse.supplements[0].supplementId }]);
+  h.view('chat-b');
+  assert.equal(h.chat().composer, 'meant for b', 'B still owns its original draft');
   sse.send('done', {});
   sse.close();
   await sending;
+});
+
+test('two submissions in one tick start only one image request', async t => {
+  const sse = server(), h = harness();
+  t.after(() => consumeImageTask());
+  h.chat().composer = 'generate once';
+  restoreImageTask({count:3, references:[]});
+  const sends = [h.send(),h.send()];
+  await flush();
+  for (const stream of sse.streams) {
+    stream.controller.enqueue(new TextEncoder().encode('event: done\ndata: {}\n\n'));
+    stream.controller.close();
+  }
+  await Promise.all(sends);
+  assert.equal(sse.streams.length, 1);
+  assert.equal(sse.streams[0].body.imageTask.count, 3);
+  assert.equal(sse.supplements.length, 0);
+});
+
+test('a failed follow-up keeps any new input and the queued supplement', async t => {
+  t.mock.timers.enable({ apis:['setTimeout'] });
+  const sse = server(), h = harness();
+  h.chat().composer = 'first';
+  const sending = h.send();
+  await flush();
+  sse.complete({unusedSupplements:['unused']}); sse.close(); await sending;
+  h.chat().composer = 'different draft';
+  t.mock.timers.tick(0); await flush();
+  assert.equal(sse.streams[1].body.content, 'unused');
+  sse.send('error', {code:'MODEL_ERROR', message:'fixture failed'}); sse.close(); await flush();
+  assert.equal(h.chat().composer, 'different draft');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer, 'unused');
+  assert.equal(h.chat().composerRetry.requestId,sse.streams[1].body.requestId);
+  assert.deepEqual(h.chat().composerAttachments,[]);
+});
+
+test('a delivered image request never returns to the composer on a failed refresh', async t => {
+  const sse = server(), h = harness();
+  t.after(() => consumeImageTask());
+  h.chat().composer = 'generate';
+  restoreImageTask({count:8, inspect:true, references:[]});
+  h.failRefresh(new Error('refresh offline'));
+  const sending = h.send();
+  await flush();
+  assert.equal(sse.streams[0].body.imageTask.count, 8);
+  h.chat().composer = 'new draft';
+  sse.send('done', {}); sse.close();
+  await sending;
+  assert.equal(h.chat().composer, 'new draft');
+  assert.equal(h.chat().composerRetry, null);
+  assert.equal(consumeImageTask(), null);
+  assert.equal(h.errors.length, 1);
+  assert.match(h.errors[0], /已完成.*无需重发/);
+  assert.equal(sse.streams.length, 1);
+});
+
+test('prepared image retries do not consume commands, attachments or reference settings in the editor', async t => {
+  const sse = server();
+  let commands = 0;
+  const h = harness({ handleComposerCommand: async () => { commands++; return false; } });
+  t.after(() => consumeImageTask());
+  const file = {id:'photo', kind:'image', url:'data:image/png;base64,AAAA', title:'p.png'};
+  const crop = {x:1,y:2,width:50,height:40};
+  for (const mode of ['done','error']) {
+    h.chat().composer = '/draft';
+    h.chat().composerAttachments = [file];
+    restoreImageTask({count:8, references:[{attachmentId:file.id, crop}], mask:'mask', maskSourceId:file.id});
+    const sending = h.feature.sendMessage({chatId:'chat-a', content:'continue image', imageTask:{retryOf:'existing',count:1}});
+    await flush();
+    assert.equal(sse.streams.at(-1).body.imageTask.count, 1);
+    assert.deepEqual(sse.streams.at(-1).body.attachments, []);
+    sse.send(mode, mode === 'error' ? {code:'MODEL_ERROR',message:'fixture failed'} : {});
+    sse.close();
+    await sending;
+    assert.equal(h.chat().composer, '/draft');
+    assert.deepEqual(h.chat().composerAttachments, [file]);
+    const task = consumeImageTask();
+    assert.equal(task.count, 8);
+    assert.equal(task.mask, 'mask');
+    assert.deepEqual(task.references[0]?.crop, crop);
+    assert.equal(commands, 0);
+  }
+});
+
+test('image options stay in their chat through search, new chats and prepared sends', async () => {
+  for (const route of ['search', 'create', 'overview', 'prepared']) {
+    const sse = server();
+    const h = harness({ responses: { '/api/chats': page({ chats: [chat('new')], selected: 'new' }) } });
+    restoreImageTask({ count: 8, inspect: true, references: [] });
+    if (route === 'search') { h.feature.prepareThreadNavigation({ autoFollow: false }); h.view('chat-b'); }
+    if (route === 'create') { await h.feature.createChat(); h.context.render(); }
+    if (route === 'overview') { h.feature.resetComposerForNewChatHome(); h.state.overview = true; h.view(null); }
+    h.chat().composer = '画一张图';
+    const sending = route === 'prepared' ? h.feature.sendMessage({ chatId: 'chat-b', content: '画一张图' }) : h.send();
+    await flush();
+    assert.equal(sse.streams.length, 1, route);
+    assert.ok(!sse.streams[0].body.imageTask, route);
+    sse.send('done', {}); sse.close(); await sending;
+    h.state.overview = false; h.state.bootstrap = page(); h.view('chat-a');
+    const restored = consumeImageTask();
+    assert.equal(restored?.count, 8, route);
+    assert.equal(restored.inspect, true, route);
+  }
 });
 
 test('createChat clears the draft and attachments only after the chat exists', async () => {
@@ -576,7 +698,7 @@ test('createChat clears the draft and attachments only after the chat exists', a
   assert.equal(h.chat().composerAttachments.length, 1);
   assert.equal(h.chat().composer, 'draft');
   h.context.api = null;
-  const ok = harness({ responses: { '/api/chats': page({ marker: 'created' }) } });
+  const ok = harness({ responses: { '/api/chats': page({ marker: 'created', chats:[chat('created')], selected:'created' }) } });
   Object.assign(ok.chat(), { composer: 'draft', composerAttachments: [{ id: 'private-file' }], composerHistoryIndex: 2 });
   await ok.feature.createChat({ projectId: 'p2', mode: 'code', agentId: 'research' });
   assert.deepEqual(ok.calls[0][2], { mode: 'code', projectId: 'p2', agentId: 'research', modelSelection: null, contextArtifactIds: [] });
@@ -995,6 +1117,809 @@ test('a running command shows bounded output as text and stops independently of 
   await pending;
 });
 
+test('owner: a late failure stays with the original chat and can be recovered without overwriting a new draft', async () => {
+  const sse = server(), h = harness();
+  const photo = id => ({ id, title:id + '.png', kind:'image', url:'data:image/png;base64,AAAA' });
+  h.chat().composer = 'first';
+  h.chat().composerAttachments = [photo('a')];
+  restoreImageTask({count:2,references:[{attachmentId:'a',role:'subject'}]});
+  const sending = h.send(); await flush();
+  h.chat().composer = 'next in A';
+  h.view('chat-b');
+  h.chat().composer = 'mine in B';
+  h.chat().composerAttachments = [photo('b')];
+  restoreImageTask({count:8, inspect:true, references:[]});
+  sse.send('error',{code:'MODEL_ERROR',message:'failed A'}); sse.close(); await sending;
+  assert.equal(h.chat().composer,'mine in B');
+  assert.equal(h.chat().composerAttachments[0].id,'b');
+  assert.equal(h.chat().composerRetry,null);
+  assert.equal(document.querySelector('[data-action=recover-chat-draft]'),null);
+  h.view('chat-a');
+  assert.equal(h.chat().composer,'next in A');
+  assert.ok(document.querySelector('[data-action=recover-chat-draft]'));
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'first');
+  assert.equal(h.chat().composerAttachments[0].id,'a');
+  const retry=h.send(); await flush();
+  const request=sse.streams.at(-1).body;
+  assert.equal(request.chatId,'chat-a');
+  assert.equal(request.imageTask.count,2);
+  assert.equal(request.imageTask.references[0].attachmentId,'a');
+  assert.equal(request.requestId,sse.streams[0].body.requestId);
+  sse.send('done',{});sse.close();await retry;
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'next in A');
+  h.view('chat-b');
+  assert.equal(h.chat().composer,'mine in B');
+  assert.equal(consumeImageTask().count,8);
+});
+
+test('owner: failed overview creation leaves no route to a previous chat on retry', async () => {
+  const sse=server();
+  const responses={'/api/chats':new Error('offline')};
+  const h=harness({overview:true,responses});
+  h.chat().composer='create'; restoreImageTask({count:3,references:[]});
+  await h.send();
+  assert.equal(h.state.overview,true);
+  assert.equal(h.chat().composer,'create');
+  assert.equal(sse.streams.length,0);
+  responses['/api/chats']=page({chats:[chat('fresh')],selected:'fresh'});
+  const retry=h.send(); await flush();
+  assert.equal(sse.streams[0].body.chatId,'fresh');
+  assert.equal(sse.streams[0].body.imageTask.count,3);
+  sse.send('done',{});sse.close();await retry;
+});
+
+test('owner: overview team button creates a chat using selected context instead of the prior chat', async () => {
+  const sse=server(), h=harness({overview:true,responses:{'/api/chats':page({chats:[chat('team')],selected:'team'})}});
+  h.state.newChat={agentId:'main',projectId:'p',artifactIds:['k'],model:{model:'m'}};
+  h.chat().composer='team job';
+  const panel=document.createElement('div');
+  panel.dataset.teamScope='chat';
+  panel.innerHTML='<input type="checkbox" name="team-member" value="research" checked><button></button>';
+  const sending=h.actions.dispatch('run-chat-team',{trigger:panel.querySelector('button')}); await flush();
+  assert.deepEqual(h.calls[0],['/api/chats','POST',{mode:'chat',agentId:'main',projectId:'p',contextArtifactIds:['k'],modelSelection:{model:'m'}}]);
+  assert.equal(sse.streams[0].body.chatId,'team');
+  assert.deepEqual(sse.streams[0].body.teamPlan.members,['research']);
+  sse.send('done',{});sse.close();await sending;
+});
+
+test('owner: explicit new chat drops temporary image options and deletion forgets only the removed chat', async () => {
+  const sse=server(), h=harness({overview:true,responses:{'/api/chats':page({chats:[chat('fresh')],selected:'fresh'})}});
+  restoreImageTask({count:8,inspect:true,references:[]});
+  h.feature.resetComposerForNewChatHome();
+  h.state.overview=false; h.view(null);
+  h.chat().composer='one image';
+  const sending=h.send();await flush();
+  assert.ok(!sse.streams[0].body.imageTask);
+  sse.send('done',{});sse.close();await sending;
+  h.state.bootstrap=page();
+  h.view('chat-a');h.chat().composer='deleted';
+  restoreImageTask({count:6,references:[]});
+  h.view('chat-b');h.chat().composer='keep';
+  h.feature.forgetChatDraft('chat-a');
+  h.view('chat-a'); assert.equal(h.chat().composer,'');assert.equal(consumeImageTask(),null);
+  h.view('chat-b');assert.equal(h.chat().composer,'keep');
+});
+
+test('owner: a queued supplement waits for another turn and a failed delivery returns only to A', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  h.chat().composer='first'; const a=h.send(); await flush();
+  sse.complete({unusedSupplements:['late A']});sse.close();await a;
+  h.view('chat-b');h.chat().composer='other';const b=h.send();await flush();
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,2);
+  sse.send('done',{});sse.close();await b;
+  h.chat().composer='B draft';
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,3);
+  assert.equal(sse.streams[2].body.chatId,'chat-a');
+  assert.equal(sse.streams[2].body.content,'late A');
+  assert.equal(sse.streams[2].body.preserveSelection,true);
+  sse.send('error',{code:'MODEL_ERROR',message:'failed'});sse.close();await flush();
+  assert.equal(h.chat().composer,'B draft');
+  h.view('chat-a');assert.match(h.chat().composer,/late A/);
+});
+
+test('owner: delivery remains final after a done event followed by a transport error', async () => {
+  const sse=server(), h=harness();
+  h.chat().composer='one';restoreImageTask({count:2,references:[]});
+  const sending=h.send();await flush();
+  sse.send('done',{});await flush();
+  sse.streams[0].controller.error(new Error('disconnected'));
+  await sending;
+  assert.equal(h.chat().composer,'');
+  assert.equal(h.chat().composerRetry,null);
+  assert.equal(consumeImageTask(),null);
+  assert.equal(h.refreshes(),1);
+});
+test('owner: finishing a file read after navigation only updates the source draft', async () => {
+  const h=harness();
+  const file=new dom.window.File(['%PDF-1'], 'a.pdf', {type:'application/pdf'});
+  const read=h.feature.handleComposerFileChange({id:'composer-attachment-input', files:[file]});
+  h.view('chat-b');
+  await read;
+  assert.deepEqual(h.chat().composerAttachments,[]);
+  h.view('chat-a');
+  assert.deepEqual(h.chat().composerAttachments.map(item => item.fileName),['a.pdf']);
+  const second=h.feature.handleComposerFileChange({id:'composer-attachment-input', files:[file]});
+  h.view('chat-b');
+  h.feature.forgetChatDraft('chat-a');
+  await second;
+  h.view('chat-a');
+  assert.deepEqual(h.chat().composerAttachments,[]);
+});
+
+test('owner: a delayed rejected supplement cannot enter the next chat or the next turn', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  let settle;
+  const original=globalThis.fetch;
+  globalThis.fetch=(url,options)=>url==='/api/chat/supplement' ? new Promise(resolve=>{settle=resolve;}) : original(url,options);
+  h.chat().composer='first';const a=h.send();await flush();
+  h.chat().composer='extra from A';const pending=h.send();await flush();
+  sse.complete({});sse.close();await a;
+  h.view('chat-b');h.chat().composer='second';const b=h.send();await flush();
+  settle({ok:false,status:409});await pending;
+  assert.deepEqual(h.chat().supplementsAfterTurn,[]);
+  sse.send('done',{});sse.close();await b;
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,3);
+  assert.equal(sse.streams.at(-1).body.chatId,'chat-a');
+  assert.equal(sse.streams.at(-1).body.content,'extra from A');
+  sse.send('done',{bootstrap:page()});sse.close();await flush();
+  assert.equal(h.state.bootstrap.settings.selectedChatId,'chat-b');
+});
+
+test('owner: invalid terminal data does not mask a disconnect', async () => {
+  const sse=server(), h=harness();
+  h.chat().composer='unsent';
+  const sending=h.send();await flush();
+  sse.streams[0].controller.enqueue(new TextEncoder().encode('event: done\ndata: {bad\n\n'));
+  sse.send('done', []);
+  sse.send('done', {requestId:'some-other-turn'});
+  sse.close();await sending;
+  assert.equal(h.chat().composer,'unsent');
+  assert.equal(h.errors.length,1);
+});
+
+test('owner: done settles immediately without cancelling a response still finishing in the browser', async () => {
+  const sse=server(), h=harness();
+  h.chat().composer='delivered';
+  const sending=h.send();await flush();
+  sse.send('done', {});
+  await flush();
+  assert.equal(h.refreshes(),1);
+  assert.equal(Boolean(sse.streams[0].cancelled),false);
+  sse.close();
+  await sending;
+  assert.equal(h.chat().composerRetry,null);
+});
+
+
+test('gate: stale visible composer never swaps in a hidden draft at submit', async () => {
+  const sse=server(), h=harness();
+  h.chat().composer='private A'; h.chat().composerAttachments=[{id:'secret'}];
+  restoreImageTask({count:7,references:[]});
+  h.view('chat-b'); h.chat().composer='visible B';
+  h.state.bootstrap=page(); // background update before the visible form repaints
+  const action=h.send();await flush();
+  if(sse.streams.length){sse.send('done');sse.close();}
+  await action;
+  assert.equal(sse.streams.length,0);
+  h.view('chat-b'); assert.equal(h.chat().composer,'visible B');
+  h.view('chat-a'); assert.equal(h.chat().composer,'private A');
+  assert.equal(h.chat().composerAttachments[0].id,'secret');
+  assert.equal(consumeImageTask().count,7);
+});
+
+test('gate: creation uses the committed identity even if bootstrap points to another chat',async()=>{
+  for(const createdChatId of ['created',undefined]){
+    const sse=server(), h=harness({overview:true,responses:{'/api/chats':{
+      ...page({chats:[chat('chat-a'),chat('created')]}),createdChatId,
+    }}});
+    h.chat().composer='new only';
+    const p=h.send();await flush();
+    if(sse.streams.length){sse.send('done');sse.close();}
+    await p;
+    assert.deepEqual(sse.streams.map(v=>v.body.chatId),createdChatId?['created']:[]);
+    if(!createdChatId) assert.equal(h.chat().composer,'new only');
+  }
+});
+
+test('gate: lost supplement acknowledgement and a receipt cannot create duplicate instructions',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const used of [false,true]){
+    const sse=server(), h=harness(), original=globalThis.fetch;
+    let entry;
+    globalThis.fetch=async (url,init)=>{
+      if(url!=='/api/chat/supplement')return original(url,init);
+      entry=JSON.parse(init.body);throw Error('lost ack');
+    };
+    h.chat().composer='go';const sending=h.send();await flush();
+    h.chat().composer='do once';await h.send();
+    const id=entry.supplementId;
+    sse.complete({usedSupplementIds:used?[id]:[],unusedSupplementIds:used?[]:[id],unusedSupplements:used?[]:['do once']});
+    sse.close();await sending;t.mock.timers.tick(0);await flush();
+    assert.equal(entry.requestId,sse.streams[0].body.requestId);assert.ok(id);
+    assert.equal(sse.streams.length,used?1:2);
+    if(!used){assert.equal(sse.streams[1].body.content,'do once');sse.send('done');sse.close();await flush();}
+    assert.equal(h.chat().composer,'');
+  }
+});
+
+test('gate: ambiguous supplement delivery stays available without an automatic replay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness(),original=globalThis.fetch;
+  globalThis.fetch=(url,init)=>url==='/api/chat/supplement'?Promise.reject(Error('lost')):original(url,init);
+  h.chat().composer='go';const sending=h.send();await flush();
+  h.chat().composer='confirm before retry';await h.send();
+  sse.complete({usedSupplementIds:[],unusedSupplementIds:[]});sse.close();await sending;
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,1);
+  assert.match(h.chat().composer,/confirm before retry/);
+});
+
+test('gate: team and missing-image retries replay exactly the interrupted request, then retire it',async()=>{
+  for(const team of [true,false]){
+    const sse=server(),h=harness();
+    const trigger=document.createElement('section');
+    trigger.dataset.teamScope='chat';
+    trigger.innerHTML='<input type="checkbox" name="team-member" value="research" checked><button></button>';
+    const send=()=>team?h.actions.dispatch('run-chat-team',{trigger:trigger.querySelector('button')}):
+      h.feature.sendMessage({chatId:'chat-a',content:'continue',imageTask:{action:'generate',retryOf:'billable',count:2}});
+    h.chat().composer=team?'team request':'unrelated';
+    const a=send();await flush();sse.close();await a;
+    if(!team)assert.equal(h.chat().composer,'unrelated');
+    const b=send();await flush();sse.send('done');sse.close();await b;
+    assert.deepEqual(sse.streams[0].body,sse.streams[1].body);
+    if(team)h.chat().composer='team request';
+    const d=send();await flush();sse.send('done');sse.close();await d;
+    assert.notEqual(sse.streams[2].body.requestId,sse.streams[1].body.requestId);
+  }
+});
+
+test('gate: dictation cannot commit into the overview even if selectedChatId has not changed',async()=>{
+  const h=harness();bridgeMessages.length=0;
+  await h.click('toggle-voice-input');
+  const [{sessionID}]=bridgeMessages;
+  h.state.overview=true;h.context.render();
+  h.feature.handleVoiceBridgeEvent({sessionID,status:'ready',finalText:'from A'});
+  assert.equal(h.chat().composer,'');assert.equal(h.feature.voiceCaptureActive(),false);
+});
+
+test('gate: a terminal rendering error does not reject an accepted response',async()=>{
+  const {streamApi}=await import('./api.js');
+  const sse=server();
+  const p=streamApi('/api/chat/send/stream',{body:{requestId:'t'},method:'POST',onEvent(){throw Error('paint failed');}});
+  await flush();sse.send('done',{requestId:'t',ok:true});sse.close();
+  assert.deepEqual(await p,{requestId:'t',ok:true});
+});
+
+test('gate: hidden recovery masks share the same budget until discarded',async()=>{
+  const {maskFits}=await import('../../imageControls.js');
+  const sse=server(),h=harness();
+  h.chat().composer='image';restoreImageTask({mask:'mask',count:1,references:[]});
+  const p=h.send();await flush();h.chat().composer='new draft';
+  sse.close();await p;h.view('chat-b');
+  const limit={length:32*1024*1024};
+  assert.equal(maskFits(limit),false);
+  h.feature.forgetChatDraft('chat-a');assert.equal(maskFits(limit),true);
+});
+
+
+test('gate: only explicit restart makes a new paid request, stale buttons cannot run again',async()=>{
+  const sse=server(),h=harness();
+  h.chat().composer='keep this';
+  h.feature.retryMissingImages({chatId:'chat-a',query:'fill',task:{retryOf:'i',count:1,quality:'high'}});
+  await flush();sse.close();await flush();
+  const original=sse.streams[0].body;
+  const button=mode=>document.querySelector('[data-image-request][data-retry-mode="'+mode+'"]');
+  const resume=button('resume');
+  assert.ok(resume);
+  h.view('chat-b');await h.actions.dispatch('restart-interrupted-send',{trigger:resume});
+  assert.equal(sse.streams.length,1);
+  h.view('chat-a');h.state.bootstrap.settings.activeMode='code';
+  const again=h.actions.dispatch('restart-interrupted-send',{trigger:button('resume')});
+  await flush();assert.deepEqual(sse.streams[1].body,original);sse.close();await again;
+  const restart=button('new');
+  const rerun=h.actions.dispatch('restart-interrupted-send',{trigger:restart});await flush();
+  assert.notEqual(sse.streams[2].body.requestId,original.requestId);
+  assert.deepEqual({...sse.streams[2].body,requestId:original.requestId},original);
+  sse.send('done');sse.close();await rerun;
+  await h.actions.dispatch('restart-interrupted-send',{trigger:restart});
+  assert.equal(sse.streams.length,3);
+  assert.equal(h.chat().composer,'keep this');
+  assert.equal(button('resume'),null);
+});
+
+test('gate: duplicate text retains distinct supplement ids and an acknowledgement after done is inert',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness(),original=globalThis.fetch;
+  const entries=[];
+  globalThis.fetch=(url,init)=>url==='/api/chat/supplement'?new Promise(resolve=>entries.push({...JSON.parse(init.body),resolve})):original(url,init);
+  h.chat().composer='first';const send=h.send();await flush();
+  h.chat().composer='same';const one=h.send();await flush();
+  h.chat().composer='same';const two=h.send();await flush();
+  assert.notEqual(entries[0].supplementId,entries[1].supplementId);
+  sse.complete({usedSupplementIds:[entries[0].supplementId],unusedSupplementIds:[entries[1].supplementId],unusedSupplements:['same']});
+  sse.close();await send;
+  for(const item of entries)item.resolve({ok:false,status:409});
+  await Promise.all([one,two]);t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,2);
+  assert.equal(sse.streams[1].body.content,'same');
+  sse.send('done');sse.close();await flush();t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,2);
+});
+
+test('gate: context change during an async command cancels submission and preserves both drafts',async()=>{
+  let finish;
+  const sse=server(), h=harness({handleComposerCommand:()=>new Promise(resolve=>{finish=resolve;})});
+  h.chat().composer='first'; const send=h.send();await flush();
+  h.view('chat-b');h.chat().composer='other';h.view('chat-a');
+  finish(false);await send;
+  assert.equal(sse.streams.length,0);
+  assert.equal(h.chat().composer,'first');h.view('chat-b');assert.equal(h.chat().composer,'other');
+});
+
+
+test('delivery: background selection cannot redirect a file added to the visible editor', async()=>{
+  const h=harness();
+  h.view('chat-b');
+  h.state.bootstrap=page();
+  const file=new dom.window.File(['%PDF-1'], 'private.pdf',{type:'application/pdf'});
+  await h.feature.handleComposerFileChange({id:'composer-attachment-input', files:[file]});
+  for(const owner of ['chat-a','chat-b']){
+    h.view(owner);
+    assert.equal(h.chat().composerAttachments.length,0);
+  }
+});
+
+test('delivery: a dropped stream preserves the original retry, a consumed supplement retires on replay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  h.chat().composer='original';
+  const first=h.send();await flush();
+  h.chat().composer='additional';
+  await h.send();sse.close();await first;
+  assert.equal(h.chat().composer,'original');
+  assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['additional']);
+  const again=h.send();await flush();
+  assert.deepEqual(sse.streams[1].body,sse.streams[0].body);
+  sse.complete({usedSupplementIds:[sse.supplements[0].supplementId],unusedSupplementIds:[]});
+  sse.close();await again;t.mock.timers.tick(0);await flush();
+  assert.equal(h.chat().recoveredDrafts.length,0);
+  assert.equal(sse.streams.length,2);
+});
+
+test('delivery: a dropped automatic turn keeps its own request, separate from text and files',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  h.chat().composer='start';
+  const first=h.send();await flush();
+  sse.complete({unusedSupplements:['automatic']});sse.close();await first;
+  h.chat().composer='new work';h.chat().composerAttachments=[{id:'local'}];
+  t.mock.timers.tick(0);await flush();sse.close();await flush();
+  assert.equal(h.chat().composer,'new work');
+  assert.deepEqual(h.chat().composerAttachments,[{id:'local'}]);
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'automatic');
+  assert.deepEqual(h.chat().composerAttachments,[]);
+  const again=h.send();await flush();assert.deepEqual(sse.streams[2].body,sse.streams[1].body);
+  sse.send('done',{});sse.close();await again;
+  await h.click('recover-chat-draft');assert.equal(h.chat().composer,'new work');
+  assert.deepEqual(h.chat().composerAttachments,[{id:'local'}]);
+});
+
+test('delivery: an unresolved predecessor blocks a later unused supplement until acknowledged',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness(), original=globalThis.fetch;
+  let finish;
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement' && !finish ?
+    new Promise(resolve=>{finish=resolve;}) : original(url,o);
+  h.chat().composer='start';const sending=h.send();await flush();
+  h.chat().composer='one';const pending=h.send();await flush();
+  h.chat().composer='two';await h.send();
+  sse.complete({usedSupplementIds:[],unusedSupplements:['two'],unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close();await sending;t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,1);
+  finish({ok:false,status:409});await pending;t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,2);assert.equal(sse.streams[1].body.content,'one\ntwo');
+  sse.send('done');sse.close();await flush();
+});
+
+test('delivery: unknown earlier receipt leaves ordered drafts, no automatic send',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness(),orig=globalThis.fetch;
+  globalThis.fetch=(u,o)=>u==='/api/chat/supplement' && JSON.parse(o.body).content==='one' ?
+    Promise.reject(Error('timeout')):orig(u,o);
+  h.chat().composer='start';const sending=h.send();await flush();
+  for(const text of ['one','two']){h.chat().composer=text;await h.send();}
+  sse.complete({usedSupplementIds:[],unusedSupplements:['two'],unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close();await sending;t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,1);assert.equal(h.chat().composer,'one\ntwo');
+});
+
+test('delivery: clearing an interrupted image drops the obsolete retry and mask allocation', async()=>{
+  const {clearImageTask,maskFits}=await import('../../imageControls.js');
+  const sse=server(), h=harness();
+  h.chat().composer='image';restoreImageTask({mask:'private-mask',count:1,references:[]});
+  const action=h.send();await flush();sse.close();await action;
+  const budget='x'.repeat(32*1024*1024);
+  assert.equal(maskFits(budget,null),false);
+  assert.equal(Object.hasOwn(h.chat().composerRetry,'key'),false);
+  clearImageTask();assert.equal(h.chat().composerRetry,null);
+  assert.equal(maskFits(budget,null),true);
+});
+
+
+test('delivery: native file picker is bound at open, including a round trip to another chat', async t=>{
+  const h=harness(), sse=server();
+  let input;
+  t.mock.method(dom.window.HTMLInputElement.prototype,'click',function(){input=this;});
+  const choose=async()=>{
+    await h.click('pick-composer-attachment');
+    Object.defineProperty(input,'files',{value:[new dom.window.File(['%PDF-1'],'owned.pdf',{type:'application/pdf'})]});
+  };
+  await choose();h.view('chat-b');h.view('chat-a');await input.onchange();
+  assert.equal(h.chat().composerAttachments.length,0);
+  await choose();await input.onchange();
+  assert.equal(h.chat().composerAttachments[0].fileName,'owned.pdf');
+  h.view('chat-b');assert.equal(h.chat().composerAttachments.length,0);
+  assert.equal(sse.streams.length,0);
+});
+
+test('delivery: file read cannot modify a new draft after sending',async()=>{
+  const h=harness(),sse=server();
+  const file=new dom.window.File(['%PDF-1'],'slow.pdf',{type:'application/pdf'});
+  const read=h.feature.handleComposerFileChange({id:'composer-attachment-input', files:[file]});
+  h.chat().composer='go';const sending=h.send();await flush();
+  await read;assert.deepEqual(h.chat().composerAttachments,[]);
+  assert.deepEqual(sse.streams[0].body.attachments,[]);
+  sse.send('done');sse.close();await sending;
+});
+
+
+test('edge: consuming a slash command targets the overview that issued it, not the newly visible chat',async()=>{
+  const h=harness({handleComposerCommand:async consume=>{
+    h.state.overview=false;h.view('chat-a');
+    if(consume) consume(); else h.feature.setComposerText('');
+    return true;
+  }});
+  h.chat().composer='original chat';
+  h.state.overview=true;h.view('chat-a');
+  h.chat().composer='/mode code';await h.send();
+  assert.equal(h.chat().composer,'original chat');
+  h.state.overview=true;h.view('chat-a');
+  assert.equal(h.chat().composer,'');
+});
+
+test('edge: a command that completes after editing cannot clear the new input',async()=>{
+  const h=harness({handleComposerCommand:async consume=>{
+    h.feature.handleComposerInput({id:'composer',value:'newer input'});
+    if(consume) consume(); else h.feature.setComposerText('');
+    return true;
+  }});
+  h.chat().composer='/view chat';await h.send();
+  assert.equal(h.chat().composer,'newer input');
+});
+
+test('edge: clearing a count after interruption is the same billable request',async()=>{
+  const {handleImageInput}=await import('../../imageControls.js');
+  const sse=server(),h=harness();
+  h.chat().composer='draw';restoreImageTask({action:'auto',references:[]});
+  const first=h.send();await flush();sse.close();await first;
+  for(const value of ['3','']) handleImageInput({dataset:{imageTask:'count'},value});
+  const retry=h.send();await flush();
+  assert.deepEqual(sse.streams[1].body,sse.streams[0].body);
+  sse.send('done');sse.close();await retry;
+});
+
+test('edge: two HTTP requests carry a gap check and oversized input stays in the editor',async()=>{
+  const sse=server(),h=harness();
+  h.chat().composer='main';const first=h.send();await flush();
+  for(const text of ['first','second']){h.chat().composer=text;await h.send();}
+  assert.equal(sse.supplements[1].afterId,sse.supplements[0].supplementId);
+  const oversized='a'.repeat(4001);
+  h.chat().composer=oversized;await h.send();
+  assert.equal(sse.supplements.length,2);
+  assert.equal(h.chat().composer,oversized);
+  sse.send('done',{usedSupplementIds:sse.supplements.map(s=>s.supplementId)});sse.close();await first;
+  assert.equal(h.chat().composer,oversized);
+});
+
+test('edge: automatic continuation never navigates out of settings, even if the chat is still selected',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness();
+  h.chat().composer='go';const first=h.send();await flush();
+  sse.complete({unusedSupplements:['continue']});sse.close();await first;
+  h.state.bootstrap.settings.activeView='customize';
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,2);
+  assert.equal(h.state.bootstrap.settings.activeView,'customize');
+  sse.send('done',{bootstrap:page()});sse.close();await flush();
+  assert.equal(h.state.bootstrap.settings.activeView,'customize');
+});
+
+test('gate9: a late old supplement cannot follow a newer request in its chat', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness(), original=globalThis.fetch;
+  let release;
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'
+    ? new Promise(resolve=>{release=resolve;}) : original(url,o);
+  h.chat().composer='original'; const first=h.send(); await flush();
+  h.chat().composer='old note'; const pending=h.send(); await flush();
+  sse.complete(); sse.close(); await first;
+  assert.ok(h.chat().pendingTurns.has('chat-a'));
+  h.chat().composer='new question'; const next=h.send(); await flush();
+  assert.equal(h.chat().recoveredDrafts[0]?.composer,'old note');
+  assert.equal(h.chat().composer,'');
+  sse.send('done'); sse.close(); await next;
+  h.chat().composer='unsent draft';
+  release({ok:false,status:409}); await pending; t.mock.timers.tick(0); await flush();
+  assert.deepEqual(sse.streams.map(row=>row.body.content),['original','new question']);
+  assert.equal(h.chat().composer,'unsent draft');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'old note');
+  assert.equal(sse.streams.length,2);
+});
+
+test('gate9: queued continuations recheck the owner, model, agent and project at dispatch', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const change of ['agentId','projectId','modelSelection','default model','agent model','new turn']) {
+    const sse=server(), h=harness();
+    h.chat().composer='original'; const first=h.send(); await flush();
+    sse.complete({unusedSupplements:['old note']}); sse.close(); await first;
+    if (change==='new turn') {
+      h.chat().composer='next'; const next=h.send(); await flush();
+      sse.send('done'); sse.close(); await next;
+    } else if (change==='default model') h.state.bootstrap.settings.config.model='another';
+    else if (change==='agent model') h.state.bootstrap.customize.agents[0].model='other';
+    else h.state.bootstrap.activeChat[change]=change==='modelSelection' ? {model:'other'} : 'other';
+    t.mock.timers.tick(0); await flush();
+    assert.equal(sse.streams.some(row=>row.body.content==='old note'),false,change);
+    assert.equal(h.chat().recoveredDrafts[0]?.composer,'old note',change);
+    await h.click('recover-chat-draft');
+    assert.equal(h.chat().composer,'old note');
+  }
+});
+
+test('gate9: literal slash follow-up retries the original turn and fresh commands still work', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let local=0;
+  const sse=server(), h=harness({handleComposerCommand:async receipt=>{if (!receipt) return false; local++; return true;}});
+  h.chat().composer='original'; const first=h.send(); await flush();
+  sse.complete({unusedSupplements:['/task review']}); sse.close(); await first;
+  t.mock.timers.tick(0); await flush(); sse.close(); await flush();
+  assert.equal(h.chat().composer,'/task review');
+  const retry=h.send(); await flush();
+  assert.equal(local,0);
+  assert.equal(sse.streams.length,3);
+  assert.deepEqual(sse.streams[2].body,sse.streams[1].body);
+  sse.send('done'); sse.close(); await retry;
+  h.chat().composer='/task new'; await h.send(); assert.equal(local,1);
+});
+
+test('gate9: an unconfirmed slash supplement stays literal on manual submission', async () => {
+  const sse=server(), original=globalThis.fetch;
+  let commands=0;
+  const h=harness({handleComposerCommand:async cb=>{if (cb) commands++;return !!cb;}});
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'?Promise.reject(Error('lost')):original(url,o);
+  h.chat().composer='first'; const first=h.send(); await flush();
+  h.chat().composer='/task pending'; await h.send();
+  sse.complete(); sse.close(); await first;
+  assert.equal(h.chat().composer,'/task pending');
+  const retry=h.send(); await flush();
+  assert.equal(commands,0); assert.equal(sse.streams.at(-1).body.content,'/task pending');
+  sse.send('done'); sse.close(); await retry;
+});
+
+test('gate9: recovery cannot evict a PDF which is still being read', async () => {
+  const sse=server(), h=harness();
+  h.chat().composer='old'; const first=h.send(); await flush();
+  const file = new dom.window.File(['%PDF-1'],'new.pdf',{type:'application/pdf'});
+  const reading=h.feature.handleComposerFileChange({id:'composer-attachment-input',files:[file]});
+  sse.close(); await first; await reading;
+  assert.equal(h.chat().composerAttachments[0]?.fileName,'new.pdf');
+  assert.equal(h.chat().composer,'');
+  await h.click('recover-chat-draft'); assert.equal(h.chat().composer,'old');
+  assert.equal(h.chat().composerAttachments.length,0);
+  await h.click('recover-chat-draft'); assert.equal(h.chat().composerAttachments[0]?.fileName,'new.pdf');
+});
+
+test('gate9: a reader failure before confirmation offers verification and safe replay',async()=>{
+  const sse=server(), h=harness();
+  h.chat().composer='sample'; const first=h.send(); await flush();
+  sse.streams[0].controller.error(new TypeError('The connection was lost'));
+  await first;
+  assert.equal(h.chat().composerRetry.interrupted,true);
+  assert.ok(document.querySelector('[data-action="restart-interrupted-send"]'));
+  const retry=h.send(); await flush();
+  assert.equal(sse.streams[1].body.requestId,sse.streams[0].body.requestId);
+  sse.send('done'); sse.close(); await retry;
+});
+
+test('gate9: a context change during the original turn parks an old literal note',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness({handleComposerCommand:async receipt=>Boolean(receipt)});
+  h.chat().composer='original'; const first=h.send(); await flush();
+  h.chat().composer='/task old'; await h.send();
+  h.state.bootstrap.activeChat.agentId='other';
+  sse.complete({unusedSupplements:['/task old']}); sse.close(); await first;
+  t.mock.timers.tick(0); await flush(); assert.equal(sse.streams.length,1);
+  assert.equal(h.chat().composer,'');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'/task old');
+  const retry=h.send(); await flush();
+  assert.equal(sse.streams.at(-1).body.content,'/task old');
+  sse.send('done'); sse.close(); await retry;
+});
+
+test('gate9: only unconsumed notes survive supersession and late acknowledgements are inert',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness(), original=globalThis.fetch, posts=[];
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'
+    ? new Promise(resolve=>posts.push({...JSON.parse(o.body),resolve})) : original(url,o);
+  h.chat().composer='original'; const first=h.send(); await flush();
+  h.chat().composer='used'; const used=h.send(); await flush();
+  h.chat().composer='pending'; const pending=h.send(); await flush();
+  sse.complete({usedSupplementIds:[posts[0].supplementId]}); sse.close(); await first;
+  h.chat().composer='second'; const next=h.send(); await flush();
+  assert.deepEqual(h.chat().recoveredDrafts.map(row=>row.composer),['pending']);
+  for (const post of posts.reverse()) post.resolve({ok:false,status:409});
+  await Promise.all([pending,used]);
+  sse.send('done'); sse.close(); await next;
+  t.mock.timers.tick(0); await flush();
+  assert.equal(h.chat().pendingTurns.size,0);
+  assert.deepEqual(h.chat().recoveredDrafts.map(row=>row.composer),['pending']);
+  assert.equal(sse.streams.length,2);
+});
+
+test('gate9: concurrent reads protect recovery and a retired batch cannot release its successor',async()=>{
+  const {draftDestination,beginAttachmentRead,readingAttachments,retireAttachmentReads}=await import('./drafts.js');
+  const h=harness(), owner=h.chat().draftOwner;
+  draftDestination(owner,{attachment:true});
+  const release1=beginAttachmentRead(owner), release2=beginAttachmentRead(owner);
+  release2(); assert.equal(readingAttachments(owner),true);
+  h.chat().recoveredDrafts.push({composer:'earlier', composerAttachments:[],composerRetry:null});
+  await h.click('recover-chat-draft'); assert.equal(h.chat().composer,'');
+  retireAttachmentReads(owner); assert.equal(readingAttachments(owner),false);
+  const release3=beginAttachmentRead(owner);
+  release1(); assert.equal(readingAttachments(owner),true);
+  release3(); await h.click('recover-chat-draft'); assert.equal(h.chat().composer,'earlier');
+});
+
+function sendWithTeam(h, member) {
+  const panel=document.createElement('section');
+  panel.dataset.teamScope='chat';
+  panel.innerHTML='<input type="checkbox" name="team-member" checked><button></button>';
+  panel.querySelector('input').value=member;
+  return h.actions.dispatch('run-chat-team',{trigger:panel.querySelector('button')});
+}
+
+test('guard: toggling image options keeps plain and team retry fingerprints unchanged',async()=>{
+  const {handleImageAction}=await import('../../imageControls.js');
+  const {chatRequestFingerprint}=await import('../../../src/services/chat/requestContract.js');
+  for(const team of [true,false]) {
+    const sse=server(), h=harness();
+    h.chat().composer='review job';
+    const first=team ? sendWithTeam(h,'research') : h.send();
+    await flush(); sse.close(); await first;
+    for(let i=0;i<2;i++) await handleImageAction('image-task-toggle',{attachments:[],render:h.context.render});
+    const again=h.send(); await flush();
+    assert.equal(sse.streams.length,2);
+    const [a,b]=sse.streams.map(row=>row.body);
+    assert.deepEqual(b,a); assert.equal(chatRequestFingerprint(b),chatRequestFingerprint(a));
+    sse.send('done'); sse.close(); await again;
+  }
+});
+
+test('guard: changed image or team settings require explicit paid restart and cancellation preserves them',async t=>{
+  const {handleImageInput}=await import('../../imageControls.js');
+  const proto=dom.window.HTMLDialogElement.prototype;
+  const show=proto.showModal;
+  proto.showModal=function(){this.open=true;};
+  t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
+  for(const team of [false,true]) {
+    const sse=server(),h=harness();
+    h.chat().composer='review job';
+    if(!team)restoreImageTask({references:[],count:2});
+    const first=team?sendWithTeam(h,'research'):h.send(); await flush(); sse.close(); await first;
+    if(!team)handleImageInput({dataset:{imageTask:'count'},value:'5'});
+    const send=()=>team?sendWithTeam(h,'designer'):h.send();
+    for(const confirmed of [false,true]){
+      const attempt=send();await flush();
+      assert.equal(sse.streams.length,1);
+      const dialog=document.querySelector('dialog[open]');
+      assert.match(dialog.textContent,/重复计费/);
+      assert.equal(dialog.querySelector('[type=submit]').textContent,'重新执行');
+      dialog.querySelector(confirmed?'[type=submit]':'[type=button]').click();
+      await flush();
+      if(!confirmed){
+        await attempt;assert.equal(h.chat().composer,'review job');assert.equal(sse.streams.length,1);continue;
+      }
+      assert.equal(sse.streams.length,2);
+      assert.notEqual(sse.streams[1].body.requestId,sse.streams[0].body.requestId);
+      if(team)assert.deepEqual(sse.streams[1].body.teamPlan.members,['designer']);
+      else assert.equal(sse.streams[1].body.imageTask.count,5);
+      sse.send('done');sse.close();await attempt;
+    }
+  }
+});
+
+for(const change of ['project model','hidden snapshot','materials','knowledge','mode','missing context']){
+  test('guard: stop automatic continuation after change of '+change,async t=>{
+    t.mock.timers.enable({apis:['setTimeout']});
+    const sse=server(),h=harness(),snapshot=h.state.bootstrap;
+    snapshot.activeChat.projectId='p';
+    snapshot.projects=[{id:'p',knowledgeIds:['k']}];
+    snapshot.conversationProfiles={global:snapshot.customize.agents,projects:{p:[{id:'main',model:'original'}]}};
+    const original=globalThis.fetch;let release;
+    globalThis.fetch=(url,o)=>url==='/api/chat/supplement'?new Promise(resolve=>{release=resolve;}):original(url,o);
+    h.chat().composer='original';const first=h.send();await flush();
+    h.chat().composer='note';const pending=h.send();await flush();
+    const data=h.state.bootstrap, receipt={};
+    if(change==='project model')data.conversationProfiles.projects.p[0].model='new';
+    if(change==='materials')data.activeChat.contextArtifactIds=['new'];
+    if(change==='knowledge')data.projects[0].knowledgeIds=['new'];
+    if(change==='mode')data.settings.activeMode='code';
+    if(change==='missing context')data.projects=[];
+    if(change==='hidden snapshot'){
+      h.view('chat-b');
+      receipt.bootstrap=structuredClone(data);
+      receipt.bootstrap.activeChat.modelSelection={profileId:'updated',model:'other'};
+    }
+    sse.complete(receipt);sse.close();await first;
+    release({ok:false,status:409});await pending;t.mock.timers.tick(0);await flush();
+    assert.equal(sse.streams.length,1);
+    if(change==='hidden snapshot'){
+      assert.equal(h.state.bootstrap.settings.selectedChatId,'chat-b');h.view('chat-a');
+    }
+    assert.equal(h.chat().recoveredDrafts[0]?.composer,'note');
+    assert.equal(h.chat().composer,'');
+  });
+}
+
+test('guard: the visible submitted supplement clears before the network returns',async()=>{
+  const sse=server(),h=harness(),original=globalThis.fetch;
+  let release;
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'?new Promise(resolve=>{release=resolve;}):original(url,o);
+  h.chat().composer='original';const first=h.send();await flush();
+  const input=()=>document.querySelector('#composer');
+  input().value='first note';h.feature.handleComposerInput(input());
+  const pending=h.send();await flush();assert.equal(input().value,'');
+  input().value+='second note';h.feature.handleComposerInput(input());
+  release({ok:true});await pending;
+  assert.equal(h.chat().composer,'second note');
+  sse.complete();sse.close();await first;
+});
+
+test('guard: DOM copy data preserves CRLF including the last context space',()=>{
+  const text='--- a\r\n+++ a\r\n@@ -1,2 +1,2 @@\r\n-old\r\n+new\r\n \r\n';
+  const blocks=[{type:'code',language:'patch',text}];
+  const markup='```patch\n'+text+'```';
+  for(const extra of [{blocks},{}]){
+    harness({bootstrap:page({chats:[chat('chat-a',[message('answer','assistant',markup,extra)])]})});
+    assert.equal(document.querySelector('.message-code-block')?.dataset.copyText,text);
+  }
+});
+
+test('guard: server-side target change parks a rejected continuation for manual review',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness();
+  h.chat().composer='first';const first=h.send();await flush();
+  sse.complete({unusedSupplements:['manual only']});sse.close();await first;
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams[1].body.continuationKey,'a'.repeat(64));
+  sse.send('error',{code:'CONTINUATION_CHANGED'});sse.close();await flush();
+  assert.equal(h.chat().composer,'');assert.equal(h.chat().composerRetry,null);
+  await h.click('recover-chat-draft');assert.equal(h.chat().composer,'manual only');
+  const send=h.send();await flush();assert.equal(sse.streams[2].body.continuationKey,undefined);
+  sse.send('done');sse.close();await send;
+});
+
+// Cross-branch delivery, evidence and permission regressions.
 test('a late 409 belongs to the original request after switching chats or restarting in the same chat', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const target of ['chat-b', 'chat-a']) {
@@ -1023,8 +1948,8 @@ test('a late 409 belongs to the original request after switching chats or restar
     const button = document.querySelector('[data-action="recover-chat-draft"]');
     assert.ok(button, 'the original chat exposes the pending amendment once');
     await h.click('recover-chat-draft', button.outerHTML);
-    assert.equal(h.chat().composer, '补充：only for A');
-    assert.equal(h.chat().recoveries.length, 0);
+    assert.equal(h.chat().composer, 'only for A');
+    assert.equal(h.chat().recoveredDrafts.length, 0);
   }
 });
 
@@ -1062,7 +1987,7 @@ test('editing and clearing an attachment while a reply runs increments the revis
   h.chat().composerAttachments = [];
   sse.close(); await first;
   assert.equal(h.chat().composer, '');
-  assert.equal(h.chat().recoveries[0].content, 'original');
+  assert.equal(h.chat().recoveredDrafts[0].composer, 'original');
 });
 
 test('background deltas update the original chat without repainting another chat or hiding approvals', async () => {
@@ -1103,7 +2028,7 @@ test('a saved failure or partial reply never notifies completion or resends unus
     t.mock.timers.tick(1); await flush();
     assert.equal(notices, 0);
     assert.equal(sse.streams.length, 1);
-    assert.deepEqual(h.chat().recoveries.map(row => row.content), ['补充：extra']);
+    assert.deepEqual(h.chat().recoveredDrafts.map(row => row.composer), ['extra']);
   }
 });
 
@@ -1136,8 +2061,12 @@ test('a new draft or chat selection prevents even an acknowledged unused follow-
     t.mock.timers.tick(1); await flush();
     assert.equal(sse.streams.length, 1);
     assert.equal(h.chat().composer, target === 'chat-b' ? '' : '/task my unsent command');
-    assert.equal(h.chat().recoveries[0].chatId, 'chat-a');
-    assert.equal(h.chat().recoveries[0].content, 'extra');
+    if (target === 'chat-b') {
+      assert.equal(h.chat().recoveredDrafts.length, 0);
+      h.view('chat-a');
+    }
+    assert.equal(h.chat().draftOwner, 'chat-a');
+    assert.equal(h.chat().recoveredDrafts[0].composer, 'extra');
   }
 });
 
@@ -1168,7 +2097,7 @@ for (const visible of [false, true]) {
     if (!visible) {
       assert.equal(h.chat().composer, 'save file');
       assert.deepEqual(h.chat().composerAttachments, [attachment]);
-      assert.deepEqual(h.chat().recoveries.map(r => r.content), ['补充：add appendix']);
+      assert.deepEqual(h.chat().recoveredDrafts.map(r => r.composer), ['add appendix']);
       h.state.bootstrap.settings.activeMode = 'code';
       h.state.bootstrap.activeChat.agentId = 'research';
       const retry = h.send(); await flush();
@@ -1178,7 +2107,7 @@ for (const visible of [false, true]) {
     }
     assert.equal(h.chat().composer, '');
     assert.equal(h.chat().composerRetry, null);
-    assert.equal(h.chat().recoveries.length, 0, 'the saved supplement must never reappear');
+    assert.equal(h.chat().recoveredDrafts.length, 0, 'the saved supplement must never reappear');
   });
 }
 
@@ -1196,9 +2125,9 @@ test('an acknowledged automatic follow-up keeps its own request ID through a sec
   assert.notEqual(followUp.requestId, sse.streams[0].body.requestId);
   sse.close(); await flush();
   assert.equal(h.chat().sending, false);
-  assert.equal(h.chat().composer, '');
-  assert.equal(h.chat().recoveries.length, 1);
-  await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+  assert.equal(h.chat().composer, 'save the report');
+  assert.equal(h.chat().composerRetry.requestId, followUp.requestId);
+  assert.equal(h.chat().recoveredDrafts.length, 0);
   const resend = h.send(); await flush();
   assert.deepEqual(sse.streams[2].body, followUp);
   sse.send('done', {replayed:true, messageSaved:true}); sse.close(); await resend;
@@ -1219,20 +2148,39 @@ for (const extra of [{teamPlan:{members:['research'],mode:'sequential'}},
     sse.close(); await first;
     assert.equal(h.chat().composer,'new draft');
     h.chat().composer = '';
-    await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+    if (!extra.imageTask) await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
     h.state.bootstrap.settings.activeMode = 'code';
-    const resend = h.send(); await flush();
+    const resend = extra.imageTask
+      ? h.click('restart-interrupted-send', document.querySelector('[data-retry-mode="resume"]').outerHTML)
+      : h.send();
+    await flush();
     assert.deepEqual(sse.streams[1].body, original);
     sse.close(); await resend;
     h.chat().composer = 'changed task';
+    if (extra.teamPlan) {
+      const proto = dom.window.HTMLDialogElement.prototype, show = proto.showModal;
+      proto.showModal = function(){this.open = true;};
+      t.after(() => { if (show) proto.showModal = show; else delete proto.showModal; });
+    }
     const changed = h.send(); await flush();
+    if (extra.teamPlan) {
+      assert.equal(sse.streams.length, 2);
+      const dialog = document.querySelector('dialog[open]');
+      assert.match(dialog.textContent, /重复计费/);
+      dialog.querySelector('[type=submit]').click();
+      await flush();
+    }
     assert.notEqual(sse.streams[2].body.requestId, original.requestId);
     assert.equal(sse.streams[2].body.teamPlan, undefined);
     sse.send('done', {}); sse.close(); await changed;
   });
 }
 
-test('the team button replays the recovered request only for an unchanged team', async () => {
+test('the team button replays the recovered request only for an unchanged team', async t => {
+  const proto=dom.window.HTMLDialogElement.prototype;
+  const show=proto.showModal;
+  proto.showModal=function(){this.open=true;};
+  t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
   for (const member of ['research', 'editor']) {
     const h = harness(), sse = server();
     const run = id => h.click('run-chat-team', '<section data-team-scope><input name="team-member" checked value="' + id + '"></section>');
@@ -1240,8 +2188,15 @@ test('the team button replays the recovered request only for an unchanged team',
     const first = run('research'); await flush();
     const original = sse.streams[0].body;
     sse.close(); await first;
-    await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+    assert.equal(h.chat().composerRetry.requestId, original.requestId);
     const second = run(member); await flush();
+    if (member !== 'research') {
+      assert.equal(sse.streams.length, 1);
+      const dialog = document.querySelector('dialog[open]');
+      assert.match(dialog.textContent, /重复计费/);
+      dialog.querySelector('[type=submit]').click();
+      await flush();
+    }
     if (member === 'research') assert.deepEqual(sse.streams[1].body, original);
     else {
       assert.notEqual(sse.streams[1].body.requestId, original.requestId);
@@ -1262,9 +2217,10 @@ for (const extra of [{teamPlan:{members:['research'],mode:'sequential'}},
     const original = sse.streams[0].body;
     sse.send('error',{code:'REQUEST_INTERRUPTED'});
     await first;
-    await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+    if (!extra.imageTask) await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
     h.state.bootstrap.settings.activeMode = 'code';
-    const restart = h.click('restart-interrupted-send'); await flush();
+    const button = document.querySelector(extra.imageTask ? '[data-retry-mode="new"]' : '[data-action="restart-interrupted-send"]');
+    const restart = h.click('restart-interrupted-send', button.outerHTML); await flush();
     const next = sse.streams[1].body;
     sse.send('done',{}); sse.close(); await restart;
     assert.notEqual(next.requestId, original.requestId);
@@ -1284,8 +2240,8 @@ for (const flag of [true, undefined]) test('an unused supplement requires explic
   sse.close(); await first;
   t.mock.timers.tick(1); await flush();
   assert.equal(sse.streams.length,1);
-  assert.equal(h.chat().recoveries.length,1);
-  assert.ok(h.chat().recoveries[0].content.includes(extra));
+  assert.equal(h.chat().recoveredDrafts.length,1);
+  assert.ok(h.chat().recoveredDrafts[0].composer.includes(extra));
 });
 
 test('oversize supplement stays in the editor and never submits a truncated instruction', async () => {
@@ -1310,5 +2266,38 @@ test('server rejection at the cumulative limit keeps exactly one complete draft 
   sse.close(); await first;
   assert.equal(sse.streams.length,1);
   assert.equal(h.chat().composer,extra);
-  assert.equal(h.chat().recoveries.length,0);
+  assert.equal(h.chat().recoveredDrafts.length,0);
+});
+
+test('a replayed completion never starts another paid continuation, even with the same verified context', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse = server(), h = harness();
+  h.chat().composer = 'first';
+  const first = h.send(); await flush();
+  h.chat().composer = 'confirm this'; await h.send();
+  sse.complete({replayed:true, usedSupplementIds:[], unusedSupplements:['confirm this'],
+    unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close(); await first; t.mock.timers.tick(1); await flush();
+  assert.equal(sse.streams.length, 1);
+  assert.deepEqual(h.chat().recoveredDrafts.map(d => d.composer), ['confirm this']);
+});
+
+test('a late capacity refusal cannot overwrite the next question or duplicate the parked note', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse = server(), h = harness(), original = globalThis.fetch;
+  let refuse;
+  globalThis.fetch = (url,opts) => url === '/api/chat/supplement'
+    ? new Promise(resolve => { refuse = resolve; }) : original(url,opts);
+  h.chat().composer = 'first';
+  const first = h.send(); await flush();
+  h.chat().composer = 'do not search';
+  const note = h.send(); await flush();
+  sse.complete({usedSupplementIds:[],unusedSupplementIds:[]}); sse.close(); await first;
+  h.chat().composer = 'new question';
+  const next = h.send(); await flush();
+  refuse({ok:false,status:413}); await note;
+  sse.complete(); sse.close(); await next; t.mock.timers.tick(1); await flush();
+  assert.deepEqual(sse.streams.map(row => row.body.content), ['first','new question']);
+  assert.deepEqual(h.chat().recoveredDrafts.map(d => d.composer), ['do not search']);
+  assert.equal(h.chat().pendingTurns.size, 0);
 });

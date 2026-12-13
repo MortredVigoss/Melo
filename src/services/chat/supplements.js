@@ -7,6 +7,7 @@ import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { currentRequestContext } from '../../runtime/requestScope.js';
 
 const SUPPLEMENT = AGENT_LOOP_CONTRACT.supplement;
+export const supplementLimit = SUPPLEMENT.maxChars;
 const runs = new Map();
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
 
@@ -48,18 +49,21 @@ export function beginSupplements(chatId, { home, requestId } = {}, content = '')
   return run;
 }
 
-export function addSupplement(chatId, text, { requestId, supplementId, home = currentRequestContext()?.home } = {}) {
-  // Older clients send neither id. Never downgrade a malformed or stale pair
-  // to the currently executing turn.
+export function addSupplement(chatId, text, { requestId, supplementId, afterId, home = currentRequestContext()?.home } = {}) {
+  // Only unbound in-process turns may omit both IDs.
   const identified = requestId !== undefined || supplementId !== undefined;
   if (identified && (!validId(requestId) || !validId(supplementId))) return null;
   const run = current(chatId, { home, requestId });
-  const clean = String(text || '').trim();
-  if (clean.length > SUPPLEMENT.maxChars) {
+  if (typeof text !== 'string') return null;
+  if (text.length > supplementLimit) {
     throw Object.assign(new Error('Supplement exceeds the turn limit of ' + SUPPLEMENT.maxChars + ' characters.'),
       {code:'SUPPLEMENT_TOO_LONG', statusCode:413, maxChars:SUPPLEMENT.maxChars});
   }
-  if (!run || !clean || (identified && requestId !== run.requestId)) return null;
+  const clean = text.trim();
+  if (!run || !clean || requestId !== run.requestId) return null;
+  // Reject gaps before mutating the budget or restrictions. Retrying a
+  // consumed predecessor still resolves via byId for this exact turn.
+  if (afterId !== undefined && (!validId(afterId) || afterId === supplementId || !run.byId.has(afterId))) return null;
   const id = supplementId ?? randomUUID();
   const previous = run.byId.get(id);
   if (previous) return previous.text === clean ? previous : null;

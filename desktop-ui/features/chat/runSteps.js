@@ -4,7 +4,7 @@
 // Tool labels live in ../../executionText.js (one table for the steps, the
 // pills, the task space and the execution detail). Add a label there when
 // registering a tool the user sees.
-import { renderChangeList } from '../../executionDetails.js';
+import { appliedEdits, renderFileRecord } from '../../executionDetails.js';
 import { TOOL_NAMES } from '../../executionText.js';
 const oneLine = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 90);
 
@@ -43,10 +43,17 @@ export function sceneSteps(scene, limit = CHAT_STEP_LIMIT, text = {}) {
   return ordered.slice(Math.max(0, ordered.length - limit));
 }
 
-export function renderRunSteps(steps, escapeHtml, translate = text => text, expanded = false) {
+export function renderRunSteps(steps, escapeHtml, translate = text => text, expanded = false, files = null) {
   if (!steps.length) return '';
   const icon = { running: '<span class="run-step-spinner" aria-hidden="true"></span>', done: '✓', failed: '✕' };
-  return `<ol class="${expanded ? 'activity-steps' : 'run-steps'}" aria-label="${escapeHtml(translate('正在进行的步骤'))}">${steps.map(step => `<li class="run-step is-${step.state}"><span class="run-step-icon">${icon[step.state]}</span><span class="run-step-title">${escapeHtml(translate(step.title))}</span>${step.detail ? `<span class="run-step-detail">${escapeHtml(step.detail)}</span>` : ''}</li>`).join('')}</ol>`;
+  const rows = steps.map(step => {
+    const key = escapeHtml(step.id);
+    const file = files?.get(step.id);
+    if (file) return `<li class="edit-step" data-neural-key="${key}">${file}</li>`;
+    const detail = step.detail ? `<span class="run-step-detail">${escapeHtml(step.detail)}</span>` : '';
+    return `<li class="run-step is-${step.state}" data-neural-key="${key}"><span class="run-step-icon">${icon[step.state]}</span><span class="run-step-title">${escapeHtml(translate(step.title))}</span>${detail}</li>`;
+  });
+  return `<ol class="${expanded ? 'activity-steps' : 'run-steps'}" aria-label="${escapeHtml(translate('正在进行的步骤'))}">${rows.join('')}</ol>`;
 }
 
 // One visible step, with a disclosure for this run's public stage and tool
@@ -59,12 +66,14 @@ export function renderActivity(scene, escape, translate, text, fallback = '') {
   if (!recent) return fallback;
   const heading = recent;
   const run = escape(scene?.runId || '');
-  const changes = renderChangeList(scene);
-  const rows = renderRunSteps(steps, escape, translate, true);
+  // The modification itself is the disclosure. Listing it again above the
+  // timeline would create a second, non-interactive copy of the same action.
+  const files = new Map(appliedEdits(scene).map(op => ['op:' + op.id, renderFileRecord(scene.runId, op)]));
+  const rows = renderRunSteps(steps, escape, translate, true, files);
   const commandNote = scene?.operations?.some(op => op.name === 'bash' && !op.change)
     ? '<p class="list-row-meta">' + escape(translate('命令记录不包含逐行文件差异。')) + '</p>' : '';
   return '<details class="live-record" data-neural-key="progress-' + run + '" data-progress-run="' + run + '">' +
     '<summary><span class="live-label">' + escape(translate('执行中')) + '</span>' +
-    renderRunSteps([heading], escape, translate) + '<span class="live-count">' + (steps.length || '') +
-    '</span></summary><div class="activity-body">' + changes + rows + commandNote + '</div></details>';
+    renderRunSteps([heading], escape, translate) + '<span class="live-count">' + escape(translate('执行详情')) +
+    '</span></summary><div class="activity-body">' + rows + commandNote + '</div></details>';
 }

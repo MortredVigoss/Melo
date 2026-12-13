@@ -5,7 +5,7 @@ import { connectionForModel } from '../../../shared/agent/modelCapabilities.js';
 import { completionResult } from '../../../shared/agent/completion.js';
 import { usedSupplements } from './supplements.js';
 import { hasPerformanceTrace, withPerformanceTrace } from '../../runtime/performanceTrace.js';
-import { conversationConfig, selectedMaterials, turnModel } from './conversationSelection.js';
+import { conversationConfig, selectedMaterials, turnModel, continuationKey } from './conversationSelection.js';
 import { visionConnection } from '../../images/imageSettings.js';
 import { createExecutionRecorder } from './executionScenes.js';
 import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
@@ -217,6 +217,8 @@ async function executeChatTurn({
   sseEmitter,
   agentId = null,
   background = false,
+  preserveSelection = false,
+  continuationKey: expectedTarget = null,
   channelContext = null,
   providerProfile = 'default',
   voiceTurn = false,
@@ -228,6 +230,17 @@ async function executeChatTurn({
   if (!chat) {
     throw new Error('Chat not found.');
   }
+  // A continuation may have waited behind a different turn. Check both
+  // the execution snapshot and the state we are about to persist into.
+  function verifyTarget(snapshot, target) {
+    if (!expectedTarget) return;
+    const effectiveMode = snapshot.settings.selectedChatId === target.id
+      ? snapshot.settings.activeMode || target.mode : target.mode;
+    if (mode !== effectiveMode || continuationKey(snapshot, target, defaultConfig, context.env) !== expectedTarget) {
+      throw Object.assign(new Error('Conversation context changed.'), {code:'CONTINUATION_CHANGED', statusCode:409});
+    }
+  }
+  verifyTarget(state, chat);
   const config = conversationConfig(defaultConfig, chat.modelSelection);
   if (!channelContext?.channelId) selectedMaterials(state, chat);
   executionRecorder?.setSearchContext?.(chat.messages);
@@ -338,7 +351,9 @@ async function executeChatTurn({
   if (!chat.title || chat.title === 'New chat') {
     chat.title = generateChatTitle(trimmed || summarizeMessagePreview(userMessage));
   }
-  if (!background) {
+  // Automatic continuations are ordinary desktop requests, but never
+  // navigate either the transient state or the persisted workspace.
+  if (!background && !preserveSelection) {
     state.settings.selectedChatId = chat.id;
     state.settings.activeMode = chat.mode;
     state.settings.activeView = 'chat';
@@ -351,6 +366,7 @@ async function executeChatTurn({
     const latestState = ensureSelectedEntities(s);
     const latestChat = latestState.chats.find(entry => entry.id === chat.id);
     if (!latestChat) throw new Error('Chat not found before persisting user message.');
+    verifyTarget(latestState, latestChat);
     signal?.throwIfAborted();
     {
       latestChat.messages.push(userMessage);
@@ -367,7 +383,7 @@ async function executeChatTurn({
         state.settings.promptHistory[0], ...(latestState.settings.promptHistory || []),
       ]);
     }
-    if (!background) {
+    if (!background && !preserveSelection) {
       latestState.settings.selectedChatId = chat.id;
       latestState.settings.activeMode = chat.mode;
       latestState.settings.activeView = 'chat';
@@ -445,7 +461,7 @@ async function executeChatTurn({
     // re-find the chat inside the mutator to avoid writing based on a
     // snapshot that's already stale by the time the queue gets to us.
     const used = usedSupplements(chat.id);
-    let latestChat = null;
+    let latestChat = null, savedQuestion;
     await updateStateAtomically(s => {
       const latestState = ensureSelectedEntities(s);
       latestChat = latestState.chats.find(entry => entry.id === chat.id);
@@ -455,7 +471,7 @@ async function executeChatTurn({
       signal?.throwIfAborted();
       if (traceMessage) latestChat.messages.push(traceMessage);
       latestChat.messages.push(assistantMessage);
-      appendUsedSupplements(latestChat, userMessage, assistantMessage, used);
+      savedQuestion = appendUsedSupplements(latestChat, userMessage, assistantMessage, used);
       completeChatRun(latestState, context, assistantMessage);
       latestChat.updatedAt = nowIso();
       refreshChatMemorySummary(latestChat);
@@ -476,8 +492,7 @@ async function executeChatTurn({
     // Index new messages (fire and forget)
     try {
       tagChatScope(latestChat.id, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
-      const question = latestChat.messages.find(message => message.id === userMessage.id) || userMessage;
-      indexMessage(latestChat.id, latestChat.title, question, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
+      indexMessage(latestChat.id, latestChat.title, savedQuestion, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
       indexMessage(latestChat.id, latestChat.title, assistantMessage, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
     } catch {}
 

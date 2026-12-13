@@ -54,7 +54,7 @@ export function notify({ level = 'info', text, scope, toast = level !== 'error' 
 }
 
 let pendingDialog = null;
-export function requestText({ title, value='', validate=()=>'', confirmLabel=t('添加链接') }) {
+export function requestText({ title, confirmOnly=false, description='', value='', validate=()=>'', confirmLabel=t('添加链接') }) {
   pendingDialog?.();
   return new Promise(resolve => {
     const previous = document.activeElement;
@@ -92,7 +92,16 @@ export function requestText({ title, value='', validate=()=>'', confirmLabel=t('
       finish(input.value);
     });
     input.addEventListener('input', () => { status.textContent = ''; input.removeAttribute('aria-invalid'); });
-    actions.append(submit,cancel); form.append(heading,input,status,actions);
-    dialog.append(form); document.body.append(dialog); dialog.showModal(); input.focus(); input.select();
+    actions.append(submit,cancel);
+    if (confirmOnly) {
+      const detail = document.createElement('p');
+      detail.id = 'input-dialog-description';
+      detail.textContent = description;
+      dialog.setAttribute('aria-describedby', detail.id);
+      form.append(heading,detail,actions);
+    } else form.append(heading,input,status,actions);
+    dialog.append(form); document.body.append(dialog); dialog.showModal();
+    if (confirmOnly) cancel.focus();
+    else { input.focus(); input.select(); }
   });
 }

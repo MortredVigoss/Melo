@@ -5,6 +5,7 @@
 // hooks, the few questions app.js asks about the chat (isSending,
 // composerText, …) and the renderers.
 import { chatState } from './state.js';
+import { forgetChatDraft } from './drafts.js';
 import { syncConversationPortrait } from './conversationPortrait.js';
 import {
   installChatController,
@@ -96,6 +97,7 @@ export function installChatFeature(context) {
     setVoiceCallEndpoint,
     // handleOpenNewChatHome (new-chat navigation).
     resetComposerForNewChatHome,
+    forgetChatDraft,
     // New chats (palette, projects) and sends started outside the composer
     // (tasks keep the user's draft around their run).
     createChat: handleCreateChat,

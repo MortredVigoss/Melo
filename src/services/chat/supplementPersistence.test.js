@@ -2,6 +2,7 @@
 // question's content AND its blocks, so the UI (messageVisibleText) and the
 // next turn's model history both carry it. Runs the real sendChatMessage
 // persistence path with the mocked model.
+import { drainPostTurnTasks } from '../../runtime/postTurnTasks.js';
 import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,6 +35,7 @@ const { buildModelMessagesFromChat } = await import('./messageBuilder.js');
 const { searchHistory, _resetConversationIndexForTests } = await import('../../memory/conversationIndex.js');
 
 after(async () => {
+  await drainPostTurnTasks(TEST_HOME);
   await removeTraceFixtureHome(TEST_HOME);
   if (ORIGINAL_MELO_HOME === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = ORIGINAL_MELO_HOME;
   if (ORIGINAL_MOCK_RESPONSE === undefined) delete process.env.MELO_MOCK_RESPONSE; else process.env.MELO_MOCK_RESPONSE = ORIGINAL_MOCK_RESPONSE;
@@ -45,11 +47,12 @@ test('a used supplement lands in the stored question content, its blocks, the vi
   // next model call. Simulate that: the supplement is already "used" when
   // the reply is persisted.
   beginSupplements('sup-chat-1');
-  addSupplement('sup-chat-1', '改成五言绝句');
+  const supplemental = addSupplement('sup-chat-1', '改成五言绝句');
   takeSupplements('sup-chat-1');
   try {
     const result = await sendChatMessage({ chatId: 'sup-chat-1', content: '写一首关于秋天的诗', mode: 'chat', skipBootstrap: true });
     assert.ok(result.assistantMessage);
+    assert.deepEqual(result.assistantMessage.metadata.usedSupplementIds, [supplemental.id]);
   } finally {
     endSupplements('sup-chat-1');
   }
@@ -178,6 +181,7 @@ for (const failed of [false, true]) {
     if (failed) options.onDelta = async () => { throw Object.assign(new Error('fixture failure'), { code: 'PROVIDER_ERROR' }); };
     const result = await sendChatMessage(options);
     assert.equal(result.messageSaved, true);
+    assert.ok(result.assistantMessage.id);
     assert.equal(Boolean(result.assistantMessage.metadata?.executionError), failed);
     let extraExecutions = 0;
     const replay = await sendChatMessage({ ...options, onDelta: () => { extraExecutions++; } });
@@ -218,4 +222,47 @@ test('lost delivery followed by same-payload replay cannot repeat an external wr
   assert.deepEqual(retry.assistantMessage.metadata.usedSupplementIds, [entry.id]);
   assert.equal(executions, 1);
   assert.equal(await readFile(output, 'utf8'), 'saved\n');
+});
+
+
+test('delivery: automatic continuation persists to A without navigating away from B',async()=>{
+  const {updateStateAtomically}=await import('../../state/stateStore.js');
+  const {validateChatRequest}=await import('./requestContract.js');
+  const options={chatId:'sup-chat-1',mode:'chat',content:'automatic',requestId:'continuation-7',preserveSelection:true,skipBootstrap:true};
+  await updateStateAtomically(state=>{
+    const chat=state.chats.find(c=>c.id==='sup-chat-1');
+    state.chats.push({...chat,id:'visible-b',messages:[],title:'visible',mode:'chat'});
+    state.settings.selectedChatId='visible-b';
+    state.settings.activeView='projects';
+  },{home:TEST_HOME});
+  await sendChatMessage(options);
+  const state=await loadState({home:TEST_HOME});
+  assert.equal(state.settings.selectedChatId,'visible-b');
+  assert.equal(state.settings.activeView,'projects');
+  assert.equal(state.chats.find(c=>c.id==='visible-b').messages.length,0);
+  assert.equal(state.chats.find(c=>c.id==='sup-chat-1').messages.filter(m=>m.content==='automatic').length,1);
+  assert.equal((await sendChatMessage(options)).replayed,true);
+  assert.throws(()=>validateChatRequest({...options,preserveSelection:'true'}),/boolean/);
+});
+
+test('guard: server rejects a stale continuation before user-message or model dispatch',async()=>{
+  const {getDesktopBootstrap}=await import('../desktop/bootstrap.js');
+  const {updateStateAtomically}=await import('../../state/stateStore.js');
+  const {validateChatRequest}=await import('./requestContract.js');
+  const chatId='sup-chat-1';
+  const old=(await getDesktopBootstrap()).chats.find(c=>c.id===chatId);
+  assert.match(old.continuationKey,/^[a-f0-9]{64}$/);
+  const options={chatId,mode:old.mode,content:'held instruction',requestId:'follow-stale',
+    preserveSelection:true,continuationKey:old.continuationKey,skipBootstrap:true};
+  assert.throws(()=>validateChatRequest({...options,continuationKey:'bogus'}),/continuationKey/);
+  await updateStateAtomically(state=>{state.agentProfiles.main.model='changed-project-target';},{home:TEST_HOME});
+  const current=(await getDesktopBootstrap()).chats.find(c=>c.id===chatId);
+  assert.notEqual(current.continuationKey,old.continuationKey);
+  let events=0;
+  await assert.rejects(sendChatMessage({...options,onDelta:()=>events++}),{code:'CONTINUATION_CHANGED'});
+  const updated=await loadState({home:TEST_HOME});
+  assert.equal(events,0);
+  assert.equal(updated.chats.find(c=>c.id===chatId).messages.some(m=>m.content==='held instruction'),false);
+  const sent=await sendChatMessage({...options,requestId:'follow-live',continuationKey:current.continuationKey});
+  assert.ok(sent.assistantMessage.id);
 });

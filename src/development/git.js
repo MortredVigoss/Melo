@@ -38,7 +38,7 @@ export function createGit(env) {
       await privateGit(job, ['update-ref', 'refs/heads/candidate', headSha]);
       return { treeSha, headSha };
     },
-    diff(job) { return privateGit(job, ['diff', '--no-ext-diff', '--no-textconv', job.baseSha, job.headSha || job.baseSha, '--']); },
+    diff(job) { return privateGit(job, ['diff', '--no-ext-diff', '--no-textconv', job.baseSha, job.headSha || job.baseSha, '--'], { raw: true }); },
     async changed(job) { return (await privateGit(job, ['diff', '--name-only', '-z', job.baseSha, job.headSha, '--'], { raw: true })).split('\0').filter(Boolean); },
   };
 }

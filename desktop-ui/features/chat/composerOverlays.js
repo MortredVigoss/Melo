@@ -1,5 +1,7 @@
 import { modelPanelPosition } from '../../modelPresentation.js';
 
+import { setImageOptionsOpen, syncImageOptions } from '../../imageControls.js';
+
 const owners = new WeakMap();
 
 // These menus remain children of their original controls/forms. The top layer
@@ -24,7 +26,7 @@ export function installComposerOverlays(doc = globalThis.document) {
   const layout = () => {
     scheduled = false;
     for (const [panel, { anchor, details }] of active) {
-      if (!panel.isConnected || !anchor.isConnected || panel.parentElement.closest('details:not([open])') || (details && !details.open)) hide(panel);
+      if (panel.hidden || !panel.isConnected || !anchor.isConnected || panel.parentElement.closest('details:not([open])') || (details && !details.open)) hide(panel);
       else position(panel, anchor);
     }
   };
@@ -33,6 +35,7 @@ export function installComposerOverlays(doc = globalThis.document) {
   };
   const observer = win.ResizeObserver ? new win.ResizeObserver(schedule) : null;
   const sync = () => {
+    syncImageOptions(doc);
     layout();
     observer?.disconnect();
     if (doc.querySelector('.palette-backdrop,.tool-permission-backdrop,dialog[open],#execution-war-room:not([hidden])')) {
@@ -48,7 +51,7 @@ export function installComposerOverlays(doc = globalThis.document) {
     ];
     for (const [selector, getAnchor] of selectors) for (const panel of doc.querySelectorAll(selector)) {
       const anchor = getAnchor(panel);
-      if (panel.parentElement.closest('details:not([open])')) continue;
+      if (panel.hidden || panel.parentElement.closest('details:not([open])')) continue;
       if (!anchor || typeof panel.showPopover !== 'function') continue;
       panel.classList.add('composer-overlay');
       panel.setAttribute('popover', 'manual');
@@ -59,9 +62,11 @@ export function installComposerOverlays(doc = globalThis.document) {
       observer?.observe(panel); observer?.observe(anchor);
     }
   };
+  doc.addEventListener('melo:reveal-image-draft', sync);
   doc.addEventListener('toggle', event => {
     if (event.target.matches?.('.reading-menu,.conversation-context')) {
       if (!event.target.open) {
+        if (event.target.matches('.composer-tools')) setImageOptionsOpen(false, doc);
         for (const child of event.target.querySelectorAll('details[open]')) child.open = false;
       }
       sync();
@@ -84,7 +89,12 @@ export function installComposerOverlays(doc = globalThis.document) {
     if (!panel.isConnected) { hide(panel); return; }
     event.preventDefault(); event.stopPropagation();
     if (details) { details.open = false; hide(panel); }
-    else if (panel.matches('.image-task-fields')) panel.parentElement.querySelector('[data-action=image-task-toggle]').click();
+    else if (panel.matches('.image-task-fields')) {
+      setImageOptionsOpen(false, doc);
+      hide(panel);
+      panel.parentElement.querySelector('[data-action=image-task-toggle]')?.focus({ preventScroll: true });
+      return;
+    }
     else anchor.click(); // Use the existing owner to close rendered menus.
     if (anchor.isConnected) anchor.focus({ preventScroll: true });
   }, true);

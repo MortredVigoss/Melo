@@ -3,7 +3,7 @@ import { escapeHtml } from './i18n.js';
 import { t, ui, currentLanguage, runtimeCompletionText } from './i18n.js';
 // Names of stages and calls, reason codes and refused calls in the interface language (agent audit 2026-11-10).
 import { stageName as runtimeStageName, stageOutput as runtimeStageOutput, callStatus } from './executionText.js';
-import { renderCodeChange, renderChangeList, renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
+import { appliedEdits, renderCodeChange, renderChangeList, renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
 import { EXECUTION_MODULES, sessionEvents, moduleActivity, projectPhoneToolStages, sceneFinished, finishExecutionScene, visibleSceneSources, sourceReadingLabel, sceneSourceUrl } from '/shared/executionScene.js';
 import { sceneMembers, operationVerb } from '/shared/executionBoard.js';
 import { sceneNeedsUser } from '/shared/warRoom.js';
@@ -37,7 +37,7 @@ function watchPrompts() {
 export const renderExecutionPanel = () => ui`<section id="execution-panel" class="execution-panel is-collapsed" data-neural-key="execution-panel" data-execution-owned="true" aria-label="三维任务空间" hidden></section>`;
 export function renderSceneReplay(message) {
   const id = message.role === 'assistant' && message.metadata?.runId;
-  return id ? ui`<div class="change-list" data-changes-run="${escapeHtml(id)}"></div><button type="button" class="message-scene-replay" data-execution-action="replay" data-run="${escapeHtml(id)}">◌ 回看任务空间</button><div data-execution-timing-run="${escapeHtml(id)}">${renderExecutionTiming(scenes.get(id))}</div>` : '';
+  return id ? ui`<div class="change-list" data-execution-owned="true" data-changes-run="${escapeHtml(id)}"></div><button type="button" class="message-scene-replay" data-execution-action="replay" data-run="${escapeHtml(id)}">◌ 回看任务空间</button><div data-execution-timing-run="${escapeHtml(id)}">${renderExecutionTiming(scenes.get(id))}</div>` : '';
 }
 const selectedScene = () => {
   const scene = scenes.get(currentRun); if (!scene) return null;
@@ -108,7 +108,11 @@ function ensureWarRoom() {
   warRoom = createWarRoom({
     onClose: () => { setOpen(false); },
     onRegionChange: id => { focus = id; rememberView(); },
-    recordDetail: id => { const scene = selectedScene(), op = [...(scene?.operations || []), ...(scene?.pipeline || [])].find(item => item.id === id); return op ? renderExecutionDetail(op, callStatus(op, statusNames[op.status])) : ''; },
+    recordDetail: id => {
+      const scene = selectedScene();
+      const op = [...(scene?.operations || []), ...(scene?.pipeline || [])].find(item => item.id === id);
+      return op ? renderExecutionDetail(op, callStatus(op, statusNames[op.status]), scene.runId) : '';
+    },
     regionExtra,
     traceExtra: key => key === 'calls' ? renderSessionEvents(sessionEvents(selectedScene())) : key === 'tokens' ? renderExecutionSignal(selectedScene()) : '',
   });
@@ -204,7 +208,13 @@ function paintReceipts() {
 }
 document.addEventListener('toggle', event => {
   const record = event.target;
-  if (!record.matches?.('.live-record[open],.file-record[open]')) return;
+  if (!record.matches?.('.live-record,.change-record,.file-record')) return;
+  if (!record.open) {
+    // Reopening the first level must not reveal code from an earlier visit.
+    for (const file of record.querySelectorAll('.file-record[open]')) file.open = false;
+    record.querySelector(':scope > .change-host')?.replaceChildren();
+    return;
+  }
   // On explicit expansion only. Keep the top of tall panels reachable in
   // short windows, without following later tool updates away from the reader.
   const viewport = record.closest('.thread-scroll-region,.code-reading');
@@ -214,13 +224,26 @@ document.addEventListener('toggle', event => {
     record.scrollIntoView({block: box.height > viewport.clientHeight ? 'start' : 'nearest', inline:'nearest'});
   });
   if (!record.matches('.file-record')) return;
-  const scene = scenes.get(record.dataset.changeRun);
-  if (!scene || scene.chatId !== currentChat) return;
-  const op = scene.operations.find(row => row.id === record.dataset.changeId);
-  if (op?.change && ['completed','succeeded','done'].includes(op.status)) {
-    record.querySelector('.change-host').innerHTML = renderCodeChange(op.change);
-  }
+  displayChange(record, 0);
 }, true);
+function displayChange(record, page) {
+  const scene = scenes.get(record.dataset.changeRun);
+  if (!scene || scene.chatId !== currentChat || !record.open) return;
+  const op = appliedEdits(scene).find(row => row.id === record.dataset.changeId);
+  const target = record.querySelector(':scope > .change-host');
+  if (op && target) {
+    target.innerHTML = renderCodeChange(op.change, page);
+    return target;
+  }
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest?.('[data-change-page]');
+  const record = button?.closest('.file-record');
+  if (!record) return;
+  const target = displayChange(record, button.dataset.changePage);
+  target?.querySelector('.change-scroll')?.focus({preventScroll:true});
+  target?.scrollIntoView({block:'nearest'});
+});
 function paintTiming(liveOnly = false) {
   if (document.hidden) return;
   const update = (node, scene) => {
@@ -240,11 +263,14 @@ function paint() {
   const history = [...scenes.values()].filter(s => s.chatId === currentChat).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (host?.isConnected) {
     host.hidden = !scene; host.classList.add('is-collapsed');
+    // In chat the composer already owns a keyboard-accessible toggle. Standalone
+    // panels (including embedded hosts) still need their own way into the room.
+    const hasComposerToggle = host.closest('.composer-shell')?.querySelector('.atomic-button[data-execution-action="toggle"]');
     const header = ui`<strong>任务空间</strong><span class="execution-status" role="status" aria-live="polite">${escapeHtml(headerStatus(scene))}</span>
     ${history.length > 1 ? ui`<select aria-label="选择历史任务" data-execution-history>${history.map(s => ui`<option value="${escapeHtml(s.runId)}" ${s.runId === currentRun ? 'selected' : ''}>${escapeHtml(s.query.slice(0, 24) || t("任务"))}</option>`).join('')}</select>` : ''}
     ${historyCursors.get(currentChat) ? ui`<button data-execution-action="older-scenes">更早的任务</button>` : ''}
     <button class="execution-voice" data-action="toggle-tts-autoplay" title="朗读设置">朗读设置</button>
-    <button data-execution-action="toggle" aria-expanded="${opened}">${opened ? t("回到对话") : t("进入任务空间")} ↗</button>`;
+    ${hasComposerToggle ? '' : ui`<button data-execution-action="toggle" aria-expanded="${opened}">${opened ? t("回到对话") : t("进入任务空间")} ↗</button>`}`;
     const element = host.querySelector('.execution-panel-header'); if (element && element.dataset.html !== header) { element.innerHTML = header; element.dataset.html = header; }
     updateButtons(); paintTiming(); paintReceipts(); applyButtonStyles(host);
   }

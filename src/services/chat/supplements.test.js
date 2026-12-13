@@ -49,6 +49,7 @@ test('supplement ids are idempotent within the owner turn, never fall through to
   const add = (binding, text) => addSupplement(chatId, text, { ...binding, supplementId: 's1' });
   const take = binding => runWithRequestContext(binding, () => takeSupplements(chatId).map(row => row.text));
   try {
+    assert.equal(addSupplement(chatId,'no identity',{home:first.home}),null);
     const entry = add(first, 'late');
     assert.equal(entry.id, 's1');
     assert.equal(add(first, 'late'), entry);
@@ -133,4 +134,31 @@ test('a resolved goal shorter on space leaves the whole batch available for expl
     assert.deepEqual(usedSupplements(chat),[]);
     assert.deepEqual(endSupplements(chat,run),[first,second]);
   } finally { endSupplements(chat,run); }
+});
+
+
+test('edge: a missing predecessor never enters the model queue',()=>{
+  const binding={requestId:'original',home:'h'};
+  const run=beginSupplements('ordered',binding);
+  const post=(id,afterId)=>addSupplement('ordered',id,{...binding,supplementId:id,afterId});
+  try {
+    assert.equal(post('second','first'),null);
+    assert.equal(post('third','second'),null);
+    assert.equal(run.queued.length,0);
+    assert.ok(post('first'));assert.ok(post('second','first'));
+    assert.deepEqual(run.queued.map(v=>v.text),['first','second']);
+  }finally{endSupplements('ordered',run);}
+});
+test('edge: oversized input is rejected before deduplication or consumption',()=>{
+  const binding={requestId:'original',home:'h',supplementId:'same'};
+  const run=beginSupplements('bounded',binding);
+  try {
+    const text='a'.repeat(4000);
+    assert.throws(()=>addSupplement('bounded',text+'1',binding),{code:'SUPPLEMENT_TOO_LONG',statusCode:413,maxChars:4000});
+    assert.equal(run.queued.length,0);
+    const entry=addSupplement('bounded',text,binding);
+    assert.equal(entry.text,text);
+    assert.throws(()=>addSupplement('bounded',text+'2',binding),{code:'SUPPLEMENT_TOO_LONG',statusCode:413,maxChars:4000});
+    assert.equal(run.queued.length,1);
+  }finally{endSupplements('bounded',run);}
 });

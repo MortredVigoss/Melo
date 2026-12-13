@@ -1,35 +1,69 @@
-// A transaction outlives its toolbar and is never re-used by another send.
-export function createTurnDelivery(chatId, requestId, revision) {
-  return { chatId, requestId, revision, entries: [], closed: false };
-}
-
-// The stream's final receipt is authoritative even before the POST ack arrives.
-// For older servers, match a returned string only once and only to a confirmed
-// POST. Missing policy confirmation, unknown, rejected or interrupted
-// entries require explicit recovery.
-export function settleSupplements(turn, receipt, success) {
-  turn.closed = true;
-  const used = new Set(receipt?.usedSupplementIds || []);
-  const unused = (receipt?.unusedSupplements || []).map((text, index) => ({
-    text, id: receipt.unusedSupplementIds?.[index],
-  }));
-  const followUp = [], recover = [];
-  for (const entry of turn.entries) {
-    const index = unused.findIndex(row => row.id ? row.id === entry.id : row.text === entry.text);
+// Resolve the whole batch in submission order. A pending HTTP result has a
+// bounded timeout in api.js. No later entry can be sent while we wait.
+export function settleSupplements(entries, receipt, delivered, hold = false) {
+  const used = new Set(Array.isArray(receipt?.usedSupplementIds) ? receipt.usedSupplementIds : []);
+  const ids = receipt?.unusedSupplementIds;
+  const identified = Array.isArray(ids) || Array.isArray(receipt?.usedSupplementIds);
+  const unused = (Array.isArray(receipt?.unusedSupplements) ? receipt.unusedSupplements : [])
+    .map((text, i) => ({text, id: ids?.[i]}));
+  const followUp = [], unknown = [];
+  for (const entry of entries) {
+    if (used.has(entry.id)) continue;
+    const index = unused.findIndex(row => identified ? row.id === entry.id : row.text === entry.text);
     if (index >= 0) unused.splice(index, 1);
-    if (!success) {
-      // Previously consumed entries belong to the saved question. Return the
-      // rest, including pending requests and legacy responses without receipts.
-      if (!receipt?.messageSaved || !used.has(entry.id)) recover.push(entry);
-    } else if (index >= 0 && receipt?.supplementRequiresReview !== false) {
-      // An independent turn cannot inherit the original permission ceiling.
-      recover.push(entry);
-    } else if (index >= 0 && entry.status === 'accepted') {
-      followUp.push(entry.text);
-    } else if (!used.has(entry.id) && (entry.status !== 'accepted' || receipt?.usedSupplementIds)) {
-      recover.push(entry);
+    if (!hold && delivered && entry.status === 'pending' && index < 0) return null;
+    const confirmedUnused = index >= 0 && (identified || entry.status === 'accepted');
+    if (!delivered || unknown.length || (entry.status !== 'rejected' && !confirmedUnused &&
+        (identified || entry.status !== 'accepted'))) {
+      unknown.push(entry);
+    } else if (confirmedUnused || entry.status === 'rejected') {
+      followUp.push(entry);
     }
   }
-  for (const row of unused) recover.push(row);
-  return { followUp, recover };
+  // Older servers reported only unused strings. Never append an unowned
+  // leftover after a missing receipt or duplicate a known entry.
+  if (delivered && !identified && !unknown.length) {
+    for (const row of unused) followUp.push(row);
+  }
+  return {followUp, unknown};
+}
+
+// A restored model input can begin with slash syntax. Replaying it (or
+// executing it as a new request) must never invoke an editor shortcut.
+export function isLiteralRecovery(editor, owner, content) {
+  const retry = editor.composerRetry || editor.restartRisk;
+  if (retry?.chatId === owner && retry.content === content) return true;
+  return Boolean(editor.pendingNotes && editor.pendingNotes.map(note => note.text).join('\n') === content);
+}
+
+// Compare normalized, JSON-shaped request fields without retaining a second
+// serialized copy of every mask, data URL and attachment in the retry key.
+function sameFields(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' ||
+      Array.isArray(a) !== Array.isArray(b)) return false;
+  // JSON omits undefined object values (for example a cleared count).
+  const keys = Object.keys(a).filter(k => a[k] !== undefined);
+  return keys.length === Object.keys(b).filter(k => b[k] !== undefined).length &&
+    keys.every(k => Object.hasOwn(b, k) && sameFields(a[k], b[k]));
+}
+
+export function matchesRetry(saved, content, attachments, imageTask, teamPlan, fromEditor) {
+  if (!saved || saved.content !== content || !sameFields(saved.attachments, attachments) ||
+      !sameFields(saved.teamPlan, teamPlan)) return false;
+  // Compare fields as sent and normalized by validateImageTask. Omitted
+  // auto count is distinct from an explicit 1. Local UI ids are not billed.
+  const asShown = image => {
+    if (!image) return null;
+    const action = fromEditor ? 'auto' : image.action;
+    return {
+      action,
+      count:image.count == null ? (action === 'auto' ? undefined : 1) : Number(image.count),
+      references:(image.references || []).map(({attachmentId,role,crop})=>({attachmentId,role,crop:crop || undefined})),
+      detail:['high','original'].includes(image.detail) ? image.detail : 'auto',
+      ocr:image.ocr === true, inspect:image.inspect === true, separately:image.separately === true,
+      mask:image.mask || undefined, retryOf:image.retryOf?.slice(0,128),
+    };
+  };
+  return sameFields(asShown(saved.imageTask), asShown(imageTask));
 }

@@ -40,8 +40,11 @@ test('creation is explicit: null/omitted stay unassigned; unknown/deleted are re
  const s=await readStateSnapshot({home});assert.ok([...s.chats,...s.tasks,...s.approvals].every(row=>row.projectId===null));
 }));
 test('parallel chats retain their requested project; task and approval inherit the explicit chat',t=>fixture(t,async home=>{
- await Promise.all([createChat({projectId:'a',agentId:'main'}),createChat({projectId:'b',agentId:'research'})]);
+ const [a,b]=await Promise.all([createChat({projectId:'a',agentId:'main'}),createChat({projectId:'b',agentId:'research'})]);
  let s=await readStateSnapshot({home});assert.equal(s.chats.find(c=>c.agentId==='main').projectId,'a');const child=s.chats.find(c=>c.agentId==='research');assert.equal(child.projectId,'b');
+ assert.equal(a.createdChatId,s.chats.find(c=>c.agentId==='main').id);
+ assert.equal(b.createdChatId,child.id);
+ assert.notEqual(a.createdChatId,b.createdChatId);
  await createTask({chatId:child.id,projectId:'a'});await createApproval({chatId:child.id,projectId:'a'});s=await readStateSnapshot({home});assert.equal(s.tasks[0].projectId,'b');assert.equal(s.approvals[0].projectId,'b');
 }));
 test('idle unassigned chat has no workspace; first pwd/write uses a private persistent chat directory',t=>fixture(t,async home=>{

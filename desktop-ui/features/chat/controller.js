@@ -1,4 +1,5 @@
 import { currentLanguage } from '../../i18n.js';
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { requestText } from '../../feedback.js';
 // Chat feature controller (architecture plan P2c, 2026-10-19): the composer
 // (draft, prompt history, slash palette, attachments and drag-and-drop, voice
@@ -17,7 +18,9 @@ import { t } from '../../i18n.js';
 import { expandThreadWindow } from './threadWindow.js';
 import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
-import { consumeImageTask, restoreImageTask, validateImageDraft } from '../../imageControls.js';
+import { settleSupplements, matchesRetry, isLiteralRecovery } from './turnDelivery.js';
+import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, beginAttachmentRead, commandReceipt } from './drafts.js';
+import { imageTaskForSend, peekImageTask, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
@@ -26,10 +29,9 @@ import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
 import { createDirectVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
 import { modelPanelPosition } from '../../modelPresentation.js';
 import { isRenderableViz } from '../../viz/vizRenderer.js';
+import { conversationAgents } from '../../modelPresentation.js';
 import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi } from './api.js';
-import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
-import { createTurnDelivery, settleSupplements } from './turnDelivery.js';
 import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
 import { slashPaletteMatches, replyRunsElsewhere, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
 export { slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint, isPdfAttachment, attachmentIcon, attachmentLabel } from './composerSelectors.js';
@@ -42,6 +44,7 @@ export function installChatController(context, view) {
   ({ renderStreamingFast, patchLiveRunSteps } = view);
   bindChatContext(context);
   resetChatState();
+  resetImageDrafts(heldImageTasks, invalidateImageRetry);
 }
 
 function isAbortError(error) {
@@ -134,6 +137,7 @@ function applyOptimisticUserMessage({ chatId, content, attachments }) {
 
   const nextChat = {
     ...baseChat,
+    continuationKey:chats[chatIndex]?.continuationKey,
     messages: [...(Array.isArray(baseChat.messages) ? baseChat.messages : []), optimisticMessage],
     updatedAt: optimisticMessage.createdAt,
   };
@@ -283,8 +287,8 @@ function syncComposerTextareaHeight() {
   }
 
   const computedStyle = window.getComputedStyle(composer);
-  const minHeight = Number.parseFloat(computedStyle.minHeight) || 48;
-  const maxHeight = Number.parseFloat(computedStyle.maxHeight) || 88;
+  const minHeight = Number.parseFloat(computedStyle.minHeight) || 40;
+  const maxHeight = Number.parseFloat(computedStyle.maxHeight) || 58;
   const scrollTop = composer.scrollTop;
 
   composer.style.height = 'auto';
@@ -337,12 +341,35 @@ function readFileAsDataUrl(file) {
   });
 }
 
-async function queueComposerFiles(fileList) {
+function attachmentTarget(form = document.querySelector('form[data-form="composer"]')) {
+  const owner = currentOwner(), epoch = chatState.editorEpoch;
+  if (!form || !editorMatches(owner, epoch, form)) {
+    notify({level:'error',text:t('对话已切换。请核对草稿后再发送。')});
+    return null;
+  }
+  return {
+    current: () => editorMatches(owner, epoch),
+    owner, destination: draftDestination(owner, {attachment:true}),
+  };
+}
+
+async function queueComposerFiles(fileList, targetDraft = attachmentTarget()) {
   const files = Array.from(fileList || []);
-  if (!files.length) {
+  if (!files.length || !targetDraft) return;
+  if (!targetDraft.current() || !targetDraft.destination()) {
+    notify({level:'error',text:t('对话已切换。请核对草稿后再发送。')});
     return;
   }
+  const finish = beginAttachmentRead(targetDraft.owner);
+  try {
+    await appendComposerFiles(files, targetDraft);
+  } finally {
+    finish();
+    render();
+  }
+}
 
+async function appendComposerFiles(files, targetDraft) {
   const nextAttachments = [];
   for (const file of files) {
     const kind = detectAttachmentKindFromFile(file);
@@ -376,32 +403,38 @@ async function queueComposerFiles(fileList) {
     });
   }
 
-  if (nextAttachments.length) {
-    chatState.composerAttachments = [...chatState.composerAttachments, ...nextAttachments].slice(0, 8);
-    chatState.composerAttachmentMenuOpen = false;
-    render();
+  const target = targetDraft.destination();
+  if (target && nextAttachments.length) {
+    target.composerAttachments = [...target.composerAttachments, ...nextAttachments].slice(0, 8);
+    if (target === chatState) chatState.composerAttachmentMenuOpen = false;
   }
 }
 
 function openComposerAttachmentPicker(accept) {
-  const input = document.querySelector('#composer-attachment-input');
-  if (!(input instanceof HTMLInputElement)) {
-    notify({level:'error',text:'Attachment picker is unavailable right now.'});
-    return;
-  }
-  chatState.composerAttachmentMenuOpen = false;
+  const source = attachmentTarget();
+  if (!source) return;
+  // The shell can replace its hidden inputs on every render. Each native
+  // picker owns its callback, not the global selection at change time.
+  const input = document.querySelector('#composer-attachment-input')?.cloneNode(false) || document.createElement('input');
+  input.removeAttribute('id');
+  input.type = 'file';
+  input.multiple = true;
   input.accept = accept;
-  input.value = '';
+  input.onchange = () => {
+    return queueComposerFiles(input.files, source).catch(error => notify({level:'error',text:error.message}));
+  };
+  chatState.composerAttachmentMenuOpen = false;
   input.click();
   render();
 }
 
 async function promptComposerLinkAttachment() {
-  const chatID = activeChat()?.id;
+  const source = attachmentTarget();
+  if (!source) return;
   const value = await requestText({ title:t('添加链接'), value:'https://',
     validate: value => { try { const url = new URL(value.trim()); if (['http:','https:'].includes(url.protocol) && url.hostname && !url.username && !url.password) return ''; } catch {} return t('请输入完整的 http 或 https 链接'); }
   });
-  if (activeChat()?.id !== chatID) return;
+  if (!source.current() || source.destination() !== chatState) return;
   const url = String(value || '').trim();
   if (!url) {
     return;
@@ -453,7 +486,8 @@ function setComposerDragActive(active) {
 
 function voiceContext() {
   const settings = getBootstrap()?.settings || {};
-  return [settings.activeView, settings.selectedProjectId, settings.selectedChatId, newChatSelection().agentId].join('|');
+  return JSON.stringify([settings.activeView, settings.selectedProjectId, settings.selectedChatId,
+    isOverview(), currentOwner(), chatState.editorEpoch, newChatSelection().agentId]);
 }
 
 const voiceInput = createVoiceInput({
@@ -534,47 +568,164 @@ async function handleCreateChat({
   mode = getBootstrap().settings.activeMode,
   projectId = newChatSelection().projectId ?? null,
   agentId = newChatSelection().agentId || 'main',
+  preserveComposer = false,
+  selection = newChatSelection(),
 } = {}) {
-  const revision = chatState.draftRevision;
-  const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:newChatSelection().model, contextArtifactIds:newChatSelection().artifactIds });
-  if (revision === chatState.draftRevision && (chatState.composer || chatState.composerAttachments.length)) {
-    chatState.composer = '';
-    chatState.composerAttachments = [];
-    resetComposerHistoryNavigation();
-  }
+  const previousOwner = currentOwner(), previousEpoch = chatState.editorEpoch;
+  const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:selection.model, contextArtifactIds:selection.artifactIds });
+  const created = payload?.createdChatId;
+  if (typeof created !== 'string' || !created.trim()) throw new Error(t('请刷新后重试'));
+  // Selection is just a view preference. Another window may have moved it
+  // after persistence. Do not navigate a changed editor or borrow that id.
+  if (previousOwner !== currentOwner() || previousEpoch !== chatState.editorEpoch ||
+      payload.settings?.selectedChatId !== created || payload.activeChat?.id !== created) return created;
+  // A failed create must not expose the previously selected chat as the
+  // destination of a retry. Commit the navigation only after acceptance.
+  if (!preserveComposer) forgetChatDraft(null);
+  leaveOverview();
   applyBootstrap(payload);
-  return payload.settings.selectedChatId;
+  selectEditor(created);
+  return created;
 }
 
-// A late ack may update only its originating turn. Settlement already
-// returned pending text to that chat if no server receipt accounted for it.
-async function sendSupplement(chatId, text) {
-  const turn = chatState.delivery;
-  if (!turn || turn.closed || turn.chatId !== chatId) return;
-  const limit = AGENT_LOOP_CONTRACT.supplement.maxChars;
-  if (text.length > limit) {
-    notify({level:'error',text:t('补充内容超过 {limit} 字，已保留全文。请缩短后再发送。',{limit})});
-    return;
-  }
-  const entry = { id: crypto.randomUUID(), text, status: 'pending' };
-  turn.entries.push(entry);
-  chatState.composer = '';
-  turn.revision = chatState.draftRevision;
-  render();
-  try {
-    const response = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id);
-    entry.status = response.ok ? 'accepted' : 'rejected';
-    if (response.status === 413 && !turn.closed && chatState.delivery === turn) {
-      // A definitive refusal belongs to the draft, never a follow-up.
-      turn.entries = turn.entries.filter(item => item !== entry);
-      const draft = { content: text, attachments: [] };
-      if (draftAvailable(turn)) restoreDraft(draft);
-      else recoverDraft(turn, draft);
-      notify({level:'error', text:t('本轮无法再容纳这段补充，已保留全文。请拆分或另发。')});
+function continuationTarget(chatId, bootstrap = getBootstrap()) {
+  const summary = bootstrap?.chats?.find(row => row.id === chatId);
+  const chat = bootstrap?.activeChat?.id === chatId ? bootstrap.activeChat : summary;
+  const key = summary?.continuationKey;
+  if (!chat || !chatId || !bootstrap.settings?.config || !/^[a-f0-9]{64}$/.test(key || '')) return null;
+  const project = bootstrap.projects?.find(row => row.id === chat.projectId);
+  if (chat.projectId && (!project || project.deletedAt || project.deleted)) return null;
+  const agentId = chat.agentId || 'main';
+  const agent = conversationAgents(bootstrap, {overview:true,newProjectId:chat.projectId,keepId:agentId})
+    .find(row => row.id === agentId);
+  if (!agent) return null;
+  const selection = chat.modelSelection, config = bootstrap.settings.config;
+  const connection = connectionAppearance(config, selection);
+  const mode = bootstrap.settings.selectedChatId === chatId ? bootstrap.settings.activeMode : chat.mode;
+  const signature = JSON.stringify([key, agentId, chat.projectId || null, mode, agent.model || '',
+    selection?.mode || '', selection?.model || '', selection?.profileId || selection?.portable?.connectionID || '',
+    config.authMode, config.provider, connection.key, chat.contextArtifactIds || [], project?.knowledgeIds || []]);
+  return {key, signature};
+}
+
+function holdNotes(chatId, notes, independent, announce = true) {
+  if (!notes.length) return;
+  const pendingNotes = notes.map(({id, text}) => ({id, text}));
+  const draft = {composer:pendingNotes.map(row => row.text).join('\n'),
+    composerAttachments:[], composerRetry:null, pendingNotes};
+  if (independent) editorFor(chatId).recoveredDrafts.push(draft);
+  else returnFailedDraft(chatId, draft);
+  if (announce) notify({level:'error',text:t('补充内容是否送达还未确认。已保留草稿，请核对后再发送。')});
+}
+
+function scheduleFollowUp() {
+  const state = chatState;
+  if (!state.followUps.length || state.followUpPending || state.sending || state.agentSelectionSaving) return;
+  state.followUpPending = true;
+  setTimeout(() => {
+    state.followUpPending = false;
+    if (state !== chatState || state.sending || state.agentSelectionSaving) return;
+    // Recheck after the timer or another chat's send has released the slot.
+    while (state.followUps.length) {
+      const next = state.followUps.shift();
+      const unchanged = next.revision == null || (next.chatId === currentOwner() &&
+        state.draftRevision === next.revision && !state.composer && !state.composerAttachments.length);
+      if (unchanged && next.target.signature === continuationTarget(next.chatId)?.signature) {
+        void handleSendMessage(next, 'supplement');
+        return;
+      }
+      holdNotes(next.chatId, next.notes, true);
       render();
     }
+  }, 0);
+}
+
+// Commit to the manual request without waiting for an HTTP acknowledgement.
+// Retire BOTH stages of the old turn before dispatch. No old note may be
+// appended to, or automatically sent after, the new request in this chat.
+function supersedeContinuations(chatId) {
+  const pending = chatState.pendingTurns.get(chatId);
+  if (pending) reconcileTurn(pending, chatId, true);
+  chatState.followUps = chatState.followUps.filter(item => {
+    if (item.chatId !== chatId) return true;
+    holdNotes(chatId, item.notes, true);
+    return false;
+  });
+}
+
+function reconcileTurn(turn, chatId, hold = false) {
+  if (turn.settled || turn.discarded) return;
+  const target = turn.continuationTarget;
+  const receipt = turn.supplementReceipt;
+  const stale = hold || !target || target.signature !== continuationTarget(chatId)?.signature ||
+    (receipt && (!turn.delivered || receipt.replayed || receipt.supplementRequiresReview !== false));
+  const result = settleSupplements(turn.supplements, turn.supplementReceipt, turn.delivered, stale);
+  if (!result) {
+    chatState.pendingTurns.set(chatId, turn);
+    return;
+  }
+  turn.settled = true;
+  chatState.pendingTurns.delete(chatId);
+  const {followUp, unknown} = result;
+  if (stale) {
+    holdNotes(chatId, [...followUp, ...unknown], true, turn.delivered);
+    return;
+  }
+  holdNotes(chatId, unknown, false, turn.delivered);
+  if (!chatId || !followUp.length) return;
+  // Accepted entries already have an owner and a delivery receipt. If the
+  // editor changes before dispatch, require a manual review in that chat.
+  const revision = followUp.some(note => note.status === 'accepted') ? turn.revision : null;
+  chatState.followUps.push({chatId, target, revision, notes:followUp, content:followUp.map(row=>row.text).join('\n'),
+    voiceTurn:turn.followVoice, mode:turn.sendMode});
+  scheduleFollowUp();
+}
+
+async function sendSupplement(chatId, text) {
+  const limit = AGENT_LOOP_CONTRACT.supplement.maxChars;
+  if (text.length > limit) {
+    notify({level:'error',text:t('补充消息最多 {limit} 个字符。内容已保留，请分段发送。',{limit})});
+    return;
+  }
+  const turn = chatState.activeTurn;
+  const afterId = turn.supplements.at(-1)?.id;
+  const live = draftDestination(chatId);
+  const entry = {id:crypto.randomUUID(), text, status:'pending'};
+  turn.supplements.push(entry);
+  chatState.composer = '';
+  turn.revision = chatState.draftRevision;
+  chatState.pendingNotes = null;
+  chatState.commandToken = null;
+  chatState.slashPalette.open = false;
+  resetComposerHistoryNavigation();
+  // The request can take seconds. Clear the visible field in the same input
+  // event, before later keystrokes can echo back the first supplement.
+  const field = document.querySelector('form[data-form="composer"] #composer');
+  if (field) field.value = '';
+  render();
+  try {
+    const result = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id, afterId);
+    if (result.status === 413) {
+      // The turn's remaining review space can be below the field limit.
+      // A late refusal must never restore an already settled draft twice.
+      if (turn.settled || turn.discarded || !live()) return;
+      turn.supplements = turn.supplements.filter(item => item !== entry);
+      holdNotes(chatId, [entry], false, false);
+      notify({level:'error', text:t('本轮无法再容纳这段补充，已保留全文。请拆分或另发。')});
+      if (turn !== chatState.activeTurn) reconcileTurn(turn, chatId);
+      render();
+      return;
+    }
+    entry.status = result.ok ? 'accepted' : result.status === 409 ? 'rejected' : 'unknown';
   } catch { entry.status = 'unknown'; }
-  if (chatState.delivery === turn && !turn.closed && activeChat()?.id === chatId) bgRender();
+  if (turn.settled || turn.discarded || !live()) return;
+  if (turn === chatState.activeTurn && chatState.sending) {
+    if (entry.status === 'accepted') chatState.supplementsSent.push(text);
+    if (entry.status === 'rejected') chatState.supplementsAfterTurn.push(text);
+  } else {
+    reconcileTurn(turn, chatId);
+  }
+  render();
 }
 
 function viewingChat(chatId) {
@@ -582,62 +733,59 @@ function viewingChat(chatId) {
     (isOverview() ? null : activeChat()?.id || null) === chatId;
 }
 
-function draftAvailable(turn) {
-  return viewingChat(turn.chatId) && chatState.draftRevision === turn.revision &&
-    !chatState.composer && !chatState.composerAttachments.length;
+function editorMatches(owner, epoch, form) {
+  return owner === currentOwner() && owner === chatState.draftOwner &&
+    epoch === chatState.editorEpoch && (isOverview() || (activeChat()?.id ?? null) === owner) &&
+    (!form || (form.isConnected && form.dataset.editorEpoch === String(epoch)));
 }
 
-function restoreDraft({ content, attachments, retry, imageTask }) {
-  chatState.composer = content;
-  chatState.composerAttachments = attachments;
-  chatState.composerRetry = retry || null;
-  chatState.composerAttachmentMenuOpen = false;
-  if (imageTask) restoreImageTask(imageTask);
-  resetComposerHistoryNavigation();
-}
-
-function recoverDraft(turn, draft, { explicit = false } = {}) {
-  if (!draft.content && !draft.attachments.length) return;
-  if (!explicit && draft.retry && draftAvailable(turn) && chatState.delivery === turn) {
-    restoreDraft(draft);
-  } else {
-    chatState.recoveries.push({ ...draft, chatId: turn.chatId, id: crypto.randomUUID() });
+async function handleSendMessage(prepared = null, source = 'task', form = null) {
+  const composerOwner = currentOwner(), epoch = chatState.editorEpoch;
+  // Never select another draft as a side effect of submitting the visible one.
+  const usesEditor = !prepared || source === 'team';
+  if (usesEditor && (!editorMatches(composerOwner, epoch, form) ||
+      (prepared && (prepared.chatId ?? null) !== composerOwner))) {
+    notify({level:'error', text:t('对话已切换。请核对草稿后再发送。')});
+    render();
+    return;
   }
-}
-
-async function handleSendMessage(prepared = null, { fromTeamComposer = false, restart = false } = {}) {
   if (!prepared && replyRunsElsewhere()) {
     // Pressing send here used to do nothing at all while the hint offered a follow-up.
     if (chatState.composer.trim() || chatState.composerAttachments.length) notify({ text: t('另一段对话正在回复，结束后才能在这里发送；可以先写好。') });
     return;
   }
-  if (!prepared && chatState.sending && !voiceInputActive(chatState.voice) && chatState.composer.trim() && chatState.streamingChatId && chatState.streamingChatId === activeChat()?.id) {
+  if (!prepared && chatState.sending && chatState.activeTurn && !voiceInputActive(chatState.voice) && chatState.composer.trim() && chatState.streamingChatId && chatState.streamingChatId === activeChat()?.id) {
     await sendSupplement(chatState.streamingChatId, chatState.composer.trim());
     return;
   }
   if (chatState.sending || chatState.agentSelectionSaving || (!prepared && voiceInputActive(chatState.voice))) return;
-  const voiceTurn = prepared?.voiceTurn === true;
-  const content = prepared?.content || chatState.composer.trim();
+  const preparedVoice = prepared?.voiceTurn === true;
+  const content = prepared ? prepared.content : chatState.composer.trim();
   const attachments = prepared ? [] : [...chatState.composerAttachments];
   if (!content && !attachments.length) return;
 
-  if (!prepared && !validateImageDraft()) return;
-  const fromOverview = prepared ? false : isOverview();
-  leaveOverview();
-  if (!prepared && content && (await handleComposerCommand())) {
-    return;
+  const selection = structuredClone(newChatSelection());
+  if (!prepared) {
+    if (!validateImageDraft()) return;
+    if (content && !isLiteralRecovery(chatState, composerOwner, content) &&
+        await handleComposerCommand(content.startsWith('/') ? commandReceipt(composerOwner) : null)) return;
+    if (chatState.sending || chatState.agentSelectionSaving || !editorMatches(composerOwner, epoch, form) ||
+        chatState.composer.trim() !== content || chatState.composerAttachments.length !== attachments.length ||
+        attachments.some((item, i) => item !== chatState.composerAttachments[i])) return;
   }
 
   // Tracks whether the user clicked Stop mid-stream. Read in the finally
   // block to decide between flushing the buffered TTS tail (good run) and
   // dropping it (aborted run — a half-finished sentence would otherwise
   // play seconds after the Stop click).
-  const draftImage = prepared?.imageTask || (voiceTurn || prepared?.followUp ? null : consumeImageTask());
+  const draftImage = prepared ? imageTaskForSend(prepared, composerOwner) : peekImageTask(composerOwner);
+  const previous = usesEditor && chatState.composerRetry?.chatId === composerOwner ? chatState.composerRetry : null;
+  const requestedTeam = prepared?.teamPlan || (!prepared && previous?.content === content &&
+    !attachments.length && !draftImage ? previous?.teamPlan : null) || null;
   let sendWasAborted = false;
   let sendError = '';
   let sendSucceeded = false;
-  let receipt = null;
-  let failedDraft = null;
+  let receivedTerminal = false;
   const replyDelivery = createReplyDelivery();
   let incomingDraft = '';
   function showReadingPose() {
@@ -647,30 +795,51 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
   }
 
   // prepared.newChat: a voice call started without a chat; like a typed first message, it creates one.
-  let chatId = prepared?.chatId || (fromOverview || prepared?.newChat ? null : getBootstrap()?.settings?.selectedChatId || null);
-  // Live voice call: a spoken turn carries voiceTurn and keeps the typed draft;
-  // while a call listens in this chat it reads the reply itself (no read-aloud).
+  let chatId = source === 'team' ? composerOwner : prepared?.chatId || (prepared?.newChat ? null : composerOwner);
   const callObserver = prepared?.observer || voiceCall.observerFor(chatId);
-  // The editor restores image requests in auto mode. Compare its visible
-  // fields, but replay the exact original action, team plan and mode. A
-  // prepared task/automatic follow-up starts independently of any old draft.
-  const submissionKey = targetChatId => JSON.stringify({
-    chatId: targetChatId, content, attachments,
-    imageTask: draftImage && { ...draftImage, action: 'auto' },
-  });
-  let submittedKey = submissionKey(chatId);
-  const previous = chatState.composerRetry;
-  const sameTeam = fromTeamComposer && JSON.stringify(prepared.teamPlan) === JSON.stringify(previous?.teamPlan);
-  const retry = (!prepared || sameTeam) && previous?.key === submittedKey ? previous : null;
+  const targetChat = () => chatId && (activeChat()?.id === chatId ? activeChat() : getBootstrap()?.chats?.find(item => item.id === chatId));
+  const imageReplay = Boolean(prepared?.imageTask?.retryOf && chatId);
+  // Compare editable fields. A restored image uses 'auto' in the editor,
+  // but replays must still carry the original action and full options.
+  const matches = item => matchesRetry(item, content, attachments, draftImage, requestedTeam, !prepared);
+  const retry = imageReplay ? [...(chatState.imageRetries.get(chatId)?.values() || [])].find(matches)
+    : matches(previous) ? previous : null;
+  const risk = usesEditor && chatState.restartRisk;
+  const changed = previous?.interrupted && !matchesRetry(previous,previous.content,attachments,draftImage,requestedTeam,!prepared);
+  if ((risk && risk.content === content) || (changed && (previous.content === content ||
+      draftImage || previous.imageTask || requestedTeam || previous.teamPlan))) {
+    const accepted = await requestText({
+      title:t('重新执行可能重复计费'),
+      description:t('上次请求的结果还不确定。你已修改参数，确认后将作为新请求发送。'),
+      confirmOnly:true, confirmLabel:t('重新执行'),
+    });
+    if (accepted === null || chatState.sending || chatState.agentSelectionSaving ||
+        !editorMatches(composerOwner, epoch, form) || chatState.composer.trim() !== content ||
+        previous !== chatState.composerRetry || risk !== chatState.restartRisk) return;
+    if (!prepared && !matchesRetry({content,attachments,imageTask:draftImage,teamPlan:requestedTeam},
+        content,chatState.composerAttachments,peekImageTask(composerOwner),requestedTeam,true)) return;
+  }
+  if (!prepared) imageTaskForSend(null, composerOwner);
+  const continuationKey = source === 'supplement' ? prepared.target.key
+    : source === 'restart' ? null : retry?.continuationKey;
+  const preserveSelection = source === 'supplement' || retry?.preserveSelection === true;
+  const inTargetView = () => currentOwner() === chatId && (!preserveSelection ||
+    (!isOverview() && getBootstrap()?.settings?.activeView === 'chat'));
+  const voiceTurn = preparedVoice || retry?.voiceTurn === true;
+  const mode = retry?.mode || prepared?.mode || (chatId && chatId === composerOwner ? getBootstrap()?.settings?.activeMode : null)
+    || targetChat()?.mode || (isOverview() ? 'chat' : getBootstrap()?.settings?.activeMode || 'chat');
+  const teamPlan = retry?.teamPlan ?? requestedTeam;
   const imageTask = retry?.imageTask ?? draftImage;
-  const teamPlan = retry?.teamPlan ?? prepared?.teamPlan ?? null;
-  const submittedMode = retry ? retry.mode : getBootstrap().settings.activeMode;
   chatState.sending = true;
+  if (chatId && source !== 'supplement') supersedeContinuations(chatId);
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
-  const newAttempt = restart && retry?.interrupted;
-  chatState.activeTurn = createTurnPresentation(newAttempt ? crypto.randomUUID() :
-    prepared?.requestId || retry?.requestId || crypto.randomUUID());
+  chatState.activeTurn = createTurnPresentation(source === 'restart' ? crypto.randomUUID()
+    : retry?.requestId || prepared?.requestId || crypto.randomUUID());
   chatState.activeTurn.tier = portraitConnection.tier;
+  chatState.activeTurn.sendMode = mode;
+  chatState.activeTurn.supplements = [];
+  chatState.activeTurn.continuationTarget = chatId ? continuationTarget(chatId) : null;
+  chatState.activeTurn.reservedImage = imageTask;
   if (chatId) {
     delete chatState.portraitReports[chatId];
     delete chatState.portraitPoses[chatId];
@@ -682,16 +851,21 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
   const turnRequestId = chatState.activeTurn.requestId;
   resetStreamingAssistant();
   chatState.streamingChatId = chatId;
-  if (!voiceTurn && !prepared?.followUp) {
+  if (usesEditor) {
     chatState.composer = '';
     resetComposerHistoryNavigation();
-    chatState.composerAttachments = [];
+    if (!prepared) {
+      retireAttachmentReads(composerOwner);
+      chatState.composerAttachments = [];
+    }
+    chatState.composerRetry = null;
+    chatState.restartRisk = null;
+    chatState.pendingNotes = null;
     chatState.composerAttachmentMenuOpen = false;
   }
-  const turn = createTurnDelivery(chatId, turnRequestId, chatState.draftRevision);
-  chatState.delivery = turn;
-  chatState.lastDelivery = null;
-  if (chatId) {
+  const turn = chatState.activeTurn;
+  turn.revision = chatState.draftRevision;
+  if (chatId && !preserveSelection && currentOwner() === chatId) {
     applyOptimisticUserMessage({
       chatId,
       content,
@@ -702,13 +876,16 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
 
   try {
     if (!chatId) {
-      chatId = await handleCreateChat();
-      turn.chatId = chatId;
-      submittedKey = submissionKey(chatId);
+      chatId = await handleCreateChat({ preserveComposer:true, mode, selection,
+        agentId:selection.agentId || 'main', projectId:selection.projectId ?? null });
+      chatState.activeTurn.continuationTarget = continuationTarget(chatId);
+      // Creating the chat itself changes the editor. Do not mistake the
+      // new, empty owner for an edit made since this request was sent.
+      if (currentOwner() === chatId && chatState.draftOwner === chatId) turn.revision = chatState.draftRevision;
       // The call that spoke this first sentence moves into the chat it created.
       if (voiceTurn) voiceCall.adoptChat(chatId, callObserver);
       previousBootstrap = cloneBootstrapState(getBootstrap());
-      applyOptimisticUserMessage({
+      if (currentOwner() === chatId) applyOptimisticUserMessage({
         chatId,
         content,
         attachments,
@@ -723,7 +900,7 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
     if (voiceTurn && prepared?.direct && !pendingCallApproval(chatId) && (!prepared.direct.weather || activeChatAgentProfile()?.capabilities?.network === true)) {
       if (!callObserver?.isCurrent()) { sendWasAborted = true; await refreshBootstrap(); return; }
       await chatApi.saveLiveExchange({chatId, question:content, answer:prepared.direct.text, id:prepared.direct.id}, chatState.sendAbortController.signal);
-      sendSucceeded = true;
+      receivedTerminal = sendSucceeded = true;
       callObserver?.acceptDirect(prepared.direct);
       await refreshBootstrap();
       return;
@@ -733,20 +910,23 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
     if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) await _streamTtsStart();
 
     const result = await streamApi('/api/chat/send/stream', {
+      deferDrain: true,
       method: 'POST',
       body: {
         requestId: turnRequestId,
+        ...(preserveSelection ? {preserveSelection:true} : {}),
+        ...(continuationKey ? {continuationKey} : {}),
         chatId,
         content,
         attachments,
         ...(imageTask ? { imageTask } : {}),
         ...(teamPlan ? {teamPlan} : {}),
         ...(voiceTurn ? { voiceTurn: true } : {}),
-        mode: submittedMode,
+        mode,
       },
       signal: chatState.sendAbortController.signal,
       onEvent: message => {
-        if (chatState.delivery !== turn || (message.event === 'delta' && replyDelivery.finalReceived)) return;
+        if (chatState.activeTurn !== turn || (message.event === 'delta' && replyDelivery.finalReceived)) return;
         const visibleChat = viewingChat(chatId);
         callObserver?.onEvent(message.event, message.payload);
         if (message.event === 'execution_scene') { receiveExecutionScene(message.payload?.scene); patchLiveRunSteps(message.payload?.scene?.chatId); }
@@ -901,7 +1081,7 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
           }
           // Clear completed calls after a short delay so user sees the checkmarks
           setTimeout(() => {
-            if (chatState.delivery !== turn) return;
+            if (chatState.activeTurn !== turn) return;
             chatState.activeToolCalls = chatState.activeToolCalls.filter(t => t.status === 'running');
             if (viewingChat(chatId)) bgRender();
           }, 1800);
@@ -910,20 +1090,43 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
       },
     });
 
-    receipt = result;
-    turn.closed = true;
+    receivedTerminal = true;
     sendSucceeded = deliveryPhase(result) === 'complete';
-    if ((!prepared || fromTeamComposer) && chatState.composerRetry?.chatId === chatId) chatState.composerRetry = null;
-    // A refresh failure after commit cannot make the user resubmit the command.
-    try {
-      if (sendSucceeded && !result.replayed) notifyLocalCompletion();
-      if (result.bootstrap) applyBootstrap(result.bootstrap);
-      else await refreshBootstrap();
-    } catch (error) {
-      notify({ level: 'error', text: error.message });
+    if (imageReplay) {
+      const retries = chatState.imageRetries.get(chatId);
+      retries?.delete(retry?.requestId);
+      if (!retries?.size) chatState.imageRetries.delete(chatId);
+    }
+    // Carry identity information, never a full bootstrap, across late acknowledgements.
+    chatState.activeTurn.supplementReceipt = {
+      usedSupplementIds:result?.usedSupplementIds, unusedSupplementIds:result?.unusedSupplementIds,
+      unusedSupplements:result?.unusedSupplements,
+      supplementRequiresReview:result?.supplementRequiresReview, replayed:result?.replayed,
+    };
+    // Even a background receipt can invalidate an old target. It must not
+    // navigate or replace the workspace being edited in the foreground.
+    if (result?.bootstrap && chatState.activeTurn.continuationTarget?.signature !==
+        continuationTarget(chatId, result.bootstrap)?.signature) {
+      chatState.activeTurn.continuationTarget = null;
+    }
+    if (!chatState.activeTurn.discarded) reconcileNotes(chatId, result?.usedSupplementIds);
+    if (sendSucceeded && !result.replayed) notifyLocalCompletion();
+    if (!inTargetView()) return;
+    if (preserveSelection && result?.bootstrap &&
+        (result.bootstrap.settings?.selectedChatId !== chatId ||
+         result.bootstrap.settings?.activeView !== 'chat')) return;
+    if (result?.bootstrap) {
+      applyBootstrap(result.bootstrap);
+    } else {
+      await refreshBootstrap();
     }
   } catch (error) {
-    turn.closed = true;
+    // Once the stream returned done, a view refresh cannot turn the
+    // completed request back into a pending (possibly billable) draft.
+    if (receivedTerminal) {
+      notify({level:'error',text:t('请求已完成。请刷新对话查看结果，无需重发。')});
+      return;
+    }
     sendError = error?.message || '';
     if (isAbortError(error)) {
       sendWasAborted = true;
@@ -931,53 +1134,69 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
       // run's scene locally and re-read scenes + chat once the server has
       // persisted its cancelled scene and the [工具轨迹] message.
       cancelLiveScene(chatState.activeTurn?.runId || null, { chatId });
-      for (const delay of [800, 2500]) setTimeout(() => { if (!chatState.sending) refreshBootstrap().catch(() => {}); }, delay);
+      for (const delay of [800, 2500]) setTimeout(() => {
+        if (!chatState.sending && inTargetView()) refreshBootstrap().catch(() => {});
+      }, delay);
       try {
-        await refreshBootstrap();
+        if (inTargetView()) await refreshBootstrap();
       } catch {}
       return;
     }
-    try {
-      await refreshBootstrap();
-      // Only the committed assistant receipt for this exact turn can settle
-      // a lost final event. Optimistic questions and partial images cannot.
-      const saved = activeChat()?.id === chatId && activeChat()?.messages?.find(row =>
-        row.role === 'assistant' && row.metadata?.turnRequestId === turnRequestId &&
-        Array.isArray(row.metadata.usedSupplementIds));
-      if (saved) {
-        receipt = { messageSaved: true, replayed: true, usedSupplementIds: saved.metadata.usedSupplementIds };
-        if (chatState.composerRetry?.requestId === turnRequestId) chatState.composerRetry = null;
-        return;
-      }
-    } catch {
-      if (previousBootstrap && (!chatId || viewingChat(chatId))) {
-        setBootstrap(previousBootstrap);
+    if (source === 'supplement' && error.code === 'CONTINUATION_CHANGED') {
+      if (!chatState.activeTurn.discarded) holdNotes(chatId, prepared.notes, true);
+      return;
+    }
+    if (chatId && inTargetView()) {
+      try { await refreshBootstrap(); }
+      catch {
+        if (previousBootstrap && inTargetView()) setBootstrap(previousBootstrap);
       }
     }
-    if (!voiceTurn) {
-      const identity = { requestId: turnRequestId, chatId, key: submittedKey, mode: submittedMode,
-        imageTask, teamPlan, interrupted: error.code === 'REQUEST_INTERRUPTED' };
-      failedDraft = { content, attachments, retry: identity, imageTask };
+    // A partial image or an optimistic question is not a persisted final reply.
+    const saved = activeChat()?.id === chatId && activeChat()?.messages?.find(row =>
+      row.role === 'assistant' && row.metadata?.turnRequestId === turnRequestId &&
+      Array.isArray(row.metadata.usedSupplementIds));
+    if (saved && !turn.discarded) {
+      turn.supplementReceipt = {replayed:true, usedSupplementIds:saved.metadata.usedSupplementIds};
+      reconcileNotes(chatId, saved.metadata.usedSupplementIds);
+      if (imageReplay) {
+        const retries = chatState.imageRetries.get(chatId);
+        retries?.delete(retry?.requestId || turnRequestId);
+        if (!retries?.size) chatState.imageRetries.delete(chatId);
+      }
+      return;
     }
-    notify({level:'error',text:error.message});
+    if (!turn.discarded) {
+      const owner = chatId || composerOwner;
+      const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn, continuationKey,
+        content, imageTask, teamPlan, interrupted:error.code === 'REQUEST_INTERRUPTED' ||
+          error.code === 'STREAM_INTERRUPTED' || Boolean(teamPlan || imageReplay)};
+      if (imageReplay) {
+        // A paid retry and an unrelated editor draft must coexist.
+        if (!chatState.imageRetries.has(owner)) chatState.imageRetries.set(owner, new Map());
+        const entries = chatState.imageRetries.get(owner);
+        if (retry) entries.delete(retry.requestId);
+        entries.set(turnRequestId,identity);
+      } else if (usesEditor || source === 'supplement' || (prepared && !voiceTurn)) {
+        const draft = {composer:content, composerAttachments:attachments, imageTask, composerRetry:identity};
+        // Prepared tasks have no editor to overwrite. An intervening edit
+        // (even if cleared again) also calls for a separate recovery.
+        if ((!usesEditor && source !== 'supplement') ||
+            (usesEditor && turn.revision !== chatState.draftRevision)) {
+          editorFor(owner).recoveredDrafts.push(draft);
+        } else returnFailedDraft(owner, draft);
+        if (currentOwner() === owner) chatState.composerAttachmentMenuOpen = false;
+      }
+    }
+    // The inline recovery row already explains a lost image response.
+    if (!imageReplay || error.code !== 'STREAM_INTERRUPTED') notify({level:'error',text:error.message});
   } finally {
-    const { followUp, recover } = settleSupplements(turn, receipt, sendSucceeded);
-    if (receipt?.messageSaved && receipt.usedSupplementIds?.length) {
-      const consumed = new Set(receipt.usedSupplementIds);
-      chatState.recoveries = chatState.recoveries.filter(row => row.chatId !== chatId ||
-        row.requestId !== turnRequestId || !consumed.has(row.supplementId));
-    }
-    if (failedDraft) recoverDraft(turn, failedDraft, { explicit: Boolean(prepared) });
-    // Keep each amendment separate so a later same-ID replay can retire
-    // precisely the consumed entries without touching an edited draft.
-    for (const { id, text } of recover) {
-      recoverDraft(turn, { content: t('补充：{text}', { text }), attachments: [],
-        requestId: turnRequestId, supplementId: id });
-    }
-    chatState.delivery = null;
-    chatState.sending = false;
-    chatState.lastDelivery = turn.requestId;
-    resetStreamingAssistant();
+    turn.delivered = sendSucceeded;
+    turn.reservedImage = null;
+    turn.followVoice = voiceTurn || voiceCall.activeFor(chatId);
+    chatState.supplementsSent = [];
+    chatState.supplementsAfterTurn = [];
+    reconcileTurn(turn, chatId || composerOwner);
     chatState.activeTurn = null;
     chatState.sendAbortController = null;
     chatState.thinkingSince = 0;
@@ -989,29 +1208,23 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false, re
     // would have the assistant speak garbled fragments seconds after the
     // click. Discard the buffer AND tell the server to abort any synthesis
     // already on its way (covers the queue path + speak-text fast paths).
-    if (sendWasAborted || !sendSucceeded) {
-      try { await chatApi.clearSpeechQueue(); } catch {}
-      try { await chatApi.stopSpeech(); } catch {}
-      _streamTtsReset();
-    } else if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) {
-      await _streamTtsFlush(); // sends accumulated text / remaining tail to TTS
-    } else {
-      _streamTtsReset();
-    }
-    // Only an acknowledged unused amendment on the same visible, unchanged
-    // chat may continue. No automatic retry after failure, replay or a switch.
-    if (followUp.length) setTimeout(() => {
-      const content = followUp.join('\n');
-      if (receipt?.replayed || !chatId || !draftAvailable(turn) || chatState.lastDelivery !== turn.requestId ||
-          chatState.sending || chatState.agentSelectionSaving) {
-        chatState.recoveries.push({ id: crypto.randomUUID(), chatId, content, attachments: [] });
-        bgRender();
-        return;
+    try {
+      if (sendWasAborted || !sendSucceeded) {
+        try { await chatApi.clearSpeechQueue(); } catch {}
+        try { await chatApi.stopSpeech(); } catch {}
+        _streamTtsReset();
+      } else if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) {
+        await _streamTtsFlush();
+      } else {
+        _streamTtsReset();
       }
-      handleSendMessage({ chatId, content, followUp: true, ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) });
-    }, 0);
-    render();
-    callObserver?.onSettled({ ok: sendSucceeded, aborted: sendWasAborted, error: sendError });
+    } finally {
+      resetStreamingAssistant();
+      chatState.sending = false;
+      scheduleFollowUp();
+      render();
+      callObserver?.onSettled({ ok: sendSucceeded, aborted: sendWasAborted, error: sendError });
+    }
   }
 }
 
@@ -1127,7 +1340,7 @@ function syncThreadViewport() {
 }
 
 function retryMissingImages({ chatId, query, task }) {
-  if (chatState.sending || chatId !== getBootstrap()?.settings?.selectedChatId || !task?.retryOf) return;
+  if (chatState.sending || !chatId || !editorMatches(chatId, chatState.editorEpoch) || !task?.retryOf) return;
   handleSendMessage({ chatId, content: query || '继续图片任务', imageTask: task });
 }
 
@@ -1152,18 +1365,21 @@ export const chatActions = {
   'delete-active-chat': async () => {
     if(activeChat()) await handleDeleteChat(activeChat().id);
   },
-  'recover-chat-draft': ({ trigger }) => {
-    const index = chatState.recoveries.findIndex(row => row.id === trigger.dataset.draftId && viewingChat(row.chatId));
-    if (index < 0 || chatState.sending) return;
-    if (chatState.composer || chatState.composerAttachments.length) {
-      notify({ text: t('请先处理当前草稿，再恢复之前的内容。') });
+  'recover-chat-draft': () => { recoverDraft(); render(); },
+  'restart-interrupted-send': async ({trigger} = {}) => {
+    const owner = currentOwner();
+    if (chatState.sending || !editorMatches(owner, chatState.editorEpoch)) return;
+    if (trigger?.dataset.imageRequest) {
+      const entries = chatState.imageRetries.get(owner);
+      const item = [...(entries?.values() || [])].find(row=>row.requestId === trigger.dataset.imageRequest);
+      if (item && ['new','resume'].includes(trigger.dataset.retryMode)) {
+        await handleSendMessage(item, trigger.dataset.retryMode === 'new' ? 'restart' : 'retry');
+      }
       return;
     }
-    restoreDraft(chatState.recoveries.splice(index, 1)[0]);
-    render();
-  },
-  'restart-interrupted-send': async () => {
-    await handleSendMessage(null, {restart:true});
+    const retry = chatState.composerRetry;
+    if (!retry || (trigger?.dataset.request && trigger.dataset.request !== retry.requestId)) return;
+    await handleSendMessage(null, 'restart');
   },
   'stop-chat-command': async ({ trigger }) => {
     const handle = trigger.dataset.handle;
@@ -1256,11 +1472,11 @@ export const chatActions = {
     }
   },
   'run-chat-team': async ({ trigger }) => {
-    const chat=activeChat(), content=chatState.composer.trim();
+    const chat=isOverview() ? null : activeChat(), content=chatState.composer.trim();
     if(!content) {notify({level:'error',text:t('请先在输入框写下团队任务。')});return;}
     const team=collectTeamPlan(trigger.closest('[data-team-scope]'));
     if(team.error) {notify({level:'error',text:t(team.error)});return;}
-    await handleSendMessage({ chatId: chat?.id, content, teamPlan: team.plan }, { fromTeamComposer: true });
+    await handleSendMessage({chatId:chat?.id,content,teamPlan:team.plan}, 'team');
   },
   'toggle-composer-attachment-menu': () => {
     chatState.composerAttachmentMenuOpen = !chatState.composerAttachmentMenuOpen;
@@ -1320,14 +1536,14 @@ export const chatActions = {
       if(chat) applyBootstrapPreservingDrafts(await chatApi.updateChat(chat.id, {agentId}));
       else selectNewChatAgent(agentId);
       chatState.agentSelectorOpen=false;
-    } finally {chatState.agentSelectionSaving=false;render();}
+    } finally {chatState.agentSelectionSaving=false;scheduleFollowUp();render();}
   },
 };
 
 // Form submits (formerly `case` branches of app.js's submit listener).
 export const chatForms = {
-  'composer': async () => {
-    await handleSendMessage();
+  'composer': async ({ form } = {}) => {
+    await handleSendMessage(null, 'task', form);
   },
 };
 
@@ -1348,6 +1564,10 @@ export function handleComposerInput(target) {
     if (id && target.value.trim() && target.value !== chatState.composer && chatState.portraitPoses[id] !== 'input') {
       chatState.portraitPoses[id] = 'input';
       syncConversationPortrait('');
+    }
+    if (target.value !== chatState.composer) {
+      chatState.pendingNotes = null;
+      chatState.commandToken = null;
     }
     chatState.composer = target.value;
     resetComposerHistoryNavigation();
@@ -1422,15 +1642,16 @@ export async function handleComposerDrop(event) {
   }
 
   event.preventDefault();
-  const isComposerTarget = Boolean(composerDropTargetFromEvent(event));
+  const frame = composerDropTargetFromEvent(event);
+  const destination = frame && attachmentTarget(frame.closest('form[data-form="composer"]'));
   setComposerDragActive(false);
 
-  if (!isComposerTarget) {
+  if (!destination) {
     return;
   }
 
   try {
-    await queueComposerFiles(event.dataTransfer?.files);
+    await queueComposerFiles(event.dataTransfer?.files, destination);
   } catch (error) {
     notify({level:'error',text:error.message});
   }
@@ -1556,7 +1777,7 @@ export function handleComposerKeydown(event, target) {
     !commandPaletteOpen()
   ) {
     event.preventDefault();
-    return handleSendMessage();
+    return handleSendMessage(null, 'task', target.form);
   }
   return false;
 }
@@ -1753,6 +1974,8 @@ export function clearHighlightedMessage() {
 // of the inline reset: stop a running capture and clear the composer.
 export function resetComposerForNewChatHome() {
   stopVoiceCaptureIfNeeded();
+  forgetChatDraft(null);
+  selectEditor(null);
   setVoiceState({
     recording: false,
     preview: '',
@@ -1776,10 +1999,10 @@ export function voiceCaptureActive() {
 // user's unsent draft (taken before the task is prepared) comes back unless
 // they typed something new meanwhile.
 export function takeComposerDraft() {
-  return { composer: chatState.composer, attachments: chatState.composerAttachments };
+  return { owner:chatState.draftOwner, composer: chatState.composer, attachments: chatState.composerAttachments };
 }
 export function restoreComposerDraft(draft, sentContent) {
-  if (!chatState.composer || chatState.composer === sentContent) {
+  if (draft.owner === currentOwner() && (!chatState.composer || chatState.composer === sentContent)) {
     chatState.composer = draft.composer;
     chatState.composerAttachments = draft.attachments;
   }
@@ -1790,6 +2013,7 @@ export function composerText() {
   return chatState.composer;
 }
 export function setComposerText(text) {
+  chatState.commandToken = null;
   chatState.composer = text;
 }
 // The image task controls read the composer's attachments.
