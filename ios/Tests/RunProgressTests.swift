@@ -35,6 +35,19 @@ import Foundation
         let literalB = ReplyPatch(id: 7, text: "--- b/config.json\n+++ b/config.json\n@@ -1 +1 @@\n-1\n+2")
         assert(literalB.path == "b/config.json")
         assert(code.path == "config.json")
+        let created = ReplyPatch(id: 8, text: "diff --git a/config.json b/config.json\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")
+        assert(created.path == "config.json")
+        var subdir = nested
+        subdir.id = "sub"
+        subdir.input = "path: b/config.json"
+        fileRun.operations = [nested, subdir]
+        let linked = ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [created, literalB])
+        assert(linked["op:write"]?.id == created.id && linked["op:sub"]?.id == literalB.id)
+        let ambiguous = ReplyPatch(id: 9, text: "--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [ambiguous]).isEmpty)
+        let mismatch = ReplyPatch(id: 10, text: "diff --git a/other b/other\nnew file mode 100644\n--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")
+        assert(mismatch.path == nil)
+        fileRun.operations = [edit]
         var repeated = edit
         repeated.id = "write2"
         fileRun.operations.append(repeated)

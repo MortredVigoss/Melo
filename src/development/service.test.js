@@ -216,3 +216,21 @@ test('a second generation and its control develop from the same candidate using 
   assert.equal(final.iteration.pairs[0].candidate.accepted, true);
   assert.equal(await readFile(join(f.repository, 'app.cjs'), 'utf8'), 'module.exports = 1;\n');
 });
+
+test('raw patch: a copied candidate retains its final blank context and is applicable', async t => {
+  const f = await fixture(t);
+  const repo = f.repository;
+  await writeFile(join(repo, 'app.cjs'), 'old\n\n');
+  await f.git.invoke(['commit','-am','base context'],repo);
+  const baseSha = await f.git.invoke(['rev-parse','HEAD'],repo);
+  await writeFile(join(repo, 'app.cjs'), 'new\n\n');
+  await f.git.invoke(['commit','-am','new context'],repo);
+  const headSha = await f.git.invoke(['rev-parse','HEAD'],repo);
+  const job = {workspace:repo, gitDir:join(repo,'.git'), baseSha,headSha};
+  const patch = await f.git.diff(job);
+  assert.ok(patch.endsWith('\n \n'));
+  const file=join(f.root,'copied.patch');
+  await writeFile(file,patch);
+  await f.git.invoke(['apply','--check','--reverse',file],repo);
+  assert.equal(patch,await f.git.invoke(['diff',baseSha,headSha,'--'],repo,{},{raw:true}));
+});

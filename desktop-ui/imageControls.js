@@ -17,6 +17,27 @@ let draft = null,
 // search, deep links and new-chat creation. The overview owns a distinct draft.
 const pendingImages = new Map();
 let draftOwner = null;
+export function hasImageDraft(owner) {
+  return owner === draftOwner ? Boolean(draft) : pendingImages.has(owner);
+}
+export function forgetImageDraft(owner) {
+  pendingImages.delete(owner);
+  if (owner === draftOwner) clearImageTask();
+}
+export function resetImageDrafts() {
+  pendingImages.clear();
+  clearImageTask();
+  draftOwner = null;
+}
+// Only accept a new mask if the unsent masks fit. Never silently remove an
+// existing mask (that could turn a local edit into a whole-image edit).
+export function maskFits(value, replacing = draft) {
+  let size = value.length;
+  for (const item of [draft, ...pendingImages.values()]) {
+    if (item && item !== replacing) size += item.mask?.length || 0;
+  }
+  return size <= 32 * 1024 * 1024;
+}
 export function selectImageDraft(owner) {
   owner = owner || null;
   if (owner === draftOwner) return;
@@ -329,7 +350,9 @@ export async function handleImageAction(action, { config, attachments, api, rend
     }
     const owner = draft;
     const value = await drawMask(source.url);
-    if (value && owner) {
+    if (value && owner && !maskFits(value, owner)) {
+      notify({level:'error',text:t('遮罩未保存。请先发送或清除其他对话中未使用的遮罩。')});
+    } else if (value && owner) {
       owner.mask = value;
       owner.maskSourceId = source.id;
     }

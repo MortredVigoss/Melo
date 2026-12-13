@@ -41301,6 +41301,76 @@
         }
       }
     },
+    "切换未发送的草稿": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换未发送的草稿"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch unsent drafts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未送信の下書きを切り替える"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내지 않은 초안 전환"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cambiar de borrador sin enviar"
+          }
+        }
+      }
+    },
+    "遮罩未保存。请先发送或清除其他对话中未使用的遮罩。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "遮罩未保存。请先发送或清除其他对话中未使用的遮罩。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mask not saved. Send or clear unused masks in other chats first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マスクを保存できませんでした。他のチャットの未使用のマスクを先に送信または削除してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마스크가 저장되지 않았습니다. 다른 대화에서 사용하지 않은 마스크를 먼저 보내거나 지워 주세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se guardó la máscara. Envía o borra primero las máscaras pendientes de otros chats."
+          }
+        }
+      }
+    },
     "请刷新后重试": {
       "extractionState": "manual",
       "localizations": {

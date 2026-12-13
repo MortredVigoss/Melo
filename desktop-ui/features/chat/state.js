@@ -29,7 +29,13 @@ function createChatState() {
     // { requestId, chatId, key, interrupted } of a failed send: an unchanged
     // resend in the same chat reuses the request id (sendRecovery).
     composerRetry: null,
-    // The composer draft (one draft; the chat it is sent to is decided at send time).
+    // Per-chat drafts and a separate, temporary new-chat editor.
+    draftOwner: null,
+    draftLifetimes: new Map(),
+    drafts: new Map(),
+    recoveredDrafts: [],
+    followUps: [],
+    followUpPending: false,
     composer: '',
     composerHistoryIndex: -1,
     composerHistoryDraft: '',

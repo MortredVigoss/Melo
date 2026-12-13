@@ -1824,6 +1824,7 @@ async function handleDeleteChat(chatId) {
       body: { chatId, fileDecision, workspaceToken:preview.token },
     }),
   );
+  chatFeature.forgetChatDraft(chatId);
   } finally {chatDeletionPending=false;}
 }
 

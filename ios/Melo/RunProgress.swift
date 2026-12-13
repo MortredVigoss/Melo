@@ -88,7 +88,17 @@ struct ReplyPatch: Identifiable {
             var value = lines[index].dropFirst(4).prefix(while: { $0 != "\t" })
             let original = lines[index - 1].dropFirst(4).prefix(while: { $0 != "\t" })
             // In a plain unified diff "b/" may be a real directory.
-            if original.hasPrefix("a/") && value.hasPrefix("b/") {
+            if original == "/dev/null" && value.hasPrefix("b/") {
+                // A plain diff may target an actual b/ directory. Require the
+                // matching Git header and creation marker before linking.
+                let target = value.dropFirst(2)
+                let prefix = lines[..<(index - 1)]
+                guard let start = prefix.lastIndex(where: { $0.hasPrefix("diff --git ") }),
+                      lines[start] == "diff --git a/\(target) b/\(target)",
+                      prefix[start...].contains(where: { $0.hasPrefix("new file mode ") })
+                else { return Presentation(lines: lines, headers: headers, path: nil) }
+                value = target
+            } else if original.hasPrefix("a/") && value.hasPrefix("b/") {
                 value = value.dropFirst(2)
             }
             if !value.isEmpty && value != "/dev/null" { path = String(value) }

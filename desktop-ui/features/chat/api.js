@@ -66,10 +66,26 @@ function parseEventStreamBlock(block) {
       payload: JSON.parse(raw),
     };
   } catch {
+    if (event === 'done') return null;
     return {
       event,
       payload: { value: raw },
     };
+  }
+}
+
+// The server sends done before it closes the HTTP response. Let the browser
+// finish that response even when done and EOF arrive in separate packets.
+// Ignore late bytes/errors and bound cleanup if the peer never closes.
+async function drainDeliveredStream(reader) {
+  const guard = setTimeout(() => { void reader.cancel().catch(() => {}); }, 2000);
+  guard.unref?.();
+  try {
+    while (!(await reader.read()).done) { /* no events after delivery */ }
+  } catch { /* the request has already completed */ }
+  finally {
+    clearTimeout(guard);
+    reader.releaseLock();
   }
 }
 
@@ -96,7 +112,7 @@ async function streamApi(path, options = {}) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let donePayload = null;
+  let delivered = false;
 
   try {
     while (true) {
@@ -122,12 +138,21 @@ async function streamApi(path, options = {}) {
           continue;
         }
 
+        if (message.event === 'done') {
+          const payload = message.payload;
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
+          const turn = payload.turnRequestId || payload.requestId;
+          if (turn && options.body?.requestId && turn !== options.body.requestId) continue;
+        }
         if (typeof options.onEvent === 'function') {
           options.onEvent(message);
         }
 
         if (message.event === 'done') {
-          donePayload = message.payload;
+          // A valid terminal event commits delivery. A later socket error
+          // must never bring back an already billed request.
+          delivered = true;
+          return message.payload;
         } else if (message.event === 'error') {
           throw chatStreamError(message.payload, t);
         } else if (message.event === 'aborted') {
@@ -136,16 +161,14 @@ async function streamApi(path, options = {}) {
       }
     }
 
-    if (!donePayload) throw chatStreamError({ code: 'STREAM_INTERRUPTED' }, t);
-    return donePayload;
+    throw chatStreamError({ code: 'STREAM_INTERRUPTED' }, t);
   } finally {
-    try {
-      await reader.cancel();
-    } catch {}
-
-    try {
+    if (delivered) {
+      void drainDeliveredStream(reader);
+    } else {
+      try { await reader.cancel(); } catch {}
       reader.releaseLock();
-    } catch {}
+    }
   }
 }
 

@@ -11,7 +11,7 @@ import {
   restoreImageTask,
   handleImageInput,
   handleImageAction,
-  clearImageTask, imageTaskForSend, selectImageDraft, validateImageDraft,
+  clearImageTask, imageTaskForSend, selectImageDraft, validateImageDraft, forgetImageDraft, maskFits, resetImageDrafts,
 } from './imageControls.js';
 
 test('image options keep engine, model and reference choices visible and in sync with submitted task', async () => {
@@ -131,4 +131,16 @@ test('image draft limits survive redraw and combined percentage bounds are check
   restoreImageTask({count:20,references:[{attachmentId:'a',crop:{x:50,y:1,width:50,height:99}}]});
   assert.equal(validateImageDraft(null), true);
   clearImageTask();
+});
+
+test('retained mask budget protects drafts and releases deleted owners', () => {
+  resetImageDrafts();
+  selectImageDraft('a');
+  restoreImageTask({count:2, references:[], mask:'mask'});
+  selectImageDraft('b');
+  assert.equal(maskFits({length:32 * 1024 * 1024}),false);
+  forgetImageDraft('a');
+  assert.equal(maskFits({length:32 * 1024 * 1024}),true);
+  assert.equal(consumeImageTask('a'),null);
+  resetImageDrafts();
 });

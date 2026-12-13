@@ -154,7 +154,7 @@
 
 ### 2026-12-13 — Melo UI · 70 版双端发布
 
-授权 Git PP、Mac 和 iPhone 保留数据覆盖。候选基于 UI 216d0ecb，排除独立批次评审未过的 17662563 与 eef3f1b0，主工作区和其他线程改动保留。第二次 Git PP 被拦截，继 e39d2d54 继续本地修复。面板确认、补图、重复提交、刷新失败、补发失败共五项专项通过。快速档 run-jxtAsb（1,024 项 JS 通过，0 项跳过，28 组 Swift 通过） 和集成档 run-6ot1Xp（5,384 项 JS 通过，0 项跳过，43 组 Swift 通过），两档均无失败，Android 和浏览器检查通过。未再次推送或覆盖。见分支中 docs/ui-release-20261213.md。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
+授权 Git PP、Mac 和 iPhone 保留数据覆盖。候选基于 UI 216d0ecb，排除独立批次评审未过的 17662563 与 eef3f1b0，主工作区和其他线程改动保留。e861c36f 评审为 C，用户要求继续修复。本地 UI 分支已隔离草稿、补发与发送目标，修复断流恢复、原始补丁和手机文件匹配。快速档 run-5y47EC（1,670 项 JS 通过，0 项跳过，24 组 Swift 通过）、集成档 run-YGNmdY（5,396 项 JS 通过，0 项跳过，43 组 Swift 通过），两档均零失败。Android 构建和检查、设置浏览器验收均通过。浏览器小窗口、复制补丁与 iPhone 模拟器两项通过。见分支 docs/ui-draft-recovery-20261213.md。未重跑 Git PP 或安装，待用户另行指示。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
 
 ### 2026-12-13 — Melo UI · iPhone 原生对话与两级详情
 

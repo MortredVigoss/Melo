@@ -19,6 +19,7 @@ import { voiceCallActive, voiceCallSupported, renderVoiceCallToggle, renderVoice
 import { turnLabel } from './turnPresentation.js';
 import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
 import { chatState } from './state.js';
+import { selectEditor } from './drafts.js';
 import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './controller.js';
 
 function thinkingLabel() {
@@ -193,6 +194,7 @@ function renderSlashPalette() {
 }
 
 function renderComposerCard({ inline = false } = {}) {
+  selectEditor();
   const data = getBootstrap();
   const composerChat = !isOverview() ? activeChat() : null;
   const project = data.projects.find(p=>p.id===(composerChat ? composerChat.projectId : newChatSelection().projectId));
@@ -228,6 +230,7 @@ function renderComposerCard({ inline = false } = {}) {
   return ui`
     <div class="composer-shell">
       ${renderExecutionPanel()}
+      ${chatState.recoveredDrafts.length ? ui`<button class="small-button" type="button" data-action="recover-chat-draft" ${chatState.sending ? 'disabled' : ''}>${t('切换未发送的草稿')}</button>` : ''}
       ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send">已核对，作为新请求重新执行</button></div>` : ''}
       ${
         !conversationConnectionReady(data.settings.config, composerChat ? composerChat.modelSelection : newChatSelection().model)
