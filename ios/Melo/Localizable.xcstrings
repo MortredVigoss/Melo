@@ -1,6 +1,111 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "重新执行可能重复计费": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新执行可能重复计费"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running again may incur a second charge"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再実行すると二重に課金される可能性があります"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 실행하면 중복 청구될 수 있습니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volver a ejecutar podría generar otro cobro"
+          }
+        }
+      }
+    },
+    "上次请求的结果还不确定。你已修改参数，确认后将作为新请求发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次请求的结果还不确定。你已修改参数，确认后将作为新请求发送。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last result is unknown. Confirm to send your updated settings as a new request."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前回の結果は未確認です。確認すると変更した設定で新しいリクエストを送信します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이전 요청의 결과가 확인되지 않았습니다. 확인하면 변경한 설정으로 새 요청을 보냅니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se desconoce el resultado anterior. Confirma para enviar los ajustes modificados como una solicitud nueva."
+          }
+        }
+      }
+    },
+    "重新执行": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新执行"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再実行"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 실행"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volver a ejecutar"
+          }
+        }
+      }
+    },
     "补丁原文": {
       "extractionState": "manual",
       "localizations": {

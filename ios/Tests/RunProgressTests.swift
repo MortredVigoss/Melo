@@ -19,6 +19,13 @@ import Foundation
         assert(code.path == "config.json" && code.presentation.headers == [1, 2])
         let multiple = ReplyPatch(id: 5, text: code.text + "\n--- a/other\n+++ b/other\n@@ -0,0 +1 @@\n+1")
         assert(multiple.path == nil && multiple.presentation.headers == [1, 2, 6, 7])
+        for suffix in ["old mode 100644\nnew mode 100755", "similarity index 100%\nrename from z\nrename to x", "Binary files a/z and b/z differ"] {
+            let extra = "diff --git a/z b/z\n" + suffix
+            for combined in [code.text + "\n" + extra, extra + "\n" + code.text] {
+                let ambiguous = ReplyPatch(id: 17, text: combined)
+                assert(ambiguous.path == nil, "A second Git section must not link to one receipt")
+            }
+        }
         var nested = edit
         nested.input = "path: tests/config.json"
         fileRun.operations = [nested]

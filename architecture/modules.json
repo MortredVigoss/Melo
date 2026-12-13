@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 694,
-      "edges": 2309,
+      "edges": 2311,
       "roots": [
         "src",
         "desktop-ui",
@@ -1101,6 +1101,7 @@
         {
           "module": "src/services/chat/conversationSelection.js",
           "importedBy": [
+            "desktop-shell",
             "projects"
           ]
         },
@@ -1163,7 +1164,7 @@
         "knowledge": 5,
         "media": 26,
         "memory": 28,
-        "platform": 73,
+        "platform": 74,
         "projects": 10,
         "settings": 11,
         "sync": 2,
@@ -1174,7 +1175,7 @@
         "agents": 35,
         "approvals": 1,
         "channels": 9,
-        "desktop-shell": 14,
+        "desktop-shell": 15,
         "development": 4,
         "knowledge": 1,
         "media": 14,
@@ -3865,7 +3866,7 @@
         "agents": 12,
         "approvals": 4,
         "channels": 2,
-        "chat": 14,
+        "chat": 15,
         "development": 1,
         "knowledge": 1,
         "media": 5,
@@ -4582,7 +4583,7 @@
         "agents": 53,
         "approvals": 34,
         "channels": 22,
-        "chat": 73,
+        "chat": 74,
         "desktop-shell": 18,
         "development": 9,
         "knowledge": 2,
@@ -5554,7 +5555,6 @@
       "note": "桌面经 /shared/replyDocument.js 提供给页面。",
       "desktopConsumers": [
         "desktop-ui/app.js",
-        "desktop-ui/features/chat/viewMessage.js",
         "desktop-ui/features/chat/viewThread.js",
         "shared/agent/index.js",
         "shared/replyDocument.js",

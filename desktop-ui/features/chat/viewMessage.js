@@ -6,7 +6,7 @@
 // action names are unchanged. renderTextBlock / renderInlineText stay in app.js (the artifacts
 // page renders documents with them too) and arrive through the context.
 import { ui } from '../../i18n.js';
-import { replyPlainText } from '../../replyDocument.js';
+import { replyPlainText, readReplyFence } from '../../../shared/replyDocument.js';
 import { renderAttachmentCards } from '../../attachmentCards.js';
 import { describeAudioExtractionStatus, describeVideoExtractionStatus } from '../../videoStatus.js';
 import { renderVizMountHtml } from '../../viz/vizRenderer.js';
@@ -19,27 +19,31 @@ import { attachmentLabel, isPdfAttachment } from './controller.js';
 function parseRenderableMessageBlocks(value = '') {
   const blocks = [];
   const source = String(value || '');
-  const pattern = /```([\w.+-]+)?\n([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match;
-
-  while ((match = pattern.exec(source))) {
-    const [raw, language = '', block = ''] = match;
-    const before = source.slice(lastIndex, match.index);
-    if (before.trim()) {
-      blocks.push({ type: 'text', value: before });
-    }
-    blocks.push({ type: 'code', language, value: block.trim() });
-    lastIndex = match.index + raw.length;
+  const lines = source.split('\n');
+  let first = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const fence = readReplyFence(lines, i);
+    if (!fence) continue;
+    if (fence.end === lines.length) break;
+    const before = lines.slice(first, i).join('\n');
+    if (before.trim()) blocks.push({type:'text', value:before});
+    const body = lines.slice(i + 1, fence.end).join('\n');
+    blocks.push({type:'code', language:fence.language, value:fence.patch ? body + '\n' : body.trim()});
+    i = fence.end;
+    first = i + 1;
   }
 
-  const tail = source.slice(lastIndex);
+  const tail = lines.slice(first).join('\n');
   if (tail.trim() || !blocks.length) {
     blocks.push({ type: 'text', value: tail || source });
   }
 
   return blocks;
 }
+
+// HTML parsers normalize literal CRLF in attributes before entity
+// expansion. Encode CR after escaping so copyText retains its original bytes.
+const copyAttribute = value => escapeHtml(value).replace(/\r/g, '&#13;');
 
 function renderRichText(value = '') {
   return parseRenderableMessageBlocks(value)
@@ -49,7 +53,7 @@ function renderRichText(value = '') {
           <div
             class="message-code-block"
             data-copyable-surface
-            data-copy-text="${escapeHtml(block.value)}"
+            data-copy-text="${copyAttribute(block.value)}"
           >
             ${
               block.language
@@ -131,7 +135,7 @@ function renderMessageBlocks(message) {
           <div
             class="message-code-block"
             data-copyable-surface
-            data-copy-text="${escapeHtml(block.text)}"
+            data-copy-text="${copyAttribute(block.text)}"
           >
             ${
               block.language

@@ -5,13 +5,13 @@ import { getBootstrap, isOverview } from './context.js';
 import { consumeImageTask, forgetImageDraft, hasImageDraft, restoreImageTask, selectImageDraft } from '../../imageControls.js';
 
 export const currentOwner = () => isOverview() ? null : getBootstrap()?.settings?.selectedChatId || null;
-const blank = () => ({ composer: '', composerAttachments: [], composerRetry: null, pendingNotes:null, commandToken:null, recoveredDrafts: [] });
+const blank = () => ({ composer: '', composerAttachments: [], composerRetry: null, restartRisk:null, pendingNotes:null, commandToken:null, recoveredDrafts: [] });
 const snapshot = state => ({
   composer:state.composer, composerAttachments:state.composerAttachments,
-  composerRetry:state.composerRetry, pendingNotes:state.pendingNotes, commandToken:state.commandToken, recoveredDrafts:state.recoveredDrafts,
+  composerRetry:state.composerRetry, restartRisk:state.restartRisk, pendingNotes:state.pendingNotes, commandToken:state.commandToken, recoveredDrafts:state.recoveredDrafts,
 });
 const occupied = (entry, owner) => Boolean(entry.composer || entry.composerAttachments.length ||
-  entry.composerRetry || hasImageDraft(owner) || readingAttachments(owner));
+  entry.composerRetry || entry.restartRisk || hasImageDraft(owner) || readingAttachments(owner));
 
 export function editorFor(owner) {
   if (owner === chatState.draftOwner) return chatState;
@@ -92,6 +92,7 @@ function restore(entry, owner, item) {
   entry.composer = item.composer;
   entry.composerAttachments = item.composerAttachments;
   entry.composerRetry = item.composerRetry;
+  entry.restartRisk = item.restartRisk || null;
   entry.pendingNotes = item.pendingNotes || null;
   if (item.imageTask) restoreImageTask(item.imageTask, owner);
 }
@@ -113,8 +114,8 @@ export function recoverDraft() {
   const item = chatState.recoveredDrafts.shift();
   if (!item) return;
   if (occupied(chatState, owner)) {
-    const { composer, composerAttachments, composerRetry, pendingNotes } = chatState;
-    chatState.recoveredDrafts.push({composer, composerAttachments, composerRetry, pendingNotes, imageTask:consumeImageTask(owner)});
+    const { composer, composerAttachments, composerRetry, restartRisk, pendingNotes } = chatState;
+    chatState.recoveredDrafts.push({composer, composerAttachments, composerRetry, restartRisk, pendingNotes, imageTask:consumeImageTask(owner, {configuredOnly:true})});
   }
   chatState.editorEpoch++;
   restore(chatState, owner, item);
@@ -161,7 +162,12 @@ export function reconcileNotes(owner, usedIds) {
 
 export function invalidateImageRetry(owner) {
   const entry = owner === chatState.draftOwner ? chatState : chatState.drafts.get(owner);
-  if (entry?.composerRetry?.imageTask) entry.composerRetry = null;
+  const retry = entry?.composerRetry;
+  if (!retry?.imageTask) return;
+  // Discard obsolete masks and replay authority but keep the billing
+  // warning until the user confirms a fresh request.
+  if (retry.interrupted) entry.restartRisk = {requestId:retry.requestId, content:retry.content, chatId:owner};
+  entry.composerRetry = null;
 }
 
 

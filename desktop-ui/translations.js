@@ -4,6 +4,9 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["重新执行可能重复计费","Running again may incur a second charge","再実行すると二重に課金される可能性があります","다시 실행하면 중복 청구될 수 있습니다","Volver a ejecutar podría generar otro cobro"],
+["上次请求的结果还不确定。你已修改参数，确认后将作为新请求发送。","The last result is unknown. Confirm to send your updated settings as a new request.","前回の結果は未確認です。確認すると変更した設定で新しいリクエストを送信します。","이전 요청의 결과가 확인되지 않았습니다. 확인하면 변경한 설정으로 새 요청을 보냅니다.","Se desconoce el resultado anterior. Confirma para enviar los ajustes modificados como una solicitud nueva."],
+["重新执行","Run again","再実行","다시 실행","Volver a ejecutar"],
 ["补丁原文","Raw patch","パッチの原文","패치 원문","Parche original"],
 ["已复制补丁","Patch copied","パッチをコピーしました","패치 복사 완료","Parche copiado"],
 ["已选中原文，请手动复制。","Text selected. Copy it manually.","原文を選択しました。手動でコピーしてください。","원문을 선택했습니다. 직접 복사하세요.","Texto seleccionado. Cópialo manualmente."],

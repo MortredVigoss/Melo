@@ -16,9 +16,17 @@ let draft = null,
 // Keep pending options with the conversation, including navigation via
 // search, deep links and new-chat creation. The overview owns a distinct draft.
 const pendingImages = new Map();
+// An untouched options panel is view state. It is not a request to send
+// image parameters and must not replace a plain chat or team retry.
+const previewOnly = new WeakSet();
+const configured = value => value && !previewOnly.has(value) ? value : null;
+export function peekImageTask(owner = draftOwner) {
+  const value = configured(owner === draftOwner ? draft : pendingImages.get(owner));
+  return value ? structuredClone(value) : null;
+}
 let draftOwner = null;
 export function hasImageDraft(owner) {
-  return owner === draftOwner ? Boolean(draft) : pendingImages.has(owner);
+  return owner === draftOwner ? Boolean(configured(draft)) : pendingImages.has(owner);
 }
 export function forgetImageDraft(owner) {
   pendingImages.delete(owner);
@@ -45,7 +53,7 @@ export function maskFits(value, replacing = draft) {
 export function selectImageDraft(owner) {
   owner = owner || null;
   if (owner === draftOwner) return;
-  if (draft) pendingImages.set(draftOwner, draft);
+  if (configured(draft)) pendingImages.set(draftOwner, draft);
   draftOwner = owner;
   draft = pendingImages.get(owner) ?? null;
   pendingImages.delete(owner);
@@ -55,7 +63,7 @@ export function selectImageDraft(owner) {
 export function imageTaskForSend(prepared, owner) {
   // Replays, prepared tasks and voice turns may only send explicit options.
   if (prepared) return prepared.imageTask ?? null;
-  return consumeImageTask(owner);
+  return consumeImageTask(owner, {configuredOnly:true});
 }
 
 const opts = (items, value) =>
@@ -241,13 +249,16 @@ export function validateImageDraft(doc = globalThis.document) {
   return false;
 }
 
-export function consumeImageTask(owner = draftOwner) {
+// Controls and natural-intent callers can inspect the default auto form.
+// Only explicit options belong in a request or a parked recovery draft.
+export function consumeImageTask(owner = draftOwner, {configuredOnly = false} = {}) {
   if (owner !== draftOwner) {
     const value = pendingImages.get(owner);
     pendingImages.delete(owner);
     return value ? structuredClone(value) : null;
   }
-  const value = draft ? structuredClone(draft) : null;
+  const source = configuredOnly ? configured(draft) : draft;
+  const value = source ? structuredClone(source) : null;
   draft = null;
   optionsOpen = false;
   return value;
@@ -285,6 +296,7 @@ export function handleImageInput(target, config) {
   }
   if (!draft) return false;
   if (target.dataset.imageTask) {
+    previewOnly.delete(draft);
     draft[target.dataset.imageTask] =
       target.type === 'checkbox'
         ? target.checked
@@ -297,6 +309,7 @@ export function handleImageInput(target, config) {
   }
   const id = target.dataset.imageReference || target.dataset.imageReferenceId;
   if (id) {
+    previewOnly.delete(draft);
     let ref = draft.references.find((r) => r.attachmentId === id);
     if (!ref) {
       ref = { attachmentId: id, role: 'reference' };
@@ -313,7 +326,10 @@ export function handleImageInput(target, config) {
 export async function handleImageAction(action, { config, attachments, api, render, refresh }) {
   if (!action.startsWith('image-')) return false;
   if (action === 'image-task-toggle') {
-    draft ??= { action: 'auto', references: [], detail: 'auto' };
+    if (!draft) {
+      draft = {action:'auto', references:[], detail:'auto'};
+      previewOnly.add(draft);
+    }
     optionsOpen = !optionsOpen;
   }
   if (action === 'image-task-clear') clearImageTask();
@@ -366,6 +382,7 @@ export async function handleImageAction(action, { config, attachments, api, rend
       notify({level:'error',text:t('遮罩未保存。请先发送或清除其他对话中未使用的遮罩。')});
     } else if (value && owner) {
       if (owner.mask !== value) invalidateRetry(ownerId);
+      previewOnly.delete(owner);
       owner.mask = value;
       owner.maskSourceId = source.id;
     }

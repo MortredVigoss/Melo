@@ -116,6 +116,8 @@ import Foundation
         assert(ReplyDocument.parse("~~~diff" + newline + source + "+tail").first?.text == source + "+tail")
     }
     assert(ReplyDocument.parse("~~~swift\nlet x = 1\n~~~").first?.text == "let x = 1")
+    let typed = ReplyDocument.parse("```text/plain\nexample\n```\nwarning\n~~~diff\n" + patchBody + "~~~")
+    assert(typed.map(\.text) == ["example","warning",patchBody])
     let markdownPatch = "--- x.md\n+++ x.md\n@@ -1,4 +1,4 @@\n ```js\n-a\n+b\n   ````\n \n"
     let split = ReplyDocument.parse("```diff\n" + markdownPatch + " ````\ncheck\n~~~patch\n" + patchBody + "~~~~")
     assert(split.map(\.text) == [markdownPatch,"check",patchBody])

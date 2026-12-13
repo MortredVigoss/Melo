@@ -20,7 +20,7 @@ import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
 import { settleSupplements, matchesRetry, isLiteralRecovery } from './turnDelivery.js';
 import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, beginAttachmentRead, commandReceipt } from './drafts.js';
-import { imageTaskForSend, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
+import { imageTaskForSend, peekImageTask, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
@@ -29,6 +29,7 @@ import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
 import { createDirectVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
 import { modelPanelPosition } from '../../modelPresentation.js';
 import { isRenderableViz } from '../../viz/vizRenderer.js';
+import { conversationAgents } from '../../modelPresentation.js';
 import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi } from './api.js';
 import { renderStreamingFast, patchLiveRunSteps } from './viewThread.js';
@@ -133,6 +134,7 @@ function applyOptimisticUserMessage({ chatId, content, attachments }) {
 
   const nextChat = {
     ...baseChat,
+    continuationKey:chats[chatIndex]?.continuationKey,
     messages: [...(Array.isArray(baseChat.messages) ? baseChat.messages : []), optimisticMessage],
     updatedAt: optimisticMessage.createdAt,
   };
@@ -642,18 +644,24 @@ async function handleCreateChat({
   return created;
 }
 
-function continuationTarget(chatId) {
-  const bootstrap = getBootstrap();
-  const chat = activeChat()?.id === chatId ? activeChat() : bootstrap?.chats?.find(row => row.id === chatId);
-  if (!chat || !chatId) return null;
-  const selection = chat.modelSelection;
-  const config = bootstrap.settings.config;
+function continuationTarget(chatId, bootstrap = getBootstrap()) {
+  const summary = bootstrap?.chats?.find(row => row.id === chatId);
+  const chat = bootstrap?.activeChat?.id === chatId ? bootstrap.activeChat : summary;
+  const key = summary?.continuationKey;
+  if (!chat || !chatId || !bootstrap.settings?.config || !/^[a-f0-9]{64}$/.test(key || '')) return null;
+  const project = bootstrap.projects?.find(row => row.id === chat.projectId);
+  if (chat.projectId && (!project || project.deletedAt || project.deleted)) return null;
   const agentId = chat.agentId || 'main';
-  const agent = bootstrap.customize?.agents?.find(row => row.id === agentId);
+  const agent = conversationAgents(bootstrap, {overview:true,newProjectId:chat.projectId,keepId:agentId})
+    .find(row => row.id === agentId);
+  if (!agent) return null;
+  const selection = chat.modelSelection, config = bootstrap.settings.config;
   const connection = connectionAppearance(config, selection);
-  return JSON.stringify([agentId, chat.projectId || null, chat.mode, selection?.mode || '',
-    selection?.model || '', selection?.profileId || selection?.portable?.connectionID || '',
-    selection?.model ? '' : agent?.model || '', config.authMode, config.provider, connection.key]);
+  const mode = bootstrap.settings.selectedChatId === chatId ? bootstrap.settings.activeMode : chat.mode;
+  const signature = JSON.stringify([key, agentId, chat.projectId || null, mode, agent.model || '',
+    selection?.mode || '', selection?.model || '', selection?.profileId || selection?.portable?.connectionID || '',
+    config.authMode, config.provider, connection.key, chat.contextArtifactIds || [], project?.knowledgeIds || []]);
+  return {key, signature};
 }
 
 function holdNotes(chatId, notes, independent, announce = true) {
@@ -676,7 +684,7 @@ function scheduleFollowUp() {
     // Recheck after the timer or another chat's send has released the slot.
     while (state.followUps.length) {
       const next = state.followUps.shift();
-      if (next.target && next.target === continuationTarget(next.chatId)) {
+      if (next.target.signature === continuationTarget(next.chatId)?.signature) {
         void handleSendMessage(next, 'supplement');
         return;
       }
@@ -702,7 +710,7 @@ function supersedeContinuations(chatId) {
 function reconcileTurn(turn, chatId, hold = false) {
   if (turn.settled || turn.discarded) return;
   const target = turn.continuationTarget;
-  const stale = hold || !target || target !== continuationTarget(chatId);
+  const stale = hold || !target || target.signature !== continuationTarget(chatId)?.signature;
   const result = settleSupplements(turn.supplements, turn.supplementReceipt, turn.delivered, stale);
   if (!result) {
     chatState.pendingTurns.set(chatId, turn);
@@ -734,6 +742,15 @@ async function sendSupplement(chatId, text) {
   const entry = {id:crypto.randomUUID(), text, status:'pending'};
   turn.supplements.push(entry);
   chatState.composer = '';
+  chatState.pendingNotes = null;
+  chatState.commandToken = null;
+  chatState.slashPalette.open = false;
+  resetComposerHistoryNavigation();
+  // The request can take seconds. Clear the visible field in the same input
+  // event, before later keystrokes can echo back the first supplement.
+  const field = document.querySelector('form[data-form="composer"] #composer');
+  if (field) field.value = '';
+  render();
   try {
     const result = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id, afterId);
     entry.status = result.ok ? 'accepted' : result.status === 409 ? 'rejected' : 'unknown';
@@ -799,7 +816,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   // block to decide between flushing the buffered TTS tail (good run) and
   // dropping it (aborted run — a half-finished sentence would otherwise
   // play seconds after the Stop click).
-  const draftImage = imageTaskForSend(prepared, composerOwner);
+  const draftImage = prepared ? imageTaskForSend(prepared, composerOwner) : peekImageTask(composerOwner);
   const previous = usesEditor && chatState.composerRetry?.chatId === composerOwner ? chatState.composerRetry : null;
   const requestedTeam = prepared?.teamPlan || (!prepared && previous?.content === content &&
     !attachments.length && !draftImage ? previous?.teamPlan : null) || null;
@@ -824,6 +841,24 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   const matches = item => matchesRetry(item, content, attachments, draftImage, requestedTeam, !prepared);
   const retry = imageReplay ? [...(chatState.imageRetries.get(chatId)?.values() || [])].find(matches)
     : matches(previous) ? previous : null;
+  const risk = usesEditor && chatState.restartRisk;
+  const changed = previous?.interrupted && !matchesRetry(previous,previous.content,attachments,draftImage,requestedTeam,!prepared);
+  if ((risk && risk.content === content) || (changed && (previous.content === content ||
+      draftImage || previous.imageTask || requestedTeam || previous.teamPlan))) {
+    const accepted = await requestText({
+      title:t('重新执行可能重复计费'),
+      description:t('上次请求的结果还不确定。你已修改参数，确认后将作为新请求发送。'),
+      confirmOnly:true, confirmLabel:t('重新执行'),
+    });
+    if (accepted === null || chatState.sending || chatState.agentSelectionSaving ||
+        !editorMatches(composerOwner, epoch, form) || chatState.composer.trim() !== content ||
+        previous !== chatState.composerRetry || risk !== chatState.restartRisk) return;
+    if (!prepared && !matchesRetry({content,attachments,imageTask:draftImage,teamPlan:requestedTeam},
+        content,chatState.composerAttachments,peekImageTask(composerOwner),requestedTeam,true)) return;
+  }
+  if (!prepared) imageTaskForSend(null, composerOwner);
+  const continuationKey = source === 'supplement' ? prepared.target.key
+    : source === 'restart' ? null : retry?.continuationKey;
   const preserveSelection = source === 'supplement' || retry?.preserveSelection === true;
   const inTargetView = () => currentOwner() === chatId && (!preserveSelection ||
     (!isOverview() && getBootstrap()?.settings?.activeView === 'chat'));
@@ -861,6 +896,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       chatState.composerAttachments = [];
     }
     chatState.composerRetry = null;
+    chatState.restartRisk = null;
     chatState.pendingNotes = null;
     chatState.composerAttachmentMenuOpen = false;
   }
@@ -910,6 +946,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       body: {
         requestId: turnRequestId,
         ...(preserveSelection ? {preserveSelection:true} : {}),
+        ...(continuationKey ? {continuationKey} : {}),
         chatId,
         content,
         attachments,
@@ -1093,6 +1130,12 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       usedSupplementIds:result?.usedSupplementIds, unusedSupplementIds:result?.unusedSupplementIds,
       unusedSupplements:result?.unusedSupplements,
     };
+    // Even a background receipt can invalidate an old target. It must not
+    // navigate or replace the workspace being edited in the foreground.
+    if (result?.bootstrap && chatState.activeTurn.continuationTarget?.signature !==
+        continuationTarget(chatId, result.bootstrap)?.signature) {
+      chatState.activeTurn.continuationTarget = null;
+    }
     if (!chatState.activeTurn.discarded) reconcileNotes(chatId, result?.usedSupplementIds);
     notifyLocalCompletion();
     if (!inTargetView()) return;
@@ -1126,6 +1169,10 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       } catch {}
       return;
     }
+    if (source === 'supplement' && error.code === 'CONTINUATION_CHANGED') {
+      if (!chatState.activeTurn.discarded) holdNotes(chatId, prepared.notes, true);
+      return;
+    }
     if (chatId && inTargetView()) {
       try { await refreshBootstrap(); }
       catch {
@@ -1134,7 +1181,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     }
     if (!chatState.activeTurn.discarded) {
       const owner = chatId || composerOwner;
-      const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn,
+      const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn, continuationKey,
         content, imageTask, teamPlan, interrupted:error.code === 'REQUEST_INTERRUPTED' ||
           error.code === 'STREAM_INTERRUPTED' || Boolean(teamPlan || imageReplay)};
       if (imageReplay) {

@@ -31,7 +31,7 @@ export function settleSupplements(entries, receipt, delivered, hold = false) {
 // A restored model input can begin with slash syntax. Replaying it (or
 // executing it as a new request) must never invoke an editor shortcut.
 export function isLiteralRecovery(editor, owner, content) {
-  const retry = editor.composerRetry;
+  const retry = editor.composerRetry || editor.restartRisk;
   if (retry?.chatId === owner && retry.content === content) return true;
   return Boolean(editor.pendingNotes && editor.pendingNotes.map(note => note.text).join('\n') === content);
 }

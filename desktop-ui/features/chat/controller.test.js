@@ -28,7 +28,7 @@ const { installChatFeature } = await import('./index.js');
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const agent = id => ({ id, name: id === 'main' ? 'Melo' : id });
 const message = (id, role, content, extra = {}) => ({ id, role, content, createdAt: '2026-10-19T00:00:00.000Z', ...extra });
-const chat = (id, messages = [], extra = {}) => ({ id, title: `Chat ${id}`, agentId: 'main', mode: 'chat', projectId: null, messages, updatedAt: '2026-10-19T00:00:00.000Z', ...extra });
+const chat = (id, messages = [], extra = {}) => ({ id, title: `Chat ${id}`, continuationKey:'a'.repeat(64), agentId: 'main', mode: 'chat', projectId: null, messages, updatedAt: '2026-10-19T00:00:00.000Z', ...extra });
 function page({ chats = [chat('chat-a', [message('q', 'user', 'hi'), message('r', 'assistant', 'hello')]), chat('chat-b', [message('q2', 'user', 'other')])], selected = 'chat-a', marker = '' } = {}) {
   return {
     marker,
@@ -1779,4 +1779,133 @@ test('gate9: concurrent reads protect recovery and a retired batch cannot releas
   const release3=beginAttachmentRead(owner);
   release1(); assert.equal(readingAttachments(owner),true);
   release3(); await h.click('recover-chat-draft'); assert.equal(h.chat().composer,'earlier');
+});
+
+function sendWithTeam(h, member) {
+  const panel=document.createElement('section');
+  panel.dataset.teamScope='chat';
+  panel.innerHTML='<input type="checkbox" name="team-member" checked><button></button>';
+  panel.querySelector('input').value=member;
+  return h.actions.dispatch('run-chat-team',{trigger:panel.querySelector('button')});
+}
+
+test('guard: toggling image options keeps plain and team retry fingerprints unchanged',async()=>{
+  const {handleImageAction}=await import('../../imageControls.js');
+  const {chatRequestFingerprint}=await import('../../../src/services/chat/requestContract.js');
+  for(const team of [true,false]) {
+    const sse=server(), h=harness();
+    h.chat().composer='review job';
+    const first=team ? sendWithTeam(h,'research') : h.send();
+    await flush(); sse.close(); await first;
+    for(let i=0;i<2;i++) await handleImageAction('image-task-toggle',{attachments:[],render:h.context.render});
+    const again=h.send(); await flush();
+    assert.equal(sse.streams.length,2);
+    const [a,b]=sse.streams.map(row=>row.body);
+    assert.deepEqual(b,a); assert.equal(chatRequestFingerprint(b),chatRequestFingerprint(a));
+    sse.send('done'); sse.close(); await again;
+  }
+});
+
+test('guard: changed image or team settings require explicit paid restart and cancellation preserves them',async t=>{
+  const {handleImageInput}=await import('../../imageControls.js');
+  const proto=dom.window.HTMLDialogElement.prototype;
+  const show=proto.showModal;
+  proto.showModal=function(){this.open=true;};
+  t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
+  for(const team of [false,true]) {
+    const sse=server(),h=harness();
+    h.chat().composer='review job';
+    if(!team)restoreImageTask({references:[],count:2});
+    const first=team?sendWithTeam(h,'research'):h.send(); await flush(); sse.close(); await first;
+    if(!team)handleImageInput({dataset:{imageTask:'count'},value:'5'});
+    const send=()=>team?sendWithTeam(h,'designer'):h.send();
+    for(const confirmed of [false,true]){
+      const attempt=send();await flush();
+      assert.equal(sse.streams.length,1);
+      const dialog=document.querySelector('dialog[open]');
+      assert.match(dialog.textContent,/重复计费/);
+      assert.equal(dialog.querySelector('[type=submit]').textContent,'重新执行');
+      dialog.querySelector(confirmed?'[type=submit]':'[type=button]').click();
+      await flush();
+      if(!confirmed){
+        await attempt;assert.equal(h.chat().composer,'review job');assert.equal(sse.streams.length,1);continue;
+      }
+      assert.equal(sse.streams.length,2);
+      assert.notEqual(sse.streams[1].body.requestId,sse.streams[0].body.requestId);
+      if(team)assert.deepEqual(sse.streams[1].body.teamPlan.members,['designer']);
+      else assert.equal(sse.streams[1].body.imageTask.count,5);
+      sse.send('done');sse.close();await attempt;
+    }
+  }
+});
+
+for(const change of ['project model','hidden snapshot','materials','knowledge','mode','missing context']){
+  test('guard: stop automatic continuation after change of '+change,async t=>{
+    t.mock.timers.enable({apis:['setTimeout']});
+    const sse=server(),h=harness(),snapshot=h.state.bootstrap;
+    snapshot.activeChat.projectId='p';
+    snapshot.projects=[{id:'p',knowledgeIds:['k']}];
+    snapshot.conversationProfiles={global:snapshot.customize.agents,projects:{p:[{id:'main',model:'original'}]}};
+    const original=globalThis.fetch;let release;
+    globalThis.fetch=(url,o)=>url==='/api/chat/supplement'?new Promise(resolve=>{release=resolve;}):original(url,o);
+    h.chat().composer='original';const first=h.send();await flush();
+    h.chat().composer='note';const pending=h.send();await flush();
+    const data=h.state.bootstrap, receipt={};
+    if(change==='project model')data.conversationProfiles.projects.p[0].model='new';
+    if(change==='materials')data.activeChat.contextArtifactIds=['new'];
+    if(change==='knowledge')data.projects[0].knowledgeIds=['new'];
+    if(change==='mode')data.settings.activeMode='code';
+    if(change==='missing context')data.projects=[];
+    if(change==='hidden snapshot'){
+      h.view('chat-b');
+      receipt.bootstrap=structuredClone(data);
+      receipt.bootstrap.activeChat.modelSelection={profileId:'updated',model:'other'};
+    }
+    sse.send('done',receipt);sse.close();await first;
+    release({ok:false,status:409});await pending;t.mock.timers.tick(0);await flush();
+    assert.equal(sse.streams.length,1);
+    if(change==='hidden snapshot'){
+      assert.equal(h.state.bootstrap.settings.selectedChatId,'chat-b');h.view('chat-a');
+    }
+    assert.equal(h.chat().recoveredDrafts[0]?.composer,'note');
+    assert.equal(h.chat().composer,'');
+  });
+}
+
+test('guard: the visible submitted supplement clears before the network returns',async()=>{
+  const sse=server(),h=harness(),original=globalThis.fetch;
+  let release;
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'?new Promise(resolve=>{release=resolve;}):original(url,o);
+  h.chat().composer='original';const first=h.send();await flush();
+  const input=()=>document.querySelector('#composer');
+  input().value='first note';h.feature.handleComposerInput(input());
+  const pending=h.send();await flush();assert.equal(input().value,'');
+  input().value+='second note';h.feature.handleComposerInput(input());
+  release({ok:true});await pending;
+  assert.equal(h.chat().composer,'second note');
+  sse.send('done');sse.close();await first;
+});
+
+test('guard: DOM copy data preserves CRLF including the last context space',()=>{
+  const text='--- a\r\n+++ a\r\n@@ -1,2 +1,2 @@\r\n-old\r\n+new\r\n \r\n';
+  const blocks=[{type:'code',language:'patch',text}];
+  const markup='```patch\n'+text+'```';
+  for(const extra of [{blocks},{}]){
+    harness({bootstrap:page({chats:[chat('chat-a',[message('answer','assistant',markup,extra)])]})});
+    assert.equal(document.querySelector('.message-code-block')?.dataset.copyText,text);
+  }
+});
+
+test('guard: server-side target change parks a rejected continuation for manual review',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness();
+  h.chat().composer='first';const first=h.send();await flush();
+  sse.send('done',{unusedSupplements:['manual only']});sse.close();await first;
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams[1].body.continuationKey,'a'.repeat(64));
+  sse.send('error',{code:'CONTINUATION_CHANGED'});sse.close();await flush();
+  assert.equal(h.chat().composer,'');assert.equal(h.chat().composerRetry,null);
+  await h.click('recover-chat-draft');assert.equal(h.chat().composer,'manual only');
+  const send=h.send();await flush();assert.equal(sse.streams[2].body.continuationKey,undefined);
+  sse.send('done');sse.close();await send;
 });

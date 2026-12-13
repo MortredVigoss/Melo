@@ -100,7 +100,8 @@ enum ReplyDocument {
             if trim.hasPrefix("```") || trim.hasPrefix("~~~") {
                 flush()
                 let marker = String(trim.prefix { $0 == trim.first })
-                let language = String(trim.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
+                let info = trim.dropFirst(marker.count)
+                let language = info.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
                 let isPatch = ["diff", "patch"].contains(language.lowercased())
                 var hunk = PatchHunk(), code: [String] = []
                 index += 1

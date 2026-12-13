@@ -35,3 +35,28 @@
 - 错开模拟器，以 3 个并发位置和 1 个重任务上限完整重跑。未改变产品 100 毫秒限制、断言或测试范围。23 个代码、测试及生成文件以 fingerprint9.txt 和 fingerprint9r.txt 核对，按 plan9r.log 执行 `npm test -- --files`，再执行 `npm test -- --base 4ce01ce6`。快速档 run-fvyIXg（376/645 个文件，3,309 项 JS 通过，0 项跳过，43 组 Swift 通过），集成档 run-EISLE3（645/645 个文件，5,442 项 JS 通过，0 项跳过，43 组 Swift 通过）。两档零失败，集成档的 Android 与设置浏览器检查通过。
 
 不同档位用例有重叠，统计分列。未调用真实付费模型，未覆盖已安装设备。此次提交后按用户要求执行一次 Git PP，推送结果以该次评审与远端回读为准。
+
+## f7f0c484 后续复核
+
+用户要求修好后再做的 Git PP 评为 D，推送拦截，远端 master 为 4ce01ce6。见 pre-review-f7f0c484.txt、remote-f7f0c484.txt。用户已确认变更图片参数或团队方案先提示重复费用、明确重新执行，后台上下文无法核实时仅留独立草稿。追加范围见 scope10.log 和 scope10b.log。
+
+- imageControls.js 的选项面板 → controller.js 的 handleSendMessage → turnDelivery.js 的匹配 → requestContract.js 的请求指纹。开合无副作用，实际更改不得绕过确认，取消保留文本和所有参数。确认操作沿用本地反馈对话框，未增加付费权限。
+- getDesktopBootstrap 的目标会话 → conversationSelection.js 的上下文摘要 → controller.js 的回执及延后发送 → sendChatMessage.js 先验证再写入。核对项目角色、模型、模式、对话及项目知识，检查后台完成时只使用目标状态、不导航。服务端只收摘要，不传凭据。补充发送时立即清空可见输入，保留后续输入。
+- readReplyFence → viewMessage.js 的原文复制、Swift 的 ReplyDocument 及 RunProgress。检查 MIME 信息串、多文件 Git 区段和 CRLF。先复现再定向验收和两档回归。本轮授权的 Git PP 已执行，追加修正不自动推送或覆盖。
+
+### 追加八项修复与验收结果
+
+1. 打开或收起图片选项不创建计费参数。恢复原请求时保持编号、请求体和团队方案。更改图片参数或团队方案后，出示重复计费风险，焦点先落在取消，确认后才发送新请求。清除失效蒙版时释放原始数据，仅保留必要的核对标记。
+2. 客户端按目标项目解析 Agent 覆盖。getDesktopBootstrap → conversationSelection.continuationKey → executeChatTurn 在读取和原子写入前各一次对照，拒绝不一致的续发。摘要只包含不可直接还原的校验值，不含密钥。
+3. 完成快照即使来自后台，也要先核对发送目标。它不替换用户正在查看的会话。快照不全、目标缺失或校验失败都将未用补充转入独立草稿。
+4. 当前实际模式、项目知识和会话选材进入校验。自动提交与原样重试携带相同的校验值。若需要改为新请求则由用户确认。
+5. 发送补充时先同步清空可见输入和内部草稿，等待网络期间新输入不被覆盖。
+6. 围栏识别和语言解析分开，支持 MIME 类型及附加描述，普通示例后面的警告和补丁独立保留。
+7. 消息的代码复制数据在安全转义后保留回车字符。DOM 读回测试覆盖存量分块和纯正文两条路径，核对 CRLF 和最后一个空格。
+8. Swift 遇到多个 Git 文件区段时保持独立，另一个区段即使只有改名、文件模式或二进制变化也不错误归属。
+
+修前 red10.log 有 12 项失败，red-swift10.log 复现多区段误归属。修后 `node --test desktop-ui/features/chat/controller.test.js src/domain/artifact/results.test.js src/http/mobileSyncScenes.test.js src/state/conversation.preview.test.js src/services/chat/supplementPersistence.test.js desktop-ui/imageControls.test.js desktop-ui/replyDocument.test.js src/services/chat/imageNaturalIntent.test.js` 的 fast10b.log 共 177 项通过。swift10.log 的 RunProgressTests 和 ConversationFoundationTests 均通过。临时 Chrome 800×500 首次探针尝试点被弹层覆盖的底层按钮超时，改用现有 Esc 关闭路径。browser10d.log 记录正式面板开合前后请求体相同，修改数量、取消不提交、保留参数、确认发送新请求。图见 editor10d/review-charge.png。notes10.log 验证延迟回执、待核对草稿与命令文字重试。
+
+首轮快速档 run-0KnM40 有 1 项默认表单兼容断言失败。已保留默认自动意图的读取行为，在生成请求和挂起草稿时单独过滤仅打开过的面板，原测试不变。增加默认表单、提交和恢复的对照测试，再次实测浏览器并重跑两档。
+
+按 fingerprint10b.txt 核对 29 个代码、测试与生成文件。范围见 plan10b.log，先用显式文件列表执行快速档，再用 `npm test -- --base 4ce01ce6` 集成。快速档 run-yYw55c（439/645 个文件，3,682 项 JS 通过，0 项跳过，43 组 Swift 通过），集成档 run-gVttIL（645/645 个文件，5,456 项 JS 通过，0 项跳过，43 组 Swift 通过）。两档零失败，集成档的 Android 与设置浏览器检查通过。 本轮仅新增 Swift 测试与集成验证，未将上轮模拟器检查当成本轮真机结果。未调用真实付费模型，未自行再次 Git PP 或安装。

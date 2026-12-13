@@ -5149,9 +5149,13 @@ function tableCells(line) {
 // Fences are lines, not substrings. Keep raw source lines for persistence
 // and let each reader choose its own projection of the body.
 function readReplyFence(lines, start) {
-  const opener = /^(`{3,}|~{3,})[ \t]*([\w.+#-]*)$/.exec(lines[start].trim());
+  const opener = /^(`{3,}|~{3,})(.*)$/.exec(lines[start].trim());
   if (!opener) return null;
-  const [, marker, language] = opener;
+  const [, marker, info] = opener;
+  if (marker[0] === '`' && info.includes('`')) return null;
+  // An info string can be a MIME type or include attributes after the
+  // language. It must never decide whether this is a fenced block.
+  const language = info.trim().split(/\s+/, 1)[0];
   const patch = /^(diff|patch)$/i.test(language);
   let old = 0, next = 0;
   for (let end = start + 1; end < lines.length; end++) {

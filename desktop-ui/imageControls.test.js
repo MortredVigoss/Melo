@@ -144,3 +144,16 @@ test('retained mask budget protects drafts and releases deleted owners', () => {
   assert.equal(consumeImageTask('a'),null);
   resetImageDrafts();
 });
+
+test('an untouched auto form can be inspected but does not enter requests or parked drafts',async()=>{
+  const {resetImageDrafts,peekImageTask}=await import('./imageControls.js');
+  resetImageDrafts();
+  const toggle=()=>handleImageAction('image-task-toggle',{config:{},attachments:[],render(){}});
+  await toggle();assert.equal(peekImageTask(),null);
+  assert.equal(consumeImageTask().action,'auto');
+  await toggle();assert.equal(imageTaskForSend(null,null),null);
+  await toggle();assert.equal(consumeImageTask(null,{configuredOnly:true}),null);
+  await toggle();handleImageInput({dataset:{imageTask:'count'},value:'4'},{});
+  assert.equal(peekImageTask().count,4);
+  assert.equal(imageTaskForSend(null,null).count,4);
+});

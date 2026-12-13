@@ -89,3 +89,16 @@ test('gate9: code-like context and a real longer closer are recognized independe
   assert.deepEqual(normalizeAssistantReplyForConversation(raw).blocks.map(b=>b.text),[body,'check']);
   assert.deepEqual(parseReplyDocument(raw).map(b=>b.text),[body.slice(0,-1),'check']);
 });
+
+test('guard: MIME and annotated code fences cannot swallow the next patch',async()=>{
+  const {parseReplyDocument}=await import('../shared/replyDocument.js');
+  const {extractArtifacts}=await import('../domain/artifact/artifactService.js');
+  const patch='--- x\n+++ x\n@@ -1 +1 @@\n-a\n+b\n';
+  for(const info of ['text/plain', 'application/json', 'javascript title=sample']) {
+    const raw='```'+info+'\nexample\n```\nwarning\n~~~diff\n'+patch+'~~~';
+    const {content,blocks}=normalizeAssistantReplyForConversation(raw);
+    assert.deepEqual(blocks.map(b=>b.text),['example','warning',patch]);
+    assert.deepEqual(parseReplyDocument(raw).map(b=>b.type),['code','paragraph','code']);
+    assert.deepEqual(extractArtifacts(content,{id:'one'}).map(a=>a.content),['example',patch]);
+  }
+});

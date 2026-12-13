@@ -127,3 +127,25 @@ test('delivery: automatic continuation persists to A without navigating away fro
   assert.equal((await sendChatMessage(options)).replayed,true);
   assert.throws(()=>validateChatRequest({...options,preserveSelection:'true'}),/boolean/);
 });
+
+test('guard: server rejects a stale continuation before user-message or model dispatch',async()=>{
+  const {getDesktopBootstrap}=await import('../desktop/bootstrap.js');
+  const {updateStateAtomically}=await import('../../state/stateStore.js');
+  const {validateChatRequest}=await import('./requestContract.js');
+  const chatId='sup-chat-1';
+  const old=(await getDesktopBootstrap()).chats.find(c=>c.id===chatId);
+  assert.match(old.continuationKey,/^[a-f0-9]{64}$/);
+  const options={chatId,mode:old.mode,content:'held instruction',requestId:'follow-stale',
+    preserveSelection:true,continuationKey:old.continuationKey,skipBootstrap:true};
+  assert.throws(()=>validateChatRequest({...options,continuationKey:'bogus'}),/continuationKey/);
+  await updateStateAtomically(state=>{state.agentProfiles.main.model='changed-project-target';},{home:TEST_HOME});
+  const current=(await getDesktopBootstrap()).chats.find(c=>c.id===chatId);
+  assert.notEqual(current.continuationKey,old.continuationKey);
+  let events=0;
+  await assert.rejects(sendChatMessage({...options,onDelta:()=>events++}),{code:'CONTINUATION_CHANGED'});
+  const updated=await loadState({home:TEST_HOME});
+  assert.equal(events,0);
+  assert.equal(updated.chats.find(c=>c.id===chatId).messages.some(m=>m.content==='held instruction'),false);
+  const sent=await sendChatMessage({...options,requestId:'follow-live',continuationKey:current.continuationKey});
+  assert.ok(sent.assistantMessage.id);
+});

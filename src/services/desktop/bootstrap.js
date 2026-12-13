@@ -42,6 +42,7 @@ import {
 } from '../../config.js';
 import { loadState } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';
+import { continuationKey } from '../chat/conversationSelection.js';
 import { sortChats, summarizeChat } from '../../state/conversation.js';
 import { findProjectById } from '../../state/stateLookups.js';
 import { buildWorkspaceSnapshot } from '../workspace/workspaceSnapshot.js';
@@ -240,6 +241,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
   ]);
   const state = ensureSelectedEntities(rawState);
   const chats = sortChats(state.chats);
+  const continuationModels = new Map();
   const selectedChat = chats.find(chat => chat.id === state.settings.selectedChatId) || null;
   const selectedProject = findProjectById(state, state.settings.selectedProjectId);
   const activeProject = selectedProject?.deletedAt ? null : selectedProject;
@@ -359,7 +361,10 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
       },
     },
     recents: chats.slice(0, MAX_RECENT_CHATS).map(summarizeChat),
-    chats: chats.map(summarizeChat),
+    chats: chats.map(chat => ({
+      ...summarizeChat(chat), contextArtifactIds:chat.contextArtifactIds || [],
+      continuationKey:continuationKey(state, chat, config, ctx.env, continuationModels),
+    })),
     activeChat: selectedChat,
     syncPendingPersonas: pendingPersonaRecords(state),
     agentPersonaRecoveries: state.agentPersonaRecoveries || [],

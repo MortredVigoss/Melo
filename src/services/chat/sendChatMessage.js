@@ -5,7 +5,7 @@ import { connectionForModel } from '../../../shared/agent/modelCapabilities.js';
 import { completionResult } from '../../../shared/agent/completion.js';
 import { usedSupplements } from './supplements.js';
 import { hasPerformanceTrace, withPerformanceTrace } from '../../runtime/performanceTrace.js';
-import { conversationConfig, selectedMaterials, turnModel } from './conversationSelection.js';
+import { conversationConfig, selectedMaterials, turnModel, continuationKey } from './conversationSelection.js';
 import { visionConnection } from '../../images/imageSettings.js';
 import { createExecutionRecorder } from './executionScenes.js';
 import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
@@ -207,6 +207,7 @@ async function executeChatTurn({
   agentId = null,
   background = false,
   preserveSelection = false,
+  continuationKey: expectedTarget = null,
   skipBootstrap = false,
   channelContext = null,
   providerProfile = 'default',
@@ -219,6 +220,17 @@ async function executeChatTurn({
   if (!chat) {
     throw new Error('Chat not found.');
   }
+  // A continuation may have waited behind a different turn. Check both
+  // the execution snapshot and the state we are about to persist into.
+  function verifyTarget(snapshot, target) {
+    if (!expectedTarget) return;
+    const effectiveMode = snapshot.settings.selectedChatId === target.id
+      ? snapshot.settings.activeMode || target.mode : target.mode;
+    if (mode !== effectiveMode || continuationKey(snapshot, target, defaultConfig, context.env) !== expectedTarget) {
+      throw Object.assign(new Error('Conversation context changed.'), {code:'CONTINUATION_CHANGED', statusCode:409});
+    }
+  }
+  verifyTarget(state, chat);
   const config = conversationConfig(defaultConfig, chat.modelSelection);
   if (!channelContext?.channelId) selectedMaterials(state, chat);
   executionRecorder?.setSearchContext?.(chat.messages);
@@ -344,6 +356,7 @@ async function executeChatTurn({
     const latestState = ensureSelectedEntities(s);
     const latestChat = latestState.chats.find(entry => entry.id === chat.id);
     if (!latestChat) throw new Error('Chat not found before persisting user message.');
+    verifyTarget(latestState, latestChat);
     signal?.throwIfAborted();
     {
       latestChat.messages.push(userMessage);

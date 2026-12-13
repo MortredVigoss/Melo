@@ -83,6 +83,13 @@ struct ReplyPatch: Identifiable {
                 headers.insert(i+1)
             }
         }
+        // A mode-only change, rename or binary section has no ---/+++ pair.
+        // Such a multi-file patch cannot be attributed to one file receipt.
+        let sections = lines.indices.filter { lines[$0].hasPrefix("diff --git ") }
+        guard sections.count <= 1,
+              !lines.contains(where: { $0.hasPrefix("diff --cc ") || $0.hasPrefix("diff --combined ") }),
+              sections.first.map({ $0 < (headers.min() ?? 0) }) ?? true
+        else { return Presentation(lines: lines, headers: headers, path: nil) }
         var path: String?
         if headers.count == 2, let index = headers.max() {
             var value = lines[index].dropFirst(4).prefix(while: { $0 != "\t" })
