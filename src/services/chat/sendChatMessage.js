@@ -105,6 +105,20 @@ function isAbortError(error) {
   );
 }
 
+// Capture used entries in the turn before the atomic write queue resolves
+// symlinks in its home. The request must keep its original home and ID.
+function appendUsedSupplements(chat, userMessage, assistantMessage, used) {
+  // Written in the same transaction as the terminal reply and run ledger.
+  // Even [] distinguishes a committed reply from an in-progress image.
+  assistantMessage.metadata.usedSupplementIds = used.map(entry => entry.id);
+  const question = used.length ? chat.messages.find(message => message.id === userMessage.id) : null;
+  if (!question) return userMessage;
+  question.content += '\n\n补充：' + used.map(entry => entry.text).join('\n');
+  // The next prompt and the UI prefer blocks to content.
+  question.blocks = normalizeMessageBlocks([], question.content);
+  return question;
+}
+
 export function sendChatMessage(options) {
   validateChatRequest(options);
   const context = options.context || createRequestContext({
@@ -419,7 +433,8 @@ async function executeChatTurn({
     // writes (other chats, poller, UI edits) can't undo the append. We
     // re-find the chat inside the mutator to avoid writing based on a
     // snapshot that's already stale by the time the queue gets to us.
-    let latestChat = null;
+    const used = usedSupplements(chat.id);
+    let latestChat = null, savedQuestion;
     await updateStateAtomically(s => {
       const latestState = ensureSelectedEntities(s);
       latestChat = latestState.chats.find(entry => entry.id === chat.id);
@@ -429,6 +444,7 @@ async function executeChatTurn({
       signal?.throwIfAborted();
       if (traceMessage) latestChat.messages.push(traceMessage);
       latestChat.messages.push(assistantMessage);
+      savedQuestion = appendUsedSupplements(latestChat, userMessage, assistantMessage, used);
       completeChatRun(latestState, context, assistantMessage);
       latestChat.updatedAt = nowIso();
       refreshChatMemorySummary(latestChat);
@@ -449,7 +465,7 @@ async function executeChatTurn({
     // Index new messages (fire and forget)
     try {
       tagChatScope(latestChat.id, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
-      indexMessage(latestChat.id, latestChat.title, userMessage, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
+      indexMessage(latestChat.id, latestChat.title, savedQuestion, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
       indexMessage(latestChat.id, latestChat.title, assistantMessage, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
     } catch {}
 
@@ -515,6 +531,7 @@ async function executeChatTurn({
   // writes or artifact pushes). `latestChat` captures the in-queue chat
   // reference so the post-save indexing below sees the same record we
   // just wrote.
+  const used = usedSupplements(chat.id);
   let latestChat = null;
   await updateStateAtomically(s => {
     const latestState = ensureSelectedEntities(s);
@@ -531,16 +548,7 @@ async function executeChatTurn({
     const replyIndex = latestChat.messages.findIndex(m => m.id === assistantMessage.id);
     if (replyIndex >= 0) latestChat.messages[replyIndex] = assistantMessage;
     else latestChat.messages.push(assistantMessage);
-    // Supplements used during the turn become part of the question in the transcript.
-    const used = usedSupplements(chat.id);
-    const question = used.length ? latestChat.messages.find(m => m.id === userMessage.id) : null;
-    if (question) {
-      question.content = `${question.content}\n\n补充：${used.map(entry => entry.text).join('\n')}`;
-      // Blocks are what the UI and the next turn's model history read
-      // (messageVisibleText prefers them); rebuild them from the amended
-      // content or the supplement is invisible from the next turn on (audit L1).
-      question.blocks = normalizeMessageBlocks([], question.content);
-    }
+    appendUsedSupplements(latestChat, userMessage, assistantMessage, used);
     completeChatRun(latestState, context, assistantMessage);
     latestChat.updatedAt = nowIso();
     refreshChatMemorySummary(latestChat);

@@ -22,6 +22,7 @@ export function editorFor(owner) {
 export function selectEditor(owner = currentOwner()) {
   const old = chatState.draftOwner;
   if (old !== owner) {
+    chatState.editorEpoch++;
     if (occupied(chatState, old) || chatState.recoveredDrafts.length) chatState.drafts.set(old, snapshot(chatState));
     const next = chatState.drafts.get(owner) || blank();
     chatState.drafts.delete(owner);
@@ -47,7 +48,11 @@ export function forgetChatDraft(owner) {
   chatState.draftLifetimes.delete(owner);
   chatState.drafts.delete(owner);
   forgetImageDraft(owner);
-  if (chatState.draftOwner === owner) Object.assign(chatState, blank());
+  if (chatState.draftOwner === owner) {
+    chatState.editorEpoch++;
+    Object.assign(chatState, blank());
+  }
+  chatState.imageRetries.delete(owner);
   if (owner) {
     chatState.followUps = chatState.followUps.filter(item => item.chatId !== owner);
     if (owner === chatState.streamingChatId && chatState.activeTurn) chatState.activeTurn.discarded = true;
@@ -81,7 +86,20 @@ export function recoverDraft() {
     const { composer, composerAttachments, composerRetry } = chatState;
     chatState.recoveredDrafts.push({composer, composerAttachments, composerRetry, imageTask:consumeImageTask(owner)});
   }
+  chatState.editorEpoch++;
   restore(chatState, owner, item);
   chatState.composerHistoryIndex = -1;
   chatState.composerHistoryDraft = '';
+}
+
+// A single budget covers every stored mask, including those no longer in
+// imageControls' active or parked options while their requests are pending.
+export function* heldImageTasks() {
+  yield chatState.activeTurn?.reservedImage;
+  for (const entry of [chatState, ...chatState.drafts.values()]) {
+    for (const draft of entry.recoveredDrafts) yield draft.imageTask;
+  }
+  for (const retries of chatState.imageRetries.values()) {
+    for (const retry of retries.values()) yield retry.imageTask;
+  }
 }

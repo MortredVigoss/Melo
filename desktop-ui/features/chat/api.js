@@ -25,7 +25,7 @@ export function createChatApi(api) {
     voiceCallSpeech: (body, signal) => api('/api/voice-call/speech', { method: 'POST', body, signal }),
     stopCommand: (chatId, handle) => api('/api/chat/command/stop', { method: 'POST', body: { chatId, handle } }),
     // A supplement for the running reply; the caller reads response.ok.
-    postSupplement: (chatId, content) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, body: JSON.stringify({ chatId, content }) }),
+    postSupplement: (chatId, content, requestId, supplementId) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ chatId, content, requestId, supplementId }) }),
   };
 }
 
@@ -143,17 +143,15 @@ async function streamApi(path, options = {}) {
           if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
           const turn = payload.turnRequestId || payload.requestId;
           if (turn && options.body?.requestId && turn !== options.body.requestId) continue;
-        }
-        if (typeof options.onEvent === 'function') {
-          options.onEvent(message);
-        }
-
-        if (message.event === 'done') {
-          // A valid terminal event commits delivery. A later socket error
-          // must never bring back an already billed request.
+          // Delivery precedes painting. Even a rejected async view callback
+          // cannot undo a committed turn or cause another paid request.
           delivered = true;
-          return message.payload;
-        } else if (message.event === 'error') {
+          try { Promise.resolve(options.onEvent?.(message)).catch(() => {}); }
+          catch { /* caller still applies the committed bootstrap */ }
+          return payload;
+        }
+        options.onEvent?.(message);
+        if (message.event === 'error') {
           throw chatStreamError(message.payload, t);
         } else if (message.event === 'aborted') {
           throw new DOMException('The request was stopped.', 'AbortError');

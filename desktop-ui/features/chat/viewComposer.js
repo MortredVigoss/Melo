@@ -17,7 +17,7 @@ import { renderTeamPanel } from '../../teamPanel.js';
 import { voiceInputSupported, voiceInputActive, voiceInputLabel, renderVoiceInput } from '../../voiceInput.js';
 import { voiceCallActive, voiceCallSupported, renderVoiceCallToggle, renderVoiceCall } from '../../voiceCall.js';
 import { turnLabel } from './turnPresentation.js';
-import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
+import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, truncate, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
 import { chatState } from './state.js';
 import { selectEditor } from './drafts.js';
 import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './controller.js';
@@ -231,7 +231,12 @@ function renderComposerCard({ inline = false } = {}) {
     <div class="composer-shell">
       ${renderExecutionPanel()}
       ${chatState.recoveredDrafts.length ? ui`<button class="small-button" type="button" data-action="recover-chat-draft" ${chatState.sending ? 'disabled' : ''}>${t('切换未发送的草稿')}</button>` : ''}
-      ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send">已核对，作为新请求重新执行</button></div>` : ''}
+      ${[...(chatState.imageRetries.get(composerChat?.id)?.values() || [])].map(item=>ui`<div class="inline-actions run-steps-note" role="status">
+        <span title="${escapeHtml(item.content)}">${t('补图未确认')} · ${escapeHtml(truncate(item.content, 14))}</span>
+        <button type="button" class="small-button" data-action="restart-interrupted-send" data-retry-mode="resume" data-image-request="${escapeHtml(item.requestId)}" ${chatState.sending?'disabled':''}>${t('按原请求重试')}</button>
+        <button type="button" class="small-button" data-action="restart-interrupted-send" data-retry-mode="new" data-image-request="${escapeHtml(item.requestId)}" ${chatState.sending?'disabled':''}>${t('重新执行（可能再次计费）')}</button>
+      </div>`).join('')}
+      ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send" data-request="${escapeHtml(chatState.composerRetry.requestId)}">已核对，作为新请求重新执行</button></div>` : ''}
       ${
         !conversationConnectionReady(data.settings.config, composerChat ? composerChat.modelSelection : newChatSelection().model)
           ? ui`
@@ -252,7 +257,7 @@ function renderComposerCard({ inline = false } = {}) {
 
       <div class="composer-card ${inline ? 'is-thread' : ''}">
         <form hidden id="image-task-settings"><button type="submit" disabled></button></form>
-        <form data-form="composer" class="composer-form">
+        <form data-form="composer" data-editor-epoch="${chatState.editorEpoch}" class="composer-form">
           <div class="composer-core">
             ${footerMarkup}
             <div class="composer-actions">

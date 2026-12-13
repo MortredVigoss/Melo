@@ -45,11 +45,12 @@ test('a used supplement lands in the stored question content, its blocks, the vi
   // next model call. Simulate that: the supplement is already "used" when
   // the reply is persisted.
   beginSupplements('sup-chat-1');
-  addSupplement('sup-chat-1', '改成五言绝句');
+  const supplemental = addSupplement('sup-chat-1', '改成五言绝句');
   takeSupplements('sup-chat-1');
   try {
     const result = await sendChatMessage({ chatId: 'sup-chat-1', content: '写一首关于秋天的诗', mode: 'chat', skipBootstrap: true });
     assert.ok(result.assistantMessage);
+    assert.deepEqual(result.assistantMessage.metadata.usedSupplementIds, [supplemental.id]);
   } finally {
     endSupplements('sup-chat-1');
   }
@@ -69,3 +70,39 @@ test('a used supplement lands in the stored question content, its blocks, the vi
   const hits = searchHistory('五言绝句', { audience: 'desktop' });
   assert.ok(hits.some(hit => hit.messageId === question.id), 'the supplement is searchable');
 });
+
+for (const failed of [false, true]) {
+  test(`a home alias keeps the consumed supplement on a saved ${failed ? 'failure' : 'reply'}`, async t => {
+    const { mkdtemp, symlink, rm } = await import('node:fs/promises');
+    const { createRequestContext } = await import('../../runtime/requestContext.js');
+    const { runWithRequestContext } = await import('../../runtime/requestScope.js');
+    const dir = await mkdtemp(join(tmpdir(), 'melo-supplement-alias-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const home = join(dir, 'home');
+    await symlink(TEST_HOME, home, 'junction');
+    const chatId = 'sup-chat-1', requestId = 'alias-' + (failed ? 'failure' : 'reply');
+    const context = createRequestContext({ home, chatId, requestId });
+    const run = beginSupplements(chatId, context);
+    t.after(() => endSupplements(chatId, run));
+    runWithRequestContext(context, () => {
+      const entry = addSupplement(chatId, '仅追加一次', { requestId, supplementId: 'alias-note' });
+      assert.equal(entry.id, 'alias-note');
+      assert.deepEqual(takeSupplements(chatId), [entry]);
+    });
+    const options = { chatId, requestId, context, content: requestId, skipBootstrap: true };
+    if (failed) options.onDelta = async () => { throw Object.assign(new Error('fixture failure'), { code: 'PROVIDER_ERROR' }); };
+    const result = await sendChatMessage(options);
+    assert.ok(result.assistantMessage.id);
+    assert.equal(Boolean(result.assistantMessage.metadata?.executionError), failed);
+    let extraExecutions = 0;
+    const replay = await sendChatMessage({ ...options, onDelta: () => { extraExecutions++; } });
+    assert.equal(replay.replayed, true);
+    assert.equal(extraExecutions, 0);
+    assert.deepEqual(replay.assistantMessage.metadata.usedSupplementIds, ['alias-note']);
+    const state = await loadState({ home: TEST_HOME });
+    const questions = state.chats.find(chat => chat.id === chatId).messages.filter(m => m.role === 'user' && m.content.startsWith(requestId));
+    assert.equal(questions.length, 1);
+    assert.equal(questions[0].content, requestId + '\n\n补充：仅追加一次');
+    assert.equal(messageVisibleText(questions[0]), questions[0].content);
+  });
+}

@@ -31,6 +31,8 @@ function createChatState() {
     composerRetry: null,
     // Per-chat drafts and a separate, temporary new-chat editor.
     draftOwner: null,
+    editorEpoch: 0,
+    imageRetries: new Map(),
     draftLifetimes: new Map(),
     drafts: new Map(),
     recoveredDrafts: [],

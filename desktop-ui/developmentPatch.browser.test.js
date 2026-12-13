@@ -117,9 +117,9 @@ test('development confirmation and expanded patch belong to the same job and rev
   await approve.click({timeout: 2500});
   await page.getByText('Review version changed', { exact:true }).waitFor({timeout:2500});
   assert.ok(await approve.isDisabled(), 'a rejected confirmation cannot reuse the old preview');
-  assert.deepEqual(await page.evaluate(() => window.approvals), [{id: 'second', headSha: 'second4'}]);
+  assert.deepEqual(await page.evaluate(() => window.approvals), [{id: 'second', headSha: 'second4', revision: 4}]);
   await page.evaluate(() => { window.rejectApproval = false; window.approvals = []; });
   await check('second4');
   await approve.evaluate(button => { button.click(); button.click(); });
-  assert.deepEqual(await page.evaluate(() => window.approvals), [{id: 'second', headSha: 'second4'}]);
+  assert.deepEqual(await page.evaluate(() => window.approvals), [{id: 'second', headSha: 'second4', revision: 4}]);
 });

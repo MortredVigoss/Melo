@@ -272,7 +272,8 @@ export async function handleDevelopment(action, trigger, context) {
       state.detail = await context.api(`/api/development/job?id=${job.id}`);
     } else if (operation !== 'refresh') {
       if (!['start', 'stop', 'recover', 'approve', 'export', 'compare'].includes(operation)) throw new Error('Unknown development action');
-      const result = await context.api(`/api/development/${operation}`, { method: 'POST', body: { id, headSha: trigger.dataset.head } });
+      const result = await context.api(`/api/development/${operation}`, { method: 'POST', body: { id, headSha: trigger.dataset.head,
+        ...(operation === 'approve' ? {revision: state.detail.job.revision} : {}) } });
       state.bundle = operation === 'export' ? result : null;
       if (operation === 'export' && globalThis.window) {
         const text = JSON.stringify(result, null, 2), name = `${id}-candidate.json`;

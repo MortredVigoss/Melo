@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 693,
-      "edges": 2305,
+      "modules": 694,
+      "edges": 2307,
       "roots": [
         "src",
         "desktop-ui",
@@ -741,7 +741,7 @@
         "ios/Tests/SharedAgentCoreTests.swift"
       ],
       "modules": {
-        "desktop-ui": 30,
+        "desktop-ui": 31,
         "shared": 49,
         "src": 66
       },
@@ -1162,7 +1162,7 @@
         "knowledge": 5,
         "media": 26,
         "memory": 28,
-        "platform": 72,
+        "platform": 73,
         "projects": 10,
         "settings": 11,
         "sync": 2,
@@ -1219,6 +1219,7 @@
         "desktop-ui/features/chat/streamingText.js",
         "desktop-ui/features/chat/threadWindow.js",
         "desktop-ui/features/chat/transferCopy.js",
+        "desktop-ui/features/chat/turnDelivery.js",
         "desktop-ui/features/chat/turnPresentation.js",
         "desktop-ui/features/chat/viewComposer.js",
         "desktop-ui/features/chat/viewMessage.js",
@@ -4578,7 +4579,7 @@
         "agents": 53,
         "approvals": 34,
         "channels": 22,
-        "chat": 72,
+        "chat": 73,
         "desktop-shell": 18,
         "development": 9,
         "knowledge": 2,

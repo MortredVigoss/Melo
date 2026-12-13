@@ -50,7 +50,9 @@ export async function handleChatRoutes(request, response, url) {
     // A supplement for the turn currently running in this chat (409 when none is).
     if (url.pathname === '/api/chat/supplement' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const entry = addSupplement(String(body?.chatId || ''), body?.content);
+      const entry = addSupplement(String(body?.chatId || ''), body?.content, {
+        requestId: body?.requestId, supplementId: body?.supplementId,
+      });
       sendJson(response, entry ? 200 : 409, entry ? { id: entry.id } : { error: serverText('noActiveReply') });
       return;
     }
@@ -69,7 +71,7 @@ export async function handleChatRoutes(request, response, url) {
         }
       });
 
-      const supplementRun = beginSupplements(body.chatId);
+      const supplementRun = beginSupplements(body.chatId, context);
       startSse(response);
       writeSseEvent(response, 'started', {
         ...requestIdentity(context),
@@ -92,7 +94,13 @@ export async function handleChatRoutes(request, response, url) {
           },
         });
 
-        writeSseEvent(response, 'done', { ...requestIdentity(context), ...payload, unusedSupplements: endSupplements(body.chatId, supplementRun).map(entry => entry.text) });
+        const unused = endSupplements(body.chatId, supplementRun);
+        writeSseEvent(response, 'done', {
+          ...requestIdentity(context), ...payload,
+          unusedSupplements: unused.map(entry => entry.text),
+          unusedSupplementIds: unused.map(entry => entry.id),
+          usedSupplementIds: payload.assistantMessage?.metadata?.usedSupplementIds ?? supplementRun.used.map(entry => entry.id),
+        });
         response.end();
       } catch (error) {
         if (abortController.signal.aborted) {

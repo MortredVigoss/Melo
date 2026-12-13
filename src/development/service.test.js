@@ -95,8 +95,14 @@ test('test modifications require desktop confirmation tied to the exact candidat
   const f = await fixture(t, { implement: async ({ job }) => { await writeFile(join(job.workspace, 'app.cjs'), 'module.exports = 2;\n'); await writeFile(join(job.workspace, 'app.test.cjs'), '// additional regression'); return { ok: true }; } });
   const result = await f.start(); assert.equal(result.status, 'awaiting_review');
   await assert.rejects(f.service.exportCandidate(f.job.id), /not awaiting merge/);
-  await assert.rejects(f.service.approve(f.job.id, 'wrong-version'), /version changed/);
-  assert.equal((await f.service.approve(f.job.id, result.headSha)).status, 'awaiting_merge');
+  await assert.rejects(f.service.approve(f.job.id, 'wrong-version',result.revision), /version changed/);
+  for (const version of [undefined, result.revision - 1, String(result.revision)]) {
+    await assert.rejects(f.service.approve(f.job.id, result.headSha, version), /version changed/);
+    assert.equal((await f.service.details(f.job.id)).job.status, 'awaiting_review');
+  }
+  const approved = await f.service.approve(f.job.id, result.headSha, result.revision);
+  assert.equal(approved.status, 'awaiting_merge');
+  assert.equal(approved.manualReview.revision,result.revision);
   assert.equal((await f.service.exportCandidate(f.job.id)).manualReview.headSha, result.headSha);
 });
 test('missing authority blocks model, commands and changes before execution', async t => {
@@ -206,7 +212,7 @@ test('a second generation and its control develop from the same candidate using 
       return { ok: true };
     } });
   const first = await f.start(); assert.equal(first.status, 'awaiting_review');
-  const approved = await f.service.approve(first.id, first.headSha);
+  const approved = await f.service.approve(first.id, first.headSha, first.revision);
   await f.service.compare(approved.id, { authorize: async () => {} });
   await f.service.waitComparison(approved.id);
   const final = await f.service.read(approved.id);

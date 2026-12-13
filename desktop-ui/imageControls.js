@@ -24,7 +24,9 @@ export function forgetImageDraft(owner) {
   pendingImages.delete(owner);
   if (owner === draftOwner) clearImageTask();
 }
-export function resetImageDrafts() {
+let heldImages = () => [];
+export function resetImageDrafts(held = () => []) {
+  heldImages = held;
   pendingImages.clear();
   clearImageTask();
   draftOwner = null;
@@ -33,7 +35,7 @@ export function resetImageDrafts() {
 // existing mask (that could turn a local edit into a whole-image edit).
 export function maskFits(value, replacing = draft) {
   let size = value.length;
-  for (const item of [draft, ...pendingImages.values()]) {
+  for (const item of new Set([draft, ...pendingImages.values(), ...heldImages()])) {
     if (item && item !== replacing) size += item.mask?.length || 0;
   }
   return size <= 32 * 1024 * 1024;

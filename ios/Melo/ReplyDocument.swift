@@ -57,7 +57,10 @@ enum ReplyDocument {
         return line.contains("|") && parts.count >= 2 && parts.allSatisfy { matches($0, "^:?-{3,}:?$") }
     }
     static func parse(_ value: String) -> [ReplyBlock] {
-        let lines = value.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        // Retain the original line endings for patch copy. Normal Markdown
+        // still uses normalized lines and excludes the fence separator.
+        let source = value.utf8.split(separator: 10, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+        let lines = source.map { $0.hasSuffix("\r") ? String($0.dropLast()) : $0 }
         var blocks: [ReplyBlock] = [], paragraph: [String] = [], index = 0
         func flush() { if !paragraph.isEmpty { blocks.append(.init(kind: .paragraph, text: paragraph.joined(separator: "\n"))); paragraph = [] } }
         while index < lines.count {
@@ -66,7 +69,15 @@ enum ReplyDocument {
             if trim.hasPrefix("```") || trim.hasPrefix("~~~") {
                 flush(); let marker = String(trim.prefix { $0 == trim.first }), language = String(trim.dropFirst(marker.count)); index += 1; var code: [String] = []
                 while index < lines.count, !lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(marker) { code.append(lines[index]); index += 1 }
-                blocks.append(.init(kind: .code, text: code.joined(separator: "\n"), language: language)); if index < lines.count { index += 1 }; continue
+                let isPatch = ["diff", "patch"].contains(language.trimmingCharacters(in: .whitespaces).lowercased())
+                var text = code.joined(separator: "\n")
+                if isPatch && !code.isEmpty {
+                    text = source[(index - code.count)..<index].joined(separator: "\n")
+                    if index < lines.count { text += "\n" }
+                }
+                blocks.append(.init(kind: .code, text: text, language: language))
+                if index < lines.count { index += 1 }
+                continue
             }
             if index + 1 < lines.count, line.contains("|"), tableRule(lines[index + 1]) {
                 flush(); var rows = [cells(line)]; index += 2
