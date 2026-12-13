@@ -4,6 +4,7 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["本轮无法再容纳这段补充，已保留全文。请拆分或另发。","This addition exceeds the space left in this turn. Your full draft is saved. Split it or send it separately.","この追記は今回の上限を超えます。全文を保持しました。分割するか、別のメッセージで送信してください。","이번 대화에 추가할 수 있는 분량을 초과했습니다. 전체 초안을 보관했습니다. 나누거나 따로 보내세요.","Esta ampliación supera el espacio disponible en este turno. Se ha guardado el borrador completo. Divídelo o envíalo por separado."],
 ["补充内容超过 {limit} 字，已保留全文。请缩短后再发送。","Your addition exceeds {limit} characters. The full draft is saved. Shorten it before sending.","追記が {limit} 文字を超えています。全文を保持しました。短くしてから送信してください。","추가 내용이 {limit}자를 초과했습니다. 전체 초안을 보관했습니다. 줄인 후 보내세요.","La ampliación supera los {limit} caracteres. Se conserva el borrador completo. Acórtalo antes de enviarlo."],
 ["补丁原文","Raw patch","パッチの原文","패치 원문","Parche original"],
 ["已复制补丁","Patch copied","パッチをコピーしました","패치 복사 완료","Parche copiado"],

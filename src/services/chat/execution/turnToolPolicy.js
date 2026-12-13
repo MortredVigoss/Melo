@@ -32,7 +32,7 @@ function present(sections, profile, policy, tools, session, guidance, routing) {
 
 // Prepared inputs belong to the graph and may be replayed. Mutable state here
 // belongs to one invocation only. A session rebuild never resets call IDs.
-export function createTurnToolPolicy({ graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments }) {
+export function createTurnToolPolicy({ livePolicy = value => value, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments }) {
   const { searchPlan, promptSections, activeAgentProfile } = graphState;
   const ambient = currentRequestContext() || context;
   const prepared = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
@@ -109,6 +109,17 @@ export function createTurnToolPolicy({ graphState, latestUserMessage, teamTask, 
 
   function round() {
     if (assignments.length >= MAX_ASSIGNMENTS) closeRouting();
+    const current = livePolicy(policy);
+    // A queued amendment may not fit the resolved review goal. Its
+    // restrictions still apply even when the text stays with the user.
+    if (restrictions.some(key => current[key] && !policy[key])) {
+      const previous = policy;
+      policy = narrow(policy, current);
+      applyRestrictions(declaredTools, previous);
+      if (policy.searchForbidden) research = false;
+      if (policy.toolsForbidden) closeRouting();
+      cached = null;
+    }
     if (cached) return cached;
     const excluded = new Set(revoked);
     const visible = new Set(initialToolIds.filter(id => !excluded.has(id)));
@@ -116,10 +127,10 @@ export function createTurnToolPolicy({ graphState, latestUserMessage, teamTask, 
     const roundSession = createFunctionCallingSession(sessionConfig, offered, callIdScope);
     const sections = present(promptSections, activeAgentProfile, policy, offered, roundSession, guidance, !!catalog);
     cached = Object.freeze({
-      roundSession, sections, catalog, routeGoal, policy, research,
+      roundSession, sections, catalog, routeGoal, policy: current, research,
       leadNativeSearch: hosted && !excluded.has('native_web_search'),
       ledgerOffered: offered.some(t => t.id === TASK_PROGRESS_NAME),
-      dispatchContext: Object.freeze({ ...ambient, requestToolPolicy: policy }),
+      dispatchContext: Object.freeze({ ...ambient, requestToolPolicy: current }),
       extraTools: Object.freeze(extras.filter(t => !excluded.has(t.id) && requestAllowsTool(t, policy))),
       allowedToolIdList: Object.freeze([...visible]), excludedTools: Object.freeze([...excluded]),
       isVisible: id => visible.has(id), isRestricted: id => excluded.has(id),

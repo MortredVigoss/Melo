@@ -392,3 +392,23 @@ test('unknown or missing requirement types cannot convert a read into a complete
     assert.notEqual(completionResult({goal,reply,observations,task:goalSnapshot(checked)}).outcome,'completed');
   }
 });
+
+test('a complete source keeps its review capacity across the compact goal boundary and revisions', () => {
+  for (const length of [11999,12000,12001]) {
+    const original = 'q'.repeat(length);
+    let state = startGoal(original,'full',[{role:'user',content:original}]);
+    for (const extra of ['a'.repeat(10),'b'.repeat(1990),'c'.repeat(4000)]) {
+      state = amendGoal(JSON.parse(JSON.stringify(state)),extra);
+      assert.equal(state.goalTruncated,false,String(length));
+      assert.equal(state.amendments.at(-1),extra);
+    }
+    assert.equal(JSON.parse(goalReviewRequest(candidate(state)).messages[0].content).goal,
+      [original,...state.amendments].join('\n'));
+  }
+  assert.equal(amendGoal(startGoal('x'.repeat(12000)),'more').goalTruncated,true);
+  const original='x'.repeat(12001);
+  const legacy=startGoal(original,'legacy',[{role:'user',content:original}]);
+  delete legacy.fullSource;
+  delete legacy.goalLimit;
+  assert.equal(JSON.parse(goalReviewRequest(candidate(legacy)).messages[0].content).goal, original);
+});

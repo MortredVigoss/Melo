@@ -864,6 +864,32 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(plainOutcome.stop == .answered && plainLog.performed.isEmpty)
         }
 
+        // A supplement must fit intact. The model sees the wrapper, the
+        // review goal consumes only the original user text.
+        do {
+            let queue = PhoneSupplements()
+            let full = String(repeating: "长", count: 4000)
+            assert(!queue.add(full + "不要联网") && queue.queued.isEmpty)
+            assert(queue.add(full))
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"poem","kind":"response","status":"met","evidenceIds":[]}]}"#) }
+                return answer("按补充写好了")
+            }
+            var hooks = AgentLoopHooks()
+            hooks.takeSupplements = { queue.take() }
+            let outcome = try await AgentLoop(transport: transport, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "写诗", hooks: hooks).run()
+            assert(queue.used == [full] && outcome.text == "按补充写好了")
+            assert(transport.requests.contains { $0.goalReview != nil })
+            let repeated = PhoneSupplements()
+            for _ in 0..<8 { assert(repeated.add("补充")); _ = repeated.take() }
+            assert(!repeated.add("第九次") && repeated.queued.isEmpty)
+            let original = String(repeating: "q", count: 91999)
+            let reserved = try PhoneGoalState(original, history: [["role":"user","content":original]])
+            try reserved.update("amend", ["amendment":full])
+            let restored = PhoneSupplements(resumeGoal: try reserved.resumeData())
+            assert(!restored.add("overflow") && restored.queued.isEmpty)
+        }
+
         // 6. Supplements join before the next model call, including one arriving before a final answer commits.
         do {
             let queue = PhoneSupplements()

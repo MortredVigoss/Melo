@@ -220,6 +220,7 @@ export async function tryImageEditFastPath({
   signal,
   onDelta,
   sseEmitter,
+  onArtifact,
   editFn = editAndSaveImageViaCodex,
 } = {}) {
   // Gate 1: Codex OAuth only.
@@ -316,6 +317,7 @@ export async function tryImageEditFastPath({
     observe('failed', { errorCode: 'IMAGE_SAVE_FAILED' });
     return null;
   }
+  onArtifact?.(`artifact-${operationId}`);
   observe('completed', {
     outputMessageId: 'output.imageQuality', outputMessageParams: {quality:result.requestedQuality || imageSettings(config).quality, reportedQuality:result.reportedQuality || {messageId:'value.unreported'}},
     artifacts: [{ id: `artifact-${operationId}`, kind: 'image', title: '编辑后的图片', path: result.path, url,

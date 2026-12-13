@@ -69,10 +69,7 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   const ambient=currentRequestContext();
   const resolved=await resolveCapabilityContext(ambient || options.requestContext);
   if (!resolved) return missingCapabilityScope();
-  if (!requestAllowsTool(tool, resolved.requestToolPolicy)) return finalizeToolResult({
-    ok: false, error: 'REQUEST_TOOL_DENIED', output: 'The user prohibited this tool or network operation for the current turn.',
-    meta: { denied: true, executionStarted: false },
-  });
+  if (!requestAllowsTool(tool, resolved.requestToolPolicy)) return finalizeToolResult(requestDenial());
   // Grants are never baked into a scope: every call is checked against the
   // grant-free view, and live grants (or a user prompt) are consulted only when
   // that view denies — so a revocation applies to the very next call.
@@ -99,6 +96,13 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   const result=await runWithRequestContext(requestContext,()=>executeScopedTool(tool,args,scopedOptions));
   // Audit (rule 7): the decision travels with the result into the tool record.
   return capabilityElevation && result && typeof result==='object' ? {...result,meta:{...result.meta,capabilityElevation}} : result;
+}
+
+function requestDenial() {
+  return {
+    ok: false, error: 'REQUEST_TOOL_DENIED', output: 'The user prohibited this tool or network operation for the current turn.',
+    meta: { denied: true, executionStarted: false },
+  };
 }
 
 async function executeScopedTool(tool,args,options) {
@@ -279,6 +283,8 @@ async function runObservedTool(tool, args, options = {}) {
         if (!tool.observesOwnLifecycle) options.observe?.('running');
         await traceToolDispatch(tool.id);
         if (controller.signal.aborted) throw cancelError;
+        // Approvals, workspace resolution and tracing can all yield.
+        if (!requestAllowsTool(tool, requestContext.requestToolPolicy)) return requestDenial();
         return measureStage('tool.run', () => tool.run(args, context));
       })),
       cancelled,

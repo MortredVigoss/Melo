@@ -7,7 +7,8 @@ export function createTurnPresentation(requestId) {
 export function deliveryPhase(payload = {}) {
   const metadata = payload.assistantMessage?.metadata;
   if (metadata?.executionError || payload.messageSaved === false) return 'error';
-  const status = payload.outcome ?? metadata?.completion?.outcome ?? 'completed';
+  const recorded = metadata?.completion?.outcome;
+  const status = recorded && recorded !== 'completed' ? recorded : payload.outcome ?? recorded;
   if (status === 'cancelled') return 'stopped';
   return status === 'completed' ? 'complete' : 'error';
 }

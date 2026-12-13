@@ -564,6 +564,15 @@ async function sendSupplement(chatId, text) {
   try {
     const response = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id);
     entry.status = response.ok ? 'accepted' : 'rejected';
+    if (response.status === 413 && !turn.closed && chatState.delivery === turn) {
+      // A definitive refusal belongs to the draft, never a follow-up.
+      turn.entries = turn.entries.filter(item => item !== entry);
+      const draft = { content: text, attachments: [] };
+      if (draftAvailable(turn)) restoreDraft(draft);
+      else recoverDraft(turn, draft);
+      notify({level:'error', text:t('本轮无法再容纳这段补充，已保留全文。请拆分或另发。')});
+      render();
+    }
   } catch { entry.status = 'unknown'; }
   if (chatState.delivery === turn && !turn.closed && activeChat()?.id === chatId) bgRender();
 }

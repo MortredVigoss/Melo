@@ -111,6 +111,8 @@ test('cancelling inspection keeps the delivered image and cancellation state in 
   assert.match(assistant[0].content,/1\/2/);
   assert.match(assistant[0].content,/取消|停止/);
   assert.equal(scene.messageId,assistant[0].id);
+  assert.equal(assistant[0].metadata.completion?.outcome,'cancelled');
+  assert.equal(assistant[0].metadata.completion?.completedSteps,1);
   assert.equal(stored.chatRuns.find(r=>r.requestId==='cancel').status,'cancelled');
   assert.equal(f.requests.length,1);
   await assert.rejects(f.send('cancel',{imageTask:{action:'generate',count:2,inspect:true}}),{code:'REQUEST_INTERRUPTED'});
@@ -173,3 +175,20 @@ test('stopping between images without inspection saves one reply without retryin
   assert.equal(replies.length,1);assert.match(replies[0].content,/1\/3/);
   assert.equal(f.requests.length,1);
 });
+
+for (const [generated,expected] of [[0,'failed'],[1,'partial'],[2,'completed']]) {
+  test('persisted image receipt and same-request replay reflect '+generated+' of 2 saved outputs',async t=>{
+    const f=await fixture(t,n=>n<=generated?{bytes:blue}:{status:400});
+    const options={content:'生成两张海报',imageTask:{action:'generate',count:2}};
+    const result=await f.send('count',options);
+    assert.equal(result.outcome,expected);
+    assert.equal(result.messageSaved,true);
+    const saved=(await f.state()).chats[0].messages.find(row=>row.id===result.assistantMessage.id);
+    assert.equal(saved.metadata.completion.completedSteps,generated);
+    if(generated) assert.equal(saved.metadata.imageDelivery.status,expected);
+    const replay=await f.send('count',options);
+    assert.equal(replay.outcome,expected);
+    assert.equal(replay.replayed,true);
+    assert.equal(f.requests.length,2,'replay must not dispatch again');
+  });
+}

@@ -381,7 +381,9 @@ export const fileEditTool = {
               `File at ${realPath} changed between approval and edit — ` +
               `stale-content check failed. Re-run file_edit with the latest content.`,
             error: 'STALE_CONTENT',
-            meta: { lexicalPath: absPath, realPath },
+            // No snapshot, truncate or write has happened. The turn may
+            // reserve this edit again after the caller rereads the file.
+            meta: { lexicalPath: absPath, realPath, executionStarted: false },
           };
         }
 

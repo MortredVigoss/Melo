@@ -15,6 +15,9 @@ const NEGATED_ACTION = /(?:不要|不用|不必|无需|禁止|别|不需要)[^�
 // action ("don't use X to search"), but stop at an independent command.
 const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<![分识区特])别|\b(?:do not|don['’]t|never|without|no need to)\b)\s*/giu;
 const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
+// Handle a negated action within its own instruction, including disposal
+// constructions (把…拿去搜). Do not consume a later affirmative clause.
+const NEGATED_LOOKUP = /禁止(?:再|继续|接着|进一步|对外|替我|给我|帮我|主动|擅自|私自|随意|直接|自行|自动|使用|通过|进行|发起|去|到|在|向|公开|外部|网络|全网|网上|在线|上网|联网|网页|互联网|任何|一切|的|\s)*(?:(?:把|将|拿|用|针对|基于)[^，,。！？;；\n]{1,64}?(?:拿去|用来|用于|去|来|进行))?(?:搜|查找|检索|查询)/u;
 const SEARCH_DENIAL = /禁止(?:(?:再|直接|去|自行|主动|自动|擅自|私自|发起|启动|外部|公开|(?:一切|所有|任何)(?:形式的?|类型的?|的)?|帮我|联网|上网|在线|全网|网页|网络|(?:从|到|去|在)(?:互联网|因特网|网络|全网|网)(?:上|中)?|网上)\s*){0,4}(?:(?:在|通过|使用|用|调用|进行|做)[^，,。！？;；\n]{0,18}|(?:\w+\s+){0,4})(?:搜|查找|检索|\b(?:search|find|google(?!\s+maps)|look up|web_search)\b)|\bno (?:web |online )?search(?:es|ing)?\b/iu;
 const STOP_SEARCH = /禁止(?:再)?查(?:了)?(?=$|[\s，,。.!！？?；;])|(?:^|[，,。.!！？?；;\n])\s*(?:(?:请)?停止(?:搜索|查询|检索)|(?:please )?stop (?:searching|looking it up)\b)/iu;
 const LINK_ONLY = /(?:只|仅)(?:看|读(?:取)?|根据|依据|基于|使用)(?:我提供的|这个|该|所给的)?(?:链接|网址|网页)|\bonly (?:use|read|open|fetch) (?:the |this |that |provided )*(?:link|url|webpage)\b/iu;
@@ -58,7 +61,7 @@ export function getRequestNetworkPolicy(text = '') {
     contextOnly,
     toolsForbidden,
     fetchForbidden,
-    searchForbidden: fetchForbidden || SEARCH_DENIAL.test(publicSearchInstruction) ||
+    searchForbidden: fetchForbidden || NEGATED_LOOKUP.test(publicSearchInstruction) || SEARCH_DENIAL.test(publicSearchInstruction) ||
       STOP_SEARCH.test(publicSearchInstruction) || LINK_ONLY.test(direct),
     appSearchForbidden,
     localSearch: localOnly(instruction),

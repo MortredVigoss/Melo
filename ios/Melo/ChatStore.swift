@@ -655,6 +655,7 @@ import Combine
         let binding = PhoneCoreTurn.fingerprint(bindingFields.map { String($0.utf8.count) + ":" + $0 }.joined())
         var record: ExecutionRecord
         var saved: ReplyCheckpoint
+        let supplements = PhoneSupplements(history: history, resumeGoal: resuming?.cursor.goal)
         if let prior = resuming {
             let accessIsCurrent = prior.cursor.protectedKinds.allSatisfy { name in
                 guard let kind = DeviceDataKind(rawValue: name) else { return false }
@@ -663,6 +664,10 @@ import Combine
             guard prior.canContinue, accessIsCurrent, prior.binding == binding, prior.questionID == history.last?.id,
                   let idx = executionRecords.firstIndex(where: { $0.runId == prior.runID && $0.status == "interrupted" }) else {
                 fail(InterfaceCopy.localized("恢复前请核对原对话的连接、Agent 和权限。")); return
+            }
+            guard prior.supplements.allSatisfy({ supplements.add($0) }) else {
+                fail(InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。"))
+                return
             }
             saved = prior; saved.automatic = false; saved.attempts += 1
             do { try persist(saved) } catch { fail(error.localizedDescription); return }
@@ -688,8 +693,6 @@ import Combine
         portraitIntents[chatID] = nil
         sendingChats.insert(chatID)
         callReplies.send((chatID, attempt, .started(voice: voiceTurn)))
-        let supplements = PhoneSupplements()
-        for text in saved.supplements { _ = supplements.add(text) }
         supplementQueues[chatID] = supplements; pendingSupplements[chatID] = supplements.queued
         let routeChatGPT = useChatGPT, routeEndpoint = endpoint, routeModel = model, routeKey = key, routeProtocol = apiProtocol, routeCodexModel = chatGPTModel
         let loader = replyLoader, chatAccount = account
@@ -971,13 +974,24 @@ import Combine
     /// A supplement typed during a reply (desktop parity): the running reply keeps going and
     /// the loop adds it before its next model call. If no further model call comes, it is sent
     /// as the next message when the reply finishes; a stopped or failed reply returns it to the composer.
-    func supplement(_ text: String, chatID: String) {
-        guard isSending(chatID), let queue = supplementQueues[chatID], queue.add(text) else { return }
+    @discardableResult func supplement(_ text: String, chatID: String) -> Bool {
+        guard isSending(chatID), let queue = supplementQueues[chatID], queue.add(text) else {
+            // Typed text is still in the composer. A voice transcript may
+            // have no draft yet, so preserve it alongside any existing one.
+            var draft = composerDrafts[chatID] ?? ConversationDraft()
+            if draft.text != text && !text.isEmpty {
+                draft.text = [draft.text, text].filter { !$0.isEmpty }.joined(separator: "\n")
+                composerDrafts[chatID] = draft
+            }
+            error = InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。")
+            return false
+        }
         pendingSupplements[chatID] = queue.queued
         if let id = runs[chatID]?.runID, var saved = checkpoint(id), let latest = queue.queued.last {
             saved.supplements.append(latest)
             do { try persist(saved) } catch { self.error = error.localizedDescription }
         }
+        return true
     }
     private func supplementsJoined(_ taken: [String], chatID: String, runID: String) {
         pendingSupplements[chatID] = supplementQueues[chatID]?.queued

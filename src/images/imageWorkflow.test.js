@@ -379,3 +379,19 @@ test('discussion of an attached picture is not implicit consent to edit it', () 
     assert.equal(inferImageTask(text,photo,null)?.action,'edit',text);
   }
 });
+
+test('image delivery reports actual saved outputs for none, some and all jobs',async t=>{
+  const {runImageTaskWithReceipt}=await import('../services/chat/imageTask.js');
+  const root=await mkdtemp(join(tmpdir(),'melo-image-receipt-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  for(const [count,outcome] of [[0,'blocked'],[1,'partial'],[2,'completed']]){
+    let requested=0;
+    const result=await runImageTaskWithReceipt({task:{action:'generate',count:2},config:{authMode:'codex',model:'test'},
+      messages:[{role:'user',content:'生成两张图'}],workspace:{rootPath:root},
+      dependencies:{generate:async()=>{if(++requested>count)throw new Error('quota');return {buffer:png};}}});
+    assert.equal(requested,2);
+    assert.equal(result.completion.outcome,outcome);
+    assert.equal(result.completion.completedSteps,count);
+    assert.equal(result.completion.evidenceIds.length,count);
+  }
+});

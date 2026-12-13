@@ -45,13 +45,13 @@ const flush = async (turns = 6) => { for (let i = 0; i < turns; i++) await new P
 // A fake server for the two requests the feature sends with fetch: the SSE
 // reply stream (held open until the test writes events or closes it) and the
 // supplement post.
-function server({ supplementOk = true } = {}) {
+function server({ supplementOk = true, supplementStatus } = {}) {
   const encoder = new TextEncoder();
   const streams = [];
   const supplements = [];
   globalThis.fetch = async (url, init = {}) => {
     const body = init.body ? JSON.parse(init.body) : null;
-    if (url === '/api/chat/supplement') { supplements.push(body); return new Response('{}', { status: supplementOk ? 200 : 409 }); }
+    if (url === '/api/chat/supplement') { supplements.push(body); return new Response('{}', { status: supplementStatus ?? (supplementOk ? 200 : 409) }); }
     assert.equal(url, '/api/chat/send/stream');
     const stream = { body, controller: null };
     streams.push(stream);
@@ -316,7 +316,7 @@ test('done with unusedSupplements sends them as the next message of the same cha
   assert.equal(h.chat().composer, '');
   assert.deepEqual(h.chat().supplementsSent, ['also mention costs']);
   assert.match(document.querySelector('.run-steps-note').textContent, /补充已送达.*also mention costs/);
-  sse.send('done', { supplementRequiresReview:false, unusedSupplements: ['also mention costs'] });
+  sse.send('done', { outcome:'completed', supplementRequiresReview:false, unusedSupplements: ['also mention costs'] });
   sse.close();
   await sending;
   assert.equal(h.refreshes(), 1, 'no page data in done: reload quietly');
@@ -1089,6 +1089,8 @@ test('a saved failure or partial reply never notifies completion or resends unus
   for (const payload of [
     { assistantMessage: { role: 'assistant', metadata: { executionError: 'RATE_LIMIT' } } },
     { messageSaved: true, outcome: 'failed' }, { messageSaved: true, outcome: 'partial' },
+    { messageSaved: true, outcome: 'needs_user' }, { messageSaved: true, assistantMessage:{metadata:{}} },
+    { messageSaved: true, outcome:'completed', assistantMessage:{metadata:{completion:{outcome:'blocked'}}} },
     { outcome: 'interrupted' }, { outcome: 'cancelled' }, { messageSaved: false, outcome: 'completed' },
   ]) {
     let notices = 0;
@@ -1096,7 +1098,7 @@ test('a saved failure or partial reply never notifies completion or resends unus
     h.chat().composer = 'A';
     const first = h.send(); await flush();
     h.chat().composer = 'extra'; await h.send();
-    sse.send('done', { ...payload, unusedSupplements: ['extra'], unusedSupplementIds: [sse.supplements[0].supplementId] });
+    sse.send('done', { ...payload, supplementRequiresReview:false, unusedSupplements: ['extra'], unusedSupplementIds: [sse.supplements[0].supplementId] });
     sse.close(); await first;
     t.mock.timers.tick(1); await flush();
     assert.equal(notices, 0);
@@ -1127,7 +1129,7 @@ test('a new draft or chat selection prevents even an acknowledged unused follow-
     h.chat().composer = 'original';
     const first = h.send(); await flush();
     h.chat().composer = 'extra'; await h.send();
-    sse.send('done', { supplementRequiresReview:false, unusedSupplements: ['extra'], unusedSupplementIds: [sse.supplements[0].supplementId] });
+    sse.send('done', { outcome:'completed', supplementRequiresReview:false, unusedSupplements: ['extra'], unusedSupplementIds: [sse.supplements[0].supplementId] });
     sse.close(); await first;
     if (target === 'chat-b') h.view(target);
     else h.chat().composer = '/task my unsent command';
@@ -1186,7 +1188,7 @@ test('an acknowledged automatic follow-up keeps its own request ID through a sec
   h.chat().composer = 'first turn';
   const first = h.send(); await flush();
   h.chat().composer = 'save the report'; await h.send();
-  sse.send('done', {supplementRequiresReview:false,unusedSupplements:['save the report'], unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.send('done', {outcome:'completed',supplementRequiresReview:false,unusedSupplements:['save the report'], unusedSupplementIds:[sse.supplements[0].supplementId]});
   sse.close(); await first;
   t.mock.timers.tick(1); await flush();
   assert.equal(sse.streams.length, 2);
@@ -1277,7 +1279,7 @@ for (const flag of [true, undefined]) test('an unused supplement requires explic
   const first = h.send(); await flush();
   const extra = '再补充今天墨尔本天气';
   h.chat().composer = extra; await h.send();
-  sse.send('done',{supplementRequiresReview:flag,usedSupplementIds:[],unusedSupplements:[extra],
+  sse.send('done',{outcome:'completed',supplementRequiresReview:flag,usedSupplementIds:[],unusedSupplements:[extra],
     unusedSupplementIds:[sse.supplements[0].supplementId]});
   sse.close(); await first;
   t.mock.timers.tick(1); await flush();
@@ -1295,4 +1297,18 @@ test('oversize supplement stays in the editor and never submits a truncated inst
   sse.send('done',{}); sse.close(); await first;
   assert.equal(sse.supplements.length,0);
   assert.equal(h.chat().composer, extra);
+});
+
+test('server rejection at the cumulative limit keeps exactly one complete draft without a follow-up',async()=>{
+  const sse=server({supplementStatus:413}), h=harness();
+  h.chat().composer='first';
+  const first=h.send(); await flush();
+  const extra='a'.repeat(3995)+'不要联网';
+  h.chat().composer=extra; await h.send();
+  assert.equal(h.chat().composer,extra);
+  sse.send('done',{messageSaved:true,outcome:'completed',supplementRequiresReview:false,usedSupplementIds:[]});
+  sse.close(); await first;
+  assert.equal(sse.streams.length,1);
+  assert.equal(h.chat().composer,extra);
+  assert.equal(h.chat().recoveries.length,0);
 });

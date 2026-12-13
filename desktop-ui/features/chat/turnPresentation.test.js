@@ -201,3 +201,11 @@ test('SSE done remains final when the transport hangs or fails after the receipt
     assert.equal(body.locked, false);
   }
 });
+
+test('saved messages require affirmative delivery evidence before notifying or following up',()=>{
+  for(const status of [undefined,'blocked','partial','needs_user','completed']){
+    const turn=createTurnPresentation('saved');
+    receiveTurnPresentation(turn,'done',{messageSaved:true,assistantMessage:{metadata:{completion:{outcome:status}}}});
+    assert.equal(turn.phase,status==='completed'?'complete':'error');
+  }
+});

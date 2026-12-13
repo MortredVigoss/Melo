@@ -5,7 +5,7 @@ import { chatReceipt } from '../services/chat/sendChatMessage.js';
 
 test('business results remain independent of a saved message and a completed HTTP stream', () => {
   for (const [status, outcome] of [
-    ['completed', 'completed'], ['partial', 'partial'], ['unverified', 'partial'],
+    [undefined, 'failed'], ['needs_user','needs_user'], ['completed', 'completed'], ['partial', 'partial'], ['unverified', 'partial'],
     ['budget_exhausted', 'failed'], ['cancelled', 'cancelled'], ['interrupted', 'interrupted'],
   ]) {
     const message = { id: 'm', metadata: { completion: { outcome: status } } };

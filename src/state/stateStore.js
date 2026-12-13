@@ -12,10 +12,10 @@ import { checkpointCacheGeneration, pruneThreadCheckpoints, verifyCommittedThrea
 import { syncDerivedSnapshot } from '../memory/derivedIndex.js';
 import { dispatchDerivedCommit } from './derivedDispatcher.js';
 // Serialized state transactions. Business services mutate the latest state; snapshots are read-only.
-import { readFile, readdir, stat, rm } from 'node:fs/promises';
+import { readFile, readdir, stat, lstat, rm, rename } from 'node:fs/promises';
 import { ownSnapshot, commitSnapshot, unchangedChats, metadataJson } from './ownedSnapshot.js';
 import { dirname, join, resolve } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { atomicWriteJson } from '../storage.js';
 import { getMeloHome } from '../config.js';
 import { parseStatePayload } from './statePayload.js';
@@ -97,15 +97,25 @@ const migrationPath = ctx => join(dirname(ctx.stateFilePath), 'backups', 'pendin
 // own staged writes. Bind the exact prospective IDs to the old bytes BEFORE
 // saving any checkpoint. Only files actually present and verified carry
 // over to a second attempt. No staged transcript is hydrated as history.
-async function requireCompatibleHistory(ctx, legacyIds = new Set(), raw, original) {
-  // A first commit has no predecessor bytes. Keep its intent distinct from
-  // every manifest digest and verify any staged files exactly as for migration.
-  const source = raw === undefined ? 'initial' : fingerprint(raw);
+async function requireCompatibleHistory(ctx, { legacyIds = new Set(), raw, original, initial = {} } = {}) {
+  // A plan alone cannot distinguish an interrupted first write from lost
+  // committed history. The first manifest must consume its unique staging
+  // file by rename. Even if cleanup fails, its old plan has no authority.
+  let source = raw === undefined ? null : fingerprint(raw);
+  const stagePath = token => join(dirname(ctx.stateFilePath), 'first-' + token + '.pending');
   const pending = new Map();
   const staged = [];
   try {
     const plan = JSON.parse(await readFile(migrationPath(ctx), 'utf8'));
-    if (plan?.source === source && Array.isArray(plan.checkpoints)) {
+    if (raw === undefined && typeof plan?.source === 'string' &&
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(plan.source)) {
+      const path = stagePath(plan.source);
+      if ((await lstat(path)).isFile()) {
+        initial.path = path;
+        source = plan.source;
+      }
+    }
+    if (source && plan?.source === source && Array.isArray(plan.checkpoints)) {
       for (const id of plan.checkpoints) {
         if (typeof id !== 'string' || !checkpointSuffix.test(id) || !id.replace(checkpointSuffix, '').trim()) throw invalidManifest();
         pending.set(encodeURIComponent(id) + '.json', id);
@@ -146,7 +156,13 @@ async function requireCompatibleHistory(ctx, legacyIds = new Set(), raw, origina
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   return async ids => {
     const checkpoints = [...new Set([...staged.map(row => row.checkpointId), ...ids])];
-    if (checkpoints.length) await atomicWriteJson(migrationPath(ctx), { source, checkpoints });
+    if (!checkpoints.length) return;
+    if (!source) {
+      source = randomUUID();
+      initial.path = stagePath(source);
+      await atomicWriteJson(initial.path, { source });
+    }
+    await atomicWriteJson(migrationPath(ctx), { source, checkpoints });
   };
 }
 
@@ -159,7 +175,7 @@ async function validateManifest(parsed, ctx, raw) {
   if (!Array.isArray(parsed.chats)) {
     // Older, unrevisioned agent-only imports do not have a chat table.
     if (Object.hasOwn(parsed, 'chats') || parsed._revision != null || parsed._chatIndexHash != null) throw invalidManifest();
-    return requireCompatibleHistory(ctx, undefined, raw);
+    return requireCompatibleHistory(ctx, { raw });
   }
   if (version < 2) {
     if (Object.hasOwn(parsed, '_chatIndexHash')) throw invalidManifest();
@@ -171,7 +187,7 @@ async function validateManifest(parsed, ctx, raw) {
       if (typeof chat.id !== 'string' || !chat.id.trim() || legacyIds.has(chat.id)) throw invalidManifest();
       legacyIds.add(chat.id);
     }
-    return requireCompatibleHistory(ctx, legacyIds, raw);
+    return requireCompatibleHistory(ctx, { legacyIds, raw });
   }
   const ids = new Set();
   for (const chat of parsed.chats) {
@@ -183,7 +199,7 @@ async function validateManifest(parsed, ctx, raw) {
   if (Object.hasOwn(parsed, '_chatIndexHash')) {
     if (parsed._chatIndexHash !== referenceDigest(parsed.chats)) throw invalidManifest();
   } else {
-    return requireCompatibleHistory(ctx, undefined, raw, parsed);
+    return requireCompatibleHistory(ctx, { raw, original: parsed });
   }
 }
 
@@ -195,7 +211,8 @@ async function preservePredecessor(ctx, source, chats, unchanged) {
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
     if (source?.fingerprint) throw invalidManifest();
-    return { planMigration: await requireCompatibleHistory(ctx) };
+    const initial = {};
+    return { initial, planMigration: await requireCompatibleHistory(ctx, { initial }) };
   }
   if (source?.fingerprint && source.fingerprint !== fingerprint(raw)) {
     throw Object.assign(new Error('State changed during the transaction.'), { code: 'STATE_CONFLICT', statusCode: 409 });
@@ -389,7 +406,7 @@ export async function persistStateAtomically(state, { ctx = null, capturedStateP
   ctx = ctx || captureLoadContext(capturedStatePath ? dirname(dirname(capturedStatePath)) : getMeloHome());
   const unchanged = Number(state._storageFormat) >= 2 && !state[snapshotSource]?.requiresRepair
     ? unchangedChats(state, state[snapshotSource]?.base) : new Set();
-  const { predecessor = [], planMigration } = await preservePredecessor(ctx, state[snapshotSource], state.chats, unchanged);
+  const { predecessor = [], planMigration, initial } = await preservePredecessor(ctx, state[snapshotSource], state.chats, unchanged);
   if (Array.isArray(state.chatRuns)) {
     const chatIds = new Set(state.chats.map(chat => chat.id));
     state.chatRuns = state.chatRuns.filter(run => chatIds.has(run.chatId));
@@ -405,7 +422,10 @@ export async function persistStateAtomically(state, { ctx = null, capturedStateP
   await verifyCommittedThreads(next.chats.filter(chat => !unchanged.has(chat.id)), ctx.threadsDir);
   // The manifest is the commit point: a failed write cannot publish staged
   // message files, and the previous committed checkpoints still exist.
-  await measureStage('state.manifest.commit', () => _writeState(ctx.stateFilePath, next));
+  await measureStage('state.manifest.commit', async () => {
+    await _writeState(initial?.path || ctx.stateFilePath, next);
+    if (initial?.path) await rename(initial.path, ctx.stateFilePath);
+  });
   state._storageFormat = next._storageFormat;
   state._revision = next._revision;
   state._chatIndexHash = next._chatIndexHash;

@@ -215,20 +215,20 @@ async function runSubAgentLoop({
   // the tool. A forbidden call cannot be repaired by a later prose answer.
   const targets = delegationTargetIds({ collaboration, agentId: agentProfile?.id || roleId, agentProfiles, ancestry, depth, maxDepth });
   const visible = toolsForCapabilityScope(resolveAllowedTools(allowedToolIds, agentProfile ? 0 : depth,extraTools),currentRequestContext().capabilityScope);
-  const allowedTools = scopeDelegationTools(visible.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy)), targets);
+  const initialTools = scopeDelegationTools(visible.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy)), targets);
   const providerConfig = delegatedConfig(config);
-  const functionSession = createFunctionCallingSession(providerConfig, allowedTools);
+  const callIdScope = { callIds: new Set() };
   const contextBudget = resolveContextBudget(requestEnvironment(), { config: providerConfig });
 
   // Tool prompt is scoped to the allowed subset so the model doesn't hallucinate
   // tools it cannot actually call.
-  const toolsPrompt = buildToolsSystemPrompt(allowedTools, { native: functionSession.native, protocol: functionSession.protocol });
+  const memberPrompt = (tools, session) => buildToolsSystemPrompt(tools, { native: session.native, protocol: session.protocol });
 
   // System prompt intentionally does NOT embed the parent-supplied `instructions`.
   // They are treated as untrusted input and surfaced in the first user turn
   // instead, so the LLM still sees them but cannot have its system contract
   // rewritten by a prompt-injected parent.
-  const systemPrompt = [
+  const instructionsFor = toolsPrompt => [
     // Same persona renderer as the main chat prompt (audit B-8): a member is
     // the same agent, not a bare instructions string.
     agentProfile ? renderAgentIdentity(agentProfile, { variant: 'member' }) : '',
@@ -262,7 +262,7 @@ async function runSubAgentLoop({
   let deniedTools = 0;
   let authorityDenied = false, wrongRole = false;
   const runBudget = currentRequestContext().budget;
-  const coreTurn = createCoreTurn({ budget: runBudget, goal: task, tools: allowedTools, allowedTools: allowedTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
+  const coreTurn = createCoreTurn({ budget: runBudget, goal: task, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
   const toolResults = [];
   const createReply = budgetedMemberReply(replyFn, runBudget);
   let terminalReason = '';
@@ -280,6 +280,9 @@ async function runSubAgentLoop({
     iterations = coreTurn.routingProgress.rounds;
     const checkingGoal = coreTurn.checking;
     const toolFree = checkingGoal;
+    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
+    const functionSession = createFunctionCallingSession(providerConfig, allowedTools, callIdScope);
+    const systemPrompt = instructionsFor(memberPrompt(allowedTools, functionSession));
     const review = checkingGoal ? coreTurn.reviewRequest() : null;
     let request;
     try { request = fitRequestContext({ sections: [{ id: 'instructions', text: review?.systemPrompt || systemPrompt, required: true }],

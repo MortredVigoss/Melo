@@ -99,3 +99,38 @@ test('pending and consumed limits are monotone, bound to one turn and never mark
     assert.equal(policy(a).searchForbidden,true);
   } finally { for (const handle of handles) endSupplements(chat,handle); }
 });
+
+test('reserve review space before accepting, count consumed entries once, and keep the queue intact on overflow', () => {
+  const id='bounded-turn';
+  const opts = n => ({requestId:'run',supplementId:'s'+n});
+  const run=beginSupplements(id,{requestId:'run'},'x'.repeat(91999));
+  try {
+    const input='a'.repeat(4000);
+    const accepted=addSupplement(id,input,opts(1));
+    assert.equal(takeSupplements(id)[0],accepted);
+    assert.equal(addSupplement(id,input,opts(1)),accepted);
+    assert.throws(()=>addSupplement(id,'b',opts(2)),{statusCode:413});
+    assert.deepEqual(takeSupplements(id),[]);
+    assert.deepEqual(usedSupplements(id),[accepted]);
+  } finally { endSupplements(id,run); }
+  const second=beginSupplements(id,{requestId:'run'},'short');
+  try {
+    for(let n=0;n<8;n++) assert.ok(addSupplement(id,'part',opts(n)));
+    assert.throws(()=>addSupplement(id,'ninth',opts(8)),{statusCode:413});
+    assert.equal(takeSupplements(id).length,8);
+  } finally { endSupplements(id,second); }
+});
+
+test('a resolved goal shorter on space leaves the whole batch available for explicit recovery',async()=>{
+  const {startGoal}=await import('../../../shared/agent/goal.js');
+  const chat='compact-batch';
+  const run=beginSupplements(chat,{},'short');
+  try {
+    const first=addSupplement(chat,'ok');
+    const second=addSupplement(chat,'不要联网');
+    assert.deepEqual(takeSupplements(chat,startGoal('q'.repeat(11996))),[]);
+    assert.equal(run.requiresReview,true);
+    assert.deepEqual(usedSupplements(chat),[]);
+    assert.deepEqual(endSupplements(chat,run),[first,second]);
+  } finally { endSupplements(chat,run); }
+});

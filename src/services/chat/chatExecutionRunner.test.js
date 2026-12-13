@@ -283,6 +283,7 @@ test('runChatAgentExecutionGraph imports + prepare phase resolve cleanly (planCo
 
   assert.ok(result, 'graph result must be defined');
   assert.ok(result.normalizedReply, 'approval-exit returns a normalizedReply');
+  assert.equal(result.normalizedReply.completion?.outcome,'needs_user');
   assert.ok(
     /approval/i.test(result.normalizedReply.content || ''),
     `approval response should mention approval (got: ${JSON.stringify(result.normalizedReply.content)})`,
@@ -332,6 +333,7 @@ test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction',
   });
 
   assert.ok(result.normalizedReply, 'approval-exit returns a normalizedReply');
+  assert.equal(result.normalizedReply.completion?.outcome,'needs_user');
   const persisted = await loadState();
   assert.equal(persisted.approvals.length, 1);
   assert.equal(persisted.approvals[0].kind, 'external-tool');

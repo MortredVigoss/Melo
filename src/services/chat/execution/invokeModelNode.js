@@ -41,7 +41,7 @@ import { getTool, getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent, indexMcpTools } from '../../../tools/mcpRegistry.js';
 import { executeToolCalls } from '../../../tools/executor.js';
 import { buildToolInvocationRecord, appendToolInvocationRecord, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
-import { inferImageTask, runImageTask } from '../imageTask.js';
+import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
 import { visionConnection, imageSettings } from '../../../images/imageSettings.js';
 import { prepareVisionInputs } from '../../../media/visionInputs.js';
 import { collectVerificationEvidence } from '../../../retrieval/verificationEvidence.js';
@@ -74,7 +74,7 @@ export function createInvokeModelNode(turn) {
     let continuationTeam = null;
     const teamTask = state.tasks?.find(t=>t.execution?.requestId===context.requestId && t.execution?.teamPlan);
     const preparedPolicy = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
-    const currentPolicy = () => supplementPolicy(chat.id, preparedPolicy);
+    const currentPolicy = (base = preparedPolicy) => supplementPolicy(chat.id, base, context);
     const teamPolicy = currentPolicy();
     if ((teamTask || teamPlan) && !teamPolicy.toolsForbidden) {
       const teamContext = Object.freeze({...context,requestToolPolicy:teamPolicy});
@@ -117,10 +117,13 @@ export function createInvokeModelNode(turn) {
       await onImageTaskResolved?.(task);
       if (!imageAllowed()) task = null;
     }
-    if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {reply:runtimeMessage('mediaDenied', config.replyLanguage),next:'finalize'};
+    if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {
+      reply: runtimeMessage('mediaDenied', config.replyLanguage), next: 'finalize',
+      completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }),
+    };
     if (task && task.action !== 'analyze') {
-      const reply = await runImageTask({task,config,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
-      return {reply,next:'finalize'};
+      const { reply, completion } = await runImageTaskWithReceipt({task,config,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
+      return { reply, completionForReply: () => completion, next: 'finalize' };
     }
     if (task?.action === 'analyze') {
       const references = new Map(task.references.map(ref => [attachments.find(a => a.id === ref.attachmentId)?.url,ref]));
@@ -134,7 +137,9 @@ export function createInvokeModelNode(turn) {
     }
     const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
+    const editedImages = [];
     const fastPathReply = !imageAllowed() || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+      onArtifact: id => editedImages.push(id),
       config: { ...config, model:selectedModel },
       messages: graphState.modelMessages,
       workspace,
@@ -143,7 +148,7 @@ export function createInvokeModelNode(turn) {
       sseEmitter,
     });
     if (typeof fastPathReply === 'string' && fastPathReply.trim()) {
-      return { reply: fastPathReply, next: 'finalize' };
+      return { reply: fastPathReply, completionForReply: () => imageCompletion(editedImages, 1), next: 'finalize' };
     }
 
     // Shared with the iPhone loop (shared/protocol/agent-loop.json).
@@ -154,7 +159,7 @@ export function createInvokeModelNode(turn) {
     // Responses in a row whose every assignment was refused. Such a response costs no round and no error
     // in the shared loop, so a model that kept sending one could spend the whole allowance on refusals.
     let refusedRouteRounds = 0;
-    const turnTools = createTurnToolPolicy({ graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments });
+    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments });
     const { declaredTools, allowNativeImage } = turnTools;
     // Running message list for the tool loop — starts from the prepared window.
     let loopMessages = [...graphState.modelMessages];
@@ -203,7 +208,7 @@ export function createInvokeModelNode(turn) {
     const joinSupplements = supplements => {
       turnTools.amend(supplements);
       for (const job of assignments) job.submitted = false;
-      coreTurn.amend(supplementMessage(supplements));
+      for (const entry of supplements) coreTurn.amend(entry.text);
       loopMessages = [...loopMessages, { role: 'user', content: supplementMessage(supplements), isSupplement: true }];
       for (const entry of supplements) sseEmitter?.('execution_event', { kind: 'pipeline', id: `supplement:${entry.id}`, messageId: 'stage.supplement', module: 'compute', status: 'completed', output: entry.text });
     };
@@ -217,7 +222,7 @@ export function createInvokeModelNode(turn) {
       // goal checks below stay buffered and do not receive onDelta.
       const isFirstIteration = iteration === 0;
       // Incorporate user amendments both between requests and before dispatch.
-      const supplements = takeSupplements(chat.id);
+      const supplements = takeSupplements(chat.id, coreTurn.goalState);
       if (supplements.length) joinSupplements(supplements);
 
       const { roundSession, sections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
@@ -379,7 +384,7 @@ export function createInvokeModelNode(turn) {
       // the protocol transcript, but use unique IDs in the shared execution ledger.
       let toolCalls = turn.toolCalls;
       let memberFeedback;
-      const lateSupplements = takeSupplements(chat.id);
+      const lateSupplements = takeSupplements(chat.id, coreTurn.goalState);
       if (lateSupplements.length) {
         if (!checkingGoal && toolCalls.length) loopMessages = roundSession.append(loopMessages, turn, toolCalls.map(call => ({call, result:{ok:false, error:'REQUEST_CHANGED', output:'The user amended the task while this request was running. This proposed call was not executed. Replan using the amended goal.', meta:{executionStarted:false}}})));
         joinSupplements(lateSupplements);

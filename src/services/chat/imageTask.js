@@ -80,7 +80,20 @@ function imageExecutionDeclined(instruction) {
 // A failed generation is reported and never silently retried on another paid
 // service. Each saved artifact belongs to one actual request, including partial
 // success. Reopening the scene only reads these observations.
-export async function runImageTask({
+export async function runImageTask(options) {
+  return (await runImageTaskWithReceipt(options))?.reply ?? null;
+}
+
+export function imageCompletion(evidenceIds, requested, reviewIncomplete = false) {
+  const completedSteps = evidenceIds.length;
+  const outcome = !completedSteps ? 'blocked' : completedSteps < requested || reviewIncomplete ? 'partial' : 'completed';
+  const reason = !completedSteps ? 'IMAGE_GENERATION_FAILED' : completedSteps < requested ? 'IMAGE_PARTIAL'
+    : reviewIncomplete ? 'IMAGE_REVIEW_INCOMPLETE' : 'IMAGE_SAVED';
+  return { version: 1, kind: 'action', outcome, reason, completedSteps, evidenceIds,
+    goalState: outcome === 'completed' ? 'verified' : 'unverified' };
+}
+
+export async function runImageTaskWithReceipt({
   task,
   config,
   messages,
@@ -175,6 +188,7 @@ export async function runImageTask({
       prefix: 'reference',
       signal,
     });
+  let reviewIncomplete = false;
   const links = [],
     artifacts = [],
     failures = [],
@@ -313,6 +327,7 @@ export async function runImageTask({
         try {
           vision = visionConnection(config, { model: selectedModel || config.model });
         } catch {
+          reviewIncomplete = true;
           const note = `第 ${index + 1} 张未完成视觉核对：视觉连接不可用，已生成图片保留。`;
           reviews.push(note);
           emit({kind:'pipeline',id:checkId,messageId: 'stage.imageCheck',status:'failed',output:note});
@@ -351,10 +366,12 @@ export async function runImageTask({
             ],
           });
           const review = parseImageReview(report);
+          if (review.verdict !== 'matched') reviewIncomplete = true;
           const note = formatImageReview(review, index);
           reviews.push(note);
           emit({kind:'pipeline',id:checkId,messageId: 'stage.imageCheck',status:'completed',output:note});
         } catch (error) {
+          reviewIncomplete = true;
           reviews.push(`第 ${index + 1} 张未完成视觉核对，已生成图片保留。`);
           emit({
             kind: 'pipeline',
@@ -383,5 +400,5 @@ export async function runImageTask({
     '\n\n',
   );
   sseEmitter?.('reply_text', { text: reply, final: true });
-  return reply;
+  return { reply, completion: imageCompletion(artifacts.map(row => row.id), jobs.length, reviewIncomplete || failures.length > 0) };
 }

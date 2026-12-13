@@ -470,7 +470,7 @@ final class AgentLoop: @unchecked Sendable {
 
     private func takeSupplements() async -> [String] {
         guard let take = hooks.takeSupplements else { return [] }
-        return await take().map { JSText.prefix(JSText.trim($0), contract.supplementMaxChars) }.filter { !$0.isEmpty }
+        return await take().map { JSText.trim($0) }.filter { !$0.isEmpty }
     }
 
     // MARK: invoke-model
@@ -682,9 +682,11 @@ final class AgentLoop: @unchecked Sendable {
                 assignments[index].removeValue(forKey: "submitted")
                 member.assignments[index].removeValue(forKey: "submitted")
             }
-            for supplement in supplements { narrowRouting(supplement) }
+            for supplement in supplements {
+                narrowRouting(supplement)
+                try goal.update("amend", ["amendment": supplement])
+            }
             member.disabled = catalog == nil
-            try goal.update("amend", ["amendment": contract.supplementMessage(supplements)])
             candidateRound = nil
             transcript.append(.userText(contract.supplementMessage(supplements)))
             await hooks.onSupplementsJoined?(supplements)
@@ -1385,9 +1387,25 @@ private final class DeadlineRace<T>: @unchecked Sendable {
 @MainActor final class PhoneSupplements {
     private(set) var queued: [String] = []
     private(set) var used: [String] = []
+    private let history: [ChatMessage]
+    private let resumeGoal: Data?
+    private var admission: PhoneGoalState?
+    init(history: [ChatMessage] = [], resumeGoal: Data? = nil) {
+        self.history = history
+        self.resumeGoal = resumeGoal
+    }
     func add(_ text: String) -> Bool {
-        let clean = JSText.prefix(JSText.trim(text), AgentLoopContract.shared.supplementMaxChars)
-        guard !clean.isEmpty else { return false }
+        let clean = JSText.trim(text)
+        guard !clean.isEmpty, JSText.length(clean) <= AgentLoopContract.shared.supplementMaxChars else { return false }
+        if admission == nil {
+            do {
+                let original = history.last(where: { $0.role == "user" })?.content ?? ""
+                let copy = try PhoneGoalState(original, history: history.map { ["role": $0.role, "content": $0.content] })
+                try copy.resume(resumeGoal)
+                admission = copy
+            } catch { return false }
+        }
+        guard admission?.reserveSupplement(clean) == true else { return false }
         queued.append(clean); return true
     }
     func take() -> [String] { let taken = queued; queued = []; used += taken; return taken }

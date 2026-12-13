@@ -109,11 +109,11 @@ function isAbortError(error) {
 export function chatReceipt(assistantMessage) {
   const { executionError, completion } = assistantMessage.metadata || {};
   const status = completion?.outcome;
-  let outcome = 'completed';
-  if (executionError) outcome = 'failed';
-  else if (status === 'cancelled' || status === 'interrupted') outcome = status;
-  else if (status === 'partial' || status === 'unverified' || status === 'needs_user') outcome = 'partial';
-  else if (status && status !== 'completed') outcome = 'failed';
+  let outcome = 'failed';
+  if (!executionError) {
+    if (['completed', 'cancelled', 'interrupted', 'needs_user', 'partial'].includes(status)) outcome = status;
+    else if (status === 'unverified') outcome = 'partial';
+  }
   return { assistantMessage, outcome, messageSaved: true, bootstrap: null };
 }
 
@@ -187,7 +187,7 @@ export function sendChatMessage(options) {
           try { await interruptChatRun(context, error); }
           catch (secondError) { recordFailure('chat:interrupt-run', secondError || firstError); }
         });
-        const completion = completionResult({ goal: options.content, reply: partialReply?.content || '', terminalReason: status === 'cancelled' ? 'CANCELLED' : error?.code === 'CONTEXT_BUDGET_EXCEEDED' ? error.code : 'REQUEST_FAILED' });
+        const completion = partialReply?.metadata?.completion ?? completionResult({ goal: options.content, reply: partialReply?.content || '', terminalReason: status === 'cancelled' ? 'CANCELLED' : error?.code === 'CONTEXT_BUDGET_EXCEEDED' ? error.code : 'REQUEST_FAILED' });
         await executionRecorder.finish(status, { ...partialReply, metadata: { ...partialReply?.metadata, completion } });
         throw error;
       } finally {
@@ -428,7 +428,8 @@ async function executeChatTurn({
     const assistantMessage = {
       id: randomUUID(),
       role: 'assistant',
-      metadata: { ...requestIdentity(context), agent:{id:activeAgentProfile.id, name:activeAgentProfile.name}, executionError: error.code || error.name || 'PROVIDER_ERROR' },
+      metadata: { ...requestIdentity(context), agent:{id:activeAgentProfile.id, name:activeAgentProfile.name}, executionError: error.code || error.name || 'PROVIDER_ERROR',
+        completion: completionResult({ goal: trimmed, terminalReason: 'REQUEST_FAILED', locale: config.replyLanguage }) },
       content: normalizedFailureReply.content,
       blocks: normalizedFailureReply.blocks,
       attachments: [],
@@ -515,8 +516,8 @@ async function executeChatTurn({
     ...{ metadata: {
           ...requestIdentity(context),
           memoryUsage: normalizedReply.memoryUsage || [],
-          ...(normalizedReply.completion ? { completion: normalizedReply.completion } : {}),
-          ...(partialImageMessage ? {imageDelivery:{...partialImageMessage.metadata.imageDelivery,status:'completed'}} : {}),
+          completion: normalizedReply.completion || completionResult({ goal: trimmed, terminalReason: 'MISSING_COMPLETION', locale: config.replyLanguage }),
+          ...(partialImageMessage ? {imageDelivery:{...partialImageMessage.metadata.imageDelivery,status:normalizedReply.completion?.outcome || 'interrupted'}} : {}),
           agent: {id:effectiveAgentId, name:activeAgentProfile.name},
           ...(normalizedReply.team ? {team:normalizedReply.team} : {}),
           ...(normalizedReply.usage ? {usage:normalizedReply.usage} : {}),
@@ -580,7 +581,7 @@ async function executeChatTurn({
   }, { home });
 
   executionRecorder?.event({ kind: 'pipeline', id: 'reply:save', status: 'completed', outputMessageId: 'output.saved' });
-  await executionRecorder?.finish('completed', assistantMessage);
+  await executionRecorder?.finish(chatReceipt(assistantMessage).outcome === 'failed' ? 'failed' : 'completed', assistantMessage);
 
   // Conversation history indexing (fire and forget — never blocks the response)
   try {

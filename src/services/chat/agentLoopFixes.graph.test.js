@@ -115,6 +115,20 @@ await test('lead loop fixes through the graph stay inside their fixture home', a
     }
   });
 
+  await t.test('review sees each complete amendment without model-facing wrappers', async () => {
+    const goal='Explain recursion briefly.';
+    const additions=['A'.repeat(1990),'B'.repeat(4000)];
+    const {requests,result}=await turn('long-amendments',goal,'legacy',(request,step,chat)=>{
+      if (checker(request)) return selfContained;
+      if (step===1) for(const part of additions) assert.ok(addSupplement(chat.id,part));
+      return 'A recursive procedure calls itself.';
+    });
+    const review=requests.find(row=>row.check);
+    assert.ok(review);
+    assert.equal(JSON.parse(review.first).goal,[goal,...additions].join('\n'));
+    assert.equal(result.normalizedReply.completion.outcome,'completed');
+  });
+
   await t.test('long requests and replies reach the real graph checker with both tails intact', async () => {
     const question = 'Summarize '.padEnd(12000, 'x') + 'Q';
     const answer = 'Summary '.padEnd(24000, 'y') + 'A';

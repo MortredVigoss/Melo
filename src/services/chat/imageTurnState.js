@@ -9,7 +9,7 @@ import { updateStateAtomically } from '../../state/stateStore.js';
 import { requestIdentity } from '../../runtime/requestContext.js';
 import { normalizeMessageBlocks } from '../../domain/message/messageBlocks.js';
 import { refreshChatMemorySummary } from '../../memory/chatThreadContext.js';
-import { inferImageTask } from './imageTask.js';
+import { inferImageTask, imageCompletion } from './imageTask.js';
 import { requestsPhotoAdjustment } from '../../shared/imageRequestIntent.js';
 import { hydrateAttachments } from '../../media/attachments.js';
 
@@ -100,6 +100,13 @@ export async function finishPartialImageReply(context, status) {
     message = chat?.messages.find(m => m.role === 'assistant' && m.metadata?.runId === context.runId && m.metadata?.imageDelivery?.status === 'running');
     if (!message) return;
     message.metadata.imageDelivery.status = status;
+    const { count } = message.metadata.imageDelivery;
+    const artifacts = (message.attachments || []).filter(row => row.kind === 'image').map(row => row.id);
+    message.metadata.completion = {
+      ...imageCompletion(artifacts, count, true),
+      outcome: status === 'cancelled' ? 'cancelled' : 'partial',
+      reason: status === 'cancelled' ? 'CANCELLED' : 'IMAGE_INTERRUPTED',
+    };
     message.content = message.content.replace('已生成图片已保存。', status === 'cancelled'
       ? '已停止剩余生成或核对，已生成图片保留。'
       : '后续生成或核对中断，已生成图片保留。');

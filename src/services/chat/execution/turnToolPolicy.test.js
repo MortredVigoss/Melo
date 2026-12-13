@@ -144,3 +144,15 @@ for (const [amendment,early] of [
   assert.equal(run.queued.length,0);
   assert.deepEqual(run.used.map(row=>row.id),['s']);
 });
+
+test('image permission refusal is an explicit blocked result before any paid request', async () => {
+  const {createInvokeModelNode}=await import('./invokeModelNode.js');
+  const input=fixture(),modelMessages=[{role:'user',content:'生成一张猫的图片',id:'u'}];
+  const turn={...input,latestUserMessage:modelMessages[0].content,imageTask:{action:'generate',count:1,references:[]},
+    context:{...input.context,requestId:'no-image',capabilityScope:{legacy:true,allowedToolIds:['web_search']}},
+    agentId:'main',chat:{id:'deny',messages:modelMessages},config:{model:'opaque'},modelOverrides:{},state:{tasks:[]},
+    createReply:async()=>assert.fail('no model dispatch')};
+  const graph={...input.graphState,activeAgentProfile:{id:'main',model:'opaque'},modelMessages};
+  const result=await runWithRequestContext(turn.context,()=>createInvokeModelNode(turn)(graph));
+  assert.equal(result.completionForReply?.(result.reply)?.outcome,'blocked');
+});

@@ -24,11 +24,23 @@ const ids = value => Array.isArray(value) ? [...new Set(value.filter(id => typeo
 const FULL_REVIEW_CHARS = 96000;
 const fullSource = (messages, goal) => !!goal && Array.isArray(messages) &&
   messages.at(-1)?.role === 'user' && messages.at(-1).content === goal;
-const goalLimit = state => state.original?.length > GOAL_LIMITS.goalChars ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
+function goalLimit(state) {
+  // Older serialized goals have no capacity field. Never slice away
+  // already retained input when resuming such a turn.
+  if (state.goalLimit === undefined) return Math.min(FULL_REVIEW_CHARS, Math.max(GOAL_LIMITS.goalChars,
+    [state.original, ...(state.amendments || [])].join('\n').length));
+  return state.fullSource && state.goalLimit === FULL_REVIEW_CHARS ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
+}
+const MAX_AMENDMENTS = 8;
+export function remainingAmendmentChars(state) {
+  if (state.goalTruncated || state.amendments.length >= MAX_AMENDMENTS) return 0;
+  return Math.max(0, Math.min(AGENT_LOOP_CONTRACT.supplement.maxChars, goalLimit(state) - goalText(state).length - 1));
+}
 
 export function startGoal(goal, id = '', messages = []) {
-  const limit = fullSource(messages, goal) ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  const complete = fullSource(messages, goal);
+  const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
+  return { version: 1, fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
 export function goalText(state) {
@@ -36,11 +48,12 @@ export function goalText(state) {
 }
 
 export function amendGoal(state, amendment) {
-  if (!text(amendment).trim()) return state;
+  if (typeof amendment !== 'string' || !amendment.trim()) return state;
   // An answer that was written before the amendment and still waits for its check is superseded: checking
   // it could pass it and close the turn, and the amendment would be recorded as used although no answer
   // ever saw it. The turn goes back to work instead.
-  return { ...state, ...(state.phase === 'checking' ? { phase: 'working' } : {}), revision: state.revision + 1, ...(state.evaluation ? { evaluation: { ...state.evaluation, stale: true } } : {}), goalTruncated: state.goalTruncated || amendment.length > 2000 || state.amendments.length >= 8 || goalText(state).length + amendment.length + 1 > goalLimit(state), amendments: [...state.amendments, text(amendment, 2000)].slice(-8), requirements: [], decision: null, reason: '' };
+  return { ...state, ...(state.phase === 'checking' ? { phase: 'working' } : {}), revision: state.revision + 1, ...(state.evaluation ? { evaluation: { ...state.evaluation, stale: true } } : {}), goalTruncated: amendment.length > remainingAmendmentChars(state),
+    amendments: [...state.amendments, text(amendment, AGENT_LOOP_CONTRACT.supplement.maxChars)].slice(-MAX_AMENDMENTS), requirements: [], decision: null, reason: '' };
 }
 
 // The ledger keeps up to 32 page excerpts (38 000 characters) so that the task_progress result can tell the
@@ -134,7 +147,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // latency audit L3); it belongs to this candidate only.
   const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, feedback: staleFeedback, nativeProof: staleProof, supportedPassages: stalePassages, userInputKind: staleInput, ...current } = state;
   const claim = text(uncertainClaim, 300).trim();
-  const hasSource = fullSource(context.messages, state.original);
+  const hasSource = state.fullSource || fullSource(context.messages, state.original);
   const answerLimit = hasSource ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars;
   // A verdict belongs to one candidate. The worker has already seen the
   // previous feedback; the next check must assess the fresh evidence and

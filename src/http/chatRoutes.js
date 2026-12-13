@@ -119,7 +119,7 @@ export async function handleChatRoutes(request, response, url) {
         const result = await chatResponse(payload, body);
         writeSseEvent(response, 'done', {
           ...requestIdentity(context), ...result,
-          supplementRequiresReview: Object.keys(supplementRun.restrictions).length > 0,
+          supplementRequiresReview: !!supplementRun.requiresReview || Object.keys(supplementRun.restrictions).length > 0,
           unusedSupplements: unused.map(entry => entry.text), // legacy clients
           unusedSupplementIds: unused.map(entry => entry.id),
           usedSupplementIds: result.assistantMessage?.metadata?.usedSupplementIds ?? supplementRun.used.map(entry => entry.id),

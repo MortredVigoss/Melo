@@ -155,3 +155,50 @@ git diff --name-only -z bf3ac51e HEAD | xargs -0 npm run test:plan -- --files
 git diff --name-only -z bf3ac51e HEAD | xargs -0 npm test -- --files
 npm test -- --base bf3ac51e
 ```
+
+## 第四轮 · 9fc9920a 审查后的七项修复
+
+### 修改前执行链路与审计边界
+
+- 状态读取与写入经 stateStore、chatPersistence 和 checkpointer。首次保存先绑定独立事务，再写检查点，发布清单时原子消耗暂存凭据。模拟提交前 EIO、提交后清理中断、旧计划残留、主清单丢失与连续冷启动。无法确认归属时拒绝写入，保留现场，不自动恢复或删除。
+- 桌面请求经 requestPolicy、supplements、invokeModelNode、团队成员、模型及工具入口。验证禁止搜索的修饰语与引语、应用内范围、运行中收紧权限、后续成员与派发。已向服务商发出的请求无法追回，保留原有取消机制。测试使用离线替身。
+- 核对图片、审批、执行图提前返回、sendChatMessage 持久化及重放、桌面通知与补充草稿。只有明确成功才走成功分支。共享 goal 保存来源与容量，逐条用原文核验，接收前检查单条、条数和累计容量，拒收时保留草稿。
+- file_edit 只为可证明写入前中止的结果释放防重预留，覆盖并发、成功、结果未知与重读后重试。检查共享包、iOS 副本、模块地图与两档回归。范围限独立分支，不改用户历史、安装、主分支或远端。
+
+### 共用核验容量的手机调用方
+
+核对中发现 iPhone 的 ChatStore 入队、PhoneSupplements 与 AgentLoop.joinSupplements 仍会先截断原文，随后把展示用前缀计入核验。将范围延伸到共享 goal 的 Swift 调用端、恢复检查点和输入框。入队使用独立核验状态试算，成功后才清空输入框，超限保留原文。验证 Swift 假传输与恢复上限。Android 源码未找到这条补充调用链。停止在本地回归，不做签名和安装。
+
+### 验证结果与剩余边界
+
+基准为 `9fc9920a`。上轮推送前审查在原项目 `.tmp/mellow-pp-9fc9920a-20261213/review-result.txt`，本轮回执统一在原项目 `.tmp/mellow-fixes-9fc9920a-20261213/`。修前用例见 `red.log` 和 `red-more.log`。
+
+1. **历史丢失风险**。stateStore.requireCompatibleHistory 只承认有对应首次暂存文件的随机事务和已核对摘要的检查点。persistStateAtomically 把同一暂存文件原子改名为主清单，清理失败无法恢复这份凭据。旧版 initial 残留无法区分提交阶段，存在历史时拒绝初始化和写入，保留文件供人工核对。未自动重建已丢失的清单。
+2. **禁搜**。getRequestNetworkPolicy 在屏蔽引语和应用内限定后处理否定动作，托管搜索、HTTP 搜索和发现类工具共用。覆盖包含“继续”“对外”“给我”“拿去搜索”“在线查询”的指令，以及引用、否定别的动作等反例。自然语言识别仍有表达覆盖边界。
+3. **运行中撤权**。supplementPolicy 绑定原请求的只读限制。成员启动、每轮工具说明和原生开关、工具审批与真正调用之间的最后检查都读取最新限制。已发出的请求仍遵循原取消流程。撤权不等于补充文本被消费。用离线团队、运行中的成员、派发事件以及真实工具入口核对。
+4. **交付回执**。图片按保存的成果和核对结果出具回执，拒绝权限或全部失败返回失败，部分生成保留部分结果，待审批返回 needs_user。落盘状态与业务结果分开。同一请求重放读取原回执。用本地图片服务核对两张中生成零、一、两张和重复提交，取消时保留已写入图片及取消回执。桌面通知和自动续发只接受明确成功。
+5. **补充归属**。入队前按原文、已用和排队总量检查，每条至多 4000 个 UTF-16 代码单元，每轮至多 8 条。收窄后的目标放不下时，整批保持未消费并要求恢复。Swift 复用共享目标试算，已入队和恢复后的已用容量都计入。包装只在模型输入中出现。
+6. **核验容量**。startGoal 记录完整来源和额度，完整输入可用 96000，独立摘录保守保持 12000。覆盖 11999、12000 和 12001 的连续补充与旧状态恢复。模型上下文不足仍停止核验。
+7. **写前冲突**。file_edit 在确实尚未快照、截断或写入时返回未执行标志。真实临时文件在审批期间改变后，先确认外部修改完整，再核对相同参数可重试一次。已成功、执行中和结果未知的写入仍防重。
+
+`cold-probe.mjs` 和 `cold-result.json` 在十个新进程核对首次写失败、重试、缺失引用、提交成功后清理 EIO 和丢失清单后的两次冷启动。清理故障仅注入探针子进程，历史字节一致。首轮快速档 run-kDsYCB 在新增的 Swift 超限断言停止，见 `quick-before-phone.log`。修正后的 Swift 专项见 `phone-green.log`。控制器成功场景明确提供完成回执，另测缺少回执、冲突状态和 413。图片取消时缺少持久回执见 `image-replay.log`，修复后在 `focused-final.log` 覆盖。
+
+- 最终聚焦 424 项与共享核心 559 项通过。共享核心和 iOS 副本逐字节一致。`audit.log` 中仓库基线和基准提交的审计均无新增违规。各批有重叠，不合计。
+- 本机 Chrome 使用独立数据目录和本地模型替身，820 × 730 第九条被拒时及 1440 × 920 回复后均保留完整草稿。历史只合并前八条。见 `browser.log` 和 `browser/`。模拟器 Debug 无签名编译成功，见 `ios-build.log`。`journey.log` 在临时 Git 仓库、真实 Docker 和确定性模型中验证到等待合并，未改原仓库。
+- 快速档 `run-7a8tce` 选中 590/651 个文件，5274 项 JS 通过。集成档 `run-ApRoC2` 覆盖 651/651 个文件，5606 项 JS 通过。两档均无失败、取消或跳过，均通过 43 组 Swift、Android JVM / Lint / Debug / Release、共享渲染与设置浏览器验收。 原始摘要在独立树 `.tmp/test-runs/run-7a8tce/summary.json`、`.tmp/test-runs/run-ApRoC2/summary.json`，另留 `quick-summary.json` 和 `integration-summary.json`。模拟器编译有既有 API 弃用提示，无编译错误，已清理临时产物。
+
+在独立分支根目录复验，沿用上节列出的 JDK、Android、字体、桌宠与 Chrome 环境。下方命令在修复提交后运行，证据目录中的 `paths.txt` 和 `tested-files.sha256` 可核对具体文件与内容。
+
+```sh
+npm run build:agent-core
+node scripts/build-interface-languages.js
+npm run build:ios-scene
+npm run generate:module-map
+npm run test:agent-core
+git diff --name-only -z 9fc9920a HEAD | xargs -0 npm run test:plan -- --files
+git diff --name-only -z 9fc9920a HEAD | xargs -0 npm test -- --files
+npm test -- --base 9fc9920a
+npm run test:development:journey
+```
+
+尚未在真实服务商、用户工作区、物理设备或长后台运行中验收，未进行整机断电测试。未重新执行推送审查、整合、推送或覆盖安装。

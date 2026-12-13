@@ -608,3 +608,50 @@ test('a read-only member can correct a wrong-role tool next round but cannot era
     assert.equal(unauthorized.calls.length,0);
   }finally{for(const row of [fixture,refused,unauthorized]) unregisterTool(row.tool.id);}
 });
+
+test('a running member drops revoked tools before dispatch and before its next model request',async t=>{
+  const {createRequestContext}=await import('../runtime/requestContext.js');
+  const {runWithRequestContext}=await import('../runtime/requestScope.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const context=createRequestContext({chatId:'member',requestId:'member-policy'});
+  const run=beginSupplements('member',context,'search');
+  const {tool,calls}=makeRecordingTool('fixture_lookup');
+  tool.searchDiscovery=true;
+  registerTool(tool);
+  t.after(()=>{unregisterTool(tool.id);endSupplements('member',run);});
+  const reply=makeFakeReply();
+  reply.queue.push(()=>{
+    addSupplement('member','不要联网',{requestId:'member-policy',supplementId:'stop'});
+    return '<tool_call>{"id":"look","name":"fixture_lookup","arguments":{}}</tool_call>';
+  },'No lookup.', '{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"reply","kind":"response","status":"met","evidenceIds":[]}]}');
+  await runWithRequestContext({...context,requestToolPolicy:supplementPolicy('member',{},context)},()=>runSubAgent({
+    task:'check available sources',allowedToolIds:[tool.id],config:{...validConfig(),toolCalling:'legacy'},replyFn:reply,
+  }));
+  assert.match(reply.callLog[0].systemPrompt,/fixture_lookup/);
+  assert.equal(calls.length,0);
+  assert.ok(reply.callLog.length>=2);
+  assert.doesNotMatch(reply.callLog[1].systemPrompt,/fixture_lookup/);
+  assert.equal(reply.callLog[1].nativeWebSearchEnabled,false);
+});
+
+test('revocation during tool preparation reaches the last dispatch boundary',async t=>{
+  const {executeTool}=await import('../testSupport/directAgentFixture.js');
+  const {createRequestContext}=await import('../runtime/requestContext.js');
+  const {beginSupplements,addSupplement,endSupplements,supplementPolicy}=await import('../services/chat/supplements.js');
+  const context=createRequestContext({chatId:'dispatch',requestId:'dispatch-policy'});
+  const run=beginSupplements('dispatch',context,'search');
+  t.after(()=>endSupplements('dispatch',run));
+  const {tool,calls}=makeRecordingTool('fixture_discovery');
+  tool.searchDiscovery=true;
+  const result=await executeTool(tool,{},{
+    requestContext:{...context,requestToolPolicy:supplementPolicy('dispatch',{},context)},
+    sseEmitter:(event,row)=>{
+      if(event==='execution_event' && row.status==='running')
+        addSupplement('dispatch','不要搜索',{home:context.home,requestId:'dispatch-policy',supplementId:'stop'});
+    },
+  });
+  assert.equal(run.queued.length,1);
+  assert.equal(calls.length,0);
+  assert.equal(result.error,'REQUEST_TOOL_DENIED');
+  assert.equal(result.meta.executionStarted,false);
+});

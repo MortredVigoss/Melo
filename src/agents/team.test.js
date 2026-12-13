@@ -281,3 +281,31 @@ test('malformed team membership or stale self-assignment cannot trigger member w
     run:async()=>{runs++;return {ok:true,output:'done'};},replyFn:async()=>''}),{code:'DELEGATION_DENIED'});
   assert.equal(runs,0);
 });
+
+test('a running team observes network revocation in the current actor and the next member',async()=>{
+  const {createRequestContext}=await import('../runtime/requestContext.js');
+  const {currentRequestContext,runWithRequestContext}=await import('../runtime/requestScope.js');
+  const {getRequestNetworkPolicy,requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const chatId='live-policy';
+  const context=createRequestContext({chatId,requestId:'live-team'});
+  const run=beginSupplements(chatId,context,'search');
+  const seen=[];
+  try {
+    const policy=supplementPolicy(chatId,getRequestNetworkPolicy('search'),context);
+    await runWithRequestContext({...context,requestToolPolicy:policy},()=>runAgentTeam({
+      chatId,plan:{roles:['research','scout'],concurrency:1},task:'fixture',config:{model:'fixture'},
+      allowedToolIds:['web_search','file_read'],run:async({allowedToolIds})=>{
+        const canSearch=()=>requestAllowsTool('web_search',currentRequestContext().requestToolPolicy);
+        seen.push([canSearch(),allowedToolIds.includes('web_search')]);
+        if(seen.length===1){
+          assert.ok(addSupplement(chatId,'不要联网',{requestId:'live-team',supplementId:'stop'}));
+          seen.push([canSearch(),requestAllowsTool('native_web_search',policy)]);
+        }
+        return {ok:true,output:'recorded'};
+      },
+    }));
+    assert.deepEqual(seen,[[true,true],[false,false],[false,false]]);
+    assert.equal(run.used.length,0);
+  } finally {endSupplements(chatId,run);}
+});

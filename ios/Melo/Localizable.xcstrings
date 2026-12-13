@@ -1,6 +1,41 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "本轮无法再容纳这段补充，已保留全文。请拆分或另发。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本轮无法再容纳这段补充，已保留全文。请拆分或另发。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This addition exceeds the space left in this turn. Your full draft is saved. Split it or send it separately."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この追記は今回の上限を超えます。全文を保持しました。分割するか、別のメッセージで送信してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이번 대화에 추가할 수 있는 분량을 초과했습니다. 전체 초안을 보관했습니다. 나누거나 따로 보내세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta ampliación supera el espacio disponible en este turno. Se ha guardado el borrador completo. Divídelo o envíalo por separado."
+          }
+        }
+      }
+    },
     "补充内容超过 {limit} 字，已保留全文。请缩短后再发送。": {
       "extractionState": "manual",
       "localizations": {

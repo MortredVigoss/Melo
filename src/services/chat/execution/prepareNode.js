@@ -45,6 +45,7 @@ import { listExecutableSkills } from '../../../domain/skill/skillService.js';
 import { buildProjectContextSection } from '../../project/projectContext.js';
 import { readRepositoryGuidance, repositoryGuidanceSection } from '../../project/repositoryGuidance.js';
 import { applyCodingBudget, codingPracticeInstructions } from '../codingProject.js';
+import { completionSummary } from '../../../../shared/agent/completion.js';
 import { normalizeApproval, normalizeApprovals } from '../../../domain/approval/approvalService.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { buildCitationInstructions } from '../../viz/citation.js';
@@ -194,13 +195,14 @@ export function createPrepareNode(turn) {
         latest.approvals = normalizeApprovals([approval, ...latest.approvals]);
       }, home ? { home } : {});
 
-      return {
-        normalizedReply: normalizeAssistantReplyForConversation(
-          buildApprovalResponse(plannedAction, approval),
-          { channelKind: isRemoteChannel ? 'remote' : 'desktop' },
-        ),
-        next: GRAPH_END,
-      };
+      const normalizedReply = normalizeAssistantReplyForConversation(
+        buildApprovalResponse(plannedAction, approval),
+        { channelKind: isRemoteChannel ? 'remote' : 'desktop' },
+      );
+      const completion = { version: 1, kind: 'action', outcome: 'needs_user', goalState: 'unverified',
+        reason: 'APPROVAL_PENDING', completedSteps: 0, evidenceIds: [] };
+      normalizedReply.completion = { ...completion, summary: completionSummary(completion, latestUserMessage, config.replyLanguage) };
+      return { normalizedReply, next: GRAPH_END };
     }
 
     // ── 4. Auto-compact check ─────────────────────────────────────────

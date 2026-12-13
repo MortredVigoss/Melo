@@ -357,3 +357,32 @@ test('first save staging is no authority to adopt unknown or corrupt history', a
   await assert.rejects(updateStateAtomically(()=>{},{home:ctx.home}), {code:'STATE_CHECKPOINT_INVALID'});
   assert.deepEqual(JSON.parse(await readFile(path)),{messages:[]});
 });
+
+test('a leftover first-save plan cannot authorize initialization after a committed manifest disappears', async t => {
+  const ctx = await unindexedWorkspace(t, []);
+  await rm(ctx.stateFilePath);
+  const pending = join(ctx.home, 'desktop/backups/pending-checkpoints.json');
+  const state = await loadState({home:ctx.home});
+  state.chats = [newChat('history')];
+  let plan;
+  await persistStateAtomically(state, {ctx, _writeState: async (path, next) => {
+    plan = JSON.parse(await readFile(pending));
+    await atomicWriteJson(path, next);
+  }});
+  const manifest = JSON.parse(await readFile(ctx.stateFilePath));
+  const path = join(ctx.threadsDir, manifest.chats[0].checkpointId+'.json');
+  const bytes = await readFile(path);
+  // Recreate the precise disk state of interrupted cleanup, including the old format.
+  await rm(ctx.stateFilePath);
+  for (const marker of [plan, {...plan,source:'initial'}]) {
+    await atomicWriteJson(pending, marker);
+    for (let attempt=0; attempt<2; attempt++) {
+      invalidateThreadCheckpointCache(null,ctx);
+      let mutations=0;
+      await assert.rejects(updateStateAtomically(()=>{ mutations++; },{home:ctx.home}),{code:'STATE_MANIFEST_INVALID'});
+      assert.equal(mutations,0);
+      assert.deepEqual(await readFile(path),bytes);
+      await assert.rejects(stat(ctx.stateFilePath),{code:'ENOENT'});
+    }
+  }
+});
