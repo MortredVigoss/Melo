@@ -30,7 +30,7 @@ function createChatState() {
     // Keep stale sends recoverable in their original conversation, without
     // replacing a newer draft or automatically sending anything.
     recoveries: [],
-    // { requestId, chatId, key, interrupted } of a failed send: an unchanged
+    // Saved identity, mode and task options of a failed send. An unchanged
     // resend in the same chat reuses the request id (sendRecovery).
     composerRetry: null,
     // The composer draft (one draft; the chat it is sent to is decided at send time).

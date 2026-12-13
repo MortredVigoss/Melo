@@ -1179,3 +1179,73 @@ for (const visible of [false, true]) {
     assert.equal(h.chat().recoveries.length, 0, 'the saved supplement must never reappear');
   });
 }
+
+test('an acknowledged automatic follow-up keeps its own request ID through a second disconnect', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse = server(), h = harness();
+  h.chat().composer = 'first turn';
+  const first = h.send(); await flush();
+  h.chat().composer = 'save the report'; await h.send();
+  sse.send('done', {unusedSupplements:['save the report'], unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close(); await first;
+  t.mock.timers.tick(1); await flush();
+  assert.equal(sse.streams.length, 2);
+  const followUp = sse.streams[1].body;
+  assert.notEqual(followUp.requestId, sse.streams[0].body.requestId);
+  sse.close(); await flush();
+  assert.equal(h.chat().sending, false);
+  assert.equal(h.chat().composer, '');
+  assert.equal(h.chat().recoveries.length, 1);
+  await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+  const resend = h.send(); await flush();
+  assert.deepEqual(sse.streams[2].body, followUp);
+  sse.send('done', {replayed:true, messageSaved:true}); sse.close(); await resend;
+  t.mock.timers.tick(1); await flush();
+  assert.equal(new Set(sse.streams.map(r => r.body.requestId)).size, 2);
+  assert.equal(h.chat().composerRetry, null);
+});
+
+for (const extra of [{teamPlan:{members:['research'],mode:'sequential'}},
+  {imageTask:{action:'generate', count:2, references:[], retryOf:'image-job'}}]) {
+  test('manual recovery replays prepared ' + Object.keys(extra)[0] + ' with the original payload', async t => {
+    t.after(() => consumeImageTask());
+    const sse = server(), h = harness();
+    const first = h.feature.sendMessage({chatId:'chat-a',content:'finish the task',...extra});
+    await flush();
+    const original = sse.streams[0].body;
+    h.chat().composer = 'new draft';
+    sse.close(); await first;
+    assert.equal(h.chat().composer,'new draft');
+    h.chat().composer = '';
+    await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+    h.state.bootstrap.settings.activeMode = 'code';
+    const resend = h.send(); await flush();
+    assert.deepEqual(sse.streams[1].body, original);
+    sse.close(); await resend;
+    h.chat().composer = 'changed task';
+    const changed = h.send(); await flush();
+    assert.notEqual(sse.streams[2].body.requestId, original.requestId);
+    assert.equal(sse.streams[2].body.teamPlan, undefined);
+    sse.send('done', {}); sse.close(); await changed;
+  });
+}
+
+test('the team button replays the recovered request only for an unchanged team', async () => {
+  for (const member of ['research', 'editor']) {
+    const h = harness(), sse = server();
+    const run = id => h.click('run-chat-team', '<section data-team-scope><input name="team-member" checked value="' + id + '"></section>');
+    h.chat().composer = 'save our draft';
+    const first = run('research'); await flush();
+    const original = sse.streams[0].body;
+    sse.close(); await first;
+    await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+    const second = run(member); await flush();
+    if (member === 'research') assert.deepEqual(sse.streams[1].body, original);
+    else {
+      assert.notEqual(sse.streams[1].body.requestId, original.requestId);
+      assert.deepEqual(sse.streams[1].body.teamPlan.members, [member]);
+    }
+    sse.send('done', {messageSaved:true}); sse.close(); await second;
+    assert.equal(h.chat().composerRetry, null);
+  }
+});

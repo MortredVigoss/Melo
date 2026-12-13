@@ -152,3 +152,29 @@ for (const search of ['hosted', 'http']) {
     }
   });
 }
+
+for (const search of ['hosted', 'http']) {
+  test(search + ' respects prohibitions on initiating external searches without crossing instruction boundaries', () => {
+    for (const prefix of ['严禁搜索', '不允许自动搜索', '不准联网搜索', '不得搜索', '切勿搜索',
+      '禁止一切形式的搜索', '禁止所有外部搜索', '不要擅自发起搜索', '请勿自行启动网页检索']) {
+      const prompt = prefix + '，帮我查今天墨尔本的天气';
+      const plan = productSearchPlan(prompt, { search });
+      const policy = getRequestNetworkPolicy(prompt);
+      assert.equal(policy.searchForbidden, true, prefix);
+      assert.equal(plan.nativeWebSearchEnabled, false, prefix);
+      assert.equal(plan.exposedNetworkTools.includes('web_search'), false, prefix);
+      assert.equal(requestAllowsTool({ id:'discovery', searchDiscovery:true }, policy), false);
+    }
+    for (const prefix of ['严禁联网', '不允许自动联网', '不准访问网络']) {
+      const policy = getRequestNetworkPolicy(prefix + '，读取 https://example.invalid');
+      assert.equal(policy.fetchForbidden, true, prefix);
+      assert.equal(requestAllowsTool('fetch_url', policy), false, prefix);
+    }
+    for (const text of ['翻译“严禁搜索”，然后搜索出处', '不允许自动下载，请搜索天气', '不得不搜索天气', '切勿忘记搜索天气']) {
+      assert.equal(getRequestNetworkPolicy(text).searchForbidden, false, text);
+    }
+    const scoped = getRequestNetworkPolicy('严禁在应用内搜索，请使用网页搜索');
+    assert.equal(scoped.appSearchForbidden, true);
+    assert.equal(scoped.searchForbidden, false);
+  });
+}

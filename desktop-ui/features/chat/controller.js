@@ -581,16 +581,16 @@ function restoreDraft({ content, attachments, retry, imageTask }) {
   resetComposerHistoryNavigation();
 }
 
-function recoverDraft(turn, draft) {
+function recoverDraft(turn, draft, { explicit = false } = {}) {
   if (!draft.content && !draft.attachments.length) return;
-  if (draft.retry && draftAvailable(turn) && chatState.delivery === turn) {
+  if (!explicit && draft.retry && draftAvailable(turn) && chatState.delivery === turn) {
     restoreDraft(draft);
   } else {
     chatState.recoveries.push({ ...draft, chatId: turn.chatId, id: crypto.randomUUID() });
   }
 }
 
-async function handleSendMessage(prepared = null) {
+async function handleSendMessage(prepared = null, { fromTeamComposer = false } = {}) {
   if (!prepared && replyRunsElsewhere()) {
     // Pressing send here used to do nothing at all while the hint offered a follow-up.
     if (chatState.composer.trim() || chatState.composerAttachments.length) notify({ text: t('另一段对话正在回复，结束后才能在这里发送；可以先写好。') });
@@ -617,8 +617,7 @@ async function handleSendMessage(prepared = null) {
   // block to decide between flushing the buffered TTS tail (good run) and
   // dropping it (aborted run — a half-finished sentence would otherwise
   // play seconds after the Stop click).
-  const imageTask = prepared?.imageTask || (voiceTurn || prepared?.followUp ? null : consumeImageTask());
-  const teamPlan = prepared?.teamPlan || null;
+  const draftImage = prepared?.imageTask || (voiceTurn || prepared?.followUp ? null : consumeImageTask());
   let sendWasAborted = false;
   let sendError = '';
   let sendSucceeded = false;
@@ -637,11 +636,19 @@ async function handleSendMessage(prepared = null) {
   // Live voice call: a spoken turn carries voiceTurn and keeps the typed draft;
   // while a call listens in this chat it reads the reply itself (no read-aloud).
   const callObserver = prepared?.observer || voiceCall.observerFor(chatId);
-  // Compare the editable draft only. A refresh may switch the default mode,
-  // model or agent. An unchanged retry must replay the original wire payload.
-  const submissionKey = targetChatId => JSON.stringify({ chatId: targetChatId, content, attachments, imageTask, teamPlan });
+  // The editor restores image requests in auto mode. Compare its visible
+  // fields, but replay the exact original action, team plan and mode. A
+  // prepared task/automatic follow-up starts independently of any old draft.
+  const submissionKey = targetChatId => JSON.stringify({
+    chatId: targetChatId, content, attachments,
+    imageTask: draftImage && { ...draftImage, action: 'auto' },
+  });
   let submittedKey = submissionKey(chatId);
-  const retry = !prepared && chatState.composerRetry?.key === submittedKey ? chatState.composerRetry : null;
+  const previous = chatState.composerRetry;
+  const sameTeam = fromTeamComposer && JSON.stringify(prepared.teamPlan) === JSON.stringify(previous?.teamPlan);
+  const retry = (!prepared || sameTeam) && previous?.key === submittedKey ? previous : null;
+  const imageTask = retry?.imageTask ?? draftImage;
+  const teamPlan = retry?.teamPlan ?? prepared?.teamPlan ?? null;
   const submittedMode = retry ? retry.mode : getBootstrap().settings.activeMode;
   chatState.sending = true;
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
@@ -889,7 +896,7 @@ async function handleSendMessage(prepared = null) {
     receipt = result;
     turn.closed = true;
     sendSucceeded = deliveryPhase(result) === 'complete';
-    if (!prepared && chatState.composerRetry?.chatId === chatId) chatState.composerRetry = null;
+    if ((!prepared || fromTeamComposer) && chatState.composerRetry?.chatId === chatId) chatState.composerRetry = null;
     // A refresh failure after commit cannot make the user resubmit the command.
     try {
       if (sendSucceeded && !result.replayed) notifyLocalCompletion();
@@ -931,9 +938,9 @@ async function handleSendMessage(prepared = null) {
       }
     }
     if (!voiceTurn) {
-      const retry = !prepared ? { requestId: turnRequestId, chatId, key: submittedKey, mode: submittedMode,
-        interrupted: error.code === 'REQUEST_INTERRUPTED' } : null;
-      failedDraft = { content, attachments, retry, imageTask };
+      const identity = { requestId: turnRequestId, chatId, key: submittedKey, mode: submittedMode,
+        imageTask, teamPlan, interrupted: error.code === 'REQUEST_INTERRUPTED' };
+      failedDraft = { content, attachments, retry: identity, imageTask };
     }
     notify({level:'error',text:error.message});
   } finally {
@@ -943,7 +950,7 @@ async function handleSendMessage(prepared = null) {
       chatState.recoveries = chatState.recoveries.filter(row => row.chatId !== chatId ||
         row.requestId !== turnRequestId || !consumed.has(row.supplementId));
     }
-    if (failedDraft) recoverDraft(turn, failedDraft);
+    if (failedDraft) recoverDraft(turn, failedDraft, { explicit: Boolean(prepared) });
     // Keep each amendment separate so a later same-ID replay can retire
     // precisely the consumed entries without touching an edited draft.
     for (const { id, text } of recover) {
@@ -1237,7 +1244,7 @@ export const chatActions = {
     if(!content) {notify({level:'error',text:t('请先在输入框写下团队任务。')});return;}
     const team=collectTeamPlan(trigger.closest('[data-team-scope]'));
     if(team.error) {notify({level:'error',text:t(team.error)});return;}
-    await handleSendMessage({chatId:chat?.id,content,teamPlan:team.plan});
+    await handleSendMessage({ chatId: chat?.id, content, teamPlan: team.plan }, { fromTeamComposer: true });
   },
   'toggle-composer-attachment-menu': () => {
     chatState.composerAttachmentMenuOpen = !chatState.composerAttachmentMenuOpen;

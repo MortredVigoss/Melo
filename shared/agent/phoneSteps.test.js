@@ -110,3 +110,30 @@ test('the check is kept when the proof is weaker than that', () => {
   assert.equal(shownCandidate(finished(), startGoal(shownGoal), { uncertainClaim: '不确定是否已连接' }).phase, 'checking');
   assert.equal(shownCandidate(finished(), { ...startGoal(shownGoal), sentBack: { input: 'earlier', verdict: {} } }).phase, 'checking');
 });
+
+test('the reviewer and final receipt reject unbound or stale finish receipts as external effects', async () => {
+  const { reviewGoal } = await import('./goal.js');
+  const verdict = { decision:'complete', turnKind:'task', reasonType:'fulfilled',
+    requirements:[{text:shownGoal, kind:'external_effect', status:'met', evidenceIds:['row-finish']}] };
+  for (const [rows, valid] of [
+    [phoneRow('finish', {native_completion:{checked:true}}), false],
+    [finished({goal:'another request'}), false],
+    [finished({screenId:''}), false],
+    [finished({source:'model'}), false],
+    [finished({predicate:'other'}), false],
+    [[...finished(), ...phoneRow('tap')], false],
+    [finished(), true],
+  ]) {
+    // Include a prior lookup to take the ordinary review path in the valid case.
+    const observations = [...completionObservation({id:'lookup', name:'file_read', output:'instructions', ok:true, executed:true}), ...rows];
+    const candidate = shownCandidate(observations);
+    assert.equal(candidate.phase, 'checking');
+    const check = reviewGoal(candidate, JSON.stringify(verdict), observations);
+    assert.equal(check.decision === 'complete', valid, JSON.stringify(rows));
+    if (!valid) assert.equal(check.reason, 'GOAL_EVIDENCE_INVALID');
+    for (const terminalReason of ['', 'LIMIT_DELIVERED']) {
+      const result = completionResult({goal:shownGoal, observations, reply:candidate.candidate, task:verdict, terminalReason});
+      assert.equal(result.outcome === 'completed', valid, JSON.stringify(rows));
+    }
+  }
+});

@@ -40,13 +40,11 @@ export function deliveryEvidence(observations = [], chars = 24000) {
 
 // The checker and the final receipt must agree on which observations can
 // support a requirement. A prerequisite read may accompany an effect receipt,
-// but it cannot stand in for one. Host-checked native finish events can
-// establish the visible terminal state without performing another write.
+// but it cannot stand in for one. A native finish needs the current goal
+// and the other device steps, checked together in goalEffectIds.
 export function supportsRequirement(row, kind) {
   if (!row || typeof row.id !== 'string' || !row.id.trim() || row.type === 'handoff' ||
       row.ok !== true || row.executed !== true || ['snippet','unread','unknown','metadata','blocked','unavailable'].includes(row.reading)) return false;
   if (kind !== 'external_effect') return true;
-  if (row.type !== 'tool') return false;
-  return row.effect === 'write' ||
-    (['phone_action','phone_workflow'].includes(row.name) && row.nativeAction === 'finish' && row.nativeCompletion?.checked === true);
+  return row.type === 'tool' && row.nativeAction !== 'finish' && row.effect === 'write';
 }

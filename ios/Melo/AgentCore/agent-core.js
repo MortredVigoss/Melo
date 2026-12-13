@@ -838,18 +838,21 @@ function maskQuotedText(value = '') { return maskedInstruction(value); }
 const TRANSLATION_EXCLUDED_PATTERN = contractRegExp(AGENT_LOOP_CONTRACT.intent.patterns.translationExcluded);
 const TRANSLATION_PATTERN = contractRegExp(AGENT_LOOP_CONTRACT.intent.patterns.translation);
 
+// Normalize explicit Chinese prohibitions once, before separating an
+// in-app search from public discovery. “不得不” is an affirmative.
+const explicitDenial = /严禁|切勿|不得(?!不)|不允许|不准|不可以|不许|请勿/gu;
 const NEGATED_ACTION = /(?:不要|不用|不必|无需|禁止|别|不需要)[^，,。！？;；\n]{0,20}(?:搜|查找|检索|运行|执行|调用|构建|联网|上网|打开|访问)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:\w+\s+){0,3}(?:search|find|grep|run|execute|call|build|browse|fetch|open|access)\b/iu;
 // Match the action the user negated. Keep a provider/method on that
 // action ("don't use X to search"), but stop at an independent command.
 const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<![分识区特])别|\b(?:do not|don['’]t|never|without|no need to)\b)\s*/giu;
-const NOT_A_DENIAL = /(?:别|不要)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
-const SEARCH_DENIAL = /禁止(?:(?:再|直接|去|自行|主动|自动|擅自|私自|一切|所有|任何|任何形式的|任何形式|帮我|联网|上网|在线|全网|网页|网络)\s*){0,4}(?:(?:在|通过|使用|用|调用|进行|做)[^，,。！？;；\n]{0,18}|(?:\w+\s+){0,4})(?:搜|查找|检索|\b(?:search|find|google(?!\s+maps)|look up|web_search)\b)|\bno (?:web |online )?search(?:es|ing)?\b/iu;
+const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
+const SEARCH_DENIAL = /禁止(?:(?:再|直接|去|自行|主动|自动|擅自|私自|发起|启动|外部|公开|(?:一切|所有|任何)(?:形式的?|类型的?|的)?|帮我|联网|上网|在线|全网|网页|网络)\s*){0,4}(?:(?:在|通过|使用|用|调用|进行|做)[^，,。！？;；\n]{0,18}|(?:\w+\s+){0,4})(?:搜|查找|检索|\b(?:search|find|google(?!\s+maps)|look up|web_search)\b)|\bno (?:web |online )?search(?:es|ing)?\b/iu;
 const STOP_SEARCH = /禁止(?:再)?查(?:了)?(?=$|[\s，,。.!！？?；;])|(?:^|[，,。.!！？?；;\n])\s*(?:(?:请)?停止(?:搜索|查询|检索)|(?:please )?stop (?:searching|looking it up)\b)/iu;
 const LINK_ONLY = /(?:只|仅)(?:看|读(?:取)?|根据|依据|基于|使用)(?:我提供的|这个|该|所给的)?(?:链接|网址|网页)|\bonly (?:use|read|open|fetch) (?:the |this |that |provided )*(?:link|url|webpage)\b/iu;
 // A prohibition scoped to App UI is not revocation of public Web Search.
 // Mask only the scoped clause for denial checks; preserve the original instruction.
 const APP_SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|直接|去)?\s*(?:(?:在|用|使用|打开|进入)\s*)?(?:(?:这个|该|目标|手机)\s*)?(?:(?:(?:哔哩哔哩|B站|YouTube|抖音|小红书|微信)\s*)?(?:App|应用|软件)(?:程序)?\s*(?:内|里|中|内部)?|手机屏幕(?:上)?)\s*(?:进行|来|去|做)?\s*(?:搜索|搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:(?:search|find|look up)\s+(?:(?:in|inside|within|through|using|via)\s+(?:(?:the|this|target)\s+)?app\b|in-app\b)|(?:use|open|launch)\s+(?:(?:the|this|target|YouTube|Bilibili|Douyin)\s+)?app\s+to\s+(?:search|find|look up)\b)/giu;
-const NETWORK_DENIAL = /不联网|不上网|\bno (?:internet|network|web)\b(?!\s+search)|禁止(?:(?:再|去|调用|使用|用|直接)\s*){0,3}(?:联网|上网|浏览网页|访问网络|网络访问|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|go online|(?:use|access)\s+(?:(?:the|any)\s+)?(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|(?=[,.;!?]|$)))))/iu;
+const NETWORK_DENIAL = /不联网|不上网|\bno (?:internet|network|web)\b(?!\s+search)|禁止(?:(?:再|去|调用|使用|用|直接|自动|自行|擅自|主动)\s*){0,3}(?:联网|上网|浏览网页|访问网络|网络访问|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|go online|(?:use|access)\s+(?:(?:the|any)\s+)?(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|(?=[,.;!?]|$)))))/iu;
 const TOOLS_DENIAL = /禁止(?:(?:再|去|调用|使用|用)\s*)*(?:任何|所有|一切)?\s*(?:外部)?工具|\bno tools?\b|禁止(?:(?:use|using|call|calling|invoke|invoking)\s+)?(?:(?:any|the)\s+)?tools?\b/iu;
 const CONTEXT_ONLY = /(?:仅|只)(?:凭|根据|依据|基于|使用)[^，,。！？;；\n]{0,16}(?:对话|上下文|基础知识|已给出的文字|提供的文本|提供的正文)|\b(?:only (?:use|using)|based only on)\s+(?:(?:this|our)\s+(?:chat|conversation|text)|the (?:provided|supplied)\s+(?:text|transcript))\b/iu;
 const LOCAL_SEARCH = /^(?:(?:please|can you|could you)\s+)?(?:rg|grep|ripgrep)\b|\b(?:search|find)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase|local files)\b|\b(?:search|find)\b[^\n]*\b(?:in|within)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase)\b|(?:在|从|对)(?:当前|这个|本地)?(?:工作区|仓库|项目|代码库|本地文件)[^。！？\n]{0,16}(?:搜|查找|检索)|(?:搜索|查找|检索)(?:当前|这个|本地)?(?:工作区|仓库|代码库)/iu;
@@ -859,7 +862,7 @@ function isExplicitLocalSearch(text = '') {
 }
 
 function localOnly(instruction) {
-  if (NEGATED_ACTION.test(instruction) || !LOCAL_SEARCH.test(instruction)) return false;
+  if (NEGATED_ACTION.test(instruction.replace(explicitDenial, '禁止')) || !LOCAL_SEARCH.test(instruction)) return false;
   // A repository lookup can be one step of a larger task. Its scope
   // must not disable web research explicitly requested in another step.
   return !instructionSteps(instruction).some(step => !LOCAL_SEARCH.test(step) &&
@@ -873,10 +876,10 @@ function getRequestNetworkPolicy(text = '') {
   const operands = withUrlOperands(text,masked);
   // Negation of forgetting / account login does not negate the next action.
   const scopeText = instruction.replace(guestPattern,'');
-  const direct = scopeText.replace(NOT_A_DENIAL,'');
+  const direct = scopeText.replace(NOT_A_DENIAL,'').replace(explicitDenial, '禁止');
   const contextOnly = CONTEXT_ONLY.test(direct);
   const toolsForbidden = TOOLS_DENIAL.test(direct.replace(DENY,'禁止'));
-  const networkInstruction = operands === masked ? direct : currentInstruction(operands).replace(NOT_A_DENIAL,'');
+  const networkInstruction = operands === masked ? direct : currentInstruction(operands).replace(NOT_A_DENIAL,'').replace(explicitDenial, '禁止');
   const fetchForbidden = toolsForbidden || contextOnly || NETWORK_DENIAL.test(networkInstruction.replace(DENY,'禁止'));
   let appSearchForbidden = false;
   const publicSearchInstruction = direct.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); }).replace(DENY,'禁止');
@@ -905,7 +908,7 @@ function requestUrls(text = '') {
 
 function isExplicitActionRequest(text = '') {
   const instruction = maskQuotedText(text).trim();
-  if (NEGATED_ACTION.test(instruction)) return false;
+  if (NEGATED_ACTION.test(instruction.replace(explicitDenial, '禁止'))) return false;
   return /^(?:(?:please|can you|could you|would you)\s+)*(?:run|execute|show|list|invoke|call|use|search|find|rg|grep|ripgrep)\b|^(?:请|麻烦|帮我|请帮我)?\s*(?:运行|执行|查看|列出|显示|调用|使用|在|从|搜索|查找|检索)|^(?:git status|npm run build|pwd|ls)\s*[.!。！]?$/iu.test(instruction);
 }
 
@@ -1377,15 +1380,13 @@ function deliveryEvidence(observations = [], chars = 24000) {
 
 // The checker and the final receipt must agree on which observations can
 // support a requirement. A prerequisite read may accompany an effect receipt,
-// but it cannot stand in for one. Host-checked native finish events can
-// establish the visible terminal state without performing another write.
+// but it cannot stand in for one. A native finish needs the current goal
+// and the other device steps, checked together in goalEffectIds.
 function supportsRequirement(row, kind) {
   if (!row || typeof row.id !== 'string' || !row.id.trim() || row.type === 'handoff' ||
       row.ok !== true || row.executed !== true || ['snippet','unread','unknown','metadata','blocked','unavailable'].includes(row.reading)) return false;
   if (kind !== 'external_effect') return true;
-  if (row.type !== 'tool') return false;
-  return row.effect === 'write' ||
-    (['phone_action','phone_workflow'].includes(row.name) && row.nativeAction === 'finish' && row.nativeCompletion?.checked === true);
+  return row.type === 'tool' && row.nativeAction !== 'finish' && row.effect === 'write';
 }
 
 return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, supportsRequirement };
@@ -3619,6 +3620,19 @@ function shownGoalReceipt(goal, observations = []) {
   return { text: goal, kind: 'external_effect', status: 'met', evidenceIds: [row.id] };
 }
 
+// A reviewer cannot upgrade a bare finish flag to a write. Reuse the
+// host proof predicates against this goal and the latest device state.
+// Earlier non-device work still goes through the ordinary goal review.
+function goalEffectIds(goal, observations) {
+  const ids = new Set(observations.filter(row => supportsRequirement(row, 'external_effect')).map(row => row.id));
+  const device = observations.filter(row => row?.type === 'tool' && ['phone_action', 'phone_workflow'].includes(row.name));
+  if (goal && device.at(-1)?.nativeAction === 'finish') {
+    const proof = shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device);
+    if (proof) ids.add(device.at(-1).id);
+  }
+  return ids;
+}
+
 // Intent alone includes "translate a file and save it". Only a quoted
 // literal or an independently recognised greeting is self-contained here.
 // This grammar checks the instruction's shape, not the language of a text.
@@ -3860,7 +3874,7 @@ function reviewGoal(state, raw, observations = []) {
   if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision) || !Array.isArray(report.requirements) || !report.requirements.length || report.requirements.length > GOAL_LIMITS.requirements || report.requirements.some(row => !row || typeof row !== 'object' || Array.isArray(row))) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
   const validEvidence = new Set(visibleEvidence.filter(row => row.text.trim() && supportsRequirement(row, 'external_fact')).map(row => row.id));
-  const effectEvidence = new Set(observations.filter(row => validEvidence.has(row.id) && supportsRequirement(row, 'external_effect')).map(row => row.id));
+  const effectEvidence = goalEffectIds(goalText(state), observations);
   const attemptedEvidence = new Set(visibleEvidence.filter(row => row.text.trim()).map(row => row.id));
   if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, validEvidence);
   const turnKind = ['answer', 'feedback', 'clarification'].includes(report.turnKind) ? report.turnKind : 'task';
@@ -4006,7 +4020,7 @@ function goalOperation({ action, state, goal, messages, id, amendment, candidate
   throw new Error('Unknown goal operation');
 }
 
-return { GOAL_LIMITS, startGoal, goalText, amendGoal, goalSnapshot, shownGoalReceipt, goalCandidate, GOAL_REVIEW_INSTRUCTIONS, candidateAnchors, evidenceExcerpt, goalReviewRequest, reviewGoal, CHECK_WITHOUT_VERDICT, stopGoal, goalReply, goalOperation };
+return { GOAL_LIMITS, startGoal, goalText, amendGoal, goalSnapshot, shownGoalReceipt, goalEffectIds, goalCandidate, GOAL_REVIEW_INSTRUCTIONS, candidateAnchors, evidenceExcerpt, goalReviewRequest, reviewGoal, CHECK_WITHOUT_VERDICT, stopGoal, goalReply, goalOperation };
 })();
 
 modules["shared/agent/limitDelivery.js"] = (() => {
@@ -4956,7 +4970,7 @@ const { resolveReplyLocale } = modules["shared/agent/locale.js"];
 const { runtimeMessage } = modules["shared/agent/runtimeMessages.js"];
 const { planRequest } = modules["shared/agent/search.js"];
 const { toolEffect } = modules["shared/agent/toolEffects.js"];
-const { startGoal, goalSnapshot, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
+const { startGoal, goalSnapshot, goalEffectIds, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
 const { PAGE_WINDOW_CHARS } = modules["shared/agent/pageWindow.js"];
 const { supportsRequirement } = modules["shared/agent/evidence.js"];
 
@@ -4986,11 +5000,12 @@ function relevant(source, goal) {
 // One receipt policy for normal and budget-limited reviews. A checked
 // explanation can be complete without a tool. A single successful step
 // cannot outweigh a remaining gap or a missing external receipt.
-function checkedRequirements(task, rows) {
+function checkedRequirements(task, rows, goal) {
   const requirements = task?.requirements || [];
   const evidenceIds = [...new Set(requirements.flatMap(row => row.evidenceIds || []))];
   if (task?.decision !== 'complete' || !requirements.length) return { supported: false, evidenceIds };
   const byId = new Map(rows.map(row => [row.id, row]));
+  const effects = goalEffectIds(goal, rows);
   const external = row => !['response', 'context', 'constraint'].includes(row.kind);
   const conversational = ['answer', 'feedback', 'clarification'].includes(task.turnKind);
   const supported = (conversational || requirements.some(external)) && requirements.every(row => {
@@ -4998,7 +5013,7 @@ function checkedRequirements(task, rows) {
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
     return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact')) &&
-      (row.kind !== 'external_effect' || ids.some(id => supportsRequirement(byId.get(id), row.kind)));
+      (row.kind !== 'external_effect' || ids.some(id => effects.has(id)));
   });
   return { supported, evidenceIds };
 }
@@ -5014,7 +5029,7 @@ function completionReceipt({ goal = '', kind = 'answer', reply = '', citations =
   const performed = rows.filter(row => row?.ok === true && row.executed === true);
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
-    const { supported, evidenceIds } = checkedRequirements(task, rows);
+    const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
     const selfContained = task?.decision === 'deliver' && !performed.length;
     return { ...base, outcome: task?.deliveryCheck === 'unverified' ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
       goalState: supported && task.deliveryCheck !== 'unverified' ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
@@ -5024,7 +5039,7 @@ function completionReceipt({ goal = '', kind = 'answer', reply = '', citations =
   if (terminalReason) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: terminalReason };
   if (!String(reply).trim()) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'NO_FINAL_ANSWER' };
   if (task?.decision && task.decision !== 'deliver') {
-    const { supported, evidenceIds } = checkedRequirements(task, rows);
+    const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
     // The answer was delivered and its check gave no verdict (the request failed, the verdict could not be
     // read, the content was too long to check). That is "unverified", the outcome a limit delivery already
     // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
@@ -5107,9 +5122,9 @@ function completionObservation({ id, name, ok, executed, output = '', data = {},
   const pageRead = name === 'fetch_url' || name === 'open_url';
   const reads = pageRead
     ? [{ url: page?.url || page?.finalUrl, text: page?.text, reading: page?.reading || 'extracted' }]
-    : name === 'web_search' || name?.startsWith('mcp:') ? sources : [];
+    : (name === 'web_search' || name?.startsWith('mcp:')) && Array.isArray(sources) ? sources : [];
   for (const [index, source] of reads.slice(0, 16).entries()) {
-    if (!url(source.url)) continue;
+    if (typeof source?.url !== 'string' || !url(source.url)) continue;
     // What kind of source this is and how much of its text was kept are
     // separate facts (2026-11-07 review): cutting a long text marks it
     // truncated and turns only a read page into a partial read. A provider
@@ -5117,19 +5132,30 @@ function completionObservation({ id, name, ok, executed, output = '', data = {},
     // A source row keeps one whole page window (plus the reader's continuation line).
     // At 16 000 characters the last fifth of a full desktop window was invisible to the
     // completion check, which then reported facts read there as missing (2026-11-10).
-    const text = String(source.text || source.content || ''), truncated = text.length > SOURCE_TEXT_CHARS;
-    let kind = source.reading || 'extracted';
-    if (pageRead) {
-      if (!text.trim()) kind = 'unread';
-      else if (kind === 'extracted' && page.truncated) kind = 'partial';
-      else if (!['extracted','partial','snippet','unread','metadata','blocked','unavailable'].includes(kind)) kind = 'unknown';
-    }
+    const body = source.text || source.content;
+    const text = typeof body === 'string' ? body : '';
+    const truncated = text.length > SOURCE_TEXT_CHARS;
+    let kind = source.reading ?? 'extracted';
+    // A bare resource link may explicitly be a snippet. Preserve that
+    // provenance while denying empty rows any positive reading status.
+    if (!text.slice(0, SOURCE_TEXT_CHARS).trim() && ['provider','extracted','partial'].includes(kind)) kind = 'unread';
+    else if (kind === 'extracted' && (truncated || (pageRead ? page.truncated : source.truncated))) kind = 'partial';
+    else if (!['extracted','partial','snippet','unread','metadata','blocked','unavailable'].includes(kind) &&
+        (pageRead || kind !== 'provider')) kind = 'unknown';
     rows.push({ id: `${rows[0].id}:source:${index}`, type: 'source', ok: true, executed: true,
-      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind === 'extracted' && truncated ? 'partial' : kind, ...(truncated ? { truncated: true } : {}) });
+      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind, ...(truncated ? { truncated: true } : {}) });
   }
   // A page tool ID is an alias for its own source, never a second proof
   // with a stronger reading status. No valid URL/body means no reading.
   if (pageRead) rows[0].reading = rows[1]?.reading || 'unread';
+  // Ordinary search results mix query echoes and previews. Cite the
+  // individual page. A verified hosted answer can retain its provider
+  // receipt only when every supplied source has that same attribution.
+  else if (name === 'web_search' || reads.length) {
+    const providerAnswer = name === 'web_search' && reads.length > 0 &&
+      rows.length === reads.length + 1 && rows.slice(1).every(row => row.reading === 'provider');
+    rows[0].reading = providerAnswer ? 'provider' : 'metadata';
+  }
   return rows;
 }
 

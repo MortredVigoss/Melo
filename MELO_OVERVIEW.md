@@ -160,6 +160,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-13 — Mellow架构审计新 · 第二轮修复
+
+独立分支 codex/mellow-pp-20261213 基于 0a0b919f。getRequestNetworkPolicy 识别更多明确禁止，handleSendMessage 为恢复后的自动跟进、团队与图片任务绑定原载荷，completionObservation 和 goalEffectIds 约束搜索与设备证据。见[专项记录](docs/mellow-review-fixes-20261213.md)和原项目 .tmp/mellow-followup-20261213/。最终聚焦 324 项、共享核心 556 项通过。快速档 run-jLyAqK（440/651 文件，4102 项 JS）、集成档 run-I5WkFK（651/651 文件，5572 项 JS） 均通过，JS 失败、取消、跳过均为 0。两档通过 Android JVM、Lint、Debug、Release 和 43 组 Swift，集成档另通过共享渲染和设置浏览器验收。 H1–H20 无新增。未验证真实外部服务或真机，未重跑 pp 或安装。后续整合保留并行 UI 工作，推送与安装另等指令。
+
 ### 2026-12-13 — Mellow架构审计新 · D 级问题修复
 
 eef3f1b0 的一次 git pp 评审 D 已阻断推送。按用户要求在独立分支 codex/mellow-pp-20261213 修复。getRequestNetworkPolicy 约束托管与 HTTP 禁搜，stateStore 用原清单哈希和检查点 ID 验证断写迁移，handleSendMessage 回查同请求回复并单独保留补充，completionObservation 和 supportsRequirement 约束写入与网页证据。修前 15 项失败，修后 145 项聚焦、102 项交付和 553 项共享核心通过。快速档 run-4Vvs2q 通过 4092 项 JS，集成档 run-5o27Pm 通过 5562 项 JS。两档均无失败、取消或跳过，43 组 Swift 和 Android JVM、Lint、Debug、Release 通过。 H1–H20 无新增。详见[执行与回归记录](docs/mellow-review-fixes-20261213.md)及原项目 .tmp/mellow-d-fixes-20261213/。本轮未验证真机或真实模型，未重跑 pp 或安装。后续整合须保留并行 UI 交接，推送和安装待用户明确指令。

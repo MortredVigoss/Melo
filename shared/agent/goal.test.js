@@ -354,3 +354,28 @@ for (const name of ['fetch_url', 'open_url']) {
     checkEvidence(empty, 'external_fact', 'empty', false);
   });
 }
+
+test('a search summary cannot certify a snippet, missing body or mixed result set', () => {
+  const preview = { url:'https://fixture.invalid/preview', text:'Preview of the forecast', reading:'snippet' };
+  const page = { url:'https://fixture.invalid/detail', text:'The actual forecast text', reading:'extracted' };
+  const search = sources => completionObservation({ id:'search', name:'web_search', ok:true, executed:true,
+    output:'Weather forecast and highlighted snippets', sources });
+  for (const sources of [[preview], [], [{...page,text:'  '}], [{...page, url:''}], [preview, page], [page, preview], [preview, {...page,reading:'provider'}]]) {
+    const rows = search(sources);
+    checkEvidence(rows, 'external_fact', 'search', false);
+    for (const row of rows.slice(1)) checkEvidence(rows, 'external_fact', row.id, row.text === page.text);
+  }
+  for (const reading of ['extracted','provider','partial']) {
+    const rows = search([{...page, reading}]);
+    assert.equal(rows[1].reading, reading);
+    checkEvidence(rows, 'external_fact', 'search', reading === 'provider');
+    checkEvidence(rows, 'external_fact', rows[1].id, true);
+  }
+});
+
+test('a failed or invalid search source cannot impersonate page text', () => {
+  const rows = completionObservation({ id:'search', name:'web_search', ok:true, executed:true, output:'Found the result',
+    sources:[{url:'https://fixture.invalid', text:{title:'metadata'}}, {url:'https://fixture.invalid/other',text:'provider preview', reading:'preview'}] });
+  assert.equal(rows.length, 3);
+  for (const row of rows) checkEvidence(rows, 'external_fact', row.id, false);
+});

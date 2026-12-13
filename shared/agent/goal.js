@@ -90,6 +90,19 @@ export function shownGoalReceipt(goal, observations = []) {
   return { text: goal, kind: 'external_effect', status: 'met', evidenceIds: [row.id] };
 }
 
+// A reviewer cannot upgrade a bare finish flag to a write. Reuse the
+// host proof predicates against this goal and the latest device state.
+// Earlier non-device work still goes through the ordinary goal review.
+export function goalEffectIds(goal, observations) {
+  const ids = new Set(observations.filter(row => supportsRequirement(row, 'external_effect')).map(row => row.id));
+  const device = observations.filter(row => row?.type === 'tool' && ['phone_action', 'phone_workflow'].includes(row.name));
+  if (goal && device.at(-1)?.nativeAction === 'finish') {
+    const proof = shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device);
+    if (proof) ids.add(device.at(-1).id);
+  }
+  return ids;
+}
+
 // Intent alone includes "translate a file and save it". Only a quoted
 // literal or an independently recognised greeting is self-contained here.
 // This grammar checks the instruction's shape, not the language of a text.
@@ -331,7 +344,7 @@ export function reviewGoal(state, raw, observations = []) {
   if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision) || !Array.isArray(report.requirements) || !report.requirements.length || report.requirements.length > GOAL_LIMITS.requirements || report.requirements.some(row => !row || typeof row !== 'object' || Array.isArray(row))) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
   const validEvidence = new Set(visibleEvidence.filter(row => row.text.trim() && supportsRequirement(row, 'external_fact')).map(row => row.id));
-  const effectEvidence = new Set(observations.filter(row => validEvidence.has(row.id) && supportsRequirement(row, 'external_effect')).map(row => row.id));
+  const effectEvidence = goalEffectIds(goalText(state), observations);
   const attemptedEvidence = new Set(visibleEvidence.filter(row => row.text.trim()).map(row => row.id));
   if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, validEvidence);
   const turnKind = ['answer', 'feedback', 'clarification'].includes(report.turnKind) ? report.turnKind : 'task';

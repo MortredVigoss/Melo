@@ -139,13 +139,16 @@ test('main chat sends native definitions, authorizes valid calls and returns all
   assert.equal(result.normalizedReply.content.includes('opaque-fixture'), false);
 });
 
-test('natural recommendation reaches API-key search execution and retains returned sources', async t => {
+for (const hasBody of [true, false]) test(hasBody
+  ? 'natural recommendation reaches API-key search execution and retains returned sources'
+  : 'a search title and URL reach the lead but cannot prove a verified recommendation', async t => {
   const original = getTool('web_search');
   let searches = 0;
   unregisterTool('web_search');
   registerTool({ ...webSearchTool, requiresPermission: false, run: async () => {
     searches++;
     return { ok: true, output: 'Verified fixture venue: https://example.com/venue',
+      ...(hasBody ? { completionSources: [{url:'https://example.com/venue', content:'Fixture venue serves brunch in Surry Hills and is well reviewed.'}] } : {}),
       meta: { sources: [{ url: 'https://example.com/venue', title: 'Fixture venue' }] } };
   } });
   t.after(() => { unregisterTool('web_search'); if (original) registerTool(original); });
@@ -154,7 +157,14 @@ test('natural recommendation reaches API-key search execution and retains return
   const venue = [{ ...message, content: [{ type: 'output_text', text: '[Fixture venue](https://example.com/venue)', annotations: [] }] }];
   const lead = [], member = [];
   const h = await harness(t, (_, body) => {
-    if (goalReviewBody(body)) return successfulReadReview(body, 'The venue and its returned source link');
+    if (goalReviewBody(body)) {
+      if (!hasBody) return successfulReadReview(body, 'The venue and its returned source link');
+      const page = checkerRequest(body).observations.find(row => row.type === 'source' && row.url === 'https://example.com/venue');
+      assert.ok(page?.ok && page.executed && page.reading === 'extracted');
+      assert.match(page.text, /brunch in Surry Hills/);
+      return textReply(JSON.stringify({ decision:'complete', reasonType:'fulfilled',
+        requirements:[{text:'The venue and its returned source link', kind:'external_fact', status:'met', evidenceIds:[page.id]}] }));
+    }
     if (memberBody(body)) { member.push(body); return done(member.length === 1 ? [searchCall] : venue); }
     lead.push(body); return done(lead.length === 1 ? [routeCall('route-1', 'Find well-reviewed Surry Hills restaurants and keep their source links.')] : venue);
   }, { text: 'Surry Hills 有什么好吃的饭店？' });
@@ -165,7 +175,13 @@ test('natural recommendation reaches API-key search execution and retains return
   assert.match(JSON.stringify(lead[0]), /retrieve public evidence/);
   assert.match(JSON.stringify(member[1].input), /https:\/\/example.com\/venue/);
   assert.match(JSON.stringify(lead[1].input), /https:\/\/example.com\/venue/, 'the source reaches the lead through the handoff');
-  assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/);
+  if (hasBody) {
+    assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/);
+    assert.equal(result.normalizedReply.completion.outcome, 'completed');
+  } else {
+    assert.equal(result.normalizedReply.completion.outcome, 'unverified');
+    assert.doesNotMatch(result.normalizedReply.content, /https:\/\/example.com\/venue/);
+  }
 });
 
 test('network-disabled Agent gets an honest unavailable plan for a natural recommendation', async t => {

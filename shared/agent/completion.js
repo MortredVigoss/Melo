@@ -4,7 +4,7 @@ import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
 import { planRequest } from './search.js';
 import { toolEffect } from './toolEffects.js';
-import { startGoal, goalSnapshot, CHECK_WITHOUT_VERDICT } from './goal.js';
+import { startGoal, goalSnapshot, goalEffectIds, CHECK_WITHOUT_VERDICT } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
 import { supportsRequirement } from './evidence.js';
 
@@ -34,11 +34,12 @@ function relevant(source, goal) {
 // One receipt policy for normal and budget-limited reviews. A checked
 // explanation can be complete without a tool. A single successful step
 // cannot outweigh a remaining gap or a missing external receipt.
-function checkedRequirements(task, rows) {
+function checkedRequirements(task, rows, goal) {
   const requirements = task?.requirements || [];
   const evidenceIds = [...new Set(requirements.flatMap(row => row.evidenceIds || []))];
   if (task?.decision !== 'complete' || !requirements.length) return { supported: false, evidenceIds };
   const byId = new Map(rows.map(row => [row.id, row]));
+  const effects = goalEffectIds(goal, rows);
   const external = row => !['response', 'context', 'constraint'].includes(row.kind);
   const conversational = ['answer', 'feedback', 'clarification'].includes(task.turnKind);
   const supported = (conversational || requirements.some(external)) && requirements.every(row => {
@@ -46,7 +47,7 @@ function checkedRequirements(task, rows) {
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
     return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact')) &&
-      (row.kind !== 'external_effect' || ids.some(id => supportsRequirement(byId.get(id), row.kind)));
+      (row.kind !== 'external_effect' || ids.some(id => effects.has(id)));
   });
   return { supported, evidenceIds };
 }
@@ -62,7 +63,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
   const performed = rows.filter(row => row?.ok === true && row.executed === true);
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
-    const { supported, evidenceIds } = checkedRequirements(task, rows);
+    const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
     const selfContained = task?.decision === 'deliver' && !performed.length;
     return { ...base, outcome: task?.deliveryCheck === 'unverified' ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
       goalState: supported && task.deliveryCheck !== 'unverified' ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
@@ -72,7 +73,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
   if (terminalReason) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: terminalReason };
   if (!String(reply).trim()) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'NO_FINAL_ANSWER' };
   if (task?.decision && task.decision !== 'deliver') {
-    const { supported, evidenceIds } = checkedRequirements(task, rows);
+    const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
     // The answer was delivered and its check gave no verdict (the request failed, the verdict could not be
     // read, the content was too long to check). That is "unverified", the outcome a limit delivery already
     // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
@@ -155,9 +156,9 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   const pageRead = name === 'fetch_url' || name === 'open_url';
   const reads = pageRead
     ? [{ url: page?.url || page?.finalUrl, text: page?.text, reading: page?.reading || 'extracted' }]
-    : name === 'web_search' || name?.startsWith('mcp:') ? sources : [];
+    : (name === 'web_search' || name?.startsWith('mcp:')) && Array.isArray(sources) ? sources : [];
   for (const [index, source] of reads.slice(0, 16).entries()) {
-    if (!url(source.url)) continue;
+    if (typeof source?.url !== 'string' || !url(source.url)) continue;
     // What kind of source this is and how much of its text was kept are
     // separate facts (2026-11-07 review): cutting a long text marks it
     // truncated and turns only a read page into a partial read. A provider
@@ -165,19 +166,30 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
     // A source row keeps one whole page window (plus the reader's continuation line).
     // At 16 000 characters the last fifth of a full desktop window was invisible to the
     // completion check, which then reported facts read there as missing (2026-11-10).
-    const text = String(source.text || source.content || ''), truncated = text.length > SOURCE_TEXT_CHARS;
-    let kind = source.reading || 'extracted';
-    if (pageRead) {
-      if (!text.trim()) kind = 'unread';
-      else if (kind === 'extracted' && page.truncated) kind = 'partial';
-      else if (!['extracted','partial','snippet','unread','metadata','blocked','unavailable'].includes(kind)) kind = 'unknown';
-    }
+    const body = source.text || source.content;
+    const text = typeof body === 'string' ? body : '';
+    const truncated = text.length > SOURCE_TEXT_CHARS;
+    let kind = source.reading ?? 'extracted';
+    // A bare resource link may explicitly be a snippet. Preserve that
+    // provenance while denying empty rows any positive reading status.
+    if (!text.slice(0, SOURCE_TEXT_CHARS).trim() && ['provider','extracted','partial'].includes(kind)) kind = 'unread';
+    else if (kind === 'extracted' && (truncated || (pageRead ? page.truncated : source.truncated))) kind = 'partial';
+    else if (!['extracted','partial','snippet','unread','metadata','blocked','unavailable'].includes(kind) &&
+        (pageRead || kind !== 'provider')) kind = 'unknown';
     rows.push({ id: `${rows[0].id}:source:${index}`, type: 'source', ok: true, executed: true,
-      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind === 'extracted' && truncated ? 'partial' : kind, ...(truncated ? { truncated: true } : {}) });
+      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind, ...(truncated ? { truncated: true } : {}) });
   }
   // A page tool ID is an alias for its own source, never a second proof
   // with a stronger reading status. No valid URL/body means no reading.
   if (pageRead) rows[0].reading = rows[1]?.reading || 'unread';
+  // Ordinary search results mix query echoes and previews. Cite the
+  // individual page. A verified hosted answer can retain its provider
+  // receipt only when every supplied source has that same attribution.
+  else if (name === 'web_search' || reads.length) {
+    const providerAnswer = name === 'web_search' && reads.length > 0 &&
+      rows.length === reads.length + 1 && rows.slice(1).every(row => row.reading === 'provider');
+    rows[0].reading = providerAnswer ? 'provider' : 'metadata';
+  }
   return rows;
 }
 
