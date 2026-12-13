@@ -553,6 +553,85 @@ test('draft isolation per chat: a supplement only goes to the chat whose reply i
   await sending;
 });
 
+test('two submissions in one tick start only one image request', async t => {
+  const sse = server(), h = harness();
+  t.after(() => consumeImageTask());
+  h.chat().composer = 'generate once';
+  restoreImageTask({count:3, references:[]});
+  const sends = [h.send(),h.send()];
+  await flush();
+  for (const stream of sse.streams) {
+    stream.controller.enqueue(new TextEncoder().encode('event: done\ndata: {}\n\n'));
+    stream.controller.close();
+  }
+  await Promise.all(sends);
+  assert.equal(sse.streams.length, 1);
+  assert.equal(sse.streams[0].body.imageTask.count, 3);
+  assert.equal(sse.supplements.length, 0);
+});
+
+test('a failed follow-up keeps any new input and the queued supplement', async t => {
+  t.mock.timers.enable({ apis:['setTimeout'] });
+  const sse = server(), h = harness();
+  h.chat().composer = 'first';
+  const sending = h.send();
+  await flush();
+  sse.send('done', {unusedSupplements:['unused']}); sse.close(); await sending;
+  h.chat().composer = 'different draft';
+  t.mock.timers.tick(0); await flush();
+  assert.equal(sse.streams[1].body.content, 'unused');
+  sse.send('error', {code:'MODEL_ERROR', message:'fixture failed'}); sse.close(); await flush();
+  assert.equal(h.chat().composer, 'different draft\n补充：unused');
+});
+
+test('a delivered image request never returns to the composer on a failed refresh', async t => {
+  const sse = server(), h = harness();
+  t.after(() => consumeImageTask());
+  h.chat().composer = 'generate';
+  restoreImageTask({count:8, inspect:true, references:[]});
+  h.failRefresh(new Error('refresh offline'));
+  const sending = h.send();
+  await flush();
+  assert.equal(sse.streams[0].body.imageTask.count, 8);
+  h.chat().composer = 'new draft';
+  sse.send('done', {}); sse.close();
+  await sending;
+  assert.equal(h.chat().composer, 'new draft');
+  assert.equal(h.chat().composerRetry, null);
+  assert.equal(consumeImageTask(), null);
+  assert.equal(h.errors.length, 1);
+  assert.match(h.errors[0], /已完成.*无需重发/);
+  assert.equal(sse.streams.length, 1);
+});
+
+test('prepared image retries do not consume commands, attachments or reference settings in the editor', async t => {
+  const sse = server();
+  let commands = 0;
+  const h = harness({ handleComposerCommand: async () => { commands++; return false; } });
+  t.after(() => consumeImageTask());
+  const file = {id:'photo', kind:'image', url:'data:image/png;base64,AAAA', title:'p.png'};
+  const crop = {x:1,y:2,width:50,height:40};
+  for (const mode of ['done','error']) {
+    h.chat().composer = '/draft';
+    h.chat().composerAttachments = [file];
+    restoreImageTask({count:8, references:[{attachmentId:file.id, crop}], mask:'mask', maskSourceId:file.id});
+    const sending = h.feature.sendMessage({chatId:'chat-a', content:'continue image', imageTask:{retryOf:'existing',count:1}});
+    await flush();
+    assert.equal(sse.streams.at(-1).body.imageTask.count, 1);
+    assert.deepEqual(sse.streams.at(-1).body.attachments, []);
+    sse.send(mode, mode === 'error' ? {code:'MODEL_ERROR',message:'fixture failed'} : {});
+    sse.close();
+    await sending;
+    assert.equal(h.chat().composer, '/draft');
+    assert.deepEqual(h.chat().composerAttachments, [file]);
+    const task = consumeImageTask();
+    assert.equal(task.count, 8);
+    assert.equal(task.mask, 'mask');
+    assert.deepEqual(task.references[0]?.crop, crop);
+    assert.equal(commands, 0);
+  }
+});
+
 test('image options stay in their chat through search, new chats and prepared sends', async () => {
   for (const route of ['search', 'create', 'overview', 'prepared']) {
     const sse = server();

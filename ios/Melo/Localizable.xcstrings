@@ -41266,6 +41266,41 @@
         }
       }
     },
+    "请求已完成。请刷新对话查看结果，无需重发。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求已完成。请刷新对话查看结果，无需重发。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request completed. Refresh the chat to see the result. No need to resend."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リクエストは完了しました。チャットを更新して結果をご確認ください。再送は不要です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "요청이 완료되었습니다. 대화를 새로 고쳐 결과를 확인하세요. 다시 보낼 필요가 없습니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La solicitud se completó. Actualiza el chat para ver el resultado. No hace falta volver a enviarla."
+          }
+        }
+      }
+    },
     "请刷新后重试": {
       "extractionState": "manual",
       "localizations": {

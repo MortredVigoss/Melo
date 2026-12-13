@@ -8,12 +8,20 @@ const labels = { preparing: '准备中', created: '待开始', implementing: '�
 let timer;
 let inspected = null, evidenceGeneration = 0;
 const liveJob = job => ['implementing', 'testing', 'reviewing'].includes(job?.status);
-const canConfirm = () => Boolean(inspected && inspected === state.detail &&
-  state.detail.job.status === 'awaiting_review' && state.detail.job.headSha &&
-  state.detail.diff?.trim() && !state.loading && !state.busy);
+function canConfirm(trigger) {
+  // A navigation can replace the panel without changing the job object.
+  // Check the live disclosure as well: toggle events are dispatched later.
+  const panel = inspected?.panel;
+  if (!panel?.isConnected || !panel.open || inspected.detail !== state.detail ||
+      state.loading || state.busy || state.detail.job.status !== 'awaiting_review' ||
+      !state.detail.job.headSha || !state.detail.diff?.trim()) return false;
+  if (trigger && (!trigger.isConnected || trigger.closest('[data-development-panel]') !==
+      panel.closest('[data-development-panel]'))) return false;
+  return Boolean(panel.querySelector('.patch-preview .change-scroll'));
+}
 function updateApprovalButton() {
   const button = globalThis.document?.querySelector('[data-action="development-approve"]');
-  if (button) button.disabled = !canConfirm();
+  if (button) button.disabled = !canConfirm(button);
 }
 // A list can still say "reviewing" when the compact details already
 // describe the next revision. Compact details never include evidence.
@@ -33,7 +41,8 @@ function replaceDetail(detail) {
 // page, and populate a single text field for raw mode on explicit request.
 function patchFor(element) {
   const owner = element.closest('[data-patch-for]');
-  if (!owner || !state.detail || owner.dataset.patchFor !== state.detail.job.id ||
+  if (!owner || !state.detail || owner.dataset.patchGeneration !== String(evidenceGeneration) ||
+      owner.dataset.patchFor !== state.detail.job.id ||
       owner.dataset.patchVersion !== String(state.detail.job.revision) ||
       owner.dataset.patchHead !== (state.detail.job.headSha || '')) return null;
   return String(state.detail.diff || '');
@@ -49,7 +58,7 @@ globalThis.document?.addEventListener('toggle', event => {
   } else {
     panel.querySelector('.patch-preview').innerHTML = panel.open ? renderPatchLines(patch) : '';
     if (!panel.open) panel.querySelector('.patch-raw').open = false;
-    inspected = panel.open && patch.trim() ? state.detail : null;
+    inspected = panel.open && patch.trim() ? { panel, detail: state.detail } : null;
     updateApprovalButton();
   }
 }, true);
@@ -175,7 +184,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
         <button class="small-button" type="button" data-action="development-stop" data-id="${job.id}" ${state.busy || !running ? 'disabled' : ''}>停止</button>
         <button class="small-button" type="button" data-action="development-recover" data-id="${job.id}" ${state.busy ? 'disabled' : ''}>核对中断状态</button>
       </div>
-      <details data-neural-key="candidate:${escape(JSON.stringify([job.id, job.revision, job.headSha, evidenceGeneration]))}" data-patch-for="${escape(job.id)}" data-patch-version="${escape(String(job.revision))}" data-patch-head="${escape(job.headSha || '')}">
+      <details data-neural-key="candidate:${escape(JSON.stringify([job.id, job.revision, job.headSha, evidenceGeneration]))}" data-patch-generation="${evidenceGeneration}" data-patch-for="${escape(job.id)}" data-patch-version="${escape(String(job.revision))}" data-patch-head="${escape(job.headSha || '')}">
         <summary>候选改动</summary><div class="patch-preview"></div>
         <details class="patch-raw"><summary>补丁原文</summary>
           <textarea readonly wrap="off" aria-label="补丁原文"></textarea>
@@ -206,7 +215,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
 export async function handleDevelopment(action, trigger, context) {
   if (!action?.startsWith('development-')) return false;
   if (state.busy) return true;
-  const approvalReady = canConfirm();
+  const approvalReady = action === 'development-approve' && canConfirm(trigger);
   capture(); state.busy = true; state.error = '';
   updateApprovalButton();
   try {
@@ -218,6 +227,8 @@ export async function handleDevelopment(action, trigger, context) {
         await refreshDevelopment(context);
         return true;
       }
+      // A rejected or uncertain POST must not leave the old confirmation live.
+      inspected = null;
     }
     if (operation === 'file-pilot') {
       const pilot = await context.api('/api/development/file-pilot');
@@ -277,7 +288,13 @@ export async function handleDevelopment(action, trigger, context) {
       }
     }
     await refreshDevelopment(context);
-  } catch (error) { state.error = error.message; }
-  finally { state.busy = false; context.render(); updateApprovalButton(); }
+  } catch (error) {
+    state.error = error.message;
+    if (approvalReady) {
+      replaceDetail(null);
+      try { replaceDetail(await loadDetail(context.api, trigger.dataset.id)); }
+      catch (reloadError) { state.error += ' · ' + reloadError.message; }
+    }
+  } finally { state.busy = false; context.render(); updateApprovalButton(); }
   return true;
 }

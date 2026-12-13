@@ -1071,6 +1071,7 @@ const rows = [
 ["仅修改透明区域", "Edit transparent areas only", "透明な領域のみ編集", "투명 영역만 편집", "Editar solo áreas transparentes"],
 ["请输入 1 到 20 之间的整数。", "Enter a whole number from 1 to 20.", "1～20 の整数を入力してください。", "1부터 20까지의 정수를 입력하세요.", "Introduce un número entero del 1 al 20."],
 ["裁切区域必须在图片范围内。", "Keep the crop within the image.", "画像の範囲内で切り抜いてください。", "이미지 범위 안에서 잘라 주세요.", "El recorte debe quedar dentro de la imagen."],
+["请求已完成。请刷新对话查看结果，无需重发。", "Request completed. Refresh the chat to see the result. No need to resend.", "リクエストは完了しました。チャットを更新して結果をご確認ください。再送は不要です。", "요청이 완료되었습니다. 대화를 새로 고쳐 결과를 확인하세요. 다시 보낼 필요가 없습니다.", "La solicitud se completó. Actualiza el chat para ver el resultado. No hace falta volver a enviarla."],
 ["请刷新后重试", "Refresh and try again", "更新してもう一度お試しください", "새로고침 후 다시 시도해 주세요", "Actualiza y vuelve a intentarlo"],
 ["原图保留，裁切只用于本次识别。", "The original is kept; cropping applies only to this analysis.", "元の画像は保持され、切り抜きは今回の分析にのみ使われます。", "원본은 유지되며 자르기는 이번 분석에만 사용됩니다.", "Se conserva el original; el recorte solo se usa para este análisis."],
 ["已保存；下一次图片任务使用这些设置。", "Saved; these settings apply to the next image task.", "保存しました。次回の画像タスクに適用されます。", "저장했습니다. 다음 이미지 작업에 적용됩니다.", "Guardado; se aplicará a la próxima tarea de imagen."],

@@ -26,7 +26,11 @@ test('development confirmation and expanded patch belong to the same job and rev
     const context = {
       escapeHtml,
       async api(path, options) {
-        if (path === '/api/development/approve') { window.approvals.push(options.body); return {}; }
+        if (path === '/api/development/approve') {
+          window.approvals.push(options.body);
+          if (window.rejectApproval) throw new Error('Review version changed');
+          return {};
+        }
         if (path.startsWith('/api/development/jobs?')) {
           return { jobs: jobs.map(({id, goal, revision, status}) =>
             ({id, goal, revision, status: race && id === 'second' ? 'reviewing' : status})) };
@@ -94,6 +98,28 @@ test('development confirmation and expanded patch belong to the same job and rev
   assert.deepEqual(await page.evaluate(() => window.approvals), []);
   await page.evaluate(() => window.advance(false));
   await check('second4');
+  await page.evaluate(() => {
+    document.querySelector('main').replaceChildren();
+    window.redraw();
+  });
+  assert.equal(await details.evaluate(el => el.open), false);
+  assert.ok(await approve.isDisabled(), 'remounting the panel loses the previously inspected preview');
+  await check('second4');
+  // The DOM closes immediately, before the queued toggle event.
+  await approve.evaluate(button => {
+    document.querySelector('[data-patch-for]').open = false;
+    button.click();
+  });
+  await page.waitForFunction(() => document.querySelector('[data-action=development-approve]').disabled);
+  assert.deepEqual(await page.evaluate(() => window.approvals), []);
+  await check('second4');
+  await page.evaluate(() => { window.rejectApproval = true; });
   await approve.click({timeout: 2500});
+  await page.getByText('Review version changed', { exact:true }).waitFor({timeout:2500});
+  assert.ok(await approve.isDisabled(), 'a rejected confirmation cannot reuse the old preview');
+  assert.deepEqual(await page.evaluate(() => window.approvals), [{id: 'second', headSha: 'second4'}]);
+  await page.evaluate(() => { window.rejectApproval = false; window.approvals = []; });
+  await check('second4');
+  await approve.evaluate(button => { button.click(); button.click(); });
   assert.deepEqual(await page.evaluate(() => window.approvals), [{id: 'second', headSha: 'second4'}]);
 });

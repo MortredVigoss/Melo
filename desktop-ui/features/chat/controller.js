@@ -588,11 +588,14 @@ async function handleCreateChat({
   mode = getBootstrap().settings.activeMode,
   projectId = newChatSelection().projectId ?? null,
   agentId = newChatSelection().agentId || 'main',
+  preserveComposer = false,
 } = {}) {
   const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:newChatSelection().model, contextArtifactIds:newChatSelection().artifactIds });
-  chatState.composer = '';
-  chatState.composerAttachments = [];
-  resetComposerHistoryNavigation();
+  if (!preserveComposer) {
+    chatState.composer = '';
+    chatState.composerAttachments = [];
+    resetComposerHistoryNavigation();
+  }
   applyBootstrap(payload);
 }
 
@@ -609,7 +612,7 @@ async function sendSupplement(chatId, text, { voiceTurn = false } = {}) {
   if (!chatState.sending && chatState.supplementsAfterTurn?.length) {
     const queued = chatState.supplementsAfterTurn.splice(0);
     chatState.supplementsSent = [];
-    await handleSendMessage({ chatId, content: queued.join('\n'), ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) });
+    await handleSendMessage({ chatId, content: queued.join('\n'), ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) }, 'supplement');
     return;
   }
   render();
@@ -621,7 +624,7 @@ export function replyRunsElsewhere() {
   return chatState.sending && Boolean(chatState.streamingChatId) && (isOverview() || chatState.streamingChatId !== activeChat()?.id);
 }
 
-async function handleSendMessage(prepared = null) {
+async function handleSendMessage(prepared = null, source = 'task') {
   if (!prepared && replyRunsElsewhere()) {
     // Pressing send here used to do nothing at all while the hint offered a follow-up.
     if (chatState.composer.trim() || chatState.composerAttachments.length) notify({ text: t('另一段对话正在回复，结束后才能在这里发送；可以先写好。') });
@@ -633,7 +636,10 @@ async function handleSendMessage(prepared = null) {
   }
   if (chatState.sending || chatState.agentSelectionSaving || (!prepared && voiceInputActive(chatState.voice))) return;
   const voiceTurn = prepared?.voiceTurn === true;
-  const content = prepared?.content || chatState.composer.trim();
+  // Only typed messages and explicit team submissions use the editor text.
+  // Image retries, follow-ups and background tasks own their own inputs.
+  const usesEditor = !prepared || source === 'team';
+  const content = prepared ? prepared.content : chatState.composer.trim();
   const attachments = prepared ? [] : [...chatState.composerAttachments];
   if (!content && !attachments.length) return;
 
@@ -644,8 +650,11 @@ async function handleSendMessage(prepared = null) {
     if (!validateImageDraft()) return;
   }
   leaveOverview();
-  if (!voiceTurn && content && (await handleComposerCommand())) {
-    return;
+  if (!prepared && content) {
+    if (await handleComposerCommand()) return;
+    // A second submit may have passed the initial guard before the first
+    // command check settled. Never consume its options or start a second turn.
+    if (chatState.sending || chatState.composer.trim() !== content) return;
   }
 
   // Tracks whether the user clicked Stop mid-stream. Read in the finally
@@ -690,10 +699,10 @@ async function handleSendMessage(prepared = null) {
   const turnRequestId = chatState.activeTurn.requestId;
   resetStreamingAssistant();
   chatState.streamingChatId = chatId;
-  if (!voiceTurn) {
+  if (usesEditor) {
     chatState.composer = '';
     resetComposerHistoryNavigation();
-    chatState.composerAttachments = [];
+    if (!prepared) chatState.composerAttachments = [];
     chatState.composerAttachmentMenuOpen = false;
   }
   if (chatId) {
@@ -707,7 +716,7 @@ async function handleSendMessage(prepared = null) {
 
   try {
     if (!chatId) {
-      await handleCreateChat();
+      await handleCreateChat({ preserveComposer: true });
       chatId = getBootstrap().settings.selectedChatId;
       // The call that spoke this first sentence moves into the chat it created.
       if (voiceTurn) voiceCall.adoptChat(chatId, callObserver);
@@ -922,6 +931,12 @@ async function handleSendMessage(prepared = null) {
       await refreshBootstrap();
     }
   } catch (error) {
+    // Once the stream returned done, a view refresh cannot turn the
+    // completed request back into a pending (possibly billable) draft.
+    if (sendSucceeded) {
+      notify({level:'error',text:t('请求已完成。请刷新对话查看结果，无需重发。')});
+      return;
+    }
     sendError = error?.message || '';
     if (isAbortError(error)) {
       sendWasAborted = true;
@@ -942,10 +957,9 @@ async function handleSendMessage(prepared = null) {
         setBootstrap(previousBootstrap);
       }
     }
-    // A spoken turn that failed stays in the call panel; the typed draft is not replaced.
-    if (!voiceTurn) {
+    if (usesEditor) {
       chatState.composer = content;
-      chatState.composerAttachments = attachments;
+      if (!prepared) chatState.composerAttachments = attachments;
     }
     if (!prepared) chatState.composerRetry = { requestId: turnRequestId, chatId, key: submissionKey(chatId),
       interrupted: error.code === 'REQUEST_INTERRUPTED' };
@@ -960,8 +974,9 @@ async function handleSendMessage(prepared = null) {
     const returned = sendSucceeded ? [] : [...(chatState.supplementsSent || []), ...(chatState.supplementsAfterTurn || [])];
     chatState.supplementsSent = [];
     chatState.supplementsAfterTurn = [];
+    if (!sendSucceeded && !voiceTurn && source === 'supplement') returned.unshift(content);
     if (returned.length) chatState.composer = [chatState.composer.trim(), ...returned.map(text => t('补充：{text}', { text }))].filter(Boolean).join('\n');
-    if (followUp.length && chatId) setTimeout(() => handleSendMessage({ chatId, content: followUp.join('\n'), ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) }), 0);
+    if (followUp.length && chatId) setTimeout(() => handleSendMessage({ chatId, content: followUp.join('\n'), ...(voiceTurn || voiceCall.activeFor(chatId) ? { voiceTurn: true } : {}) }, 'supplement'), 0);
     chatState.activeTurn = null;
     chatState.sendAbortController = null;
     chatState.thinkingSince = 0;
@@ -1224,7 +1239,7 @@ export const chatActions = {
     if(!content) {notify({level:'error',text:t('请先在输入框写下团队任务。')});return;}
     const team=collectTeamPlan(trigger.closest('[data-team-scope]'));
     if(team.error) {notify({level:'error',text:t(team.error)});return;}
-    await handleSendMessage({chatId:chat?.id,content,teamPlan:team.plan});
+    await handleSendMessage({chatId:chat?.id,content,teamPlan:team.plan}, 'team');
   },
   'toggle-composer-attachment-menu': () => {
     chatState.composerAttachmentMenuOpen = !chatState.composerAttachmentMenuOpen;

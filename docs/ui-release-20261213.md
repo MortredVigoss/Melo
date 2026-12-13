@@ -41,3 +41,19 @@
 桌面短窗口模拟验证见 `paging3.log` 和 `paging-check/middle-450.png`。实际点击三页分别显示 160、160、130 行，前后翻页和折叠重开通过。iPhone 模拟器截图在 `phone-check3/`。本次快速档 `run-FwFEVl` 通过 1,020 项 JS、28 组 Swift、Android 与浏览器检查。
 
 以远端 master 的 `4ce01ce6` 为基线，集成档 `run-TjF8bE` 通过 5,380 项 JS、43 组 Swift、Android 与浏览器检查。本轮只完成本地修复和验证。第二次评审拦截之后没有自动重试，Mac 与 iPhone 均未覆盖。
+
+## 复查 e39d2d54 的交互边界
+
+本轮按用户的修复指令检查第二次评审后仍可能出现的状态错配。以 `architecture/modules.json` 和 `npm run scope` 为入口，先沿调用链检查，再用模拟回执、模拟聊天和真实浏览器交互验证。证据继续放在本分支 `.tmp/ui-dual-1213/`。
+1. `desktop-ui/app.js` 的开发面板入口 → `desktop-ui/features/development/panel.js:renderDevelopmentPanel` → `desktop-ui/neuralDom.js:updateNeuralWorkspace` 保留或替换节点 → `panel.js:patchFor`、toggle 监听与 `canConfirm` → `handleDevelopment` → `src/http/developmentRoutes.js` → `src/development/service.js:details/approve`。检查离开再回来、折叠事件尚未派发、并发刷新、任务切换及提交失败时的可见证据、确认次数和按钮状态。前端共享状态为 detail、inspected、loading、busy、evidenceGeneration。异常由刷新及动作捕获并提示。服务端仍在锁内检查 awaiting_review、提交号与 evidenceCurrent，成功才由 store 保存。只在模拟接口记录调用，不审批真实任务。
+2. `app.js` 的搜索跳转、任务运行和聊天表单 → `desktop-ui/features/chat/controller.js:handleSendMessage/retryMissingImages` → `desktop-ui/imageControls.js:selectImageDraft/validateImageDraft/imageTaskForSend/restoreImageTask` → `desktop-ui/features/chat/api.js:streamApi` 的 done、error 或中断 → `controller.js` 的完成、异常和 finally → `viewComposer.js:renderComposerCard`。核对显式任务与手动草稿的文字、附件、图片参数及重试身份。检查收到完成回执后刷新抛错、输入过程中补图、失败恢复与取消。状态只在本窗口和模拟页面内，发送上限、历史写入和额度按原服务契约处理。
+3. 审计止于已有服务接口和界面回显。这轮不变更手机原生界面、协议、推理、同步或后端权限。审批、真实模型和网络费用不用于验证。没有新的推送或安装指令，不访问真实账号、密钥或设备容器。
+
+### 确认与草稿修复
+
+- 高优先级。开发面板移除再进入后，旧候选的已读标记能留在内存里。现在同时检查当前展开节点、候选版本、预览内容和按钮归属，关闭与延迟 toggle 之间也不能确认。提交失败会作废旧确认，重新读取详情，失败则保留错误。重按按钮最多发一次确认。
+- 高优先级。聊天发送先等待命令解析，连续两次提交可能越过第一次发送检查。解析返回时再次检查发送状态和内容。收到完成回执后刷新失败只提示用户刷新，保留下一条草稿，不恢复已完成的图片请求。
+- 中优先级。继续图片任务与自动补发使用独立输入，避免执行编辑框内的斜杠命令或清空未发送的附件、裁切、遮罩及数量。团队入口仍使用编辑框正文。补发失败时，未送达的补充文字追加回当前输入。
+- 复现证据为 `red4.log` 和 `edge4-extra.log`。修复后 `edge4-final.log` 五项通过。可在独立测试工作区运行 `node --test desktop-ui/developmentPatch.browser.test.js desktop-ui/features/chat/controller.test.js` 复核。未触发真实任务、付费出图、真实合并或设备读写。
+
+快速档 run-jxtAsb（1,024 项 JS 通过，0 项跳过，28 组 Swift 通过） 和集成档 run-6ot1Xp（5,384 项 JS 通过，0 项跳过，43 组 Swift 通过），两档均无失败，Android 和浏览器检查通过。集成以远端基线 `4ce01ce6` 为起点。iPhone 共享语言资源已重新生成和校验，未变更原生聊天逻辑。本次修复没有运行 Git PP 或安装验证。

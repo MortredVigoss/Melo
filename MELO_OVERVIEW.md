@@ -154,7 +154,7 @@
 
 ### 2026-12-13 — Melo UI · 70 版双端发布
 
-授权 Git PP、Mac 和 iPhone 保留数据覆盖。候选基于 UI 216d0ecb，排除独立批次评审未过的 17662563 与 eef3f1b0，主工作区和其他线程改动保留。172c5c0b 第二次 Git PP 评级 C，未推送或覆盖。已修正审批、图片草稿、长回执、iPhone 路径和多语提示。快速档 run-FwFEVl、集成 run-TjF8bE（5,380 项 JS、43 组 Swift、Android 与浏览器）、模拟器及短窗口翻页通过。后续须用户再次明确指令才运行 Git PP。证据索引 docs/ui-release-20261213.md。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
+授权 Git PP、Mac 和 iPhone 保留数据覆盖。候选基于 UI 216d0ecb，排除独立批次评审未过的 17662563 与 eef3f1b0，主工作区和其他线程改动保留。第二次 Git PP 被拦截，继 e39d2d54 继续本地修复。面板确认、补图、重复提交、刷新失败、补发失败共五项专项通过。快速档 run-jxtAsb（1,024 项 JS 通过，0 项跳过，28 组 Swift 通过） 和集成档 run-6ot1Xp（5,384 项 JS 通过，0 项跳过，43 组 Swift 通过），两档均无失败，Android 和浏览器检查通过。未再次推送或覆盖。见分支中 docs/ui-release-20261213.md。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
 
 ### 2026-12-13 — Melo UI · iPhone 原生对话与两级详情
 
