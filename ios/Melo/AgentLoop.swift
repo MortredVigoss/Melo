@@ -342,6 +342,7 @@ struct AgentLoopHooks {
     var onMemberJob: (@MainActor (Int?) -> Void)? = nil
     /// Supplements typed while the turn runs; taken before every model call from the second on.
     var takeSupplements: (@MainActor () -> [String])? = nil
+    var hasPendingSupplements: (@MainActor () -> Bool)? = nil
     var onSupplementsJoined: (@MainActor ([String]) -> Void)? = nil
 }
 
@@ -466,6 +467,19 @@ final class AgentLoop: @unchecked Sendable {
     private func exhaustedStop(_ exhausted: PhoneRunBudget.Exhaustion) async -> String {
         await hooks.onStage?("budget:exhausted", "运行预算已用完", "failed", PhoneRunBudget.stageText(exhausted))
         return PhoneRunBudget.reply(exhausted)
+    }
+
+    private struct SupersededCall: Error {}
+    private static func supersededOutcome() -> PhoneToolOutcome {
+        PhoneToolEnvelope.finalize(ok: false, error: "REQUEST_SUPERSEDED", output: "Not started. Reconsider this call under the updated user instructions.")
+    }
+
+    // Check on the same actor as the host entry, after status, checkpoint and
+    // trace awaits. Only joinSupplements may consume or acknowledge the queue.
+    @MainActor private func performCurrent(_ call: ResponsesFunctionCall, using tools: AgentLoopTools) async throws -> PhoneToolResult {
+        try Task.checkCancellation()
+        guard hooks.hasPendingSupplements?() != true else { throw SupersededCall() }
+        return await tools.perform(call)
     }
 
     private func takeSupplements() async -> [String] {
@@ -980,7 +994,7 @@ final class AgentLoop: @unchecked Sendable {
                             LoopTrace.emit("tool.dispatch.started",["callId":call.callID,"name":call.name,"effectState":"dispatched","dispatchLayer":"host-executor","parallel":true])
                             await LoopTrace.current?.root.flush()
                             try Task.checkCancellation()
-                            return try await self.withDeadline(scopedBudget) { await tools.perform(call) }
+                            return try await self.withDeadline(scopedBudget) { try await self.performCurrent(call, using: tools) }
                         }
                     }
                 }
@@ -989,16 +1003,20 @@ final class AgentLoop: @unchecked Sendable {
             for (callIndex, wire) in calls.enumerated() {
                 let call = localCall(wire)
                 let args = OrderedJSON.arguments(call.arguments)
-                startPageReads(before: callIndex + Self.parallelPageReads)
+                let superseded = await hooks.hasPendingSupplements?() == true
+                if !superseded { startPageReads(before: callIndex + Self.parallelPageReads) }
                 let started = pageReadStarted[call.callID] ?? Date()
                 var outcome: PhoneToolOutcome
                 var executed = false
+                var withheldBeforeStart = false
                 var cancelled = false
                 var image: (Data, String)? = nil
                 var capability: CapabilityAudit? = nil
                 let key = PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON)
                 if Task.isCancelled {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: "ABORTED", output: "Aborted before execution.")
+                } else if superseded && pageReads[call.callID] == nil {
+                    outcome = Self.supersededOutcome()
                 } else if let job, !(job["tools"] as? [String] ?? []).contains(call.name) {
                     outcome = PhoneToolEnvelope.finalize(ok:false, error:"CAPABILITY_DENIED", output:"Tool outside the internal job scope.")
                 } else if job == nil, initialWithheld.contains(call.name) {
@@ -1042,13 +1060,16 @@ final class AgentLoop: @unchecked Sendable {
                                     LoopTrace.emit("tool.dispatch.started",["callId":call.callID,"name":call.name,"effectState":"dispatched","dispatchLayer":"host-executor"])
                                     await LoopTrace.current?.root.flush()
                                     try Task.checkCancellation()
-                                    return try await withDeadline(budget) { await tools.perform(call) }
+                                    return try await withDeadline(budget) { try await self.performCurrent(call, using: tools) }
                                 }
                             }
                             capability = result.capability
                             try PhoneExecutionScope.check(deadline: budget)
                             outcome = PhoneToolEnvelope.parse(result.output)
                             if let jpeg = result.imageJPEG { image = (jpeg, result.imageURL); screenshots += 1 }
+                        } catch is SupersededCall {
+                            withheldBeforeStart = true
+                            outcome = Self.supersededOutcome()
                         } catch is PhoneDeadline.Reached {
                             outcome = PhoneToolEnvelope.finalize(ok: false, error: contract.budgetCode, output: "The run deadline expired during this tool call.")
                         } catch {
@@ -1057,7 +1078,7 @@ final class AgentLoop: @unchecked Sendable {
                         }
                     } else { outcome = PhoneToolEnvelope.finalize(ok: false, error: "UNKNOWN_TOOL", output: contract.unknownToolOutput) }
                     // A call the capability check refused never reached the tool.
-                    executed = capability?.allowed != false
+                    executed = capability?.allowed != false && !withheldBeforeStart
                 }
                 LoopTrace.emit("tool.result",["callId":call.callID,"name":call.name,"ok":outcome.ok,"effectState":!executed ? "not_started" : cancelled || outcome.code == "TIMEOUT" || outcome.code == "BUDGET_EXHAUSTED" ? "unknown" : outcome.ok ? "returned" : "error_returned"],payload:["output":outcome.output,"code":outcome.code as Any? ?? NSNull()])
                 var record = ExecutionToolCall(iteration: iteration, call: call, args: args, outcome: outcome, executed: executed, started: started, finished: Date())

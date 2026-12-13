@@ -47,7 +47,7 @@ function checkedRequirements(task, rows, goal) {
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
     return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact'));
-  }) && effectsCovered(requirements, effects, rows, conversational ? '' : goal);
+  }) && effectsCovered(requirements, effects, rows, !conversational || requirements.some(external) || rows.some(row => row.binding) ? goal : '');
   return { supported, evidenceIds };
 }
 

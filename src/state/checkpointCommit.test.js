@@ -431,8 +431,8 @@ test('a staged manifest is never an unused first-save token after interrupted cl
   const pending=join(ctx.home,'desktop/backups/pending-checkpoints.json');
   let marker, stage;
   await persistStateAtomically(state,{ctx,_writeState:async(path,next)=>{
-    stage=path;
     marker=JSON.parse(await readFile(pending));
+    stage=join(ctx.home,'desktop','first-'+marker.source+'.pending');
     await atomicWriteJson(path,next);
   }});
   await atomicWriteJson(stage,JSON.parse(await readFile(ctx.stateFilePath)));
@@ -441,4 +441,89 @@ test('a staged manifest is never an unused first-save token after interrupted cl
   invalidateThreadCheckpointCache(null,ctx);
   await assert.rejects(updateStateAtomically(()=>{},ctx),{code:'STATE_MANIFEST_INVALID'});
   assert.equal((await readdir(ctx.threadsDir)).length,1);
+});
+
+test('an indexed save rechecks the version after staging and preserves a restored backup',async t=>{
+  const ctx=await fixture(t);
+  const state=await loadState(ctx);
+  const current=JSON.parse(await readFile(ctx.stateFilePath));
+  const restored={...current,_revision:current._revision+10,settings:{...current.settings,language:'restored'}};
+  const backup=join(ctx.home,'desktop/backups/previous-state.json');
+  const before={...current,settings:{...current.settings,language:'prior'}};
+  await atomicWriteJson(backup,before);
+  state.settings.language='stale';
+  await assert.rejects(persistStateAtomically(state,{ctx,_writeState:async(path,next)=>{
+    await atomicWriteJson(path,next);
+    await atomicWriteJson(ctx.stateFilePath,restored);
+  }}),{code:'STATE_CONFLICT',statusCode:409});
+  assert.deepEqual(JSON.parse(await readFile(ctx.stateFilePath)),restored);
+  assert.deepEqual(JSON.parse(await readFile(backup)),before);
+});
+
+test('a failed deletion cannot retire the last good predecessor or its transcript',async t=>{
+  const ctx=await fixture(t);
+  const previous=join(ctx.home,'desktop/backups/previous-state.json');
+  await updateStateAtomically(s=>{s.chats[0].messages.push({id:'next',role:'assistant',content:'new'});},ctx);
+  const backup=await readFile(previous);
+  const active=await readFile(ctx.stateFilePath);
+  const threads=await readdir(ctx.threadsDir);
+  const state=await loadState(ctx);
+  state.chats=[];
+  await assert.rejects(persistStateAtomically(state,{ctx,_writeState:failCommit}),{code:'EIO'});
+  assert.deepEqual(await readFile(previous),backup);
+  assert.deepEqual(await readFile(ctx.stateFilePath),active);
+  assert.deepEqual(await readdir(ctx.threadsDir),threads);
+});
+
+test('failure after writing the first staging file still permits a cold retry',async t=>{
+  const ctx=await unindexedWorkspace(t,[]);
+  await rm(ctx.stateFilePath);
+  const s=await loadState(ctx);
+  s.chats=[newChat('aborted')];
+  await assert.rejects(persistStateAtomically(s,{ctx,_writeState:async(path,next)=>{
+    await atomicWriteJson(path,next);
+    await failCommit();
+  }}),{code:'EIO'});
+  invalidateThreadCheckpointCache(null,ctx);
+  await updateStateAtomically(next=>{next.chats=[newChat('retried')];},ctx);
+  assert.deepEqual((await loadState(ctx)).chats.map(c=>c.id),['retried']);
+  assert.equal((await readdir(ctx.threadsDir)).length,1);
+});
+
+test('indexed commits never collect unknown files or another chat restored beside the active manifest',async t=>{
+  const ctx=await fixture(t);
+  const source=await fixture(t);
+  await updateStateAtomically(s=>{s.chats=[newChat('foreign')];},source);
+  const name=JSON.parse(await readFile(source.stateFilePath)).chats[0].checkpointId+'.json';
+  const foreign=join(ctx.threadsDir,name);
+  const sidecar=join(ctx.threadsDir,'restore.json');
+  await atomicWriteJson(foreign,JSON.parse(await readFile(join(source.threadsDir,name))));
+  await atomicWriteJson(sidecar,{threadId:'restore',messages:[{content:'preserve'}]});
+  const bytes=await Promise.all([foreign,sidecar].map(path=>readFile(path)));
+  for(let i=0;i<3;i++) await updateStateAtomically(s=>{s.settings.step=i;},ctx);
+  assert.deepEqual(await Promise.all([foreign,sidecar].map(path=>readFile(path))),bytes);
+});
+
+test('overlapping writers cannot both publish the same base revision',async t=>{
+  const ctx=await fixture(t);
+  const first=await loadState(ctx), second=await loadState(ctx);
+  first.settings.winner='first';
+  second.settings.winner='second';
+  const outcomes=await Promise.allSettled([first,second].map(state=>persistStateAtomically(state,{ctx})));
+  assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal(outcomes.find(x=>x.status==='rejected').reason.code,'STATE_CONFLICT');
+});
+
+test('a failed indexed write cannot authorize cleanup after its staging file is replaced', async t=>{
+  const ctx=await fixture(t);
+  const state=await loadState(ctx);
+  state.chats[0].messages.push({id:'extra',role:'user',content:'not committed'});
+  await assert.rejects(persistStateAtomically(state,{ctx,_writeState:async()=>{throw new Error('interrupted');}}),/interrupted/);
+  const plan=JSON.parse(await readFile(join(ctx.home,'desktop/backups/pending-checkpoints.json')));
+  const path=join(ctx.threadsDir,plan.checkpoints[0]+'.json');
+  await atomicWriteJson(path,{threadId:'restored',messages:[{id:'restore',content:'keep original'}]});
+  const bytes=await readFile(path);
+  await updateStateAtomically(next=>{next.settings.fixture='after';},ctx);
+  assert.deepEqual(await readFile(path),bytes);
+  assert.deepEqual((await loadState(ctx)).chats[0].messages.map(m=>m.id),['original']);
 });

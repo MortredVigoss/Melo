@@ -12,7 +12,8 @@ import { checkpointCacheGeneration, pruneThreadCheckpoints, verifyCommittedThrea
 import { syncDerivedSnapshot } from '../memory/derivedIndex.js';
 import { dispatchDerivedCommit } from './derivedDispatcher.js';
 // Serialized state transactions. Business services mutate the latest state; snapshots are read-only.
-import { readFile, readdir, stat, lstat, rm, link } from 'node:fs/promises';
+import { readFile, readdir, stat, lstat, mkdir, rm, link, rename } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { ownSnapshot, commitSnapshot, unchangedChats, metadataJson } from './ownedSnapshot.js';
 import { dirname, join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -114,7 +115,7 @@ async function requireCompatibleHistory(ctx, { legacyIds = new Set(), raw, origi
       if ((await lstat(path)).isFile() &&
           await readFile(path, 'utf8') === JSON.stringify({ source: plan.source }, null, 2) + '\n') {
         initial.path = path;
-        source = plan.source;
+        initial.source = source = plan.source;
       }
     }
     if (source && plan?.source === source && Array.isArray(plan.checkpoints)) {
@@ -156,16 +157,20 @@ async function requireCompatibleHistory(ctx, { legacyIds = new Set(), raw, origi
     const backup = await readFile(previousManifest(ctx), 'utf8');
     if (original?._storageFormat !== 3 || backup !== JSON.stringify(original, null, 2) + '\n') throw invalidManifest();
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  return async ids => {
+  const plan = async ids => {
     const checkpoints = [...new Set([...staged.map(row => row.checkpointId), ...ids])];
     if (!checkpoints.length) return;
     if (!source) {
       source = randomUUID();
+      initial.source = source;
       initial.path = stagePath(source);
       await atomicWriteJson(initial.path, { source });
     }
     await atomicWriteJson(migrationPath(ctx), { source, checkpoints });
   };
+  // Only the verified temporary batch and known legacy sidecars are ours.
+  plan.retired = [...staged.map(row => row.checkpointId), ...legacyIds];
+  return plan;
 }
 
 async function validateManifest(parsed, ctx, raw) {
@@ -205,34 +210,88 @@ async function validateManifest(parsed, ctx, raw) {
   }
 }
 
-// Keep a single verified predecessor. A legitimate deletion or clearing a
-// transcript retires the previous copy as well; never auto-import an orphan.
 function stateConflict() {
   return Object.assign(new Error('State changed during the transaction.'), { code: 'STATE_CONFLICT', statusCode: 409 });
 }
 
-async function preservePredecessor(ctx, source, chats, unchanged) {
-  let raw;
-  try { raw = await readFile(ctx.stateFilePath, 'utf8'); }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+async function optionalBytes(path) {
+  try { return await readFile(path, 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+async function prepareCommit(ctx, source, chats, unchanged) {
+  const raw = await optionalBytes(ctx.stateFilePath);
+  const previous = await optionalBytes(previousManifest(ctx));
+  if (raw === undefined) {
     if (source?.fingerprint) throw invalidManifest();
     const initial = {};
-    return { initial, planMigration: await requireCompatibleHistory(ctx, { initial }) };
+    const planMigration = await requireCompatibleHistory(ctx, { initial });
+    return { initial, raw, previous, planMigration, retired: new Set(planMigration.retired) };
   }
-  if (source?.fingerprint !== undefined && source.fingerprint !== fingerprint(raw)) throw stateConflict();
+  const version = fingerprint(raw);
+  if (source?.fingerprint !== undefined && source.fingerprint !== version) throw stateConflict();
   const { parsed } = parseStatePayload(raw);
   const planMigration = await validateManifest(parsed, ctx, raw);
-  if (!(Number(parsed._storageFormat) >= 2) || !Array.isArray(parsed.chats)) return { planMigration };
+  const retired = new Set(planMigration?.retired);
+  const plan = { raw, previous, planMigration, retired };
+  if (!(Number(parsed._storageFormat) >= 2) || !Array.isArray(parsed.chats)) return plan;
   await verifyCommittedThreads(parsed.chats, ctx.threadsDir);
-  if (Number(parsed._storageFormat) !== 3) return { planMigration };
-  const next = new Map(chats.map(chat => [chat.id, chat]));
-  if (parsed.chats.some(c => !next.has(c.id) || (c.checkpointId && !unchanged.has(c.id) && !next.get(c.id).messages.length))) {
-    await rm(previousManifest(ctx), { force: true });
-    return { planMigration };
+  for (const chat of parsed.chats) if (chat.checkpointId) retired.add(chat.checkpointId);
+
+  // An interrupted indexed save may leave new immutable files. Only collect
+  // the exact files recorded for this version, never a directory difference.
+  if (!planMigration) {
+    const pending = await optionalBytes(migrationPath(ctx));
+    if (pending) {
+      let record;
+      try { record = JSON.parse(pending); } catch { /* unknown record: preserve */ }
+      if (record?.source === version && Array.isArray(record.checkpoints)) {
+        plan.interrupted = record.checkpoints.filter(id => typeof id === 'string' && checkpointSuffix.test(id));
+        for (const id of plan.interrupted) retired.add(id);
+      }
+    }
   }
-  await atomicWriteJson(previousManifest(ctx), parsed);
-  return { planMigration, predecessor: parsed.chats.map(c => c.checkpointId).filter(Boolean) };
+  if (parsed._storageFormat !== 3) return plan;
+  const next = new Map(chats.map(chat => [chat.id, chat]));
+  plan.cleared = new Set(parsed.chats.filter(c => !next.has(c.id) ||
+    (c.checkpointId && !unchanged.has(c.id) && !next.get(c.id).messages.length)).map(c => c.id));
+  plan.backup = plan.cleared.size ? null : parsed;
+  if (previous && previous !== raw) {
+    let old;
+    try { old = JSON.parse(previous); } catch { throw invalidManifest(); }
+    if (old?._storageFormat === 3 && Array.isArray(old.chats) && old._chatIndexHash === referenceDigest(old.chats)
+        && old._revision + 1 === parsed._revision) {
+      const active = new Set(parsed.chats.map(c => c.id));
+      for (const chat of old.chats) if (active.has(chat.id) && chat.checkpointId) retired.add(chat.checkpointId);
+    }
+  }
+  return plan;
+}
+
+// Never publish over a replacement that arrived while the staged files
+// were written. Keep the migration token until the candidate is complete.
+async function publishManifest(ctx, plan, next, write) {
+  const stage = join(dirname(ctx.stateFilePath), 'manifest-' + randomUUID() + '.pending');
+  try {
+    await write(stage, next);
+    if (await optionalBytes(previousManifest(ctx)) !== plan.previous ||
+        await optionalBytes(ctx.stateFilePath) !== plan.raw) throw stateConflict();
+    if (!plan.initial) return await rename(stage, ctx.stateFilePath);
+    // First publication must also exclude a restore after the version check.
+    const token = plan.initial.path;
+    if (token) await rename(stage, token);
+    try { await link(token || stage, ctx.stateFilePath); }
+    catch (error) {
+      if (error.code === 'EEXIST') throw stateConflict();
+      // No commit took place. A retry still needs the unconsumed token.
+      if (token && await optionalBytes(ctx.stateFilePath) === undefined)
+        await atomicWriteJson(token, {source: plan.initial.source});
+      throw error;
+    }
+    if (token) await rm(token, {force:true}).catch(() => {});
+  } finally {
+    await rm(stage, {force:true}).catch(() => {});
+  }
 }
 
 async function readSnapshot({ persistRepair = false, maintenance = false, previousChats = [], home: requestedHome } = {}) {
@@ -409,9 +468,22 @@ export function loadState({ home = getMeloHome() } = {}) {
  */
 export async function persistStateAtomically(state, { ctx = null, capturedStatePath = null, _writeState = atomicWriteJson } = {}) {
   ctx = ctx || captureLoadContext(capturedStatePath ? dirname(dirname(capturedStatePath)) : getMeloHome());
+  // The JS queue is process-local. Take an OS-backed, crash-released lease
+  // through publication and pruning. Never block the event loop waiting on it.
+  await mkdir(dirname(ctx.stateFilePath), { recursive:true });
+  const lease = new DatabaseSync(join(dirname(ctx.stateFilePath), 'manifest-lock.sqlite'), {timeout:0});
+  try {
+    try { lease.exec('BEGIN IMMEDIATE'); }
+    catch (error) { if (error.errcode === 5 || error.errcode === 6) throw stateConflict(); throw error; }
+    return await commitState(state, ctx, _writeState);
+  } finally { lease.close(); }
+}
+
+async function commitState(state, ctx, write) {
   const unchanged = Number(state._storageFormat) >= 2 && !state[snapshotSource]?.requiresRepair
     ? unchangedChats(state, state[snapshotSource]?.base) : new Set();
-  const { predecessor = [], planMigration, initial } = await preservePredecessor(ctx, state[snapshotSource], state.chats, unchanged);
+  const plan = await prepareCommit(ctx, state[snapshotSource], state.chats, unchanged);
+  const { planMigration } = plan;
   if (Array.isArray(state.chatRuns)) {
     const chatIds = new Set(state.chats.map(chat => chat.id));
     state.chatRuns = state.chatRuns.filter(run => chatIds.has(run.chatId));
@@ -427,16 +499,16 @@ export async function persistStateAtomically(state, { ctx = null, capturedStateP
   await verifyCommittedThreads(next.chats.filter(chat => !unchanged.has(chat.id)), ctx.threadsDir);
   // The manifest is the commit point: a failed write cannot publish staged
   // message files, and the previous committed checkpoints still exist.
-  await measureStage('state.manifest.commit', async () => {
-    if (!initial) return _writeState(ctx.stateFilePath, next);
-    // A preflight read cannot exclude a restore during checkpoint staging.
-    // Publish a complete inode only if the destination is still absent.
-    const stage = initial.path || join(dirname(ctx.stateFilePath), 'first-' + randomUUID() + '.pending');
-    await _writeState(stage, next);
-    try { await link(stage, ctx.stateFilePath); }
-    catch (error) { throw error.code === 'EEXIST' ? stateConflict() : error; }
-    finally { await rm(stage, { force: true }).catch(() => {}); }
-  });
+  try {
+    await measureStage('state.manifest.commit', () => publishManifest(ctx, plan, next, write));
+  } catch (error) {
+    if (!planMigration && error.code !== 'STATE_CONFLICT') {
+      const checkpoints = [...new Set([...(plan.interrupted || []), ...keepThreadIds.filter(id => !plan.retired.has(id))])];
+      if (checkpoints.length) await atomicWriteJson(migrationPath(ctx), {source:fingerprint(plan.raw), checkpoints})
+        .catch(failure => console.warn('Staged checkpoints retained:', failure.message));
+    }
+    throw error;
+  }
   state._storageFormat = next._storageFormat;
   state._revision = next._revision;
   state._chatIndexHash = next._chatIndexHash;
@@ -453,8 +525,19 @@ export async function persistStateAtomically(state, { ctx = null, capturedStateP
     console.warn(`Derived snapshot deferred: ${error.message}`);
   }
   try {
-    await pruneThreadCheckpoints([...keepThreadIds, ...predecessor], { threadsDir: ctx.threadsDir });
-    if (planMigration) await rm(migrationPath(ctx), { force: true });
+    // Rotation and deletion are post-commit work. A failed deletion must
+    // leave both the live version and the prior backup byte-for-byte intact.
+    const stillCurrent = async () => {
+      const raw = await optionalBytes(ctx.stateFilePath);
+      return raw !== undefined && fingerprint(raw) === state[snapshotSource].fingerprint;
+    };
+    if (!await stillCurrent() || await optionalBytes(previousManifest(ctx)) !== plan.previous) throw stateConflict();
+    if (plan.backup === null) await rm(previousManifest(ctx), {force:true});
+    else if (plan.backup) await atomicWriteJson(previousManifest(ctx), plan.backup);
+    const keep = [...keepThreadIds, ...(plan.backup?.chats || []).map(c => c.checkpointId).filter(Boolean)];
+    if (!await stillCurrent()) throw stateConflict();
+    await pruneThreadCheckpoints(keep, { threadsDir: ctx.threadsDir, retired: plan.retired, cleared: plan.cleared });
+    if (planMigration || plan.interrupted) await rm(migrationPath(ctx), { force: true });
   } catch (error) {
     console.warn(`Checkpoint cleanup deferred: ${error.message}`);
   }

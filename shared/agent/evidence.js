@@ -71,7 +71,7 @@ export function effectBinding(name, args) {
 // Quoted paths may include spaces. Source files from an earlier read are
 // outside the write clause. Do not treat an arbitrary URL as a local path.
 const actions = [
-  ['write', /创建|新建|写入|生成|另存为|保存|导出|\b(?:create|write|save|export|generate)(?:d|s)?\b/iu],
+  ['write', /创建|新建|写入|(?:写|建)(?=\s*(?:(?:[一二两三四五六七八九十几多\d]+个?)?(?:文件|目录)|\0|(?:[^\s，。；、]{1,128}\.\w+)))|生成|另存为|保存|导出|\b(?:create|write|save|export|generate)(?:d|s)?\b/iu],
   ['edit', /编辑|修改|更新|更改|\b(?:edit(?:s|ed)?|modify|modified|update[ds]?|changed?)\b/iu],
   ['delete', /删除|移除|\b(?:delete|remove)(?:d|s)?\b/iu],
   ['move', /移动|重命名|\b(?:move|rename)(?:d|s)?\b/iu],
@@ -82,32 +82,50 @@ const actions = [
 ];
 // An action word inside a file name (e.g. edit.txt) is an operand.
 const actionWords = new RegExp('(?<![./_-])(' + actions.map(([,pattern]) => pattern.source).join('|') + ')(?![./_-])','iu');
+const quotedOperand = /["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu;
+const operand = /(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{1,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))|\0(\d+)\0/giu;
+function fileOperands(body, quoted, directory) {
+  const paths = [];
+  // Preserve the order of mixed quoted and unquoted move operands. A
+  // conjunction between names is not a separator inside a name like 和平.txt.
+  const names = body.replace(/文件夹|文件|目录|分别叫|路径|[。！？]|(?:^|\s)(?:把|将)|(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|并且|到|为|至)|^(?:到|为|至)/giu,' ');
+  for (const [,plain,index] of names.matchAll(operand)) {
+    const name = plain || quoted[index];
+    if (plain || /[./]/u.test(name) || directory || /文件|\bfiles?\b/iu.test(body)) paths.push(resourcePath(name));
+  }
+  if (!paths.length) {
+    const label = /(?:文件夹|文件|目录|\b(?:files?|directory|folder)\b)\s*(?:[:：]\s*)?([A-Za-z0-9_./-]+(?:\s*(?:和|与|、|,|\band\b)\s*[A-Za-z0-9_./-]+)*)/iu.exec(body);
+    if (label) paths.push(...label[1].split(/\s*(?:和|与|、|,|\band\b)\s*/iu).map(resourcePath));
+  }
+  return paths;
+}
+
 function requestedFiles(text) {
-  const requests = [];
-  let operation;
-  const parts = String(text || '').split(actionWords);
+  const requests = [], quoted = [];
+  // Keep literal paths opaque while recognizing verbs, including verbs
+  // embedded in Chinese filenames and spaces in quoted paths.
+  const parts = String(text || '').replace(/\0/gu,' ').replace(/https?:\/\/[^\s，。；]+/giu,' ')
+    .replace(quotedOperand, (_,name) => '\0' + (quoted.push(name)-1) + '\0').split(actionWords);
+  let previous;
   for (let i = 0; i < parts.length; i += 2) {
-    if (i) operation = actions.find(([,pattern])=>pattern.test(parts[i-1]))?.[0];
-    if (operation === 'input') continue;
-    const body = parts[i].replace(/https?:\/\/[^\s，。；]+/giu,' ');
+    // Classify using the original suffix too. Short verbs can require a file operand.
+    const operation = i ? actions.find(([,pattern])=>pattern.exec(parts[i-1] + parts[i])?.index === 0)?.[0] : undefined;
+    if (operation === 'input') { previous = undefined; continue; }
+    const body = parts[i];
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
-    const paths = [];
-    const unquoted = body.replace(/["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu, (_,name) => {
-      if (/[./]/u.test(name) || directory || /文件|\bfiles?\b/iu.test(body)) paths.push(resourcePath(name));
-      return ' ';
-    });
-    const names = unquoted.replace(/文件夹|文件|目录|以及|和|与|并且|分别|路径|到|为|至|[。！？]/gu,' ');
-    for (const match of names.matchAll(/(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{1,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))/giu)) {
-      paths.push(resourcePath(match[1]));
+    const paths = fileOperands(body, quoted, directory);
+    if (paths.length) {
+      previous = { operation: directory && operation === 'write' ? 'mkdir' : operation, paths };
+      requests.push(previous);
+    } else if (previous && operation) {
+      // A trailing verb binds a preceding list. A second action on the
+      // same object needs its own receipt, even when named only as "it".
+      if (!previous.operation) previous.operation = operation;
+      else if (operation !== previous.operation && (operation === 'send' || /^(?:\s*(?:它|这些|该文件|这两个文件)|\s*(?:it|them|both)\b)/iu.test(body))) {
+        previous = { operation, paths: previous.paths };
+        requests.push(previous);
+      }
     }
-    // A file can be named without an extension. Only infer an operand
-    // here when a file/directory label is followed by a literal name.
-    if (!paths.length) {
-      const label = /(?:文件夹|文件|目录|\b(?:files?|directory|folder)\b)\s*(?:[:：]\s*)?([A-Za-z0-9_./-]+(?:\s*(?:和|与|、|,|\band\b)\s*[A-Za-z0-9_./-]+)*)/iu.exec(unquoted);
-      if (label) paths.push(...label[1].split(/\s*(?:和|与|、|,|\band\b)\s*/iu).map(resourcePath));
-    }
-    if (paths.length) requests.push({ operation: directory && operation === 'write' ? 'mkdir' : operation, paths });
-    else if (operation === 'send' && requests.length && !requests.at(-1).operation) requests.at(-1).operation = 'send';
   }
   return requests;
 }

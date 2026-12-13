@@ -775,6 +775,7 @@ import Combine
             onToolCall: { [weak self] call in if isCurrent() { self?.recordToolCall(call, runID: record.runId) } },
             onMemberJob: { [weak self] job in if isCurrent() { self?.memberJobs[record.runId] = job } },
             takeSupplements: { supplements.take() },
+            hasPendingSupplements: { !supplements.queued.isEmpty },
             onSupplementsJoined: { [weak self] taken in self?.supplementsJoined(taken, chatID: chatID, runID: record.runId) })
         let replyBackground = makeBackground()
         let generationAtStart = foregroundGeneration

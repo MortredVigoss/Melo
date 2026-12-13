@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 698,
-      "edges": 2339,
+      "edges": 2341,
       "roots": [
         "src",
         "desktop-ui",
@@ -565,7 +565,7 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 37,
+        "chat": 38,
         "desktop-shell": 10,
         "memory": 10,
         "platform": 56,
@@ -905,6 +905,7 @@
           "module": "shared/agent/retrieval/requestPolicy.js",
           "importedBy": [
             "agents",
+            "media",
             "tools"
           ]
         },
@@ -1179,12 +1180,12 @@
         "voice": 7
       },
       "usedBy": {
-        "agents": 37,
+        "agents": 38,
         "approvals": 1,
         "channels": 9,
         "desktop-shell": 14,
         "development": 4,
-        "media": 16,
+        "media": 17,
         "memory": 12,
         "platform": 36,
         "projects": 1,
@@ -3133,7 +3134,7 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 16,
+        "chat": 17,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,

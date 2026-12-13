@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-- 12-13 原项目 master 到 eaa41adc 时预审 D，未推送。第五轮修复在独立分支 codex/mellow-pp-20261213，两档回归通过，未合并或安装。详见[修复与证据](docs/mellow-review-fixes-20261213.md)。
+- 12-13 原项目 master 到 eaa41adc 时预审 D，未推送。在独立分支 codex/mellow-pp-20261213 上以 a3e6736d 为起点做跨轮修复，覆盖存储、指令生效和交付核验。未合并或安装。详见[修复与证据](docs/mellow-review-fixes-20261213.md)。
 
 - 12-13 Mac 发布复核使用原主线 bedbf460 及桌面候选 94f9a613。本机 UI 另行保留，发布状态见第 4 节。
 
@@ -161,6 +161,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-13 — Mellow架构审计新 · 跨轮复核与修复
+
+独立分支基于 a3e6736d。stateStore / checkpointer 按版本发布、成功后轮换备份并核对清理范围。requestPolicy / imageTool / invokeModelNode 和 iPhone ChatStore / AgentLoop 在派发时核对用户限制。共享 evidence / goal / completion 按原始文件和操作核对实际回执。[跨轮复现与验收](docs/mellow-review-fixes-20261213.md)含证据路径。定向 414 项、共享核心 565 项通过。快速档 `run-qLxuya` 选中 525/651 个文件，4635 项 JS 通过。集成档 `run-LM8gLL` 自 `4ce01ce6` 覆盖 651/651 个文件，5634 项 JS 通过。两档均无失败、跳过、取消或复测，均通过 43 组 Swift 和 Android JVM / Lint / Debug / Release，集成档另通过共享渲染资源检查和设置页浏览器验收。四份 D 的 29 条发现（含重复和测试建议）已对应到本次执行记录，详见原项目 `.tmp/mellow-fixes-a3e6736d-20261213/review-map.md`。未重新预审、合并、推送或安装。
 
 ### 2026-12-13 — Mellow架构审计新 · 第五轮修复
 

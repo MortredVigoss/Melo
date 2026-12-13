@@ -215,9 +215,9 @@ export async function saveThreadCheckpoint(threadId, payload = {}, { threadsDir 
  * and drop their cached entries.
  *
  * @param {string[]} [keepThreadIds]
- * @param {{ threadsDir?: string }} [options]
+ * @param {{ threadsDir?: string, retired?: Set<string>, cleared?: Set<string> }} [options]
  */
-export async function pruneThreadCheckpoints(keepThreadIds = [], { threadsDir } = {}) {
+export async function pruneThreadCheckpoints(keepThreadIds = [], { threadsDir, retired, cleared } = {}) {
   const dir = resolveThreadsDir(threadsDir);
   await mkdir(dir, { recursive: true });
   const keep = new Set(keepThreadIds.map(value => String(value || '').trim()).filter(Boolean));
@@ -229,9 +229,23 @@ export async function pruneThreadCheckpoints(keepThreadIds = [], { threadsDir } 
       continue;
     }
 
-    const threadId = decodeURIComponent(entry.name.slice(0, -5));
-    if (keep.has(threadId)) {
-      continue;
+    let threadId;
+    try { threadId = decodeURIComponent(entry.name.slice(0, -5)); } catch { continue; }
+    if (keep.has(threadId)) continue;
+    if (retired) {
+      if (encodeURIComponent(threadId) + '.json' !== entry.name) continue;
+      const chatId = threadId.replace(/--[a-f0-9]{64}$/, '');
+      const explicitDeletion = chatId !== threadId && cleared?.has(chatId);
+      if (!explicitDeletion && !retired.has(threadId)) continue;
+      // A stale staging record or predecessor does not own a replacement
+      // file. Verify the actual contents again before ordinary collection.
+      if (!explicitDeletion && chatId !== threadId) {
+        try { await verifiedCheckpoint(chatId, threadId, dir, true); }
+        catch (error) {
+          if (['STATE_CHECKPOINT_MISSING','STATE_CHECKPOINT_INVALID'].includes(error.code)) continue;
+          throw error;
+        }
+      }
     }
 
     bucket.delete(threadId);

@@ -328,7 +328,8 @@ export function createInvokeModelNode(turn) {
         // it this turn is said in the routing prompt. Only an explicit
         // user network-off or a non-Codex route keeps it off.
         nativeWebSearchEnabled: !toolFree && nativeFeaturesForScope(context.capabilityScope,policy).nativeWebSearchEnabled && leadNativeSearch,
-        nativeImageGenerationEnabled: allowNativeImage && !policy.toolsForbidden && !toolFree && !coreTurn.repairing && scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) && imageSettings(config).engine === 'codex-oauth',
+        nativeImageGenerationEnabled: allowNativeImage && !toolFree && !coreTurn.repairing &&
+          nativeFeaturesForScope(context.capabilityScope,policy).nativeImageGenerationEnabled && imageSettings(config).engine === 'codex-oauth',
         onReasoningEffort: checkingGoal ? undefined : tier => sseEmitter?.('reasoning_effort', { tier, chatId: chat.id }),
         onExecutionEvent: event => {
           const observed = { ...event, id: event.id ? `${iteration}:${event.id}` : undefined };

@@ -373,7 +373,7 @@ export function reviewGoal(state, raw, observations = []) {
   const external = row => ['external_fact', 'external_effect'].includes(row.kind);
   if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
       row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
-      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && turnKind === 'task' ? goalText(state) : '')) {
+      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && (turnKind === 'task' || requirements.some(external) || observations.some(row => row.binding)) ? goalText(state) : '')) {
     return finish('partial', 'GOAL_EVIDENCE_INVALID');
   }
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);

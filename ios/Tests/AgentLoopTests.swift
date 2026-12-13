@@ -419,6 +419,32 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let result = try await AgentLoop(transport:transport,tools:loopTools(log),budget:PhoneRunBudget(),latestUserMessage:"用一句话解释什么是递归",hooks:h).run()
             assert(result.text == report && transport.requests.count == 2 && log.performed.isEmpty)
         }
+        // A supplement received between calls must also stop the remainder of the
+        // current batch. In a rolling window, only already started reads may finish.
+        for parallel in [false, true] {
+            let log = Log(), supplements = PhoneSupplements()
+            var h = hooks(log)
+            h.takeSupplements = { supplements.take() }
+            h.hasPendingSupplements = { !supplements.queued.isEmpty }
+            h.onToolCall = { record in
+                log.records.append(record)
+                if log.records.count == 1 { assert(supplements.add("不要联网")) }
+            }
+            let batch = parallel
+                ? (1...(AgentLoop.parallelPageReads + 2)).map { fc("next\($0)", "open_url", "{\"url\":\"https://\($0).example\"}") }
+                : [fc("before", "read_history", "{}"), fc("next")]
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"source","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
+                if request.iteration == 0 { return calls(batch) }
+                return answer("No further sources requested.")
+            }
+            _ = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Read the public sources", hooks: h).run()
+            let limit = parallel ? AgentLoop.parallelPageReads : 1
+            assert(!log.performed.isEmpty && log.performed.count <= limit, "dispatch after amendment: \(log.performed.map(\.callID))")
+            assert(log.records.count == batch.count && log.records.first?.executed == true)
+            assert(log.records.dropFirst(limit).allSatisfy { !$0.executed && $0.code == "REQUEST_SUPERSEDED" })
+            assert(supplements.used == ["不要联网"] && supplements.queued.isEmpty)
+        }
         // A later restriction narrows the direct lead too, including native search and the
         // parallel-read admission boundary. Resuming its checkpoint cannot restore a revoked grant.
         for restriction in ["不要联网", "No tools"] { for paused in [false, true] {

@@ -1,3 +1,4 @@
+import { networkToolId } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { AGENT_LOOP_CONTRACT as C } from '../../../shared/agent/loopContract.js';
 import { parseMcpToolId } from '../../mcp/toolId.js';
 
@@ -78,13 +79,12 @@ export function capabilityRequirementAllowed(requirement, capabilities) {
 // Legacy id tables: consulted only when the tool declares no `capability`.
 const READ=new Set(['file_read','glob','grep','media_info']);
 const WRITE=new Set(['file_write','file_edit','file_delete','file_move','file_mkdir','xlsx']);
-const NETWORK=new Set(['web_search','fetch_url','web_screenshot','media_api','translate','browser_open','browser_snapshot','browser_click','browser_fill','browser_wait_for','browser_close']);
 // Read-only view of the legacy tables for hosts that classify tools (internal
 // routing jobs); the executor still decides with toolCapabilityAllowed.
 export function legacyCapabilityRequirement(id) {
   if (READ.has(id)) return 'readFiles';
   if (WRITE.has(id)) return 'writeFiles';
-  if (NETWORK.has(id)) return 'network';
+  if (networkToolId(id)) return 'network';
   return null;
 }
 /**
@@ -108,7 +108,7 @@ export function toolCapabilityAllowed(id, capabilities, args, tool) {
   if (declared!==undefined) return capabilityRequirementAllowed(declared,c);
   if (READ.has(id)) return c.readFiles;
   if (WRITE.has(id)) return c.writeFiles;
-  if (NETWORK.has(id)) return c.network;
+  if (networkToolId(id)) return c.network;
   if (id==='bash'||id==='command_output') return c.runCommands;
   if (id==='agent'||id==='delegate') return c.delegate;
   if (id==='calculator') return true;

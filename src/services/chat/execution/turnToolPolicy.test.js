@@ -130,7 +130,7 @@ for (const [amendment,early] of [
   addSupplement(id,amendment,{requestId:'early',supplementId:'s'});
   const requests = [];
   let resolvedImages = 0;
-  const turn = {...input,...early,onImageTaskResolved:()=>{resolvedImages++;},context:{...input.context,requestId:'early',capabilityScope:{legacy:true,allowedToolIds:['web_search']}},
+  const turn = {...input,...early,onImageTaskResolved:()=>{resolvedImages++;},context:{...input.context,requestId:'early',capabilityScope:{legacy:true,allowedToolIds:['web_search','image']}},
     agentId:'main',budget:createRunBudget(),chat:{id,messages:modelMessages},config:{model:'opaque',toolCalling:'legacy'},
     modelOverrides:{},modelResponses:[],state:{tasks:[]},contextBudget:resolveContextBudget({}),home:process.env.MELO_HOME,
     createReply:async req=>{requests.push(req);throw new Error('observed dispatch');}};
@@ -140,7 +140,7 @@ for (const [amendment,early] of [
   assert.equal(requests[0].nativeWebSearchEnabled,false);
   assert.equal(resolvedImages,0);
   assert.ok(JSON.stringify(requests[0].messages).includes(amendment));
-  if (early.imageTask) assert.equal(requests[0].nativeImageGenerationEnabled,false);
+  assert.equal(requests[0].nativeImageGenerationEnabled,false);
   assert.equal(run.queued.length,0);
   assert.deepEqual(run.used.map(row=>row.id),['s']);
 });

@@ -189,3 +189,34 @@ test('request network restrictions resolve multi-capability declarations at disp
   assert.equal(requestAllowsTool({capability:{anyOf:['network']}},deny),false);
   assert.equal(requestAllowsTool({capability:()=>{throw Error('unresolved');}},deny,{}),false);
 });
+
+test('denials keep their scope across objects, methods and modifiers without a word-count limit',()=>{
+  const requests=[];
+  for(const deny of ['不要','严禁','请勿','不允许','切勿','别']) {
+    for(const method of ['先去','随便在网上','私下把我的申请表拿去网上','以任何形式','未经许可就擅自在外部网站','把'+ '资料'.repeat(50)+'交给别人去网上']) {
+      for(const action of ['搜索','检索','查找'])requests.push(deny+method+action);
+    }
+  }
+  requests.push('No external searches please','Please do not under any circumstances perform any web searches','Never share the attached text with a search engine');
+  const missed=requests.filter(text=>!policy(text).searchForbidden);
+  assert.deepEqual(missed,[]);
+  for(const text of ['不要以任何方式联网','禁止调用任何联网工具','绝对不要访问互联网','不要私下上网','Do not under any circumstances access the internet']){
+    assert.equal(policy(text).fetchForbidden,true,text);
+  }
+  for(const text of ['不要再继续使用任何工具','请停止使用工具','不要以任何方式调用外部工具','Stop using tools']){
+    assert.equal(policy(text).toolsForbidden,true,text);
+  }
+  for(const text of ['不要把草稿删掉再搜索天气','不要把资料发给别人，请搜索天气','别忘了用网页搜索','不要猜天气请联网搜索','请解释“禁止联网”，然后搜索天气','Do not guess the date, please search for it.']){
+    assert.equal(policy(text).searchForbidden,false,text);
+  }
+});
+
+test('a search restriction also applies to typed media discovery without blocking a direct ID',()=>{
+  const limited=policy('不要搜索，按给出的编号读取');
+  for(const operation of ['search_artist','search_album','search_track']){
+    assert.equal(requestAllowsTool('media_api',limited,{operation}),false,operation);
+    assert.equal(requestAllowsTool('media_api',policy('搜索歌曲'),{operation}),true);
+  }
+  assert.equal(requestAllowsTool('media_api',limited,{operation:'lookup'}),true);
+  assert.equal(requestAllowsTool('media_api',policy('不要联网'),{operation:'lookup'}),false);
+});

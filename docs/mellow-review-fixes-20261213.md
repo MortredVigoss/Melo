@@ -239,3 +239,34 @@ npm run test:development:journey
 `cold-probe.mjs` 与 `cold-result.json` 覆盖 12 次独立进程检查及一个并发写入进程。验证首次写失败、重试、清理故障、清单丢失以及外部恢复。抢先恢复的清单、备份与对话在冷启动时逐字节一致。`ios-rebuild.log` 验证共享资源更新后的模拟器无签名编译，专用构建目录已清理。
 
 验证仅使用临时数据及模拟服务。未进行物理设备、真实服务商或长后台验收。未重新运行推送预审、合并、推送或安装。
+
+## 跨轮复核与修复 · a3e6736d
+
+### 范围与停止条件
+
+以本地远端跟踪基线 `4ce01ce6` 到 `a3e6736d` 的 13 个提交、222 个文件建立变动清单，对照原仓四份可回读的 `.tmp/mellow-pp-*/review-result.txt` 和既往修复记录。按实际 diff、模块索引及失败模式追踪重复发现，保留上轮验收用例。未逐行重审所有 UI 样式、第三方库和生成物，生成物走重建对比，其他功能走完整基线回归。禁止动用户数据、账户、主线工作区的实现、远端和已安装应用。
+
+### 执行链路与审计边界
+
+1. 数据完整性。设置或聊天变更经 `src/state/stateStore.js:updateStateAtomically` / `saveState` → `readSnapshot` / `preservePredecessor` → `src/state/chatPersistence.js:persistChatThreads` → `persistStateAtomically` → `src/memory/checkpointer.js:pruneThreadCheckpoints`。读写同一 home 下清单、备份、暂存计划和线程文件，并更新进程缓存与派生索引。验证写入从读取到发布的完整窗口、写入失败后的重试及清理白名单。冲突应在发布前以 409 拒绝，历史不明保留原件。到本地磁盘、跨进程锁及冷启动为止，不模拟整机断电。
+2. 权限。原文和 `src/services/chat/supplements.js:addSupplement` 经 `shared/agent/retrieval/requestPolicy.js:getRequestNetworkPolicy` / `requestAllowsTool`、`turnToolPolicy.js:round` 以及 `src/tools/executor.js:runObservedTool` 到真实调用前，另查主循环 `invokeModelNode.js`、`src/agents/subAgent.js`、图片引擎与 `nativeFeaturesForScope`。工具列表、动态参数和宿主原生能力都受同一轮限制。输入按否定范围与动作分类，验证跨措辞、引语、独立正向命令和授权后收紧。只用离线计数器和本地夹具，不操作真实服务商或账号。
+3. 完成交付。`src/runtime/sharedAgentCore.js:results` → `shared/agent/completion.js:completionObservation` → `shared/agent/evidence.js:effectsCovered` → `goal.js:reviewGoal` 和 `completion.js:checkedRequirements`。按真实回执、操作和路径检查拆分或省略要求、错位和重复证明、输入与输出路径，包含预算耗尽交付和临时开发流程。缺证返回未完成，不能触发重复写入。止于可核验的工具事实，不承诺理解所有自然语言。
+4. 相邻影响。追踪补充队列、图片回放、团队预算与设备侧汇总到现有共享契约和宿主测试。只改实测或源码能明确证实的缺陷。对照组、故障注入、共享核心、开发流程和两档回归后才提交。真机、外部模型、长后台需另行验收。原仓证据目录为 `.tmp/mellow-fixes-a3e6736d-20261213/`。
+
+- 补充审计范围（scope-dispatch.log）。iPhone 的 ChatStore → PhoneSupplements.queued → AgentLoop.run → startPageReads / withDeadline → AgentLoopTools.perform。若一批工具执行期间收到用户补充，已执行项保留回执，未派发项必须等待新指令生效，队列仍由 joinSupplements 一次消费。串行与并行窗口分别用本地模拟传输计数，观察 executed、记录、队列和下轮权限，停止在模拟器构建与 Swift 套件。
+
+### 复现与改动
+
+- 复读四份 D 后发现，先前用例只守住了已报告的输入和时序。普通设置保存会误清理外来历史，失败的删除会提前丢失备份。stateStore 按工作区用 SQLite 写锁序列化发布，再校验清单及前一版，首次创建用独占硬链接。清理移到成功发布后，按提交及临时批次限定候选，对普通回收重新验证文件，保留未知和替换过的历史。显式删除或清空聊天仍清理该会话。冲突返回 STATE_CONFLICT，无法证明安全的历史不做批量回收。
+- requestPolicy 在去除引语后按作用范围识别禁止的动作。保留直接读取网址、指定音乐 ID 查询和本地图片的对照，覆盖媒体搜索和外部图片引擎。iPhone 在串行与滚动并行窗口及 MainActor 宿主派发前核对队列，未启动项标记 REQUEST_SUPERSEDED，已启动项保留实际结果，下一轮只合入一次。
+- 文件回执按操作和路径匹配，包括混合引号、前置文件列表、重复使用一条回执与后续动作。正常和预算耗尽交付共用核验，模型改成回答或事实也不能抹掉已观察到的写入。不根据工具输出中的成功描述推断额外操作。自然语言识别有限，无法确证发送时保留未完成。
+- 修前 red.log 10 项失败、edge-red.log 3 项失败，Swift 修前 swift-red.log 记录中途禁网后仍派发第二步。修后 edge-green.log 84 项、focused-final.log 28 文件 414 项、build.log 共享核心 565 项均通过，swift-dispatch.log 通过。cold-result.json 中 12 项独立进程检查通过。matrix-red.log 和 matrix-final.log 记录 45 个对照样本，含有无标点的歧义指令。临时仓库 journey.log 使用真实 Docker 和固定模型，未合并。各组覆盖有重叠，不累加计数。
+
+### 跨轮最终验证
+
+快速档 `run-qLxuya` 选中 525/651 个文件，4635 项 JS 通过。集成档 `run-LM8gLL` 自 `4ce01ce6` 覆盖 651/651 个文件，5634 项 JS 通过。两档均无失败、跳过、取消或复测，均通过 43 组 Swift 和 Android JVM / Lint / Debug / Release，集成档另通过共享渲染资源检查和设置页浏览器验收。
+四份 D 的 29 条发现（含重复和测试建议）已对应到本次执行记录，详见原项目 `.tmp/mellow-fixes-a3e6736d-20261213/review-map.md`。
+
+- 从独立分支运行 `npm run scope`、审计库存检查、按文件的计划和快速档，再运行 `npm test -- --base 4ce01ce656b65f0ebedec9bf5f3bf52eb8853521`。计划和两档回执分别见原仓证据目录的 `plan.log`、`quick-summary.json` 与 `integration-summary.json`。原始日志在独立分支 `.tmp/test-runs/` 的对应运行目录中。`tested-files.sha256` 记录 23 份非文档文件的测试版本。
+- `process-boundary.mjs` 在临时目录让第二个进程尝试删除首个进程正在保存的会话，确认返回 409。再让写入进程在暂存后退出，另一个进程检查原清单和备份字节、恢复锁并写入。新进程只读到已提交消息。详见 `process-boundary.log`。`ios-rebuild.log` 和 `ios-clean.log` 记录模拟器目标无签名构建及清理。
+- 本轮未重跑 Git PP，未向远端写入，未整合到 master，未安装。未验收真机、真实模型、整机断电、长后台或任意外部程序绕过锁写文件的全部时序。无标点的复合否定有歧义时按保守限制处理。测试对照证明相关行为受测，不能代替后续独立预审。

@@ -449,6 +449,9 @@ test('file evidence retains path, operation and explicit coverage through limit 
     ['创建文件 README',observation('file_write',{path:'LICENSE'}),'external_effect',false],
     ['移动 a.txt 到 b.txt',observation('file_move',{src:'a.txt',dst:'b.txt'}),'external_effect',true],
     ['移动 a.txt 到 b.txt',observation('file_move',{src:'b.txt',dst:'a.txt'}),'external_effect',false],
+    ['Move a.txt to "b 1.txt"',observation('file_move',{src:'a.txt',dst:'b 1.txt'}),'external_effect',true],
+    ['创建文件 和平.txt',observation('file_write',{path:'和平.txt'}),'external_effect',true],
+    ['写入“删除清单.txt”',observation('file_write',{path:'删除清单.txt'}),'external_effect',true],
     ['读取模板 template.txt 后创建文件 out/a.txt',written,'external_effect',true],
   ]){
     const task={decision:'complete',turnKind:'task',requirements:[{kind,status:'met',text:goal,evidenceIds:['w']}]};
@@ -477,4 +480,38 @@ test('isolated candidate receipts identify the edited file independently of test
     assert.equal(checked.decision==='complete',ok,goal);
     assert.equal(completionResult({goal,reply:'Done',task:verdict,observations}).outcome==='completed',ok,goal);
   }
+});
+
+test('completion cannot shed target coverage by rephrasing, merging or relabelling a task',()=>{
+  const make=(id,path)=>completionObservation({id,name:'file_write',arguments:{path},ok:true,executed:true,output:'saved'});
+  const a=make('w','a.txt'), both=[...a,...make('v','b.txt')];
+  for(const turnKind of ['answer','task']) for(const goal of ['请写两个文件 a.txt 和 b.txt','请写 a.txt和b.txt','把 a.txt 和 b.txt 都创建好','建两个文件，分别叫 a.txt 和 b.txt','创建文件 a.txt 与 b.txt','Save both files: a.txt, b.txt','生成以下两个文件：a.txt、b.txt']){
+    for(const [observations,kind,expected] of [[a,'external_effect',false],[a,'external_fact',false],[both,'external_effect',true]]){
+      const requirements=[{kind,status:'met',text:'文件交付',evidenceIds:observations.map(row=>row.id)}];
+      const task={decision:'complete',turnKind,reasonType:'fulfilled',requirements};
+      const state=goalCandidate(startGoal(goal),{reply:'Done',tools:['file_write'],observations});
+      const checked=reviewGoal(state,JSON.stringify(task),observations);
+      assert.equal(checked.decision==='complete',expected,goal+' '+kind);
+      for(const terminalReason of ['','LIMIT_DELIVERED']){
+        assert.equal(completionResult({goal,reply:'Done',observations,task,terminalReason}).outcome==='completed',expected,goal+' '+kind);
+      }
+    }
+  }
+});
+
+test('one write cannot also certify sending, a separate target or a contradictory operation',()=>{
+  const proof=completionObservation({id:'w',name:'file_write',arguments:{path:'a.txt'},ok:true,executed:true,output:'sent b.txt'});
+  for(const goal of ['写入 a.txt 并发给 Alice','Create a.txt and send it to the team','创建 a.txt 后删除它','删除 a.txt','读取 b.txt 并保存到 c.txt']){
+    const task={decision:'complete',turnKind:'task',requirements:[{kind:'external_effect',text:goal,status:'met',evidenceIds:['w']}]};
+    assert.notEqual(completionResult({goal,reply:'Done',observations:proof,task}).outcome,'completed',goal);
+  }
+});
+
+test('an answer label cannot turn incomplete file receipts into a completed delivery',()=>{
+  const goal='创建文件 a.txt 和 b.txt';
+  const observations=completionObservation({id:'w',name:'file_write',arguments:{path:'a.txt'},ok:true,executed:true,output:'saved'});
+  const task={decision:'complete',turnKind:'answer',reasonType:'fulfilled',requirements:[{kind:'response',text:'已处理',status:'met',evidenceIds:[]}]};
+  const state=goalCandidate(startGoal(goal),{reply:'Done',tools:['file_write'],observations});
+  assert.notEqual(reviewGoal(state,JSON.stringify(task),observations).decision,'complete');
+  assert.notEqual(completionResult({goal,reply:'Done',observations,task}).outcome,'completed');
 });

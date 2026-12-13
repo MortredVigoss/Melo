@@ -846,29 +846,34 @@ const NEGATED_ACTION = /(?:不要|不用|不必|无需|禁止|别|不需要)[^�
 // action ("don't use X to search"), but stop at an independent command.
 const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<![分识区特])别(?!人|的|处)|\b(?:do not|don['’]t|never|without|no need to)\b)\s*/giu;
 const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
-// Handle a negated action within its own instruction, including disposal
-// constructions (把…拿去搜). Do not consume a later affirmative clause.
-const LOOKUP_CLAUSE = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|请(?=(?:直接|再|去|联网|上网|帮我|使用|搜|查|检索))|\b(?:but|instead|then|please)\b/iu;
-const LOOKUP_VERB = /搜|查找|检索|查询|\b(?:search|google(?!\s+maps)|look up|web_search)\b/iu;
-const LOOKUP_PREFIX = /^(?:再|继续|接着|进一步|对外|替我|给我|帮我|主动|擅自|私自|随意|直接|自行|自动|使用|通过|进行|发起|去|到|在|向|公开|外部|网络|全网|网上|在线|上网|联网|网页|互联网|任何|一切|的|尝试|试着|\s)*(?:搜|查找|检索|查询)/u;
-function negatedLookup(instruction) {
-  return instruction.split(LOOKUP_CLAUSE).some(clause =>
-    clause.split('禁止').slice(1).some(action => {
-      if (LOOKUP_PREFIX.test(action)) return true;
-      // Match the object and its destination as a single operation. An
-      // unrelated negative verb (e.g. 不要猜天气) cannot take this branch.
-      return /^(?:再|继续|直接|擅自|随意|帮我|替我|给我|\s)*(?:把|将|拿|用|针对|基于|对|向|让|通过|使用|send\b|submit\b|upload\b|put\b)/iu.test(action)
-        && LOOKUP_VERB.test(action);
-    }));
+// Objects and modifiers don't terminate a denial. Split independent
+// instructions before classifying the actions inside the denied clause.
+const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿)|\b(?:but|instead|then|please)\b/iu;
+const LOOKUP = /搜|查找|检索|查询|查一下|\b(?:search(?:es|ing)?|find|google(?!\s+maps)|look up|looking up|web_search)\b/iu;
+const NETWORK_ACTION = /联网|上网|浏览网页|网络访问|(?:访问|使用|连接|接入)(?:任何|外部|公共)?(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
+const TOOLS_ACTION = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)(?:任何|所有|一切)?\s*(?:外部)?工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all|external)\s+)*tools?\b/iu;
+function deniedActions(instruction) {
+  const denied = [];
+  const clauses = instruction.replace(DENY,'禁止')
+    .replace(/禁止(?:停止|stop\b)/giu,'')
+    .replace(/\bstop\s+(searching|looking it up)\s+and\s+/giu,'禁止$1,')
+    .replace(/停止|\bstop\b/giu,'禁止').split(CLAUSE_END);
+  for (const clause of clauses) {
+    for (const part of clause.split('禁止').slice(1)) {
+      // A sequencing word following a separate verb starts a new command.
+      // Leading 再/直接 ("不要再搜索") still modifies the prohibition.
+      const boundary = part.search(/(?:再|直接|接着)(?=去|查|搜|联|上|用|打|访|检)/u);
+      const independent = boundary > 0 && /打开|删除|删掉|写错|弄错|猜|下载|关闭|修改/u.test(part.slice(0,boundary));
+      const action = (independent ? part.slice(0,boundary) : part).trim();
+      if (action) denied.push(action);
+    }
+  }
+  return denied;
 }
-const SEARCH_DENIAL = /禁止(?:(?:再|直接|去|自行|主动|自动|擅自|私自|发起|启动|外部|公开|(?:一切|所有|任何)(?:形式的?|类型的?|的)?|帮我|联网|上网|在线|全网|网页|网络|(?:从|到|去|在)(?:互联网|因特网|网络|全网|网)(?:上|中)?|网上)\s*){0,4}(?:(?:在|通过|使用|用|调用|进行|做)[^，,。！？;；\n]{0,18}|(?:\w+\s+){0,4})(?:搜|查找|检索|\b(?:search|find|google(?!\s+maps)|look up|web_search)\b)|\bno (?:web |online )?search(?:es|ing)?\b/iu;
-const STOP_SEARCH = /禁止(?:再)?查(?:了)?(?=$|[\s，,。.!！？?；;])|(?:^|[，,。.!！？?；;\n])\s*(?:(?:请)?停止(?:搜索|查询|检索)|(?:please )?stop (?:searching|looking it up)\b)/iu;
 const LINK_ONLY = /(?:只|仅)(?:看|读(?:取)?|根据|依据|基于|使用)(?:我提供的|这个|该|所给的)?(?:链接|网址|网页)|\bonly (?:use|read|open|fetch) (?:the |this |that |provided )*(?:link|url|webpage)\b/iu;
 // A prohibition scoped to App UI is not revocation of public Web Search.
 // Mask only the scoped clause for denial checks; preserve the original instruction.
 const APP_SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|直接|去)?\s*(?:(?:在|用|使用|打开|进入)\s*)?(?:(?:这个|该|目标|手机)\s*)?(?:(?:(?:哔哩哔哩|B站|YouTube|抖音|小红书|微信)\s*)?(?:App|应用|软件)(?:程序)?\s*(?:内|里|中|内部)?|手机屏幕(?:上)?)\s*(?:进行|来|去|做)?\s*(?:搜索|搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:(?:search|find|look up)\s+(?:(?:in|inside|within|through|using|via)\s+(?:(?:the|this|target)\s+)?app\b|in-app\b)|(?:use|open|launch)\s+(?:(?:the|this|target|YouTube|Bilibili|Douyin)\s+)?app\s+to\s+(?:search|find|look up)\b)/giu;
-const NETWORK_DENIAL = /不联网|不上网|\bno (?:internet|network|web)\b(?!\s+search)|禁止(?:(?:再|去|调用|使用|用|直接|自动|自行|擅自|主动)\s*){0,3}(?:联网|上网|浏览网页|访问网络|网络访问|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|go online|(?:use|access)\s+(?:(?:the|any)\s+)?(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|(?=[,.;!?]|$)))))/iu;
-const TOOLS_DENIAL = /禁止(?:(?:再|去|调用|使用|用)\s*)*(?:任何|所有|一切)?\s*(?:外部)?工具|\bno tools?\b|禁止(?:(?:use|using|call|calling|invoke|invoking)\s+)?(?:(?:any|the)\s+)?tools?\b/iu;
 const CONTEXT_ONLY = /(?:仅|只)(?:凭|根据|依据|基于|使用)[^，,。！？;；\n]{0,16}(?:对话|上下文|基础知识|已给出的文字|提供的文本|提供的正文)|\b(?:only (?:use|using)|based only on)\s+(?:(?:this|our)\s+(?:chat|conversation|text)|the (?:provided|supplied)\s+(?:text|transcript))\b/iu;
 const LOCAL_SEARCH = /^(?:(?:please|can you|could you)\s+)?(?:rg|grep|ripgrep)\b|\b(?:search|find)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase|local files)\b|\b(?:search|find)\b[^\n]*\b(?:in|within)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase)\b|(?:在|从|对)(?:当前|这个|本地)?(?:工作区|仓库|项目|代码库|本地文件)[^。！？\n]{0,16}(?:搜|查找|检索)|(?:搜索|查找|检索)(?:当前|这个|本地)?(?:工作区|仓库|代码库)/iu;
 
@@ -893,19 +898,22 @@ function getRequestNetworkPolicy(text = '') {
   const scopeText = instruction.replace(guestPattern,'');
   const direct = scopeText.replace(NOT_A_DENIAL,'').replace(explicitDenial, '禁止');
   const contextOnly = CONTEXT_ONLY.test(direct);
-  const toolsForbidden = TOOLS_DENIAL.test(direct.replace(DENY,'禁止'));
   const networkInstruction = operands === masked ? direct : currentInstruction(operands).replace(NOT_A_DENIAL,'').replace(explicitDenial, '禁止');
-  const fetchForbidden = toolsForbidden || contextOnly || NETWORK_DENIAL.test(networkInstruction.replace(DENY,'禁止'));
   let appSearchForbidden = false;
-  const publicSearchInstruction = direct.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); }).replace(DENY,'禁止');
+  const publicInstruction = direct.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); });
+  const prohibited = deniedActions(publicInstruction);
+  const networkClauses = operands === masked ? prohibited : deniedActions(networkInstruction);
+  const toolsForbidden = /\bno (?:external )?tools?\b/iu.test(direct) || prohibited.some(action => TOOLS_ACTION.test(action));
+  const fetchForbidden = toolsForbidden || contextOnly || /不联网|不上网|\bno (?:internet|network|web)\b(?!\s+search)/iu.test(networkInstruction)
+    || networkClauses.some(action => NETWORK_ACTION.test(action));
   return {
     instruction,
     ...(scopeText!==instruction?{publicSocialOnly:true}:{}),
     contextOnly,
     toolsForbidden,
     fetchForbidden,
-    searchForbidden: fetchForbidden || negatedLookup(publicSearchInstruction) || SEARCH_DENIAL.test(publicSearchInstruction) ||
-      STOP_SEARCH.test(publicSearchInstruction) || LINK_ONLY.test(direct),
+    searchForbidden: fetchForbidden || LINK_ONLY.test(direct) || /\bno (?:(?:external|public|web|online) )*search(?:es|ing)?\b/iu.test(publicInstruction)
+      || prohibited.some(action => LOOKUP.test(action) || /^(?:再)?查(?:了)?$/u.test(action)),
     appSearchForbidden,
     localSearch: localOnly(instruction),
   };
@@ -950,6 +958,9 @@ function selectToolContextPolicy({ text = '', policy } = {}) {
     : { mode: 'full', reason: 'authorized-tools-available' };
 }
 
+const NETWORK=new Set(['web_search','fetch_url','web_screenshot','media_api','translate','browser_open','browser_snapshot','browser_click','browser_fill','browser_wait_for','browser_close']);
+const networkToolId = id => NETWORK.has(id);
+
 /** Same user restrictions at catalog and execution boundaries, including members. */
 function requestAllowsTool(tool, policy = {}, args) {
   if (policy.toolsForbidden) return false;
@@ -970,13 +981,15 @@ function requestAllowsTool(tool, policy = {}, args) {
       } else if (required !== null && (typeof required !== 'string' || required === 'network')) return false;
     }
   }
-  const network = /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:web_search|fetch_url|open_url|web_screenshot|browser_.*)$/.test(id);
+  const remoteImage = id === 'image' && args?.action === 'generate' && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
+  const network = networkToolId(id) || id === 'native_web_search' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
-  if (policy.searchForbidden && (id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || /^mcp:melo-(?:douyin|xiaohongshu|public-media):search_/.test(id))) return false;
+  const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');
+  if (policy.searchForbidden && (mediaDiscovery || id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || /^mcp:melo-(?:douyin|xiaohongshu|public-media):search_/.test(id))) return false;
   return true;
 }
 
-return { maskQuotedText, isExplicitLocalSearch, getRequestNetworkPolicy, requestUrls, isExplicitActionRequest, isTranslationRequest, requiresSkillToolContext, selectToolContextPolicy, requestAllowsTool };
+return { maskQuotedText, isExplicitLocalSearch, getRequestNetworkPolicy, requestUrls, isExplicitActionRequest, isTranslationRequest, requiresSkillToolContext, selectToolContextPolicy, networkToolId, requestAllowsTool };
 })();
 
 modules["shared/agent/retrieval/intentRouter.js"] = (() => {
@@ -1441,7 +1454,7 @@ function effectBinding(name, args) {
 // Quoted paths may include spaces. Source files from an earlier read are
 // outside the write clause. Do not treat an arbitrary URL as a local path.
 const actions = [
-  ['write', /创建|新建|写入|生成|另存为|保存|导出|\b(?:create|write|save|export|generate)(?:d|s)?\b/iu],
+  ['write', /创建|新建|写入|(?:写|建)(?=\s*(?:(?:[一二两三四五六七八九十几多\d]+个?)?(?:文件|目录)|\0|(?:[^\s，。；、]{1,128}\.\w+)))|生成|另存为|保存|导出|\b(?:create|write|save|export|generate)(?:d|s)?\b/iu],
   ['edit', /编辑|修改|更新|更改|\b(?:edit(?:s|ed)?|modify|modified|update[ds]?|changed?)\b/iu],
   ['delete', /删除|移除|\b(?:delete|remove)(?:d|s)?\b/iu],
   ['move', /移动|重命名|\b(?:move|rename)(?:d|s)?\b/iu],
@@ -1452,32 +1465,50 @@ const actions = [
 ];
 // An action word inside a file name (e.g. edit.txt) is an operand.
 const actionWords = new RegExp('(?<![./_-])(' + actions.map(([,pattern]) => pattern.source).join('|') + ')(?![./_-])','iu');
+const quotedOperand = /["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu;
+const operand = /(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{1,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))|\0(\d+)\0/giu;
+function fileOperands(body, quoted, directory) {
+  const paths = [];
+  // Preserve the order of mixed quoted and unquoted move operands. A
+  // conjunction between names is not a separator inside a name like 和平.txt.
+  const names = body.replace(/文件夹|文件|目录|分别叫|路径|[。！？]|(?:^|\s)(?:把|将)|(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|并且|到|为|至)|^(?:到|为|至)/giu,' ');
+  for (const [,plain,index] of names.matchAll(operand)) {
+    const name = plain || quoted[index];
+    if (plain || /[./]/u.test(name) || directory || /文件|\bfiles?\b/iu.test(body)) paths.push(resourcePath(name));
+  }
+  if (!paths.length) {
+    const label = /(?:文件夹|文件|目录|\b(?:files?|directory|folder)\b)\s*(?:[:：]\s*)?([A-Za-z0-9_./-]+(?:\s*(?:和|与|、|,|\band\b)\s*[A-Za-z0-9_./-]+)*)/iu.exec(body);
+    if (label) paths.push(...label[1].split(/\s*(?:和|与|、|,|\band\b)\s*/iu).map(resourcePath));
+  }
+  return paths;
+}
+
 function requestedFiles(text) {
-  const requests = [];
-  let operation;
-  const parts = String(text || '').split(actionWords);
+  const requests = [], quoted = [];
+  // Keep literal paths opaque while recognizing verbs, including verbs
+  // embedded in Chinese filenames and spaces in quoted paths.
+  const parts = String(text || '').replace(/\0/gu,' ').replace(/https?:\/\/[^\s，。；]+/giu,' ')
+    .replace(quotedOperand, (_,name) => '\0' + (quoted.push(name)-1) + '\0').split(actionWords);
+  let previous;
   for (let i = 0; i < parts.length; i += 2) {
-    if (i) operation = actions.find(([,pattern])=>pattern.test(parts[i-1]))?.[0];
-    if (operation === 'input') continue;
-    const body = parts[i].replace(/https?:\/\/[^\s，。；]+/giu,' ');
+    // Classify using the original suffix too. Short verbs can require a file operand.
+    const operation = i ? actions.find(([,pattern])=>pattern.exec(parts[i-1] + parts[i])?.index === 0)?.[0] : undefined;
+    if (operation === 'input') { previous = undefined; continue; }
+    const body = parts[i];
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
-    const paths = [];
-    const unquoted = body.replace(/["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu, (_,name) => {
-      if (/[./]/u.test(name) || directory || /文件|\bfiles?\b/iu.test(body)) paths.push(resourcePath(name));
-      return ' ';
-    });
-    const names = unquoted.replace(/文件夹|文件|目录|以及|和|与|并且|分别|路径|到|为|至|[。！？]/gu,' ');
-    for (const match of names.matchAll(/(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{1,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))/giu)) {
-      paths.push(resourcePath(match[1]));
+    const paths = fileOperands(body, quoted, directory);
+    if (paths.length) {
+      previous = { operation: directory && operation === 'write' ? 'mkdir' : operation, paths };
+      requests.push(previous);
+    } else if (previous && operation) {
+      // A trailing verb binds a preceding list. A second action on the
+      // same object needs its own receipt, even when named only as "it".
+      if (!previous.operation) previous.operation = operation;
+      else if (operation !== previous.operation && (operation === 'send' || /^(?:\s*(?:它|这些|该文件|这两个文件)|\s*(?:it|them|both)\b)/iu.test(body))) {
+        previous = { operation, paths: previous.paths };
+        requests.push(previous);
+      }
     }
-    // A file can be named without an extension. Only infer an operand
-    // here when a file/directory label is followed by a literal name.
-    if (!paths.length) {
-      const label = /(?:文件夹|文件|目录|\b(?:files?|directory|folder)\b)\s*(?:[:：]\s*)?([A-Za-z0-9_./-]+(?:\s*(?:和|与|、|,|\band\b)\s*[A-Za-z0-9_./-]+)*)/iu.exec(unquoted);
-      if (label) paths.push(...label[1].split(/\s*(?:和|与|、|,|\band\b)\s*/iu).map(resourcePath));
-    }
-    if (paths.length) requests.push({ operation: directory && operation === 'write' ? 'mkdir' : operation, paths });
-    else if (operation === 'send' && requests.length && !requests.at(-1).operation) requests.at(-1).operation = 'send';
   }
   return requests;
 }
@@ -4041,7 +4072,7 @@ function reviewGoal(state, raw, observations = []) {
   const external = row => ['external_fact', 'external_effect'].includes(row.kind);
   if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
       row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
-      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && turnKind === 'task' ? goalText(state) : '')) {
+      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && (turnKind === 'task' || requirements.some(external) || observations.some(row => row.binding)) ? goalText(state) : '')) {
     return finish('partial', 'GOAL_EVIDENCE_INVALID');
   }
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);
@@ -5178,7 +5209,7 @@ function checkedRequirements(task, rows, goal) {
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
     return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact'));
-  }) && effectsCovered(requirements, effects, rows, conversational ? '' : goal);
+  }) && effectsCovered(requirements, effects, rows, !conversational || requirements.some(external) || rows.some(row => row.binding) ? goal : '');
   return { supported, evidenceIds };
 }
 
