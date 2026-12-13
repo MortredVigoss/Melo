@@ -18,8 +18,8 @@ import { t } from '../../i18n.js';
 import { expandThreadWindow } from './threadWindow.js';
 import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
-import { settleSupplements, matchesRetry } from './turnDelivery.js';
-import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, commandReceipt } from './drafts.js';
+import { settleSupplements, matchesRetry, isLiteralRecovery } from './turnDelivery.js';
+import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, beginAttachmentRead, commandReceipt } from './drafts.js';
 import { imageTaskForSend, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
@@ -395,7 +395,7 @@ function attachmentTarget(form = document.querySelector('form[data-form="compose
   }
   return {
     current: () => editorMatches(owner, epoch),
-    destination: draftDestination(owner, {attachment:true}),
+    owner, destination: draftDestination(owner, {attachment:true}),
   };
 }
 
@@ -406,6 +406,16 @@ async function queueComposerFiles(fileList, targetDraft = attachmentTarget()) {
     notify({level:'error',text:t('对话已切换。请核对草稿后再发送。')});
     return;
   }
+  const finish = beginAttachmentRead(targetDraft.owner);
+  try {
+    await appendComposerFiles(files, targetDraft);
+  } finally {
+    finish();
+    render();
+  }
+}
+
+async function appendComposerFiles(files, targetDraft) {
   const nextAttachments = [];
   for (const file of files) {
     const kind = detectAttachmentKindFromFile(file);
@@ -444,7 +454,6 @@ async function queueComposerFiles(fileList, targetDraft = attachmentTarget()) {
     target.composerAttachments = [...target.composerAttachments, ...nextAttachments].slice(0, 8);
     if (target === chatState) chatState.composerAttachmentMenuOpen = false;
   }
-  render();
 }
 
 function openComposerAttachmentPicker(accept) {
@@ -633,37 +642,84 @@ async function handleCreateChat({
   return created;
 }
 
+function continuationTarget(chatId) {
+  const bootstrap = getBootstrap();
+  const chat = activeChat()?.id === chatId ? activeChat() : bootstrap?.chats?.find(row => row.id === chatId);
+  if (!chat || !chatId) return null;
+  const selection = chat.modelSelection;
+  const config = bootstrap.settings.config;
+  const agentId = chat.agentId || 'main';
+  const agent = bootstrap.customize?.agents?.find(row => row.id === agentId);
+  const connection = connectionAppearance(config, selection);
+  return JSON.stringify([agentId, chat.projectId || null, chat.mode, selection?.mode || '',
+    selection?.model || '', selection?.profileId || selection?.portable?.connectionID || '',
+    selection?.model ? '' : agent?.model || '', config.authMode, config.provider, connection.key]);
+}
+
+function holdNotes(chatId, notes, independent, announce = true) {
+  if (!notes.length) return;
+  const pendingNotes = notes.map(({id, text}) => ({id, text}));
+  const draft = {composer:pendingNotes.map(row => row.text).join('\n'),
+    composerAttachments:[], composerRetry:null, pendingNotes};
+  if (independent) editorFor(chatId).recoveredDrafts.push(draft);
+  else returnFailedDraft(chatId, draft);
+  if (announce) notify({level:'error',text:t('补充内容是否送达还未确认。已保留草稿，请核对后再发送。')});
+}
+
 function scheduleFollowUp() {
   const state = chatState;
   if (!state.followUps.length || state.followUpPending || state.sending || state.agentSelectionSaving) return;
   state.followUpPending = true;
   setTimeout(() => {
     state.followUpPending = false;
-    // The turn or agent switch that took the slot will schedule us again.
-    if (state !== chatState || state.sending || state.agentSelectionSaving || !state.followUps.length) return;
-    void handleSendMessage(state.followUps[0], 'supplement');
+    if (state !== chatState || state.sending || state.agentSelectionSaving) return;
+    // Recheck after the timer or another chat's send has released the slot.
+    while (state.followUps.length) {
+      const next = state.followUps.shift();
+      if (next.target && next.target === continuationTarget(next.chatId)) {
+        void handleSendMessage(next, 'supplement');
+        return;
+      }
+      holdNotes(next.chatId, next.notes, true);
+      render();
+    }
   }, 0);
 }
 
-function queueFollowUp(chatId, texts, voiceTurn, mode) {
-  if (!chatId || !texts.length) return;
-  chatState.followUps.push({ chatId, content:texts.join('\n'), voiceTurn, mode });
-  scheduleFollowUp();
+// Commit to the manual request without waiting for an HTTP acknowledgement.
+// Retire BOTH stages of the old turn before dispatch. No old note may be
+// appended to, or automatically sent after, the new request in this chat.
+function supersedeContinuations(chatId) {
+  const pending = chatState.pendingTurns.get(chatId);
+  if (pending) reconcileTurn(pending, chatId, true);
+  chatState.followUps = chatState.followUps.filter(item => {
+    if (item.chatId !== chatId) return true;
+    holdNotes(chatId, item.notes, true);
+    return false;
+  });
 }
 
-function reconcileTurn(turn, chatId) {
+function reconcileTurn(turn, chatId, hold = false) {
   if (turn.settled || turn.discarded) return;
-  const result = settleSupplements(turn.supplements, turn.supplementReceipt, turn.delivered);
-  if (!result) return;
-  turn.settled = true;
-  const {followUp, unknown} = result;
-  if (unknown.length) {
-    const pendingNotes = unknown.map(({id, text}) => ({id, text}));
-    returnFailedDraft(chatId, {composer:pendingNotes.map(row=>row.text).join('\n'),
-      composerAttachments:[], composerRetry:null, pendingNotes});
-    if (turn.delivered) notify({level:'error',text:t('补充内容是否送达还未确认。已保留草稿，请核对后再发送。')});
+  const target = turn.continuationTarget;
+  const stale = hold || !target || target !== continuationTarget(chatId);
+  const result = settleSupplements(turn.supplements, turn.supplementReceipt, turn.delivered, stale);
+  if (!result) {
+    chatState.pendingTurns.set(chatId, turn);
+    return;
   }
-  queueFollowUp(chatId, followUp, turn.followVoice, turn.sendMode);
+  turn.settled = true;
+  chatState.pendingTurns.delete(chatId);
+  const {followUp, unknown} = result;
+  if (stale) {
+    holdNotes(chatId, [...followUp, ...unknown], true, turn.delivered);
+    return;
+  }
+  holdNotes(chatId, unknown, false, turn.delivered);
+  if (!chatId || !followUp.length) return;
+  chatState.followUps.push({chatId, target, notes:followUp, content:followUp.map(row=>row.text).join('\n'),
+    voiceTurn:turn.followVoice, mode:turn.sendMode});
+  scheduleFollowUp();
 }
 
 async function sendSupplement(chatId, text) {
@@ -732,7 +788,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   const selection = structuredClone(newChatSelection());
   if (!prepared) {
     if (!validateImageDraft()) return;
-    if (content && await handleComposerCommand(content.startsWith('/') ? commandReceipt(composerOwner) : null)) return;
+    if (content && !isLiteralRecovery(chatState, composerOwner, content) &&
+        await handleComposerCommand(content.startsWith('/') ? commandReceipt(composerOwner) : null)) return;
     if (chatState.sending || chatState.agentSelectionSaving || !editorMatches(composerOwner, epoch, form) ||
         chatState.composer.trim() !== content || chatState.composerAttachments.length !== attachments.length ||
         attachments.some((item, i) => item !== chatState.composerAttachments[i])) return;
@@ -776,13 +833,14 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   const teamPlan = retry?.teamPlan ?? requestedTeam;
   const imageTask = retry?.imageTask ?? draftImage;
   chatState.sending = true;
-  if (source === 'supplement' && chatState.followUps[0] === prepared) chatState.followUps.shift();
+  if (chatId && source !== 'supplement') supersedeContinuations(chatId);
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
   chatState.activeTurn = createTurnPresentation(source === 'restart' ? crypto.randomUUID()
     : retry?.requestId || prepared?.requestId || crypto.randomUUID());
   chatState.activeTurn.tier = portraitConnection.tier;
   chatState.activeTurn.sendMode = mode;
   chatState.activeTurn.supplements = [];
+  chatState.activeTurn.continuationTarget = chatId ? continuationTarget(chatId) : null;
   chatState.activeTurn.reservedImage = imageTask;
   if (chatId) {
     delete chatState.portraitReports[chatId];
@@ -819,6 +877,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     if (!chatId) {
       chatId = await handleCreateChat({ preserveComposer:true, mode, selection,
         agentId:selection.agentId || 'main', projectId:selection.projectId ?? null });
+      chatState.activeTurn.continuationTarget = continuationTarget(chatId);
       // The call that spoke this first sentence moves into the chat it created.
       if (voiceTurn) voiceCall.adoptChat(chatId, callObserver);
       previousBootstrap = cloneBootstrapState(getBootstrap());

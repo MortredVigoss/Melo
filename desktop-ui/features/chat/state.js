@@ -37,6 +37,7 @@ function createChatState() {
     draftLifetimes: new Map(),
     drafts: new Map(),
     recoveredDrafts: [],
+    pendingTurns: new Map(),
     followUps: [],
     followUpPending: false,
     composer: '',

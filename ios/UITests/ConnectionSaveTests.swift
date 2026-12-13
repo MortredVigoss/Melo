@@ -118,15 +118,36 @@ final class ConnectionSaveTests: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
-    private func launchCompact(large: Bool = false) {
+    private func launchCompact(large: Bool = false, ambiguous: Bool = false) {
         continueAfterFailure = false
         app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-compact",
                                "-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN",
                                "-AppleLanguages", "(zh-Hans)", "-melo.textSize", large ? "larger" : "system"]
+        if ambiguous { app.launchArguments.append("-melo-preview-ambiguous") }
         app.launch()
         let advisory = app.alerts.buttons["知道了"]
         if advisory.waitForExistence(timeout: 1) { advisory.tap() }
         XCTAssertTrue(app.buttons["chat.execution"].firstMatch.waitForExistence(timeout: 12))
+    }
+
+    func testCompactAmbiguousPaths() {
+        launchCompact(ambiguous: true)
+        app.buttons["chat.execution"].firstMatch.tap()
+        let files = app.buttons.matching(identifier: "chat.execution.file")
+        XCTAssertTrue(files.element(boundBy: 1).waitForExistence(timeout: 3))
+        XCTAssertEqual(files.count, 2)
+        let receipt = app.staticTexts["chat.execution.receipt"].firstMatch
+        let copy = app.buttons["chat.execution.copy"].firstMatch
+        files.element(boundBy: 0).tap()
+        XCTAssertTrue(receipt.waitForExistence(timeout: 3))
+        XCTAssertFalse(copy.exists)
+        files.element(boundBy: 0).tap()
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: 3))
+        files.element(boundBy: 1).tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertFalse(receipt.exists)
+        XCTAssertTrue(app.staticTexts["+  gap: 12px;"].exists)
+        capture("compact-ambiguous-paths")
     }
 
     func testCompactExecutionDisclosures() {

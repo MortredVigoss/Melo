@@ -1,6 +1,6 @@
 // Resolve the whole batch in submission order. A pending HTTP result has a
 // bounded timeout in api.js. No later entry can be sent while we wait.
-export function settleSupplements(entries, receipt, delivered) {
+export function settleSupplements(entries, receipt, delivered, hold = false) {
   const used = new Set(Array.isArray(receipt?.usedSupplementIds) ? receipt.usedSupplementIds : []);
   const ids = receipt?.unusedSupplementIds;
   const identified = Array.isArray(ids) || Array.isArray(receipt?.usedSupplementIds);
@@ -11,21 +11,29 @@ export function settleSupplements(entries, receipt, delivered) {
     if (used.has(entry.id)) continue;
     const index = unused.findIndex(row => identified ? row.id === entry.id : row.text === entry.text);
     if (index >= 0) unused.splice(index, 1);
-    if (delivered && entry.status === 'pending' && index < 0) return null;
+    if (!hold && delivered && entry.status === 'pending' && index < 0) return null;
     const confirmedUnused = index >= 0 && (identified || entry.status === 'accepted');
     if (!delivered || unknown.length || (entry.status !== 'rejected' && !confirmedUnused &&
         (identified || entry.status !== 'accepted'))) {
       unknown.push(entry);
     } else if (confirmedUnused || entry.status === 'rejected') {
-      followUp.push(entry.text);
+      followUp.push(entry);
     }
   }
   // Older servers reported only unused strings. Never append an unowned
   // leftover after a missing receipt or duplicate a known entry.
   if (delivered && !identified && !unknown.length) {
-    for (const row of unused) followUp.push(row.text);
+    for (const row of unused) followUp.push(row);
   }
   return {followUp, unknown};
+}
+
+// A restored model input can begin with slash syntax. Replaying it (or
+// executing it as a new request) must never invoke an editor shortcut.
+export function isLiteralRecovery(editor, owner, content) {
+  const retry = editor.composerRetry;
+  if (retry?.chatId === owner && retry.content === content) return true;
+  return Boolean(editor.pendingNotes && editor.pendingNotes.map(note => note.text).join('\n') === content);
 }
 
 // Compare normalized, JSON-shaped request fields without retaining a second

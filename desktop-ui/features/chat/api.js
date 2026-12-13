@@ -89,6 +89,14 @@ async function drainDeliveredStream(reader) {
   }
 }
 
+// Restrict the translation to transport failures. Explicit server
+// errors and client rendering errors keep their own codes.
+function transportError(error, signal) {
+  if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return error;
+  if (signal?.aborted) return new DOMException('The request was stopped.', 'AbortError');
+  return chatStreamError({code:'STREAM_INTERRUPTED'}, t);
+}
+
 async function streamApi(path, options = {}) {
   const response = await fetch(path, {
     method: options.method || 'GET',
@@ -98,7 +106,7 @@ async function streamApi(path, options = {}) {
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: options.signal,
-  });
+  }).catch(error => { throw transportError(error, options.signal); });
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
@@ -106,7 +114,7 @@ async function streamApi(path, options = {}) {
   }
 
   if (!response.body) {
-    throw new Error('Streaming request returned no response body.');
+    throw transportError(null, options.signal);
   }
 
   const reader = response.body.getReader();
@@ -116,7 +124,10 @@ async function streamApi(path, options = {}) {
 
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      let packet;
+      try { packet = await reader.read(); }
+      catch (error) { throw transportError(error, options.signal); }
+      const { done, value } = packet;
       if (done) {
         break;
       }
@@ -159,7 +170,7 @@ async function streamApi(path, options = {}) {
       }
     }
 
-    throw chatStreamError({ code: 'STREAM_INTERRUPTED' }, t);
+    throw transportError(null, options.signal);
   } finally {
     if (delivered) {
       void drainDeliveredStream(reader);

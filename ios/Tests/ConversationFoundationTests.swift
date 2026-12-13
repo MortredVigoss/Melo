@@ -116,6 +116,9 @@ import Foundation
         assert(ReplyDocument.parse("~~~diff" + newline + source + "+tail").first?.text == source + "+tail")
     }
     assert(ReplyDocument.parse("~~~swift\nlet x = 1\n~~~").first?.text == "let x = 1")
+    let markdownPatch = "--- x.md\n+++ x.md\n@@ -1,4 +1,4 @@\n ```js\n-a\n+b\n   ````\n \n"
+    let split = ReplyDocument.parse("```diff\n" + markdownPatch + " ````\ncheck\n~~~patch\n" + patchBody + "~~~~")
+    assert(split.map(\.text) == [markdownPatch,"check",patchBody])
     let wire = try JSONDecoder().decode(SyncWorkspace.self,from:Data(contentsOf:URL(fileURLWithPath:"mobile-sync/fixtures/workspace.json")))
     var imported = MobilePreferences(), records: [ExecutionRecord] = []
     let receipt = PortableModelReceipt(requestedModel: "fast", reportedModel: "fast", purpose: "intent-judge")

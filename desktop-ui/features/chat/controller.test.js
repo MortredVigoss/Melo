@@ -1633,3 +1633,150 @@ test('edge: automatic continuation never navigates out of settings, even if the 
   sse.send('done',{bootstrap:page()});sse.close();await flush();
   assert.equal(h.state.bootstrap.settings.activeView,'customize');
 });
+
+test('gate9: a late old supplement cannot follow a newer request in its chat', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness(), original=globalThis.fetch;
+  let release;
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'
+    ? new Promise(resolve=>{release=resolve;}) : original(url,o);
+  h.chat().composer='original'; const first=h.send(); await flush();
+  h.chat().composer='old note'; const pending=h.send(); await flush();
+  sse.send('done'); sse.close(); await first;
+  h.chat().composer='new question'; const next=h.send(); await flush();
+  assert.equal(h.chat().recoveredDrafts[0]?.composer,'old note');
+  assert.equal(h.chat().composer,'');
+  sse.send('done'); sse.close(); await next;
+  h.chat().composer='unsent draft';
+  release({ok:false,status:409}); await pending; t.mock.timers.tick(0); await flush();
+  assert.deepEqual(sse.streams.map(row=>row.body.content),['original','new question']);
+  assert.equal(h.chat().composer,'unsent draft');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'old note');
+  assert.equal(sse.streams.length,2);
+});
+
+test('gate9: queued continuations recheck the owner, model, agent and project at dispatch', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const change of ['agentId','projectId','modelSelection','default model','agent model','new turn']) {
+    const sse=server(), h=harness();
+    h.chat().composer='original'; const first=h.send(); await flush();
+    sse.send('done',{unusedSupplements:['old note']}); sse.close(); await first;
+    if (change==='new turn') {
+      h.chat().composer='next'; const next=h.send(); await flush();
+      sse.send('done'); sse.close(); await next;
+    } else if (change==='default model') h.state.bootstrap.settings.config.model='another';
+    else if (change==='agent model') h.state.bootstrap.customize.agents[0].model='other';
+    else h.state.bootstrap.activeChat[change]=change==='modelSelection' ? {model:'other'} : 'other';
+    t.mock.timers.tick(0); await flush();
+    assert.equal(sse.streams.some(row=>row.body.content==='old note'),false,change);
+    assert.equal(h.chat().recoveredDrafts[0]?.composer,'old note',change);
+    await h.click('recover-chat-draft');
+    assert.equal(h.chat().composer,'old note');
+  }
+});
+
+test('gate9: literal slash follow-up retries the original turn and fresh commands still work', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let local=0;
+  const sse=server(), h=harness({handleComposerCommand:async receipt=>{if (!receipt) return false; local++; return true;}});
+  h.chat().composer='original'; const first=h.send(); await flush();
+  sse.send('done',{unusedSupplements:['/task review']}); sse.close(); await first;
+  t.mock.timers.tick(0); await flush(); sse.close(); await flush();
+  assert.equal(h.chat().composer,'/task review');
+  const retry=h.send(); await flush();
+  assert.equal(local,0);
+  assert.equal(sse.streams.length,3);
+  assert.deepEqual(sse.streams[2].body,sse.streams[1].body);
+  sse.send('done'); sse.close(); await retry;
+  h.chat().composer='/task new'; await h.send(); assert.equal(local,1);
+});
+
+test('gate9: an unconfirmed slash supplement stays literal on manual submission', async () => {
+  const sse=server(), original=globalThis.fetch;
+  let commands=0;
+  const h=harness({handleComposerCommand:async cb=>{if (cb) commands++;return !!cb;}});
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'?Promise.reject(Error('lost')):original(url,o);
+  h.chat().composer='first'; const first=h.send(); await flush();
+  h.chat().composer='/task pending'; await h.send();
+  sse.send('done'); sse.close(); await first;
+  assert.equal(h.chat().composer,'/task pending');
+  const retry=h.send(); await flush();
+  assert.equal(commands,0); assert.equal(sse.streams.at(-1).body.content,'/task pending');
+  sse.send('done'); sse.close(); await retry;
+});
+
+test('gate9: recovery cannot evict a PDF which is still being read', async () => {
+  const sse=server(), h=harness();
+  h.chat().composer='old'; const first=h.send(); await flush();
+  const file = new dom.window.File(['%PDF-1'],'new.pdf',{type:'application/pdf'});
+  const reading=h.feature.handleComposerFileChange({id:'composer-attachment-input',files:[file]});
+  sse.close(); await first; await reading;
+  assert.equal(h.chat().composerAttachments[0]?.fileName,'new.pdf');
+  assert.equal(h.chat().composer,'');
+  await h.click('recover-chat-draft'); assert.equal(h.chat().composer,'old');
+  assert.equal(h.chat().composerAttachments.length,0);
+  await h.click('recover-chat-draft'); assert.equal(h.chat().composerAttachments[0]?.fileName,'new.pdf');
+});
+
+test('gate9: a reader failure before confirmation offers verification and safe replay',async()=>{
+  const sse=server(), h=harness();
+  h.chat().composer='sample'; const first=h.send(); await flush();
+  sse.streams[0].controller.error(new TypeError('The connection was lost'));
+  await first;
+  assert.equal(h.chat().composerRetry.interrupted,true);
+  assert.ok(document.querySelector('[data-action="restart-interrupted-send"]'));
+  const retry=h.send(); await flush();
+  assert.equal(sse.streams[1].body.requestId,sse.streams[0].body.requestId);
+  sse.send('done'); sse.close(); await retry;
+});
+
+test('gate9: a context change during the original turn parks an old literal note',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness({handleComposerCommand:async receipt=>Boolean(receipt)});
+  h.chat().composer='original'; const first=h.send(); await flush();
+  h.chat().composer='/task old'; await h.send();
+  h.state.bootstrap.activeChat.agentId='other';
+  sse.send('done',{unusedSupplements:['/task old']}); sse.close(); await first;
+  t.mock.timers.tick(0); await flush(); assert.equal(sse.streams.length,1);
+  assert.equal(h.chat().composer,'');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'/task old');
+  const retry=h.send(); await flush();
+  assert.equal(sse.streams.at(-1).body.content,'/task old');
+  sse.send('done'); sse.close(); await retry;
+});
+
+test('gate9: only unconsumed notes survive supersession and late acknowledgements are inert',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness(), original=globalThis.fetch, posts=[];
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement'
+    ? new Promise(resolve=>posts.push({...JSON.parse(o.body),resolve})) : original(url,o);
+  h.chat().composer='original'; const first=h.send(); await flush();
+  h.chat().composer='used'; const used=h.send(); await flush();
+  h.chat().composer='pending'; const pending=h.send(); await flush();
+  sse.send('done',{usedSupplementIds:[posts[0].supplementId]}); sse.close(); await first;
+  h.chat().composer='second'; const next=h.send(); await flush();
+  assert.deepEqual(h.chat().recoveredDrafts.map(row=>row.composer),['pending']);
+  for (const post of posts.reverse()) post.resolve({ok:false,status:409});
+  await Promise.all([pending,used]);
+  sse.send('done'); sse.close(); await next;
+  t.mock.timers.tick(0); await flush();
+  assert.equal(h.chat().pendingTurns.size,0);
+  assert.deepEqual(h.chat().recoveredDrafts.map(row=>row.composer),['pending']);
+  assert.equal(sse.streams.length,2);
+});
+
+test('gate9: concurrent reads protect recovery and a retired batch cannot release its successor',async()=>{
+  const {draftDestination,beginAttachmentRead,readingAttachments,retireAttachmentReads}=await import('./drafts.js');
+  const h=harness(), owner=h.chat().draftOwner;
+  draftDestination(owner,{attachment:true});
+  const release1=beginAttachmentRead(owner), release2=beginAttachmentRead(owner);
+  release2(); assert.equal(readingAttachments(owner),true);
+  h.chat().recoveredDrafts.push({composer:'earlier', composerAttachments:[],composerRetry:null});
+  await h.click('recover-chat-draft'); assert.equal(h.chat().composer,'');
+  retireAttachmentReads(owner); assert.equal(readingAttachments(owner),false);
+  const release3=beginAttachmentRead(owner);
+  release1(); assert.equal(readingAttachments(owner),true);
+  release3(); await h.click('recover-chat-draft'); assert.equal(h.chat().composer,'earlier');
+});

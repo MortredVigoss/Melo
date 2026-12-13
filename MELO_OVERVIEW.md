@@ -154,7 +154,7 @@
 
 ### 2026-12-13 — Melo UI · 70 版双端发布
 
-用户要求修复 5bfba6ce 被评 D 的八项并再跑一次 Git PP。范围为 codex/ui-reading-20261212，未合并本机 master 其他批次，不覆盖设备。4c620562 的 Git PP 被 D 级阻断，远端回读 4ce01ce6。六项追补完成，快速档 run-PQ1ViT（436/645 个文件，3,639 项 JS 通过，0 项跳过，24 组 Swift 通过），集成档 run-TfyCjQ（645/645 个文件，5,428 项 JS 通过，0 项跳过，43 组 Swift 通过）。两档零失败，集成档的 Android 与设置浏览器检查通过。专项、HTTP、Chrome 和 Swift 复制验证见分支 docs/ui-delivery-20261213.md。未再次 Git PP 或安装。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
+用户澄清先修好再 Git PP。cbd7fe29 的评审 D 已阻止推送，远端回读 4ce01ce6。独立分支 codex/ui-reading-20261212，不覆盖设备。用户确认新问题先发，旧补充独立保留。7 项修复、98 个定向、临时 Chrome、回环 HTTP、Git 原文与 3 项模拟器通过。快速档 run-fvyIXg（376/645 个文件，3,309 项 JS 通过，0 项跳过，43 组 Swift 通过），集成档 run-EISLE3（645/645 个文件，5,442 项 JS 通过，0 项跳过，43 组 Swift 通过）。两档零失败，集成档的 Android 与设置浏览器检查通过。见 docs/ui-turn-order-20261213.md。待按用户指令运行一次 Git PP。 证据在 codex/ui-reading-20261212 的 .tmp/ui-dual-1213/。
 
 ### 2026-12-13 — Melo UI · iPhone 原生对话与两级详情
 

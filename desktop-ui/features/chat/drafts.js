@@ -11,7 +11,7 @@ const snapshot = state => ({
   composerRetry:state.composerRetry, pendingNotes:state.pendingNotes, commandToken:state.commandToken, recoveredDrafts:state.recoveredDrafts,
 });
 const occupied = (entry, owner) => Boolean(entry.composer || entry.composerAttachments.length ||
-  entry.composerRetry || hasImageDraft(owner));
+  entry.composerRetry || hasImageDraft(owner) || readingAttachments(owner));
 
 export function editorFor(owner) {
   if (owner === chatState.draftOwner) return chatState;
@@ -46,10 +46,27 @@ export function draftDestination(owner, {attachment = false} = {}) {
     (!attachment || version === key.attachmentVersion) ? editorFor(owner) : null;
 }
 
+// Count only reads that still target this generation. A late finally from
+// a retired selection must never release a newer batch of the same chat.
+export function readingAttachments(owner) {
+  return Boolean(chatState.draftLifetimes.get(owner)?.reads?.size);
+}
+
+export function beginAttachmentRead(owner) {
+  const lifetime = chatState.draftLifetimes.get(owner);
+  const reads = lifetime.reads ??= new Set();
+  const ticket = Symbol();
+  reads.add(ticket);
+  return () => reads.delete(ticket);
+}
+
 // Navigation parks a draft. Replacement, recovery or submission retires it.
 export function retireAttachmentReads(owner) {
   const lifetime = chatState.draftLifetimes.get(owner);
-  if (lifetime) lifetime.attachmentVersion = Symbol();
+  if (lifetime) {
+    lifetime.attachmentVersion = Symbol();
+    lifetime.reads = null;
+  }
 }
 
 export function forgetChatDraft(owner) {
@@ -62,6 +79,7 @@ export function forgetChatDraft(owner) {
   }
   chatState.imageRetries.delete(owner);
   if (owner) {
+    chatState.pendingTurns.delete(owner);
     chatState.followUps = chatState.followUps.filter(item => item.chatId !== owner);
     if (owner === chatState.streamingChatId && chatState.activeTurn) chatState.activeTurn.discarded = true;
   }
@@ -70,6 +88,7 @@ export function forgetChatDraft(owner) {
 function restore(entry, owner, item) {
   retireAttachmentReads(owner);
   entry.commandToken = null;
+  if (entry === chatState) entry.slashPalette.open = false;
   entry.composer = item.composer;
   entry.composerAttachments = item.composerAttachments;
   entry.composerRetry = item.composerRetry;
@@ -90,7 +109,7 @@ export function returnFailedDraft(owner, item) {
 // Swapping a draft only changes the editor. A separate submit is required.
 export function recoverDraft() {
   const owner = currentOwner();
-  if (owner !== chatState.draftOwner || chatState.sending) return;
+  if (owner !== chatState.draftOwner || chatState.sending || readingAttachments(owner)) return;
   const item = chatState.recoveredDrafts.shift();
   if (!item) return;
   if (occupied(chatState, owner)) {

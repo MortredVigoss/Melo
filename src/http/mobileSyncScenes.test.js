@@ -66,3 +66,26 @@ test('edge: patch context containing indented Markdown fences survives the deskt
   assert.equal(parseReplyDocument(content)[0].text+'\n',text);
   assert.equal(normalizeAssistantReplyForConversation(content).content,content);
 });
+
+test('gate9: independent patch fences keep warnings, CRLF and adjacent patches separate',async()=>{
+  const {parseReplyDocument}=await import('../shared/replyDocument.js');
+  for (const marker of ['```','~~~']) {
+    const body='--- one\r\n+++ one\r\n@@ -1 +1 @@\r\n-a\r\n+b  \r\n';
+    const other='--- two\n+++ two\n@@ -1 +1 @@\n-a\n+c\n';
+    const warning='Do not apply these together';
+    const raw='  '+marker+'diff\r\n'+body+' '+marker+marker[0]+' \r\n'+warning+'\n'+marker+'patch\n'+other+marker;
+    const {blocks,content}=normalizeAssistantReplyForConversation(raw);
+    assert.deepEqual(blocks.map(b=>b.text),[body,warning,other]);
+    const wire=exportMobileSnapshot({chats:[{id:'one',messages:[{id:'msg',role:'assistant',content}]}]}).chats[0].messages[0].content;
+    assert.deepEqual(normalizeAssistantReplyForConversation(wire).blocks,blocks);
+    assert.deepEqual(parseReplyDocument(raw).map(b=>b.type),['code','paragraph','code']);
+  }
+});
+
+test('gate9: code-like context and a real longer closer are recognized independently',async()=>{
+  const {parseReplyDocument}=await import('../shared/replyDocument.js');
+  const body='--- x.md\n+++ x.md\n@@ -1,4 +1,4 @@\n ```js\n-a\n+b\n   ````\n \n';
+  const raw='```diff\n'+body+' ````\ncheck';
+  assert.deepEqual(normalizeAssistantReplyForConversation(raw).blocks.map(b=>b.text),[body,'check']);
+  assert.deepEqual(parseReplyDocument(raw).map(b=>b.text),[body.slice(0,-1),'check']);
+});

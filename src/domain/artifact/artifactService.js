@@ -20,6 +20,7 @@
 // date helpers.
 
 import { randomUUID } from 'node:crypto';
+import { parseMessageBlocksFromContent } from '../message/messageBlocks.js';
 import { nowIso, coerceIso, formatUpdatedAt } from '../../shared/helpers.js';
 
 export function normalizeArtifact(artifact) {
@@ -86,17 +87,10 @@ export function summarizeArtifact(artifact) {
  */
 export function extractArtifacts(reply, chat) {
   const results = [];
-  const codeBlockPattern = /```([\w.+-]+)?\n([\s\S]*?)```/g;
-  let match;
   let index = 1;
-
-  while ((match = codeBlockPattern.exec(reply))) {
-    const [, language = 'text', content = ''] = match;
-    const trimmed = content.trim();
-    if (!trimmed) {
-      continue;
-    }
-
+  for (const block of parseMessageBlocksFromContent(reply)) {
+    if (block.type !== 'code') continue;
+    const {language, text} = block;
     results.push({
       id: randomUUID(),
       chatId: chat.id,
@@ -105,7 +99,7 @@ export function extractArtifacts(reply, chat) {
       kind: 'result',
       origin: 'assistant-code',
       language,
-      content: trimmed,
+      content: /^(diff|patch)$/i.test(language) ? text : text.trim(),
       createdAt: nowIso(),
     });
     index += 1;

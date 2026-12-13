@@ -9,10 +9,12 @@ import Foundation
     static func compact() -> ChatStore {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("compact-" + UUID().uuidString)
         let question = ChatMessage(role: "user", content: "把展览列表的编号与说明排齐，间距改为 12px。")
+        let ambiguous = ProcessInfo.processInfo.arguments.contains("-melo-preview-ambiguous")
+        let header = ambiguous ? "" : "diff --git a/gallery.css b/gallery.css\n"
         let answer = ChatMessage(role: "assistant", content: """
         已对齐编号和说明，间距改为 12px。
         ```diff
-        --- a/gallery.css
+        \(header)--- a/gallery.css
         +++ b/gallery.css
         @@ -1,4 +1,4 @@
          .exhibit {

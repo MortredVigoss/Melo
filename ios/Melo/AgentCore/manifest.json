@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha256": "d3e5a03f64f22134330d6e35d7b48a41d46038ad815deb94ca32c486134e5607",
+  "sha256": "3ce7dae28da77030b8f399eb88c17d05ba9249ecb85c04c6b2372cf7cb207191",
   "sources": {
     "shared/agent/index.js": "4a32cafdbb3be96fa7bd7d6e100f55e06805b466d065a1b422b9ce811b3c09fc",
     "shared/agent/usageBudget.js": "db1698881c487cac01369afd2f065e61e7f735e6ee0ea77438ce75814e7220c6",
@@ -43,7 +43,7 @@
     "src/shared/sessionEvents.js": "47ceca8f284e5c950252d1f6cb7774199d4db1343a9c47e7b01421333e268a5c",
     "shared/agent/taskScore.js": "1696892cffc9a475b22921657dbee96787c70738d62aa865a55f198a8b74b2f4",
     "shared/agent/hostedSearch.js": "75d1a1be8b0350ae05fba5602b17704857f3b85cb13f0bf38982413ba442226a",
-    "src/shared/replyDocument.js": "824fa3e1fe139e41d690a450ab2995a09ee5a3b9f575174087aa154dae96032d",
+    "src/shared/replyDocument.js": "0197884ba93f99a6b332b7cb6f9f9cab77a0ac66beb8139e574e86a9e4654ace",
     "src/shared/conversationTopics.js": "c8056fc9d1377e20bdbabdf060759db0ba82cafda7df4d7bb554758cfc2e3e5c",
     "shared/agent/loopLimits.js": "16a9262fae2fca1e2147ada0167ea9ca1cb764e9c14890eaf55ad7dafc958fb1",
     "shared/agent/trace.js": "60b6ac1bd749f5a46e365c0a4184edf3e61219c079fdc1f97de99ac42f39579b",

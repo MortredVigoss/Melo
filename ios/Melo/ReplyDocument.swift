@@ -56,6 +56,37 @@ enum ReplyDocument {
         let parts = cells(line)
         return line.contains("|") && parts.count >= 2 && parts.allSatisfy { matches($0, "^:?-{3,}:?$") }
     }
+    // A line such as " ```" can be part of a changed Markdown file.
+    // Only consume it while a unified hunk still expects context on both sides.
+    private struct PatchHunk {
+        var old = 0, new = 0
+        mutating func consumesContext(_ line: String) -> Bool {
+            if line.hasPrefix("@@ ") {
+                let parts = line.split(separator: " ", maxSplits: 4)
+                func count(_ range: Substring) -> Int {
+                    let fields = range.dropFirst().split(separator: ",")
+                    return fields.count == 2 ? Int(fields[1]) ?? 0 : 1
+                }
+                if parts.count >= 4, parts[1].first == "-", parts[2].first == "+", parts[3] == "@@" {
+                    old = count(parts[1])
+                    new = count(parts[2])
+                }
+            } else if line.first == " ", old > 0, new > 0 {
+                old -= 1
+                new -= 1
+                return true
+            } else if line.first == "-", old > 0 {
+                old -= 1
+            } else if line.first == "+", new > 0 {
+                new -= 1
+            } else if !line.hasPrefix("\\ ") {
+                old = 0
+                new = 0
+            }
+            return false
+        }
+    }
+
     static func parse(_ value: String) -> [ReplyBlock] {
         // Retain the original line endings for patch copy. Normal Markdown
         // still uses normalized lines and excludes the fence separator.
@@ -67,9 +98,20 @@ enum ReplyDocument {
             let line = lines[index], trim = line.trimmingCharacters(in: .whitespaces)
             if trim.isEmpty { flush(); index += 1; continue }
             if trim.hasPrefix("```") || trim.hasPrefix("~~~") {
-                flush(); let marker = String(trim.prefix { $0 == trim.first }), language = String(trim.dropFirst(marker.count)); index += 1; var code: [String] = []
-                while index < lines.count, !lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(marker) { code.append(lines[index]); index += 1 }
-                let isPatch = ["diff", "patch"].contains(language.trimmingCharacters(in: .whitespaces).lowercased())
+                flush()
+                let marker = String(trim.prefix { $0 == trim.first })
+                let language = String(trim.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
+                let isPatch = ["diff", "patch"].contains(language.lowercased())
+                var hunk = PatchHunk(), code: [String] = []
+                index += 1
+                while index < lines.count {
+                    let raw = lines[index]
+                    let context = isPatch && hunk.consumesContext(raw)
+                    let end = raw.trimmingCharacters(in: .whitespaces)
+                    if !context && end.hasPrefix(marker) && end.allSatisfy({ $0 == marker.first }) { break }
+                    code.append(raw)
+                    index += 1
+                }
                 var text = code.joined(separator: "\n")
                 if isPatch && !code.isEmpty {
                     text = source[(index - code.count)..<index].joined(separator: "\n")
