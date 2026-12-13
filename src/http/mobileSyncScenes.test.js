@@ -39,3 +39,21 @@ test('legacy local messages without timestamps survive import and deterministic 
  importMobileSnapshot(state,incoming);const first=exportMobileSnapshot(state);importMobileSnapshot(state,incoming);
  assert.deepEqual(exportMobileSnapshot(state),first);assert.equal(state.chats[0].messages.length,3);
 });
+
+import { normalizeAssistantReplyForConversation, serializeMessageBlocks } from '../domain/message/messageBlocks.js';
+import { exportMobileSnapshot } from '../services/remote/mobileSync.js';
+
+test('delivery: desktop serialization and sync preserve patch whitespace, line endings and code literals',()=>{
+  for(const newline of ['\n','\r\n']) for(const lang of ['diff','patch','DIFF']){
+    const patch=['--- a.txt','+++ a.txt','@@ -1,2 +1,2 @@','-old','+new  ',' ',''].join(newline);
+    const fence='```';
+    const source=[fence+lang,patch+fence].join(newline);
+    const result=normalizeAssistantReplyForConversation(source);
+    assert.equal(result.blocks[0].text,patch);
+    assert.equal(serializeMessageBlocks(result.blocks),result.content);
+    const snapshot=exportMobileSnapshot({chats:[{id:'chat7',messages:[{id:'reply7',role:'assistant',content:result.content}]}]});
+    const wire=JSON.parse(JSON.stringify(snapshot)).chats[0].messages[0].content;
+    assert.equal(wire,fence+lang+'\n'+patch+fence);
+    assert.equal(normalizeAssistantReplyForConversation(wire).content,wire);
+  }
+});

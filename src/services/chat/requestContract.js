@@ -31,6 +31,9 @@ export function validateChatRequest(input) {
   if(input.teamPlan!=null) {try {validateTeamPlan(input.teamPlan);}catch(error){throw requestError('INVALID_TEAM_PLAN',error.message);}}
   // Live voice call turn (2026-11-16): adds the spoken-answer instruction to this turn only.
   if (input.voiceTurn != null && typeof input.voiceTurn !== 'boolean') throw requestError('INVALID_VOICE_TURN', 'voiceTurn must be a boolean.');
+  if (input.preserveSelection != null && typeof input.preserveSelection !== 'boolean') {
+    throw requestError('INVALID_SELECTION_POLICY', 'preserveSelection must be a boolean.');
+  }
   return input;
 }
 

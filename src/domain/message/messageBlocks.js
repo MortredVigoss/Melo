@@ -35,12 +35,16 @@ export function parseMessageBlocksFromContent(content = '') {
   }
 
   const blocks = [];
-  const codeFencePattern = /```([\w.+-]+)?\n([\s\S]*?)```/g;
+  // A patch context line may consist of just one space or contain a
+  // literal code fence. Preserve bytes through the matching closing line.
+  const codeFencePattern = /^([ \t]*)(`{3,}|~{3,})[ \t]*(diff|patch)[ \t]*\r?\n([\s\S]*?)^\1\2[ \t]*(?=\r?$)|```([\w.+-]+)?\r?\n([\s\S]*?)```/gim;
   let lastIndex = 0;
   let match;
 
   while ((match = codeFencePattern.exec(raw))) {
-    const [fullMatch, language = '', code = ''] = match;
+    const [fullMatch, , , patchLanguage, patch, otherLanguage, otherCode] = match;
+    const language = patchLanguage || otherLanguage || '';
+    const code = patch ?? otherCode ?? '';
     const before = raw.slice(lastIndex, match.index);
     if (before.trim()) {
       blocks.push({
@@ -53,7 +57,7 @@ export function parseMessageBlocksFromContent(content = '') {
       blocks.push({
         type: 'code',
         language: String(language || '').trim() || 'text',
-        text: String(code).replace(/\s+$/u, ''),
+        text: patch ?? String(code).replace(/\s+$/u, ''),
       });
     }
 
@@ -179,6 +183,12 @@ export function serializeMessageBlocks(blocks = []) {
   return blocks
     .map(block => {
       if (block.type === 'code') {
+        if (/^(diff|patch)$/i.test(block.language)) {
+          // Use a longer marker if the patch itself contains a fence.
+          const marker = '`'.repeat((block.text.match(/^`{3,}/gm) || []).reduce((n, run) => Math.max(n, run.length + 1), 3));
+          const separator = block.text.endsWith('\n') ? '' : '\n';
+          return marker + block.language + '\n' + block.text + separator + marker;
+        }
         const language = block.language ? `${block.language}\n` : '';
         return `\`\`\`${language}${block.text}\n\`\`\``;
       }

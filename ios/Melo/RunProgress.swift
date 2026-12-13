@@ -99,6 +99,12 @@ struct ReplyPatch: Identifiable {
                 else { return Presentation(lines: lines, headers: headers, path: nil) }
                 value = target
             } else if original.hasPrefix("a/") && value.hasPrefix("b/") {
+                // A plain diff may compare literal a/ and b/ directories.
+                // Only a matching Git file header authorizes stripping them.
+                let prefix = lines[..<(index - 1)]
+                guard let start = prefix.lastIndex(where: { $0.hasPrefix("diff --git ") }),
+                      lines[start] == "diff --git \(original) \(value)"
+                else { return Presentation(lines: lines, headers: headers, path: nil) }
                 value = value.dropFirst(2)
             }
             if !value.isEmpty && value != "/dev/null" { path = String(value) }

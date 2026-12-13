@@ -15,10 +15,10 @@ import Foundation
         assert(ReplyPatch.links(steps: edits, patches: [patch, patch]).isEmpty)
         assert(ReplyPatch.links(steps: edits, patches: [.init(id: 2, text: "+++ b/notgallery.css")]).isEmpty)
         assert(ReplyPatch.links(steps: edits, patches: [.init(id: 3, text: "+++ b/gallery.css\n+++ b/other.css")]).isEmpty)
-        let code = ReplyPatch(id: 4, text: "--- a/config.json\n+++ b/config.json\n@@ -1 +1 @@\n--- old\n+++ new")
-        assert(code.path == "config.json" && code.presentation.headers == [0, 1])
+        let code = ReplyPatch(id: 4, text: "diff --git a/config.json b/config.json\n--- a/config.json\n+++ b/config.json\n@@ -1 +1 @@\n--- old\n+++ new")
+        assert(code.path == "config.json" && code.presentation.headers == [1, 2])
         let multiple = ReplyPatch(id: 5, text: code.text + "\n--- a/other\n+++ b/other\n@@ -0,0 +1 @@\n+1")
-        assert(multiple.path == nil && multiple.presentation.headers == [0, 1, 5, 6])
+        assert(multiple.path == nil && multiple.presentation.headers == [1, 2, 6, 7])
         var nested = edit
         nested.input = "path: tests/config.json"
         fileRun.operations = [nested]
@@ -43,6 +43,10 @@ import Foundation
         fileRun.operations = [nested, subdir]
         let linked = ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [created, literalB])
         assert(linked["op:write"]?.id == created.id && linked["op:sub"]?.id == literalB.id)
+        let plainDirs = ReplyPatch(id: 12, text: "--- a/config.json\n+++ b/config.json\n@@ -1 +1 @@\n-1\n+2")
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [plainDirs]).isEmpty, "ambiguous a/ and b/ directories")
+        let wrongHeader = ReplyPatch(id: 13, text: "diff --git a/x b/x\n" + plainDirs.text)
+        assert(wrongHeader.path == nil)
         let ambiguous = ReplyPatch(id: 9, text: "--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")
         assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [ambiguous]).isEmpty)
         let mismatch = ReplyPatch(id: 10, text: "diff --git a/other b/other\nnew file mode 100644\n--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")

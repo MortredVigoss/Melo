@@ -106,3 +106,24 @@ for (const failed of [false, true]) {
     assert.equal(messageVisibleText(questions[0]), questions[0].content);
   });
 }
+
+
+test('delivery: automatic continuation persists to A without navigating away from B',async()=>{
+  const {updateStateAtomically}=await import('../../state/stateStore.js');
+  const {validateChatRequest}=await import('./requestContract.js');
+  const options={chatId:'sup-chat-1',mode:'chat',content:'automatic',requestId:'continuation-7',preserveSelection:true,skipBootstrap:true};
+  await updateStateAtomically(state=>{
+    const chat=state.chats.find(c=>c.id==='sup-chat-1');
+    state.chats.push({...chat,id:'visible-b',messages:[],title:'visible',mode:'chat'});
+    state.settings.selectedChatId='visible-b';
+    state.settings.activeView='projects';
+  },{home:TEST_HOME});
+  await sendChatMessage(options);
+  const state=await loadState({home:TEST_HOME});
+  assert.equal(state.settings.selectedChatId,'visible-b');
+  assert.equal(state.settings.activeView,'projects');
+  assert.equal(state.chats.find(c=>c.id==='visible-b').messages.length,0);
+  assert.equal(state.chats.find(c=>c.id==='sup-chat-1').messages.filter(m=>m.content==='automatic').length,1);
+  assert.equal((await sendChatMessage(options)).replayed,true);
+  assert.throws(()=>validateChatRequest({...options,preserveSelection:'true'}),/boolean/);
+});

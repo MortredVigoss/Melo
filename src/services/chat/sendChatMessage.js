@@ -206,6 +206,7 @@ async function executeChatTurn({
   sseEmitter,
   agentId = null,
   background = false,
+  preserveSelection = false,
   skipBootstrap = false,
   channelContext = null,
   providerProfile = 'default',
@@ -328,7 +329,9 @@ async function executeChatTurn({
   if (!chat.title || chat.title === 'New chat') {
     chat.title = generateChatTitle(trimmed || summarizeMessagePreview(userMessage));
   }
-  if (!background) {
+  // Automatic continuations are ordinary desktop requests, but never
+  // navigate either the transient state or the persisted workspace.
+  if (!background && !preserveSelection) {
     state.settings.selectedChatId = chat.id;
     state.settings.activeMode = chat.mode;
     state.settings.activeView = 'chat';
@@ -357,7 +360,7 @@ async function executeChatTurn({
         state.settings.promptHistory[0], ...(latestState.settings.promptHistory || []),
       ]);
     }
-    if (!background) {
+    if (!background && !preserveSelection) {
       latestState.settings.selectedChatId = chat.id;
       latestState.settings.activeMode = chat.mode;
       latestState.settings.activeView = 'chat';

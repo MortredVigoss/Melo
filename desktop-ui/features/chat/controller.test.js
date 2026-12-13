@@ -380,7 +380,12 @@ test('a stopped or failed turn returns its supplements to the composer instead o
   await sending;
   assert.equal(h.chat().composer, 'still typing', 'do not overwrite the newer draft');
   await h.click('recover-chat-draft');
-  assert.equal(h.chat().composer, 'first\n补充：and second', 'restored draft plus the returned supplement');
+  assert.equal(h.chat().composer, 'first');
+  assert.equal(h.chat().composerRetry.requestId, sse.streams[0].body.requestId);
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer, 'and second');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer, 'still typing');
   assert.equal(h.errors.length, 1);
 });
 
@@ -602,7 +607,11 @@ test('a failed follow-up keeps any new input and the queued supplement', async t
   t.mock.timers.tick(0); await flush();
   assert.equal(sse.streams[1].body.content, 'unused');
   sse.send('error', {code:'MODEL_ERROR', message:'fixture failed'}); sse.close(); await flush();
-  assert.equal(h.chat().composer, 'different draft\n补充：unused');
+  assert.equal(h.chat().composer, 'different draft');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer, 'unused');
+  assert.equal(h.chat().composerRetry.requestId,sse.streams[1].body.requestId);
+  assert.deepEqual(h.chat().composerAttachments,[]);
 });
 
 test('a delivered image request never returns to the composer on a failed refresh', async t => {
@@ -1199,6 +1208,7 @@ test('owner: a queued supplement waits for another turn and a failed delivery re
   assert.equal(sse.streams.length,3);
   assert.equal(sse.streams[2].body.chatId,'chat-a');
   assert.equal(sse.streams[2].body.content,'late A');
+  assert.equal(sse.streams[2].body.preserveSelection,true);
   sse.send('error',{code:'MODEL_ERROR',message:'failed'});sse.close();await flush();
   assert.equal(h.chat().composer,'B draft');
   h.view('chat-a');assert.match(h.chat().composer,/late A/);
@@ -1443,4 +1453,121 @@ test('gate: context change during an async command cancels submission and preser
   finish(false);await send;
   assert.equal(sse.streams.length,0);
   assert.equal(h.chat().composer,'first');h.view('chat-b');assert.equal(h.chat().composer,'other');
+});
+
+
+test('delivery: background selection cannot redirect a file added to the visible editor', async()=>{
+  const h=harness();
+  h.view('chat-b');
+  h.state.bootstrap=page();
+  const file=new dom.window.File(['%PDF-1'], 'private.pdf',{type:'application/pdf'});
+  await h.feature.handleComposerFileChange({id:'composer-attachment-input', files:[file]});
+  for(const owner of ['chat-a','chat-b']){
+    h.view(owner);
+    assert.equal(h.chat().composerAttachments.length,0);
+  }
+});
+
+test('delivery: a dropped stream preserves the original retry, a consumed supplement retires on replay',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  h.chat().composer='original';
+  const first=h.send();await flush();
+  h.chat().composer='additional';
+  await h.send();sse.close();await first;
+  assert.equal(h.chat().composer,'original');
+  assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['additional']);
+  const again=h.send();await flush();
+  assert.deepEqual(sse.streams[1].body,sse.streams[0].body);
+  sse.send('done',{usedSupplementIds:[sse.supplements[0].supplementId],unusedSupplementIds:[]});
+  sse.close();await again;t.mock.timers.tick(0);await flush();
+  assert.equal(h.chat().recoveredDrafts.length,0);
+  assert.equal(sse.streams.length,2);
+});
+
+test('delivery: a dropped automatic turn keeps its own request, separate from text and files',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  h.chat().composer='start';
+  const first=h.send();await flush();
+  sse.send('done',{unusedSupplements:['automatic']});sse.close();await first;
+  h.chat().composer='new work';h.chat().composerAttachments=[{id:'local'}];
+  t.mock.timers.tick(0);await flush();sse.close();await flush();
+  assert.equal(h.chat().composer,'new work');
+  assert.deepEqual(h.chat().composerAttachments,[{id:'local'}]);
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'automatic');
+  assert.deepEqual(h.chat().composerAttachments,[]);
+  const again=h.send();await flush();assert.deepEqual(sse.streams[2].body,sse.streams[1].body);
+  sse.send('done',{});sse.close();await again;
+  await h.click('recover-chat-draft');assert.equal(h.chat().composer,'new work');
+  assert.deepEqual(h.chat().composerAttachments,[{id:'local'}]);
+});
+
+test('delivery: an unresolved predecessor blocks a later unused supplement until acknowledged',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness(), original=globalThis.fetch;
+  let finish;
+  globalThis.fetch=(url,o)=>url==='/api/chat/supplement' && !finish ?
+    new Promise(resolve=>{finish=resolve;}) : original(url,o);
+  h.chat().composer='start';const sending=h.send();await flush();
+  h.chat().composer='one';const pending=h.send();await flush();
+  h.chat().composer='two';await h.send();
+  sse.send('done',{usedSupplementIds:[],unusedSupplements:['two'],unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close();await sending;t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,1);
+  finish({ok:false,status:409});await pending;t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,2);assert.equal(sse.streams[1].body.content,'one\ntwo');
+  sse.send('done');sse.close();await flush();
+});
+
+test('delivery: unknown earlier receipt leaves ordered drafts, no automatic send',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness(),orig=globalThis.fetch;
+  globalThis.fetch=(u,o)=>u==='/api/chat/supplement' && JSON.parse(o.body).content==='one' ?
+    Promise.reject(Error('timeout')):orig(u,o);
+  h.chat().composer='start';const sending=h.send();await flush();
+  for(const text of ['one','two']){h.chat().composer=text;await h.send();}
+  sse.send('done',{usedSupplementIds:[],unusedSupplements:['two'],unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close();await sending;t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,1);assert.equal(h.chat().composer,'one\ntwo');
+});
+
+test('delivery: clearing an interrupted image drops the obsolete retry and mask allocation', async()=>{
+  const {clearImageTask,maskFits}=await import('../../imageControls.js');
+  const sse=server(), h=harness();
+  h.chat().composer='image';restoreImageTask({mask:'private-mask',count:1,references:[]});
+  const action=h.send();await flush();sse.close();await action;
+  const budget='x'.repeat(32*1024*1024);
+  assert.equal(maskFits(budget,null),false);
+  assert.equal(Object.hasOwn(h.chat().composerRetry,'key'),false);
+  clearImageTask();assert.equal(h.chat().composerRetry,null);
+  assert.equal(maskFits(budget,null),true);
+});
+
+
+test('delivery: native file picker is bound at open, including a round trip to another chat', async t=>{
+  const h=harness(), sse=server();
+  let input;
+  t.mock.method(dom.window.HTMLInputElement.prototype,'click',function(){input=this;});
+  const choose=async()=>{
+    await h.click('pick-composer-attachment');
+    Object.defineProperty(input,'files',{value:[new dom.window.File(['%PDF-1'],'owned.pdf',{type:'application/pdf'})]});
+  };
+  await choose();h.view('chat-b');h.view('chat-a');await input.onchange();
+  assert.equal(h.chat().composerAttachments.length,0);
+  await choose();await input.onchange();
+  assert.equal(h.chat().composerAttachments[0].fileName,'owned.pdf');
+  h.view('chat-b');assert.equal(h.chat().composerAttachments.length,0);
+  assert.equal(sse.streams.length,0);
+});
+
+test('delivery: file read cannot modify a new draft after sending',async()=>{
+  const h=harness(),sse=server();
+  const file=new dom.window.File(['%PDF-1'],'slow.pdf',{type:'application/pdf'});
+  const read=h.feature.handleComposerFileChange({id:'composer-attachment-input', files:[file]});
+  h.chat().composer='go';const sending=h.send();await flush();
+  await read;assert.deepEqual(h.chat().composerAttachments,[]);
+  assert.deepEqual(sse.streams[0].body.attachments,[]);
+  sse.send('done');sse.close();await sending;
 });

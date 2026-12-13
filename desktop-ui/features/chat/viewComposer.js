@@ -79,7 +79,7 @@ function renderComposerAttachmentMenu() {
   }
 
   return ui`
-    <div class="composer-attachment-menu">
+    <div class="composer-attachment-menu" data-neural-key="composer-attachment-menu">
       <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="image/*">
         <span class="chip-icon">${icon.image}</span>
         图片文件
@@ -287,7 +287,7 @@ function renderComposerCard({ inline = false } = {}) {
                     </label>
                   </div>
                 </details>
-      <div class="composer-conversation-choice agent-chip-anchor">${renderAgentSelectorChip()}${chatState.agentSelectionSaving?ui`<span class="list-row-meta" role="status" aria-live="polite">正在切换Agent…</span>`:''}</div>
+      <div class="composer-conversation-choice agent-chip-anchor" data-neural-key="composer-agent-choice">${renderAgentSelectorChip()}${chatState.agentSelectionSaving?ui`<span class="list-row-meta" role="status" aria-live="polite">正在切换Agent…</span>`:''}</div>
                 <span class="composer-status-copy">${escapeHtml(composerHintText({ inline }))}</span>
               </div>
 

@@ -25,7 +25,9 @@ export function forgetImageDraft(owner) {
   if (owner === draftOwner) clearImageTask();
 }
 let heldImages = () => [];
-export function resetImageDrafts(held = () => []) {
+let invalidateRetry = () => {};
+export function resetImageDrafts(held = () => [], invalidate = () => {}) {
+  invalidateRetry = invalidate;
   heldImages = held;
   pendingImages.clear();
   clearImageTask();
@@ -159,6 +161,7 @@ export function renderImageTaskControls(attachments = [], owner = draftOwner) {
   if (draft) {
     draft.references = draft.references.filter((r) => images.some((a) => a.id === r.attachmentId));
     if (draft.mask && draft.maskSourceId !== images[0]?.id) {
+      invalidateRetry(draftOwner);
       delete draft.mask;
       delete draft.maskSourceId;
     }
@@ -245,7 +248,8 @@ export function consumeImageTask(owner = draftOwner) {
     return value ? structuredClone(value) : null;
   }
   const value = draft ? structuredClone(draft) : null;
-  clearImageTask();
+  draft = null;
+  optionsOpen = false;
   return value;
 }
 export function restoreImageTask(value, owner = draftOwner, onlyIfEmpty = false) {
@@ -261,6 +265,7 @@ export function restoreImageTask(value, owner = draftOwner, onlyIfEmpty = false)
   draft = restored;
 }
 export function clearImageTask() {
+  invalidateRetry(draftOwner);
   optionsOpen = false;
   draft = null;
 }
@@ -312,7 +317,11 @@ export async function handleImageAction(action, { config, attachments, api, rend
     optionsOpen = !optionsOpen;
   }
   if (action === 'image-task-clear') clearImageTask();
-  if (action === 'image-mask-clear' && draft) delete draft.mask;
+  if (action === 'image-mask-clear' && draft) {
+    invalidateRetry(draftOwner);
+    delete draft.mask;
+    delete draft.maskSourceId;
+  }
   if (action.startsWith('image-settings-') && busy) return true;
   if (action === 'image-settings-edit') { settingsEdit.begin();status=''; }
   if (action === 'image-settings-cancel') { settingsEdit.cancel();settingsDraft=null;status='';globalThis.document?.querySelector('.image-settings fieldset')?.remove(); }
@@ -350,11 +359,13 @@ export async function handleImageAction(action, { config, attachments, api, rend
       render();
       return true;
     }
-    const owner = draft;
+    const owner = draft, ownerId = draftOwner;
     const value = await drawMask(source.url);
+    if ((draftOwner === ownerId ? draft : pendingImages.get(ownerId)) !== owner) return true;
     if (value && owner && !maskFits(value, owner)) {
       notify({level:'error',text:t('遮罩未保存。请先发送或清除其他对话中未使用的遮罩。')});
     } else if (value && owner) {
+      if (owner.mask !== value) invalidateRetry(ownerId);
       owner.mask = value;
       owner.maskSourceId = source.id;
     }

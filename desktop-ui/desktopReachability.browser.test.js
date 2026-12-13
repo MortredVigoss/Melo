@@ -73,7 +73,23 @@ test('desktop controls remain reachable through short windows, long content, ove
     await page.screenshot({path:join(proof,'after-chat-branches-800x500.png')});
     await history.click();await page.locator('.message.assistant').waitFor();
   };
-  await openChat();await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#composer').fill(draft);
+  await openChat();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  // A file menu must leave the top layer when it closes. In a short
+  // window, reusing it as the Agent chip can cover the send button.
+  await page.locator('[data-action=toggle-composer-attachment-menu]').click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-action=pick-composer-attachment][data-accept*="pdf"]').click(),
+  ]);
+  await chooser.setFiles({name:'local-copy.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-fixture')});
+  const remove = page.locator('[data-action=remove-composer-attachment]');
+  await remove.waitFor();
+  assert.equal(await page.locator('.agent-chip-anchor:popover-open').count(),0);
+  await remove.click();
+  await remove.waitFor({state:'detached'});
+  await page.locator('#composer').fill(draft);
+  await visibleHit(page.locator('[data-form=composer] button[type=submit]'),'send after removing a file');
   const metrics=[];
   for(const [width,height] of [[1440,900],[1280,800],[900,600],[800,500],[1024,640]]) {
     await page.setViewportSize({width,height});

@@ -5,10 +5,10 @@ import { getBootstrap, isOverview } from './context.js';
 import { consumeImageTask, forgetImageDraft, hasImageDraft, restoreImageTask, selectImageDraft } from '../../imageControls.js';
 
 export const currentOwner = () => isOverview() ? null : getBootstrap()?.settings?.selectedChatId || null;
-const blank = () => ({ composer: '', composerAttachments: [], composerRetry: null, recoveredDrafts: [] });
+const blank = () => ({ composer: '', composerAttachments: [], composerRetry: null, pendingNotes:null, recoveredDrafts: [] });
 const snapshot = state => ({
   composer:state.composer, composerAttachments:state.composerAttachments,
-  composerRetry:state.composerRetry, recoveredDrafts:state.recoveredDrafts,
+  composerRetry:state.composerRetry, pendingNotes:state.pendingNotes, recoveredDrafts:state.recoveredDrafts,
 });
 const occupied = (entry, owner) => Boolean(entry.composer || entry.composerAttachments.length ||
   entry.composerRetry || hasImageDraft(owner));
@@ -37,11 +37,19 @@ export function selectEditor(owner = currentOwner()) {
 
 // An upload may finish after a switch. Remove its destination on deletion
 // or explicit new-chat reset, without cancelling other conversations.
-export function draftDestination(owner) {
+export function draftDestination(owner, {attachment = false} = {}) {
   const lifetimes = chatState.draftLifetimes;
   if (!lifetimes.has(owner)) lifetimes.set(owner, {});
   const key = lifetimes.get(owner);
-  return () => chatState.draftLifetimes.get(owner) === key ? editorFor(owner) : null;
+  const version = key.attachmentVersion;
+  return () => chatState.draftLifetimes.get(owner) === key &&
+    (!attachment || version === key.attachmentVersion) ? editorFor(owner) : null;
+}
+
+// Navigation parks a draft. Replacement, recovery or submission retires it.
+export function retireAttachmentReads(owner) {
+  const lifetime = chatState.draftLifetimes.get(owner);
+  if (lifetime) lifetime.attachmentVersion = Symbol();
 }
 
 export function forgetChatDraft(owner) {
@@ -60,9 +68,11 @@ export function forgetChatDraft(owner) {
 }
 
 function restore(entry, owner, item) {
+  retireAttachmentReads(owner);
   entry.composer = item.composer;
   entry.composerAttachments = item.composerAttachments;
   entry.composerRetry = item.composerRetry;
+  entry.pendingNotes = item.pendingNotes || null;
   if (item.imageTask) restoreImageTask(item.imageTask, owner);
 }
 
@@ -83,8 +93,8 @@ export function recoverDraft() {
   const item = chatState.recoveredDrafts.shift();
   if (!item) return;
   if (occupied(chatState, owner)) {
-    const { composer, composerAttachments, composerRetry } = chatState;
-    chatState.recoveredDrafts.push({composer, composerAttachments, composerRetry, imageTask:consumeImageTask(owner)});
+    const { composer, composerAttachments, composerRetry, pendingNotes } = chatState;
+    chatState.recoveredDrafts.push({composer, composerAttachments, composerRetry, pendingNotes, imageTask:consumeImageTask(owner)});
   }
   chatState.editorEpoch++;
   restore(chatState, owner, item);
@@ -97,9 +107,39 @@ export function recoverDraft() {
 export function* heldImageTasks() {
   yield chatState.activeTurn?.reservedImage;
   for (const entry of [chatState, ...chatState.drafts.values()]) {
-    for (const draft of entry.recoveredDrafts) yield draft.imageTask;
+    const retry = entry.composerRetry;
+    if (retry?.imageTask && !hasImageDraft(retry.chatId)) yield retry.imageTask;
+    for (const draft of entry.recoveredDrafts) {
+      yield draft.imageTask;
+      if (draft.composerRetry?.imageTask?.mask !== draft.imageTask?.mask) yield draft.composerRetry?.imageTask;
+    }
   }
   for (const retries of chatState.imageRetries.values()) {
     for (const retry of retries.values()) yield retry.imageTask;
   }
+}
+
+
+export function reconcileNotes(owner, usedIds) {
+  if (!usedIds?.length) return;
+  const entry = editorFor(owner);
+  const used = new Set(usedIds);
+  // Only retire a verbatim recovery. Never overwrite text the user edited.
+  const reconcile = item => {
+    const notes = item.pendingNotes;
+    if (!notes || item.composer !== notes.map(row => row.text).join('\n')) return;
+    const remaining = notes.filter(row => !used.has(row.id));
+    item.pendingNotes = remaining.length ? remaining : null;
+    item.composer = remaining.map(row => row.text).join('\n');
+  };
+  reconcile(entry);
+  entry.recoveredDrafts = entry.recoveredDrafts.filter(item => {
+    reconcile(item);
+    return item.composer || item.composerAttachments.length || item.imageTask || item.composerRetry;
+  });
+}
+
+export function invalidateImageRetry(owner) {
+  const entry = owner === chatState.draftOwner ? chatState : chatState.drafts.get(owner);
+  if (entry?.composerRetry?.imageTask) entry.composerRetry = null;
 }
