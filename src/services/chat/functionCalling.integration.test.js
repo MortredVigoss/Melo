@@ -377,7 +377,7 @@ for (const evidence of ['read', 'snippet', 'unrelated', 'empty']) test('completi
     if (JSON.stringify(body).includes("You are Melo's task completion checker")) {
       assert.equal(body.tools?.length || 0, 0);
       const read = observedId(body, 'research-read:source:0'), checked = evidence === 'read' && !!read;
-      return done([{ ...message, content: [{ type: 'output_text', text: JSON.stringify({ decision: checked ? 'complete' : 'partial', reasonType: checked ? 'fulfilled' : 'unavailable', reason: 'Fixture review of supplied page evidence', requirements: [{ text: 'Research Sydney brunch', status: checked ? 'met' : 'missing', evidenceIds: checked ? [read] : [] }] }), annotations: [] }] }]);
+      return done([{ ...message, content: [{ type: 'output_text', text: JSON.stringify({ decision: checked ? 'complete' : 'partial', reasonType: checked ? 'fulfilled' : 'unavailable', reason: 'Fixture review of supplied page evidence', requirements: [{ text: 'Research Sydney brunch', kind: 'external_fact', status: checked ? 'met' : 'missing', evidenceIds: checked ? [read] : [] }] }), annotations: [] }] }]);
     }
     if (!body.tools?.length) return done([{ ...message, content: [{ type: 'output_text', text: 'factual', annotations: [] }] }]);
     if (memberBody(body)) return done(++memberTurns === 1 ? [call] : [{ ...message, content: [{ type: 'output_text', text: 'Sydney brunch: https://fixture.invalid/menu', annotations: [] }] }]);
@@ -424,7 +424,7 @@ test('main chat rejects an oversized batch before any authorization or execution
 });
 
 const goalReviewBody = body => JSON.stringify(body).includes("You are Melo's task completion checker");
-const goalReport = (decision, evidenceIds = [], reasonType = 'lookup_missing') => JSON.stringify({ decision, reasonType, reason: decision === 'complete' ? '已回答演唱会当天天气' : '还缺场馆和天气', nextStep: '根据演出名称查询公开场馆，再查询演出当天天气', requirements: [{ text: '演唱会当天天气', status: decision === 'complete' ? 'met' : 'missing', evidenceIds }] });
+const goalReport = (decision, evidenceIds = [], reasonType = 'lookup_missing') => JSON.stringify({ decision, reasonType, reason: decision === 'complete' ? '已回答演唱会当天天气' : '还缺场馆和天气', nextStep: '根据演出名称查询公开场馆，再查询演出当天天气', requirements: [{ text: '演唱会当天天气', kind: 'external_fact', status: decision === 'complete' ? 'met' : 'missing', evidenceIds }] });
 const textReply = text => done([{ ...message, content: [{ type: 'output_text', text, annotations: [] }] }]);
 
 test('calendar intermediate answer continues through venue and weather in one metered HTTP turn', async t => {
@@ -525,8 +525,8 @@ test('partial team member returns findings and the lead continues missing work t
   const h = await harness(t, (_n, body) => {
     const member = body.model === 'research-model';
     if (goalReviewBody(body)) return textReply(JSON.stringify(member
-      ? {decision:'partial',requirements:[{text:'Read C',status:'missing',evidenceIds:[]}]}
-      : {decision:'complete',reasonType:'fulfilled',requirements:[{text:'Read A and C',status:'met',evidenceIds:['member:0:member-read','lead-gap']}]}));
+      ? {decision:'partial',requirements:[{text:'Read C',kind:'external_fact',status:'missing',evidenceIds:[]}]}
+      : {decision:'complete',reasonType:'fulfilled',requirements:[{text:'Read A and C',kind:'external_fact',status:'met',evidenceIds:['member:0:member-read','lead-gap']}]}));
     if (JSON.stringify(body).includes('execution allowance is ending')) {deliveries++; return textReply('Found A. C remains unread.');}
     if (member) {memberWork++;return done([fn('member-read','A')]);}
     leadWork++;
@@ -569,4 +569,22 @@ test('a coding chat reads its rules, streams a real command and continues the sa
   assert.match(JSON.stringify(h.requests[1].body.input), /STOPPED_BY_USER|stopped by the user/i);
   assert.doesNotMatch(result.normalizedReply.content, /核对完成/);
   assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
+});
+
+test('a queued network ban reaches an explicit team before its first HTTP call',async t=>{
+  const {beginSupplements,addSupplement,endSupplements}=await import('./supplements.js');
+  const cap={...emptyCapabilities(),network:true,delegate:true};
+  const profiles={main:{id:'main',name:'Main',model:'parent',capabilities:cap,collaboration:{canDelegate:true,delegateTargets:['scout']}},
+    scout:{id:'scout',name:'Research',model:'research-model',capabilities:{...cap,delegate:false}}};
+  const h=await harness(t,()=>done([{...message,content:[{type:'output_text',text:JSON.stringify({
+    status:'completed',conclusion:'known only',unfinished:[]}),annotations:[]}]}]),
+    {text:'查一下公开价格',profiles,toolCapability:'network',teamPlan:{members:['scout'],mode:'sequential'}});
+  const run=beginSupplements('fixture-chat');
+  t.after(()=>endSupplements('fixture-chat',run));
+  assert.ok(addSupplement('fixture-chat','不要联网'));
+  await h.run();
+  const members=h.requests.filter(r=>r.body.model==='research-model');
+  assert.ok(members.length);
+  assert.ok(members.every(r=>!(r.body.tools || []).some(tool=>['fixture_lookup','web_search','fetch_url'].includes(tool.name) || tool.type.startsWith('web_search'))));
+  assert.deepEqual(h.executions,[]);
 });

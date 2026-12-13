@@ -21,8 +21,11 @@ export function authorizeDevelopmentProfiles(profiles, job, parentScope) {
 
 export function candidateTools(job, execute, { readOnly = false, evidence = '', onRead = () => {}, fileOperation, simulate, activity, imageForModel } = {}) {
   const files = fileOperation || ((operation, args) => candidateFileOperation(job.workspace, operation, args));
+  // Only these operations have a fixed effect. Access to a command or a
+  // simulator alone says nothing about what a successful call changed.
+  const effects = { candidate_read: 'read', candidate_write: 'write', candidate_edit: 'write' };
   const tool = (id, capability, description, properties, required, run) => ({
-    id, name: id, category: 'development', capability, description, requiresPermission: false, needsWorkspace: false, concurrency: false, timeout: 3605000,
+    id, name: id, category: 'development', effect: effects[id], capability, description, requiresPermission: false, needsWorkspace: false, concurrency: false, timeout: 3605000,
     parametersSchema: { type: 'object', properties, required }, async run(args) {
       const label = [id, args.path || args.action || args.argv?.[0]].filter(Boolean).join(' · ').slice(0, 300);
       await activity?.(label, 'running');

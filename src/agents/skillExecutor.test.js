@@ -152,7 +152,7 @@ test('runSkill: skill.toolWhitelist narrows the tool set', async () => {
       ].join('\n'),
     );
     reply.queue.push('done');
-    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', status: 'met', evidenceIds: ['1'] }] }));
+    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', kind: 'external_fact', status: 'met', evidenceIds: ['1'] }] }));
 
     const res = await runSkill({
       skill: executableSkill({ toolWhitelist: ['tool_a'] }),
@@ -187,7 +187,7 @@ test('runSkill: caller allowedToolIds further narrows skill whitelist', async ()
       ].join('\n'),
     );
     reply.queue.push('done');
-    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', status: 'met', evidenceIds: ['1'] }] }));
+    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', kind: 'external_fact', status: 'met', evidenceIds: ['1'] }] }));
 
     // Skill whitelist has both; caller only permits tool_a. Intersection = [tool_a].
     const res = await runSkill({

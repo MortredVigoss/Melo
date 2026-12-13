@@ -77,7 +77,7 @@ test('task guard: empty task rejected even with valid config', async () => {
 
 test('M4: instructions land in the user turn, not the system prompt', async () => {
   const reply = makeFakeReply();
-  reply.queue.push('All done.', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"requested text\", \"status\": \"met\", \"evidenceIds\": []}]}");
+  reply.queue.push('All done.', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"requested text\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
 
   const res = await runSubAgent({
     task: 'summarise X',
@@ -212,7 +212,7 @@ test('N3: finalOutput scrubs <tool_call> and <thinking> blocks before returning'
   const reply = makeFakeReply();
   reply.queue.push(
     '<thinking>secret chain-of-thought</thinking>Clean user-facing answer.',
-    "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"requested text\", \"status\": \"met\", \"evidenceIds\": []}]}",
+    "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"requested text\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}",
   );
   const res = await runSubAgent({ task: 't', config: validConfig(), replyFn: reply });
   assert.equal(res.ok, true);
@@ -256,7 +256,7 @@ test('G-1d slice 1.5: tool_calls_done SSE event includes evidenceTrail when tool
     const reply = makeFakeReply();
     reply.queue.push('<tool_call>{"id":"c1","name":"trail_tool","arguments":{}}</tool_call>');
     reply.queue.push('done');
-    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', status: 'met', evidenceIds: ['c1'] }] }));
+    reply.queue.push(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Fixture task', kind: 'external_fact', status: 'met', evidenceIds: ['c1'] }] }));
 
     const res = await runSubAgent({
       task: 't',
@@ -421,7 +421,7 @@ test('a long hosted answer stays provider-reported in the member evidence and it
 
 test('internal routing: roleSystem is a trusted system section, instructions stay in the user turn, effects are reported', async () => {
   const reply = makeFakeReply();
-  reply.queue.push('20 C is 68 F.', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"conversion\", \"status\": \"met\", \"evidenceIds\": []}]}");
+  reply.queue.push('20 C is 68 F.', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"conversion\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
   const res = await runSubAgent({
     task: 'Convert 20 C to F', roleSystem: 'You are the internal calculate specialist. Use only the offered tools.', instructions: 'caller hint',
     allowedToolIds: ['calculator'], config: validConfig(), replyFn: reply,
@@ -433,7 +433,7 @@ test('internal routing: roleSystem is a trusted system section, instructions sta
   assert.deepEqual(res.meta.effects, { successful: [], uncertain: [] });
   assert.equal(call.nativeWebSearchEnabled !== undefined, true, 'the reply options carry the hosted-search flag');
   const hosted = makeFakeReply();
-  hosted.queue.push('done', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"x\", \"status\": \"met\", \"evidenceIds\": []}]}");
+  hosted.queue.push('done', "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"x\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
   await runSubAgent({ task: 'say done', allowedToolIds: ['calculator'], config: validConfig(), replyFn: hosted, nativeWebSearch: false, nativeImageGeneration: false });
   assert.equal(hosted.callLog[0].nativeWebSearchEnabled, false);
   assert.equal(hosted.callLog[0].nativeImageGenerationEnabled, false);
@@ -450,7 +450,7 @@ test('condenseEachRound keeps what fits its size allowance and condenses the res
     registerTool(recorder.tool);
     try {
       reply.queue.push('<tool_call>{"id":"r1","name":"big_read","arguments":{"q":"one"}}</tool_call>', '<tool_call>{"id":"r2","name":"big_read","arguments":{"q":"two"}}</tool_call>', 'done',
-        "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"x\", \"status\": \"met\", \"evidenceIds\": []}]}");
+        "{\"decision\": \"complete\", \"reasonType\": \"self_contained\", \"requirements\": [{\"text\": \"x\", \"kind\": \"response\", \"status\": \"met\", \"evidenceIds\": []}]}");
       await runSubAgent({ task: 'read twice', allowedToolIds: ['big_read'], config: validConfig(), replyFn: reply, condenseEachRound: true });
       return JSON.stringify(reply.callLog[2].messages);
     } finally { unregisterTool('big_read'); }
@@ -480,7 +480,7 @@ test('a result too large for a small model context is condensed and the member g
   try {
     const call = id => `<tool_call>{"id":"${id}","name":"big_read","arguments":{"q":"${id}"}}</tool_call>`;
     reply.queue.push(call('r1'), call('r2'), 'done',
-      '{"decision": "complete", "reasonType": "self_contained", "requirements": [{"text": "x", "status": "met", "evidenceIds": []}]}');
+      '{"decision": "complete", "reasonType": "self_contained", "requirements": [{"text": "x", "kind": "response", "status": "met", "evidenceIds": []}]}');
     // A 4 096-token model leaves about 2 700 tokens of input: one 7 500-character result does not fit.
     const result = await runSubAgent({ task: 'read twice', allowedToolIds: ['big_read'], config: { ...validConfig(), routingContextWindow: 4096 }, replyFn: reply });
     assert.equal(reads, 2, 'both reads ran');
@@ -504,7 +504,7 @@ test('a member is offered delegate only when a call from it could be accepted', 
   const { normalizeCapabilities } = await import('../domain/agent/capabilities.js');
   const offered = async collaboration => {
     const reply = makeFakeReply();
-    reply.queue.push('done', '{"decision": "complete", "reasonType": "self_contained", "requirements": [{"text": "x", "status": "met", "evidenceIds": []}]}');
+    reply.queue.push('done', '{"decision": "complete", "reasonType": "self_contained", "requirements": [{"text": "x", "kind": "response", "status": "met", "evidenceIds": []}]}');
     await runSubAgent({ task: 'inner', config: validConfig(), depth: 1, maxDepth: 2, replyFn: reply, allowedToolIds: ['delegate', 'file_read'],
       capabilities: normalizeCapabilities({ readFiles: true, delegate: true }),
       agentProfile: { id: 'member', name: 'Member', instructions: 'member persona' }, agentProfiles:{other:{id:'other'}}, collaboration });

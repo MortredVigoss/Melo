@@ -91,7 +91,7 @@ test('explicit URL access prohibitions remain enforced independently of app-acti
 test('failed attempts explain unavailability but never certify a met requirement', () => {
   const rows = completionObservation({ id: 'blocked-read', name: 'phone_action', ok: false, executed: true, data: { code: 'permission_denied' } });
   for (const status of ['unavailable', 'missing', 'met']) {
-    const report = { decision: 'partial', requirements: [{ text: 'Read current page', status, evidenceIds: ['blocked-read'] }] };
+    const report = { decision: 'partial', requirements: [{ text: 'Read current page', kind: 'external_fact', status, evidenceIds: ['blocked-read'] }] };
     const checked = reviewGoal(startGoal('Read current page'), JSON.stringify(report), rows);
     assert.equal(checked.reason, status === 'met' ? 'GOAL_EVIDENCE_INVALID' : 'GOAL_UNAVAILABLE');
   }

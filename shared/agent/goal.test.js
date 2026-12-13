@@ -7,7 +7,7 @@ import { createCoreTurn } from '../../src/runtime/sharedAgentCore.js';
 const goal = '查我的演唱会当天的天气';
 const calendar = completionObservation({ id: 'calendar', name: 'calendar_list_events', ok: true, executed: true, output: 'Concert on 31 October. Location not set.' });
 const weather = completionObservation({ id: 'weather', name: 'open_url', ok: true, executed: true, output: JSON.stringify({ url: 'https://fixture.invalid/weather', text: 'Forecast for concert venue on 31 October: 18 C, 20 percent chance of rain.' }) });
-const report = (decision, evidenceIds = [], extra = {}) => JSON.stringify({ decision, reasonType: decision === 'complete' ? 'fulfilled' : 'lookup_missing', reason: '天气尚需核对', nextStep: '按演出名称找场馆，再查当天天气', requirements: [{ text: '演唱会当天天气', status: decision === 'complete' ? 'met' : 'missing', evidenceIds }], ...extra });
+const report = (decision, evidenceIds = [], extra = {}) => JSON.stringify({ decision, reasonType: decision === 'complete' ? 'fulfilled' : 'lookup_missing', reason: '天气尚需核对', nextStep: '按演出名称找场馆，再查当天天气', requirements: [{ text: '演唱会当天天气', kind: extra.reasonType === 'self_contained' ? 'response' : 'external_fact', status: decision === 'complete' ? 'met' : 'missing', evidenceIds }], ...extra });
 const candidate = (state = startGoal(goal), observations = calendar) => goalCandidate(state, { reply: '请告诉我场馆地址。', observations, tools: ['calendar_list_events', 'web_search', 'open_url'], research: true, roundsLeft: 8 });
 
 test('calendar discovery is an intermediate result; public lookup does not become a user blocker', () => {
@@ -27,7 +27,7 @@ test('a fulfilled goal can cite returned evidence without putting a raw URL in p
   assert.equal(JSON.stringify(result).includes('Location not set'), false);
 });
 test('invented evidence, invalid checks and uncovered requirements never certify delivery', () => {
-  for (const response of [report('complete', ['invented']), '{}', 'Done', JSON.stringify({decision: 'complete', requirements: [null]}), report('complete'), report('complete', ['calendar'], { requirements: [{ text: 'weather', status: 'missing', evidenceIds: ['calendar'] }] })]) {
+  for (const response of [report('complete', ['invented']), '{}', 'Done', JSON.stringify({decision: 'complete', requirements: [null]}), report('complete'), report('complete', ['calendar'], { requirements: [{ text: 'weather', kind: 'external_fact', status: 'missing', evidenceIds: ['calendar'] }] })]) {
     const result = reviewGoal(candidate(), response, calendar);
     assert.equal(result.decision, 'partial');
   }
@@ -378,4 +378,17 @@ test('a failed or invalid search source cannot impersonate page text', () => {
     sources:[{url:'https://fixture.invalid', text:{title:'metadata'}}, {url:'https://fixture.invalid/other',text:'provider preview', reading:'preview'}] });
   assert.equal(rows.length, 3);
   for (const row of rows) checkEvidence(rows, 'external_fact', row.id, false);
+});
+
+test('unknown or missing requirement types cannot convert a read into a completed file write', () => {
+  const goal = '请创建文件 report.txt', reply = '已创建文件';
+  const observations = completionObservation({id:'r',name:'file_read',ok:true,executed:true,output:'Read instructions.'});
+  const state = goalCandidate(startGoal(goal),{reply,observations,tools:['file_write','file_read']});
+  for (const kind of ['external_write',undefined,null,{},'']) {
+    const verdict = {decision:'complete',turnKind:'task',reasonType:'fulfilled',
+      requirements:[{text:goal,status:'met',kind,evidenceIds:['r']}]};
+    const checked = reviewGoal(state, JSON.stringify(verdict),observations);
+    assert.equal(checked.decision,'partial',String(kind));
+    assert.notEqual(completionResult({goal,reply,observations,task:goalSnapshot(checked)}).outcome,'completed');
+  }
 });

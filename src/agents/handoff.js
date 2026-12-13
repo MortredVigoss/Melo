@@ -37,7 +37,13 @@ export function createHandoff(task,outcome,usage) {
 export function createMemberHandoff(task,outcome,usage) {
  const {parsed,handoff}=handoffRecord(task,outcome,usage);
  const conclusion=typeof parsed==='object'?text(parsed?.conclusion).trim():handoff.conclusion.trim();
- const unresolved=!conclusion || handoff.unfinished.some(item=>item.trim()) || (parsed?.status!=null && parsed.status!=='completed');
+ // The bounded wire summary is for display. Never let truncation or a
+ // malformed field hide unfinished work from the acceptance decision.
+ const pending=parsed?.unfinished;
+ const invalidPending=pending===undefined ? handoff.review==='approve' :
+   !Array.isArray(pending) || pending.length!==0;
+ const unresolved=!conclusion || invalidPending || handoff.unfinished.some(item=>item.trim()) ||
+   (parsed?.status!==undefined && parsed.status!=='completed');
  const status=handoff.status==='completed' && unresolved?'failed':handoff.status;
  const review=status!=='completed' && handoff.review==='approve'?null:handoff.review;
  return {...handoff,conclusion,status,review};

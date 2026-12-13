@@ -25,7 +25,8 @@ import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
 import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/capabilityScope.js';
 import { recordMemoryFeedback } from '../../../memory/store.js';
 import { runAgentTeam } from '../../../agents/team.js';
-import { takeSupplements, supplementMessage } from '../supplements.js';
+import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { takeSupplements, supplementMessage, supplementPolicy } from '../supplements.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
 import { nowIso } from '../../../shared/helpers.js';
 import { effectiveAgentProfile } from '../../../state/agentProfiles.js';
@@ -72,8 +73,14 @@ export function createInvokeModelNode(turn) {
       toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling };
     let continuationTeam = null;
     const teamTask = state.tasks?.find(t=>t.execution?.requestId===context.requestId && t.execution?.teamPlan);
-    if (teamTask || teamPlan) {
-      const team = await runAgentTeam({recoverPartials:true,extraTools:[...(graphState.skillTools||[]),...(graphState.mcpTools||[])],plan:teamTask?.execution.teamPlan || teamPlan,task:teamTask?.execution.content || latestUserMessage,config:delegatedModelConfig,workspacePath:workspace?.rootPath,signal,sseEmitter,chatId:chat.id,allowedToolIds:graphState.visibleToolIds || [],capabilities:context.capabilityScope.capabilities,agentProfiles:Object.fromEntries(Object.keys(state.agentProfiles).map(id=>[id,effectiveAgentProfile(state,id,chat.projectId)])),lead:graphState.activeAgentProfile,background:buildMemberBackground({chat,projectContext:graphState.projectContext}),chatSource:chat.source || 'desktop',projectId:chat.projectId});
+    const preparedPolicy = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
+    const currentPolicy = () => supplementPolicy(chat.id, preparedPolicy);
+    const teamPolicy = currentPolicy();
+    if ((teamTask || teamPlan) && !teamPolicy.toolsForbidden) {
+      const teamContext = Object.freeze({...context,requestToolPolicy:teamPolicy});
+      const extras = [...(graphState.skillTools || []), ...(graphState.mcpTools || [])];
+      const team = await runWithRequestContext(teamContext, () => runAgentTeam({recoverPartials:true,
+        extraTools:extras.filter(tool=>requestAllowsTool(tool,teamPolicy)),plan:teamTask?.execution.teamPlan || teamPlan,task:teamTask?.execution.content || latestUserMessage,config:delegatedModelConfig,workspacePath:workspace?.rootPath,signal,sseEmitter,chatId:chat.id,allowedToolIds:(graphState.visibleToolIds || []).filter(id=>requestAllowsTool(id,teamPolicy)),capabilities:context.capabilityScope.capabilities,agentProfiles:Object.fromEntries(Object.keys(state.agentProfiles).map(id=>[id,effectiveAgentProfile(state,id,chat.projectId)])),lead:graphState.activeAgentProfile,background:buildMemberBackground({chat,projectContext:graphState.projectContext}),chatSource:chat.source || 'desktop',projectId:chat.projectId}));
       modelResponses.push(...team.results.flatMap(r=>r.receipts),...team.summaryReceipts);
       if (team.needsContinuation && !userSignal?.aborted) {
         continuationTeam = team;
@@ -98,14 +105,17 @@ export function createInvokeModelNode(turn) {
     // See imageEditFastPath.js for the gating + pipeline. Failures /
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
-    const task = context.requestToolPolicy?.toolsForbidden ? null : inferImageTask(latestUserMessage, graphState.modelMessages, imageTask);
+    const imageAllowed = () => requestAllowsTool('image',currentPolicy());
+    let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
     // Image references are matched against model parts by URL, so the task
     // attachments use the same hydrated data URLs as the model window.
     const attachments = await hydrateAttachments(taskMessage?.attachments || [], { home });
+    if (!imageAllowed()) task = null;
     if (task && taskMessage) {
       taskMessage.metadata = {...taskMessage.metadata,imageTask:task};
       await onImageTaskResolved?.(task);
+      if (!imageAllowed()) task = null;
     }
     if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {reply:runtimeMessage('mediaDenied', config.replyLanguage),next:'finalize'};
     if (task && task.action !== 'analyze') {
@@ -124,7 +134,7 @@ export function createInvokeModelNode(turn) {
     }
     const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
-    const fastPathReply = context.requestToolPolicy?.toolsForbidden || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+    const fastPathReply = !imageAllowed() || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
       config: { ...config, model:selectedModel },
       messages: graphState.modelMessages,
       workspace,
@@ -207,10 +217,8 @@ export function createInvokeModelNode(turn) {
       // goal checks below stay buffered and do not receive onDelta.
       const isFirstIteration = iteration === 0;
       // Incorporate user amendments both between requests and before dispatch.
-      if (!isFirstIteration) {
-        const supplements = takeSupplements(chat.id);
-        if (supplements.length) joinSupplements(supplements);
-      }
+      const supplements = takeSupplements(chat.id);
+      if (supplements.length) joinSupplements(supplements);
 
       const { roundSession, sections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
         ledgerOffered, research, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();

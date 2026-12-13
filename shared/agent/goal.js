@@ -351,9 +351,12 @@ export function reviewGoal(state, raw, observations = []) {
   const selfContained = !state.evidenceRequired && report.reasonType === 'self_contained' && !observations.length;
   const requirements = report.requirements.map(row => ({
     text: text(row.text).trim(), status: row.status, evidenceIds: ids(row.evidenceIds),
-    kind: ['response', 'context', 'constraint', 'external_fact', 'external_effect'].includes(row.kind)
-      ? row.kind : selfContained && row.kind == null ? 'response' : 'external_fact',
+    kind: row.kind,
   }));
+  // Unknown requirement types cannot safely be interpreted as reads.
+  if (requirements.some(row => !['response', 'context', 'constraint', 'external_fact', 'external_effect'].includes(row.kind))) {
+    return finish('partial', 'GOAL_CHECK_INVALID');
+  }
   const external = row => ['external_fact', 'external_effect'].includes(row.kind);
   if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
       row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id)) ||

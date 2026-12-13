@@ -119,7 +119,7 @@ test('real HTTP and SSE handlers in memory bind amendments and replay the commit
     assert.ok(response.writableFinished, 'the route ended the response');
     return { code, raw };
   };
-  const body = { chatId: 'sup-chat-1', requestId: 'in-process', content: 'hello' };
+  const body = { chatId: 'sup-chat-1', requestId: 'in-process', content: '不要联网，hello' };
   const amend = { ...body, supplementId: 'extra-1', content: 'adjust it' };
   const started = Promise.withResolvers();
   const stream = post('/api/chat/send/stream', body, raw => {
@@ -129,7 +129,10 @@ test('real HTTP and SSE handlers in memory bind amendments and replay the commit
   const acks = await Promise.all([amend, amend, { ...amend, requestId: 'not-this-turn' }].map(input => post('/api/chat/supplement', input)));
   assert.deepEqual(acks.map(ack => ack.code), [200, 200, 409]);
   for (const ack of acks.slice(0, 2)) assert.equal(JSON.parse(ack.raw).id, 'extra-1');
+  const oversized = await post('/api/chat/supplement',{...amend, supplementId:'too-long',content:'a'.repeat(4000)+'不要联网'});
   const result = await stream;
+  assert.equal(oversized.code,413);
+  assert.equal(JSON.parse(oversized.raw).code,'SUPPLEMENT_TOO_LONG');
   assert.equal(result.code, 200);
   const done = JSON.parse(result.raw.split('event: done\ndata: ')[1].split('\n')[0]);
   assert.equal(done.requestId, body.requestId);
@@ -137,6 +140,7 @@ test('real HTTP and SSE handlers in memory bind amendments and replay the commit
   assert.equal(done.messageSaved, true);
   assert.ok(done.bootstrap.settings);
   assert.deepEqual([...done.usedSupplementIds, ...done.unusedSupplementIds], ['extra-1']);
+  assert.equal(done.supplementRequiresReview,true);
   assert.equal((await post('/api/chat/supplement', amend)).code, 409);
   const replay = JSON.parse((await post('/api/chat/send', body)).raw);
   assert.equal(replay.replayed, true);

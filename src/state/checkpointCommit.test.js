@@ -283,3 +283,77 @@ test('a foreign predecessor alone still blocks unindexed V3 writes', async t => 
   assert.equal(writes, 0);
   assert.deepEqual(await readFile(path), backup);
 });
+
+const failCommit = async () => { throw Object.assign(new Error('before manifest rename'), { code:'EIO' }); };
+const newChat = id => ({id, mode:'chat', title:id, messages:[{id:'m-'+id, role:'user', content:'history '+id, createdAt:'2026-01-01T00:00:00.000Z'}]});
+
+test('an unindexed manifest with one valid reference cannot prune another history on a settings save', async t => {
+  const ctx = await unindexedWorkspace(t, []);
+  await rm(ctx.stateFilePath);
+  await updateStateAtomically(state => { state.chats = ['kept','other'].map(newChat); }, {home:ctx.home});
+  const manifest = JSON.parse(await readFile(ctx.stateFilePath));
+  delete manifest._chatIndexHash;
+  const path = join(ctx.threadsDir, manifest.chats.pop().checkpointId+'.json');
+  const bytes = await readFile(path);
+  await atomicWriteJson(ctx.stateFilePath, manifest);
+  invalidateThreadCheckpointCache(null, ctx);
+  let mutations = 0;
+  await assert.rejects(updateStateAtomically(state => { mutations++; state.settings.touch = true; }, {home:ctx.home}),
+    {code:'STATE_MANIFEST_INVALID'});
+  assert.equal(mutations, 0);
+  assert.deepEqual(await readFile(path), bytes);
+  assert.deepEqual(JSON.parse(await readFile(ctx.stateFilePath)), manifest);
+});
+
+test('verified pre-index history can migrate after a failed save without publishing staged changes', async t => {
+  const ctx = await fixture(t);
+  const manifest = JSON.parse(await readFile(ctx.stateFilePath));
+  delete manifest._chatIndexHash;
+  await atomicWriteJson(ctx.stateFilePath, manifest);
+  invalidateThreadCheckpointCache(null,ctx);
+  const state = await loadState({home:ctx.home});
+  state.chats.push(newChat('additional'));
+  await assert.rejects(persistStateAtomically(state,{ctx,_writeState:failCommit}),{code:'EIO'});
+  invalidateThreadCheckpointCache(null,ctx);
+  const cold = await loadState({home:ctx.home});
+  assert.deepEqual(cold.chats.map(c=>c.id),['kept']);
+  assert.equal(cold.chats[0].messages[0].content,'Committed message');
+  await updateStateAtomically(s=>{s.settings.touch=true;},{home:ctx.home});
+  assert.equal((await readdir(ctx.threadsDir)).length,1);
+});
+
+test('first ever save can retry after repeated manifest EIO without importing uncommitted files', async t => {
+  const ctx = await unindexedWorkspace(t, []);
+  await rm(ctx.stateFilePath);
+  for (const id of ['first','second']) {
+    const state = await loadState({home:ctx.home});
+    state.chats = [newChat(id)];
+    await assert.rejects(persistStateAtomically(state,{ctx,_writeState:failCommit}),{code:'EIO'});
+    invalidateThreadCheckpointCache(null,ctx);
+    assert.ok((await readdir(ctx.threadsDir)).length > 0);
+    assert.ok((await loadState({home:ctx.home})).chats.every(c=>!c.messages.length));
+  }
+  await updateStateAtomically(s=>{s.chats=[newChat('final')];},{home:ctx.home});
+  invalidateThreadCheckpointCache(null,ctx);
+  assert.deepEqual((await loadState({home:ctx.home})).chats.map(c=>c.id), ['final']);
+  assert.equal((await readdir(ctx.threadsDir)).length,1);
+  await assert.rejects(stat(join(ctx.home,'desktop/backups/pending-checkpoints.json')),{code:'ENOENT'});
+});
+
+test('first save staging is no authority to adopt unknown or corrupt history', async t => {
+  const ctx = await unindexedWorkspace(t, []);
+  await rm(ctx.stateFilePath);
+  const state = await loadState({home:ctx.home});
+  state.chats = [newChat('first')];
+  await assert.rejects(persistStateAtomically(state,{ctx,_writeState:failCommit}),{code:'EIO'});
+  const path = join(ctx.threadsDir,(await readdir(ctx.threadsDir))[0]);
+  const foreign = join(ctx.threadsDir,'orphan.json');
+  await atomicWriteJson(foreign,{messages:[]});
+  invalidateThreadCheckpointCache(null,ctx);
+  await assert.rejects(updateStateAtomically(()=>{},{home:ctx.home}),{code:'STATE_MANIFEST_INVALID'});
+  await rm(foreign);
+  await atomicWriteJson(path,{messages:[]});
+  invalidateThreadCheckpointCache(null,ctx);
+  await assert.rejects(updateStateAtomically(()=>{},{home:ctx.home}), {code:'STATE_CHECKPOINT_INVALID'});
+  assert.deepEqual(JSON.parse(await readFile(path)),{messages:[]});
+});

@@ -156,7 +156,7 @@ for (const search of ['hosted', 'http']) {
 for (const search of ['hosted', 'http']) {
   test(search + ' respects prohibitions on initiating external searches without crossing instruction boundaries', () => {
     for (const prefix of ['严禁搜索', '不允许自动搜索', '不准联网搜索', '不得搜索', '切勿搜索',
-      '禁止一切形式的搜索', '禁止所有外部搜索', '不要擅自发起搜索', '请勿自行启动网页检索']) {
+      '禁止一切形式的搜索', '禁止所有外部搜索', '不要擅自发起搜索', '不要从网上搜索', '请勿从互联网上查找', '不要到网上去检索', '禁止通过网络进行搜索', '请勿自行启动网页检索']) {
       const prompt = prefix + '，帮我查今天墨尔本的天气';
       const plan = productSearchPlan(prompt, { search });
       const policy = getRequestNetworkPolicy(prompt);

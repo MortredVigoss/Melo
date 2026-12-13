@@ -68,3 +68,34 @@ test('supplement ids are idempotent within the owner turn, never fall through to
     for (const handle of handles) endSupplements(chatId, handle);
   }
 });
+
+test('oversize amendments are rejected whole and never consume an ID or alias an earlier entry', () => {
+  const chatId = 'limit', binding = {requestId:'limit-r',supplementId:'limit-s'};
+  const handle = beginSupplements(chatId, binding);
+  try {
+    const prefix = 'a'.repeat(4000);
+    assert.throws(()=>addSupplement(chatId,prefix+'不要联网',binding),{code:'SUPPLEMENT_TOO_LONG',statusCode:413});
+    assert.deepEqual(takeSupplements(chatId),[]);
+    assert.equal(addSupplement(chatId,prefix,binding).text,prefix);
+    assert.throws(()=>addSupplement(chatId,prefix+'b',binding),{code:'SUPPLEMENT_TOO_LONG'});
+    assert.deepEqual(takeSupplements(chatId),[{id:binding.supplementId,text:prefix}]);
+  } finally { endSupplements(chatId,handle); }
+});
+
+test('pending and consumed limits are monotone, bound to one turn and never mark the amendment used early',async () => {
+  const {supplementPolicy} = await import('./supplements.js');
+  const {runWithRequestContext} = await import('../../runtime/requestScope.js');
+  const chat = 'scoped-early', a={requestId:'first',home:'one'}, b={requestId:'next',home:'two'};
+  const handles = [beginSupplements(chat,a),beginSupplements(chat,b)];
+  try {
+    for (const [index,text] of ['不要联网','现在继续'].entries()) {
+      addSupplement(chat,text,{...a,supplementId:'edit-'+index});
+    }
+    const policy = ctx=>runWithRequestContext(ctx,()=>supplementPolicy(chat,{}));
+    assert.equal(policy(a).fetchForbidden,true);
+    assert.equal(policy(b).fetchForbidden,undefined);
+    assert.equal(handles[0].used.length,0);
+    assert.equal(runWithRequestContext(a,()=>takeSupplements(chat)).length,2);
+    assert.equal(policy(a).searchForbidden,true);
+  } finally { for (const handle of handles) endSupplements(chat,handle); }
+});

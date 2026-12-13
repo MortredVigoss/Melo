@@ -4386,7 +4386,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
@@ -4428,7 +4428,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
@@ -4469,12 +4469,53 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
       "decision": "partial",
       "reason": "GOAL_CORRECTION_LIMIT"
+    }
+  },
+  {
+    "name": "a read without a typed requirement cannot verify a write",
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-untyped",
+        "original": "Create report.txt",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "Created report.txt",
+        "availableTools": [
+          "file_read",
+          "file_write"
+        ]
+      },
+      "observations": [
+        {
+          "id": "read",
+          "type": "tool",
+          "name": "file_read",
+          "ok": true,
+          "executed": true,
+          "output": "Read instructions."
+        }
+      ],
+      "response": "{\"decision\":\"complete\",\"requirements\":[{\"text\":\"Create report.txt\",\"status\":\"met\",\"evidenceIds\":[\"read\"]}]}"
+    },
+    "ok": true,
+    "expected": {
+      "decision": "partial",
+      "reason": "GOAL_CHECK_INVALID"
     }
   },
   {
@@ -4510,7 +4551,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
+      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"kind\": \"external_fact\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
     },
     "ok": true,
     "expected": {

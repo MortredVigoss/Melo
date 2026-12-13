@@ -129,7 +129,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let cursor = try JSONDecoder().decode(PhoneReplyCursor.self, from: stored!)
             assert(cursor.iteration == 1 && cursor.inFlightEffect == nil && !cursor.receipts.isEmpty)
             let second = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","status":"met","evidenceIds":["first"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","kind":"external_effect","status":"met","evidenceIds":["first"]}]}"#) }
                 if request.iteration == 1 {
                     guard case .userText(let note)? = request.transcript.first, note.contains("first") else { throw MeloError.message("Missing saved evidence") }
                     return calls([fc("first", "reminders_create", args), fc("repeat", "reminders_create", args)])
@@ -186,7 +186,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             h.resumeCursor = saved; h.saveCursor = nil
             var handsBack = false
             let resume = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"save the reminder","status":"met","evidenceIds":["job-1:write"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"save the reminder","kind":"external_effect","status":"met","evidenceIds":["job-1:write"]}]}"#) }
                 if let job = request.internalJob {
                     assert(job["role"] as? String == "execute")
                     assert(job["scope"] as? String == "step" && (job["context"] as? String)?.contains("exact reminder title") == true)
@@ -222,7 +222,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let transport = ScriptedTransport { input in
                 if input.goalReview != nil {
                     let good = body.hasPrefix("Sydney")
-                    let report: [String: Any] = ["decision": good ? "complete" : "partial", "reasonType": good ? "fulfilled" : "unavailable", "requirements": [["text": "Research Sydney brunch", "status": good ? "met" : "missing", "evidenceIds": good ? ["read:source:0"] : []]]]
+                    let report: [String: Any] = ["decision": good ? "complete" : "partial", "reasonType": good ? "fulfilled" : "unavailable", "requirements": [["text": "Research Sydney brunch", "kind": "external_fact", "status": good ? "met" : "missing", "evidenceIds": good ? ["read:source:0"] : []]]]
                     return answer(String(decoding: try JSONSerialization.data(withJSONObject: report), as: UTF8.self))
                 }
                 return input.iteration == 0 ? calls([fc("read", "open_url", #"{"url":"https://fixture.invalid/menu"}"#)]) : answer("Sydney brunch: https://fixture.invalid/menu")
@@ -244,7 +244,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             h.onMemberJob = { log.memberJobs.append($0) }
             var leads = 0, reads = 0, maths = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast and conversion","status":"met","evidenceIds":["job-1:same","job-2:same"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast and conversion","kind":"external_fact","status":"met","evidenceIds":["job-1:same","job-2:same"]}]}"#) }
                 switch request.internalJob?["role"] as? String {
                 case "research":
                     reads += 1
@@ -293,7 +293,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 return ((body["tools"] as? [[String: Any]] ?? []).map { $0["name"] as? String ?? $0["type"] as? String ?? "" }, body["include"] as? [String] ?? [])
             }
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"venue hours","status":"met","evidenceIds":["job-1:read"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"venue hours","kind":"external_fact","status":"met","evidenceIds":["job-1:read"]}]}"#) }
                 if request.internalJob != nil {
                     let member = offered(request)
                     assert(member.names.contains("open_url") && member.names.contains("web_search"), "the research member holds the retrieval tools: \(member.names)")
@@ -517,7 +517,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             var step = 0, memberStep = 0
             let source = (0..<count).map { "Product \($0), model F\($0), AU, price 100 AUD, available." }.joined(separator: "\n")
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","evaluationValid":true,"reasonType":"fulfilled","requirements":[{"text":"20 products","status":"met","evidenceIds":["job-1:catalog:source:0"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","evaluationValid":true,"reasonType":"fulfilled","requirements":[{"text":"20 products","kind":"external_fact","status":"met","evidenceIds":["job-1:catalog:source:0"]}]}"#) }
                 // The research member reads the catalog; the lead routes and evaluates (2026-11-07 review P1-2).
                 if request.internalJob != nil { memberStep += 1; return memberStep == 1 ? calls([fc("catalog")]) : answer("Read the catalog.") }
                 step += 1
@@ -564,7 +564,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let failure = ScriptedTransport { request in
                 if request.internalJob != nil { throw URLError(.badServerResponse) }
                 if request.iteration == 0 { return calls([fc("r","route_task",#"{"role":"research","task":"Check the venue","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
-                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 guard case .toolRound(_, let reports) = request.transcript.last else { preconditionFailure("No failed worker handoff") }
                 assert(reports.first?.modelOutput.contains("partial") == true)
                 return answer("Could not verify the venue.")
@@ -577,7 +577,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
         assert(plain.completion?.outcome == "completed" && plain.completion?.goalState == "not_applicable")
         let plainLog = Log()
         let plainTask = try await AgentLoop(transport: ScriptedTransport { input in
-            input.goalReview == nil ? answer("Trees grow new cells.") : answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"Explain tree growth","status":"met","evidenceIds":[]}]}"#)
+            input.goalReview == nil ? answer("Trees grow new cells.") : answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"Explain tree growth","kind":"response","status":"met","evidenceIds":[]}]}"#)
         }, tools: loopTools(plainLog), budget: PhoneRunBudget(), latestUserMessage: "Explain tree growth", hooks: hooks(plainLog)).run()
         assert(plainTask.completion?.outcome == "completed")
         assert(plainLog.stages.contains { $0.id.hasPrefix("goal-check:") && $0.status == "completed" })
@@ -609,7 +609,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 if system.contains("execution allowance is ending") { reports += 1; return answer("Read one page; more work remains.") }
                 if input.goalReview != nil {
                     checks += 1
-                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","nextStep":"Read the available page","requirements":[{"text":"inspect the task","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","nextStep":"Read the available page","requirements":[{"text":"inspect the task","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 }
                 work += 1
                 return work == 1 ? answer("Which directory?") : calls([fc("read-page")])
@@ -631,13 +631,13 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 case 1: return answer("演唱会已找到，请告诉我场馆地址。")
                 case 2:
                     assert(input.goalReview != nil)
-                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","reason":"还缺公开场馆和天气","nextStep":"查场馆后查当天预报","requirements":[{"text":"演唱会当天天气","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","reason":"还缺公开场馆和天气","nextStep":"查场馆后查当天预报","requirements":[{"text":"演唱会当天天气","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 case 3: assert(input.repairing); return calls([fc("venue", "open_url", #"{"url":"https://fixture.invalid/venue"}"#)])
                 case 4: return calls([fc("weather", "open_url", #"{"url":"https://fixture.invalid/weather"}"#)])
                 case 5: return answer("31 日演出在 Example Arena，当天约 18 度，降雨概率 20%。")
                 default:
                     assert(input.goalReview != nil)
-                    return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"演唱会当天天气","status":"met","evidenceIds":["weather:source:0"]}]}"#)
+                    return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"演唱会当天天气","kind":"external_fact","status":"met","evidenceIds":["weather:source:0"]}]}"#)
                 }
             }
             let tools = AgentLoopTools(definitions: DeviceToolSpec.all.map(\.definition) + WebPageToolSpec.all.map(\.definition), instructions: "", perform: { call in
@@ -665,7 +665,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                     if mode == "failure" { throw URLError(.cannotConnectToHost) }
                     if mode == "tool-attempt" { return calls([fc("forbidden")]) }
                     if mode == "invalid" { return answer("invalid JSON") }
-                    return answer(mode == "ambiguity" ? #"{"decision":"needs_user","reasonType":"ambiguity","reason":"同日有两场，请选择","requirements":[{"text":"场次天气","status":"missing","evidenceIds":[]}]}"# : #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对剩余事实","requirements":[{"text":"完整回答","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(mode == "ambiguity" ? #"{"decision":"needs_user","reasonType":"ambiguity","reason":"同日有两场，请选择","requirements":[{"text":"场次天气","kind":"external_fact","status":"missing","evidenceIds":[]}]}"# : #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对剩余事实","requirements":[{"text":"完整回答","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 }
                 if input.iteration == 0 { return calls([fc("initial")]) }
                 answers += 1
@@ -1032,7 +1032,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 active = 0; peak = 0; started = []; finished = []
                 var n = 0
                 let transport = ScriptedTransport { input in
-                    if input.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"pages","status":"missing","evidenceIds":[]}]}"#) }
+                    if input.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"pages","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                     n += 1; return n == 1 ? calls(batch) : answer("done")
                 }
                 let begin = Date()
@@ -1095,7 +1095,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             var work = 0, reports = 0, checks = 0
             let partial = ScriptedTransport { request in
                 if (request.goalReview?["systemPrompt"] as? String ?? "").contains("execution allowance is ending") { reports += 1; return answer("Found the concert in Sydney. Ticket availability remains unknown.") }
-                if request.goalReview != nil { checks += 1; return answer(#"{"decision":"partial","requirements":[{"text":"ticket availability","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { checks += 1; return answer(#"{"decision":"partial","requirements":[{"text":"ticket availability","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 work += 1; return calls([fc("calendar")])
             }
             let done = try await PhoneMemberLimits.$current.withValue(.init(iterations: 1, tokens: 32000, timeoutMs: 180000)) {
@@ -1114,7 +1114,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             var leads = 0, memberRounds = 0, writeUps = 0, handoff = ""
             let transport = ScriptedTransport { request in
                 if (request.goalReview?["systemPrompt"] as? String ?? "").contains("execution allowance is ending") { writeUps += 1; return answer("None of the venue pages could be loaded.") }
-                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue hours","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue hours","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 if request.internalJob != nil { memberRounds += 1; return calls([fc("read-\(memberRounds)", "open_url", #"{"url":"https://a.example/page-\#(memberRounds)"}"#)]) }
                 leads += 1
                 if leads == 1 { return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
@@ -1134,7 +1134,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             var h = hooks(log); h.internalRouting = true
             var leads = 0, refusals: [String] = []
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"hours","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"hours","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 assert(request.internalJob == nil, "a refused assignment starts no member")
                 leads += 1
                 if case .toolRound(_, let outputs)? = request.transcript.last { refusals += outputs.map(\.modelOutput) }
@@ -1163,7 +1163,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             h.saveCursor = { cursor in inFlight.append(cursor.inFlightEffect) }
             var rounds = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","status":"met","evidenceIds":["fixed"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","kind":"external_effect","status":"met","evidenceIds":["fixed"]}]}"#) }
                 rounds += 1
                 if rounds == 1 { return calls([fc("bad", "reminders_create", "{}")]) }
                 if rounds == 2 { return calls([fc("fixed", "reminders_create", #"{"title":"Call the venue"}"#)]) }
@@ -1218,7 +1218,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                     checked += 1
                     let bytes = (try? JSONSerialization.data(withJSONObject: request.goalReview ?? [:]).count) ?? 0
                     assert(bytes < 2_000_000, "the check request stays inside the bridge limit: \(bytes)")
-                    return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"summary","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"summary","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 }
                 reads += 1
                 return reads <= 60 ? calls([fc("read-\(reads)", "open_url", #"{"url":"https://a.example/long-\#(reads)"}"#)]) : answer("Summary of the pages.")
@@ -1279,8 +1279,8 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 if input.goalReview != nil {
                     checks += 1
                     return answer(rounds == 6
-                        ? #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对结束时间","requirements":[{"text":"当天活动","kind":"external_fact","status":"met","evidenceIds":["concert-3:source:0"]},{"text":"完整开放时间","status":"missing","evidenceIds":[]}],"supportedPassages":[{"text":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。","evidenceId":"concert-3:source:0","evidenceQuote":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。"}]}"#
-                        : #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"当天活动","status":"met","evidenceIds":["concert-3"]},{"text":"完整开放时间","status":"met","evidenceIds":["concert-7"]}]}"#)
+                        ? #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对结束时间","requirements":[{"text":"当天活动","kind":"external_fact","status":"met","evidenceIds":["concert-3:source:0"]},{"text":"完整开放时间","kind":"external_fact","status":"missing","evidenceIds":[]}],"supportedPassages":[{"text":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。","evidenceId":"concert-3:source:0","evidenceQuote":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。"}]}"#
+                        : #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"当天活动","kind":"external_fact","status":"met","evidenceIds":["concert-3"]},{"text":"完整开放时间","kind":"external_fact","status":"met","evidenceIds":["concert-7"]}]}"#)
                 }
                 if work < 7 {
                     work += 1
@@ -1326,7 +1326,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(restored.exhausted() == nil && restored.remainingMs() == 570_000, "the pause is not run time: \(restored.remainingMs())")
             var resumed = hooks(log); resumed.resumeCursor = cursor
             let continued = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"summary","status":"met","evidenceIds":["read"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"summary","kind":"external_fact","status":"met","evidenceIds":["read"]}]}"#) }
                 return answer("The page says hello.")
             }
             let outcome = try await AgentLoop(transport: continued, tools: loopTools(log), budget: restored, latestUserMessage: "Read the page and summarise it", hooks: resumed).run()
@@ -1471,7 +1471,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let image = ImagePayload(data: Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==")!, mimeType: "image/png")
             var n = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"picture and page","status":"met","evidenceIds":["read"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"picture and page","kind":"external_fact","status":"met","evidenceIds":["read"]}]}"#) }
                 n += 1
                 if n == 1 { var round = calls([fc("read")]); round.images = [image]; return round }
                 return answer("Here is the picture, and the page says hello.")
@@ -1488,7 +1488,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             var h = hooks(log); h.internalRouting = true
             var leadRounds = 0, told = false
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"hours","status":"met","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"hours","kind":"external_fact","status":"met","evidenceIds":[]}]}"#) }
                 assert(request.internalJob == nil, "no member may start on what is left")
                 leadRounds += 1
                 if leadRounds == 1 { return AgentRound(text: "", calls: [fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)], inputTokens: 300_000) }

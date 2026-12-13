@@ -114,3 +114,33 @@ for (const [message, instruction] of [
     assert.ok(!owner.round().isVisible('fetch_url'));
   });
 }
+
+for (const [amendment,early] of [
+  ['不要联网',{}],
+  ['不要使用工具',{teamPlan:{members:['missing'],mode:'sequential'}}],
+  ['不要使用工具',{imageTask:{action:'generate',count:1,references:[]}}],
+]) test('limits apply before the first dispatch including ' + (Object.keys(early)[0] || 'native search'), async t => {
+  const {createInvokeModelNode} = await import('./invokeModelNode.js');
+  const {createRunBudget} = await import('../../../runtime/runBudget.js');
+  const {resolveContextBudget} = await import('../contextBudget.js');
+  const {beginSupplements,addSupplement,endSupplements} = await import('../supplements.js');
+  const input = fixture(), id = 'amended-before-first', modelMessages = [{role:'user',content:goal,id:'u'}];
+  const run = beginSupplements(id,{requestId:'early'});
+  t.after(()=>endSupplements(id,run));
+  addSupplement(id,amendment,{requestId:'early',supplementId:'s'});
+  const requests = [];
+  let resolvedImages = 0;
+  const turn = {...input,...early,onImageTaskResolved:()=>{resolvedImages++;},context:{...input.context,requestId:'early',capabilityScope:{legacy:true,allowedToolIds:['web_search']}},
+    agentId:'main',budget:createRunBudget(),chat:{id,messages:modelMessages},config:{model:'opaque',toolCalling:'legacy'},
+    modelOverrides:{},modelResponses:[],state:{tasks:[]},contextBudget:resolveContextBudget({}),home:process.env.MELO_HOME,
+    createReply:async req=>{requests.push(req);throw new Error('observed dispatch');}};
+  const graph = {...input.graphState,activeAgentProfile:{id:'main',model:'opaque'},modelMessages};
+  await assert.rejects(runWithRequestContext(turn.context,()=>createInvokeModelNode(turn)(graph)), /observed dispatch/);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].nativeWebSearchEnabled,false);
+  assert.equal(resolvedImages,0);
+  assert.ok(JSON.stringify(requests[0].messages).includes(amendment));
+  if (early.imageTask) assert.equal(requests[0].nativeImageGenerationEnabled,false);
+  assert.equal(run.queued.length,0);
+  assert.deepEqual(run.used.map(row=>row.id),['s']);
+});

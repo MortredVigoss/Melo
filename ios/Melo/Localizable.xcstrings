@@ -1,6 +1,41 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "补充内容超过 {limit} 字，已保留全文。请缩短后再发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "补充内容超过 {limit} 字，已保留全文。请缩短后再发送。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your addition exceeds {limit} characters. The full draft is saved. Shorten it before sending."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追記が {limit} 文字を超えています。全文を保持しました。短くしてから送信してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추가 내용이 {limit}자를 초과했습니다. 전체 초안을 보관했습니다. 줄인 후 보내세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La ampliación supera los {limit} caracteres. Se conserva el borrador completo. Acórtalo antes de enviarlo."
+          }
+        }
+      }
+    },
     "补丁原文": {
       "extractionState": "manual",
       "localizations": {

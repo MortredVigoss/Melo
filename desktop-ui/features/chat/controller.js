@@ -28,6 +28,7 @@ import { modelPanelPosition } from '../../modelPresentation.js';
 import { isRenderableViz } from '../../viz/vizRenderer.js';
 import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi } from './api.js';
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { createTurnDelivery, settleSupplements } from './turnDelivery.js';
 import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
 import { slashPaletteMatches, replyRunsElsewhere, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
@@ -550,6 +551,11 @@ async function handleCreateChat({
 async function sendSupplement(chatId, text) {
   const turn = chatState.delivery;
   if (!turn || turn.closed || turn.chatId !== chatId) return;
+  const limit = AGENT_LOOP_CONTRACT.supplement.maxChars;
+  if (text.length > limit) {
+    notify({level:'error',text:t('补充内容超过 {limit} 字，已保留全文。请缩短后再发送。',{limit})});
+    return;
+  }
   const entry = { id: crypto.randomUUID(), text, status: 'pending' };
   turn.entries.push(entry);
   chatState.composer = '';
@@ -590,7 +596,7 @@ function recoverDraft(turn, draft, { explicit = false } = {}) {
   }
 }
 
-async function handleSendMessage(prepared = null, { fromTeamComposer = false } = {}) {
+async function handleSendMessage(prepared = null, { fromTeamComposer = false, restart = false } = {}) {
   if (!prepared && replyRunsElsewhere()) {
     // Pressing send here used to do nothing at all while the hint offered a follow-up.
     if (chatState.composer.trim() || chatState.composerAttachments.length) notify({ text: t('另一段对话正在回复，结束后才能在这里发送；可以先写好。') });
@@ -652,7 +658,9 @@ async function handleSendMessage(prepared = null, { fromTeamComposer = false } =
   const submittedMode = retry ? retry.mode : getBootstrap().settings.activeMode;
   chatState.sending = true;
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
-  chatState.activeTurn = createTurnPresentation(prepared?.requestId || retry?.requestId || crypto.randomUUID());
+  const newAttempt = restart && retry?.interrupted;
+  chatState.activeTurn = createTurnPresentation(newAttempt ? crypto.randomUUID() :
+    prepared?.requestId || retry?.requestId || crypto.randomUUID());
   chatState.activeTurn.tier = portraitConnection.tier;
   if (chatId) {
     delete chatState.portraitReports[chatId];
@@ -1146,8 +1154,7 @@ export const chatActions = {
     render();
   },
   'restart-interrupted-send': async () => {
-    chatState.composerRetry = null;
-    await handleSendMessage();
+    await handleSendMessage(null, {restart:true});
   },
   'stop-chat-command': async ({ trigger }) => {
     const handle = trigger.dataset.handle;

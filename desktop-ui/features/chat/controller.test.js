@@ -316,7 +316,7 @@ test('done with unusedSupplements sends them as the next message of the same cha
   assert.equal(h.chat().composer, '');
   assert.deepEqual(h.chat().supplementsSent, ['also mention costs']);
   assert.match(document.querySelector('.run-steps-note').textContent, /补充已送达.*also mention costs/);
-  sse.send('done', { unusedSupplements: ['also mention costs'] });
+  sse.send('done', { supplementRequiresReview:false, unusedSupplements: ['also mention costs'] });
   sse.close();
   await sending;
   assert.equal(h.refreshes(), 1, 'no page data in done: reload quietly');
@@ -1127,7 +1127,7 @@ test('a new draft or chat selection prevents even an acknowledged unused follow-
     h.chat().composer = 'original';
     const first = h.send(); await flush();
     h.chat().composer = 'extra'; await h.send();
-    sse.send('done', { unusedSupplements: ['extra'], unusedSupplementIds: [sse.supplements[0].supplementId] });
+    sse.send('done', { supplementRequiresReview:false, unusedSupplements: ['extra'], unusedSupplementIds: [sse.supplements[0].supplementId] });
     sse.close(); await first;
     if (target === 'chat-b') h.view(target);
     else h.chat().composer = '/task my unsent command';
@@ -1186,7 +1186,7 @@ test('an acknowledged automatic follow-up keeps its own request ID through a sec
   h.chat().composer = 'first turn';
   const first = h.send(); await flush();
   h.chat().composer = 'save the report'; await h.send();
-  sse.send('done', {unusedSupplements:['save the report'], unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.send('done', {supplementRequiresReview:false,unusedSupplements:['save the report'], unusedSupplementIds:[sse.supplements[0].supplementId]});
   sse.close(); await first;
   t.mock.timers.tick(1); await flush();
   assert.equal(sse.streams.length, 2);
@@ -1248,4 +1248,51 @@ test('the team button replays the recovered request only for an unchanged team',
     sse.send('done', {messageSaved:true}); sse.close(); await second;
     assert.equal(h.chat().composerRetry, null);
   }
+});
+
+for (const extra of [{teamPlan:{members:['research'],mode:'sequential'}},
+  {imageTask:{action:'generate', count:2, references:[], retryOf:'image-job'}}]) {
+  test('explicit restart changes only the ID of the interrupted '+Object.keys(extra)[0], async t => {
+    t.after(() => consumeImageTask());
+    const sse = server(), h = harness();
+    const first = h.feature.sendMessage({chatId:'chat-a',content:'finish the task',...extra});
+    await flush();
+    const original = sse.streams[0].body;
+    sse.send('error',{code:'REQUEST_INTERRUPTED'});
+    await first;
+    await h.click('recover-chat-draft', document.querySelector('[data-action="recover-chat-draft"]').outerHTML);
+    h.state.bootstrap.settings.activeMode = 'code';
+    const restart = h.click('restart-interrupted-send'); await flush();
+    const next = sse.streams[1].body;
+    sse.send('done',{}); sse.close(); await restart;
+    assert.notEqual(next.requestId, original.requestId);
+    assert.deepEqual({...next, requestId:original.requestId}, original);
+  });
+}
+
+for (const flag of [true, undefined]) test('an unused supplement requires explicit permission to continue, review flag '+flag, async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse = server(), h = harness();
+  h.chat().composer = '不要联网，只根据我提供的材料写建议';
+  const first = h.send(); await flush();
+  const extra = '再补充今天墨尔本天气';
+  h.chat().composer = extra; await h.send();
+  sse.send('done',{supplementRequiresReview:flag,usedSupplementIds:[],unusedSupplements:[extra],
+    unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close(); await first;
+  t.mock.timers.tick(1); await flush();
+  assert.equal(sse.streams.length,1);
+  assert.equal(h.chat().recoveries.length,1);
+  assert.ok(h.chat().recoveries[0].content.includes(extra));
+});
+
+test('oversize supplement stays in the editor and never submits a truncated instruction', async () => {
+  const sse = server(), h = harness();
+  h.chat().composer = 'first';
+  const first = h.send(); await flush();
+  const extra = 'a'.repeat(4000)+'不要联网';
+  h.chat().composer = extra; await h.send();
+  sse.send('done',{}); sse.close(); await first;
+  assert.equal(sse.supplements.length,0);
+  assert.equal(h.chat().composer, extra);
 });

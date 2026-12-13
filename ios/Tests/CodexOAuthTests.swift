@@ -253,7 +253,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         func checkReply(_ body: [String: Any]) throws -> (Int, Data)? {
             guard (body["instructions"] as? String ?? "").hasPrefix("You are Melo's task completion checker") else { return nil }
             assert(body["tools"] == nil && body["tool_choice"] == nil, "checking has no native search, image or phone effects")
-            let report = #"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"fixture delivery","status":"missing","evidenceIds":[]}]}"#
+            let report = #"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"fixture delivery","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#
             return (200, try sse([["type":"message", "content":[["type":"output_text", "text":report, "annotations":[]]]]]))
         }
         let toolCall:[String:Any]=["type":"function_call","id":"fc_1","call_id":"call_cal","name":"calendar_list_events","arguments":"{\"start\":\"2026-10-17T00:00:00+11:00\",\"end\":\"2026-10-18T00:00:00+11:00\"}","status":"completed"]
@@ -344,7 +344,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
             let input = body["input"] as! [[String: String]]
             let evidence = try JSONSerialization.jsonObject(with: Data(input.last!["content"]!.utf8)) as! [String: Any]
             assert(evidence["goal"] as? String == authored[0].content, "references never become the checker goal")
-            let report = #"{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"Reply with the requested greeting","status":"met","evidenceIds":[]}]}"#
+            let report = #"{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"Reply with the requested greeting","kind":"response","status":"met","evidenceIds":[]}]}"#
             return (200, try sse([["type":"message", "content":[["type":"output_text", "text":report, "annotations":[]]]]]))
         }
         toolRounds = 0

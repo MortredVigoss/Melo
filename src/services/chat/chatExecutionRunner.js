@@ -1,3 +1,4 @@
+import { supplementPolicy } from './supplements.js';
 import { createTurnEffects } from '../../runtime/turnEffects.js';
 import { runDeadline } from '../../runtime/runDeadline.js';
 import { endTaskPermissions } from '../../safety/fileSafetyGate.js';
@@ -71,7 +72,10 @@ export async function runChatAgentExecutionGraph({
     context=await resolveCapabilityContext(context,{state,chat,agentId});
     if (!context) throw Object.assign(new Error(missingCapabilityScope().output),{code:'CAPABILITY_SCOPE_MISSING'});
   }
-  if (!context.requestToolPolicy) context = Object.freeze({ ...context, requestToolPolicy: Object.freeze(getRequestNetworkPolicy(resolvedRequestGoal(latestUserMessage, chat.messages))) });
+  if (!context.requestToolPolicy) {
+    const policy = getRequestNetworkPolicy(resolvedRequestGoal(latestUserMessage, chat.messages));
+    context = Object.freeze({ ...context, requestToolPolicy: Object.freeze(supplementPolicy(chat.id, policy, context)) });
+  }
   if (!context.turnEffects) context = Object.freeze({ ...context, turnEffects: createTurnEffects() });
   if (currentRequestContext() !== context) return runWithRequestContext(context, () => runChatAgentExecutionGraph({ ...arguments[0], context }));
   home ||= context.home;

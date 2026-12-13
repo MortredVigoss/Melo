@@ -11,7 +11,7 @@ const observations = [
  {id:'venue',name:'fetch_url',type:'source',ok:true,executed:true,url:'https://fixture.invalid/venue',reading:'extracted',text:'Example Arena is in Sydney.'},
  {id:'activities',name:'fetch_url',type:'source',ok:true,executed:true,url:'https://fixture.invalid/events',reading:'extracted',text:'Sydney 31 October: Harbour Halloween Walk at 18:00. Booking availability is not verified.'},
 ];
-const partial = JSON.stringify({decision:'continue',reasonType:'lookup_missing',reason:'开放时间尚未核实',nextStep:'核对活动开放时间',requirements:[{text:'当天活动',status:'met',evidenceIds:['activities']},{text:'开放时间',status:'missing',evidenceIds:[]}]});
+const partial = JSON.stringify({decision:'continue',reasonType:'lookup_missing',reason:'开放时间尚未核实',nextStep:'核对活动开放时间',requirements:[{text:'当天活动',kind:'external_fact',status:'met',evidenceIds:['activities']},{text:'开放时间',kind:'external_fact',status:'missing',evidenceIds:[]}]});
 test('delivery keeps early and recent evidence, URLs and read states in both answer and checker inputs',()=>{
  const rows=[...observations,...Array.from({length:120},(_,i)=>({id:'extra'+i,type:'tool',ok:false,executed:false,output:'A'.repeat(2000)}))];
  const request=deliveryRequest(goal,rows,'ROUND_LIMIT');
@@ -26,11 +26,11 @@ test('delivery keeps early and recent evidence, URLs and read states in both ans
 });
 test('delivery completion requires checked evidence; unavailable or invented evidence cannot claim completion',()=>{
  const task=deliveryCandidate(goal,'Answer',observations);
- for(const response of [null,'bad json',JSON.stringify({decision:'complete',requirements:[{text:'done',status:'met',evidenceIds:['invented']}]})]) {
+ for(const response of [null,'bad json',JSON.stringify({decision:'complete',requirements:[{text:'done',kind:'external_fact',status:'met',evidenceIds:['invented']}]})]) {
   const checked=reviewDelivery(task,response,observations);
   assert.equal(completionResult({reply:'Answer',observations,task:checked,terminalReason:'LIMIT_DELIVERED'}).outcome,'unverified');
  }
- const checked=reviewDelivery(task,JSON.stringify({decision:'complete',reasonType:'fulfilled',requirements:[{text:'已确认的活动',status:'met',evidenceIds:['activities']}]}),observations);
+ const checked=reviewDelivery(task,JSON.stringify({decision:'complete',reasonType:'fulfilled',requirements:[{text:'已确认的活动',kind:'external_fact',status:'met',evidenceIds:['activities']}]}),observations);
  assert.equal(completionResult({reply:'Answer',observations,task:checked,terminalReason:'LIMIT_DELIVERED'}).outcome,'completed');
 });
 test('cancel and hard deadline invoke zero providers and keep private tool results out of the reply',async()=>{

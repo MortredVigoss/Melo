@@ -82,3 +82,76 @@ git diff --name-only -z 0a0b919f HEAD | xargs -0 npm run test:plan -- --files
 git diff --name-only -z 0a0b919f HEAD | xargs -0 npm test -- --files
 npm test -- --base 0a0b919f
 ```
+
+## 2026-12-13 第三轮 · bf3ac51e 预审的九项发现
+
+用户要求继续修。以 bf3ac51e 为基准，主仓 .tmp/mellow-pp-bf3ac51e-20261213/review-result.txt 保存评审。原项目 .tmp/mellow-fixes-bf3ac51e-20261213/ 保存本轮范围、失败用例及验证记录。执行前核对 architecture/modules.json 的 npm run scope 输出、原始回执、以下源码和测试。与并行 UI 分支分开，不在原项目编辑产品代码。
+
+### 执行路径与审计边界
+
+- src/state/stateStore.js 的 loadState → readCommitted → readSnapshot → validateManifest / requireCompatibleHistory，及 updateStateAtomically → persistStateAtomically → preservePredecessor → chatPersistence.js 的 persistChatThreads → memory/checkpointer.js 的 verifyCommittedThreads → state.json 原子提交 → pruneThreadCheckpoints。核对捕获的 home、threads、备份、计划摘要、旧清单与所有历史文件。EIO 向上传递，STATE_MANIFEST_INVALID 停止写入。提交前不发布缓存，不将暂存消息当作已提交历史。覆盖部分丢失、正常旧版、首次提交中断、冷读、外来文件及重试。止于原子写、派生索引和缓存的已有契约，用临时目录验证，排除真实用户数据与物理断电。
+- desktop-ui/features/chat/controller.js 的 handleSendMessage / sendSupplement → src/http/chatRoutes.js 的 handleChatRoutes → services/chat/supplements.js 的 beginSupplements / addSupplement / takeSupplements / endSupplements。按 home、chatId、requestId 隔离，用 agent-loop.json 长度限制，拒绝过长全文，保留草稿。sendChatMessage.js → chatExecutionRunner.js 的 runChatAgentExecutionGraph → execution/prepareNode.js → invokeModelNode.js 的 createInvokeModelNode。共享 retrieval/requestPolicy.js 的 getRequestNetworkPolicy 与 requestAllowsTool、turnToolPolicy.js 的 createTurnToolPolicy 收紧首轮、团队 team.js 的 runAgentTeam、图片、托管和 HTTP 工具范围，检查补充到达时序、工具执行前撤销及预算 / 审批 / 取消。保持原本允许的普通请求。止于模拟模型、工具和 SSE 最终回执，不调用真实供应商。
+- HTTP done / error → turnDelivery.js 的 settleSupplements → controller.js 的 recoverDraft / restoreDraft / restart-interrupted-send。限制无法安全继承时回到可恢复草稿。未编辑的显式重启更换请求 ID 并保留团队、模式及图片动作。覆盖断流、编辑、切换与自动跟进。止于桌面请求体与服务端确认，不改原生聊天协议。
+- shared/agent/goal.js 的 reviewGoal → evidence.js 的 supportsRequirement / goalEffectIds → completion.js 的交付回执。src/agents/handoff.js 的 handoffRecord → createMemberHandoff → 团队与内部成员验收，先核对原始类型及未完成列表再使用压缩结果。无效输入不得证明外部操作或批准团队结果。验证共享 JS 和 iOS 镜像及跨端契约，既有 Android、Swift、预算、限轮、压缩和中止回归兜底。不更改审批、授权或同步协议，不做真机发布、推送或真实模型验收。
+
+### 旧验收样例适配范围
+
+严格校验后，早期模型回执样例没有按 goalReviewRequest 填入 kind。核对 JS、Swift、跨引擎和隔离开发验证脚本中的模拟回复，按原任务补齐 response、external_fact 或 external_effect，保留原断言与失败场景。增加缺失类型的独立跨端反例。链路止于模拟提供方返回的 JSON，经 reviewGoal 和普通或限额交付回执，不改变检查器通过标准或模型供应商。
+
+### 补充审计 · 候选文件证据与浏览器时序
+
+首次聚焦 452/453，桌面两次补充用例第二段在首轮发出前提交了补充。desktop-ui/liveRun.browser.test.js 通过模型服务收到首轮请求再允许补充，保留原有四次 HTTP 调用、一次真实历史工具执行及结果断言。另在 scripts/verify-development-journey.mjs 的隔离仓库复现实际写入后 GOAL_EVIDENCE_INVALID。src/development/agent.js 的 candidateTools → candidateFiles.js 的 candidateFileOperation → agents/subAgent.js 的 runSubAgent → runtime/sharedAgentCore.js 的 createCoreTurn / effectOf → shared/agent/completion.js 的 completionObservation → reviewGoal。限定候选文件工具的明确读写声明，未知命令与模拟器保持原处理。写入须先通过能力、最新哈希与执行结果检查，失败不能当作写入，审核员只读。止于脚本的临时 Git 仓、模拟模型和浏览器，不触碰用户工作目录或实际安装。
+
+快速档 run-YLT7Eq 在预检发现架构索引过期，尚未运行常规测试。新增的静态依赖由 scripts/generate-module-map.js 生成 architecture/modules.json，通过映射一致性预检和两档测试验证。额外检查来自旧服务端的未知跟进权限、团队成员审批缺失未完成列表和含空项目的情况。仅允许明确有效的空列表批准，不改变普通纯文本成员回复。
+
+快速档 run-xXr6dh 通过生成器预检后，在共享渲染预检指出 translations.js 的签名过期。按 scope-extra.txt 的 gen-ios-scene 和 gen-interface-languages 两条依赖，从 desktop-ui/translations.js 通过 build-interface-languages.js 及 ios/scripts/build-scene.py 同步 iOS 词条、渲染资源与清单，校验到 test.py 的输入摘要、原生译文和 Swift 测试。没有覆盖安装应用。
+
+### 第三轮修复与证据
+
+| 复核对象 | 最终行为 | 证据 |
+| --- | --- | --- |
+| 旧 V3 部分引用缺失 | 对每个没有索引摘要的清单，逐个核对历史文件名。仅信任清单的确切引用和经过摘要验证的暂存记录。发现无法归属的文件时，拒绝保存并保留原件。 | src/state/checkpointCommit.test.js 在真实临时目录写两段会话，移除一条引用，验证设置写入被拒，原始字节不变。 |
+| 工作区首次提交失败 | 首次保存也在落盘前登记待写检查点。清单提交仍是发布点，冷读不载入暂存内容。恢复后成功保存才清理暂存。 | 同一测试文件连续两次注入 EIO，覆盖正常升级、校验失败、异物与冷读重试。 |
+| 禁止网上搜索 | 从网上、从互联网、到网上等动作修饰语纳入明确否定范围。保留引文、应用内检索和独立指令边界。 | src/retrieval/searchRouter.test.js、shared/agent/retrieval/instructionText.test.js 覆盖托管与 HTTP 路由。 |
+| 首轮与提前调用 | 按工作区和请求保存限制，提前检查不消费文本。准备、显式团队和图片快捷路径先收紧权限，普通模型首轮也取走待处理补充。 | turnToolPolicy.test.js、functionCalling.integration.test.js、supplements.test.js 覆盖首轮请求、团队本机模拟 HTTP、图片、跨请求隔离与禁止后不能放宽。 |
+| 未使用的补充 | SSE done 的 supplementRequiresReview 标记原请求或补充是否受限。仅在明确为 false，且满足可见、已确认、无编辑及无重放等原条件时自动跟进。标记缺失或受限则恢复为草稿。 | supplementPersistence.test.js 与 controller.test.js 检查旧回执、自动跟进、断流与用户编辑。 |
+| 补充超限 | 采用共享上限 4000。桌面拒绝发出并保留全文，服务端返回 HTTP 413 和 SUPPLEMENT_TOO_LONG，不占用补充 ID，不截取前缀去重。 | supplements.test.js 和真实 HTTP / SSE 处理函数覆盖上限、同 ID、长文末尾限制与消费回执。 |
+| 任务完成凭据 | 审核中的每个需求都要有支持的类型，无类型或未知值返回 GOAL_CHECK_INVALID。写入须有执行凭据，候选读写工具分别声明实际效果。 | goal.test.js、跨引擎反例、agent.test.js 及隔离开发流程。 |
+| 成员审查 | 直接检查原始 unfinished，拒绝非数组、非空列表及未声明列表的批准，保留非审查纯文本回复。 | collaboration.test.js 覆盖错误形状、八项以后未完成事项、空项目和宿主失败。 |
+| 中断后显式重新执行 | 未编辑请求只更新请求 ID，保留模式、团队计划及原始图片动作。普通断流恢复仍使用原 ID。 | controller.test.js 核对完整请求体、重试身份和编辑后独立发送。 |
+
+#### 验证过程
+
+- 两组修前测试 red-a.log 和 red-b.log 合计 147 项，失败 13 项。后续 early.log 补到旧服务端缺失权限字段的 1 项失败，approval-red.log 补到未声明未完成列表却获批的反例。均已修正。
+- 严格类型检查暴露旧模拟回复缺字段，conformance-initial.log 与 contract-initial.log 记录受影响的重叠用例。只补充任务类型，未移除断言。conformance.log 的共享核心 558 项与 contract.log 的相关测试 175 项通过。共享核心和 iOS 镜像逐字节一致。
+- 首次聚焦的浏览器时序失败见 focused.log。候选写入无法证明交付见 journey.log，工具分类修前失败见 red-d.log。最终 green.log 覆盖 31 个文件、462 项，通过且无跳过。journey-green.log 记录使用真实 Docker、临时 Git 仓、本机浏览器和确定性模型完成开发与审查，停在 awaiting_merge，无浏览器错误。两次临时仓均留在本轮证据目录。audit.log 的 H1–H20 对两份基线无新增。
+
+- 另用 cold-probe.mjs 在真实临时文件夹中分 7 个进程执行首次清单提交 EIO、冷读、重试、复读、旧清单部分丢失和两次独立拒写。cold-result.json 记录进程与结果。policies.json 记录 7 种禁搜请求在两条路由的静态规划结果，未作真实联网请求。
+- 两次生成物预检停止分别见 summary-YLT7Eq.json、summary-xXr6dh.json。补齐产物后的 run-XEnjJG 通过 4768/4769 项 JS，团队复核的第二轮成功样例缺少 unfinished 列表，未执行设置页浏览器验收。补齐原成功样例并在 src/agents/reviewRegressions.test.js 增加缺字段不得获批的完整团队反例，review-check.log 的 44 项通过。
+
+#### 最终回归与复现
+
+快速档 run-I7y4RX（555/651 个文件、4770 项 JS）及集成档 run-4ab6E9（651/651 个文件、5591 项 JS）均通过，JS 无失败、取消或跳过。两档均通过 Android JVM、Lint、Debug、Release、43 组 Swift、共享渲染及设置页浏览器验收。两份 summary.json 已保存为原项目证据目录中的 run-I7y4RX-summary.json 和 run-4ab6E9-summary.json，未执行阶段为空，未记录不稳定用例。原始日志按运行编号位于本工作树的 .tmp/test-runs/。45 个非文档文件的摘要见 tested-files.sha256。文档收尾另做相对链接检查。
+
+本次使用本机 Chrome for Testing、已有桌宠素材与本机 Fontconfig，沿用两档的真实断言与超时。临时目录和进程级故障注入覆盖清单提交前的失败，未模拟物理断电。没有接入真实模型、真实账号、实际用户资料或真机，未重新执行推送评审或覆盖安装。
+
+```sh
+npm run build:agent-core
+npm run generate:module-map
+node scripts/build-interface-languages.js
+npm run build:ios-scene
+npm run test:agent-core
+export JAVA_HOME='/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home'
+export ANDROID_HOME='/opt/homebrew/share/android-commandlinetools'
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+export MELO_PET_ASSETS_DIR='/Users/mortred/Desktop/melo/desktop-pet-assets'
+export FONTCONFIG_FILE='/opt/homebrew/etc/fonts/fonts.conf'
+export FONTCONFIG_PATH='/opt/homebrew/etc/fonts'
+export MELO_TEST_CONCURRENCY=4
+export MELO_TEST_HEAVY_MAX=2
+export MELO_TEST_CHROME='/Users/mortred/Library/Caches/ms-playwright/chromium-1243/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing'
+npm run test:development:journey
+git diff --name-only -z bf3ac51e HEAD | xargs -0 npm run test:plan -- --files
+git diff --name-only -z bf3ac51e HEAD | xargs -0 npm test -- --files
+npm test -- --base bf3ac51e
+```

@@ -341,7 +341,7 @@ test('a calculation can execute a calculator and blanket tool refusal executes n
     for (const question of ['17*19', '不要使用工具，17*19']) {
       const start=executed; let requests=0;
       const result=await runChatAgentExecutionGraph({...fixture(question),_dependencies:{getEmbedding:async()=>null,createReply:async request=>{
-        if(request.systemPrompt.startsWith("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"calculation","status":"missing","evidenceIds":[]}]}';
+        if(request.systemPrompt.startsWith("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"calculation","kind":"external_fact","status":"missing","evidenceIds":[]}]}';
         return ++requests===1 ? '<tool_call>{"id":"calc","name":"calculator","arguments":{}}</tool_call>' : '323';
       }}});
       assert.equal(executed-start,question.startsWith('不要')?0:1);
@@ -360,7 +360,7 @@ test('actual runner resumes a zero-tool task; reviews do not spend the configure
       assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
       const data = JSON.parse(request.messages[0].content);
       const evidence = data.observations.filter(row => row.ok && row.executed).map(row => row.id);
-      return JSON.stringify({ decision: evidence.length ? 'complete' : 'continue', reasonType: evidence.length ? 'fulfilled' : 'lookup_missing', reason: 'Read the project release note.', nextStep: 'Use test_reference.', requirements: [{ text: 'project release year', status: evidence.length ? 'met' : 'missing', evidenceIds: evidence }] });
+      return JSON.stringify({ decision: evidence.length ? 'complete' : 'continue', reasonType: evidence.length ? 'fulfilled' : 'lookup_missing', reason: 'Read the project release note.', nextStep: 'Use test_reference.', requirements: [{ text: 'project release year', kind: 'external_fact', status: evidence.length ? 'met' : 'missing', evidenceIds: evidence }] });
     }
     work++;
     if (work === 1) return 'Please tell me which directory.';
@@ -377,7 +377,7 @@ test('actual runner uses one tool-free progress report after the task round limi
   input.state.agentProfiles.main.collaboration = { maxTaskIterations: 2 };
   let work = 0, reports = 0, checks = 0;
   const result = await runChatAgentExecutionGraph({ ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
-    if (request.purpose === 'limit-check') { checks++; return JSON.stringify({ decision: 'partial', requirements: [{ text: 'Remaining records', status: 'missing', evidenceIds: [] }] }); }
+    if (request.purpose === 'limit-check') { checks++; return JSON.stringify({ decision: 'partial', requirements: [{ text: 'Remaining records', kind: 'external_fact', status: 'missing', evidenceIds: [] }] }); }
     if (request.purpose === 'limit-delivery') {
       reports++;
       assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
@@ -401,7 +401,7 @@ test('self-contained delivery records a completed check instead of a failure bad
   const result = await runChatAgentExecutionGraph({ ...fixture('Explain how a tree grows.'), sseEmitter: (event, payload) => {
     if (event === 'execution_event' && payload.id?.startsWith('goal-check:')) stages.push(payload);
   }, _dependencies: { getEmbedding: async () => null, createReply: async request => request.systemPrompt.includes('task completion checker')
-    ? JSON.stringify({ decision: 'complete', reasonType: 'self_contained', requirements: [{ text: 'Explain tree growth', status: 'met', evidenceIds: [] }] })
+    ? JSON.stringify({ decision: 'complete', reasonType: 'self_contained', requirements: [{ text: 'Explain tree growth', kind: 'response', status: 'met', evidenceIds: [] }] })
     : 'A tree grows by forming new cells.' } });
   assert.equal(result.normalizedReply.completion.outcome, 'completed');
   // The check is a stage from the moment it starts (2026-11-10) and ends completed, under one id.
@@ -417,7 +417,7 @@ test('the delivery check is announced before its request is sent and is closed w
   const passed = await runChatAgentExecutionGraph({ ...fixture('Explain how a tree grows.'), sseEmitter: emitter, _dependencies: { getEmbedding: async () => null, createReply: async request => {
     if (!request.systemPrompt.includes('task completion checker')) return answer;
     log.push('check-request');
-    return JSON.stringify({ decision: 'complete', reasonType: 'self_contained', reason: 'Explained.', requirements: [{ text: 'Explain tree growth', status: 'met', evidenceIds: [] }] });
+    return JSON.stringify({ decision: 'complete', reasonType: 'self_contained', reason: 'Explained.', requirements: [{ text: 'Explain tree growth', kind: 'response', status: 'met', evidenceIds: [] }] });
   } } });
   assert.equal(passed.normalizedReply.completion.outcome, 'completed');
   assert.deepEqual(log.map(entry => entry.split(':').slice(0, 2).join(':')), ['stage:running', 'check-request', 'stage:completed']);

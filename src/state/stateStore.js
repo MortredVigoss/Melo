@@ -98,23 +98,27 @@ const migrationPath = ctx => join(dirname(ctx.stateFilePath), 'backups', 'pendin
 // saving any checkpoint. Only files actually present and verified carry
 // over to a second attempt. No staged transcript is hydrated as history.
 async function requireCompatibleHistory(ctx, legacyIds = new Set(), raw, original) {
-  const source = raw && fingerprint(raw);
+  // A first commit has no predecessor bytes. Keep its intent distinct from
+  // every manifest digest and verify any staged files exactly as for migration.
+  const source = raw === undefined ? 'initial' : fingerprint(raw);
   const pending = new Map();
   const staged = [];
-  if (source) {
-    try {
-      const plan = JSON.parse(await readFile(migrationPath(ctx), 'utf8'));
-      if (plan?.source === source && Array.isArray(plan.checkpoints)) {
-        for (const id of plan.checkpoints) {
-          if (typeof id !== 'string' || !checkpointSuffix.test(id) || !id.replace(checkpointSuffix, '').trim()) throw invalidManifest();
-          pending.set(encodeURIComponent(id) + '.json', id);
-        }
+  try {
+    const plan = JSON.parse(await readFile(migrationPath(ctx), 'utf8'));
+    if (plan?.source === source && Array.isArray(plan.checkpoints)) {
+      for (const id of plan.checkpoints) {
+        if (typeof id !== 'string' || !checkpointSuffix.test(id) || !id.replace(checkpointSuffix, '').trim()) throw invalidManifest();
+        pending.set(encodeURIComponent(id) + '.json', id);
       }
-    } catch (error) {
-      if (error instanceof SyntaxError) throw invalidManifest();
-      if (error.code !== 'ENOENT') throw error;
     }
+  } catch (error) {
+    if (error instanceof SyntaxError) throw invalidManifest();
+    if (error.code !== 'ENOENT') throw error;
   }
+  // An old reference authorizes only its exact checkpoint. A valid row
+  // must never license deleting an unreferenced sibling on upgrade.
+  const referenced = new Set((original?.chats || []).filter(row => row.checkpointId)
+    .map(row => encodeURIComponent(row.checkpointId) + '.json'));
   // Legacy checkpoints used <chat-id>.json, never the compound digest
   // names. A plausible inline document must not authorize removing files
   // belonging to another generation, even if it has no version field.
@@ -123,7 +127,7 @@ async function requireCompatibleHistory(ctx, legacyIds = new Set(), raw, origina
   try { names = await readdir(ctx.threadsDir); }
   catch (error) { if (error.code !== 'ENOENT') throw error; names = []; }
   for (const name of names) {
-    if (!name.endsWith('.json')) continue;
+    if (!name.endsWith('.json') || referenced.has(name)) continue;
     if (pending.has(name)) {
       const checkpointId = pending.get(name);
       staged.push({ id: checkpointId.replace(checkpointSuffix, ''), checkpointId });
@@ -140,7 +144,6 @@ async function requireCompatibleHistory(ctx, legacyIds = new Set(), raw, origina
     const backup = await readFile(previousManifest(ctx), 'utf8');
     if (original?._storageFormat !== 3 || backup !== JSON.stringify(original, null, 2) + '\n') throw invalidManifest();
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  if (!source) return;
   return async ids => {
     const checkpoints = [...new Set([...staged.map(row => row.checkpointId), ...ids])];
     if (checkpoints.length) await atomicWriteJson(migrationPath(ctx), { source, checkpoints });
@@ -179,7 +182,7 @@ async function validateManifest(parsed, ctx, raw) {
   }
   if (Object.hasOwn(parsed, '_chatIndexHash')) {
     if (parsed._chatIndexHash !== referenceDigest(parsed.chats)) throw invalidManifest();
-  } else if (!parsed.chats.some(c => c.checkpointId)) {
+  } else {
     return requireCompatibleHistory(ctx, undefined, raw, parsed);
   }
 }
@@ -192,8 +195,7 @@ async function preservePredecessor(ctx, source, chats, unchanged) {
   catch (error) {
     if (error.code !== 'ENOENT') throw error;
     if (source?.fingerprint) throw invalidManifest();
-    await requireCompatibleHistory(ctx);
-    return {};
+    return { planMigration: await requireCompatibleHistory(ctx) };
   }
   if (source?.fingerprint && source.fingerprint !== fingerprint(raw)) {
     throw Object.assign(new Error('State changed during the transaction.'), { code: 'STATE_CONFLICT', statusCode: 409 });

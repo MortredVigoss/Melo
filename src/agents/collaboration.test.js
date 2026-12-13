@@ -153,3 +153,17 @@ test('native and text delegation advertise the same authorized targets without l
   assert.equal(JSON.stringify(delegateTool),before);
   assert.equal(a.run,delegateTool.run);
 });
+
+test('member acceptance validates the full unfinished list before wire normalization', async () => {
+  const {createMemberHandoff} = await import('./handoff.js');
+  const check = unfinished => createMemberHandoff('review',{ok:true,output:JSON.stringify({
+    status:'completed',review:'approve',conclusion:'passed',unfinished
+  })});
+  for (const remaining of ['tests not run', undefined, null, {}, [''], [false], [null], [' '.repeat(201)+'remaining'],
+    [...Array(8).fill(''), 'tests not run']]) {
+    const result = check(remaining);
+    assert.equal(result.status,'failed',JSON.stringify(remaining));
+    assert.equal(result.review,null);
+  }
+  assert.equal(check([]).review,'approve');
+});

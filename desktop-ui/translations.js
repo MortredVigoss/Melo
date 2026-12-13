@@ -4,6 +4,7 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["补充内容超过 {limit} 字，已保留全文。请缩短后再发送。","Your addition exceeds {limit} characters. The full draft is saved. Shorten it before sending.","追記が {limit} 文字を超えています。全文を保持しました。短くしてから送信してください。","추가 내용이 {limit}자를 초과했습니다. 전체 초안을 보관했습니다. 줄인 후 보내세요.","La ampliación supera los {limit} caracteres. Se conserva el borrador completo. Acórtalo antes de enviarlo."],
 ["补丁原文","Raw patch","パッチの原文","패치 원문","Parche original"],
 ["已复制补丁","Patch copied","パッチをコピーしました","패치 복사 완료","Parche copiado"],
 ["已选中原文，请手动复制。","Text selected. Copy it manually.","原文を選択しました。手動でコピーしてください。","원문을 선택했습니다. 직접 복사하세요.","Texto seleccionado. Cópialo manualmente."],

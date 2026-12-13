@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- 12-13 原项目 master 已快进到 bf3ac51e，推送预审 D，远端回读仍为 4ce01ce6。第三轮修复在独立分支 codex/mellow-pp-20261213，两档通过，详见[第三轮记录](docs/mellow-review-fixes-20261213.md)。
+
 - 12-13 Mac 发布复核使用原主线 bedbf460 及桌面候选 94f9a613。本机 UI 另行保留，发布状态见第 4 节。
 
 - 12-12 桌面架构候选 codex/desktop-architecture-20261212 自 4ce01ce6 提取桌面变更，详见 [方案与验证](docs/desktop-architecture-20261212.md)。
@@ -159,6 +161,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-13 — Mellow架构审计新 · 第三轮修复
+
+基于 bf3ac51e 的九项预审问题，独立分支 codex/mellow-pp-20261213。stateStore 核对未索引历史和首次提交暂存，invokeModelNode 处理首轮前收到的限制，settleSupplements 在受限或未知权限时退回草稿，超限保留全文。reviewGoal 和 createMemberHandoff 拒绝无效核验，候选写入有独立声明，显式重启保留团队、模式和图片动作。两批修前合计 13 项失败。临时目录跨 7 进程验证、聚焦 462 项、共享核心 558 项、团队审批 44 项及隔离开发流程通过。快速档 run-I7y4RX（555/651 个文件、4770 项 JS）及集成档 run-4ab6E9（651/651 个文件、5591 项 JS）均通过，JS 无失败、取消或跳过。两档均通过 Android JVM、Lint、Debug、Release、43 组 Swift、共享渲染及设置页浏览器验收。证据见[第三轮验证](docs/mellow-review-fixes-20261213.md)及原项目 .tmp/mellow-fixes-bf3ac51e-20261213/。未测真实模型、真机或物理断电，未合并、重新执行 git pp 或安装。后续整合前保留并行 UI 工作，另等指令。
 
 ### 2026-12-13 — Mellow架构审计新 · 第二轮修复
 

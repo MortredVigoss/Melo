@@ -64,9 +64,16 @@ export async function handleChatRoutes(request, response, url) {
     // A supplement for the turn currently running in this chat (409 when none is).
     if (url.pathname === '/api/chat/supplement' && request.method === 'POST') {
       const body = await readJsonBody(request);
-      const entry = addSupplement(String(body?.chatId || ''), body?.content, {
-        requestId: body?.requestId, supplementId: body?.supplementId,
-      });
+      let entry;
+      try {
+        entry = addSupplement(String(body?.chatId || ''), body?.content, {
+          requestId: body?.requestId, supplementId: body?.supplementId,
+        });
+      } catch (error) {
+        if (error.code !== 'SUPPLEMENT_TOO_LONG') throw error;
+        sendJson(response, error.statusCode, {code:error.code, error:error.message, maxChars:error.maxChars});
+        return;
+      }
       sendJson(response, entry ? 200 : 409, entry ? { id: entry.id } : { error: serverText('noActiveReply') });
       return;
     }
@@ -85,7 +92,7 @@ export async function handleChatRoutes(request, response, url) {
         }
       });
 
-      const supplementRun = beginSupplements(body.chatId, context);
+      const supplementRun = beginSupplements(body.chatId, context, body.content);
       startSse(response);
       writeSseEvent(response, 'started', {
         ...requestIdentity(context),
@@ -112,6 +119,7 @@ export async function handleChatRoutes(request, response, url) {
         const result = await chatResponse(payload, body);
         writeSseEvent(response, 'done', {
           ...requestIdentity(context), ...result,
+          supplementRequiresReview: Object.keys(supplementRun.restrictions).length > 0,
           unusedSupplements: unused.map(entry => entry.text), // legacy clients
           unusedSupplementIds: unused.map(entry => entry.id),
           usedSupplementIds: result.assistantMessage?.metadata?.usedSupplementIds ?? supplementRun.used.map(entry => entry.id),

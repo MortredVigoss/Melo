@@ -854,7 +854,7 @@ test('run budget (C1): tool-call cap refuses further effects and delivers with t
           if (options.budgetPhase) {
             assert.deepEqual(options.tools, []); assert.equal(options.functionTools, undefined, 'the text protocol sends no native tool list'); assert.equal(options.nativeWebSearchEnabled, false);
             if (options.budgetPhase === 'delivery') return '第一个操作已完成，第二个尚未执行。';
-            return JSON.stringify({decision:'partial',reasonType:'unavailable',requirements:[{text:'第一个操作',status:'met',evidenceIds:['a']},{text:'第二个操作',status:'missing',evidenceIds:[]}]});
+            return JSON.stringify({decision:'partial',reasonType:'unavailable',requirements:[{text:'第一个操作',kind:'external_fact',status:'met',evidenceIds:['a']},{text:'第二个操作',kind:'external_fact',status:'missing',evidenceIds:[]}]});
           }
           return '<tool_call>{"id":"a","name":"cap_probe","arguments":{}}</tool_call><tool_call>{"id":"b","name":"cap_probe","arguments":{}}</tool_call>';
         } } });
@@ -973,7 +973,7 @@ test('tool invocation records (D1): 3 calls → 3 jsonl lines whose modelFacingO
       _dependencies: { getEmbedding: async () => null,
         createReply: async options => {
           if (replies++ === 0) return { protocol: 'responses', text: '', responseItems: [call('c1', 'a.md'), call('c2', 'missing.md'), call('c3', 'b.md')] };
-          if (options.systemPrompt.includes("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"读三个文件","status":"missing","evidenceIds":[]}]}';
+          if (options.systemPrompt.includes("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"读三个文件","kind":"external_fact","status":"missing","evidenceIds":[]}]}';
           sentOutputs = options.messages.find(m => Array.isArray(m.functionCallOutputs)).functionCallOutputs;
           return { protocol: 'responses', text: '读完了', responseItems: [] };
         } } });
@@ -1183,7 +1183,7 @@ test('concert → another city → same-day activities: six tool rounds deliver 
             assert.ok(prompt.observations.some(row=>/Harbour Halloween Walk/.test(row.text)));
             return outputs[2] + '\n\n未核实：结束时间。\n下一步：继续核对官方页面。';
           }
-          if(options.budgetPhase==='delivery-check'||options.systemPrompt.startsWith("You are Melo's task completion checker")) return JSON.stringify({decision:rounds===6?'continue':'complete',reasonType:rounds===6?'lookup_missing':'fulfilled',reason:rounds===6?'结束时间未核实':'活动及开放时间已核实',nextStep:'核对结束时间',supportedPassages:rounds===6?[{text:outputs[2],evidenceQuote:outputs[2],evidenceId:'concert-3:source:0'}]:[],requirements:[{text:'当天活动',kind:'external_fact',status:'met',evidenceIds:['concert-3:source:0']},{text:'完整开放时间',status:rounds===6?'missing':'met',evidenceIds:rounds===6?[]:['concert-7']}]});
+          if(options.budgetPhase==='delivery-check'||options.systemPrompt.startsWith("You are Melo's task completion checker")) return JSON.stringify({decision:rounds===6?'continue':'complete',reasonType:rounds===6?'lookup_missing':'fulfilled',reason:rounds===6?'结束时间未核实':'活动及开放时间已核实',nextStep:'核对结束时间',supportedPassages:rounds===6?[{text:outputs[2],evidenceQuote:outputs[2],evidenceId:'concert-3:source:0'}]:[],requirements:[{text:'当天活动',kind:'external_fact',status:'met',evidenceIds:['concert-3:source:0']},{text:'完整开放时间',kind:'external_fact',status:rounds===6?'missing':'met',evidenceIds:rounds===6?[]:['concert-7']}]});
           if(work<7){const step=work++;return `<tool_call>${JSON.stringify({id:`concert-${step+1}`,name:names[Math.min(step,2)],arguments:{step}})}</tool_call>`;}
           return '悉尼 31 日 Harbour Halloween Walk，完整开放时间 18:00–21:00。';
         }}});
