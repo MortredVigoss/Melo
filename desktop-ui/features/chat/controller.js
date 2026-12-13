@@ -1,4 +1,5 @@
 import { currentLanguage } from '../../i18n.js';
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { requestText } from '../../feedback.js';
 // Chat feature controller (architecture plan P2c, 2026-10-19): the composer
 // (draft, prompt history, slash palette, attachments and drag-and-drop, voice
@@ -18,7 +19,7 @@ import { expandThreadWindow } from './threadWindow.js';
 import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
 import { settleSupplements, matchesRetry } from './turnDelivery.js';
-import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads } from './drafts.js';
+import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, commandReceipt } from './drafts.js';
 import { imageTaskForSend, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
@@ -666,13 +667,19 @@ function reconcileTurn(turn, chatId) {
 }
 
 async function sendSupplement(chatId, text) {
+  const limit = AGENT_LOOP_CONTRACT.supplement.maxChars;
+  if (text.length > limit) {
+    notify({level:'error',text:t('补充消息最多 {limit} 个字符。内容已保留，请分段发送。',{limit})});
+    return;
+  }
   const turn = chatState.activeTurn;
+  const afterId = turn.supplements.at(-1)?.id;
   const live = draftDestination(chatId);
   const entry = {id:crypto.randomUUID(), text, status:'pending'};
   turn.supplements.push(entry);
   chatState.composer = '';
   try {
-    const result = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id);
+    const result = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id, afterId);
     entry.status = result.ok ? 'accepted' : result.status === 409 ? 'rejected' : 'unknown';
   } catch { entry.status = 'unknown'; }
   if (turn.settled || turn.discarded || !live()) return;
@@ -725,7 +732,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   const selection = structuredClone(newChatSelection());
   if (!prepared) {
     if (!validateImageDraft()) return;
-    if (content && await handleComposerCommand()) return;
+    if (content && await handleComposerCommand(content.startsWith('/') ? commandReceipt(composerOwner) : null)) return;
     if (chatState.sending || chatState.agentSelectionSaving || !editorMatches(composerOwner, epoch, form) ||
         chatState.composer.trim() !== content || chatState.composerAttachments.length !== attachments.length ||
         attachments.some((item, i) => item !== chatState.composerAttachments[i])) return;
@@ -761,6 +768,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   const retry = imageReplay ? [...(chatState.imageRetries.get(chatId)?.values() || [])].find(matches)
     : matches(previous) ? previous : null;
   const preserveSelection = source === 'supplement' || retry?.preserveSelection === true;
+  const inTargetView = () => currentOwner() === chatId && (!preserveSelection ||
+    (!isOverview() && getBootstrap()?.settings?.activeView === 'chat'));
   const voiceTurn = preparedVoice || retry?.voiceTurn === true;
   const mode = retry?.mode || prepared?.mode || (chatId && chatId === composerOwner ? getBootstrap()?.settings?.activeMode : null)
     || targetChat()?.mode || (isOverview() ? 'chat' : getBootstrap()?.settings?.activeMode || 'chat');
@@ -797,7 +806,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     chatState.pendingNotes = null;
     chatState.composerAttachmentMenuOpen = false;
   }
-  if (chatId && currentOwner() === chatId) {
+  if (chatId && !preserveSelection && currentOwner() === chatId) {
     applyOptimisticUserMessage({
       chatId,
       content,
@@ -1027,7 +1036,10 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     };
     if (!chatState.activeTurn.discarded) reconcileNotes(chatId, result?.usedSupplementIds);
     notifyLocalCompletion();
-    if (currentOwner() !== chatId) return;
+    if (!inTargetView()) return;
+    if (preserveSelection && result?.bootstrap &&
+        (result.bootstrap.settings?.selectedChatId !== chatId ||
+         result.bootstrap.settings?.activeView !== 'chat')) return;
     if (result?.bootstrap) {
       applyBootstrap(result.bootstrap);
     } else {
@@ -1048,17 +1060,17 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       // persisted its cancelled scene and the [工具轨迹] message.
       cancelLiveScene(chatState.activeTurn?.runId || null, { chatId });
       for (const delay of [800, 2500]) setTimeout(() => {
-        if (!chatState.sending && currentOwner() === chatId) refreshBootstrap().catch(() => {});
+        if (!chatState.sending && inTargetView()) refreshBootstrap().catch(() => {});
       }, delay);
       try {
-        if (currentOwner() === chatId) await refreshBootstrap();
+        if (inTargetView()) await refreshBootstrap();
       } catch {}
       return;
     }
-    if (chatId && currentOwner() === chatId) {
+    if (chatId && inTargetView()) {
       try { await refreshBootstrap(); }
       catch {
-        if (previousBootstrap && currentOwner() === chatId) setBootstrap(previousBootstrap);
+        if (previousBootstrap && inTargetView()) setBootstrap(previousBootstrap);
       }
     }
     if (!chatState.activeTurn.discarded) {
@@ -1457,7 +1469,10 @@ export function handleComposerInput(target) {
       chatState.portraitPoses[id] = 'input';
       syncConversationPortrait('');
     }
-    if (target.value !== chatState.composer) chatState.pendingNotes = null;
+    if (target.value !== chatState.composer) {
+      chatState.pendingNotes = null;
+      chatState.commandToken = null;
+    }
     chatState.composer = target.value;
     resetComposerHistoryNavigation();
     syncComposerTextareaHeight();
@@ -1902,6 +1917,7 @@ export function composerText() {
   return chatState.composer;
 }
 export function setComposerText(text) {
+  chatState.commandToken = null;
   chatState.composer = text;
 }
 // The image task controls read the composer's attachments.

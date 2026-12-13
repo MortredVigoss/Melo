@@ -185,7 +185,7 @@ export function serializeMessageBlocks(blocks = []) {
       if (block.type === 'code') {
         if (/^(diff|patch)$/i.test(block.language)) {
           // Use a longer marker if the patch itself contains a fence.
-          const marker = '`'.repeat((block.text.match(/^`{3,}/gm) || []).reduce((n, run) => Math.max(n, run.length + 1), 3));
+          const marker = '`'.repeat((block.text.match(/`{3,}/g) || []).reduce((n, run) => Math.max(n, run.length + 1), 3));
           const separator = block.text.endsWith('\n') ? '' : '\n';
           return marker + block.language + '\n' + block.text + separator + marker;
         }

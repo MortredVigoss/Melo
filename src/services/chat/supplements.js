@@ -5,6 +5,7 @@ import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { currentRequestContext } from '../../runtime/requestScope.js';
 
 const SUPPLEMENT = AGENT_LOOP_CONTRACT.supplement;
+export const supplementLimit = SUPPLEMENT.maxChars;
 const runs = new Map();
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
 
@@ -21,15 +22,20 @@ export function beginSupplements(chatId, { home, requestId } = {}) {
   return run;
 }
 
-export function addSupplement(chatId, text, { requestId, supplementId, home = currentRequestContext()?.home } = {}) {
+export function addSupplement(chatId, text, { requestId, supplementId, afterId, home = currentRequestContext()?.home } = {}) {
   // Only unbound, in-process turns may omit ids. A stale HTTP client must
   // never target the currently running turn by chatId alone.
   const identified = requestId !== undefined || supplementId !== undefined;
   if (identified && (!validId(requestId) || !validId(supplementId))) return null;
   const run = current(chatId, { home, requestId });
-  const clean = String(text || '').trim().slice(0, SUPPLEMENT.maxChars);
+  if (typeof text !== 'string' || text.length > supplementLimit) return null;
+  const clean = text.trim();
   if (!run || !clean || requestId !== run.requestId) return null;
   const id = supplementId ?? randomUUID();
+  // Arrival order is not submission order. A successor cannot be consumed
+  // before its predecessor. A gap returns 409 and is settled by the sender
+  // in the original order, including when both POSTs arrive after done.
+  if (afterId !== undefined && (!validId(afterId) || afterId === id || !run.byId.has(afterId))) return null;
   const previous = run.byId.get(id);
   if (previous) return previous.text === clean ? previous : null;
   const entry = { id, text: clean };

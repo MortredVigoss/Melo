@@ -34,14 +34,28 @@ function sameFields(a, b) {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' ||
       Array.isArray(a) !== Array.isArray(b)) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length &&
+  // JSON omits undefined object values (for example a cleared count).
+  const keys = Object.keys(a).filter(k => a[k] !== undefined);
+  return keys.length === Object.keys(b).filter(k => b[k] !== undefined).length &&
     keys.every(k => Object.hasOwn(b, k) && sameFields(a[k], b[k]));
 }
 
 export function matchesRetry(saved, content, attachments, imageTask, teamPlan, fromEditor) {
   if (!saved || saved.content !== content || !sameFields(saved.attachments, attachments) ||
       !sameFields(saved.teamPlan, teamPlan)) return false;
-  const asShown = image => fromEditor && image ? {...image, action:'auto'} : image;
+  // Compare fields as sent and normalized by validateImageTask. Omitted
+  // auto count is distinct from an explicit 1. Local UI ids are not billed.
+  const asShown = image => {
+    if (!image) return null;
+    const action = fromEditor ? 'auto' : image.action;
+    return {
+      action,
+      count:image.count == null ? (action === 'auto' ? undefined : 1) : Number(image.count),
+      references:(image.references || []).map(({attachmentId,role,crop})=>({attachmentId,role,crop:crop || undefined})),
+      detail:['high','original'].includes(image.detail) ? image.detail : 'auto',
+      ocr:image.ocr === true, inspect:image.inspect === true, separately:image.separately === true,
+      mask:image.mask || undefined, retryOf:image.retryOf?.slice(0,128),
+    };
+  };
   return sameFields(asShown(saved.imageTask), asShown(imageTask));
 }

@@ -25,7 +25,7 @@ export function createChatApi(api) {
     voiceCallSpeech: (body, signal) => api('/api/voice-call/speech', { method: 'POST', body, signal }),
     stopCommand: (chatId, handle) => api('/api/chat/command/stop', { method: 'POST', body: { chatId, handle } }),
     // A supplement for the running reply; the caller reads response.ok.
-    postSupplement: (chatId, content, requestId, supplementId) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ chatId, content, requestId, supplementId }) }),
+    postSupplement: (chatId, content, requestId, supplementId, afterId) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ chatId, content, requestId, supplementId, afterId }) }),
   };
 }
 

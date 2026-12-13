@@ -1076,6 +1076,7 @@ const rows = [
 ["补图未确认", "Image result unconfirmed", "画像の結果は未確認", "이미지 결과 미확인", "Resultado de imagen sin confirmar"],
 ["重新执行（可能再次计费）", "Run again (may incur another charge)", "再実行（再課金の可能性あり）", "다시 실행(추가 과금 가능)", "Repetir (posible cargo adicional)"],
 ["对话已切换。请核对草稿后再发送。", "Conversation changed. Check your draft before sending.", "会話が変わりました。送信前に下書きを確認してください。", "대화가 변경되었습니다. 전송 전 초안을 확인하세요.", "La conversación cambió. Revisa el borrador antes de enviarlo."],
+["补充消息最多 {limit} 个字符。内容已保留，请分段发送。", "Follow-ups allow {limit} characters. Your draft is saved. Send it in parts.", "補足は {limit} 文字までです。下書きを保持しました。分けて送信してください。", "추가 메시지는 {limit}자까지입니다. 초안을 보관했습니다. 나눠 보내세요.", "El límite es de {limit} caracteres. Conservamos el borrador. Envíalo por partes."],
 ["补充内容是否送达还未确认。已保留草稿，请核对后再发送。", "Delivery of the follow-up is unconfirmed. Check the saved draft before sending again.", "追記の送信は未確認です。再送前に下書きを確認してください。", "추가 메시지 전달이 확인되지 않았습니다. 다시 보내기 전에 저장된 초안을 확인하세요.", "No se confirmó la entrega del mensaje adicional. Revisa el borrador antes de reenviarlo."],
 ["切换未发送的草稿", "Switch unsent drafts", "未送信の下書きを切り替える", "보내지 않은 초안 전환", "Cambiar de borrador sin enviar"],
 ["遮罩未保存。请先发送或清除其他对话中未使用的遮罩。", "Mask not saved. Send or clear unused masks in other chats first.", "マスクを保存できませんでした。他のチャットの未使用のマスクを先に送信または削除してください。", "마스크가 저장되지 않았습니다. 다른 대화에서 사용하지 않은 마스크를 먼저 보내거나 지워 주세요.", "No se guardó la máscara. Envía o borra primero las máscaras pendientes de otros chats."],

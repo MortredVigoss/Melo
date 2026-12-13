@@ -57,3 +57,12 @@ test('delivery: desktop serialization and sync preserve patch whitespace, line e
     assert.equal(normalizeAssistantReplyForConversation(wire).content,wire);
   }
 });
+
+
+test('edge: patch context containing indented Markdown fences survives the desktop reader',async()=>{
+  const {parseReplyDocument}=await import('../shared/replyDocument.js');
+  const text="--- x.md\n+++ x.md\n@@ -1,4 +1,4 @@\n ```js\n-before\n+after\n   ````\n tail\n";
+  const content=serializeMessageBlocks([{type:'code',language:'diff',text}]);
+  assert.equal(parseReplyDocument(content)[0].text+'\n',text);
+  assert.equal(normalizeAssistantReplyForConversation(content).content,content);
+});

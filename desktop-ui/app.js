@@ -3209,7 +3209,7 @@ async function executePaletteCommand(command) {
   }
 }
 
-async function handleComposerCommand() {
+async function handleComposerCommand(consumeCommand) {
   const raw = chatFeature.composerText().trim();
   if (!raw.startsWith('/')) {
     return false;
@@ -3337,7 +3337,7 @@ async function handleComposerCommand() {
       return true;
   }
 
-  chatFeature.setComposerText('');
+  consumeCommand();
   bgRender();
   return true;
 }

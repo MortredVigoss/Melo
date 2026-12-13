@@ -3,7 +3,7 @@ import { createRequestContext, requestIdentity } from '../runtime/requestContext
 import { validateChatRequest, errorPayload } from '../services/chat/requestContract.js';
 import { sendChatMessage } from '../services/chat/sendChatMessage.js';
 import { sendJson, startSse, writeSseEvent, readJsonBody } from './transport.js';
-import { beginSupplements, addSupplement, endSupplements } from '../services/chat/supplements.js';
+import { beginSupplements, addSupplement, endSupplements, supplementLimit } from '../services/chat/supplements.js';
 import { stopLiveCommand } from '../tools/liveCommand.js';
 
 export async function handleChatRoutes(request, response, url) {
@@ -50,7 +50,12 @@ export async function handleChatRoutes(request, response, url) {
     // A supplement for the turn currently running in this chat (409 when none is).
     if (url.pathname === '/api/chat/supplement' && request.method === 'POST') {
       const body = await readJsonBody(request);
+      if (typeof body?.content === 'string' && body.content.length > supplementLimit) {
+        sendJson(response, 413, {code:'SUPPLEMENT_TOO_LONG', error:'Supplement exceeds the character limit.', limit:supplementLimit});
+        return;
+      }
       const entry = addSupplement(String(body?.chatId || ''), body?.content, {
+        afterId: body?.afterId,
         requestId: body?.requestId, supplementId: body?.supplementId,
       });
       sendJson(response, entry ? 200 : 409, entry ? { id: entry.id } : { error: serverText('noActiveReply') });

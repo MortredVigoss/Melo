@@ -41441,6 +41441,41 @@
         }
       }
     },
+    "补充消息最多 {limit} 个字符。内容已保留，请分段发送。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "补充消息最多 {limit} 个字符。内容已保留，请分段发送。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow-ups allow {limit} characters. Your draft is saved. Send it in parts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "補足は {limit} 文字までです。下書きを保持しました。分けて送信してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추가 메시지는 {limit}자까지입니다. 초안을 보관했습니다. 나눠 보내세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El límite es de {limit} caracteres. Conservamos el borrador. Envíalo por partes."
+          }
+        }
+      }
+    },
     "补充内容是否送达还未确认。已保留草稿，请核对后再发送。": {
       "extractionState": "manual",
       "localizations": {

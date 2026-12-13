@@ -5,10 +5,10 @@ import { getBootstrap, isOverview } from './context.js';
 import { consumeImageTask, forgetImageDraft, hasImageDraft, restoreImageTask, selectImageDraft } from '../../imageControls.js';
 
 export const currentOwner = () => isOverview() ? null : getBootstrap()?.settings?.selectedChatId || null;
-const blank = () => ({ composer: '', composerAttachments: [], composerRetry: null, pendingNotes:null, recoveredDrafts: [] });
+const blank = () => ({ composer: '', composerAttachments: [], composerRetry: null, pendingNotes:null, commandToken:null, recoveredDrafts: [] });
 const snapshot = state => ({
   composer:state.composer, composerAttachments:state.composerAttachments,
-  composerRetry:state.composerRetry, pendingNotes:state.pendingNotes, recoveredDrafts:state.recoveredDrafts,
+  composerRetry:state.composerRetry, pendingNotes:state.pendingNotes, commandToken:state.commandToken, recoveredDrafts:state.recoveredDrafts,
 });
 const occupied = (entry, owner) => Boolean(entry.composer || entry.composerAttachments.length ||
   entry.composerRetry || hasImageDraft(owner));
@@ -69,6 +69,7 @@ export function forgetChatDraft(owner) {
 
 function restore(entry, owner, item) {
   retireAttachmentReads(owner);
+  entry.commandToken = null;
   entry.composer = item.composer;
   entry.composerAttachments = item.composerAttachments;
   entry.composerRetry = item.composerRetry;
@@ -142,4 +143,19 @@ export function reconcileNotes(owner, usedIds) {
 export function invalidateImageRetry(owner) {
   const entry = owner === chatState.draftOwner ? chatState : chatState.drafts.get(owner);
   if (entry?.composerRetry?.imageTask) entry.composerRetry = null;
+}
+
+
+// An asynchronous command can itself navigate. Clear only the command
+// that launched it, even if its original editor has since been parked.
+export function commandReceipt(owner) {
+  const token = Symbol(), original = chatState.composer;
+  const destination = draftDestination(owner);
+  chatState.commandToken = token;
+  return () => {
+    const target = destination();
+    if (target?.commandToken !== token || target.composer !== original) return;
+    target.composer = '';
+    target.commandToken = null;
+  };
 }

@@ -1571,3 +1571,65 @@ test('delivery: file read cannot modify a new draft after sending',async()=>{
   assert.deepEqual(sse.streams[0].body.attachments,[]);
   sse.send('done');sse.close();await sending;
 });
+
+
+test('edge: consuming a slash command targets the overview that issued it, not the newly visible chat',async()=>{
+  const h=harness({handleComposerCommand:async consume=>{
+    h.state.overview=false;h.view('chat-a');
+    if(consume) consume(); else h.feature.setComposerText('');
+    return true;
+  }});
+  h.chat().composer='original chat';
+  h.state.overview=true;h.view('chat-a');
+  h.chat().composer='/mode code';await h.send();
+  assert.equal(h.chat().composer,'original chat');
+  h.state.overview=true;h.view('chat-a');
+  assert.equal(h.chat().composer,'');
+});
+
+test('edge: a command that completes after editing cannot clear the new input',async()=>{
+  const h=harness({handleComposerCommand:async consume=>{
+    h.feature.handleComposerInput({id:'composer',value:'newer input'});
+    if(consume) consume(); else h.feature.setComposerText('');
+    return true;
+  }});
+  h.chat().composer='/view chat';await h.send();
+  assert.equal(h.chat().composer,'newer input');
+});
+
+test('edge: clearing a count after interruption is the same billable request',async()=>{
+  const {handleImageInput}=await import('../../imageControls.js');
+  const sse=server(),h=harness();
+  h.chat().composer='draw';restoreImageTask({action:'auto',references:[]});
+  const first=h.send();await flush();sse.close();await first;
+  for(const value of ['3','']) handleImageInput({dataset:{imageTask:'count'},value});
+  const retry=h.send();await flush();
+  assert.deepEqual(sse.streams[1].body,sse.streams[0].body);
+  sse.send('done');sse.close();await retry;
+});
+
+test('edge: two HTTP requests carry a gap check and oversized input stays in the editor',async()=>{
+  const sse=server(),h=harness();
+  h.chat().composer='main';const first=h.send();await flush();
+  for(const text of ['first','second']){h.chat().composer=text;await h.send();}
+  assert.equal(sse.supplements[1].afterId,sse.supplements[0].supplementId);
+  const oversized='a'.repeat(4001);
+  h.chat().composer=oversized;await h.send();
+  assert.equal(sse.supplements.length,2);
+  assert.equal(h.chat().composer,oversized);
+  sse.send('done',{usedSupplementIds:sse.supplements.map(s=>s.supplementId)});sse.close();await first;
+  assert.equal(h.chat().composer,oversized);
+});
+
+test('edge: automatic continuation never navigates out of settings, even if the chat is still selected',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness();
+  h.chat().composer='go';const first=h.send();await flush();
+  sse.send('done',{unusedSupplements:['continue']});sse.close();await first;
+  h.state.bootstrap.settings.activeView='customize';
+  t.mock.timers.tick(0);await flush();
+  assert.equal(sse.streams.length,2);
+  assert.equal(h.state.bootstrap.settings.activeView,'customize');
+  sse.send('done',{bootstrap:page()});sse.close();await flush();
+  assert.equal(h.state.bootstrap.settings.activeView,'customize');
+});

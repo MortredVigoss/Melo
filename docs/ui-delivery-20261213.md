@@ -32,3 +32,21 @@ scope7b.log 的附件入口验收发现真实窗口在选择 PDF 后，neuralDom
 ## 最终回归
 
 快速档 run-RxCVLf（344/645 个文件，3,208 项 JS 通过，0 项跳过，24 组 Swift 通过），集成档 run-RsamMT（645/645 个文件，5,420 项 JS 通过，0 项跳过，43 组 Swift 通过）。两档零失败，集成档的 Android 与设置浏览器检查通过。 基线 4ce01ce6，代码摘要见 fingerprint7.txt。两档回执位于 .tmp/test-runs/ 对应编号的 summary.json。可复跑 npm test -- --base 4ce01ce6。专项测试与两档有重合，不合计。
+
+## 4c620562 推送前复查
+
+Git PP 评级 D，已阻断，远端回读 4ce01ce6。追加范围见 scope8.log。仍在原八项的编辑器、去重、顺序、页面状态和补丁边界内。此次验证后不自行重复 Git PP。
+
+- controller.js 的 handleSendMessage → app.js 的 handleComposerCommand → patchSettings → 原编辑器。命令发起时记录归属和版本，验证后台切换和同一草稿新输入。
+- imageControls.js 的 handleImageInput → turnDelivery.js 的 matchesRetry → requestContract.js 的 chatRequestFingerprint。验证恢复缺省值时沿用编号，真实参数变化不可拿旧结果。
+- sendSupplement → api.js 的 postSupplement → chatRoutes.js → supplements.js 的 addSupplement、takeSupplements。核对前序、同编号和 4000 字限制，不截断、不跨缺口执行。失败由客户端状态及 HTTP 回执明确处理。
+- applyOptimisticUserMessage 与终态刷新不得覆盖前台设置。验证正在处理和已完成两个时点。
+- 桌面补丁序列化 → shared/replyDocument.js → Swift ReplyDocument。验证 Markdown 空格缩进围栏。边界仍止于临时数据、浏览器及 Swift 复制原文，未安装或请求付费模型。
+
+### 追加六项修正与最终回归
+
+- 命令回调只消费发起草稿中未改动的命令。自动补发不触发乐观导航，设置页不会套用聊天页返回的快照。browser8.log 和 editor8/mode.png 在临时 Chrome 工作区核实切换到编程模式后原会话的草稿仍在。
+- 同一图片请求恢复缺省数量时，对齐传输层省略值与图片参数语义，复用原编号。模型生成未真实执行。前序编号 afterId 经 postSupplement 传到服务端，后发先到时返回 409，不能提前被取走。超过限制时输入框保留原文，HTTP 返回 413。routes8.log 记录真实回环 HTTP 逆序、4000 与 4001 字及同前缀验证。
+- 外层围栏避开补丁内最长的反引号串。patch8.log 是带缩进 Markdown 上下文的真实 Git 补丁经桌面、移动同步、Swift 读取后的字节对照与反向 Git 校验。
+
+修正前 red8.log 的 8 条断言失败，修正后 green8.log 的 90 项专项通过。最终一轮按 fingerprint8.txt 校验两次修复的 25 个文件。快速档 run-PQ1ViT（436/645 个文件，3,639 项 JS 通过，0 项跳过，24 组 Swift 通过），集成档 run-TfyCjQ（645/645 个文件，5,428 项 JS 通过，0 项跳过，43 组 Swift 通过）。两档零失败，集成档的 Android 与设置浏览器检查通过。 用例与前轮有重合，不重复相加。上次 Git PP 回执见 pre-review-4c620562.txt、remote-4c620562.txt。追加代码尚未重新做推送评审或安装。

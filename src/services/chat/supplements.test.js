@@ -69,3 +69,30 @@ test('supplement ids are idempotent within the owner turn, never fall through to
     for (const handle of handles) endSupplements(chatId, handle);
   }
 });
+
+
+test('edge: a missing predecessor never enters the model queue',()=>{
+  const binding={requestId:'original',home:'h'};
+  const run=beginSupplements('ordered',binding);
+  const post=(id,afterId)=>addSupplement('ordered',id,{...binding,supplementId:id,afterId});
+  try {
+    assert.equal(post('second','first'),null);
+    assert.equal(post('third','second'),null);
+    assert.equal(run.queued.length,0);
+    assert.ok(post('first'));assert.ok(post('second','first'));
+    assert.deepEqual(run.queued.map(v=>v.text),['first','second']);
+  }finally{endSupplements('ordered',run);}
+});
+test('edge: oversized input is rejected before deduplication or consumption',()=>{
+  const binding={requestId:'original',home:'h',supplementId:'same'};
+  const run=beginSupplements('bounded',binding);
+  try {
+    const text='a'.repeat(4000);
+    assert.equal(addSupplement('bounded',text+'1',binding),null);
+    assert.equal(run.queued.length,0);
+    const entry=addSupplement('bounded',text,binding);
+    assert.equal(entry.text,text);
+    assert.equal(addSupplement('bounded',text+'2',binding),null);
+    assert.equal(run.queued.length,1);
+  }finally{endSupplements('bounded',run);}
+});
