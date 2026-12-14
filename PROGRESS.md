@@ -1,6 +1,8 @@
-## 2026-12-14 — 精简开发指令
+## 2026-12-14 — 统一开发入口与规范
 
-按用户要求统一 Codex 与 Claude Code 的项目入口。保留原开发规范、授权和验收要求，旧章节有对应索引。仓库指令读取回归 5 项通过，三处工作目录均无重复或截断。[共用入口](AGENTS.md)
+按用户要求整理 [共用入口](AGENTS.md) 和 [开发规范](MELO_DEVELOPMENT_STANDARD.md)。起点 `4ce01ce6`。核对 Claude 导入、Melo 的 `repositoryGuidance.js:readRepositoryGuidance` 和审查脚本，追到指令拼装与推送条件。仅改文档，未更改执行或权限逻辑。
+`node scripts/run-focused-tests.js src/services/project/repositoryGuidance.test.js` 通过 5/5。`.tmp/test-runs/` 中快速 `run-M3jlVS` 与集成 `run-nSjI8F` 均通过 5 份文档的 445 个相对链接。Claude 导入为静态核对，未调用外部模型或安装应用。
+本机入口 `33864d35` 与本次规范以文档提交 `df60746e` 一并推送到 GitHub `master`，远端提交号一致。
 
 ## 2026-12-14 — 合并后复核补充发送、回执和历史轮换
 

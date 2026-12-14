@@ -163,9 +163,9 @@
 
 ## 4. 最新交接
 
-### 2026-12-14 — Melo 开发指令入口
+### 2026-12-14 — 开发入口与规范
 
-Codex 和 Claude Code 共用 [AGENTS.md](AGENTS.md)，[CLAUDE.md](CLAUDE.md) 直接导入并映射旧章节。原开发规范继续生效。按任务查阅交接，去掉个人路径和固定模型署名。Melo 的 `readRepositoryGuidance` 在根目录、聊天模块及 iOS 目录都只加载一份共用流程，读取回归 5/5 通过。Claude 导入已静态核对，未另开外部模型会话。仅本地文档改动。
+[CLAUDE.md](CLAUDE.md) 导入 [AGENTS.md](AGENTS.md)，共用[开发规范](MELO_DEVELOPMENT_STANDARD.md)。按任务核对受影响路径和验证证据。§4 保留旧编号，§9 区分普通推送、带审查推送和安装。审计模型看对应运行记录。 已在独立工作树核实根目录、聊天模块和 iPhone 目录各读入一份共用流程，无截断。仅发布文档，其他本机改动仍待各自验收。 GitHub `master` 已核对为 `df60746e`，仅包含入口、规范与交接。
 
 ### 2026-12-14 — Mellow架构审计新 · 合并后复核
 
