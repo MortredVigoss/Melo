@@ -162,6 +162,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-14 — Melo 开发指令入口
+
+Codex 和 Claude Code 共用 [AGENTS.md](AGENTS.md)，[CLAUDE.md](CLAUDE.md) 直接导入并映射旧章节。原开发规范继续生效。按任务查阅交接，去掉个人路径和固定模型署名。Melo 的 `readRepositoryGuidance` 在根目录、聊天模块及 iOS 目录都只加载一份共用流程，读取回归 5/5 通过。Claude 导入已静态核对，未另开外部模型会话。仅本地文档改动。
+
 ### 2026-12-13 — Melo UI · 本机整合
 
 12-14 本机整合以架构 ad5f54c4 及 UI 91e0f1ae 为父提交。保留完成判定、补充权限、草稿和变参计费确认，重建共享核心与手机场景。快速 JS 5497 项，合盖中断的设置验收已补测。集成 run-pO5scn 全部 652 文件、5715 项 JS、43 组 Swift、Android、设置浏览器均通过。见[整合记录](docs/local-ui-integration-20261213.md)和 .tmp/local-integration-1213/。未运行 Git PP，未推送、覆盖或验收真机。
