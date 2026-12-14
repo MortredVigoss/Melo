@@ -1,8 +1,8 @@
 import SwiftUI
 
-let meloAccent = MeloTheme.gold
+let meloAccent = MeloTheme.readingGold
 let meloGold = MeloTheme.gold.opacity(0.85)
-let meloBackground = MeloTheme.phoneBackground
+let meloBackground = MeloTheme.readingBase
 
 struct MeloPanel: ViewModifier {
     @Environment(\.usesSmokeGlass) private var smoke
@@ -26,7 +26,8 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("melo.reduceMotion") private var localReduceMotion = false
     private var reduceMotion: Bool { systemReduceMotion || localReduceMotion }
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var showingRail = false
+    @State private var homeDraft = ""
     @State private var section = ContentView.previewSection
     @State private var composingMessage = false
     private static var previewSection: Int {
@@ -38,67 +39,50 @@ struct ContentView: View {
         return 0
     }
     @State private var path: [String] = []
-    @State private var moduleFrames: [Int: CGRect] = [:]
-    @State private var hoveredModule = -1
-    @State private var openingModule = -1
-    @State private var openingTask: Task<Void, Never>?
-    @State private var coreTap: NeuralTap?
-    private var expanded: Bool { section != 0 || !path.isEmpty }
     private var selected: Int { path.isEmpty ? section : 1 }
     private func selectModule(_ id: Int) {
-        openingTask?.cancel()
-        coreTap = nil
-        openingModule = id
-        openingTask = Task { @MainActor in
-            // Touch gives the same short alignment reveal as desktop hover.
-            if !reduceMotion { do { try await Task.sleep(for: .milliseconds(220)) } catch { return } }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { path = []; section = id }
-            openingModule = -1; hoveredModule = -1
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+            showingRail = false
+            path = []
+            section = id
         }
+    }
+    private func openChat(_ id: String) {
+        showingRail = false
+        path = [id]
     }
     var body: some View {
         GeometryReader { geometry in
-            ZStack(alignment: .top) {
-                NeuralField(selected: selected, transmitting: store.anySending, compact: expanded, moduleFrames: moduleFrames, hover: openingModule >= 0 ? openingModule : hoveredModule, tap: coreTap, select: selectModule)
-                    .frame(height: geometry.size.height)
-                    .mask(alignment: .top) { Rectangle().frame(height: expanded ? (composingMessage ? 0 : 138) : geometry.size.height) }
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: expanded)
+            ZStack(alignment: .leading) {
                 VStack(spacing: 0) {
-                    if expanded && !composingMessage {
-                        VStack(spacing: 0) {
-                            HStack {
-                                Button { openingTask?.cancel(); openingModule = -1; coreTap = nil; withAnimation { path = []; section = 0 } } label: { Label("返回中枢", systemImage: "circle.hexagongrid.fill").font(MeloType.caption()).frame(minHeight: 44) }
-                                Spacer(minLength: 100)
-                            }.padding(.horizontal, 20).frame(height: 70)
-                            HStack(spacing: 0) {
-                                ForEach(NeuralModule.all) { module in
-                                    Button { selectModule(module.id) } label: {
-                                        VStack(spacing: 5) {
-                                            NeuralGlyphAnchor(module: module, size: 28)
-                                            Text(LocalizedStringKey(module.name)).font(MeloType.label(weight: selected == module.id ? .semibold : .regular))
-                                        }.foregroundStyle(module.color.opacity(selected == module.id ? 1 : 0.8))
-                                            .frame(maxWidth: .infinity).frame(height: 54).contentShape(Rectangle())
-                                    }.buttonStyle(NeuralPressStyle(id: module.id, hover: { hoveredModule = $0 }))
-                                        .accessibilityLabel(LocalizedStringKey(module.name)).accessibilityAddTraits(selected == module.id ? .isSelected : [])
-                                }
-                            }.padding(.horizontal, 10)
-                            Spacer(minLength: 0)
-                        }.frame(height: 138).overlay(alignment: .bottom) { Rectangle().fill(meloGold.opacity(0.16)).frame(height: 0.5) }
+                    if selected != 1 && !composingMessage {
+                        HStack(spacing: 10) {
+                            Button { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { showingRail = true } } label: {
+                                Image(systemName: "sidebar.left").frame(width: 44, height: 44)
+                            }.accessibilityLabel("工作空间")
+                            Text("melo").font(.system(.title2, design: .serif))
+                            Spacer()
+                            if section == 0 {
+                                Button { selectModule(3) } label: { LocalProfileBadge(size: 27).frame(width: 44, height: 44) }.accessibilityLabel("系统设置")
+                            } else {
+                                Button { selectModule(0) } label: { Image(systemName: "house").frame(width: 44, height: 44) }.accessibilityLabel("返回总览")
+                            }
+                        }.padding(.horizontal, 12)
                     }
                     Group {
-                        if let chatID = path.last { ChatView(chatID: chatID).id(chatID) }
+                        if let chatID = path.last { ChatView(chatID: chatID, navigate: selectModule).id(chatID) }
                         else { switch section {
-                        case 1: ConversationWorkspace()
-                        case 2: AgentsView { path.append($0) }
+                        case 1: ConversationWorkspace(navigate: selectModule)
+                        case 2: AgentsView { openChat($0) }
                         case 3: SettingsContent()
-                        case 4: ProjectsView(open: { path.append($0) })
+                        case 4: ProjectsView(open: openChat)
                         case 5: KnowledgeView()
-                        default: HomeView(open: { path.append($0) }, select: selectModule, hover: { hoveredModule = $0 })
-                            .contentShape(Rectangle())
-                            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("neuralHeader")).onEnded { coreTap = NeuralTap(point: $0.location) })
+                        default: HomeView(draft: $homeDraft, open: openChat)
                         } }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity).background(expanded ? meloBackground : .clear)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .allowsHitTesting(!showingRail)
+                .accessibilityHidden(showingRail)
                 .onPreferenceChange(ComposerActiveKey.self) { composingMessage = $0 }
                 .alert("Melo", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("知道了") { store.error = nil } } message: { Text(store.error ?? "") }
                 .alert(LocalizedStringKey(store.pendingDeviceAction?.title ?? "确认手机数据操作"), isPresented: Binding(get: { store.pendingDeviceAction != nil }, set: { if !$0 { store.resolveDeviceAction(false) } }), presenting: store.pendingDeviceAction) { _ in
@@ -113,33 +97,55 @@ struct ContentView: View {
                     if choices.count > 1 { Button(CapabilityCopy.option(request, choices[1])) { store.respondCapability(request.id, choices[1]) } }
                     Button(CapabilityCopy.option(request, "deny"), role: .cancel) { store.respondCapability(request.id, "deny") }
                 } message: { request in Text(verbatim: CapabilityCopy.message(request)) }
+                if showingRail {
+                    Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { showingRail = false }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("melo").font(.system(.title, design: .serif))
+                                Spacer()
+                                Button { showingRail = false } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("关闭")
+                            }
+                            Button { if let id = store.newChat() { openChat(id) } } label: {
+                                Label("新对话", systemImage: "square.and.pencil").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }.disabled(!store.storageReady)
+                            ReadingDestinations(selected: selected, navigate: selectModule)
+                            Divider()
+                            ForEach(store.chats.filter { !store.preferences.archivedChats.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.prefix(10)) { chat in
+                                Button { openChat(chat.id) } label: {
+                                    Text(verbatim: chat.title).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                }.foregroundStyle(MeloTheme.readingMuted)
+                            }
+                            InterfaceLanguageMenu()
+                        }.padding(.horizontal, 20)
+                    }.frame(width: min(350, geometry.size.width * 0.87)).background(MeloTheme.readingRail.ignoresSafeArea()).transition(.move(edge: .leading))
+                }
             }
-        }
-        .coordinateSpace(name: "neuralHeader").onPreferenceChange(ModuleFrameKey.self) { moduleFrames = $0 }.background(meloBackground.ignoresSafeArea()).tint(meloAccent)
-            .onDisappear { openingTask?.cancel() }
-            .onChange(of: path) { _, value in if !value.isEmpty { openingTask?.cancel(); openingModule = -1 } }
-            .onChange(of: scenePhase) { _, value in if value != .active { openingTask?.cancel(); openingModule = -1; hoveredModule = -1; coreTap = nil } }
+        }.background(meloBackground.ignoresSafeArea()).tint(meloAccent)
+    }
+}
+
+private struct ReadingDestinations: View {
+    let selected: Int
+    let navigate: (Int) -> Void
+    private let icons = ["house", "bubble.left", "person.2", "slider.horizontal.3", "folder", "book"]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { navigate(0) } label: { Label("返回总览", systemImage: icons[0]).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+            ForEach(NeuralModule.all) { module in
+                Button { navigate(module.id) } label: {
+                    Label(LocalizedStringKey(module.name), systemImage: icons[module.id])
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .foregroundStyle(selected == module.id ? meloAccent : MeloTheme.readingText)
+                }.accessibilityAddTraits(selected == module.id ? .isSelected : [])
+            }
+        }.font(.subheadline)
     }
 }
 
 private struct ComposerActiveKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
-struct ModuleFrameKey: PreferenceKey {
-    static var defaultValue: [Int: CGRect] = [:]
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue(), uniquingKeysWith: { _, new in new }) }
-}
-
-struct NeuralGlyphAnchor: View {
-    let module: NeuralModule
-    let size: CGFloat
-    var body: some View {
-        Color.clear.frame(width: size, height: size)
-            .background(GeometryReader { proxy in Color.clear.preference(key: ModuleFrameKey.self, value: [module.id: proxy.frame(in: .named("neuralHeader"))]) })
-            .accessibilityHidden(true)
-    }
 }
 
 struct PageHeading: View {
@@ -175,41 +181,48 @@ struct PageHeading: View {
 }
 struct HomeView: View {
     @EnvironmentObject var store: ChatStore
-    @EnvironmentObject var account: ChatGPTAccount
-    @AppStorage("modelAuthMode") private var authMode = "chatgpt"
-    @AppStorage("modelName") private var apiModel = ""
+    @Binding var draft: String
     let open: (String) -> Void
-    let select: (Int) -> Void
-    let hover: (Int) -> Void
+    private func submit() {
+        let text = draft
+        guard store.storageReady, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let id = store.newChat() else { return }
+        store.composerDrafts[id, default: ConversationDraft()].text = text
+        draft = ""
+        open(id)
+        store.send(text, chatID: id)
+        if store.isSending(id) { store.composerDrafts[id, default: ConversationDraft()].text = "" }
+    }
     var body: some View {
-        GeometryReader { geometry in
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
             ZStack {
-                ForEach(NeuralModule.all) { module in
-                    Button { select(module.id) } label: {
-                        VStack(spacing: 7) {
-                            NeuralGlyphAnchor(module: module, size: 60)
-                            Text(LocalizedStringKey(module.name)).font(MeloType.row(weight: .medium)).foregroundStyle(module.color)
-                            if geometry.size.height >= 600 { Text(module.english).font(MeloType.micro()).tracking(1).foregroundStyle(module.color.opacity(0.66)) }
-                        }.frame(width: 94).contentShape(Rectangle())
-                    }.buttonStyle(NeuralPressStyle(id: module.id, hover: hover)).accessibilityLabel(LocalizedStringKey(module.name))
-                        .position(x: geometry.size.width * module.x, y: geometry.size.height < 600 ? min(max(128, geometry.size.height * module.y), geometry.size.height - 165) : geometry.size.height * module.y)
-                }
-                VStack {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 6) { HStack(spacing: 8) { Image(systemName: "asterisk").font(MeloType.symbol(weight: .ultraLight)).foregroundStyle(meloGold); Text("melo").font(MeloType.brand(weight: .light, design: .serif)) }; Text("NEURAL WORKSPACE").font(MeloType.eyebrow()).tracking(2.4).foregroundStyle(meloGold) }
-                        Spacer()
-                        Button { select(3) } label: { LocalProfileBadge(size: 26); Circle().fill((authMode == "api" ? !apiModel.isEmpty : account.signedIn) ? meloGold : Color.secondary).frame(width: 5, height: 5); Text(LocalizedStringKey(authMode == "api" ? (apiModel.isEmpty ? "选择模型" : "API 模型") : account.signedIn ? "ChatGPT" : "连接账号")).font(.caption2).foregroundStyle(.secondary) }
-                    }.padding(.horizontal, 26).padding(.top, 14)
-                    Spacer()
-                    VStack(spacing: 13) {
-                        if geometry.size.height >= 600 { Text("选择一个节点，展开思考。").font(.caption).foregroundStyle(MeloTheme.phoneHint) }
-                        Button { if let id = store.newChat() { open(id) } } label: {
-                            HStack { Text("从一个想法开始…").font(.subheadline).foregroundStyle(.secondary); Spacer(); Image(systemName: "arrow.up.right").font(.callout).foregroundStyle(meloAccent) }.padding(19).background(meloBackground.opacity(0.42), in: RoundedRectangle(cornerRadius: 20)).overlay(RoundedRectangle(cornerRadius: 20).stroke(meloGold.opacity(0.3), lineWidth: 0.6))
-                        }.disabled(!store.storageReady)
-                        HStack { InterfaceLanguageMenu(); Spacer(); VStack(alignment: .trailing, spacing: 4) { Text("\(store.chats.count) 段对话 · \(AgentProfile.userFacing(store.preferences.agents).count) 个Agent"); Text("本机工作空间") }.font(MeloType.meta()).foregroundStyle(meloGold.opacity(0.7)) }
-                    }.padding(.horizontal, 26).padding(.bottom, 22)
-                }
-            }
+                Canvas { ctx, size in
+                    let colors = [meloAccent, MeloTheme.readingPurple, MeloTheme.readingOrange]
+                    var seed: UInt64 = 721
+                    func sample() -> Double {
+                        seed = 1664525 &* seed &+ 1013904223
+                        return Double(seed & 0xffff) / 65536
+                    }
+                    for i in 0..<1700 {
+                        let u = sample(), v = i % 5 == 0 ? sample() : 0.71 - 0.43 * u + (sample() + sample() - 1) * 0.36
+                        let r = i % 37 == 0 ? 1.65 : 0.68
+                        let point = CGRect(x: u * size.width, y: v * size.height, width: r, height: r)
+                        ctx.fill(Path(ellipseIn: point), with: .color(colors[i % 3].opacity(0.12 + sample() * 0.54)))
+                    }
+                }.accessibilityHidden(true).allowsHitTesting(false)
+                ConversationPortrait(composing: false, pose: .idle, tier: .medium, hero: true)
+            }.frame(maxHeight: 288)
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("从一个想法开始…", text: $draft, axis: .vertical)
+                    .font(.body).lineLimit(2...3).padding(.vertical, 6)
+                Button(action: submit) {
+                    Image(systemName: "arrow.up").font(.headline).frame(width: 44, height: 44).foregroundStyle(.black).background(meloAccent, in: RoundedRectangle(cornerRadius: 12))
+                }.disabled(!store.storageReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("发送消息")
+            }.padding(12).background(MeloTheme.readingPanel, in: RoundedRectangle(cornerRadius: 17))
+             .overlay(RoundedRectangle(cornerRadius: 17).stroke(MeloTheme.readingMuted.opacity(0.18)))
+             .padding(.horizontal, 18).padding(.bottom, 12)
+            Spacer(minLength: 0)
         }
     }
 }
@@ -256,12 +269,13 @@ struct AgentsView: View {
 }
 
 struct ConversationWorkspace: View {
+    let navigate: (Int) -> Void
     @EnvironmentObject var store: ChatStore
     @State private var selected: String?
     var body: some View {
         Group {
-            if let selected { ChatView(chatID: selected).id(selected) }
-            else { HistoryView { selected = $0 } }
+            if let selected { ChatView(chatID: selected, navigate: navigate).id(selected) }
+            else { VStack { Menu { ReadingDestinations(selected: 1, navigate: navigate) } label: { Label("工作空间", systemImage: "sidebar.left").frame(minHeight: 44) }; HistoryView { selected = $0 } } }
 
         }.onAppear { if selected == nil { selected = store.chats.first { $0.id == store.selectedConversationID }?.id ?? store.chats.filter { !store.preferences.archivedChats.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.first?.id } }
     }
@@ -278,6 +292,7 @@ struct ChatView: View {
     @StateObject private var voiceCall = DirectVoiceController()
     @State private var showVoiceSettings = false
     @State var chatID: String
+    let navigate: (Int) -> Void
     @State private var followReplyDraft = true
     @State private var readingExecution: String?
     @State private var historyVisible = ChatView.previewHistory
@@ -609,6 +624,12 @@ struct ChatView: View {
                         Color.black.opacity(0.25).ignoresSafeArea().onTapGesture { withAnimation { historyVisible = false } }
                         VStack(spacing: 0) {
                             HStack { Text("melo").font(.title3.weight(.medium)); Spacer(); Button { withAnimation { historyVisible = false } } label: { Label("回到对话", systemImage: "xmark").font(.caption).frame(minHeight: 44) }.accessibilityLabel("关闭历史对话") }.padding(.horizontal, 24).padding(.top, 14)
+                            if geometry.size.height > 620 {
+                                ReadingDestinations(selected: 1) { id in historyVisible = false; navigate(id) }.padding(.horizontal, 24)
+                            } else {
+                                Menu { ReadingDestinations(selected: 1) { id in historyVisible = false; navigate(id) } } label: { Label("工作空间", systemImage: "sidebar.left").frame(minHeight: 44) }
+                            }
+                            Divider()
                             HistoryView(selectedID: chatID) { id in chatID = id; withAnimation { historyVisible = false } }
                         }.frame(width: min(geometry.size.width * 0.9, 390)).frame(maxHeight: .infinity).background { SmokeSheetSurface() }.overlay(alignment: .trailing) { Rectangle().fill(meloGold.opacity(0.25)).frame(width: 0.5) }.transition(.move(edge: .leading))
                     }

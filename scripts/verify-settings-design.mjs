@@ -71,6 +71,11 @@ try {
  browser=await launchTestChrome(chromium);const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
 
  const out={};
+ async function expandNavigation(id){
+   const toggle=page.locator(`.reading-sidebar [data-group="${id}"]`);
+   if(await toggle.getAttribute('aria-expanded')!=='true') await toggle.click();
+   assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+ }
  async function go(settings){await post('/api/settings',settings);await page.reload();await page.locator('#app').waitFor();await page.waitForTimeout(900);}
  await page.goto(base);await page.locator('.local-settings').waitFor();
  await page.locator('[data-action=settings-edit]').click();await page.locator('[name=localName]').fill('未保存昵称');let dialogs=0;page.on('dialog',async d=>{dialogs++;await d.dismiss();});await page.reload({timeout:2000}).catch(e=>{if(dialogs!==1)throw e;});await page.locator('[name=localName]').waitFor();out.reloadDraft={dialogs,value:await page.locator('[name=localName]').inputValue()};
@@ -80,8 +85,9 @@ try {
  await form.locator('.agent-capabilities > summary').click();
  const toolsInput=form.locator('[name=cap_readFiles]');out.roleDraft={before:await toolsInput.isChecked()};
  await form.locator('[name=description]').fill('未保存的描述');await toolsInput.setChecked(!out.roleDraft.before);out.roleDraft.edited=await toolsInput.isChecked();
- await page.locator('.neural-branches [data-action=select-agent-profile][data-agent-id=main]').click();await page.waitForTimeout(500);
- await page.locator(`.neural-branches [data-action=select-agent-profile][data-agent-id="${custom}"]`).click();await page.waitForTimeout(500);
+ await expandNavigation('agents');
+ await page.locator('.reading-sidebar [data-action=select-agent-profile][data-agent-id=main]').click();await page.waitForTimeout(500);
+ await page.locator(`.reading-sidebar [data-action=select-agent-profile][data-agent-id="${custom}"]`).click();await page.waitForTimeout(500);
  out.roleDraft.returned=await toolsInput.isChecked();out.roleDraft.description=await form.locator('[name=description]').inputValue();out.roleDraft.status=await form.locator('.settings-edit-toolbar').getAttribute('data-edit-status');
  assert.equal(out.roleDraft.returned,out.roleDraft.edited);assert.equal(out.roleDraft.description,'未保存的描述');
  await form.locator('[data-action=form-settings-save]').click();await form.locator('[data-edit-status=saved]').waitFor();assert.equal((await bootstrap()).customize.agents.find(a=>a.id===custom).capabilities.readFiles,out.roleDraft.edited);
@@ -117,10 +123,12 @@ try {
  assert.equal(out.connection.afterSavedPrompt,out.connection.before);
  // Change the same provider in another settings surface, then use the cached form.
  await post('/api/settings/model',{model:'fixture-updated'});
- await page.locator('[data-action=open-view][data-view=settings]').first().click().catch(()=>{});
+ await expandNavigation('system');
+ await page.locator('.reading-sidebar [data-action=open-view][data-view=settings]').click();
+ await page.locator('.local-settings').waitFor();
  // A navigation bootstrap refresh must be reflected when returning to model management.
- await page.locator('.neural-cluster[data-group=system]').click();await page.waitForTimeout(900);
- const modelEntry=page.locator('.neural-branches [data-action=open-view][data-view=model]');await modelEntry.click();await page.waitForTimeout(900);
+ await expandNavigation('system');
+ const modelEntry=page.locator('.reading-sidebar [data-action=open-view][data-view=model]');await modelEntry.click();await page.waitForTimeout(900);
  out.connection.apiModel=(await bootstrap()).settings.config.llmConnections.profiles.find(p=>p.id==='local').model;out.connection.displayedModel=await llm.locator('[name=model]').inputValue();assert.equal(out.connection.displayedModel,out.connection.apiModel);
  await llm.locator('[data-action=llm-edit]').click();await llm.locator('[name=model]').fill('fixture-third');await llm.locator('[data-action=llm-save]').click();await page.waitForTimeout(500);out.connection.saveStatus=await llm.locator('.settings-edit-toolbar').getAttribute('data-edit-status');out.connection.message=await llm.locator('.settings-edit-toolbar').innerText();
  assert.equal(out.connection.saveStatus,'saved');
@@ -230,13 +238,13 @@ try {
  await go({activeView:'settings'});
  await page.locator('.local-settings header [data-view=model]').click();
  const editor=page.locator('[data-llm-connections]');
- await editor.locator('[data-action=llm-method]').selectOption('codex');
+ await editor.locator('[data-rail-method=codex]').click();
  assert.equal(await editor.locator('[name=apiKey],[name=baseUrl]').count(),0);
  await editor.locator('.llm-auth-card').waitFor();
  await page.screenshot({path:join(dir,'connection-login.png')});
  const keyIDs=[];
  for (let n=1;n<=5;n++) {
-   if(n===1) await editor.locator('[data-action=llm-method]').selectOption('api-key');
+   if(n===1) await editor.locator('[data-rail-method=api-key]').click();
    else await editor.locator('[data-action=llm-new]').click();
    await editor.locator('[data-action=llm-new-provider]').selectOption('custom');
    await editor.locator('[name=name]').fill('Account '+n);
@@ -267,7 +275,7 @@ try {
    await editor.locator('[data-action=llm-activate][aria-pressed=true]').waitFor();
    assert.equal((await bootstrap()).settings.config.llmConnections.activeId,id);
  }
- await editor.locator('[data-action=llm-method]').scrollIntoViewIfNeeded();
+ await editor.locator('[data-rail-method=api-key][aria-pressed=true]').scrollIntoViewIfNeeded();
  await page.screenshot({path:join(dir,'five-key-connections.png')});
  await page.setViewportSize({width:390,height:844});
  await editor.locator('[data-action=llm-method]').scrollIntoViewIfNeeded();

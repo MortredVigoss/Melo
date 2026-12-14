@@ -304,8 +304,8 @@ function renderThreadArtifactStrip(artifacts) {
   `;
 }
 
-function renderRegularChatPage() {
-  const chat = activeChat();
+function renderRegularChatPage({overview=false}={}) {
+  const chat = overview ? null : activeChat();
   const project = getBootstrap().projects.find(p=>p.id===chat?.projectId);
 
   const stars = ui`<i class="star-ice"></i><i class="star-fire"></i><i class="star-storm"></i>`;
@@ -332,7 +332,7 @@ function renderRegularChatPage() {
     ${tier === 'low' ? '' : ui`<span class="star-orbit">${stars}</span>`}
   </div>`;
   if (!chat) {
-    return ui`<section class="page is-chat neural-chat-home">${portrait}<div class="neural-chat-intro"><div class="neural-overview-kicker">A NEW CONNECTION</div><h1 class="page-title">此刻，你在想什么？</h1><p>与 Melo 一起，把想法延伸下去。</p></div>${renderComposerCard()}</section>`;
+    return ui`<section class="page is-chat neural-chat-home"><div class="reading-sky" aria-hidden="true" data-execution-owned="true"></div>${portrait}<div class="neural-home-composer">${renderComposerCard()}</div></section>`;
   }
 
   return ui`

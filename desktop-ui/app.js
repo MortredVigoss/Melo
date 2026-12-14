@@ -34,8 +34,8 @@ import { DEFAULT_MODELS_BY_AUTH_MODE } from '/shared/modelCatalog.js';
 import { modelLabel, modelPanelPosition, conversationAgents, conversationAgent, connectionModelOptions, renderDefaultModelSettings } from './modelPresentation.js';
 import { updateNeuralWorkspace, syncNeuralComposer, preserveNeuralRegion } from './neuralDom.js';
 import { resolveWorkspaceStage } from './neuralLayout.js';
-import { captureNeuralLayout, animateNeuralLayout } from './neuralMotion.js';
-import { neuralGroups, groupForSettings, renderNeuralNavigation, renderNeuralOverview, syncNeuralScene } from './neuralShell.js';
+import { renderReadingSidebar, sidebarToggle, syncReadingShell } from './readingShell.js';
+import { neuralGroups, groupForSettings } from './neuralShell.js';
 import {
   renderInlineSegmentWithCites,
   installCitationDrawer,
@@ -4806,27 +4806,22 @@ function render({ background = false, changedSections = null } = {}) {
     uiState.bootstrap?.settings?.activeView === 'chat' && !!_chat && !uiState.neuralOverview;
   applyLocalAppearance(uiState.bootstrap, uiState);
   const neuralGroup = uiState.neuralGroup || groupForSettings(uiState.bootstrap.settings);
-  const neuralBefore = captureNeuralLayout();
   const neuralStage = resolveWorkspaceStage(uiState.neuralOverview, uiState.neuralExpanded);
   if (uiState.commandPalette.open || uiState.pendingToolPermissions.length) { uiState.modelPickerOpen = false; chatFeature.closeAgentSelector(); }
   const currentPage = app.querySelector('main.content-scroll');
   const keepPage = background && changedSections && !uiState.neuralOverview && !chatFeature.isSending() &&
     !pageAffected(uiState.bootstrap.settings.activeView, changedSections) && currentPage;
   const pageHtml = keepPage ? preserveNeuralRegion(currentPage) :
-    ui`<main class="content-scroll" data-neural-key="page-${uiState.neuralOverview ? 'overview' : escapeHtml(uiState.bootstrap.settings.activeView + ':' + (uiState.bootstrap.settings.selectedCustomizeSection || ''))}">${uiState.neuralOverview ? renderNeuralOverview(uiState.bootstrap, neuralGroup, { composer: chatFeature.renderComposer() }) : renderPage()}</main>`;
+    ui`<main class="content-scroll" data-neural-key="page-${uiState.neuralOverview ? 'overview' : escapeHtml(uiState.bootstrap.settings.activeView + ':' + (uiState.bootstrap.settings.selectedCustomizeSection || ''))}">${uiState.neuralOverview ? chatFeature.renderPage({overview:true}) : renderPage()}</main>`;
   updateNeuralWorkspace(app, ui`
-    <div data-neural-key="workspace" class="shell neural-shell ${uiState.neuralOverview ? 'is-overview' : 'is-working'}" data-neural-stage="${neuralStage}" data-neural-busy="${chatFeature.isSending()}" data-neural-permission="${!!uiState.pendingToolPermissions?.length}" data-neural-group="${neuralGroup}">
-      <div class="neural-cosmos" aria-hidden="true"></div>
-      <div class="neural-core-anchor" aria-hidden="true"></div>
-      ${renderNeuralNavigation(uiState.bootstrap, neuralGroup, { overview: uiState.neuralOverview, still: uiState.neuralStill })}
-      <div class="neural-activity" role="status" aria-live="polite">${chatFeature.isSending() ? escapeHtml(chatFeature.thinkingLabel()) : t("本地工作空间")}</div>
-      <div class="neural-preview" role="status" aria-live="polite" hidden></div>
+    <div data-neural-key="workspace" class="shell neural-shell reading-shell ${uiState.neuralOverview ? 'is-overview' : 'is-working'}" data-neural-stage="${neuralStage}" data-neural-busy="${chatFeature.isSending()}" data-neural-permission="${!!uiState.pendingToolPermissions?.length}" data-neural-group="${neuralGroup}">
+      ${renderReadingSidebar(uiState.bootstrap, neuralGroup, { overview: uiState.neuralOverview, expanded: uiState.neuralExpanded, still: uiState.neuralStill })}
       <div data-neural-key="dashboard" class="workspace neural-dashboard">
         ${renderSyncConflicts(uiState.bootstrap.syncConflicts,escapeHtml)}
         ${renderSyncConflicts(uiState.bootstrap.agentSettingsConflicts,escapeHtml,true)}
         ${renderSyncConflicts(uiState.bootstrap.projectMemoryConflicts,escapeHtml,'project-memory')}
         ${uiState.bootstrap.agentPersonaRecoveries?.length ? ui`<details><summary>本机人设恢复副本</summary><p>冲突选择前保留的全文；可复制到 Agent 编辑器后明确保存。</p>${uiState.bootstrap.agentPersonaRecoveries.map(row=>`<details><summary>${escapeHtml(row.key)} · ${escapeHtml(row.createdAt)}</summary><pre tabindex="0">${escapeHtml(JSON.stringify(row.agents,null,2))}</pre></details>`).join('')}</details>` : ''}
-        <div class="neural-dashboard-label"><span>${uiState.neuralOverview ? 'CONSTELLATION / OVERVIEW' : 'WORKSPACE / '+neuralGroup.toUpperCase()}</span><button data-action="neural-back">${icon.backToBranch}${neuralStage==='detail'?t("返回分支"):t("返回总览")}</button></div>
+        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span><button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
         <div class="content-shell${_isChatView ? ' is-chat-view' : ''}">
           ${pageHtml}
           <div class="content-scrollbar" aria-hidden="true">
@@ -4857,8 +4852,7 @@ function render({ background = false, changedSections = null } = {}) {
   applyButtonStyles(app);
   decorateActionForms(app);
   syncNeuralComposer(app, chatFeature.composerText());
-  animateNeuralLayout(neuralBefore, uiState.neuralStill);
-  syncNeuralScene(uiState.neuralStill);
+  syncReadingShell(app, uiState.neuralStill);
   syncExecutionPanel({ chat: activeChat(), still: uiState.neuralStill, onImageRetry: chatFeature.retryMissingImages, onSelectionChanged: bgRender,
     leadName: agentProfileById(activeChat()?.agentId || 'main')?.name || '' });
   syncModelPickerPosition();
@@ -5313,9 +5307,8 @@ document.addEventListener('click', async event => {
       }
       case 'neural-group':
         if (!neuralGroups.some(group => group.id === trigger.dataset.group)) break;
+        uiState.neuralExpanded = trigger.getAttribute('aria-expanded') !== 'true';
         uiState.neuralGroup = trigger.dataset.group;
-        uiState.neuralExpanded = true;
-        uiState.neuralOverview = true;
         render();
         break;
       case 'neural-back':

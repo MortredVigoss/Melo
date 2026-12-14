@@ -167,6 +167,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-14 — Melo UI · 阅读工作区和任务视图
+
+独立分支 codex/melo-task-ui-1214，起点 511f774f。WIP。Mac 与 iPhone 的全局导航归侧栏，首页保留人物，对话按需审阅文件，任务图只画本轮已执行模块。文件和检索用暗金，分析和工具用深紫，成果用橙色。详见[链路与证据](docs/ui-task-view-20261214.md)。任务人物直接透明合成，三颗星辰分层绘制。网络和对话入口改用三色细线与移动点，去除底块及雾状光晕。范围回归 run-ME7Nbd 全过，JS 2728 项、Swift 43 组及设置浏览器验收。iOS 模拟器编译、实际点开任务空间并返回的 XCTest 与离线示例回放通过。未合入主线、未推送、未覆盖用户设备。
+
 ### 2026-12-14 — Mellow架构审计新 · 第六轮架构预审与根因复核
 
 承接 511f774f，本次本地修复见本条所在提交。sharedAgentCore、evidence 以逐项成功记录核对禁令、方向和最终状态。requestPolicy 阻断禁止预取，imageLanguage、turnToolPolicy、openai 和 controller 区分识图、生图与重发计费风险。iPhone AgentLoop、ChatStore、ImageNetwork、ChatGPTAccount 在派发前复查权限。定向 459 项、快速档 run-GgYsI3、集成 run-vZdKSv、未签名模拟器编译和两宽度浏览器复测通过。原始证据在 .tmp/mellow-pp-511f774f-20261214/ 与 .tmp/mellow-follow-511f774f-20261214/。未重跑预审、推送或安装，未验真机和真实计费。

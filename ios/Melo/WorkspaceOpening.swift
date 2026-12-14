@@ -29,6 +29,7 @@ struct ConversationPortrait: View {
     let composing: Bool
     let pose: ConversationPose
     let tier: ReasoningAppearance
+    var hero = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -37,12 +38,12 @@ struct ConversationPortrait: View {
     var body: some View {
         GeometryReader { space in
             if space.size.height > 90 {
-                let width = min(space.size.height * 0.90 * 204 / 129, space.size.width * 0.92, 370)
-                PortraitLayers(moving: scenePhase == .active && !reduceMotion && !workspaceReduceMotion, pose: pose, tier: tier)
+                let width = min(space.size.height * 0.90 * 204 / 129, space.size.width * (hero ? 1 : 0.92), hero ? 540 : 370)
+                PortraitLayers(hero: hero, moving: scenePhase == .active && !reduceMotion && !workspaceReduceMotion, pose: pose, tier: tier)
                     .frame(width: width, height: width * 129 / 204)
                     .opacity(reduceTransparency ? 0.5 : composing ? 0.87 : 1)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(.trailing, 5)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hero ? .bottom : .bottomTrailing)
+                    .padding(.trailing, hero ? 0 : 5)
             }
         }
         .accessibilityHidden(true).allowsHitTesting(false)
@@ -50,11 +51,12 @@ struct ConversationPortrait: View {
 }
 
 private struct PortraitLayers: UIViewRepresentable {
+    let hero: Bool
     let moving: Bool
     let pose: ConversationPose
     let tier: ReasoningAppearance
     func makeUIView(context: Context) -> PortraitView { PortraitView() }
-    func updateUIView(_ view: PortraitView, context: Context) { view.setPresentation(moving: moving, pose: pose, tier: tier) }
+    func updateUIView(_ view: PortraitView, context: Context) { view.setPresentation(moving: moving, pose: pose, tier: tier, hero: hero) }
     static func dismantleUIView(_ view: PortraitView, coordinator: ()) { view.setPresentation(moving: false, pose: .idle, tier: .medium) }
 }
 
@@ -115,7 +117,14 @@ private final class PortraitView: UIView {
         stars.update(size: bounds.size, moving: wantsMotion && window != nil)
     }
     override func didMoveToWindow() { super.didMoveToWindow(); syncMotion() }
-    func setPresentation(moving: Bool, pose: ConversationPose, tier newTier: ReasoningAppearance) {
+    func setPresentation(moving: Bool, pose: ConversationPose, tier newTier: ReasoningAppearance, hero: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        left.opacity = hero ? 1 : 0.51
+        right.opacity = hero ? 1 : 0.51
+        bodyLayer.opacity = hero ? 1 : 0.46
+        tierPoster.opacity = hero ? 1 : 0.49
+        CATransaction.commit()
         if tier != newTier || requestedPose != pose {
             let hasPlate = newTier != .medium || pose != .idle
             let name = "pose-" + newTier.rawValue + "-" + pose.rawValue
@@ -219,7 +228,8 @@ private final class ShoulderStars {
         clearance.contents = Self.clearanceTexture
         rear.mask = clearance
         for group in [rear, front] {
-            for palette in MeloTheme.openingStarPalettes {
+            for color in [MeloTheme.readingGold, MeloTheme.readingOrange, MeloTheme.readingPurple] {
+                let palette = [MeloTheme.readingText, color, color.opacity(0.82), color]
                 let sprite = CALayer()
                 let dust = CAGradientLayer()
                 dust.type = .radial

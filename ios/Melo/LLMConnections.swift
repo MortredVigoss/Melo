@@ -113,11 +113,11 @@ private struct ConnectionMethodPicker: UIViewRepresentable {
         control.accessibilityLabel = InterfaceCopy.localized("连接方式", language: locale.identifier)
         control.isEnabled = enabled
         control.selectedSegmentIndex = selection == "chatgpt" ? 0 : 1
-        control.backgroundColor = UIColor(MeloTheme.inset)
-        control.selectedSegmentTintColor = UIColor(MeloTheme.smokeSelection)
+        control.backgroundColor = UIColor(MeloTheme.readingPanel)
+        control.selectedSegmentTintColor = UIColor(MeloTheme.readingGold.opacity(0.18))
         let preferred = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: control.traitCollection)
         control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.muted), .font: preferred], for: .normal)
-        control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.text), .font: preferred], for: .selected)
+        control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.readingGold), .font: preferred], for: .selected)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context: Context) -> CGSize? {

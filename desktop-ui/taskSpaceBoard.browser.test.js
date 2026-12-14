@@ -132,11 +132,41 @@ test('war room shows only recorded facts, traces every number, opens on click, k
     const framed = async () => {
       await page.waitForFunction(() => document.querySelector('.war-portrait.drawn img')?.naturalWidth > 0);
       const card = await art.boundingBox(), steps = await room.locator('.war-actions').boundingBox();
-      assert.ok(card.width >= 100 && card.height > card.width && card.x + card.width <= steps.x + 1);
-      assert.equal(await art.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(0, 0, 0)');
+      assert.ok(card.width >= 100 && card.height >= 65 && card.width > card.height && card.x + card.width <= steps.x + 1);
+      assert.equal(await art.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+      assert.equal(await art.locator('canvas').evaluate(canvas=>{
+        const ctx=canvas.getContext('2d');
+        const {data}=ctx.getImageData(0,0,canvas.width,canvas.height);
+        let clear=0,opaque=0;
+        for(let i=3;i<data.length;i+=4) {
+          if(!data[i])clear++;
+          if(data[i]>=246)opaque++;
+        }
+        return data[3]===0 && clear>canvas.width*canvas.height*.3 && opaque>canvas.width*canvas.height*.06;
+      }),true,'most of the margin around Melo remains optically clear');
       assert.equal(await page.evaluate(() => document.querySelector('.war-content').scrollWidth > innerWidth), false);
     };
     await open('board-chat'); await framed();
+    const map = room.locator('.task-map');
+    await room.locator('.task-map[data-ready="true"]').waitFor();
+    const shown = () => map.locator('[data-module]').evaluateAll(list => list.map(b=>b.dataset.module));
+    assert.deepEqual(await shown(), ['compute','search']);
+    await map.locator('[data-zoom="0.1"]').click();
+    assert.equal(await map.locator('[data-map-reset]').textContent(),'110%');
+    await map.locator('[data-map-reset]').click();
+    const seek = ms=>map.locator('input').evaluate((el,n)=>{el.value=n;el.dispatchEvent(new Event('input'));},ms);
+    await seek(3500);
+    assert.deepEqual(await shown(), ['compute']);
+    await seek(4500);
+    assert.equal(await map.locator('[data-module=search]').getAttribute('data-active'),'true');
+    await map.locator('[data-module=search]').click();
+    assert.equal(await count(),1);
+    await back();
+    await map.locator('[data-map-play]').click();
+    await page.waitForFunction(()=>Number(document.querySelector('.task-map input').value)>4570);
+    await seek(999999);
+    assert.deepEqual(await shown(),['compute','search']);
+    await room.locator('.war-content').evaluate(el=>el.scrollTop=0);
     await band.locator('[data-cell="gate"] .war-gate').waitFor();
     // Rail: only phases that happened, delivery last.
     assert.deepEqual(await room.locator('.war-rail li').evaluateAll(rows => rows.map(row => row.dataset.phase)), ['contract', 'evaluate', 'dispatch', 'review', 'deliver']);

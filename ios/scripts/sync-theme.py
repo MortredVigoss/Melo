@@ -80,6 +80,8 @@ identities = json.loads(subprocess.check_output(['node', '--input-type=module', 
 lines.append('    static let neuralColors: [Color] = [' + ', '.join(color(item['light']) for item in identities) + ']')
 lines.append('    static let success = '+color(resolve_token(palette['--state-ok'])))
 lines.append('    static let openingBackground = ' + color(palette['--opening-background']))
+for name in ('base', 'rail', 'panel', 'gold', 'purple', 'orange', 'text', 'muted'):
+    lines.append(f'    static let reading{name.title()} = {color(palette["--reading-"+name])}')
 lines.append('    static let openingStarPalettes: [[Color]] = [')
 for star in ('ice', 'fire', 'storm'):
     stops = [color(palette[f'--opening-{star}-{stop}']) for stop in range(1, 5)]

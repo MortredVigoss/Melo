@@ -264,16 +264,18 @@ struct AtomicButton: View {
                 Canvas { context, size in
                     let center = CGPoint(x: size.width / 2, y: size.height / 2)
                     let t = reduceMotion ? 0 : time.date.timeIntervalSinceReferenceDate
-                    let colors = [meloAccent, Color.cyan.opacity(0.8), Color.purple.opacity(0.8)]
+                    let colors = [MeloTheme.readingGold, MeloTheme.readingPurple, MeloTheme.readingOrange]
                     for i in 0..<3 {
                         let angle = Double(-26 + i * 65) * .pi / 180
                         func point(_ a: Double) -> CGPoint { let x = cos(a) * 17, y = sin(a) * 7; return CGPoint(x: center.x + x*cos(angle)-y*sin(angle), y: center.y + x*sin(angle)+y*cos(angle)) }
                         var path = Path(); path.move(to: point(0)); for step in 1...70 { path.addLine(to: point(Double(step) / 70 * .pi * 2)) }
-                        context.stroke(path, with: .color(colors[i].opacity(0.5)), lineWidth: 0.6)
+                        context.stroke(path, with: .color(colors[i].opacity(0.75)), lineWidth: 0.75)
                         let electron = point(t * .pi * 2 / (busy ? 1.7 : [3.4,4.4,5.1][i]) + Double(i))
-                        context.drawLayer { layer in layer.addFilter(.shadow(color: colors[i], radius: 3)); layer.fill(Path(ellipseIn: CGRect(x: electron.x-1.6,y: electron.y-1.6,width:3.2,height:3.2)),with:.color(colors[i])) }
+                        let dot = CGRect(x: electron.x - 1.8, y: electron.y - 1.8, width: 3.6, height: 3.6)
+                        context.fill(Path(ellipseIn: dot), with: .color(colors[i]))
                     }
-                    context.drawLayer { layer in layer.addFilter(.shadow(color: meloAccent, radius: 6)); layer.fill(Path(ellipseIn: CGRect(x:center.x-4,y:center.y-4,width:8,height:8)),with:.color(meloAccent)) }
+                    let core = CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)
+                    context.fill(Path(ellipseIn: core), with: .color(MeloTheme.readingGold))
                 }.frame(width: 44, height: 44)
             }
         }.background(meloGold.opacity(0.07), in: RoundedRectangle(cornerRadius: 14)).accessibilityLabel("打开任务空间")

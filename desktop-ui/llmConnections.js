@@ -114,11 +114,13 @@ export function renderLlmConnections(config) {
   const creating = state.returnTo !== null;
   const active = data.activeId || (data.profiles.some(p => p.id === 'existing') ? 'existing' : '');
   const locked = state.busy || editSession.editing ? 'disabled' : '';
+  const methods = [['codex','ChatGPT 账号登录'],['api-key','API Key'],['local','本地模型']].filter(([mode])=>data.providers.some(p=>p.authMode===mode));
   return ui`<section class="surface-card llm-connections" data-llm-connections>
     <div class="header-row"><h2 class="pane-title">连接模型服务</h2></div>
     <div class="llm-connection-navigation">
+      <div class="method-tabs" role="group" aria-label="连接方式">${methods.map(([mode,label])=>`<button type="button" data-rail-method="${mode}" aria-pressed="${provider.authMode===mode}" ${disabled}>${escapeHtml(t(label))}</button>`).join('')}</div>
       <label class="label">连接方式<select class="config-select llm-method-select" data-action="llm-method" aria-label="连接方式" ${disabled}>
-        ${[['codex','ChatGPT 账号登录'],['api-key','API Key'],['local','本地模型']].filter(([mode])=>data.providers.some(p=>p.authMode===mode)).map(([mode,label])=>`<option value="${mode}" ${provider.authMode===mode?'selected':''}>${escapeHtml(t(label))}</option>`).join('')}
+        ${methods.map(([mode,label])=>`<option value="${mode}" ${provider.authMode===mode?'selected':''}>${escapeHtml(t(label))}</option>`).join('')}
       </select></label>
       ${provider.authMode === 'api-key' ? ui`<button type="button" class="small-button" data-action="llm-new" ${locked}>添加 API Key 连接</button>` : ''}
     </div>

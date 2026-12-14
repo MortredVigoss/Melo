@@ -122,16 +122,30 @@ private struct RunFileRow: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).id(anchor).accessibilityIdentifier("chat.execution.file")
                 .accessibilityValue(open ? Text("收起") : Text("展开"))
-            if open {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let patch { ReplyPatchView(patch: patch) }
-                    if let receipt {
-                        Text(verbatim: receipt.output.isEmpty ? receipt.path : receipt.output)
-                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                            .accessibilityIdentifier("chat.execution.receipt")
-                    }
-                }.onAppear { reader?.scrollTo(anchor, anchor: UnitPoint(x: 0.5, y: 0.25)) }
+            if open && patch == nil {
+                receiptText.onAppear { reader?.scrollTo(anchor, anchor: UnitPoint(x: 0.5, y: 0.25)) }
             }
+        }.sheet(isPresented: Binding(get: { open && patch != nil }, set: { open = $0 })) {
+            if let patch {
+                NavigationStack {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ReplyPatchView(patch: patch)
+                            receiptText
+                        }.padding(16)
+                    }.background(meloBackground).navigationTitle(Text(verbatim: path.isEmpty ? title : path))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { open = false } } }
+                }.tint(meloAccent).presentationDetents([.large])
+            }
+        }
+    }
+
+    @ViewBuilder private var receiptText: some View {
+        if let receipt {
+            Text(verbatim: receipt.output.isEmpty ? receipt.path : receipt.output)
+                .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                .accessibilityIdentifier("chat.execution.receipt")
         }
     }
 }

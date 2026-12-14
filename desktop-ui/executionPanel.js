@@ -212,7 +212,9 @@ document.addEventListener('toggle', event => {
   if (!record.open) {
     // Reopening the first level must not reveal code from an earlier visit.
     for (const file of record.querySelectorAll('.file-record[open]')) file.open = false;
-    record.querySelector(':scope > .change-host')?.replaceChildren();
+    const host = record.querySelector(':scope > .change-host');
+    if (host?.hasAttribute('popover')) host.hidePopover?.();
+    host?.replaceChildren();
     return;
   }
   // On explicit expansion only. Keep the top of tall panels reachable in
@@ -232,11 +234,31 @@ function displayChange(record, page) {
   const op = appliedEdits(scene).find(row => row.id === record.dataset.changeId);
   const target = record.querySelector(':scope > .change-host');
   if (op && target) {
-    target.innerHTML = renderCodeChange(op.change, page);
+    const inspect = record.closest('.reading-shell') && target.showPopover;
+    if (inspect && !target.matches(':popover-open')) {
+      for (const other of document.querySelectorAll('.change-host:popover-open')) {
+        other.hidePopover();
+        other.closest('.file-record').open = false;
+      }
+      target.setAttribute('popover', 'manual');
+      target.setAttribute('role', 'region');
+      target.setAttribute('aria-label', t('代码改动'));
+      target.showPopover();
+    }
+    const heading = inspect ? '<header><strong>'+escapeHtml(record.querySelector('summary').innerText)+'</strong><button type="button" data-dismiss-change aria-label="'+escapeHtml(t('关闭'))+'">×</button></header>' : '';
+    target.innerHTML = heading + renderCodeChange(op.change, page);
+    if (inspect && !page) target.querySelector('[data-dismiss-change]').focus({preventScroll:true});
     return target;
   }
 }
 document.addEventListener('click', event => {
+  const close = event.target.closest?.('[data-dismiss-change]');
+  if (close) {
+    const file = close.closest('.file-record');
+    file.open = false;
+    file.querySelector('summary').focus({preventScroll:true});
+    return;
+  }
   const button = event.target.closest?.('[data-change-page]');
   const record = button?.closest('.file-record');
   if (!record) return;
@@ -431,3 +453,9 @@ setInterval(() => {
 
 // Refresh only text/progress, preserving images, reading position and WebGL.
 setInterval(() => { if (!document.hidden && host?.isConnected) paintTiming(true); }, 1000);
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  const close = document.querySelector('.change-host[popover] [data-dismiss-change]');
+  if (close) { event.preventDefault(); close.click(); }
+});

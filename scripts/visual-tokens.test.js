@@ -5,7 +5,10 @@ import { readFile } from 'node:fs/promises';
 import { visualColor, visualRgb } from '../src/shared/visualTokens.js';
 test('visual defaults match the authored theme and browser overrides reach canvas colors',()=>{
  execFileSync(process.execPath,['scripts/generate-visual-tokens.js','--check']);
- assert.equal(visualColor('chat'),'#ba793b');assert.equal(visualRgb('chat'),'186,121,59');
+ assert.equal(visualColor('chat'),'#c49a59');assert.equal(visualRgb('chat'),'196,154,89');
+ assert.equal(visualColor('execution-files'),visualColor('chat'));
+ assert.equal(visualColor('execution-compute'),'#804ba1');
+ assert.equal(visualColor('execution-create'),'#e28242');
  const previous=[globalThis.document,globalThis.getComputedStyle];
  globalThis.document={documentElement:{}};globalThis.getComputedStyle=()=>({getPropertyValue:()=> 'rgb(1, 2, 3)'});
  try{assert.equal(visualColor('chat'),'rgb(1, 2, 3)');assert.equal(visualRgb('chat'),'1,2,3');}

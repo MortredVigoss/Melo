@@ -211,7 +211,7 @@ test('chat composer grows from two to three visual lines and scrolls without los
       const group = page.locator(row).first();
       await group.waitFor();
       if (activeView === 'model') await group.locator('select').first().selectOption('api-key');
-      const action = group.locator('button').first();
+      const action = group.locator('button:visible').first();
       await action.waitFor();
       const input = group.locator('select').last();
       const box = await input.boundingBox(), adjacent = await action.boundingBox();

@@ -5,10 +5,11 @@ struct SettingsView: View {
     var body: some View {
         MeloSheetStack {
             ScrollView { VStack(alignment: .leading, spacing: 20) {
+                LLMConnectionsView()
+                Divider()
                 NavigationLink { ScrollView { LiveVoiceSettings().padding() }.navigationTitle("实时语音 API") } label: {
                     Label("实时语音 API", systemImage:"waveform")
                 }.buttonStyle(SmokeControlStyle()).accessibilityIdentifier("liveVoice.open")
-                LLMConnectionsView().meloPanel()
             }.padding() }
                 .scrollDismissesKeyboard(.immediately)
                 .navigationTitle("模型连接与 API Key")

@@ -120,7 +120,9 @@ test('interface language switches, persists, and never rewrites user content or 
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     // Creation forms use the same edit lifecycle as settings, including
     // failed persistence and cancellation. Only the isolated fixture is written.
+    await page.locator('.reading-bar [data-rail-toggle]').click();
     await switchTo('en');
+    await page.locator('.reading-sidebar [data-rail-toggle]').click();
     await page.setViewportSize({width:1200,height:850});
     await fetch(base+'/api/settings',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({activeView:'projects'})});
     await page.reload();

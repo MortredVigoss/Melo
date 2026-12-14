@@ -4,6 +4,12 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["切换侧栏","Toggle sidebar","サイドバーの表示を切り替え","사이드바 전환","Mostrar u ocultar la barra lateral"],
+["代码改动","Code changes","コードの変更","코드 변경 사항","Cambios de código"],
+["工作空间","Workspace","ワークスペース","작업 공간","Espacio de trabajo"],
+["暂停","Pause","一時停止","일시 정지","Pausar"],
+["播放","Play","再生","재생","Reproducir"],
+["任务回放","Task replay","タスクの再生","작업 다시 보기","Reproducción de la tarea"],
 ["本轮无法再容纳这段补充，已保留全文。请拆分或另发。","This addition exceeds the space left in this turn. Your full draft is saved. Split it or send it separately.","この追記は今回の上限を超えます。全文を保持しました。分割するか、別のメッセージで送信してください。","이번 대화에 추가할 수 있는 분량을 초과했습니다. 전체 초안을 보관했습니다. 나누거나 따로 보내세요.","Esta ampliación supera el espacio disponible en este turno. Se ha guardado el borrador completo. Divídelo o envíalo por separado."],
 ["补充内容超过 {limit} 字，已保留全文。请缩短后再发送。","Your addition exceeds {limit} characters. The full draft is saved. Shorten it before sending.","追記が {limit} 文字を超えています。全文を保持しました。短くしてから送信してください。","추가 내용이 {limit}자를 초과했습니다. 전체 초안을 보관했습니다. 줄인 후 보내세요.","La ampliación supera los {limit} caracteres. Se conserva el borrador completo. Acórtalo antes de enviarlo."],
 ["重新执行可能重复计费","Running again may incur a second charge","再実行すると二重に課金される可能性があります","다시 실행하면 중복 청구될 수 있습니다","Volver a ejecutar podría generar otro cobro"],

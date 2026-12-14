@@ -7,6 +7,16 @@
    reads it); it loads after this file, so the --text / --border / --radius-*
    values it also defines still win exactly as before. */
 :root {
+  --reading-base: #0c0d0f;
+  --reading-rail: #141517;
+  --reading-panel: #1c1d20;
+  --reading-rise: #252528;
+  --reading-edge: rgba(225,221,216,.10);
+  --reading-gold: #c49a59;
+  --reading-purple: #804ba1;
+  --reading-orange: #e28242;
+  --reading-text: #eae8e4;
+  --reading-muted: #aaa8aa;
   --change-add: #8fdbad;
   /* Black-gold palette (emerald.css) */
   --bg: #0c0b09;
@@ -894,21 +904,21 @@
 
 /* Canvas and native scene identities; also generate server-side defaults. */
 :root {
-  --visual-chat: #ba793b;
-  --visual-chat-light: #e8ad66;
-  --visual-projects: #8f3945;
-  --visual-projects-light: #cb727b;
-  --visual-agents: #715087;
-  --visual-agents-light: #ae88c7;
-  --visual-knowledge: #506e77;
-  --visual-knowledge-light: #91b3bb;
-  --visual-system: #926044;
-  --visual-system-light: #ce9673;
-  --visual-execution-search: #edb866;
-  --visual-execution-compute: #82bccc;
-  --visual-execution-files: #b9b39b;
-  --visual-execution-tools: #b69bcb;
-  --visual-execution-create: #e88c62;
+  --visual-chat: #c49a59;
+  --visual-chat-light: #e8c389;
+  --visual-projects: #d57938;
+  --visual-projects-light: #efa569;
+  --visual-agents: #804ba1;
+  --visual-agents-light: #b993d2;
+  --visual-knowledge: #c49a59;
+  --visual-knowledge-light: #e8c389;
+  --visual-system: #804ba1;
+  --visual-system-light: #b993d2;
+  --visual-execution-search: #c49a59;
+  --visual-execution-compute: #804ba1;
+  --visual-execution-files: #c49a59;
+  --visual-execution-tools: #804ba1;
+  --visual-execution-create: #e28242;
   --visual-orbit-space: #000000;
   --visual-orbit-dust-amber: #d3974e;
   --visual-orbit-dust-gold: #eab567;

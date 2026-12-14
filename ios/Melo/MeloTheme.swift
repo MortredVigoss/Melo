@@ -35,9 +35,17 @@ enum MeloTheme {
     static let controlRadius: CGFloat = 10.0
     static let cardRadius: CGFloat = 16.0
     static let panelRadius: CGFloat = 22.0
-    static let neuralColors: [Color] = [Color(red: 232 / 255.0, green: 173 / 255.0, blue: 102 / 255.0), Color(red: 203 / 255.0, green: 114 / 255.0, blue: 123 / 255.0), Color(red: 174 / 255.0, green: 136 / 255.0, blue: 199 / 255.0), Color(red: 145 / 255.0, green: 179 / 255.0, blue: 187 / 255.0), Color(red: 206 / 255.0, green: 150 / 255.0, blue: 115 / 255.0)]
+    static let neuralColors: [Color] = [Color(red: 232 / 255.0, green: 195 / 255.0, blue: 137 / 255.0), Color(red: 239 / 255.0, green: 165 / 255.0, blue: 105 / 255.0), Color(red: 185 / 255.0, green: 147 / 255.0, blue: 210 / 255.0), Color(red: 232 / 255.0, green: 195 / 255.0, blue: 137 / 255.0), Color(red: 185 / 255.0, green: 147 / 255.0, blue: 210 / 255.0)]
     static let success = Color(red: 214 / 255.0, green: 192 / 255.0, blue: 142 / 255.0)
     static let openingBackground = Color(red: 8 / 255.0, green: 8 / 255.0, blue: 7 / 255.0)
+    static let readingBase = Color(red: 12 / 255.0, green: 13 / 255.0, blue: 15 / 255.0)
+    static let readingRail = Color(red: 20 / 255.0, green: 21 / 255.0, blue: 23 / 255.0)
+    static let readingPanel = Color(red: 28 / 255.0, green: 29 / 255.0, blue: 32 / 255.0)
+    static let readingGold = Color(red: 196 / 255.0, green: 154 / 255.0, blue: 89 / 255.0)
+    static let readingPurple = Color(red: 128 / 255.0, green: 75 / 255.0, blue: 161 / 255.0)
+    static let readingOrange = Color(red: 226 / 255.0, green: 130 / 255.0, blue: 66 / 255.0)
+    static let readingText = Color(red: 234 / 255.0, green: 232 / 255.0, blue: 228 / 255.0)
+    static let readingMuted = Color(red: 170 / 255.0, green: 168 / 255.0, blue: 170 / 255.0)
     static let openingStarPalettes: [[Color]] = [
         [Color(red: 224 / 255.0, green: 240 / 255.0, blue: 242 / 255.0), Color(red: 141 / 255.0, green: 185 / 255.0, blue: 197 / 255.0), Color(red: 72 / 255.0, green: 120 / 255.0, blue: 135 / 255.0), Color(red: 88 / 255.0, green: 133 / 255.0, blue: 147 / 255.0)],
         [Color(red: 255 / 255.0, green: 231 / 255.0, blue: 196 / 255.0), Color(red: 216 / 255.0, green: 166 / 255.0, blue: 109 / 255.0), Color(red: 147 / 255.0, green: 85 / 255.0, blue: 49 / 255.0), Color(red: 161 / 255.0, green: 109 / 255.0, blue: 69 / 255.0)],
