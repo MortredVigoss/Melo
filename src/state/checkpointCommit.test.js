@@ -579,3 +579,31 @@ test('a preserved backup sharing a live checkpoint survives later rotations and 
   const cold=await loadState({home:ctx.home});
   assert.deepEqual(cold.chats[0].messages.map(m=>m.id),['original']);
 });
+
+test('deleting the active chat retires only transcripts independent backups no longer need',async t=>{
+  const ctx=await fixture(t);
+  const dir=join(ctx.home,'desktop/backups');
+  await mkdir(dir,{recursive:true});
+  const expected=new Map();
+  for(let i=0;i<2;i++){
+    const manifest=JSON.parse(await readFile(ctx.stateFilePath));
+    manifest.settings.fixture='independent-'+i;
+    const name=manifest.chats[0].checkpointId+'.json';
+    expected.set(name,await readFile(join(ctx.threadsDir,name)));
+    await atomicWriteJson(join(dir,'previous-state.json'),manifest);
+    await updateStateAtomically(s=>{s.chats[0].messages.push({id:'step-'+i,role:'user',content:'next'});},ctx);
+  }
+  await updateStateAtomically(s=>{s.chats=[];},ctx);
+  await updateStateAtomically(s=>{s.settings.fixture='after deletion';},ctx);
+  assert.deepEqual((await readdir(ctx.threadsDir)).sort(),[...expected.keys()].sort());
+  for(const [name,bytes] of expected)assert.deepEqual(await readFile(join(ctx.threadsDir,name)),bytes);
+  const backups=(await readdir(dir)).filter(name=>name.startsWith('preserved-'));
+  assert.equal(backups.length,2);
+  for(const name of backups){
+    const manifest=JSON.parse(await readFile(join(dir,name)));
+    await atomicWriteJson(ctx.stateFilePath,manifest);
+    invalidateThreadCheckpointCache(null,{threadsDir:ctx.threadsDir});
+    const restored=await loadState({home:ctx.home});
+    assert.deepEqual(restored.chats[0].messages.map(m=>m.id),manifest.settings.fixture==='independent-0'?['original']:['original','step-0']);
+  }
+});

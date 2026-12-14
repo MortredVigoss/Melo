@@ -1437,17 +1437,19 @@ private final class DeadlineRace<T>: @unchecked Sendable {
     private var admission: PhoneGoalState?
     private var limits: [String] = []
     private var decisions: [String: Bool] = [:]
-    var requiresReview: Bool { !limits.isEmpty }
+    private var invalidResume = false
+    var requiresReview: Bool { invalidResume || !limits.isEmpty }
 
     private func restrict(_ text: String) {
         guard !text.isEmpty else { return }
         let policy = SharedLoopPolicy.value("requestPolicy", ["text":text]) as? [String:Any]
-        let keys = ["toolsForbidden", "fetchForbidden", "searchForbidden", "publicSocialOnly", "appSearchForbidden", "contextOnly", "localSearch"]
+        let keys = ["toolsForbidden", "localToolsForbidden", "fetchForbidden", "searchForbidden", "publicSocialOnly", "appSearchForbidden", "contextOnly", "localSearch"]
         guard policy == nil || keys.contains(where: { policy?[$0] as? Bool == true }) else { return }
         limits.append(text)
         decisions.removeAll()
     }
     func allows(_ name: String) -> Bool {
+        guard !invalidResume else { return false }
         let tool = name == "native_web_search" ? "web_search" : name
         if let decision = decisions[tool] { return decision }
         let allowed = limits.allSatisfy {
@@ -1459,7 +1461,21 @@ private final class DeadlineRace<T>: @unchecked Sendable {
     init(history: [ChatMessage] = [], resumeGoal: Data? = nil) {
         self.history = history
         self.resumeGoal = resumeGoal
-        restrict(history.last(where: { $0.role == "user" })?.content ?? "")
+        let original = history.last(where: { $0.role == "user" })?.content ?? ""
+        restrict(original)
+        // Adopted notes live in the goal. Only not-yet-consumed notes are
+        // restored to the queue below. Read restrictions without re-enqueuing
+        // the message, spending capacity twice, or replaying any of its work.
+        if let resumeGoal {
+            guard let saved = try? JSONSerialization.jsonObject(with: resumeGoal) as? [String: Any],
+                  saved["version"] as? Int == 1, let source = saved["original"] as? String,
+                  let adopted = saved["amendments"] as? [String] else {
+                invalidResume = true
+                return
+            }
+            if source != original { restrict(source) }
+            for text in adopted { restrict(text) }
+        }
     }
 
     // Stage admission privately. A failed checkpoint must not consume
@@ -1476,6 +1492,7 @@ private final class DeadlineRace<T>: @unchecked Sendable {
     }
 
     func add(_ text: String) -> Bool {
+        guard !invalidResume else { return false }
         let clean = JSText.trim(text)
         guard !clean.isEmpty, JSText.length(clean) <= AgentLoopContract.shared.supplementMaxChars else { return false }
         if admission == nil {

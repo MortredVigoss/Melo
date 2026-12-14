@@ -1,6 +1,6 @@
 import { mediaPostRef } from './media/mediaPostRef.js';
 import { mediaPlatformInText, PUBLIC_MEDIA_SERVER } from './media/publicPlatforms.js';
-import { getRequestNetworkPolicy, requestUrls } from './retrieval/requestPolicy.js';
+import { getRequestNetworkPolicy, requestUrls, requestAllowsTool } from './retrieval/requestPolicy.js';
 import { routingActions } from './retrieval/instructionText.js';
 import { hasLookupAction, publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { normalizeRuntimeConfig } from './tools.js';
@@ -70,7 +70,7 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
   const policy = getRequestNetworkPolicy(text);
   const executors = new Set(capabilities.executors || []);
   const grants = new Set(capabilities.grants || []);
-  const available = name => executors.has(name) && grants.has(name);
+  const available = name => executors.has(name) && grants.has(name) && (!policy.localToolsForbidden || requestAllowsTool(name,policy));
   const instruction = policy.instruction.trim();
   const newAction = hasLookupAction(instruction) || /(?:^|[。！？;；\n])\s*(?:现在|这次|那就|重新|请|帮我|please|now)\s*[^。！？\n]*(?:打开|导航|操作|搜索|查找|\bopen\b|\bnavigate\b|\bsearch\b)/iu.test(instruction);
   const explanation = !newAction && /(?:为什么|为何).{0,40}(?:没有|没|未|不|调用|打开|导航)|(?:上一次|上一轮|刚才|之前).{0,40}(?:工具|检索|来源|执行|导航)|(?:调用了什么工具|用了哪些工具|做了什么\s*research)|\b(?:why (?:did|didn't|did not)|which tools did you|what (?:tools|research) did you)\b/iu.test(instruction);
@@ -184,7 +184,7 @@ export function planRequest(request = {}) {
   const runtime = normalizeRuntimeConfig(config);
   const grants = new Set(capabilities.grants || []);
   const executors = new Set(capabilities.executors || []);
-  const available = name => grants.has(name) && executors.has(name);
+  const available = name => grants.has(name) && executors.has(name) && (!policy.localToolsForbidden || requestAllowsTool(name,policy));
   const searchBackend = runtime.search.backend === 'http' && !!runtime.search.endpoint ||
     capabilities.browserSearch === true && runtime.search.browserFallback;
   const availableTools = policy.toolsForbidden ? [] : [...new Set([

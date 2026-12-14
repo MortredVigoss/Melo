@@ -231,3 +231,48 @@ test('a denial stays intact across a noun ending in qing and spaced modifiers',(
     assert.equal(requestAllowsTool('web_search',policy(text)),true,text);
   }
 });
+
+test('network request bans and direct-link restrictions reach both host entry points',()=>{
+  for(const text of ['禁止访问外部链接','请不要上 网','不要把问题发到网上','不要发出任何网络请求','不要再发起网络请求','不要发送任何 HTTP 请求','不要访问我提供的链接',
+    'Do not make any network requests','Please do not visit this website','Do not send HTTP requests','不要访问以下链接 https://example.org']){
+    for(const tool of ['fetch_url','web_search','open_url','native_web_search']){
+      assert.equal(requestAllowsTool(tool,policy(text)),false,text);
+      assert.equal(evaluate({version:1,op:'requestToolAllowed',text,tool}).value,false,text);
+    }
+    assert.equal(requestAllowsTool('calendar_list_events',policy(text)),true,text);
+  }
+  for(const text of ['别去网上查资料','不要去网上查','请不要上网查找资料']){
+    assert.equal(policy(text).searchForbidden,true,text);
+  }
+  for(const text of ['不要搜索，请打开这个链接','不要搜索网络请求的定义，直接看我给的链接','解释“不要发起网络请求”的意思',
+    'Do not search for HTTP requests. Please read the provided link.', '不要修改网络请求配置，请查天气']){
+    assert.equal(requestAllowsTool('fetch_url',policy(text)),true,text);
+  }
+});
+
+test('generic tool bans allow classifiers and spaces, scoped search still allows other tools',()=>{
+  for(const text of ['请不要调用任何的工具','别用任何一个工具','不要使用任何第三方工具','Do not use any third-party tools','不要用任意工具','任何工具都不要用','请勿使用 一切 的 工具']){
+    assert.equal(policy(text).toolsForbidden,true,text);
+    assert.equal(evaluate({version:1,op:'requestToolAllowed',text,tool:'calendar_list_events'}).value,false,text);
+  }
+  for(const text of ['请用工具','不要用搜索工具','别忘了用工具','禁止使用任何联网工具','解释“任何工具都不要用”']){
+    assert.equal(policy(text).toolsForbidden,false,text);
+  }
+});
+
+test('a local-tool restriction leaves explicit public search available without advertising device actions',()=>{
+  for(const text of ['不要使用任何本地工具，请联网搜索今天的天气','Do not use local tools. Search the web for the weather.', 'No local tools, please search online']){
+    const rules=policy(text);
+    assert.equal(rules.toolsForbidden,false,text);
+    assert.equal(requestAllowsTool('web_search',rules),true,text);
+    assert.equal(requestAllowsTool('native_web_search',rules),true,text);
+    assert.equal(requestAllowsTool('fetch_url',rules),true,text);
+    for(const tool of ['file_write','calendar_list_events','phone_action','calculator']){
+      assert.equal(requestAllowsTool(tool,rules),false,tool+' '+text);
+      assert.equal(evaluate({version:1,op:'requestToolAllowed',text,tool}).value,false,text);
+    }
+    assert.equal(plan(text).availableTools.includes('phone_use'),false,text);
+    assert.equal(plan(text).nativeSearchAvailable,true,text);
+  }
+  assert.equal(requestAllowsTool('calendar_list_events',policy('解释“不要使用本地工具”的意思')),true);
+});

@@ -19,7 +19,7 @@ function current(chatId, { home, requestId } = {}) {
 
 // A separate follow-up has no authority to reset the turn's restrictions.
 // Record only prohibitions, never the text, credentials or positive grants.
-const limits = ['toolsForbidden','fetchForbidden','searchForbidden','appSearchForbidden','publicSocialOnly','contextOnly','localSearch'];
+const limits = ['toolsForbidden','localToolsForbidden','fetchForbidden','searchForbidden','appSearchForbidden','publicSocialOnly','contextOnly','localSearch'];
 function rememberLimits(run, policy) {
   for (const key of limits) if (policy?.[key]) run.restrictions[key] = true;
   if (run.restrictions.fetchForbidden || run.restrictions.publicSocialOnly) run.media.abort();

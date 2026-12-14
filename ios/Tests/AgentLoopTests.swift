@@ -890,6 +890,48 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(plainOutcome.stop == .answered && plainLog.performed.isEmpty)
         }
 
+        // The checkpoint separates adopted amendments (goal) from notes still
+        // in the queue. A member consults the queue before every dispatch.
+        for restriction in ["不要联网", "不要使用任何工具"] {
+            let goal = try PhoneGoalState("research")
+            assert(goal.reserveSupplement(restriction))
+            let queue = PhoneSupplements(resumeGoal: try goal.resumeData())
+            assert(queue.restore(["a later note"], draft: "") == nil)
+            assert(queue.requiresReview && !queue.allows("native_web_search") && !queue.allows("open_url"))
+            assert(queue.allows("read_history") == (restriction == "不要联网"))
+            assert(queue.admit("another note") { _ in })
+            assert(!queue.allows("open_url"))
+            let log = Log()
+            var member = hooks(log)
+            member.liveToolAllowed = { queue.allows($0) }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"source","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
+                assert(request.leadWithheld.contains("native_web_search"))
+                return request.iteration == 0 ? calls([fc("denied")]) : answer("No calls.")
+            }
+            let loop = AgentLoop(transport:transport, tools:loopTools(log), budget:PhoneRunBudget(), latestUserMessage:"Read the source", hooks:member)
+            loop.nativeSearchAvailable = true
+            _ = try await loop.run()
+            assert(!transport.requests.isEmpty && log.performed.isEmpty)
+            assert(queue.used.isEmpty && queue.end() == ["a later note", "another note"])
+        }
+
+        do {
+            let local = PhoneSupplements()
+            assert(local.add("不要使用本地工具，请联网搜索"))
+            assert(local.requiresReview && !local.allows("read_history") && local.allows("native_web_search"))
+            assert(local.add("不要联网"))
+            assert(!local.allows("native_web_search") && !local.allows("read_history"))
+            let original = try PhoneGoalState("不要联网")
+            let resumed = PhoneSupplements(resumeGoal: try original.resumeData())
+            assert(resumed.restore([], draft: "") == nil && resumed.requiresReview)
+            assert(!resumed.allows("open_url") && resumed.allows("read_history"))
+            let broken = PhoneSupplements(resumeGoal: Data("{}".utf8))
+            assert(broken.requiresReview && !broken.allows("open_url"))
+            assert(!broken.admit("retain me") { _ in assertionFailure("invalid recovery") })
+            assert(broken.restore(["retain me"], draft:"") == "retain me")
+        }
+
         // A team member has no take hook. It sees the lead's revocations
         // before the next tool and before the next hosted search request.
         for restriction in ["不要联网", "不要使用 任何工具"] {

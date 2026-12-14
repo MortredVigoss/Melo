@@ -119,7 +119,7 @@ export function planChatGraphAction({
 }) {
   const raw = String(latestUserMessage || '').trim();
   const policy = requestToolPolicy || getRequestNetworkPolicy(raw);
-  if (policy.toolsForbidden || !isExplicitActionRequest(raw)) return null;
+  if (policy.toolsForbidden || policy.localToolsForbidden || !isExplicitActionRequest(raw)) return null;
   const request = { latestUserMessage: raw, activeAgentProfile, agentConnectors, chat };
   return planCommandAction(request) || planExternalConnectorAction(request);
 }

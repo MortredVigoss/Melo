@@ -344,3 +344,15 @@ test('a revocation during URL extraction aborts only its own live network work',
   assert.equal(requests,1);assert.equal(aborts,1);
   assert.equal(remoteMediaSignal(chatId,{home,requestId:'different'}).aborted,false);
 });
+
+test('a supplemental ban on network requests stops link preprocessing before any fetch',async t=>{
+  const chatId='sup-chat-1',requestId='request-ban',home=TEST_HOME;
+  const content='请阅读 https://example.org/no-network-request-probe';
+  const run=beginSupplements(chatId,{requestId,home},content);
+  t.after(()=>endSupplements(chatId,run));
+  let requests=0;
+  t.mock.method(globalThis,'fetch',async()=>{ requests++;throw new Error('unexpected request'); });
+  assert.ok(addSupplement(chatId,'不要发出任何网络请求',{requestId,supplementId:'block-network',home}));
+  await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
+  assert.equal(requests,0);
+});

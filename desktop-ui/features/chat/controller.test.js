@@ -2430,3 +2430,37 @@ test('an interrupted paid request keeps its warning across repeated in-progress 
   assert.equal(h.chat().composerRetry.interrupted,true);
   assert.equal(sse.streams.length,3);
 });
+
+test('changing only a paid prompt requires confirmation even after the image options were cleared',async t=>{
+  const proto=dom.window.HTMLDialogElement.prototype,show=proto.showModal;
+  proto.showModal=function(){this.open=true;};
+  t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
+  for(const kind of ['image','reset','team']){
+    const sse=server(),h=harness();
+    h.chat().composer='paid job';
+    if(kind!=='team')restoreImageTask({references:[],count:2});
+    const send=()=>kind==='team'?sendWithTeam(h,'research'):h.send();
+    const first=send();await flush();sse.close();await first;
+    if(kind==='reset')(await import('../../imageControls.js')).clearImageTask();
+    h.chat().composer='revised prompt';
+    for(const accept of [false,true]){
+      const attempt=send();await flush();
+      assert.equal(sse.streams.length,1,kind);
+      const dialog=document.querySelector('dialog[open]');
+      assert.match(dialog.textContent,/重复计费/);
+      dialog.querySelector(accept?'[type=submit]':'[type=button]').click();
+      await flush();
+      if(!accept){
+        await attempt;assert.equal(sse.streams.length,1);
+        assert.equal(h.chat().composer,'revised prompt');
+        continue;
+      }
+      assert.equal(sse.streams.length,2);
+      assert.notEqual(sse.streams[1].body.requestId,sse.streams[0].body.requestId);
+      assert.equal(sse.streams[1].body.content,'revised prompt');
+      if(kind==='image')assert.equal(sse.streams[1].body.imageTask.count,2);
+      if(kind==='team')assert.deepEqual(sse.streams[1].body.teamPlan.members,['research']);
+      sse.send('done');sse.close();await attempt;
+    }
+  }
+});

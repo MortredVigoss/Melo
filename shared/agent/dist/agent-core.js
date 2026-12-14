@@ -849,9 +849,15 @@ const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|do
 // Objects and modifiers don't terminate a denial. Split independent
 // instructions before classifying the actions inside the denied clause.
 const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿|求|示|教|假|客)|\b(?:but|instead|then|please)\b/iu;
-const LOOKUP = /搜|查找|检索|查询|查一下|\b(?:search(?:es|ing)?|find|google(?!\s+maps)|look up|looking up|web_search)\b/iu;
-const NETWORK_ACTION = /联网|上网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
-const TOOLS_ACTION = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)\s*(?:任何|所有|一切)?\s*(?:外部)?\s*工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all|external)\s+)*tools?\b/iu;
+const LOOKUP = /搜|查找|检索|查询|查一下|(?:在|去)?网上查|\b(?:search(?:es|ing)?|find|google(?!\s+maps)|look up|looking up|web_search)\b/iu;
+const NETWORK_ACTION = /联\s*网|上\s*网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这些?|以下|这个|该)?\s*(?:外部|外网|我提供的|提供的|给出的)?\s*(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read|visit|access)(?:\s+(?:(?:the|any|a|this|that|external|provided)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
+// Require an action on requests. A request mentioned as the subject of
+// a search or a configuration change is not a ban on opening a supplied URL.
+const SEND_REQUEST = /(?:发起|发出|发送|进行|执行|产生)\s*(?:任何|一切|新的|额外的)?\s*(?:外部)?\s*(?:网络|https?)\s*请求|(?:发送|传|发)(?:到|至)网上|\b(?:send|make|issue|perform|initiate)(?:\s+(?:any|a|an|new|more|additional|external))*\s+(?:network|https?)\s+requests?\b/iu;
+const TOOLS_ACTION = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)\s*(?:(?:任何|所有|一切|任意)\s*(?:一个|一种|的)?)?\s*(?:外部|第三方)?\s*工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all|external|third[- ]party)\s+)*tools?\b/iu;
+// A local-only restriction must not suppress an explicitly requested
+// web search. Carry it separately so later network restrictions can add to it.
+const LOCAL_TOOLS = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)\s*(?:(?:任何|所有|任意|一切)\s*(?:的)?)?\s*(?:本地|本机|设备端)\s*工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all)\s+)*(?:local|on-device)\s+tools?\b/iu;
 function deniedActions(instruction) {
   const denied = [];
   const clauses = instruction.replace(DENY,'禁止')
@@ -903,13 +909,15 @@ function getRequestNetworkPolicy(text = '') {
   const publicInstruction = direct.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); });
   const prohibited = deniedActions(publicInstruction);
   const networkClauses = operands === masked ? prohibited : deniedActions(networkInstruction);
-  const toolsForbidden = /\bno (?:external )?tools?\b/iu.test(direct) || prohibited.some(action => TOOLS_ACTION.test(action));
+  const toolsForbidden = /(?:任何|所有|一切|任意)\s*工具\s*(?:都|也)?\s*(?:不要|禁止|别|不许|不能)\s*(?:使用|用|调用)|\bno (?:(?:external|third[- ]party) )?tools?\b/iu.test(direct) || prohibited.some(action => TOOLS_ACTION.test(action));
+  const localToolsForbidden = /\bno (?:local|on-device) tools?\b/iu.test(direct) || prohibited.some(action => LOCAL_TOOLS.test(action));
   const fetchForbidden = toolsForbidden || contextOnly || /不联网|不上网|\bno (?:internet|network|web)\b(?!\s+search)/iu.test(networkInstruction)
-    || networkClauses.some(action => NETWORK_ACTION.test(action));
+    || networkClauses.some(action => NETWORK_ACTION.test(action) || SEND_REQUEST.test(action));
   return {
     instruction,
     ...(scopeText!==instruction?{publicSocialOnly:true}:{}),
     contextOnly,
+    ...(localToolsForbidden ? {localToolsForbidden:true} : {}),
     toolsForbidden,
     fetchForbidden,
     searchForbidden: fetchForbidden || LINK_ONLY.test(direct) || /\bno (?:(?:external|public|web|online) )*search(?:es|ing)?\b/iu.test(publicInstruction)
@@ -984,6 +992,7 @@ function requestAllowsTool(tool, policy = {}, args) {
   const remoteImage = id === 'image' && args?.action === 'generate' && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
   const network = networkToolId(id) || id === 'native_web_search' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
+  if (policy.localToolsForbidden && !network) return false;
   const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');
   if (policy.searchForbidden && (mediaDiscovery || id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || /^mcp:melo-(?:douyin|xiaohongshu|public-media):search_/.test(id))) return false;
   return true;
@@ -1455,8 +1464,8 @@ function effectBinding(name, args) {
 // outside the write clause. Do not treat an arbitrary URL as a local path.
 const actions = [
   ['write', /创建|新建|写入|(?:写|建)(?=\s*(?:(?:[一二两三四五六七八九十几多\d]+个?)?(?:文件|目录)|\0|(?:[^\s，。；、]{1,128}\.\w+)))|生成|另存为|保存|导出|\b(?:create|write|save|export|generate)(?:d|s)?\b/iu],
-  ['edit', /编辑|修改|更新|更改|\b(?:edit(?:s|ed)?|modify|modified|update[ds]?|changed?)\b/iu],
-  ['delete', /删除|移除|\b(?:delete|remove)(?:d|s)?\b/iu],
+  ['edit', /编辑|修改|更新|更改|改动|\b(?:edit(?:s|ed)?|modify|modified|update[ds]?|changed?)\b/iu],
+  ['delete', /删除|移除|删掉|\b(?:delete|remove)(?:d|s)?\b/iu],
   ['move', /移动|重命名|\b(?:move|rename)(?:d|s)?\b/iu],
   ['restore', /还原|恢复|\brestore(?:d|s)?\b/iu],
   ['send', /发送|发给|上传|\b(?:send|sent|upload|email)\b/iu],
@@ -1465,60 +1474,115 @@ const actions = [
 ];
 // An action word inside a file name (e.g. edit.txt) is an operand.
 const actionWords = new RegExp('(?<![./_-])(' + actions.map(([,pattern]) => pattern.source).join('|') + ')(?![./_-])','iu');
-const quotedOperand = /["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu;
+const quotedOperand = /(?:["“\x60「]|(?<![A-Za-z])')([^"”'\x60」\n]{1,1024})["”'\x60」]/gu;
 const operand = /(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{0,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))|\0(\d+)\0/giu;
+// A slash-delimited path or a conventional extensionless file name can
+// start a list without a "files" label. Do not turn ordinary sentence
+// continuations ("and explain the format") into extra destinations.
+const pathLike = /^(?:README|LICEN[CS]E|CHANGELOG|AUTHORS|CONTRIBUTING|Makefile|Dockerfile|(?:~?\/|[\w@+.-]+\/)[\w@+./-]+)$/iu;
 const fileLabel = /文件夹|文件|目录|\b(?:files?|directory|folder)\b/iu;
-const joinNames = /^\s*(?:和|与|及|以及|、|[,，]|\band\b|[,，]\s*and\b)\s*$/iu;
+const joinNames = /^\s*(?:和|跟|与|及|以及|、|[,，]|\band\b|[,，]\s*and\b)\s*$/iu;
 
 function fileOperands(body, quoted, directory) {
   // Keep offsets to merge labelled lists with ordinary path matches in
   // source order. A bare name must be a file operand, not nearby prose.
   const names = body.replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
-    .replace(/(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与)(?=[A-Za-z0-9_./-]|\0)/giu,'、')
-    .replace(/文件夹|文件|目录|分别叫|路径/gu,' 文件 ');
-  const matches = new Map();
-  for (const match of names.matchAll(operand)) {
-    const name = match[1] || quoted[match[2]];
-    if (match[1] || /[./]/u.test(name) || directory || fileLabel.test(body)) {
-      const index = match.index + match[0].length - (match[1] || match[0]).length;
-      matches.set(index, {name, end: match.index + match[0].length});
+    .replace(/(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|跟)(?=[\p{L}\p{N}_./~-]|\0)/giu,'、')
+    .replace(/(?<![./_-])(?:文件夹|文件|目录|分别叫|路径)(?![./_-])/gu,' 文件 ');
+  const tokens = [];
+  const first = names.search(/\S/u);
+  // Tokenize the gaps only. Otherwise the ".md" in "dir/文件.md" would
+  // count as a second destination and "and" would hide its left operand.
+  function bareNames(from, until) {
+    for (const match of names.slice(from,until).matchAll(/[A-Za-z0-9_@+./~-]{1,1024}/gu)) {
+      const name = match[0];
+      if (/^(?:and|or|to|files?|directory|folder|https?)$/iu.test(name)) continue;
+      const start = from + match.index, end = start + name.length;
+      const labelled = /(?:文件|\b(?:files?|directory|folder)\b)\s*[:：]?\s*$/iu.test(names.slice(Math.max(0,start-40),start));
+      const boundary = /^\s*(?:$|[，,、。！？!?;；]|和|与|跟|以及|及|\band\b)/iu.test(names.slice(end,end+32));
+      tokens.push({name,start,end,explicit:labelled || (start === first && pathLike.test(name) && boundary),boundary});
     }
   }
-  let last = -1;
-  for (const match of names.matchAll(/\0(\d+)\0|[A-Za-z0-9_@+./-]{1,1024}/gu)) {
-    const start = match.index;
-    if (matches.has(start)) { last = matches.get(start).end; continue; }
-    const name = match[1] != null ? quoted[match[1]] : match[0];
-    if (!name || /^(?:and|or|to|files?|directory|folder|https?)$/iu.test(name)) continue;
-    const labelled = /(?:文件|\b(?:files?|directory|folder)\b)\s*[:：]?\s*$/iu.test(names.slice(Math.max(0,start-40),start));
-    const listed = last >= 0 && start-last < 32 && joinNames.test(names.slice(last,start));
-    if (!labelled && !listed) continue;
-    last = start + match[0].length;
-    matches.set(start,{name,end:last});
+  let offset = 0;
+  for (const match of names.matchAll(operand)) {
+    const name = match[1] || quoted[match[2]];
+    const end = match.index + match[0].length;
+    const start = match[1] ? end - name.length : match.index;
+    bareNames(offset,start);
+    const explicit = !!match[1] || /[./]/u.test(name) || directory || fileLabel.test(body) || pathLike.test(name);
+    tokens.push({name,start,end,explicit,boundary:true});
+    offset = end;
   }
-  return [...matches].sort(([a],[b])=>a-b).map(([,row])=>resourcePath(row.name));
+  bareNames(offset,names.length);
+
+  // A path anywhere in a coordinated list establishes its other operands.
+  // A following instruction ("and explain the format") is not a bare name.
+  const paths = [];
+  for (let i=0; i<tokens.length;) {
+    let end = i+1, anchored = tokens[i].explicit;
+    while (end < tokens.length && joinNames.test(names.slice(tokens[end-1].end,tokens[end].start))) {
+      anchored ||= tokens[end].explicit;
+      end++;
+    }
+    if (anchored) for (let j=i; j<end; j++) {
+      const token = tokens[j];
+      if (token.explicit || (token.boundary && (j > i || token.start === first))) paths.push(resourcePath(token.name));
+    }
+    i = end;
+  }
+  return paths;
 }
 
 const negativeAction = /(?:不要|禁止|(?<![分识区特])别|不准|不许|请勿|不得(?!不)|无需|不用|勿|不允许|不需要)(?:再|去|尝试|直接|同时|擅自|\s)*$|\b(?:do not|don['’]t|never|without|must not|no need to)\s*$/iu;
 const explaining = /(?:如何|怎样|怎么|讲解|介绍|解释|示例|举例|教程|方法|教我|请问)\s*(?:才能|可以|能|去)?\s*$|\b(?:how (?:do i|can i|to|would i)|explain how to|example of)\s*$/iu;
 
+// An object in a new clause can precede its verb ("不要把 b.txt 删除").
+// Bind it on that side of the clause boundary, never to the previous verb.
+function frontedObject(body, quoted) {
+  const clause = /(?:^|[，,。！？!?;；\n])([^，,。！？!?;；\n]+)$/u.exec(body);
+  if (!clause) return;
+  const tail = clause[1];
+  const marker = /把|将/u.exec(tail);
+  const forbidden = negativeAction.test(tail) || (marker && negativeAction.test(tail.slice(0,marker.index)));
+  // Without 把 / 将, only move a target across an explicit separator.
+  // "Create a.txt but do not delete b.txt" must keep the first operand.
+  if (!marker && (!forbidden || clause[0] === tail)) return;
+  const operand = marker ? tail.slice(marker.index + 1) : tail;
+  const paths = fileOperands(operand, quoted, false);
+  if (paths.length) return { paths, forbidden: Boolean(forbidden), start: marker ? body.length - tail.length + marker.index : clause.index };
+}
+
+const coordinated = /^\s*(?:或|或者|和|以及|、|\bor\b|\band\b|\bnor\b)\s*$/iu;
 function requestedFiles(text) {
   const requests = [], quoted = [];
   // Keep literal paths opaque while recognizing verbs, including verbs
   // embedded in Chinese filenames and spaces in quoted paths.
   const parts = String(text || '').replace(/\0/gu,' ').replace(/https?:\/\/[^\s，。；]+/giu,' ')
     .replace(quotedOperand, (_,name) => '\0' + (quoted.push(name)-1) + '\0').split(actionWords);
-  let previous;
+  let previous, fronted;
+  const prohibitions = [];
   for (let i = 0; i < parts.length; i += 2) {
     // Classify using the original suffix too. Short verbs can require a file operand.
     const operation = i ? actions.find(([,pattern])=>pattern.exec(parts[i-1] + parts[i])?.index === 0)?.[0] : undefined;
     const prefix = parts[i-2] || '';
-    const forbidden = negativeAction.test(prefix);
-    if (operation === 'input' || explaining.test(prefix)) { previous = undefined; continue; }
-    const body = parts[i];
+    const object = fronted;
+    fronted = i+1 < parts.length ? frontedObject(parts[i],quoted) : undefined;
+    const body = fronted ? parts[i].slice(0,fronted.start) : parts[i];
+    const forbidden = object?.forbidden || negativeAction.test(prefix) || prohibitions.length > 0;
+    if (operation === 'input' || explaining.test(prefix)) {
+      previous = undefined;
+      prohibitions.length = 0;
+      continue;
+    }
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
-    const paths = fileOperands(body, quoted, directory);
+    const paths = object?.paths || fileOperands(body, quoted, directory);
+    // "Do not delete or edit b.txt" shares one object and a single denial.
+    if (forbidden && operation && !paths.length && coordinated.test(body)) {
+      prohibitions.push(operation);
+      continue;
+    }
     if (paths.length) {
+      for (const op of prohibitions) requests.push({ operation:op, paths, forbidden:true });
       previous = { operation: directory && operation === 'write' ? 'mkdir' : operation, paths, forbidden };
       requests.push(previous);
     } else if (previous && operation) {
@@ -1530,6 +1594,7 @@ function requestedFiles(text) {
         requests.push(previous);
       }
     }
+    prohibitions.length = 0;
   }
   return requests;
 }
@@ -2382,7 +2447,7 @@ return { COMMON_TOOLS, toolCatalog, validateCommonTool, normalizeRuntimeConfig, 
 modules["shared/agent/search.js"] = (() => {
 const { mediaPostRef } = modules["shared/agent/media/mediaPostRef.js"];
 const { mediaPlatformInText, PUBLIC_MEDIA_SERVER } = modules["shared/agent/media/publicPlatforms.js"];
-const { getRequestNetworkPolicy, requestUrls } = modules["shared/agent/retrieval/requestPolicy.js"];
+const { getRequestNetworkPolicy, requestUrls, requestAllowsTool } = modules["shared/agent/retrieval/requestPolicy.js"];
 const { routingActions } = modules["shared/agent/retrieval/instructionText.js"];
 const { hasLookupAction, publicLookupRequest } = modules["shared/agent/retrieval/publicLookupIntent.js"];
 const { normalizeRuntimeConfig } = modules["shared/agent/tools.js"];
@@ -2452,7 +2517,7 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
   const policy = getRequestNetworkPolicy(text);
   const executors = new Set(capabilities.executors || []);
   const grants = new Set(capabilities.grants || []);
-  const available = name => executors.has(name) && grants.has(name);
+  const available = name => executors.has(name) && grants.has(name) && (!policy.localToolsForbidden || requestAllowsTool(name,policy));
   const instruction = policy.instruction.trim();
   const newAction = hasLookupAction(instruction) || /(?:^|[。！？;；\n])\s*(?:现在|这次|那就|重新|请|帮我|please|now)\s*[^。！？\n]*(?:打开|导航|操作|搜索|查找|\bopen\b|\bnavigate\b|\bsearch\b)/iu.test(instruction);
   const explanation = !newAction && /(?:为什么|为何).{0,40}(?:没有|没|未|不|调用|打开|导航)|(?:上一次|上一轮|刚才|之前).{0,40}(?:工具|检索|来源|执行|导航)|(?:调用了什么工具|用了哪些工具|做了什么\s*research)|\b(?:why (?:did|didn't|did not)|which tools did you|what (?:tools|research) did you)\b/iu.test(instruction);
@@ -2566,7 +2631,7 @@ function planRequest(request = {}) {
   const runtime = normalizeRuntimeConfig(config);
   const grants = new Set(capabilities.grants || []);
   const executors = new Set(capabilities.executors || []);
-  const available = name => grants.has(name) && executors.has(name);
+  const available = name => grants.has(name) && executors.has(name) && (!policy.localToolsForbidden || requestAllowsTool(name,policy));
   const searchBackend = runtime.search.backend === 'http' && !!runtime.search.endpoint ||
     capabilities.browserSearch === true && runtime.search.browserFallback;
   const availableTools = policy.toolsForbidden ? [] : [...new Set([

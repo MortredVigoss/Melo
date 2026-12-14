@@ -14,6 +14,7 @@
 
 ## 2. 当前事实
 
+- 12-14 本机 bfd2bfde 后续修复。付费请求改提示词也会提醒，手机恢复保留撤权，明确区分本地工具和联网权限，补齐混合文件验收。[回归与边界](docs/mellow-followup-bfd2bfde-20261214.md)。未重跑 git pp。
 - 12-14 对 df60746e..a2b64290 执行一次 git pp，预审 D，推送被拦截。GitHub master 仍为 df60746e。九项本地修复已通过集成，尚无新评级。见[复核与修复](docs/mellow-fixes-a2b64290-20261214.md)。
 - 12-14 在本机合并版本 9d4442df 后补修续发、回执和备份轮换。见[合并后审计](docs/mellow-post-merge-20261214.md)。未重新预审、推送或安装。
 - 12-14 本机整合架构 ad5f54c4 及 UI 91e0f1ae，完整集成通过。此前 Git PP 的 D 记录未被新评审替代，未推送、未覆盖安装。详见[本机整合](docs/local-ui-integration-20261213.md)与[架构记录](docs/mellow-review-fixes-20261213.md)。
@@ -163,6 +164,11 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-14 — Mellow架构审计新 · 断流与恢复后的边界复核
+
+以 bfd2bfde 为起点的本地修复。handleSendMessage 按实际请求判断计费风险，PhoneSupplements 恢复已采用的限制，requestPolicy 区分禁网、禁搜索和禁用本地工具，evidence 按文件列表及禁止操作核验回执。独立备份的清理策略未改。见[验证记录](docs/mellow-followup-bfd2bfde-20261214.md)。
+11 组 JS 反例和 Swift 恢复断言转绿。定向 456 项、84 种文件组合及浏览器双宽度已核对。快速档 run-X3yaiY 通过 4392 项 JS，集成档 run-5JdIzY 通过 5751 项 JS、43 组 Swift、Android 和设置页验收。模拟器只编译，未重新预审、推送、安装或连接真实服务，发布与真机验收待授权。
 
 ### 2026-12-14 — Mellow架构审计新 · 合并后推送检查
 

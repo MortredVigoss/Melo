@@ -10,7 +10,7 @@ import { buildToolsSystemPrompt } from '../../../tools/systemPrompt.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
 import { createToolDeferral, LOAD_TOOLS_NAME } from './deferredTools.js';
 
-const restrictions = ['toolsForbidden', 'searchForbidden', 'fetchForbidden', 'appSearchForbidden', 'publicSocialOnly', 'contextOnly'];
+const restrictions = ['toolsForbidden', 'localToolsForbidden', 'searchForbidden', 'fetchForbidden', 'appSearchForbidden', 'publicSocialOnly', 'contextOnly'];
 function narrow(original, additional) {
   const next = { ...original };
   for (const key of restrictions) if (additional?.[key]) next[key] = true;

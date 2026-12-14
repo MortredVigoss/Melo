@@ -564,3 +564,50 @@ test('tool-free and limit delivery paths cannot waive a concrete file request',(
     assert.equal(goalCandidate(startGoal(goal),{reply:'ok',observations:[],tools:[]}).decision,'deliver',goal);
   }
 });
+
+test('an unlabelled first target is as binding as the last one, including quoted names',()=>{
+  for(const text of ['创建 README 和 a.txt','Create README and a.txt','创建「README」和 a.txt','创建 config/README、a.txt']){
+    const a=fileProof('a','a.txt');
+    checkFileGoal(text,a,false);
+    checkFileGoal(text,[...a,...fileProof('b',text.includes('config/')?'config/README':'README')],true);
+  }
+  for(const text of ['创建 README','创建 Dockerfile','创建 "README" 和 "LICENSE"','创建 config/README','Create LICENSE','读取 a.txt 后创建 README']){
+    checkFileGoal(text,[],false,true);
+    assert.notEqual(completionResult({goal:text,reply:'Done'}).outcome,'completed',text);
+  }
+});
+
+test('prose following the target is not an extra file and explanations need no write',()=>{
+  for(const text of ['Create a.txt and explain the format','Create a.txt, then explain it','Create a.txt, please explain why','Create a.txt and tell me when done']){
+    checkFileGoal(text,fileProof('a','a.txt'),true);
+  }
+  for(const text of ['请告诉我如何创建 README','How do I create LICENSE?','Create a short poem','如何创建 PDF','创建一个故事','Explain how to create a.txt and b.txt'])checkFileGoal(text,[],true,true);
+});
+
+test('a separate prohibition with the target before the verb must not create another write goal',()=>{
+  for(const text of ['创建 a.txt，不要把 b.txt 删除','创建 a.txt，禁止将 b.txt 删除','创建 a.txt，b.txt 不要删除','创建 a.txt，别删掉 b.txt','创建 a.txt并且不要把 b.txt 删除']){
+    const a=fileProof('a','a.txt');
+    checkFileGoal(text,a,true);
+    checkFileGoal(text,[...a,...fileProof('forbidden','b.txt','file_delete')],false);
+  }
+});
+
+test('coordinated prohibitions cover every operation, including uncited receipts',()=>{
+  for(const text of ['创建 a.txt，不要删除或修改 b.txt','创建 a.txt，请勿修改或删除 b.txt','Create a.txt but do not delete or edit b.txt']){
+    const a=fileProof('a','a.txt');
+    checkFileGoal(text,a,true);
+    for(const name of ['file_delete','file_edit'])checkFileGoal(text,[...a,...fileProof('forbidden','b.txt',name)],false);
+  }
+});
+
+test('every mixed path needs its own receipt regardless of name position, script or extension',()=>{
+  const a=fileProof('a','a.txt');
+  for(const path of ['draft','reg-list','config/alpha','PLAN2026','LICENSE','.env','first.txt','beta/foo.js','日志.txt','dir/文件.md','README','tmp/file','~/.config/env','fileOne']){
+    const b=fileProof('b',path);
+    for(const text of ['创建 '+path+' 和 a.txt','创建文件 '+path+' 和 a.txt','Create '+path+' and a.txt','创建 a.txt 和 '+path,'Create a.txt and '+path,'创建 a.txt和'+path]){
+      checkFileGoal(text,a,false);
+      checkFileGoal(text,fileProof('a',path),false);
+      checkFileGoal(text,[...a,...b],true);
+    }
+  }
+});

@@ -81,3 +81,24 @@ test('explicit user tool/network restrictions refuse execution before permission
  assert.equal(requestAllowsTool('calculator',getRequestNetworkPolicy('不要联网，算 17*19')),true);
  assert.equal(requestAllowsTool('fetch_url',getRequestNetworkPolicy('不要搜索，读取链接')),true);
 });
+
+test('a live local-tool revocation prevents execution and permission prompts even with a prior grant',async()=>{
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
+  const owner={home:'fixture',requestId:'local-policy'},chatId='local-policy';
+  const run=beginSupplements(chatId,owner,'check the calendar');
+  try {
+    const policy=supplementPolicy(chatId,{},owner);
+    const ctx={...context(scope(null,true)),requestToolPolicy:policy};
+    assert.equal(requestAllowsTool('calculator',policy),true);
+    assert.ok(addSupplement(chatId,'不要使用本地工具，请联网搜索',{...owner,supplementId:'one'}));
+    const {result,executed,permissions}=await probe(ctx);
+    assert.equal(result.error,'REQUEST_TOOL_DENIED');
+    assert.equal(result.meta.executionStarted,false);
+    assert.equal(executed,0);assert.equal(permissions,0);
+    assert.equal(requestAllowsTool('web_search',policy),true);
+    assert.ok(addSupplement(chatId,'不要联网',{...owner,supplementId:'two'}));
+    assert.equal(requestAllowsTool('web_search',policy),false);
+    assert.equal(requestAllowsTool('calculator',policy),false);
+  } finally { endSupplements(chatId,run); }
+});

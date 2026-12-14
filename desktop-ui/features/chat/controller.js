@@ -808,8 +808,10 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   const retry = imageReplay ? [...(chatState.imageRetries.get(chatId)?.values() || [])].find(matches)
     : matches(previous) ? previous : null;
   const risk = usesEditor && chatState.restartRisk;
-  const changed = previous?.interrupted && !matchesRetry(previous,previous.content,attachments,draftImage,requestedTeam,!prepared);
-  if ((risk && risk.content === content) || (changed && (previous.content === content ||
+  // Only a replay of the exact request is idempotent. A prompt edit also
+  // gets a new ID, even if every image option or team member is unchanged.
+  const changed = previous?.interrupted && !retry;
+  if (risk || (changed && (previous.content === content ||
       draftImage || previous.imageTask || requestedTeam || previous.teamPlan))) {
     const accepted = await requestText({
       title:t('重新执行可能重复计费'),
