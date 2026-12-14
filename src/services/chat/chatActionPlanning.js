@@ -41,7 +41,10 @@ function planCommandAction({ latestUserMessage: raw, activeAgentProfile, chat })
     .replace(/[。.!！]+$/u, '').trim();
   const target = commandText.replace(/^(?:run|execute|show|use)\s+|^(?:运行|执行|查看|显示|使用)\s*/iu, '');
   const quoted = /^(?:run\s+|execute\s+|运行|执行)/iu.test(commandText) ? quotedArgument(target) : null;
-  const command = (quoted ?? target).trim();
+  // Only the current workspace is implicit in the approval. Keep all other
+  // paths, flags, quoted operands and trailing instructions intact.
+  const workspaceStatus = /^(?:run|execute)[ \t]+(git status)[ \t]+(?:for|in)[ \t]+this workspace$/iu.exec(commandText);
+  const command = (workspaceStatus?.[1] ?? quoted ?? target).trim();
   let spec = COMMAND_SPECS.find(([, , pattern]) => pattern.test(commandText) || pattern.test(command));
   let query = '';
   if (!spec && isExplicitLocalSearch(raw)) {

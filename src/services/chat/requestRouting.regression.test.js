@@ -185,6 +185,39 @@ test('a local approval template must cover the entire action and respect an expl
   assert.equal(planWithConnectors('Call docs.search on Alpha MCP. No tools.', [connector('Alpha', 'docs.search')]), null);
 });
 
+test('a Git status request scoped to this workspace preserves the pending command template and project', () => {
+  for (const latestUserMessage of [
+    'Please run git status for this workspace.',
+    'Could you execute git status in this workspace!',
+  ]) {
+    const action = planChatGraphAction({ latestUserMessage, activeAgentProfile: profile, chat: { id: 'test', projectId: 'current' } });
+    assert.equal(action?.kind, 'command', latestUserMessage);
+    assert.equal(action.title, 'Run Git status');
+    assert.equal(action.requiresApproval, true);
+    assert.deepEqual(action.payload, { templateId: 'git-status', query: '', projectId: 'current' });
+  }
+});
+
+test('workspace wording must not swallow command arguments, quoted examples or tool restrictions', () => {
+  for (const text of [
+    'Please run git status --short for this workspace.',
+    'Please run git status for this workspace/src.',
+    'Please run git status for another workspace.',
+    'Please run git status for this workspace and commit.',
+    'Please run git status for this workspace; pwd',
+    'Please run "git status for this workspace".',
+    'Do not run git status for this workspace.',
+    'Explain how to run git status for this workspace.',
+    'Please run git status for this workspace. Do not use tools.',
+  ]) assert.equal(plan(text), null, text);
+
+  const latestUserMessage = 'Please run git status for this workspace.';
+  for (const requestToolPolicy of [{ localToolsForbidden: true }, { toolsForbidden: true }]) {
+    assert.equal(planChatGraphAction({ latestUserMessage, activeAgentProfile: profile, requestToolPolicy }), null);
+  }
+  assert.equal(planChatGraphAction({ latestUserMessage, activeAgentProfile: { tools: ['projects'] } }), null);
+});
+
 test('legacy profiles without local-command cannot be intercepted by the local template planner', () => {
   assert.equal(planChatGraphAction({ latestUserMessage: 'git status', activeAgentProfile: { tools: ['projects'] } }), null);
 });

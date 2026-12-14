@@ -18,8 +18,13 @@ test('chat composer grows from two to three visual lines and scrolls without los
       { id: 'answer', role: 'assistant', content: Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 项：先核对任务的目标与资料，再按顺序完成、检查并保存结果。每一步保留必要的记录，方便后续回看和继续处理。`).join('\n\n'), createdAt: new Date().toISOString() },
     ] }], settings: { activeView: 'chat', selectedChatId: 'density-chat', localPreferences: {interfaceLanguage:'zh-CN'} },
   }));
+  // MELO_HOME alone still lets the server inherit the host's Codex login.
+  const env = { ...process.env, MELO_HOME: home, CODEX_HOME: join(home, 'codex'),
+    MELO_TEST_MODE: '1', MELO_DREAMING_ENABLED: '0', MELO_MEMORY_RUNTIME: '0' };
+  await mkdir(env.CODEX_HOME);
+  for (const key of ['MELO_AUTH_MODE', 'MELO_MODEL', 'MELO_API_KEY', 'MELO_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_BASE_URL']) delete env[key];
   const child = spawn(process.execPath, ['src/server.js', '--host', '127.0.0.1', '--port', '0'], {
-    cwd: resolve('.'), env: { ...process.env, MELO_HOME: home, MELO_TEST_MODE: '1', MELO_DREAMING_ENABLED: '0', MELO_MEMORY_RUNTIME: '0' }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: resolve('.'), env, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = once(child, 'exit'); let log = '', browser;
   child.stderr.on('data', c => { log += c; });
@@ -32,6 +37,8 @@ test('chat composer grows from two to three visual lines and scrolls without los
     await fetch(base + '/api/settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ activeView: 'chat', selectedChatId: 'density-chat' }) });
     // Equivalent to “暂不启用” in this disposable test home; no MCP is enabled.
     await fetch(base + '/api/settings/model', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ productivityMcpsConsented: true }) });
+    // This fixture asserts Chinese labels, independent of the host locale.
+    assert.equal((await fetch(base + '/api/settings/local', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({preferences:{interfaceLanguage:'zh-CN'}})})).status,200);
     browser = await launchTestChrome(chromium);
     const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
     page.setDefaultTimeout(10000);
@@ -51,7 +58,17 @@ test('chat composer grows from two to three visual lines and scrolls without los
       if (await consent.isVisible()) await consent.getByRole('button', { name: /暂不启用/ }).click();
       await page.locator('.message.assistant').waitFor();
     };
-    const report = {};
+    // Verify the extra notice separately, then measure the full configured composer.
+    await page.goto(base); await ready();
+    const notice = page.locator('.composer-shell > .alert');
+    assert.ok(await notice.isVisible(), 'an unconfigured Codex connection must show a notice');
+    const report = { unconfigured: await metrics() };
+    assert.equal(report.unconfigured.height, 40);
+    const configured = await fetch(base + '/api/settings/model', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ authMode: 'local', baseUrl: base + '/v1', model: 'fixture-model' }),
+    });
+    assert.ok(configured.ok);
     if (process.env.MELO_DENSITY_COMPARE === '1') {
       const names = ['app.js', 'styles.css', 'neural.css', 'neuralGlass.css', 'localSettings.css', 'executionPanel.css'];
       const intercept = async route => {
@@ -59,13 +76,13 @@ test('chat composer grows from two to three visual lines and scrolls without los
         if (!names.includes(name)) return route.continue();
         await route.fulfill({ contentType: name.endsWith('.js') ? 'text/javascript' : 'text/css', body: await readFile(join(proof, 'before/desktop-ui', name), 'utf8') });
       };
-      await page.route('**/*', intercept); // This fixture asserts Chinese labels; set the preference explicitly, independent of the host locale.
-    assert.equal((await fetch(base + '/api/settings/local', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({preferences:{interfaceLanguage:'zh-CN'}})})).status,200);
-    await page.goto(base); await ready();
+      await page.route('**/*', intercept);
+      await page.goto(base); await ready();
       report.before = await metrics(); await page.screenshot({ path: join(proof, 'desktop-before.png') });
       await page.unroute('**/*', intercept);
     }
     await page.goto(base); await ready();
+    assert.equal(await notice.count(), 0, 'configured local connection');
     report.after = await metrics(); assert.equal(report.after.replyFont, '14px'); assert.equal(report.after.height, 40);
     assert.equal(report.after.line, 18);
     assert.ok(report.after.composerHeight < 120, 'the empty desktop composer stays compact');

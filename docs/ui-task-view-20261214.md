@@ -31,3 +31,11 @@
 
 - 本批 48 个文件快速档 run-keO6D0 通过 2750 项 JS。随后 UI 工作树以本机缓存按锁文件重建依赖，521 个版本全部匹配。首次 npm test -- --base df60746e 的 run-V326Wl 有 2 个桌宠原帧测试因独立工作树缺少素材路径失败，未进入安装。设置 MELO_PET_ASSETS_DIR 指向主项目同级 desktop-pet-assets，核对 1,590 份素材及两组各 106 条动画并通过 2 项专项回归。
 - 同一基准重跑 run-rvR06K 通过 5782 / 5782 项 JS，跳过 0，Swift 43 组、Android、设置浏览器通过，未执行阶段 0 个，隔离复测 0 个文件。Mac 和 iPhone 安装前均有私有备份，手机两次完整读取 1,074 项逐文件一致，已按原访问权限签名。构建与安装分开留证。
+
+### 安装时发现的工作区审批问题
+
+- e56d0aae 已快进 master 并推送。71 版 iPhone 已无线原位安装。首启前 1,054 个持久文件全部一致，启动后只有 2 个 JSON 序列化和 1 个生命周期日志变化。19 段聊天、233 条消息、6 个 Agent、27 张原图与设置保留。未读取钥匙串密钥明文，未调用真实模型。
+- 初次 Mac 发布检查在 scripts/smoke-desktop.js 以明确请求查看当前工作区 Git 状态时失败。/api/chat/send/stream 经请求路由调用 chatActionPlanning.js 的 planCommandAction，历史严格匹配未识别自然语言范围，导致没有生成审批。仅在明确 run/execute 的 git status 请求中识别当前工作区后缀，沿用现有权限、项目与待批模板，不直接执行。否定句、额外路径、参数和复合命令仍不自动排队。requestRouting.regression.test.js 针对性检查从 39/40 到 40/40。外部服务和付费调用不在范围。
+
+- 工作区审批修复沿用原 desktop smoke 和外部服务夹具，两个请求均停在待审批。快速档 run-BTeplK 因休眠发生超时，10 份受影响测试经运行器隔离复测通过。证据在 .tmp/ui-release-1214/command-review。
+- e56d0aae 远端 Linux 回归中，未登录提示被计入输入区高度。本地用空 CODEX_HOME 复现，改用临时配置分别测试未登录提示与已配置的 101px 输入区，原高度、滚动及草稿断言保持。run-LW0Bm8 单项通过。Android 工作流忽略安装脚本后未生成共享测试的原生依赖，现按同仓做法显式执行 build:native。未改用户的模型配置及 Android 应用。

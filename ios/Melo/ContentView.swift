@@ -77,7 +77,7 @@ struct ContentView: View {
                         case 3: SettingsContent()
                         case 4: ProjectsView(open: openChat)
                         case 5: KnowledgeView()
-                        default: HomeView(draft: $homeDraft, open: openChat)
+                        default: HomeView(draft: $homeDraft, railVisible: showingRail, open: openChat)
                         } }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -179,14 +179,46 @@ struct PageHeading: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+private struct DismissKeyboardButton: View {
+    let identifier: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        Button(action: dismiss) {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .font(.body).foregroundStyle(meloAccent)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("收起键盘")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+// Only the surface above the composer handles these gestures. Dragging or
+// placing the cursor inside the text field must leave it focused.
+private extension View {
+    func composerDismissal(_ focus: FocusState<Bool>.Binding) -> some View {
+        contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { focus.wrappedValue = false })
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
+                let motion = gesture.translation
+                if motion.height > 32 && motion.height > abs(motion.width) { focus.wrappedValue = false }
+            })
+    }
+}
+
 struct HomeView: View {
     @EnvironmentObject var store: ChatStore
     @Binding var draft: String
+    let railVisible: Bool
+    @FocusState private var focused: Bool
     let open: (String) -> Void
     private func submit() {
         let text = draft
         guard store.storageReady, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let id = store.newChat() else { return }
+        focused = false
         store.composerDrafts[id, default: ConversationDraft()].text = text
         draft = ""
         open(id)
@@ -195,7 +227,6 @@ struct HomeView: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            Spacer(minLength: 0)
             ZStack {
                 Canvas { ctx, size in
                     let colors = [meloAccent, MeloTheme.readingPurple, MeloTheme.readingOrange]
@@ -212,18 +243,28 @@ struct HomeView: View {
                     }
                 }.accessibilityHidden(true).allowsHitTesting(false)
                 ConversationPortrait(composing: false, pose: .idle, tier: .medium, hero: true)
-            }.frame(maxHeight: 288)
-            HStack(alignment: .bottom, spacing: 8) {
+            }
+            .frame(maxHeight: 288)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .composerDismissal($focused)
+            HStack(alignment: .center, spacing: 6) {
                 TextField("从一个想法开始…", text: $draft, axis: .vertical)
-                    .font(.body).lineLimit(2...3).padding(.vertical, 6)
+                    .focused($focused).accessibilityIdentifier("home.composer")
+                    .font(.body).lineLimit(2...3).fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+                if focused {
+                    DismissKeyboardButton(identifier: "home.dismissKeyboard") { focused = false }
+                }
                 Button(action: submit) {
                     Image(systemName: "arrow.up").font(.headline).frame(width: 44, height: 44).foregroundStyle(.black).background(meloAccent, in: RoundedRectangle(cornerRadius: 12))
                 }.disabled(!store.storageReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("发送消息")
-            }.padding(12).background(MeloTheme.readingPanel, in: RoundedRectangle(cornerRadius: 17))
+            }.padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 8)
+             .background(MeloTheme.readingPanel, in: RoundedRectangle(cornerRadius: 17))
              .overlay(RoundedRectangle(cornerRadius: 17).stroke(MeloTheme.readingMuted.opacity(0.18)))
-             .padding(.horizontal, 18).padding(.bottom, 12)
-            Spacer(minLength: 0)
+             .padding(.horizontal, 12).padding(.bottom, 6)
+             .layoutPriority(1)
         }
+        .onChange(of: railVisible) { _, visible in if visible { focused = false } }
     }
 }
 struct ConversationRow: View {
@@ -460,8 +501,7 @@ struct ChatView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }.padding(16)
             }.scrollDismissesKeyboard(.interactively)
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+            .composerDismissal($composerFocused)
             .accessibilityIdentifier("chat.messages")
             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in followReplyDraft = false })
             .onChange(of: store.isSending(chatID)) { _, sending in
@@ -499,11 +539,16 @@ struct ChatView: View {
          }
             }
         }
+            if !composerFocused {
+                Text("回复可能有误，请核实重要信息").font(.caption2).foregroundStyle(.secondary)
+                    .padding(.horizontal, 18).padding(.vertical, 4)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 voiceInputPanel
                 voiceCallPanel
                     if deviceSpeech.speechFailed { Text(deviceSpeech.speechStatus).font(.caption2).foregroundStyle(.red) }
                     if deviceSpeech.speechActive { Button { LocalDeviceServices.shared.stopSpeech() } label: { Image(systemName: "speaker.slash") }.accessibilityLabel("停止朗读") }
+                HStack(spacing: 4) {
                     TextField(store.isSending(chatID) ? "输入补充要求" : "给\(store.agent(for: chatID).name)发消息", text: Binding(get: { draft }, set: { value in
                         if value != draft && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { store.beganPortraitInput(chatID) }
                         draft = value
@@ -513,6 +558,10 @@ struct ChatView: View {
                     .frame(minHeight: 44, alignment: .leading)
                     .preference(key: ComposerActiveKey.self, value: composerFocused)
                     .padding(.horizontal, 9).padding(.vertical, 2)
+                    if composerFocused {
+                        DismissKeyboardButton(identifier: "chat.dismissKeyboard") { composerFocused = false }
+                    }
+                }
                 ImageComposerBar(plan: Binding(get: { imagePlan }, set: { imagePlan = $0 }),
                                  importID: $imageImportID, chatID: chatID,
                                  onPreview: { imagePreview = $0 }, languageOptions: {
@@ -560,15 +609,7 @@ struct ChatView: View {
             .padding(.horizontal, 9).padding(.vertical, 6)
             .background(MeloTheme.inset, in: RoundedRectangle(cornerRadius: 21))
             .overlay { RoundedRectangle(cornerRadius: 21).stroke(meloGold.opacity(0.22), lineWidth: 0.8) }
-            .padding(.horizontal, 12)
-            HStack(spacing: 8) {
-                Text("回复可能有误，请核实重要信息").font(.caption2).foregroundStyle(.secondary)
-                if composerFocused {
-                    Spacer(minLength: 0)
-                    Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { composerFocused = false }
-                        .labelStyle(.iconOnly).frame(width: 44, height: 44).accessibilityIdentifier("chat.dismissKeyboard")
-                }
-            }.padding(.horizontal, 18).padding(.vertical, composerFocused ? 0 : 5)
+            .padding(.horizontal, 12).padding(.bottom, 6)
         }
         .onAppear { store.selectedConversationID = chatID; store.preparePortraitTier(chatID) }
         .onDisappear { voiceInput.cancel(); voiceCall.end(); store.flushDrafts() }

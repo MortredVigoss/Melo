@@ -220,6 +220,61 @@ final class ConnectionSaveTests: XCTestCase {
         capture("compact-06-large")
     }
 
+    func testHomeComposerAnchorsAndDismisses() {
+        checkComposer(home: true)
+    }
+
+    func testConversationComposerAnchorsAndDismisses() {
+        checkComposer(home: false)
+    }
+
+    private func checkComposer(home: Bool) {
+        continueAfterFailure = false
+        let scope = home ? "home" : "chat"
+        app.launchArguments = ["-melo-preview-section", home ? "0" : "1", "-melo-preview-topics",
+                               "-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let advisory = app.alerts.buttons["知道了"].firstMatch
+        if advisory.waitForExistence(timeout: 2) { advisory.tap() }
+        let field = app.descendants(matching: .any).matching(identifier: scope + ".composer").firstMatch
+        let collapse = app.buttons[scope + ".dismissKeyboard"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        let initialBottom = field.frame.maxY
+        capture(scope + "-idle")
+        // Includes the home indicator and, in chat, the 44 pt action row.
+        XCTAssertLessThan(app.frame.maxY - initialBottom, home ? 60 : 108)
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(collapse.waitForExistence(timeout: 3))
+        XCTAssertTrue(collapse.isHittable)
+        XCTAssertGreaterThanOrEqual(collapse.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(collapse.frame.height, 44)
+        // XCUI's key grid excludes the candidate strip on a Chinese keyboard.
+        let panel = app.otherElements["inputView"].firstMatch
+        let top = panel.exists ? panel.frame.minY : keyboard.frame.minY
+        XCTAssertLessThanOrEqual(collapse.frame.maxY, top)
+        XCTAssertLessThan(top - field.frame.maxY, home ? 28 : 72)
+        field.typeText("draft")
+        capture(scope + "-typing")
+        collapse.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(collapse.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(field.frame.maxY, initialBottom, accuracy: 2)
+
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        let surface = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        surface.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        surface.press(forDuration: 0.05, thenDragTo: surface.withOffset(CGVector(dx: 0, dy: 86)))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        XCTAssertTrue((field.value as? String)?.contains("draft") == true)
+        XCTAssertEqual(field.frame.maxY, initialBottom, accuracy: 2)
+    }
+
     func testOpeningHandsOffToAnEditableConversation() {
         app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-topics", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
         app.launch()
@@ -434,10 +489,11 @@ final class ConnectionSaveTests: XCTestCase {
             app.terminate()
             app.launchArguments = ["-melo.interfaceLanguage", "zh-CN"]
             app.launch()
-            app.buttons["从一个想法开始…"].tap()
+            let home = app.descendants(matching: .any)["home.composer"]
+            XCTAssertTrue(home.waitForExistence(timeout: 12))
+            home.tap()
+            home.typeText("Hello")
             let composer = app.descendants(matching: .any)["chat.composer"]
-            composer.tap()
-            composer.typeText("Hello")
             app.buttons["发送消息"].tap()
             let draft = app.descendants(matching: .any)["chat.replyDraft"].firstMatch
             XCTAssertTrue(draft.waitForExistence(timeout: 3), "Provisional text must appear before the delayed terminal frame.")
