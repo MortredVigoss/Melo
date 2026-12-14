@@ -3,7 +3,7 @@ import { replyLocale } from '../../../shared/agent/locale.js';
 import { executionMessage } from '../../../shared/agent/runtimeMessages.js';
 import { connectionForModel } from '../../../shared/agent/modelCapabilities.js';
 import { completionResult } from '../../../shared/agent/completion.js';
-import { usedSupplements } from './supplements.js';
+import { usedSupplements, supplementPolicy, remoteMediaSignal } from './supplements.js';
 import { hasPerformanceTrace, withPerformanceTrace } from '../../runtime/performanceTrace.js';
 import { conversationConfig, selectedMaterials, turnModel, continuationKey } from './conversationSelection.js';
 import { visionConnection } from '../../images/imageSettings.js';
@@ -257,7 +257,7 @@ async function executeChatTurn({
   }
   attachments = await imageFollowUpAttachments({chat, content, attachments, imageTask, home});
   const trimmed = content?.trim();
-  const networkPolicy = getRequestNetworkPolicy(trimmed);
+  const networkPolicy = supplementPolicy(chatId, getRequestNetworkPolicy(trimmed), context);
   const textDerivedAttachments = trimmed && !networkPolicy.fetchForbidden
     ? promoteTextUrlsToAttachments(requestUrls(trimmed).join('\n'), attachments)
     : [];
@@ -327,7 +327,8 @@ async function executeChatTurn({
   userMessage.attachments = await hydrateAttachments(userMessage.attachments, { home });
   await enrichMessageWithMediaContext(userMessage, {
     config,
-    allowRemoteExtraction: !networkPolicy.fetchForbidden && !networkPolicy.publicSocialOnly,
+    get allowRemoteExtraction() { return !networkPolicy.fetchForbidden && !networkPolicy.publicSocialOnly; },
+    remoteMediaSignal: remoteMediaSignal(chatId, context),
     modelSupportsVision: modelSupportsVision(
       visualConnection.model, visualTest, connectionForModel(visualConnection),
     ) !== false,

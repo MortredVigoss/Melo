@@ -747,7 +747,8 @@ import Combine
                 },
                 onToolCall: { [weak self] call in
                     var scoped = call; scoped.scopeId = callID
-                    self?.recordToolCall(scoped, runID: record.runId) })
+                    self?.recordToolCall(scoped, runID: record.runId) },
+                liveToolAllowed: { supplements.allows($0) })
             let result = try await PhoneDeadline.run(seconds: child.remainingMs() / 1000) {
                 try await PhoneMemberWriters.run(enabled: writer) {
                     try await PhoneMemberLimits.$current.withValue(isLead ? nil : limits) {
@@ -786,6 +787,7 @@ import Combine
             onMemberJob: { [weak self] job in if isCurrent() { self?.memberJobs[record.runId] = job } },
             takeSupplements: { supplements.take() },
             hasPendingSupplements: { !supplements.queued.isEmpty },
+            liveToolAllowed: { supplements.allows($0) },
             onSupplementsJoined: { [weak self] taken in self?.supplementsJoined(taken, chatID: chatID, runID: record.runId) })
         let replyBackground = makeBackground()
         let generationAtStart = foregroundGeneration
@@ -994,22 +996,36 @@ import Combine
     /// the loop adds it before its next model call. If no further model call comes, it is sent
     /// as the next message when the reply finishes; a stopped or failed reply returns it to the composer.
     @discardableResult func supplement(_ text: String, chatID: String) -> Bool {
-        guard isSending(chatID), let queue = supplementQueues[chatID], queue.add(text) else {
-            // Typed text is still in the composer. A voice transcript may
-            // have no draft yet, so preserve it alongside any existing one.
+        func retainDraft() {
             var draft = composerDrafts[chatID] ?? ConversationDraft()
             if draft.text != text && !text.isEmpty {
                 draft.text = [draft.text, text].filter { !$0.isEmpty }.joined(separator: "\n")
                 composerDrafts[chatID] = draft
             }
-            error = InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。")
+            flushDrafts()
+        }
+        guard isSending(chatID), let queue = supplementQueues[chatID],
+              let id = runs[chatID]?.runID, var saved = checkpoint(id), saved.chatID == chatID else {
+            retainDraft()
+            error = "草稿暂未保存，请保留当前页面后重试。"
+            return false
+        }
+        do {
+            let accepted = try queue.admit(text) { clean in
+                saved.supplements.append(clean)
+                try persist(saved)
+            }
+            guard accepted else {
+                retainDraft()
+                error = InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。")
+                return false
+            }
+        } catch {
+            retainDraft()
+            self.error = error.localizedDescription
             return false
         }
         pendingSupplements[chatID] = queue.queued
-        if let id = runs[chatID]?.runID, var saved = checkpoint(id), let latest = queue.queued.last {
-            saved.supplements.append(latest)
-            do { try persist(saved) } catch { self.error = error.localizedDescription }
-        }
         return true
     }
     private func supplementsJoined(_ taken: [String], chatID: String, runID: String) {
@@ -1019,16 +1035,17 @@ import Combine
     private func endSupplements(_ queue: PhoneSupplements, chatID: String, finished: Bool, voiceTurn: Bool = false) {
         let unused = queue.end()
         if supplementQueues[chatID] === queue { supplementQueues[chatID] = nil; pendingSupplements[chatID] = nil }
-        if finished {
+        if finished && !queue.requiresReview {
             // A follow-up of a spoken turn is spoken too.
             if !unused.isEmpty { send(unused.joined(separator: "\n"), chatID: chatID, voiceTurn: voiceTurn) }
             return
         }
-        let returned = queue.used + unused
+        let returned = finished ? unused : queue.used + unused
         guard !returned.isEmpty else { return }
         var draft = composerDrafts[chatID] ?? ConversationDraft()
         draft.text = ([draft.text.trimmingCharacters(in: .whitespacesAndNewlines)] + returned.map { String(localized: "补充：\($0)") }).filter { !$0.isEmpty }.joined(separator: "\n")
         composerDrafts[chatID] = draft
+        flushDrafts()
     }
     private func recordToolCall(_ call: ExecutionToolCall, runID: String) {
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }

@@ -1,6 +1,6 @@
 import { visitEvidenceTokens } from './locale.js';
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
-import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered } from './evidence.js';
+import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered, fileEffectsSatisfied } from './evidence.js';
 import { classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
 import { playbackGoalReceipt } from './media/playback.js';
 import { getRequestNetworkPolicy, isTranslationRequest, requestUrls } from './retrieval/requestPolicy.js';
@@ -168,7 +168,8 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
   const actionHint = hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
-  const evidenceRequired = used || (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
+  const evidenceRequired = used || !fileEffectsSatisfied(goalText(state)) ||
+    (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&
@@ -373,7 +374,7 @@ export function reviewGoal(state, raw, observations = []) {
   const external = row => ['external_fact', 'external_effect'].includes(row.kind);
   if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
       row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
-      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && (turnKind === 'task' || requirements.some(external) || observations.some(row => row.binding)) ? goalText(state) : '')) {
+      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' ? goalText(state) : '')) {
     return finish('partial', 'GOAL_EVIDENCE_INVALID');
   }
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);

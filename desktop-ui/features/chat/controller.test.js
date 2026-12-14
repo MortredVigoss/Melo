@@ -2405,3 +2405,28 @@ test('a stale replay after a lost continuation can be recovered without its obso
   assert.notEqual(sse.streams[3].body.requestId,sse.streams[2].body.requestId);
   sse.complete();sse.close();await manual;
 });
+
+test('an interrupted paid request keeps its warning across repeated in-progress responses',async t=>{
+  const {handleImageInput}=await import('../../imageControls.js');
+  const proto=dom.window.HTMLDialogElement.prototype,show=proto.showModal;
+  proto.showModal=function(){this.open=true;};
+  t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
+  const sse=server(),h=harness();
+  h.chat().composer='paid job';
+  restoreImageTask({references:[],count:2});
+  const first=h.send();await flush();sse.close();await first;
+  for(const code of ['REQUEST_IN_PROGRESS','REQUEST_IN_PROGRESS']){
+    const retry=h.send();await flush();
+    assert.deepEqual(sse.streams.at(-1).body,sse.streams[0].body);
+    sse.send('error',{code});sse.close();await retry;
+    assert.equal(h.chat().composerRetry.interrupted,true);
+  }
+  handleImageInput({dataset:{imageTask:'count'},value:'5'});
+  const changed=h.send();await flush();
+  assert.equal(sse.streams.length,3);
+  const dialog=document.querySelector('dialog[open]');
+  assert.match(dialog.textContent,/重复计费/);
+  dialog.querySelector('[type=button]').click();await changed;
+  assert.equal(h.chat().composerRetry.interrupted,true);
+  assert.equal(sse.streams.length,3);
+});

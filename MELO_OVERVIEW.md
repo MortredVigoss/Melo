@@ -14,6 +14,7 @@
 
 ## 2. 当前事实
 
+- 12-14 对 df60746e..a2b64290 执行一次 git pp，预审 D，推送被拦截。GitHub master 仍为 df60746e。九项本地修复已通过集成，尚无新评级。见[复核与修复](docs/mellow-fixes-a2b64290-20261214.md)。
 - 12-14 在本机合并版本 9d4442df 后补修续发、回执和备份轮换。见[合并后审计](docs/mellow-post-merge-20261214.md)。未重新预审、推送或安装。
 - 12-14 本机整合架构 ad5f54c4 及 UI 91e0f1ae，完整集成通过。此前 Git PP 的 D 记录未被新评审替代，未推送、未覆盖安装。详见[本机整合](docs/local-ui-integration-20261213.md)与[架构记录](docs/mellow-review-fixes-20261213.md)。
 
@@ -162,6 +163,11 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-14 — Mellow架构审计新 · 合并后推送检查
+
+本机 master a2b64290 的 32 个待推提交预审 D，高风险，退出 1。远端前后均为 df60746e。原始回执 `.tmp/mellow-pp-a2b64290-20261214/result.md`。本次本地修复覆盖 stateStore 备份引用、共享核心文件凭证、桌面媒体和 iPhone 团队实时撤权、图片付费重试及手机补充落盘。详见[九项修复与复现](docs/mellow-fixes-a2b64290-20261214.md)。
+八组修前反例均已转绿。修后定向 436 项、独立进程冷恢复、双宽度浏览器模拟断流及 iPhone 模拟器编译通过。快速档 run-6L2SVo 的 4479 项及集成档 run-vMLRLZ 的 5739 项 JS 回归均通过，另有 43 组 Swift、Android 和设置页验收通过。未重跑 git pp、未安装。真机与真实计费未验，下一次预审待新授权。
 
 ### 2026-12-14 — 开发入口与规范
 

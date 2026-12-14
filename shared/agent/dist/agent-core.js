@@ -848,10 +848,10 @@ const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<!
 const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
 // Objects and modifiers don't terminate a denial. Split independent
 // instructions before classifying the actions inside the denied clause.
-const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿)|\b(?:but|instead|then|please)\b/iu;
+const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿|求|示|教|假|客)|\b(?:but|instead|then|please)\b/iu;
 const LOOKUP = /搜|查找|检索|查询|查一下|\b(?:search(?:es|ing)?|find|google(?!\s+maps)|look up|looking up|web_search)\b/iu;
-const NETWORK_ACTION = /联网|上网|浏览网页|网络访问|(?:访问|使用|连接|接入)(?:任何|外部|公共)?(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
-const TOOLS_ACTION = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)(?:任何|所有|一切)?\s*(?:外部)?工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all|external)\s+)*tools?\b/iu;
+const NETWORK_ACTION = /联网|上网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
+const TOOLS_ACTION = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)\s*(?:任何|所有|一切)?\s*(?:外部)?\s*工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all|external)\s+)*tools?\b/iu;
 function deniedActions(instruction) {
   const denied = [];
   const clauses = instruction.replace(DENY,'禁止')
@@ -1466,22 +1466,41 @@ const actions = [
 // An action word inside a file name (e.g. edit.txt) is an operand.
 const actionWords = new RegExp('(?<![./_-])(' + actions.map(([,pattern]) => pattern.source).join('|') + ')(?![./_-])','iu');
 const quotedOperand = /["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu;
-const operand = /(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{1,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))|\0(\d+)\0/giu;
+const operand = /(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{0,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))|\0(\d+)\0/giu;
+const fileLabel = /文件夹|文件|目录|\b(?:files?|directory|folder)\b/iu;
+const joinNames = /^\s*(?:和|与|及|以及|、|[,，]|\band\b|[,，]\s*and\b)\s*$/iu;
+
 function fileOperands(body, quoted, directory) {
-  const paths = [];
-  // Preserve the order of mixed quoted and unquoted move operands. A
-  // conjunction between names is not a separator inside a name like 和平.txt.
-  const names = body.replace(/文件夹|文件|目录|分别叫|路径|[。！？]|(?:^|\s)(?:把|将)|(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|并且|到|为|至)|^(?:到|为|至)/giu,' ');
-  for (const [,plain,index] of names.matchAll(operand)) {
-    const name = plain || quoted[index];
-    if (plain || /[./]/u.test(name) || directory || /文件|\bfiles?\b/iu.test(body)) paths.push(resourcePath(name));
+  // Keep offsets to merge labelled lists with ordinary path matches in
+  // source order. A bare name must be a file operand, not nearby prose.
+  const names = body.replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
+    .replace(/(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与)(?=[A-Za-z0-9_./-]|\0)/giu,'、')
+    .replace(/文件夹|文件|目录|分别叫|路径/gu,' 文件 ');
+  const matches = new Map();
+  for (const match of names.matchAll(operand)) {
+    const name = match[1] || quoted[match[2]];
+    if (match[1] || /[./]/u.test(name) || directory || fileLabel.test(body)) {
+      const index = match.index + match[0].length - (match[1] || match[0]).length;
+      matches.set(index, {name, end: match.index + match[0].length});
+    }
   }
-  if (!paths.length) {
-    const label = /(?:文件夹|文件|目录|\b(?:files?|directory|folder)\b)\s*(?:[:：]\s*)?([A-Za-z0-9_./-]+(?:\s*(?:和|与|、|,|\band\b)\s*[A-Za-z0-9_./-]+)*)/iu.exec(body);
-    if (label) paths.push(...label[1].split(/\s*(?:和|与|、|,|\band\b)\s*/iu).map(resourcePath));
+  let last = -1;
+  for (const match of names.matchAll(/\0(\d+)\0|[A-Za-z0-9_@+./-]{1,1024}/gu)) {
+    const start = match.index;
+    if (matches.has(start)) { last = matches.get(start).end; continue; }
+    const name = match[1] != null ? quoted[match[1]] : match[0];
+    if (!name || /^(?:and|or|to|files?|directory|folder|https?)$/iu.test(name)) continue;
+    const labelled = /(?:文件|\b(?:files?|directory|folder)\b)\s*[:：]?\s*$/iu.test(names.slice(Math.max(0,start-40),start));
+    const listed = last >= 0 && start-last < 32 && joinNames.test(names.slice(last,start));
+    if (!labelled && !listed) continue;
+    last = start + match[0].length;
+    matches.set(start,{name,end:last});
   }
-  return paths;
+  return [...matches].sort(([a],[b])=>a-b).map(([,row])=>resourcePath(row.name));
 }
+
+const negativeAction = /(?:不要|禁止|(?<![分识区特])别|不准|不许|请勿|不得(?!不)|无需|不用|勿|不允许|不需要)(?:再|去|尝试|直接|同时|擅自|\s)*$|\b(?:do not|don['’]t|never|without|must not|no need to)\s*$/iu;
+const explaining = /(?:如何|怎样|怎么|讲解|介绍|解释|示例|举例|教程|方法|教我|请问)\s*(?:才能|可以|能|去)?\s*$|\b(?:how (?:do i|can i|to|would i)|explain how to|example of)\s*$/iu;
 
 function requestedFiles(text) {
   const requests = [], quoted = [];
@@ -1493,19 +1512,21 @@ function requestedFiles(text) {
   for (let i = 0; i < parts.length; i += 2) {
     // Classify using the original suffix too. Short verbs can require a file operand.
     const operation = i ? actions.find(([,pattern])=>pattern.exec(parts[i-1] + parts[i])?.index === 0)?.[0] : undefined;
-    if (operation === 'input') { previous = undefined; continue; }
+    const prefix = parts[i-2] || '';
+    const forbidden = negativeAction.test(prefix);
+    if (operation === 'input' || explaining.test(prefix)) { previous = undefined; continue; }
     const body = parts[i];
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
     const paths = fileOperands(body, quoted, directory);
     if (paths.length) {
-      previous = { operation: directory && operation === 'write' ? 'mkdir' : operation, paths };
+      previous = { operation: directory && operation === 'write' ? 'mkdir' : operation, paths, forbidden };
       requests.push(previous);
     } else if (previous && operation) {
       // A trailing verb binds a preceding list. A second action on the
       // same object needs its own receipt, even when named only as "it".
-      if (!previous.operation) previous.operation = operation;
+      if (!previous.operation) { previous.operation = operation; previous.forbidden = forbidden; }
       else if (operation !== previous.operation && (operation === 'send' || /^(?:\s*(?:它|这些|该文件|这两个文件)|\s*(?:it|them|both)\b)/iu.test(body))) {
-        previous = { operation, paths: previous.paths };
+        previous = { operation, paths: previous.paths, forbidden };
         requests.push(previous);
       }
     }
@@ -1513,8 +1534,12 @@ function requestedFiles(text) {
   return requests;
 }
 
-function covers(requests, receipts) {
-  return requests.every(({operation,paths})=>{
+function covers(requests, receipts, executed) {
+  return requests.every(({operation,paths,forbidden})=>{
+    if (forbidden) {
+      return !executed.some(({binding})=>binding?.operation === operation &&
+        (paths.includes(binding.target) || (operation === 'move' && paths.includes(binding.source))));
+    }
     if (operation === 'move' && paths.length === 2) {
       return receipts.some(row => row.binding?.operation === 'move' &&
         paths[0] && paths[0] === row.binding.source && paths[1] && paths[1] === row.binding.target);
@@ -1524,10 +1549,22 @@ function covers(requests, receipts) {
   });
 }
 
+// No verifier may have run (no tools available, early or limit delivery).
+// In that case only actual host observations can prove a file operation.
+function fileEffectsSatisfied(goal, observations = []) {
+  const explicit = requestedFiles(goal).filter(request => request.operation);
+  if (!explicit.length) return true;
+  const executed = observations.filter(row => supportsRequirement(row, 'external_effect'));
+  return covers(explicit, executed, executed);
+}
+
 // Both the model's verdict and the host's final receipt must meet the
 // same coverage condition. Missing requirements can still request work.
 function effectsCovered(requirements, eligible, observations, completeGoal = '') {
   const byId = new Map(observations.map(row => [row.id,row]));
+  // Check prohibitions against all executed effects, including effects
+  // omitted by the checker. Positive goals still require cited receipts.
+  const executed = observations.filter(row => eligible.has(row.id));
   const cited = new Set();
   const unbound = new Map();
   for (const row of requirements) {
@@ -1535,7 +1572,7 @@ function effectsCovered(requirements, eligible, observations, completeGoal = '')
     const proofs = (row.evidenceIds || []).filter(id => eligible.has(id)).map(id => byId.get(id));
     if (!proofs.length) return false;
     const requests = requestedFiles(row.text);
-    if (!covers(requests,proofs)) return false;
+    if (!covers(requests,proofs,executed)) return false;
     if (!requests.length) {
       const operation = actions.find(([key,pattern]) => key !== 'input' && pattern.test(row.text))?.[0];
       const match = proofs.find(proof => (!proof.binding || !operation || proof.binding.operation === operation) &&
@@ -1548,10 +1585,10 @@ function effectsCovered(requirements, eligible, observations, completeGoal = '')
   if (!completeGoal) return true;
   // A checker may omit the second file from its requirement list.
   const explicit = requestedFiles(completeGoal).filter(request => request.operation);
-  return covers(explicit,[...cited]);
+  return covers(explicit,[...cited],executed);
 }
 
-return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, supportsRequirement, effectBinding, effectsCovered };
+return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, supportsRequirement, effectBinding, fileEffectsSatisfied, effectsCovered };
 })();
 
 modules["shared/agent/media/playback.js"] = (() => {
@@ -3699,7 +3736,7 @@ return { RUNTIME_MESSAGES, stopReasonText, runtimeMessage, executionMessage, run
 modules["shared/agent/goal.js"] = (() => {
 const { visitEvidenceTokens } = modules["shared/agent/locale.js"];
 const { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } = modules["shared/agent/taskEvaluation.js"];
-const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered } = modules["shared/agent/evidence.js"];
+const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered, fileEffectsSatisfied } = modules["shared/agent/evidence.js"];
 const { classifyRisk, isStandaloneGreeting } = modules["shared/agent/retrieval/intentRouter.js"];
 const { playbackGoalReceipt } = modules["shared/agent/media/playback.js"];
 const { getRequestNetworkPolicy, isTranslationRequest, requestUrls } = modules["shared/agent/retrieval/requestPolicy.js"];
@@ -3867,7 +3904,8 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
   const actionHint = hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
-  const evidenceRequired = used || (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
+  const evidenceRequired = used || !fileEffectsSatisfied(goalText(state)) ||
+    (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&
@@ -4072,7 +4110,7 @@ function reviewGoal(state, raw, observations = []) {
   const external = row => ['external_fact', 'external_effect'].includes(row.kind);
   if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
       row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
-      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' && (turnKind === 'task' || requirements.some(external) || observations.some(row => row.binding)) ? goalText(state) : '')) {
+      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' ? goalText(state) : '')) {
     return finish('partial', 'GOAL_EVIDENCE_INVALID');
   }
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);
@@ -5168,7 +5206,7 @@ const { planRequest } = modules["shared/agent/search.js"];
 const { toolEffect } = modules["shared/agent/toolEffects.js"];
 const { startGoal, goalSnapshot, goalEffectIds, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
 const { PAGE_WINDOW_CHARS } = modules["shared/agent/pageWindow.js"];
-const { supportsRequirement, effectBinding, effectsCovered } = modules["shared/agent/evidence.js"];
+const { supportsRequirement, effectBinding, effectsCovered, fileEffectsSatisfied } = modules["shared/agent/evidence.js"];
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -5209,7 +5247,7 @@ function checkedRequirements(task, rows, goal) {
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
     return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact'));
-  }) && effectsCovered(requirements, effects, rows, !conversational || requirements.some(external) || rows.some(row => row.binding) ? goal : '');
+  }) && effectsCovered(requirements, effects, rows, goal);
   return { supported, evidenceIds };
 }
 
@@ -5225,7 +5263,7 @@ function completionReceipt({ goal = '', kind = 'answer', reply = '', citations =
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
     const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
-    const selfContained = task?.decision === 'deliver' && !performed.length;
+    const selfContained = task?.decision === 'deliver' && !performed.length && fileEffectsSatisfied(goal, rows);
     return { ...base, outcome: task?.deliveryCheck === 'unverified' ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
       goalState: supported && task.deliveryCheck !== 'unverified' ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
   }
@@ -5240,6 +5278,9 @@ function completionReceipt({ goal = '', kind = 'answer', reply = '', citations =
     // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
     const unchecked = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
     return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : unchecked ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.decision === 'complete' ? 'GOAL_COVERAGE_MISSING' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
+  }
+  if (!fileEffectsSatisfied(goal, rows)) {
+    return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'GOAL_TERMINAL_EVIDENCE_MISSING' };
   }
   if (task?.decision === 'deliver' && kind === 'research' && !performed.length) return { ...base, outcome: 'completed', goalState: 'unverified', reason: 'ANSWERED_WITHOUT_SOURCES' };
   if (kind === 'answer') return { ...base, outcome: 'completed', goalState: 'not_applicable', reason: 'ANSWER_DELIVERED' };

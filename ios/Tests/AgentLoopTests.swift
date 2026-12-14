@@ -890,6 +890,58 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(plainOutcome.stop == .answered && plainLog.performed.isEmpty)
         }
 
+        // A team member has no take hook. It sees the lead's revocations
+        // before the next tool and before the next hosted search request.
+        for restriction in ["不要联网", "不要使用 任何工具"] {
+            let queue = PhoneSupplements()
+            let log = Log()
+            var member = hooks(log)
+            member.liveToolAllowed = { queue.allows($0) }
+            member.onToolCall = { record in
+                log.records.append(record)
+                if log.records.count == 1 { assert(queue.add(restriction)) }
+            }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"source","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
+                if request.iteration == 0 { return calls([fc("local","read_history","{}"),fc("denied")]) }
+                assert(request.leadWithheld.contains("native_web_search"))
+                assert(request.leadWithheld.contains("open_url"))
+                let body = request.scopedBody(["tools":[["type":"web_search"]]], responses:true)
+                assert(!(body["tools"] as? [[String:Any]] ?? []).contains { ($0["type"] as? String) == "web_search" })
+                return answer("No other calls.")
+            }
+            let loop = AgentLoop(transport:transport, tools:loopTools(log), budget:PhoneRunBudget(), latestUserMessage:"Read the source", hooks:member)
+            loop.nativeSearchAvailable = true
+            _ = try await loop.run()
+            assert(log.performed.map(\.callID) == ["local"])
+            assert(log.records.last?.executed == false && log.records.last?.code == "REQUEST_SUPERSEDED")
+            assert(transport.requests.count >= 2)
+            assert(queue.requiresReview && queue.used.isEmpty && queue.queued == [restriction])
+            assert(queue.allows("read_history") == (restriction == "不要联网"))
+            assert(queue.end() == [restriction])
+        }
+        do {
+            struct FailedWrite: Error {}
+            let queue = PhoneSupplements()
+            var saved: [String] = []
+            assert(queue.admit("first") { saved.append($0) })
+            assert(queue.take() == ["first"])
+            for _ in 0..<10 {
+                do {
+                    _ = try queue.admit("  retry me  ") { _ in throw FailedWrite() }
+                    assertionFailure("admitted after a failed checkpoint")
+                } catch is FailedWrite {}
+                assert(queue.queued.isEmpty && queue.used == ["first"])
+            }
+            assert(queue.admit("  retry me  ") { saved.append($0) })
+            assert(saved == ["first","retry me"])
+            assert(queue.take() == ["retry me"] && queue.take().isEmpty)
+            assert(!queue.requiresReview)
+            let resumed = PhoneSupplements()
+            assert(resumed.restore(["不要把我的请求发给搜索引擎"], draft:"") == nil)
+            assert(resumed.requiresReview && !resumed.allows("native_web_search") && resumed.allows("open_url"))
+        }
+
         // A pre-limit checkpoint must recover as a single editable draft, never a prefix.
         do {
             let legacy = (1...9).map { " 第\($0)段原文 " }

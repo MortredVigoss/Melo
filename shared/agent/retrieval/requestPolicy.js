@@ -17,10 +17,10 @@ const DENY = /(?:不要|不用|不必|无需|禁止|不需要|不许|请勿|(?<!
 const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|don['’]t|never) forget to\b/giu;
 // Objects and modifiers don't terminate a denial. Split independent
 // instructions before classifying the actions inside the denied clause.
-const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿)|\b(?:but|instead|then|please)\b/iu;
+const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿|求|示|教|假|客)|\b(?:but|instead|then|please)\b/iu;
 const LOOKUP = /搜|查找|检索|查询|查一下|\b(?:search(?:es|ing)?|find|google(?!\s+maps)|look up|looking up|web_search)\b/iu;
-const NETWORK_ACTION = /联网|上网|浏览网页|网络访问|(?:访问|使用|连接|接入)(?:任何|外部|公共)?(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
-const TOOLS_ACTION = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)(?:任何|所有|一切)?\s*(?:外部)?工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all|external)\s+)*tools?\b/iu;
+const NETWORK_ACTION = /联网|上网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这个|该)?(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read)(?:\s+(?:(?:the|any|a|this)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
+const TOOLS_ACTION = /(?:^(?:再|继续)*|使用|调用|启用|动用|用|运行)\s*(?:任何|所有|一切)?\s*(?:外部)?\s*工具|(?:^|\b(?:use|using|call|calling|invoke|invoking)\s+)(?:(?:any|the|all|external)\s+)*tools?\b/iu;
 function deniedActions(instruction) {
   const denied = [];
   const clauses = instruction.replace(DENY,'禁止')

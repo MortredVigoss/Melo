@@ -269,7 +269,7 @@ async function prepareCommit(ctx, source, chats, unchanged) {
     } else if (parsed._previousManifestHash !== fingerprint(previous)) {
       // Includes unbound legacy backups and an interrupted rotation. Preserve
       // the displaced bytes once and never use them to authorize collection.
-      plan.displaced = Array.isArray(old?.chats) ? old.chats.map(c=>c?.checkpointId).filter(Boolean) : [];
+      plan.displaced = true;
     }
   }
   return plan;
@@ -283,6 +283,27 @@ async function preservePredecessor(ctx, previous) {
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   if (!(await lstat(retained)).isFile() || await optionalBytes(retained) !== previous ||
       await optionalBytes(source) !== previous) throw stateConflict();
+}
+
+// A displaced manifest may share files with the live chat. Its references
+// outlive the rotation that saved it, including future settings-only saves.
+async function preservedCheckpoints(ctx) {
+  const dir = dirname(previousManifest(ctx));
+  let names;
+  try { names = await readdir(dir); }
+  catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const retained = new Set();
+  for (const name of names) {
+    if (!/^preserved-[0-9a-f]{64}\.json$/.test(name)) continue;
+    const path = join(dir, name);
+    if (!(await lstat(path)).isFile()) throw invalidManifest();
+    const raw = await readFile(path, 'utf8');
+    if (name !== 'preserved-' + fingerprint(raw) + '.json') throw invalidManifest();
+    const backup = JSON.parse(raw);
+    if (!Array.isArray(backup?.chats)) throw invalidManifest();
+    for (const chat of backup.chats) if (chat?.checkpointId) retained.add(chat.checkpointId);
+  }
+  return [...retained];
 }
 
 // Never publish over a replacement that arrived while the staged files
@@ -557,7 +578,7 @@ async function commitState(state, ctx, write) {
     }
     if (plan.backup === null) await rm(previousManifest(ctx), {force:true});
     else if (plan.backup) await atomicWriteJson(previousManifest(ctx), plan.backup);
-    const keep = [...keepThreadIds, ...(plan.displaced || []), ...(plan.backup?.chats || []).map(c => c.checkpointId).filter(Boolean)];
+    const keep = [...keepThreadIds, ...await preservedCheckpoints(ctx), ...(plan.backup?.chats || []).map(c => c.checkpointId).filter(Boolean)];
     if (!await stillCurrent()) throw stateConflict();
     await pruneThreadCheckpoints(keep, { threadsDir: ctx.threadsDir, retired: plan.retired, cleared: plan.cleared });
     if (planMigration || plan.interrupted) await rm(migrationPath(ctx), { force: true });

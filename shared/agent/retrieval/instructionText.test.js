@@ -220,3 +220,14 @@ test('a search restriction also applies to typed media discovery without blockin
   assert.equal(requestAllowsTool('media_api',limited,{operation:'lookup'}),true);
   assert.equal(requestAllowsTool('media_api',policy('不要联网'),{operation:'lookup'}),false);
 });
+
+test('a denial stays intact across a noun ending in qing and spaced modifiers',()=>{
+  for(const [text,tool] of [['不要把我的请求发给搜索引擎','web_search'],['禁止将请求交给搜索服务','web_search'],
+    ['不要使用 任何工具','calendar_list_events'],['不要调用 任何 外部 工具','web_search'],['不要访问 任何 网络','fetch_url']]){
+    assert.equal(requestAllowsTool(tool,policy(text)),false,text);
+    assert.equal(evaluate({version:1,op:'requestToolAllowed',text,tool}).value,false,text);
+  }
+  for(const text of ['不要删除文件，请搜索天气','不要乱猜请搜索天气','解释“不要使用任何工具”的含义']){
+    assert.equal(requestAllowsTool('web_search',policy(text)),true,text);
+  }
+});

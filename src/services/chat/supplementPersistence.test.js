@@ -310,3 +310,37 @@ test('a real committed parent accepts a single continuation and replays it witho
   const chat=(await loadState({home:TEST_HOME})).chats.find(c=>c.id===chatId);
   assert.equal(chat.messages.filter(m=>m.metadata?.turnRequestId===follow.requestId&&m.role==='user').length,1);
 });
+
+test('an accepted network revocation prevents URL preprocessing before model dispatch',async t=>{
+  const chatId='sup-chat-1',requestId='preprocess-revocation',home=TEST_HOME;
+  const content='请阅读 https://example.org/original-preprocess-check';
+  const run=beginSupplements(chatId,{requestId,home},content);
+  t.after(()=>endSupplements(chatId,run));
+  let requests=0;
+  t.mock.method(globalThis,'fetch',async()=>{requests++;throw new Error('test network disabled');});
+  assert.ok(addSupplement(chatId,'不要联网',{requestId,supplementId:'ban',home}));
+  await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
+  assert.equal(requests,0);
+});
+
+test('a revocation during URL extraction aborts only its own live network work',async t=>{
+  const chatId='sup-chat-1',requestId='during-preprocessing',home=TEST_HOME;
+  const content='请阅读 https://example.org/live-preprocess-check';
+  const run=beginSupplements(chatId,{requestId,home},content);
+  t.after(()=>endSupplements(chatId,run));
+  const {remoteMediaSignal}=await import('./supplements.js');
+  const other=beginSupplements(chatId,{requestId:'different',home},'hello');
+  t.after(()=>endSupplements(chatId,other));
+  let requests=0,aborts=0;
+  t.mock.method(globalThis,'fetch',async(url,{signal})=>{
+    requests++;
+    const pending=new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{
+      aborts++;reject(signal.reason);
+    },{once:true}));
+    assert.ok(addSupplement(chatId,'不要联网',{requestId,supplementId:'cancel',home}));
+    return pending;
+  });
+  await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
+  assert.equal(requests,1);assert.equal(aborts,1);
+  assert.equal(remoteMediaSignal(chatId,{home,requestId:'different'}).aborted,false);
+});

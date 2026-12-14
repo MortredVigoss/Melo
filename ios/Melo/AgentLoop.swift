@@ -343,6 +343,8 @@ struct AgentLoopHooks {
     /// Supplements typed while the turn runs; taken before every model call from the second on.
     var takeSupplements: (@MainActor () -> [String])? = nil
     var hasPendingSupplements: (@MainActor () -> Bool)? = nil
+    /// Shared by the lead and every member. Reading never consumes the lead's queue.
+    var liveToolAllowed: (@MainActor (String) -> Bool)? = nil
     var onSupplementsJoined: (@MainActor ([String]) -> Void)? = nil
 }
 
@@ -478,8 +480,26 @@ final class AgentLoop: @unchecked Sendable {
     // trace awaits. Only joinSupplements may consume or acknowledge the queue.
     @MainActor private func performCurrent(_ call: ResponsesFunctionCall, using tools: AgentLoopTools) async throws -> PhoneToolResult {
         try Task.checkCancellation()
-        guard hooks.hasPendingSupplements?() != true else { throw SupersededCall() }
+        guard hooks.hasPendingSupplements?() != true, hooks.liveToolAllowed?(call.name) != false else { throw SupersededCall() }
         return await tools.perform(call)
+    }
+
+    // Apply the latest restrictions after draft/status/trace awaits, just
+    // before the provider receives its catalog (including hosted search).
+    @MainActor private func currentRequest(_ input: AgentLoopRequest, names: Set<String>) -> AgentLoopRequest {
+        guard let allowed = hooks.liveToolAllowed else { return input }
+        var request = input
+        if var job = request.internalJob {
+            job["tools"] = (job["tools"] as? [String] ?? []).filter { allowed($0) }
+            request.internalJob = job
+        }
+        for name in names.union(["native_web_search", "calculator"]) where !allowed(name) {
+            request.leadWithheld.insert(name)
+        }
+        if request.leadWithheld.contains("calculator") { request.leadCalculator = false }
+        if !allowed("route_task") { request.internalDefinition = nil }
+        if !allowed("task_progress") { request.progressDefinition = nil }
+        return request
     }
 
     private func takeSupplements() async -> [String] {
@@ -763,10 +783,13 @@ final class AgentLoop: @unchecked Sendable {
                     request.onDraft = { [hooks] text in hooks.onDraft?(Self.draftText(text), false) }
                 } else if job == nil { await hooks.onDraft?(Self.draftText(candidateRound?.text ?? ""), true) }
                 do {
-                    let roundTransport = transport, roundRequest = request
+                    let roundTransport = transport, roundRequest = request, roundTools = offered
                     round = try await LoopTrace.model(purpose: checkingGoal ? "goal-check" : "loop", input: ["iteration":iteration,"toolNames":Array(offered),"loadedToolInstructions":tools?.instructionsWithContract ?? ""], snapshot: { value in
                         ["text":value.text,"calls":value.calls.map { ["id":$0.callID,"name":$0.name,"arguments":$0.arguments] },"inputTokens":value.inputTokens as Any? ?? NSNull(),"outputTokens":value.outputTokens as Any? ?? NSNull(),"usageOrigin":value.inputTokens == nil ? "unknown" : "provider"]
-                    }) { try await withDeadline(budget) { try await roundTransport.round(roundRequest) } }
+                    }) { try await withDeadline(budget) {
+                        let current = await self.currentRequest(roundRequest, names: roundTools)
+                        return try await roundTransport.round(current)
+                    } }
                     break
                 } catch let error as RequestTooLarge where !checkingGoal {
                     // audit C-8 parity: condense older tool outputs once and retry; never on the first call.
@@ -1003,8 +1026,9 @@ final class AgentLoop: @unchecked Sendable {
             for (callIndex, wire) in calls.enumerated() {
                 let call = localCall(wire)
                 let args = OrderedJSON.arguments(call.arguments)
+                let denied = await hooks.liveToolAllowed?(call.name) == false
                 let superseded = await hooks.hasPendingSupplements?() == true
-                if !superseded { startPageReads(before: callIndex + Self.parallelPageReads) }
+                if !superseded && !denied { startPageReads(before: callIndex + Self.parallelPageReads) }
                 let started = pageReadStarted[call.callID] ?? Date()
                 var outcome: PhoneToolOutcome
                 var executed = false
@@ -1015,7 +1039,7 @@ final class AgentLoop: @unchecked Sendable {
                 let key = PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON)
                 if Task.isCancelled {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: "ABORTED", output: "Aborted before execution.")
-                } else if superseded && pageReads[call.callID] == nil {
+                } else if (superseded || denied) && pageReads[call.callID] == nil {
                     outcome = Self.supersededOutcome()
                 } else if let job, !(job["tools"] as? [String] ?? []).contains(call.name) {
                     outcome = PhoneToolEnvelope.finalize(ok:false, error:"CAPABILITY_DENIED", output:"Tool outside the internal job scope.")
@@ -1411,10 +1435,46 @@ private final class DeadlineRace<T>: @unchecked Sendable {
     private let history: [ChatMessage]
     private let resumeGoal: Data?
     private var admission: PhoneGoalState?
+    private var limits: [String] = []
+    private var decisions: [String: Bool] = [:]
+    var requiresReview: Bool { !limits.isEmpty }
+
+    private func restrict(_ text: String) {
+        guard !text.isEmpty else { return }
+        let policy = SharedLoopPolicy.value("requestPolicy", ["text":text]) as? [String:Any]
+        let keys = ["toolsForbidden", "fetchForbidden", "searchForbidden", "publicSocialOnly", "appSearchForbidden", "contextOnly", "localSearch"]
+        guard policy == nil || keys.contains(where: { policy?[$0] as? Bool == true }) else { return }
+        limits.append(text)
+        decisions.removeAll()
+    }
+    func allows(_ name: String) -> Bool {
+        let tool = name == "native_web_search" ? "web_search" : name
+        if let decision = decisions[tool] { return decision }
+        let allowed = limits.allSatisfy {
+            SharedLoopPolicy.value("requestToolAllowed", ["tool":tool, "text":$0]) as? Bool == true
+        }
+        decisions[tool] = allowed
+        return allowed
+    }
     init(history: [ChatMessage] = [], resumeGoal: Data? = nil) {
         self.history = history
         self.resumeGoal = resumeGoal
+        restrict(history.last(where: { $0.role == "user" })?.content ?? "")
     }
+
+    // Stage admission privately. A failed checkpoint must not consume
+    // capacity or expose the new entry to a member or to the lead.
+    func admit(_ text: String, persist: (String) throws -> Void) rethrows -> Bool {
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal)
+        guard (used + queued).allSatisfy({ trial.add($0) }), trial.add(text),
+              let clean = trial.queued.last else { return false }
+        try persist(clean)
+        admission = trial.admission
+        queued.append(clean)
+        restrict(clean)
+        return true
+    }
+
     func add(_ text: String) -> Bool {
         let clean = JSText.trim(text)
         guard !clean.isEmpty, JSText.length(clean) <= AgentLoopContract.shared.supplementMaxChars else { return false }
@@ -1427,7 +1487,7 @@ private final class DeadlineRace<T>: @unchecked Sendable {
             } catch { return false }
         }
         guard admission?.reserveSupplement(clean) == true else { return false }
-        queued.append(clean); return true
+        queued.append(clean); restrict(clean); return true
     }
     /// Try the entire checkpoint against a private admission ledger before dispatch.
     /// On overflow, preserve even whitespace and repeated entries in the editable draft.
@@ -1441,6 +1501,8 @@ private final class DeadlineRace<T>: @unchecked Sendable {
         }
         admission = trial.admission
         queued = trial.queued
+        limits = trial.limits
+        decisions.removeAll()
         return nil
     }
     func take() -> [String] { let taken = queued; queued = []; used += taken; return taken }

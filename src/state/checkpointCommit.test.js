@@ -560,3 +560,22 @@ test('ordinary rotations keep one predecessor without retaining unrelated copies
     assert.deepEqual((await readdir(dir)).filter(name=>name.startsWith('preserved-')),[]);
   }
 });
+
+test('a preserved backup sharing a live checkpoint survives later rotations and cold restore',async t=>{
+  const ctx=await fixture(t);
+  const dir=join(ctx.home,'desktop/backups');
+  const original=JSON.parse(await readFile(ctx.stateFilePath));
+  const external={...original,settings:{...original.settings,fixture:'external'}};
+  await mkdir(dir,{recursive:true});
+  await atomicWriteJson(join(dir,'previous-state.json'),external);
+  await updateStateAtomically(s=>{s.chats[0].messages.push({id:'later',role:'user',content:'next'});},ctx);
+  for(let i=0;i<4;i++)await updateStateAtomically(s=>{s.settings.fixture=i;},ctx);
+  const names=(await readdir(dir)).filter(name=>name.startsWith('preserved-'));
+  assert.equal(names.length,1);
+  const restored=JSON.parse(await readFile(join(dir,names[0])));
+  assert.deepEqual(restored,external);
+  await atomicWriteJson(ctx.stateFilePath,restored);
+  invalidateThreadCheckpointCache(null,{threadsDir:ctx.threadsDir});
+  const cold=await loadState({home:ctx.home});
+  assert.deepEqual(cold.chats[0].messages.map(m=>m.id),['original']);
+});

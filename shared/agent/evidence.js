@@ -83,22 +83,41 @@ const actions = [
 // An action word inside a file name (e.g. edit.txt) is an operand.
 const actionWords = new RegExp('(?<![./_-])(' + actions.map(([,pattern]) => pattern.source).join('|') + ')(?![./_-])','iu');
 const quotedOperand = /["“'\x60「]([^"”'\x60」\n]{1,1024})["”'\x60」]/gu;
-const operand = /(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{1,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))|\0(\d+)\0/giu;
+const operand = /(?:^|[\s,，、;；:：()（）])((?:\.{0,2}\/|~\/)?[\p{L}\p{N}_@+./-]{0,1024}\.[a-z0-9_-]{1,24})(?=$|[^\w./-]|\.(?:\s|$))|\0(\d+)\0/giu;
+const fileLabel = /文件夹|文件|目录|\b(?:files?|directory|folder)\b/iu;
+const joinNames = /^\s*(?:和|与|及|以及|、|[,，]|\band\b|[,，]\s*and\b)\s*$/iu;
+
 function fileOperands(body, quoted, directory) {
-  const paths = [];
-  // Preserve the order of mixed quoted and unquoted move operands. A
-  // conjunction between names is not a separator inside a name like 和平.txt.
-  const names = body.replace(/文件夹|文件|目录|分别叫|路径|[。！？]|(?:^|\s)(?:把|将)|(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|并且|到|为|至)|^(?:到|为|至)/giu,' ');
-  for (const [,plain,index] of names.matchAll(operand)) {
-    const name = plain || quoted[index];
-    if (plain || /[./]/u.test(name) || directory || /文件|\bfiles?\b/iu.test(body)) paths.push(resourcePath(name));
+  // Keep offsets to merge labelled lists with ordinary path matches in
+  // source order. A bare name must be a file operand, not nearby prose.
+  const names = body.replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
+    .replace(/(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与)(?=[A-Za-z0-9_./-]|\0)/giu,'、')
+    .replace(/文件夹|文件|目录|分别叫|路径/gu,' 文件 ');
+  const matches = new Map();
+  for (const match of names.matchAll(operand)) {
+    const name = match[1] || quoted[match[2]];
+    if (match[1] || /[./]/u.test(name) || directory || fileLabel.test(body)) {
+      const index = match.index + match[0].length - (match[1] || match[0]).length;
+      matches.set(index, {name, end: match.index + match[0].length});
+    }
   }
-  if (!paths.length) {
-    const label = /(?:文件夹|文件|目录|\b(?:files?|directory|folder)\b)\s*(?:[:：]\s*)?([A-Za-z0-9_./-]+(?:\s*(?:和|与|、|,|\band\b)\s*[A-Za-z0-9_./-]+)*)/iu.exec(body);
-    if (label) paths.push(...label[1].split(/\s*(?:和|与|、|,|\band\b)\s*/iu).map(resourcePath));
+  let last = -1;
+  for (const match of names.matchAll(/\0(\d+)\0|[A-Za-z0-9_@+./-]{1,1024}/gu)) {
+    const start = match.index;
+    if (matches.has(start)) { last = matches.get(start).end; continue; }
+    const name = match[1] != null ? quoted[match[1]] : match[0];
+    if (!name || /^(?:and|or|to|files?|directory|folder|https?)$/iu.test(name)) continue;
+    const labelled = /(?:文件|\b(?:files?|directory|folder)\b)\s*[:：]?\s*$/iu.test(names.slice(Math.max(0,start-40),start));
+    const listed = last >= 0 && start-last < 32 && joinNames.test(names.slice(last,start));
+    if (!labelled && !listed) continue;
+    last = start + match[0].length;
+    matches.set(start,{name,end:last});
   }
-  return paths;
+  return [...matches].sort(([a],[b])=>a-b).map(([,row])=>resourcePath(row.name));
 }
+
+const negativeAction = /(?:不要|禁止|(?<![分识区特])别|不准|不许|请勿|不得(?!不)|无需|不用|勿|不允许|不需要)(?:再|去|尝试|直接|同时|擅自|\s)*$|\b(?:do not|don['’]t|never|without|must not|no need to)\s*$/iu;
+const explaining = /(?:如何|怎样|怎么|讲解|介绍|解释|示例|举例|教程|方法|教我|请问)\s*(?:才能|可以|能|去)?\s*$|\b(?:how (?:do i|can i|to|would i)|explain how to|example of)\s*$/iu;
 
 function requestedFiles(text) {
   const requests = [], quoted = [];
@@ -110,19 +129,21 @@ function requestedFiles(text) {
   for (let i = 0; i < parts.length; i += 2) {
     // Classify using the original suffix too. Short verbs can require a file operand.
     const operation = i ? actions.find(([,pattern])=>pattern.exec(parts[i-1] + parts[i])?.index === 0)?.[0] : undefined;
-    if (operation === 'input') { previous = undefined; continue; }
+    const prefix = parts[i-2] || '';
+    const forbidden = negativeAction.test(prefix);
+    if (operation === 'input' || explaining.test(prefix)) { previous = undefined; continue; }
     const body = parts[i];
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
     const paths = fileOperands(body, quoted, directory);
     if (paths.length) {
-      previous = { operation: directory && operation === 'write' ? 'mkdir' : operation, paths };
+      previous = { operation: directory && operation === 'write' ? 'mkdir' : operation, paths, forbidden };
       requests.push(previous);
     } else if (previous && operation) {
       // A trailing verb binds a preceding list. A second action on the
       // same object needs its own receipt, even when named only as "it".
-      if (!previous.operation) previous.operation = operation;
+      if (!previous.operation) { previous.operation = operation; previous.forbidden = forbidden; }
       else if (operation !== previous.operation && (operation === 'send' || /^(?:\s*(?:它|这些|该文件|这两个文件)|\s*(?:it|them|both)\b)/iu.test(body))) {
-        previous = { operation, paths: previous.paths };
+        previous = { operation, paths: previous.paths, forbidden };
         requests.push(previous);
       }
     }
@@ -130,8 +151,12 @@ function requestedFiles(text) {
   return requests;
 }
 
-function covers(requests, receipts) {
-  return requests.every(({operation,paths})=>{
+function covers(requests, receipts, executed) {
+  return requests.every(({operation,paths,forbidden})=>{
+    if (forbidden) {
+      return !executed.some(({binding})=>binding?.operation === operation &&
+        (paths.includes(binding.target) || (operation === 'move' && paths.includes(binding.source))));
+    }
     if (operation === 'move' && paths.length === 2) {
       return receipts.some(row => row.binding?.operation === 'move' &&
         paths[0] && paths[0] === row.binding.source && paths[1] && paths[1] === row.binding.target);
@@ -141,10 +166,22 @@ function covers(requests, receipts) {
   });
 }
 
+// No verifier may have run (no tools available, early or limit delivery).
+// In that case only actual host observations can prove a file operation.
+export function fileEffectsSatisfied(goal, observations = []) {
+  const explicit = requestedFiles(goal).filter(request => request.operation);
+  if (!explicit.length) return true;
+  const executed = observations.filter(row => supportsRequirement(row, 'external_effect'));
+  return covers(explicit, executed, executed);
+}
+
 // Both the model's verdict and the host's final receipt must meet the
 // same coverage condition. Missing requirements can still request work.
 export function effectsCovered(requirements, eligible, observations, completeGoal = '') {
   const byId = new Map(observations.map(row => [row.id,row]));
+  // Check prohibitions against all executed effects, including effects
+  // omitted by the checker. Positive goals still require cited receipts.
+  const executed = observations.filter(row => eligible.has(row.id));
   const cited = new Set();
   const unbound = new Map();
   for (const row of requirements) {
@@ -152,7 +189,7 @@ export function effectsCovered(requirements, eligible, observations, completeGoa
     const proofs = (row.evidenceIds || []).filter(id => eligible.has(id)).map(id => byId.get(id));
     if (!proofs.length) return false;
     const requests = requestedFiles(row.text);
-    if (!covers(requests,proofs)) return false;
+    if (!covers(requests,proofs,executed)) return false;
     if (!requests.length) {
       const operation = actions.find(([key,pattern]) => key !== 'input' && pattern.test(row.text))?.[0];
       const match = proofs.find(proof => (!proof.binding || !operation || proof.binding.operation === operation) &&
@@ -165,5 +202,5 @@ export function effectsCovered(requirements, eligible, observations, completeGoa
   if (!completeGoal) return true;
   // A checker may omit the second file from its requirement list.
   const explicit = requestedFiles(completeGoal).filter(request => request.operation);
-  return covers(explicit,[...cited]);
+  return covers(explicit,[...cited],executed);
 }

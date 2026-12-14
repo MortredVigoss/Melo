@@ -515,3 +515,52 @@ test('an answer label cannot turn incomplete file receipts into a completed deli
   assert.notEqual(reviewGoal(state,JSON.stringify(task),observations).decision,'complete');
   assert.notEqual(completionResult({goal,reply:'Done',observations,task}).outcome,'completed');
 });
+
+function checkFileGoal(text,observations,expected,answer=false){
+  const task={decision:'complete',reasonType:'fulfilled',turnKind:answer?'answer':'task',
+    requirements:[{kind:answer?'response':'external_effect',status:'met',text:'交付',evidenceIds:answer?[]:['a',...observations.filter(r=>r.id!=='a'&&r.id!=='forbidden').map(r=>r.id)]}]};
+  const state=goalCandidate(startGoal(text),{reply:'Done',tools:['file_write','file_delete'],observations});
+  const checked=reviewGoal(state,JSON.stringify(task),observations);
+  assert.equal(checked.decision==='complete',expected,text);
+  for(const terminalReason of ['','LIMIT_DELIVERED']){
+    assert.equal(completionResult({goal:text,reply:'Done',observations,task,terminalReason}).outcome==='completed',expected,text);
+  }
+}
+const fileProof=(id,path,name='file_write')=>completionObservation({id,name,arguments:{path},ok:true,executed:true,output:'done'});
+test('a prohibited deletion is not a deliverable, even if the checker omits its receipt',()=>{
+  for(const text of ['创建 a.txt，不要删除 b.txt','Create a.txt but do not delete b.txt','创建 a.txt 且禁止删除 b.txt']){
+    const a=fileProof('a','a.txt');
+    checkFileGoal(text,a,true);
+    checkFileGoal(text,[...a,...fileProof('forbidden','b.txt','file_delete')],false);
+  }
+});
+test('explicit file operations cannot be relabeled as a response with zero observations',()=>{
+  for(const text of ['创建 a.txt 和 b.txt','Delete file README','创建文件 .env'])checkFileGoal(text,[],false,true);
+  for(const text of ['How do I create a.txt?','解释如何创建 a.txt','不要删除 b.txt'])checkFileGoal(text,[],true,true);
+});
+test('mixed file labels require every extensionless, hidden and conventional target',()=>{
+  for(const [text,second] of [['创建文件 a.txt 和 README','README'],['创建文件 a.txt 和 .env','.env'],
+    ['创建文件 README、a.txt','README'],['Create files a.txt and config/README','config/README'],['创建文件 a.txt 和「README」','README'],['请分别创建文件 a.txt和README','README']]){
+    const a=fileProof('a','a.txt');
+    checkFileGoal(text,a,false);
+    checkFileGoal(text,[...a,...fileProof('b',second)],true);
+  }
+});
+
+test('tool-free and limit delivery paths cannot waive a concrete file request',()=>{
+  for(const goal of ['创建 a.txt 和 b.txt','创建 .env','Create files README and report.md']){
+    const state=goalCandidate(startGoal(goal),{reply:'Done',observations:[],tools:[]});
+    assert.notEqual(state.decision,'deliver',goal);
+    for(const task of [undefined,{decision:'deliver',turnKind:'answer',reason:'SELF_CONTAINED_ANSWER'}]){
+      for(const terminalReason of ['','LIMIT_DELIVERED']){
+        const receipt=completionResult({goal,reply:'Done',task,terminalReason});
+        assert.notEqual(receipt.outcome,'completed',goal);
+      }
+    }
+  }
+  const forbidden=fileProof('bad','b.txt','file_delete');
+  assert.notEqual(completionResult({goal:'不要删除 b.txt',reply:'Done',kind:'answer',observations:forbidden}).outcome,'completed');
+  for(const goal of ['How do I create a.txt?','解释如何创建 a.txt','不要删除 b.txt']){
+    assert.equal(goalCandidate(startGoal(goal),{reply:'ok',observations:[],tools:[]}).decision,'deliver',goal);
+  }
+});

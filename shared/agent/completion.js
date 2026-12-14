@@ -6,7 +6,7 @@ import { planRequest } from './search.js';
 import { toolEffect } from './toolEffects.js';
 import { startGoal, goalSnapshot, goalEffectIds, CHECK_WITHOUT_VERDICT } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
-import { supportsRequirement, effectBinding, effectsCovered } from './evidence.js';
+import { supportsRequirement, effectBinding, effectsCovered, fileEffectsSatisfied } from './evidence.js';
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -47,7 +47,7 @@ function checkedRequirements(task, rows, goal) {
     const ids = row.evidenceIds || [];
     if (!external(row)) return ids.every(id => byId.has(id));
     return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact'));
-  }) && effectsCovered(requirements, effects, rows, !conversational || requirements.some(external) || rows.some(row => row.binding) ? goal : '');
+  }) && effectsCovered(requirements, effects, rows, goal);
   return { supported, evidenceIds };
 }
 
@@ -63,7 +63,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
     const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
-    const selfContained = task?.decision === 'deliver' && !performed.length;
+    const selfContained = task?.decision === 'deliver' && !performed.length && fileEffectsSatisfied(goal, rows);
     return { ...base, outcome: task?.deliveryCheck === 'unverified' ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
       goalState: supported && task.deliveryCheck !== 'unverified' ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
   }
@@ -78,6 +78,9 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
     // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
     const unchecked = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
     return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : unchecked ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.decision === 'complete' ? 'GOAL_COVERAGE_MISSING' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
+  }
+  if (!fileEffectsSatisfied(goal, rows)) {
+    return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'GOAL_TERMINAL_EVIDENCE_MISSING' };
   }
   if (task?.decision === 'deliver' && kind === 'research' && !performed.length) return { ...base, outcome: 'completed', goalState: 'unverified', reason: 'ANSWERED_WITHOUT_SOURCES' };
   if (kind === 'answer') return { ...base, outcome: 'completed', goalState: 'not_applicable', reason: 'ANSWER_DELIVERED' };

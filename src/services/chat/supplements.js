@@ -22,6 +22,13 @@ function current(chatId, { home, requestId } = {}) {
 const limits = ['toolsForbidden','fetchForbidden','searchForbidden','appSearchForbidden','publicSocialOnly','contextOnly','localSearch'];
 function rememberLimits(run, policy) {
   for (const key of limits) if (policy?.[key]) run.restrictions[key] = true;
+  if (run.restrictions.fetchForbidden || run.restrictions.publicSocialOnly) run.media.abort();
+}
+
+// This signal belongs to the captured turn. Do not look up a later run in
+// the same chat from an extractor or consume the amendment on its behalf.
+export function remoteMediaSignal(chatId, context) {
+  return current(chatId, context)?.media.signal;
 }
 
 // Read pending limits without marking text consumed. A team or an image
@@ -42,7 +49,7 @@ export function supplementPolicy(chatId, policy, context = currentRequestContext
 
 export function beginSupplements(chatId, { home, requestId } = {}, content = '') {
   if (!chatId) return null;
-  const run = { home, requestId, queued: [], used: [], byId: new Map(), restrictions: {} };
+  const run = { home, requestId, queued: [], used: [], byId: new Map(), media: new AbortController(), restrictions: {} };
   run.review = startGoal(content, '', [{ role:'user', content }]);
   if (content) rememberLimits(run, getRequestNetworkPolicy(content));
   runs.set(chatId, [...(runs.get(chatId) || []), run]);

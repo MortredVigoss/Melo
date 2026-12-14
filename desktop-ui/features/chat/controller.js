@@ -1174,7 +1174,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     if (!turn.discarded) {
       const owner = chatId || composerOwner;
       const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn, continuationKey, continuationOf,
-        content, imageTask, teamPlan, interrupted:error.code === 'REQUEST_INTERRUPTED' ||
+        content, imageTask, teamPlan, interrupted:retry?.interrupted === true || error.code === 'REQUEST_IN_PROGRESS' ||
+          error.code === 'REQUEST_INTERRUPTED' ||
           error.code === 'STREAM_INTERRUPTED' || Boolean(teamPlan || imageReplay)};
       if (imageReplay) {
         // A paid retry and an unrelated editor draft must coexist.
