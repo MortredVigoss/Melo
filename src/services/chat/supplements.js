@@ -56,6 +56,7 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
   const run = current(chatId, { home, requestId });
   if (typeof text !== 'string') return null;
   if (text.length > supplementLimit) {
+    if (run && run.requestId === requestId) run.requiresReview = true;
     throw Object.assign(new Error('Supplement exceeds the turn limit of ' + SUPPLEMENT.maxChars + ' characters.'),
       {code:'SUPPLEMENT_TOO_LONG', statusCode:413, maxChars:SUPPLEMENT.maxChars});
   }
@@ -69,6 +70,7 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
   if (previous) return previous.text === clean ? previous : null;
   const maxChars = remainingAmendmentChars(run.review);
   if (clean.length > maxChars) {
+    run.requiresReview = true;
     throw Object.assign(new Error('Supplement exceeds the remaining review capacity. Keep it as a separate draft.'),
       {code:'SUPPLEMENT_TOO_LONG', statusCode:413, maxChars});
   }

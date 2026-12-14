@@ -2301,3 +2301,107 @@ test('a late capacity refusal cannot overwrite the next question or duplicate th
   assert.deepEqual(h.chat().recoveredDrafts.map(d => d.composer), ['do not search']);
   assert.equal(h.chat().pendingTurns.size, 0);
 });
+
+for (const late of [false,true]) test('a capacity gap never dispatches its successor on its own, late refusal = '+late, async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness(), fetch=globalThis.fetch, posts=[];
+  globalThis.fetch=(path,init)=>path==='/api/chat/supplement'
+    ? new Promise(resolve=>posts.push({resolve,...JSON.parse(init.body)})) : fetch(path,init);
+  h.chat().composer='first'; const first=h.send(); await flush();
+  h.chat().composer='不要联网'; const one=h.send(); await flush();
+  h.chat().composer='查天气'; const two=h.send(); await flush();
+  assert.equal(posts[1].afterId,posts[0].supplementId);
+  posts[1].resolve({ok:false,status:409}); await two;
+  if (!late) { posts[0].resolve({ok:false,status:413}); await one; }
+  sse.complete({messageSaved:true,usedSupplementIds:[],unusedSupplementIds:[]});
+  sse.close(); await first;
+  if (late) { posts[0].resolve({ok:false,status:413}); await one; }
+  t.mock.timers.tick(1); await flush();
+  assert.deepEqual(sse.streams.map(v=>v.body.content),['first']);
+  const drafts=[h.chat().composer,...h.chat().recoveredDrafts.map(v=>v.composer)].filter(Boolean);
+  assert.equal(drafts.join('\n'),'不要联网\n查天气');
+  assert.equal(h.chat().pendingTurns.size,0);
+});
+
+test('a terminal unused-ID before HTTP acknowledgement still respects a newer draft',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness(), fetch=globalThis.fetch;
+  let ack,id;
+  globalThis.fetch=(path,init)=>path==='/api/chat/supplement'
+    ? new Promise(resolve=>{ack=resolve;id=JSON.parse(init.body).supplementId;}) : fetch(path,init);
+  h.chat().composer='first'; const first=h.send(); await flush();
+  h.chat().composer='old'; const post=h.send(); await flush();
+  sse.complete({messageSaved:true,usedSupplementIds:[],unusedSupplementIds:[id],unusedSupplements:['old']});
+  sse.close(); await first;
+  h.chat().composer='newer';
+  t.mock.timers.tick(1); await flush();
+  ack({ok:true,status:200});await post;
+  assert.equal(sse.streams.length,1);
+  assert.equal(h.chat().composer,'newer');
+  assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['old']);
+});
+
+for(const fault of ['unsaved','contradictory','wrong-text']) test('a disputed receipt cannot consume or resend a note: '+fault,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness();
+  h.chat().composer='first'; const first=h.send(); await flush();
+  h.chat().composer='keep'; await h.send();
+  const id=sse.supplements[0].supplementId;
+  sse.complete({messageSaved:fault!=='unsaved', usedSupplementIds:fault==='wrong-text'?[]:[id],
+    unusedSupplementIds:fault==='unsaved'?[]:[id],unusedSupplements:fault==='unsaved'?[]:[fault==='wrong-text'?'other':'keep']});
+  sse.close(); await first; t.mock.timers.tick(1); await flush();
+  assert.equal(sse.streams.length,1);
+  assert.deepEqual([h.chat().composer,...h.chat().recoveredDrafts.map(d=>d.composer)].filter(Boolean),['keep']);
+});
+
+test('an automatic continuation and its exact replay are bound to the original user turn',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  h.chat().composer='first'; const first=h.send(); await flush();
+  h.chat().composer='extra'; await h.send();
+  sse.complete({messageSaved:true,usedSupplementIds:[],unusedSupplementIds:[sse.supplements[0].supplementId],unusedSupplements:['extra']});
+  sse.close(); await first; t.mock.timers.tick(1); await flush();
+  const sent=sse.streams[1].body;
+  assert.equal(sent.continuationOf,sse.streams[0].body.requestId);
+  sse.close(); await flush(); await flush();
+  assert.equal(h.chat().composer,'extra');
+  const retry=h.send();await flush();
+  assert.deepEqual(sse.streams[2].body,sent);
+  sse.complete({replayed:true});sse.close();await retry;
+});
+
+test('a bad unused entry never revives its independently saved predecessor',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness();
+  h.chat().composer='first'; const first=h.send(); await flush();
+  h.chat().composer='already applied';await h.send();
+  h.chat().composer='review this';await h.send();
+  const [used,unused]=sse.supplements;
+  sse.complete({messageSaved:true,usedSupplementIds:[used.supplementId],
+    unusedSupplementIds:[unused.supplementId],unusedSupplements:['wrong note']});
+  sse.close(); await first; t.mock.timers.tick(1);await flush();
+  assert.equal(sse.streams.length,1);
+  assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['review this']);
+});
+
+test('a stale replay after a lost continuation can be recovered without its obsolete target',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(),h=harness();
+  h.chat().composer='first';const first=h.send();await flush();
+  h.chat().composer='/task literal';await h.send();
+  sse.complete({usedSupplementIds:[],unusedSupplementIds:[sse.supplements[0].supplementId],unusedSupplements:['/task literal']});
+  sse.close();await first;t.mock.timers.tick(0);await flush();
+  sse.close();await flush();await flush();
+  const retry=h.send();await flush();
+  assert.deepEqual(sse.streams[2].body,sse.streams[1].body);
+  sse.send('error',{code:'CONTINUATION_CHANGED'});sse.close();await retry;
+  assert.equal(h.chat().composerRetry,null);
+  assert.equal(h.chat().composer,'');
+  await h.click('recover-chat-draft');
+  assert.equal(h.chat().composer,'/task literal');
+  const manual=h.send();await flush();
+  assert.equal(sse.streams[3].body.continuationKey,undefined);
+  assert.equal(sse.streams[3].body.continuationOf,undefined);
+  assert.notEqual(sse.streams[3].body.requestId,sse.streams[2].body.requestId);
+  sse.complete();sse.close();await manual;
+});

@@ -256,16 +256,33 @@ async function prepareCommit(ctx, source, chats, unchanged) {
   plan.cleared = new Set(parsed.chats.filter(c => !next.has(c.id) ||
     (c.checkpointId && !unchanged.has(c.id) && !next.get(c.id).messages.length)).map(c => c.id));
   plan.backup = plan.cleared.size ? null : parsed;
-  if (previous && previous !== raw) {
+  if (previous !== undefined && previous !== raw) {
     let old;
     try { old = JSON.parse(previous); } catch { throw invalidManifest(); }
-    if (old?._storageFormat === 3 && Array.isArray(old.chats) && old._chatIndexHash === referenceDigest(old.chats)
-        && old._revision + 1 === parsed._revision) {
+    // Matching chat IDs and adjacent revision numbers do not prove lineage.
+    // The live manifest commits to the exact backup it intended to rotate.
+    if (parsed._previousManifestHash === fingerprint(previous) && old?._storageFormat === 3 &&
+        Array.isArray(old.chats) && old._chatIndexHash === referenceDigest(old.chats) &&
+        old._revision + 1 === parsed._revision) {
       const active = new Set(parsed.chats.map(c => c.id));
       for (const chat of old.chats) if (active.has(chat.id) && chat.checkpointId) retired.add(chat.checkpointId);
+    } else if (parsed._previousManifestHash !== fingerprint(previous)) {
+      // Includes unbound legacy backups and an interrupted rotation. Preserve
+      // the displaced bytes once and never use them to authorize collection.
+      plan.displaced = Array.isArray(old?.chats) ? old.chats.map(c=>c?.checkpointId).filter(Boolean) : [];
     }
   }
   return plan;
+}
+
+async function preservePredecessor(ctx, previous) {
+  const source = previousManifest(ctx);
+  const retained = join(dirname(source), 'preserved-' + fingerprint(previous) + '.json');
+  if (!(await lstat(source)).isFile()) throw invalidManifest();
+  try { await link(source, retained); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  if (!(await lstat(retained)).isFile() || await optionalBytes(retained) !== previous ||
+      await optionalBytes(source) !== previous) throw stateConflict();
 }
 
 // Never publish over a replacement that arrived while the staged files
@@ -495,6 +512,7 @@ async function commitState(state, ctx, write) {
   const next = { ...state, ...serializeAgentState(state), _storageFormat: 3, _revision: (Number(state._revision) || 0) + 1,
     chats: state.chats.map(serializeChatForPersistence) };
   next._chatIndexHash = referenceDigest(next.chats);
+  next._previousManifestHash = plan.backup ? fingerprint(JSON.stringify(plan.backup, null, 2) + '\n') : null;
   await validateManifest(next, ctx);
   await verifyCommittedThreads(next.chats.filter(chat => !unchanged.has(chat.id)), ctx.threadsDir);
   // The manifest is the commit point: a failed write cannot publish staged
@@ -512,6 +530,7 @@ async function commitState(state, ctx, write) {
   state._storageFormat = next._storageFormat;
   state._revision = next._revision;
   state._chatIndexHash = next._chatIndexHash;
+  state._previousManifestHash = next._previousManifestHash;
   state[snapshotSource] = { home: ctx.home, fingerprint: fingerprint(`${JSON.stringify(next, null, 2)}\n`), requiresRepair: false, committedRuns: structuredClone(state.chatRuns || []) };
   // Publish the same Agent representation that reached disk, while retaining
   // full runtime transcripts (the manifest contains checkpoint references only).
@@ -532,9 +551,13 @@ async function commitState(state, ctx, write) {
       return raw !== undefined && fingerprint(raw) === state[snapshotSource].fingerprint;
     };
     if (!await stillCurrent() || await optionalBytes(previousManifest(ctx)) !== plan.previous) throw stateConflict();
+    if (plan.displaced) {
+      await preservePredecessor(ctx, plan.previous);
+      if (!await stillCurrent()) throw stateConflict();
+    }
     if (plan.backup === null) await rm(previousManifest(ctx), {force:true});
     else if (plan.backup) await atomicWriteJson(previousManifest(ctx), plan.backup);
-    const keep = [...keepThreadIds, ...(plan.backup?.chats || []).map(c => c.checkpointId).filter(Boolean)];
+    const keep = [...keepThreadIds, ...(plan.displaced || []), ...(plan.backup?.chats || []).map(c => c.checkpointId).filter(Boolean)];
     if (!await stillCurrent()) throw stateConflict();
     await pruneThreadCheckpoints(keep, { threadsDir: ctx.threadsDir, retired: plan.retired, cleared: plan.cleared });
     if (planMigration || plan.interrupted) await rm(migrationPath(ctx), { force: true });

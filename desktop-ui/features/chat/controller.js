@@ -18,7 +18,7 @@ import { t } from '../../i18n.js';
 import { expandThreadWindow } from './threadWindow.js';
 import { videoExtraction, videoKnowledgeNote } from '../../videoKnowledge.js';
 import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transferCopy.js';
-import { settleSupplements, matchesRetry, isLiteralRecovery } from './turnDelivery.js';
+import { supplementReceipt, settleSupplements, matchesRetry, isLiteralRecovery } from './turnDelivery.js';
 import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, beginAttachmentRead, commandReceipt } from './drafts.js';
 import { imageTaskForSend, peekImageTask, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
 import { streamingDisplayText } from './streamingText.js';
@@ -657,7 +657,7 @@ function reconcileTurn(turn, chatId, hold = false) {
   if (turn.settled || turn.discarded) return;
   const target = turn.continuationTarget;
   const receipt = turn.supplementReceipt;
-  const stale = hold || !target || target.signature !== continuationTarget(chatId)?.signature ||
+  const stale = hold || turn.capacityRefused || !target || target.signature !== continuationTarget(chatId)?.signature ||
     (receipt && (!turn.delivered || receipt.replayed || receipt.supplementRequiresReview !== false));
   const result = settleSupplements(turn.supplements, turn.supplementReceipt, turn.delivered, stale);
   if (!result) {
@@ -675,8 +675,8 @@ function reconcileTurn(turn, chatId, hold = false) {
   if (!chatId || !followUp.length) return;
   // Accepted entries already have an owner and a delivery receipt. If the
   // editor changes before dispatch, require a manual review in that chat.
-  const revision = followUp.some(note => note.status === 'accepted') ? turn.revision : null;
-  chatState.followUps.push({chatId, target, revision, notes:followUp, content:followUp.map(row=>row.text).join('\n'),
+  const revision = followUp.some(note => note.status === 'accepted' || note.status === 'pending') ? turn.revision : null;
+  chatState.followUps.push({chatId, target, revision, continuationOf:turn.requestId, notes:followUp, content:followUp.map(row=>row.text).join('\n'),
     voiceTurn:turn.followVoice, mode:turn.sendMode});
   scheduleFollowUp();
 }
@@ -709,6 +709,9 @@ async function sendSupplement(chatId, text) {
       // The turn's remaining review space can be below the field limit.
       // A late refusal must never restore an already settled draft twice.
       if (turn.settled || turn.discarded || !live()) return;
+      // A successor can already have received 409 for the missing predecessor.
+      // Never send it as a standalone instruction after removing this note.
+      turn.capacityRefused = true;
       turn.supplements = turn.supplements.filter(item => item !== entry);
       holdNotes(chatId, [entry], false, false);
       notify({level:'error', text:t('本轮无法再容纳这段补充，已保留全文。请拆分或另发。')});
@@ -822,6 +825,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   if (!prepared) imageTaskForSend(null, composerOwner);
   const continuationKey = source === 'supplement' ? prepared.target.key
     : source === 'restart' ? null : retry?.continuationKey;
+  const continuationOf = source === 'supplement' ? prepared.continuationOf
+    : source === 'restart' ? null : retry?.continuationOf;
   const preserveSelection = source === 'supplement' || retry?.preserveSelection === true;
   const inTargetView = () => currentOwner() === chatId && (!preserveSelection ||
     (!isOverview() && getBootstrap()?.settings?.activeView === 'chat'));
@@ -916,6 +921,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
         requestId: turnRequestId,
         ...(preserveSelection ? {preserveSelection:true} : {}),
         ...(continuationKey ? {continuationKey} : {}),
+        ...(continuationOf ? {continuationOf} : {}),
         chatId,
         content,
         attachments,
@@ -1098,18 +1104,14 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       if (!retries?.size) chatState.imageRetries.delete(chatId);
     }
     // Carry identity information, never a full bootstrap, across late acknowledgements.
-    chatState.activeTurn.supplementReceipt = {
-      usedSupplementIds:result?.usedSupplementIds, unusedSupplementIds:result?.unusedSupplementIds,
-      unusedSupplements:result?.unusedSupplements,
-      supplementRequiresReview:result?.supplementRequiresReview, replayed:result?.replayed,
-    };
+    turn.supplementReceipt = supplementReceipt(turn.supplements, result);
     // Even a background receipt can invalidate an old target. It must not
     // navigate or replace the workspace being edited in the foreground.
     if (result?.bootstrap && chatState.activeTurn.continuationTarget?.signature !==
         continuationTarget(chatId, result.bootstrap)?.signature) {
       chatState.activeTurn.continuationTarget = null;
     }
-    if (!chatState.activeTurn.discarded) reconcileNotes(chatId, result?.usedSupplementIds);
+    if (!turn.discarded) reconcileNotes(chatId, turn.supplementReceipt.usedSupplementIds);
     if (sendSucceeded && !result.replayed) notifyLocalCompletion();
     if (!inTargetView()) return;
     if (preserveSelection && result?.bootstrap &&
@@ -1142,8 +1144,11 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       } catch {}
       return;
     }
-    if (source === 'supplement' && error.code === 'CONTINUATION_CHANGED') {
-      if (!chatState.activeTurn.discarded) holdNotes(chatId, prepared.notes, true);
+    if (continuationKey && error.code === 'CONTINUATION_CHANGED') {
+      // This may be a replay after a lost response. Keep the literal text
+      // for review, without a stale request ID or continuation constraint.
+      const notes = prepared?.notes || [{id:turnRequestId, text:content}];
+      if (!turn.discarded) holdNotes(chatId, notes, true);
       return;
     }
     if (chatId && inTargetView()) {
@@ -1168,7 +1173,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     }
     if (!turn.discarded) {
       const owner = chatId || composerOwner;
-      const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn, continuationKey,
+      const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn, continuationKey, continuationOf,
         content, imageTask, teamPlan, interrupted:error.code === 'REQUEST_INTERRUPTED' ||
           error.code === 'STREAM_INTERRUPTED' || Boolean(teamPlan || imageReplay)};
       if (imageReplay) {

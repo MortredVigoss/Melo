@@ -527,3 +527,36 @@ test('a failed indexed write cannot authorize cleanup after its staging file is 
   assert.deepEqual(await readFile(path),bytes);
   assert.deepEqual((await loadState(ctx)).chats[0].messages.map(m=>m.id),['original']);
 });
+
+test('a restored predecessor with matching revision and chat ID is not ours to prune',async t=>{
+  const ctx=await fixture(t), foreign=await fixture(t);
+  const backup=join(ctx.home,'desktop/backups/previous-state.json');
+  await updateStateAtomically(s=>{s.chats[0].messages[0].content='restored elsewhere';},foreign);
+  const restored=await readFile(foreign.stateFilePath);
+  const name=JSON.parse(restored).chats[0].checkpointId+'.json';
+  const path=join(ctx.threadsDir,name);
+  await atomicWriteJson(path,JSON.parse(await readFile(join(foreign.threadsDir,name))));
+  const bytes=await readFile(path);
+  for(let i=0;i<2;i++)await updateStateAtomically(s=>{s.settings.fixture=i;},ctx);
+  assert.equal(JSON.parse(restored)._revision+1,JSON.parse(await readFile(ctx.stateFilePath))._revision);
+  await atomicWriteJson(backup,JSON.parse(restored));
+  for(let i=2;i<5;i++)await updateStateAtomically(s=>{s.settings.fixture=i;},ctx);
+  assert.deepEqual(await readFile(path),bytes);
+  const dir=join(ctx.home,'desktop/backups');
+  const files=await readdir(dir);
+  const originals=await Promise.all(files.filter(f=>f.endsWith('.json')).map(f=>readFile(join(dir,f))));
+  assert.equal(originals.filter(data=>data.equals(restored)).length,1);
+  assert.equal((await loadState(ctx)).chats[0].messages[0].content,'Committed message');
+});
+
+test('ordinary rotations keep one predecessor without retaining unrelated copies',async t=>{
+  const ctx=await fixture(t);
+  const dir=join(ctx.home,'desktop/backups');
+  for(let i=0;i<5;i++){
+    const prior=await readFile(ctx.stateFilePath);
+    await updateStateAtomically(s=>{s.chats[0].messages.push({id:'new-'+i,role:'user',content:'next'+i});},ctx);
+    assert.deepEqual(await readFile(join(dir,'previous-state.json')),prior);
+    assert.equal((await readdir(ctx.threadsDir)).length,2);
+    assert.deepEqual((await readdir(dir)).filter(name=>name.startsWith('preserved-')),[]);
+  }
+});

@@ -219,6 +219,7 @@ async function executeChatTurn({
   background = false,
   preserveSelection = false,
   continuationKey: expectedTarget = null,
+  continuationOf = null,
   channelContext = null,
   providerProfile = 'default',
   voiceTurn = false,
@@ -236,7 +237,13 @@ async function executeChatTurn({
     if (!expectedTarget) return;
     const effectiveMode = snapshot.settings.selectedChatId === target.id
       ? snapshot.settings.activeMode || target.mode : target.mode;
-    if (mode !== effectiveMode || continuationKey(snapshot, target, defaultConfig, context.env) !== expectedTarget) {
+    // Settings alone cannot distinguish intervening messages in a second
+    // window. The exact parent must still be the latest committed reply.
+    const parent = target.messages.at(-1);
+    const displaced = continuationOf && (parent?.role !== 'assistant' ||
+      parent.metadata?.turnRequestId !== continuationOf || !Array.isArray(parent.metadata.usedSupplementIds) ||
+      chatReceipt(parent).outcome !== 'completed');
+    if (displaced || mode !== effectiveMode || continuationKey(snapshot, target, defaultConfig, context.env) !== expectedTarget) {
       throw Object.assign(new Error('Conversation context changed.'), {code:'CONTINUATION_CHANGED', statusCode:409});
     }
   }

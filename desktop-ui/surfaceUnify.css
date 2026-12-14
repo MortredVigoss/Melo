@@ -884,7 +884,7 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .neural-shell[data-neural-stage=detail]:not([data-neural-permission=true]):has(.live-record) > .neural-activity,
 #app .neural-shell:not([data-neural-permission=true]) .page:has(.live-record)
   .composer-shell:has(#execution-panel:not([hidden]) .execution-timing) .thinking-banner {display:none}
-#app .image-task-fields[hidden] { display: none !important; }
+#app .image-task-fields[hidden] { display: none; }
 #app .image-task-fields input:invalid {outline:1px solid var(--danger)}
 #app .code-layout .thread-header [data-action=toggle-code-inspector] {height:auto;max-width:100%;white-space:normal}
 #app .patch-page {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}

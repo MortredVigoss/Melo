@@ -266,3 +266,47 @@ test('guard: server rejects a stale continuation before user-message or model di
   const sent=await sendChatMessage({...options,requestId:'follow-live',continuationKey:current.continuationKey});
   assert.ok(sent.assistantMessage.id);
 });
+
+test('unchanged chat settings cannot authorize a delayed continuation after a newer turn',async()=>{
+  const {getDesktopBootstrap}=await import('../desktop/bootstrap.js');
+  const chatId='sup-chat-1', origin={chatId,mode:'chat',requestId:'window-one',content:'old topic',skipBootstrap:true};
+  await sendChatMessage(origin);
+  const target=(await getDesktopBootstrap()).chats.find(c=>c.id===chatId);
+  const follow={...origin,requestId:'window-follow',content:'dependent note',preserveSelection:true,
+    continuationKey:target.continuationKey,continuationOf:origin.requestId};
+  await sendChatMessage({...origin,requestId:'window-two',content:'new topic'});
+  let events=0;
+  await assert.rejects(sendChatMessage({...follow,onDelta:()=>events++}),{code:'CONTINUATION_CHANGED',statusCode:409});
+  assert.equal(events,0);
+  const chat=(await loadState({home:TEST_HOME})).chats.find(c=>c.id===chatId);
+  assert.equal(chat.messages.some(m=>m.content===follow.content),false);
+});
+
+test('the source turn is part of validation and idempotency, including on replay',async()=>{
+  const {validateChatRequest,chatRequestFingerprint}=await import('./requestContract.js');
+  const follow={chatId:'sup-chat-1',requestId:'bound-follow',content:'follow',mode:'chat',preserveSelection:true,
+    continuationKey:'8'.repeat(64),continuationOf:'prior'};
+  for(const patch of [{continuationOf:''},{continuationOf:'bad id'},{continuationOf:follow.requestId},{continuationKey:undefined}]){
+    assert.throws(()=>validateChatRequest({...follow,...patch}),{code:'INVALID_CONTINUATION_KEY'});
+  }
+  assert.notEqual(chatRequestFingerprint(follow),chatRequestFingerprint({...follow,continuationOf:'different'}));
+  assert.equal(chatRequestFingerprint({...follow,continuationOf:null}),chatRequestFingerprint({...follow,continuationOf:undefined}));
+});
+
+test('a real committed parent accepts a single continuation and replays it without changing the target',async()=>{
+  const {getDesktopBootstrap}=await import('../desktop/bootstrap.js');
+  const chatId='sup-chat-1', origin={chatId,mode:'chat',requestId:'verified-parent',content:'hello',skipBootstrap:true};
+  const parent=await sendChatMessage(origin);
+  assert.equal(parent.outcome,'completed');
+  const target=(await getDesktopBootstrap()).chats.find(c=>c.id===chatId);
+  const follow={...origin,requestId:'bound-child',content:'ok',preserveSelection:true,
+    continuationKey:target.continuationKey,continuationOf:origin.requestId};
+  const child=await sendChatMessage(follow);
+  const replay=await sendChatMessage(follow);
+  assert.equal(replay.replayed,true);
+  assert.equal(replay.assistantMessage.id,child.assistantMessage.id);
+  await assert.rejects(sendChatMessage({...follow,continuationOf:'someone-else'}),{code:'REQUEST_ID_CONFLICT'});
+  await assert.rejects(sendChatMessage({...follow,requestId:'bound-sibling'}),{code:'CONTINUATION_CHANGED'});
+  const chat=(await loadState({home:TEST_HOME})).chats.find(c=>c.id===chatId);
+  assert.equal(chat.messages.filter(m=>m.metadata?.turnRequestId===follow.requestId&&m.role==='user').length,1);
+});

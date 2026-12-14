@@ -157,7 +157,8 @@ private struct ReplyPatchView: View {
                     Button { page = current - 1 } label: {
                         Image(systemName: "chevron.left").frame(width: 44, height: 44)
                     }.disabled(current == 0).accessibilityLabel("上一页")
-                    Text(verbatim: "\(current + 1)/\(pages)").monospacedDigit()
+                    Text("\(current + 1)/\(pages)").monospacedDigit()
+                        .accessibilityLabel("第 \(current + 1) 页，共 \(pages) 页")
                     Button { page = current + 1 } label: {
                         Image(systemName: "chevron.right").frame(width: 44, height: 44)
                     }.disabled(current + 1 == pages).accessibilityLabel("下一页")

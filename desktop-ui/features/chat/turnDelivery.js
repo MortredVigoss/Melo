@@ -1,3 +1,25 @@
+// A final frame can arrive before the HTTP acknowledgements. Only a
+// consistent, saved receipt may retire a note, including one held on a
+// previous disconnect. A disagreement parks the remaining batch for review.
+export function supplementReceipt(entries, result = {}) {
+  const { usedSupplementIds, unusedSupplementIds, unusedSupplements, messageSaved, replayed } = result;
+  const valid = rows => rows == null || (Array.isArray(rows) && rows.every(v => typeof v === 'string' && v.length > 0));
+  const hold = {supplementRequiresReview:true, usedSupplementIds:[], replayed};
+  if (messageSaved === false || !valid(usedSupplementIds) || !valid(unusedSupplementIds)) return hold;
+  const unused = unusedSupplementIds || [];
+  const texts = unusedSupplements || [];
+  const ids = new Set(unused);
+  const used = new Set(usedSupplementIds);
+  // Disputed IDs need manual review. Other independently committed IDs
+  // stay retired, even if an unused string in the batch was damaged.
+  hold.usedSupplementIds = [...used].filter(id => !ids.has(id));
+  if (!valid(unusedSupplements) || (unusedSupplementIds && unused.length !== texts.length) ||
+      ids.size !== unused.length || hold.usedSupplementIds.length !== (usedSupplementIds?.length || 0)) return hold;
+  const byId = new Map(entries.map(row => [row.id,row.text]));
+  if (unused.some((id,i) => !byId.has(id) || byId.get(id) !== texts[i])) return hold;
+  return { usedSupplementIds, unusedSupplementIds, unusedSupplements, replayed, supplementRequiresReview:result.supplementRequiresReview };
+}
+
 // Resolve the whole batch in submission order. A pending HTTP result has a
 // bounded timeout in api.js. No later entry can be sent while we wait.
 export function settleSupplements(entries, receipt, delivered, hold = false) {

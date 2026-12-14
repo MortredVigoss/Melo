@@ -4,6 +4,8 @@ export { NATIVE_INTERFACE_TERMS as interfaceTermKeys } from '../desktop-ui/inter
 // Native-only authored copy. User names, prompts and model output are never translated.
 // Chinese / English / Japanese / Korean / Spanish.
 const rows = [
+["%lld/%lld","%lld/%lld","%lld/%lld","%lld/%lld","%lld/%lld"],
+["第 %lld 页，共 %lld 页","Page %lld of %lld","%lldページ目、全%lldページ","%lld페이지, 전체 %lld페이지","Página %lld de %lld"],
 ["回复中的差异","Diff from reply","回答内の差分","답변의 변경 사항","Diferencias de la respuesta"],
 ["新建","Create","新規作成","새로 만들기","Crear"],
 ["团队、项目与知识","Team, project and knowledge","チーム、プロジェクト、ナレッジ","팀, 프로젝트 및 지식","Equipo, proyecto y conocimiento"],

@@ -14,6 +14,7 @@
 
 ## 2. 当前事实
 
+- 12-14 在本机合并版本 9d4442df 后补修续发、回执和备份轮换。见[合并后审计](docs/mellow-post-merge-20261214.md)。未重新预审、推送或安装。
 - 12-14 本机整合架构 ad5f54c4 及 UI 91e0f1ae，完整集成通过。此前 Git PP 的 D 记录未被新评审替代，未推送、未覆盖安装。详见[本机整合](docs/local-ui-integration-20261213.md)与[架构记录](docs/mellow-review-fixes-20261213.md)。
 
 - 12-13 Mac 发布复核使用原主线 bedbf460 及桌面候选 94f9a613。本机 UI 另行保留，发布状态见第 4 节。
@@ -165,6 +166,10 @@
 ### 2026-12-14 — Melo 开发指令入口
 
 Codex 和 Claude Code 共用 [AGENTS.md](AGENTS.md)，[CLAUDE.md](CLAUDE.md) 直接导入并映射旧章节。原开发规范继续生效。按任务查阅交接，去掉个人路径和固定模型署名。Melo 的 `readRepositoryGuidance` 在根目录、聊天模块及 iOS 目录都只加载一份共用流程，读取回归 5/5 通过。Claude 导入已静态核对，未另开外部模型会话。仅本地文档改动。
+
+### 2026-12-14 — Mellow架构审计新 · 合并后复核
+
+从 master 9d4442df 复核两父合并结果。桌面自动续发校验 continuationOf，回执矛盾或补充缺失时留独立草稿。stateStore 轮换前比对清单摘要，保留外来备份。修复 H14、H18。596 项定向、快速档 run-cGKDO6 和集成档 run-lE5gHi 通过。集成含 5730 项 JS 回归、6 项预检、43 组 Swift、Android 和设置浏览器。双窗口、乱序回执、首次保存、并发中止与模拟器编译均已核对。见[合并后审计](docs/mellow-post-merge-20261214.md) 及 .tmp/mellow-merged-9d4442df-20261214/review-map.md。未重新预审、推送或安装。真实模型和真机待另验。
 
 ### 2026-12-13 — Melo UI · 本机整合
 

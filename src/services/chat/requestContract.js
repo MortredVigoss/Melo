@@ -36,6 +36,10 @@ export function validateChatRequest(input) {
       input.agentId != null || input.background || input.channelContext)) {
     throw requestError('INVALID_CONTINUATION_KEY', 'Invalid continuationKey or selection policy.');
   }
+  if (input.continuationOf != null && (!input.continuationKey || typeof input.continuationOf !== 'string' ||
+      !/^[A-Za-z0-9_.:-]{1,128}$/.test(input.continuationOf) || input.continuationOf === input.requestId)) {
+    throw requestError('INVALID_CONTINUATION_KEY', 'Invalid continuation source turn.');
+  }
   if (input.preserveSelection != null && typeof input.preserveSelection !== 'boolean') {
     throw requestError('INVALID_SELECTION_POLICY', 'preserveSelection must be a boolean.');
   }
@@ -56,6 +60,7 @@ export function chatRequestFingerprint(input) {
     channelContext: input.channelContext || null, providerProfile: input.providerProfile || 'default',
     demonMode: Boolean(input.demonMode),
     ...(input.continuationKey ? {continuationKey:input.continuationKey} : {}),
+    ...(input.continuationOf ? {continuationOf:input.continuationOf} : {}),
     ...(input.teamPlan ? {teamPlan:validateTeamPlan(input.teamPlan)} : {}),
     ...(input.imageTask ? { imageTask: validateImageTask(input.imageTask) } : {}),
     // Only a voice turn adds the key, so every earlier request keeps its fingerprint.

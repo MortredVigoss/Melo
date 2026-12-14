@@ -162,3 +162,16 @@ test('edge: oversized input is rejected before deduplication or consumption',()=
     assert.equal(run.queued.length,1);
   }finally{endSupplements('bounded',run);}
 });
+
+test('a capacity gap marks the batch for review and cannot acknowledge the dependent note',()=>{
+  const chat='capacity-gap', binding={requestId:'limited'};
+  const run=beginSupplements(chat,binding,'original');
+  try {
+    for(let i=0;i<8;i++) assert.ok(addSupplement(chat,'step-'+i,{...binding,supplementId:'s'+i}));
+    assert.throws(()=>addSupplement(chat,'不要联网',{...binding,supplementId:'no-net',afterId:'s7'}),{statusCode:413});
+    assert.equal(run.requiresReview,true);
+    assert.equal(addSupplement(chat,'查天气',{...binding,supplementId:'child',afterId:'no-net'}),null);
+    assert.equal(run.queued.length,8);
+    assert.equal(run.used.length,0);
+  } finally { endSupplements(chat,run); }
+});
