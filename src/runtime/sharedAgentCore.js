@@ -1,3 +1,4 @@
+import { isAbsolute, relative, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { toolCallFingerprint } from '../agents/repeatGuard.js';
 import { turnStopReply } from '../../shared/agent/turn.js';
@@ -7,8 +8,24 @@ import { completionObservation, completionResult } from '../../shared/agent/comp
 import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
 import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
 
+// Trash receipts use absolute paths. Keep the full original identity and
+// add a workspace-relative identity only for paths inside this workspace.
+function trashResults(name, meta, workspacePath) {
+  if (name !== 'file_delete' && name !== 'file_restore') return {};
+  const [done, skipped] = name === 'file_delete' ? ['removed','failed'] : ['restored','skipped'];
+  const paths = value => Array.isArray(value) ? value : [];
+  function identities(path) {
+    if (typeof path !== 'string') return [];
+    if (!workspacePath || !isAbsolute(path)) return [path];
+    const local = relative(workspacePath,path);
+    return local && local !== '..' && !local.startsWith('..'+sep) && !isAbsolute(local) ? [path,local] : [path];
+  }
+  return { [done]: paths(meta?.[done]).flatMap(identities),
+    [skipped]: paths(meta?.[skipped]).flatMap(row => identities(row?.path).map(path => ({path}))) };
+}
+
 /** Node Host for the same reducer packaged for Android / iOS. */
-export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, goal, messages = [], tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
+export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, workspacePath, goal, messages = [], tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
   const initial = tracedStart({ runId, turnId, allowedTools, requiredTools, toolDependencies, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
   let state = initial.state;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
@@ -108,11 +125,13 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     results(pairs) {
       for (const { call, result } of pairs) {
         const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
-        const executed = started && result?.ok === true && (state.draining || state.permitted).includes(call.id);
+        const admitted = started && (state.draining || state.permitted).includes(call.id);
+        const trash = admitted ? trashResults(call.name, result?.meta, workspacePath) : {};
+        const executed = admitted && (result?.ok === true || Boolean(trash.removed?.length || trash.restored?.length));
         const effect = effectOf(call);
         if (executed && !['read', 'compute'].includes(effect)) writes += 1;
         observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
-          output: result?.output, arguments: call.arguments, declaration: { effect }, data: { url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
+          output: result?.output, arguments: call.arguments, declaration: { effect }, data: { ...trash, url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
         if (state.status !== 'running') continue;
         const progressKey = createHash('sha256').update(JSON.stringify([call.name, toolCallFingerprint(call.name, call.arguments), result?.status, result?.output])).digest('hex');

@@ -262,7 +262,7 @@ async function runSubAgentLoop({
   let deniedTools = 0;
   let authorityDenied = false, wrongRole = false;
   const runBudget = currentRequestContext().budget;
-  const coreTurn = createCoreTurn({ budget: runBudget, goal: task, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
+  const coreTurn = createCoreTurn({ workspacePath, budget: runBudget, goal: task, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
   const toolResults = [];
   const createReply = budgetedMemberReply(replyFn, runBudget);
   let terminalReason = '';

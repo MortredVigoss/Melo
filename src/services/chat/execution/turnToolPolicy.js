@@ -42,6 +42,10 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   let guidance = buildSearchRoutingPrompt(searchPlan);
   const extras = [...(graphState.skillTools || []), ...(graphState.mcpTools || [])];
   const revoked = new Set();
+  // Analysis can still read metadata and run local OCR. The executor
+  // checks the action too, including a call omitted from the schema.
+  const analysisOnly = task?.action === 'analyze';
+  if (analysisOnly) policy = Object.freeze({...policy, imageAnalysisOnly:true});
   function applyRestrictions(tools, previous) {
     for (const tool of tools) if (!requestAllowsTool(tool, policy)) revoked.add(tool.id);
     if (!requestAllowsTool('web_search', policy)) revoked.add('native_web_search');
@@ -54,7 +58,14 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     if (conflict || (changed && plan?.route !== 'fetch-url' && plan?.route !== 'unavailable')) guidance = '';
   }
   applyRestrictions([...graphState.promptTools, ...extras], prepared);
-  let tools = graphState.promptTools.filter(tool => !revoked.has(tool.id));
+  let tools = graphState.promptTools.filter(tool => !revoked.has(tool.id)).map(tool => {
+    const schema = tool.parametersSchema;
+    const action = schema?.properties?.action;
+    if (!analysisOnly || tool.id !== 'image' || !Array.isArray(action?.enum)) return tool;
+    const choices = action.enum.filter(value => ['ocr','info'].includes(value));
+    return {...tool, description:'Read image information or text only.', parametersSchema:{...schema, properties:{...schema.properties,
+      action:{...action,enum:choices,description:choices.join(' | ')}}}};
+  });
   const hosted = searchPlan.nativeWebSearchEnabled === true && !revoked.has('native_web_search');
   const memberHosted = hosted && !searchPlan.sharedPlan?.availableTools?.includes('web_search');
   let catalog = teamTask || teamPlan || policy.toolsForbidden ? null : internalRouteCatalog(routeGoal,
@@ -109,7 +120,8 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
 
   function round() {
     if (assignments.length >= MAX_ASSIGNMENTS) closeRouting();
-    const current = livePolicy(policy);
+    const live = livePolicy(policy);
+    const current = analysisOnly && !live.imageAnalysisOnly ? Object.freeze({...live,imageAnalysisOnly:true}) : live;
     // A queued amendment may not fit the resolved review goal. Its
     // restrictions still apply even when the text stays with the user.
     if (restrictions.some(key => current[key] && !policy[key])) {

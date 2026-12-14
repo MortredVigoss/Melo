@@ -134,6 +134,7 @@ struct AgentLoopRequest: @unchecked Sendable {
             if !leadWithheld.isEmpty {
                 specs = specs.filter { spec in
                     let type = spec["type"] as? String ?? ""
+                    if type == "image_generation" { return !leadWithheld.contains(type) }
                     if ["web_search","web_search_preview"].contains(type) { return !leadWithheld.contains("native_web_search") }
                     let name = spec["name"] as? String ?? (spec["function"] as? [String: Any])?["name"] as? String
                     return name.map { !leadWithheld.contains($0) } ?? true
@@ -150,6 +151,12 @@ struct AgentLoopRequest: @unchecked Sendable {
             if let control = internalDefinition { specs.append(wire(control)) }
             if leadCalculator, !specs.contains(where: { ($0["name"] as? String ?? ($0["function"] as? [String: Any])?["name"] as? String) == "calculator" }),
                let calculator = Self.definition((SharedLoopPolicy.value("catalog", ["names": ["calculator"]]) as? [[String: Any]])?.first) { specs.append(wire(calculator)) }
+        }
+        if leadWithheld.contains("image_generation") {
+            let choice = body["tool_choice"] as? [String:Any]
+            if choice?["type"] as? String == "image_generation" || body["tool_choice"] as? String == "image_generation" || body["tool_choice"] as? String == "required" {
+                body.removeValue(forKey: "tool_choice")
+            }
         }
         if internalJob == nil, textMemberInstruction == nil, let progressDefinition { specs.append(wire(progressDefinition)) }
         if specs.isEmpty {
@@ -171,6 +178,7 @@ struct AgentLoopRequest: @unchecked Sendable {
     /// A restriction never instructs the lead to recreate the denied work through a member.
     static func restrictedLeadInstructions(_ text: String, withheld: Set<String>) -> String {
         var text = text
+        if withheld.contains("image_generation") { text = text.replacingOccurrences(of: ChatGPTRequest.imageCapability, with: "") }
         if withheld.contains("native_web_search") && withheld.contains("web_search") { text = text.replacingOccurrences(of: ChatGPTRequest.searchCapability, with: "") }
         if withheld.contains("open_url") && withheld.contains("web_screenshot") { text = text.replacingOccurrences(of: WebPageToolSpec.instructions, with: "") }
         return text
@@ -493,7 +501,7 @@ final class AgentLoop: @unchecked Sendable {
             job["tools"] = (job["tools"] as? [String] ?? []).filter { allowed($0) }
             request.internalJob = job
         }
-        for name in names.union(["native_web_search", "calculator"]) where !allowed(name) {
+        for name in names.union(["native_web_search", "image_generation", "calculator"]) where !allowed(name) {
             request.leadWithheld.insert(name)
         }
         if request.leadWithheld.contains("calculator") { request.leadCalculator = false }
@@ -1448,6 +1456,25 @@ private final class DeadlineRace<T>: @unchecked Sendable {
         limits.append(text)
         decisions.removeAll()
     }
+    // Run the admission check on the main actor at each individual start.
+    // Keep in-flight results even if the user revokes subsequent requests.
+    func imageBatch<Value>(_ indices: Range<Int>, operation: @escaping @MainActor (Int) async throws -> Value) async -> [(Int, Result<Value, Error>)] {
+        await withTaskGroup(of: (Int, Result<Value, Error>).self) { group in
+            for index in indices {
+                group.addTask { @MainActor in
+                    do {
+                        try Task.checkCancellation()
+                        guard self.allows("image_generation") else { throw MeloError.message("已按要求停止后续图片请求。") }
+                        return (index, .success(try await operation(index)))
+                    } catch { return (index, .failure(error)) }
+                }
+            }
+            var results: [(Int, Result<Value, Error>)] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+    }
+
     func allows(_ name: String) -> Bool {
         guard !invalidResume else { return false }
         let tool = name == "native_web_search" ? "web_search" : name

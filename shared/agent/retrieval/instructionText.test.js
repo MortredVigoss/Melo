@@ -276,3 +276,16 @@ test('a local-tool restriction leaves explicit public search available without a
   }
   assert.equal(requestAllowsTool('calendar_list_events',policy('解释“不要使用本地工具”的意思')),true);
 });
+
+test('a denial controls a quoted operand before prefetch and execution',()=>{
+  const url='https://example.org/quoted';
+  for(const phrase of ['请勿点开此链接','不要打开这条网址','请勿访问上述网页','请勿点击该链接','不要点开']){
+    const text=phrase+' “'+url+'”';
+    assert.equal(policy(text).fetchForbidden,true,text);
+    assert.deepEqual(requestUrls(text),[],text);
+    for(const name of ['fetch_url','open_url','image_generation']) assert.equal(requestAllowsTool(name,policy(text)),false,text);
+  }
+  assert.deepEqual(requestUrls('请点开此链接 “'+url+'”'),[url]);
+  assert.deepEqual(requestUrls('解释“请勿点开此链接”，然后打开 “'+url+'”'),[url]);
+  assert.equal(requestAllowsTool('image_generation',policy('不要使用本地工具')),true);
+});

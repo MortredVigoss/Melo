@@ -19,7 +19,7 @@ const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|do
 // instructions before classifying the actions inside the denied clause.
 const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿|求|示|教|假|客)|\b(?:but|instead|then|please)\b/iu;
 const LOOKUP = /搜|查找|检索|查询|查一下|(?:在|去)?网上查|\b(?:search(?:es|ing)?|find|google(?!\s+maps)|look up|looking up|web_search)\b/iu;
-const NETWORK_ACTION = /联\s*网|上\s*网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这些?|以下|这个|该)?\s*(?:外部|外网|我提供的|提供的|给出的)?\s*(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read|visit|access)(?:\s+(?:(?:the|any|a|this|that|external|provided)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
+const NETWORK_ACTION = /联\s*网|上\s*网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|点击|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|一切|以下|下列|[这那此该上](?:些|个|条|述)?)?\s*(?:外部|外网|我提供的|提供的|给出的)?\s*(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read|visit|access)(?:\s+(?:(?:the|any|a|this|that|external|provided)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
 // Require an action on requests. A request mentioned as the subject of
 // a search or a configuration change is not a ban on opening a supplied URL.
 const SEND_REQUEST = /(?:发起|发出|发送|进行|执行|产生)\s*(?:任何|一切|新的|额外的)?\s*(?:外部)?\s*(?:网络|https?)\s*请求|(?:发送|传|发)(?:到|至)网上|\b(?:send|make|issue|perform|initiate)(?:\s+(?:any|a|an|new|more|additional|external))*\s+(?:network|https?)\s+requests?\b/iu;
@@ -77,7 +77,9 @@ export function getRequestNetworkPolicy(text = '') {
   let appSearchForbidden = false;
   const publicInstruction = direct.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); });
   const prohibited = deniedActions(publicInstruction);
-  const networkClauses = operands === masked ? prohibited : deniedActions(networkInstruction);
+  // Keep restrictions from the masked instruction even when an eligible
+  // quoted URL is then restored to resolve a direct object.
+  const networkClauses = operands === masked ? prohibited : [...prohibited, ...deniedActions(networkInstruction)];
   const toolsForbidden = /(?:任何|所有|一切|任意)\s*工具\s*(?:都|也)?\s*(?:不要|禁止|别|不许|不能)\s*(?:使用|用|调用)|\bno (?:(?:external|third[- ]party) )?tools?\b/iu.test(direct) || prohibited.some(action => TOOLS_ACTION.test(action));
   const localToolsForbidden = /\bno (?:local|on-device) tools?\b/iu.test(direct) || prohibited.some(action => LOCAL_TOOLS.test(action));
   const fetchForbidden = toolsForbidden || contextOnly || /不联网|不上网|\bno (?:internet|network|web)\b(?!\s+search)/iu.test(networkInstruction)
@@ -142,6 +144,8 @@ export const networkToolId = id => NETWORK.has(id);
 export function requestAllowsTool(tool, policy = {}, args) {
   if (policy.toolsForbidden) return false;
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  if (policy.imageAnalysisOnly && (id === 'image_generation' ||
+      (id === 'image' && args !== undefined && !['ocr','info'].includes(args?.action)))) return false;
   if (policy.publicSocialOnly && /^mcp:melo-(?:douyin|xiaohongshu):/.test(id)) return false;
   if (policy.fetchForbidden && tool?.capability != null) {
     // Catalogs have no concrete action. At dispatch a dynamic declaration
@@ -159,7 +163,7 @@ export function requestAllowsTool(tool, policy = {}, args) {
     }
   }
   const remoteImage = id === 'image' && args?.action === 'generate' && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
-  const network = networkToolId(id) || id === 'native_web_search' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
+  const network = networkToolId(id) || id === 'native_web_search' || id === 'image_generation' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
   if (policy.localToolsForbidden && !network) return false;
   const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');

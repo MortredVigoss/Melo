@@ -23,10 +23,29 @@ export function imageDiscussion(text) {
     /(?:^|[，。；,;])\s*(?:只|仅)(?:需要|要)?(?:说|讲|解释|描述|告诉我|提供思路)(?:一下|下)?(?:怎么|如何|思路|步骤|方案|原因)|\b(?:just|only) (?:explain|describe|tell me how)\b/iu.test(instruction);
 }
 
+// Classify a question before looking for edit keywords. The object of
+// "was this edited?" can itself be an edit, a style, or an adjustment.
+// A courtesy prefix is not evidence of an action on the image.
+function asksForImageAnalysis(value) {
+  const text = affirmativeImageText(value);
+  // An explicit creation command may describe the subject of a poster.
+  if (/^(?:请|帮我|给我|麻烦|你|再|直接)*\s*(?:生成|绘制|画|设计|制作)(?:一|两|几|三|\d+)?(?:张|幅|个)?[^，。！？]{0,64}(?:照片|图像|图片|海报|插画)|^(?:please\s+)?(?:generate|create|draw)\s+(?:an?\s+)?(?:image|poster|picture|illustration)\b/iu.test(text)) return false;
+  const information = /说明|认一下|怎么样|哪种|谁|这是|那是|(?<![这那])几(?:个|张|只|种)|描述|识别|辨认|分析|解释|介绍|翻译|提取|读取|读出|读一下|列出|看看|看一下|看下|总结|评价|点评|检查|告诉我|文字转写|转录|抄出|判断|鉴定|辨别|确认是否|说一下|说说|建议|意见|教程|方法|原理|步骤|是否|是不是|有没有|怎么|怎样|如何|为什么|什么|哪些|多少|请问|过吗|过么|过[?？]|\b(?:ocr|describe|explain|analy[sz]e|identify|translate|summari[sz]e|read|extract|transcribe|review|advice|suggestions?|whether|tell me|how|why|what|which)\b/iu;
+  const followUp = /(?:然后|并且|接着|再|and then)\s*(?:(?:把|将).{0,16})?(?:编辑|修改|换成|生成|画|裁剪|edit|generate|crop)/iu;
+  if (information.test(text) && !followUp.test(text)) return true;
+  if (!/[?？]\s*$|[吗么]\s*[。！]?\s*$/u.test(value)) return false;
+  // Only an affirmative request with a concrete transformation can
+  // override the question form. An edit word alone isn't enough.
+  const request = /^(?:(?:可不可以|可以|能否|能不能|能)?(?:请你?|帮我|麻烦你?|给我)|(?:can|could|would) you\b|please\b)/iu;
+  const transform = /裁剪|裁切|抠图|编辑|修改|修复|修图|改(?:成|为|回|一下)|换(?!了|过)|调整|调[亮暗高低]|提高|降低|增加|增强|减少|去掉|去除|移除|删除|合成|拼接|加上|生成|绘制|美化|虚化|\b(?:crop|edit|replace|retouch|change|remove|recolou?r|increase|decrease|adjust|brighten|darken|generate|draw)\b/iu;
+  return !request.test(text) || !transform.test(text);
+}
+
 // Additive intent recognition for supported interface languages. Explicit UI
 // actions remain authoritative; discussion/negation never authorizes an edit.
 export function multilingualImageAction(text, hasInputImage = false) {
   const value = String(text || '').replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|"[^"]*"/g, '').trim();
+  if (hasInputImage && asksForImageAnalysis(value)) return 'analyze';
   if (/(?:しないで|しない|禁止|やめて|하지\s*마|하지\s*않|금지)|\b(?:no|nunca|sin)\b|(?:方法|やり方|チュートリアル|하는\s*법|방법|튜토리얼)|\b(?:cómo|como|tutorial|código|prompt)\b/iu.test(value)) return null;
   if (hasInputImage && /(?:背景|写真|画像).{0,18}(?:変えて|変更して|消して|削除して|明るくして|編集して)|(?:배경|사진|이미지).{0,18}(?:바꿔|변경해|지워|삭제해|밝게|편집해)|\b(?:cambia|cambiar|edita|editar|elimina|eliminar|reemplaza|recorta)\b.{0,35}\b(?:fondo|foto|imagen|color)\b/iu.test(value)) return 'edit';
   if (/(?:描いて|描画して)|(?:画像|写真|イラスト|ポスター).{0,18}(?:生成して|作って)|(?:그려\s*줘|그려주세요)|(?:이미지|사진|그림|포스터).{0,18}(?:생성해|만들어)|\b(?:dibuja|dibuja[r]?|genera|crea|pinta)\b.{0,40}\b(?:imagen|foto|ilustración|póster|gato|perro|paisaje)\b/iu.test(value)) return 'generate';

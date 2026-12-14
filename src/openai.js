@@ -963,7 +963,7 @@ export async function createCodexResponsesReply({
   // check matches imageEditFastPath's `findLatestUserImageUrl`.
   const latestUserText = extractLatestUserTextForIntent(messages);
   const latestUserHasImage = latestUserMessageHasImage(messages);
-  const hasImageIntent = detectImageIntent(latestUserText, { hasInputImage: latestUserHasImage });
+  const hasImageIntent = detectImageIntent(latestUserText, { hasInputImage: latestUserHasImage, generationOnly: true });
   // Design audit A2: function definitions first (stable per chat), native
   // provider tools after them, so an image/search-specific turn appends to
   // the cached prefix instead of shifting every function definition.

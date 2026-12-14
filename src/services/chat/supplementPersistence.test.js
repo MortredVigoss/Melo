@@ -356,3 +356,10 @@ test('a supplemental ban on network requests stops link preprocessing before any
   await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
   assert.equal(requests,0);
 });
+
+test('a quoted link in an explicit denial never starts attachment prefetch',async t=>{
+  let requests=0;
+  t.mock.method(globalThis,'fetch',async()=>{ requests++;throw new Error('unexpected request'); });
+  await sendChatMessage({chatId:'sup-chat-1',requestId:'deny-quoted-url',content:'请勿点开此链接 “https://example.org/no-prefetch”',skipBootstrap:true});
+  assert.equal(requests,0);
+});

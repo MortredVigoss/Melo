@@ -526,7 +526,8 @@ function checkFileGoal(text,observations,expected,answer=false){
     assert.equal(completionResult({goal:text,reply:'Done',observations,task,terminalReason}).outcome==='completed',expected,text);
   }
 }
-const fileProof=(id,path,name='file_write')=>completionObservation({id,name,arguments:{path},ok:true,executed:true,output:'done'});
+const fileProof=(id,path,name='file_write')=>completionObservation({id,name,ok:true,executed:true,output:'done',
+  ...(name==='file_delete'?{arguments:{paths:[path]},data:{removed:[path],failed:[]}}:{arguments:{path}})});
 test('a prohibited deletion is not a deliverable, even if the checker omits its receipt',()=>{
   for(const text of ['创建 a.txt，不要删除 b.txt','Create a.txt but do not delete b.txt','创建 a.txt 且禁止删除 b.txt']){
     const a=fileProof('a','a.txt');
@@ -610,4 +611,29 @@ test('every mixed path needs its own receipt regardless of name position, script
       checkFileGoal(text,[...a,...b],true);
     }
   }
+});
+
+test('move receipts must prove the directed pair including a fronted source',()=>{
+  const move=(src,dst)=>completionObservation({id:'a',name:'file_move',arguments:{src,dst},ok:true,executed:true,output:'moved'});
+  for(const text of ['把 a.txt 重命名为 b.txt','将 a.txt 移动到 b.txt','把“a.txt”重命名为“b.txt”']){
+    checkFileGoal(text,move('a.txt','b.txt'),true);
+    checkFileGoal(text,move('z.txt','a.txt'),false);
+    checkFileGoal(text,move('b.txt','a.txt'),false);
+  }
+  checkFileGoal('移动 b.txt',move('a.txt','b.txt'),false);
+});
+test('version numbers and document content are not new destinations',()=>{
+  assert.equal(completionResult({goal:'生成一份关于 Python 3.12 的说明',reply:'Done',kind:'answer'}).outcome,'completed');
+  for(const text of ['创建 a.txt，内容是 v1.0','创建 a.txt，内容是 readme.md','Create a.txt with content v1.0']){
+    checkFileGoal(text,fileProof('a','a.txt'),true);
+  }
+  checkFileGoal('创建文件 “v1.0”',fileProof('a','a.txt'),false);
+});
+test('later operations on the same object matter even when omitted from the check',()=>{
+  const write=fileProof('a','a.txt'),del=fileProof('forbidden','a.txt','file_delete');
+  const move=completionObservation({id:'forbidden',name:'file_move',arguments:{src:'a.txt',dst:'c.txt'},ok:true,executed:true,output:'moved'});
+  for(const later of [del,move]) checkFileGoal('创建 a.txt',[...write,...later],false);
+  checkFileGoal('删除 a.txt',[...fileProof('a','a.txt','file_delete'),...fileProof('forbidden','a.txt')],false);
+  checkFileGoal('创建 a.txt 然后重命名为 c.txt',[...write,{...move[0],id:'later'}],true);
+  checkFileGoal('创建 a.txt 然后把 a.txt 重命名为 c.txt',[...write,{...move[0],id:'later'}],true);
 });

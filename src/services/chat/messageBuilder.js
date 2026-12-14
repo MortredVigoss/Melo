@@ -218,9 +218,12 @@ export const IMAGE_GEN_INTENT_PATTERN = new RegExp(
  * has nothing to do with images. The hasInputImage AND-gate matches the
  * pre-existing fast-path logic in chatExecutionRunner.
  */
-export function detectImageIntent(text, { hasInputImage = false } = {}) {
+export function detectImageIntent(text, { hasInputImage = false, generationOnly = false } = {}) {
   if (typeof text !== 'string' || !text.trim()) return false;
-  if (multilingualImageAction(text, hasInputImage)) return true;
+  const action = multilingualImageAction(text, hasInputImage);
+  // A vision follow-up can use the picture without authorizing generation.
+  if (action === 'analyze' && generationOnly) return false;
+  if (action === 'edit' || action === 'generate') return true;
   if (IMAGE_GEN_INTENT_PATTERN.test(text)) return true;
   if (!hasInputImage) return false;
   if (IMAGE_EDIT_INTENT_PATTERN.test(text)) return true;

@@ -2435,14 +2435,18 @@ test('changing only a paid prompt requires confirmation even after the image opt
   const proto=dom.window.HTMLDialogElement.prototype,show=proto.showModal;
   proto.showModal=function(){this.open=true;};
   t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
-  for(const kind of ['image','reset','team']){
+  for(const kind of ['image','reset','team','natural','inferred']){
     const sse=server(),h=harness();
-    h.chat().composer='paid job';
-    if(kind!=='team')restoreImageTask({references:[],count:2});
+    const revised=kind==='natural'?'生成三张海报':'revised prompt';
+    h.chat().composer=kind==='natural'?'生成两张海报':'paid job';
+    if(kind==='image'||kind==='reset')restoreImageTask({references:[],count:2});
     const send=()=>kind==='team'?sendWithTeam(h,'research'):h.send();
-    const first=send();await flush();sse.close();await first;
+    const first=send();await flush();
+    if(kind==='inferred')sse.send('image_task_resolved',{action:'edit',count:2});
+    sse.close();await first;
     if(kind==='reset')(await import('../../imageControls.js')).clearImageTask();
-    h.chat().composer='revised prompt';
+    if(kind==='natural')assert.equal(sse.streams[0].body.imageTask,undefined);
+    h.chat().composer=revised;
     for(const accept of [false,true]){
       const attempt=send();await flush();
       assert.equal(sse.streams.length,1,kind);
@@ -2452,12 +2456,12 @@ test('changing only a paid prompt requires confirmation even after the image opt
       await flush();
       if(!accept){
         await attempt;assert.equal(sse.streams.length,1);
-        assert.equal(h.chat().composer,'revised prompt');
+        assert.equal(h.chat().composer,revised);
         continue;
       }
       assert.equal(sse.streams.length,2);
       assert.notEqual(sse.streams[1].body.requestId,sse.streams[0].body.requestId);
-      assert.equal(sse.streams[1].body.content,'revised prompt');
+      assert.equal(sse.streams[1].body.content,revised);
       if(kind==='image')assert.equal(sse.streams[1].body.imageTask.count,2);
       if(kind==='team')assert.deepEqual(sse.streams[1].body.teamPlan.members,['research']);
       sse.send('done');sse.close();await attempt;

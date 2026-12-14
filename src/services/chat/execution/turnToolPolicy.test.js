@@ -156,3 +156,45 @@ test('image permission refusal is an explicit blocked result before any paid req
   const result=await runWithRequestContext(turn.context,()=>createInvokeModelNode(turn)(graph));
   assert.equal(result.completionForReply?.(result.reply)?.outcome,'blocked');
 });
+
+test('photo description and OCR reach vision without offering paid image tools', async t => {
+  const {createInvokeModelNode}=await import('./invokeModelNode.js');
+  const {createRunBudget}=await import('../../../runtime/runBudget.js');
+  const {resolveContextBudget}=await import('../contextBudget.js');
+  const sharp=(await import('sharp')).default;
+  const bytes=await sharp({create:{width:8,height:8,channels:3,background:'white'}}).png().toBuffer();
+  const url='data:image/png;base64,'+bytes.toString('base64');
+  let paid=0, network=0;
+  t.mock.method(globalThis,'fetch',async()=>{network++;throw Error('no network');});
+  for(const prompt of ['能帮我描述一下这张照片吗？','请把图片中的文字提取出来','这张图片修改过吗？','这张图的对比度是不是有点高？','能帮我判断这张图是不是修改过吗？']){
+    const input=fixture(),requests=[],actions=[];
+    const modelMessages=[{role:'user',id:'u',content:[{type:'text',text:prompt},{type:'image_url',image_url:{url}}]}];
+    const turn={...input,latestUserMessage:prompt,context:{...input.context,requestId:'vision-only',capabilityScope:{legacy:true,allowedToolIds:['image']}},
+      chat:{id:'vision-only',messages:[{role:'user',content:prompt,attachments:[{id:'photo',kind:'image',url}]}]},agentId:'main',
+      config:{model:'opaque',toolCalling:'legacy'},budget:createRunBudget(),modelOverrides:{},modelResponses:[],state:{tasks:[]},
+      contextBudget:resolveContextBudget({}),home:process.env.MELO_HOME,
+      onImageTaskResolved(task){actions.push(task.action);if(task.action!=='analyze'){paid++;throw Error('unexpected paid task');}},
+      createReply:async req=>{requests.push(req);throw Error('vision observed');}};
+    const graph={...input.graphState,activeAgentProfile:{id:'main',model:'opaque'},modelMessages};
+    await assert.rejects(runWithRequestContext(turn.context,()=>createInvokeModelNode(turn)(graph)),/vision observed/);
+    assert.deepEqual(actions,['analyze']);
+    assert.equal(requests.length,1);
+    assert.equal(requests[0].nativeImageGenerationEnabled,false);
+    assert.equal(requests[0].workspacePath,null);
+  }
+  assert.equal(paid,0);
+  assert.equal(network,0);
+});
+
+test('analysis limits image operations at declaration and execution, preserving local OCR',async()=>{
+  const {requestAllowsTool}=await import('../../../../shared/agent/retrieval/requestPolicy.js');
+  const input=fixture(),actions=['info','ocr','generate','process'];
+  input.graphState.promptTools.push({id:'image',name:'image',parametersSchema:{type:'object',properties:{action:{type:'string',enum:actions}}}});
+  input.graphState.visibleToolIds.push('image');
+  const tools=createTurnToolPolicy({...input,task:{action:'analyze'}});
+  assert.deepEqual(tools.declaredTools.find(tool=>tool.id==='image').parametersSchema.properties.action.enum,['info','ocr']);
+  assert.equal(actions.length,4);
+  const policy=tools.round().dispatchContext.requestToolPolicy;
+  for (const action of actions) assert.equal(requestAllowsTool('image',policy,{action}),['info','ocr'].includes(action));
+  assert.equal(requestAllowsTool('image_generation',policy),false);
+});

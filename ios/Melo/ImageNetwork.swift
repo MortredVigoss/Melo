@@ -26,12 +26,14 @@ enum ImageNetwork {
         append("--\(boundary)--\r\n")
         return (data,"multipart/form-data; boundary=\(boundary)")
     }
-    static func reply(prompt: String, task: ImageTaskPlan, inputs: [ImageInput], endpoint: String, token: String, session: URLSession = Network.session, onObservation: (@MainActor (ExecutionObservation)->Void)? = nil) async throws -> ModelReply {
+    static func reply(prompt: String, task: ImageTaskPlan, inputs: [ImageInput], endpoint: String, token: String, session: URLSession = Network.session, allowed: (@MainActor () -> Bool)? = nil, onObservation: (@MainActor (ExecutionObservation)->Void)? = nil) async throws -> ModelReply {
         let url = try self.endpoint(from:endpoint,editing:!inputs.isEmpty)
         let (body,type) = try payload(prompt:prompt,task:task,inputs:inputs,boundary:"Melo-"+UUID().uuidString)
         var observation = ExecutionObservation()
         observation.stage("image:generate",name:task.action.title,status:"running",output:"等待图片服务返回",model:task.model);await onObservation?(observation)
         do {
+            try Task.checkCancellation()
+            if await allowed?() == false { throw MeloError.message("已按要求停止后续图片请求。") }
             let data = try await Network.post(url,token:token,body:body,session:session,headers:["Content-Type":type],maxBytes:48*1024*1024,timeout:180,usageModel:task.model)
             guard let object = try JSONSerialization.jsonObject(with:data) as? [String:Any], let rows = object["data"] as? [[String:Any]], !rows.isEmpty, rows.count <= 4 else { throw MeloError.message("图像服务没有返回完整图片。") }
             let images = try rows.map { try ImagePayload.decode(base64:$0["b64_json"] as? String,model:object["model"] as? String ?? "",prompt:$0["revised_prompt"] as? String ?? "") }

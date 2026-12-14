@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **Mellow架构审计新 · 12 月 14 日** 预审范围 `df60746e..511f774f`，D 高风险，本次未推送。修复 9 条报告所涉路径，集成 run-vZdKSv 通过 5778 项 JS、43 组 Swift、Android 和设置页浏览器验收。 [根因与验证](docs/mellow-review-511f774f-20261214.md)。
+
 - 12-14 本机 bfd2bfde 后续修复。付费请求改提示词也会提醒，手机恢复保留撤权，明确区分本地工具和联网权限，补齐混合文件验收。[回归与边界](docs/mellow-followup-bfd2bfde-20261214.md)。未重跑 git pp。
 - 12-14 对 df60746e..a2b64290 执行一次 git pp，预审 D，推送被拦截。GitHub master 仍为 df60746e。九项本地修复已通过集成，尚无新评级。见[复核与修复](docs/mellow-fixes-a2b64290-20261214.md)。
 - 12-14 在本机合并版本 9d4442df 后补修续发、回执和备份轮换。见[合并后审计](docs/mellow-post-merge-20261214.md)。未重新预审、推送或安装。
@@ -164,6 +166,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-14 — Mellow架构审计新 · 第六轮架构预审与根因复核
+
+承接 511f774f，本次本地修复见本条所在提交。sharedAgentCore、evidence 以逐项成功记录核对禁令、方向和最终状态。requestPolicy 阻断禁止预取，imageLanguage、turnToolPolicy、openai 和 controller 区分识图、生图与重发计费风险。iPhone AgentLoop、ChatStore、ImageNetwork、ChatGPTAccount 在派发前复查权限。定向 459 项、快速档 run-GgYsI3、集成 run-vZdKSv、未签名模拟器编译和两宽度浏览器复测通过。原始证据在 .tmp/mellow-pp-511f774f-20261214/ 与 .tmp/mellow-follow-511f774f-20261214/。未重跑预审、推送或安装，未验真机和真实计费。
 
 ### 2026-12-14 — Mellow架构审计新 · 断流与恢复后的边界复核
 

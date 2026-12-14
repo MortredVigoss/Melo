@@ -239,7 +239,7 @@ async function runSkillLoop({
 
   let finalOutput = '';
   let totalToolCalls = 0;
-  const coreTurn = createCoreTurn({ goal: firstUserContent, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: maxIterations } });
+  const coreTurn = createCoreTurn({ workspacePath, goal: firstUserContent, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: maxIterations } });
   let completed = false;
   let iterations = 0;
   const runBudget = currentRequestContext().budget;

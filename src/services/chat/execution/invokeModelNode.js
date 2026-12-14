@@ -115,6 +115,7 @@ export function createInvokeModelNode(turn) {
     if (task && taskMessage) {
       taskMessage.metadata = {...taskMessage.metadata,imageTask:task};
       await onImageTaskResolved?.(task);
+      sseEmitter?.('image_task_resolved', {action: task.action, count: task.count});
       if (!imageAllowed()) task = null;
     }
     if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {
@@ -191,7 +192,7 @@ export function createInvokeModelNode(turn) {
     const skillToolsById = new Map((graphState.skillTools || []).map(t => [t.id, t]));
     // MCP tools resolve by id (`mcp:s:t`, XML prompt) or wire name (`mcp__s__t`).
     const mcpToolsByName = indexMcpTools(graphState.mcpTools || []);
-    const coreTurn = createCoreTurn({ budget, runId: String(context.requestId), turnId: chat.id,
+    const coreTurn = createCoreTurn({ budget, workspacePath:workspace?.rootPath, runId: String(context.requestId), turnId: chat.id,
       goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: graphState.modelMessages, tools: declaredTools,
       allowedTools: turnTools.initialToolIds, requiredTools: graphState.searchPlan.sharedPlan?.requiredTools, toolDependencies: graphState.searchPlan.sharedPlan?.toolDependencies, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));

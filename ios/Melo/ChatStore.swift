@@ -869,12 +869,13 @@ import Combine
                 // The same phone tools (device data + web pages) on every connection.
                 let phoneTools = plan.makesImage ? nil : deviceToolContext(runID: record.runId, binding: elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget),
                                                                            surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: screenshots, showsScreenshots: WebPageText.userWantsScreenshot(clean), readHistory: selectedAgent.contextSources?["memory"].bool != false)
-                if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
+                if plan.makesImage && !supplements.allows("image_generation") { throw MeloError.message("已按要求停止后续图片请求。") }
+                if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, supplements: supplements, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
                 else if let teamPlan { reply = try await runTeam(teamPlan, task: clean, lead: selectedAgent, runID: record.runId, permissions: phonePermissions, budget: teamBudget, agents: teamAgents, context: resolvedContext, memory: memoryText, background: AgentTeam.background(messages: modelHistory, compact: ""), compact: compactSummary, ask: ask) }
                 else if let replyLoader { reply = try await replyLoader(modelHistory, instructions) }
                 else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), allowImageTool: resuming == nil && phonePermissions.allows(selectedAgent.id, .generateMedia), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onReceiving: { replyBackground.update(runID: record.runId, completed: 1, subtitle: "回复中") }) }
                 else if plan.makesImage {
-                    reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, onObservation: { self.observe($0, runID: record.runId) })
+                    reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") }, onObservation: { self.observe($0, runID: record.runId) })
                 } else {
                     defer { account.setReplyStatus(nil, for: chatID) }
                     reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
@@ -947,26 +948,26 @@ import Combine
     }
     /// Several photos + an edit request: one request per photo, two at a time, each
     /// result linked to its own original. One failed photo does not drop the others.
-    private func editEachPhoto(_ plan: ImageTaskPlan, prompt: String, history: [ChatMessage], instructions: String, runID: String, useChatGPT: Bool, codexModel: String, endpoint: String, key: String) async throws -> ModelReply {
+    private func editEachPhoto(_ plan: ImageTaskPlan, supplements: PhoneSupplements, prompt: String, history: [ChatMessage], instructions: String, runID: String, useChatGPT: Bool, codexModel: String, endpoint: String, key: String) async throws -> ModelReply {
         let references = plan.references, total = references.count
         let library = imageLibrary, loader = replyLoader, chatAccount = account
         var outcomes = [Result<ModelReply, Error>?](repeating: nil, count: total)
-        let attempt: (Int) async -> Result<ModelReply, Error> = { index in
-            do {
-                let single = plan.single(references[index])
-                let inputs = try library.inputs(single.references)
-                if let loader { return .success(try await loader(history, single.instructions(instructions))) }
-                if useChatGPT { return .success(try await chatAccount.reply(messages: history, model: codexModel, instructions: instructions, imageInputs: inputs, imageTask: single)) }
-                return .success(try await ImageNetwork.reply(prompt: prompt, task: single, inputs: inputs, endpoint: endpoint, token: key))
-            } catch { return .failure(error) }
+        let attempt: @MainActor (Int) async throws -> ModelReply = { index in
+            let single = plan.single(references[index])
+            let inputs = try library.inputs(single.references)
+            if let loader { return try await loader(history, single.instructions(instructions)) }
+            if useChatGPT {
+                let hooks = AgentLoopHooks(liveToolAllowed: { supplements.allows($0) })
+                return try await chatAccount.reply(messages: history, model: codexModel, instructions: instructions, imageInputs: inputs, imageTask: single, hooks: hooks)
+            }
+            return try await ImageNetwork.reply(prompt: prompt, task: single, inputs: inputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") })
         }
         for start in stride(from: 0, to: total, by: 2) {
             try Task.checkCancellation()
-            let batch = Array(start..<min(start + 2, total))
+            let batch = start..<min(start + 2, total)
             for index in batch { stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: "running", output: "正在修改") }
-            await withTaskGroup(of: (Int, Result<ModelReply, Error>).self) { group in
-                for index in batch { group.addTask { (index, await attempt(index)) } }
-                for await (index, outcome) in group { outcomes[index] = outcome }
+            for (index, outcome) in await supplements.imageBatch(batch, operation: attempt) {
+                outcomes[index] = outcome
             }
             try Task.checkCancellation()
             for index in batch {

@@ -6,14 +6,16 @@ export function requestsPhotoAdjustment(text) {
 export function requestsNaturalImage(text) {
   return /^(?:请|帮我|给我|麻烦|你|再|直接|请帮我)*\s*(?:(?:画|绘制)(?:一(?:个|只|张|幅|条|匹)?|个|只|张|幅|图)|(?:生成|制作|做|设计|出|来)\s*(?:一|几|两|三|\d+)?\s*(?:张|个|幅)?\s*(?:图(?:片|像|标)?|海报|封面|插图|插画|壁纸|头像|logo|banner))|^(?:please\s+)?(?:(?:draw|sketch|paint|illustrate)\s+(?:me\s+)?(?:a|an|the)\s+\w+|(?:generate|create|make|design|render)\s+(?:me\s+)?(?:a|an|the|some)?\s*(?:\w+\s+){0,2}(?:images?|pictures?|photos?|posters?|logos?|icons?|illustrations?|wallpapers?|banners?)\b)/iu.test(text);
 }
-// A photo attached to the current message plus an instruction (not a question
-// or a request to look at it) is an edit, however it is phrased. The phone
-// mirrors this in ImageTaskPlan.asksAboutImage / instructsChange.
-export function asksAboutImage(text) {
-  return /[?？]\s*$|吗|什么|怎么样|如何|为什么|哪|是不是|是否|多少|(?<![这那])几(?:个|张|只|种)|谁|看看|看一下|看下|分析|识别|认一下|描述|解释|说明|介绍|翻译|总结|提取|读一下|评价|点评|检查|有没有|告诉我|这是|那是|\b(?:what|why|how|which|who|whether|is (?:it|this|there)|are there|describe|explain|analy[sz]e|identify|translate|summari[sz]e|read|tell me|check|review)\b/i.test(text);
+// Used by the server and, if its stream closes before the resolved task
+// arrives, by the editor for a warning only. Never construct a retry payload.
+export function requestsImageGeneration(instruction, affirmative = instruction) {
+  return requestsNaturalImage(affirmative) || requestsReferenceImage(affirmative) ||
+    /^(?:请|帮我|给我|麻烦|你|请帮我)*\s*(?:生成|画|绘制|制作|做)[^。！？\n]{0,100}(?:图片|图像|插画|海报|照片|张图|幅图)|^(?:please\s+)?(?:generate|draw|create)\s+(?:an?\s+|\d+\s+)?(?:images?|pictures?|illustrations?|photos?)\b/i.test(
+      instruction,
+    );
 }
 export function instructsImageChange(text) {
-  return /把|让|给|帮我|请|麻烦|弄|处理|合成|拼|融合|合并|组合|变|改|换|[Pp]图|修|美化|加|去|删|调|做成|转成|风格|卡通|动漫|水彩|油画|素描|像素|手绘|吉卜力|老照片|上色|高清|扩图|延展|虚化|模糊|磨皮|瘦|美颜|滤镜|色调|晚霞|日落|夜景|雪景|\b(?:turn|make|convert|combine|merge|blend|collage|style|cartoon|anime|fix|restore|colou?ri[sz]e|enhance|upscale|blur|add|remove|put|replace|swap)\b/i.test(text);
+  return /裁剪|裁切|去除|移除|放在|放到|笑起来|[Pp]一下|弄|处理|合成|拼|融合|合并|组合|变|改|换|[Pp]图|修|美化|加|去|删|调|做成|转成|风格|卡通|动漫|水彩|油画|素描|像素|手绘|吉卜力|老照片|上色|高清|扩图|延展|虚化|模糊|磨皮|瘦|美颜|滤镜|色调|晚霞|日落|夜景|雪景|\b(?:crop|edit|retouch|change|recolor|turn|make|convert|combine|merge|blend|collage|style|cartoon|anime|fix|restore|colou?ri[sz]e|enhance|upscale|blur|add|remove|put|replace|swap)\b/i.test(text);
 }
 // "参考这张图生成一张海报": a new image made from a reference, not at sentence start.
 export function requestsReferenceImage(text) {

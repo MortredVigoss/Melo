@@ -45,6 +45,7 @@ export function deliveryEvidence(observations = [], chars = 24000) {
 export function supportsRequirement(row, kind) {
   if (!row || typeof row.id !== 'string' || !row.id.trim() || row.type === 'handoff' ||
       row.ok !== true || row.executed !== true || ['snippet','unread','unknown','metadata','blocked','unavailable'].includes(row.reading)) return false;
+  if (row.binding?.targets?.length === 0) return false;
   if (kind !== 'external_effect') return true;
   return row.type === 'tool' && row.nativeAction !== 'finish' && row.effect === 'write';
 }
@@ -60,9 +61,16 @@ function resourcePath(value) {
   if (typeof value !== 'string' || !value || value.length > 1024 || /[\0\r\n]|:\/\//u.test(value)) return null;
   return value.replace(/^(?:\.\/)+/u,'').normalize('NFC');
 }
-export function effectBinding(name, args) {
+export function effectBinding(name, args, data = {}) {
   const operation = name === 'candidate_write' && args?.remove === true ? 'delete' : fileOperations.get(name);
   if (!operation) return undefined;
+  if (name === 'file_delete' || name === 'file_restore') {
+    const [applied, omitted] = name === 'file_delete' ? [data.removed,data.failed] : [data.restored,data.skipped];
+    const paths = value => Array.isArray(value) ? value : [];
+    const excluded = new Set(paths(omitted).map(item => resourcePath(item?.path)));
+    const targets = [...new Set(paths(applied).map(resourcePath).filter(path => path && !excluded.has(path)))];
+    return {operation, targets};
+  }
   if (operation === 'move') return { operation, source: resourcePath(args?.src), target: resourcePath(args?.dst) };
   return { operation, target: resourcePath(args?.path) };
 }
@@ -94,7 +102,7 @@ const joinNames = /^\s*(?:和|跟|与|及|以及|、|[,，]|\band\b|[,，]\s*and
 function fileOperands(body, quoted, directory) {
   // Keep offsets to merge labelled lists with ordinary path matches in
   // source order. A bare name must be a file operand, not nearby prose.
-  const names = body.replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
+  const names = body.split(/(?:[,，:：]\s*)?(?:文件)?内容(?:是|为|如下|[:：])|\bwith\s+(?:the\s+)?(?:content|text)\b/iu,1)[0].replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
     .replace(/(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|跟)(?=[\p{L}\p{N}_./~-]|\0)/giu,'、')
     .replace(/(?<![./_-])(?:文件夹|文件|目录|分别叫|路径)(?![./_-])/gu,' 文件 ');
   const tokens = [];
@@ -117,7 +125,8 @@ function fileOperands(body, quoted, directory) {
     const end = match.index + match[0].length;
     const start = match[1] ? end - name.length : match.index;
     bareNames(offset,start);
-    const explicit = !!match[1] || /[./]/u.test(name) || directory || fileLabel.test(body) || pathLike.test(name);
+    const version = !!match[1] && /^v?\d+(?:\.\d+)+$/iu.test(name) && !fileLabel.test(body);
+    const explicit = !version && (!!match[1] || /[./]/u.test(name) || directory || fileLabel.test(body) || pathLike.test(name));
     tokens.push({name,start,end,explicit,boundary:true});
     offset = end;
   }
@@ -183,7 +192,13 @@ function requestedFiles(text) {
       continue;
     }
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
-    const paths = object?.paths || fileOperands(body, quoted, directory);
+    const paths = operation === 'move' && object
+      ? [...object.paths, ...fileOperands(body, quoted, directory)]
+      : object?.paths || fileOperands(body, quoted, directory);
+    if (operation === 'move' && !object && paths.length === 1 && previous?.paths.length === 1 &&
+        !previous.forbidden && /^(?:\s*(?:它|it\b))?\s*(?:为|到|至|to\b)/iu.test(body)) {
+      paths.unshift(previous.paths[0]);
+    }
     // "Do not delete or edit b.txt" shares one object and a single denial.
     if (forbidden && operation && !paths.length && coordinated.test(body)) {
       prohibitions.push(operation);
@@ -207,19 +222,49 @@ function requestedFiles(text) {
   return requests;
 }
 
-function covers(requests, receipts, executed) {
-  return requests.every(({operation,paths,forbidden})=>{
+function targetsOf(binding) {
+  return binding?.targets ?? (binding?.target ? [binding.target] : []);
+}
+
+// Preserve applied effects of a failed batch for prohibitions and state.
+// A failed call never becomes positive proof just because it changed a file.
+function appliedFiles(observations) {
+  return observations.filter(row => row.executed === true && row.binding &&
+    (row.ok === true || row.binding.targets?.length));
+}
+
+function covers(requests, receipts, executed, final = false) {
+  const expected = new Map();
+  for (const {operation,paths,forbidden} of requests) {
     if (forbidden) {
-      return !executed.some(({binding})=>binding?.operation === operation &&
-        (paths.includes(binding.target) || (operation === 'move' && paths.includes(binding.source))));
+      if (executed.some(({binding}) => binding.operation === operation &&
+        (targetsOf(binding).some(path => paths.includes(path)) || (operation === 'move' && paths.includes(binding.source))))) return false;
+      continue;
     }
-    if (operation === 'move' && paths.length === 2) {
-      return receipts.some(row => row.binding?.operation === 'move' &&
-        paths[0] && paths[0] === row.binding.source && paths[1] && paths[1] === row.binding.target);
+    if (operation === 'move') {
+      if (paths.length !== 2 || !paths[0] || !paths[1] || !receipts.some(({binding}) =>
+        binding?.operation === 'move' && paths[0] === binding.source && paths[1] === binding.target)) return false;
+      expected.set(paths[0],false);
+      expected.set(paths[1],true);
+    } else {
+      for (const path of paths) {
+        if (!path || !receipts.some(({binding}) => targetsOf(binding).includes(path) &&
+          (!operation || binding.operation === operation))) return false;
+        expected.set(path,operation !== 'delete');
+      }
     }
-    return paths.every(path => path && receipts.some(row => row.binding?.target === path &&
-      (!operation || row.binding.operation === operation)));
-  });
+  }
+  // Intermediate requirements can legitimately be superseded. Only the
+  // complete goal constrains the last observed state of each resource.
+  if (final && expected.size) {
+    const present = new Map();
+    for (const {binding} of executed) {
+      if (binding.operation === 'move') present.set(binding.source,false);
+      for (const path of targetsOf(binding)) present.set(path,binding.operation !== 'delete');
+    }
+    for (const [path,wanted] of expected) if (present.get(path) !== wanted) return false;
+  }
+  return true;
 }
 
 // No verifier may have run (no tools available, early or limit delivery).
@@ -228,7 +273,7 @@ export function fileEffectsSatisfied(goal, observations = []) {
   const explicit = requestedFiles(goal).filter(request => request.operation);
   if (!explicit.length) return true;
   const executed = observations.filter(row => supportsRequirement(row, 'external_effect'));
-  return covers(explicit, executed, executed);
+  return covers(explicit, executed, appliedFiles(observations), true);
 }
 
 // Both the model's verdict and the host's final receipt must meet the
@@ -237,7 +282,7 @@ export function effectsCovered(requirements, eligible, observations, completeGoa
   const byId = new Map(observations.map(row => [row.id,row]));
   // Check prohibitions against all executed effects, including effects
   // omitted by the checker. Positive goals still require cited receipts.
-  const executed = observations.filter(row => eligible.has(row.id));
+  const executed = appliedFiles(observations);
   const cited = new Set();
   const unbound = new Map();
   for (const row of requirements) {
@@ -258,5 +303,5 @@ export function effectsCovered(requirements, eligible, observations, completeGoa
   if (!completeGoal) return true;
   // A checker may omit the second file from its requirement list.
   const explicit = requestedFiles(completeGoal).filter(request => request.operation);
-  return covers(explicit,[...cited],executed);
+  return covers(explicit,[...cited],executed,true);
 }

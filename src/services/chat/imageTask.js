@@ -2,7 +2,7 @@ import { runtimeMessage } from '../../../shared/agent/runtimeMessages.js';
 import { affirmativeImageText, imageDiscussion, multilingualImageAction } from '../../../shared/agent/imageLanguage.js';
 import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, formatImageReview } from '../../images/imagePrompts.js';
 import sharp from 'sharp';
-import { requestsPhotoAdjustment, requestsNaturalImage, asksAboutImage, instructsImageChange, requestsReferenceImage, combinesImages } from '../../shared/imageRequestIntent.js';
+import { requestsPhotoAdjustment, requestsImageGeneration, instructsImageChange, combinesImages } from '../../shared/imageRequestIntent.js';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -47,15 +47,14 @@ export function inferImageTask(text, messages, explicit) {
   const taskFor = action => validateImageTask({ ...explicit, action, count: explicit?.count ?? requestedImageCount(text), references: explicit?.references ?? [] });
   const multilingualAction = multilingualImageAction(instruction, hasImage);
   if (multilingualAction) return taskFor(multilingualAction);
-  const generationRequested = requestsNaturalImage(affirmative) || requestsReferenceImage(affirmative) ||
-    /^(?:请|帮我|给我|麻烦|你|请帮我)*\s*(?:生成|画|绘制|制作|做)[^。！？\n]{0,100}(?:图片|图像|插画|海报|照片|张图|幅图)|^(?:please\s+)?(?:generate|draw|create)\s+(?:an?\s+|\d+\s+)?(?:images?|pictures?|illustrations?|photos?)\b/i.test(
-      instruction,
-    );
-  // A photo on this message plus an instruction is an edit however it is phrased.
+  const generationRequested = requestsImageGeneration(instruction, affirmative);
+  // Courtesy and a reference to a photo are not editing operations.
+  // Keep analysis explicit so neither the legacy edit shortcut nor a hosted
+  // generator can take over if there is no paid image task.
   const latestUser = [...messages].reverse().find(m => m.role === 'user');
   const attachedNow = Array.isArray(latestUser?.content) && latestUser.content.some(p => p.type === 'image_url');
-  const politeRequest = /^(?:(?:可不可以|可以|能否|能不能|能)(?:请你|帮我|麻烦你)|(?:can|could|would) you\s+(?:please\s+)?(?:crop|edit|replace|retouch|change|remove|recolor)\b|请把)/iu.test(affirmative);
-  const uploadedInstruction = attachedNow && (politeRequest || !asksAboutImage(instruction)) && instructsImageChange(affirmative) && !generationRequested;
+  // The shared classifier has already checked interrogative forms.
+  const uploadedInstruction = attachedNow && instructsImageChange(affirmative) && !generationRequested;
   if (hasImage && ((detectImageEditIntent(affirmative) && IMAGE_FOLLOW_UP_PATTERN.test(affirmative)) || requestsPhotoAdjustment(affirmative) || uploadedInstruction)) {
     const photos = Array.isArray(latestUser?.content) ? latestUser.content.filter(p => p.type === 'image_url').length : 0;
     const edit = taskFor('edit');

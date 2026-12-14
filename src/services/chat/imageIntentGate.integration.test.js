@@ -323,3 +323,12 @@ test('cross-turn distance cap: image more than 4 turns back does NOT carry forwa
   assert.equal(latestUserMessageHasImage(modelMessages), false,
     'gate must agree — distance cap is part of the contract');
 });
+
+test('vision questions cannot advertise hosted generation even with an active workspace',async()=>{
+  for(const content of ['请把图片中的文字提取出来','能帮我描述一下这张照片吗？','这张图片修改过吗？','这张图的对比度是不是有点高？','what is in the image?']){
+    const captured=await captureCodexPayloadFromChat({messages:[{role:'user',content,
+      attachments:[{kind:'image',url:'data:image/png;base64,AAAA',title:'a.png'}]}]});
+    assert.ok(captured?.body);
+    assert.equal((captured.body.tools||[]).some(tool=>tool.type==='image_generation'),false,content);
+  }
+});

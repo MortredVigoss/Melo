@@ -850,7 +850,7 @@ const NOT_A_DENIAL = /(?:别|不要|切勿|请勿)忘(?:了|记)?|\b(?:do not|do
 // instructions before classifying the actions inside the denied clause.
 const CLAUSE_END = /[，,。！？!?;；\n]|[.](?=\s|$)|然后|但是|改为|而是|(?<!申)请(?!勿|求|示|教|假|客)|\b(?:but|instead|then|please)\b/iu;
 const LOOKUP = /搜|查找|检索|查询|查一下|(?:在|去)?网上查|\b(?:search(?:es|ing)?|find|google(?!\s+maps)|look up|looking up|web_search)\b/iu;
-const NETWORK_ACTION = /联\s*网|上\s*网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|这些?|以下|这个|该)?\s*(?:外部|外网|我提供的|提供的|给出的)?\s*(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read|visit|access)(?:\s+(?:(?:the|any|a|this|that|external|provided)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
+const NETWORK_ACTION = /联\s*网|上\s*网|浏览网页|网络访问|(?:访问|使用|连接|接入)\s*(?:任何|所有)?\s*(?:外部|公共)?\s*(?:互联网|网络|外网)|(?:打开|点开|点击|访问|阅读|浏览|读(?:取)?)\s*(?:(?:任何|所有|一切|以下|下列|[这那此该上](?:些|个|条|述)?)?\s*(?:外部|外网|我提供的|提供的|给出的)?\s*(?:链接|网址|网页|页面|网站)|https?:\/\/|www\.)|\b(?:browse|browsing|go online|going online|(?:use|using|access|accessing)\s+(?:(?:the|any|a|public|external)\s+)*(?:internet|network|web)\b(?!\s+search)|(?:fetch|open|read|visit|access)(?:\s+(?:(?:the|any|a|this|that|external|provided)\s+)?(?:webpages?|websites?|pages?|urls?|links?)\b|\s*(?:https?:\/\/|www\.|$)))/iu;
 // Require an action on requests. A request mentioned as the subject of
 // a search or a configuration change is not a ban on opening a supplied URL.
 const SEND_REQUEST = /(?:发起|发出|发送|进行|执行|产生)\s*(?:任何|一切|新的|额外的)?\s*(?:外部)?\s*(?:网络|https?)\s*请求|(?:发送|传|发)(?:到|至)网上|\b(?:send|make|issue|perform|initiate)(?:\s+(?:any|a|an|new|more|additional|external))*\s+(?:network|https?)\s+requests?\b/iu;
@@ -908,7 +908,9 @@ function getRequestNetworkPolicy(text = '') {
   let appSearchForbidden = false;
   const publicInstruction = direct.replace(APP_SEARCH_DENIAL, match => { appSearchForbidden = true; return ' '.repeat(match.length); });
   const prohibited = deniedActions(publicInstruction);
-  const networkClauses = operands === masked ? prohibited : deniedActions(networkInstruction);
+  // Keep restrictions from the masked instruction even when an eligible
+  // quoted URL is then restored to resolve a direct object.
+  const networkClauses = operands === masked ? prohibited : [...prohibited, ...deniedActions(networkInstruction)];
   const toolsForbidden = /(?:任何|所有|一切|任意)\s*工具\s*(?:都|也)?\s*(?:不要|禁止|别|不许|不能)\s*(?:使用|用|调用)|\bno (?:(?:external|third[- ]party) )?tools?\b/iu.test(direct) || prohibited.some(action => TOOLS_ACTION.test(action));
   const localToolsForbidden = /\bno (?:local|on-device) tools?\b/iu.test(direct) || prohibited.some(action => LOCAL_TOOLS.test(action));
   const fetchForbidden = toolsForbidden || contextOnly || /不联网|不上网|\bno (?:internet|network|web)\b(?!\s+search)/iu.test(networkInstruction)
@@ -973,6 +975,8 @@ const networkToolId = id => NETWORK.has(id);
 function requestAllowsTool(tool, policy = {}, args) {
   if (policy.toolsForbidden) return false;
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  if (policy.imageAnalysisOnly && (id === 'image_generation' ||
+      (id === 'image' && args !== undefined && !['ocr','info'].includes(args?.action)))) return false;
   if (policy.publicSocialOnly && /^mcp:melo-(?:douyin|xiaohongshu):/.test(id)) return false;
   if (policy.fetchForbidden && tool?.capability != null) {
     // Catalogs have no concrete action. At dispatch a dynamic declaration
@@ -990,7 +994,7 @@ function requestAllowsTool(tool, policy = {}, args) {
     }
   }
   const remoteImage = id === 'image' && args?.action === 'generate' && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
-  const network = networkToolId(id) || id === 'native_web_search' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
+  const network = networkToolId(id) || id === 'native_web_search' || id === 'image_generation' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
   if (policy.localToolsForbidden && !network) return false;
   const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');
@@ -1437,6 +1441,7 @@ function deliveryEvidence(observations = [], chars = 24000) {
 function supportsRequirement(row, kind) {
   if (!row || typeof row.id !== 'string' || !row.id.trim() || row.type === 'handoff' ||
       row.ok !== true || row.executed !== true || ['snippet','unread','unknown','metadata','blocked','unavailable'].includes(row.reading)) return false;
+  if (row.binding?.targets?.length === 0) return false;
   if (kind !== 'external_effect') return true;
   return row.type === 'tool' && row.nativeAction !== 'finish' && row.effect === 'write';
 }
@@ -1452,9 +1457,16 @@ function resourcePath(value) {
   if (typeof value !== 'string' || !value || value.length > 1024 || /[\0\r\n]|:\/\//u.test(value)) return null;
   return value.replace(/^(?:\.\/)+/u,'').normalize('NFC');
 }
-function effectBinding(name, args) {
+function effectBinding(name, args, data = {}) {
   const operation = name === 'candidate_write' && args?.remove === true ? 'delete' : fileOperations.get(name);
   if (!operation) return undefined;
+  if (name === 'file_delete' || name === 'file_restore') {
+    const [applied, omitted] = name === 'file_delete' ? [data.removed,data.failed] : [data.restored,data.skipped];
+    const paths = value => Array.isArray(value) ? value : [];
+    const excluded = new Set(paths(omitted).map(item => resourcePath(item?.path)));
+    const targets = [...new Set(paths(applied).map(resourcePath).filter(path => path && !excluded.has(path)))];
+    return {operation, targets};
+  }
   if (operation === 'move') return { operation, source: resourcePath(args?.src), target: resourcePath(args?.dst) };
   return { operation, target: resourcePath(args?.path) };
 }
@@ -1486,7 +1498,7 @@ const joinNames = /^\s*(?:和|跟|与|及|以及|、|[,，]|\band\b|[,，]\s*and
 function fileOperands(body, quoted, directory) {
   // Keep offsets to merge labelled lists with ordinary path matches in
   // source order. A bare name must be a file operand, not nearby prose.
-  const names = body.replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
+  const names = body.split(/(?:[,，:：]\s*)?(?:文件)?内容(?:是|为|如下|[:：])|\bwith\s+(?:the\s+)?(?:content|text)\b/iu,1)[0].replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
     .replace(/(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|跟)(?=[\p{L}\p{N}_./~-]|\0)/giu,'、')
     .replace(/(?<![./_-])(?:文件夹|文件|目录|分别叫|路径)(?![./_-])/gu,' 文件 ');
   const tokens = [];
@@ -1509,7 +1521,8 @@ function fileOperands(body, quoted, directory) {
     const end = match.index + match[0].length;
     const start = match[1] ? end - name.length : match.index;
     bareNames(offset,start);
-    const explicit = !!match[1] || /[./]/u.test(name) || directory || fileLabel.test(body) || pathLike.test(name);
+    const version = !!match[1] && /^v?\d+(?:\.\d+)+$/iu.test(name) && !fileLabel.test(body);
+    const explicit = !version && (!!match[1] || /[./]/u.test(name) || directory || fileLabel.test(body) || pathLike.test(name));
     tokens.push({name,start,end,explicit,boundary:true});
     offset = end;
   }
@@ -1575,7 +1588,13 @@ function requestedFiles(text) {
       continue;
     }
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
-    const paths = object?.paths || fileOperands(body, quoted, directory);
+    const paths = operation === 'move' && object
+      ? [...object.paths, ...fileOperands(body, quoted, directory)]
+      : object?.paths || fileOperands(body, quoted, directory);
+    if (operation === 'move' && !object && paths.length === 1 && previous?.paths.length === 1 &&
+        !previous.forbidden && /^(?:\s*(?:它|it\b))?\s*(?:为|到|至|to\b)/iu.test(body)) {
+      paths.unshift(previous.paths[0]);
+    }
     // "Do not delete or edit b.txt" shares one object and a single denial.
     if (forbidden && operation && !paths.length && coordinated.test(body)) {
       prohibitions.push(operation);
@@ -1599,19 +1618,49 @@ function requestedFiles(text) {
   return requests;
 }
 
-function covers(requests, receipts, executed) {
-  return requests.every(({operation,paths,forbidden})=>{
+function targetsOf(binding) {
+  return binding?.targets ?? (binding?.target ? [binding.target] : []);
+}
+
+// Preserve applied effects of a failed batch for prohibitions and state.
+// A failed call never becomes positive proof just because it changed a file.
+function appliedFiles(observations) {
+  return observations.filter(row => row.executed === true && row.binding &&
+    (row.ok === true || row.binding.targets?.length));
+}
+
+function covers(requests, receipts, executed, final = false) {
+  const expected = new Map();
+  for (const {operation,paths,forbidden} of requests) {
     if (forbidden) {
-      return !executed.some(({binding})=>binding?.operation === operation &&
-        (paths.includes(binding.target) || (operation === 'move' && paths.includes(binding.source))));
+      if (executed.some(({binding}) => binding.operation === operation &&
+        (targetsOf(binding).some(path => paths.includes(path)) || (operation === 'move' && paths.includes(binding.source))))) return false;
+      continue;
     }
-    if (operation === 'move' && paths.length === 2) {
-      return receipts.some(row => row.binding?.operation === 'move' &&
-        paths[0] && paths[0] === row.binding.source && paths[1] && paths[1] === row.binding.target);
+    if (operation === 'move') {
+      if (paths.length !== 2 || !paths[0] || !paths[1] || !receipts.some(({binding}) =>
+        binding?.operation === 'move' && paths[0] === binding.source && paths[1] === binding.target)) return false;
+      expected.set(paths[0],false);
+      expected.set(paths[1],true);
+    } else {
+      for (const path of paths) {
+        if (!path || !receipts.some(({binding}) => targetsOf(binding).includes(path) &&
+          (!operation || binding.operation === operation))) return false;
+        expected.set(path,operation !== 'delete');
+      }
     }
-    return paths.every(path => path && receipts.some(row => row.binding?.target === path &&
-      (!operation || row.binding.operation === operation)));
-  });
+  }
+  // Intermediate requirements can legitimately be superseded. Only the
+  // complete goal constrains the last observed state of each resource.
+  if (final && expected.size) {
+    const present = new Map();
+    for (const {binding} of executed) {
+      if (binding.operation === 'move') present.set(binding.source,false);
+      for (const path of targetsOf(binding)) present.set(path,binding.operation !== 'delete');
+    }
+    for (const [path,wanted] of expected) if (present.get(path) !== wanted) return false;
+  }
+  return true;
 }
 
 // No verifier may have run (no tools available, early or limit delivery).
@@ -1620,7 +1669,7 @@ function fileEffectsSatisfied(goal, observations = []) {
   const explicit = requestedFiles(goal).filter(request => request.operation);
   if (!explicit.length) return true;
   const executed = observations.filter(row => supportsRequirement(row, 'external_effect'));
-  return covers(explicit, executed, executed);
+  return covers(explicit, executed, appliedFiles(observations), true);
 }
 
 // Both the model's verdict and the host's final receipt must meet the
@@ -1629,7 +1678,7 @@ function effectsCovered(requirements, eligible, observations, completeGoal = '')
   const byId = new Map(observations.map(row => [row.id,row]));
   // Check prohibitions against all executed effects, including effects
   // omitted by the checker. Positive goals still require cited receipts.
-  const executed = observations.filter(row => eligible.has(row.id));
+  const executed = appliedFiles(observations);
   const cited = new Set();
   const unbound = new Map();
   for (const row of requirements) {
@@ -1650,7 +1699,7 @@ function effectsCovered(requirements, eligible, observations, completeGoal = '')
   if (!completeGoal) return true;
   // A checker may omit the second file from its requirement list.
   const explicit = requestedFiles(completeGoal).filter(request => request.operation);
-  return covers(explicit,[...cited],executed);
+  return covers(explicit,[...cited],executed,true);
 }
 
 return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, supportsRequirement, effectBinding, fileEffectsSatisfied, effectsCovered };
@@ -4389,10 +4438,29 @@ function imageDiscussion(text) {
     /(?:^|[，。；,;])\s*(?:只|仅)(?:需要|要)?(?:说|讲|解释|描述|告诉我|提供思路)(?:一下|下)?(?:怎么|如何|思路|步骤|方案|原因)|\b(?:just|only) (?:explain|describe|tell me how)\b/iu.test(instruction);
 }
 
+// Classify a question before looking for edit keywords. The object of
+// "was this edited?" can itself be an edit, a style, or an adjustment.
+// A courtesy prefix is not evidence of an action on the image.
+function asksForImageAnalysis(value) {
+  const text = affirmativeImageText(value);
+  // An explicit creation command may describe the subject of a poster.
+  if (/^(?:请|帮我|给我|麻烦|你|再|直接)*\s*(?:生成|绘制|画|设计|制作)(?:一|两|几|三|\d+)?(?:张|幅|个)?[^，。！？]{0,64}(?:照片|图像|图片|海报|插画)|^(?:please\s+)?(?:generate|create|draw)\s+(?:an?\s+)?(?:image|poster|picture|illustration)\b/iu.test(text)) return false;
+  const information = /说明|认一下|怎么样|哪种|谁|这是|那是|(?<![这那])几(?:个|张|只|种)|描述|识别|辨认|分析|解释|介绍|翻译|提取|读取|读出|读一下|列出|看看|看一下|看下|总结|评价|点评|检查|告诉我|文字转写|转录|抄出|判断|鉴定|辨别|确认是否|说一下|说说|建议|意见|教程|方法|原理|步骤|是否|是不是|有没有|怎么|怎样|如何|为什么|什么|哪些|多少|请问|过吗|过么|过[?？]|\b(?:ocr|describe|explain|analy[sz]e|identify|translate|summari[sz]e|read|extract|transcribe|review|advice|suggestions?|whether|tell me|how|why|what|which)\b/iu;
+  const followUp = /(?:然后|并且|接着|再|and then)\s*(?:(?:把|将).{0,16})?(?:编辑|修改|换成|生成|画|裁剪|edit|generate|crop)/iu;
+  if (information.test(text) && !followUp.test(text)) return true;
+  if (!/[?？]\s*$|[吗么]\s*[。！]?\s*$/u.test(value)) return false;
+  // Only an affirmative request with a concrete transformation can
+  // override the question form. An edit word alone isn't enough.
+  const request = /^(?:(?:可不可以|可以|能否|能不能|能)?(?:请你?|帮我|麻烦你?|给我)|(?:can|could|would) you\b|please\b)/iu;
+  const transform = /裁剪|裁切|抠图|编辑|修改|修复|修图|改(?:成|为|回|一下)|换(?!了|过)|调整|调[亮暗高低]|提高|降低|增加|增强|减少|去掉|去除|移除|删除|合成|拼接|加上|生成|绘制|美化|虚化|\b(?:crop|edit|replace|retouch|change|remove|recolou?r|increase|decrease|adjust|brighten|darken|generate|draw)\b/iu;
+  return !request.test(text) || !transform.test(text);
+}
+
 // Additive intent recognition for supported interface languages. Explicit UI
 // actions remain authoritative; discussion/negation never authorizes an edit.
 function multilingualImageAction(text, hasInputImage = false) {
   const value = String(text || '').replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|"[^"]*"/g, '').trim();
+  if (hasInputImage && asksForImageAnalysis(value)) return 'analyze';
   if (/(?:しないで|しない|禁止|やめて|하지\s*마|하지\s*않|금지)|\b(?:no|nunca|sin)\b|(?:方法|やり方|チュートリアル|하는\s*법|방법|튜토리얼)|\b(?:cómo|como|tutorial|código|prompt)\b/iu.test(value)) return null;
   if (hasInputImage && /(?:背景|写真|画像).{0,18}(?:変えて|変更して|消して|削除して|明るくして|編集して)|(?:배경|사진|이미지).{0,18}(?:바꿔|변경해|지워|삭제해|밝게|편집해)|\b(?:cambia|cambiar|edita|editar|elimina|eliminar|reemplaza|recorta)\b.{0,35}\b(?:fondo|foto|imagen|color)\b/iu.test(value)) return 'edit';
   if (/(?:描いて|描画して)|(?:画像|写真|イラスト|ポスター).{0,18}(?:生成して|作って)|(?:그려\s*줘|그려주세요)|(?:이미지|사진|그림|포스터).{0,18}(?:생성해|만들어)|\b(?:dibuja|dibuja[r]?|genera|crea|pinta)\b.{0,40}\b(?:imagen|foto|ilustración|póster|gato|perro|paisaje)\b/iu.test(value)) return 'generate';
@@ -5415,9 +5483,11 @@ function completionObservation({ id, name, ok, executed, output = '', data = {},
   const rows = [{ id: String(id || '').slice(0, 256), name, type: 'tool', effect, ok: ok === true, executed: executed === true, output: prefix + String(output || data.text || '').slice(0, Math.max(0, (native ? 8000 : 4000) - prefix.length)) }];
   if (native) rows[0].nativeAction = args.action;
   if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
-  if (ok !== true || executed !== true) return rows;
-  const binding = effect === 'write' && effectBinding(name, args);
+  if (executed !== true) return rows;
+  const batch = name === 'file_delete' || name === 'file_restore';
+  const binding = effect === 'write' && (ok === true || batch) && effectBinding(name, args, data);
   if (binding) rows[0].binding = binding;
+  if (ok !== true) return rows;
   let page = data;
   if (name === 'open_url') {
     try { page = JSON.parse(output); } catch { page = {}; }

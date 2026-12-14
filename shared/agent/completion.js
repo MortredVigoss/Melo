@@ -150,9 +150,11 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   const rows = [{ id: String(id || '').slice(0, 256), name, type: 'tool', effect, ok: ok === true, executed: executed === true, output: prefix + String(output || data.text || '').slice(0, Math.max(0, (native ? 8000 : 4000) - prefix.length)) }];
   if (native) rows[0].nativeAction = args.action;
   if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
-  if (ok !== true || executed !== true) return rows;
-  const binding = effect === 'write' && effectBinding(name, args);
+  if (executed !== true) return rows;
+  const batch = name === 'file_delete' || name === 'file_restore';
+  const binding = effect === 'write' && (ok === true || batch) && effectBinding(name, args, data);
   if (binding) rows[0].binding = binding;
+  if (ok !== true) return rows;
   let page = data;
   if (name === 'open_url') {
     try { page = JSON.parse(output); } catch { page = {}; }

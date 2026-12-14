@@ -934,6 +934,24 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
 
         // A team member has no take hook. It sees the lead's revocations
         // before the next tool and before the next hosted search request.
+        do {
+            let queue = PhoneSupplements()
+            var sent: [Int] = [], delivered: [Int] = []
+            for batch in [0..<2, 2..<3] {
+                let results = await queue.imageBatch(batch) { index in
+                    sent.append(index)
+                    if sent.count == 2 { assert(queue.add("不要再用任何工具")) }
+                    await Task.yield()
+                    return index
+                }
+                for (_,result) in results {
+                    if case .success(let index) = result { delivered.append(index) }
+                }
+            }
+            assert(sent.sorted() == [0,1] && delivered.sorted() == [0,1])
+            assert(queue.end() == ["不要再用任何工具"])
+        }
+
         for restriction in ["不要联网", "不要使用 任何工具"] {
             let queue = PhoneSupplements()
             let log = Log()
@@ -948,8 +966,14 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                 if request.iteration == 0 { return calls([fc("local","read_history","{}"),fc("denied")]) }
                 assert(request.leadWithheld.contains("native_web_search"))
                 assert(request.leadWithheld.contains("open_url"))
-                let body = request.scopedBody(["tools":[["type":"web_search"]]], responses:true)
-                assert(!(body["tools"] as? [[String:Any]] ?? []).contains { ($0["type"] as? String) == "web_search" })
+                assert(request.leadWithheld.contains("image_generation"))
+                let body = request.scopedBody(["tools":[["type":"web_search"], ["type":"image_generation"]],
+                    "tool_choice":["type":"image_generation"], "instructions":ChatGPTRequest.imageCapability], responses:true)
+                let remaining = body["tools"] as? [[String:Any]] ?? []
+                assert(!remaining.contains { ($0["type"] as? String) == "web_search" })
+                assert(!remaining.contains { ($0["type"] as? String) == "image_generation" })
+                assert(body["tool_choice"] == nil || body["tool_choice"] as? String == "auto")
+                assert(!(body["instructions"] as? String ?? "").contains("image_generation"))
                 return answer("No other calls.")
             }
             let loop = AgentLoop(transport:transport, tools:loopTools(log), budget:PhoneRunBudget(), latestUserMessage:"Read the source", hooks:member)

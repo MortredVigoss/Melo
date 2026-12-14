@@ -1,4 +1,5 @@
 import { currentLanguage } from '../../i18n.js';
+import { requestsImageGeneration, requestsPhotoAdjustment, instructsImageChange } from '../../../src/shared/imageRequestIntent.js';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { requestText } from '../../feedback.js';
 // Chat feature controller (architecture plan P2c, 2026-10-19): the composer
@@ -812,7 +813,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   // gets a new ID, even if every image option or team member is unchanged.
   const changed = previous?.interrupted && !retry;
   if (risk || (changed && (previous.content === content ||
-      draftImage || previous.imageTask || requestedTeam || previous.teamPlan))) {
+      draftImage || previous.imageTask || previous.imageRisk || requestedTeam || previous.teamPlan))) {
     const accepted = await requestText({
       title:t('重新执行可能重复计费'),
       description:t('上次请求的结果还不确定。你已修改参数，确认后将作为新请求发送。'),
@@ -837,6 +838,11 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     || targetChat()?.mode || (isOverview() ? 'chat' : getBootstrap()?.settings?.activeMode || 'chat');
   const teamPlan = retry?.teamPlan ?? requestedTeam;
   const imageTask = retry?.imageTask ?? draftImage;
+  // Separate the service's inferred task from editable request fields. A
+  // replay must preserve the original ID and omit originally absent options.
+  let resolvedImage = retry?.resolvedImage;
+  const possibleImage = requestsImageGeneration(content.trim()) || requestsPhotoAdjustment(content) ||
+    (attachments.some(a => a.kind === 'image') && instructsImageChange(content));
   chatState.sending = true;
   if (chatId && source !== 'supplement') supersedeContinuations(chatId);
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
@@ -936,6 +942,9 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       onEvent: message => {
         if (chatState.activeTurn !== turn || (message.event === 'delta' && replyDelivery.finalReceived)) return;
         const visibleChat = viewingChat(chatId);
+        if (message.event === 'image_task_resolved' && ['analyze','generate','edit'].includes(message.payload?.action)) {
+          resolvedImage = {action:message.payload.action, count:message.payload.count};
+        }
         callObserver?.onEvent(message.event, message.payload);
         if (message.event === 'execution_scene') { receiveExecutionScene(message.payload?.scene); patchLiveRunSteps(message.payload?.scene?.chatId); }
         const previousPhase = chatState.activeTurn?.phase;
@@ -1176,7 +1185,9 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     if (!turn.discarded) {
       const owner = chatId || composerOwner;
       const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn, continuationKey, continuationOf,
-        content, imageTask, teamPlan, interrupted:retry?.interrupted === true || error.code === 'REQUEST_IN_PROGRESS' ||
+        content, imageTask, teamPlan, resolvedImage,
+        imageRisk:retry?.imageRisk || (resolvedImage ? resolvedImage.action !== 'analyze' : possibleImage),
+        interrupted:retry?.interrupted === true || error.code === 'REQUEST_IN_PROGRESS' ||
           error.code === 'REQUEST_INTERRUPTED' ||
           error.code === 'STREAM_INTERRUPTED' || Boolean(teamPlan || imageReplay)};
       if (imageReplay) {
