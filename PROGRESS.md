@@ -1,3 +1,8 @@
+## 2026-12-14 — 统一开发入口与规范
+
+按用户要求整理 [共用入口](AGENTS.md) 和 [开发规范](MELO_DEVELOPMENT_STANDARD.md)。起点 `4ce01ce6`。核对 Claude 导入、Melo 的 `repositoryGuidance.js:readRepositoryGuidance` 和审查脚本，追到指令拼装与推送条件。仅改文档，未更改执行或权限逻辑。
+`node scripts/run-focused-tests.js src/services/project/repositoryGuidance.test.js` 通过 5/5。`.tmp/test-runs/` 中快速 `run-M3jlVS` 与集成 `run-nSjI8F` 均通过 5 份文档的 445 个相对链接。Claude 导入为静态核对，未调用外部模型或安装应用。
+
 ## 2026-12-06 — 欢迎语结束后进入工作区
 
 保留 C 版三段英文旁白、星空字幕和钢琴。桌面按实际加载阶段显示一行状态，iPhone 按本地工作区挂载交接；就绪时直接进入。开场回归 18 项通过，浏览器实测快路径约 10.77 秒、慢路径 21 秒内三句旁白各一次。已随 `0690c474` 推至 master。Mac 和 iPhone 69 已原位安装并核对原数据；真机与发布回执见[实施记录](docs/opening-and-chat-figure-20261204.md)。
