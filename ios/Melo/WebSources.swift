@@ -130,10 +130,7 @@ enum ChatGPTRequest {
         SharedLoopPolicy.value("lookupIntent", ["text": text]) as? Bool ?? false
     }
     static func allowsTool(_ name: String, messages: [ChatMessage]) -> Bool {
-        SharedLoopPolicy.value("requestToolAllowed", [
-            "tool": name, "text": messages.last(where: { $0.role == "user" })?.content ?? "",
-            "messages": messages.map { ["role": $0.role, "content": $0.content] }
-        ]) as? Bool ?? false
+        PhoneTurnAccess(history: messages).allowed([name]).contains(name)
     }
     static func allowsSearch(_ messages: [ChatMessage]) -> Bool { allowsTool("web_search", messages: messages) }
     static func requiresSearch(_ messages: [ChatMessage]) -> Bool {

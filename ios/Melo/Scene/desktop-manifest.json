@@ -7,7 +7,7 @@
   "shared/agent/loopContract.js": "d8b2954243ff27c14a0b6c2ead88b61eb907f1e016a7bd4624aeb093201549d3",
   "shared/agent/runtimeMessages.js": "1169accf7926eeb63c82d277ec48861b1bd26928b4b32b3f52bd89a028c1a732",
   "shared/agent/taskEvaluation.js": "2f833b5e80f7a04d385437fb6608af20f3276f9f727d2bbc98ac4967a5d92083",
-  "shared/agent/goalReview.js": "1d1656dc1c99329640e78690f7154c498201d0dad3c4e568e152546fcdad0123",
+  "shared/agent/goalReview.js": "a192d3900e281556c9e86025d3977d567dfdc99eaaa7ee31b50acc831295c0d4",
   "shared/agent/locale.js": "51efa1ecfe057b41c31e341a7c35d068c7354c992e7800b66c508ccd066a5949",
   "desktop-ui/i18n.js": "996b83b29f27aed8fb9c7956f614ea1dc8f586375ca3608d9e593ead300a2314",
   "desktop-ui/translations.js": "9dbb7866edf5a6f1819097d1bfd0bdc9548cd9ff20c4f4c1b58af0a783ed49a3",

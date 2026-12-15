@@ -637,3 +637,140 @@ test('later operations on the same object matter even when omitted from the chec
   checkFileGoal('创建 a.txt 然后重命名为 c.txt',[...write,{...move[0],id:'later'}],true);
   checkFileGoal('创建 a.txt 然后把 a.txt 重命名为 c.txt',[...write,{...move[0],id:'later'}],true);
 });
+
+test('one evidence policy governs review, normal and limited delivery, including invalid claims', () => {
+  const text = '创建 a.txt';
+  const [write] = fileProof('w','a.txt');
+  const requirement = { text, kind:'external_effect', status:'met', evidenceIds:['w'] };
+  for (const [observations, item, expected] of [
+    [[write],requirement,true],
+    [[{...write,output:'  '}],requirement,false],
+    [[write,{...write,ok:false,executed:false}],requirement,false],
+    [[{...write,ok:false,executed:false},write],requirement,false],
+    [[write],{...requirement, evidenceIds:['w',42]},false],
+    [[write],{...requirement, evidenceIds:['w',...Array(16).fill('missing')]},false],
+  ]) {
+    const task={turnKind:'task',decision:'complete',requirements:[item]};
+    const state=goalCandidate(startGoal(text),{reply:'done',tools:['file_write'],observations});
+    const checked=reviewGoal(state,JSON.stringify(task),observations);
+    const actual=['','LIMIT_DELIVERED'].map(terminalReason=>
+      completionResult({goal:text,reply:'done',observations,task,terminalReason}).outcome==='completed');
+    assert.deepEqual([checked.decision==='complete',...actual],Array(3).fill(expected),JSON.stringify([observations,item]));
+  }
+});
+
+test('the portable receipt reapplies amendments when a host still supplies the initial message', () => {
+  const original='创建 a.txt';
+  const state=amendGoal(startGoal(original),'不要删除 b.txt');
+  const observations=[...fileProof('w','a.txt'),...fileProof('d','b.txt','file_delete')];
+  const task={...goalSnapshot(state),turnKind:'task',decision:'complete',
+    requirements:[{text:original,kind:'external_effect',status:'met',evidenceIds:['w']}]};
+  for (const terminalReason of ['', 'LIMIT_DELIVERED']) {
+    const result=completionResult({goal:original,reply:'done',observations,task,terminalReason});
+    assert.notEqual(result.outcome,'completed');
+  }
+});
+
+test('when the host ledger exceeds capacity, later changes cannot disappear behind an earlier success',async()=>{
+  const {AGENT_LOOP_CONTRACT}=await import('./loopContract.js');
+  const text='创建 a.txt，不要删除 b.txt';
+  const count=AGENT_LOOP_CONTRACT.guardLimits.completionObservations;
+  const observations=[...fileProof('w','a.txt'),...Array.from({length:count-1},(_,i)=>({
+    id:'read'+i, type:'tool', name:'file_read', ok:true, executed:true, effect:'read', output:'x'
+  })),...fileProof('d','b.txt','file_delete')];
+  const task={decision:'complete',turnKind:'task',requirements:[{text:'交付',kind:'external_effect',status:'met',evidenceIds:['w']}]};
+  const candidate=goalCandidate(startGoal(text),{reply:'done',observations,tools:['file_write']});
+  assert.notEqual(reviewGoal(candidate,JSON.stringify(task),observations).decision,'complete');
+  for (const terminalReason of ['', 'LIMIT_DELIVERED']) {
+    assert.notEqual(completionResult({goal:text,reply:'done',observations,task,terminalReason}).outcome,'completed');
+  }
+  assert.notEqual(completionResult({goal:text,kind:'answer',reply:'done',observations}).outcome,'completed');
+});
+
+test('a checked screen alone cannot bypass the requested file contract', () => {
+  const text='创建 a.txt';
+  const observations=completionObservation({id:'finish',name:'phone_action',arguments:{action:'finish'},ok:true,executed:true,
+    data:{native_completion:{version:1,checked:true,predicate:'screen.shows',goal:text,packageName:'app',screenId:'s',source:'ui_tree',text:'a.txt'}}});
+  const state=goalCandidate(startGoal(text),{reply:'done',observations,tools:['phone_action']});
+  assert.equal(state.phase,'checking');
+});
+
+test('a replacement at the same path cannot preserve proof for the file that was removed',()=>{
+  const write=fileProof('a','a.txt'),del=fileProof('forbidden','a.txt','file_delete');
+  const moved=completionObservation({id:'unrelated',name:'file_move',arguments:{src:'z.txt',dst:'a.txt'},ok:true,executed:true,output:'moved'});
+  checkFileGoal('创建 a.txt',[...write,...del,...moved],false);
+  checkFileGoal('创建 a.txt',[...write,...del,...fileProof('new','a.txt')],true);
+});
+test('a receipt from an earlier file cannot prove an edit after replacement or a later creation',()=>{
+  const write=fileProof('a','a.txt'),edit=fileProof('e','a.txt','file_edit'),remove=fileProof('d','a.txt','file_delete');
+  checkFileGoal('创建 a.txt 然后修改 a.txt',[...write,...edit],true);
+  checkFileGoal('创建 a.txt 然后修改 a.txt',[...edit,...write],false);
+  checkFileGoal('修改 a.txt',[...write,...edit,...remove,...fileProof('new','a.txt')],false);
+  checkFileGoal('修改 a.txt',[...write,...remove,...fileProof('new','a.txt'),...edit],true);
+});
+
+test('host eviction marks the retained history incomplete across review and all receipt paths',()=>{
+  const goal='创建 a.txt';
+  const [write]=fileProof('w','a.txt');
+  const task = { decision:'complete', turnKind:'task',
+    requirements:[{ text:goal,kind:'external_effect',status:'met',evidenceIds:['w'] }] };
+  for (const observations of [
+    [{...write,historyTruncated:true}],
+    [{type:'history_gap',id:'history-gap',ok:false,executed:false,historyTruncated:true},write],
+  ]) {
+    const candidate=goalCandidate(startGoal(goal),{reply:'done',observations});
+    assert.equal(candidate.reason,'GOAL_CHECK_TRUNCATED');
+    assert.equal(reviewGoal(candidate,JSON.stringify(task),observations).reason,'GOAL_CHECK_TRUNCATED');
+    for(const terminalReason of ['','LIMIT_DELIVERED']) {
+      for(const check of [task,undefined]) {
+        assert.equal(completionResult({goal,reply:'done',observations,task:check,terminalReason}).outcome,'unverified');
+      }
+    }
+  }
+  // A bounded excerpt from a retained observation still provides its proof.
+  const intact=completionResult({goal,reply:'done',observations:[{...write,truncated:true}],task});
+  assert.equal(intact.outcome,'completed');
+});
+
+test('unknown provenance, failed attempts and answer labels cannot certify a write',()=>{
+  const goal='保存一份副本';
+  const failed={id:'w',type:'tool',name:'file_write',effect:'write',ok:false,executed:false,output:'denied'};
+  const source={id:'w',type:'source',reading:'extracted',text:'result',ok:true,executed:true};
+  for(const [observation,kind,ids,turnKind] of [
+    [failed,'response',[],'answer'],
+    [failed,'context',['w'],'feedback'],
+    [{...source,type:'unknown'},'external_fact',['w'],'task'],
+    [{...source,reading:'invalid'},'external_fact',['w'],'task'],
+  ]){
+    const observations=[observation];
+    const task={turnKind,decision:'complete',requirements:[{text:'交付',status:'met',kind,evidenceIds:ids}]};
+    const state=goalCandidate(startGoal(goal),{reply:'done',observations,tools:['file_write']});
+    assert.notEqual(reviewGoal(state,JSON.stringify(task),observations).decision,'complete');
+    for(const terminalReason of ['','LIMIT_DELIVERED']) {
+      assert.notEqual(completionResult({goal,reply:'done',observations,task,terminalReason}).outcome,'completed');
+    }
+  }
+});
+
+test('a full admitted batch retains every valid citation through review, receipt and display', async()=>{
+  const {AGENT_LOOP_CONTRACT}=await import('./loopContract.js');
+  const {goalReviewOf}=await import('./goalReview.js');
+  const count=AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse;
+  const text='Read the permitted entries';
+  const observations=Array.from({length:count},(_,i)=>({id:'batch-'+i,name:'fixture_lookup',
+    type:'tool',ok:true,executed:true,effect:'read',output:'entry '+i}));
+  const ids=observations.map(row=>row.id);
+  const state=goalCandidate(startGoal(text),{reply:'done',tools:['fixture_lookup'],observations});
+  for(const [citations,valid] of [[ids,true],[[...ids.slice(0,-1),'not-in-batch'],false],[[...ids,ids[0]],false]]) {
+    const task={turnKind:'task',decision:'complete',reasonType:'fulfilled',
+      requirements:[{text,kind:'external_fact',status:'met',evidenceIds:citations}]};
+    const checked=reviewGoal(state,JSON.stringify(task),observations);
+    assert.equal(checked.decision==='complete',valid,checked.reason);
+    if(valid) assert.deepEqual(goalReviewOf(checked).requirements[0].evidenceIds,ids);
+    for(const terminalReason of ['','LIMIT_DELIVERED']) {
+      const receipt=completionResult({goal:text,reply:'done',observations,task,terminalReason});
+      assert.equal(receipt.outcome==='completed',valid,receipt.reason);
+      if(valid) assert.deepEqual(receipt.evidenceIds,ids);
+    }
+  }
+});

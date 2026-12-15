@@ -332,3 +332,48 @@ test('vision questions cannot advertise hosted generation even with an active wo
     assert.equal((captured.body.tools||[]).some(tool=>tool.type==='image_generation'),false,content);
   }
 });
+
+test('revocation during provider preparation reaches hosted and function tools before transport',async()=>{
+  const {runWithRequestContext}=await import('../../runtime/requestScope.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('./supplements.js');
+  for(const restriction of ['不要再用任何工具','不要联网']){
+    const chat='pending-hosted',binding={home:'isolated',requestId:'native'};
+    const run=beginSupplements(chat,binding);
+    const context={...binding,requestToolPolicy:supplementPolicy(chat,{},binding)};
+    const sent=[];
+    try {
+      await runWithRequestContext(context,()=>createCodexResponsesReply({
+        baseUrl:'https://fixture.invalid',model:'gpt-5.5',workspacePath:'/tmp/test-ws',
+        messages:[{role:'user',content:'画一只橘色的猫'}],nativeWebSearchEnabled:true,nativeImageGenerationEnabled:true,
+        functionTools:[{type:'function',name:'calculator'},{type:'function',name:'fetch_url'}],
+        _credentialProvider:async()=>CODEX_CRED_STUB,
+        onRequestAppearance:()=>{assert.ok(addSupplement(chat,restriction,{...binding,supplementId:'limit'}));},
+        _fetchImpl:async(_,init)=>{sent.push(JSON.parse(init.body));return emptyCompletedSseResponse();}
+      }));
+      assert.equal(sent.length,1);
+      assert.deepEqual((sent[0].tools||[]).map(t=>t.name||t.type),restriction==='不要联网'?['calculator']:[]);
+      assert.ok(!sent[0].include?.some(key=>key.startsWith('web_search_call.')));
+      if(!sent[0].tools?.length) assert.equal(sent[0].tool_choice,undefined);
+    } finally { endSupplements(chat,run); }
+  }
+});
+
+test('image dispatch checks the live owner after async credential resolution',async()=>{
+  const {generateImageViaCodex}=await import('../../images/codexImageEngine.js');
+  const {runWithRequestContext}=await import('../../runtime/requestScope.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('./supplements.js');
+  const chat='pending-image',binding={home:'isolated',requestId:'image'};
+  const run=beginSupplements(chat,binding);
+  let dispatched=0;
+  try {
+    await assert.rejects(runWithRequestContext({...binding,requestToolPolicy:supplementPolicy(chat,{},binding)},()=>generateImageViaCodex({
+      prompt:'draw a red kite',
+      credentialProvider:async()=>{
+        assert.ok(addSupplement(chat,'不要联网',{...binding,supplementId:'limit'}));
+        return {...CODEX_CRED_STUB,loggedIn:true};
+      },
+      fetchImpl:async()=>{dispatched++;throw Error('unexpected paid operation');}
+    })),{code:'REQUEST_TOOL_DENIED'});
+    assert.equal(dispatched,0);
+  } finally { endSupplements(chat,run); }
+});

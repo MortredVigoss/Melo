@@ -1,3 +1,5 @@
+import { hasNewLimits, narrowTurnPolicy } from '../../../../shared/agent/turnAccess.js';
+import { restrictTurn } from '../../../runtime/turnAccess.js';
 import { currentRequestContext } from '../../../runtime/requestScope.js';
 import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.js';
 import { getRequestNetworkPolicy, requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
@@ -9,13 +11,6 @@ import { buildSearchRoutingPrompt } from '../../../retrieval/searchRouter.js';
 import { buildToolsSystemPrompt } from '../../../tools/systemPrompt.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
 import { createToolDeferral, LOAD_TOOLS_NAME } from './deferredTools.js';
-
-const restrictions = ['toolsForbidden', 'localToolsForbidden', 'searchForbidden', 'fetchForbidden', 'appSearchForbidden', 'publicSocialOnly', 'contextOnly'];
-function narrow(original, additional) {
-  const next = { ...original };
-  for (const key of restrictions) if (additional?.[key]) next[key] = true;
-  return Object.freeze(next);
-}
 
 function present(sections, profile, policy, tools, session, guidance, routing) {
   const result = sections.filter(section =>
@@ -36,7 +31,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const { searchPlan, promptSections, activeAgentProfile } = graphState;
   const ambient = currentRequestContext() || context;
   const prepared = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
-  let policy = narrow(prepared, ambient.requestToolPolicy);
+  let policy = narrowTurnPolicy(prepared, ambient.requestToolPolicy);
   let routeGoal = searchPlan.sharedPlan?.resolvedGoal || latestUserMessage;
   let research = !policy.searchForbidden && !!searchPlan.sharedPlan?.research;
   let guidance = buildSearchRoutingPrompt(searchPlan);
@@ -48,13 +43,13 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   if (analysisOnly) policy = Object.freeze({...policy, imageAnalysisOnly:true});
   function applyRestrictions(tools, previous) {
     for (const tool of tools) if (!requestAllowsTool(tool, policy)) revoked.add(tool.id);
-    if (!requestAllowsTool('web_search', policy)) revoked.add('native_web_search');
+    if (!requestAllowsTool('native_web_search', policy)) revoked.add('native_web_search');
     // The planner already handled the original limits, e.g. reading a supplied
     // link without searching. Only retire a plan on a new, conflicting limit.
     const plan = searchPlan.sharedPlan;
     const conflict = plan?.tools?.some(id => revoked.has(id) || !requestAllowsTool(id, policy))
       || (searchPlan.nativeWebSearchEnabled && revoked.has('native_web_search'));
-    const changed = restrictions.some(key => policy[key] && !previous[key]);
+    const changed = hasNewLimits(previous,policy);
     if (conflict || (changed && plan?.route !== 'fetch-url' && plan?.route !== 'unavailable')) guidance = '';
   }
   applyRestrictions([...graphState.promptTools, ...extras], prepared);
@@ -99,7 +94,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     for (const entry of supplements) {
       const amendment = getRequestNetworkPolicy(entry.text);
       const previous = policy;
-      policy = narrow(policy, amendment);
+      policy = narrowTurnPolicy(policy, amendment);
       applyRestrictions(declaredTools, previous);
       if (amendment.localSearch) guidance = '';
       // Revoking an app route need not waive research over a permitted route.
@@ -121,12 +116,12 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   function round() {
     if (assignments.length >= MAX_ASSIGNMENTS) closeRouting();
     const live = livePolicy(policy);
-    const current = analysisOnly && !live.imageAnalysisOnly ? Object.freeze({...live,imageAnalysisOnly:true}) : live;
+    const current = hasNewLimits(live,policy) ? restrictTurn(live,policy) : live;
     // A queued amendment may not fit the resolved review goal. Its
     // restrictions still apply even when the text stays with the user.
-    if (restrictions.some(key => current[key] && !policy[key])) {
+    if (hasNewLimits(policy,current)) {
       const previous = policy;
-      policy = narrow(policy, current);
+      policy = narrowTurnPolicy(policy, current);
       applyRestrictions(declaredTools, previous);
       if (policy.searchForbidden) research = false;
       if (policy.toolsForbidden) closeRouting();

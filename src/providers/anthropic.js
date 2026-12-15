@@ -1,5 +1,5 @@
 import { payloadAppearance } from '../shared/reasoningAppearance.js';
-import { traceProviderPayload } from '../runtime/loopTrace.js';
+import { sendModelRequest } from '../runtime/providerDispatch.js';
 // Messages API only: no Anthropic agent runtime, shell, or provider tool loop.
 import { renderToolMessage, withAnthropicToolCache } from '../tools/toolProtocol.js';
 
@@ -68,11 +68,10 @@ export async function requestAnthropicReply({ baseUrl, apiKey, model, systemProm
   const finish = (text, content, stopReason) => withTools ? { protocol: 'anthropic', text, content, stopReason } : text;
   const body = anthropicRequestBody({ model, systemPrompt, messages, maxTokens, stream: typeof onDelta === 'function', promptCache, tools: withTools ? tools : null, toolChoice });
   onRequestAppearance?.(body);
-  const response = await fetchImpl(`${baseUrl.replace(/\/+$/, '')}/messages`, {
+  const response = await sendModelRequest(fetchImpl, `${baseUrl.replace(/\/+$/, '')}/messages`, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    body: await traceProviderPayload(body),
-  });
+  }, body);
   if (!response.ok) {
     let detail = ''; try { detail = (await response.json()).error?.message || ''; } catch {}
     throw new Error(`Anthropic 请求失败（${response.status}）：${detail.slice(0, 400)}`);

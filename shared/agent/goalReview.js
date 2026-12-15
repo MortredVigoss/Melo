@@ -6,9 +6,10 @@
 //
 // Kept free of imports so the phone scene bundle can carry it.
 
-// Requirements and evidence ids keep the checker's own bounds (goal.js GOAL_LIMITS.requirements
-// and ids(): 16 ids of up to 256 characters), so a cited id always still matches its call.
-export const GOAL_REVIEW_LIMITS = Object.freeze({ requirements: 12, text: 160, evidence: 16, id: 256, explanation: 240 });
+// Shared by the checker, the final receipt and the task view. The window
+// must hold a full admitted batch. The contract test checks the wire limit
+// without importing the execution engine into the standalone phone scene.
+export const GOAL_REVIEW_LIMITS = Object.freeze({ requirements: 12, text: 160, evidence: 32, id: 256, explanation: 240 });
 const GOAL_REVIEW_DECISIONS = Object.freeze(['complete', 'deliver', 'continue', 'needs_user', 'partial']);
 const GOAL_REQUIREMENT_KINDS = Object.freeze(['response', 'context', 'constraint', 'external_fact', 'external_effect']);
 const GOAL_REQUIREMENT_STATES = Object.freeze(['met', 'missing', 'unavailable']);

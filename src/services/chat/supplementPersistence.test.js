@@ -108,8 +108,8 @@ test('real HTTP and SSE handlers in memory bind amendments and replay the commit
   const { handleChatRoutes } = await import('../../http/chatRoutes.js');
   const { Readable } = await import('node:stream');
   const { EventEmitter } = await import('node:events');
-  const post = async (pathname, body, onWrite) => {
-    const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST' });
+  const post = async (pathname, body, onWrite, headers = {}) => {
+    const request = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST', headers });
     let code, raw = '';
     const response = Object.assign(new EventEmitter(), {
       setHeader() {},
@@ -123,6 +123,15 @@ test('real HTTP and SSE handlers in memory bind amendments and replay the commit
     return { code, raw };
   };
   const body = { chatId: 'sup-chat-1', requestId: 'in-process', content: '不要联网，hello' };
+  const recover = {'x-melo-replay-only':'1'};
+  await assert.rejects(post('/api/chat/send/stream', {...body,chatId:''}), {code:'INVALID_CHAT_ID'});
+  for (const path of ['/api/chat/send', '/api/chat/send/stream']) {
+    const missing = await post(path, {...body,requestId:'lost-before-admission'}, null, recover);
+    assert.match(missing.raw, /"code":"REQUEST_INTERRUPTED"/);
+    assert.doesNotMatch(missing.raw, /"assistantMessage":/);
+  }
+  const untouched = await loadState({home:TEST_HOME});
+  assert.equal(untouched.chatRuns?.some(r=>r.requestId === 'lost-before-admission') ?? false,false);
   const amend = { ...body, supplementId: 'extra-1', content: 'adjust it' };
   const started = Promise.withResolvers();
   const stream = post('/api/chat/send/stream', body, raw => {
@@ -150,9 +159,11 @@ test('real HTTP and SSE handlers in memory bind amendments and replay the commit
   assert.equal(replay.outcome, done.outcome);
   assert.equal(replay.assistantMessage.id, done.assistantMessage.id);
   assert.ok(replay.bootstrap.settings);
-  const again = await post('/api/chat/send/stream', body);
+  assert.equal(replay.assistantMessage.metadata.supplementRequiresReview,true);
+  const again = await post('/api/chat/send/stream', body, null, recover);
   const repeated = JSON.parse(again.raw.split('event: done\ndata: ')[1].split('\n')[0]);
   assert.equal(repeated.replayed, true);
+  assert.equal(repeated.supplementRequiresReview, true, 'an idempotent replay cannot authorize another request');
   assert.deepEqual(repeated.usedSupplementIds, done.usedSupplementIds);
   const saved = repeated.bootstrap.activeChat.messages.find(row => row.id === done.assistantMessage.id);
   assert.equal(saved.metadata.turnRequestId, body.requestId);
@@ -362,4 +373,28 @@ test('a quoted link in an explicit denial never starts attachment prefetch',asyn
   t.mock.method(globalThis,'fetch',async()=>{ requests++;throw new Error('unexpected request'); });
   await sendChatMessage({chatId:'sup-chat-1',requestId:'deny-quoted-url',content:'请勿点开此链接 “https://example.org/no-prefetch”',skipBootstrap:true});
   assert.equal(requests,0);
+});
+
+test('the persisted restriction survives a delayed continuation with a valid parent and unchanged key',async t=>{
+  const {getDesktopBootstrap}=await import('../desktop/bootstrap.js');
+  const chatId='sup-chat-1', requestId='restricted-parent', home=TEST_HOME;
+  const content='不要联网，hello';
+  const run=beginSupplements(chatId,{requestId,home},content);
+  t.after(()=>endSupplements(chatId,run));
+  const note = {requestId,home,supplementId:'one'};
+  assert.ok(addSupplement(chatId,'adjust it',note));
+  const parent=await sendChatMessage({chatId,requestId,content,mode:'chat',skipBootstrap:true});
+  assert.equal(parent.outcome,'completed');
+  assert.equal(parent.assistantMessage.metadata.supplementRequiresReview,true);
+  assert.ok(addSupplement(chatId,'adjust it',note),'an accepted id remains idempotent');
+  assert.equal(addSupplement(chatId,'after commit',{...note,supplementId:'two'}),null);
+  endSupplements(chatId,run);
+  const target=(await getDesktopBootstrap()).chats.find(c=>c.id===chatId);
+  for (const continuationOf of [requestId,undefined]) {
+    const follow={chatId,requestId:continuationOf?'restricted-child':'legacy-child',content:'dependent paid instruction',
+      mode:'chat',preserveSelection:true,continuationKey:target.continuationKey,continuationOf,skipBootstrap:true};
+    await assert.rejects(sendChatMessage(follow),{code:'CONTINUATION_CHANGED'});
+  }
+  const chat=(await loadState({home})).chats.find(c=>c.id===chatId);
+  assert.equal(chat.messages.some(m=>m.content==='dependent paid instruction'),false);
 });

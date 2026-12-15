@@ -53,7 +53,7 @@ function server({ supplementOk = true, supplementStatus } = {}) {
     const body = init.body ? JSON.parse(init.body) : null;
     if (url === '/api/chat/supplement') { supplements.push(body); return new Response('{}', { status: supplementStatus ?? (supplementOk ? 200 : 409) }); }
     assert.equal(url, '/api/chat/send/stream');
-    const stream = { body, controller: null };
+    const stream = { body, headers:init.headers, controller: null };
     streams.push(stream);
     const readable = new ReadableStream({
       start(controller) { stream.controller = controller; },
@@ -839,8 +839,12 @@ test('a task-scope card joins the permission queue with its tools and leaves it 
   h.chat().composer = 'save the plan';
   const sending = h.send();
   await flush();
+  const turnRequestId = sse.streams[0].body.requestId;
   sse.send('tool_permission', { requestId: 'scope-1', kind: 'task_scope', toolIds: ['reminders_create', 'clipboard'], task: 'Save the plan', label: '执行成员', turnRequestId: 't1' });
-  sse.send('tool_permission', { requestId: 'scope-1', kind: 'task_scope', toolIds: ['reminders_create'], task: 'Save the plan', label: '执行成员', turnRequestId: 't1' });
+  await flush();
+  assert.deepEqual(h.state.permissions, [], 'an approval from a different turn cannot enter the queue');
+  sse.send('tool_permission', { requestId: 'scope-1', kind: 'task_scope', toolIds: ['reminders_create', 'clipboard'], task: 'Save the plan', label: '执行成员', turnRequestId });
+  sse.send('tool_permission', { requestId: 'scope-1', kind: 'task_scope', toolIds: ['reminders_create'], task: 'Save the plan', label: '执行成员', turnRequestId });
   await flush();
   assert.deepEqual(h.state.permissions.map(p => [p.kind, p.requestId, p.toolIds]), [['task_scope', 'scope-1', ['reminders_create']]], 'a retransmission replaces only itself');
   assert.equal(h.feature.thinkingLabel().startsWith('等待你的确认'), true);
@@ -2224,6 +2228,7 @@ for (const extra of [{teamPlan:{members:['research'],mode:'sequential'}},
     const next = sse.streams[1].body;
     sse.send('done',{}); sse.close(); await restart;
     assert.notEqual(next.requestId, original.requestId);
+    assert.equal(sse.streams[1].headers['x-melo-replay-only'],undefined);
     assert.deepEqual({...next, requestId:original.requestId}, original);
   });
 }
@@ -2467,4 +2472,94 @@ test('changing only a paid prompt requires confirmation even after the image opt
       sse.send('done');sse.close();await attempt;
     }
   }
+});
+
+for (const cause of ['stop','server-abort','model-error']) test('paid attempt preserves one recoverable identity after ' + cause, async t => {
+  t.after(() => consumeImageTask());
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse = server(), h = harness();
+  h.chat().composer = 'paid job';
+  restoreImageTask({references:[], count:2});
+  const first = h.send(); await flush();
+  const original = sse.streams[0].body;
+  if (cause === 'stop') await h.click('stop-send');
+  else if (cause === 'server-abort') sse.send('aborted',{});
+  else sse.send('error',{code:'MODEL_ERROR'});
+  await first;
+  if (cause === 'stop') {
+    assert.equal(h.chat().composer,'');
+    assert.equal(h.chat().recoveredDrafts.length,1);
+    assert.deepEqual(h.errors,[]);
+    await h.click('recover-chat-draft');
+  }
+  assert.equal(h.chat().composerRetry?.interrupted,true);
+  assert.equal(h.chat().composerRetry.requestId,original.requestId);
+  t.mock.timers.tick(2600); await flush();
+  assert.equal(sse.streams.length,1);
+  const retry = h.send(); await flush();
+  assert.deepEqual(sse.streams[1].body,original);
+  assert.equal(sse.streams[0].headers['x-melo-replay-only'],undefined);
+  assert.equal(sse.streams[1].headers['x-melo-replay-only'],'1');
+  h.chat().composer = 'separate note'; await h.send();
+  assert.equal(sse.supplements.length,0);
+  sse.complete({replayed:true}); sse.close(); await retry;
+  assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer), ['separate note']);
+});
+
+test('a malformed save marker cannot authorize a paid continuation', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse = server(), h = harness();
+  h.chat().composer = 'first';
+  const first = h.send(); await flush();
+  h.chat().composer = 'extra'; await h.send();
+  sse.complete({messageSaved:'false',usedSupplementIds:[],unusedSupplements:['extra'],
+    unusedSupplementIds:[sse.supplements[0].supplementId]});
+  sse.close(); await first;
+  t.mock.timers.tick(1); await flush();
+  assert.equal(sse.streams.length,1);
+  assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['extra']);
+});
+
+test('changing a missing-image count after disconnect needs consent and preserves the unrelated editor', async t => {
+  const proto = dom.window.HTMLDialogElement.prototype, show = proto.showModal;
+  proto.showModal = function(){this.open=true;};
+  t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
+  const sse=server(), h=harness();
+  h.chat().composer='different task';
+  const task = {action:'generate',count:2,retryOf:'partial-job'};
+  const dispatch = () => h.feature.sendMessage({chatId:'chat-a',content:'fill gaps',imageTask:task});
+  const first = dispatch(); await flush(); sse.close(); await first;
+  const original = sse.streams[0].body;
+  task.count=3;
+  for (const choice of ['button','submit']) {
+    const changed = dispatch(); await flush();
+    assert.equal(sse.streams.length,1);
+    const dialog = document.querySelector('dialog[open]');
+    assert.match(dialog.textContent,/重复计费/);
+    dialog.querySelector('[type='+choice+']').click(); await flush();
+    if (choice === 'submit') {
+      assert.notEqual(sse.streams[1].body.requestId,original.requestId);
+      assert.equal(sse.streams[1].body.imageTask.count,3);
+      assert.equal(sse.streams[1].headers['x-melo-replay-only'],undefined);
+      sse.complete(); sse.close();
+    }
+    await changed;
+    assert.equal(h.chat().composer,'different task');
+  }
+});
+
+for (const issue of ['wrong-used-id','persisted-ban']) test('a disputed durable receipt holds the supplement ' + issue,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sse=server(), h=harness();
+  h.chat().composer='first';
+  const first=h.send(); await flush();
+  h.chat().composer='keep'; await h.send();
+  const id=sse.supplements[0].supplementId;
+  const claimed=issue==='wrong-used-id';
+  sse.complete({messageSaved:true,usedSupplementIds:claimed?[id]:[],unusedSupplementIds:claimed?[]:[id],
+    unusedSupplements:claimed?[]:['keep'],assistantMessage:{metadata:{usedSupplementIds:[],supplementRequiresReview:!claimed}}});
+  sse.close(); await first;
+  t.mock.timers.tick(1); await flush();
+  assert.equal(sse.streams.length,1);
+  assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['keep']);
 });

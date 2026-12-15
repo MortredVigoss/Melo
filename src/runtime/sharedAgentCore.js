@@ -8,18 +8,24 @@ import { completionObservation, completionResult } from '../../shared/agent/comp
 import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
 import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
 
-// Trash receipts use absolute paths. Keep the full original identity and
+// File receipts use absolute paths. Keep the full original identity and
 // add a workspace-relative identity only for paths inside this workspace.
-function trashResults(name, meta, workspacePath) {
-  if (name !== 'file_delete' && name !== 'file_restore') return {};
-  const [done, skipped] = name === 'file_delete' ? ['removed','failed'] : ['restored','skipped'];
-  const paths = value => Array.isArray(value) ? value : [];
+function fileResults(name, meta, workspacePath) {
   function identities(path) {
     if (typeof path !== 'string') return [];
     if (!workspacePath || !isAbsolute(path)) return [path];
     const local = relative(workspacePath,path);
     return local && local !== '..' && !local.startsWith('..'+sep) && !isAbsolute(local) ? [path,local] : [path];
   }
+  if (name === 'file_move' && (meta?.src || meta?.dst)) {
+    return { fileSources: identities(meta.src), fileTargets: identities(meta.dst) };
+  }
+  if (['file_write','file_edit','file_mkdir'].includes(name) && (meta?.lexicalPath || meta?.path)) {
+    return { fileTargets: [...identities(meta.lexicalPath), ...identities(meta.path)] };
+  }
+  if (name !== 'file_delete' && name !== 'file_restore') return {};
+  const [done, skipped] = name === 'file_delete' ? ['removed','failed'] : ['restored','skipped'];
+  const paths = value => Array.isArray(value) ? value : [];
   return { [done]: paths(meta?.[done]).flatMap(identities),
     [skipped]: paths(meta?.[skipped]).flatMap(row => identities(row?.path).map(path => ({path}))) };
 }
@@ -126,12 +132,12 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
       for (const { call, result } of pairs) {
         const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
         const admitted = started && (state.draining || state.permitted).includes(call.id);
-        const trash = admitted ? trashResults(call.name, result?.meta, workspacePath) : {};
-        const executed = admitted && (result?.ok === true || Boolean(trash.removed?.length || trash.restored?.length));
+        const files = admitted ? fileResults(call.name, result?.meta, workspacePath) : {};
+        const executed = admitted && (result?.ok === true || Boolean(files.removed?.length || files.restored?.length));
         const effect = effectOf(call);
         if (executed && !['read', 'compute'].includes(effect)) writes += 1;
         observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
-          output: result?.output, arguments: call.arguments, declaration: { effect }, data: { ...trash, url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
+          output: result?.output, arguments: call.arguments, declaration: { effect }, data: { ...files, url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
         if (state.status !== 'running') continue;
         const progressKey = createHash('sha256').update(JSON.stringify([call.name, toolCallFingerprint(call.name, call.arguments), result?.status, result?.output])).digest('hex');

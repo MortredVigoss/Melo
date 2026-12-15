@@ -185,6 +185,16 @@ import Combine
         guard let saved = recovery(for: chatID), saved.canContinue else { return }
         startReply("", chatID: chatID, retry: true, resuming: saved)
     }
+    /// The checkpoint keeps ownership until its unconsumed notes are durable
+    /// elsewhere. A new question consumes only its own submitted draft.
+    private func restoreNotes(_ notes: [String], chatID: String, submitted: String? = nil) -> Bool {
+        guard !notes.isEmpty else { return true }
+        var draft = composerDrafts[chatID] ?? ConversationDraft()
+        draft.text = PhoneSupplements.recoverDraft(notes, draft: draft.text, submitted: submitted)
+        composerDrafts[chatID] = draft
+        return flushDrafts()
+    }
+
     /// Close an interrupted turn with a local progress receipt. This path
     /// does not dispatch tools or claim the original task was delivered.
     func finishWithSavedProgress(_ chatID: String) {
@@ -192,6 +202,7 @@ import Combine
               let scene = executionRecords.lastIndex(where: { $0.chatId == chatID }) else { return }
         let runID = executionRecords[scene].runId
         let saved = recovery(for: chatID)
+        guard restoreNotes(saved?.supplements ?? [], chatID: chatID) else { return }
         let steps = RunProgress.steps(executionRecords[scene], limit: 12).filter { $0.state == .done }
         var lines = [InterfaceCopy.localized("任务已暂停，进度已保存。")]
         lines += steps.map { $0.detail.isEmpty ? $0.title : $0.title + " · " + $0.detail }
@@ -338,9 +349,10 @@ import Combine
         }
         if Date().timeIntervalSince(lastSceneSave) > 0.5 { saveExecutionRecords() }
     }
-    private func finishRun(_ runID: String, state: String, message: ChatMessage? = nil, sources: [WebSource] = [], completion: AgentCompletionReceipt? = nil) {
+    private func finishRun(_ runID: String, event: PhoneTurnLifecycle.Event, message: ChatMessage? = nil, sources: [WebSource] = [], completion: AgentCompletionReceipt? = nil) {
+        guard let index = executionRecords.firstIndex(where: { $0.runId == runID }),
+              let state = PhoneTurnLifecycle.finish(executionRecords[index].status, on: event) else { return }
         memberJobs[runID] = nil
-        guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
         executionRecords[index].completion = completion ?? (["completed", "interrupted"].contains(state) ? nil : AgentCompletionReceipt.make(goal: executionRecords[index].query, reply: "", terminalReason: state == "cancelled" ? "CANCELLED" : "REQUEST_FAILED"))
         executionRecords[index].finish(state, messageID: message?.id)
         if let message { executionRecords[index].reconcileReferences(message: message, annotations: sources) }
@@ -454,8 +466,8 @@ import Combine
     private func startReply(_ text: String, chatID: String, retry: Bool, imageTask: ImageTaskPlan? = nil, resuming: ReplyCheckpoint?, voiceTurn: Bool = false, onPreflightFailure: ((String) -> Void)? = nil) {
         func fail(_ reason: String) { if let onPreflightFailure { onPreflightFailure(reason) } else { self.error = reason } }
         guard !isSending(chatID), storageReady, let index = chats.firstIndex(where: { $0.id == chatID }) else { onPreflightFailure?("当前无法发送，请确认对话存在，且这个对话没有正在进行的回复。"); return }
-        if retry, resuming == nil, let saved = recovery(for: chatID) {
-            if saved.canContinue { continueReply(chatID) } else { fail(InterfaceCopy.localized("请先核对上一步操作的结果。")) }
+        if retry, resuming == nil, hasSavedReply(chatID) {
+            if canContinueReply(chatID) { continueReply(chatID) } else { fail(InterfaceCopy.localized("请先核对上一步操作的结果。")) }
             return
         }
         var clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -612,6 +624,8 @@ import Combine
             do { try imageLibrary.bind(plan.references.compactMap { imageLibrary.index.assets[$0.id] }, to: question.id, request: plan) }
             catch { fail(error.localizedDescription); return }
         }
+        // Resolve against the prior question before appending the replacement.
+        let superseded = retry ? nil : recovery(for: chatID)
         if !retry {
             let original = chats[index]
             if plan.makesImage || !plan.references.isEmpty {
@@ -672,7 +686,9 @@ import Combine
                 guard let kind = DeviceDataKind(rawValue: name) else { return false }
                 return SystemDeviceData.shared.access(kind) == .granted
             }
-            guard prior.canContinue, accessIsCurrent, prior.binding == binding, prior.questionID == history.last?.id,
+            let verified = prior.canContinue && accessIsCurrent && prior.binding == binding &&
+                prior.chatID == chatID && prior.questionID == history.last?.id && recovery(for: chatID)?.runID == prior.runID
+            guard PhoneTurnLifecycle.canResume(verifiedCheckpoint: verified),
                   let idx = executionRecords.firstIndex(where: { $0.runId == prior.runID && $0.status == "interrupted" }) else {
                 fail(InterfaceCopy.localized("恢复前请核对原对话的连接、Agent 和权限。")); return
             }
@@ -697,7 +713,10 @@ import Combine
             saved = ReplyCheckpoint(runID: record.runId, chatID: chatID, questionID: history.last!.id, binding: binding,
                                     supportsContinuation: teamPlan == nil && video == nil && !plan.makesImage)
             do { try persist(saved) } catch { fail(error.localizedDescription); return }
-            if let old = scenes(for: chatID).last { discardCheckpoint(old.runId) }
+            if let old = scenes(for: chatID).last,
+               restoreNotes(superseded?.supplements ?? [], chatID: chatID, submitted: voiceTurn ? nil : text) {
+                discardCheckpoint(old.runId)
+            }
             executionRecords.append(record)
         }
         saveExecutionRecords()
@@ -748,7 +767,7 @@ import Combine
                 onToolCall: { [weak self] call in
                     var scoped = call; scoped.scopeId = callID
                     self?.recordToolCall(scoped, runID: record.runId) },
-                liveToolAllowed: { supplements.allows($0) })
+                liveToolAllowed: { supplements.allows($0) && binding.allowsHostedTool($0) })
             let result = try await PhoneDeadline.run(seconds: child.remainingMs() / 1000) {
                 try await PhoneMemberWriters.run(enabled: writer) {
                     try await PhoneMemberLimits.$current.withValue(isLead ? nil : limits) {
@@ -792,18 +811,21 @@ import Combine
         let replyBackground = makeBackground()
         let generationAtStart = foregroundGeneration
         runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil, background: replyBackground)
+        let leadBinding = elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget)
+        supplements.hostAllows = { isCurrent() && leadBinding.allowsHostedTool($0) }
         replyBackground.begin(runID: record.runId) { [weak self] in
             guard let self else { return }
             guard self.runs[chatID]?.runID == record.runId else { return }
             self.pauseReply(record.runId, automatic: replyBackground.automaticRecovery, budget: runBudget)
             self.expiredRuns.insert(record.runId)
-            self.finishRun(record.runId, state: "interrupted")
+            self.finishRun(record.runId, event: .restart)
             self.rejectApprovals(chatID: chatID)
             self.runs[chatID]?.task?.cancel()
         }
         let replyLanguage = PhoneReplyLanguage.resolve(clean, agent: selectedAgent.replyLanguage, history: (chats.first(where: { $0.id == chatID })?.messages ?? []).map { ["role": $0.role, "content": $0.content] })
         runs[chatID]?.task = Task { await NativeUsageBudget.$taskID.withValue(runBudget.usageTaskID) { await NativeUsageBudget.$currentConnectionID.withValue(selectedConnection?.id) { await PhoneReplyLanguage.$current.withValue(replyLanguage) { await PhoneContextBudget.$current.withValue(contextBudget) {
             var completed = false
+            var deliveryOutcome: String?
             defer {
                 replyBackground.finish(runID: record.runId, success: completed)
                 if runs[chatID]?.runID == record.runId { runs[chatID] = nil }
@@ -813,7 +835,10 @@ import Combine
                 if !completed, checkpoint(record.runId)?.canContinue == true,
                    scenes(for: chatID).last?.status == "interrupted" {
                     _ = supplements.end(); supplementQueues[chatID] = nil; pendingSupplements[chatID] = nil
-                } else { endSupplements(supplements, chatID: chatID, finished: completed, voiceTurn: voiceTurn) }
+                } else {
+                    endSupplements(supplements, chatID: chatID, runID: record.runId, saved: completed,
+                                   outcome: deliveryOutcome, replayed: resuming != nil, voiceTurn: voiceTurn)
+                }
                 // Run grants end with the run; its open cards close.
                 capabilityBroker.releaseRun(record.runId)
                 if completed { discardCheckpoint(record.runId) }
@@ -867,7 +892,7 @@ import Combine
                 let reply: ModelReply
                 let screenshots = CapturedScreenshots()
                 // The same phone tools (device data + web pages) on every connection.
-                let phoneTools = plan.makesImage ? nil : deviceToolContext(runID: record.runId, binding: elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget),
+                let phoneTools = plan.makesImage ? nil : deviceToolContext(runID: record.runId, binding: leadBinding,
                                                                            surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: screenshots, showsScreenshots: WebPageText.userWantsScreenshot(clean), readHistory: selectedAgent.contextSources?["memory"].bool != false)
                 if plan.makesImage && !supplements.allows("image_generation") { throw MeloError.message("已按要求停止后续图片请求。") }
                 if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, supplements: supplements, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
@@ -882,7 +907,7 @@ import Combine
                 }
                 try Task.checkCancellation()
                 replyBackground.update(runID: record.runId, completed: 2, subtitle: "保存中")
-                guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, state: "interrupted"); return }
+                guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, event: .restart); return }
                 let message = ChatMessage(role: "assistant", content: reply.text)
                 var attachments: [LocalImage] = []
                 // Web screenshots render under the reply like generated images, but only when the user asked to
@@ -921,28 +946,29 @@ import Combine
                     if !reply.sources.isEmpty { if preferences.messageSources == nil { preferences.messageSources = [:] }; preferences.messageSources?[message.id] = reply.sources }
                     if reply.searched { if preferences.searchedMessages == nil { preferences.searchedMessages = [] }; preferences.searchedMessages?.insert(message.id) }
                 }
-                finishRun(record.runId, state: "completed", message: message, sources: reply.sources, completion: reply.completion)
+                finishRun(record.runId, event: .commit, message: message, sources: reply.sources, completion: reply.completion)
                 LocalDeviceServices.shared.completed(text: reply.text, background: isBackground)
+                deliveryOutcome = reply.completion?.outcome
                 completed = true
                 replyBackground.finish(runID: record.runId, success: true)
             } catch let failure as UsageBudgetFailure {
                 pauseReply(record.runId, automatic: false, budget: runBudget)
-                finishRun(record.runId, state: "interrupted"); self.error = failure.localizedDescription
-            } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
+                finishRun(record.runId, event: .restart); self.error = failure.localizedDescription
+            } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, event: .cancel); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch let failure as URLError where failure.code == .cancelled {
                 if !Task.isCancelled, isBackground, checkpoint(record.runId) != nil {
-                    pauseReply(record.runId, automatic: true, budget: runBudget); finishRun(record.runId, state: "interrupted"); return
+                    pauseReply(record.runId, automatic: true, budget: runBudget); finishRun(record.runId, event: .restart); return
                 }
-                if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
+                if !expiredRuns.contains(record.runId) { finishRun(record.runId, event: .cancel); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch {
                 if !expiredRuns.contains(record.runId), checkpoint(record.runId) != nil, ((error as? URLError)?.interruptsPhoneReply == true || checkpoint(record.runId)?.cursor.inFlightEffect != nil) {
                     pauseReply(record.runId, automatic: isBackground, budget: runBudget)
-                    finishRun(record.runId, state: "interrupted")
+                    finishRun(record.runId, event: .restart)
                     return
                 }
                 if !expiredRuns.contains(record.runId) {
                 stage(record.runId, id: "reply:failure", name: "请求失败", status: "failed", output: String(error.localizedDescription.prefix(1000)))
-                finishRun(record.runId, state: "failed"); self.error = error.localizedDescription
+                finishRun(record.runId, event: .fail); self.error = error.localizedDescription
             }; persistToolTrace(runID: record.runId, chatID: chatID, status: "failed") }
         } } } } }
     }
@@ -1033,20 +1059,38 @@ import Combine
         pendingSupplements[chatID] = supplementQueues[chatID]?.queued
         for text in taken { stage(runID, id: "supplement:\(UUID().uuidString)", name: "收到补充", status: "completed", output: String(text.prefix(200))) }
     }
-    private func endSupplements(_ queue: PhoneSupplements, chatID: String, finished: Bool, voiceTurn: Bool = false) {
+    private func endSupplements(_ queue: PhoneSupplements, chatID: String, runID: String, saved: Bool,
+                                outcome: String?, replayed: Bool, voiceTurn: Bool) {
         let unused = queue.end()
-        if supplementQueues[chatID] === queue { supplementQueues[chatID] = nil; pendingSupplements[chatID] = nil }
-        if finished && !queue.requiresReview {
-            // A follow-up of a spoken turn is spoken too.
-            if !unused.isEmpty { send(unused.joined(separator: "\n"), chatID: chatID, voiceTurn: voiceTurn) }
+        let ownsQueue = supplementQueues[chatID] === queue
+        if ownsQueue { supplementQueues[chatID] = nil; pendingSupplements[chatID] = nil }
+        let returned = saved ? unused : queue.used + unused
+        guard !returned.isEmpty else { return }
+        let last = scenes(for: chatID).last
+        if !saved, last?.runId == runID, last?.status == "interrupted", var paused = checkpoint(runID) {
+            // Non-resumable effects need review. Transfer the notes once,
+            // otherwise closing this checkpoint would append them again.
+            guard restoreNotes(returned, chatID: chatID) else { return }
+            paused.supplements = []
+            do { try persist(paused) } catch { self.error = error.localizedDescription }
             return
         }
-        let returned = finished ? unused : queue.used + unused
-        guard !returned.isEmpty else { return }
-        var draft = composerDrafts[chatID] ?? ConversationDraft()
-        draft.text = ([draft.text.trimmingCharacters(in: .whitespacesAndNewlines)] + returned.map { String(localized: "补充：\($0)") }).filter { !$0.isEmpty }.joined(separator: "\n")
-        composerDrafts[chatID] = draft
-        flushDrafts()
+        let current = ownsQueue && last?.runId == runID && last?.status == "completed" &&
+            last?.messageId == chats.first(where: { $0.id == chatID })?.messages.last?.id
+        let edited = (composerDrafts[chatID] ?? ConversationDraft()) != ConversationDraft() ||
+            pendingTeams[chatID] != nil || pendingVideos[chatID] != nil
+        func keepDraft() {
+            var draft = composerDrafts[chatID] ?? ConversationDraft()
+            draft.text = ([draft.text] + returned.map { String(localized: "补充：\($0)") }).filter { !$0.isEmpty }.joined(separator: "\n")
+            composerDrafts[chatID] = draft
+            flushDrafts()
+        }
+        guard PhoneTurnLifecycle.canContinue(saved: saved, outcome: outcome, replayed: replayed, current: current,
+                                             requiresReview: edited || queue.requiresReview) else { keepDraft(); return }
+        send(unused.joined(separator: "\n"), chatID: chatID, voiceTurn: voiceTurn) { reason in
+            keepDraft()
+            self.error = reason
+        }
     }
     private func recordToolCall(_ call: ExecutionToolCall, runID: String) {
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
@@ -1218,7 +1262,10 @@ import Combine
             let url = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String: Any])?["url"] as? String ?? ""
             self?.phoneOperation(runID, id: receiptID("web:\(call.callID)"), module: "search", name: WebPageToolSpec.named(call.name)?.recordName ?? "网页 · \(call.name)",
                                  status: "running", summary: "", page: ["url": url])
-            return await WebPageToolRunner.run(call: call, showsScreenshots: showsScreenshots, allowed: { webSwitch() && allowedNow(call.name) }).phoneResult
+            let dispatch = PhoneExecutionScope.dispatch
+            return await WebPageToolRunner.run(call: call, showsScreenshots: showsScreenshots, allowed: {
+                dispatch.permits(call.name) && webSwitch() && allowedNow(call.name)
+            }).phoneResult
         }, onCall: { [weak self] call, result in
             let summary = WebPageText.summary(result)
             let name = WebPageToolSpec.named(call.name)?.recordName ?? "网页 · \(call.name)"

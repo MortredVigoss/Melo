@@ -33,6 +33,8 @@ import { organizerCommand, ORGANIZER_TOOLS } from './organizer.js';
 import { workflowCatalog, prepareWorkflowCall } from './workflows.js';
 import { traceOperation, tracedStart, tracedAdvance } from './trace.js';
 import { contextCost, contextPlan, contextWirePlan, historyPage } from './context.js';
+import { turnLifecycle } from './turnLifecycle.js';
+import { turnAccess } from './turnAccess.js';
 
 export function evaluate(input) {
   try {
@@ -40,6 +42,8 @@ export function evaluate(input) {
     let value;
     switch (input.op) {
       case 'taskReplay': value = runTaskReplay(input.dataset); break;
+      case 'turnLifecycle': value = turnLifecycle(input); break;
+      case 'turnAccess': value = turnAccess(input); break;
       case 'requestPolicy': value = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages)); break;
       case 'requestToolAllowed': value = requestAllowsTool(input.tool, getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages))); break;
       case 'lookupIntent': value = publicLookupRequest(resolvedRequestGoal(input.text, input.messages), input.messages); break;

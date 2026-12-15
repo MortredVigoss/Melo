@@ -1,28 +1,40 @@
+import { turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
+
 // A final frame can arrive before the HTTP acknowledgements. Only a
 // consistent, saved receipt may retire a note, including one held on a
 // previous disconnect. A disagreement parks the remaining batch for review.
 export function supplementReceipt(entries, result = {}) {
-  const { usedSupplementIds, unusedSupplementIds, unusedSupplements, messageSaved, replayed } = result;
+  const { unusedSupplementIds, unusedSupplements, messageSaved, replayed } = result;
+  const metadata = result.assistantMessage?.metadata;
+  const recorded = metadata?.usedSupplementIds;
+  const usedSupplementIds = result.usedSupplementIds ?? recorded;
   const valid = rows => rows == null || (Array.isArray(rows) && rows.every(v => typeof v === 'string' && v.length > 0));
   const hold = {supplementRequiresReview:true, usedSupplementIds:[], replayed};
-  if (messageSaved === false || !valid(usedSupplementIds) || !valid(unusedSupplementIds)) return hold;
+  if ((messageSaved !== undefined && messageSaved !== true) ||
+      !valid(usedSupplementIds) || !valid(unusedSupplementIds) || !valid(recorded)) return hold;
   const unused = unusedSupplementIds || [];
   const texts = unusedSupplements || [];
   const ids = new Set(unused);
   const used = new Set(usedSupplementIds);
   // Disputed IDs need manual review. Other independently committed IDs
   // stay retired, even if an unused string in the batch was damaged.
-  hold.usedSupplementIds = [...used].filter(id => !ids.has(id));
+  const committed = recorded && new Set(recorded);
+  hold.usedSupplementIds = [...used].filter(id => !ids.has(id) && (!committed || committed.has(id)));
+  if (committed && hold.usedSupplementIds.length !== recorded.length) return hold;
   if (!valid(unusedSupplements) || (unusedSupplementIds && unused.length !== texts.length) ||
       ids.size !== unused.length || hold.usedSupplementIds.length !== (usedSupplementIds?.length || 0)) return hold;
   const byId = new Map(entries.map(row => [row.id,row.text]));
   if (unused.some((id,i) => !byId.has(id) || byId.get(id) !== texts[i])) return hold;
-  return { usedSupplementIds, unusedSupplementIds, unusedSupplements, replayed, supplementRequiresReview:result.supplementRequiresReview };
+  return { usedSupplementIds, unusedSupplementIds, unusedSupplements,
+    saved:messageSaved === true || result.outcome === 'completed', replayed:replayed === undefined ? false : replayed,
+    supplementRequiresReview:result.supplementRequiresReview !== false ||
+      (metadata?.supplementRequiresReview !== undefined && metadata.supplementRequiresReview !== false) };
 }
 
 // Resolve the whole batch in submission order. A pending HTTP result has a
 // bounded timeout in api.js. No later entry can be sent while we wait.
-export function settleSupplements(entries, receipt, delivered, hold = false) {
+export function settleSupplements(entries, receipt, {delivered, current, requiresReview}) {
+  let pending = false;
   const used = new Set(Array.isArray(receipt?.usedSupplementIds) ? receipt.usedSupplementIds : []);
   const ids = receipt?.unusedSupplementIds;
   const identified = Array.isArray(ids) || Array.isArray(receipt?.usedSupplementIds);
@@ -33,7 +45,7 @@ export function settleSupplements(entries, receipt, delivered, hold = false) {
     if (used.has(entry.id)) continue;
     const index = unused.findIndex(row => identified ? row.id === entry.id : row.text === entry.text);
     if (index >= 0) unused.splice(index, 1);
-    if (!hold && delivered && entry.status === 'pending' && index < 0) return null;
+    if (entry.status === 'pending' && index < 0) pending = true;
     const confirmedUnused = index >= 0 && (identified || entry.status === 'accepted');
     if (!delivered || unknown.length || (entry.status !== 'rejected' && !confirmedUnused &&
         (identified || entry.status !== 'accepted'))) {
@@ -47,7 +59,10 @@ export function settleSupplements(entries, receipt, delivered, hold = false) {
   if (delivered && !identified && !unknown.length) {
     for (const row of unused) followUp.push(row);
   }
-  return {followUp, unknown};
+  const facts = { action:'continuation', delivered, current, pending,
+    saved:receipt?.saved, replayed:receipt?.replayed,
+    requiresReview:requiresReview || receipt?.supplementRequiresReview !== false };
+  return {followUp, unknown, facts, decision:turnLifecycle(facts).decision};
 }
 
 // A restored model input can begin with slash syntax. Replaying it (or

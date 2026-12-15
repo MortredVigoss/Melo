@@ -1,3 +1,5 @@
+import { turnDelivery } from '../../../shared/agent/turnLifecycle.js';
+
 export function createTurnPresentation(requestId) {
   return { requestId, runId: '', phase: 'submitting' };
 }
@@ -5,20 +7,27 @@ export function createTurnPresentation(requestId) {
 // Older hosts sent saved model failures in ordinary done frames. Never let
 // transport success override an explicit failure or an incomplete delivery.
 export function deliveryPhase(payload = {}) {
-  const metadata = payload.assistantMessage?.metadata;
-  if (metadata?.executionError || payload.messageSaved === false) return 'error';
-  const recorded = metadata?.completion?.outcome;
-  const status = recorded && recorded !== 'completed' ? recorded : payload.outcome ?? recorded;
-  if (status === 'cancelled') return 'stopped';
-  return status === 'completed' ? 'complete' : 'error';
+  return turnDelivery(payload).phase;
+}
+
+// Validate before delivery, even for events with no visual phase. Approval
+// requestId belongs to its prompt. Legacy frames may omit turn identities.
+export function matchesTurnEvent(turn, event, payload) {
+  if (!turn || !payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  const same = (expected, value) => !expected || value == null || expected === value;
+  const approval = ['tool_permission', 'capability_request', 'tool_permission_closed', 'capability_request_closed'].includes(event);
+  const reply = payload.assistantMessage?.metadata;
+  // Archived runs can predate deterministic run IDs. A replay explicitly
+  // bound to this request carries the ID from the original saved reply.
+  const replay = event === 'done' && payload.replayed === true &&
+    turn.requestId && (payload.turnRequestId || payload.requestId) === turn.requestId;
+  return same(turn.requestId, payload.turnRequestId) && (approval || same(turn.requestId, payload.requestId)) &&
+    same(turn.requestId, reply?.turnRequestId) && same(turn.chatId, payload.chatId) && same(turn.chatId, reply?.chatId) &&
+    (replay || same(turn.runId, payload.runId)) && same(payload.runId || turn.runId, reply?.runId);
 }
 
 export function receiveTurnPresentation(turn, event, payload = {}) {
-  if (!turn) return;
-  // Approval requestId belongs to the approval, not the chat submission.
-  const approval = ['tool_permission', 'capability_request', 'tool_permission_closed', 'capability_request_closed'].includes(event);
-  const identity = approval ? payload.turnRequestId : payload.turnRequestId || payload.requestId;
-  if (identity && identity !== turn.requestId) return;
+  if (!matchesTurnEvent(turn, event, payload)) return;
   if (payload.runId) turn.runId = payload.runId;
   if (event === 'reasoning_effort' && ['low','medium','high','max'].includes(payload.tier)) turn.tier = payload.tier;
   if (event === 'started') turn.phase = 'waiting';

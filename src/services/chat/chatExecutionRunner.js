@@ -5,8 +5,7 @@ import { endTaskPermissions } from '../../safety/fileSafetyGate.js';
 import { endTaskToolPermissions } from '../../tools/permissions.js';
 import { withLoopTrace, currentLoopTrace, traceModelCall, traceEvent } from '../../runtime/loopTrace.js';
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
-import { getRequestNetworkPolicy } from '../../../shared/agent/retrieval/requestPolicy.js';
-import { resolvedRequestGoal } from '../../../shared/agent/search.js';
+import { initialTurnPolicy } from '../../../shared/agent/turnAccess.js';
 import {resolveCapabilityContext} from '../agent/capabilityContext.js';
 import {missingCapabilityScope} from '../../domain/agent/capabilityScope.js';
 import { measureStage, startStage } from '../../runtime/performanceTrace.js';
@@ -73,7 +72,7 @@ export async function runChatAgentExecutionGraph({
     if (!context) throw Object.assign(new Error(missingCapabilityScope().output),{code:'CAPABILITY_SCOPE_MISSING'});
   }
   if (!context.requestToolPolicy) {
-    const policy = getRequestNetworkPolicy(resolvedRequestGoal(latestUserMessage, chat.messages));
+    const policy = initialTurnPolicy(latestUserMessage,chat.messages);
     context = Object.freeze({ ...context, requestToolPolicy: Object.freeze(supplementPolicy(chat.id, policy, context)) });
   }
   if (!context.turnEffects) context = Object.freeze({ ...context, turnEffects: createTurnEffects() });

@@ -932,6 +932,47 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(broken.restore(["retain me"], draft:"") == "retain me")
         }
 
+        do {
+            assert(PhoneTurnLifecycle.finish("running", on: .restart) == "interrupted")
+            assert(PhoneTurnLifecycle.finish("running", on: .commit) == "completed")
+            assert(PhoneTurnLifecycle.finish("cancelled", on: .commit) == nil)
+            assert(PhoneTurnLifecycle.finish("interrupted", on: .fail) == nil)
+            assert(!PhoneTurnLifecycle.canResume(verifiedCheckpoint: false))
+            assert(PhoneTurnLifecycle.canResume(verifiedCheckpoint: true))
+            func continues(_ outcome: String?, saved: Bool = true, replayed: Bool = false, current: Bool = true, review: Bool = false) -> Bool {
+                PhoneTurnLifecycle.canContinue(saved: saved, outcome: outcome, replayed: replayed, current: current, requiresReview: review)
+            }
+            assert(continues("completed") && !continues("completed", saved: false))
+            assert(!continues("completed", replayed: true) && !continues("completed", current: false))
+            assert(!continues("completed", review: true) && !continues(nil))
+            for outcome in ["partial","unverified","interrupted","cancelled","needs_user","failed"] { assert(!continues(outcome)) }
+            let broken = PhoneSupplements(resumeGoal: Data("{}".utf8))
+            assert(broken.restore([], draft:"stay") == "stay")
+            let block = [" first ", "same", "same"]
+            let saved = PhoneSupplements.recoverDraft(block, draft:"draft ")
+            assert(PhoneSupplements.recoverDraft(block, draft:"sent", submitted:"sent") == block.joined(separator:"\n"))
+            assert(PhoneSupplements.recoverDraft(block, draft:"draft ", submitted:"sent") == saved)
+            assert(saved == "draft \n first \nsame\nsame" && PhoneSupplements.recoverDraft(block, draft:saved) == saved)
+        }
+
+        do {
+            let queue = PhoneSupplements()
+            var enabled = true
+            queue.hostAllows = { _ in enabled }
+            let names = AgentLoopRequest.toolNames(["tools":[["type":"web_search_preview"], ["type":"image_generation"],
+                                                                ["type":"function", "function":["name":"calculator"]], ["name":"read_history"]]])
+            assert(names == ["native_web_search","image_generation","calculator","read_history"])
+            let gate = PhoneDispatchGate().narrowed { queue.allows($0) }
+            try gate.authorize(names)
+            enabled = false
+            assert(!gate.permits("image_generation"))
+            enabled = true
+            assert(queue.add("不要联网"))
+            assert(!gate.permits("native_web_search") && !gate.permits("image_generation"))
+            assert(gate.permits("calculator") && gate.permits("read_history"))
+            assert(!gate.narrowed { _ in true }.permits("native_web_search"))
+        }
+
         // A team member has no take hook. It sees the lead's revocations
         // before the next tool and before the next hosted search request.
         do {
@@ -1395,6 +1436,19 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(drop > 0 && kept <= 1_200_000 && kept > 1_000_000, "the newest rows are kept up to the bound: dropped \(drop), kept \(kept) bytes")
             assert(AgentLoop.observationOverflow(Array(rows.prefix(20))) == 0, "twenty rows are never trimmed by size")
             assert(AgentLoop.observationOverflow((0..<200).map { ["id": "row-\($0)", "output": "ok"] }) == 72, "at most 128 rows")
+            var many: [[String:Any]] = (0..<129).map { ["id":"row-\($0)", "text":"kept"] }
+            assert(AgentLoop.retainObservations(&many) == 1)
+            assert(many.first?["historyTruncated"] as? Bool == true && many.first?["id"] as? String == "row-1")
+            let cursor = PhoneReplyCursor(observations: try JSONSerialization.data(withJSONObject: many))
+            let saved = try JSONDecoder().decode(PhoneReplyCursor.self, from: JSONEncoder().encode(cursor))
+            let restored = try JSONSerialization.jsonObject(with: saved.observations!) as! [[String:Any]]
+            let incomplete = AgentCompletionReceipt.make(goal:"Summarise the long pages", reply:"Done", observations:restored)
+            assert(incomplete?.outcome == "unverified" && incomplete?.reason == "GOAL_CHECK_TRUNCATED")
+            var huge: [[String:Any]] = [["text":String(repeating:"\n", count:650_000)]]
+            assert(AgentLoop.retainObservations(&huge) == 1 && huge.first?["historyTruncated"] as? Bool == true)
+            assert(huge.first?["type"] as? String == "history_gap")
+            var normal: [[String:Any]] = [["text":"partial excerpt", "truncated":true]]
+            assert(AgentLoop.retainObservations(&normal) == 0 && normal.first?["historyTruncated"] == nil)
             // Through the loop, with the reader's real result shape: sixty full pages are 2.9 MB of
             // observations, which the bridge refused; the reply then failed at its final check.
             let log = Log()
@@ -1415,7 +1469,8 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             }
             var h = hooks(log); h.maxTaskIterations = 80
             let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "Summarise the long pages", hooks: h).run()
-            assert(!outcome.text.contains("Summary of the pages") && outcome.text.contains("summary") && log.performed.count == 60 && checked >= 1, "\(outcome.text.prefix(60)) reads \(log.performed.count) checks \(checked)")
+            assert(outcome.completion?.reason == "GOAL_CHECK_TRUNCATED" && outcome.completion?.outcome == "unverified")
+            assert(!outcome.text.contains("Summary of the pages") && !outcome.text.isEmpty && log.performed.count == 60 && checked == 0, "\(outcome.text.prefix(60)) reads \(log.performed.count) checks \(checked)")
         }
 
         // 10. Team members run on a narrowed child of the turn budget; their use lands on the parent.

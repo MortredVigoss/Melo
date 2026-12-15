@@ -223,7 +223,7 @@ struct ImageSizeRejected: Error {}
         }
         let updates = StreamUpdates(onObservation: onObservation, onReceiving: onReceiving, setStatus: setStatus)
         let transport = CodexResponsesTransport(account: account, session: session, sessionID: sessionID, model: model, base: body, offersTools: loopTools != nil, imageMode: imageMode, updates: updates,
-                                                liveToolAllowed: hooks.liveToolAllowed, isCurrent: { [weak self] in self?.epoch == expectedEpoch })
+                                                isCurrent: { [weak self] in self?.epoch == expectedEpoch })
         var loopHooks = hooks
         if loopHooks.onStatus == nil { loopHooks.onStatus = { setStatus($0) } }
         let loop = AgentLoop(transport: transport, tools: loopTools, budget: budget ?? PhoneRunBudget(), latestUserMessage: (requestHistory ?? messages).last(where: { $0.role == "user" })?.content ?? "", verification: imageTask?.makesImage == true ? nil : verification, hooks: loopHooks)
@@ -313,12 +313,11 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
     var timeoutCap: TimeInterval { imageMode ? 180 : 120 }
     private(set) var sizeFallback = false
     let updates: ChatGPTAccount.StreamUpdates
-    let liveToolAllowed: (@MainActor (String) -> Bool)?
     let isCurrent: @MainActor () -> Bool
 
-    init(account: CodexRegistration, session: URLSession, sessionID: String, model: String, base: [String: Any], offersTools: Bool, imageMode: Bool, updates: ChatGPTAccount.StreamUpdates, liveToolAllowed: (@MainActor (String) -> Bool)? = nil, isCurrent: @escaping @MainActor () -> Bool) {
+    init(account: CodexRegistration, session: URLSession, sessionID: String, model: String, base: [String: Any], offersTools: Bool, imageMode: Bool, updates: ChatGPTAccount.StreamUpdates, isCurrent: @escaping @MainActor () -> Bool) {
         self.account = account; self.session = session; self.sessionID = sessionID; self.model = model
-        self.base = base; self.offersTools = offersTools; self.imageMode = imageMode; self.updates = updates; self.liveToolAllowed = liveToolAllowed; self.isCurrent = isCurrent
+        self.base = base; self.offersTools = offersTools; self.imageMode = imageMode; self.updates = updates; self.isCurrent = isCurrent
     }
 
     /// Input items for one request: the base input plus the rendered transcript.
@@ -386,12 +385,8 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
             await MainActor.run { updates.onObservation?(snapshot) }
         }
         let requestStarted = ProcessInfo.processInfo.systemUptime
-        // The status callback and a size fallback both yield after scoping.
-        // Do not send a body still containing a revoked hosted image tool.
-        if (body["tools"] as? [[String:Any]])?.contains(where: { $0["type"] as? String == "image_generation" }) == true,
-           await liveToolAllowed?("image_generation") == false {
-            throw MeloError.message("已按要求停止后续图片请求。")
-        }
+        // Includes size fallbacks, after the last trace/status await.
+        try await PhoneExecutionScope.dispatch.authorize(AgentLoopRequest.toolNames(body))
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw MeloError.message("模型服务没有响应。") }
         guard http.statusCode == 200 else {

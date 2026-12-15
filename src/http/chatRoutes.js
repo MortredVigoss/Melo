@@ -1,3 +1,4 @@
+import { turnDelivery, turnLifecycle } from '../../shared/agent/turnLifecycle.js';
 import { serverText } from '../shared/serverText.js';
 import { createRequestContext, requestIdentity } from '../runtime/requestContext.js';
 import { validateChatRequest, errorPayload } from '../services/chat/requestContract.js';
@@ -38,6 +39,7 @@ export async function handleChatRoutes(request, response, url) {
       try {
         const payload = await sendChatMessage({
           ...body,
+          replayOnly:request.headers?.['x-melo-replay-only'] != null,
           context,
           signal: abortController.signal,
         });
@@ -93,6 +95,9 @@ export async function handleChatRoutes(request, response, url) {
       });
 
       const supplementRun = beginSupplements(body.chatId, context, body.content);
+      const executionContext = supplementRun
+        ? Object.freeze({...context,requestToolPolicy:supplementRun.access.bind()})
+        : context;
       startSse(response);
       writeSseEvent(response, 'started', {
         ...requestIdentity(context),
@@ -102,7 +107,8 @@ export async function handleChatRoutes(request, response, url) {
       try {
         const payload = await sendChatMessage({
           ...body,
-          context,
+          replayOnly:request.headers?.['x-melo-replay-only'] != null,
+          context: executionContext,
           signal: abortController.signal,
           onDelta: async chunk => {
             writeSseEvent(response, 'delta', { ...requestIdentity(context), ...chunk });
@@ -117,12 +123,20 @@ export async function handleChatRoutes(request, response, url) {
 
         const unused = endSupplements(body.chatId, supplementRun);
         const result = await chatResponse(payload, body);
+        const usedSupplementIds = result.assistantMessage?.metadata?.usedSupplementIds;
+        const {decision} = turnLifecycle({
+          action:'continuation', delivered:turnDelivery(result).delivered,
+          saved:result.messageSaved === true && Array.isArray(usedSupplementIds),
+          replayed:result.replayed === true, pending:false,
+          current:result.requestId === supplementRun.requestId && context.home === supplementRun.home,
+          requiresReview:result.assistantMessage?.metadata?.supplementRequiresReview !== false,
+        });
         writeSseEvent(response, 'done', {
           ...requestIdentity(context), ...result,
-          supplementRequiresReview: !!supplementRun.requiresReview || Object.keys(supplementRun.restrictions).length > 0,
+          supplementRequiresReview: decision !== 'continue',
           unusedSupplements: unused.map(entry => entry.text), // legacy clients
           unusedSupplementIds: unused.map(entry => entry.id),
-          usedSupplementIds: result.assistantMessage?.metadata?.usedSupplementIds ?? supplementRun.used.map(entry => entry.id),
+          usedSupplementIds: usedSupplementIds ?? [],
         });
         response.end();
       } catch (error) {

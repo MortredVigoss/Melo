@@ -218,3 +218,42 @@ test('normal and reserved delivery agree on checked feedback, remaining gaps and
     assert.equal(receiptFor(terminal, 'task', [{ ...verified, kind: 'external_effect' }]).outcome, 'partial');
   }
 });
+
+test('terminal boundaries do not promote a stale or incomplete verdict to success',()=>{
+  const response={text:'reply',kind:'response',status:'met',evidenceIds:[]};
+  for (const task of [
+    {decision:'complete',turnKind:'answer',requirements:[{...response,kind:'invalid',evidenceIds:[source.id]}]},
+    {decision:'complete',turnKind:'answer',requirements:[response],deliveryCheck:'unverified'},
+    {decision:'complete',turnKind:'answer',requirements:[response],deliveryCheck:'pending'},
+    {decision:'complete',turnKind:'answer',requirements:[response],candidateTruncated:true},
+    {decision:'complete',turnKind:'answer',requirements:[response],research:true,evidenceRequired:true},
+    {decision:'deliver',turnKind:'answer',reason:'SELF_CONTAINED_ANSWER',requirements:[response],evidenceRequired:true},
+    {decision:'deliver',turnKind:'answer',requirements:[{...response,kind:'external_fact',status:'missing'}]},
+  ]) {
+    for (const terminalReason of ['','LIMIT_DELIVERED']) {
+      const actual=receipt({reply:'ok',task,terminalReason,observations:[source]});
+      assert.notEqual(actual.outcome,'completed',JSON.stringify([terminalReason,task]));
+    }
+  }
+});
+
+test('a failed operation cannot become a self-contained answer at the delivery limit',()=>{
+  const failed={id:'w',type:'tool',name:'file_write',ok:false,executed:false,output:'denied'};
+  const task={decision:'deliver',turnKind:'answer',reason:'SELF_CONTAINED_ANSWER'};
+  for (const terminalReason of ['','LIMIT_DELIVERED']){
+    assert.notEqual(receipt({reply:'ok',task,terminalReason,observations:[failed]}).outcome,'completed');
+    assert.equal(receipt({reply:'ok',task,terminalReason,observations:[]}).outcome,'completed');
+  }
+});
+
+test('an unchecked action cannot become an answer through route overrides or an unfinished check',()=>{
+  const write={id:'w',name:'file_write',type:'tool',effect:'write',ok:true,executed:true,output:'saved'};
+  for (const row of [write,{...write,ok:false,executed:false,output:'denied'}]) {
+    const args={kind:'answer',reply:'done',observations:[row]};
+    assert.notEqual(receipt(args).outcome,'completed');
+    assert.notEqual(receipt({...args,task:{decision:null,deliveryCheck:'pending'}}).outcome,'completed');
+  }
+  for(const task of [{decision:null,deliveryCheck:'pending'},{decision:null,goalTruncated:true}]) {
+    assert.notEqual(receipt({reply:'done',task}).outcome,'completed');
+  }
+});

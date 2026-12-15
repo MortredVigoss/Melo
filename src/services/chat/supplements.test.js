@@ -175,3 +175,40 @@ test('a capacity gap marks the batch for review and cannot acknowledge the depen
     assert.equal(run.used.length,0);
   } finally { endSupplements(chat,run); }
 });
+
+test('a closed execution cannot inherit a new owner even when the request is replayed',async()=>{
+  const {supplementPolicy}=await import('./supplements.js');
+  const {requestAllowsTool}=await import('../../../shared/agent/retrieval/requestPolicy.js');
+  const owner={home:'scope',requestId:'replay'},id='old-context';
+  const old=beginSupplements(id,owner);
+  const policy=supplementPolicy(id,{},owner);
+  assert.equal(requestAllowsTool('file_write',policy),true);
+  endSupplements(id,old);
+  const next=beginSupplements(id,owner);
+  try {
+    assert.equal(requestAllowsTool('file_write',policy),false);
+    assert.equal(requestAllowsTool('image_generation',policy),false);
+    assert.equal(requestAllowsTool('file_write',supplementPolicy(id,{},owner)),true);
+    endSupplements(id,old);
+    assert.ok(addSupplement(id,'note',{...owner,supplementId:'only-on-next'}));
+  } finally { endSupplements(id,next); }
+});
+
+test('detached callbacks cannot take notes or bind old denials to a replay with the same ID',async()=>{
+  const {supplementPolicy,remoteMediaSignal}=await import('./supplements.js');
+  const {runWithRequestContext}=await import('../../runtime/requestScope.js');
+  const id='owner-reuse', binding={home:'one',requestId:'replay'};
+  const first=beginSupplements(id,binding);
+  const detached={...binding,requestToolPolicy:supplementPolicy(id,{},binding)};
+  endSupplements(id,first);
+  const replay=beginSupplements(id,binding);
+  try {
+    const note=addSupplement(id,'next',{...binding,supplementId:'only-on-replay'});
+    assert.deepEqual(runWithRequestContext(detached,()=>takeSupplements(id)),[]);
+    assert.equal(supplementPolicy(id,{},detached).toolsForbidden,true);
+    assert.equal(remoteMediaSignal(id,detached)?.aborted,true);
+    assert.ok(!supplementPolicy(id,{},binding).toolsForbidden);
+    assert.deepEqual(runWithRequestContext(binding,()=>takeSupplements(id)),[note]);
+    assert.deepEqual(runWithRequestContext(detached,()=>usedSupplements(id)),[]);
+  } finally { endSupplements(id,replay); }
+});

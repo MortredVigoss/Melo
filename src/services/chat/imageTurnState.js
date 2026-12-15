@@ -1,3 +1,4 @@
+import { requireOpenTurn, recordedReply } from './turnState.js';
 // Image identity and delivery belong to the saved turn, not to an expiring
 // presentation URL or a shortened scene label.
 import { open } from 'node:fs/promises';
@@ -66,6 +67,7 @@ export function restoreImageRetry(chat, task) {
 
 export async function persistResolvedImageTask(context, task) {
   await updateStateAtomically(state => {
+    requireOpenTurn(state, context);
     const message = state.chats.find(c => c.id === context.chatId)?.messages.find(m => m.role === 'user' && m.metadata?.runId === context.runId);
     if (!message) throw new Error('原图像请求已不存在。');
     message.metadata.imageTask = task;
@@ -75,9 +77,10 @@ export async function persistResolvedImageTask(context, task) {
 export async function persistImageProgress(context, {artifacts, count}, agent) {
   let message;
   await updateStateAtomically(state => {
+    const run = requireOpenTurn(state, context);
     const chat = state.chats.find(c => c.id === context.chatId);
     if (!chat) throw new Error('Chat no longer exists.');
-    message = chat.messages.find(m => m.role === 'assistant' && m.metadata?.runId === context.runId);
+    message = recordedReply(chat, run);
     const content = [...artifacts.map(a => `![${a.title}](${a.url})`),`已成功生成 ${artifacts.length}/${count} 张。`,'已生成图片已保存。'].join('\n\n');
     if (!message) {
       message = {id:`image-reply-${context.runId}`,role:'assistant',createdAt:new Date().toISOString(),metadata:{...requestIdentity(context),agent}};
@@ -85,33 +88,32 @@ export async function persistImageProgress(context, {artifacts, count}, agent) {
     }
     Object.assign(message,{content,blocks:normalizeMessageBlocks([],content),attachments:artifacts.map(a=>({id:a.id,kind:'image',url:a.url,label:a.title}))});
     message.metadata.imageDelivery = {status:'running',count,generated:artifacts.length};
-    const run = state.chatRuns?.find(r => r.runId === context.runId);
-    if (run) run.assistantMessageId = message.id;
+    run.assistantMessageId = message.id;
     chat.updatedAt = new Date().toISOString();
     refreshChatMemorySummary(chat);
   }, {home:context.home});
   return message;
 }
 
-export async function finishPartialImageReply(context, status) {
-  let message;
-  await updateStateAtomically(state => {
-    const chat = state.chats.find(c => c.id === context.chatId);
-    message = chat?.messages.find(m => m.role === 'assistant' && m.metadata?.runId === context.runId && m.metadata?.imageDelivery?.status === 'running');
-    if (!message) return;
-    message.metadata.imageDelivery.status = status;
-    const { count } = message.metadata.imageDelivery;
-    const artifacts = (message.attachments || []).filter(row => row.kind === 'image').map(row => row.id);
-    message.metadata.completion = {
-      ...imageCompletion(artifacts, count, true),
-      outcome: status === 'cancelled' ? 'cancelled' : 'partial',
-      reason: status === 'cancelled' ? 'CANCELLED' : 'IMAGE_INTERRUPTED',
-    };
-    message.content = message.content.replace('已生成图片已保存。', status === 'cancelled'
-      ? '已停止剩余生成或核对，已生成图片保留。'
-      : '后续生成或核对中断，已生成图片保留。');
-    message.blocks = normalizeMessageBlocks([],message.content);
-    refreshChatMemorySummary(chat);
-  }, {home:context.home});
+// Close saved progress under the same lock as the run, including at startup.
+export function finishPartialImageReply(state, run) {
+  if (!run.chatId || !run.runId || !run.assistantMessageId) return;
+  const chat = state.chats?.find(c => c.id === run.chatId);
+  const message = chat && recordedReply(chat, run);
+  if (message?.metadata?.imageDelivery?.status !== 'running') return;
+  const {status} = run;
+  message.metadata.imageDelivery.status = status;
+  const {count} = message.metadata.imageDelivery;
+  const artifacts = (message.attachments || []).filter(row => row.kind === 'image').map(row => row.id);
+  message.metadata.completion = {
+    ...imageCompletion(artifacts, count, true),
+    outcome: status === 'cancelled' ? 'cancelled' : 'partial',
+    reason: status === 'cancelled' ? 'CANCELLED' : 'IMAGE_INTERRUPTED',
+  };
+  message.content = String(message.content || '').replace('已生成图片已保存。', status === 'cancelled'
+    ? '已停止剩余生成或核对，已生成图片保留。'
+    : '后续生成或核对中断，已生成图片保留。');
+  message.blocks = normalizeMessageBlocks([], message.content);
+  refreshChatMemorySummary(chat);
   return message;
 }

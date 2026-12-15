@@ -977,7 +977,7 @@ function requestAllowsTool(tool, policy = {}, args) {
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
   if (policy.imageAnalysisOnly && (id === 'image_generation' ||
       (id === 'image' && args !== undefined && !['ocr','info'].includes(args?.action)))) return false;
-  if (policy.publicSocialOnly && /^mcp:melo-(?:douyin|xiaohongshu):/.test(id)) return false;
+  if (policy.publicSocialOnly && (id === 'remote_media' || /^mcp:melo-(?:douyin|xiaohongshu):/.test(id))) return false;
   if (policy.fetchForbidden && tool?.capability != null) {
     // Catalogs have no concrete action. At dispatch a dynamic declaration
     // must resolve successfully, including every required capability.
@@ -994,7 +994,7 @@ function requestAllowsTool(tool, policy = {}, args) {
     }
   }
   const remoteImage = id === 'image' && args?.action === 'generate' && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
-  const network = networkToolId(id) || id === 'native_web_search' || id === 'image_generation' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
+  const network = networkToolId(id) || id === 'remote_media' || id === 'native_web_search' || id === 'image_generation' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
   if (policy.localToolsForbidden && !network) return false;
   const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');
@@ -1393,7 +1393,80 @@ function visitEvidenceTokens(value, visit) {
 return { normalizeLocale, detectReplyLanguage, resolveReplyLocale, localeOperation, replyLocale, visitEvidenceTokens };
 })();
 
+modules["shared/agent/goalReview.js"] = (() => {
+// The delivery check as the task space shows it (review 2026-11-07): what the
+// checker decided, each requirement it checked, and the evidence ids it cited.
+// A task without a contract (a single fact, a calculation, an action) has no
+// evaluation ledger, so this is the only structured record of how its answer
+// was approved. Bounded, display-only and never sent to a model.
+//
+// Kept free of imports so the phone scene bundle can carry it.
+
+// Shared by the checker, the final receipt and the task view. The window
+// must hold a full admitted batch. The contract test checks the wire limit
+// without importing the execution engine into the standalone phone scene.
+const GOAL_REVIEW_LIMITS = Object.freeze({ requirements: 12, text: 160, evidence: 32, id: 256, explanation: 240 });
+const GOAL_REVIEW_DECISIONS = Object.freeze(['complete', 'deliver', 'continue', 'needs_user', 'partial']);
+const GOAL_REQUIREMENT_KINDS = Object.freeze(['response', 'context', 'constraint', 'external_fact', 'external_effect']);
+const GOAL_REQUIREMENT_STATES = Object.freeze(['met', 'missing', 'unavailable']);
+
+const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+const clip = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+const whole = (value, max) => Number.isInteger(value) && value >= 0 ? Math.min(value, max) : 0;
+
+/** Re-checks a review read from a record; anything malformed becomes null, never an error. */
+function normalizeGoalReview(raw) {
+  try { return normalized(raw); } catch { return null; }
+}
+function normalized(raw) {
+  const review = object(raw);
+  if (!review || review.v !== 1 || !GOAL_REVIEW_DECISIONS.includes(review.decision)) return null;
+  const L = GOAL_REVIEW_LIMITS, rows = Array.isArray(review.requirements) ? review.requirements : [];
+  const requirements = rows.slice(0, L.requirements).map(object).filter(Boolean).map(row => ({
+    text: clip(row.text, L.text),
+    kind: GOAL_REQUIREMENT_KINDS.includes(row.kind) ? row.kind : 'external_fact',
+    status: GOAL_REQUIREMENT_STATES.includes(row.status) ? row.status : 'missing',
+    evidenceIds: (Array.isArray(row.evidenceIds) ? row.evidenceIds : []).filter(id => typeof id === 'string' && id.trim()).slice(0, L.evidence).map(id => id.trim().slice(0, L.id)),
+  })).filter(row => row.text);
+  return {
+    v: 1,
+    decision: review.decision,
+    reason: typeof review.reason === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(review.reason) ? review.reason : '',
+    corrections: whole(review.corrections, 99),
+    correctionLimit: whole(review.correctionLimit, 99),
+    explanation: clip(review.explanation, L.explanation),
+    requirements,
+    omitted: whole(review.omitted, 999) + Math.max(0, rows.length - L.requirements),
+  };
+}
+
+/** The view of a reviewed goal state (shared/agent/goal.js reviewGoal); read-only. */
+function goalReviewOf(state, correctionLimit = 0) {
+  const goal = object(state);
+  if (!goal) return null;
+  return normalizeGoalReview({ v: 1, decision: goal.decision, reason: goal.reason, corrections: goal.corrections, correctionLimit,
+    explanation: goal.explanation, requirements: goal.requirements });
+}
+
+/** Counts the gate shows: requirements met, missing, unavailable, and cited evidence. */
+function goalReviewTally(review) {
+  const rows = review?.requirements || [];
+  const count = status => rows.filter(row => row.status === status).length;
+  // Restored records can disagree with their headline. Do not show "passed"
+  // beside an unresolved item, or an external result with no receipt.
+  const passed = ['complete', 'deliver'].includes(review?.decision) &&
+    rows.every(row => row.status === 'met' && (!['external_fact', 'external_effect'].includes(row.kind) || row.evidenceIds?.length));
+  return { total: rows.length, met: count('met'), missing: count('missing'), unavailable: count('unavailable'),
+    evidence: new Set(rows.flatMap(row => row.evidenceIds)).size, passed };
+}
+
+return { GOAL_REVIEW_LIMITS, normalizeGoalReview, goalReviewOf, goalReviewTally };
+})();
+
 modules["shared/agent/evidence.js"] = (() => {
+const { GOAL_REVIEW_LIMITS } = modules["shared/agent/goalReview.js"];
+const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
+
 // A delivery must retain the whole observation ledger, not only the last page.
 // Bodies go first to verified reads (ok + executed): those carry the facts the
 // answer may cite. Failed or unexecuted rows keep id, provenance and read state
@@ -1437,10 +1510,10 @@ function deliveryEvidence(observations = [], chars = 24000) {
 // The checker and the final receipt must agree on which observations can
 // support a requirement. A prerequisite read may accompany an effect receipt,
 // but it cannot stand in for one. A native finish needs the current goal
-// and the other device steps, checked together in goalEffectIds.
+// and the other device steps, checked together in goalEvidence.
 function supportsRequirement(row, kind) {
-  if (!row || typeof row.id !== 'string' || !row.id.trim() || row.type === 'handoff' ||
-      row.ok !== true || row.executed !== true || ['snippet','unread','unknown','metadata','blocked','unavailable'].includes(row.reading)) return false;
+  if (!['tool','source'].includes(row.type) || row.ok !== true || row.executed !== true) return false;
+  if ((row.type === 'source' || row.reading != null) && !['extracted','partial','provider'].includes(row.reading)) return false;
   if (row.binding?.targets?.length === 0) return false;
   if (kind !== 'external_effect') return true;
   return row.type === 'tool' && row.nativeAction !== 'finish' && row.effect === 'write';
@@ -1466,6 +1539,11 @@ function effectBinding(name, args, data = {}) {
     const excluded = new Set(paths(omitted).map(item => resourcePath(item?.path)));
     const targets = [...new Set(paths(applied).map(resourcePath).filter(path => path && !excluded.has(path)))];
     return {operation, targets};
+  }
+  if (Array.isArray(data.fileTargets)) {
+    const paths = values => [...new Set(values.map(resourcePath).filter(Boolean))];
+    return {operation,targets:paths(data.fileTargets),
+      ...(operation === 'move' ? {sources:paths(data.fileSources || [])} : {})};
   }
   if (operation === 'move') return { operation, source: resourcePath(args?.src), target: resourcePath(args?.dst) };
   return { operation, target: resourcePath(args?.path) };
@@ -1621,69 +1699,68 @@ function requestedFiles(text) {
 function targetsOf(binding) {
   return binding?.targets ?? (binding?.target ? [binding.target] : []);
 }
-
-// Preserve applied effects of a failed batch for prohibitions and state.
-// A failed call never becomes positive proof just because it changed a file.
-function appliedFiles(observations) {
-  return observations.filter(row => row.executed === true && row.binding &&
-    (row.ok === true || row.binding.targets?.length));
+function sourcesOf(binding) {
+  return binding?.sources ?? (binding?.source ? [binding.source] : []);
 }
 
 function covers(requests, receipts, executed, final = false) {
-  const expected = new Map();
+  const histories = new Map();
+  const expect = (path,step) => {
+    if (!histories.has(path)) histories.set(path,{steps:[],events:[]});
+    histories.get(path).steps.push(step);
+  };
   for (const {operation,paths,forbidden} of requests) {
     if (forbidden) {
       if (executed.some(({binding}) => binding.operation === operation &&
-        (targetsOf(binding).some(path => paths.includes(path)) || (operation === 'move' && paths.includes(binding.source))))) return false;
+        [...targetsOf(binding), ...sourcesOf(binding)].some(path => paths.includes(path)))) return false;
       continue;
     }
     if (operation === 'move') {
-      if (paths.length !== 2 || !paths[0] || !paths[1] || !receipts.some(({binding}) =>
-        binding?.operation === 'move' && paths[0] === binding.source && paths[1] === binding.target)) return false;
-      expected.set(paths[0],false);
-      expected.set(paths[1],true);
+      const [source,target] = paths;
+      if (paths.length !== 2 || !source || !target) return false;
+      const matches = ({binding}) => binding?.operation === 'move' &&
+        sourcesOf(binding).includes(source) && targetsOf(binding).includes(target);
+      if (!receipts.some(matches)) return false;
+      expect(source,matches);
+      expect(target,matches);
     } else {
       for (const path of paths) {
-        if (!path || !receipts.some(({binding}) => targetsOf(binding).includes(path) &&
-          (!operation || binding.operation === operation))) return false;
-        expected.set(path,operation !== 'delete');
+        const matches = ({binding}) => targetsOf(binding).includes(path) && (!operation || binding.operation === operation);
+        if (!path || !receipts.some(matches)) return false;
+        expect(path,matches);
       }
     }
   }
-  // Intermediate requirements can legitimately be superseded. Only the
-  // complete goal constrains the last observed state of each resource.
-  if (final && expected.size) {
-    const present = new Map();
-    for (const {binding} of executed) {
-      if (binding.operation === 'move') present.set(binding.source,false);
-      for (const path of targetsOf(binding)) present.set(path,binding.operation !== 'delete');
+  // A single requirement may describe an intermediate step. Only the whole
+  // goal constrains the order and final state of each resource. Walk those
+  // histories backwards so a replacement cannot inherit a previous proof.
+  if (final && histories.size) {
+    const cited = new Set(receipts);
+    for (const row of executed) {
+      for (const path of new Set([...targetsOf(row.binding), ...sourcesOf(row.binding)])) {
+        histories.get(path)?.events.push(row);
+      }
     }
-    for (const [path,wanted] of expected) if (present.get(path) !== wanted) return false;
+    for (const {steps,events} of histories.values()) {
+      for (const matches of steps.reverse()) {
+        let actual = events.pop();
+        // In-place edits preserve the identity of an earlier creation.
+        while (actual?.binding.operation === 'edit' && !matches(actual)) actual = events.pop();
+        if (!actual || !cited.has(actual) || !matches(actual)) return false;
+      }
+    }
   }
   return true;
 }
 
-// No verifier may have run (no tools available, early or limit delivery).
-// In that case only actual host observations can prove a file operation.
-function fileEffectsSatisfied(goal, observations = []) {
-  const explicit = requestedFiles(goal).filter(request => request.operation);
-  if (!explicit.length) return true;
-  const executed = observations.filter(row => supportsRequirement(row, 'external_effect'));
-  return covers(explicit, executed, appliedFiles(observations), true);
-}
-
-// Both the model's verdict and the host's final receipt must meet the
-// same coverage condition. Missing requirements can still request work.
-function effectsCovered(requirements, eligible, observations, completeGoal = '') {
-  const byId = new Map(observations.map(row => [row.id,row]));
-  // Check prohibitions against all executed effects, including effects
-  // omitted by the checker. Positive goals still require cited receipts.
-  const executed = appliedFiles(observations);
+function effectsCovered(requirements, effects, executed, files) {
+  // Check prohibitions against ALL executed effects, including applied
+  // portions of failures. Positive goals require cited successful receipts.
   const cited = new Set();
   const unbound = new Map();
   for (const row of requirements) {
     if (row.kind !== 'external_effect' || row.status !== 'met') continue;
-    const proofs = (row.evidenceIds || []).filter(id => eligible.has(id)).map(id => byId.get(id));
+    const proofs = row.evidenceIds.map(id => effects.get(id)).filter(Boolean);
     if (!proofs.length) return false;
     const requests = requestedFiles(row.text);
     if (!covers(requests,proofs,executed)) return false;
@@ -1696,13 +1773,79 @@ function effectsCovered(requirements, eligible, observations, completeGoal = '')
     }
     for (const proof of proofs) cited.add(proof);
   }
-  if (!completeGoal) return true;
-  // A checker may omit the second file from its requirement list.
-  const explicit = requestedFiles(completeGoal).filter(request => request.operation);
-  return covers(explicit,[...cited],executed,true);
+  return covers(files,[...cited],executed,true);
 }
 
-return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, supportsRequirement, effectBinding, fileEffectsSatisfied, effectsCovered };
+const MAX_REQUIREMENTS = GOAL_REVIEW_LIMITS.requirements;
+const externalRequirement = row => row.kind === 'external_fact' || row.kind === 'external_effect';
+const usableId = id => typeof id === 'string' && id.length <= GOAL_REVIEW_LIMITS.id && !!id.trim();
+const invalid = reason => ({supported:false,selfContained:false,reason,evidenceIds:[]});
+
+// Build from the full host history first. The reviewer's bounded view may
+// narrow the set it can cite but cannot hide a collision or undo a change.
+function observationLedger(goal, observations, visible, nativeProof) {
+  const limit = AGENT_LOOP_CONTRACT.guardLimits.completionObservations;
+  const rows = Array.isArray(observations) ? observations.slice(0,limit).filter(Boolean) : [];
+  // A Host may bound its history before crossing the bridge. A clipped
+  // excerpt (truncated) still has a receipt, an evicted event does not.
+  const truncated = !Array.isArray(observations) || observations.length > limit ||
+    rows.some(row => row.historyTruncated === true);
+  const byId = new Map(), attempted = new Set(), facts = new Set(), effects = new Map();
+  for (const row of rows) {
+    if (usableId(row.id)) byId.set(row.id,byId.has(row.id) ? null : row);
+  }
+  const native = nativeProof(rows);
+  for (const view of visible || rows) {
+    const row = byId.get(view.id);
+    if (!row || !String(view.text || view.output || '').trim()) continue;
+    attempted.add(row.id);
+    if (!supportsRequirement(row,'external_fact')) continue;
+    facts.add(row.id);
+    if (row === native || supportsRequirement(row,'external_effect')) effects.set(row.id,row);
+  }
+  const performed = rows.filter(row => row.ok === true && row.executed === true && row.binding?.targets?.length !== 0);
+  const actions = rows.filter(row => row.type === 'tool' && row.effect === 'write');
+  const applied = rows.filter(row => row.executed === true && row.binding &&
+    (row.ok === true || row.binding.targets?.length));
+  const files = requestedFiles(goal).filter(request => request.operation);
+  const filesSatisfied = () => !truncated && covers(files,[...effects.values()],applied,true);
+
+  // Interpret a model report and a serialized task with the same rules.
+  // Invalid verdicts are distinct from valid reports of unfinished work.
+  function assess(task) {
+    if (truncated || task.goalTruncated || task.candidateTruncated) return invalid('GOAL_CHECK_TRUNCATED');
+    if (task.deliveryCheck != null && task.deliveryCheck !== 'checked') return invalid('GOAL_CHECK_UNAVAILABLE');
+    const delivery = task.decision === 'deliver';
+    const complete = task.decision === 'complete';
+    const items = delivery && task.requirements === undefined ? [] : task.requirements;
+    if (!Array.isArray(items) || (!delivery && !items.length) || items.length > MAX_REQUIREMENTS ||
+      items.some(row => !row || !['response','context','constraint','external_fact','external_effect'].includes(row.kind)))
+      return invalid('GOAL_CHECK_INVALID');
+    const requirements = [];
+    for (const row of items) {
+      const ids = row.evidenceIds === undefined ? [] : row.evidenceIds;
+      const eligible = row.status === 'met' ? facts : attempted;
+      if (typeof row.text !== 'string' || !row.text.trim() || row.text.length > 1200 ||
+          !['met','missing','unavailable'].includes(row.status) || !Array.isArray(ids) ||
+          ids.length > GOAL_REVIEW_LIMITS.evidence || ids.some(id => !usableId(id) || !eligible.has(id))) return invalid('GOAL_EVIDENCE_INVALID');
+      requirements.push({text:row.text.trim(),kind:row.kind,status:row.status,evidenceIds:[...new Set(ids)]});
+    }
+    if (!effectsCovered(requirements,effects,applied,complete || delivery ? files : [])) return invalid('GOAL_EVIDENCE_INVALID');
+    const evidenceIds = [...new Set(requirements.flatMap(row => row.evidenceIds))];
+    const selfContained = (delivery || complete && task.reasonType === 'self_contained') &&
+      !rows.length && !task.evidenceRequired && requirements.every(row =>
+        !externalRequirement(row) && row.status === 'met' && !row.evidenceIds.length);
+    const requiresProof = !['answer','feedback','clarification'].includes(task.turnKind) ||
+      task.turnKind === 'answer' && (actions.length > 0 || task.research && task.evidenceRequired);
+    const supported = complete && !selfContained &&
+      requirements.every(row => row.status === 'met' && (!externalRequirement(row) || row.evidenceIds.length)) &&
+      (!requiresProof || requirements.some(externalRequirement));
+    return {requirements,evidenceIds,supported,selfContained};
+  }
+  return {rows,performed,facts,truncated,assess,filesSatisfied,actions,requiresFiles:files.some(request => !request.forbidden)};
+}
+
+return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, effectBinding, MAX_REQUIREMENTS, externalRequirement, observationLedger };
 })();
 
 modules["shared/agent/media/playback.js"] = (() => {
@@ -2698,75 +2841,6 @@ function planRequest(request = {}) {
 }
 
 return { actionEvidence, resolvedRequestGoal, planRequest };
-})();
-
-modules["shared/agent/goalReview.js"] = (() => {
-// The delivery check as the task space shows it (review 2026-11-07): what the
-// checker decided, each requirement it checked, and the evidence ids it cited.
-// A task without a contract (a single fact, a calculation, an action) has no
-// evaluation ledger, so this is the only structured record of how its answer
-// was approved. Bounded, display-only and never sent to a model.
-//
-// Kept free of imports so the phone scene bundle can carry it.
-
-// Requirements and evidence ids keep the checker's own bounds (goal.js GOAL_LIMITS.requirements
-// and ids(): 16 ids of up to 256 characters), so a cited id always still matches its call.
-const GOAL_REVIEW_LIMITS = Object.freeze({ requirements: 12, text: 160, evidence: 16, id: 256, explanation: 240 });
-const GOAL_REVIEW_DECISIONS = Object.freeze(['complete', 'deliver', 'continue', 'needs_user', 'partial']);
-const GOAL_REQUIREMENT_KINDS = Object.freeze(['response', 'context', 'constraint', 'external_fact', 'external_effect']);
-const GOAL_REQUIREMENT_STATES = Object.freeze(['met', 'missing', 'unavailable']);
-
-const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-const clip = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
-const whole = (value, max) => Number.isInteger(value) && value >= 0 ? Math.min(value, max) : 0;
-
-/** Re-checks a review read from a record; anything malformed becomes null, never an error. */
-function normalizeGoalReview(raw) {
-  try { return normalized(raw); } catch { return null; }
-}
-function normalized(raw) {
-  const review = object(raw);
-  if (!review || review.v !== 1 || !GOAL_REVIEW_DECISIONS.includes(review.decision)) return null;
-  const L = GOAL_REVIEW_LIMITS, rows = Array.isArray(review.requirements) ? review.requirements : [];
-  const requirements = rows.slice(0, L.requirements).map(object).filter(Boolean).map(row => ({
-    text: clip(row.text, L.text),
-    kind: GOAL_REQUIREMENT_KINDS.includes(row.kind) ? row.kind : 'external_fact',
-    status: GOAL_REQUIREMENT_STATES.includes(row.status) ? row.status : 'missing',
-    evidenceIds: (Array.isArray(row.evidenceIds) ? row.evidenceIds : []).filter(id => typeof id === 'string' && id.trim()).slice(0, L.evidence).map(id => id.trim().slice(0, L.id)),
-  })).filter(row => row.text);
-  return {
-    v: 1,
-    decision: review.decision,
-    reason: typeof review.reason === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(review.reason) ? review.reason : '',
-    corrections: whole(review.corrections, 99),
-    correctionLimit: whole(review.correctionLimit, 99),
-    explanation: clip(review.explanation, L.explanation),
-    requirements,
-    omitted: whole(review.omitted, 999) + Math.max(0, rows.length - L.requirements),
-  };
-}
-
-/** The view of a reviewed goal state (shared/agent/goal.js reviewGoal); read-only. */
-function goalReviewOf(state, correctionLimit = 0) {
-  const goal = object(state);
-  if (!goal) return null;
-  return normalizeGoalReview({ v: 1, decision: goal.decision, reason: goal.reason, corrections: goal.corrections, correctionLimit,
-    explanation: goal.explanation, requirements: goal.requirements });
-}
-
-/** Counts the gate shows: requirements met, missing, unavailable, and cited evidence. */
-function goalReviewTally(review) {
-  const rows = review?.requirements || [];
-  const count = status => rows.filter(row => row.status === status).length;
-  // Restored records can disagree with their headline. Do not show "passed"
-  // beside an unresolved item, or an external result with no receipt.
-  const passed = ['complete', 'deliver'].includes(review?.decision) &&
-    rows.every(row => row.status === 'met' && (!['external_fact', 'external_effect'].includes(row.kind) || row.evidenceIds?.length));
-  return { total: rows.length, met: count('met'), missing: count('missing'), unavailable: count('unavailable'),
-    evidence: new Set(rows.flatMap(row => row.evidenceIds)).size, passed };
-}
-
-return { GOAL_REVIEW_LIMITS, normalizeGoalReview, goalReviewOf, goalReviewTally };
 })();
 
 modules["shared/agent/runtimeMessages.js"] = (() => {
@@ -3850,22 +3924,21 @@ return { RUNTIME_MESSAGES, stopReasonText, runtimeMessage, executionMessage, run
 modules["shared/agent/goal.js"] = (() => {
 const { visitEvidenceTokens } = modules["shared/agent/locale.js"];
 const { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } = modules["shared/agent/taskEvaluation.js"];
-const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered, fileEffectsSatisfied } = modules["shared/agent/evidence.js"];
+const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRequirement, MAX_REQUIREMENTS } = modules["shared/agent/evidence.js"];
 const { classifyRisk, isStandaloneGreeting } = modules["shared/agent/retrieval/intentRouter.js"];
 const { playbackGoalReceipt } = modules["shared/agent/media/playback.js"];
 const { getRequestNetworkPolicy, isTranslationRequest, requestUrls } = modules["shared/agent/retrieval/requestPolicy.js"];
 const { publicLookupRequest } = modules["shared/agent/retrieval/publicLookupIntent.js"];
 const { resolvedRequestGoal, planRequest } = modules["shared/agent/search.js"];
-const { goalReviewOf } = modules["shared/agent/goalReview.js"];
+const { goalReviewOf, GOAL_REVIEW_LIMITS } = modules["shared/agent/goalReview.js"];
 const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 const { resolveReplyLocale } = modules["shared/agent/locale.js"];
 const { runtimeMessage } = modules["shared/agent/runtimeMessages.js"];
 
 // Shared by all Hosts. A review is a normal, metered model round with NO tools;
 // it can propose progress but cannot manufacture observations or permissions.
-const GOAL_LIMITS = Object.freeze({ corrections: 2, requirements: 12, observations: 32, evidenceChars: 16000, goalChars: 12000, answerChars: 24000 });
+const GOAL_LIMITS = Object.freeze({ corrections: 2, requirements: MAX_REQUIREMENTS, observations: GOAL_REVIEW_LIMITS.evidence, evidenceChars: 16000, goalChars: 12000, answerChars: 24000 });
 const text = (value, max = 1200) => typeof value === 'string' ? value.slice(0, max) : '';
-const ids = value => Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string').map(id => id.slice(0, 256)))].slice(0, 16) : [];
 
 // Detached goals may come from a compacted excerpt, so keep the portable
 // limits unless the original user message is present. Then allow the host's
@@ -3912,7 +3985,7 @@ function amendGoal(state, amendment) {
 const ledgerView = evaluation => { if (!evaluation) return evaluation; const { availableEvidence, ...view } = evaluation; return view; };
 function goalSnapshot(state) {
   if (!state) return undefined;
-  const { candidate, phase, feedback, availableTools, research, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, ...snapshot } = state;
+  const { candidate, phase, feedback, availableTools, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, ...snapshot } = state;
   return snapshot.evaluation ? { ...snapshot, evaluation: ledgerView(snapshot.evaluation) } : snapshot;
 }
 
@@ -3956,14 +4029,12 @@ function shownGoalReceipt(goal, observations = []) {
 // A reviewer cannot upgrade a bare finish flag to a write. Reuse the
 // host proof predicates against this goal and the latest device state.
 // Earlier non-device work still goes through the ordinary goal review.
-function goalEffectIds(goal, observations) {
-  const ids = new Set(observations.filter(row => supportsRequirement(row, 'external_effect')).map(row => row.id));
-  const device = observations.filter(row => row?.type === 'tool' && ['phone_action', 'phone_workflow'].includes(row.name));
-  if (goal && device.at(-1)?.nativeAction === 'finish') {
-    const proof = shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device);
-    if (proof) ids.add(device.at(-1).id);
-  }
-  return ids;
+function goalEvidence(goal, observations, visible) {
+  return observationLedger(goal, observations, visible, rows => {
+    const device = rows.filter(row => row.type === 'tool' && ['phone_action', 'phone_workflow'].includes(row.name));
+    if (goal && device.at(-1)?.nativeAction === 'finish' &&
+        (shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device))) return device.at(-1);
+  });
 }
 
 // Intent alone includes "translate a file and save it". Only a quoted
@@ -4008,6 +4079,7 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
   const policy = getRequestNetworkPolicy(goalText(state));
+  const ledger = goalEvidence(goalText(state), observations);
   const used = observations.some(row => row.type === 'tool' || row.executed === true);
   // Keep the established evidence path, but do not treat a task with zero
   // calls as delivered. Ambiguous tasks use this same semantic check; no
@@ -4018,24 +4090,27 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
   const actionHint = hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
-  const evidenceRequired = used || !fileEffectsSatisfied(goalText(state)) ||
+  const evidenceRequired = used || ledger.requiresFiles ||
     (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&
     !isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages });
   const outstandingReview = !!(state.sentBack || state.corrections || state.evaluation?.contract || state.decision === 'continue');
-  if (!outstandingReview && !evidenceRequired && !taskCandidate) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
-  if (next.goalTruncated || next.candidateTruncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
+  if (next.goalTruncated || next.candidateTruncated || ledger.truncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
+  if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
   if (!outstandingReview && !evidenceRequired && !observations.length && !research && !explicitEvidence && !claim && hint.route === 'none' &&
       state.revision === 1 && !state.evaluation && !state.sentBack && !state.corrections &&
       hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && inlineTranslation(state.original, reply)) {
     return { ...next, phase: 'finished', decision: 'deliver', reason: 'SELF_CONTAINED_ANSWER' };
   }
+  const supported = requirement => requirement && ledger.assess({
+    decision: 'complete', turnKind: 'task', requirements: [requirement],
+  }).supported;
   const terminal = playbackGoalReceipt(goalText(state), observations);
-  if (terminal) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], nativeProof: 'media.playing', explanation: 'Native playback state supports the complete requested media goal.' };
+  if (supported(terminal)) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], nativeProof: 'media.playing', explanation: 'Native playback state supports the complete requested media goal.' };
   const shown = state.sentBack || next.uncertainClaim ? null : shownGoalReceipt(goalText(state), observations);
-  if (shown) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [shown], nativeProof: 'screen.shows', explanation: 'The phone showed the stated result when the host checked the screen; no check request was made.' };
+  if (supported(shown)) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [shown], nativeProof: 'screen.shows', explanation: 'The phone showed the stated result when the host checked the screen; no check request was made.' };
   const checking = { ...next, phase: 'checking', availableTools: [...new Set(tools.filter(name => typeof name === 'string'))].slice(0, 256), research: !!research, evidenceRequired };
   // The verdict is applied again in full: it counts against the correction allowance and ends the turn at
   // its limit, exactly as a second check with the same answer would.
@@ -4205,28 +4280,15 @@ function reviewGoal(state, raw, observations = []) {
   const finish = (decision, reason, requirements = state.requirements, explanation = '') => ({ ...current, phase: 'finished', decision, reason, requirements, explanation: text(explanation), ...(claimReview ? { claimReview } : {}), ...(supportedPassages.length ? { supportedPassages } : {}) });
   let report;
   try { report = parseVerdict(raw); } catch { return finish('partial', 'GOAL_CHECK_UNAVAILABLE'); }
-  if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision) || !Array.isArray(report.requirements) || !report.requirements.length || report.requirements.length > GOAL_LIMITS.requirements || report.requirements.some(row => !row || typeof row !== 'object' || Array.isArray(row))) return finish('partial', 'GOAL_CHECK_INVALID');
+  if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
-  const validEvidence = new Set(visibleEvidence.filter(row => row.text.trim() && supportsRequirement(row, 'external_fact')).map(row => row.id));
-  const effectEvidence = goalEffectIds(goalText(state), observations);
-  const attemptedEvidence = new Set(visibleEvidence.filter(row => row.text.trim()).map(row => row.id));
-  if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, validEvidence);
+  const ledger = goalEvidence(goalText(state), observations, visibleEvidence);
+  if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, ledger.facts);
   const turnKind = ['answer', 'feedback', 'clarification'].includes(report.turnKind) ? report.turnKind : 'task';
-  const selfContained = !state.evidenceRequired && report.reasonType === 'self_contained' && !observations.length;
-  const requirements = report.requirements.map(row => ({
-    text: text(row.text).trim(), status: row.status, evidenceIds: ids(row.evidenceIds),
-    kind: row.kind,
-  }));
-  // Unknown requirement types cannot safely be interpreted as reads.
-  if (requirements.some(row => !['response', 'context', 'constraint', 'external_fact', 'external_effect'].includes(row.kind))) {
-    return finish('partial', 'GOAL_CHECK_INVALID');
-  }
-  const external = row => ['external_fact', 'external_effect'].includes(row.kind);
-  if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
-      row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
-      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' ? goalText(state) : '')) {
-    return finish('partial', 'GOAL_EVIDENCE_INVALID');
-  }
+  const assessment = ledger.assess({ decision: report.decision, reasonType: report.reasonType, requirements: report.requirements,
+    turnKind, research: state.research, evidenceRequired: state.evidenceRequired });
+  if (assessment.reason) return finish('partial', assessment.reason);
+  const { requirements } = assessment;
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);
   let decision = report.decision;
   // A user revision can supersede a discovery task entirely (e.g. switch
@@ -4234,7 +4296,7 @@ function reviewGoal(state, raw, observations = []) {
   // relevant contract cannot be waived by a checker flag.
   const retireLedger = state.evaluation?.stale && state.evaluation.contract?.revision < state.revision &&
     report.evaluationValid === true && report.needsEvaluation === false && decision === 'complete' &&
-    turnKind !== 'task' && report.reasonType === 'self_contained' && requirements.every(row => row.status === 'met' && !external(row));
+    turnKind !== 'task' && report.reasonType === 'self_contained' && requirements.every(row => row.status === 'met' && !externalRequirement(row));
   if (retireLedger) delete current.evaluation;
   const evaluation = taskEvaluationSummary(current.evaluation);
   const ledgerRequired = !!evaluation || evaluationOffered(state);
@@ -4250,7 +4312,7 @@ function reviewGoal(state, raw, observations = []) {
   const lookupGap = report.reasonType === 'lookup_missing';
   const prerequisiteOnly = state.research && (decision === 'complete' || decision === 'partial') &&
     (!report.reasonType || report.reasonType === 'fulfilled') &&
-    requirements.some(row => external(row) && row.status === 'met' && row.evidenceIds.length) &&
+    requirements.some(row => externalRequirement(row) && row.status === 'met' && row.evidenceIds.length) &&
     missing.some(row => row.kind === 'external_fact' && !row.evidenceIds.length);
   if (prerequisiteOnly || lookupGap && (decision === 'needs_user' || missing.length || requirements.every(row => row.status === 'met'))) {
     decision = 'continue';
@@ -4264,9 +4326,8 @@ function reviewGoal(state, raw, observations = []) {
     // lacks support. Keep the met requirements, but make the outstanding claim
     // visible in the receipt and pass through the same safe final-text boundary.
     if (claimReview?.verdict === 'UNVERIFIED') return stopGoal(finish('partial', 'GOAL_CLAIM_UNVERIFIED', requirements, report.reason), 'GOAL_CLAIM_UNVERIFIED');
-    if (selfContained && requirements.every(row => !external(row) && row.status === 'met' && !row.evidenceIds.length)) return finish('deliver', 'SELF_CONTAINED_ANSWER', requirements, report.reason);
-    const requiresProof = turnKind === 'task' || turnKind === 'answer' && state.research && state.evidenceRequired;
-    if (requirements.some(row => row.status !== 'met' || external(row) && !row.evidenceIds.length) || requiresProof && !requirements.some(row => external(row) && row.evidenceIds.length)) return finish('partial', 'GOAL_COVERAGE_MISSING', requirements, report.reason);
+    if (assessment.selfContained) return finish('deliver', 'SELF_CONTAINED_ANSWER', requirements, report.reason);
+    if (!assessment.supported) return finish('partial', 'GOAL_COVERAGE_MISSING', requirements, report.reason);
     return { ...finish('complete', 'GOAL_DELIVERY_SUPPORTED', requirements, report.reason), turnKind };
   }
   if (decision === 'needs_user') {
@@ -4359,7 +4420,7 @@ function goalOperation({ action, state, goal, messages, id, amendment, candidate
   throw new Error('Unknown goal operation');
 }
 
-return { GOAL_LIMITS, remainingAmendmentChars, startGoal, goalText, amendGoal, goalSnapshot, shownGoalReceipt, goalEffectIds, goalCandidate, GOAL_REVIEW_INSTRUCTIONS, candidateAnchors, evidenceExcerpt, goalReviewRequest, reviewGoal, CHECK_WITHOUT_VERDICT, stopGoal, goalReply, goalOperation };
+return { GOAL_LIMITS, remainingAmendmentChars, startGoal, goalText, amendGoal, goalSnapshot, shownGoalReceipt, goalEvidence, goalCandidate, GOAL_REVIEW_INSTRUCTIONS, candidateAnchors, evidenceExcerpt, goalReviewRequest, reviewGoal, CHECK_WITHOUT_VERDICT, stopGoal, goalReply, goalOperation };
 })();
 
 modules["shared/agent/limitDelivery.js"] = (() => {
@@ -5332,14 +5393,13 @@ return { budgetOperation };
 
 modules["shared/agent/completion.js"] = (() => {
 const { taskProgressResult, taskProgressPresentation } = modules["shared/agent/taskEvaluation.js"];
-const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 const { resolveReplyLocale } = modules["shared/agent/locale.js"];
 const { runtimeMessage } = modules["shared/agent/runtimeMessages.js"];
 const { planRequest } = modules["shared/agent/search.js"];
 const { toolEffect } = modules["shared/agent/toolEffects.js"];
-const { startGoal, goalSnapshot, goalEffectIds, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
+const { startGoal, goalSnapshot, goalText, goalEvidence, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
 const { PAGE_WINDOW_CHARS } = modules["shared/agent/pageWindow.js"];
-const { supportsRequirement, effectBinding, effectsCovered, fileEffectsSatisfied } = modules["shared/agent/evidence.js"];
+const { effectBinding } = modules["shared/agent/evidence.js"];
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -5364,26 +5424,6 @@ function relevant(source, goal) {
   return keys.length > 0 && matched.length / keys.length >= 0.5;
 }
 
-// One receipt policy for normal and budget-limited reviews. A checked
-// explanation can be complete without a tool. A single successful step
-// cannot outweigh a remaining gap or a missing external receipt.
-function checkedRequirements(task, rows, goal) {
-  const requirements = task?.requirements || [];
-  const evidenceIds = [...new Set(requirements.flatMap(row => row.evidenceIds || []))];
-  if (task?.decision !== 'complete' || !requirements.length) return { supported: false, evidenceIds };
-  const byId = new Map(rows.map(row => [row.id, row]));
-  const effects = goalEffectIds(goal, rows);
-  const external = row => !['response', 'context', 'constraint'].includes(row.kind);
-  const conversational = ['answer', 'feedback', 'clarification'].includes(task.turnKind);
-  const supported = (conversational || requirements.some(external)) && requirements.every(row => {
-    if (row.status !== 'met') return false;
-    const ids = row.evidenceIds || [];
-    if (!external(row)) return ids.every(id => byId.has(id));
-    return ids.length > 0 && ids.every(id => supportsRequirement(byId.get(id), 'external_fact'));
-  }) && effectsCovered(requirements, effects, rows, goal);
-  return { supported, evidenceIds };
-}
-
 function completionReceipt({ goal = '', kind = 'answer', reply = '', citations = [], observations = [], terminalReason = '', verifiedActions = [], task } = {}) {
   // The checked speech act outranks a lexical route hint in persisted records.
   if (['answer', 'feedback', 'clarification'].includes(task?.turnKind)) kind = 'answer';
@@ -5391,34 +5431,37 @@ function completionReceipt({ goal = '', kind = 'answer', reply = '', citations =
   // contains a device or file verb ("操作系统是什么？", "How do I open a file in Python?") was planned
   // as a phone or file action, and its checked answer was recorded and shown as blocked (2026-11-10).
   if (task?.decision === 'deliver' && task.reason === 'SELF_CONTAINED_ANSWER') kind = 'answer';
-  const rows = Array.isArray(observations) ? observations.slice(0, AGENT_LOOP_CONTRACT.guardLimits.completionObservations) : [];
-  const performed = rows.filter(row => row?.ok === true && row.executed === true);
+  // Mobile Hosts may still supply the first message alongside the amended
+  // goal snapshot. Do not drop later instructions when rechecking a receipt.
+  if (task?.original && (!goal || goal === task.original)) goal = goalText(task);
+  const ledger = goalEvidence(goal, observations);
+  const { rows, performed } = ledger;
+  const { supported, selfContained, evidenceIds, reason } = ledger.assess(task || {});
+  const unchecked = reason === 'GOAL_CHECK_TRUNCATED' || reason === 'GOAL_CHECK_UNAVAILABLE';
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
-    const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
-    const selfContained = task?.decision === 'deliver' && !performed.length && fileEffectsSatisfied(goal, rows);
-    return { ...base, outcome: task?.deliveryCheck === 'unverified' ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
-      goalState: supported && task.deliveryCheck !== 'unverified' ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
+    return { ...base, outcome: unchecked ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
+      goalState: supported ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
   }
   if (terminalReason === 'CANCELLED') return { ...base, outcome: 'cancelled', reason: terminalReason };
   if (/BUDGET|DEADLINE|ROUND_LIMIT|TOKEN_LIMIT/u.test(terminalReason)) return { ...base, outcome: 'budget_exhausted', reason: terminalReason };
   if (terminalReason) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: terminalReason };
   if (!String(reply).trim()) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'NO_FINAL_ANSWER' };
-  if (task?.decision && task.decision !== 'deliver') {
-    const { supported, evidenceIds } = checkedRequirements(task, rows, goal);
+  if (unchecked) return { ...base, outcome: 'unverified', reason };
+  if (task?.decision && !selfContained) {
     // The answer was delivered and its check gave no verdict (the request failed, the verdict could not be
     // read, the content was too long to check). That is "unverified", the outcome a limit delivery already
     // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
-    const unchecked = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
-    return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : unchecked ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.decision === 'complete' ? 'GOAL_COVERAGE_MISSING' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
+    const noVerdict = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
+    return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : noVerdict ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.decision === 'complete' ? 'GOAL_COVERAGE_MISSING' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
   }
-  if (!fileEffectsSatisfied(goal, rows)) {
+  if (!ledger.filesSatisfied() || kind === 'answer' && ledger.actions.length) {
     return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'GOAL_TERMINAL_EVIDENCE_MISSING' };
   }
   if (task?.decision === 'deliver' && kind === 'research' && !performed.length) return { ...base, outcome: 'completed', goalState: 'unverified', reason: 'ANSWERED_WITHOUT_SOURCES' };
   if (kind === 'answer') return { ...base, outcome: 'completed', goalState: 'not_applicable', reason: 'ANSWER_DELIVERED' };
   const needsResearch = kind === 'research' || kind === 'research-action';
-  const needsAction = kind === 'action' || kind === 'research-action';
+  const needsAction = kind === 'action' || kind === 'research-action' || ledger.actions.some(row => row.executed !== false);
   if (!needsResearch && !needsAction) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'COMPLETION_CONTRACT_UNKNOWN' };
   let sources = [];
   if (needsResearch) {
@@ -5449,7 +5492,7 @@ function completionReceipt({ goal = '', kind = 'answer', reply = '', citations =
     const asksForPages = /https?:\/\/[^\s<>"]/iu.test(String(goal));
     const listed = (Array.isArray(citations) ? citations : []).map(row => url(typeof row === 'string' ? row : row?.url || row?.sourceUrl || row?.src)).filter(Boolean).flatMap(spellings);
     const cited = row => written(reply, row.url) || spellings(row.url).some(form => listed.includes(form));
-    sources = rows.filter(row => row?.ok === true && row.executed === true && row.type === 'source' && typeof row.id === 'string' && row.id.length > 0 && url(row.url) &&
+    sources = rows.filter(row => ledger.facts.has(row.id) && row.type === 'source' && url(row.url) &&
       ['extracted', 'partial'].includes(row.reading) && String(row.text || '').trim().length >= 40).filter(row => {
       const requested = asksForPages && written(goal, row.url);
       return (!asksForPages || requested) && (requested || relevant(row, goal) || cited(row));
@@ -6890,6 +6933,141 @@ function historyPage({ message, fromChar = 0, baseOffset = 0, maxTokens = 8000 }
 return { contextCost, contextPlan, contextWirePlan, historyPage };
 })();
 
+modules["shared/agent/turnLifecycle.js"] = (() => {
+// Shared turn contract. The durable run, the delivered answer, and the
+// transport acknowledgement are independent facts. Only a saved reply can
+// be replayed, and only an original successful delivery can continue on its
+// own. A caller supplies observed facts, never a proposed next status.
+const terminalEvents = Object.freeze({
+  commit: 'completed', cancel: 'cancelled', fail: 'failed', restart: 'interrupted',
+});
+
+function outcome(value) {
+  if (value === 'unverified') return 'partial';
+  return ['completed','cancelled','interrupted','needs_user','partial'].includes(value) ? value : 'failed';
+}
+
+// Normalize a saved reply or a terminal transport frame. An explicit
+// failure at either boundary wins over a successful summary at the other.
+function turnDelivery(payload = {}) {
+  const metadata = payload.assistantMessage?.metadata;
+  const recorded = metadata?.completion?.outcome;
+  const value = recorded && recorded !== 'completed' ? recorded : payload.outcome ?? recorded;
+  // Legacy frames can omit the flag, an explicit non-boolean is invalid.
+  const saved = payload.messageSaved === undefined || payload.messageSaved === true;
+  const status = metadata?.executionError || !saved ? 'failed' : outcome(value);
+  return {
+    outcome: status,
+    delivered: status === 'completed',
+    phase: status === 'completed' ? 'complete' : status === 'cancelled' ? 'stopped' : 'error',
+  };
+}
+
+// Only the server knows whether the original request fingerprint matches.
+// Never admit a second dispatch for an existing ID, including an unknown
+// status loaded from an older archive or a completed but missing reply.
+function admission({ exists, matches, status, replayOnly }) {
+  if (exists === false) return replayOnly === true ? 'interrupted' : 'start';
+  if (exists !== true || matches !== true) return 'conflict';
+  if (status === 'running') return 'busy';
+  return status === 'completed' ? 'replay' : 'interrupted';
+}
+
+function continuation({ delivered, saved, replayed, current, requiresReview, pending }) {
+  if (delivered !== true || saved !== true || replayed !== false ||
+      current !== true || requiresReview !== false) return 'hold';
+  return pending === true ? 'wait' : pending === false ? 'continue' : 'hold';
+}
+
+function retry({ interrupted, exact, checkpoint, paid, sameContent, explicitRestart }) {
+  // A verified checkpoint continues a cursor. An exact replay only asks
+  // for the original request ID. Neither authorizes a fresh billed attempt.
+  if (explicitRestart === true) return 'new';
+  if (checkpoint === true) return 'resume';
+  if (exact === true) return 'replay';
+  if (interrupted === false) return 'new';
+  if (interrupted === true && paid === false && sameContent === false) return 'new';
+  return 'confirm';
+}
+
+function turnLifecycle(input = {}) {
+  switch (input.action) {
+    case 'admit': return {decision: admission(input)};
+    case 'transition': {
+      const { status, event } = input;
+      // First terminal event wins. Restart recovery, cancellation and
+      // late model results use this same transition inside the state lock.
+      if (status !== 'running' || !Object.hasOwn(terminalEvents, event)) return {decision:'ignore',status};
+      return {decision:'finish', status:terminalEvents[event]};
+    }
+    case 'delivery': return turnDelivery(input);
+    case 'continuation': return {decision: continuation(input)};
+    case 'retry': return {decision: retry(input)};
+    case 'failure': {
+      if (input.discarded === true) return {decision:'discard'};
+      if (input.saved === true) return {decision:'settle'};
+      // Stop drops an ordinary draft. Retain paid attempts separately
+      // so stopping an HTTP wait never grants permission to charge again.
+      if (input.cancelled === true && !input.paid) return {decision:'discard'};
+      const uncertain = input.interrupted === true || input.paid === true ||
+        ['REQUEST_IN_PROGRESS','REQUEST_INTERRUPTED','STREAM_INTERRUPTED','REPLY_UNAVAILABLE'].includes(input.code);
+      return {decision:input.cancelled === true ? 'park' : 'recover', interrupted:uncertain};
+    }
+    default: return {decision:'hold'};
+  }
+}
+
+return { turnDelivery, turnLifecycle };
+})();
+
+modules["shared/agent/turnAccess.js"] = (() => {
+const { getRequestNetworkPolicy, requestAllowsTool } = modules["shared/agent/retrieval/requestPolicy.js"];
+const { resolvedRequestGoal } = modules["shared/agent/search.js"];
+
+// This is the entire set of restrictions a turn can inherit. Positive
+// capabilities, prompt text and credentials never enter this projection.
+const TURN_LIMITS = Object.freeze([
+  'toolsForbidden', 'localToolsForbidden', 'fetchForbidden', 'searchForbidden',
+  'publicSocialOnly', 'appSearchForbidden', 'contextOnly', 'localSearch', 'imageAnalysisOnly',
+]);
+
+function narrowTurnPolicy(base = {}, ...sources) {
+  const result = {...base};
+  for (const source of sources) {
+    for (const key of TURN_LIMITS) if (source?.[key] === true) result[key] = true;
+  }
+  // Normalize partial restrictions, including restored/legacy snapshots.
+  if (result.toolsForbidden || result.contextOnly) result.fetchForbidden = true;
+  if (result.fetchForbidden) result.searchForbidden = true;
+  return Object.freeze(result);
+}
+
+function hasNewLimits(previous, next) {
+  return TURN_LIMITS.some(key => next?.[key] === true && !previous?.[key]);
+}
+
+function initialTurnPolicy(text = '', messages = []) {
+  const goal = resolvedRequestGoal(text, messages);
+  const resolved = getRequestNetworkPolicy(goal);
+  return narrowTurnPolicy(resolved, goal === text ? undefined : getRequestNetworkPolicy(text));
+}
+
+// Portable bridge. Persist only restriction bits. An unavailable or malformed
+// saved policy cannot restore permissions. Filtering tools is always a subset
+// of the host's own catalog, never a way of introducing a new tool.
+function turnAccess({ policy, text, messages, texts = [], tools = [], denied = false } = {}) {
+  const invalid = policy !== undefined && (!policy || typeof policy !== 'object' || Array.isArray(policy) ||
+    Object.keys(policy).some(key => !TURN_LIMITS.includes(key) || typeof policy[key] !== 'boolean'));
+  const initial = text === undefined ? undefined : initialTurnPolicy(text, messages);
+  const limits = narrowTurnPolicy({}, invalid || denied ? {toolsForbidden:true} : policy, initial,
+    ...texts.map(value => getRequestNetworkPolicy(value)));
+  return {policy:limits, restricted:Object.keys(limits).length > 0,
+    allowed:tools.filter(name => typeof name === 'string' && name && requestAllowsTool(name, limits))};
+}
+
+return { TURN_LIMITS, narrowTurnPolicy, hasNewLimits, initialTurnPolicy, turnAccess };
+})();
+
 modules["shared/agent/index.js"] = (() => {
 const { usageBudget } = modules["shared/agent/usageBudget.js"];
 const { taskEvaluationOperation } = modules["shared/agent/taskEvaluation.js"];
@@ -6926,6 +7104,8 @@ const { organizerCommand, ORGANIZER_TOOLS } = modules["shared/agent/organizer.js
 const { workflowCatalog, prepareWorkflowCall } = modules["shared/agent/workflows.js"];
 const { traceOperation, tracedStart, tracedAdvance } = modules["shared/agent/trace.js"];
 const { contextCost, contextPlan, contextWirePlan, historyPage } = modules["shared/agent/context.js"];
+const { turnLifecycle } = modules["shared/agent/turnLifecycle.js"];
+const { turnAccess } = modules["shared/agent/turnAccess.js"];
 
 function evaluate(input) {
   try {
@@ -6933,6 +7113,8 @@ function evaluate(input) {
     let value;
     switch (input.op) {
       case 'taskReplay': value = runTaskReplay(input.dataset); break;
+      case 'turnLifecycle': value = turnLifecycle(input); break;
+      case 'turnAccess': value = turnAccess(input); break;
       case 'requestPolicy': value = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages)); break;
       case 'requestToolAllowed': value = requestAllowsTool(input.tool, getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages))); break;
       case 'lookupIntent': value = publicLookupRequest(resolvedRequestGoal(input.text, input.messages), input.messages); break;

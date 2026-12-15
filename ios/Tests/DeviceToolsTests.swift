@@ -5,6 +5,7 @@ import Foundation
 // valid and (for writes) approved. Counters prove the source was not called.
 final class FakeSource: DeviceDataSource {
     var reads = 0, writes = 0
+    var prompt: (@MainActor () -> Void)?
     var stored = [DeviceReminder(id: "r1", title: "交房租", due: nil, completed: false, list: "提醒", notes: "")]
     func events(from start: Date, to end: Date) async throws -> [DeviceEvent] {
         reads += 1
@@ -12,6 +13,10 @@ final class FakeSource: DeviceDataSource {
                 DeviceEvent(id: "e2", title: "周会", start: start, end: start.addingTimeInterval(1800), allDay: false, location: "", calendar: "工作", notes: "")]
     }
     func createEvent(title: String, start: Date, end: Date, location: String, notes: String) async throws -> DeviceEvent {
+        if let prompt {
+            await prompt()
+            try await DeviceToolRunner.checkAccess()
+        }
         writes += 1
         return DeviceEvent(id: "new", title: title, start: start, end: end, allDay: false, location: location, calendar: "家庭", notes: notes)
     }
@@ -134,6 +139,21 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         var enabled = true
         out = await DeviceToolRunner.run(create, policy: all, source: source, approve: { _ in enabled = false; return true }, isAllowed: { enabled })
         assert(json(out)["code"] as? String == "CAPABILITY_DENIED" && source.writes == 0)
+        // An affirmative tap cannot override a turn restriction received during the prompt.
+        let queue = PhoneSupplements()
+        let liveGate = PhoneDispatchGate().narrowed { queue.allows($0) }
+        let revokedAfterTap = await PhoneExecutionScope.$dispatch.withValue(liveGate) {
+            await DeviceToolRunner.run(create, policy: all, source: source, approve: { _ in
+                await MainActor.run { assert(queue.add("不要再使用任何工具")) }
+                return true
+            }, isAllowed: { true })
+        }
+        assert(json(revokedAfterTap)["code"] as? String == "CAPABILITY_DENIED" && source.writes == 0)
+        let pendingPermission = FakeSource()
+        var permission = true
+        pendingPermission.prompt = { permission = false }
+        let revokedByOS = await DeviceToolRunner.run(create, policy: all, source: pendingPermission, approve: approveYes, isAllowed: { permission })
+        assert(json(revokedByOS)["code"] as? String == "CAPABILITY_DENIED" && pendingPermission.writes == 0)
         let cancelledSource = FakeSource()
         let cancelledOutput = await Task {
             await DeviceToolRunner.run(create, policy: all, source: cancelledSource, approve: { _ in

@@ -1,7 +1,8 @@
 import { measureStage } from '../runtime/performanceTrace.js';
 import { openLiveCommand } from './liveCommand.js';
 import { reserveTurnEffect } from '../runtime/turnEffects.js';
-import { traceToolCall, traceToolDispatch } from '../runtime/loopTrace.js';
+import { traceToolCall, prepareToolDispatch, traceToolDispatch } from '../runtime/loopTrace.js';
+import { watchToolAuthority } from '../runtime/turnAccess.js';
 import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
 import {workspaceForTool,ownedWorkspaceSafety} from '../services/workspace/toolWorkspace.js';
 import {trackWorkspaceWork} from '../agents/workspaceScheduling.js';
@@ -210,6 +211,7 @@ async function runObservedTool(tool, args, options = {}) {
     controller.abort(error);
   };
   const onAbort = () => cancel(Object.assign(new Error('Tool execution aborted.'), { code: 'ABORTED' }));
+  let unwatch;
   signal?.addEventListener('abort', onAbort, { once: true });
   if (signal?.aborted) onAbort();
 
@@ -284,14 +286,24 @@ async function runObservedTool(tool, args, options = {}) {
       trackWorkspaceWork(Promise.resolve().then(async () => {
         if (controller.signal.aborted) throw cancelError;
         if (!tool.observesOwnLifecycle) options.observe?.('running');
-        await traceToolDispatch(tool.id);
+        await prepareToolDispatch(tool.id);
         if (controller.signal.aborted) throw cancelError;
         // Approvals, workspace resolution and tracing can all yield.
         if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return requestDenial();
-        return measureStage('tool.run', () => tool.run(args, context));
+        // Before dispatch a denial is known to have done nothing. After
+        // dispatch revoke the signal used for internal approvals and I/O;
+        // the operation may have started, so keep its uncertain receipt.
+        unwatch = watchToolAuthority(requestContext.requestToolPolicy,tool,args,() =>
+          cancel(Object.assign(new Error('Tool authorization revoked.'), {code:'REQUEST_TOOL_DENIED'})));
+        if (controller.signal.aborted) throw cancelError;
+        return measureStage('tool.run', () => {
+          traceToolDispatch(tool.id);
+          return tool.run(args, context);
+        });
       })),
       cancelled,
     ]);
+    unwatch?.();
     if (cancelError) throw cancelError;
     clearTimeout(timeoutId);
     // Normalise — ensure ok/output fields exist.  G-1d (2026-05-11):
@@ -349,6 +361,7 @@ async function runObservedTool(tool, args, options = {}) {
     return result;
   } finally {
     clearTimeout(timeoutId);
+    unwatch?.();
     liveCommand?.close();
     signal?.removeEventListener('abort', onAbort);
   }

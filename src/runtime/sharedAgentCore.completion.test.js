@@ -51,3 +51,29 @@ test('the host binds only applied trash paths, including uncited changes from fa
   check('创建 a.txt，不要恢复 b.txt','file_restore',restore,meta,true,false,true);
   check('创建 a.txt，不要恢复 c.txt','file_restore',restore,meta,true,true,true);
 });
+
+test('the host uses the executed paths for writes and moves, including relative and absolute aliases',()=>{
+  const root='/workspace';
+  function verified(goal,steps){
+    const core=createCoreTurn({goal,workspacePath:root,allowedTools:['file_write','file_move']});
+    for (const [id,name,args,meta] of steps) {
+      const call={id,name,arguments:args};
+      core.update('request');core.update('calls',{calls:[call]});
+      assert(core.permits(id));
+      core.results([{call,result:{ok:true,output:'done',meta}}]);
+    }
+    assert(core.candidate('done'));
+    const verdict=core.review(JSON.stringify({decision:'complete',turnKind:'task',reasonType:'fulfilled',
+      requirements:[{text:'交付',kind:'external_effect',status:'met',evidenceIds:[steps[0][0]]}]}));
+    const ok=core.receipt(goal,'done','').outcome==='completed';
+    assert.equal(verdict.decision==='complete',ok);
+    return ok;
+  }
+  const write=['w','file_write',{path:'a.txt',content:'text'},{path:root+'/a.txt'}];
+  const move=['m','file_move',{src:root+'/a.txt',dst:root+'/b.txt'},{src:root+'/a.txt',dst:root+'/b.txt'}];
+  assert.equal(verified('创建 a.txt',[write,move]),false);
+  assert.equal(verified('创建 /workspace/a.txt',[write]),true);
+  assert.equal(verified('把 a.txt 重命名为 b.txt',[move]),true);
+  assert.equal(verified('把 a.txt 重命名为 b.txt',[[...move.slice(0,3),{src:root+'/dir/a.txt',dst:root+'/b.txt'}]]),false);
+  assert.equal(verified('创建 a.txt',[[...write.slice(0,3),{path:'/elsewhere/a.txt'}]]),false);
+});

@@ -209,3 +209,26 @@ test('saved messages require affirmative delivery evidence before notifying or f
     assert.equal(turn.phase,status==='completed'?'complete':'error');
   }
 });
+
+test('foreign terminal, approval and image events cannot settle or alter a live request', async t => {
+  const events = [];
+  const frames = [
+    ['started',{turnRequestId:'mine',chatId:'chat',runId:'run'}],
+    ['delta',{turnRequestId:'other',delta:'wrong answer'}],
+    ['image_task_resolved',{chatId:'other',action:'generate'}],
+    ['tool_permission',{turnRequestId:'other',requestId:'foreign'}],
+    ['tool_permission',{turnRequestId:'mine',requestId:'permission-id'}],
+    ['aborted',{turnRequestId:'other'}],
+    ['error',{requestId:'other'}],
+    ['done',{turnRequestId:'mine',requestId:'other'}],
+    ['done',{turnRequestId:'mine',assistantMessage:{metadata:{turnRequestId:'other'}}}],
+    ['done',{turnRequestId:'mine',assistantMessage:{metadata:{runId:'wrong'}}}],
+    ['done',{turnRequestId:'mine',assistantMessage:{metadata:{chatId:'another'}}}],
+    ['done',{turnRequestId:'mine',outcome:'completed'}],
+  ];
+  t.mock.method(globalThis, 'fetch', async () => new Response(frames.map(([event,data]) =>
+    'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n').join('')));
+  const result = await streamApi('/test', { body:{requestId:'mine',chatId:'chat'}, onEvent:m=>events.push(m.event) });
+  assert.equal(result.outcome,'completed');
+  assert.deepEqual(events,['started','tool_permission','done']);
+});

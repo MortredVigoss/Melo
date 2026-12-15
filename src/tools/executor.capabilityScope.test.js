@@ -102,3 +102,25 @@ test('a live local-tool revocation prevents execution and permission prompts eve
     assert.equal(requestAllowsTool('calculator',policy),false);
   } finally { endSupplements(chatId,run); }
 });
+
+test('a tool already waiting for its own approval observes a live revocation before committing',async()=>{
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const owner={home:'fixture',requestId:'delayed'},chatId='inner-approval';
+  const run=beginSupplements(chatId,owner);
+  let started=0,changes=0;
+  try {
+    const ctx={...context(scope(null,true)),requestToolPolicy:supplementPolicy(chatId,{},owner)};
+    const tool={id:'calculator',requiresPermission:false,run:async(_,call)=>{
+      started++;
+      await Promise.resolve();
+      assert.ok(addSupplement(chatId,'不要再用任何工具',{...owner,supplementId:'stop'}));
+      call.signal.throwIfAborted();
+      changes++;
+      return {ok:true,output:'done'};
+    }};
+    const result=await runWithRequestContext(ctx,()=>executeTool(tool,{}));
+    assert.equal(started,1);
+    assert.equal(changes,0);
+    assert.equal(result.ok,false);
+  } finally {endSupplements(chatId,run);}
+});

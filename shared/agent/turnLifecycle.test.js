@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluate } from './index.js';
+import { CORE_VERSION } from './turn.js';
+
+// Exercise the exact pure operation also dispatched by the mobile host.
+function step(action, facts) {
+  const result = evaluate({version:CORE_VERSION,op:'turnLifecycle',action,...facts});
+  assert.equal(result.ok,true);
+  return result.value;
+}
+
+test('only a new ID may execute, and exactly one terminal transition can win', () => {
+  assert.equal(step('admit',{exists:false}).decision,'start');
+  assert.equal(step('admit',{exists:false,replayOnly:true}).decision,'interrupted');
+  for (const status of ['running','completed','cancelled','interrupted','failed','unknown',undefined]) {
+    const facts = {exists:true,matches:true,status};
+    assert.equal(step('admit',{...facts,matches:false}).decision,'conflict');
+    assert.equal(step('admit',facts).decision,
+      status === 'completed' ? 'replay' : status === 'running' ? 'busy' : 'interrupted');
+    for (const [event,terminal] of Object.entries({commit:'completed',cancel:'cancelled',fail:'failed',restart:'interrupted'})) {
+      const next = step('transition',{status,event});
+      if (status === 'running') assert.deepEqual(next,{decision:'finish',status:terminal});
+      else assert.deepEqual(next,{decision:'ignore',status});
+    }
+  }
+  assert.equal(step('transition',{status:'running',event:'toString'}).decision,'ignore');
+});
+
+test('continuation needs affirmative, current, non-replay evidence at settlement and dispatch', () => {
+  const facts = {saved:true,delivered:true,current:true,replayed:false,requiresReview:false,pending:false};
+  assert.equal(step('continuation',facts).decision,'continue');
+  assert.equal(step('continuation',{...facts,pending:true}).decision,'wait');
+  for (const [key,value] of Object.entries(facts)) {
+    for (const unknown of [null,undefined,'false',0]) {
+      assert.equal(step('continuation',{...facts,[key]:unknown}).decision,'hold',key);
+    }
+    if (key !== 'pending') assert.equal(step('continuation',{...facts,[key]:!value,pending:true}).decision,'hold',key);
+  }
+});
+
+test('a saved failure is replayable but cannot authorize another execution', () => {
+  const good = {outcome:'completed',messageSaved:true};
+  assert.deepEqual(step('delivery',good),{outcome:'completed',phase:'complete',delivered:true});
+  for (const metadata of [{completion:{outcome:'unverified'}},{completion:{outcome:'cancelled'}},
+    {completion:{outcome:'unknown'}},{executionError:'MODEL_ERROR'}]) {
+    assert.equal(step('delivery',{...good,assistantMessage:{metadata}}).delivered,false);
+  }
+  for (const messageSaved of [false,'false',null]) {
+    assert.equal(step('delivery',{...good,messageSaved}).delivered,false);
+  }
+  assert.equal(step('failure',{saved:true,paid:true,cancelled:true}).decision,'settle');
+  assert.equal(step('failure',{saved:true,discarded:true}).decision,'discard');
+});
+
+test('recovery distinguishes unchanged IDs, verified cursors and fresh billable actions', () => {
+  const paid = {interrupted:true,paid:true,exact:false,sameContent:false};
+  assert.equal(step('retry',paid).decision,'confirm');
+  assert.equal(step('retry',{...paid,exact:true}).decision,'replay');
+  assert.equal(step('retry',{...paid,checkpoint:true}).decision,'resume');
+  assert.equal(step('retry',{...paid,exact:true,explicitRestart:true}).decision,'new');
+  assert.equal(step('retry',{...paid,paid:false,sameContent:true}).decision,'confirm');
+  assert.equal(step('retry',{...paid,paid:false}).decision,'new');
+  assert.equal(step('retry',{paid:true}).decision,'confirm');
+  assert.equal(step('failure',{cancelled:true,paid:false}).decision,'discard');
+  assert.deepEqual(step('failure',{cancelled:true,paid:true}),{decision:'park',interrupted:true});
+  for (const code of ['MODEL_ERROR','STREAM_INTERRUPTED','REQUEST_IN_PROGRESS','REPLY_UNAVAILABLE']) {
+    assert.deepEqual(step('failure',{code,paid:true}),{decision:'recover',interrupted:true});
+  }
+});

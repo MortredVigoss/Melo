@@ -1,3 +1,6 @@
+import { GOAL_REVIEW_LIMITS } from './goalReview.js';
+import { AGENT_LOOP_CONTRACT } from './loopContract.js';
+
 // A delivery must retain the whole observation ledger, not only the last page.
 // Bodies go first to verified reads (ok + executed): those carry the facts the
 // answer may cite. Failed or unexecuted rows keep id, provenance and read state
@@ -41,10 +44,10 @@ export function deliveryEvidence(observations = [], chars = 24000) {
 // The checker and the final receipt must agree on which observations can
 // support a requirement. A prerequisite read may accompany an effect receipt,
 // but it cannot stand in for one. A native finish needs the current goal
-// and the other device steps, checked together in goalEffectIds.
-export function supportsRequirement(row, kind) {
-  if (!row || typeof row.id !== 'string' || !row.id.trim() || row.type === 'handoff' ||
-      row.ok !== true || row.executed !== true || ['snippet','unread','unknown','metadata','blocked','unavailable'].includes(row.reading)) return false;
+// and the other device steps, checked together in goalEvidence.
+function supportsRequirement(row, kind) {
+  if (!['tool','source'].includes(row.type) || row.ok !== true || row.executed !== true) return false;
+  if ((row.type === 'source' || row.reading != null) && !['extracted','partial','provider'].includes(row.reading)) return false;
   if (row.binding?.targets?.length === 0) return false;
   if (kind !== 'external_effect') return true;
   return row.type === 'tool' && row.nativeAction !== 'finish' && row.effect === 'write';
@@ -70,6 +73,11 @@ export function effectBinding(name, args, data = {}) {
     const excluded = new Set(paths(omitted).map(item => resourcePath(item?.path)));
     const targets = [...new Set(paths(applied).map(resourcePath).filter(path => path && !excluded.has(path)))];
     return {operation, targets};
+  }
+  if (Array.isArray(data.fileTargets)) {
+    const paths = values => [...new Set(values.map(resourcePath).filter(Boolean))];
+    return {operation,targets:paths(data.fileTargets),
+      ...(operation === 'move' ? {sources:paths(data.fileSources || [])} : {})};
   }
   if (operation === 'move') return { operation, source: resourcePath(args?.src), target: resourcePath(args?.dst) };
   return { operation, target: resourcePath(args?.path) };
@@ -225,69 +233,68 @@ function requestedFiles(text) {
 function targetsOf(binding) {
   return binding?.targets ?? (binding?.target ? [binding.target] : []);
 }
-
-// Preserve applied effects of a failed batch for prohibitions and state.
-// A failed call never becomes positive proof just because it changed a file.
-function appliedFiles(observations) {
-  return observations.filter(row => row.executed === true && row.binding &&
-    (row.ok === true || row.binding.targets?.length));
+function sourcesOf(binding) {
+  return binding?.sources ?? (binding?.source ? [binding.source] : []);
 }
 
 function covers(requests, receipts, executed, final = false) {
-  const expected = new Map();
+  const histories = new Map();
+  const expect = (path,step) => {
+    if (!histories.has(path)) histories.set(path,{steps:[],events:[]});
+    histories.get(path).steps.push(step);
+  };
   for (const {operation,paths,forbidden} of requests) {
     if (forbidden) {
       if (executed.some(({binding}) => binding.operation === operation &&
-        (targetsOf(binding).some(path => paths.includes(path)) || (operation === 'move' && paths.includes(binding.source))))) return false;
+        [...targetsOf(binding), ...sourcesOf(binding)].some(path => paths.includes(path)))) return false;
       continue;
     }
     if (operation === 'move') {
-      if (paths.length !== 2 || !paths[0] || !paths[1] || !receipts.some(({binding}) =>
-        binding?.operation === 'move' && paths[0] === binding.source && paths[1] === binding.target)) return false;
-      expected.set(paths[0],false);
-      expected.set(paths[1],true);
+      const [source,target] = paths;
+      if (paths.length !== 2 || !source || !target) return false;
+      const matches = ({binding}) => binding?.operation === 'move' &&
+        sourcesOf(binding).includes(source) && targetsOf(binding).includes(target);
+      if (!receipts.some(matches)) return false;
+      expect(source,matches);
+      expect(target,matches);
     } else {
       for (const path of paths) {
-        if (!path || !receipts.some(({binding}) => targetsOf(binding).includes(path) &&
-          (!operation || binding.operation === operation))) return false;
-        expected.set(path,operation !== 'delete');
+        const matches = ({binding}) => targetsOf(binding).includes(path) && (!operation || binding.operation === operation);
+        if (!path || !receipts.some(matches)) return false;
+        expect(path,matches);
       }
     }
   }
-  // Intermediate requirements can legitimately be superseded. Only the
-  // complete goal constrains the last observed state of each resource.
-  if (final && expected.size) {
-    const present = new Map();
-    for (const {binding} of executed) {
-      if (binding.operation === 'move') present.set(binding.source,false);
-      for (const path of targetsOf(binding)) present.set(path,binding.operation !== 'delete');
+  // A single requirement may describe an intermediate step. Only the whole
+  // goal constrains the order and final state of each resource. Walk those
+  // histories backwards so a replacement cannot inherit a previous proof.
+  if (final && histories.size) {
+    const cited = new Set(receipts);
+    for (const row of executed) {
+      for (const path of new Set([...targetsOf(row.binding), ...sourcesOf(row.binding)])) {
+        histories.get(path)?.events.push(row);
+      }
     }
-    for (const [path,wanted] of expected) if (present.get(path) !== wanted) return false;
+    for (const {steps,events} of histories.values()) {
+      for (const matches of steps.reverse()) {
+        let actual = events.pop();
+        // In-place edits preserve the identity of an earlier creation.
+        while (actual?.binding.operation === 'edit' && !matches(actual)) actual = events.pop();
+        if (!actual || !cited.has(actual) || !matches(actual)) return false;
+      }
+    }
   }
   return true;
 }
 
-// No verifier may have run (no tools available, early or limit delivery).
-// In that case only actual host observations can prove a file operation.
-export function fileEffectsSatisfied(goal, observations = []) {
-  const explicit = requestedFiles(goal).filter(request => request.operation);
-  if (!explicit.length) return true;
-  const executed = observations.filter(row => supportsRequirement(row, 'external_effect'));
-  return covers(explicit, executed, appliedFiles(observations), true);
-}
-
-// Both the model's verdict and the host's final receipt must meet the
-// same coverage condition. Missing requirements can still request work.
-export function effectsCovered(requirements, eligible, observations, completeGoal = '') {
-  const byId = new Map(observations.map(row => [row.id,row]));
-  // Check prohibitions against all executed effects, including effects
-  // omitted by the checker. Positive goals still require cited receipts.
-  const executed = appliedFiles(observations);
+function effectsCovered(requirements, effects, executed, files) {
+  // Check prohibitions against ALL executed effects, including applied
+  // portions of failures. Positive goals require cited successful receipts.
   const cited = new Set();
   const unbound = new Map();
   for (const row of requirements) {
     if (row.kind !== 'external_effect' || row.status !== 'met') continue;
-    const proofs = (row.evidenceIds || []).filter(id => eligible.has(id)).map(id => byId.get(id));
+    const proofs = row.evidenceIds.map(id => effects.get(id)).filter(Boolean);
     if (!proofs.length) return false;
     const requests = requestedFiles(row.text);
     if (!covers(requests,proofs,executed)) return false;
@@ -300,8 +307,74 @@ export function effectsCovered(requirements, eligible, observations, completeGoa
     }
     for (const proof of proofs) cited.add(proof);
   }
-  if (!completeGoal) return true;
-  // A checker may omit the second file from its requirement list.
-  const explicit = requestedFiles(completeGoal).filter(request => request.operation);
-  return covers(explicit,[...cited],executed,true);
+  return covers(files,[...cited],executed,true);
+}
+
+export const MAX_REQUIREMENTS = GOAL_REVIEW_LIMITS.requirements;
+export const externalRequirement = row => row.kind === 'external_fact' || row.kind === 'external_effect';
+const usableId = id => typeof id === 'string' && id.length <= GOAL_REVIEW_LIMITS.id && !!id.trim();
+const invalid = reason => ({supported:false,selfContained:false,reason,evidenceIds:[]});
+
+// Build from the full host history first. The reviewer's bounded view may
+// narrow the set it can cite but cannot hide a collision or undo a change.
+export function observationLedger(goal, observations, visible, nativeProof) {
+  const limit = AGENT_LOOP_CONTRACT.guardLimits.completionObservations;
+  const rows = Array.isArray(observations) ? observations.slice(0,limit).filter(Boolean) : [];
+  // A Host may bound its history before crossing the bridge. A clipped
+  // excerpt (truncated) still has a receipt, an evicted event does not.
+  const truncated = !Array.isArray(observations) || observations.length > limit ||
+    rows.some(row => row.historyTruncated === true);
+  const byId = new Map(), attempted = new Set(), facts = new Set(), effects = new Map();
+  for (const row of rows) {
+    if (usableId(row.id)) byId.set(row.id,byId.has(row.id) ? null : row);
+  }
+  const native = nativeProof(rows);
+  for (const view of visible || rows) {
+    const row = byId.get(view.id);
+    if (!row || !String(view.text || view.output || '').trim()) continue;
+    attempted.add(row.id);
+    if (!supportsRequirement(row,'external_fact')) continue;
+    facts.add(row.id);
+    if (row === native || supportsRequirement(row,'external_effect')) effects.set(row.id,row);
+  }
+  const performed = rows.filter(row => row.ok === true && row.executed === true && row.binding?.targets?.length !== 0);
+  const actions = rows.filter(row => row.type === 'tool' && row.effect === 'write');
+  const applied = rows.filter(row => row.executed === true && row.binding &&
+    (row.ok === true || row.binding.targets?.length));
+  const files = requestedFiles(goal).filter(request => request.operation);
+  const filesSatisfied = () => !truncated && covers(files,[...effects.values()],applied,true);
+
+  // Interpret a model report and a serialized task with the same rules.
+  // Invalid verdicts are distinct from valid reports of unfinished work.
+  function assess(task) {
+    if (truncated || task.goalTruncated || task.candidateTruncated) return invalid('GOAL_CHECK_TRUNCATED');
+    if (task.deliveryCheck != null && task.deliveryCheck !== 'checked') return invalid('GOAL_CHECK_UNAVAILABLE');
+    const delivery = task.decision === 'deliver';
+    const complete = task.decision === 'complete';
+    const items = delivery && task.requirements === undefined ? [] : task.requirements;
+    if (!Array.isArray(items) || (!delivery && !items.length) || items.length > MAX_REQUIREMENTS ||
+      items.some(row => !row || !['response','context','constraint','external_fact','external_effect'].includes(row.kind)))
+      return invalid('GOAL_CHECK_INVALID');
+    const requirements = [];
+    for (const row of items) {
+      const ids = row.evidenceIds === undefined ? [] : row.evidenceIds;
+      const eligible = row.status === 'met' ? facts : attempted;
+      if (typeof row.text !== 'string' || !row.text.trim() || row.text.length > 1200 ||
+          !['met','missing','unavailable'].includes(row.status) || !Array.isArray(ids) ||
+          ids.length > GOAL_REVIEW_LIMITS.evidence || ids.some(id => !usableId(id) || !eligible.has(id))) return invalid('GOAL_EVIDENCE_INVALID');
+      requirements.push({text:row.text.trim(),kind:row.kind,status:row.status,evidenceIds:[...new Set(ids)]});
+    }
+    if (!effectsCovered(requirements,effects,applied,complete || delivery ? files : [])) return invalid('GOAL_EVIDENCE_INVALID');
+    const evidenceIds = [...new Set(requirements.flatMap(row => row.evidenceIds))];
+    const selfContained = (delivery || complete && task.reasonType === 'self_contained') &&
+      !rows.length && !task.evidenceRequired && requirements.every(row =>
+        !externalRequirement(row) && row.status === 'met' && !row.evidenceIds.length);
+    const requiresProof = !['answer','feedback','clarification'].includes(task.turnKind) ||
+      task.turnKind === 'answer' && (actions.length > 0 || task.research && task.evidenceRequired);
+    const supported = complete && !selfContained &&
+      requirements.every(row => row.status === 'met' && (!externalRequirement(row) || row.evidenceIds.length)) &&
+      (!requiresProof || requirements.some(externalRequirement));
+    return {requirements,evidenceIds,supported,selfContained};
+  }
+  return {rows,performed,facts,truncated,assess,filesSatisfied,actions,requiresFiles:files.some(request => !request.forbidden)};
 }

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 702,
-      "edges": 2364,
+      "modules": 707,
+      "edges": 2398,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 193,
+    "routes": 194,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -749,8 +749,8 @@
       ],
       "modules": {
         "desktop-ui": 32,
-        "shared": 50,
-        "src": 67
+        "shared": 52,
+        "src": 68
       },
       "entryModules": [
         {
@@ -906,6 +906,7 @@
           "importedBy": [
             "agents",
             "media",
+            "platform",
             "tools"
           ]
         },
@@ -964,6 +965,12 @@
         },
         {
           "module": "shared/agent/trace.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
+          "module": "shared/agent/turnAccess.js",
           "importedBy": [
             "platform"
           ]
@@ -1156,6 +1163,13 @@
           ]
         },
         {
+          "module": "src/services/chat/turnState.js",
+          "importedBy": [
+            "approvals",
+            "media"
+          ]
+        },
+        {
           "module": "src/shared/executionScene.js",
           "importedBy": [
             "desktop-shell",
@@ -1172,9 +1186,9 @@
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
-        "media": 27,
+        "media": 28,
         "memory": 28,
-        "platform": 76,
+        "platform": 79,
         "projects": 10,
         "settings": 11,
         "sync": 2,
@@ -1183,14 +1197,14 @@
       },
       "usedBy": {
         "agents": 38,
-        "approvals": 1,
+        "approvals": 2,
         "channels": 9,
         "desktop-shell": 15,
         "development": 4,
         "knowledge": 1,
-        "media": 17,
+        "media": 18,
         "memory": 12,
-        "platform": 36,
+        "platform": 39,
         "projects": 1,
         "settings": 13,
         "sync": 4,
@@ -1344,6 +1358,8 @@
           "shared/agent/taskSpaceSnapshot.test.js",
           "shared/agent/tools.test.js",
           "shared/agent/trace.test.js",
+          "shared/agent/turnAccess.test.js",
+          "shared/agent/turnLifecycle.test.js",
           "shared/agent/turnReplay.test.js",
           "shared/agent/usageBudget.test.js",
           "shared/agent/workflows.test.js",
@@ -2714,7 +2730,8 @@
         {
           "module": "src/tools/toolProtocol.js",
           "importedBy": [
-            "chat"
+            "chat",
+            "platform"
           ]
         },
         {
@@ -2748,7 +2765,7 @@
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 60,
+        "platform": 61,
         "projects": 5,
         "settings": 10
       },
@@ -2759,7 +2776,7 @@
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
-        "platform": 19,
+        "platform": 20,
         "projects": 3,
         "settings": 2
       },
@@ -3127,6 +3144,7 @@
         {
           "module": "src/services/chat/imageTurnState.js",
           "importedBy": [
+            "approvals",
             "chat"
           ]
         },
@@ -3145,18 +3163,19 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 17,
+        "chat": 18,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
-        "platform": 16,
+        "platform": 19,
         "settings": 8,
         "tools": 4,
         "voice": 1
       },
       "usedBy": {
+        "approvals": 1,
         "channels": 3,
-        "chat": 27,
+        "chat": 28,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,
@@ -3634,8 +3653,9 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 1,
+        "chat": 2,
         "desktop-shell": 8,
+        "media": 1,
         "platform": 34,
         "projects": 3,
         "settings": 8,
@@ -3925,6 +3945,7 @@
         "GET /shared/agent/runtimeBehavior.js ← src/server.js",
         "GET /shared/agent/runtimeMessages.js ← src/server.js",
         "GET /shared/agent/taskEvaluation.js ← src/server.js",
+        "GET /shared/agent/turnLifecycle.js ← src/server.js",
         "GET /shared/agent/voiceTurn.js ← src/server.js",
         "GET /shared/channelAvailability.js ← src/server.js",
         "GET /shared/conversationTopics.js ← src/server.js",
@@ -4228,7 +4249,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 64
+        "src": 66
       },
       "entryModules": [
         {
@@ -4345,6 +4366,13 @@
           ]
         },
         {
+          "module": "src/runtime/providerDispatch.js",
+          "importedBy": [
+            "chat",
+            "media"
+          ]
+        },
+        {
           "module": "src/runtime/reconcileDerivedFacts.js",
           "importedBy": [
             "memory"
@@ -4401,6 +4429,13 @@
           "module": "src/runtime/trailLogger.js",
           "importedBy": [
             "media",
+            "tools"
+          ]
+        },
+        {
+          "module": "src/runtime/turnAccess.js",
+          "importedBy": [
+            "chat",
             "tools"
           ]
         },
@@ -4598,7 +4633,7 @@
         "agents": 32,
         "approvals": 16,
         "channels": 6,
-        "chat": 36,
+        "chat": 39,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -4607,23 +4642,23 @@
         "projects": 6,
         "settings": 16,
         "sync": 2,
-        "tools": 19,
+        "tools": 20,
         "voice": 1
       },
       "usedBy": {
         "agents": 56,
         "approvals": 34,
         "channels": 22,
-        "chat": 76,
+        "chat": 79,
         "desktop-shell": 21,
         "development": 9,
         "knowledge": 2,
-        "media": 16,
+        "media": 19,
         "memory": 28,
         "projects": 23,
         "settings": 24,
         "sync": 6,
-        "tools": 60,
+        "tools": 61,
         "voice": 7
       },
       "httpRoutes": [],
@@ -4676,6 +4711,7 @@
           "src/runtime/performanceTrace.test.js",
           "src/runtime/postTurnTasks.test.js",
           "src/runtime/processOwnership.test.js",
+          "src/runtime/providerDispatch.test.js",
           "src/runtime/providerPayloadText.test.js",
           "src/runtime/reconcileDerivedFacts.test.js",
           "src/runtime/routingDeadline.test.js",

@@ -6,7 +6,7 @@ import { currentLanguage, t } from '../../i18n.js';
 // /api/chat/send/stream (`done` resolves; `error` or a missing `done` reject
 // with chatStreamError; `aborted` rejects with an AbortError), moved out of
 // desktop-ui/app.js byte-for-byte.
-import { chatStreamError } from './turnPresentation.js';
+import { chatStreamError, matchesTurnEvent } from './turnPresentation.js';
 
 export function createChatApi(api) {
   return {
@@ -121,6 +121,7 @@ async function streamApi(path, options = {}) {
   const decoder = new TextDecoder();
   let buffer = '';
   let delivered = false;
+  const turn = {requestId:options.body?.requestId, chatId:options.body?.chatId};
 
   try {
     while (true) {
@@ -145,15 +146,11 @@ async function streamApi(path, options = {}) {
         buffer = buffer.slice(separatorIndex + separatorLength);
 
         const message = parseEventStreamBlock(block);
-        if (!message) {
-          continue;
-        }
+        if (!message || !matchesTurnEvent(turn, message.event, message.payload)) continue;
+        if (message.event === 'started') turn.runId = message.payload.runId;
 
         if (message.event === 'done') {
           const payload = message.payload;
-          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) continue;
-          const turn = payload.turnRequestId || payload.requestId;
-          if (turn && options.body?.requestId && turn !== options.body.requestId) continue;
           // Delivery precedes painting. Even a rejected async view callback
           // cannot undo a committed turn or cause another paid request.
           delivered = true;

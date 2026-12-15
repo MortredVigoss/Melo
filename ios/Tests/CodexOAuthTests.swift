@@ -386,6 +386,35 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         let sized=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"画一只猫")],model:"gpt-6.1-sol",instructions:"",imageTask:ImageTaskPlan(action:.generate,size:"3824x2144"))
         assert(sizeRequests==["3824x2144",nil], "exactly one retry without size: \(sizeRequests)")
         assert(sized.images.count==1 && sized.text.contains("服务未接受所选尺寸"))
+        // Revocation between the size rejection and fallback stops the second
+        // hosted effect. A status callback can also revoke hosted search.
+        do {
+            sizeRequests = []
+            let queue = PhoneSupplements()
+            let gate = AgentLoopHooks(liveToolAllowed: { queue.allows($0) })
+            do {
+                _ = try await refreshing.reply(messages:[ChatMessage(role:"user", content:"画一只猫")],
+                    model:"gpt-6.1-sol", instructions:"", imageTask:ImageTaskPlan(action:.generate,size:"3824x2144"),
+                    hooks:gate, onObservation:{ _ in
+                        if sizeRequests.count == 1 && !queue.requiresReview { assert(queue.add("不要联网")) }
+                    })
+                fatalError("A revoked fallback generated another image")
+            } catch { assert(queue.requiresReview && error.localizedDescription.contains("停止")) }
+            assert(sizeRequests == ["3824x2144"])
+
+            var sent = 0
+            let search = PhoneSupplements()
+            CodexFixture.handler = { _ in sent += 1; return (400, Data()) }
+            do {
+                _ = try await refreshing.reply(messages:[ChatMessage(role:"user",content:"请搜索最新天气")],
+                    model:"gpt-6.1-sol", instructions:"", allowWebSearch:true,
+                    hooks:AgentLoopHooks(liveToolAllowed:{ search.allows($0) }), onObservation:{ _ in
+                        if !search.requiresReview { assert(search.add("不要联网")) }
+                    })
+                fatalError("A revoked hosted search reached the provider")
+            } catch { assert(search.requiresReview && error.localizedDescription.contains("停止")) }
+            assert(sent == 0)
+        }
         // Ordinary replies offer the image tool only when this Agent may make images here;
         // the model decides, and an image it returns is delivered instead of "missing tool".
         var imageRounds=0

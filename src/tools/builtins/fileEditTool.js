@@ -291,8 +291,9 @@ export const fileEditTool = {
       }
 
       // ── 5. Commit ────────────────────────────────────────────────────
+      let committed;
       try {
-        await commitOperation(approved.operationToken, {
+        committed = await commitOperation(approved.operationToken, {
           identityOwner,
           expectedKinds: [OP_KIND.EDIT],
         });
@@ -388,6 +389,7 @@ export const fileEditTool = {
         }
 
         // ── 9. Snapshot from oldBuffer ──────────────────────────────────
+        committed.assertActive();
         const snap = await snapshotBeforeWrite(realPath, {
           chatId,
           requestedBy: 'file_edit',
@@ -398,6 +400,7 @@ export const fileEditTool = {
 
         // ── 10. Truncate + write via leafFd ─────────────────────────────
         const writeBuf = Buffer.from(updated, 'utf8');
+        committed.assertActive();
         ftruncateSync(leafFd, 0);
         writeSync(leafFd, writeBuf, 0, writeBuf.length, 0);
 

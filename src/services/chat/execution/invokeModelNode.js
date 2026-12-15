@@ -105,7 +105,7 @@ export function createInvokeModelNode(turn) {
     // See imageEditFastPath.js for the gating + pipeline. Failures /
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
-    const imageAllowed = (remote = false) => requestAllowsTool(remote ? { id: 'image', capability: 'network' } : 'image', currentPolicy());
+    const imageAllowed = (remote = false) => requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
     let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
     // Image references are matched against model parts by URL, so the task
@@ -300,7 +300,7 @@ export function createInvokeModelNode(turn) {
         model: vision?.model || selectedModel,
       };
       try {
-        rawReply = await createReply({
+        rawReply = await runWithRequestContext(dispatchContext, () => createReply({
         purpose: checkingGoal ? 'goal-check' : 'loop',
         ...(checkingGoal ? { maxTokens: 2048 } : roundSession.requestOptions()),
         authMode: vision?.authMode || config.authMode,
@@ -338,7 +338,7 @@ export function createInvokeModelNode(turn) {
           if (coreTurn.observeNative(observed)) recordUsage(budget, { toolCalls: 1 });
           sseEmitter?.('execution_event', observed);
         },
-      });
+      }));
       } catch (error) {
         // Only local admission failures carry a run-budget exhaustion receipt.
         // They can still spend the reserved delivery pool. Connection denials

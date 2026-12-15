@@ -1,3 +1,4 @@
+import { turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
 import { currentLanguage } from '../../i18n.js';
 import { requestsImageGeneration, requestsPhotoAdjustment, instructsImageChange } from '../../../src/shared/imageRequestIntent.js';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
@@ -631,7 +632,8 @@ function scheduleFollowUp() {
       const next = state.followUps.shift();
       const unchanged = next.revision == null || (next.chatId === currentOwner() &&
         state.draftRevision === next.revision && !state.composer && !state.composerAttachments.length);
-      if (unchanged && next.target.signature === continuationTarget(next.chatId)?.signature) {
+      const current = unchanged && next.target.signature === continuationTarget(next.chatId)?.signature;
+      if (turnLifecycle({...next.facts,current}).decision === 'continue') {
         void handleSendMessage(next, 'supplement');
         return;
       }
@@ -658,18 +660,19 @@ function reconcileTurn(turn, chatId, hold = false) {
   if (turn.settled || turn.discarded) return;
   const target = turn.continuationTarget;
   const receipt = turn.supplementReceipt;
-  const stale = hold || turn.capacityRefused || !target || target.signature !== continuationTarget(chatId)?.signature ||
-    (receipt && (!turn.delivered || receipt.replayed || receipt.supplementRequiresReview !== false));
-  const result = settleSupplements(turn.supplements, turn.supplementReceipt, turn.delivered, stale);
-  if (!result) {
+  const current = !!target && target.signature === continuationTarget(chatId)?.signature;
+  const requiresReview = hold || !!turn.capacityRefused;
+  const {decision, facts, followUp, unknown} = settleSupplements(turn.supplements, receipt, {
+    delivered:turn.delivered, current, requiresReview,
+  });
+  if (decision === 'wait') {
     chatState.pendingTurns.set(chatId, turn);
     return;
   }
   turn.settled = true;
   chatState.pendingTurns.delete(chatId);
-  const {followUp, unknown} = result;
-  if (stale) {
-    holdNotes(chatId, [...followUp, ...unknown], true, turn.delivered);
+  if (decision !== 'continue') {
+    holdNotes(chatId, [...followUp, ...unknown], !!receipt || requiresReview || !current, turn.delivered);
     return;
   }
   holdNotes(chatId, unknown, false, turn.delivered);
@@ -677,7 +680,7 @@ function reconcileTurn(turn, chatId, hold = false) {
   // Accepted entries already have an owner and a delivery receipt. If the
   // editor changes before dispatch, require a manual review in that chat.
   const revision = followUp.some(note => note.status === 'accepted' || note.status === 'pending') ? turn.revision : null;
-  chatState.followUps.push({chatId, target, revision, continuationOf:turn.requestId, notes:followUp, content:followUp.map(row=>row.text).join('\n'),
+  chatState.followUps.push({chatId, target, revision, facts, continuationOf:turn.requestId, notes:followUp, content:followUp.map(row=>row.text).join('\n'),
     voiceTurn:turn.followVoice, mode:turn.sendMode});
   scheduleFollowUp();
 }
@@ -704,6 +707,9 @@ async function sendSupplement(chatId, text) {
   const field = document.querySelector('form[data-form="composer"] #composer');
   if (field) field.value = '';
   render();
+  // A receipt lookup has no live execution of its own. Never send a new
+  // note into a still-running request with the same durable ID.
+  if (turn.replayOnly) { entry.status = 'unknown'; return; }
   try {
     const result = await chatApi.postSupplement(chatId, text, turn.requestId, entry.id, afterId);
     if (result.status === 413) {
@@ -782,9 +788,11 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   // block to decide between flushing the buffered TTS tail (good run) and
   // dropping it (aborted run — a half-finished sentence would otherwise
   // play seconds after the Stop click).
-  const draftImage = prepared ? imageTaskForSend(prepared, composerOwner) : peekImageTask(composerOwner);
+  // Prepared commands may reuse their editable options object. Keep a
+  // snapshot of what was sent so a later edit cannot mutate a retry key.
+  const draftImage = prepared ? structuredClone(imageTaskForSend(prepared, composerOwner)) : peekImageTask(composerOwner);
   const previous = usesEditor && chatState.composerRetry?.chatId === composerOwner ? chatState.composerRetry : null;
-  const requestedTeam = prepared?.teamPlan || (!prepared && previous?.content === content &&
+  const requestedTeam = prepared?.teamPlan ? structuredClone(prepared.teamPlan) : (!prepared && previous?.content === content &&
     !attachments.length && !draftImage ? previous?.teamPlan : null) || null;
   let sendWasAborted = false;
   let sendError = '';
@@ -806,30 +814,35 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   // Compare editable fields. A restored image uses 'auto' in the editor,
   // but replays must still carry the original action and full options.
   const matches = item => matchesRetry(item, content, attachments, draftImage, requestedTeam, !prepared);
-  const retry = imageReplay ? [...(chatState.imageRetries.get(chatId)?.values() || [])].find(matches)
-    : matches(previous) ? previous : null;
+  const imageAttempts = imageReplay ? [...(chatState.imageRetries.get(chatId)?.values() || [])] : [];
+  const retry = imageReplay ? imageAttempts.find(matches) : matches(previous) ? previous : null;
+  const prior = imageReplay ? imageAttempts.find(item => item.imageTask?.retryOf === draftImage?.retryOf) : previous;
   const risk = usesEditor && chatState.restartRisk;
-  // Only a replay of the exact request is idempotent. A prompt edit also
-  // gets a new ID, even if every image option or team member is unchanged.
-  const changed = previous?.interrupted && !retry;
-  if (risk || (changed && (previous.content === content ||
-      draftImage || previous.imageTask || previous.imageRisk || requestedTeam || previous.teamPlan))) {
+  const retryAction = turnLifecycle({
+    action:'retry', exact:!!retry && !risk, interrupted:!!(risk || prior?.interrupted),
+    paid:!!(risk || draftImage || prior?.imageTask || prior?.imageRisk || requestedTeam || prior?.teamPlan),
+    sameContent:prior?.content === content, explicitRestart:source === 'restart' && !!retry && !risk,
+  }).decision;
+  if (retryAction === 'confirm') {
     const accepted = await requestText({
       title:t('重新执行可能重复计费'),
       description:t('上次请求的结果还不确定。你已修改参数，确认后将作为新请求发送。'),
       confirmOnly:true, confirmLabel:t('重新执行'),
     });
     if (accepted === null || chatState.sending || chatState.agentSelectionSaving ||
-        !editorMatches(composerOwner, epoch, form) || chatState.composer.trim() !== content ||
-        previous !== chatState.composerRetry || risk !== chatState.restartRisk) return;
+        !editorMatches(composerOwner, epoch, form)) return;
+    if (usesEditor && (chatState.composer.trim() !== content ||
+        previous !== chatState.composerRetry || risk !== chatState.restartRisk)) return;
+    if (imageReplay && (chatId !== composerOwner || chatState.imageRetries.get(chatId)?.get(prior.requestId) !== prior)) return;
     if (!prepared && !matchesRetry({content,attachments,imageTask:draftImage,teamPlan:requestedTeam},
         content,chatState.composerAttachments,peekImageTask(composerOwner),requestedTeam,true)) return;
   }
   if (!prepared) imageTaskForSend(null, composerOwner);
+  const restart = retryAction === 'confirm' || (retryAction === 'new' && source === 'restart');
   const continuationKey = source === 'supplement' ? prepared.target.key
-    : source === 'restart' ? null : retry?.continuationKey;
+    : restart ? null : retry?.continuationKey;
   const continuationOf = source === 'supplement' ? prepared.continuationOf
-    : source === 'restart' ? null : retry?.continuationOf;
+    : restart ? null : retry?.continuationOf;
   const preserveSelection = source === 'supplement' || retry?.preserveSelection === true;
   const inTargetView = () => currentOwner() === chatId && (!preserveSelection ||
     (!isOverview() && getBootstrap()?.settings?.activeView === 'chat'));
@@ -846,11 +859,12 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   chatState.sending = true;
   if (chatId && source !== 'supplement') supersedeContinuations(chatId);
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
-  chatState.activeTurn = createTurnPresentation(source === 'restart' ? crypto.randomUUID()
+  chatState.activeTurn = createTurnPresentation(restart ? crypto.randomUUID()
     : retry?.requestId || prepared?.requestId || crypto.randomUUID());
   chatState.activeTurn.tier = portraitConnection.tier;
   chatState.activeTurn.sendMode = mode;
   chatState.activeTurn.supplements = [];
+  chatState.activeTurn.replayOnly = retryAction === 'replay' && !!retry?.chatId && retry.interrupted === true;
   chatState.activeTurn.continuationTarget = chatId ? continuationTarget(chatId) : null;
   chatState.activeTurn.reservedImage = imageTask;
   if (chatId) {
@@ -925,6 +939,9 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     const result = await streamApi('/api/chat/send/stream', {
       deferDrain: true,
       method: 'POST',
+      // A lost submission may never have reached the server. An exact ID
+      // lookup must not silently turn into the first paid execution.
+      headers:turn.replayOnly ? {'x-melo-replay-only':'1'} : undefined,
       body: {
         requestId: turnRequestId,
         ...(preserveSelection ? {preserveSelection:true} : {}),
@@ -1116,6 +1133,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     }
     // Carry identity information, never a full bootstrap, across late acknowledgements.
     turn.supplementReceipt = supplementReceipt(turn.supplements, result);
+    if (turn.replayOnly) turn.supplementReceipt.replayed = true;
     // Even a background receipt can invalidate an old target. It must not
     // navigate or replace the workspace being edited in the foreground.
     if (result?.bootstrap && chatState.activeTurn.continuationTarget?.signature !==
@@ -1141,7 +1159,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       return;
     }
     sendError = error?.message || '';
-    if (isAbortError(error)) {
+    const stopped = chatState.sendAbortController?.signal.aborted === true;
+    if (stopped || isAbortError(error)) {
       sendWasAborted = true;
       // Bug audit U4: no more scene events arrive after Stop — finish the
       // run's scene locally and re-read scenes + chat once the server has
@@ -1153,16 +1172,13 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       try {
         if (inTargetView()) await refreshBootstrap();
       } catch {}
-      return;
-    }
-    if (continuationKey && error.code === 'CONTINUATION_CHANGED') {
+    } else if (continuationKey && error.code === 'CONTINUATION_CHANGED') {
       // This may be a replay after a lost response. Keep the literal text
       // for review, without a stale request ID or continuation constraint.
       const notes = prepared?.notes || [{id:turnRequestId, text:content}];
       if (!turn.discarded) holdNotes(chatId, notes, true);
       return;
-    }
-    if (chatId && inTargetView()) {
+    } else if (chatId && inTargetView()) {
       try { await refreshBootstrap(); }
       catch {
         if (previousBootstrap && inTargetView()) setBootstrap(previousBootstrap);
@@ -1172,7 +1188,13 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     const saved = activeChat()?.id === chatId && activeChat()?.messages?.find(row =>
       row.role === 'assistant' && row.metadata?.turnRequestId === turnRequestId &&
       Array.isArray(row.metadata.usedSupplementIds));
-    if (saved && !turn.discarded) {
+    const imageRisk = retry?.imageRisk || (resolvedImage ? resolvedImage.action !== 'analyze' : possibleImage);
+    const recovery = turnLifecycle({
+      action:'failure', paid:!!(imageRisk || imageTask || teamPlan || imageReplay), code:error.code,
+      saved:!!saved, discarded:turn.discarded === true, cancelled:stopped, interrupted:retry?.interrupted,
+    });
+    if (recovery.decision === 'discard') return;
+    if (recovery.decision === 'settle') {
       turn.supplementReceipt = {replayed:true, usedSupplementIds:saved.metadata.usedSupplementIds};
       reconcileNotes(chatId, saved.metadata.usedSupplementIds);
       if (imageReplay) {
@@ -1182,14 +1204,11 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       }
       return;
     }
-    if (!turn.discarded) {
+    if (recovery.decision === 'recover' || recovery.decision === 'park') {
       const owner = chatId || composerOwner;
       const identity = {requestId:turnRequestId, chatId:owner, mode, attachments, preserveSelection, voiceTurn, continuationKey, continuationOf,
         content, imageTask, teamPlan, resolvedImage,
-        imageRisk:retry?.imageRisk || (resolvedImage ? resolvedImage.action !== 'analyze' : possibleImage),
-        interrupted:retry?.interrupted === true || error.code === 'REQUEST_IN_PROGRESS' ||
-          error.code === 'REQUEST_INTERRUPTED' ||
-          error.code === 'STREAM_INTERRUPTED' || Boolean(teamPlan || imageReplay)};
+        imageRisk, interrupted:recovery.interrupted};
       if (imageReplay) {
         // A paid retry and an unrelated editor draft must coexist.
         if (!chatState.imageRetries.has(owner)) chatState.imageRetries.set(owner, new Map());
@@ -1200,7 +1219,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
         const draft = {composer:content, composerAttachments:attachments, imageTask, composerRetry:identity};
         // Prepared tasks have no editor to overwrite. An intervening edit
         // (even if cleared again) also calls for a separate recovery.
-        if ((!usesEditor && source !== 'supplement') ||
+        if (recovery.decision === 'park' || (!usesEditor && source !== 'supplement') ||
             (usesEditor && turn.revision !== chatState.draftRevision)) {
           editorFor(owner).recoveredDrafts.push(draft);
         } else returnFailedDraft(owner, draft);
@@ -1208,7 +1227,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       }
     }
     // The inline recovery row already explains a lost image response.
-    if (!imageReplay || error.code !== 'STREAM_INTERRUPTED') notify({level:'error',text:error.message});
+    if (!sendWasAborted && (!imageReplay || error.code !== 'STREAM_INTERRUPTED')) notify({level:'error',text:error.message});
   } finally {
     turn.delivered = sendSucceeded;
     turn.reservedImage = null;

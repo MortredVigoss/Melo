@@ -1,6 +1,8 @@
+import { TURN_LIMITS } from '../../../shared/agent/turnAccess.js';
 // Supplements belong to one turn. HTTP acknowledgements and model reads can
 // arrive after another turn has started, even in the same chat.
 import { startGoal, amendGoal, remainingAmendmentChars } from '../../../shared/agent/goal.js';
+import { turnAccessBinding, createTurnAccess, restrictTurn } from '../../runtime/turnAccess.js';
 import { randomUUID } from 'node:crypto';
 import { getRequestNetworkPolicy } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
@@ -11,47 +13,36 @@ export const supplementLimit = SUPPLEMENT.maxChars;
 const runs = new Map();
 const validId = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
 
-function current(chatId, { home, requestId } = {}) {
+function current(chatId, { home, requestId, requestToolPolicy } = {}) {
+  // The durable ID is intentionally reusable for replay. Once bound, a
+  // callback can only observe the original in-memory execution.
+  const bound = turnAccessBinding(requestToolPolicy);
   // A run without a binding is the in-process, single-lane compatibility API.
   return runs.get(chatId)?.find(run =>
+    (!bound || run.access.binding === bound) &&
     (!run.home || run.home === home) && (!requestId || !run.requestId || run.requestId === requestId));
 }
 
-// A separate follow-up has no authority to reset the turn's restrictions.
-// Record only prohibitions, never the text, credentials or positive grants.
-const limits = ['toolsForbidden','localToolsForbidden','fetchForbidden','searchForbidden','appSearchForbidden','publicSocialOnly','contextOnly','localSearch'];
-function rememberLimits(run, policy) {
-  for (const key of limits) if (policy?.[key]) run.restrictions[key] = true;
-  if (run.restrictions.fetchForbidden || run.restrictions.publicSocialOnly) run.media.abort();
-}
-
-// This signal belongs to the captured turn. Do not look up a later run in
-// the same chat from an extractor or consume the amendment on its behalf.
+// Capture a single live policy. Reading or tightening restrictions never
+// acknowledges the text on behalf of a model or a delegated member.
 export function remoteMediaSignal(chatId, context) {
-  return current(chatId, context)?.media.signal;
+  const binding = turnAccessBinding(context?.requestToolPolicy) ?? current(chatId,context)?.access.binding;
+  return binding?.mediaSignal;
 }
 
-// Read pending limits without marking text consumed. A team or an image
-// shortcut can return before the lead ever receives an amendment.
 export function supplementPolicy(chatId, policy, context = currentRequestContext()) {
-  const run = current(chatId, context);
-  if (!run) return policy;
-  rememberLimits(run, policy);
-  // Capture the owner once. Actors inherit this object across context
-  // spreads and budget changes. Only the original turn can tighten it.
-  const view = { ...policy };
-  for (const key of limits) {
-    const initial = policy?.[key];
-    Object.defineProperty(view, key, { enumerable: true, get: () => run.restrictions[key] || initial });
-  }
-  return Object.freeze(view);
+  const owner = current(chatId,context)?.access;
+  const inherited = context?.requestToolPolicy;
+  const next = inherited && inherited !== policy ? restrictTurn(inherited,policy) : policy;
+  return !owner || turnAccessBinding(next) ? next : owner.bind(next);
 }
 
 export function beginSupplements(chatId, { home, requestId } = {}, content = '') {
   if (!chatId) return null;
-  const run = { home, requestId, queued: [], used: [], byId: new Map(), media: new AbortController(), restrictions: {} };
+  const access = createTurnAccess(getRequestNetworkPolicy(content));
+  const run = { home, requestId, queued: [], used: [], byId: new Map(), access,
+    get restrictions() { return access.restrictions; } };
   run.review = startGoal(content, '', [{ role:'user', content }]);
-  if (content) rememberLimits(run, getRequestNetworkPolicy(content));
   runs.set(chatId, [...(runs.get(chatId) || []), run]);
   return run;
 }
@@ -62,6 +53,10 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
   if (identified && (!validId(requestId) || !validId(supplementId))) return null;
   const run = current(chatId, { home, requestId });
   if (typeof text !== 'string') return null;
+  if (run?.sealed) {
+    const previous = run.byId.get(supplementId);
+    return previous?.text === text.trim() ? previous : null;
+  }
   if (text.length > supplementLimit) {
     if (run && run.requestId === requestId) run.requiresReview = true;
     throw Object.assign(new Error('Supplement exceeds the turn limit of ' + SUPPLEMENT.maxChars + ' characters.'),
@@ -83,7 +78,7 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
   }
   run.review = amendGoal(run.review, clean);
   const entry = { id, text: clean };
-  rememberLimits(run, getRequestNetworkPolicy(clean));
+  run.access.restrict(getRequestNetworkPolicy(clean));
   run.byId.set(id, entry);
   run.queued.push(entry);
   return entry;
@@ -91,7 +86,7 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
 
 export function takeSupplements(chatId, goal) {
   const run = current(chatId, currentRequestContext());
-  if (!run?.queued.length) return [];
+  if (!run?.queued.length || run.sealed) return [];
   // A resolved or compacted goal can have less room than the original
   // message. Recheck the whole batch before moving any entry to used.
   if (goal) {
@@ -113,6 +108,19 @@ export function takeSupplements(chatId, goal) {
   return taken;
 }
 
+// Freeze intake before queuing the final write. A duplicate post can still
+// retrieve its acknowledgement, but no later amendment can invalidate the
+// policy stored with the reply. Read actual limits before closing authority.
+export function sealSupplements(chatId, context) {
+  const run = current(chatId, context);
+  if (run) run.sealed = true;
+  const limits = run?.restrictions ?? context.requestToolPolicy;
+  return {
+    used: [...(run?.used || [])],
+    requiresReview: !!run?.requiresReview || TURN_LIMITS.some(key => limits?.[key] === true),
+  };
+}
+
 export function usedSupplements(chatId) {
   return [...(current(chatId, currentRequestContext())?.used || [])];
 }
@@ -122,6 +130,7 @@ export function endSupplements(chatId, run = current(chatId, currentRequestConte
   if (!run) return [];
   const rest = (runs.get(chatId) || []).filter(entry => entry !== run);
   if (rest.length) runs.set(chatId, rest); else runs.delete(chatId);
+  run.access.close();
   return run.queued.splice(0);
 }
 export const supplementMessage = entries => `${SUPPLEMENT.prefix}${SUPPLEMENT.separator}${entries.map(entry => entry.text).join(SUPPLEMENT.separator)}`;

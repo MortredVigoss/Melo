@@ -1,21 +1,20 @@
 import { visitEvidenceTokens } from './locale.js';
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
-import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, supportsRequirement, effectsCovered, fileEffectsSatisfied } from './evidence.js';
+import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRequirement, MAX_REQUIREMENTS } from './evidence.js';
 import { classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
 import { playbackGoalReceipt } from './media/playback.js';
 import { getRequestNetworkPolicy, isTranslationRequest, requestUrls } from './retrieval/requestPolicy.js';
 import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { resolvedRequestGoal, planRequest } from './search.js';
-import { goalReviewOf } from './goalReview.js';
+import { goalReviewOf, GOAL_REVIEW_LIMITS } from './goalReview.js';
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
 
 // Shared by all Hosts. A review is a normal, metered model round with NO tools;
 // it can propose progress but cannot manufacture observations or permissions.
-export const GOAL_LIMITS = Object.freeze({ corrections: 2, requirements: 12, observations: 32, evidenceChars: 16000, goalChars: 12000, answerChars: 24000 });
+export const GOAL_LIMITS = Object.freeze({ corrections: 2, requirements: MAX_REQUIREMENTS, observations: GOAL_REVIEW_LIMITS.evidence, evidenceChars: 16000, goalChars: 12000, answerChars: 24000 });
 const text = (value, max = 1200) => typeof value === 'string' ? value.slice(0, max) : '';
-const ids = value => Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string').map(id => id.slice(0, 256)))].slice(0, 16) : [];
 
 // Detached goals may come from a compacted excerpt, so keep the portable
 // limits unless the original user message is present. Then allow the host's
@@ -62,7 +61,7 @@ export function amendGoal(state, amendment) {
 const ledgerView = evaluation => { if (!evaluation) return evaluation; const { availableEvidence, ...view } = evaluation; return view; };
 export function goalSnapshot(state) {
   if (!state) return undefined;
-  const { candidate, phase, feedback, availableTools, research, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, ...snapshot } = state;
+  const { candidate, phase, feedback, availableTools, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, ...snapshot } = state;
   return snapshot.evaluation ? { ...snapshot, evaluation: ledgerView(snapshot.evaluation) } : snapshot;
 }
 
@@ -106,14 +105,12 @@ export function shownGoalReceipt(goal, observations = []) {
 // A reviewer cannot upgrade a bare finish flag to a write. Reuse the
 // host proof predicates against this goal and the latest device state.
 // Earlier non-device work still goes through the ordinary goal review.
-export function goalEffectIds(goal, observations) {
-  const ids = new Set(observations.filter(row => supportsRequirement(row, 'external_effect')).map(row => row.id));
-  const device = observations.filter(row => row?.type === 'tool' && ['phone_action', 'phone_workflow'].includes(row.name));
-  if (goal && device.at(-1)?.nativeAction === 'finish') {
-    const proof = shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device);
-    if (proof) ids.add(device.at(-1).id);
-  }
-  return ids;
+export function goalEvidence(goal, observations, visible) {
+  return observationLedger(goal, observations, visible, rows => {
+    const device = rows.filter(row => row.type === 'tool' && ['phone_action', 'phone_workflow'].includes(row.name));
+    if (goal && device.at(-1)?.nativeAction === 'finish' &&
+        (shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device))) return device.at(-1);
+  });
 }
 
 // Intent alone includes "translate a file and save it". Only a quoted
@@ -158,6 +155,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
   const policy = getRequestNetworkPolicy(goalText(state));
+  const ledger = goalEvidence(goalText(state), observations);
   const used = observations.some(row => row.type === 'tool' || row.executed === true);
   // Keep the established evidence path, but do not treat a task with zero
   // calls as delivered. Ambiguous tasks use this same semantic check; no
@@ -168,24 +166,27 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
   const actionHint = hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
-  const evidenceRequired = used || !fileEffectsSatisfied(goalText(state)) ||
+  const evidenceRequired = used || ledger.requiresFiles ||
     (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&
     !isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages });
   const outstandingReview = !!(state.sentBack || state.corrections || state.evaluation?.contract || state.decision === 'continue');
-  if (!outstandingReview && !evidenceRequired && !taskCandidate) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
-  if (next.goalTruncated || next.candidateTruncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
+  if (next.goalTruncated || next.candidateTruncated || ledger.truncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
+  if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
   if (!outstandingReview && !evidenceRequired && !observations.length && !research && !explicitEvidence && !claim && hint.route === 'none' &&
       state.revision === 1 && !state.evaluation && !state.sentBack && !state.corrections &&
       hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && inlineTranslation(state.original, reply)) {
     return { ...next, phase: 'finished', decision: 'deliver', reason: 'SELF_CONTAINED_ANSWER' };
   }
+  const supported = requirement => requirement && ledger.assess({
+    decision: 'complete', turnKind: 'task', requirements: [requirement],
+  }).supported;
   const terminal = playbackGoalReceipt(goalText(state), observations);
-  if (terminal) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], nativeProof: 'media.playing', explanation: 'Native playback state supports the complete requested media goal.' };
+  if (supported(terminal)) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], nativeProof: 'media.playing', explanation: 'Native playback state supports the complete requested media goal.' };
   const shown = state.sentBack || next.uncertainClaim ? null : shownGoalReceipt(goalText(state), observations);
-  if (shown) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [shown], nativeProof: 'screen.shows', explanation: 'The phone showed the stated result when the host checked the screen; no check request was made.' };
+  if (supported(shown)) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [shown], nativeProof: 'screen.shows', explanation: 'The phone showed the stated result when the host checked the screen; no check request was made.' };
   const checking = { ...next, phase: 'checking', availableTools: [...new Set(tools.filter(name => typeof name === 'string'))].slice(0, 256), research: !!research, evidenceRequired };
   // The verdict is applied again in full: it counts against the correction allowance and ends the turn at
   // its limit, exactly as a second check with the same answer would.
@@ -355,28 +356,15 @@ export function reviewGoal(state, raw, observations = []) {
   const finish = (decision, reason, requirements = state.requirements, explanation = '') => ({ ...current, phase: 'finished', decision, reason, requirements, explanation: text(explanation), ...(claimReview ? { claimReview } : {}), ...(supportedPassages.length ? { supportedPassages } : {}) });
   let report;
   try { report = parseVerdict(raw); } catch { return finish('partial', 'GOAL_CHECK_UNAVAILABLE'); }
-  if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision) || !Array.isArray(report.requirements) || !report.requirements.length || report.requirements.length > GOAL_LIMITS.requirements || report.requirements.some(row => !row || typeof row !== 'object' || Array.isArray(row))) return finish('partial', 'GOAL_CHECK_INVALID');
+  if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
-  const validEvidence = new Set(visibleEvidence.filter(row => row.text.trim() && supportsRequirement(row, 'external_fact')).map(row => row.id));
-  const effectEvidence = goalEffectIds(goalText(state), observations);
-  const attemptedEvidence = new Set(visibleEvidence.filter(row => row.text.trim()).map(row => row.id));
-  if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, validEvidence);
+  const ledger = goalEvidence(goalText(state), observations, visibleEvidence);
+  if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, ledger.facts);
   const turnKind = ['answer', 'feedback', 'clarification'].includes(report.turnKind) ? report.turnKind : 'task';
-  const selfContained = !state.evidenceRequired && report.reasonType === 'self_contained' && !observations.length;
-  const requirements = report.requirements.map(row => ({
-    text: text(row.text).trim(), status: row.status, evidenceIds: ids(row.evidenceIds),
-    kind: row.kind,
-  }));
-  // Unknown requirement types cannot safely be interpreted as reads.
-  if (requirements.some(row => !['response', 'context', 'constraint', 'external_fact', 'external_effect'].includes(row.kind))) {
-    return finish('partial', 'GOAL_CHECK_INVALID');
-  }
-  const external = row => ['external_fact', 'external_effect'].includes(row.kind);
-  if (requirements.some(row => !row.text || !['met', 'missing', 'unavailable'].includes(row.status) ||
-      row.evidenceIds.some(id => !(row.status === 'met' && external(row) ? validEvidence : attemptedEvidence).has(id))) ||
-      !effectsCovered(requirements, effectEvidence, observations, report.decision === 'complete' ? goalText(state) : '')) {
-    return finish('partial', 'GOAL_EVIDENCE_INVALID');
-  }
+  const assessment = ledger.assess({ decision: report.decision, reasonType: report.reasonType, requirements: report.requirements,
+    turnKind, research: state.research, evidenceRequired: state.evidenceRequired });
+  if (assessment.reason) return finish('partial', assessment.reason);
+  const { requirements } = assessment;
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);
   let decision = report.decision;
   // A user revision can supersede a discovery task entirely (e.g. switch
@@ -384,7 +372,7 @@ export function reviewGoal(state, raw, observations = []) {
   // relevant contract cannot be waived by a checker flag.
   const retireLedger = state.evaluation?.stale && state.evaluation.contract?.revision < state.revision &&
     report.evaluationValid === true && report.needsEvaluation === false && decision === 'complete' &&
-    turnKind !== 'task' && report.reasonType === 'self_contained' && requirements.every(row => row.status === 'met' && !external(row));
+    turnKind !== 'task' && report.reasonType === 'self_contained' && requirements.every(row => row.status === 'met' && !externalRequirement(row));
   if (retireLedger) delete current.evaluation;
   const evaluation = taskEvaluationSummary(current.evaluation);
   const ledgerRequired = !!evaluation || evaluationOffered(state);
@@ -400,7 +388,7 @@ export function reviewGoal(state, raw, observations = []) {
   const lookupGap = report.reasonType === 'lookup_missing';
   const prerequisiteOnly = state.research && (decision === 'complete' || decision === 'partial') &&
     (!report.reasonType || report.reasonType === 'fulfilled') &&
-    requirements.some(row => external(row) && row.status === 'met' && row.evidenceIds.length) &&
+    requirements.some(row => externalRequirement(row) && row.status === 'met' && row.evidenceIds.length) &&
     missing.some(row => row.kind === 'external_fact' && !row.evidenceIds.length);
   if (prerequisiteOnly || lookupGap && (decision === 'needs_user' || missing.length || requirements.every(row => row.status === 'met'))) {
     decision = 'continue';
@@ -414,9 +402,8 @@ export function reviewGoal(state, raw, observations = []) {
     // lacks support. Keep the met requirements, but make the outstanding claim
     // visible in the receipt and pass through the same safe final-text boundary.
     if (claimReview?.verdict === 'UNVERIFIED') return stopGoal(finish('partial', 'GOAL_CLAIM_UNVERIFIED', requirements, report.reason), 'GOAL_CLAIM_UNVERIFIED');
-    if (selfContained && requirements.every(row => !external(row) && row.status === 'met' && !row.evidenceIds.length)) return finish('deliver', 'SELF_CONTAINED_ANSWER', requirements, report.reason);
-    const requiresProof = turnKind === 'task' || turnKind === 'answer' && state.research && state.evidenceRequired;
-    if (requirements.some(row => row.status !== 'met' || external(row) && !row.evidenceIds.length) || requiresProof && !requirements.some(row => external(row) && row.evidenceIds.length)) return finish('partial', 'GOAL_COVERAGE_MISSING', requirements, report.reason);
+    if (assessment.selfContained) return finish('deliver', 'SELF_CONTAINED_ANSWER', requirements, report.reason);
+    if (!assessment.supported) return finish('partial', 'GOAL_COVERAGE_MISSING', requirements, report.reason);
     return { ...finish('complete', 'GOAL_DELIVERY_SUPPORTED', requirements, report.reason), turnKind };
   }
   if (decision === 'needs_user') {
