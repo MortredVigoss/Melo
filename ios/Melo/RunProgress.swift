@@ -12,6 +12,62 @@ enum ConversationPose: String {
     }
 }
 
+/// Nominal portrait height is one unit. Offsets are in that same space,
+/// independent of the aspect ratio of individual transparent art boards.
+struct PortraitComposition: Equatable {
+    let tier: ReasoningAppearance
+    let pose: ConversationPose
+
+    var layered: Bool { tier == .medium && pose == .idle }
+    var image: String { layered ? "portrait" : "pose-\(tier.rawValue)-\(pose.rawValue)" }
+
+    func frame(in size: CGSize, aspect: CGFloat) -> CGRect {
+        let fit: (scale: CGFloat, dx: CGFloat, dy: CGFloat)
+        switch (tier, pose) {
+        case (.medium, .idle): fit = (1, -0.013, 0)
+        case (.max, .idle): fit = (0.99, -0.012, 0)
+        case (.max, .think): fit = (1, 0, 0)
+        case (.max, .work): fit = (1.146, 0, 0.016)
+        case (_, .idle): fit = (0.98, tier == .low ? -0.020 : -0.032, 0.003)
+        case (_, .think): fit = (1.04, -0.021, 0.002)
+        case (_, .work): fit = (1.065, 0, 0.001)
+        }
+        let h = size.height * fit.scale, w = h * aspect
+        return CGRect(x: (size.width - w) / 2 + fit.dx * size.height,
+                      y: (size.height - h) / 2 + fit.dy * size.height, width: w, height: h)
+    }
+
+    var fadeEnd: CGFloat? {
+        if tier == .max { return nil }
+        if layered { return 1 }
+        switch pose {
+        case .idle: return 0.993
+        case .think: return tier == .high ? 0.989 : 0.95
+        case .work: return 0.932
+        }
+    }
+
+    /// Normalized centers of the hair clasp and shoulder brooch in each drawing.
+    var ornaments: (clasp: CGPoint, brooch: CGPoint) {
+        let anchors: (CGFloat, CGFloat, CGFloat, CGFloat)
+        switch (tier, pose) {
+        case (.low, .idle): anchors = (0.67, 0.245, 0.727, 0.73)
+        case (.low, .think): anchors = (0.652, 0.24, 0.707, 0.689)
+        case (.low, .work): anchors = (0.61, 0.278, 0.723, 0.727)
+        case (.medium, .idle): anchors = (0.61, 0.25, 0.64, 0.74)
+        case (.medium, .think): anchors = (0.662, 0.248, 0.713, 0.684)
+        case (.medium, .work): anchors = (0.611, 0.274, 0.71, 0.708)
+        case (.high, .idle): anchors = (0.681, 0.235, 0.732, 0.722)
+        case (.high, .think): anchors = (0.659, 0.246, 0.712, 0.69)
+        case (.high, .work): anchors = (0.617, 0.265, 0.72, 0.706)
+        case (.max, .idle): anchors = (0.631, 0.15, 0.701, 0.38)
+        case (.max, .think): anchors = (0.651, 0.435, 0.741, 0.676)
+        case (.max, .work): anchors = (0.649, 0.329, 0.798, 0.586)
+        }
+        return (CGPoint(x: anchors.0, y: anchors.1), CGPoint(x: anchors.2, y: anchors.3))
+    }
+}
+
 /// What a running reply is doing right now, for the chat itself (the task space
 /// shows the full record). Built only from the real execution record: model
 /// requests, searches, image work, phone data, team members, supplements.

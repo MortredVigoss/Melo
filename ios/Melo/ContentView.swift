@@ -210,6 +210,9 @@ private extension View {
 
 struct HomeView: View {
     @EnvironmentObject var store: ChatStore
+    @AppStorage("modelAuthMode") private var authMode = "chatgpt"
+    @AppStorage("chatgptModel") private var defaultGPT = ""
+    @State private var homeTier = ReasoningAppearance.medium
     @Binding var draft: String
     let railVisible: Bool
     @FocusState private var focused: Bool
@@ -242,10 +245,10 @@ struct HomeView: View {
                         ctx.fill(Path(ellipseIn: point), with: .color(colors[i % 3].opacity(0.12 + sample() * 0.54)))
                     }
                 }.accessibilityHidden(true).allowsHitTesting(false)
-                ConversationPortrait(composing: false, pose: .idle, tier: .medium, hero: true)
+                ConversationPortrait(composing: false, pose: .idle, tier: homeTier, hero: true)
             }
-            .frame(maxHeight: 288)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             .composerDismissal($focused)
             HStack(alignment: .center, spacing: 6) {
                 TextField("从一个想法开始…", text: $draft, axis: .vertical)
@@ -263,6 +266,15 @@ struct HomeView: View {
              .overlay(RoundedRectangle(cornerRadius: 17).stroke(MeloTheme.readingMuted.opacity(0.18)))
              .padding(.horizontal, 12).padding(.bottom, 6)
              .layoutPriority(1)
+        }
+        // The catalog publisher supplies its current value on first display.
+        // Never reload connection profiles on draft edits or animation frames.
+        .onReceive(store.account.$models) { catalog in
+            homeTier = store.configuredPortraitTier(catalog: catalog)
+        }
+        .onChange(of: [authMode, defaultGPT]) { _, _ in homeTier = store.configuredPortraitTier() }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MeloConnectionsChanged"))) { _ in
+            homeTier = store.configuredPortraitTier()
         }
         .onChange(of: railVisible) { _, visible in if visible { focused = false } }
     }

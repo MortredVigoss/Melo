@@ -48,6 +48,14 @@ export function createGoldGalaxy(card) {
       ih = portrait.naturalHeight * s;
     g.imageSmoothingQuality = 'high';
     g.drawImage(portrait, (w - iw) / 2, (h - ih) / 2, iw, ih);
+    // Fade in artwork coordinates so the transparent orbit is never clipped.
+    const bottom = (h + ih) / 2;
+    const mask = g.createLinearGradient(0, bottom - ih * .18, 0, bottom - ih * .065);
+    mask.addColorStop(0, 'black');
+    mask.addColorStop(1, 'transparent');
+    g.globalCompositeOperation = 'destination-in';
+    g.fillStyle = mask;
+    g.fillRect(0, 0, w, h);
     picture = img;
     pictureW = w;
     pictureH = h;

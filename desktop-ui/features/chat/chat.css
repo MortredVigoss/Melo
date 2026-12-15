@@ -1094,29 +1094,29 @@
 .conversation-figure .figure-body {opacity:.46}
 .conversation-figure :is(.figure-left,.figure-right) {opacity:.51}
 .conversation-figure .figure-rim {opacity:.58}
-.conversation-tier-still, .conversation-pose-rim {
-  position:absolute; left:50%; bottom:-4%; height:109%; width:auto;
-  transform:translateX(-50%); opacity:.49; pointer-events:none;
+
+/* Keep the alpha cutout visible during decode and on devices without WebGL 2. */
+.conversation-figure > .conversation-tier-still {
+  position:absolute; inset:0; height:100%; width:100%; object-fit:contain; opacity:.49;
 }
-.conversation-figure .portrait-frame {
-  position:absolute; inset:0; display:none; pointer-events:none; transition:none;
+.conversation-figure:not([data-tier="max"]) > .conversation-tier-still {
+  mask-image:linear-gradient(black 82%,transparent 94%);
 }
-.conversation-figure:is([data-pose=""],[data-pose="idle"]) .portrait-frame[data-frame="idle"],
-.conversation-figure[data-pose="think"] .portrait-frame[data-frame="think"],
-.conversation-figure[data-pose="work"] .portrait-frame[data-frame="work"] {display:block}
-.portrait-frame :is(.conversation-tier-still,.conversation-pose-rim) {
-  height:100%; width:auto; aspect-ratio:1; bottom:0; object-fit:contain;
-  transform:translateX(-50%); transition:none;
+.conversation-figure > [data-portrait-stage] {
+  position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none;
 }
+.conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:1}
+.chat-thread .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:.8}
+.conversation-figure[data-portrait-ready] > :not([data-portrait-stage]) {display:none}
+.conversation-figure[data-still="true"] :is(.star-orbit > i, .figure-layer),
+.conversation-figure[data-still="true"] .star-orbit > i::before {animation-play-state:paused}
 .conversation-figure[data-tier="medium"][data-pose=""] > .conversation-tier-still {display:none}
 .conversation-figure:not([data-tier="medium"][data-pose=""]) > .figure-layer {visibility:hidden; animation-play-state:paused}
-.conversation-figure:not([data-tier="medium"][data-pose=""]) > .star-orbit.behind {mask-image:url('/opening/pose-clearance.webp')}
+.conversation-figure:not([data-tier="medium"][data-pose=""]) > .star-orbit.behind {mask-image:none}
 .conversation-figure:is([data-tier="high"],[data-tier="max"]) .star-orbit > i::before {mask-image:url('/opening/star-volume-rich.webp')}
 @media (prefers-reduced-motion:no-preference) {
-  .conversation-figure[data-still="false"] .portrait-frame .conversation-pose-rim {animation:portrait-rim-light 2.8s ease-in-out infinite alternate}
   .conversation-figure[data-still="false"]:not([data-tier="max"]) .conversation-tier-still {animation:portrait-breath 4.6s ease-in-out infinite alternate}
 }
-@keyframes portrait-rim-light {from {opacity:.43} to {opacity:.85}}
 @keyframes portrait-breath {to {translate:0 -1px}}
 .chat-thread:focus-within .conversation-figure,.neural-chat-home:focus-within .conversation-figure {opacity:.87}
 @media (max-height:700px) {

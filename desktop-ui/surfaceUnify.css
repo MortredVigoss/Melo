@@ -653,8 +653,6 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .conversation-figure[data-tier=low] .conversation-tier-still {opacity:.63}
 #app .conversation-figure[data-tier=high] .conversation-tier-still {opacity:.82}
 #app .conversation-figure[data-tier=max] .conversation-tier-still {opacity:.9}
-#app .conversation-figure[data-tier=max] .conversation-pose-rim {opacity:.76}
-#app .conversation-figure[data-tier=max] :is(.conversation-tier-still,.conversation-pose-rim) {transition:none;transform:translateX(-50%)}
 #app .conversation-figure[data-tier=high] .star-orbit {opacity:.94}
 #app .chat-thread:has(.message) .message {max-width:100%}
 /* Reserve width by message, independent of scroll position, so showing the

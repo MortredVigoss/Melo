@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 710,
-      "edges": 2404,
+      "modules": 713,
+      "edges": 2407,
       "roots": [
         "src",
         "desktop-ui",
@@ -748,7 +748,7 @@
         "ios/Tests/SharedAgentCoreTests.swift"
       ],
       "modules": {
-        "desktop-ui": 32,
+        "desktop-ui": 35,
         "shared": 54,
         "src": 68
       },
@@ -1241,6 +1241,9 @@
         "desktop-ui/features/chat/index.js",
         "desktop-ui/features/chat/messageToolResults.js",
         "desktop-ui/features/chat/messageToolTrace.js",
+        "desktop-ui/features/chat/portraitRenderer.js",
+        "desktop-ui/features/chat/portraitScene.js",
+        "desktop-ui/features/chat/portraitShaders.js",
         "desktop-ui/features/chat/providerFailureText.js",
         "desktop-ui/features/chat/runSteps.js",
         "desktop-ui/features/chat/state.js",
@@ -1316,6 +1319,7 @@
           "desktop-ui/features/chat/evidenceTrailMarkup.test.js",
           "desktop-ui/features/chat/messageToolResults.test.js",
           "desktop-ui/features/chat/messageToolTrace.test.js",
+          "desktop-ui/features/chat/portraitScene.test.js",
           "desktop-ui/features/chat/providerFailureText.test.js",
           "desktop-ui/features/chat/runSteps.test.js",
           "desktop-ui/features/chat/streamingText.test.js",
