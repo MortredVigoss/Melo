@@ -41,14 +41,23 @@ export async function reviewSnapshot({root, ref}) {
     } else {
       if (realpathSync(root) !== realpathSync(git(root,'rev-parse','--show-toplevel').trim())) return null;
       const format = git(root,'rev-parse','--show-object-format').trim();
-      const paths = entries(git(root,'ls-files','-z','--cached','--others','--exclude-standard'));
-      for (const path of paths) {
+      const paths = entries(git(root,'ls-files','--eol','-z','--cached','--others','--exclude-standard'));
+      for (const entry of paths) {
+        const tab = entry.indexOf('\t');
+        if (tab < 0) return null;
+        const path = entry.slice(tab+1), attributes = entry.slice(0,tab);
         if (reviewDocOnly(path)) continue;
         const file = join(root,path);
         const stat = lstatSync(file, {throwIfNoEntry:false});
         if (!stat) continue;
         if (!stat.isFile() || stat.size > 128*1024*1024) return null;
-        const bytes = readFileSync(file);
+        let bytes = readFileSync(file);
+        // Some text is stored as LF in Git and explicitly checked out
+        // with CRLF. Use a byte-preserving encoding for just that conversion.
+        // Never apply whitespace normalization or arbitrary clean filters.
+        if (/\bw\/crlf\s+attr\/text eol=crlf\s*$/u.test(attributes)) {
+          bytes = Buffer.from(bytes.toString('latin1').replaceAll('\r\n','\n'),'latin1');
+        }
         const id = createHash(format).update('blob '+bytes.length+'\0').update(bytes).digest('hex');
         rows.push([path,stat.mode & 0o100 ? '100755' : '100644',id]);
       }

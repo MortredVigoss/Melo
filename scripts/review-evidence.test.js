@@ -174,3 +174,22 @@ test('omitting a required native stage from both the plan and its results does n
     await rm(join(root,path));
   }
 });
+
+test('declared checkout CRLF for text matches the Git object, while edits and binary line endings still differ',async t=>{
+  const {root,write,commit,git}=await fixture(t);
+  await write('.gitattributes','*.cmd text eol=crlf\n*.bin -text\n');
+  await write('delivery.cmd','one\ntwo\n');
+  await write('sample.bin','one\ntwo\n');
+  const head=commit();
+  const expected=await reviewSnapshot({root,ref:head});
+  assert.ok(expected);
+  await rm(join(root,'delivery.cmd'));
+  git('checkout',head,'--','delivery.cmd');
+  assert.equal(await readFile(join(root,'delivery.cmd'),'utf8'),'one\r\ntwo\r\n');
+  assert.equal(await reviewSnapshot({root}),expected);
+  await write('delivery.cmd','one\r\nchanged\r\n');
+  assert.notEqual(await reviewSnapshot({root}),expected);
+  await write('delivery.cmd','one\r\ntwo\r\n');
+  await write('sample.bin','one\r\ntwo\r\n');
+  assert.notEqual(await reviewSnapshot({root}),expected);
+});
