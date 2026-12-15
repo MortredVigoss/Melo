@@ -76,6 +76,40 @@ import Foundation
         assert(RunFileReceipt(repeated) == nil)
 
         let saved = Date(timeIntervalSince1970: 1_000)
+        // The two tall Ultra boards must not be stretched into squares. The
+        // visible slanted tip and hilt are inset inside a transparent square.
+        var plates = Set<String>()
+        for tier in [ReasoningAppearance.low, .medium, .high, .max] {
+            for pose in [ConversationPose.idle, .think, .work] {
+                let art = PortraitComposition(tier: tier, pose: pose)
+                plates.insert(art.image)
+                let layered = tier == .medium && pose == .idle
+                assert(art.image == (layered ? "portrait" : "pose-\(tier.rawValue)-\(pose.rawValue)"))
+                assert((art.fadeEnd == nil) == (tier == .max))
+                let anchors = art.ornaments
+                assert(anchors.clasp.x > 0.5 && anchors.clasp.x < anchors.brooch.x && anchors.brooch.x < 1)
+                assert(anchors.clasp.y > 0 && anchors.clasp.y < anchors.brooch.y && anchors.brooch.y < 1)
+                if let tail = art.fadeEnd {
+                    assert(tail - 0.12 > anchors.brooch.y && tail <= 1)
+                    if pose == .work { assert(tail == 0.932) }
+                }
+                for height in [CGFloat(84), 124, 259] {
+                    let size = CGSize(width: height * 204 / 129, height: height)
+                    let aspect: CGFloat = layered ? 204 / 129 : tier == .max && pose != .work ? 2 / 3 : 1
+                    let rect = art.frame(in: size, aspect: aspect)
+                    assert(abs(rect.width / rect.height - aspect) < 0.0001)
+                    if tier == .max {
+                        assert(rect.minX > 0 && rect.maxX < size.width)
+                        let top: CGFloat = pose == .work ? 0.085 : 0.018
+                        let bottom: CGFloat = pose == .work ? 0.89 : 0.99
+                        assert(rect.minY + top * rect.height > height * 0.01)
+                        assert(rect.minY + bottom * rect.height < height * 0.996)
+                    }
+                }
+            }
+        }
+        assert(plates.count == 12)
+
         let until = saved.addingTimeInterval(ConversationPose.readingHold)
         assert(until.timeIntervalSince(saved) == 30)
         let cases: [(ConversationPose?, Bool, Date?, Date, ConversationPose)] = [

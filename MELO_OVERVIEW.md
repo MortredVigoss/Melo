@@ -167,6 +167,10 @@
 
 ## 4. 最新交接
 
+### 2026-12-15 — Melo UI · 四档插画精修
+
+3f066bac 上的独立分支 codex/melo-portrait-hd-1215。首页和会话按公开推理强度选择十二张定姿，中档待机沿用原图。桌面用透明画布、iPhone 用原生图层。任务空间沿用独立中档侧脸并同步高清图。详见[范围与验证](docs/portrait-hd-20261215.md)。12 月 16 日快速 run-sa1Uvj 与集成 run-7Evwh8 通过，已查桌面四档和模拟器首页，未验实体机。普通推送，未安装。
+
 12 月 14 日 iPhone 72 输入框 · codex/melo-task-ui-1214 基于 e56d0aae。首页和会话输入区贴底，点按、下滑及按钮均可收键。模拟器 3+2 项通过。Mac 审批及两处 CI 修正已纳入。run-4SQooc、run-yrOo8H 各通过 5784 项 JS、43 组 Swift 和 Android，签名后待发布验收。[输入区回执](docs/iphone-composer-20261214.md) · [发布过程](docs/ui-task-view-20261214.md)。
 
 ### 2026-12-14 — Melo UI · 阅读工作区和任务视图

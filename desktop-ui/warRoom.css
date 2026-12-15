@@ -200,7 +200,7 @@ html[data-scene-host=phone] .war-voice { display: inline-flex; align-items: cent
 .war-stage { outline: none; display: grid; grid-template-columns: minmax(140px, 30%) minmax(0,1fr); gap: 12px 24px; align-items: center; }
 .war-portrait { position: relative; background: transparent; border: 0; aspect-ratio: 2/3; width: 100%; align-self: center; max-height: 330px; overflow: hidden; border-radius: 14px; }
 .war-portrait canvas,.war-portrait img { position: absolute; inset: 0; width: 100%; height: 100%; }
-.war-portrait img { object-fit: contain; padding: 4.5%; z-index: 1; box-sizing: border-box; }
+.war-portrait img { object-fit: contain; padding: 4.5%; z-index: 1; box-sizing: border-box; mask-image:linear-gradient(black 68%,transparent 76%); }
 .war-portrait.drawn img { visibility: hidden; }
 .war-kicker { color: var(--wr-gold-bright); font-size: 12px; font-weight: 550; margin: 0 0 8px; }
 .war-actions,.war-result { min-width: 0; }

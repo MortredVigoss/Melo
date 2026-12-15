@@ -49,15 +49,21 @@ import Combine
 
     func preparePortraitTier(_ chatID: String) {
         guard portraitTiers[chatID] == nil else { return }
-        let choice = preferences.chatModels?[chatID]
-        let role = agent(for: chatID).model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        portraitTiers[chatID] = configuredPortraitTier(for: chatID)
+    }
+
+    // Home has no chat yet. Reuse the selected connection's public default
+    // without creating a conversation or changing any in-flight tier.
+    func configuredPortraitTier(for chatID: String? = nil, catalog: [ChatGPTModel]? = nil) -> ReasoningAppearance {
+        let choice = chatID.flatMap { preferences.chatModels?[$0] }
+        let role = chatID.flatMap { agent(for: $0).model }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let roleModel = (choice == nil || choice?.mode == "smart") && !role.isEmpty ? role : nil
         let defaults = UserDefaults.standard
         let codex = choice.map { $0.connectionID == "chatgpt" } ?? ((defaults.string(forKey: "modelAuthMode") ?? "chatgpt") == "chatgpt")
         let effort: String?
         if codex {
             let model = roleModel ?? choice?.model ?? defaults.string(forKey: "chatgptModel")
-            let entry = account.models.first { $0.id == model }
+            let entry = (catalog ?? account.models).first { $0.id == model }
             effort = entry?.default_reasoning_level ?? entry?.default_reasoning_effort
         } else {
             let saved = (try? loadConnections()) ?? []
@@ -65,7 +71,7 @@ import Combine
             let model = roleModel ?? choice?.model ?? connection?.model ?? defaults.string(forKey: "modelName") ?? ""
             effort = connection?.modelReasoningDefaults?[model]
         }
-        portraitTiers[chatID] = ReasoningAppearance.level(effort) ?? .medium
+        return ReasoningAppearance.level(effort) ?? .medium
     }
 
     func beganPortraitInput(_ chatID: String) {

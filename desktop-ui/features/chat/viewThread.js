@@ -324,12 +324,9 @@ function renderRegularChatPage({overview=false}={}) {
     ${tier === 'low' ? '' : ui`<span class="star-orbit behind">${stars}</span>`}
     <i class="figure-layer figure-left"></i><i class="figure-layer figure-right"></i>
     <i class="figure-layer figure-body"></i><i class="figure-layer figure-rim"></i>
-    ${tier === 'max' ? ['idle','think','work'].map(key => ui`
-      <span class="portrait-frame" data-frame="${key}">
-        <img class="conversation-tier-still" alt="" src="/opening/pose-max-${key}.webp">
-        <img class="conversation-pose-rim" alt="" src="/opening/pose-max-${key}-rim.webp">
-      </span>`).join('') : ui`<img class="conversation-tier-still" alt="" ${tier === 'medium' && !pose ? '' : ui`src="/opening/pose-${tier}-${posterPose}.webp"`}>`}
+    <img class="conversation-tier-still" alt="" ${tier === 'medium' && !pose ? '' : ui`src="/opening/pose-${tier}-${posterPose}.webp"`}>
     ${tier === 'low' ? '' : ui`<span class="star-orbit">${stars}</span>`}
+    <canvas data-portrait-stage data-neural-key="portrait-stage"></canvas>
   </div>`;
   if (!chat) {
     return ui`<section class="page is-chat neural-chat-home"><div class="reading-sky" aria-hidden="true" data-execution-owned="true"></div>${portrait}<div class="neural-home-composer">${renderComposerCard()}</div></section>`;

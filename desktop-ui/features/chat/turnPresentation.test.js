@@ -159,17 +159,16 @@ test('Ultra thinking has a single rigid upward blade aligned in front of the fac
   assert.equal(metadata.pages ?? 1, 1);
   const { data, info: { width, height, channels } } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   // Above the head the only opaque silhouette must be the narrow, upright blade.
-  // Measure both edges at four heights so a horizontal pose or a bend fails.
+  // The portrait is now vertical, with the crown at 29% of the frame. Sample every row above it.
   const centers = [];
-  for (const fraction of [0.14, 0.20, 0.28, 0.34]) {
-    const row = Math.round(height * fraction);
+  for (let row = Math.round(height * 0.10); row < height * 0.275; row++) {
     const solid = Array.from({ length: width }, (_, x) => x)
       .filter(x => data[(row * width + x) * channels + 3] > 120);
     assert.ok(solid.length >= 3 && solid.at(-1) - solid[0] < width * 0.055);
     centers.push((solid[0] + solid.at(-1)) / (2 * width));
   }
-  assert.ok(centers.every(x => x > 0.55 && x < 0.61));
-  assert.ok(Math.max(...centers) - Math.min(...centers) < 0.015);
+  assert.ok(centers.every(x => Math.abs(x - 0.5) < 0.004));
+  assert.ok(Math.max(...centers) - Math.min(...centers) < 0.004);
 });
 
 test('SSE done lets a normal response finish instead of aborting it before EOF', async () => {

@@ -1,3 +1,5 @@
+import { syncPortraitStage } from './portraitScene.js';
+
 const readingHoldMs = 30_000;
 
 // The saved answer's timestamp also survives switching chats or suspending the app.
@@ -67,7 +69,7 @@ export function syncConversationPortrait(nextPose) {
   clearTimeout(readingTimer);
   const figure = document.querySelector('.conversation-figure[data-pose]');
   observeWideContent(figure);
-  if (!figure) return;
+  if (!figure) { syncPortraitStage(null); return; }
   if (typeof nextPose === 'string') {
     figure.dataset.pose = nextPose;
     delete figure.dataset.readingUntil;
@@ -79,9 +81,7 @@ export function syncConversationPortrait(nextPose) {
     else readingTimer = setTimeout(syncConversationPortrait, Math.min(remaining, 2_147_483_647));
   }
   const { tier, pose } = figure.dataset;
-  // Ultra uses three fixed pairs of locally bundled images. Never write a new
-  // src to one half while the other half still represents a different pose.
-  if (tier === 'max') return;
+  syncPortraitStage(figure);
   const plate = figure.querySelector('.conversation-tier-still');
   const base = '/opening/pose-' + tier + '-' + (pose || 'idle');
   if (plate && (tier !== 'medium' || pose)) {
