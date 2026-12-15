@@ -11,7 +11,7 @@
 
 独立分支 codex/melo-task-ui-1214，起点 511f774f。Mac 与 iPhone 的全局导航归侧栏，首页保留人物，对话按需审阅文件，任务图只画本轮已执行模块。文件和检索用暗金，分析和工具用深紫，成果用橙色。详见[链路与证据](docs/ui-task-view-20261214.md)。任务人物直接透明合成，三颗星辰分层绘制。网络和对话入口改用三色细线与移动点，去除底块及雾状光晕。范围回归 run-ME7Nbd 全过，JS 2728 项、Swift 43 组及设置浏览器验收。iOS 模拟器编译、实际点开任务空间并返回的 XCTest 与离线示例回放通过。普通推送和双端保留数据覆盖已授权。UI 6bc0bc50 衔接 e10f75da。iPhone 71 验签通过，双端已备份。整批 run-rvR06K 通过 5782 项 JS 与 43 组 Swift，已推送 e56d0aae，iPhone 71 已覆盖，首启后核对原始数据。Mac 发布在明确命令未弹审批时停止，正修复并复验。
 
-## 2026-12-15 — [上轮修复与回归](docs/mellow-review-511f774f-20261214.md) 后统一权限、完成判定与任务生命周期 · 3f066bac 后本地架构修复，集成 run-RjroqL 通过 5,831 项 JS、43 组 Swift、Android 和设置页浏览器。未推送或安装。 [验证](docs/mellow-architecture-20261214.md)。 [按样例分流排查](docs/mellow-generalization-20261215.md) bf54a0f3 后清理按样例分流和模型预设答案。集成 run-tDRsJJ 通过 5,860 项 JS，选组 run-CYF43g 通过 5,491 项。两轮 43 组 Swift、Android 和设置浏览器均通过。 3f066bac..9a2ca352 的 git pp 预审 D，未推送。11 项后续修复已通过集成 run-MUjOGj，尚无新评级。 [审查与整改](docs/mellow-gate-9a2ca352-20261215.md)。
+## 2026-12-16 — Mellow架构审计新 · Git PP 两阶段共用本地评分器，六类高危独立拦截。工具 211 项、两档各 5,926 项 JS 与 43 组 Swift 通过。 [量化评审与验收](docs/mellow-review-policy-20261216.md)。上轮[复核](docs/mellow-review-511f774f-20261214.md)及[架构](docs/mellow-architecture-20261214.md) run-RjroqL、[按样例分流排查](docs/mellow-generalization-20261215.md) run-tDRsJJ、[9a2ca352 预审 D 与整改](docs/mellow-gate-9a2ca352-20261215.md) run-MUjOGj 均有本地回执，未推送。
 ## 2026-12-14 — 断流与恢复后的边界复核
 
 承接 bfd2bfde 修复提示词改变时的计费提醒、手机恢复后的撤权、网络与本机工具限制和混合文件验收。补查删除会话后独立备份恢复。集成 run-5JdIzY 通过 5751 项 JS、43 组 Swift、Android 和设置浏览器验收。未重跑上次 D 级预审、未推送或安装。[修复和验证记录](docs/mellow-followup-bfd2bfde-20261214.md)。

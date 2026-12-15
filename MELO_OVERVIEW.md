@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **Mellow架构审计新 · 量化评审** Git PP 两阶段共用本地评分器，六类高危独立拦截。工具 211 项、两档各 5,926 项 JS 与 43 组 Swift 通过。 [量化评审与验收](docs/mellow-review-policy-20261216.md)。
+
 - **Mellow架构审计新 · 9a2ca352** 3f066bac..9a2ca352 的 git pp 预审 D，未推送。11 项后续修复已通过集成 run-MUjOGj，尚无新评级。 [审查与整改](docs/mellow-gate-9a2ca352-20261215.md)。
 
 - **Mellow架构审计新 · 12 月 15 日** bf54a0f3 后清理按样例分流和模型预设答案。集成 run-tDRsJJ 通过 5,860 项 JS，选组 run-CYF43g 通过 5,491 项。两轮 43 组 Swift、Android 和设置浏览器均通过。 [范围与验证](docs/mellow-generalization-20261215.md)。
@@ -172,6 +174,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-16 — Mellow架构审计新 · 预审和复审量化
+
+基于 7f553f19 变更 15 个文件。独立的结构化报告、版本与风险交叉校验、源码和测试绑定已启用。run-Edd2es 和 run-4lHIer 均通过。既有 H18 两处固定色未变。本地模拟验证推送前阻断及推送后失败，未使用真实审查、推送或安装。 [量化评审与验收](docs/mellow-review-policy-20261216.md)。
 
 ### 2026-12-16 — 四档精修与架构修复合并
 

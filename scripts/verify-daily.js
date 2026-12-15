@@ -1,3 +1,4 @@
+import { reviewCommit, reviewSnapshot } from './review-evidence.mjs';
 import { createStageRunner } from './test-stage-runner.js';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir, loadavg, cpus } from 'node:os';
@@ -55,6 +56,11 @@ const options={tier,all};
 // container (the isolated development runner) selects this automatically.
 const platform=platformFlag||env.MELO_TEST_PLATFORM||(process.platform==='darwin'?'darwin':'linux');
 if(!['darwin','linux'].includes(platform))throw Error('MELO_TEST_PLATFORM must be darwin or linux');
+// Capture the inputs before selection. A fresh snapshot after waiting for
+// the shared runner also catches source changes while queued. Explicit
+// file plans and previews cannot certify a whole candidate.
+const evidence = !preview && tier==='integration' && !taskFiles
+  ? {version:1, base:reviewCommit(root,base), all, before:await reviewSnapshot({root})} : null;
 const {files,excluded}=await discoverRunnableTests();
 let plan=taskFiles?{...planTests(taskFiles,files,null,options),base:'显式任务文件（不代表整个共享工作树）'}:currentTestPlan(root,files,base,null,options);
 if(all)plan.base='显式完整日常检查';
@@ -82,6 +88,9 @@ if(preview) {
   const lock=nested?{acquired:false,waitedMs:0,holder:null,release:()=>{}}:await acquireTestLock({waitMs:number(env.MELO_TEST_LOCK_WAIT_MS,10*60_000),label:`${tierLabel} ${root}`});
   if(lock.holder&&lock.waitedMs>0)console.log(`等待了 ${Math.round(lock.waitedMs/1000)} s：另一套测试正在运行（pid ${lock.holder.pid}${lock.holder.label?' · '+lock.holder.label:''}）${lock.acquired?'，已接手':'，等待超时后继续'}`);
   const load=nested?{waitedMs:0,samples:[loadavg()[0]],exceeded:false}:await waitForLoad({max:number(env.MELO_TEST_LOAD_MAX,cpus().length*1.5),waitMs:number(env.MELO_TEST_LOAD_WAIT_MS,5*60_000),emit:console.log});
+  if (evidence && (evidence.before!==await reviewSnapshot({root}) || evidence.base!==reviewCommit(root,base))) {
+    evidence.before=null;
+  }
   const home=await mkdtemp(join(tmpdir(),'melo-daily-'));
   const started=Date.now();
   // The load before this run's own stages: the JS pool sizes itself from what the machine had to spare.
@@ -91,7 +100,9 @@ if(preview) {
   const writeSummary=async()=>{
     summary.notRun=planned.filter(label=>!summary.stages.some(stage=>stage.label===label));
     if(summary.notRun.length)console.error('前序停止，尚未执行 '+summary.notRun.join('、'));
-    summary.elapsedSeconds=Number(((Date.now()-started)/1000).toFixed(1));await writeFile(join(runner.directory,'summary.json'),JSON.stringify(summary,null,2)+'\n');};
+    summary.elapsedSeconds=Number(((Date.now()-started)/1000).toFixed(1));
+    if (evidence) summary.evidence={...evidence,after:await reviewSnapshot({root}),finishedAt:Date.now()};
+    await writeFile(join(runner.directory,'summary.json'),JSON.stringify(summary,null,2)+'\n');};
   const record=stage=>summary.stages.push({label:stage.label,code:stage.code,seconds:Number(stage.seconds.toFixed(2)),log:stage.log});
   try {
     for(const [path,entry] of Object.entries(excluded))console.log(`QUARANTINED ${path}: ${entry.reason} (expires ${entry.expires})`);
