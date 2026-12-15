@@ -1,21 +1,19 @@
 import { continuedRequest } from './continuation.js';
 import { AGENT_LOOP_CONTRACT, contractRegExp } from '../loopContract.js';
-import { getRequestNetworkPolicy, lookupInstruction } from './requestPolicy.js';
+import { getRequestNetworkPolicy, lookupInstruction, requestsAppSearch } from './requestPolicy.js';
 import { instructionSteps, routingActions } from './instructionText.js';
 
-// Match the requested surface, not a list of products that users may search for.
-// Native integrations also recognize their registered platform aliases.
-const APP_SEARCH = /(?:在|使用|用|打开)\s*[^。！？\n，,]{0,40}(?:应用|客户端|软件|App\b|平台|小红书|微信|抖音|美团|大众点评|Google Maps|谷歌地图)[^。！？\n]{0,50}(?:搜|找|查|推荐|检索)|\b(?:search|find|look up).{0,50}\b(?:in|on|using)\s+(?:the\s+)?(?:[\w -]{0,40}app|wechat|xiaohongshu|tiktok|google maps)\b/iu;
 const EXPLANATION = /(?:为什么|为何).{0,40}(?:没有|没|未|不|调用)|(?:如何|怎么).{0,12}(?:实现|设计)|(?:解释|分析).{0,24}(?:流程|功能|实现)|\b(?:why (?:did|didn't|did not)|how (?:does|would).{0,40}(?:work|implement)|what does .{0,24} mean)\b/iu;
 const WRITING = /(?:翻译|润色|改写|编写|写一|写首|虚构|小说|算法|解释|说明|讲讲|介绍|原理)|\b(?:translate|rewrite|proofread|fictional|algorithm|implement|write|explain)\b/iu;
-const LOOKUP_ACTION = /^(?:(?:现在|这次|那就|请|帮我|麻烦|先|再|然后|联网|上网|please\b|now\b|first\b)\s*)*(?:搜索|检索|搜一下|查(?!看)|推荐|\b(?:search|look up|find|recommend|google)\b)/iu;
+const LOOKUP_ACTION = /^(?:(?:现在|这次|那就|请|帮我|麻烦|先|再|然后|联网|上网|在网上|在网页上?|在互联网(?:上)?|please\b|now\b|first\b)\s*)*(?:搜索|检索|搜一下|查(?!看)|推荐|\b(?:search|look up|find|recommend|google)\b)/iu;
 const DISCOVERY = /(?:搜索|检索|搜一下|查找|查询|找一下|深度调研|多来源|交叉核对)|(?:^|[\s，,。.!！？?；;：:]|请|帮我|帮忙|麻烦|顺便|再|去|联网|上网)(?:查(?!看)|搜)|\b(?:search|look up|find|deep research|compare sources|multiple sources)\b/iu;
 
 // Recommendations have an open object. Named places, industries and product
 // categories do not participate in this decision.
 const RECOMMEND = /(?:有(?:什么|啥|哪些).{0,24}(?:好|值得|适合|推荐|可[以供])|哪(?:家|间|款|个品牌)|附近.{0,20}(?:有|哪|推荐)|有什么推荐|推荐(?:几|一|些|一下)|值得去)|\b(?:(?:where|which)\b.{0,48}\b(?:nearby|near|in)|any good|would you recommend|can you recommend|recommendations? (?:for|near|in)|best .{1,60} (?:near|in|for))\b/iu;
 const PRIVATE = /(?:我的|本地|当前|这份|已有)(?:记录|草稿|备忘录|通讯录|文件|笔记|日记|聊天|日程|日历)|\bmy (?:notes?|contacts?|files?|drafts?|diary|calendar|messages?)\b/iu;
-const QUESTION = /[?？]|多少|怎样|如何|怎么样|什么|是否|几[点度]|会不会|吗|呢|\b(?:how|what|where|when|which|will|is there|are there)\b/iu;
+// Both polar questions and indirect requests may have no punctuation.
+const QUESTION = /(?:想|希望|需要)(?:要)?(?:知道|了解|确认)|请问|告诉我|(\p{L})(?:不|没)\1|\b(?:want|need|would like) to (?:know|learn|check|confirm)\b|[?？]|多少|怎样|如何|怎么样|什么|是否|几[点度]|会不会|吗|呢|\b(?:how|what|where|when|which|will|is there|are there)\b/iu;
 const NON_LOOKUP_ACTION = /(?:播放|朗读|保存|记[录下]|转发|发送|写入|绘制|生成|设置提醒|建[立个]日程)|\b(?:play|resume|save|record|send|draw|create|remind)\b/iu;
 const STATEMENT = /(?:^|[，,。])(?:我|你|他|她|大家|昨天).{0,32}(?:了|过|的|叫|在|说|想|觉得|喜欢|推荐)|\b(?:i|we|they|he|she|was|were|like|liked|love|enjoyed)\b/iu;
 const VOLATILE = /天气|气温|几度|下雨|票价|航班|机票|股价|汇率|营业时间|开放时间|多少钱|报价|天気|날씨|\b(?:weather|forecast|flights?|stock prices?|exchange rates?|opening hours|clima|pronóstico)\b/iu;
@@ -51,7 +49,7 @@ export function describesAction(instruction) {
 export function publicLookupIntent(instruction = '') {
   const action = hasLookupAction(instruction);
   if (!action && describesAction(instruction)) return 'text';
-  if (APP_SEARCH.test(instruction)) return 'app';
+  if (requestsAppSearch(instruction)) return 'app';
   if (!action && (WRITING.test(instruction) || NON_LOOKUP_ACTION.test(instruction))) return 'text';
   if (PRIVATE.test(instruction) && !instructionSteps(instruction)
       .flatMap(step => step.split(/(?:和|与|以及|并且|并|再|然后|\band\b)/iu))

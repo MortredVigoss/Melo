@@ -11,9 +11,25 @@ export function affirmativeImageText(text) {
     .join('，').trim();
 }
 
+// A drawing verb may operate on a document, a table, or code. Such work
+// does not authorize paid image production. Keep a visual subject separate
+// from the requested output medium, including when a prior image exists.
+const RENDER_REQUEST = /(?:生成|绘制|画|画像|描いて|描画して|그려|그림|이미지|바꿔)|\b(?:draw|paint|doodle|sketch|illustrate|generate|create|render|edit|change|dibuja|pinta|dibújame|píntame|genera|crea|genérame|créame|cambia|edita|elimina|reemplaza|recorta)\b/iu;
+const TEXT_OUTPUT = /\b(?:markdown|mermaid|ascii|html|css|svg|latex|javascript|python|json|xml|csv|tsv|xlsx?|docx?|pptx?|excel|spreadsheet|c[oó]digo)\b|(?:表格|单元格|电子表|文档|代码|スプレッドシート|セル|コード|마크다운|스프레드시트|셀을|코드)|(?:markdown|ascii|svg|html|css|python)(?:で|으로|格式|表格|代码)|(?:en|como|as|in)\s+(?:plain\s+)?(?:text|texto)\b/iu;
+const DOCUMENT_OBJECT = /\b(?:cells?|celdas?|columnas?|rows?|filas?|encabezados?|hojas? de c[aá]lculo|p[aá]rrafos?|diapositivas?|documents?|documentos?|slides?|paragraphs?|workbooks?)\b|\b(?:dibuja|pinta|dibújame|píntame|draw|paint|sketch)\s+(?:(?:un|una|unas|la|las|a|an|the)\s+)?(?:tabla|table)s?\b/iu;
+const VISUAL_OBJECT = /\b(?:images?|pictures?|posters?|photos?|illustrations?|imagen|im[aá]genes|fotos?|ilustraci[oó]n(?:es)?|p[oó]ster(?:es)?)\s+(?:de|del|of|about|showing|depicting|sobre)\s/iu;
+function nonImageDeliverable(value) {
+  if (!RENDER_REQUEST.test(value)) return false;
+  if (TEXT_OUTPUT.test(value)) return true;
+  // A table or a cell may itself be the subject of an explicit image.
+  const operand = value.split(VISUAL_OBJECT, 1)[0];
+  return DOCUMENT_OBJECT.test(operand);
+}
+
 export function imageDiscussion(text) {
   const instruction = maskQuotations(text).trim();
   if (!instruction) return false;
+  if (nonImageDeliverable(instruction)) return true;
   const affirmative = affirmativeImageText(instruction);
   // A second sentence can give the actual correction after a question.
   if (CORRECTION.test(instruction)) return false;
@@ -41,12 +57,11 @@ function asksForImageAnalysis(value) {
   return !request.test(text) || !transform.test(text);
 }
 
-// An imperative drawing verb specifies the medium on its own. With a
-// general creation verb, require an image as the direct object. Mentions
-// of images later in a writing request do not authorize paid generation.
+// Once non-visual deliverables are excluded, a drawing command can name
+// any subject. A general creation verb needs an explicit image object.
 function spanishDrawingRequest(value) {
   const command = value.replace(/^¡?\s*(?:por favor[\s,]+)?/iu, '');
-  if (/[?¿]|\b(?:ascii|html|css|svg|código|tutorial|prompt)\b|\ben\s+texto\b/iu.test(command)) return false;
+  if (/[?¿]/u.test(command)) return false;
   if (/^(?:dibuja|pinta|dibújame|píntame)\s+\p{L}/iu.test(command)) return true;
   return /^(?:genera|crea|genérame|créame)\s+(?:(?:un|una|unos|unas|el|la|los|las|\d+)\s+)?(?:imagen|im[aá]genes|fotos?|ilustraci[oó]n(?:es)?|p[oó]ster(?:es)?)\b/iu.test(command);
 }
@@ -55,7 +70,7 @@ function spanishDrawingRequest(value) {
 // actions remain authoritative; discussion/negation never authorizes an edit.
 export function multilingualImageAction(text, hasInputImage = false) {
   const value = maskQuotations(text || '').replace(/«[^»]*»/gu,' ').trim();
-  if (hasInputImage && asksForImageAnalysis(value)) return 'analyze';
+  if (nonImageDeliverable(value) || (hasInputImage && asksForImageAnalysis(value))) return 'analyze';
   if (/(?:しないで|しない|禁止|やめて|하지\s*마|하지\s*않|금지)|\b(?:no|nunca|sin)\b|(?:方法|やり方|チュートリアル|하는\s*법|방법|튜토리얼)|\b(?:cómo|como|tutorial|código|prompt)\b/iu.test(value)) return null;
   if (hasInputImage && /(?:背景|写真|画像).{0,18}(?:変えて|変更して|消して|削除して|明るくして|編集して)|(?:배경|사진|이미지).{0,18}(?:바꿔|변경해|지워|삭제해|밝게|편집해)|\b(?:cambia|cambiar|edita|editar|elimina|eliminar|reemplaza|recorta)\b.{0,35}\b(?:fondo|foto|imagen|color)\b/iu.test(value)) return 'edit';
   if (/(?:描いて|描画して)|(?:画像|写真|イラスト|ポスター).{0,18}(?:生成して|作って)|(?:그려\s*줘|그려주세요)|(?:이미지|사진|그림|포스터).{0,18}(?:생성해|만들어)/iu.test(value) || spanishDrawingRequest(value)) return 'generate';

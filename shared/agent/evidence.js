@@ -107,13 +107,18 @@ const pathLike = /^(?:(?:~?\/|[\w@+.-]+\/)[\w@+./-]+|[A-Z][A-Z0-9]{4,}|[A-Za-z0-
 const fileLabel = /文件夹|文件|目录|\b(?:files?|directory|folder)\b/iu;
 const joinNames = /^\s*(?:和|跟|与|及|以及|、|[,，]|\band\b|[,，]\s*and\b)\s*$/iu;
 
-function fileOperands(body, quoted, directory, observed) {
-  // A real target can also disambiguate a bare word in a prohibition.
-  // Compare full resource identities, never a basename or a prose claim.
-  const named = name => pathLike.test(name) || observed.has(resourcePath(name));
+// Resolve requested identities before looking at receipts. A bare identifier
+// can stand alone as a direct file operand. Articles and prose require
+// another file signal; names inside quoted file clauses remain opaque.
+const bareIdentifier = /^(?=[A-Za-z0-9]*[a-z])[A-Za-z][A-Za-z0-9]*$/u;
+const pronoun = /^(?:it|them|this|that|these|those)$/iu;
+
+function fileOperands(body, quoted, directory, direct = false) {
+  const named = name => pathLike.test(name) || (direct && bareIdentifier.test(name) && !pronoun.test(name));
   // Keep offsets to merge labelled lists with ordinary path matches in
   // source order. A bare name must be a file operand, not nearby prose.
   const names = body.split(/(?:[,，:：]\s*)?(?:文件)?内容(?:是|为|如下|[:：])|\bwith\s+(?:the\s+)?(?:content|text)\b/iu,1)[0].replace(/(?:^|\s)(?:把|将)|[。！？]|(?<=\.[a-z0-9_-]{1,24})(?:并且|到|为|至)|^(?:到|为|至)/giu,' ')
+    .replace(/[.!?](?=\s|$)/gu,' ')
     .replace(/(?<=\.[a-z0-9_-]{1,24})(?:以及|和|与|跟)(?=[\p{L}\p{N}_./~-]|\0)/giu,'、')
     .replace(/(?<![./_-])(?:文件夹|文件|目录|分别叫|路径)(?![./_-])/gu,' 文件 ');
   const tokens = [];
@@ -126,7 +131,7 @@ function fileOperands(body, quoted, directory, observed) {
       if (/^(?:and|or|to|files?|directory|folder|https?)$/iu.test(name)) continue;
       const start = from + match.index, end = start + name.length;
       const labelled = /(?:文件|\b(?:files?|directory|folder)\b)\s*[:：]?\s*$/iu.test(names.slice(Math.max(0,start-40),start));
-      const boundary = /^\s*(?:$|[，,、。！？!?;；]|和|与|跟|以及|及|\band\b)/iu.test(names.slice(end,end+32));
+      const boundary = /^\s*(?:$|[，,、。！？!?;；]|和|与|跟|以及|及|然后|接着|并|后再|\b(?:and|then|but)\b)/iu.test(names.slice(end,end+32));
       tokens.push({name,start,end,explicit:labelled || (start === first && named(name) && boundary),boundary});
     }
   }
@@ -137,7 +142,7 @@ function fileOperands(body, quoted, directory, observed) {
     const start = match[1] ? end - name.length : match.index;
     bareNames(offset,start);
     const version = !!match[1] && /^v?\d+(?:\.\d+)+$/iu.test(name) && !fileLabel.test(body);
-    const explicit = !version && (!!match[1] || /[./]/u.test(name) || directory || fileLabel.test(body) || named(name));
+    const explicit = !version && (!!match[1] || /[./]/u.test(name) || directory || fileLabel.test(body) || named(name) || (direct && start === first));
     tokens.push({name,start,end,explicit,boundary:true});
     offset = end;
   }
@@ -166,7 +171,7 @@ const explaining = /(?:如何|怎样|怎么|讲解|介绍|解释|示例|举例|�
 
 // An object in a new clause can precede its verb ("不要把 b.txt 删除").
 // Bind it on that side of the clause boundary, never to the previous verb.
-function frontedObject(body, quoted, observed) {
+function frontedObject(body, quoted) {
   const clause = /(?:^|[，,。！？!?;；\n])([^，,。！？!?;；\n]+)$/u.exec(body);
   if (!clause) return;
   const tail = clause[1];
@@ -176,12 +181,12 @@ function frontedObject(body, quoted, observed) {
   // "Create a.txt but do not delete b.txt" must keep the first operand.
   if (!marker && (!forbidden || clause[0] === tail)) return;
   const operand = marker ? tail.slice(marker.index + 1) : tail;
-  const paths = fileOperands(operand, quoted, false, observed);
+  const paths = fileOperands(operand, quoted, false, true);
   if (paths.length) return { paths, forbidden: Boolean(forbidden), start: marker ? body.length - tail.length + marker.index : clause.index };
 }
 
 const coordinated = /^\s*(?:或|或者|和|以及|、|\bor\b|\band\b|\bnor\b)\s*$/iu;
-function requestedFiles(text, observed) {
+function requestedFiles(text, allowBare = true) {
   const requests = [], quoted = [];
   // Keep literal paths opaque while recognizing verbs, including verbs
   // embedded in Chinese filenames and spaces in quoted paths.
@@ -194,7 +199,7 @@ function requestedFiles(text, observed) {
     const operation = i ? actions.find(([,pattern])=>pattern.exec(parts[i-1] + parts[i])?.index === 0)?.[0] : undefined;
     const prefix = parts[i-2] || '';
     const object = fronted;
-    fronted = i+1 < parts.length ? frontedObject(parts[i],quoted,observed) : undefined;
+    fronted = i+1 < parts.length ? frontedObject(parts[i],quoted) : undefined;
     const body = fronted ? parts[i].slice(0,fronted.start) : parts[i];
     const forbidden = object?.forbidden || negativeAction.test(prefix) || prohibitions.length > 0;
     if (operation === 'input' || explaining.test(prefix)) {
@@ -203,9 +208,18 @@ function requestedFiles(text, observed) {
       continue;
     }
     const directory = /文件夹|目录|\b(?:folder|directory)\b/iu.test(body);
-    const paths = operation === 'move' && object
-      ? [...object.paths, ...fileOperands(body, quoted, directory, observed)]
-      : object?.paths || fileOperands(body, quoted, directory, observed);
+    // A bare writing prompt may name a genre rather than an artifact.
+    // Explicit file syntax, a coordinated list or an earlier file operation
+    // disambiguates it. Moving binds an ordered source/destination pair.
+    const composition = /^(?:write|generate|生成|写)$/iu.test(parts[i-1] || '');
+    const direct = !!operation && operation !== 'send' && (fileLabel.test(body) || !!previous?.operation || (allowBare && !composition));
+    const pair = operation === 'move' && !object && !/^\s*(?:it\b|它)/iu.test(body)
+      ? /^(.+?)(?:\s+to\s+|\s+(?:为|到|至)\s+)(.+)$/iu.exec(body) : null;
+    const paths = pair
+      ? pair.slice(1).flatMap(side => fileOperands(side, quoted, directory, true))
+      : operation === 'move' && object
+        ? [...object.paths, ...fileOperands(body, quoted, directory, direct)]
+        : object?.paths || fileOperands(body, quoted, directory, direct);
     if (operation === 'move' && !object && paths.length === 1 && previous?.paths.length === 1 &&
         !previous.forbidden && /^(?:\s*(?:它|it\b))?\s*(?:为|到|至|to\b)/iu.test(body)) {
       paths.unshift(previous.paths[0]);
@@ -290,7 +304,7 @@ function covers(requests, receipts, executed, final = false) {
   return true;
 }
 
-function effectsCovered(requirements, effects, executed, files, observed) {
+function effectsCovered(requirements, effects, executed, files) {
   // Check prohibitions against ALL executed effects, including applied
   // portions of failures. Positive goals require cited successful receipts.
   const cited = new Set();
@@ -299,7 +313,10 @@ function effectsCovered(requirements, effects, executed, files, observed) {
     if (row.kind !== 'external_effect' || row.status !== 'met') continue;
     const proofs = row.evidenceIds.map(id => effects.get(id)).filter(Boolean);
     if (!proofs.length) return false;
-    const requests = requestedFiles(row.text,observed);
+    // The user goal already binds all requested names independently of
+    // execution. A reviewer's shorthand can omit a determiner. Do not
+    // reinterpret an unlabelled noun as a new path on a non-file receipt.
+    const requests = requestedFiles(row.text, proofs.some(proof => proof.binding));
     if (!covers(requests,proofs,executed)) return false;
     if (!requests.length) {
       const operation = actions.find(([key,pattern]) => key !== 'input' && pattern.test(row.text))?.[0];
@@ -344,8 +361,7 @@ export function observationLedger(goal, observations, visible, nativeProof) {
   const actions = rows.filter(row => row.type === 'tool' && row.effect === 'write');
   const applied = rows.filter(row => row.executed === true && row.binding &&
     (row.ok === true || row.binding.targets?.length));
-  const observed = new Set(applied.flatMap(({binding}) => [...targetsOf(binding), ...sourcesOf(binding)]));
-  const files = requestedFiles(goal,observed).filter(request => request.operation);
+  const files = requestedFiles(goal).filter(request => request.operation);
   const filesSatisfied = () => !truncated && covers(files,[...effects.values()],applied,true);
 
   // Interpret a model report and a serialized task with the same rules.
@@ -368,7 +384,7 @@ export function observationLedger(goal, observations, visible, nativeProof) {
           ids.length > GOAL_REVIEW_LIMITS.evidence || ids.some(id => !usableId(id) || !eligible.has(id))) return invalid('GOAL_EVIDENCE_INVALID');
       requirements.push({text:row.text.trim(),kind:row.kind,status:row.status,evidenceIds:[...new Set(ids)]});
     }
-    if (!effectsCovered(requirements,effects,applied,complete || delivery ? files : [],observed)) return invalid('GOAL_EVIDENCE_INVALID');
+    if (!effectsCovered(requirements,effects,applied,complete || delivery ? files : [])) return invalid('GOAL_EVIDENCE_INVALID');
     const evidenceIds = [...new Set(requirements.flatMap(row => row.evidenceIds))];
     const selfContained = (delivery || complete && task.reasonType === 'self_contained') &&
       !rows.length && !task.evidenceRequired && requirements.every(row =>

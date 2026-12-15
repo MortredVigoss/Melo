@@ -124,3 +124,35 @@ test('a tool already waiting for its own approval observes a live revocation bef
     assert.equal(result.ok,false);
   } finally {endSupplements(chatId,run);}
 });
+
+test('revocation closes the matching live approval only, suppressing unrelated late events', async () => {
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {requestPermission,getPendingPermissions}=await import('./permissions.js');
+  const owner={home:'fixture',requestId:'close'},chatId='inner-close', run=beginSupplements(chatId,owner);
+  const seen=[],opened=Promise.withResolvers(),finished=Promise.withResolvers();
+  try {
+    const ctx={...context(scope(null,true)),chatId,requestToolPolicy:supplementPolicy(chatId,{},owner)};
+    const tool={id:'calculator',requiresPermission:false,run:async(_,call)=>{
+      try { await requestPermission('bash',{command:'pwd'},call.sseEmitter,call.signal,chatId,ctx); }
+      finally {
+        call.sseEmitter('tool_permission_closed',{requestId:'foreign'});
+        call.sseEmitter('tool_permission',{requestId:'unrelated'});
+        call.sseEmitter('content',{text:'late'});
+        finished.resolve();
+      }
+      return {ok:true,output:'unreachable'};
+    }};
+    const result=runWithRequestContext(ctx,()=>executeTool(tool,{}, {chatId,sseEmitter:(event,data)=>{
+      if (event==='execution_event') return;
+      seen.push([event,data.requestId]);
+      if(event==='tool_permission')opened.resolve(data.requestId);
+    }}));
+    const id=await Promise.race([opened.promise,result.then(()=>assert.fail('no approval issued'))]);
+    assert.ok(getPendingPermissions().includes(id));
+    assert.ok(addSupplement(chatId,'不要再用任何工具',{...owner,supplementId:'stop'}));
+    assert.equal((await result).ok,false);
+    await finished.promise;
+    assert.equal(getPendingPermissions().length,0);
+    assert.deepEqual(seen,[['tool_permission',id],['tool_permission_closed',id]]);
+  } finally {endSupplements(chatId,run);}
+});

@@ -2563,3 +2563,41 @@ for (const issue of ['wrong-used-id','persisted-ban']) test('a disputed durable 
   assert.equal(sse.streams.length,1);
   assert.deepEqual(h.chat().recoveredDrafts.map(d=>d.composer),['keep']);
 });
+
+test('a changed multilingual image prompt needs confirmation even before the resolved-task event',async t=>{
+  const proto = dom.window.HTMLDialogElement.prototype, show = proto.showModal;
+  proto.showModal = function(){this.open=true;};
+  t.after(()=>{if(show)proto.showModal=show;else delete proto.showModal;});
+  for (const content of ['Dibuja un faro', '駅を描いて', '나무를 그려줘', 'Dibújame una vela', 'Doodle a lighthouse', 'Cambia el fondo de la foto', '写真の背景を変えて', '사진 배경을 바꿔']) {
+    const sse = server(), h = harness();
+    h.chat().composer = content;
+    const first = h.send(); await flush(); sse.close(); await first;
+    const original = sse.streams[0].body;
+    assert.equal(original.imageTask,undefined);
+    assert.equal(h.chat().composerRetry.imageRisk,true,content);
+    const replay = h.send(); await flush();
+    assert.deepEqual(sse.streams[1].body,original,content);
+    sse.close(); await replay;
+    const revised = content + ' 2';
+    h.chat().composer = revised;
+    for (const accept of [false,true]) {
+      const send = h.send(); await flush();
+      assert.equal(sse.streams.length,2,content);
+      const dialog = document.querySelector('dialog[open]');
+      assert.match(dialog.textContent,/重复计费/);
+      dialog.querySelector(accept?'[type=submit]':'[type=button]').click();
+      await flush();
+      if (!accept) {
+        await send;
+        assert.equal(sse.streams.length,2);
+        assert.equal(h.chat().composer,revised);
+        assert.equal(h.chat().composerRetry.imageRisk,true);
+      } else {
+        assert.equal(sse.streams.length,3);
+        assert.notEqual(sse.streams[2].body.requestId,original.requestId);
+        assert.equal(sse.streams[2].body.content,revised);
+        sse.send('done'); sse.close(); await send;
+      }
+    }
+  }
+});

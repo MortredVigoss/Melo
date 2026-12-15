@@ -48,7 +48,24 @@ function deniedActions(instruction) {
 const LINK_ONLY = /(?:只|仅)(?:看|读(?:取)?|根据|依据|基于|使用)(?:我提供的|这个|该|所给的)?(?:链接|网址|网页)|\bonly (?:use|read|open|fetch) (?:the |this |that |provided )*(?:link|url|webpage)\b/iu;
 // A prohibition scoped to App UI is not revocation of public Web Search.
 // Mask only the scoped clause for denial checks; preserve the original instruction.
-const APP_SEARCH_DENIAL = /(?:不要|不用|不必|无需|禁止|别|不需要)\s*(?:再|直接|去)?\s*(?:(?:在|用|使用|打开|进入)\s*)?(?:(?:这个|该|目标|手机)\s*)?(?:(?:(?:哔哩哔哩|B站|YouTube|抖音|小红书|微信)\s*)?(?:App|应用|软件)(?:程序)?\s*(?:内|里|中|内部)?|手机屏幕(?:上)?)\s*(?:进行|来|去|做)?\s*(?:搜索|搜|查找|检索)|\b(?:do not|don['’]t|never|without|no need to)\s+(?:(?:search|find|look up)\s+(?:(?:in|inside|within|through|using|via)\s+(?:(?:the|this|target)\s+)?app\b|in-app\b)|(?:use|open|launch)\s+(?:(?:the|this|target|YouTube|Bilibili|Douyin)\s+)?app\s+to\s+(?:search|find|look up)\b)/giu;
+// The app must be the object of a surface preposition. Neither app names
+// nor action verbs inside a web query authorize screen control.
+const APP_TARGET = /(?:(?:(?!(?:搜|查|找|检索|推荐|如何|哪些|什么|怎么|可以|能否|不要|禁止))[\p{L}\p{N} ._-]){0,32}(?:App|应用(?:程序)?|客户端|软件)|(?:这个|该|目标|手机)?(?:哔哩哔哩|B站|YouTube|抖音|小红书|微信|美团|大众点评|Google Maps|谷歌地图|手机屏幕))(?:\s*(?:内部|内|里|中|上))?/.source;
+const APP_OPERATION = APP_TARGET + /\s*(?:帮我|进行|来|去|做)?\s*(?:搜索|搜|查找|查询|查|找|推荐|检索)/.source;
+const EN_APP = /(?:(?:the|this|target|my)\s+)?(?:(?:[\p{L}\p{N}_-]+\s+){0,5}app|wechat|xiaohongshu|tiktok|google maps|youtube|bilibili|douyin)\b/.source;
+const EN_SURFACE = /(?:in|inside|within|through|using|via|on)\s+/.source + EN_APP;
+const APP_SEARCH_REQUEST = new RegExp(
+  /^(?:(?:现在|这次|那就|请|帮我|麻烦|先|再|只|然后)\s*)*(?:在|用|使用|打开|进入)\s*/.source + APP_OPERATION +
+  '|'+ /^(?:(?:please|now|can you|could you)\s+)*(?:search|find|look up)\b(?!\s+(?:the\s+)?(?:web|internet|websites?|online)\b).{0,64}?\b/.source + EN_SURFACE +
+  '|' + /^(?:please\s+)?(?:open|use|launch)\s+/.source + EN_APP + /\s+to\s+(?:search|find|look up)\b/.source, 'iu');
+export function requestsAppSearch(instruction) {
+  return instructionSteps(instruction).some(step => APP_SEARCH_REQUEST.test(step));
+}
+const APP_SEARCH_DENIAL = new RegExp(
+  /(?:不要|不希望|不想|不用|不必|无需|禁止|别|不需要)\s*(?:再|直接|去)?\s*(?:(?:在|用|使用|打开|进入)\s*)?/.source + APP_OPERATION +
+  '|' + /\b(?:do not|don['’]t|never|without|no need to)\s*/.source +
+  '(?:(?:search|find|look up)\\s+(?:in-app\\b|' + EN_SURFACE +
+  ')|(?:use|open|launch)\\s+' + EN_APP + '\\s+to\\s+(?:search|find|look up)\\b)', 'giu');
 const CONTEXT_ONLY = /(?:仅|只)(?:凭|根据|依据|基于|使用)[^，,。！？;；\n]{0,16}(?:对话|上下文|基础知识|已给出的文字|提供的文本|提供的正文)|\b(?:only (?:use|using)|based only on)\s+(?:(?:this|our)\s+(?:chat|conversation|text)|the (?:provided|supplied)\s+(?:text|transcript))\b/iu;
 const LOCAL_SEARCH = /^(?:(?:please|can you|could you)\s+)?(?:rg|grep|ripgrep)\b|\b(?:search|find)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase|local files)\b|\b(?:search|find)\b[^\n]*\b(?:in|within)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase)\b|(?:在|从|对)(?:当前|这个|本地)?(?:工作区|仓库|项目|代码库|本地文件)[^。！？\n]{0,16}(?:搜|查找|检索)|(?:搜索|查找|检索)(?:当前|这个|本地)?(?:工作区|仓库|代码库)/iu;
 
@@ -67,9 +84,13 @@ function localOnly(instruction) {
 const guestPattern=/(?:不用|无需|不必|不需要|不要|不)\s*(?:扫码)?登录|免登录|without (?:logging|signing) in|no login/giu;
 // Routing can consider an independent public request without treating the
 // forbidden app operation itself as a request. Keep the policy text intact.
+// Strip only for routing. The policy still sees the entire instruction,
+// including prohibitions attached to the object of a denied app search.
+const DENIED_APP_CLAUSE = new RegExp('(?:' + APP_SEARCH_DENIAL.source +
+  ')' + /(?:(?!然后|改用|请用|请(?:搜|查)|\b(?:instead|but|then)\b)[^，,。.!！？?；;\n])*/.source, 'giu');
 export function lookupInstruction(policy) {
   return policy.appSearchForbidden
-    ? policy.instruction.replace(explicitDenial, '禁止').replace(APP_SEARCH_DENIAL, ' ')
+    ? policy.instruction.replace(explicitDenial, '禁止').replace(DENIED_APP_CLAUSE, ' ')
     : policy.instruction;
 }
 

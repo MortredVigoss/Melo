@@ -146,3 +146,52 @@ test('date-only follow-up retains a public lookup goal and explicit cancellation
   }
   assert.equal(publicLookupRequest('不用查了，帮我写首诗', history), false);
 });
+
+test('the object of a public search is not an instruction to operate that app', () => {
+  for (const text of ['在网上搜索有哪些应用可以查天气', '在网页上查找哪些软件可以搜索文献', '搜索可以在手机上浏览图纸的应用', 'Search the web for apps that can find tickets', '在网上查找怎么用微信搜索聊天记录']) {
+    const result = plan(text);
+    assert.equal(result.route, 'http-search', text);
+    assert.ok(!result.suggestedRequiredTools.includes('phone_use'),text);
+    assert.equal(actionEvidence(result, []).ok,false,text);
+  }
+  for (const text of ['不要在阅读应用内搜索', '不要在星球 App 里查找', 'Do not search in the library app', '不要在微信内搜索']) {
+    const result = plan(text);
+    assert.equal(result.route, 'none', text);
+    assert.equal(actionEvidence(result, []).ok, false, text);
+    assert.notEqual(plan('第三个呢',{messages:[{role:'user',content:text}]}).route,'phone');
+  }
+  for (const text of ['不要在阅读应用内搜索，请搜索网页', '不要在微信内搜索，改用网页搜索']) {
+    const result = plan(text);
+    assert.equal(result.route,'http-search',text);
+    assert.equal(actionEvidence(result,[]).ok,false,text);
+  }
+  for(const text of ['在阅读应用里搜索书名','请在星球 App 内查展览','Search for the author in the library app']) {
+    assert.equal(plan(text).route,'phone',text);
+  }
+});
+
+test('reading on screen and handing off an explicitly selected media result require distinct proofs', () => {
+  for (const text of ['请查看当前页面', '查看打开的页面', '查看手机屏幕']) {
+    const result = plan(text);
+    assert.equal(result.route, 'phone',text);
+    assert.equal(actionEvidence(result, []).ok, true);
+  }
+  for (const text of ['在网页搜索 B站视频，然后用哔哩哔哩打开找到的具体视频。不要在 App 内搜索，不要返回导航。', '在网页搜索 B站 视频，再打开具体视频，暂不返回导航']) {
+    const result = plan(text);
+    assert.equal(result.mediaHandoffRequested,true,text);
+    assert.equal(actionEvidence(result, []).ok, false);
+    assert.equal(actionEvidence(result, [], true).ok, true);
+  }
+  for(const text of ['在网页搜索 B站视频', '网上搜索有哪些应用支持打开视频', '在网页搜索 B站视频，不要打开手机']) {
+    assert.equal(actionEvidence(plan(text), [], true).ok, false,text);
+  }
+});
+
+test('the object of a denied search is not a request to use another provider', () => {
+  for (const text of ['不要在微信里搜票价', '不希望在阅读App里搜索', 'Do not search in the library app for flights']) {
+    const result = plan(text);
+    assert.equal(result.route, 'none', text);
+    assert.equal(actionEvidence(result, []).ok, false, text);
+  }
+  assert.equal(plan('不要在阅读应用里搜票价，请改用网上搜索票价').route, 'http-search');
+});

@@ -201,6 +201,20 @@ async function runObservedTool(tool, args, options = {}) {
   await emitHook('tool:before', { toolId: tool.id, args, runId: requestContext?.runId, requestId: requestContext?.requestId }, { signal });
 
   const controller = new AbortController();
+  // A permission can be raised inside a tool after dispatch. The owner
+  // cancels its pending approval from the abort listener, so its matching
+  // close must outlive the controller. Do not forward arbitrary late events.
+  const prompts = new Map();
+  function emitDuringExecution(type, payload, ...rest) {
+    const id = payload?.requestId;
+    const closesPrompt = id && prompts.get(id) === type;
+    if (controller.signal.aborted && !closesPrompt) return;
+    if (closesPrompt) prompts.delete(id);
+    if (id && (type === 'tool_permission' || type === 'capability_request')) {
+      prompts.set(id, type + '_closed');
+    }
+    sseEmitter(type, payload, ...rest);
+  }
   let cancelError = null;
   let rejectCancelled;
   const cancelled = new Promise((_, reject) => { rejectCancelled = reject; });
@@ -244,9 +258,7 @@ async function runObservedTool(tool, args, options = {}) {
     chatId,
     config,
     onExecutionState: executionState,
-    sseEmitter: typeof sseEmitter === 'function' ? (...values) => {
-      if (!controller.signal.aborted) sseEmitter(...values);
-    } : sseEmitter,
+    sseEmitter: typeof sseEmitter === 'function' ? emitDuringExecution : sseEmitter,
     agentDepth: agentDepth || 0,
     agentId: options.agentId,
     capabilities: options.capabilities,

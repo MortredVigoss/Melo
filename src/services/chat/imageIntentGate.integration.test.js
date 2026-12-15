@@ -377,3 +377,11 @@ test('image dispatch checks the live owner after async credential resolution',as
     assert.equal(dispatched,0);
   } finally { endSupplements(chat,run); }
 });
+
+test('a document drawing command never offers paid hosted image generation',async()=>{
+  for (const content of ['Dibuja una tabla en Markdown', 'Pinta la celda A1 de rojo en Excel', 'Draw a table in Markdown', '请画一张 Markdown 表格']) {
+    const captured = await captureCodexPayloadFromChat({ messages:[{role:'user', content, attachments:[]}] });
+    assert.ok(captured?.body,content);
+    assert.equal((captured.body.tools || []).some(tool => tool.type === 'image_generation'),false,content);
+  }
+});

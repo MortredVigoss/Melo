@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 710,
-      "edges": 2403,
+      "edges": 2404,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 195,
+    "routes": 196,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -1186,7 +1186,7 @@
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
-        "media": 28,
+        "media": 29,
         "memory": 28,
         "platform": 79,
         "projects": 10,
@@ -1202,7 +1202,7 @@
         "desktop-shell": 15,
         "development": 4,
         "knowledge": 1,
-        "media": 18,
+        "media": 19,
         "memory": 12,
         "platform": 39,
         "projects": 1,
@@ -3163,7 +3163,7 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 18,
+        "chat": 19,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
@@ -3175,7 +3175,7 @@
       "usedBy": {
         "approvals": 1,
         "channels": 3,
-        "chat": 28,
+        "chat": 29,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,
@@ -3939,6 +3939,7 @@
         "GET /api/health ← src/server.js",
         "GET /api/launch/reset ← src/server.js",
         "GET /shared/agent/goalReview.js ← src/server.js",
+        "GET /shared/agent/imageLanguage.js ← src/server.js",
         "GET /shared/agent/locale.js ← src/server.js",
         "GET /shared/agent/loopContract.js ← src/server.js",
         "GET /shared/agent/providerDefaults.js ← src/server.js",

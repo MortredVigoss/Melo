@@ -37,9 +37,13 @@ export function remainingAmendmentChars(state) {
 }
 
 export function startGoal(goal, id = '', messages = []) {
+  goal = resolvedRequestGoal(goal, messages);
+  // Compute intent before the host clips conversation history for review.
+  // Compact state carries a requirement, never an authority or an observation.
+  const lookupRequired = publicLookupRequest(goal, messages);
   const complete = fullSource(messages, goal);
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
 export function goalText(state) {
@@ -162,9 +166,10 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // second multilingual task-keyword router is needed.
   // Use the same request policy as retrieval. A topic or verb alone cannot
   // impose an independent, conflicting lookup requirement at delivery.
-  const explicitEvidence = publicLookupRequest(goalText(state), boundedContext.messages) ||
+  const lookup = (state.revision === 1 && state.lookupRequired === true) || publicLookupRequest(goalText(state), boundedContext.messages);
+  const explicitEvidence = (!policy.searchForbidden && lookup) ||
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
-  const hint = planRequest({ text: goalText(state), capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
+  const hint = planRequest({ text: goalText(state), messages: boundedContext.messages, capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
   const actionHint = hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
   const evidenceRequired = used || ledger.requiresFiles ||
     (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
@@ -476,7 +481,7 @@ export function goalReply(state, reply = '', locale, observations = []) {
 }
 
 export function goalOperation({ action, state, goal, messages, id, amendment, candidate, observations, response, progress, resourceUse, evaluationMode, reply, locale } = {}) {
-  if (action === 'start') return startGoal(resolvedRequestGoal(goal, messages), id, messages);
+  if (action === 'start') return startGoal(goal, id, messages);
   if (!state || state.version !== 1) throw new Error('Unknown goal state');
   if (action === 'reply') return goalReply(state, reply, locale, observations);
   if (action === 'progress') return { ...state, evaluation: updateTaskEvaluation(state.evaluation, progress, { goal: goalText(state), revision: state.revision, observations, resourceUse, mode: evaluationMode }) };

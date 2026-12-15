@@ -1,6 +1,6 @@
 import { turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
 import { currentLanguage } from '../../i18n.js';
-import { requestsImageGeneration, requestsPhotoAdjustment, instructsImageChange } from '../../../src/shared/imageRequestIntent.js';
+import { possibleImageExecution } from '../../../src/shared/imageRequestIntent.js';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { requestText } from '../../feedback.js';
 // Chat feature controller (architecture plan P2c, 2026-10-19): the composer
@@ -854,8 +854,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   // Separate the service's inferred task from editable request fields. A
   // replay must preserve the original ID and omit originally absent options.
   let resolvedImage = retry?.resolvedImage;
-  const possibleImage = requestsImageGeneration(content.trim()) || requestsPhotoAdjustment(content) ||
-    (attachments.some(a => a.kind === 'image') && instructsImageChange(content));
+  const possibleImage = possibleImageExecution(content.trim(), attachments.some(item => item.kind === 'image'));
   chatState.sending = true;
   if (chatId && source !== 'supplement') supersedeContinuations(chatId);
   const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);

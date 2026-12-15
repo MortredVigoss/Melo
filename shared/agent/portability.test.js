@@ -143,3 +143,22 @@ test('portable tool definitions describe inputs and completion criteria without 
     assert.doesNotMatch(prompt,/forecast beyond|fabricate a forecast|look up an address/iu);
   }
 });
+
+test('an operation in a document or data medium never starts automatic image work', () => {
+  const input = [{role:'user', content:[{type:'image_url', image_url:{url:'data:image/png;base64,YQ=='}}]}];
+  for (const text of [
+    'Pinta la celda A1 de rojo en Excel', 'Dibuja una tabla en Markdown',
+    'Pinta los encabezados de la hoja de cálculo', 'Dibuja un triángulo en SVG',
+    'Dibuja una cuadrícula con Python', 'Cambia el color de una columna de la tabla',
+    'Draw a table in Markdown', 'Paint the selected cells blue', '请画一张 Markdown 表格',
+    '表をMarkdownで描いて', '마크다운으로 표를 그려줘',
+  ]) {
+    for (const messages of [[], input]) {
+      assert.equal(['generate','edit'].includes(multilingualImageAction(text, !!messages.length)), false, text);
+      assert.equal(['generate','edit'].includes(inferImageTask(text, messages, null)?.action), false, text);
+    }
+  }
+  for (const text of ['Genera una ilustración de una tabla de madera', 'Dibuja una imagen de celdas de una prisión', 'Dibuja una bicicleta junto al río', 'Pinta un mural con letras']) {
+    assert.equal(inferImageTask(text, [], null)?.action, 'generate', text);
+  }
+});

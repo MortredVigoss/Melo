@@ -798,3 +798,85 @@ test('an actual unlabelled file in the host history disambiguates a protected ba
     checkFileGoal('创建 result.md，不要删除 '+path,[...write,...fileProof('forbidden','other/'+path,'file_delete')],true);
   }
 });
+
+test('the public evidence requirement survives an unlabelled answer followed by a retry', () => {
+  const user = content => ({role:'user',content});
+  const messages = [user('查询本地剧院的开放时间'),{role:'assistant',content:'哪个地区？'},user('东乡'),{role:'assistant',content:'暂时没有查到。'},user('重试')];
+  const original = goalOperation({action:'start',goal:'重试',messages});
+  assert.equal(original.original, '东乡\n重试');
+  for (const start of [original, startGoal('东乡\n重试','id',messages), startGoal('重试','id',messages)]) {
+    const checked = goalCandidate(start, {reply:'早上九点。', research:true, tools:['web_search'], roundsLeft:5, context:{messages}});
+    assert.equal(checked.evidenceRequired,true);
+    assert.notEqual(reviewGoal(checked,report('complete',[],{reasonType:'self_contained'})).decision,'deliver');
+  }
+});
+
+test('current facts requested indirectly still require observations', () => {
+  for(const text of ['我想知道明天天气','今天的天气好不好','我想了解这周的票价','明天的气温高不高','I would like to know the current exchange rate']) {
+    const state=goalCandidate(startGoal(text),{reply:'现在是九点。', tools:['web_search'],research:true, roundsLeft:5});
+    assert.equal(state.evidenceRequired,true,text);
+    assert.notEqual(reviewGoal(state,report('complete',[],{reasonType:'self_contained'})).decision,'deliver',text);
+  }
+});
+
+test('a separate extensionless operand exists before any execution and cannot be omitted by a reviewer', () => {
+  for (const name of ['makefile','readme','license','catalog','manifest','draft','keystore']) {
+    const a = fileProof('a','a.txt'), b = fileProof('b',name);
+    for (const goal of ['Create a.txt then create ' + name, 'Create a.txt then create "' + name + '"',
+      '创建 a.txt，然后创建 '+name, 'Create '+name+' then create a.txt', '创建「'+name+'」，再创建 a.txt']) {
+      checkFileGoal(goal, a, false);
+      checkFileGoal(goal, [...a,...fileProof('b','other/'+name)], false);
+      checkFileGoal(goal, [...a,...b], true);
+      const report = {decision:'complete',turnKind:'task',requirements:[
+        {text:'create a.txt',kind:'external_effect',status:'met',evidenceIds:['a']}
+      ]};
+      const candidate = goalCandidate(startGoal(goal), {reply:'Done',tools:['file_write'],observations:a});
+      assert.notEqual(reviewGoal(candidate,JSON.stringify(report),a).decision, 'complete',goal);
+      for(const terminalReason of ['','LIMIT_DELIVERED']) {
+        assert.notEqual(completionResult({goal,reply:'Done',observations:a,task:report,terminalReason}).outcome,'completed',goal);
+      }
+    }
+  }
+});
+
+test('an unperformed bare file operation is not a self-contained answer or a completed limit delivery', () => {
+  for (const goal of ['创建 readme','删除 license','编辑 catalog','创建 "logbook"','Create manifest.','Remove "profile"']) {
+    assert.notEqual(goalCandidate(startGoal(goal),{reply:'Done',observations:[],tools:[]}).decision, 'deliver',goal);
+    checkFileGoal(goal,[],false,true);
+    for(const terminalReason of ['','LIMIT_DELIVERED']) {
+      assert.notEqual(completionResult({goal,reply:'Done',observations:[],terminalReason}).outcome,'completed',goal);
+    }
+  }
+  for(const goal of ['How do I create readme?', '创建一个标题', 'Create an overview', 'Write a proposal', 'Explain how to remove draft']) {
+    checkFileGoal(goal,[],true,true);
+  }
+});
+
+test('extensionless moves need both identities and bare prose stays text',()=>{
+  const move=(src,dst)=>completionObservation({id:'a',name:'file_move',arguments:{src,dst},ok:true,executed:true,output:'moved'});
+  for(const text of ['Move source to final','Rename source to final','把 source 重命名为 final','移动 source 到 final']) {
+    checkFileGoal(text,[],false,true);
+    checkFileGoal(text,move('source','final'),true);
+    checkFileGoal(text,move('final','source'),false);
+  }
+  for (const text of ['Create Readme','Create Ledger','创建 Inventory','Create "a long draft"']) {
+    checkFileGoal(text,[],false,true);
+  }
+  for (const text of ['Write poetry','Write code','Generate examples','Delete it','Create a short story']) {
+    checkFileGoal(text,[],true,true);
+  }
+});
+
+test('review shorthand for an executed non-file task does not manufacture filenames', () => {
+  for (const noun of ['reminder','appointment','reservation']) {
+    const goal = 'create a ' + noun;
+    const observations = [{id:'first',name:'organizer',type:'tool',effect:'write',executed:true,ok:true,text:'Saved'}];
+    const verdict = { decision:'complete',reasonType:'fulfilled', requirements:[{text:'create '+noun,kind:'external_effect',status:'met',evidenceIds:['first']}]};
+    const checked = reviewGoal(goalCandidate(startGoal(goal), {reply:'Saved.',observations,roundsLeft:5}),JSON.stringify(verdict),observations);
+    assert.equal(checked.decision,'complete',noun);
+    assert.equal(completionResult({goal,reply:'Saved.',task:checked,observations}).outcome,'completed',noun);
+    for (const file of ['Create '+noun, 'Create file '+noun, 'Create a.txt and '+noun]) {
+      assert.notEqual(completionResult({goal:file,reply:'Saved.',task:checked,observations}).outcome,'completed',file);
+    }
+  }
+});

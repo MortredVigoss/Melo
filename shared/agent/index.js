@@ -83,7 +83,7 @@ export function evaluate(input) {
       case 'taskEvaluation': value = taskEvaluationOperation(input); break;
       case 'internalRouting': value = internalRouting(input); break;
       case 'plan': value = planRequest(input.request); break;
-      case 'actionEvidence': value = actionEvidence(input.plan, input.urls); break;
+      case 'actionEvidence': value = actionEvidence(input.plan, input.urls, input.mediaVerified); break;
       case 'workflowCatalog': value = workflowCatalog(input.catalog); break;
       case 'workflowCall': value = prepareWorkflowCall(input.call); break;
       case 'catalog': value = toolCatalog(input.names); break;

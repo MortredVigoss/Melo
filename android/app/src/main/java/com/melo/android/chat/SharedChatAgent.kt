@@ -67,20 +67,65 @@ private class PageReads(
 // reads it again by its id every time. So the oldest row nothing cites goes first, and a cited row only
 // when no other is left. Dropped by age alone, a long task lost the pages its first findings stood on,
 // and the check then counted those findings as unsupported (2026-11-10 audit, Android 6b).
+private const val OBSERVATION_ROWS = 128
+private const val OBSERVATION_CHARS = 1_200_000
+
 internal fun trimObservations(rows: MutableList<JsonElement>, cited: () -> Set<String> = { emptySet() }) {
-    if (rows.size <= 32) return
-    var total = rows.sumOf { it.toString().length }
-    if (rows.size <= 128 && total <= 1_200_000) return
-    val keep = cited()
-    fun drop(): Int {
-        // Never the newest row: it is what the model is about to read and cite.
-        val uncited = (0 until rows.size - 1).firstOrNull { (rows[it] as? JsonObject)?.text("id").orEmpty() !in keep }
-        return rows.removeAt(uncited ?: 0).toString().length
+    if (rows.isEmpty()) return
+    fun size() = rows.sumOf { it.toString().length } + rows.size + 1 // brackets and commas
+    var total = size()
+    if (rows.size <= OBSERVATION_ROWS && total <= OBSERVATION_CHARS) return
+
+    // A short history can still exceed the bridge limit. Keep its identities
+    // and provenance when reducing an oversized excerpt is sufficient.
+    if (rows.size <= 32) {
+        val perRow = (OBSERVATION_CHARS - rows.size - 1) / rows.size
+        for (index in rows.indices) {
+            val row = rows[index] as? JsonObject ?: continue
+            if (row.toString().length <= perRow) continue
+            val field = listOf("text", "output").maxByOrNull { row.text(it).length } ?: continue
+            val body = row.text(field)
+            if (body.isEmpty()) continue
+            val excerpt = body.take(perRow / 2).dropLastWhile { it.isHighSurrogate() }
+            if (excerpt.length == body.length) continue
+            rows[index] = JsonObject(row + mapOf(field to JsonPrimitive(excerpt), "truncated" to JsonPrimitive(true)))
+        }
+        total = size()
+        if (total <= OBSERVATION_CHARS) return
     }
-    while (rows.size > 128) total -= drop()
-    while (rows.size > 1 && total > 1_200_000) total -= drop()
+
+    val keep = cited()
+    val marker = ",\"historyTruncated\":true".length
+    // Every eviction leaves a persistent marker on a retained event. When
+    // that event is evicted later the next survivor inherits the marker.
+    while (rows.size > 1 && (rows.size > OBSERVATION_ROWS || total + marker > OBSERVATION_CHARS)) {
+        val uncited = (0 until rows.lastIndex).firstOrNull { (rows[it] as? JsonObject)?.text("id").orEmpty() !in keep }
+        total -= rows.removeAt(uncited ?: 0).toString().length + 1
+    }
+    val first = rows.first() as? JsonObject
+    rows[0] = if (first != null && total + marker <= OBSERVATION_CHARS) {
+        JsonObject(first + ("historyTruncated" to JsonPrimitive(true)))
+    } else buildJsonObject {
+        put("type", "history_gap"); put("id", "history-gap")
+        put("ok", false); put("executed", false); put("historyTruncated", true)
+    }
 }
 
+// A registered executor is a capability, not evidence of a request.
+// All device adapters must pass this gate before a dispatch is recorded.
+internal suspend fun dispatchWithActionEvidence(
+    name: String,
+    evidence: suspend () -> JsonObject,
+    dispatch: suspend () -> DeviceToolResult
+): DeviceToolResult {
+    if (name in ChatPhoneUse.actionTools) {
+        val verdict = evidence()
+        if (verdict["ok"] == JsonPrimitive(false)) return DeviceToolResult(verdict)
+        if (verdict["ok"] != JsonPrimitive(true)) return DeviceToolResult.error("无法核对本轮手机操作授权。", "CAPABILITY_DENIED")
+    }
+    currentCoroutineContext().ensureActive()
+    return dispatch()
+}
 /** The observation ids a goal state refers to: the ledger's cited evidence and the requirements of the last check. */
 internal fun citedObservations(state: JsonElement?): Set<String> {
     val ids = mutableSetOf<String>()
@@ -411,23 +456,34 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     return reply.copy(calls = reply.calls.map { PhoneTools.canonicalCall(it, "phone_action") })
                 }
 
-        private suspend fun observeHosted(response: DeviceTurn) {
-                    val receipt = HostedSearchAdapter.receipt(runtime, response)
-                    val verified = receipt["verified"]?.jsonPrimitive?.boolean == true && receipt.getValue("sources").jsonArray.isNotEmpty()
-                    // What the provider cited was searched by the provider, not read here ("provider", as on desktop);
-                    // left unmarked, the receipt counted every cited URL as a page that had been read.
-                    val sources = receipt["sources"]?.jsonArray.orEmpty().map { item -> if (item is JsonPrimitive) buildJsonObject { put("url", item); put("reading", "provider") } else JsonObject(item.jsonObject + ("reading" to JsonPrimitive("provider"))) }
-                    // One row per hosted round. With fixed ids the reducer ignored every round after the first,
-                    // so later searches and their sources never reached the card or the task space.
-                    journal.event("hosted-search-request:$modelSequence", "请求 Hosted Search", module = "search", output = if (verified) "已收到 Search 回执" else "未收到 completed 与来源回执", status = if (verified) "completed" else "failed")
-                    response.wire.filter { it.text("type") == "web_search_call" }.forEachIndexed { index, item ->
-                        journal.event("hosted-search-$modelSequence-$index", "native_web_search", module = "search", operation = true, sources = sources,
-                            output = if (verified) receipt.text("answer").take(4000) else "Search 未完成", status = if (item.text("status") == "completed") "completed" else "failed")
-                    }
-                    if (verified) observations.addAll(runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
-                        put("id", "hosted-search-$modelSequence"); put("name", "web_search"); put("ok", true); put("executed", true); put("output", response.text.take(4000)); put("sources", JsonArray(sources))
-                    }) }).jsonArray)
-                    sources.mapNotNull { it["url"]?.jsonPrimitive?.content }.forEach(requestedUrls::add)
+        private fun retainEvidence(added: List<JsonElement>, member: Boolean) {
+            if (added.isEmpty()) return
+            observations.addAll(added)
+            trimObservations(observations) { citedObservations(goalState) }
+            if (member) {
+                memberObservations.addAll(added)
+                trimObservations(memberObservations) { citedObservations(goalState) }
+            }
+        }
+
+        private suspend fun observeHosted(response: DeviceTurn): List<JsonElement> {
+            val receipt = HostedSearchAdapter.receipt(runtime, response)
+            val verified = receipt["verified"]?.jsonPrimitive?.boolean == true && receipt.getValue("sources").jsonArray.isNotEmpty()
+            // What the provider cited was searched by the provider, not read here ("provider", as on desktop);
+            // left unmarked, the receipt counted every cited URL as a page that had been read.
+            val sources = receipt["sources"]?.jsonArray.orEmpty().map { item -> if (item is JsonPrimitive) buildJsonObject { put("url", item); put("reading", "provider") } else JsonObject(item.jsonObject + ("reading" to JsonPrimitive("provider"))) }
+            // One row per hosted round. With fixed ids the reducer ignored every round after the first,
+            // so later searches and their sources never reached the card or the task space.
+            journal.event("hosted-search-request:$modelSequence", "请求 Hosted Search", module = "search", output = if (verified) "已收到 Search 回执" else "未收到 completed 与来源回执", status = if (verified) "completed" else "failed")
+            response.wire.filter { it.text("type") == "web_search_call" }.forEachIndexed { index, item ->
+                journal.event("hosted-search-$modelSequence-$index", "native_web_search", module = "search", operation = true, sources = sources,
+                    output = if (verified) receipt.text("answer").take(4000) else "Search 未完成", status = if (item.text("status") == "completed") "completed" else "failed")
+            }
+            val added = if (verified) runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
+                put("id", "hosted-search-$modelSequence"); put("name", "web_search"); put("ok", true); put("executed", true); put("output", response.text.take(4000)); put("sources", JsonArray(sources))
+            }) }).jsonArray else emptyList()
+            if (verified) sources.mapNotNull { it["url"]?.jsonPrimitive?.content }.forEach(requestedUrls::add)
+            return added
         }
 
         private suspend fun checkCandidate(turn: SharedCoreTurn, reply: DeviceTurn, memberCandidate: Boolean = false): Boolean {
@@ -595,9 +651,9 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     }
                     if (!turn.active) return finish(reply.text, reply.model, "budget_exhausted", turn.reason)
                     if (hosted) {
-                        val before = observations.size; observeHosted(reply)
-                        if (job != null) memberObservations.addAll(observations.drop(before))
-                        if (observations.size > before) { turn.event("hosted-call"); turn.budget.record(toolCalls = 1) }
+                        val hostedRows = observeHosted(reply)
+                        retainEvidence(hostedRows, job != null)
+                        if (hostedRows.isNotEmpty()) { turn.event("hosted-call"); turn.budget.record(toolCalls = 1) }
                     }
                     if (job == null && internalCatalog != null && reply.calls.singleOrNull()?.name == "task_progress") {
                         val call = reply.calls.single()
@@ -674,30 +730,37 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                                 put("opened", mediaLinkOpened); put("sources", JsonArray(requestedUrls.map(::JsonPrimitive)))
                             }).jsonObject else null
                             if (validation["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult.error("工具参数不符合注册契约；本步未执行，请修正参数。", "INVALID_TOOL_ARGUMENTS")
-                            else if (mediaLink != null && mediaLink["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult(mediaLink) else {
-                            executed = true
-                            LoopTrace.emit("tool.dispatch.started", buildJsonObject { put("callId", call.id); put("name", call.name); put("effectState", "dispatched") }, call.arguments)
-                            when (call.name) {
-                                "calculator" -> {
-                                    val calculated = runtime.evaluate(buildJsonObject { put("version",1); put("op","calculate"); put("arguments",call.arguments) })
-                                    if (calculated["ok"]?.jsonPrimitive?.booleanOrNull == true) DeviceToolResult(JsonObject(calculated.getValue("value").jsonObject + ("ok" to JsonPrimitive(true))))
-                                    else DeviceToolResult.error("Invalid calculation.", "INVALID_TOOL_ARGUMENTS")
+                            else if (mediaLink != null && mediaLink["ok"]?.jsonPrimitive?.booleanOrNull != true) DeviceToolResult(mediaLink)
+                            else dispatchWithActionEvidence(call.name, evidence = {
+                                runtime.value("actionEvidence", buildJsonObject {
+                                    put("plan", plan)
+                                    put("urls", JsonArray(requestedUrls.map(::JsonPrimitive)))
+                                    put("mediaVerified", mediaLink?.text("provider")?.isNotBlank() == true || mediaLinkOpened)
+                                }).jsonObject
+                            }) {
+                                validateOwner()
+                                executed = true
+                                LoopTrace.emit("tool.dispatch.started", buildJsonObject { put("callId", call.id); put("name", call.name); put("effectState", "dispatched") }, call.arguments)
+                                when (call.name) {
+                                    "calculator" -> {
+                                        val calculated = runtime.evaluate(buildJsonObject { put("version",1); put("op","calculate"); put("arguments",call.arguments) })
+                                        if (calculated["ok"]?.jsonPrimitive?.booleanOrNull == true) DeviceToolResult(JsonObject(calculated.getValue("value").jsonObject + ("ok" to JsonPrimitive(true))))
+                                        else DeviceToolResult.error("Invalid calculation.", "INVALID_TOOL_ARGUMENTS")
+                                    }
+                                    "web_search" -> search.search(runtime, call.arguments, capturedConfig, searchCredential(capturedConfig.getValue("search").jsonObject))
+                                    "board_skill_search" -> board.call(runtime, call.arguments, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "search")
+                                    "board_skill_get" -> board.call(runtime, call.arguments, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "get")
+                                    "read_history" -> { check(historyEnabled); contextPolicy.read(messages, call.arguments) }
+                                    "fetch_url" -> search.fetch(runtime, call.arguments, requestedUrls.toList())
+                                    "phone_action" -> invokeDevice!!.invoke(call.arguments)
+                                    "phone_use", "phone_workflow" -> withContext(SharedRunBudget.Scope(turn.budget)) {
+                                        if (call.name == "phone_workflow") invokeWorkflow!!.invoke(call.arguments) else invokePhone(call.arguments)
+                                    }
+                                    else -> if (call.name in organizerNames) {
+                                        try { DeviceToolResult(organizer.command(call.name, call.arguments, "$runId:${call.id}", runtime)) }
+                                        catch (e: Exception) { if (e is CancellationException) throw e; DeviceToolResult.error(e.message ?: "待办或日历操作未完成。", "ORGANIZER_FAILED") }
+                                    } else error("本轮工具未授权。")
                                 }
-                                "web_search" -> search.search(runtime, call.arguments, capturedConfig, searchCredential(capturedConfig.getValue("search").jsonObject))
-                                "board_skill_search" -> board.call(runtime, call.arguments, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "search")
-                                "board_skill_get" -> board.call(runtime, call.arguments, capturedConfig, boardCredential(capturedConfig["board"]?.jsonObject ?: buildJsonObject {}), "get")
-                                "read_history" -> { check(historyEnabled); contextPolicy.read(messages, call.arguments) }
-                                "fetch_url" -> search.fetch(runtime, call.arguments, requestedUrls.toList())
-                                "phone_action" -> invokeDevice!!.invoke(call.arguments)
-                                "phone_use", "phone_workflow" -> {
-                                    val evidence = runtime.value("actionEvidence", buildJsonObject { put("plan", plan); put("urls", JsonArray(requestedUrls.map { JsonPrimitive(it) })) }).jsonObject
-                                    if (invokeDevice != null || evidence["ok"]?.jsonPrimitive?.boolean == true) withContext(SharedRunBudget.Scope(turn.budget)) { if (call.name == "phone_workflow") invokeWorkflow!!.invoke(call.arguments) else invokePhone(call.arguments) } else DeviceToolResult(evidence)
-                                }
-                                else -> if (call.name in organizerNames) {
-                                    try { DeviceToolResult(organizer.command(call.name, call.arguments, "$runId:${call.id}", runtime)) }
-                                    catch (e: Exception) { if (e is CancellationException) throw e; DeviceToolResult.error(e.message ?: "待办或日历操作未完成。", "ORGANIZER_FAILED") }
-                                } else error("本轮工具未授权。")
-                            }
                             }
                         }
                         }
@@ -708,9 +771,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         val newObservations = runtime.value("completionObservation", buildJsonObject { put("observation", buildJsonObject {
                             put("id", call.id); put("name", call.name); put("arguments", call.arguments); put("ok", result.ok); put("executed", executed); put("data", result.data); put("output", (if (call.name == "phone_action") DeviceModelText.render(result.data) else result.data.toString()).take(4000))
                         }) }).jsonArray
-                        observations.addAll(newObservations)
-                        if (job != null) memberObservations.addAll(newObservations)
-                        trimObservations(observations) { citedObservations(goalState) }
+                        retainEvidence(newObservations, job != null)
                         // Only the native DeviceCompletion receipt can verify an action.
                         // It certifies its exact goal; a successful subtask cannot certify a broader user task.
                         if (call.name in ChatPhoneUse.actionTools && executed && result.ok && result.data.text("status") == "achieved" && result.data.text("verification") == "visible_facts" && result.data.text("run_id").isNotBlank()) {

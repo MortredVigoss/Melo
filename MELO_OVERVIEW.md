@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **Mellow架构审计新 · 9a2ca352** 3f066bac..9a2ca352 的 git pp 预审 D，未推送。11 项后续修复已通过集成 run-MUjOGj，尚无新评级。 [审查与整改](docs/mellow-gate-9a2ca352-20261215.md)。
+
 - **Mellow架构审计新 · 12 月 15 日** bf54a0f3 后清理按样例分流和模型预设答案。集成 run-tDRsJJ 通过 5,860 项 JS，选组 run-CYF43g 通过 5,491 项。两轮 43 组 Swift、Android 和设置浏览器均通过。 [范围与验证](docs/mellow-generalization-20261215.md)。
 
 - **Mellow架构审计新 · 12 月 15 日** 3f066bac 后本地架构修复，集成 run-RjroqL 通过 5,831 项 JS、43 组 Swift、Android 和设置页浏览器。未推送或安装。 [架构与证据](docs/mellow-architecture-20261214.md)。
@@ -170,6 +172,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-15 — Mellow架构审计新 · 9a2ca352 预审
+
+12 月 16 日本地修复。区分搜索对象与设备授权，断流后保留付费重试风险，核对无扩展文件、公开证据和历史缺口。iOS 草稿移交持久化后释放检查点。选组 run-HcRIq8 和集成 run-MUjOGj 通过，集成 5,873 项 JS、43 组 Swift、Android、设置浏览器通过。隔离模拟器验证续发与恢复。未重跑 git pp，未推送或覆盖安装。 [审查与整改](docs/mellow-gate-9a2ca352-20261215.md)。
 
 ### 2026-12-15 — Mellow架构审计新 · 移除按样例分流和提示词预设答案
 
