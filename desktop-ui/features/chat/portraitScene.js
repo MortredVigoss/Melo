@@ -43,6 +43,7 @@ function mount(figure, canvas) {
   const events = new win.AbortController();
   const { signal } = events;
   let renderer = null,
+    staticOnly = false,
     loaded = false,
     inView = false,
     frame = 0,
@@ -124,7 +125,7 @@ function mount(figure, canvas) {
     if (!canAnimate()) stop();
     if (!visible()) return;
     if (!loaded) {
-      loader.load(figure.dataset);
+      if (!staticOnly && !reduced()) loader.load(figure.dataset);
       return;
     }
     paint();
@@ -142,8 +143,15 @@ function mount(figure, canvas) {
     },
     (images, { tier, pose }) => {
       if (signal.aborted) return;
+      if (reduced()) {
+        loader.invalidate();
+        return;
+      }
       renderer ??= createPortraitRenderer(canvas);
-      if (!renderer) return;
+      if (!renderer) {
+        staticOnly = true;
+        return;
+      }
       renderer.upload(images, tier, pose);
       Object.assign(canvas.dataset, { tier, pose });
       loaded = true;
@@ -194,12 +202,14 @@ function mount(figure, canvas) {
       event.preventDefault();
       fallback();
       renderer = null;
+      staticOnly = true;
     },
     { signal },
   );
   canvas.addEventListener(
     'webglcontextrestored',
     () => {
+      staticOnly = false;
       loader.invalidate();
       refresh();
     },

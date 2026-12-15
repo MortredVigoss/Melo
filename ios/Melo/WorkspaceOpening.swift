@@ -91,10 +91,10 @@ private final class PortraitView: UIView {
         for plane in [left, right, bodyLayer, rim] { figure.addSublayer(plane) }
         glint.startPoint = CGPoint(x: 0.12, y: 0)
         glint.endPoint = CGPoint(x: 0.8, y: 1)
-        glint.colors = [UIColor.clear.cgColor, UIColor(red: 1, green: 0.94, blue: 0.79, alpha: 0.40).cgColor, UIColor.clear.cgColor]
+        glint.colors = [UIColor.clear.cgColor, UIColor(MeloTheme.portraitGlint).withAlphaComponent(0.40).cgColor, UIColor.clear.cgColor]
         figure.addSublayer(glint)
         for layer in sparks {
-            layer.fillColor = UIColor(red: 1, green: 0.79, blue: 0.44, alpha: 1).cgColor
+            layer.fillColor = UIColor(MeloTheme.portraitSpark).cgColor
             figure.addSublayer(layer)
         }
     }

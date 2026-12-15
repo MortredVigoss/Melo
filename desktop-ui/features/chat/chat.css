@@ -1108,16 +1108,13 @@
 .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:1}
 .chat-thread .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:.8}
 .conversation-figure[data-portrait-ready] > :not([data-portrait-stage]) {display:none}
-.conversation-figure[data-still="true"] :is(.star-orbit > i, .figure-layer),
-.conversation-figure[data-still="true"] .star-orbit > i::before {animation-play-state:paused}
+/* The fallback is a still poster, including during initial decode and context loss. */
+.conversation-figure:not([data-portrait-ready]) :is(.star-orbit > i, .figure-layer),
+.conversation-figure:not([data-portrait-ready]) .star-orbit > i::before {animation-play-state:paused}
 .conversation-figure[data-tier="medium"][data-pose=""] > .conversation-tier-still {display:none}
 .conversation-figure:not([data-tier="medium"][data-pose=""]) > .figure-layer {visibility:hidden; animation-play-state:paused}
 .conversation-figure:not([data-tier="medium"][data-pose=""]) > .star-orbit.behind {mask-image:none}
 .conversation-figure:is([data-tier="high"],[data-tier="max"]) .star-orbit > i::before {mask-image:url('/opening/star-volume-rich.webp')}
-@media (prefers-reduced-motion:no-preference) {
-  .conversation-figure[data-still="false"]:not([data-tier="max"]) .conversation-tier-still {animation:portrait-breath 4.6s ease-in-out infinite alternate}
-}
-@keyframes portrait-breath {to {translate:0 -1px}}
 .chat-thread:focus-within .conversation-figure,.neural-chat-home:focus-within .conversation-figure {opacity:.87}
 @media (max-height:700px) {
   .chat-thread > .conversation-figure {width:min(49%,53vh,360px)}

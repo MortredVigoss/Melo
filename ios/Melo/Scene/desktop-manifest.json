@@ -42,8 +42,8 @@
   "ios/SceneSource/mobile.js": "3ca8a90848e1434cd7a381005fc21724666a9a648e75b9ace9372164e4fdb29d",
   "ios/SceneSource/mobile.css": "00f5f253dc9a5251abc2971343165c1d823b1fbb4f39d9b7ddf0320cad195e81",
   "ios/scripts/build-scene.py": "4b7d5a583a0bb7db5c43faa14a384c8312cc69b73fa61f8f779fafe0b5eff445",
-  "ios/scripts/sync-theme.py": "56e71e48a7d47b0c88490222c8b52599e36071c97569463604e1f991df94f020",
-  "ios/Melo/MeloTheme.swift": "95c81d037eb921b3d7d4412fe36638dad52ee04cea540b2265179f299dd25208",
+  "ios/scripts/sync-theme.py": "536a33479d63ab3061065fa38825860f561ccbc72484a439ee99152e34556262",
+  "ios/Melo/MeloTheme.swift": "98929af41295b9706fc8bbe682279a596cf569f5802f706f745d633f18befd3b",
   "node_modules/three/package.json": "8308e43d6d6dd4c636c2dfe2e724da07dcd9fe4349bba6afb56f2c5ba6625391",
   "src/memory/offline/extractor.js": "2cc76f6cdfb0adc024f4661414eaf91177b416fcc735ab8c81cb869d3a64ed27"
 }

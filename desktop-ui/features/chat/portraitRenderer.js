@@ -118,8 +118,15 @@ export function createPortraitRenderer(canvas) {
     antialias: false,
     depth: false,
     powerPreference: 'low-power',
+    failIfMajorPerformanceCaveat: true,
   });
   if (!gl) return null;
+  // Some Chromium builds still return a software context despite the caveat flag.
+  // Limit this to the local decision, before allocating pipelines or uploading textures.
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  if (info && /swiftshader|llvmpipe|softpipe|software rasterizer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))) {
+    return null;
+  }
   const buffers = [],
     programs = [],
     arrays = [],

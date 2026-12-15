@@ -3,6 +3,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { portraitLoader, portraitSelection } from './portraitScene.js';
+import { createPortraitRenderer } from './portraitRenderer.js';
 import { connectionAppearance } from './conversationPortrait.js';
 
 const image = (path) => sharp(fileURLToPath(new URL('../..' + path, import.meta.url)));
@@ -124,5 +125,23 @@ test('Ultra idle and reading retain the full vertical and diagonal silhouettes, 
       const slope = (samples.at(-1) - samples[0]) / (samples.length - 1);
       assert.ok(samples.every((v, i) => Math.abs(v - samples[0] - i * slope) < 0.006));
     }
+  }
+});
+
+test('the CPU fallback never compiles shaders, even when Chromium hands out a software context', () => {
+  for (const renderer of ['Google SwiftShader', 'Mesa llvmpipe (LLVM)', 'softpipe', 'Software Rasterizer', null]) {
+    const canvas = {
+      getContext(kind, options) {
+        assert.equal(kind, 'webgl2');
+        assert.equal(options.failIfMajorPerformanceCaveat, true);
+        if (!renderer) return null;
+        return {
+          getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 1 }),
+          getParameter: () => renderer,
+          createShader: () => assert.fail('software fallback must not compile shaders'),
+        };
+      },
+    };
+    assert.equal(createPortraitRenderer(canvas), null);
   }
 });

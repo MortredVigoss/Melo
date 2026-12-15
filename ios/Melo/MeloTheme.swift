@@ -46,6 +46,8 @@ enum MeloTheme {
     static let readingOrange = Color(red: 226 / 255.0, green: 130 / 255.0, blue: 66 / 255.0)
     static let readingText = Color(red: 234 / 255.0, green: 232 / 255.0, blue: 228 / 255.0)
     static let readingMuted = Color(red: 170 / 255.0, green: 168 / 255.0, blue: 170 / 255.0)
+    static let portraitGlint = Color(red: 255 / 255.0, green: 242 / 255.0, blue: 202 / 255.0)
+    static let portraitSpark = Color(red: 243 / 255.0, green: 198 / 255.0, blue: 131 / 255.0)
     static let openingStarPalettes: [[Color]] = [
         [Color(red: 224 / 255.0, green: 240 / 255.0, blue: 242 / 255.0), Color(red: 141 / 255.0, green: 185 / 255.0, blue: 197 / 255.0), Color(red: 72 / 255.0, green: 120 / 255.0, blue: 135 / 255.0), Color(red: 88 / 255.0, green: 133 / 255.0, blue: 147 / 255.0)],
         [Color(red: 255 / 255.0, green: 231 / 255.0, blue: 196 / 255.0), Color(red: 216 / 255.0, green: 166 / 255.0, blue: 109 / 255.0), Color(red: 147 / 255.0, green: 85 / 255.0, blue: 49 / 255.0), Color(red: 161 / 255.0, green: 109 / 255.0, blue: 69 / 255.0)],
