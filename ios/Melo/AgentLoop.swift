@@ -545,7 +545,9 @@ final class AgentLoop: @unchecked Sendable {
         var evidence: [PhoneUncertainty.ToolPair] = []
 
         var screenshots = hooks.resumeCursor?.screenshots ?? 0
-        var access = PhoneTurnAccess(history: goalHistory.isEmpty ? [ChatMessage(role: "user", content: latestUserMessage)] : goalHistory)
+        let userHistory = goalHistory.isEmpty ? [ChatMessage(role: "user", content: latestUserMessage)] : goalHistory
+        var access = PhoneTurnAccess(history: userHistory)
+        let requestsPublicEvidence = ChatGPTRequest.requiresSearch(userHistory)
         let declared = Set((tools?.definitions ?? []).map(\.name))
         var offered = access.allowed(declared)
         if let exhausted = budget.exhausted(), exhausted.reason == "policy-unavailable" {
@@ -973,7 +975,7 @@ final class AgentLoop: @unchecked Sendable {
                 // The completion check also judges the claim this answer flags as
                 // uncertain, as on the desktop; finalize then needs no request of its own.
                 let currentTools = Array(offered.subtracting(initialWithheld)) + (nativeSearchAvailable && !initialWithheld.contains("native_web_search") ? ["native_web_search"] : [])
-                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }, "capabilities": currentTools], "reply": round.text, "uncertainClaim": flaggedClaim(round.text), "tools": currentTools + (catalog != nil && job == nil && !isTextMember ? ["task_progress"] : []), "research": ChatGPTRequest.requiresSearch(latestUserMessage), "roundsLeft": maxIterations - core.rounds]])
+                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }, "capabilities": currentTools], "reply": round.text, "uncertainClaim": flaggedClaim(round.text), "tools": currentTools + (catalog != nil && job == nil && !isTextMember ? ["task_progress"] : []), "research": requestsPublicEvidence, "roundsLeft": maxIterations - core.rounds]])
                 if goal.checking {
                     if !memberCandidate { try core.event("feedback") }
                     iteration += 1; continue

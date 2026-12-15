@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 707,
-      "edges": 2398,
+      "modules": 710,
+      "edges": 2403,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 194,
+    "routes": 195,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -749,7 +749,7 @@
       ],
       "modules": {
         "desktop-ui": 32,
-        "shared": 52,
+        "shared": 54,
         "src": 68
       },
       "entryModules": [
@@ -3942,6 +3942,7 @@
         "GET /shared/agent/locale.js ← src/server.js",
         "GET /shared/agent/loopContract.js ← src/server.js",
         "GET /shared/agent/providerDefaults.js ← src/server.js",
+        "GET /shared/agent/quotedText.js ← src/server.js",
         "GET /shared/agent/runtimeBehavior.js ← src/server.js",
         "GET /shared/agent/runtimeMessages.js ← src/server.js",
         "GET /shared/agent/taskEvaluation.js ← src/server.js",
@@ -4249,7 +4250,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 66
+        "src": 67
       },
       "entryModules": [
         {
@@ -5739,6 +5740,7 @@
         "shared/agent/goalReview.js",
         "shared/agent/locale.js",
         "shared/agent/loopContract.js",
+        "shared/agent/quotedText.js",
         "shared/agent/runtimeMessages.js",
         "shared/agent/taskEvaluation.js",
         "src/memory/offline/extractor.js",

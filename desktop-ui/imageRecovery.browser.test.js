@@ -1,3 +1,4 @@
+import { serveRuntimeMessages } from '../src/testSupport/runtimeMessagesFixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -38,9 +39,7 @@ for (const projected of [false, true]) test(`historical ${projected ? 'scene-pro
     const url = new URL(req.url, 'http://local');
     if (url.pathname === '/api/media/images/resolve') resolutions++;
     if (await media.handle(req, res, url, () => true)) return;
-    if (['/shared/agent/runtimeMessages.js','/shared/agent/locale.js'].includes(new URL(req.url,'http://fixture').pathname)) {
-      res.writeHead(200, {'content-type':'text/javascript'}); res.end(await readFile(resolve('.' + new URL(req.url,'http://fixture').pathname))); return;
-    }
+    if (await serveRuntimeMessages(req, res)) return;
     if (['/interfaceLanguages.js', '/tokens.css', '/imagePreview.js', '/imageResource.js', '/imageZoom.js', '/i18n.js', '/translations.js', '/styles.css'].includes(url.pathname)) {
       res.writeHead(200, { 'content-type': url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css' });
       res.end(await readFile(resolve('desktop-ui' + url.pathname))); return;

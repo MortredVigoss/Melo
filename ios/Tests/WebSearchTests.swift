@@ -1,6 +1,41 @@
 import Foundation
 @main struct WebSearchTests {
     static func main() throws {
+        for rule in [ChatGPTRequest.searchCapability, ChatGPTRequest.routedSearchCapability] {
+            assert(rule.contains("时区") && rule.contains("引用来源") && rule.contains("不能凭记忆"))
+            assert(!rule.contains("天气") && !rule.contains("周末"))
+        }
+        assert(ChatGPTRequest.searchCapability.contains("web_search"))
+        assert(ChatGPTRequest.routedSearchCapability.contains("route_task"))
+        assert(!ChatGPTRequest.routedSearchCapability.contains("web_search"))
+        do {
+            let flag = "-melo-verify-search"
+            let fallback = SearchVerification.query(arguments: [flag])
+            assert(!fallback.contains("悉尼") && !fallback.contains("天气") && ChatGPTRequest.requiresSearch(fallback))
+            assert(SearchVerification.query(arguments: [flag, "-other"]) == fallback)
+            for task in ["核对公开展览的开放时间", "Compare public transit schedules", "不要联网"] {
+                assert(SearchVerification.query(arguments: ["app", flag, " \(task) "]) == task)
+            }
+            let source = WebSource(title:"Fixture", url:"https://example.org/report")
+            var reply = ModelReply(text:"Evidence", sources:[source], searched:true)
+            func verified() -> Bool { SearchVerification.receipt(reply)["completed"] as? Bool == true }
+            assert(!verified(), "A request without a delivery receipt is not verified")
+            reply.completion = AgentCompletionReceipt.make(goal:"Explain a term", reply:"Evidence")
+            assert(verified())
+            reply.searched = false
+            assert(!verified(), "Written links alone do not attest to a search")
+            reply.searched = true
+            reply.sources = []
+            assert(!verified())
+            reply.sources = [WebSource(title:"invalid",url:"file:///tmp/a")]
+            assert(!verified())
+            reply.sources = [source]
+            reply.text = " \n"
+            assert(!verified())
+            reply.text = "Evidence"
+            reply.completion?.outcome = "partial"
+            assert(!verified())
+        }
         let body = ChatGPTRequest.body(messages: [ChatMessage(role: "user", content: "悉尼明天天气")], model: "test", instructions: "", webSearch: true)
         assert(body["tool_choice"] as? String == "auto", "local context may precede public search")
         assert(!ChatGPTRequest.requiresSearch("帮我润色一篇文章"))

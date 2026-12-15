@@ -289,3 +289,33 @@ test('a denial controls a quoted operand before prefetch and execution',()=>{
   assert.deepEqual(requestUrls('解释“请勿点开此链接”，然后打开 “'+url+'”'),[url]);
   assert.equal(requestAllowsTool('image_generation',policy('不要使用本地工具')),true);
 });
+
+test('a private read stays local, while an independent public operand still needs evidence', () => {
+  for (const text of ['查一下我明天的日程', '查几个月后的日历', 'search my contacts for Sam', '查一下我明天的日程和场馆开放时间，不要联网']) {
+    assert.equal(publicLookupRequest(text), false, text);
+    assert.equal(plan(text).route, 'none', text);
+  }
+  for (const text of ['查一下我明天的日程和场馆开放时间', '请查下个季度的日历，再查票价']) {
+    assert.equal(publicLookupRequest(text), true, text);
+    assert.equal(plan(text).route,'hosted-search',text);
+  }
+});
+
+test('a description or denial of an app action cannot request device operation', () => {
+  for (const text of ['解释在应用内搜索和网页搜索的区别', '请翻译在应用里搜索', '我在应用里搜索过了', '不要在应用内搜索', '解释如何在微信搜索', '请翻译打开应用搜索']) {
+    assert.equal(plan(text).route,'none',text);
+    assert.equal(publicLookupRequest(text),false,text);
+  }
+  for (const text of ['禁止在应用内搜索，请使用网页搜索', '不要在应用内搜索，使用网页搜索', 'Do not search in the app. Search the web.']) {
+    assert.equal(plan(text).route,'hosted-search',text);
+    assert.deepEqual(plan(text).suggestedRequiredTools,[],text);
+  }
+  assert.equal(plan('在阅读应用内搜索科普展览').route,'phone');
+});
+
+test('a calendar operand never absorbs an earlier public request', () => {
+  for (const text of ['查一下天气和我的日程', '搜索当地航班并把结果加入日历', '查询今天的天气后添加日程','查展览价格再看我的日历']) {
+    assert.equal(publicLookupRequest(text),true,text);
+    assert.equal(plan(text).route,'hosted-search',text);
+  }
+});

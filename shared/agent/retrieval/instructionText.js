@@ -1,14 +1,7 @@
-import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
+import { maskQuotations } from '../quotedText.js';
 
-// Keep UTF-16 offsets so callers can still recover an argument from the
-// original user message. Markdown examples and book-title brackets are data.
-const QUOTED = new RegExp(AGENT_LOOP_CONTRACT.intent.patterns.quotedText.source +
-  '|『[^』\\n]*』|《[^》\\n]*》|^[ \\t]{0,3}>[^\\n]*', 'gmu');
 const blank = value => ' '.repeat(value.length);
-
-export function maskedInstruction(value = '') {
-  return String(value).replace(QUOTED, blank);
-}
+export function maskedInstruction(value = '') { return maskQuotations(value); }
 
 // Only a quoted URL which is itself the operand can be read. An instruction
 // embedded inside a quotation, code sample or blockquote never qualifies.
@@ -18,7 +11,7 @@ const READ_AFTER = /^\s*(?:这个|该)?(?:链接|网址|网页|文章)[^，,。�
 export function withUrlOperands(value = '', masked = maskedInstruction(value)) {
   const raw = String(value);
   if (!/https?:\/\//iu.test(raw)) return masked;
-  return raw.replace(QUOTED, (quoted, offset) => {
+  return maskQuotations(raw, (quoted, offset) => {
     const url = URL_LITERAL.exec(quoted)?.[1];
     if (!url) return blank(quoted);
     const end = offset + quoted.length;
@@ -48,7 +41,7 @@ export function instructionSteps(instruction = '') {
 
 // Only remove the local operation from routing cues. A later public
 // information need, explicit device instruction and all user limits remain.
-const CALENDAR_READ = /(?:打开|查看|检查|查询|查(?:一下)?|搜索)(?:我的|本地|今天|明天|下周|本周)?(?:日历|日程)|\b(?:open|search|find in|look up in) (?:my |the )?calendar\b/giu;
+const CALENDAR_READ = /(?:打开|查看|检查|查询|查(?:一下)?|搜索)(?:(?!再|然后|以及|并|和|与|及|把|后续|搜索|查询|查|打开|添加|加入|记录|写入|更新|创建|新建|安排)[^，,。.!！？?；;\n]){0,24}?(?:日历|日程)|\b(?:open|search|find in|look up in) (?:my |the )?calendar\b/giu;
 // Denying a screen action is never a request to operate that screen.
 // Apply only when choosing a route. The policy still checks the whole input.
 const DENIED_DEVICE = /(?:(?:不要|不用|不必|无需|禁止|不需要|别)\s*(?:再|去|直接)?\s*(?:打开|启动|进入|操作|点击|滑动)|\b(?:do not|don['’]t|never|without)\s+(?:open|launch|tap|swipe)\b)[^，,。.!！？?；;\n]*/giu;

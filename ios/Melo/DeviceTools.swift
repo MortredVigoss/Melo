@@ -380,22 +380,6 @@ enum DeviceToolRunner {
 /// loop itself (limits, budget, envelopes) is AgentLoop.swift.
 enum DeviceToolLoop {
 
-    static func requiresWebSearch(_ messages: [ChatMessage], policy: DeviceToolPolicy) -> Bool {
-        guard ChatGPTRequest.requiresSearch(messages) else { return false }
-        let query = messages.last(where: { $0.role == "user" })?.content.lowercased() ?? ""
-        let terms: [DeviceDataKind: [String]] = [
-            .calendar: ["日历", "日程", "我的安排", "calendar", "schedule", "agenda"],
-            .reminders: ["提醒", "reminder"], .contacts: ["联系人", "通讯录", "contact"],
-            .location: ["我在哪", "我现在在哪", "我的位置", "where am i", "my location"]
-        ]
-        let local = policy.enabled.contains { kind in (terms[kind] ?? []).contains { query.contains($0) } }
-        guard local else { return true }
-        // Generic "look up" wording must not turn a local-data request into a
-        // mandatory web search. Explicit weather/news/web requirements remain.
-        let specific = ["查一下", "搜索", "search"].reduce(query) { $0.replacingOccurrences(of: $1, with: "") }
-        return ChatGPTRequest.requiresSearch(specific)
-    }
-
     static func instructions(_ policy: DeviceToolPolicy) -> String {
         guard !policy.enabled.isEmpty else { return "" }
         let kinds = DeviceDataKind.allCases.filter { policy.enabled.contains($0) }.map(\.label).joined(separator: "、")

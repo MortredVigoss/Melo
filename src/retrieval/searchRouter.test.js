@@ -182,3 +182,35 @@ for (const search of ['hosted', 'http']) {
     assert.equal(scoped.searchForbidden, false);
   });
 }
+
+test('the hosted adapter and the planner use the same public request and clarification rules', () => {
+  const history = [
+    {role:'user', content:'推荐几家能修古董钟的店'},
+    {role:'assistant', content:'希望在哪个区域？'},
+  ];
+  for (const content of ['东乡', 'East End']) {
+    const messages = [...history, {role:'user',content:[{type:'input_text',text:content}]}];
+    assert.equal(shouldUseNativeWebSearch(messages), true, content);
+    assert.equal(shouldUseNativeWebSearch(content), false, content);
+  }
+  for (const text of ['查询三个月后的日程', '查看下一财年的日历', '我喜欢这个天气', '昨天有人推荐餐厅给我']) {
+    assert.equal(shouldUseNativeWebSearch(text), false, text);
+    assert.equal(productSearchPlan(text).route, 'none', text);
+  }
+  assert.equal(shouldUseNativeWebSearch('请查询三个月后的日程，再查当天票价'), true);
+  try {
+    registerSearchTriggers([{pattern: /custom-source/giu, weight:3}]);
+    for (let i = 0; i < 2; i++) assert.equal(shouldUseNativeWebSearch('custom-source'), true);
+    assert.equal(shouldUseNativeWebSearch('不要联网，custom-source'), false);
+  } finally { clearSearchTriggers(); }
+});
+
+test('hosted adapter preserves configured score thresholds and search prohibitions', () => {
+  try {
+    registerSearchTriggers([{pattern:'private-index', weight:1}]);
+    assert.equal(shouldUseNativeWebSearch('private-index'), false);
+    registerSearchTriggers([{pattern:'private-index', weight:1}, {pattern:'index$', weight:2}]);
+    assert.equal(shouldUseNativeWebSearch('private-index'), true);
+    assert.equal(shouldUseNativeWebSearch('do not search for private-index'), false);
+  } finally { clearSearchTriggers(); }
+});

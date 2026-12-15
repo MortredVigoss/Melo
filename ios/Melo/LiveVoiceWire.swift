@@ -1,5 +1,4 @@
 import Foundation
-import NaturalLanguage
 
 enum LiveVoiceRoute {
     enum Decision: Equatable { case agent, conversation, weather(LiveVoiceWeatherQuery) }
@@ -36,44 +35,46 @@ enum LiveVoiceRoute {
             + #"(?:\s*(?:[+×*/÷−-]|乘以?|除以|加上?|减去?|plus|minus|times|divided by)\s*"# + number + #"){1,3}(?:\s*(?:等于(?:多少|几)?|是多少|是几|=))?$"#
         let term = #"[\p{L}0-9][\p{L}0-9 '’-]{0,50}"#
         let translation = #"^(?:(?:请)?把.{1,56}翻(?:译)?(?:成|为)(?:中|英|日|韩|西班牙|法|德)(?:文|语)|.{1,32}用(?:英|中|日|韩|法|德)语怎么说|translate .{1,56} (?:to|into) (?:english|chinese|french|spanish|japanese|korean|german))$"#
-        let fact = #"^(?:(?:什么是|为什么|解释一下|简单解释|介绍一下)"# + term + "|" + term + #"(?:是什么|是什么意思|的首都是哪里|为什么是蓝色的)|(?:what (?:is|are)|who was|what does|why (?:is|are|do|does)|how (?:does|do)|explain|define) (?:the capital of )?"# + term + ")$"
-        // Leave dated facts or an additional instruction to the normal research route.
-        let contextual = #"今天|明天|实时|现在|价格|行情|第[一二三四五六七八九0-9]+个|我的|他的|她的|这个|那个|上次|再来|几度|下雨|天气|谁是现任|\b(?:my|your last|his|her|this|that|current\w*|today|tomorrow|now|live|weather|temperature|forecast|and|or|should i)\b"#
+        // Only single, self-contained explanations, definitions and geography.
+        // Match the question structure without predicting a subject or an answer.
+        let zhTerm = #"[\p{Han}]{1,24}"#
+        let facts = [
+            #"^(?:什么是|为什么|为何|解释一下|简单解释|介绍一下)"# + term + "$",
+            "^" + term + #"(?:是什么|是什么意思)$"#,
+            "^" + zhTerm + #"(?:为什么|为何)"# + zhTerm + "$",
+            "^" + zhTerm + #"的"# + zhTerm + #"(?:是|在)哪里$"#,
+            #"^(?:what (?:is|are)|who was|what does|why (?:is|are|do|does)|how (?:does|do)|explain|define) "# + term + "$"
+        ]
+        // Keep changing facts, searches, references and mixed requests with the Agent.
+        let contextual = #"今天|明天|实时|现在|目前|现任|近期|最近|刚刚|本周|这周|今年|本月|今晚|明早|昨日|昨天|后天|价格|行情|票价|机票|航班|班次|延误|晚点|涨价|股市|营业|开放时间|住址|住所|住宅|家庭地址|身体|症状|疼痛|发烧|高烧|搜索|查询|帮忙|而且|还要|顺带|第[一二三四五六七八九0-9]+个|我的|他的|她的|这个|那个|上次|再来|几度|下雨|天气|\b(?:my|your last|his|her|this|that|current\w*|today|tomorrow|now|live|weather|temperature|forecast|and|or|should i|recent\w*|tonight|yesterday|this week|flights?|fares?|tickets?|delays?|delayed|schedules?|opening hours|home address|pain|fever|search|look up)\b"#
         guard text.range(of:contextual,options:[.regularExpression,.caseInsensitive]) == nil else { return false }
         if [arithmetic,translation].contains(where: { text.range(of:$0,options:.regularExpression) != nil }) { return true }
         let personal = #"我|你|您|他们|她们|家人|孩子|本人|\b(?:i|me|we|us|you|mine|ours|our|your|someone)\b"#
-        return text.range(of:personal,options:.regularExpression) == nil && text.range(of:fact,options:.regularExpression) != nil
+        return text.range(of:personal,options:.regularExpression) == nil &&
+            facts.contains { text.range(of:$0, options:.regularExpression) != nil }
     }
     private static func permitsConversation(_ text: String) -> Bool {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased()
         if ordinaryQuestion(value) { return true }
-        let patterns = [
-            #"^(你好呀?|您好|早上好|晚上好|晚安|早安|谢谢你?|很高兴认识你|你好吗|你今天(过得)?怎么样|聊聊天[吧呀]?|陪我聊(聊|天)[吧呀]?|(?:给我)?(?:讲|说|来)(?:一)?个(?:简短的|有趣的|冷)?笑话[吧呀]?|给我加加油|鼓励我一下)$"#,
-            #"^(hi|hello|hey|good (morning|afternoon|evening|night)|thank you|thanks|how are you( doing)?|let.s chat|tell me a (short |funny |dad )?joke|cheer me up|say something encouraging)$"#,
-            #"^(こんにちは|こんばんは|ありがとう|안녕하세요|고마워|hola|buenos días|gracias|cuéntame un chiste)$"#,
-        ]
-        let conversation =
-            #"^(?:早啊|嗨|哈[喽啰]|好久不见|今天有点累|我有点无聊|我有点累[了啦]?|陪我说说话|我今天(?:很)?开心|和我聊(?:聊|会儿)(?:天)?[吧呀]?|我今天有点累[，,]?陪我聊(?:聊|会儿)(?:天)?[吧呀]?|how.s (?:your day|it going)|nice to (?:see|meet) you|i(?:.m| am) (?:a little )?(?:tired|bored|happy)|can we (?:just )?(?:chat|talk)(?: for a (?:bit|while))?)$"#
-        if value.range(of: conversation, options: .regularExpression) != nil { return true }
-        if patterns.contains(where: { value.range(of: $0, options: .regularExpression) != nil }) { return true }
-        // Wording can vary. Only expand a known social topic, never a generic imperative.
-        // Mixed, referential, time-sensitive and sensitive tasks take the ordinary Agent path.
+        // Social turns use a closed grammar. Accept a greeting, a mood or a
+        // request for conversation, never a general command similar to one.
         let unsafe =
             #"邮件|回复|转发|消息|发给|付款|转账|购买|预订|预定|取消|删除|文件|密码|确认|授权|查|搜索|诊断|用药|自杀|报警|计划|证明|计算|分析|比较|之前|刚才|上面|那[个位封条件]|send|reply|book|pay|delete|search|email|message|diagnos|suicid|emergency|medicat|confirm|calculat|compar|plan|earlier|previous|that one|\b(and then|also|then)\b"#
         if value.range(of: unsafe, options: .regularExpression) != nil { return false }
-        guard !value.contains(where: { ",，;；。!?！？\n".contains($0) }) else { return false }
-        let topic = #"聊天|开心|笑话|早上好|晚安|无聊|鼓励|心情|闲聊|\b(chat|joke|bored|greeting|cheer|small talk)\b"#
-        guard value.range(of: topic, options: .regularExpression) != nil else { return false }
-        let language: NLLanguage =
-            value.range(of: #"[\p{Han}]"#, options: .regularExpression) == nil ? .english : .simplifiedChinese
-        let examples =
-            language == .english
-            ? [
-                "I am bored and feel like chatting", "tell me something funny", "can we chat for a little while",
-                "please cheer me up",
-            ] : ["想陪你聊会儿天", "我无聊想找你聊聊天", "我想听一个好笑的笑话", "我心情不好想听一句鼓励"]
-        guard let embedding = NLEmbedding.sentenceEmbedding(for: language) else { return false }
-        return examples.contains { embedding.distance(between: value, and: $0) < 0.28 }
+        guard value.count <= 100 else { return false }
+        let greetings = [
+            #"(?:你好|您好|早上好|晚上好|晚安|早安|早|谢谢你?|很高兴认识你|你好吗|你今天(?:过得)?怎么样|嗨|哈[喽啰]|好久不见)[呀啊]?"#,
+            #"(?:hi|hello|hey|good (?:morning|afternoon|evening|night)|thank you|thanks|how are you(?: doing)?|how['’]s (?:your day|it going)|nice to (?:see|meet) you)"#,
+            #"(?:こんにちは|こんばんは|ありがとう|안녕하세요|고마워|hola|buenos días|gracias|cuéntame un chiste)"#
+        ]
+        if greetings.contains(where: { value.range(of: "^" + $0 + "$", options:.regularExpression) != nil }) { return true }
+        let zhMood = #"(?:我(?:今天)?|今天)(?:有点|很|挺)?(?:累|无聊|开心|心情不好)[了啦]?"#
+        let zhRequest = #"(?:请|麻烦你)?(?:给我|帮我|我想|想)?(?:找你|陪我|陪你|和我)?(?:聊(?:聊|一?会儿?)?天?|闲聊|说说话|(?:讲|说|来|听)(?:一)?个(?:简短的|有趣的|好笑的|冷)?笑话|加加油|鼓励我(?:一下)?|听一句鼓励)[吧呀]?"#
+        let enMood = #"i(?:['’]m| am) (?:a little )?(?:tired|bored|happy)"#
+        let enRequest = #"(?:please )?(?:(?:(?:let['’]s|can we|could we) (?:just )?)?(?:chat|talk)(?: for a (?:little )?(?:bit|while))?|tell me (?:a (?:short |funny |dad )?joke|something funny)|cheer me up|say something encouraging)"#
+        let social = [zhMood, zhRequest, zhMood + #"[，,]?\s*"# + zhRequest,
+                      enMood, enRequest, enMood + #" and (?:feel like chatting|want to (?:chat|talk))"#]
+        return social.contains { value.range(of: "^" + $0 + "$", options:.regularExpression) != nil }
     }
 }
 

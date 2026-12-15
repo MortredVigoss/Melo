@@ -1,10 +1,10 @@
-import { maskedInstruction } from './retrieval/instructionText.js';
+import { maskQuotations } from './quotedText.js';
 
 // These decisions apply to automatic execution only. The editing prompt
 // retains the original text, including quotations and local constraints.
 const CORRECTION = /[?？]\s*(?:(?:请|现在|麻烦|帮我|重新|再)+(?:把|将|换|改|调|修|画|做|生成)|(?:please\s+)?(?:change|replace|edit|restore|crop|redo|draw)\b)/iu;
 export function affirmativeImageText(text) {
-  const instruction = maskedInstruction(text);
+  const instruction = maskQuotations(text);
   const correction = instruction.search(CORRECTION);
   return (correction < 0 ? instruction : instruction.slice(correction + 1)).split(/[，。；！？,;!?\n]/u)
     .filter(clause => !/(?:不要|不用|不必|无需|禁止|(?<![分识区特])别)|\b(?:do not|don['’]t|never)\b/iu.test(clause))
@@ -12,7 +12,7 @@ export function affirmativeImageText(text) {
 }
 
 export function imageDiscussion(text) {
-  const instruction = maskedInstruction(text).trim();
+  const instruction = maskQuotations(text).trim();
   if (!instruction) return false;
   const affirmative = affirmativeImageText(instruction);
   // A second sentence can give the actual correction after a question.
@@ -41,13 +41,23 @@ function asksForImageAnalysis(value) {
   return !request.test(text) || !transform.test(text);
 }
 
+// An imperative drawing verb specifies the medium on its own. With a
+// general creation verb, require an image as the direct object. Mentions
+// of images later in a writing request do not authorize paid generation.
+function spanishDrawingRequest(value) {
+  const command = value.replace(/^¡?\s*(?:por favor[\s,]+)?/iu, '');
+  if (/[?¿]|\b(?:ascii|html|css|svg|código|tutorial|prompt)\b|\ben\s+texto\b/iu.test(command)) return false;
+  if (/^(?:dibuja|pinta|dibújame|píntame)\s+\p{L}/iu.test(command)) return true;
+  return /^(?:genera|crea|genérame|créame)\s+(?:(?:un|una|unos|unas|el|la|los|las|\d+)\s+)?(?:imagen|im[aá]genes|fotos?|ilustraci[oó]n(?:es)?|p[oó]ster(?:es)?)\b/iu.test(command);
+}
+
 // Additive intent recognition for supported interface languages. Explicit UI
 // actions remain authoritative; discussion/negation never authorizes an edit.
 export function multilingualImageAction(text, hasInputImage = false) {
-  const value = String(text || '').replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|"[^"]*"/g, '').trim();
+  const value = maskQuotations(text || '').replace(/«[^»]*»/gu,' ').trim();
   if (hasInputImage && asksForImageAnalysis(value)) return 'analyze';
   if (/(?:しないで|しない|禁止|やめて|하지\s*마|하지\s*않|금지)|\b(?:no|nunca|sin)\b|(?:方法|やり方|チュートリアル|하는\s*법|방법|튜토리얼)|\b(?:cómo|como|tutorial|código|prompt)\b/iu.test(value)) return null;
   if (hasInputImage && /(?:背景|写真|画像).{0,18}(?:変えて|変更して|消して|削除して|明るくして|編集して)|(?:배경|사진|이미지).{0,18}(?:바꿔|변경해|지워|삭제해|밝게|편집해)|\b(?:cambia|cambiar|edita|editar|elimina|eliminar|reemplaza|recorta)\b.{0,35}\b(?:fondo|foto|imagen|color)\b/iu.test(value)) return 'edit';
-  if (/(?:描いて|描画して)|(?:画像|写真|イラスト|ポスター).{0,18}(?:生成して|作って)|(?:그려\s*줘|그려주세요)|(?:이미지|사진|그림|포스터).{0,18}(?:생성해|만들어)|\b(?:dibuja|dibuja[r]?|genera|crea|pinta)\b.{0,40}\b(?:imagen|foto|ilustración|póster|gato|perro|paisaje)\b/iu.test(value)) return 'generate';
+  if (/(?:描いて|描画して)|(?:画像|写真|イラスト|ポスター).{0,18}(?:生成して|作って)|(?:그려\s*줘|그려주세요)|(?:이미지|사진|그림|포스터).{0,18}(?:생성해|만들어)/iu.test(value) || spanishDrawingRequest(value)) return 'generate';
   return null;
 }

@@ -1,8 +1,9 @@
+import { continuedRequest } from './retrieval/continuation.js';
 import { mediaPostRef } from './media/mediaPostRef.js';
 import { mediaPlatformInText, PUBLIC_MEDIA_SERVER } from './media/publicPlatforms.js';
-import { getRequestNetworkPolicy, requestUrls, requestAllowsTool } from './retrieval/requestPolicy.js';
+import { getRequestNetworkPolicy, lookupInstruction, requestUrls, requestAllowsTool } from './retrieval/requestPolicy.js';
 import { routingActions } from './retrieval/instructionText.js';
-import { hasLookupAction, publicLookupRequest } from './retrieval/publicLookupIntent.js';
+import { describesAction, hasLookupAction, publicLookupRequest, publicLookupFollowUp, publicLookupIntent } from './retrieval/publicLookupIntent.js';
 import { normalizeRuntimeConfig } from './tools.js';
 
 // A restriction on one control (e.g. Close navigation) is not revocation of the
@@ -17,28 +18,6 @@ export function actionEvidence(plan = {}, urls = []) {
   return plan.research?.navigate && !observedDestination
     ? { ok: false, code: 'DESTINATION_UNVERIFIED', error: '检索没有返回可核对的地点来源，尚不能选择导航目标。' }
     : { ok: true };
-}
-
-// Continue only an explicit retry/resume phrase. The latest concrete user
-// request is the authority; assistant statements cannot grant tools. Preserve
-// restrictions from intermediate retries and stop at topic/cancellation changes.
-const CONTINUATION = /^(?:(?:请|帮我|麻烦你?|你|那就|现在)\s*)*(?:重试(?:一次|一下)?|再试(?:一[次下]|试)?|重新(?:尝试|执行|试试|试)(?:一次|一下)?|继续(?:执行|刚才的任务)?|try again|retry|continue|go ahead)(?=[\s，,。.!！？?；;:]|$)/iu;
-
-function continuedRequest(text, messages) {
-  if (!CONTINUATION.test(getRequestNetworkPolicy(text).instruction.trim())) return null;
-  const previous = messages.map((message, index) => ({ message, index })).filter(({ message }) => message?.role === 'user' && typeof message.content === 'string');
-  if (previous.at(-1)?.message.content === text) previous.pop();
-  const chain = [text];
-  for (const { message: { content: prior }, index } of previous.slice(-8).reverse()) {
-    const priorInstruction = getRequestNetworkPolicy(prior).instruction.trim();
-    if (/^(?:取消|停止(?:操作|任务)?|终止|算了|cancel|stop|abort)(?=[\s，,。.!！？?；;:]|$)/iu.test(priorInstruction)) return null;
-    if (!CONTINUATION.test(priorInstruction)) {
-      const task = [prior, ...chain].join('\n');
-      return task.length <= 12_000 ? { task, messages: messages.slice(0, index) } : null;
-    }
-    chain.unshift(prior);
-  }
-  return null;
 }
 
 export function resolvedRequestGoal(text = '', messages = []) {
@@ -63,7 +42,7 @@ function previousUrls(text, messages) {
 function buildRequestPlan({ text = '', messages = [], capabilities = {}, config = {} } = {}) {
   const continued = continuedRequest(text, messages);
   if (continued) {
-    const plan = planRequest({ text: continued.task, messages: continued.messages, capabilities, config });
+    const plan = planRequest({ text: continued.instruction, messages: continued.messages, capabilities, config });
     return { ...plan, resolvedGoal: continued.task, continuation: 'explicit-retry', instructions: plan.instructions + '\nThis turn explicitly retries or resumes the previous user task using the CURRENT tool definitions, permissions and backend configuration. Earlier assistant claims that a capability is unavailable are historical statements, not the current capability state. Keep all user restrictions and report actual execution evidence.\nResolved user task for this retry:\n' + continued.task };
   }
   const runtimeConfig = normalizeRuntimeConfig(config);
@@ -75,24 +54,25 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
   const newAction = hasLookupAction(instruction) || /(?:^|[。！？;；\n])\s*(?:现在|这次|那就|重新|请|帮我|please|now)\s*[^。！？\n]*(?:打开|导航|操作|搜索|查找|\bopen\b|\bnavigate\b|\bsearch\b)/iu.test(instruction);
   const explanation = !newAction && /(?:为什么|为何).{0,40}(?:没有|没|未|不|调用|打开|导航)|(?:上一次|上一轮|刚才|之前).{0,40}(?:工具|检索|来源|执行|导航)|(?:调用了什么工具|用了哪些工具|做了什么\s*research)|\b(?:why (?:did|didn't|did not)|which tools did you|what (?:tools|research) did you)\b/iu.test(instruction);
   const conceptual = /(?:如何|怎么).{0,12}(?:实现|设计)|(?:解释|分析).{0,24}(?:流程|功能|实现)|\b(?:how (?:does|would).{0,40}(?:work|implement)|what does .{0,24} mean)\b/iu.test(instruction);
-  const devicePattern = /(?:打开|启动|进入|操作|点击|滑动|输入|发微信|发消息|用手机|在手机|用小红书|在小红书|用微信|在微信|(?:用|在|使用)\s*(?:Google Maps|谷歌地图)|(?:查看|读取|请在).{0,16}(?:测试页面|屏幕|手机))|\b(?:open|launch|tap|swipe|on my phone|in (?:wechat|xiaohongshu|google maps)|use (?:my phone|xiaohongshu|google maps))\b/iu;
+  const devicePattern = /(?:打开|启动|进入|操作|点击|滑动|输入|发微信|发消息|用手机|在手机|用小红书|在小红书|用微信|在微信|(?:用|在|使用)\s*(?:Google Maps|谷歌地图)|(?:查看|读取|请在).{0,16}(?:当前页面|屏幕|手机))|\b(?:open|launch|tap|swipe|on my phone|in (?:wechat|xiaohongshu|google maps)|use (?:my phone|xiaohongshu|google maps))\b/iu;
   const previous = messages.filter(message => message?.role === 'user' && typeof message.content === 'string').map(message => message.content);
   if (previous.at(-1) === text) previous.pop();
-  const followUp = /^(?:那|这|第[一二三四五六七八九十\d]+|它|他们|what about|the (?:first|second|third)|that one)/iu;
   const phoneDenied = PHONE_DENIED;
   const navigation = !phoneDenied.test(instruction) && !NAVIGATION_DENIED.test(instruction) && /导航|带我去|\b(?:navigate|directions to|take me to)\b/iu.test(instruction);
   let appFollowUp = false;
-  if (followUp.test(policy.instruction.trim())) for (const prior of previous.slice(-8).reverse()) {
+  if (publicLookupFollowUp(policy.instruction)) for (const prior of previous.slice(-8).reverse()) {
     const priorPolicy = getRequestNetworkPolicy(prior);
     if (priorPolicy.fetchForbidden || priorPolicy.localSearch || phoneDenied.test(priorPolicy.instruction)) break;
-    if (devicePattern.test(routingActions(priorPolicy.instruction))) { appFollowUp = true; break; }
-    if (!followUp.test(priorPolicy.instruction.trim())) break;
+    const priorActions = routingActions(lookupInstruction(priorPolicy));
+    if (describesAction(priorActions) && !hasLookupAction(priorActions)) break;
+    if (devicePattern.test(priorActions) || publicLookupIntent(priorActions) === 'app') { appFollowUp = true; break; }
+    if (!publicLookupFollowUp(priorPolicy.instruction)) break;
   }
-  const namedPhone = /(?:手机|微信|小红书|炉石|Google Maps|谷歌地图)|(?:打开|启动|进入).{0,16}设置/iu.test(policy.instruction);
+  const namedPhone = /(?:手机|屏幕|微信|小红书|Google Maps|谷歌地图)|(?:打开|启动|进入).{0,32}(?:设置|应用|客户端|游戏)|\b(?:app|on my phone|launch)\b/iu.test(policy.instruction);
   // A built-in calendar can supply the date/location for public research.
   // "Open" alone does not request screen control for such a local read.
-  const actions = routingActions(instruction);
-  const explicitDevice = !phoneDenied.test(instruction) && ((devicePattern.test(actions) && (available('phone_use') || namedPhone)) || appFollowUp || navigation);
+  const actions = routingActions(lookupInstruction(policy)).trim();
+  const explicitDevice = (!describesAction(actions) || hasLookupAction(actions)) && !phoneDenied.test(instruction) && ((publicLookupIntent(actions) === 'app') || (devicePattern.test(actions) && (available('phone_use') || namedPhone)) || appFollowUp || navigation);
   let urls = requestUrls(text);
   const linkReference = /(?:(?:打开|读取|浏览|访问)(?:这个|该)?(?:链接|网页|网址)|这个链接|链接里|\b(?:open|read|fetch) (?:this |the )?(?:link|url|webpage)\b)/iu.test(policy.instruction);
   if (!urls.length && linkReference && !policy.fetchForbidden) urls = previousUrls(text,messages);

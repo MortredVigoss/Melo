@@ -65,6 +65,14 @@ function localOnly(instruction) {
 }
 
 const guestPattern=/(?:不用|无需|不必|不需要|不要|不)\s*(?:扫码)?登录|免登录|without (?:logging|signing) in|no login/giu;
+// Routing can consider an independent public request without treating the
+// forbidden app operation itself as a request. Keep the policy text intact.
+export function lookupInstruction(policy) {
+  return policy.appSearchForbidden
+    ? policy.instruction.replace(explicitDenial, '禁止').replace(APP_SEARCH_DENIAL, ' ')
+    : policy.instruction;
+}
+
 export function getRequestNetworkPolicy(text = '') {
   const masked = maskQuotedText(text);
   const instruction = currentInstruction(masked);

@@ -46,7 +46,7 @@ export function evaluate(input) {
       case 'turnAccess': value = turnAccess(input); break;
       case 'requestPolicy': value = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages)); break;
       case 'requestToolAllowed': value = requestAllowsTool(input.tool, getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages))); break;
-      case 'lookupIntent': value = publicLookupRequest(resolvedRequestGoal(input.text, input.messages), input.messages); break;
+      case 'lookupIntent': value = publicLookupRequest(input.text, input.messages); break;
       case 'intent': value = intentOperation(input); break;
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
       case 'organizer': value = organizerCommand(input.command); break;

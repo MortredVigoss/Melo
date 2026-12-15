@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **Mellow架构审计新 · 12 月 15 日** bf54a0f3 后清理按样例分流和模型预设答案。集成 run-tDRsJJ 通过 5,860 项 JS，选组 run-CYF43g 通过 5,491 项。两轮 43 组 Swift、Android 和设置浏览器均通过。 [范围与验证](docs/mellow-generalization-20261215.md)。
+
 - **Mellow架构审计新 · 12 月 15 日** 3f066bac 后本地架构修复，集成 run-RjroqL 通过 5,831 项 JS、43 组 Swift、Android 和设置页浏览器。未推送或安装。 [架构与证据](docs/mellow-architecture-20261214.md)。
 
 - **Mellow架构审计新 · 12 月 14 日** 预审范围 `df60746e..511f774f`，D 高风险，本次未推送。修复 9 条报告所涉路径，集成 run-vZdKSv 通过 5778 项 JS、43 组 Swift、Android 和设置页浏览器验收。 [根因与验证](docs/mellow-review-511f774f-20261214.md)。
@@ -168,6 +170,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-15 — Mellow架构审计新 · 移除按样例分流和提示词预设答案
+
+搜索、应用续问与重试共用实际对话和本轮权限。工具说明从 schema 生成，旧 web_search 只接受显式天气地点，语言、记忆、语音和播放按输入与实际证据判断。基于 bf54a0f3 的本地修复，71 文件选组、集成与无签名模拟器包核验通过，H1–H20 对比无新增。未验证真实模型与实机，未运行 git pp、推送或安装。
 
 12 月 14 日 iPhone 72 输入框 · codex/melo-task-ui-1214 基于 e56d0aae。首页和会话输入区贴底，点按、下滑及按钮均可收键。模拟器 3+2 项通过。Mac 审批及两处 CI 修正已纳入。run-4SQooc、run-yrOo8H 各通过 5784 项 JS、43 组 Swift 和 Android，签名后待发布验收。[输入区回执](docs/iphone-composer-20261214.md) · [发布过程](docs/ui-task-view-20261214.md)。
 

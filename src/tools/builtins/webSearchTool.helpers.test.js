@@ -215,7 +215,7 @@ test('ttlForIntent returns the short TTL for time-sensitive queries', () => {
 // ─── expandQuerySynonyms ────────────────────────────────────────────────────
 
 test('expandQuerySynonyms rewrites known aliases', () => {
-  const variants = expandQuerySynonyms('latest node lts');
+  const variants = expandQuerySynonyms('latest node lts', [['node', 'nodejs']]);
   assert.ok(variants.length >= 2, 'at least primary + one variant');
   assert.ok(variants.includes('latest node lts'));
   assert.ok(variants.some(v => /nodejs/.test(v)), 'contains a nodejs variant');
@@ -227,7 +227,8 @@ test('expandQuerySynonyms returns only the primary when no alias applies', () =>
 });
 
 test('expandQuerySynonyms caps at four variants', () => {
-  const variants = expandQuerySynonyms('llm rag ai');
+  const variants = expandQuerySynonyms('llm rag ai', [['llm','a','b','c','d'], ['rag','e'], ['ai','f']]);
+  assert.equal(variants.length, 4);
   assert.ok(variants.length <= 4);
 });
 
@@ -588,4 +589,16 @@ test('formatWttrReport names the region and country and dates today and tomorrow
   assert.match(formatWttrReport('Singapore weather', singapore, 'Singapore'), /\*\*Location:\*\* Singapore\n/);
   assert.match(formatWttrReport('x', { ...data, nearest_area: [] }, '墨尔本'), /\*\*Location:\*\* 墨尔本\n/);
   assert.equal(formatWttrReport('x', { weather: [] }, 'x'), null, 'no current conditions, no report');
+});
+
+test('query expansion requires configured aliases and preserves all non-matched text', () => {
+  for (const q of ['latest node lts', 'ts', 'llm rag ai', '接口 文档']) {
+    assert.deepEqual(expandQuerySynonyms(q), [q]);
+  }
+  const aliases = [['tide', 'water level'], ['沙滩', '海岸']];
+  assert.deepEqual(expandQuerySynonyms('tide -site:abc.org #11 沙滩', aliases), [
+    'tide -site:abc.org #11 沙滩', 'water level -site:abc.org #11 沙滩', 'tide -site:abc.org #11 海岸',
+  ]);
+  assert.deepEqual(expandQuerySynonyms('tides "tide" site:tide.net', aliases), ['tides "tide" site:tide.net']);
+  assert.deepEqual(expandQuerySynonyms('hello', [null, [42], {}]), ['hello']);
 });

@@ -1646,8 +1646,9 @@ extension ChatStore {
         var result: [String: Any] = ["completed": false, "startedAt": ISO8601DateFormatter().string(from: Date())]
         if let data = try? JSONSerialization.data(withJSONObject: result) { try? data.write(to: url, options: .atomic) }
         do {
-            let reply = try await account.reply(messages: [ChatMessage(role: "user", content: "请实际联网搜索悉尼明天的天气，说明具体日期和气温，并附来源。")], model: UserDefaults.standard.string(forKey: "chatgptModel") ?? "", instructions: "")
-            result = ["completed": true, "searched": reply.searched, "sourceCount": reply.sources.count, "hasText": !reply.text.isEmpty, "testReply": reply.text]
+            let query = SearchVerification.query(arguments: ProcessInfo.processInfo.arguments)
+            let reply = try await account.reply(messages: [ChatMessage(role: "user", content: query)], model: UserDefaults.standard.string(forKey: "chatgptModel") ?? "", instructions: "")
+            result = SearchVerification.receipt(reply)
         } catch { result["error"] = error.localizedDescription }
 
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

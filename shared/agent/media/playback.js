@@ -3,9 +3,12 @@
 const compact = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
 export function mediaGoal(goal) {
   const raw = String(goal || '').trim();
-  const request = raw.match(/^(?:(?:请|帮我|请帮我|麻烦你?|能不能|可以|please|could you|can you)\s*)*(?:播放|播一下|放一下|play|resume)\s*(.+)$/iu);
+  const request = raw.match(/^(?:(?:请|帮我|请帮我|麻烦你?|能不能|可以|please|could you|can you)\s*)*(?:播放|播一下|放一下|play\b|resume\b)\s*(.+)$/iu);
   const forbidden = /不要播放|别播放|不(?:要|用)播放|do not play|don't play|\bwhy\b|为什么|怎么|如何|[?？]/iu.test(raw);
-  const simple = !!request && !forbidden && !/[；;\n]|然后|并且|另外|再帮|导航|天气|评分|推荐|比较|总结|分析|\b(?:then|and|weather|navigate|compare|summarize|recommend|research)\b/iu.test(raw);
+  // Clauses and coordination, not the subject of a title, identify a
+  // compound goal. The native receipt must still match the whole target.
+  const compound = /[，,；;\n]|[。.!！]\s*\S|然后|并且|同时|顺便|另外|接着|再帮|之后|并(?:给|为|查|告诉|打开)|\b(?:then|and|also|afterwards|while|before|after)\b/iu;
+  const simple = !!request && !forbidden && !compound.test(request[1]);
   const target = request ? request[1].replace(/^(?:一下|那个|这个|一首|一段|一个|the |some )+/iu, '').replace(/(?:吧|一下|please)[。.!！]*$/iu, '').trim() : '';
   return { requiresPlayback: simple, simple, target };
 }

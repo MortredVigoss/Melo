@@ -50,11 +50,24 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         assert(all.tools.allSatisfy { $0.responsesDefinition["type"] as? String == "function" })
         assert(DeviceToolLoop.instructions(none).isEmpty)
         assert(DeviceToolLoop.instructions(DeviceToolPolicy(enabled: [.calendar])).contains("日历"))
-        assert(!DeviceToolLoop.requiresWebSearch([ChatMessage(role: "user", content: "查一下我明天的日程")], policy: all))
-        assert(!DeviceToolLoop.requiresWebSearch([ChatMessage(role: "user", content: "search my contacts for Sam")], policy: all))
-        assert(DeviceToolLoop.requiresWebSearch([ChatMessage(role: "user", content: "查一下我明天的日程和悉尼天气")], policy: all))
-        assert(DeviceToolLoop.requiresWebSearch([ChatMessage(role: "user", content: "查一下附近餐厅")], policy: all))
-        assert(DeviceToolLoop.requiresWebSearch([ChatMessage(role: "user", content: "查一下我明天的日程")], policy: none))
+        // Availability of a private executor is independent of the public
+        // evidence decision. A missing grant must not force a web lookup.
+        let privateRequest = [ChatMessage(role: "user", content: "查一下我明天的日程")]
+        let mixedRequest = [ChatMessage(role: "user", content: "查一下我明天的日程和悉尼天气")]
+        assert(!ChatGPTRequest.requiresSearch(privateRequest))
+        assert(!ChatGPTRequest.requiresSearch([ChatMessage(role: "user", content: "search my contacts for Sam")]))
+        assert(ChatGPTRequest.requiresSearch(mixedRequest))
+        assert(ChatGPTRequest.requiresSearch([ChatMessage(role: "user", content: "查一下附近餐厅")]))
+        for devicePolicy in [all, none] {
+            assert(devicePolicy.tools.contains { $0.name == "calendar_list_events" } == devicePolicy.enabled.contains(.calendar))
+            let body = ChatGPTRequest.body(messages: privateRequest, model: "test", instructions: DeviceToolLoop.instructions(devicePolicy), webSearch: true)
+            assert(body["tool_choice"] as? String == "auto")
+            assert(!ChatGPTRequest.requiresSearch(privateRequest[0].content))
+            assert(ChatGPTRequest.requiresSearch(mixedRequest[0].content))
+        }
+        assert(!ChatGPTRequest.requiresSearch("不要联网，查一下我明天的日程和悉尼天气"))
+        assert(ChatGPTRequest.requiresSearch([mixedRequest[0], ChatMessage(role: "assistant", content: "还需要限定哪个区域？"), ChatMessage(role: "user", content: "海岸北区")]))
+        assert(!ChatGPTRequest.requiresSearch([mixedRequest[0], ChatMessage(role: "assistant", content: "还需要限定哪个区域？"), ChatMessage(role: "user", content: "不是")]))
 
         // Policy persists only device-local kinds and ignores unknown values.
         let defaults = UserDefaults(suiteName: "melo.device-tools.test.\(UUID().uuidString)")!

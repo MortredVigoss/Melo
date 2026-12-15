@@ -774,3 +774,27 @@ test('a full admitted batch retains every valid citation through review, receipt
     }
   }
 });
+
+test('extensionless file requirements use identifier structure across unrelated projects',()=>{
+  for(const path of ['DEPLOYMENT','RELEASE_NOTES','DEPS2030','Projectfile','mapIndex']){
+    const goal='Create '+path;
+    checkFileGoal(goal,[],false,true);
+    checkFileGoal(goal,fileProof('a',path),true);
+    checkFileGoal('创建 '+path+'，不要删除 '+path,
+      [...fileProof('a',path),...fileProof('forbidden',path,'file_delete')],false);
+    assert.notEqual(completionResult({goal,reply:'done'}).outcome,'completed',path);
+  }
+  for(const goal of ['Write a short description','Create a poster','Write JSON','Create a profile','How do I create DEPLOYMENT?']){
+    checkFileGoal(goal,[],true,true);
+  }
+});
+
+test('an actual unlabelled file in the host history disambiguates a protected bare name',()=>{
+  for(const path of ['readme','config','bundle','license']) {
+    const write=fileProof('a','result.md');
+    const remove=fileProof('forbidden',path,'file_delete');
+    checkFileGoal('创建 result.md，不要删除 '+path,[...write,...remove],false);
+    checkFileGoal('Create result.md but do not delete "'+path+'"',[...write,...remove],false);
+    checkFileGoal('创建 result.md，不要删除 '+path,[...write,...fileProof('forbidden','other/'+path,'file_delete')],true);
+  }
+});

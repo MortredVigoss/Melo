@@ -44,7 +44,7 @@ import { tryApiDirect } from '../../services/search/apiDirect.js';
 // trail records what each phase did.  Phase vocabulary:
 //
 //   • validate           — query empty / wrong type
-//   • weather-fast-path  — wttr.in shortcut (only when query matches WEATHER_KEYWORDS)
+//   • weather-fast-path  — wttr.in shortcut for an explicit weatherLocation
 //   • cache              — fresh hit / stale (SWR) hit / miss
 //   • serp               — Playwright + DDG/Jina race result
 //   • synonym-retry      — additional SERP attempts when first is thin
@@ -155,61 +155,17 @@ const JINA_READER_BASE = 'https://r.jina.ai/';
 
 const CONTENT_FETCH_COUNT = 4;
 
-// P1-2 — synonym / alias expansion.  Every entry is a cluster of equivalents.
-// tokenizeQuery splits CJK into single graphemes and English into word tokens,
-// so keys here are kept in the same shape.  Retry is only triggered when the
-// primary SERP yields < SYNONYM_RETRY_THRESHOLD results to keep the happy
-// path a single round-trip.
 const SYNONYM_RETRY_THRESHOLD = 3;
-const SYNONYM_CLUSTERS = [
-  ['node', 'node.js', 'nodejs'],
-  ['k8s', 'kubernetes'],
-  ['ts', 'typescript'],
-  ['llm', 'large language model', 'foundation model', '大模型'],
-  ['lts', 'long term support', '长期支持'],
-  ['ai', '人工智能', 'artificial intelligence'],
-  ['rag', 'retrieval augmented generation', '检索增强生成'],
-  ['ml', 'machine learning', '机器学习'],
-  ['api', '接口'],
-  ['doc', 'docs', 'documentation', '文档'],
-];
 
-// Pre-compute a token → cluster index so expansion is O(tokens).
-const _SYNONYM_INDEX = (() => {
-  const map = new Map();
-  SYNONYM_CLUSTERS.forEach((cluster, idx) => {
-    for (const term of cluster) {
-      map.set(String(term).toLowerCase(), idx);
-    }
-  });
-  return map;
-})();
-
-// P0-3 — intent signals.  Keep the keyword sets small and obviously
-// time-sensitive; a false negative here just costs us 2h of cache, a false
-// positive burns extra Jina calls.  CJK and English co-exist on purpose.
-const TIME_SENSITIVE_KEYWORDS = [
-  // Chinese: "now / current / today / latest / just now / breaking"
-  '现在', '目前', '今天', '今日', '今晚', '最新', '最近', '刚刚', '实时', '当前', '本周', '本月', '近期',
-  // English
-  'now', 'current', 'currently', 'today', 'tonight', 'latest', 'live', 'breaking', 'just now',
-  'this week', 'this month', 'real-time', 'realtime', 'recent', 'recently',
-];
-const TIME_SENSITIVE_RE = new RegExp(
-  '(?:' +
-    TIME_SENSITIVE_KEYWORDS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') +
-  ')',
-  'i',
-);
-
-// Heuristic intent buckets — used only for metadata and debug logging today,
-// but stored on the cache row so future TTL rules can branch per-kind.
+// Metadata affects cache freshness and ranking only. It must not select an
+// external service. English matches require whole words, including in mixed text.
+const TIME_SENSITIVE_RE = /现在|目前|今天|今日|今晚|最新|最近|刚刚|实时|当前|本周|本月|近期|\b(?:now|current(?:ly)?|today|tonight|latest|live|breaking|this (?:week|month)|real-?time|recent(?:ly)?)\b/iu;
 const INTENT_PATTERNS = [
-  { kind: 'weather',  re: /(?:天气|气温|温度|weather|forecast|下雨|下雪|rain|snow|humid)/i },
-  { kind: 'price',    re: /(?:价格|报价|多少钱|股价|price|stock|quote|exchange rate|汇率)/i },
-  { kind: 'news',     re: /(?:新闻|快讯|头条|突发|news|breaking|announce)/i },
-  { kind: 'schedule', re: /(?:日程|赛程|比赛时间|schedule|when is|几点开始)/i },
-  { kind: 'docs',     re: /(?:文档|api|reference|docs?\b|manual|guide)/i },
+  { kind: 'weather',  re: /天气|气温|温度|下雨|下雪|\b(?:weather|forecast|rain|snow|humid(?:ity)?)\b/iu },
+  { kind: 'price',    re: /价格|报价|多少钱|股价|汇率|\b(?:prices?|stocks?|quotes?|exchange rates?)\b/iu },
+  { kind: 'news',     re: /新闻|快讯|头条|突发|\b(?:news|breaking|announce(?:d|ments?)?)\b/iu },
+  { kind: 'schedule', re: /日程|赛程|比赛时间|几点开始|\b(?:schedule|when is)\b/iu },
+  { kind: 'docs',     re: /文档|\b(?:api|reference|docs?|manual|guide)\b/iu },
 ];
 
 function classifyQueryIntent(rawQuery) {
@@ -1046,29 +1002,26 @@ function round3(n) {
  * few results.  The original query is always first.  Empty clusters and
  * tokens that have no alias just pass through.
  */
-function expandQuerySynonyms(query) {
-  const out = [String(query || '').trim()];
-  const { tokens } = tokenizeQuery(query);
-  if (!tokens.length) return out;
-  const hitClusters = new Set();
-  for (const t of tokens) {
-    const idx = _SYNONYM_INDEX.get(String(t).toLowerCase());
-    if (idx != null) hitClusters.add(idx);
-  }
-  if (!hitClusters.size) return out;
-  for (const idx of hitClusters) {
-    const cluster = SYNONYM_CLUSTERS[idx];
-    for (const alt of cluster) {
-      // Rebuild a candidate by swapping every hit token with `alt`.
-      const rebuilt = tokens
-        .map(t => (_SYNONYM_INDEX.get(String(t).toLowerCase()) === idx ? alt : t))
-        .join(' ');
-      if (rebuilt && !out.includes(rebuilt)) out.push(rebuilt);
-      if (out.length >= 4) break;
+function expandQuerySynonyms(query, clusters = []) {
+  const original = String(query || '').trim();
+  const variants = new Set([original]);
+  if (!Array.isArray(clusters) || !clusters.length) return [...variants];
+  // Only substitute whole, unquoted terms. Rebuilding the query from search
+  // tokens loses punctuation, script boundaries, operators and exclusions.
+  const terms = [...original.matchAll(/"[^"]*"|“[^”]*”|\S+/gu)]
+    .filter(([term]) => /^[\p{L}\p{N}][\p{L}\p{N}._+-]*$/u.test(term));
+  for (const match of terms) {
+    const key = match[0].toLowerCase();
+    for (const cluster of clusters) {
+      if (!Array.isArray(cluster) || !cluster.some(v => typeof v === 'string' && v.trim().toLowerCase() === key)) continue;
+      for (const alt of cluster) {
+        if (typeof alt !== 'string' || !alt.trim() || alt.trim().toLowerCase() === key) continue;
+        variants.add(original.slice(0, match.index) + alt.trim() + original.slice(match.index + match[0].length));
+        if (variants.size >= 4) return [...variants];
+      }
     }
-    if (out.length >= 4) break;
   }
-  return out;
+  return [...variants];
 }
 
 function extractDomain(url) {
@@ -1612,18 +1565,12 @@ function formatResults(results, query, provider, contentMap, { queryTokens = nul
 
 // ─── Weather fast-path (wttr.in) ─────────────────────────────────────────────
 
-const WEATHER_KEYWORDS = /(?:天气|气温|温度|weather|forecast|几度|多少度|下雨|下雪|rain|snow|humid)/i;
-const WEATHER_NOISE = /(?:今天|明天|后天|这周|本周|今日|明日|现在|当前|查一下|帮我查|搜一下|查查|告诉我|请问|today'?s?|tomorrow'?s?|current(?:ly)?|now|this week|what'?s?\s*the|how'?s?\s*the|check|search|tell me|please)/gi;
-const WEATHER_STRIP = /(?:天气|气温|温度|weather|forecast|几度|多少度|下雨吗|下雪吗|会下雨|rain|snow|humid(?:ity)?|预报|怎么样|如何|咋样)/gi;
-
-function extractWeatherLocation(query) {
-  const stripped = query.trim()
-    .replace(WEATHER_NOISE, '')
-    .replace(WEATHER_STRIP, '')
-    .replace(/[?？。，,!！、的\s]+/g, ' ')
-    .trim();
-  if (stripped && stripped.length >= 1 && stripped.length < 50) return stripped;
-  return null;
+// Never derive a place by stripping words from a free-form query. Only a
+// structured place supplied for this provider may become its URL path.
+function weatherPlace(value) {
+  const place = typeof value === 'string' ? value.trim() : '';
+  return place.length <= 120 && /[\p{L}\p{N}]/u.test(place) &&
+    /^[\p{L}\p{M}\p{N} .,'’()+-]+$/u.test(place) ? place : '';
 }
 
 // Pure: the wttr.in report the model reads (exported for tests). Null when
@@ -1633,8 +1580,7 @@ export function formatWttrReport(query, data, location) {
   const today = data?.weather?.[0];
   if (!cur) return null;
 
-  // Region and country too: "Melbourne" alone let the model doubt which city
-  // it was (Australia or Florida) and refuse the forecast (2026-10-22).
+  // Keep administrative region and country for disambiguation.
   const area = data?.nearest_area?.[0];
   const place = [area?.areaName?.[0]?.value || location, area?.region?.[0]?.value, area?.country?.[0]?.value]
     .filter((part, index, parts) => part && parts.indexOf(part) === index)
@@ -1666,20 +1612,21 @@ export function formatWttrReport(query, data, location) {
     }
   }
 
-  const tomorrow = data?.weather?.[1];
-  if (tomorrow) {
+  const forecast = Array.isArray(data.weather) ? data.weather : [];
+  for (const [index, day] of forecast.entries()) {
+    if (!index || !day) continue;
+    const hours = Array.isArray(day.hourly) ? day.hourly : [];
+    const rain = Math.max(0, ...hours.map(hour => Number(hour.chanceofrain) || 0));
+    const summary = hours.find(hour => Number(hour.time) === 1200) ?? hours[Math.floor(hours.length / 2)];
+    const label = index === 1 ? 'Tomorrow' : 'Day ' + (index + 1);
     lines.push('');
-    const rain = Math.max(0, ...(tomorrow.hourly || []).map(hour => Number(hour.chanceofrain) || 0));
-    lines.push(`**Tomorrow${tomorrow.date ? ` (${tomorrow.date})` : ''}:** ${tomorrow.mintempC}°C ~ ${tomorrow.maxtempC}°C, ${tomorrow.hourly?.[4]?.weatherDesc?.[0]?.value || ''}, rain up to ${rain}%`);
+    lines.push(`**${label}${day.date ? ` (${day.date})` : ''}:** ${day.mintempC}°C ~ ${day.maxtempC}°C, ${summary?.weatherDesc?.[0]?.value || ''}, rain up to ${rain}%`);
   }
 
   return lines.join('\n');
 }
 
-async function fetchWeatherFastPath(query, signal) {
-  const location = extractWeatherLocation(query);
-  if (!location) return null;
-
+async function fetchWeatherFastPath(query, location, signal) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 6000);
   const combined = signal ? AbortSignal.any([signal, ac.signal]) : ac.signal;
@@ -1857,9 +1804,7 @@ export const webSearchTool = {
   description:
     'Search the web for current information. Returns titles, URLs, snippets, and actual page content ' +
     'from the top results. Use this when you need up-to-date information, current events, facts, ' +
-    'technical documentation, or anything not in your training data. A weather question (a place with ' +
-    'weather, forecast or temperature) returns the current conditions and the forecast for today and ' +
-    'tomorrow directly, in one call.',
+    'technical documentation, or information requiring external verification. Preserve the requested time range and constraints.',
   category: 'web',
   // The HTTP/Jina legs are concurrent-safe, but the Playwright SERP/session is
   // intentionally single-browser. Letting the tool runner overlap web_search
@@ -1873,13 +1818,17 @@ export const webSearchTool = {
   capability: 'network',
   needsWorkspace: false,
   uiModule: 'search',
-  inputKeys: ['query', 'num_results'],
+  inputKeys: ['query', 'num_results', 'weatherLocation'],
   parametersSchema: {
     type: 'object',
     properties: {
       query: {
         type: 'string',
         description: 'The search query. Be specific and include relevant keywords.',
+      },
+      weatherLocation: {
+        type: 'string',
+        description: 'Optional place for a current or near-term weather report via wttr.in. Use only for an explicitly identified location. Omit for other searches, unknown locations, historical data or longer forecasts. Preserve the full query.',
       },
       num_results: {
         type: 'number',
@@ -1903,16 +1852,13 @@ export const webSearchTool = {
     },
     required: ['query'],
   },
-  examples: [
-    { query: 'latest Node.js LTS version 2026' },
-    { query: 'React 19 new features', num_results: 3 },
-    { query: 'best pinterest boards for UI inspiration', allowBlockedDomains: true },
-  ],
+  // Documentation only. Tool prompts are built from the schema.
+  examples: [{ query: '<request scoped to an explicitly requested domain>', allowBlockedDomains: true }],
 
   // G-2b Phase 2: same trail-log wrap as fetchUrlTool — see
   // docs/search-task-rfc.md §7 for the rationale.
   run: wrapWithTrailLog('web-search', async function run(
-    { query, num_results = 5, noCache = false, allowBlockedDomains = false },
+    { query, weatherLocation, num_results = 5, noCache = false, allowBlockedDomains = false },
     { signal, config,
       // G-1c follow-up #4 (Codex C round-4 闭环 2026-05-10): test seams.
       // Production callers leave these empty; tests inject to construct
@@ -1951,7 +1897,8 @@ export const webSearchTool = {
 
     // P0-3 — classify once and thread everywhere.  Weather/price/news are
     // time-sensitive, which changes both TTL and ranking.
-    const intent = classifyQueryIntent(q);
+    const location = weatherPlace(weatherLocation);
+    const intent = location ? { kind: 'weather', timeSensitive: true } : classifyQueryIntent(q);
 
     // Shared query-token list (CJK-aware) — used by selectContentUrls AND
     // the biased-snippet formatter, so compute once.
@@ -1972,14 +1919,13 @@ export const webSearchTool = {
     let tAfterSerp = 0;
     let tAfterContent = 0;
 
-    // Fast-path: weather queries via wttr.in (~1s)
-    if (WEATHER_KEYWORDS.test(q)) {
+    if (location) {
       const tWeather = Date.now();
       // 3-layer abort: pre-await
       if (signal?.aborted) return bailAbortedWebSearch(trail, 'weather-fast-path', q, { intent, spanId });
       let weatherResult;
       try {
-        weatherResult = await fetchWeatherFastPath(q, signal);
+        weatherResult = await fetchWeatherFastPath(q, location, signal);
       } catch (err) {
         if (signal?.aborted || err?.name === 'AbortError') {
           return bailAbortedWebSearch(trail, 'weather-fast-path', q, { intent, spanId });
@@ -2368,7 +2314,7 @@ export const webSearchTool = {
     let synonymRetry = null;
     const tSynonym = Date.now();
     if (results.length < SYNONYM_RETRY_THRESHOLD) {
-      const variants = expandQuerySynonyms(q).slice(1); // index 0 is the raw query we already tried
+      const variants = expandQuerySynonyms(q, config?.webSearchSynonyms).slice(1); // index 0 is the raw query we already tried
       let synonymTried = 0;
       for (const variant of variants) {
         // 3-layer abort: pre-await
