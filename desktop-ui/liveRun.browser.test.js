@@ -18,6 +18,7 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
  const requests=[];
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  let releaseReply,releaseTool,heldReply=false;
+ const toolStarted=Promise.withResolvers();
  const replyGate=new Promise(resolve=>{releaseReply=resolve;}),toolGate=new Promise(resolve=>{releaseTool=resolve;});
  // Hold the actual model response until the browser submits its supplement.
  // A slow CI browser must not race against a fixed streaming duration.
@@ -33,11 +34,12 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
   const pieces=['床前','明月','光，','疑是','地上','霜。'];
   if(raw.includes("You are Melo's task completion checker")){
    assert.equal(body.tools,undefined,'delivery checks cannot execute tools');
-   const report=JSON.stringify({decision:'partial',reasonType:'unavailable',reason:'This fixture does not verify a complete historical poem.',nextStep:'',requirements:[{text:'找出以前的五言诗',status:'unavailable',evidenceIds:[]}]});
+   const report=JSON.stringify({decision:'partial',reasonType:'unavailable',reason:'This fixture does not verify a complete historical poem.',nextStep:'',requirements:[{text:'找出以前的五言诗',kind:'external_fact',status:'unavailable',evidenceIds:[]}]});
    res.end(`data: ${JSON.stringify({type:'response.completed',response:{id:'fixture-check',model:'fixture-model',status:'completed',output:[{type:'message',role:'assistant',id:'check',status:'completed',content:[{type:'output_text',text:report,annotations:[]}]}]}})}\n\n`);
   } else if(req.url.endsWith('/responses')&&raw.includes('查一下以前的诗')&&raw.includes('search_history')&&!(body.input||[]).some(item=>item.type==='function_call_output')){
    // Hold a proposed call while the browser submits a supplement. The host must
    // reject this superseded proposal before the actual history tool executes.
+   toolStarted.resolve();
    await toolGate;
    res.end(`data: ${JSON.stringify({type:'response.completed',response:{id:'fixture-tool',model:'fixture-model',status:'completed',output:[{type:'function_call',id:'item-poems',call_id:'call_poems',name:'search_history',arguments:JSON.stringify(historyArguments('诗')),status:'completed'}]}})}\n\n`);
   } else if(req.url.endsWith('/responses')&&raw.includes('查一下以前的诗')&&outputs.some(item=>item.call_id==='call_poems'&&item.output.includes('REQUEST_CHANGED'))&&!outputs.some(item=>item.call_id==='call_poems_replanned')){
@@ -72,6 +74,19 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
  await page.locator('[data-action=stop-send]').waitFor();
  assert.equal(await page.locator('[data-action=stop-send]').evaluate(el=>!!el.closest('[inert]')),false,'click-to-send keeps stop interactive');
  await page.locator('.run-steps .run-step').first().waitFor({timeout:10000});
+ const record=page.locator('.live-record');
+ assert.equal(await record.getAttribute('open'),null);
+ await record.locator(':scope > summary').first().click();
+ await record.locator('.activity-steps .run-step').first().waitFor();
+ assert.ok(await record.locator('.activity-body').isVisible());
+ const layout=await record.evaluate(el=>{
+  const outer=getComputedStyle(el),body=getComputedStyle(el.querySelector('.activity-body'));
+  return [outer.backgroundColor,outer.backgroundImage,outer.boxShadow,outer.borderTopWidth,
+    body.borderInlineStartWidth,parseFloat(body.paddingInlineStart)];
+ });
+ assert.deepEqual(layout.slice(0,5),['rgba(0, 0, 0, 0)','none','none','0px','1px']);
+ assert.ok(layout[5]>=10,'expanded steps are indented beside a single vertical guide');
+ await record.locator(':scope > summary').first().click();
  assert.ok(await page.locator('.run-steps').isVisible()&&await page.locator('.run-steps').evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;}),'steps are in view');
  assert.equal(await page.locator('[data-action=toggle-agent-selector]').isDisabled(),false,'Agent selector stays usable');
  assert.equal(await page.locator('[data-action=toggle-voice-input]').isDisabled(),false,'voice input stays usable');
@@ -98,6 +113,9 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
  // new proposal must run before the model receives a real history result.
  await composer.fill('查一下以前的诗');await composer.press('Enter');
  await page.locator('[data-action=stop-send]').waitFor();
+ // The stop button is optimistic. This scenario specifically amends an
+ // in-flight proposal, not the separately tested pre-dispatch queue.
+ await toolStarted.promise;
  await composer.fill('只要五言');await composer.press('Enter');
  await page.locator('.run-steps-note').filter({hasText:'只要五言'}).waitFor({timeout:5000});
  releaseTool();

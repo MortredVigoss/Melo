@@ -70,6 +70,49 @@ test('legacy caches and hit tables migrate without losing valid rows and remain 
   assert.equal(db.prepare('SELECT count(*) AS count FROM memory_hits').get().count, 0);
 });
 
+test('two store handles opening a legacy hit table preserve the migration completed by the other handle', t => {
+  const open = fixture(t);
+  const first = open('contended.sqlite');
+  const other = open('contended.sqlite');
+  applyMemoryStoreSchema(first, false);
+  insertMemory(first);
+  first.exec(`DROP INDEX idx_memory_hits_request;
+    ALTER TABLE memory_hits DROP COLUMN request_id;
+    INSERT INTO memory_hits(memory_id, hit_at, query_hash) VALUES ('original', '2026-01-01', 'legacy');`);
+
+  // Pause just after the first handle reads the old schema. Both handles execute the real migration.
+  const prepare = first.prepare.bind(first);
+  let interleaved = false;
+  t.mock.method(first, 'prepare', sql => {
+    const statement = prepare(sql);
+    if (interleaved || sql !== 'PRAGMA table_info(memory_hits)') return statement;
+    return { all() {
+      const observed = statement.all();
+      interleaved = true;
+      applyMemoryStoreSchema(other, false);
+      other.exec("INSERT INTO memory_hits(memory_id, hit_at, request_id) VALUES ('original', '2026-02-01', 'another-request')");
+      return observed;
+    } };
+  });
+  applyMemoryStoreSchema(first, false);
+  assert.equal(interleaved, true);
+  assert.deepEqual(first.prepare('SELECT request_id FROM memory_hits ORDER BY hit_at').all().map(r => r.request_id), [null, 'another-request']);
+  assert.throws(() => first.exec("INSERT INTO memory_hits(memory_id, hit_at, request_id) VALUES ('original', '2026-03-01', 'another-request')"), /UNIQUE/);
+});
+
+test('adding the cascade constraint keeps request IDs already recorded in the old hit table', t => {
+  const db = fixture(t)('legacy-requests.sqlite');
+  applyMemoryStoreSchema(db, false);
+  insertMemory(db);
+  db.exec(`DROP TABLE memory_hits;
+    CREATE TABLE memory_hits (memory_id TEXT, hit_at TEXT, query_hash TEXT, rank INTEGER, outcome TEXT, request_id TEXT);
+    INSERT INTO memory_hits VALUES ('original', '2026-01-01', 'query', 1, 'used', 'prior-request');`);
+  applyMemoryStoreSchema(db, false);
+  assert.equal(db.prepare('SELECT request_id FROM memory_hits').get().request_id, 'prior-request');
+  db.exec("DELETE FROM memories WHERE id = 'original'");
+  assert.equal(db.prepare('SELECT count(*) AS count FROM memory_hits').get().count, 0);
+});
+
 test('unavailable vector module and incompatible old index remain recoverable without deleting data', t => {
   const open = fixture(t);
   const missing = open('missing-vec.sqlite');

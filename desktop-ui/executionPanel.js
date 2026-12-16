@@ -3,7 +3,7 @@ import { escapeHtml } from './i18n.js';
 import { t, ui, currentLanguage, runtimeCompletionText } from './i18n.js';
 // Names of stages and calls, reason codes and refused calls in the interface language (agent audit 2026-11-10).
 import { stageName as runtimeStageName, stageOutput as runtimeStageOutput, callStatus } from './executionText.js';
-import { renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
+import { appliedEdits, renderCodeChange, renderChangeList, renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
 import { EXECUTION_MODULES, sessionEvents, moduleActivity, projectPhoneToolStages, sceneFinished, finishExecutionScene, visibleSceneSources, sourceReadingLabel, sceneSourceUrl } from '/shared/executionScene.js';
 import { sceneMembers, operationVerb } from '/shared/executionBoard.js';
 import { sceneNeedsUser } from '/shared/warRoom.js';
@@ -37,7 +37,7 @@ function watchPrompts() {
 export const renderExecutionPanel = () => ui`<section id="execution-panel" class="execution-panel is-collapsed" data-neural-key="execution-panel" data-execution-owned="true" aria-label="三维任务空间" hidden></section>`;
 export function renderSceneReplay(message) {
   const id = message.role === 'assistant' && message.metadata?.runId;
-  return id ? ui`<button type="button" class="message-scene-replay" data-execution-action="replay" data-run="${escapeHtml(id)}">◌ 回看任务空间</button><div data-execution-timing-run="${escapeHtml(id)}">${renderExecutionTiming(scenes.get(id))}</div>` : '';
+  return id ? ui`<div class="change-list" data-execution-owned="true" data-changes-run="${escapeHtml(id)}"></div><button type="button" class="message-scene-replay" data-execution-action="replay" data-run="${escapeHtml(id)}">◌ 回看任务空间</button><div data-execution-timing-run="${escapeHtml(id)}">${renderExecutionTiming(scenes.get(id))}</div>` : '';
 }
 const selectedScene = () => {
   const scene = scenes.get(currentRun); if (!scene) return null;
@@ -108,7 +108,11 @@ function ensureWarRoom() {
   warRoom = createWarRoom({
     onClose: () => { setOpen(false); },
     onRegionChange: id => { focus = id; rememberView(); },
-    recordDetail: id => { const scene = selectedScene(), op = [...(scene?.operations || []), ...(scene?.pipeline || [])].find(item => item.id === id); return op ? renderExecutionDetail(op, callStatus(op, statusNames[op.status])) : ''; },
+    recordDetail: id => {
+      const scene = selectedScene();
+      const op = [...(scene?.operations || []), ...(scene?.pipeline || [])].find(item => item.id === id);
+      return op ? renderExecutionDetail(op, callStatus(op, statusNames[op.status]), scene.runId) : '';
+    },
     regionExtra,
     traceExtra: key => key === 'calls' ? renderSessionEvents(sessionEvents(selectedScene())) : key === 'tokens' ? renderExecutionSignal(selectedScene()) : '',
   });
@@ -189,6 +193,79 @@ function renderCandidates(scene) {
     ${artifact.kind === 'image' && sceneFinished(scene) ? ui`<div class="execution-candidate-controls"><select aria-label="替换图片位置" data-execution-slot>${Array.from({ length: Math.min(scene.requestedImages, images.length) }, (_, i) => ui`<option value="${i}" ${i === slot ? 'selected' : ''}>第 ${i + 1} 张</option>`).join('')}</select><button data-execution-action="select-image" data-artifact="${escapeHtml(artifact.id)}" ${selectionBusy ? 'disabled' : ''}>${selected.includes(artifact.id) ? t("已选中") : t("选为展示")}</button></div>` : ''}
   </article>`).join('')}</div></div>`;
 }
+// A saved answer can become visible before its run arrives. Only paint
+// receipts belonging to this chat and only compute the line diff on demand.
+function paintReceipts() {
+  for (const node of document.querySelectorAll('[data-changes-run]')) {
+    const scene = scenes.get(node.dataset.changesRun);
+    if (!scene || scene.chatId !== currentChat) { node.replaceChildren(); continue; }
+    const html = renderChangeList(scene);
+    if (node._recordsHtml !== html || (html && !node.childElementCount)) {
+      node.innerHTML = html;
+      node._recordsHtml = html;
+    }
+  }
+}
+document.addEventListener('toggle', event => {
+  const record = event.target;
+  if (!record.matches?.('.live-record,.change-record,.file-record')) return;
+  if (!record.open) {
+    // Reopening the first level must not reveal code from an earlier visit.
+    for (const file of record.querySelectorAll('.file-record[open]')) file.open = false;
+    const host = record.querySelector(':scope > .change-host');
+    if (host?.hasAttribute('popover')) host.hidePopover?.();
+    host?.replaceChildren();
+    return;
+  }
+  // On explicit expansion only. Keep the top of tall panels reachable in
+  // short windows, without following later tool updates away from the reader.
+  const viewport = record.closest('.thread-scroll-region,.code-reading');
+  if (viewport) requestAnimationFrame(() => {
+    if (!record.open || !record.isConnected) return;
+    const box = record.getBoundingClientRect();
+    record.scrollIntoView({block: box.height > viewport.clientHeight ? 'start' : 'nearest', inline:'nearest'});
+  });
+  if (!record.matches('.file-record')) return;
+  displayChange(record, 0);
+}, true);
+function displayChange(record, page) {
+  const scene = scenes.get(record.dataset.changeRun);
+  if (!scene || scene.chatId !== currentChat || !record.open) return;
+  const op = appliedEdits(scene).find(row => row.id === record.dataset.changeId);
+  const target = record.querySelector(':scope > .change-host');
+  if (op && target) {
+    const inspect = record.closest('.reading-shell') && target.showPopover;
+    if (inspect && !target.matches(':popover-open')) {
+      for (const other of document.querySelectorAll('.change-host:popover-open')) {
+        other.hidePopover();
+        other.closest('.file-record').open = false;
+      }
+      target.setAttribute('popover', 'manual');
+      target.setAttribute('role', 'region');
+      target.setAttribute('aria-label', t('代码改动'));
+      target.showPopover();
+    }
+    const heading = inspect ? '<header><strong>'+escapeHtml(record.querySelector('summary').innerText)+'</strong><button type="button" data-dismiss-change aria-label="'+escapeHtml(t('关闭'))+'">×</button></header>' : '';
+    target.innerHTML = heading + renderCodeChange(op.change, page);
+    if (inspect && !page) target.querySelector('[data-dismiss-change]').focus({preventScroll:true});
+    return target;
+  }
+}
+document.addEventListener('click', event => {
+  const close = event.target.closest?.('[data-dismiss-change]');
+  if (close) {
+    const file = close.closest('.file-record');
+    file.open = false;
+    file.querySelector('summary').focus({preventScroll:true});
+    return;
+  }
+  const button = event.target.closest?.('[data-change-page]');
+  const record = button?.closest('.file-record');
+  if (!record) return;
+  const target = displayChange(record, button.dataset.changePage);
+  target?.querySelector('.change-scroll')?.focus({preventScroll:true});
+  target?.scrollIntoView({block:'nearest'});
+});
 function paintTiming(liveOnly = false) {
   if (document.hidden) return;
   const update = (node, scene) => {
@@ -208,13 +285,16 @@ function paint() {
   const history = [...scenes.values()].filter(s => s.chatId === currentChat).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (host?.isConnected) {
     host.hidden = !scene; host.classList.add('is-collapsed');
+    // In chat the composer already owns a keyboard-accessible toggle. Standalone
+    // panels (including embedded hosts) still need their own way into the room.
+    const hasComposerToggle = host.closest('.composer-shell')?.querySelector('.atomic-button[data-execution-action="toggle"]');
     const header = ui`<strong>任务空间</strong><span class="execution-status" role="status" aria-live="polite">${escapeHtml(headerStatus(scene))}</span>
     ${history.length > 1 ? ui`<select aria-label="选择历史任务" data-execution-history>${history.map(s => ui`<option value="${escapeHtml(s.runId)}" ${s.runId === currentRun ? 'selected' : ''}>${escapeHtml(s.query.slice(0, 24) || t("任务"))}</option>`).join('')}</select>` : ''}
     ${historyCursors.get(currentChat) ? ui`<button data-execution-action="older-scenes">更早的任务</button>` : ''}
     <button class="execution-voice" data-action="toggle-tts-autoplay" title="朗读设置">朗读设置</button>
-    <button data-execution-action="toggle" aria-expanded="${opened}">${opened ? t("回到对话") : t("进入任务空间")} ↗</button>`;
+    ${hasComposerToggle ? '' : ui`<button data-execution-action="toggle" aria-expanded="${opened}">${opened ? t("回到对话") : t("进入任务空间")} ↗</button>`}`;
     const element = host.querySelector('.execution-panel-header'); if (element && element.dataset.html !== header) { element.innerHTML = header; element.dataset.html = header; }
-    updateButtons(); paintTiming(); applyButtonStyles(host);
+    updateButtons(); paintTiming(); paintReceipts(); applyButtonStyles(host);
   }
   const linked = answersById.get(scene?.messageId);
   const answer = linked && (!linked.metadata?.runId || linked.metadata.runId === scene?.runId) ? linked : answersByRun.get(scene?.runId);
@@ -373,3 +453,9 @@ setInterval(() => {
 
 // Refresh only text/progress, preserving images, reading position and WebGL.
 setInterval(() => { if (!document.hidden && host?.isConnected) paintTiming(true); }, 1000);
+
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  const close = document.querySelector('.change-host[popover] [data-dismiss-change]');
+  if (close) { event.preventDefault(); close.click(); }
+});

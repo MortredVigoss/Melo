@@ -4,7 +4,7 @@ import { observeModelReplies } from './executionPipeline.js';
 import { createExecutionScene, applyExecutionEvent, moduleActivity, finishExecutionScene } from '../../shared/executionScene.js';
 import { observeTool } from '../../tools/executionObservation.js';
 import { readCodexSseResponse } from '../../providers/streams.js';
-import { renderExecutionDetail } from '../../../desktop-ui/executionDetails.js';
+import { renderCodeChange, renderExecutionDetail } from '../../../desktop-ui/executionDetails.js';
 
 test('each model round retains public summaries, never raw reasoning; cancellation closes it', async () => {
   const scene = createExecutionScene({runId:'summaries'});
@@ -32,7 +32,11 @@ test('only applied edits get a difference, checks retain command and actual exit
   const args={path:'a.js',old_string:'secret',new_string:'new'};
   assert.equal(observeTool({id:'a',name:'file_edit',args,status:'waiting'}).change,undefined);
   const op=observeTool({id:'a',name:'file_edit',args,result:{ok:true,meta:{change:{path:'a.js',kind:'replacement',before:'<script>',after:'const n=2'}}}});
-  const html=renderExecutionDetail(op,'已完成'); assert.match(html,/&lt;script&gt;/); assert.doesNotMatch(html,/<script>/);
+  const detail=renderExecutionDetail(op,'已完成','task');
+  assert.match(detail,/class="file-record" data-change-run="task" data-change-id="a"/);
+  assert.doesNotMatch(detail,/class="code-change"|<script>|&lt;script&gt;/);
+  const html=renderCodeChange(op.change);
+  assert.match(html,/&lt;script&gt;/); assert.doesNotMatch(html,/<script>/);
   const check=observeTool({id:'b',name:'bash',args:{command:'npm test'},result:{ok:false,output:'2 tests failed',meta:{exitCode:1}}});
   assert.equal(check.status,'failed'); assert.equal(check.exitCode,1); assert.equal(check.verification,'实际检查命令');
   assert.match(renderExecutionDetail(check,'失败'),/退出码 1/);

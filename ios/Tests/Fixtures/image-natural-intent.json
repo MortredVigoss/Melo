@@ -1,5 +1,90 @@
 [
   {
+    "prompt": "能帮我描述一下这张照片吗？",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "请把图片中的文字提取出来",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "能帮我裁剪成正方形吗？",
+    "hasImage": true,
+    "action": "edit"
+  },
+  {
+    "prompt": "这张图片修改过吗？",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "这张图的对比度是不是有点高？",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "能帮我判断这张图是不是修改过吗？",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "给我这张照片的修改建议",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "请把这张图的风格说一下",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "Has this picture been edited?",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "Could you tell me how to change the background?",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "生成一张介绍咖啡的海报",
+    "hasImage": true,
+    "action": "generate"
+  },
+  {
+    "prompt": "可以帮我把这张图换背景吗？",
+    "hasImage": true,
+    "action": "edit"
+  },
+  {
+    "prompt": "能帮我调整一下亮度吗？",
+    "hasImage": true,
+    "action": "edit"
+  },
+  {
+    "prompt": "帮我把背景换成白色吗？",
+    "hasImage": true,
+    "action": "edit"
+  },
+  {
+    "prompt": "Could you crop this photo?",
+    "hasImage": true,
+    "action": "edit"
+  },
+  {
+    "prompt": "请帮我读出图中的数字",
+    "hasImage": true,
+    "action": "analyze"
+  },
+  {
+    "prompt": "请把图片裁剪成正方形",
+    "hasImage": true,
+    "action": "edit"
+  },
+  {
     "prompt": "增加一些对比度 粉色更粉 蓝色更蓝一点点",
     "hasImage": true,
     "action": "edit"

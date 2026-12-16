@@ -18,12 +18,16 @@ struct LocalImageThumbnail: View {
         }
     }
 }
-struct ImageComposerBar: View {
+struct ImageComposerBar<LanguageOptions: View, Actions: View>: View {
     @EnvironmentObject var store: ChatStore
     @Binding var plan: ImageTaskPlan
     @Binding var importID: UUID?
     let chatID: String
     let onPreview: (LocalImage)->Void
+    @ViewBuilder let languageOptions: () -> LanguageOptions
+    @ViewBuilder let actions: () -> Actions
+    @State private var choosePhotos = false
+    @State private var chooseVideo = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var importing = false
     @State private var options = false
@@ -62,23 +66,36 @@ struct ImageComposerBar: View {
                     }.padding(.trailing,4)
                 }.frame(height:100)
             }
-            HStack(spacing:14) {
-                Button { camera = CameraDraftRequest(chatID: chatID) } label: { Image(systemName:"camera").frame(minWidth:32,minHeight:32) }
-                    .accessibilityLabel("拍照").disabled(loading || plan.references.count >= ImageTaskPlan.maxReferences)
-                PhotosPicker(selection:$photos,maxSelectionCount:ImageTaskPlan.maxReferences,matching:.images,photoLibrary:.shared()) { Label("照片",systemImage:"photo.on.rectangle").font(.caption) }.disabled(loading)
-                Button { importing=true } label:{ Image(systemName:"folder").frame(minWidth:32,minHeight:32) }.accessibilityLabel("从文件选择图片").disabled(loading)
-                PhotosPicker(selection:$videoItem,matching:.videos,photoLibrary:.shared()) { Label("视频",systemImage:"film").font(.caption) }.disabled(studyingVideo).accessibilityLabel("选择视频，10 分钟以内在手机上抽取画面和文字稿")
+            if loading || studyingVideo {
+                HStack { ProgressView().controlSize(.small)
+                    if studyingVideo { Text("正在处理视频…").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            HStack(spacing: 2) {
                 Menu {
-                    Button("本机图片库") { gallery=true };Button("图片模型与尺寸") {
+                    Button("拍照", systemImage: "camera") { camera = CameraDraftRequest(chatID: chatID) }
+                        .disabled(loading || plan.references.count >= ImageTaskPlan.maxReferences)
+                    Button("照片", systemImage: "photo.on.rectangle") { choosePhotos = true }.disabled(loading)
+                    Button("从文件选择图片", systemImage: "folder") { importing = true }.disabled(loading)
+                    Button("视频", systemImage: "film") { chooseVideo = true }.disabled(studyingVideo)
+                        .accessibilityLabel("选择视频，10 分钟以内在手机上抽取画面和文字稿")
+                    Button("本机图片库") { gallery = true }.disabled(loading)
+                } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
+                .accessibilityLabel("添加附件")
+                Menu {
+                    Button("图片模型与尺寸") {
                         do { imageConnections = try LLMConnection.saved().filter { !$0.key.isEmpty && $0.apiProtocol != "anthropic" }; options=true }
                         catch { store.error="模型连接无法读取，请先在系统设置中检查连接。" }
-                    }
-                } label: { Label("图片选项",systemImage:"ellipsis").font(.caption) }.disabled(loading)
-                Spacer(minLength:0)
-                if loading || studyingVideo { ProgressView().controlSize(.small) }
-                if studyingVideo { Text("正在处理视频…").font(.caption2).foregroundStyle(.secondary) }
+                    }.disabled(loading)
+                    languageOptions()
+                } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44) }
+                .accessibilityLabel("图片选项与听写语言")
+                Spacer(minLength: 0)
+                actions()
             }.foregroundStyle(meloGold)
         }
+        .photosPicker(isPresented: $choosePhotos, selection: $photos, maxSelectionCount: ImageTaskPlan.maxReferences, matching: .images, photoLibrary: .shared())
+        .photosPicker(isPresented: $chooseVideo, selection: $videoItem, matching: .videos, photoLibrary: .shared())
         .onChange(of:photos) { _,items in
             guard !items.isEmpty else { return }; let target=chatID; let token=UUID()
             loadTask?.cancel()

@@ -57,6 +57,25 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         configuration.protocolClasses = [MockProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
+        // A request can lose its grant after the loop has already scoped its body.
+        // Both API protocols publish another status before sending the bytes.
+        for api in ["chat-completions", "anthropic"] {
+            let start = MockProtocol.requestBodies.count
+            let queue = PhoneSupplements()
+            var statuses = 0
+            let tools = DeviceToolContext(policy: DeviceToolPolicy(enabled:[.calendar]), execute:{ _ in fatalError("stale tool") })
+            let hooks = AgentLoopHooks(liveToolAllowed:{ queue.allows($0) })
+            do {
+                _ = try await Network.reply(messages:[.init(role:"user",content:"My calendar")],
+                    endpoint:"https://example.invalid/chat", model:"test", token:"test-key", apiProtocol:api,
+                    tools:tools.toolSet, session:session, hooks:hooks, onObservation:{ _ in
+                        statuses += 1
+                        if statuses == 2 { assert(queue.add("不要再用任何工具")) }
+                    })
+            } catch { /* A stale preflight may stop the request. */ }
+            assert(statuses >= 2 && queue.requiresReview)
+            assert(MockProtocol.requestBodies.count == start, "A revoked catalog reached the transport")
+        }
         let beforeDenied = MockProtocol.requestBodies.count
         do {
             _ = try await Network.reply(messages: [.init(role: "user", content: "Describe this")], endpoint: "https://example.invalid/chat", model: "opaque-model", token: "test-key", imageInputs: [ImageInput(data: Data([1,2,3]), mimeType: "image/png")], modelCapabilities: ["vision":false], session: session)
@@ -175,17 +194,22 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
 
         let jpeg = Data([0xFF, 0xD8, 0xFF])
         var performed: [ResponsesFunctionCall] = []
+        // Exercise the real page receipt. A text-only tool response has no
+        // source URL and cannot certify that the requested page was read.
+        let pagePayload = WebPageText.openResult(url: "https://a.example", finalURL: "https://a.example",
+                                                 title: "Example", description: "", text: "page text", page: 1)
+        assert(json(pagePayload)["url"] as? String == "https://a.example" && json(pagePayload)["text"] as? String == "page text")
         let toolSet = PhoneToolSet(definitions: WebPageToolSpec.all.map(\.definition), instructions: WebPageToolSpec.instructions, perform: { call in
             performed.append(call)
             if call.name == "web_screenshot" { return PhoneToolResult(output: #"{"ok":true,"screenshot":"attached"}"#, imageJPEG: jpeg, imageURL: "https://a.example") }
-            return PhoneToolResult(output: #"{"ok":true,"text":"page text"}"#)
+            return PhoneToolResult(output: WebPageText.envelope(pagePayload))
         })
         // Chat Completions: tool_calls round, assistant echoed verbatim, one tool message per call, screenshot as a user image message, then the answer.
         MockProtocol.requestBodies = []
         MockProtocol.payloads = [
             "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"open_url\",\"arguments\":\"{\\\"url\\\":\\\"https://a.example\\\"}\"}},{\"id\":\"call_b\",\"type\":\"function\",\"function\":{\"name\":\"web_screenshot\",\"arguments\":\"{\\\"url\\\":\\\"https://a.example\\\"}\"}}]}}]}",
             "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"页面说 page text\"}}]}",
-            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","reason":"已查看页面","nextStep":"","requirements":[{"text":"查看页面","status":"met","evidenceIds":["call_a"]}]}"#]]]]), encoding: .utf8)!]
+            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","reason":"已查看页面","nextStep":"","requirements":[{"text":"查看页面","kind":"external_fact","status":"met","evidenceIds":["call_a"]}]}"#]]]]), encoding: .utf8)!]
         var toolObservations: [ExecutionObservation] = []
         let chatAnswer = try await Network.reply(messages: [ChatMessage(role: "user", content: "看看 https://a.example")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", instructions: "Role", tools: toolSet, session: session, onObservation: { toolObservations.append($0) })
         // 2026-11-10: the tool round and the answer are two model requests, each with its own stage. They
@@ -212,7 +236,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         assert(secondChat[2]["role"] as? String == "assistant" && (secondChat[2]["tool_calls"] as? [[String: Any]])?.count == 2 && secondChat[2]["content"] is NSNull)
         // Tool results reach the model as the shared envelope (2026-10-19); the tool's own JSON is its `output`.
         let toolContent = json(secondChat[3]["content"] as? String ?? "")
-        assert(secondChat[3]["role"] as? String == "tool" && secondChat[3]["tool_call_id"] as? String == "call_a" && toolContent["status"] as? String == "ok" && toolContent["output"] as? String == #"{"ok":true,"text":"page text"}"#)
+        assert(secondChat[3]["role"] as? String == "tool" && secondChat[3]["tool_call_id"] as? String == "call_a" && toolContent["status"] as? String == "ok" && toolContent["output"] as? String == pagePayload)
         assert(systemLine?.contains(AgentLoopContract.shared.contractNote) == true, "the envelope note joins the tool instructions")
         assert(secondChat[4]["tool_call_id"] as? String == "call_b")
         let chatImage = secondChat[5]["content"] as? [[String: Any]]
@@ -225,7 +249,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         MockProtocol.payloads = [
             "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"text\",\"text\":\"我来看看\"},{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"web_screenshot\",\"input\":{\"url\":\"https://a.example\",\"fullPage\":true}}]}",
             "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"截图已附上\"}]}",
-            String(data: try JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": #"{"decision":"complete","reasonType":"fulfilled","reason":"截图已提供","nextStep":"","requirements":[{"text":"查看截图","status":"met","evidenceIds":["toolu_1"]}]}"#]]]), encoding: .utf8)!]
+            String(data: try JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": #"{"decision":"complete","reasonType":"fulfilled","reason":"截图已提供","nextStep":"","requirements":[{"text":"查看截图","kind":"external_fact","status":"met","evidenceIds":["toolu_1"]}]}"#]]]), encoding: .utf8)!]
         let claudeAnswer = try await Network.reply(messages: [ChatMessage(role: "user", content: "截图 https://a.example")], endpoint: "https://example.invalid/v1/messages", model: "claude", token: "test-key", apiProtocol: "anthropic", tools: toolSet, session: session)
         assert(claudeAnswer.text == "截图已附上" && performed.count == 1 && performed[0].callID == "toolu_1")
         assert(MockProtocol.requestBodies.count == 3 && claudeAnswer.completion?.outcome == "completed")
@@ -261,7 +285,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         func withoutID(_ url: String) -> String { "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"type\":\"function\",\"function\":{\"name\":\"open_url\",\"arguments\":\"{\\\"url\\\":\\\"\(url)\\\"}\"}}]}}]}" }
         MockProtocol.payloads = [withoutID("https://a.example"), withoutID("https://b.example"),
             "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"两个页面都读了\"}}]}",
-            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","reason":"已读两页","nextStep":"","requirements":[{"text":"读两个页面","status":"met","evidenceIds":["call_1","call_2"]}]}"#]]]]), encoding: .utf8)!]
+            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","reason":"已读两页","nextStep":"","requirements":[{"text":"读两个页面","kind":"external_fact","status":"met","evidenceIds":["call_1","call_2"]}]}"#]]]]), encoding: .utf8)!]
         let noIDs = try await Network.reply(messages: [ChatMessage(role: "user", content: "看看 https://a.example 和 https://b.example")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", tools: toolSet, session: session)
         assert(noIDs.text == "两个页面都读了" && performed.map(\.callID) == ["call_1", "call_2"] && performed.map(\.arguments) == [#"{"url":"https://a.example"}"#, #"{"url":"https://b.example"}"#], "\(performed.map(\.callID))")
         let afterSecondRound = MockProtocol.requestBodies[2]["messages"] as! [[String: Any]]

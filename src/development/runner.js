@@ -41,7 +41,7 @@ export function createContainerRunner({ env, directory, executable = 'docker' })
   const ensureStopped = async name => {
     const found = await invoke(['inspect', '--format', '{{json .State}}', name]);
     if (found.code !== 0) { if (absent(found)) return; requireSuccess(found); }
-    if (JSON.parse(found.output).Running) requireSuccess(await invoke(['kill', name]));
+    if (JSON.parse(requireSuccess(found)).Running) requireSuccess(await invoke(['kill', name]));
   };
   return {
     async image(reference = 'node:22-bookworm') {
@@ -102,7 +102,7 @@ export function createContainerRunner({ env, directory, executable = 'docker' })
         await abortCleanup;
         await ensureStopped(name);
         const exit = await invoke(['inspect', '--format', '{{json .State}}', name]);
-        const state = exit.code === 0 ? JSON.parse(exit.output) : null;
+        const state = exit.code === 0 ? JSON.parse(requireSuccess(exit)) : null;
         receipt.exitCode = state?.ExitCode ?? null;
         receipt.status = signal?.aborted ? 'cancelled' : result.stopped ? 'timed_out' : state?.Status === 'exited' && state.ExitCode === 0 ? 'passed' : 'failed';
         if (collectChanges && writable && state?.Status === 'exited' && !signal?.aborted && !result.stopped) {

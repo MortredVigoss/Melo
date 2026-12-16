@@ -82,17 +82,28 @@ export function toolDefinitionsForProtocol(compiledTools = [], protocol) {
   return compiledTools.map(entry => {
     const strict = entry.definition;
     const loose = entry.looseDefinition || strict;
-    if (protocol === 'responses') return strict;
-    if (protocol === 'anthropic') return { name: loose.name, description: loose.description, input_schema: loose.parameters };
-    if (protocol === 'chat-completions') return { type: 'function', function: { name: loose.name, description: loose.description, parameters: loose.parameters } };
+    if (protocol === 'responses') return bindDefinition(strict, entry.tool);
+    if (protocol === 'anthropic') return bindDefinition({ name: loose.name, description: loose.description, input_schema: loose.parameters }, entry.tool);
+    if (protocol === 'chat-completions') return bindDefinition({ type: 'function', function: { name: loose.name, description: loose.description, parameters: loose.parameters } }, entry.tool);
     throw new Error(`Unknown tool protocol: ${protocol}`);
   });
+}
+
+// A provider name can be an alias or a hash. Keep the declaration for
+// authorization without serializing it into the request or the trace.
+const declarations = new WeakMap();
+export const toolForDefinition = definition => declarations.get(definition);
+function bindDefinition(definition, tool) {
+  if (tool) declarations.set(definition,tool);
+  return definition;
 }
 
 /** Apply Anthropic's prompt-cache breakpoint to the last tool definition. */
 export function withAnthropicToolCache(tools = [], breakpoint = { type: 'ephemeral' }) {
   if (!tools.length) return tools;
-  return tools.map((tool, index) => index === tools.length - 1 ? { ...tool, cache_control: breakpoint } : tool);
+  return tools.map((tool, index) => index === tools.length - 1
+    ? bindDefinition({ ...tool, cache_control: breakpoint }, toolForDefinition(tool))
+    : tool);
 }
 
 // ─── Parsing provider replies into the IR ────────────────────────────────────

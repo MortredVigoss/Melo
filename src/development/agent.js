@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runSubAgent } from '../agents/subAgent.js';
-import { createHandoff } from '../agents/handoff.js';
+import { createMemberHandoff } from '../agents/handoff.js';
 import { capabilityScopeForProfile, narrowCapabilityScope } from '../domain/agent/capabilityScope.js';
 import { normalizeCapabilities } from '../domain/agent/capabilities.js';
 import { createRequestContext } from '../runtime/requestContext.js';
@@ -21,8 +21,11 @@ export function authorizeDevelopmentProfiles(profiles, job, parentScope) {
 
 export function candidateTools(job, execute, { readOnly = false, evidence = '', onRead = () => {}, fileOperation, simulate, activity, imageForModel } = {}) {
   const files = fileOperation || ((operation, args) => candidateFileOperation(job.workspace, operation, args));
+  // Only these operations have a fixed effect. Access to a command or a
+  // simulator alone says nothing about what a successful call changed.
+  const effects = { candidate_read: 'read', candidate_write: 'write', candidate_edit: 'write' };
   const tool = (id, capability, description, properties, required, run) => ({
-    id, name: id, category: 'development', capability, description, requiresPermission: false, needsWorkspace: false, concurrency: false, timeout: 3605000,
+    id, name: id, category: 'development', effect: effects[id], capability, description, requiresPermission: false, needsWorkspace: false, concurrency: false, timeout: 3605000,
     parametersSchema: { type: 'object', properties, required }, async run(args) {
       const label = [id, args.path || args.action || args.argv?.[0]].filter(Boolean).join(' · ').slice(0, 300);
       await activity?.(label, 'running');
@@ -88,7 +91,7 @@ export function createDevelopmentAgents({ run = runSubAgent } = {}) {
     implement: options => invoke(options),
     async review(options) {
       const result = await invoke({ ...options, reviewing: true });
-      const handoff = createHandoff(options.job.goal, result, null);
+      const handoff = createMemberHandoff(options.job.goal, result, null);
       const inspected = result.sourceReads.includes('@evidence') && result.sourceReads.some(path => (options.job.changedFiles || []).includes(path));
       return { verdict: inspected && result.ok && handoff.status === 'completed' && handoff.review === 'approve' ? 'approve' : 'revise', summary: inspected ? handoff.conclusion : 'Review did not inspect both verification evidence and a changed source file.', evidence: handoff.evidence, sourceReads: result.sourceReads, unfinished: handoff.unfinished, agentId: options.job.reviewerId };
     },

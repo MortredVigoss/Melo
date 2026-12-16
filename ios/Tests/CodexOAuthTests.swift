@@ -253,7 +253,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         func checkReply(_ body: [String: Any]) throws -> (Int, Data)? {
             guard (body["instructions"] as? String ?? "").hasPrefix("You are Melo's task completion checker") else { return nil }
             assert(body["tools"] == nil && body["tool_choice"] == nil, "checking has no native search, image or phone effects")
-            let report = #"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"fixture delivery","status":"missing","evidenceIds":[]}]}"#
+            let report = #"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"fixture delivery","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#
             return (200, try sse([["type":"message", "content":[["type":"output_text", "text":report, "annotations":[]]]]]))
         }
         let toolCall:[String:Any]=["type":"function_call","id":"fc_1","call_id":"call_cal","name":"calendar_list_events","arguments":"{\"start\":\"2026-10-17T00:00:00+11:00\",\"end\":\"2026-10-18T00:00:00+11:00\"}","status":"completed"]
@@ -344,7 +344,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
             let input = body["input"] as! [[String: String]]
             let evidence = try JSONSerialization.jsonObject(with: Data(input.last!["content"]!.utf8)) as! [String: Any]
             assert(evidence["goal"] as? String == authored[0].content, "references never become the checker goal")
-            let report = #"{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"Reply with the requested greeting","status":"met","evidenceIds":[]}]}"#
+            let report = #"{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"Reply with the requested greeting","kind":"response","status":"met","evidenceIds":[]}]}"#
             return (200, try sse([["type":"message", "content":[["type":"output_text", "text":report, "annotations":[]]]]]))
         }
         toolRounds = 0
@@ -386,6 +386,35 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         let sized=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"画一只猫")],model:"gpt-6.1-sol",instructions:"",imageTask:ImageTaskPlan(action:.generate,size:"3824x2144"))
         assert(sizeRequests==["3824x2144",nil], "exactly one retry without size: \(sizeRequests)")
         assert(sized.images.count==1 && sized.text.contains("服务未接受所选尺寸"))
+        // Revocation between the size rejection and fallback stops the second
+        // hosted effect. A status callback can also revoke hosted search.
+        do {
+            sizeRequests = []
+            let queue = PhoneSupplements()
+            let gate = AgentLoopHooks(liveToolAllowed: { queue.allows($0) })
+            do {
+                _ = try await refreshing.reply(messages:[ChatMessage(role:"user", content:"画一只猫")],
+                    model:"gpt-6.1-sol", instructions:"", imageTask:ImageTaskPlan(action:.generate,size:"3824x2144"),
+                    hooks:gate, onObservation:{ _ in
+                        if sizeRequests.count == 1 && !queue.requiresReview { assert(queue.add("不要联网")) }
+                    })
+                fatalError("A revoked fallback generated another image")
+            } catch { assert(queue.requiresReview && error.localizedDescription.contains("停止")) }
+            assert(sizeRequests == ["3824x2144"])
+
+            var sent = 0
+            let search = PhoneSupplements()
+            CodexFixture.handler = { _ in sent += 1; return (400, Data()) }
+            do {
+                _ = try await refreshing.reply(messages:[ChatMessage(role:"user",content:"请搜索最新天气")],
+                    model:"gpt-6.1-sol", instructions:"", allowWebSearch:true,
+                    hooks:AgentLoopHooks(liveToolAllowed:{ search.allows($0) }), onObservation:{ _ in
+                        if !search.requiresReview { assert(search.add("不要联网")) }
+                    })
+                fatalError("A revoked hosted search reached the provider")
+            } catch { assert(search.requiresReview && error.localizedDescription.contains("停止")) }
+            assert(sent == 0)
+        }
         // Ordinary replies offer the image tool only when this Agent may make images here;
         // the model decides, and an image it returns is delivered instead of "missing tool".
         var imageRounds=0

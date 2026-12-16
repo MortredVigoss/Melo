@@ -405,3 +405,36 @@ test('save: capability edits on an unmigrated Agent are reported instead of vani
   assert.equal(confirmed.calls[0][2].patch.collaboration.maxIterations, 9);
   assert.deepEqual(confirmed.errors, []);
 });
+
+test('runtime polling survives frequent renders and owns only one timer and request', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness({ bootstrap: page({ customize: { agents: [agent('research', { channels: [{ id: 'discord', enabled: true }] })] } }) });
+  const { promise, resolve } = Promise.withResolvers();
+  let calls = 0;
+  h.context.refreshBootstrap = async () => { calls++; await promise; };
+  const feature = installAgentsFeature(h.context);
+  feature.syncRuntimeRefresh();
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(1000);
+    feature.syncRuntimeRefresh();
+  }
+  assert.equal(calls, 1, 'rendering every second must not postpone the four-second poll');
+  t.mock.timers.tick(8000);
+  assert.equal(calls, 1, 'no overlapping reads while the first response is pending');
+  resolve();
+  await new Promise(r => setImmediate(r));
+  t.mock.timers.tick(4000);
+  assert.equal(calls, 2, 'rearm after completion even without another render');
+  feature.syncRuntimeRefresh({ paused: true });
+  await new Promise(r => setImmediate(r));
+  t.mock.timers.tick(8000);
+  assert.equal(calls, 2, 'navigation/pagehide must prevent a late rearm');
+  feature.syncRuntimeRefresh();
+  t.mock.timers.tick(4000);
+  assert.equal(calls, 3);
+  h.state.bootstrap.settings.activeView = 'chat';
+  feature.syncRuntimeRefresh();
+  await new Promise(r => setImmediate(r));
+  t.mock.timers.tick(8000);
+  assert.equal(calls, 3);
+});

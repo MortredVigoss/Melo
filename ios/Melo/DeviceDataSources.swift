@@ -60,11 +60,11 @@ final class SystemDeviceData: DeviceDataSource {
     }
 
     private func require(_ kind: DeviceDataKind) async throws {
-        try PhoneExecutionScope.check()
+        try await DeviceToolRunner.checkAccess()
         guard await requestAccess(kind) else {
             throw MeloError.message("Melo 没有\(kind.label)权限。请在 iPhone 设置 > 隐私与安全性 > \(kind.label) 中允许 Melo 完全访问后重试。")
         }
-        try PhoneExecutionScope.check()
+        try await DeviceToolRunner.checkAccess()
     }
 
     private func event(_ item: EKEvent) -> DeviceEvent {
@@ -126,7 +126,8 @@ final class SystemDeviceData: DeviceDataSource {
     func contacts(matching query: String) async throws -> [DeviceContact] {
         try await require(.contacts)
         let store = people
-        return try await Task.detached(priority: .userInitiated) {
+        return try await Task(priority: .userInitiated) {
+            try await DeviceToolRunner.checkAccess()
             let keys: [CNKeyDescriptor] = [CNContactFormatter.descriptorForRequiredKeys(for: .fullName),
                                            CNContactOrganizationNameKey as CNKeyDescriptor,
                                            CNContactPhoneNumbersKey as CNKeyDescriptor,
@@ -142,6 +143,7 @@ final class SystemDeviceData: DeviceDataSource {
     func currentPlace() async throws -> DevicePlace {
         try await require(.location)
         let location = try await locator.locate()
+        try await DeviceToolRunner.checkAccess()
         var name = ""
         if let mark = try? await CLGeocoder().reverseGeocodeLocation(location).first {
             name = [mark.name, mark.subLocality, mark.locality, mark.administrativeArea, mark.country]

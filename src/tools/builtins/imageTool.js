@@ -1,3 +1,4 @@
+import { requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { serverText } from '../../shared/serverText.js';
 import { imageSettings, imageConnection } from '../../images/imageSettings.js';
 import { generateApiImage } from '../../images/openaiImageEngine.js';
@@ -280,6 +281,11 @@ export const imageTool = {
       const triedErrors = [];
 
       for (const engine of engines) {
+        // Resolve "auto" before deciding whether this request is remote.
+        const allowed = () => requestAllowsTool('image', context.requestContext?.requestToolPolicy, {action, engine});
+        const denied = () => ({ok:false, error:'REQUEST_TOOL_DENIED', output:'The user prohibited this image request.',
+          meta:{denied:true,executionStarted:false}});
+        if (!allowed()) return denied();
         // Default container per engine:
         //   sdcpp / codex-oauth → PNG (both emit PNG natively)
         //   minimax             → JPG (the MiniMax API returns JPEG)
@@ -305,6 +311,7 @@ export const imageTool = {
             // request; the private ~/.melo fallback only applies when a caller
             // bypassed the executor entirely (audit A-11).
             const homeDir = config?.meloHomeDir || context?.meloHome || defaultMeloHomeDir(context?.projectRoot);
+            if (!allowed()) return denied();
             const result = await generateWithSdcpp({
               prompt,
               negativePrompt: args?.negativePrompt,
@@ -339,6 +346,7 @@ export const imageTool = {
 
           if (engine === 'openai-api') {
             const settings=imageSettings(config);
+            if (!allowed()) return denied();
             const result=await generateApiImage({connection:imageConnection(config,{...settings,engine}),prompt,quality:settings.quality,size:settings.size,signal});
             signal?.throwIfAborted();
             await writeFile(outPath,result.buffer);
@@ -353,6 +361,7 @@ export const imageTool = {
             // than a hard error (matches the minimax branch below).
             try {
               const { generateAndSaveImageViaCodex } = await import('../../images/codexImageEngine.js');
+              if (!allowed()) return denied();
               const result = await generateAndSaveImageViaCodex({
                 prompt,
                 model: imageSettings(config).codexModel,
@@ -406,6 +415,7 @@ export const imageTool = {
           const groupId = String(config?.minimaxGroupId || process.env.MINIMAX_GROUP_ID || '').trim() || undefined;
           const aspectRatio = args?.aspectRatio || '1:1';
           const { generateAndSaveImage } = await import('../../images/imageGen.js');
+          if (!allowed()) return denied();
           const result = await generateAndSaveImage({
             prompt,
             aspectRatio,

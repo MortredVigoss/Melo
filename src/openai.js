@@ -1,6 +1,7 @@
 import { beginUsage } from './runtime/usageLedger.js';
 import { payloadAppearance, reasoningAppearance } from './shared/reasoningAppearance.js';
-import { traceModelCall, traceProviderPayload, traceEvent } from './runtime/loopTrace.js';
+import { sendModelRequest } from './runtime/providerDispatch.js';
+import { traceModelCall, traceEvent } from './runtime/loopTrace.js';
 import { connectionForModel, resolvedModelCapabilities, normalizeModelCapabilities } from '../shared/agent/modelCapabilities.js';
 import { normalizeUsage } from './runtime/usage.js';
 import { modelReplyText } from './tools/functionCalling.js';
@@ -963,7 +964,7 @@ export async function createCodexResponsesReply({
   // check matches imageEditFastPath's `findLatestUserImageUrl`.
   const latestUserText = extractLatestUserTextForIntent(messages);
   const latestUserHasImage = latestUserMessageHasImage(messages);
-  const hasImageIntent = detectImageIntent(latestUserText, { hasInputImage: latestUserHasImage });
+  const hasImageIntent = detectImageIntent(latestUserText, { hasInputImage: latestUserHasImage, generationOnly: true });
   // Design audit A2: function definitions first (stable per chat), native
   // provider tools after them, so an image/search-specific turn appends to
   // the cached prefix instead of shifting every function definition.
@@ -984,13 +985,14 @@ export async function createCodexResponsesReply({
     ? [IMAGE_INTENT_RULES, ...(hasInputImage ? [CODEX_INLINE_IMAGE_EDIT_INSTRUCTION] : [])].join('\n\n')
     : '';
 
+  const originalInput = await buildCodexResponsesInput(messages, {signal});
   // Preserve the selected model for both text and image-tool requests.
   const payload = {
     model,
     store: false,
     stream: true,
     instructions: effectiveInstructions,
-    input: withTurnGuidance(await buildCodexResponsesInput(messages, { signal }), turnGuidance),
+    input: withTurnGuidance(originalInput, turnGuidance),
     text: { verbosity: isFastProfile ? 'low' : DEFAULT_CODEX_TEXT_VERBOSITY },
     include: ['reasoning.encrypted_content', ...(nativeWebSearchEnabled ? ['web_search_call.action.sources'] : [])],
     prompt_cache_key: promptCacheKey,
@@ -1007,16 +1009,15 @@ export async function createCodexResponsesReply({
   await ensureFetchKeepAliveConfigured();
   const fetchFn = _fetchImpl || fetch;
   onRequestAppearance?.(payload);
-  const response = await fetchFn(endpoint, {
+  const response = await sendModelRequest(fetchFn, endpoint, {
     method: 'POST',
     headers: buildCodexResponsesHeaders({
       accessToken,
       accountId: credential.accountId,
       sessionId,
     }),
-    body: await traceProviderPayload(payload),
     signal: withTimeoutSignal(timeoutMs, signal),
-  });
+  }, payload, originalInput);
 
   if (!response.ok) {
     throw new Error(await readCodexErrorResponse(response));
@@ -1089,10 +1090,10 @@ export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPr
   };
   await ensureFetchKeepAliveConfigured();
   onRequestAppearance?.(payload);
-  const response = await _fetchImpl(`${normalizeBaseUrl(baseUrl).replace(/\/responses$/, '')}/responses`, {
+  const response = await sendModelRequest(_fetchImpl, `${normalizeBaseUrl(baseUrl).replace(/\/responses$/, '')}/responses`, {
     method: 'POST', redirect: 'error', signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal),
-    headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) }, body: await traceProviderPayload(payload),
-  });
+    headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+  }, payload);
   if (!response.ok) {
     const raw = await response.text();
     let detail = raw;
@@ -1190,7 +1191,7 @@ async function createOpenAICompatibleReplyInternal(options) {
       },
     });
     const reportedModel = /^[a-z0-9._:/-]{1,150}$/i.test(metadata.reportedModel || '') ? metadata.reportedModel : '';
-    const usageEntry = usageReservation?.settle(metadata.usage);
+    const usageEntry = usageReservation?.settle(metadata.usage, 'completed', {}, metadata.usageIncomplete);
     const receipt = {
       ...(usageReservation ? { usageRequestId: usageReservation.id, connectionId: usageReservation.connectionId, usageBilling: { cost:usageEntry?.cost ?? null, currency:usageEntry?.currency || null } } : {}),
       requestedModel: options.model, reportedModel,
@@ -1207,7 +1208,7 @@ async function createOpenAICompatibleReplyInternal(options) {
     }
     return reply;
   } catch (error) {
-    usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed');
+    usageReservation?.settle(metadata.usage, signal?.aborted ? 'cancelled' : 'failed', {}, metadata.usageIncomplete);
     if (options.providerProfile !== 'fast' && !isAbortError(error)) {
       await record('model', { ok: false, reason: 'provider-request-failed', provider: options.authMode || '' });
     }
@@ -1326,16 +1327,15 @@ async function requestOpenAICompatibleReply({
 
   await ensureFetchKeepAliveConfigured();
   onRequestAppearance?.(payload);
-  const response = await fetch(endpoint, {
+  const response = await sendModelRequest(fetch, endpoint, {
     method: 'POST',
     redirect: 'error',
     headers: {
       'content-type': 'application/json',
       ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
     },
-    body: await traceProviderPayload(payload),
     signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal),
-  });
+  }, payload);
 
   if (!response.ok) {
     const rawError = await response.text();

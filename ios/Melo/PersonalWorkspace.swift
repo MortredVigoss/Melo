@@ -11,8 +11,9 @@ struct ProjectsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                PageHeading(eyebrow: "PROJECTS", title: "项目", detail: "把同一个目标的对话放在一起，后续讨论继续沿用项目目标。")
-                Button { editing = PersonalProject(name: "", goal: "") } label: { Label("新建项目", systemImage: "plus").frame(maxWidth: .infinity).padding(15) }.buttonStyle(.bordered)
+                PageHeading(eyebrow: "PROJECTS", title: "项目", detail: "把同一个目标的对话放在一起，后续讨论继续沿用项目目标。",
+                            createLabel: "新建项目", createID: "projects.create",
+                            onCreate: { editing = PersonalProject(name: "", goal: "") })
                 Toggle("查看已归档项目", isOn: $showArchived).font(.caption)
                 Toggle("已删除项目", isOn: $showDeleted).font(.caption)
                 if (store.preferences.projects ?? []).isEmpty { Text("例如：旅行计划、学习一门语言、开发一个产品。项目不是另一种 Agent，而是一组相关工作的容器。").font(.subheadline).foregroundStyle(.secondary).meloPanel() }
@@ -81,10 +82,15 @@ struct KnowledgeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeading(eyebrow: "KNOWLEDGE", title: InterfaceTerm.knowledge.key, detail: "保存反复用到的背景、要求和参考文字，在对话里主动选用。")
+                PageHeading(eyebrow: "KNOWLEDGE", title: InterfaceTerm.knowledge.key, detail: "保存反复用到的背景、要求和参考文字，在对话里主动选用。",
+                            createLabel: tab == 0 ? "添加知识" : nil, createID: "knowledge.create",
+                            onCreate: { editing = KnowledgeNote(title: "", content: "") })
                 Picker("知识分类", selection: $tab) { Text(LocalizedStringKey(InterfaceTerm.knowledge.key)).tag(0); Text("记忆").tag(1); Text(LocalizedStringKey(InterfaceTerm.artifacts.key)).tag(2) }.pickerStyle(.segmented).accessibilityIdentifier("knowledge.category")
                 if tab == 1 { MemoryFactsView() } else {
-                if tab == 0 { HStack { Button { editing = KnowledgeNote(title: "", content: "") } label: { Label("添加知识", systemImage: "plus") }; Spacer(); Button("导入文件") { importing = true } }.font(.subheadline).padding(.vertical, 8) }
+                if tab == 0 {
+                    Button("导入文件", systemImage: "square.and.arrow.down") { importing = true }
+                        .font(.subheadline).frame(minHeight: 44)
+                }
                 TextField(tab == 2 ? "搜索成果" : "搜索知识", text: $query).meloInput()
                 Toggle(tab == 2 ? "查看已删除成果" : "查看已删除知识", isOn: $showDeleted).font(.caption)
                 if notes.isEmpty { Text(LocalizedStringKey(query.isEmpty ? (tab == 2 ? "同步后的成果会显示在这里，不会自动用作知识。" : "把个人偏好、工作规范、产品说明或学习笔记保存在这里。之后在对话的“项目与知识”中选择，模型才能使用。") : "没有匹配的知识。")).font(.subheadline).foregroundStyle(.secondary).meloPanel() }

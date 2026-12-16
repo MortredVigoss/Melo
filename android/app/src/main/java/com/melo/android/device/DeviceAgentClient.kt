@@ -212,20 +212,16 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             val instructions = listOf(staticInstructions, dynamic).filter(String::isNotBlank).joinToString("\n\n")
             val function = buildJsonObject { put("name", ChatPhoneUse.name); put("description", ChatPhoneUse.description); put("parameters", ChatPhoneUse.schema) }
             val functions = (toolSpecs ?: if (chatTools) listOf(function) else PhoneTools.specs).map { JsonObject(it + ("strict" to JsonPrimitive(false))) }
-            // Phone steps change the screen and stay one call per round. Any other chat round may
-            // batch independent calls on every protocol: until 2026-11-10 only Anthropic could, so
-            // on the two OpenAI protocols each page read cost its own model round trip.
-            val serial = !chatTools || functions.any { it.text("name") in PhoneTools.names || it.text("name") in setOf("phone_action", "phone_workflow") }
+            // Allow short sequential batches of actions per turn (stopped early on unexpected screen changes).
+            val serial = false
             val effort = phoneStepEffort(connection, history)
             // A request without tools (the completion check, a limit write-up) carries no tool
             // fields at all, as on desktop; some compatible servers reject `tools: []`.
             when (connection.protocol) {
                 "responses" -> {
-                    // A device step keeps its small cap. A chat request carries none, as on desktop
-                    // (src/openai.js createApiResponsesReply): on this protocol the cap also counts the
-                    // model's reasoning, and at 8000 a reasoning model ran out before it had written its
-                    // answer; the request then failed as an invalid response.
-                    put("instructions", instructions); if (!chatTools) put("max_output_tokens", minOf(8000, connection.contextTokens / 3)); put("store", false); put("input", JsonArray(history))
+                    // Raise standalone device output cap to 16384 (bounded by contextTokens / 3) so
+                    // reasoning + multi-action batches are not truncated.
+                    put("instructions", instructions); if (!chatTools) put("max_output_tokens", minOf(16384, connection.contextTokens / 3)); put("store", false); put("input", JsonArray(history))
                     promptCacheKey(connection, staticInstructions, functions)?.let { put("prompt_cache_key", it) }
                     effort?.let { put("reasoning", buildJsonObject { put("effort", it) }) }
                     val tools = buildJsonArray { functions.forEach { add(JsonObject(it + ("type" to "function".jp()))) }; if (nativeWebSearch) add(buildJsonObject { put("type", "web_search") }) }
@@ -243,7 +239,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                         if (staticInstructions.isNotBlank()) add(buildJsonObject { put("type", "text"); put("text", staticInstructions); put("cache_control", CACHE_BREAKPOINT) })
                         if (dynamic.isNotBlank()) add(buildJsonObject { put("type", "text"); put("text", dynamic) })
                     })
-                    put("max_tokens", minOf(if (chatTools) 8192 else 4096, connection.contextTokens / 3)); put("messages", JsonArray(cachedTail(history)))
+                    put("max_tokens", minOf(if (chatTools) 16384 else 8192, connection.contextTokens / 3)); put("messages", JsonArray(cachedTail(history)))
                     effort?.let { put("output_config", buildJsonObject { put("effort", it) }) }
                     if (serial && functions.isNotEmpty()) put("tool_choice", buildJsonObject { put("type", "auto"); put("disable_parallel_tool_use", true) })
                     if (functions.isNotEmpty()) put("tools", buildJsonArray { functions.forEachIndexed { index, spec -> add(buildJsonObject {
@@ -334,9 +330,8 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             }
             // A chat reply owns the ids of all its calls; a device step keeps the provider's id as it is.
             if (callIds != null) identified(protocol, calls, wire, callIds).let { (named, completed) -> calls = named; wire = completed }
-            // Device actions remain serial single-call steps. Generic chat may return
-            // 32 siblings; the shared reducer pairs unknown names with errors.
-            require(calls.size <= (if (toolNames == null) 1 else 32) && calls.all { it.id.isNotBlank() && it.id.length <= 256 } && calls.map { it.id }.toSet().size == calls.size) { "模型返回了无效或过多的工具调用。" }
+            // Allow short phone action batches (up to 6 on standalone device path, up to 32 in chat).
+            require(calls.size <= (if (toolNames == null) 6 else 32) && calls.all { it.id.isNotBlank() && it.id.length <= 256 } && calls.map { it.id }.toSet().size == calls.size) { "模型返回了无效或过多的工具调用。" }
             // A standalone device task calls the phone tools; the loop knows each call by its canonical form.
             if (toolNames == null) { calls = calls.map { PhoneTools.canonicalCall(it, toolName) }; require(calls.all { it.name == toolName }) { "手机操作工具未注册。" } }
             require(calls.isNotEmpty() || text.isNotBlank()) { "模型没有返回可执行工具或回答。" }

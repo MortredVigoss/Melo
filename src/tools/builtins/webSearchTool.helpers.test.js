@@ -215,7 +215,7 @@ test('ttlForIntent returns the short TTL for time-sensitive queries', () => {
 // ─── expandQuerySynonyms ────────────────────────────────────────────────────
 
 test('expandQuerySynonyms rewrites known aliases', () => {
-  const variants = expandQuerySynonyms('latest node lts');
+  const variants = expandQuerySynonyms('latest node lts', [['node', 'nodejs']]);
   assert.ok(variants.length >= 2, 'at least primary + one variant');
   assert.ok(variants.includes('latest node lts'));
   assert.ok(variants.some(v => /nodejs/.test(v)), 'contains a nodejs variant');
@@ -227,7 +227,8 @@ test('expandQuerySynonyms returns only the primary when no alias applies', () =>
 });
 
 test('expandQuerySynonyms caps at four variants', () => {
-  const variants = expandQuerySynonyms('llm rag ai');
+  const variants = expandQuerySynonyms('llm rag ai', [['llm','a','b','c','d'], ['rag','e'], ['ai','f']]);
+  assert.equal(variants.length, 4);
   assert.ok(variants.length <= 4);
 });
 
@@ -334,22 +335,20 @@ test('hygiene contract: webSearchTool.isConcurrencySafe is false', () => {
 });
 
 test('hygiene contract: SWR background refresh deduplicates by cache key', async () => {
-  // Source-level pin: the dedup machinery must exist in webSearchTool.js.
-  // We grep the source rather than instrumenting the cache because the
-  // refresh path is fire-and-forget through queueMicrotask — observability
-  // would require module mocks. The static pattern is robust enough.
+  // Complement the live SQLite interleavings in webSearchTool.crossHome.test.js.
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(new URL('./webSearchTool.js', import.meta.url), 'utf8');
-  assert.match(src, /_backgroundRefreshInFlight/, 'in-flight Set must exist');
+  assert.match(src, /_backgroundRefreshInFlight = new Map\(/, 'in-flight owners must be tracked');
+  assert.match(src, /refreshId\(capturedHome, buildCacheKey\(q, intent\)\)/, 'coalescing is local to one home');
   assert.match(src, /_backgroundRefreshInFlight\.has\(/, 'must check before scheduling');
-  assert.match(src, /_backgroundRefreshInFlight\.add\(/, 'must register on schedule');
+  assert.match(src, /_backgroundRefreshInFlight\.set\(refreshKey, flight\)/, 'must register on schedule');
   assert.match(src, /_backgroundRefreshInFlight\.delete\(/, 'must clean up after refresh');
   // Pin the cleanup is in `.finally` (not just `.then`) so failed refreshes
   // also release the slot — otherwise a flaky refresh would block all
   // future refreshes for that key forever.
   assert.match(
     src,
-    /\.finally\(\(\) => _backgroundRefreshInFlight\.delete/,
+    /\.finally\(\(\) => \{\s*if \(_backgroundRefreshInFlight\.get\(refreshKey\) === flight\) _backgroundRefreshInFlight\.delete\(refreshKey\)/,
     'cleanup must live in .finally so failures release the slot too',
   );
 });
@@ -590,4 +589,16 @@ test('formatWttrReport names the region and country and dates today and tomorrow
   assert.match(formatWttrReport('Singapore weather', singapore, 'Singapore'), /\*\*Location:\*\* Singapore\n/);
   assert.match(formatWttrReport('x', { ...data, nearest_area: [] }, '墨尔本'), /\*\*Location:\*\* 墨尔本\n/);
   assert.equal(formatWttrReport('x', { weather: [] }, 'x'), null, 'no current conditions, no report');
+});
+
+test('query expansion requires configured aliases and preserves all non-matched text', () => {
+  for (const q of ['latest node lts', 'ts', 'llm rag ai', '接口 文档']) {
+    assert.deepEqual(expandQuerySynonyms(q), [q]);
+  }
+  const aliases = [['tide', 'water level'], ['沙滩', '海岸']];
+  assert.deepEqual(expandQuerySynonyms('tide -site:abc.org #11 沙滩', aliases), [
+    'tide -site:abc.org #11 沙滩', 'water level -site:abc.org #11 沙滩', 'tide -site:abc.org #11 海岸',
+  ]);
+  assert.deepEqual(expandQuerySynonyms('tides "tide" site:tide.net', aliases), ['tides "tide" site:tide.net']);
+  assert.deepEqual(expandQuerySynonyms('hello', [null, [42], {}]), ['hello']);
 });

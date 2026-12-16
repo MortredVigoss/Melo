@@ -4,6 +4,8 @@ import com.melo.android.chat.citedObservations
 import com.melo.android.chat.progressKey
 import com.melo.android.chat.refusedCall
 import com.melo.android.chat.trimObservations
+import com.melo.android.chat.dispatchWithActionEvidence
+import kotlinx.coroutines.runBlocking
 import com.melo.android.core.coreRefusal
 import com.melo.android.data.*
 import com.melo.android.device.DeviceCall
@@ -100,5 +102,63 @@ class AgentLoopRulesTest {
         assertTrue("a call cut off while it ran is not", resultUnknown(event("write-1", "unknown"), operations))
         assertFalse(resultUnknown(event("search-1", "returned"), operations))
         assertTrue("a row that is missing proves nothing", resultUnknown(event("gone", "unknown"), operations))
+    }
+
+    @Test fun missingHistorySurvivesRepeatedRowAndCapacityEviction() {
+        fun marked(rows: List<JsonElement>) = rows.any { it.jsonObject["historyTruncated"]?.jsonPrimitive?.booleanOrNull == true }
+        val rows = (1..128).map { row("r$it") }.toMutableList()
+        trimObservations(rows)
+        assertFalse(marked(rows))
+        rows.add(row("r129"))
+        trimObservations(rows)
+        assertEquals((2..129).map { "r$it" }, ids(rows))
+        assertTrue(marked(rows))
+        rows.add(row("r130"))
+        trimObservations(rows)
+        assertEquals((3..130).map { "r$it" }, ids(rows))
+        assertTrue(marked(rows))
+        val large = (1..41).map { row("r$it", 50_000) }.toMutableList()
+        trimObservations(large) { setOf("r1") }
+        assertTrue(marked(large))
+        assertEquals("r1", ids(large).first())
+        assertEquals("r41", ids(large).last())
+        assertTrue(JsonArray(large).toString().length <= 1_200_000)
+        val short = (1..30).map { row("r$it", 100_000) }.toMutableList()
+        trimObservations(short)
+        assertEquals((1..30).map { "r$it" }, ids(short))
+        assertTrue(JsonArray(short).toString().length <= 1_200_000)
+        assertTrue(short.any { it.jsonObject["truncated"]?.jsonPrimitive?.booleanOrNull == true })
+        val huge = mutableListOf<JsonElement>(buildJsonObject { put("id","bad"); put("data","x".repeat(1_300_000)) })
+        trimObservations(huge)
+        assertTrue(marked(huge))
+        assertTrue(JsonArray(huge).toString().length <= 1_200_000)
+    }
+
+    @Test fun phoneAdaptersCannotSubstituteForRequestEvidence() = runBlocking {
+        for (name in listOf("phone_use","phone_action","phone_workflow")) {
+            var attempts = 0
+            var checks = 0
+            suspend fun invoke(verdict: JsonObject) =
+                dispatchWithActionEvidence(name, evidence = { checks++; verdict }) {
+                    attempts++
+                    DeviceToolResult(buildJsonObject { put("ok", true) })
+                }
+            for (code in listOf("PHONE_NOT_REQUESTED", "DESTINATION_UNVERIFIED")) {
+                val refused = invoke(buildJsonObject { put("ok", false); put("code", code) })
+                assertFalse(refused.ok)
+                assertEquals(code, refused.data.text("code"))
+                assertEquals(0, attempts)
+            }
+            assertFalse(invoke(buildJsonObject {}).ok)
+            assertFalse(invoke(buildJsonObject { put("ok", "true") }).ok)
+            assertEquals(0, attempts)
+            assertTrue(invoke(buildJsonObject { put("ok", true) }).ok)
+            assertEquals(5, checks)
+            assertEquals(1, attempts)
+        }
+        val lookup = dispatchWithActionEvidence("web_search", evidence = { error("unexpected phone check") }) {
+            DeviceToolResult(buildJsonObject { put("ok",true) })
+        }
+        assertTrue(lookup.ok)
     }
 }

@@ -1,3 +1,4 @@
+import { serveRuntimeMessages } from '../src/testSupport/runtimeMessagesFixture.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -18,9 +19,7 @@ test('image preview preserves original downloads, focus, zoom and retry feedback
   let unavailable = false;
   const server = createServer(async (req, res) => {
     if (req.url === '/original.png') { res.writeHead(unavailable ? 404 : 200, { 'content-type': 'image/png' }); res.end(unavailable ? '' : bytes); return; }
-    if (['/shared/agent/runtimeMessages.js','/shared/agent/locale.js'].includes(new URL(req.url,'http://fixture').pathname)) {
-      res.writeHead(200, {'content-type':'text/javascript'}); res.end(await readFile(resolve('.' + new URL(req.url,'http://fixture').pathname))); return;
-    }
+    if (await serveRuntimeMessages(req, res)) return;
     if (['/interfaceLanguages.js', '/tokens.css', '/imagePreview.js', '/imageResource.js', '/imageZoom.js', '/i18n.js', '/translations.js', '/styles.css'].includes(req.url)) {
       res.writeHead(200, { 'content-type': req.url.endsWith('.js') ? 'text/javascript' : 'text/css' });
       res.end(await readFile(resolve('desktop-ui' + req.url))); return;

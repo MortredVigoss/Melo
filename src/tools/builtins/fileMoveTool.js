@@ -165,10 +165,11 @@ export const fileMoveTool = {
         };
       }
 
+      let committed;
       let resolvedSrc;
       let resolvedDst;
       try {
-        const committed = await commitOperation(approved.operationToken, {
+        committed = await commitOperation(approved.operationToken, {
           identityOwner,
           expectedKinds: [OP_KIND.MOVE],
         });
@@ -380,6 +381,7 @@ export const fileMoveTool = {
         try {
           identityOwner.get(resolve(srcParentResolve.resolved, srcLeaf)).assertEntry(srcFd);
           identityOwner.get(resolve(dstParentResolve.resolved, dstLeaf)).assertEntry(dstFd);
+          committed.assertActive();
           _raw.renameat(srcFd, srcLeaf, dstFd, dstLeaf);
         } catch (err) {
           return { ok: false, output: `Move error: ${err.message}`, error: err.message };

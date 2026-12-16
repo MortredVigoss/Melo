@@ -69,6 +69,14 @@ export function summarizeChat(chat) {
     id: chat.id,
     title: chat.title,
     projectId: chat.projectId || null,
+    // An inactive chat still needs a verifiable target for queued notes.
+    // Never copy a provider, endpoint, or portable profile into the list.
+    agentId: chat.agentId || 'main',
+    ...(chat.modelSelection ? {modelSelection:{
+      profileId:chat.modelSelection.profileId || chat.modelSelection.portable?.connectionID || '',
+      model:chat.modelSelection.model || '',
+      ...(chat.modelSelection.mode === 'smart' ? {mode:'smart'} : {}),
+    }} : {}),
     mode: chat.mode,
     locked: Boolean(chat.locked),
     updatedAt: chat.updatedAt,

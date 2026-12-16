@@ -14,6 +14,13 @@ func verdict(_ decision: String, evidence: [String] = [], next: String = "") -> 
 }
 func read(_ id: String, _ url: String) -> ResponsesFunctionCall { ResponsesFunctionCall(callID: id, name: "open_url", arguments: "{\"url\":\"\(url)\"}") }
 
+func readResult(_ call: ResponsesFunctionCall, _ body: String) -> PhoneToolResult {
+    let args = try! JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as! [String: String]
+    let url = args["url"]!
+    return PhoneToolResult(output: WebPageText.envelope(WebPageText.openResult(
+        url: url, finalURL: url, title: "Example", description: "", text: body, page: 1)))
+}
+
 final class ReadTransport: AgentModelTransport, @unchecked Sendable {
     let offersTools = true; let timeoutCap: TimeInterval = 10
     var requests = 0
@@ -82,7 +89,7 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         let tools = AgentLoopTools(definitions: [openURL], instructions: "read", perform: { call in
             active += 1; peak = max(peak, active); defer { active -= 1 }; performed.append(call.callID)
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return PhoneToolResult(output: PhoneToolEnvelope.success("cancelled")) }
-            return PhoneToolResult(output: PhoneToolEnvelope.success("Page " + call.callID + ": verified body"))
+            return readResult(call, "Page " + call.callID + ": verified body")
         })
         let reply = try await AgentLoop(transport: ReadTransport(), tools: tools, budget: PhoneRunBudget(), latestUserMessage: "Read both pages", hooks: AgentLoopHooks(onToolCall: { records.append($0) })).run()
         assert(peak == 2 && performed.sorted() == ["a", "b"] && records.count == 2)
@@ -91,7 +98,7 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         // An answer that its check sent back and that comes in again unchanged gets the same verdict
         // without a check request; it still counts against the correction allowance, and the turn ends
         // at the allowance's limit. An answer whose wording changed is checked every time.
-        let quick = AgentLoopTools(definitions: [openURL], instructions: "read", perform: { call in PhoneToolResult(output: PhoneToolEnvelope.success("Page " + call.callID + " says A.")) })
+        let quick = AgentLoopTools(definitions: [openURL], instructions: "read", perform: { call in readResult(call, "Page " + call.callID + " says A.") })
         for reworded in [false, true] {
             let transport = SentBackTransport(reworded: reworded)
             var checkStages = [(String, String)](), reviews = 0
@@ -140,7 +147,7 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
             if !claimVerdict.isEmpty {
                 capped.checkClaim = ["verdict": claimVerdict, "evidenceId": "a", "evidenceQuote": "Page a says \(fact). The page is current.", "originalClaim": "The page says A.", "correction": "The page says B."]
             }
-            let source = AgentLoopTools(definitions: [openURL], instructions: "read", perform: { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Page a says \(fact). The page is current.")) })
+            let source = AgentLoopTools(definitions: [openURL], instructions: "read", perform: { call in readResult(call, "Page a says \(fact). The page is current.") })
             let budget = PhoneRunBudget()
             let cappedReply = try await AgentLoop(transport: capped, tools: source, budget: budget, latestUserMessage: draftQuestion, verification: draftVerification).run()
             assert(budget.exhausted() != nil && budget.used.providerCalls == 3 && capped.work == 2 && capped.checks == 1 && capped.verifications == 0, "no request may follow the check that exhausted the budget")

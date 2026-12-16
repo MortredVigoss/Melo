@@ -1,213 +1,116 @@
-// Chat-graph action planning + approval-response composition —
-// sub-phase 7d-5δ commit 1 of the desktopStore decomposition.
-// byte-for-byte port (CLAUDE.md §5).
-//
-// This module is the self-contained "plan an approval-required action
-// from the latest user turn" cluster used by the chat execution graph.
-// Two planners (local-command and external-mcp connector tool) feed a
-// thin entry that returns the first non-null match; a separate helper
-// composes the model-facing approval response when the graph commits to
-// the plan.
-//
-// Members (all originally LOCAL to desktopStore, none with external
-// callers — they ship together as a cluster):
-//
-//   • normalizeGraphNeedle           pure string → lowercase punctuation-stripped form
-//   • extractSearchQueryFromMessage  best-effort search-text extraction
-//   • planCommandAction              picks a curated COMMAND_TEMPLATES entry from natural-language
-//   • extractConnectorToolInput      best-effort parse of inline JSON / tail-args
-//   • planExternalConnectorAction    matches against enabled external-MCP connector tools
-//   • planChatGraphAction            entry: returns the first non-null planner result
-//   • buildApprovalResponse          assistant-facing message body when the graph commits to a plan
-//
-// Only `agentUsesTool` is imported from outside the cluster.
-
+// An approval plan ends the turn before the model sees it. Only take this
+// shortcut for an unambiguous target the template can actually represent.
+// Everything else continues through the regular permission-checked tool loop.
 import { agentUsesTool } from '../../domain/agent/agentTools.js';
-import { isExplicitActionRequest, isExplicitLocalSearch, maskQuotedText } from '../../retrieval/requestPolicy.js';
+import { getRequestNetworkPolicy, isExplicitActionRequest, isExplicitLocalSearch, maskQuotedText } from '../../retrieval/requestPolicy.js';
 
-function normalizeGraphNeedle(value = '') {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[`"'“”‘’()（）{}\[\]<>《》,，.。!?！？:：;；/\\|_~-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+const QUOTE_PAIRS = new Map(['""', "''", '\x60\x60', '“”', '‘’', '「」', '『』'].map(pair => [...pair]));
+function quotedArgument(text) {
+  const end = QUOTE_PAIRS.get(text[0]);
+  return end && text.indexOf(end, 1) === text.length - 1 ? text.slice(1, -1) : null;
 }
 
-function extractSearchQueryFromMessage(message = '') {
-  const raw = String(message || '').trim();
-  if (!raw) {
-    return '';
-  }
-
+function extractSearchQueryFromMessage(raw) {
   const action = maskQuotedText(raw).match(/\b(?:search|find|grep|ripgrep|rg)\b|搜索|查找|检索/iu);
   if (!action) return '';
-  const tail = raw.slice(action.index + action[0].length).trim();
-  const quotedMatch = tail.match(/["“”'‘’](.+?)["“”'‘’]/);
-  if (quotedMatch?.[1]) {
-    return /[\p{L}\p{N}]/u.test(quotedMatch[1]) ? quotedMatch[1].trim() : '';
+  const cli = /^(?:rg|grep|ripgrep)$/iu.test(action[0]);
+  let tail = raw.slice(action.index + action[0].length).trim().replace(/[。.!！?？]+$/u, '').trim();
+  if (!cli) {
+    tail = tail.replace(/^(?:(?:the |this )?(?:workspace|repo(?:sitory)?|codebase|local files)\s+|(?:当前|这个|本地)?(?:工作区|仓库|代码库)\s*)/iu, '')
+      .replace(/^for\s+/iu, '').replace(/\s+(?:in|within)\s+(?:the |this )?(?:workspace|repo(?:sitory)?|codebase)$/iu, '');
   }
-
-  const patterns = [
-    /(?:search|find|grep|ripgrep|rg)\s+(?:for\s+)?(.+)$/i,
-    /(?:搜索|查找|检索)\s*(.+)$/i,
-  ];
-
-  for (const pattern of patterns) {
-    const match = raw.match(pattern);
-    if (match?.[1]) {
-      const query = match[1].trim().replace(/^(?:the |this )?(?:workspace|repo(?:sitory)?|codebase|local files)\s+(?:for\s+)?/iu, '').replace(/[。.!！?？]+$/u, '').trim();
-      return /[\p{L}\p{N}]/u.test(query) ? query : '';
-    }
-  }
-
-  return '';
+  // A path, command flags or an extra step cannot be represented by the
+  // single-query approval template. Keep quoted data (including negations).
+  const quoted = quotedArgument(tail);
+  if (quoted === null && (cli && /\s/u.test(tail)
+    || /["“”'‘’\x60;\n|&]|然后|并且|再帮我|并(?:检查|修改|修复|替换)|\b(?:then|and (?:replace|edit|fix|change|run))\b/iu.test(tail))) return '';
+  const query = (quoted ?? tail).trim();
+  return !query.startsWith('-') && /[\p{L}\p{N}]/u.test(query) ? query : '';
 }
 
-function planCommandAction({ latestUserMessage = '', activeAgentProfile, chat }) {
-  if (activeAgentProfile?.capabilities && !activeAgentProfile.capabilities.runCommands) {
-    return null;
+const COMMAND_SPECS = [
+  ['git-status', 'Run Git status', /^(?:git status|仓库状态|git 状态|当前分支)$/iu],
+  ['npm-build', 'Run project build', /^(?:npm run build|run build|build the project|构建)$/iu],
+  ['pwd', 'Show working directory', /^(?:pwd|working directory|workspace root|工作目录|根目录)$/iu],
+  ['list-files', 'List workspace files', /^(?:ls|list files|show files|列出文件|文件列表)$/iu],
+];
+
+function planCommandAction({ latestUserMessage: raw, activeAgentProfile, chat }) {
+  if (!agentUsesTool(activeAgentProfile, 'local-command')) return null;
+  const commandText = raw.replace(/^(?:(?:please|can you|could you|would you)\s+)+|^(?:(?:请|麻烦|帮我)\s*)+/iu, '')
+    .replace(/[。.!！]+$/u, '').trim();
+  const target = commandText.replace(/^(?:run|execute|show|use)\s+|^(?:运行|执行|查看|显示|使用)\s*/iu, '');
+  const quoted = /^(?:run\s+|execute\s+|运行|执行)/iu.test(commandText) ? quotedArgument(target) : null;
+  // Only the current workspace is implicit in the approval. Keep all other
+  // paths, flags, quoted operands and trailing instructions intact.
+  const workspaceStatus = /^(?:run|execute)[ \t]+(git status)[ \t]+(?:for|in)[ \t]+this workspace$/iu.exec(commandText);
+  const command = (workspaceStatus?.[1] ?? quoted ?? target).trim();
+  let spec = COMMAND_SPECS.find(([, , pattern]) => pattern.test(commandText) || pattern.test(command));
+  let query = '';
+  if (!spec && isExplicitLocalSearch(raw)) {
+    query = extractSearchQueryFromMessage(raw);
+    if (query) spec = ['search-text', 'Search workspace text'];
   }
-
-  const raw = String(latestUserMessage || '').trim();
-  const message = normalizeGraphNeedle(raw);
-  if (!message || !isExplicitActionRequest(raw)) {
-    return null;
-  }
-
-  const commandSpecs = [
-    {
-      templateId: 'git-status',
-      title: 'Run Git status',
-      patterns: [/git status/i, /仓库状态/i, /git 状态/i, /当前分支/i],
-    },
-    {
-      templateId: 'npm-build',
-      title: 'Run project build',
-      patterns: [/npm run build/i, /\brun build\b/i, /\bbuild the project\b/i, /构建/i],
-    },
-    {
-      templateId: 'pwd',
-      title: 'Show working directory',
-      patterns: [/\bpwd\b/i, /working directory/i, /workspace root/i, /工作目录/i, /根目录/i],
-    },
-    {
-      templateId: 'list-files',
-      title: 'List workspace files',
-      patterns: [/\bls\b/i, /list files/i, /show files/i, /列出文件/i, /文件列表/i],
-    },
-  ];
-
-  const quotedCommand = /^(?:(?:please|can you|could you)\s+)*(?:run|execute)\s+[`"“]|^(?:请|帮我|请帮我)?(?:运行|执行)\s*[`"“]/iu.test(raw);
-  const commandText = quotedCommand ? raw : maskQuotedText(raw);
-  for (const spec of commandSpecs) {
-    if (spec.patterns.some(pattern => {
-      const match = pattern.exec(commandText);
-      if (!match) return false;
-      const prefix = commandText.slice(0, match.index).replace(/[`"“]/gu, '').trim();
-      return /^(?:(?:please|can you|could you|would you|run|execute|show|use|list)\s*)*$/iu.test(prefix) ||
-        /^(?:(?:请|麻烦|帮我|运行|执行|查看|显示|使用|列出)\s*)*$/u.test(prefix);
-    })) {
-      return {
-        kind: 'command',
-        requiresApproval: true,
-        title: spec.title,
-        description: `Queue approval to run ${spec.title.toLowerCase()} for this chat.`,
-        payload: {
-          templateId: spec.templateId,
-          query: '',
-          projectId: chat?.projectId || null,
-        },
-      };
-    }
-  }
-
-  if (
-    isExplicitLocalSearch(raw)
-  ) {
-    const query = extractSearchQueryFromMessage(raw);
-    if (query) {
-      return {
-        kind: 'command',
-        requiresApproval: true,
-        title: 'Search workspace text',
-        description: `Queue approval to search the workspace for "${query}".`,
-        payload: {
-          templateId: 'search-text',
-          query,
-          projectId: chat?.projectId || null,
-        },
-      };
-    }
-  }
-
-  return null;
-}
-
-function extractConnectorToolInput(message = '', matchedToolName = '') {
-  const raw = String(message || '').trim();
-  const toolIndex = matchedToolName ? raw.toLowerCase().indexOf(matchedToolName.toLowerCase()) : -1;
-  const remainder = toolIndex >= 0 ? raw.slice(toolIndex + matchedToolName.length).trim() : '';
-  const jsonMatch = raw.match(/\{[\s\S]+\}$/);
-  if (jsonMatch?.[0]) {
-    try {
-      return JSON.parse(jsonMatch[0]);
-    } catch {}
-  }
-
+  if (!spec) return null;
+  const [templateId, title] = spec;
   return {
-    query: remainder || raw,
+    kind: 'command',
+    requiresApproval: true,
+    title,
+    description: query ? `Queue approval to search the workspace for "${query}".` : `Queue approval to run ${title.toLowerCase()} for this chat.`,
+    payload: { templateId, query, projectId: chat?.projectId || null },
   };
 }
 
-function planExternalConnectorAction({
-  latestUserMessage = '',
-  activeAgentProfile,
-  agentConnectors = [],
-  chat,
-}) {
-  if (!agentUsesTool(activeAgentProfile, 'external-connectors')) {
-    return null;
-  }
+// Compare literal names at the requested position. Punctuation in ids is
+// significant (docs.search, docs_search, search and search_v2 differ).
+function afterName(text, name, connectorPrefix = false) {
+  if (!name || !text.toLowerCase().startsWith(name.toLowerCase())) return null;
+  const tail = text.slice(name.length);
+  if (connectorPrefix && /^\s*[/:：的]/u.test(tail)) return tail.replace(/^\s*[/:：的]\s*/u, '');
+  return /^(?:$|[\s,，。！？!{]|[.](?:\s|$))/u.test(tail) ? tail.trim() : null;
+}
 
-  const raw = String(latestUserMessage || '').trim();
-  const message = normalizeGraphNeedle(maskQuotedText(raw));
-  if (!message || !isExplicitActionRequest(raw)) {
-    return null;
-  }
-
-  for (const connector of agentConnectors.filter(
-    entry => entry.type === 'external-mcp' && entry.enabled,
-  )) {
-    const connectorNeedle = normalizeGraphNeedle(connector.name);
+function planExternalConnectorAction({ latestUserMessage: raw, activeAgentProfile, agentConnectors, chat }) {
+  if (!agentConnectors.length || !agentUsesTool(activeAgentProfile, 'external-connectors')) return null;
+  const verb = raw.match(/^(?:(?:please|can you|could you|would you)\s+)*(?:run|execute|invoke|call|use)\s+|^(?:(?:请|麻烦|帮我)\s*)*(?:运行|执行|调用|使用)\s*/iu);
+  if (!verb) return null;
+  const target = raw.slice(verb[0].length);
+  const matches = [];
+  for (const connector of agentConnectors) {
+    if (connector.type !== 'external-mcp' || !connector.enabled) continue;
+    const prefix = afterName(target, connector.name, true);
     for (const tool of connector.manifest?.tools || []) {
-      const toolNeedle = normalizeGraphNeedle(tool.name);
-      const matched =
-        (toolNeedle && message.includes(toolNeedle)) ||
-        (connectorNeedle &&
-          toolNeedle &&
-          message.includes(connectorNeedle) &&
-          message.includes(toolNeedle));
-
-      if (!matched) {
-        continue;
+      let rest = prefix === null ? null : afterName(prefix, tool.name);
+      if (rest === null) {
+        rest = afterName(target, tool.name);
+        if (rest === null) continue;
+        const suffix = rest.match(/^(?:on|via|using)\s+/iu);
+        if (suffix) {
+          rest = afterName(rest.slice(suffix[0].length), connector.name);
+          if (rest === null) continue;
+        } else {
+          // Bare generic words ("use search") are not connector addresses.
+          if (!/(?:call|invoke|调用)\s*$/iu.test(verb[0]) && !/[._:-]/u.test(tool.name)) continue;
+          if (rest && !/^(?:\{|[.!。！]$)/u.test(rest)) continue;
+        }
       }
-
-      return {
-        kind: 'external-tool',
-        requiresApproval: true,
-        title: `Run ${connector.name} / ${tool.name}`,
-        description: `Queue approval to run ${tool.name} on ${connector.name}.`,
-        payload: {
-          connectorId: connector.id,
-          toolName: tool.name,
-          input: extractConnectorToolInput(raw, tool.name),
-          projectId: chat?.projectId || null,
-        },
-      };
+      matches.push({ connector, tool, rest });
     }
   }
-
-  return null;
+  if (matches.length !== 1) return null;
+  const [{ connector, tool, rest }] = matches;
+  let input = { query: rest || raw };
+  if (rest.startsWith('{')) {
+    try { input = JSON.parse(rest); } catch { return null; }
+  }
+  return {
+    kind: 'external-tool',
+    requiresApproval: true,
+    title: `Run ${connector.name} / ${tool.name}`,
+    description: `Queue approval to run ${tool.name} on ${connector.name}.`,
+    payload: { connectorId: connector.id, toolName: tool.name, input, projectId: chat?.projectId || null },
+  };
 }
 
 export function planChatGraphAction({
@@ -215,21 +118,13 @@ export function planChatGraphAction({
   activeAgentProfile,
   agentConnectors = [],
   chat,
+  requestToolPolicy,
 }) {
-  return (
-    planExternalConnectorAction({
-      latestUserMessage,
-      activeAgentProfile,
-      agentConnectors,
-      chat,
-    }) ||
-    planCommandAction({
-      latestUserMessage,
-      activeAgentProfile,
-      chat,
-    }) ||
-    null
-  );
+  const raw = String(latestUserMessage || '').trim();
+  const policy = requestToolPolicy || getRequestNetworkPolicy(raw);
+  if (policy.toolsForbidden || policy.localToolsForbidden || !isExplicitActionRequest(raw)) return null;
+  const request = { latestUserMessage: raw, activeAgentProfile, agentConnectors, chat };
+  return planCommandAction(request) || planExternalConnectorAction(request);
 }
 
 export function buildApprovalResponse(plannedAction, approval) {

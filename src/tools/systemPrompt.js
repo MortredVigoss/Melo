@@ -78,6 +78,17 @@ const NATIVE_TOOL_INSTRUCTIONS = nativeToolInstructions('responses');
 
 // ─── Schema formatter ─────────────────────────────────────────────────────────
 
+// Describe the actual input contract, including per-turn permission enums.
+// Demonstrations and default values can contain concrete user data and are
+// never a source of arguments for a live model turn.
+function parameterConstraints(def) {
+  const keys = ['enum','const','minimum','maximum','minLength','maxLength','minItems','maxItems'];
+  const limits = keys.filter(key => def[key] !== undefined)
+    .map(key => key + '=' + JSON.stringify(def[key]));
+  if (def.items?.type) limits.push('items=' + def.items.type);
+  return limits.length ? ' [' + limits.join(', ') + ']' : '';
+}
+
 function formatParameterSchema(schema) {
   if (!schema || schema.type !== 'object' || !schema.properties) return '';
 
@@ -88,13 +99,13 @@ function formatParameterSchema(schema) {
     const req = required.has(key) ? ' (required)' : '';
     const type = def.type || 'any';
     const desc = def.description ? ` — ${def.description}` : '';
-    parts.push(`  - \`${key}\`: ${type}${req}${desc}`);
+    parts.push(`  - \`${key}\`: ${type}${req}${parameterConstraints(def)}${desc}`);
   }
 
   return parts.join('\n');
 }
 
-function formatTool(tool, { includeExamples = true } = {}) {
+function formatTool(tool, { includeExamples = false } = {}) {
   const lines = [
     `### ${tool.id}`,
     tool.description,
@@ -106,14 +117,11 @@ function formatTool(tool, { includeExamples = true } = {}) {
     lines.push(params);
   }
 
-  if (tool.examples?.length) {
-    const ex = tool.examples[0];
-    if (includeExamples) {
-      lines.push('**Example:**');
-      lines.push(`\`\`\`\n<tool_call>\n${JSON.stringify({ id: 'call_001', name: tool.id, arguments: ex }, null, 2)}\n</tool_call>\n\`\`\``);
-    } else {
-      lines.push(`Example arguments: ${JSON.stringify(ex)}`);
-    }
+  // Example calls are available on explicit request for documentation.
+  // Agent, member and skill sessions use the schema alone by default.
+  if (includeExamples === true && tool.examples?.length) {
+    const example = { id:'call_001', name:tool.id, arguments:tool.examples[0] };
+    lines.push('**Example:**', `\`\`\`\n<tool_call>\n${JSON.stringify(example, null, 2)}\n</tool_call>\n\`\`\``);
   }
 
   return lines.join('\n');

@@ -8,9 +8,8 @@
  *   2. `tool.name` — Title Case (e.g. "File Read"), no CamelCase
  *      outliers ("FileRead") or sentence-case ("Browser open").
  *   3. `examples` — every registered tool surfaces at least one
- *      example.  `systemPrompt.js` reads `tool.examples[0]` to give
- *      the LLM few-shot — tools without examples silently get less
- *      grounding than peers.
+ *      example for documentation. The model receives input constraints
+ *      and never needs to read those demonstrations.
  *
  * These are static invariants over the registered tool list; the
  * test imports the registry, bootstraps built-ins, and asserts.  If
@@ -21,6 +20,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bootstrapBuiltinTools, getAllTools } from './registry.js';
+import { buildToolsSystemPrompt } from './systemPrompt.js';
 
 test.before(() => {
   // bootstrapBuiltinTools is idempotent — safe whether registry was
@@ -58,12 +58,12 @@ test('all registered tools use Title Case `name` (no CamelCase / sentence-case)'
     `tool.name must be Title Case; offenders:\n  ${offenders.join('\n  ')}`);
 });
 
-test('every registered tool exposes at least one `examples` entry (systemPrompt reads examples[0])', () => {
+test('every registered tool exposes at least one `examples` entry for documentation', () => {
   const missing = getAllTools()
     .filter(t => !Array.isArray(t.examples) || t.examples.length === 0)
     .map(t => t.id);
   assert.equal(missing.length, 0,
-    `tools missing examples (systemPrompt.js:84 reads tool.examples[0]):\n  ${missing.join('\n  ')}`);
+    `tools missing documentation examples:\n  ${missing.join('\n  ')}`);
 });
 
 test('tool.id is snake_case (no mixedCase or kebab-case drift)', () => {
@@ -79,4 +79,16 @@ test('tool.id is snake_case (no mixedCase or kebab-case drift)', () => {
   }
   assert.equal(offenders.length, 0,
     `tool.id must be snake_case; offenders: ${offenders.join(', ')}`);
+});
+
+test('live tool prompts never read example arguments from any built-in registry entry', () => {
+  const tools = getAllTools();
+  assert.ok(tools.length > 0);
+  const guarded = tools.map(tool => Object.create(tool, {
+    examples: { get() { assert.fail('live example read for ' + tool.id); } },
+  }));
+  const prompt = buildToolsSystemPrompt(guarded);
+  assert.equal(prompt,buildToolsSystemPrompt(guarded,{protocol:'xml',includeExamples:false}));
+  for (const tool of tools) assert.ok(prompt.includes('### ' + tool.id + '\n'));
+  assert.doesNotMatch(prompt,/Example arguments:|call_001/);
 });

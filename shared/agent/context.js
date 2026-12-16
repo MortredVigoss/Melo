@@ -90,9 +90,19 @@ export function historyPage({ message, fromChar = 0, baseOffset = 0, maxTokens =
   const offset = Math.max(0, Math.min(body.length, Math.floor(fromChar) || 0));
   const header = `[#${message.id}] ${message.role} (character ${offset + baseOffset}):\n`;
   // Host supplies one bounded original slice at a time, never a whole database.
-  const text = truncateToTokens(body.slice(offset), Math.max(1, Math.min(8000, maxTokens) - estimateTextTokens(header) - 32));
+  const rest = body.slice(offset);
+  const room = Math.floor(Math.min(8000, maxTokens)) - estimateTextTokens(header) - 32;
+  if (!Number.isFinite(room) || room < 0) overflow();
   const marker = '\n[Context excerpt truncated to fit request budget.]';
-  const truncated = text !== body.slice(offset);
-  const consumed = truncated ? text.length - marker.length : body.length - offset;
+  let text = truncateToTokens(rest, room, marker);
+  const truncated = text !== rest;
+  let consumed = truncated ? text.length - marker.length : rest.length;
+  if (truncated && consumed <= 0) {
+    // For tiny pages the marker itself may not fit. The cursor must still
+    // advance by at least one complete code point, or fail explicitly.
+    text = truncateToTokens(rest, room, '');
+    consumed = text.length;
+    if (!consumed) overflow();
+  }
   return { output: header + text, nextOffset: offset + consumed, complete: !truncated, sourceMessageId: message.id };
 }

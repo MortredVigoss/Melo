@@ -199,3 +199,23 @@ test('cancelling the run aborts the open prompt; a late click writes nothing', a
   await assert.rejects(respondCapabilityRequest(requestId, 'run', { home }), { statusCode: 404 });
   assert.deepEqual(listGrants({ home }), []);
 });
+
+test('network withdrawal while approving a remote PDF write overrides the elevation grant',async t=>{
+  const {pdfTool}=await import('./builtins/pdfTool.js');
+  const home=await makeHome(t);
+  const counter={runs:0}, sse=answering(home,'run');
+  let denied=false;
+  const policy={get fetchForbidden(){return denied;}};
+  const context={...turn(home,{env:{MELO_CAPABILITY_PROMPT_TIMEOUT_MS:'2000'}}),requestToolPolicy:policy};
+  const tool={...fileWrite(counter),capability:pdfTool.capability};
+  const result=await runWithRequestContext(context,()=>executeTool(tool,
+    {action:'merge',path:'merged.pdf',source:'https://example.invalid/a.pdf'},
+    {...WS(home),sseEmitter:(type,value)=>{
+      if(type==='capability_request')denied=true;
+      sse.emit(type,value);
+    }}));
+  assert.equal(sse.requests().length,1);
+  assert.equal(counter.runs,0);
+  assert.equal(result.error,'REQUEST_TOOL_DENIED');
+  assert.equal(result.meta.executionStarted,false);
+});

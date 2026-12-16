@@ -1,8 +1,8 @@
-import { getRequestNetworkPolicy, requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { createTurnToolPolicy } from './turnToolPolicy.js';
+import { runWithRequestContext } from '../../../runtime/requestScope.js';
 import { deliveryEvidence } from '../../../../shared/agent/evidence.js';
-import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME, taskProgressPresentation, taskEvaluationSnapshot } from '../../../../shared/agent/taskEvaluation.js';
-import { internalRouteCatalog, amendInternalCatalog, memberCandidate, ADAPTIVE_ROUTING_INSTRUCTIONS, startInternalJob, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
-import { internalRoleSuggestions } from './internalRoles.js';
+import { TASK_PROGRESS_NAME, taskProgressPresentation, taskEvaluationSnapshot } from '../../../../shared/agent/taskEvaluation.js';
+import { memberCandidate, startInternalJob, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
 import { runInternalMembers } from './internalMembers.js';
 import { runLimitDelivery } from '../../../runtime/limitDelivery.js';
 import { isDeliveryLimit } from '../../../../shared/agent/limitDelivery.js';
@@ -25,7 +25,8 @@ import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
 import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/capabilityScope.js';
 import { recordMemoryFeedback } from '../../../memory/store.js';
 import { runAgentTeam } from '../../../agents/team.js';
-import { takeSupplements, supplementMessage } from '../supplements.js';
+import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { takeSupplements, supplementMessage, supplementPolicy } from '../supplements.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
 import { nowIso } from '../../../shared/helpers.js';
 import { effectiveAgentProfile } from '../../../state/agentProfiles.js';
@@ -35,22 +36,20 @@ import { tryImageEditFastPath } from '../imageEditFastPath.js';
 import { formatModelMessageForVisionDebug } from '../visionDebug.js';
 import { createCoreTurn } from '../../../runtime/sharedAgentCore.js';
 import { buildMemberBackground } from '../../../agents/memberBackground.js';
-import { buildSearchRoutingPrompt } from '../../../retrieval/searchRouter.js';
-import { buildToolsSystemPrompt } from '../../../tools/systemPrompt.js';
 import { projectToolResultForPersist, deriveUnifiedErrorCode } from '../toolResultProjection.js';
 import { getTool, getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent, indexMcpTools } from '../../../tools/mcpRegistry.js';
 import { executeToolCalls } from '../../../tools/executor.js';
 import { buildToolInvocationRecord, appendToolInvocationRecord, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
-import { inferImageTask, runImageTask } from '../imageTask.js';
+import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
 import { visionConnection, imageSettings } from '../../../images/imageSettings.js';
 import { prepareVisionInputs } from '../../../media/visionInputs.js';
 import { collectVerificationEvidence } from '../../../retrieval/verificationEvidence.js';
 import { parseUncertaintyMarker } from '../../../retrieval/selfVerification.js';
 import { intentRequiresVerification } from '../../../retrieval/intentRouter.js';
 import { fitRequestContext, attachTurnContextToMessages } from '../contextBudget.js';
-import { createFunctionCallingSession, compactToolChain, toolProtocolFor } from '../../../tools/functionCalling.js';
-import { createToolDeferral, LOAD_TOOLS_NAME } from './deferredTools.js';
+import { compactToolChain } from '../../../tools/functionCalling.js';
+import { LOAD_TOOLS_NAME } from './deferredTools.js';
 import { buildToolChainRecord } from '../../../tools/toolProtocol.js';
 
 // Stable prompt blocks rendered on every turn; reported in memoryUsage, never recall feedback (bug audit M8).
@@ -74,8 +73,14 @@ export function createInvokeModelNode(turn) {
       toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling };
     let continuationTeam = null;
     const teamTask = state.tasks?.find(t=>t.execution?.requestId===context.requestId && t.execution?.teamPlan);
-    if (teamTask || teamPlan) {
-      const team = await runAgentTeam({recoverPartials:true,extraTools:[...(graphState.skillTools||[]),...(graphState.mcpTools||[])],plan:teamTask?.execution.teamPlan || teamPlan,task:teamTask?.execution.content || latestUserMessage,config:delegatedModelConfig,workspacePath:workspace?.rootPath,signal,sseEmitter,chatId:chat.id,allowedToolIds:graphState.visibleToolIds || [],capabilities:context.capabilityScope.capabilities,agentProfiles:Object.fromEntries(Object.keys(state.agentProfiles).map(id=>[id,effectiveAgentProfile(state,id,chat.projectId)])),lead:graphState.activeAgentProfile,background:buildMemberBackground({chat,projectContext:graphState.projectContext}),chatSource:chat.source || 'desktop',projectId:chat.projectId});
+    const preparedPolicy = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
+    const currentPolicy = (base = preparedPolicy) => supplementPolicy(chat.id, base, context);
+    const teamPolicy = currentPolicy();
+    if ((teamTask || teamPlan) && !teamPolicy.toolsForbidden) {
+      const teamContext = Object.freeze({...context,requestToolPolicy:teamPolicy});
+      const extras = [...(graphState.skillTools || []), ...(graphState.mcpTools || [])];
+      const team = await runWithRequestContext(teamContext, () => runAgentTeam({recoverPartials:true,
+        extraTools:extras.filter(tool=>requestAllowsTool(tool,teamPolicy)),plan:teamTask?.execution.teamPlan || teamPlan,task:teamTask?.execution.content || latestUserMessage,config:delegatedModelConfig,workspacePath:workspace?.rootPath,signal,sseEmitter,chatId:chat.id,allowedToolIds:(graphState.visibleToolIds || []).filter(id=>requestAllowsTool(id,teamPolicy)),capabilities:context.capabilityScope.capabilities,agentProfiles:Object.fromEntries(Object.keys(state.agentProfiles).map(id=>[id,effectiveAgentProfile(state,id,chat.projectId)])),lead:graphState.activeAgentProfile,background:buildMemberBackground({chat,projectContext:graphState.projectContext}),chatSource:chat.source || 'desktop',projectId:chat.projectId}));
       modelResponses.push(...team.results.flatMap(r=>r.receipts),...team.summaryReceipts);
       if (team.needsContinuation && !userSignal?.aborted) {
         continuationTeam = team;
@@ -100,19 +105,26 @@ export function createInvokeModelNode(turn) {
     // See imageEditFastPath.js for the gating + pipeline. Failures /
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
-    const task = context.requestToolPolicy?.toolsForbidden ? null : inferImageTask(latestUserMessage, graphState.modelMessages, imageTask);
+    const imageAllowed = (remote = false) => requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
+    let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
     // Image references are matched against model parts by URL, so the task
     // attachments use the same hydrated data URLs as the model window.
     const attachments = await hydrateAttachments(taskMessage?.attachments || [], { home });
+    if (!imageAllowed()) task = null;
     if (task && taskMessage) {
       taskMessage.metadata = {...taskMessage.metadata,imageTask:task};
       await onImageTaskResolved?.(task);
+      sseEmitter?.('image_task_resolved', {action: task.action, count: task.count});
+      if (!imageAllowed()) task = null;
     }
-    if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {reply:runtimeMessage('mediaDenied', config.replyLanguage),next:'finalize'};
+    if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {
+      reply: runtimeMessage('mediaDenied', config.replyLanguage), next: 'finalize',
+      completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }),
+    };
     if (task && task.action !== 'analyze') {
-      const reply = await runImageTask({task,config,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
-      return {reply,next:'finalize'};
+      const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
+      return { reply, completionForReply: () => completion, next: 'finalize' };
     }
     if (task?.action === 'analyze') {
       const references = new Map(task.references.map(ref => [attachments.find(a => a.id === ref.attachmentId)?.url,ref]));
@@ -126,7 +138,10 @@ export function createInvokeModelNode(turn) {
     }
     const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
-    const fastPathReply = context.requestToolPolicy?.toolsForbidden || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+    const editedImages = [];
+    const fastPathReply = !imageAllowed() || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+      imageAllowed,
+      onArtifact: id => editedImages.push(id),
       config: { ...config, model:selectedModel },
       messages: graphState.modelMessages,
       workspace,
@@ -135,49 +150,19 @@ export function createInvokeModelNode(turn) {
       sseEmitter,
     });
     if (typeof fastPathReply === 'string' && fastPathReply.trim()) {
-      return { reply: fastPathReply, next: 'finalize' };
+      return { reply: fastPathReply, completionForReply: () => imageCompletion(editedImages, 1), next: 'finalize' };
     }
 
     // Shared with the iPhone loop (shared/protocol/agent-loop.json).
     // A coding project runs with the coding round limit unless the Agent saved its own (codingProject.js).
     const loopLimits = resolveLoopLimits({ maxIterations: codingIterations(graphState.activeAgentProfile?.collaboration?.maxTaskIterations, graphState.codingProject) });
     const MAX_TOOL_ITERATIONS = loopLimits.maxIterations;
-    let routeGoal = graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage;
-    // Optional members see the same authorized capability snapshot as the lead.
-    // Prefer Melo's readable search in a member when available; the lead keeps
-    // its own tools and provider-hosted search without an extra router request.
-    const memberHostedSearch = graphState.searchPlan.nativeWebSearchEnabled === true && !(graphState.searchPlan.sharedPlan?.availableTools || []).includes('web_search');
-    let catalog = !teamTask && !teamPlan && !context.requestToolPolicy?.toolsForbidden && internalRouteCatalog(routeGoal,
-      [...graphState.promptTools.map(t => t.id), ...(memberHostedSearch ? ['native_web_search'] : [])], internalRoleSuggestions(graphState.promptTools));
-    let leadNativeSearch = graphState.searchPlan.nativeWebSearchEnabled === true;
-    let leadNativeImages = true;
-    const leadSearchPrompt = () => buildSearchRoutingPrompt(graphState.searchPlan);
-    if (catalog) graphState.promptTools = [...graphState.promptTools, { id: ROUTE_NAME, name: ROUTE_NAME, description: catalog.definition.description, parametersSchema: catalog.definition.parameters }];
-    if (catalog) graphState.promptTools.push({ id: TASK_PROGRESS_NAME, name: TASK_PROGRESS_NAME, description: TASK_PROGRESS_DEFINITION.description, parametersSchema: TASK_PROGRESS_DEFINITION.parameters });
-    // A supplement can close routing or make its ledger stale. Keep the ledger available for revision.
-    const ledgerOffered = !!catalog;
-    // The lead sends MCP tool definitions only once it asks for them (see
-    // deferredTools.js). Declarations for the whole turn keep every tool, so
-    // effects, scope and dispatch of a loaded tool are what they always were.
-    const sessionConfig = () => ({ ...delegatedModelConfig, ...(vision || {}), toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling });
-    const deferral = createToolDeferral(graphState.promptTools, { enabled: env.MELO_DEFERRED_TOOLS !== '0' && config.deferredTools !== false, native: toolProtocolFor(sessionConfig()) !== 'xml' });
-    const declaredTools = deferral ? [...graphState.promptTools, deferral.loaderTool] : graphState.promptTools;
-    if (deferral) graphState.promptTools = [...deferral.active, deferral.loaderTool];
-    let toolsLoaded = false;
     const assignments = [];
-    const restrictedToolIds = new Set();
     // Responses in a row whose every assignment was refused. Such a response costs no round and no error
     // in the shared loop, so a model that kept sending one could spend the whole allowance on refusals.
     let refusedRouteRounds = 0;
-    let closedRouterSession;
-    // One id space for every session of this turn (see createFunctionCallingSession).
-    const turnCallIds = new Set(), callIdScope = { callIds: turnCallIds };
-    let functionSession = createFunctionCallingSession({ ...delegatedModelConfig, ...(vision || {}),
-      toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling }, graphState.promptTools, callIdScope);
-    let loopSections = graphState.promptSections.map(section => section.id === 'tools' && graphState.promptTools.length
-      ? { ...section, text: [leadSearchPrompt(), buildToolsSystemPrompt(graphState.promptTools,
-        { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol })].filter(Boolean).join('\n\n') } : section);
-    loopSections.push({ id: 'adaptive-routing', text: ADAPTIVE_ROUTING_INSTRUCTIONS, required: true });
+    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments });
+    const { declaredTools, allowNativeImage } = turnTools;
     // Running message list for the tool loop — starts from the prepared window.
     let loopMessages = [...graphState.modelMessages];
     traceEvent('context.snapshot', { source: 'prepared-sections' }, { sections: graphState.promptSections, memory: graphState.memoryUsage || [], skillTools: (graphState.skillTools || []).map(tool => ({ id: tool.id, description: tool.description })) });
@@ -207,12 +192,9 @@ export function createInvokeModelNode(turn) {
     const skillToolsById = new Map((graphState.skillTools || []).map(t => [t.id, t]));
     // MCP tools resolve by id (`mcp:s:t`, XML prompt) or wire name (`mcp__s__t`).
     const mcpToolsByName = indexMcpTools(graphState.mcpTools || []);
-    const visibleToolIds = new Set(graphState.visibleToolIds || []);
-    if (deferral) visibleToolIds.add(LOAD_TOOLS_NAME);
-    const allowedToolIdList = [...visibleToolIds];
-    const coreTurn = createCoreTurn({ budget, runId: String(context.requestId), turnId: chat.id,
-      goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, tools: declaredTools,
-      allowedTools: allowedToolIdList, requiredTools: graphState.searchPlan.sharedPlan?.requiredTools, toolDependencies: graphState.searchPlan.sharedPlan?.toolDependencies, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
+    const coreTurn = createCoreTurn({ budget, workspacePath:workspace?.rootPath, runId: String(context.requestId), turnId: chat.id,
+      goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: graphState.modelMessages, tools: declaredTools,
+      allowedTools: turnTools.initialToolIds, requiredTools: graphState.searchPlan.sharedPlan?.requiredTools, toolDependencies: graphState.searchPlan.sharedPlan?.toolDependencies, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });
     let allowedDispatchTools = null;
@@ -226,27 +208,9 @@ export function createInvokeModelNode(turn) {
     };
 
     const joinSupplements = supplements => {
-      for (const entry of supplements) {
-        catalog = amendInternalCatalog(catalog, entry.text);
-        const policy = getRequestNetworkPolicy(entry.text);
-        for (const tool of declaredTools) if (!requestAllowsTool(tool, policy)) restrictedToolIds.add(tool.id);
-        if (!requestAllowsTool('web_search', policy)) leadNativeSearch = false;
-        if (policy.toolsForbidden) leadNativeImages = false;
-      }
-      // User amendments may narrow capability; nothing in a model or tool
-      // reply can restore it. Rebuild the offered definitions and reject even
-      // stale calls at dispatch, including hosted search on the next request.
-      closedRouterSession = null;
-      for (const job of assignments) job.submitted = false; // The amended goal needs a new acceptance decision.
-      routeGoal = [routeGoal, ...supplements.map(entry => entry.text)].join('\n');
-      if (catalog) {
-        graphState.promptTools = graphState.promptTools.map(t => t.id === ROUTE_NAME
-          ? { ...t, description: catalog.definition.description, parametersSchema: catalog.definition.parameters } : t);
-        functionSession = createFunctionCallingSession(sessionConfig(), graphState.promptTools, callIdScope);
-        loopSections = loopSections.map(s => s.id === 'tools' ? { ...s, text: [leadSearchPrompt(), buildToolsSystemPrompt(graphState.promptTools,
-          { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol })].join('\n\n') } : s);
-      }
-      coreTurn.amend(supplementMessage(supplements));
+      turnTools.amend(supplements);
+      for (const job of assignments) job.submitted = false;
+      for (const entry of supplements) coreTurn.amend(entry.text);
       loopMessages = [...loopMessages, { role: 'user', content: supplementMessage(supplements), isSupplement: true }];
       for (const entry of supplements) sseEmitter?.('execution_event', { kind: 'pipeline', id: `supplement:${entry.id}`, messageId: 'stage.supplement', module: 'compute', status: 'completed', output: entry.text });
     };
@@ -260,17 +224,11 @@ export function createInvokeModelNode(turn) {
       // goal checks below stay buffered and do not receive onDelta.
       const isFirstIteration = iteration === 0;
       // Incorporate user amendments both between requests and before dispatch.
-      if (!isFirstIteration) {
-        const supplements = takeSupplements(chat.id);
-        if (supplements.length) joinSupplements(supplements);
-      }
+      const supplements = takeSupplements(chat.id, coreTurn.goalState);
+      if (supplements.length) joinSupplements(supplements);
 
-      const routerClosed = assignments.length >= MAX_ASSIGNMENTS || !catalog;
-      const phaseTools = graphState.promptTools.filter(t => !restrictedToolIds.has(t.id) && (!routerClosed || t.id !== ROUTE_NAME));
-      const roundSession = phaseTools.length !== graphState.promptTools.length
-        ? (closedRouterSession ??= createFunctionCallingSession({ ...delegatedModelConfig, ...(vision || {}) }, phaseTools, callIdScope)) : functionSession;
-      const sections = phaseTools.length === graphState.promptTools.length ? loopSections : loopSections.map(section => section.id === 'tools'
-        ? { ...section, text: buildToolsSystemPrompt(phaseTools, { includeExamples: false, native: roundSession.native, protocol: roundSession.protocol }) } : section);
+      const { roundSession, sections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
+        ledgerOffered, research, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
       let request;
       const checkingGoal = coreTurn.checking;
       const toolFree = checkingGoal;
@@ -342,7 +300,7 @@ export function createInvokeModelNode(turn) {
         model: vision?.model || selectedModel,
       };
       try {
-        rawReply = await createReply({
+        rawReply = await runWithRequestContext(dispatchContext, () => createReply({
         purpose: checkingGoal ? 'goal-check' : 'loop',
         ...(checkingGoal ? { maxTokens: 2048 } : roundSession.requestOptions()),
         authMode: vision?.authMode || config.authMode,
@@ -365,13 +323,14 @@ export function createInvokeModelNode(turn) {
         // providers this parameter is currently ignored.
         //
         // Native provider features obey the Agent capability snapshot.
-        workspacePath: toolFree || !leadNativeImages ? null : workspace?.rootPath || null,
+        workspacePath: toolFree || policy.toolsForbidden || !allowNativeImage ? null : workspace?.rootPath || null,
         // Stable across turns (A2): the native web_search definition is
         // present whenever the agent may use the network; whether to use
         // it this turn is said in the routing prompt. Only an explicit
         // user network-off or a non-Codex route keeps it off.
-        nativeWebSearchEnabled: !toolFree && nativeFeaturesForScope(context.capabilityScope,context.requestToolPolicy).nativeWebSearchEnabled && leadNativeSearch,
-        nativeImageGenerationEnabled: leadNativeImages && !context.requestToolPolicy?.toolsForbidden && !toolFree && !coreTurn.repairing && scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) && imageSettings(config).engine === 'codex-oauth',
+        nativeWebSearchEnabled: !toolFree && nativeFeaturesForScope(context.capabilityScope,policy).nativeWebSearchEnabled && leadNativeSearch,
+        nativeImageGenerationEnabled: allowNativeImage && !toolFree && !coreTurn.repairing &&
+          nativeFeaturesForScope(context.capabilityScope,policy).nativeImageGenerationEnabled && imageSettings(config).engine === 'codex-oauth',
         onReasoningEffort: checkingGoal ? undefined : tier => sseEmitter?.('reasoning_effort', { tier, chatId: chat.id }),
         onExecutionEvent: event => {
           const observed = { ...event, id: event.id ? `${iteration}:${event.id}` : undefined };
@@ -379,9 +338,13 @@ export function createInvokeModelNode(turn) {
           if (coreTurn.observeNative(observed)) recordUsage(budget, { toolCalls: 1 });
           sseEmitter?.('execution_event', observed);
         },
-      });
+      }));
       } catch (error) {
-        if (String(error?.code || '').startsWith('BUDGET_')) {
+        // Only local admission failures carry a run-budget exhaustion receipt.
+        // They can still spend the reserved delivery pool. Connection denials
+        // (including unverifiable usage) must not start another paid request.
+        const localExhaustion = error?.code === 'BUDGET_EXHAUSTED' && error.exhausted?.code === 'BUDGET_EXHAUSTED';
+        if (!localExhaustion && String(error?.code || '').startsWith('BUDGET_')) {
           if (userSignal?.aborted) throw userSignal.reason;
           apiBudgetStopped = true; terminalReason = 'BUDGET_EXHAUSTED';
           apiBudgetMessage = error.message;
@@ -424,7 +387,7 @@ export function createInvokeModelNode(turn) {
       // the protocol transcript, but use unique IDs in the shared execution ledger.
       let toolCalls = turn.toolCalls;
       let memberFeedback;
-      const lateSupplements = takeSupplements(chat.id);
+      const lateSupplements = takeSupplements(chat.id, coreTurn.goalState);
       if (lateSupplements.length) {
         if (!checkingGoal && toolCalls.length) loopMessages = roundSession.append(loopMessages, turn, toolCalls.map(call => ({call, result:{ok:false, error:'REQUEST_CHANGED', output:'The user amended the task while this request was running. This proposed call was not executed. Replan using the amended goal.', meta:{executionStarted:false}}})));
         joinSupplements(lateSupplements);
@@ -455,7 +418,7 @@ export function createInvokeModelNode(turn) {
       if (ledgerOffered && progressCalls.length === 1 && toolCalls.length === 1 && !progressCalls[0].rejectedResult) {
         const result = coreTurn.progress(progressCalls[0].arguments, graphState.activeAgentProfile?.evaluationMode);
         coreTurn.update('feedback', { internalRouting: true });
-        loopMessages = functionSession.append(loopMessages, turn, [{ call: progressCalls[0], result: { ok: result.ok, output: JSON.stringify(result) } }]);
+        loopMessages = roundSession.append(loopMessages, turn, [{ call: progressCalls[0], result: { ok: result.ok, output: JSON.stringify(result) } }]);
         // Plan C: the bounded ledger view travels with the stage so the task
         // space shows each batch live. It is derived after the update and
         // never feeds back into the model or the ledger.
@@ -474,6 +437,10 @@ export function createInvokeModelNode(turn) {
       if (routeCalls.length && routeCalls.length === toolCalls.length && catalog && assignments.length < MAX_ASSIGNMENTS) {
         const started = [];
         for (const call of routeCalls) {
+          if (call.arguments?.resume && started.some(job => job.callId === call.arguments.resume)) {
+            call.rejectedResult = { ok:false, output:'Wait for the assignment handoff before requesting a continuation.', meta:{code:'ROUTE_DENIED',executionStarted:false} };
+            continue;
+          }
           const next = startInternalJob({ catalog, args: call.arguments, callId: call.id, assignments, goal: routeGoal, review:coreTurn.goalState });
           if (next.error) { call.rejectedResult = { ok: false, output: next.error, meta: { code: 'ROUTE_DENIED', executionStarted: false } }; continue; }
           // A continuation used to start from nothing: it was given two more rounds and none of what the
@@ -486,16 +453,16 @@ export function createInvokeModelNode(turn) {
         }
         // Repeated refusals close optional routing; direct authorized tools remain available.
         refusedRouteRounds = started.length ? 0 : refusedRouteRounds + 1;
-        if (refusedRouteRounds >= 3) catalog = null;
+        if (refusedRouteRounds >= 3) turnTools.closeRouting();
         const dispatchStage = {kind:'pipeline', module:'compute', id:`dispatch:${iteration}`, messageId:started.some(job => job.resume) ? 'stage.redispatch' : 'stage.dispatch', input:started.map(job => job.task).join('\n')};
         sseEmitter?.('execution_event', {...dispatchStage, at:dispatchAt, status:'running'});
         sseEmitter?.('execution_event', {...dispatchStage, status:started.length ? 'completed' : 'failed'});
         const { dispatchMemberBackground } = dispatchConstants();
-        const outcomes = started.length ? await runInternalMembers({ jobs: started, goal: routeGoal, background: dispatchMemberBackground,
-          config: delegatedModelConfig, extraTools: [...(graphState.skillTools || []), ...(graphState.mcpTools || [])], replyFn: rawReplyProvider,
+        const outcomes = started.length ? await runWithRequestContext(dispatchContext, () => runInternalMembers({ jobs: started, goal: routeGoal, background: dispatchMemberBackground,
+          config: delegatedModelConfig, extraTools, replyFn: rawReplyProvider,
           jobModels: graphState.activeAgentProfile?.collaboration?.jobModels || null,
           signal, sseEmitter, chatId: chat.id, workspacePath: workspace?.rootPath, chatSource: chat.source || 'desktop', projectId: chat.projectId,
-          onProviderResponse: receipt => { if (!signal?.aborted) modelResponses.push(receipt); } }) : [];
+          onProviderResponse: receipt => { if (!signal?.aborted) modelResponses.push(receipt); } })) : [];
         for (const outcome of outcomes) {
           outcome.job.handoff = outcome.handoff;
           // What a member's tools did is part of this reply's record, as it already is for a team run. An
@@ -510,7 +477,7 @@ export function createInvokeModelNode(turn) {
           if (outcome.started && handoff.memberReport) coreTurn.observations.push({ id: `${outcome.job.id}:report`, type: 'handoff', name: outcome.job.label, ok: outcome.result?.ok === true,
             executed: false, reading: handoff.status, text: `[${handoff.status}] ${handoff.memberReport}` });
         }
-        loopMessages = functionSession.append(loopMessages, turn, routeCalls.map(call => {
+        loopMessages = roundSession.append(loopMessages, turn, routeCalls.map(call => {
           const outcome = outcomes.find(entry => entry.job.callId === call.id);
           return { call, result: outcome ? { ok: true, output: JSON.stringify({ ...JSON.parse(outcome.handoff), evidence: JSON.parse(outcome.handoff).evidence?.map(row => ({ ...row, id: `${outcome.job.id}:${row.id}` })) }) } : call.rejectedResult };
         }));
@@ -545,7 +512,7 @@ export function createInvokeModelNode(turn) {
         // had run a few rounds, so a follow-up ("那第二个呢？") was judged without what it referred to.
         const conversation = [...graphState.modelMessages, ...loopMessages.slice(graphState.modelMessages.length).filter(row => row.isSupplement && !row.isLoopFeedback)]
           .filter(row => typeof row.content === 'string' && row.content.trim() && !row.isToolResult);
-        if (coreTurn.candidate(turn.text, { context: { messages: conversation.slice(-8) }, research: !!graphState.searchPlan.sharedPlan?.research, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered ? [TASK_PROGRESS_NAME] : [], uncertainClaim: flagged?.hasMarker ? flagged.uncertainClaim : '', excludedTools: [...restrictedToolIds] })) {
+        if (coreTurn.candidate(turn.text, { context: { messages: conversation.slice(-8) }, research, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered ? [TASK_PROGRESS_NAME] : [], uncertainClaim: flagged?.hasMarker ? flagged.uncertainClaim : '', excludedTools })) {
           coreTurn.update('feedback', memberFeedback);
           continue;
         }
@@ -609,20 +576,18 @@ export function createInvokeModelNode(turn) {
       const { allowedDispatchTools, dispatchAgentProfiles, dispatchMemberBackground } = dispatchConstants();
       for (const tc of toolCalls) {
         // A listed tool called before its definition was loaded: say how to get it.
-        if (deferral && tc.rejectedResult?.error === 'UNKNOWN_TOOL' && deferral.isPending(tc.name)) tc.rejectedResult = { ok: false, error: 'TOOL_NOT_LOADED', output: `The definition of ${tc.name} is not loaded. Call load_tools with ["${tc.name}"] first, then call it.`, meta: { code: 'TOOL_NOT_LOADED', executionStarted: false } };
+        if (tc.rejectedResult?.error === 'UNKNOWN_TOOL' && turnTools.isPending(tc.name)) tc.rejectedResult = { ok: false, error: 'TOOL_NOT_LOADED', output: `The definition of ${tc.name} is not loaded. Call load_tools with ["${tc.name}"] first, then call it.`, meta: { code: 'TOOL_NOT_LOADED', executionStarted: false } };
         if (tc.rejectedResult) continue;
-        if (restrictedToolIds.has(mcpToolsByName.get(tc.name)?.id || tc.name)) tc.rejectedResult = { ok: false, output: 'This tool was disabled by the user amendment. Nothing was executed.', meta: { code: 'CAPABILITY_DENIED', executionStarted: false } };
+        if (isRestricted(mcpToolsByName.get(tc.name)?.id || tc.name)) tc.rejectedResult = { ok: false, output: 'This tool was disabled by the user amendment. Nothing was executed.', meta: { code: 'CAPABILITY_DENIED', executionStarted: false } };
         else if (!coreTurn.permits(tc.id)) tc.rejectedResult = coreTurn.rejectionResult(tc.id);
-        else if (deferral && tc.name === LOAD_TOOLS_NAME) {
-          // Answered by the host: nothing runs, the definitions join the next request.
-          const outcome = deferral.load(tc.arguments?.names);
-          if (outcome.loaded.length) { graphState.promptTools = [...graphState.promptTools, ...outcome.loaded]; toolsLoaded = true; }
+        else if (turnTools.load && tc.name === LOAD_TOOLS_NAME) {
+          const outcome = turnTools.load(tc);
           tc.rejectedResult = { ok: outcome.ok, output: outcome.report, meta: { executionStarted: false } };
         }
       }
       const executableCalls = toolCalls.map(tc => {
         let tool = tc.rejectedResult ? null : skillToolsById.get(tc.name) || mcpToolsByName.get(tc.name) || getTool(tc.name);
-        if (tool && !visibleToolIds.has(tool.id)) {
+        if (tool && !isVisible(tool.id)) {
           tool = null;
         }
         if (tool && tool.id?.startsWith('mcp:') && !allowedDispatchTools.has(tool.id)) {
@@ -632,11 +597,11 @@ export function createInvokeModelNode(turn) {
       });
 
       // Execute all calls (serial/parallel as per tool.isConcurrencySafe)
-      const execResults = await executeToolCalls(
+      const execResults = await runWithRequestContext(dispatchContext, () => executeToolCalls(
         executableCalls.filter(c => c.tool !== null),
         {
           sseEmitter,
-          requestContext: context,
+          requestContext: dispatchContext,
           executionPrefix: `${iteration}:`,
           meloHome: context.home,
           workspacePath: workspace?.rootPath,
@@ -646,7 +611,7 @@ export function createInvokeModelNode(turn) {
           allowedToolIds: allowedToolIdList,
           agentDepth: 0,
           capabilities: context.capabilityScope.capabilities,
-          extraTools: [...(graphState.skillTools || []), ...(graphState.mcpTools || [])],
+          extraTools,
           collaboration: graphState.activeAgentProfile.collaboration,
           agentProfiles: dispatchAgentProfiles,
           projectId: chat.projectId,
@@ -660,7 +625,7 @@ export function createInvokeModelNode(turn) {
             ? chunk => sseEmitter('tool_output', { chunk })
             : undefined,
         },
-      );
+      ));
 
       const resultsById = new Map(execResults.map(r => [r.id, r]));
       for(const execution of execResults) if(execution.result?.meta?.receipts) modelResponses.push(...execution.result.meta.receipts);
@@ -674,7 +639,7 @@ export function createInvokeModelNode(turn) {
           result: {
             ok: false,
             output: `Unknown tool: "${tc.name}". Available tools: ${
-              [...visibleToolIds].filter(Boolean).join(', ') || 'none'
+              allowedToolIdList.filter(Boolean).join(', ') || 'none'
             }`,
             error: 'UNKNOWN_TOOL',
           },
@@ -763,11 +728,7 @@ export function createInvokeModelNode(turn) {
         evidencePairs.push({ call, result, receivedAt: nowIso() });
       }
       if (evidencePairs.length > 8) evidencePairs.splice(0, evidencePairs.length - 8);
-      // Definitions loaded in this batch are offered from the next request on.
-      if (toolsLoaded) {
-        toolsLoaded = false; closedRouterSession = null;
-        functionSession = createFunctionCallingSession(sessionConfig(), graphState.promptTools, callIdScope);
-      }
+      turnTools.finishBatch();
       // A cancelled turn stops here: its records are on disk for the
       // tool-trace replay (D2) and no further model request is sent.
       coreTurn.results(allResults);
@@ -791,7 +752,7 @@ export function createInvokeModelNode(turn) {
     }
 
     // Only finalize may publish reply_text to the speech channel.
-    const hadToolCalls = loopMessages.length > graphState.modelMessages.length;
+    const hadToolCalls = toolChainTurns.length > 0 || assignments.length > 0 || coreTurn.observations.some(row => row.executed);
 
     // G-1d slice 2: pass accumulated tool metadata through graphState so
     // the finalize node can attach it to normalizedReply → sendChatMessage
@@ -830,7 +791,7 @@ export function createInvokeModelNode(turn) {
     // replay is enabled (MELO_TOOL_CHAIN_HISTORY=1 / config.toolChainHistory);
     // with replay off nothing reads it, so storing it only grows threads.
     if (toolChainTurns.length > 0 && (env.MELO_TOOL_CHAIN_HISTORY === '1')) {
-      out.toolChain = buildToolChainRecord(toolChainTurns, { protocol: functionSession.protocol });
+      out.toolChain = buildToolChainRecord(toolChainTurns, { protocol: turnTools.protocol });
     }
     return out;
   };

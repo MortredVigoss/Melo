@@ -662,3 +662,26 @@ test('image edit publishes one actual pipeline with a saved candidate and truthf
   assert.deepEqual(events.map(e => e.status), ['running', 'failed']);
   assert.equal(events[1].artifacts, undefined);
 });
+
+test('a translation, a critique and a tutorial never dispatch a legacy edit', async t => {
+  const ws=await mkdtemp(join(tmpdir(),'melo-edit-discussion-'));
+  t.after(()=>rm(ws,{recursive:true,force:true}));
+  const edits=[];
+  for (const latestText of ['翻译下面这句：“把这张图换背景。”','你为什么把图片的背景换成红的了？','不要换背景，只说怎么处理','修图教程，如何替换背景','这张图换背景的 prompt 怎么写']) {
+    await tryImageEditFastPath({config:codexConfig(),messages:buildEditMessages({latestText}),workspace:{rootPath:ws},
+      editFn:async()=>{ edits.push(latestText); throw Error('Unexpected image operation'); }});
+  }
+  assert.deepEqual(edits,[]);
+});
+
+test('withdrawal at the edit start event prevents the paid fast path dispatch',async t=>{
+  const ws=await mkdtemp(join(tmpdir(),'melo-edit-revoke-'));
+  t.after(()=>rm(ws,{recursive:true,force:true}));
+  let allowed=true, edits=0;
+  const result=await tryImageEditFastPath({config:codexConfig(),messages:buildEditMessages(),workspace:{rootPath:ws},
+    sseEmitter:(_,event)=>{if(event.status==='running')allowed=false;},imageAllowed:()=>allowed,
+    editFn:async()=>{edits++;throw Error('should not dispatch');}});
+  assert.equal(allowed,false);
+  assert.equal(edits,0);
+  assert.equal(result,null);
+});

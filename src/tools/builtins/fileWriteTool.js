@@ -336,8 +336,9 @@ export const fileWriteTool = {
       }
 
       // ── 5. Commit verifies lexical→real mapping unchanged ────────────
+      let committed;
       try {
-        await commitOperation(approved.operationToken, {
+        committed = await commitOperation(approved.operationToken, {
           identityOwner,
           expectedKinds: [OP_KIND.WRITE_NEW, OP_KIND.WRITE_OVERWRITE],
         });
@@ -354,6 +355,7 @@ export const fileWriteTool = {
         try { await _postCommitHookForTests({ realPath, isCreate, lexicalPath: absPath }); } catch {}
       }
 
+      committed.assertActive(); // O_CREAT can already change the directory.
       // ── 6. Post-approval atomicOpenLeaf — bind through parent dirfd ──
       // openParentDirFd inside atomicOpenLeaf does O_DIRECTORY|O_NOFOLLOW;
       // a parent-symlink swap during the approval window throws ELOOP.
@@ -486,6 +488,7 @@ export const fileWriteTool = {
 
         // ── 10. Truncate + write via leafFd (bound to inode) ─────────────
         const writeBuf = Buffer.from(content, 'utf8');
+        committed.assertActive(); // Snapshot completed. Keep truncate and write together.
         if (!isCreate) {
           ftruncateSync(leafFd, 0);
         }

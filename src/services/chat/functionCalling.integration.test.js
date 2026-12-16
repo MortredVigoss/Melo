@@ -85,14 +85,15 @@ const successfulReadReview = (body, description = 'Read the permitted fixture en
 
 test('a real HTTP connectivity reply finishes as an answer with no tools or approvals', async t => {
   const text = '这是更新后的连通性检查。请只回复：更新验证通过。不要调用工具。';
-  const h = await harness(t, (_, body) => goalReviewBody(body)
-    ? textReply(JSON.stringify({ decision: 'complete', turnKind: 'answer', reasonType: 'self_contained', reason: 'Connectivity check replied.', requirements: [{ text: 'reply ok', kind: 'response', status: 'met', evidenceIds: [] }] }))
-    : done([{ ...message, content: [{ type: 'output_text', text: '更新验证通过。', annotations: [] }] }]), { text });
+  const h = await harness(t, () => done([{ ...message, content: [
+    { type: 'output_text', text: '更新验证通过。', annotations: [] },
+  ] }]), { text });
   const { normalizedReply } = await h.run();
   assert.equal(normalizedReply.content, '更新验证通过。');
   assert.equal(normalizedReply.completion.kind, 'answer');
   assert.equal(normalizedReply.completion.outcome, 'completed');
   assert.equal(normalizedReply.completion.summary, '回答已交付');
+  assert.equal(h.requests.length, 1, 'one answer; retired intent classification makes no request and no verification retry');
   assert.equal(h.executions.length, 0);
   assert.equal(h.permissions.length, 0);
 });
@@ -138,22 +139,32 @@ test('main chat sends native definitions, authorizes valid calls and returns all
   assert.equal(result.normalizedReply.content.includes('opaque-fixture'), false);
 });
 
-test('natural recommendation reaches API-key search execution and retains returned sources', async t => {
+for (const hasBody of [true, false]) test(hasBody
+  ? 'natural recommendation reaches API-key search execution and retains returned sources'
+  : 'a search title and URL reach the lead but cannot prove a verified recommendation', async t => {
   const original = getTool('web_search');
   let searches = 0;
   unregisterTool('web_search');
   registerTool({ ...webSearchTool, requiresPermission: false, run: async () => {
     searches++;
     return { ok: true, output: 'Verified fixture venue: https://example.com/venue',
+      ...(hasBody ? { completionSources: [{url:'https://example.com/venue', content:'Fixture venue serves brunch in Surry Hills and is well reviewed.'}] } : {}),
       meta: { sources: [{ url: 'https://example.com/venue', title: 'Fixture venue' }] } };
   } });
   t.after(() => { unregisterTool('web_search'); if (original) registerTool(original); });
   const searchCall = { ...fn('search', 'Surry Hills brunch', 'web_search'),
-    arguments: JSON.stringify({ query: 'Surry Hills brunch', num_results: null, noCache: null, allowBlockedDomains: null }) };
+    arguments: JSON.stringify({ query: 'Surry Hills brunch', weatherLocation: null, num_results: null, noCache: null, allowBlockedDomains: null }) };
   const venue = [{ ...message, content: [{ type: 'output_text', text: '[Fixture venue](https://example.com/venue)', annotations: [] }] }];
   const lead = [], member = [];
   const h = await harness(t, (_, body) => {
-    if (goalReviewBody(body)) return successfulReadReview(body, 'The venue and its returned source link');
+    if (goalReviewBody(body)) {
+      if (!hasBody) return successfulReadReview(body, 'The venue and its returned source link');
+      const page = checkerRequest(body).observations.find(row => row.type === 'source' && row.url === 'https://example.com/venue');
+      assert.ok(page?.ok && page.executed && page.reading === 'extracted');
+      assert.match(page.text, /brunch in Surry Hills/);
+      return textReply(JSON.stringify({ decision:'complete', reasonType:'fulfilled',
+        requirements:[{text:'The venue and its returned source link', kind:'external_fact', status:'met', evidenceIds:[page.id]}] }));
+    }
     if (memberBody(body)) { member.push(body); return done(member.length === 1 ? [searchCall] : venue); }
     lead.push(body); return done(lead.length === 1 ? [routeCall('route-1', 'Find well-reviewed Surry Hills restaurants and keep their source links.')] : venue);
   }, { text: 'Surry Hills 有什么好吃的饭店？' });
@@ -161,16 +172,24 @@ test('natural recommendation reaches API-key search execution and retains return
   assert.equal(searches, 1, JSON.stringify(h.requests.at(-1)?.body.input));
   assert.ok(lead[0].tools.some(tool => tool.name === 'route_task') && lead[0].tools.some(tool => tool.name === 'web_search'), 'the lead keeps its authorized search tool alongside optional routing');
   assert.ok(member[0].tools.some(tool => tool.name === 'web_search'), 'the research member searches');
+  assert.match(JSON.stringify(lead[0]), /retrieve public evidence/);
   assert.match(JSON.stringify(member[1].input), /https:\/\/example.com\/venue/);
   assert.match(JSON.stringify(lead[1].input), /https:\/\/example.com\/venue/, 'the source reaches the lead through the handoff');
-  assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/);
+  if (hasBody) {
+    assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/);
+    assert.equal(result.normalizedReply.completion.outcome, 'completed');
+  } else {
+    assert.equal(result.normalizedReply.completion.outcome, 'unverified');
+    assert.doesNotMatch(result.normalizedReply.content, /https:\/\/example.com\/venue/);
+  }
 });
 
-test('network-disabled Agent has no web_search tool offered', async t => {
+test('network-disabled Agent gets an honest unavailable plan for a natural recommendation', async t => {
   const h = await harness(t, () => done([message]), { text: 'Surry Hills 有什么好吃的饭店？', profiles: {
     main: { id: 'main', name: 'Offline', capabilities: emptyCapabilities(), tools: [], skills: [] },
   } });
   await h.run();
+  assert.match(JSON.stringify(h.requests[0].body), /search-unavailable/);
   assert.ok(!h.requests[0].body.tools?.some(tool => tool.name === 'web_search'));
 });
 
@@ -352,13 +371,13 @@ for (const evidence of ['read', 'snippet', 'unrelated', 'empty']) test('completi
     return { ok: true, output: 'Query Research Sydney brunch; https://fixture.invalid/menu', completionSources: evidence === 'empty' ? [] : [{ url: 'https://fixture.invalid/menu', reading: evidence === 'snippet' ? 'snippet' : 'extracted', content: evidence === 'unrelated' ? 'Distant stars and galaxies have different spectra and their light is redshifted.' : 'Sydney brunch menu with breakfast dishes and observed opening hours for this fixture.' }] };
   } });
   t.after(() => { unregisterTool('web_search'); if (original) registerTool(original); });
-  const call = { ...fn('research-read', 'Sydney brunch', 'web_search'), arguments: JSON.stringify({ query: 'Sydney brunch', num_results: null, noCache: null, allowBlockedDomains: null }) };
+  const call = { ...fn('research-read', 'Sydney brunch', 'web_search'), arguments: JSON.stringify({ query: 'Sydney brunch', weatherLocation: null, num_results: null, noCache: null, allowBlockedDomains: null }) };
   let modelTurns = 0, memberTurns = 0;
   const h = await harness(t, (_, body) => {
     if (JSON.stringify(body).includes("You are Melo's task completion checker")) {
       assert.equal(body.tools?.length || 0, 0);
       const read = observedId(body, 'research-read:source:0'), checked = evidence === 'read' && !!read;
-      return done([{ ...message, content: [{ type: 'output_text', text: JSON.stringify({ decision: checked ? 'complete' : 'partial', reasonType: checked ? 'fulfilled' : 'unavailable', reason: 'Fixture review of supplied page evidence', requirements: [{ text: 'Research Sydney brunch', status: checked ? 'met' : 'missing', evidenceIds: checked ? [read] : [] }] }), annotations: [] }] }]);
+      return done([{ ...message, content: [{ type: 'output_text', text: JSON.stringify({ decision: checked ? 'complete' : 'partial', reasonType: checked ? 'fulfilled' : 'unavailable', reason: 'Fixture review of supplied page evidence', requirements: [{ text: 'Research Sydney brunch', kind: 'external_fact', status: checked ? 'met' : 'missing', evidenceIds: checked ? [read] : [] }] }), annotations: [] }] }]);
     }
     if (!body.tools?.length) return done([{ ...message, content: [{ type: 'output_text', text: 'factual', annotations: [] }] }]);
     if (memberBody(body)) return done(++memberTurns === 1 ? [call] : [{ ...message, content: [{ type: 'output_text', text: 'Sydney brunch: https://fixture.invalid/menu', annotations: [] }] }]);
@@ -405,7 +424,7 @@ test('main chat rejects an oversized batch before any authorization or execution
 });
 
 const goalReviewBody = body => JSON.stringify(body).includes("You are Melo's task completion checker");
-const goalReport = (decision, evidenceIds = [], reasonType = 'lookup_missing') => JSON.stringify({ decision, reasonType, reason: decision === 'complete' ? '已回答演唱会当天天气' : '还缺场馆和天气', nextStep: '根据演出名称查询公开场馆，再查询演出当天天气', requirements: [{ text: '演唱会当天天气', status: decision === 'complete' ? 'met' : 'missing', evidenceIds }] });
+const goalReport = (decision, evidenceIds = [], reasonType = 'lookup_missing') => JSON.stringify({ decision, reasonType, reason: decision === 'complete' ? '已回答演唱会当天天气' : '还缺场馆和天气', nextStep: '根据演出名称查询公开场馆，再查询演出当天天气', requirements: [{ text: '演唱会当天天气', kind: 'external_fact', status: decision === 'complete' ? 'met' : 'missing', evidenceIds }] });
 const textReply = text => done([{ ...message, content: [{ type: 'output_text', text, annotations: [] }] }]);
 
 test('calendar intermediate answer continues through venue and weather in one metered HTTP turn', async t => {
@@ -427,7 +446,7 @@ test('calendar intermediate answer continues through venue and weather in one me
     if (!body.tools?.length) return textReply('factual');
     if (memberBody(body)) {
       memberTurns++;
-      if (memberTurns <= 2) { const first = memberTurns === 1; return done([{ ...fn(first ? 'venue' : 'weather', first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', 'web_search'), arguments: JSON.stringify({ query: first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', num_results: null, noCache: null, allowBlockedDomains: null }) }]); }
+      if (memberTurns <= 2) { const first = memberTurns === 1; return done([{ ...fn(first ? 'venue' : 'weather', first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', 'web_search'), arguments: JSON.stringify({ query: first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', weatherLocation: null, num_results: null, noCache: null, allowBlockedDomains: null }) }]); }
       return textReply('Example Arena, Sydney; 31 October 2026: 18 C, rain probability 20%.');
     }
     work++;
@@ -506,8 +525,8 @@ test('partial team member returns findings and the lead continues missing work t
   const h = await harness(t, (_n, body) => {
     const member = body.model === 'research-model';
     if (goalReviewBody(body)) return textReply(JSON.stringify(member
-      ? {decision:'partial',requirements:[{text:'Read C',status:'missing',evidenceIds:[]}]}
-      : {decision:'complete',reasonType:'fulfilled',requirements:[{text:'Read A and C',status:'met',evidenceIds:['member:0:member-read','lead-gap']}]}));
+      ? {decision:'partial',requirements:[{text:'Read C',kind:'external_fact',status:'missing',evidenceIds:[]}]}
+      : {decision:'complete',reasonType:'fulfilled',requirements:[{text:'Read A and C',kind:'external_fact',status:'met',evidenceIds:['member:0:member-read','lead-gap']}]}));
     if (JSON.stringify(body).includes('execution allowance is ending')) {deliveries++; return textReply('Found A. C remains unread.');}
     if (member) {memberWork++;return done([fn('member-read','A')]);}
     leadWork++;
@@ -550,4 +569,22 @@ test('a coding chat reads its rules, streams a real command and continues the sa
   assert.match(JSON.stringify(h.requests[1].body.input), /STOPPED_BY_USER|stopped by the user/i);
   assert.doesNotMatch(result.normalizedReply.content, /核对完成/);
   assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
+});
+
+test('a queued network ban reaches an explicit team before its first HTTP call',async t=>{
+  const {beginSupplements,addSupplement,endSupplements}=await import('./supplements.js');
+  const cap={...emptyCapabilities(),network:true,delegate:true};
+  const profiles={main:{id:'main',name:'Main',model:'parent',capabilities:cap,collaboration:{canDelegate:true,delegateTargets:['scout']}},
+    scout:{id:'scout',name:'Research',model:'research-model',capabilities:{...cap,delegate:false}}};
+  const h=await harness(t,()=>done([{...message,content:[{type:'output_text',text:JSON.stringify({
+    status:'completed',conclusion:'known only',unfinished:[]}),annotations:[]}]}]),
+    {text:'查一下公开价格',profiles,toolCapability:'network',teamPlan:{members:['scout'],mode:'sequential'}});
+  const run=beginSupplements('fixture-chat');
+  t.after(()=>endSupplements('fixture-chat',run));
+  assert.ok(addSupplement('fixture-chat','不要联网'));
+  await h.run();
+  const members=h.requests.filter(r=>r.body.model==='research-model');
+  assert.ok(members.length);
+  assert.ok(members.every(r=>!(r.body.tools || []).some(tool=>['fixture_lookup','web_search','fetch_url'].includes(tool.name) || tool.type.startsWith('web_search'))));
+  assert.deepEqual(h.executions,[]);
 });

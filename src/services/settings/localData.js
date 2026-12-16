@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { getMeloHome, getResolvedConfig } from '../../config.js';
 import { loadState, updateStateAtomically } from '../../state/stateStore.js';
 import { exportMobileSnapshot, importMobileSnapshot, preloadMobileScenes } from '../remote/mobileSync.js';
-import { refreshPortableWorkspace, pendingPersonaRecords } from '../chat/portableWorkspace.js';
+import { refreshPortableWorkspace, pendingPersonaRecords, pendingKnowledgeRecords } from '../chat/portableWorkspace.js';
 import { validateSnapshot } from '../../../mobile-sync/protocol.js';
 import { persistPortableFiles } from '../remote/mobileSync.js';
 import { createAgentMarkdownFileHelpers } from '../../persistence/agentMarkdownFiles.js';
@@ -19,6 +19,7 @@ export async function exportLocalArchive() {
   const prepared = await preloadMobileScenes(state,home);
   const scenes = new Map([...prepared.values()].map(e=>[e.scene.runId,e.scene]));
   refreshPortableWorkspace(state,{config,scenes});
+  if (pendingKnowledgeRecords(state).length) throw Object.assign(new Error('部分资料超出同步格式的长度限制。请先另存全文或拆分资料，再导出工作区。'), {code:'KNOWLEDGE_EXPORT_PENDING'});
   if (pendingPersonaRecords(state).length) throw new Error('部分人设暂不能完整导出为兼容资料，请先单独导出 Agent Markdown。');
   return {format:'melo-portable-workspace',version:1,exportedAt:new Date().toISOString(),snapshot:exportMobileSnapshot(state,{workspace:true})};
 }

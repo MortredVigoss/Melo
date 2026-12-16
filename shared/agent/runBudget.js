@@ -18,6 +18,17 @@ import { normalizeLocale } from './locale.js';
 import { AGENT_LOOP_CONTRACT, fillTemplate } from './loopContract.js';
 
 const BUDGET = AGENT_LOOP_CONTRACT.budget;
+const DELIVERY = AGENT_LOOP_CONTRACT.delivery;
+
+// Derive the check from the reserved draft so serialized budgets need no new
+// fields. Unnarrowed pools retain the contract's exact draft and check sizes.
+function checkTokens(draft) {
+  return Math.floor(draft * DELIVERY.checkOutputTokens / DELIVERY.outputTokens);
+}
+
+function heldTokens(reserve) {
+  return reserve ? reserve.inputTokens + reserve.outputTokens + checkTokens(reserve.outputTokens) : 0;
+}
 
 export const DEFAULT_RUN_DEADLINE_MS = BUDGET.deadlineMs;
 export const DEFAULT_RUN_MAX_INPUT_TOKENS = BUDGET.maxInputTokens;
@@ -99,10 +110,19 @@ export function requestTimeoutMs(budget, { cap = DEFAULT_REQUEST_TIMEOUT_CAP_MS,
   return Math.max(0, Math.min(cap, left));
 }
 
+// The input allowance can discount cached reads. Total-token caps count
+// provider volume, plus the full reservations of in-flight siblings.
+const rawInput = budget => budget.used.rawInputTokens ?? budget.used.inputTokens;
+const totalCommitted = budget => rawInput(budget) + (budget.used.outputTokens || 0)
+  + (budget.pendingInput || 0) + (budget.pendingOutput || 0);
+
 /** Add usage to the budget and every ancestor (members/skills count toward the parent). */
-export function recordUsage(budget, { inputTokens = 0, outputTokens = 0, toolCalls = 0, providerCalls = 0 } = {}) {
+export function recordUsage(budget, { inputTokens = 0, rawInputTokens = inputTokens, outputTokens = 0, toolCalls = 0, providerCalls = 0 } = {}) {
   for (let node = budget; node; node = node.parent) {
-    if (node.maxTotalTokens != null) node.used.outputTokens = (node.used.outputTokens || 0) + Math.max(0, Number(outputTokens) || 0);
+    if (node.maxTotalTokens != null) {
+      node.used.rawInputTokens = rawInput(node) + Math.max(0, Number(rawInputTokens) || 0, Number(inputTokens) || 0);
+      node.used.outputTokens = (node.used.outputTokens || 0) + Math.max(0, Number(outputTokens) || 0);
+    }
     node.used.inputTokens += Math.max(0, Number(inputTokens) || 0);
     node.used.toolCalls += Math.max(0, Number(toolCalls) || 0);
     node.used.providerCalls += Math.max(0, Number(providerCalls) || 0);
@@ -126,8 +146,8 @@ export function budgetExhausted(budget, now, { phase = 'work', inputTokens = 0, 
   if (time >= deadline) return build('deadline', budget.deadlineAt - budget.startedAt, time - budget.startedAt);
   if (budget.used.inputTokens + (budget.pendingInput || 0) + inputTokens >= tokenLimit) return build('input-tokens', budget.maxInputTokens, budget.used.inputTokens);
   if (budget.maxTotalTokens != null) {
-    const total = budget.used.inputTokens + (budget.used.outputTokens || 0) + (budget.pendingInput || 0) + (budget.pendingOutput || 0) + inputTokens + outputTokens;
-    const limit = budget.maxTotalTokens - (reserve ? reserve.inputTokens + reserve.outputTokens + AGENT_LOOP_CONTRACT.delivery.checkOutputTokens : 0);
+    const total = totalCommitted(budget) + inputTokens + outputTokens;
+    const limit = budget.maxTotalTokens - heldTokens(reserve);
     if (total >= limit) return build('total-tokens', budget.maxTotalTokens, total);
   }
   if (!ignoreToolLimit && phase === 'work' && budget.used.toolCalls >= budget.maxToolCalls) return build('tool-calls', budget.maxToolCalls, budget.used.toolCalls);
@@ -155,7 +175,7 @@ export function narrowBudget(parent, child = {}) {
   return {
     startedAt,
     deadlineAt: Math.min(...candidates),
-    ...((positiveInt(child.maxTotalTokens) || parent.maxTotalTokens != null) ? { maxTotalTokens: limit(child.maxTotalTokens, parent.maxTotalTokens == null ? Infinity : parent.maxTotalTokens - parent.used.inputTokens - (parent.used.outputTokens || 0) - (parent.pendingInput || 0) - (parent.pendingOutput || 0) - (parent.delivery ? parent.delivery.inputTokens + parent.delivery.outputTokens + AGENT_LOOP_CONTRACT.delivery.checkOutputTokens : 0)) } : {}),
+    ...((positiveInt(child.maxTotalTokens) || parent.maxTotalTokens != null) ? { maxTotalTokens: limit(child.maxTotalTokens, parent.maxTotalTokens == null ? Infinity : parent.maxTotalTokens - totalCommitted(parent) - heldTokens(parent.delivery)) } : {}),
     maxInputTokens: limit(child.maxInputTokens, parent.maxInputTokens - parent.used.inputTokens - (parent.pendingInput || 0) - (parent.delivery?.inputTokens || 0)),
     maxToolCalls: limit(child.maxToolCalls, parent.maxToolCalls - parent.used.toolCalls),
     used: { inputTokens: 0, toolCalls: 0, providerCalls: 0 },
@@ -223,7 +243,17 @@ export function receiptInputTokens(receipt) {
 // Child reservations cannot spend the parent's delivery allowance.
 export function reserveDelivery(budget) {
   if (!budget || budget.delivery) return budget;
-  budget.delivery = { deadlineMs: AGENT_LOOP_CONTRACT.delivery.deadlineMs, inputTokens: Math.min(AGENT_LOOP_CONTRACT.delivery.inputTokens, Math.floor(budget.maxInputTokens / 4), budget.maxTotalTokens == null ? Infinity : Math.floor(budget.maxTotalTokens / 16)), outputTokens: AGENT_LOOP_CONTRACT.delivery.outputTokens, issued: false, checked: false };
+  // A child can inherit less than a configured member minimum (e.g. a
+  // one-minute team plan). Keep at most half that time and half the token
+  // pool for the draft, with the check scaled in the same proportion.
+  const halfTime = budget.parent ? Math.max(0, Math.floor((budget.deadlineAt - budget.startedAt) / 2)) : Infinity;
+  const total = budget.maxTotalTokens ?? Infinity;
+  budget.delivery = {
+    deadlineMs: Math.min(DELIVERY.deadlineMs, halfTime),
+    inputTokens: Math.min(DELIVERY.inputTokens, Math.floor(budget.maxInputTokens / 4), Math.floor(total / 16)),
+    outputTokens: budget.parent ? Math.min(DELIVERY.outputTokens, Math.floor(total / 2)) : DELIVERY.outputTokens,
+    issued: false, checked: false,
+  };
   return budget;
 }
 export function workRemainingMs(budget, now) {
@@ -258,13 +288,23 @@ export function settleModel(budget, claim, usage = {}) {
 // The output allowance is shared by API/native/member Hosts. It includes
 // in-flight sibling claims and preserves every ancestor's delivery reserve.
 export function modelOutputLimit(budget, { phase = 'work', inputTokens = 0, cap = Infinity } = {}) {
-  let left = Number.isFinite(cap) ? cap : Infinity;
+  let left = Infinity;
   for (let node = budget; node; node = node.parent) {
     if (node.maxTotalTokens == null) continue;
     const reserve = node === budget && phase !== 'work' ? null : node.delivery;
-    const held = reserve ? reserve.inputTokens + reserve.outputTokens + AGENT_LOOP_CONTRACT.delivery.checkOutputTokens : 0;
-    left = Math.min(left, node.maxTotalTokens - held - node.used.inputTokens - (node.used.outputTokens || 0) - (node.pendingInput || 0) - (node.pendingOutput || 0) - inputTokens - 1);
+    const held = heldTokens(reserve);
+    left = Math.min(left, node.maxTotalTokens - held - totalCommitted(node) - inputTokens - 1);
   }
+  if (budget?.delivery && phase === 'delivery' && !budget.delivery.checked) {
+    // A large delivery prompt or a sibling may have used some headroom.
+    // A shorter draft can still fit alongside the check's share of output.
+    const draft = budget.delivery.outputTokens;
+    const check = checkTokens(draft);
+    left = check ? Math.min(draft, left * draft / (draft + check)) : Math.min(draft, left);
+  } else if (budget?.delivery && phase === 'delivery-check') {
+    left = Math.min(left, checkTokens(budget.delivery.outputTokens));
+  }
+  if (Number.isFinite(cap)) left = Math.min(left, cap);
   return Number.isFinite(left) ? Math.max(0, Math.floor(left)) : null;
 }
 

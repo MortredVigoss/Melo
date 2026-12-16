@@ -1,3 +1,5 @@
+import { syncPortraitStage } from './portraitScene.js';
+
 const readingHoldMs = 30_000;
 
 // The saved answer's timestamp also survives switching chats or suspending the app.
@@ -27,11 +29,47 @@ export function connectionAppearance(config = {}, selection = {}) {
 }
 
 // Change discrete artwork in place so typing never rebuilds the composer or moves its caret.
+// Use the conversation's actual viewport. Observe only wide content and
+// open disclosures, with no layout reads in the scrolling path.
+let watched, intersection, mutations;
+function observeWideContent(figure) {
+  const thread = figure?.closest?.('.chat-thread');
+  const root = thread?.querySelector('.thread-scroll-region');
+  if (watched === root || !globalThis.IntersectionObserver || !globalThis.MutationObserver) return;
+  intersection?.disconnect();
+  mutations?.disconnect();
+  watched = root;
+  if (!root) return;
+  const targets = new Set(), visible = new Set();
+  const update = () => thread.toggleAttribute('data-wide-visible', visible.size > 0);
+  const observer = intersection = new IntersectionObserver(entries => {
+    if (watched !== root) return;
+    for (const entry of entries) {
+      if (entry.isIntersecting && targets.has(entry.target)) visible.add(entry.target);
+      else visible.delete(entry.target);
+    }
+    update();
+  }, { root });
+  const reconcile = () => {
+    const next = new Set(root.querySelectorAll('pre,table,.live-record[open],.file-record[open]'));
+    for (const el of targets) if (!next.has(el)) {
+      observer.unobserve(el); targets.delete(el); visible.delete(el);
+    }
+    for (const el of next) if (!targets.has(el)) {
+      targets.add(el); observer.observe(el);
+    }
+    update();
+  };
+  mutations = new MutationObserver(reconcile);
+  mutations.observe(root, {childList:true,subtree:true,attributes:true,attributeFilter:['open']});
+  reconcile();
+}
 let readingTimer;
 export function syncConversationPortrait(nextPose) {
   clearTimeout(readingTimer);
   const figure = document.querySelector('.conversation-figure[data-pose]');
-  if (!figure) return;
+  observeWideContent(figure);
+  if (!figure) { syncPortraitStage(null); return; }
   if (typeof nextPose === 'string') {
     figure.dataset.pose = nextPose;
     delete figure.dataset.readingUntil;
@@ -43,11 +81,10 @@ export function syncConversationPortrait(nextPose) {
     else readingTimer = setTimeout(syncConversationPortrait, Math.min(remaining, 2_147_483_647));
   }
   const { tier, pose } = figure.dataset;
+  syncPortraitStage(figure);
   const plate = figure.querySelector('.conversation-tier-still');
-  const rim = figure.querySelector('.conversation-pose-rim');
   const base = '/opening/pose-' + tier + '-' + (pose || 'idle');
   if (plate && (tier !== 'medium' || pose)) {
     if (plate.getAttribute('src') !== base + '.webp') plate.src = base + '.webp';
   }
-  if (rim && rim.getAttribute('src') !== base + '-rim.webp') rim.src = base + '-rim.webp';
 }

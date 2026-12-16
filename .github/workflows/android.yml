@@ -58,6 +58,7 @@ jobs:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
       - run: npm ci --ignore-scripts
+      - run: npm run build:native
       - name: Shared agent source and generated bundle
         run: npm run check:agent-core && npm run test:agent-core && node --test scripts/android-task-report.test.js scripts/android-target.test.js
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'

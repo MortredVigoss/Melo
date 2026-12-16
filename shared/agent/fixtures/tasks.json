@@ -76,7 +76,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "completed",
         "reason": "RELEVANT_SOURCES_READ",
         "executedTools": [
@@ -106,7 +106,8 @@
           ],
           "grants": [
             "web_search",
-            "fetch_url"
+            "fetch_url",
+            "phone_use"
           ]
         },
         "config": {
@@ -161,7 +162,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "partial",
         "reason": "RELEVANT_READ_SOURCE_MISSING",
         "executedTools": [
@@ -263,7 +264,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "completed",
         "reason": "RELEVANT_SOURCES_READ",
         "executedTools": [
@@ -341,7 +342,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "blocked",
         "reason": "DUPLICATE_CALL_ID",
         "executedTools": [],
@@ -441,7 +442,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "blocked",
         "reason": "REPEATED_TOOL_FAILURE",
         "executedTools": [
@@ -519,7 +520,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "partial",
         "reason": "RELEVANT_READ_SOURCE_MISSING",
         "executedTools": [
@@ -588,7 +589,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "phone",
         "outcome": "partial",
         "reason": "GOAL_TERMINAL_EVIDENCE_MISSING",
         "executedTools": [
@@ -649,7 +650,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "cancelled",
         "reason": "CANCELLED",
         "executedTools": [],
@@ -710,7 +711,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_INPUT_TOKENS",
         "executedTools": [],
@@ -773,7 +774,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_DEADLINE",
         "executedTools": [],
@@ -849,7 +850,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_EXHAUSTED",
         "executedTools": [

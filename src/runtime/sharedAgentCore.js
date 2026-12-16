@@ -1,3 +1,4 @@
+import { isAbsolute, relative, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { toolCallFingerprint } from '../agents/repeatGuard.js';
 import { turnStopReply } from '../../shared/agent/turn.js';
@@ -5,22 +6,44 @@ import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
 import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
-import { toolEffect } from '../../shared/agent/toolEffects.js';
+import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
+
+// File receipts use absolute paths. Keep the full original identity and
+// add a workspace-relative identity only for paths inside this workspace.
+function fileResults(name, meta, workspacePath) {
+  function identities(path) {
+    if (typeof path !== 'string') return [];
+    if (!workspacePath || !isAbsolute(path)) return [path];
+    const local = relative(workspacePath,path);
+    return local && local !== '..' && !local.startsWith('..'+sep) && !isAbsolute(local) ? [path,local] : [path];
+  }
+  if (name === 'file_move' && (meta?.src || meta?.dst)) {
+    return { fileSources: identities(meta.src), fileTargets: identities(meta.dst) };
+  }
+  if (['file_write','file_edit','file_mkdir'].includes(name) && (meta?.lexicalPath || meta?.path)) {
+    return { fileTargets: [...identities(meta.lexicalPath), ...identities(meta.path)] };
+  }
+  if (name !== 'file_delete' && name !== 'file_restore') return {};
+  const [done, skipped] = name === 'file_delete' ? ['removed','failed'] : ['restored','skipped'];
+  const paths = value => Array.isArray(value) ? value : [];
+  return { [done]: paths(meta?.[done]).flatMap(identities),
+    [skipped]: paths(meta?.[skipped]).flatMap(row => identities(row?.path).map(path => ({path}))) };
+}
 
 /** Node Host for the same reducer packaged for Android / iOS. */
-export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, goal, tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
+export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, workspacePath, goal, messages = [], tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
   const initial = tracedStart({ runId, turnId, allowedTools, requiredTools, toolDependencies, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
   let state = initial.state;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
   observe(initial.events);
   const advance = event => {
-    if (state.status === 'running' && Number.isFinite(budget?.deadlineAt) && budget.deadlineAt > state.deadline && budget.deadlineAt > clock()) {
+    if (state.status === 'running' && !state.draining && Number.isFinite(budget?.deadlineAt) && budget.deadlineAt > state.deadline && budget.deadlineAt > clock()) {
       const extension = tracedAdvance(state, { type: 'extend-deadline', runId, turnId, deadline: Math.ceil(budget.deadlineAt) }, clock());
       state = extension.state; observe(extension.events);
     }
     const next = tracedAdvance(state, event, clock()); state = next.state; observe(next.events); };
   const observations = [];
-  let task = typeof goal === 'string' ? startGoal(goal, runId) : null;
+  let task = typeof goal === 'string' ? startGoal(goal, runId, messages) : null;
   let candidateReply = '';
   const declaration = name => tools.find(tool => tool.id === name || tool.functionName === name) || {};
   // The same refinement the host's effect ledger applies (turnEffects.js): a tool with an unknown effect
@@ -107,13 +130,18 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     },
     results(pairs) {
       for (const { call, result } of pairs) {
-        if (result?.ok === true && !['read', 'compute'].includes(effectOf(call))) writes += 1;
-        observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed: result?.ok === true && result?.meta?.executionStarted !== false,
-          output: result?.output, arguments: call.arguments, declaration: declaration(call.name), data: { url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
+        const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
+        const admitted = started && (state.draining || state.permitted).includes(call.id);
+        const files = admitted ? fileResults(call.name, result?.meta, workspacePath) : {};
+        const executed = admitted && (result?.ok === true || Boolean(files.removed?.length || files.restored?.length));
+        const effect = effectOf(call);
+        if (executed && !['read', 'compute'].includes(effect)) writes += 1;
+        observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
+          output: result?.output, arguments: call.arguments, declaration: { effect }, data: { ...files, url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
         if (state.status !== 'running') continue;
         const progressKey = createHash('sha256').update(JSON.stringify([call.name, toolCallFingerprint(call.name, call.arguments), result?.status, result?.output])).digest('hex');
-        advance({ type: 'result', runId, turnId, callId: call.id, ok: result?.ok === true, code: result?.code, error: result?.error, output: String(result?.output || '').slice(0, 500), progressKey });
+        advance({ type: 'result', runId, turnId, callId: call.id, ok: result?.ok === true, code: interruptionCode(result) || result?.code || result?.meta?.code, error: result?.error, ...(!started ? { executionStarted: false } : {}), output: String(result?.output || '').slice(0, 500), progressKey });
       }
       return state.status;
     },

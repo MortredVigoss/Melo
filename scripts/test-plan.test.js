@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, rm, readFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, rm, readFile, readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
@@ -146,6 +146,13 @@ test('a failed resource preflight stops the real CLI before JS, browser or Swift
     await writeFile(join(root,'ios/scripts/test.py'),"import sys\nfrom pathlib import Path\nassert '--check-renderer' in sys.argv\nPath('preflight-ran').write_text('1')\nraise SystemExit(1)\n");
     assert.throws(()=>execFileSync(process.execPath,[script,'--files','package.json'],{cwd:root,env,encoding:'utf8',stdio:'pipe'}),error=>error.status===1&&/共享渲染资源预检 failed/.test(error.stderr));
     assert.equal(await readFile(join(root,'preflight-ran'),'utf8'),'1');
+    const parent=join(root,'.tmp/test-runs');
+    const runDir=(await readdir(parent)).find(dir=>dir.startsWith('run-'));
+    const summary=JSON.parse(await readFile(join(parent,runDir,'summary.json'),'utf8'));
+    assert.equal(summary.ok,false);
+    assert.equal(summary.stages.at(-1).label,'共享渲染资源预检');
+    assert.equal(summary.stages.at(-1).code,1);
+    assert.ok(summary.notRun.includes('JS 回归'));
     await assert.rejects(readFile(join(root,'must-not-run')),{code:'ENOENT'});
   } finally {await rm(root,{recursive:true,force:true});}
 });
@@ -172,7 +179,19 @@ test('daily CLI tiers: --files is quick, --full is integration, contradictory fl
     await writeFile(join(root,'desktop-ui/one.test.js'),'import test from "node:test";test("ok",()=>{});');
     assert.match(run('--plan','--files','desktop-ui/one.test.js'),/快速档/);
     assert.match(run('--plan','--files','desktop-ui/one.test.js','--full'),/集成档/);
-    assert.match(run('--plan','--all'),/集成档/);
+    const full = run('--plan','--all','--platform','darwin');
+    assert.match(full,/集成档/);
+    const decode = output=>JSON.parse(output.slice(output.indexOf('\n{')+1));
+    assert.ok(decode(full).planned.includes('Android JVM / Lint / Debug / Release'));
+    const linux=decode(run('--plan','--all','--platform','linux'));
+    assert.ok(linux.platformSkipped.includes('Android JVM / Lint / Debug / Release'));
+    assert.ok(!linux.planned.some(label=>label.startsWith('Android ')));
+    for(const changed of [[],['README.md'],['android/app/src/main/demo.kt'],['src/server.test.js']]) {
+      const explicit=planTests(changed,tests,null,{all:true});
+      assert.equal(explicit.androidMode,'check');
+      assert.ok(explicit.fullUnit && explicit.android && explicit.swift && explicit.renderer && explicit.browsers);
+      assert.deepEqual(explicit.changed,changed);
+    }
     assert.throws(()=>run('--plan','--all','--quick'),/integration tier/);
     assert.throws(()=>run('--plan','--full','--quick'),/only one of --full or --quick/);
   } finally {await rm(root,{recursive:true,force:true});}

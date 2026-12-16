@@ -20,6 +20,7 @@ class SharedCoreTurn private constructor(private val runtime: SharedCoreRuntime,
     // `reason` is JSON null until the turn stops. Read as a plain primitive that was the word "null",
     // which then reached the stop text and the receipt of a reply ("本轮已停止（null）").
     val reason get() = (state["reason"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+    val recoveryHint get() = (state["recoveryHint"] as? JsonObject)?.text("message").orEmpty()
     suspend fun event(type: String, fields: JsonObject = buildJsonObject {}): JsonObject {
         currentCoroutineContext().ensureActive()
         val reply = runtime.evaluate(buildJsonObject {

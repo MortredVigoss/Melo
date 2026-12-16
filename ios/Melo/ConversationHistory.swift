@@ -44,7 +44,7 @@ enum ConversationHistory {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: previousDate), to: calendar.startOfDay(for: now)).day ?? 0
         let gap = days == 1 ? "昨天" : days > 1 ? "\(days) 天前" : "另一天"
-        return "【日期提示】本对话上一条消息发送于 \(previousDay)（\(gap)），今天是 \(today)。早先消息里的“今天”指的是那一天。如果用户的新问题和日期有关（安排、天气、期限），按今天的日期回答并简短提一下日期已变；否则不必提及。"
+        return "【日期提示】本对话上一条消息发送于 \(previousDay)（\(gap)），今天是 \(today)。早先消息里的“今天”指的是那一天。如果用户的新问题和日期有关，按今天的日期回答并简短提一下日期已变；否则不必提及。"
     }
 
     static func recentTurns(_ messages: [ChatMessage], maxMessages: Int = 60, maxTextBytes: Int = textByteBudget, reservedBytes: Int = 0, afterMessageId: String? = nil) -> [ChatMessage] {

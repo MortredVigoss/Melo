@@ -81,3 +81,78 @@ test('explicit user tool/network restrictions refuse execution before permission
  assert.equal(requestAllowsTool('calculator',getRequestNetworkPolicy('不要联网，算 17*19')),true);
  assert.equal(requestAllowsTool('fetch_url',getRequestNetworkPolicy('不要搜索，读取链接')),true);
 });
+
+test('a live local-tool revocation prevents execution and permission prompts even with a prior grant',async()=>{
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
+  const owner={home:'fixture',requestId:'local-policy'},chatId='local-policy';
+  const run=beginSupplements(chatId,owner,'check the calendar');
+  try {
+    const policy=supplementPolicy(chatId,{},owner);
+    const ctx={...context(scope(null,true)),requestToolPolicy:policy};
+    assert.equal(requestAllowsTool('calculator',policy),true);
+    assert.ok(addSupplement(chatId,'不要使用本地工具，请联网搜索',{...owner,supplementId:'one'}));
+    const {result,executed,permissions}=await probe(ctx);
+    assert.equal(result.error,'REQUEST_TOOL_DENIED');
+    assert.equal(result.meta.executionStarted,false);
+    assert.equal(executed,0);assert.equal(permissions,0);
+    assert.equal(requestAllowsTool('web_search',policy),true);
+    assert.ok(addSupplement(chatId,'不要联网',{...owner,supplementId:'two'}));
+    assert.equal(requestAllowsTool('web_search',policy),false);
+    assert.equal(requestAllowsTool('calculator',policy),false);
+  } finally { endSupplements(chatId,run); }
+});
+
+test('a tool already waiting for its own approval observes a live revocation before committing',async()=>{
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const owner={home:'fixture',requestId:'delayed'},chatId='inner-approval';
+  const run=beginSupplements(chatId,owner);
+  let started=0,changes=0;
+  try {
+    const ctx={...context(scope(null,true)),requestToolPolicy:supplementPolicy(chatId,{},owner)};
+    const tool={id:'calculator',requiresPermission:false,run:async(_,call)=>{
+      started++;
+      await Promise.resolve();
+      assert.ok(addSupplement(chatId,'不要再用任何工具',{...owner,supplementId:'stop'}));
+      call.signal.throwIfAborted();
+      changes++;
+      return {ok:true,output:'done'};
+    }};
+    const result=await runWithRequestContext(ctx,()=>executeTool(tool,{}));
+    assert.equal(started,1);
+    assert.equal(changes,0);
+    assert.equal(result.ok,false);
+  } finally {endSupplements(chatId,run);}
+});
+
+test('revocation closes the matching live approval only, suppressing unrelated late events', async () => {
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const {requestPermission,getPendingPermissions}=await import('./permissions.js');
+  const owner={home:'fixture',requestId:'close'},chatId='inner-close', run=beginSupplements(chatId,owner);
+  const seen=[],opened=Promise.withResolvers(),finished=Promise.withResolvers();
+  try {
+    const ctx={...context(scope(null,true)),chatId,requestToolPolicy:supplementPolicy(chatId,{},owner)};
+    const tool={id:'calculator',requiresPermission:false,run:async(_,call)=>{
+      try { await requestPermission('bash',{command:'pwd'},call.sseEmitter,call.signal,chatId,ctx); }
+      finally {
+        call.sseEmitter('tool_permission_closed',{requestId:'foreign'});
+        call.sseEmitter('tool_permission',{requestId:'unrelated'});
+        call.sseEmitter('content',{text:'late'});
+        finished.resolve();
+      }
+      return {ok:true,output:'unreachable'};
+    }};
+    const result=runWithRequestContext(ctx,()=>executeTool(tool,{}, {chatId,sseEmitter:(event,data)=>{
+      if (event==='execution_event') return;
+      seen.push([event,data.requestId]);
+      if(event==='tool_permission')opened.resolve(data.requestId);
+    }}));
+    const id=await Promise.race([opened.promise,result.then(()=>assert.fail('no approval issued'))]);
+    assert.ok(getPendingPermissions().includes(id));
+    assert.ok(addSupplement(chatId,'不要再用任何工具',{...owner,supplementId:'stop'}));
+    assert.equal((await result).ok,false);
+    await finished.promise;
+    assert.equal(getPendingPermissions().length,0);
+    assert.deepEqual(seen,[['tool_permission',id],['tool_permission_closed',id]]);
+  } finally {endSupplements(chatId,run);}
+});

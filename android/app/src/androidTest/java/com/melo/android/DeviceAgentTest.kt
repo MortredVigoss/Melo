@@ -312,21 +312,11 @@ class DeviceAgentTest {
             assertFalse(rejected.ok); assertEquals("stale_screen", rejected.data.text("code")); service.end()
         }
     }
-    private fun fixtureCall(id: String, arguments: JsonObject) = MockResponse().setBody(buildJsonObject {
-        put("choices", buildJsonArray { add(buildJsonObject {
-            put("finish_reason", "tool_calls"); put("message", buildJsonObject {
-                put("role", "assistant"); put("content", JsonNull); put("tool_calls", buildJsonArray { add(buildJsonObject {
-                    put("id", id); put("type", "function"); put("function", buildJsonObject { put("name", "android_device"); put("arguments", arguments.toString()) })
-                }) })
-            })
-        }) })
-    }.toString())
-    private fun fixtureFinal(text: String) = MockResponse().setBody(buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject {
-        put("finish_reason", "stop"); put("message", buildJsonObject { put("role", "assistant"); put("content", text); put("tool_calls", JsonNull) })
-    }) }) }.toString())
+    private fun fixtureCall(id: String, arguments: JsonObject) = PhoneLoopFixture.call(id, arguments)
+    private fun fixtureFinal(text: String) = PhoneLoopFixture.answer(text)
     private fun finishArgs(outcome: String, screen: String = "fixture-screen", visible: String = "") = buildJsonObject {
         put("action", "finish"); put("outcome", outcome); put("summary", "Fixture 结果")
-        if (outcome == "achieved") { put("screen_id", screen); if (visible.isBlank()) put("expected_package", "fixture.settings") else put("visible_text", visible) }
+        if (outcome == "achieved") { put("screen_id", screen); if (visible.isBlank()) put("expected_package", "fixture.test.settings") else { put("expected_package", "com.melo.android"); put("visible_text", visible) } }
     }
     private suspend fun waitForAgent(goal: String): DeviceRun {
         withTimeout(15_000) { while (app.repository.data.value.deviceRuns.none { it.goal == goal && it.status != "running" } || app.deviceAgent.runtime.value.running) delay(50) }
@@ -338,11 +328,14 @@ class DeviceAgentTest {
             server.enqueue(fixtureCall("wrong", buildJsonObject { put("action", "open_app"); put("app_name", "Setings") }))
             server.enqueue(fixtureFinal("未安装，停止。"))
             server.enqueue(fixtureCall("search", buildJsonObject { put("action", "list_apps"); put("query", "sett") }))
-            server.enqueue(fixtureCall("right", buildJsonObject { put("action", "open_app"); put("package_name", "fixture.settings") }))
-            server.enqueue(fixtureCall("finish", finishArgs("achieved"))); server.start()
+            server.enqueue(fixtureCall("right", buildJsonObject { put("action", "open_app"); put("package_name", "fixture.test.settings") }))
+            server.enqueue(fixtureCall("finish", finishArgs("achieved")))
+            server.enqueue(fixtureFinal("Verified fixture settings opened."))
+            server.enqueue(PhoneLoopFixture.review(true, "right"))
+            server.start()
             val connection = Connection(name = "Discovery recovery fixture", endpoint = server.url("/tools").toString(), model = "device-fixture")
             app.repository.saveConnection(connection, "fixture-key"); app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
-            val catalog = AppCatalog(listOf(LaunchableApp("fixture.settings", "Settings")))
+            val catalog = AppCatalog(listOf(LaunchableApp("fixture.test.settings", "Settings")))
             val actions = mutableListOf<String>()
             val executor = object : DeviceExecutor {
                 override suspend fun begin(displayId: Int, screenshots: Boolean) { }
@@ -351,12 +344,12 @@ class DeviceAgentTest {
                     return when {
                         arguments.text("action") == "list_apps" -> DeviceToolResult(catalog.page(arguments.text("query")))
                         arguments.text("app_name") == "Setings" -> catalog.openFailure("", "Setings", false)
-                        else -> DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "fixture-screen"); put("package_name", "fixture.settings") })
+                        else -> DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "fixture-screen"); put("package_name", "fixture.test.settings") })
                     }
                 }
                 override fun end() { }
             }
-            val goal = "Recover discovery ${newId()}"
+            val goal = "Open Settings on my phone. Recover discovery ${newId()}"
             withContext(Dispatchers.Main) { app.deviceAgent.start(goal, 0, false, executor, forceProbe = true) }
             val run = waitForAgent(goal)
             assertEquals("achieved", run.status)
@@ -367,7 +360,16 @@ class DeviceAgentTest {
             val recovery = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
             assertTrue(recovery.contains("Before concluding the app is unavailable"))
             assertTrue(recovery.contains("app_not_found"))
-            assertEquals(6, server.requestCount)
+            // Six original device rounds, the final reply, and an evidence check:
+            // launch verified only the package, not an exact screen assertion.
+            assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            val answered = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertTrue(answered.contains("phone_finish"))
+            val checked = MeloJson.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+            assertTrue(PhoneLoopFixture.isReview(checked))
+            assertTrue(checked.toString().contains("right"))
+            assertEquals(8, server.requestCount)
         }
     }
     @Test fun discoveryRecoveryIsBoundedAndAmbiguityDoesNotForceAnotherAttempt() = runBlocking {
@@ -388,7 +390,7 @@ class DeviceAgentTest {
                 }
                 override fun end() { }
             }
-            val goal = "Bounded discovery $code ${newId()}"
+            val goal = "Open Unknown on my phone. Bounded discovery $code ${newId()}"
             withContext(Dispatchers.Main) { app.deviceAgent.start(goal, 0, false, executor, forceProbe = true) }
             val run = waitForAgent(goal)
             assertEquals("blocked", run.status)
@@ -401,18 +403,18 @@ class DeviceAgentTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    val messages = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
+                    val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "tap_2")
+                    val messages = body.getValue("messages").jsonArray.map { it.jsonObject }
+                    if (messages.lastOrNull { it.text("role") == "tool" }?.text("tool_call_id") == "finish")
+                        return fixtureFinal("Count 1")
                     val previous = messages.lastOrNull { it.text("role") == "tool" }?.text("content")?.let(ModelScreen::parse)
                     val nodes = previous?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }
                     if (nodes.any { it.text("text") == "Count 1" }) return fixtureCall("finish", finishArgs("achieved", previous!!.text("screen_id"), "Count 1"))
                     val arguments = if (previous == null || previous["ok"]?.jsonPrimitive?.booleanOrNull != true) buildJsonObject { put("action", "observe"); put("include_screenshot", true) } else buildJsonObject {
                         put("action", "tap"); put("screen_id", previous.text("screen_id")); put("node_id", nodes.first { it.text("text") == "Target button" }.text("node_id"))
                     }
-                    return MockResponse().setBody(buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject {
-                        put("finish_reason", "tool_calls"); put("message", buildJsonObject { put("role", "assistant"); put("content", JsonNull); put("tool_calls", buildJsonArray { add(buildJsonObject {
-                            put("id", if (previous == null) "observe_1" else "tap_2"); put("type", "function"); put("function", buildJsonObject { put("name", "android_device"); put("arguments", arguments.toString()) })
-                        }) }) })
-                    }) }) }.toString())
+                    return fixtureCall(if (previous == null) "observe_1" else "tap_2", arguments)
                 }
             }; server.start()
             val connection = Connection(name = "Device HTTP fixture", endpoint = server.url("/v1/chat/completions").toString(), model = "device-fixture")
@@ -434,7 +436,8 @@ class DeviceAgentTest {
     }
     @Test fun cancellingTheAgentPreventsAQueuedToolFromExecuting() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"late","function":{"name":"android_device","arguments":"{\"action\":\"home\",\"screen_id\":\"s\"}"}}]}}]}""").setBodyDelay(2, TimeUnit.SECONDS)); server.start()
+            server.enqueue(fixtureCall("late", buildJsonObject { put("action", "home"); put("screen_id", "s") })
+                .setBodyDelay(2, TimeUnit.SECONDS)); server.start()
             val connection = Connection(name = "Cancel HTTP fixture", endpoint = server.url("/tools").toString(), model = "device-fixture")
             app.repository.saveConnection(connection, "device-fixture-key"); app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
             var executed = 0
@@ -444,7 +447,7 @@ class DeviceAgentTest {
                 override suspend fun execute(arguments: JsonObject): DeviceToolResult { executed++; return DeviceToolResult.error("Should not run") }
                 override fun end() { ended = true }
             }
-            withContext(Dispatchers.Main) { app.deviceAgent.start("cancel fixture", 0, false, executor, forceProbe = true) }
+            withContext(Dispatchers.Main) { app.deviceAgent.start("Open home on my phone. cancel fixture", 0, false, executor, forceProbe = true) }
             withContext(Dispatchers.IO) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
             withContext(Dispatchers.Main) { app.deviceAgent.cancel() }
             withTimeout(5000) { while (app.deviceAgent.runtime.value.running) delay(50) }
@@ -462,7 +465,11 @@ class DeviceAgentTest {
                 server.dispatcher = object : Dispatcher() {
                     var postTapObservations = 0
                     override fun dispatch(request: RecordedRequest): MockResponse {
-                        val messages = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
+                        val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                        if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "coordinate")
+                        val messages = body.getValue("messages").jsonArray.map { it.jsonObject }
+                        if (messages.lastOrNull { it.text("role") == "tool" }?.text("tool_call_id") == "finish")
+                            return fixtureFinal("Count 1")
                         val previous = messages.lastOrNull { it.text("role") == "tool" }?.text("content")?.let(ModelScreen::parse)
                         // A tap by coordinates needs places: the model reads the screen with detail.
                         if (previous == null) return fixtureCall("observe", buildJsonObject { put("action", "observe"); put("detail", true) })
@@ -483,7 +490,7 @@ class DeviceAgentTest {
                 }; server.start()
                 val connection = Connection(name = "Native approval fixture", endpoint = server.url("/tools").toString(), model = "device-fixture")
                 app.repository.saveConnection(connection, "fixture-key"); app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
-                val goal = "Coordinate approval $decision ${newId()}"
+                val goal = "Tap the Send button. Coordinate approval $decision ${newId()}"
                 withContext(Dispatchers.Main) { app.deviceAgent.start(goal, 0, false, forceProbe = true) }
                 val approval = withTimeout(10_000) { app.deviceAgent.runtime.first { it.approval != null }.approval!! }
                 fun assertCount(expected: String) { scenario.onActivity { activity ->
@@ -514,7 +521,7 @@ class DeviceAgentTest {
             server.enqueue(MockResponse().setBody("{}").setBodyDelay(5, TimeUnit.SECONDS)); server.start()
             val connection = Connection(name = "Screen off fixture", endpoint = server.url("/tools").toString(), model = "device-fixture")
             app.repository.saveConnection(connection, "device-fixture-key"); app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
-            withContext(Dispatchers.Main) { app.deviceAgent.start("screen off fixture", 0, false, forceProbe = true) }
+            withContext(Dispatchers.Main) { app.deviceAgent.start("Open settings on my phone. screen off fixture", 0, false, forceProbe = true) }
             withContext(Dispatchers.IO) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
             try {
                 shell("input keyevent 223")

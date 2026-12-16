@@ -98,6 +98,10 @@ jobs:
           node -e "require('onnxruntime-node')"
           node --input-type=module -e "import {BuiltinEmbedProvider} from './src/memory/embedProviders/BuiltinEmbedProvider.js'; if (!await new BuiltinEmbedProvider().isAvailable()) process.exit(2)"
       - name: Selected JavaScript, HTTP and browser regressions
+        # Avoid software rendering contention between Chromium instances on hosted Linux.
+        # Only heavy-file concurrency changes. Keep discovery and per-test limits intact.
+        env:
+          MELO_TEST_HEAVY_MAX: '1'
         run: |
           mkdir -p .tmp/ci
           node scripts/ci-test-plan.js linux 2>&1 | tee .tmp/ci/linux-tests.log

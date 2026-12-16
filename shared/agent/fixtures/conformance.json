@@ -24,11 +24,8 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -56,11 +53,9 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "unavailable",
+      "reason": "SEARCH_UNAVAILABLE",
+      "tools": []
     }
   },
   {
@@ -88,10 +83,9 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "hosted-search",
       "tools": [
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "backend": "hosted"
     }
@@ -126,11 +120,10 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ]
     }
   },
@@ -159,9 +152,8 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -191,9 +183,8 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -223,11 +214,8 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -255,10 +243,9 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "fetch-url",
       "tools": [
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "urls": [
         "https://example.com/menu"
@@ -286,7 +273,8 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "unavailable",
+      "reason": "SEARCH_NOT_GRANTED",
       "tools": []
     }
   },
@@ -315,11 +303,8 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -352,11 +337,9 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "browser-search",
       "tools": [
-        "web_search",
-        "fetch_url",
-        "phone_use"
+        "web_search"
       ]
     }
   },
@@ -765,15 +748,8 @@
     "input": {
       "version": 1,
       "op": "boardSkillsRequest",
-      "arguments": {
-        "query": "部署 CDK",
-        "limit": 5
-      },
-      "config": {
-        "board": {
-          "endpoint": "https://board.example.com/"
-        }
-      },
+      "arguments": { "query": "部署 CDK", "limit": 5 },
+      "config": { "board": { "endpoint": "https://board.example.com/" } },
       "kind": "search"
     },
     "ok": true,
@@ -790,18 +766,8 @@
     "input": {
       "version": 1,
       "op": "boardSkillsResult",
-      "result": {
-        "name": "pdf",
-        "commit": "abc1234",
-        "body": "# PDF",
-        "files": [
-          "scripts/a.py"
-        ]
-      },
-      "observation": {
-        "fetchedAt": "2026-12-02T00:00:00Z",
-        "kind": "get"
-      }
+      "result": { "name": "pdf", "commit": "abc1234", "body": "# PDF", "files": ["scripts/a.py"] },
+      "observation": { "fetchedAt": "2026-12-02T00:00:00Z", "kind": "get" }
     },
     "ok": true,
     "expected": {
@@ -809,9 +775,7 @@
       "status": "ok",
       "name": "pdf",
       "body": "# PDF",
-      "files": [
-        "scripts/a.py"
-      ]
+      "files": ["scripts/a.py"]
     }
   },
   {
@@ -949,11 +913,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -980,11 +941,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "unavailable",
+      "reason": "MISSING_URL",
+      "tools": []
     }
   },
   {
@@ -1017,10 +976,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "fetch-url",
       "tools": [
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "urls": [
         "https://example.com/menu"
@@ -1061,9 +1019,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -1097,11 +1054,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "unavailable",
+      "reason": "SEARCH_UNAVAILABLE",
+      "tools": []
     }
   },
   {
@@ -1248,10 +1203,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search"
-      ]
+      "route": "http-search"
     }
   },
   {
@@ -1282,11 +1234,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "phone"
     }
   },
   {
@@ -1326,11 +1274,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "phone"
     }
   },
   {
@@ -1361,11 +1305,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "http-search"
     }
   },
   {
@@ -1401,11 +1341,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "http-search"
     }
   },
   {
@@ -1552,10 +1488,14 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
         "fetch_url",
+        "phone_use"
+      ],
+      "requiredTools": [],
+      "suggestedRequiredTools": [
         "phone_use"
       ]
     }
@@ -1584,11 +1524,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "reason": "execution-explanation",
+      "tools": []
     }
   },
   {
@@ -1651,12 +1589,13 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
         "fetch_url",
         "phone_use"
-      ]
+      ],
+      "continuation": "explicit-retry"
     }
   },
   {
@@ -1695,11 +1634,10 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ]
     }
   },
@@ -1743,12 +1681,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -1794,10 +1728,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "web_search",
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -4267,9 +4199,9 @@
     },
     "ok": true,
     "expected": {
-      "kind": "answer",
-      "outcome": "completed",
-      "reason": "ANSWER_DELIVERED"
+      "kind": "research",
+      "outcome": "blocked",
+      "reason": "RELEVANT_READ_SOURCE_MISSING"
     }
   },
   {
@@ -4301,8 +4233,8 @@
     },
     "ok": true,
     "expected": {
-      "kind": "answer",
-      "outcome": "completed"
+      "kind": "research",
+      "outcome": "blocked"
     }
   },
   {
@@ -4371,7 +4303,7 @@
     },
     "ok": true,
     "expected": {
-      "original": "继续"
+      "original": "查演唱会当天天气\n继续"
     }
   },
   {
@@ -4454,7 +4386,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
@@ -4496,7 +4428,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
@@ -4537,12 +4469,53 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
       "decision": "partial",
       "reason": "GOAL_CORRECTION_LIMIT"
+    }
+  },
+  {
+    "name": "a read without a typed requirement cannot verify a write",
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-untyped",
+        "original": "Create report.txt",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "Created report.txt",
+        "availableTools": [
+          "file_read",
+          "file_write"
+        ]
+      },
+      "observations": [
+        {
+          "id": "read",
+          "type": "tool",
+          "name": "file_read",
+          "ok": true,
+          "executed": true,
+          "output": "Read instructions."
+        }
+      ],
+      "response": "{\"decision\":\"complete\",\"requirements\":[{\"text\":\"Create report.txt\",\"status\":\"met\",\"evidenceIds\":[\"read\"]}]}"
+    },
+    "ok": true,
+    "expected": {
+      "decision": "partial",
+      "reason": "GOAL_CHECK_INVALID"
     }
   },
   {
@@ -4578,7 +4551,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
+      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"kind\": \"external_fact\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
     },
     "ok": true,
     "expected": {

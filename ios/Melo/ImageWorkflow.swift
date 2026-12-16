@@ -72,12 +72,11 @@ struct ImageTaskPlan: Codable, Equatable {
             let generates = masked.range(of: #"^(?:请|帮我|给我|麻烦|请帮我)*\s*(?:生成|画|绘制|制作|做)[^。！？\n]{0,100}(?:图片|图像|插画|海报|照片|张图|幅图)|^(?:please\s+)?(?:generate|draw|create)\s+(?:an?\s+|\d+\s+)?(?:image|picture|illustration|photo)"#, options: [.regularExpression,.caseInsensitive]) != nil
             let adjustments = affirmative.range(of: #"(?:增加|提高|降低|减少|增强|减弱|调整|调高|调低|加|减)[^，。；!?;\n]{0,10}(?:对比度|饱和度|曝光|亮度|锐度|清晰度)|(?:对比度|饱和度|曝光|亮度)[^，。；!?;\n]{0,10}(?:高|低|强|弱|加|减|多|少|一点)|(?:粉|蓝|红|绿|黄|白|黑|紫)(?:色)?更(?:粉|蓝|红|绿|黄|白|黑|紫)|(?:颜色|色彩).{0,8}(?:鲜艳|饱和|淡|浓)|\b(?:increase|decrease|boost|reduce|adjust)\b.{0,25}\b(?:contrast|saturation|exposure|brightness|sharpness)\b|\b(?:more|less)\s+(?:contrast|saturation)|\b(?:pinker|bluer|redder|brighter|darker)\b"#, options: [.regularExpression,.caseInsensitive]) != nil
             let naturalGeneration = affirmative.range(of: #"^(?:请|帮我|给我|麻烦|你|再|直接|请帮我)*\s*(?:(?:画|绘制)(?:一(?:个|只|张|幅|条|匹)?|个|只|张|幅|图)|(?:生成|制作|做|设计|出|来)\s*(?:一|几|两|三|\d+)?\s*(?:张|个|幅)?\s*(?:图(?:片|像|标)?|海报|封面|插图|插画|壁纸|头像|logo|banner))|^(?:please\s+)?(?:(?:draw|sketch|paint|illustrate)\s+(?:me\s+)?(?:a|an|the)\s+\w+|(?:generate|create|make|design|render)\s+(?:me\s+)?(?:a|an|the|some)?\s*(?:\w+\s+){0,2}(?:images?|pictures?|photos?|posters?|logos?|icons?|illustrations?|wallpapers?|banners?)\b)"#, options: [.regularExpression,.caseInsensitive]) != nil
-            // A photo attached to this message plus an instruction (not a question or a request to
-            // look at it) is an edit request, however it is phrased. Same rule as src/services/chat/imageTask.js.
             let fromReference = affirmative.range(of: #"(?:参考|按照|照着|仿照|根据|模仿|用)[^。！？\n]{0,20}(?:生成|画|做|制作|设计|出)[^。！？\n]{0,20}(?:图|海报|插画|封面|头像|壁纸|图标|logo)|\b(?:based on|using|like) (?:this|the) (?:image|photo|picture)\b.{0,40}\b(?:generate|create|draw|make)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
             // Also a follow-up that names an earlier image ("第二张也…", "原图…", "这几张…") plus an instruction.
             let namesEarlierImage = references.isEmpty && !previousImages.isEmpty && affirmative.range(of: #"第\s*[一二两三四五六七八1-8]\s*张|图\s*[1-9]|原图|这几张|这两张|这张|那张|上一张|刚才那|\b(?:first|second|third|original)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-            let uploadedInstruction = (!references.isEmpty || namesEarlierImage) && ImageTaskPlan.asksAboutImage(masked) == false && ImageTaskPlan.instructsChange(affirmative)
+            // The shared classifier has already checked interrogative forms.
+            let uploadedInstruction = (!references.isEmpty || namesEarlierImage) && ImageTaskPlan.instructsChange(affirmative)
             result.action = (edits || adjustments || (uploadedInstruction && !generates && !naturalGeneration && !fromReference)) && (!references.isEmpty || !previousImages.isEmpty) ? .edit : (generates || naturalGeneration || fromReference) ? .generate : .analyze
         }
         if result.action == .edit && result.references.isEmpty { result.references = previousImages.map { ImageReference(id: $0) } }
@@ -104,13 +103,9 @@ struct ImageTaskPlan: Codable, Equatable {
     }
     /// The plan for one photo of a per-photo edit.
     func single(_ reference: ImageReference) -> ImageTaskPlan { var plan = self; plan.references = [reference]; plan.separately = nil; return plan }
-    /// Questions and requests to look at, describe or explain the image.
-    static func asksAboutImage(_ text: String) -> Bool {
-        text.range(of: #"[?？]\s*$|吗|什么|怎么样|如何|为什么|哪|是不是|是否|多少|(?<![这那])几(?:个|张|只|种)|谁|看看|看一下|看下|分析|识别|认一下|描述|解释|说明|介绍|翻译|总结|提取|读一下|评价|点评|检查|有没有|告诉我|这是|那是|\b(?:what|why|how|which|who|whether|is (?:it|this|there)|are there|describe|explain|analy[sz]e|identify|translate|summari[sz]e|read|tell me|check|review)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
-    }
     /// Wording that asks for something to be done to or made from the image.
     static func instructsChange(_ text: String) -> Bool {
-        text.range(of: #"把|让|给|帮我|请|麻烦|弄|处理|合成|拼|融合|合并|组合|变|改|换|[Pp]图|修|美化|加|去|删|调|做成|转成|风格|卡通|动漫|水彩|油画|素描|像素|手绘|吉卜力|老照片|上色|高清|扩图|延展|虚化|模糊|磨皮|瘦|美颜|滤镜|色调|晚霞|日落|夜景|雪景|\b(?:turn|make|convert|combine|merge|blend|collage|style|cartoon|anime|fix|restore|colou?ri[sz]e|enhance|upscale|blur|add|remove|put|replace|swap)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        text.range(of: #"裁剪|裁切|去除|移除|放在|放到|笑起来|[Pp]一下|弄|处理|合成|拼|融合|合并|组合|变|改|换|[Pp]图|修|美化|加|去|删|调|做成|转成|风格|卡通|动漫|水彩|油画|素描|像素|手绘|吉卜力|老照片|上色|高清|扩图|延展|虚化|模糊|磨皮|瘦|美颜|滤镜|色调|晚霞|日落|夜景|雪景|\b(?:crop|edit|retouch|change|recolor|turn|make|convert|combine|merge|blend|collage|style|cartoon|anime|fix|restore|colou?ri[sz]e|enhance|upscale|blur|add|remove|put|replace|swap)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
     func validateRoute(useChatGPT: Bool, apiProtocol: String) throws {
         guard makesImage, !useChatGPT else { return }

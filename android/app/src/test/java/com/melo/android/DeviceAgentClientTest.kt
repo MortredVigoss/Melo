@@ -191,11 +191,10 @@ class DeviceAgentClientTest {
         val error = runCatching { DeviceAgentClient.payload(Connection(model = "fixture"), DeviceAgentClient.initial("chat-completions", "goal"), "x".repeat(32_001)) }.exceptionOrNull()
         assertNotNull(error); assertTrue(error!!.message.orEmpty().contains("预算"))
     }
-    @Test fun anthropicDeviceTransportRequestsOneSerialToolButChatKeepsBatches() {
+    @Test fun anthropicDeviceAndChatTransportsBothAllowBatchedTools() {
         val c = Connection(model = "claude-opus", protocol = "anthropic")
         val device = DeviceAgentClient.payload(c, DeviceAgentClient.initial(c.protocol, "goal"))
-        assertEquals("auto", device["tool_choice"]?.jsonObject?.text("type"))
-        assertEquals(true, device["tool_choice"]?.jsonObject?.get("disable_parallel_tool_use")?.jsonPrimitive?.booleanOrNull)
+        assertNull(device["tool_choice"])
         val chat = DeviceAgentClient.payload(c, emptyList(), chatTools = true)
         assertNull(chat["tool_choice"])
     }
@@ -278,17 +277,19 @@ class DeviceAgentClientTest {
             assertTrue(estimate in 2000L..4000L)
         }
     }
-    @Test fun genericChatAdmits32CallsAndUsageButDeviceActionsStaySingle() {
-        fun batch(size: Int) = buildJsonObject {
+    @Test fun genericChatAdmits32CallsAndDeviceAdmitsShortBatchesUpTo6() {
+        fun batch(size: Int, toolName: String = "web_search") = buildJsonObject {
             put("status", "completed"); put("usage", buildJsonObject { put("input_tokens", 123) })
             put("output", buildJsonArray { repeat(size) { i -> add(buildJsonObject {
-                put("type", "function_call"); put("call_id", "c$i"); put("name", if (i == 0) "unknown" else "web_search"); put("arguments", "{\"query\":\"test\"}")
+                put("type", "function_call"); put("call_id", "c$i"); put("name", if (i == 0 && toolName == "web_search") "unknown" else toolName); put("arguments", "{\"action\":\"observe\"}")
             }) } })
         }
         val result = DeviceAgentClient.decode(batch(32), "responses", toolNames = setOf("web_search"))
         assertEquals(32, result.calls.size); assertEquals(123L, result.inputTokens)
         assertTrue(runCatching { DeviceAgentClient.decode(batch(33), "responses", toolNames = setOf("web_search")) }.isFailure)
-        assertTrue(runCatching { DeviceAgentClient.decode(batch(2), "responses") }.isFailure)
+        val deviceBatch = DeviceAgentClient.decode(batch(3, "android_device"), "responses")
+        assertEquals(3, deviceBatch.calls.size)
+        assertTrue(runCatching { DeviceAgentClient.decode(batch(7, "android_device"), "responses") }.isFailure)
     }
 
     @Test fun oldScreenImagesAreRemovedWhileToolReceiptsRemain() {
@@ -302,12 +303,12 @@ class DeviceAgentClientTest {
             assertFalse(history.toString().contains("unique-pixels-3"))
         }
     }
-    @Test fun unknownToolsParallelActionsAndIncompleteReceiptsAreRejected() {
+    @Test fun unknownToolsOversizedBatchesAndIncompleteReceiptsAreRejected() {
         assertTrue(runCatching { DeviceAgentClient.decode(MeloJson.parseToJsonElement(final("chat-completions").replace("\"finish_reason\":\"stop\"", "\"finish_reason\":\"tool_calls\"")).jsonObject, "chat-completions") }.isFailure)
         val unknown = call("chat-completions").replace("android_device", "shell")
         assertTrue(runCatching { DeviceAgentClient.decode(MeloJson.parseToJsonElement(unknown).jsonObject, "chat-completions") }.isFailure)
         val parallel = """{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"a","function":{"name":"android_device","arguments":"{}"}},{"id":"b","function":{"name":"android_device","arguments":"{}"}}]}}]}"""
-        assertTrue(runCatching { DeviceAgentClient.decode(MeloJson.parseToJsonElement(parallel).jsonObject, "chat-completions") }.isFailure)
+        assertEquals(2, DeviceAgentClient.decode(MeloJson.parseToJsonElement(parallel).jsonObject, "chat-completions").calls.size)
         for ((protocol, body) in listOf("chat-completions" to final("chat-completions").replace("stop", "length"), "responses" to final("responses").replace("completed", "incomplete"), "anthropic" to final("anthropic").replace("end_turn", "max_tokens"))) {
             assertTrue(runCatching { DeviceAgentClient.decode(MeloJson.parseToJsonElement(body).jsonObject, protocol) }.isFailure)
         }
@@ -353,9 +354,9 @@ class DeviceAgentClientTest {
         val hosted = DeviceAgentClient.payload(Connection(protocol = "responses", model = "fixture"), emptyList(), chatTools = true, toolSpecs = emptyList(), nativeWebSearch = true)
         assertEquals("web_search", hosted.getValue("tools").jsonArray.single().jsonObject.text("type"))
     }
-    // Phone steps stay one call per round. Any other chat round may batch independent calls on every
-    // protocol; before, the two OpenAI protocols never could, so every page read cost a model round trip.
-    @Test fun roundsWithoutPhoneToolsMayBatchCallsAndPhoneRoundsStaySerialOnEveryProtocol() {
+    // Phase B Item 7: All rounds (including phone rounds) allow batched tool calls on every protocol;
+    // PhoneBatchGuard enforces sequential execution and stops early on unexpected screen changes.
+    @Test fun roundsIncludingPhoneToolsMayBatchCallsOnEveryProtocol() {
         fun batches(protocol: String, specs: List<JsonObject>?, chat: Boolean = true): Boolean {
             val value = DeviceAgentClient.payload(Connection(protocol = protocol, model = "fixture"), DeviceAgentClient.initial(protocol, "goal"), chatTools = chat, toolSpecs = specs)
             return if (protocol == "anthropic") value["tool_choice"]?.jsonObject?.get("disable_parallel_tool_use")?.jsonPrimitive?.booleanOrNull != true
@@ -363,8 +364,8 @@ class DeviceAgentClientTest {
         }
         for (protocol in protocols) {
             assertTrue(protocol, batches(protocol, listOf(tool("web_search"), tool("fetch_url"), tool("todo_list"))))
-            for (phone in listOf("phone_action", "phone_workflow")) assertFalse("$protocol $phone", batches(protocol, listOf(tool("fetch_url"), tool(phone))))
-            assertFalse("$protocol device transport", batches(protocol, null, chat = false))
+            for (phone in listOf("phone_action", "phone_workflow")) assertTrue("$protocol $phone", batches(protocol, listOf(tool("fetch_url"), tool(phone))))
+            assertTrue("$protocol device transport", batches(protocol, null, chat = false))
         }
     }
     // 2026-11-10. The loop is stateless (store: false) and sends reasoning items back; without their
@@ -385,11 +386,11 @@ class DeviceAgentClientTest {
         // The other protocols carry no such field.
         for (protocol in listOf("chat-completions", "anthropic")) assertNull(DeviceAgentClient.payload(Connection(protocol = protocol, model = "fixture"), emptyList(), chatTools = true, toolSpecs = listOf(tool("web_search")))["include"])
     }
-    // A chat answer on Anthropic may be as long as on the other hosts; a device step keeps its small cap.
+    // Phase B Item 10: Raised Anthropic output limits (16384 chat, 8192 standalone device, bounded by contextTokens / 3).
     @Test fun aChatAnswerOnAnthropicMayUseTheSameLengthAsOtherHosts() {
         val connection = Connection(protocol = "anthropic", model = "fixture", contextTokens = 200_000)
-        assertEquals(8192, DeviceAgentClient.payload(connection, emptyList(), chatTools = true, toolSpecs = listOf(tool("web_search"))).getValue("max_tokens").jsonPrimitive.int)
-        assertEquals(4096, DeviceAgentClient.payload(connection, DeviceAgentClient.initial("anthropic", "goal")).getValue("max_tokens").jsonPrimitive.int)
+        assertEquals(16384, DeviceAgentClient.payload(connection, emptyList(), chatTools = true, toolSpecs = listOf(tool("web_search"))).getValue("max_tokens").jsonPrimitive.int)
+        assertEquals(8192, DeviceAgentClient.payload(connection, DeviceAgentClient.initial("anthropic", "goal")).getValue("max_tokens").jsonPrimitive.int)
         assertEquals(4000, DeviceAgentClient.payload(connection.copy(contextTokens = 12_000), emptyList(), chatTools = true, toolSpecs = emptyList()).getValue("max_tokens").jsonPrimitive.int)
     }
     // A picture sent without words: Anthropic rejects an empty text block, and the message stays in the chat.

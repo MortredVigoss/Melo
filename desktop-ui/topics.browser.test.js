@@ -38,7 +38,10 @@ test('topic markers follow the conversation and the instructions stay a stable p
  const questions=['帮我写一个 Python 爬虫，抓取豆瓣电影 Top250 的片名和评分','爬虫遇到 403 怎么办','明天北京天气怎么样','推荐几本科幻小说','那个爬虫怎么加代理'];
  for(const [index,question] of questions.entries()){
   await composer.fill(question);await composer.press('Enter');
-  await page.waitForFunction(count=>document.querySelectorAll('.message.assistant:not(.is-streaming)').length>=count,index+1,{timeout:20000});
+  // A committed reply can render while the stream is still settling.
+  // The next question must start a turn, not amend the preceding one.
+  await page.waitForFunction(count=>document.querySelectorAll('.message.assistant:not(.is-streaming)').length>=count &&
+    !document.querySelector('[data-action=stop-send]'),index+1,{timeout:20000});
  }
  const dividers=await page.locator('.topic-divider').allInnerTexts();
  assert.deepEqual(dividers.map(text=>text.trim()),['话题：明天北京天气怎么样','话题：推荐几本科幻小说','回到话题：帮我写一个 Python 爬虫，抓取…']);

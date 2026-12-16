@@ -375,6 +375,7 @@
         "/api/launch/",
         "/vendor/",
         "/shared/",
+        "/src/shared/imageRequestIntent.js",
         "/src/shared/visualTokens.js",
         "/src/shared/localServices.js",
         "/src/shared/userAgents.js"

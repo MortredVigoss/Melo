@@ -69,18 +69,18 @@ test('prohibiting a specific UI action does not revoke unrelated capabilities', 
     const plan = planRequest({ text, capabilities, config });
     for (const name of ['phone_action', 'web_search', 'fetch_url']) assert.ok(plan.availableTools.includes(name), `${text}: ${name}`);
   }
-  const stillAvailable = planRequest({ text: '搜索 brunch，不要操作手机', capabilities, config });
-  assert.ok(stillAvailable.availableTools.includes('phone_action'));
-  assert.ok(stillAvailable.availableTools.includes('web_search'));
+  const denied = planRequest({ text: '搜索 brunch，不要操作手机', capabilities, config });
+  assert.ok(!denied.availableTools.includes('phone_action'));
+  assert.ok(denied.availableTools.includes('web_search'));
 });
 
-test('URL extraction skips explicit do-not-open prefetch while never stripping tools via regex', () => {
+test('explicit URL access prohibitions remain enforced independently of app-action restrictions', () => {
   for (const text of [
     '不要打开 https://example.com ，只解释结构',
     'Do not open https://example.com; explain the URL.',
     '不要访问这个网址 https://example.com',
   ]) {
-    assert.equal(getRequestNetworkPolicy(text).fetchForbidden, false, text);
+    assert.equal(getRequestNetworkPolicy(text).fetchForbidden, true, text);
     assert.deepEqual(requestUrls(text), [], text);
   }
   for (const text of ['搜索 brunch，不要打开 Google Maps。', 'Do not open an advertisement. Search for brunch online.']) {
@@ -91,7 +91,7 @@ test('URL extraction skips explicit do-not-open prefetch while never stripping t
 test('failed attempts explain unavailability but never certify a met requirement', () => {
   const rows = completionObservation({ id: 'blocked-read', name: 'phone_action', ok: false, executed: true, data: { code: 'permission_denied' } });
   for (const status of ['unavailable', 'missing', 'met']) {
-    const report = { decision: 'partial', requirements: [{ text: 'Read current page', status, evidenceIds: ['blocked-read'] }] };
+    const report = { decision: 'partial', requirements: [{ text: 'Read current page', kind: 'external_fact', status, evidenceIds: ['blocked-read'] }] };
     const checked = reviewGoal(startGoal('Read current page'), JSON.stringify(report), rows);
     assert.equal(checked.reason, status === 'met' ? 'GOAL_EVIDENCE_INVALID' : 'GOAL_UNAVAILABLE');
   }

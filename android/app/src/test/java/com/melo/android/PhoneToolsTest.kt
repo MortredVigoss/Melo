@@ -102,12 +102,12 @@ class PhoneToolsTest {
         val other = DeviceCall("id-2", "web_search", args("query" to "x"))
         assertSame(other, PhoneTools.canonicalCall(other, "phone_action"))
     }
-    @Test fun aDeviceTaskIsToldHowToWorkThePhoneAndEveryPhoneRoundStaysOneCall() {
+    @Test fun aDeviceTaskIsToldHowToWorkThePhoneAndMayBatchShortSequences() {
         val device = DeviceAgentClient.payload(Connection(model = "fixture"), DeviceAgentClient.initial("chat-completions", "goal"))
         assertTrue(device.getValue("messages").jsonArray.first().jsonObject.text("content").contains(PhoneTools.GUIDE))
-        assertEquals(false, device.getValue("parallel_tool_calls").jsonPrimitive.boolean)
+        assertEquals(true, device.getValue("parallel_tool_calls").jsonPrimitive.boolean)
         val chat = DeviceAgentClient.payload(Connection(model = "fixture"), emptyList(), chatTools = true, toolSpecs = PhoneTools.specs + buildJsonObject { put("name", "web_search"); put("description", "d"); put("parameters", buildJsonObject {}) })
-        assertEquals(false, chat.getValue("parallel_tool_calls").jsonPrimitive.boolean)
+        assertEquals(true, chat.getValue("parallel_tool_calls").jsonPrimitive.boolean)
         // Everything the guide names exists, so the model is never sent to a tool it does not have.
         assertTrue(Regex("phone_[a-z]+").findAll(PhoneTools.GUIDE).map { it.value }.toSet().all { it in PhoneTools.names })
     }

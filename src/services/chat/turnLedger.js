@@ -1,3 +1,6 @@
+import { turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
+import { closeTurn, findTurn, requireOpenTurn, recordedReply } from './turnState.js';
+import { finishPartialImageReply } from './imageTurnState.js';
 import {captureWorkspaceBinding} from '../workspace/toolWorkspace.js';
 import {capabilityScopeFromState} from '../agent/capabilityContext.js';
 import { findArchivedRun } from '../../persistence/turnArchive.js';
@@ -15,13 +18,20 @@ export async function beginChatRun(input, context) {
     if (!chat) throw requestError('CHAT_NOT_FOUND', 'Chat not found.', 404);
     state.chatRuns ||= [];
     record = state.chatRuns.find(run => run.chatId === input.chatId && run.requestId === context.requestId) || findArchivedRun(context.home, input.chatId, { requestId: context.requestId });
-    if (record) {
-      if (record.fingerprint !== fingerprint) throw requestError('REQUEST_ID_CONFLICT', 'This requestId belongs to different content.', 409);
-      if (record.status === 'running') throw requestError('REQUEST_IN_PROGRESS', 'This request is still running. Wait for its result; do not start it again.', 409);
-      if (record.status !== 'completed') throw requestError('REQUEST_INTERRUPTED', 'This request was cancelled or interrupted. Check its effects before starting a new request.', 409);
-      replay = chat.messages.find(message => message.id === record.assistantMessageId);
+    const {decision} = turnLifecycle({
+      action:'admit', exists:Boolean(record), matches:record?.fingerprint === fingerprint,
+      status:record?.status, replayOnly:input.replayOnly,
+    });
+    if (decision !== 'start') {
+      if (decision === 'conflict') throw requestError('REQUEST_ID_CONFLICT', 'This requestId belongs to different content.', 409);
+      if (decision === 'busy') throw requestError('REQUEST_IN_PROGRESS', 'This request is still running. Wait for its result; do not start it again.', 409);
+      if (decision !== 'replay') throw requestError('REQUEST_INTERRUPTED', 'This request was cancelled or interrupted. Check its effects before starting a new request.', 409);
+      replay = recordedReply(chat, record);
       if (!replay) throw requestError('REPLY_UNAVAILABLE', 'The recorded reply is no longer available.', 410);
       return;
+    }
+    if (!context.runId || !context.requestId || context.chatId !== input.chatId) {
+      throw requestError('INVALID_CHAT_ID', 'Execution context does not match this chat.');
     }
     record = { requestId: context.requestId, runId: context.runId, chatId: input.chatId,
       fingerprint, status: 'running', createdAt: context.startedAt };
@@ -39,19 +49,19 @@ export async function beginChatRun(input, context) {
 // Called in the SAME transaction as the assistant append, so retries can
 // never run tools again merely because the reply's HTTP delivery failed.
 export function completeChatRun(state, context, message) {
-  finishTaskRun(state, context, { message });
-  const record = state.chatRuns?.find(run => run.runId === context.runId);
-  if (record) Object.assign(record, { status: 'completed', assistantMessageId: message.id, finishedAt: new Date().toISOString() });
+  const record = requireOpenTurn(state, context);
+  closeTurn(record, 'commit', {assistantMessageId:message.id});
+  finishTaskRun(state, context, {message});
 }
 
-export async function interruptChatRun(context, error) {
+export async function interruptChatRun(context, error, cancelled = context.signal?.aborted === true) {
+  let partialReply;
   await updateStateAtomically(state => {
-    finishTaskRun(state, context, { error, cancelled: context.signal?.aborted });
-    const record = state.chatRuns?.find(run => run.runId === context.runId);
-    if (record && record.status === 'running') {
-      record.status = context.signal?.aborted ? 'cancelled' : 'failed';
-      record.errorCode = error?.code || error?.name || 'ERROR';
-      record.finishedAt = new Date().toISOString();
-    }
+    const record = findTurn(state, context);
+    const event = cancelled ? 'cancel' : 'fail';
+    if (!closeTurn(record, event, {errorCode:error?.code || error?.name || 'ERROR'})) return;
+    partialReply = finishPartialImageReply(state, record);
+    finishTaskRun(state, context, {error, cancelled});
   }, { home: context.home });
+  return partialReply;
 }

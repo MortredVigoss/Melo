@@ -81,8 +81,8 @@ export const translateTool = {
     required: ['text', 'to'],
   },
   examples: [
-    { text: '今天的天气真不错', to: 'english' },
-    { text: 'Bonjour, comment ça va?', from: 'french', to: 'zh-CN' },
+    { text: '<source text>', to: '<target language>' },
+    { text: '<source text>', from: '<source language>', to: '<target language>' },
   ],
 
   async run({ text, from, to }) {

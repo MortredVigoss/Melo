@@ -332,7 +332,7 @@ test('actual prompt gets a fact once, and only complete budget-surviving facts c
  assert.equal(store.getHitStats({memoryIds:[hugeId]})[0]?.goodOutcomes,0);
 });
 
-test('a calculation can execute a calculator and negation wording never strips tools via regex', async () => {
+test('a calculation can execute a calculator and blanket tool refusal executes nothing', async () => {
   let executed=0;
   const {unregisterTool}=await import('../../tools/registryCore.js');
   registerTool({id:'calculator',name:'Calculator fixture',description:'Calculate',parametersSchema:{type:'object',properties:{}},requiresPermission:false,
@@ -341,11 +341,11 @@ test('a calculation can execute a calculator and negation wording never strips t
     for (const question of ['17*19', '不要使用工具，17*19']) {
       const start=executed; let requests=0;
       const result=await runChatAgentExecutionGraph({...fixture(question),_dependencies:{getEmbedding:async()=>null,createReply:async request=>{
-        if(request.systemPrompt.startsWith("You are Melo's task completion checker")) return '{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"calculation","status":"met","evidenceIds":["calc"]}]}';
+        if(request.systemPrompt.startsWith("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"calculation","kind":"external_fact","status":"missing","evidenceIds":[]}]}';
         return ++requests===1 ? '<tool_call>{"id":"calc","name":"calculator","arguments":{}}</tool_call>' : '323';
       }}});
-      assert.equal(executed-start,1);
-      assert.equal(result.visibleToolIds.includes('calculator'),true);
+      assert.equal(executed-start,question.startsWith('不要')?0:1);
+      assert.equal(result.visibleToolIds.includes('calculator'),!question.startsWith('不要'));
     }
   } finally {unregisterTool('calculator');}
 });
@@ -360,7 +360,7 @@ test('actual runner resumes a zero-tool task; reviews do not spend the configure
       assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
       const data = JSON.parse(request.messages[0].content);
       const evidence = data.observations.filter(row => row.ok && row.executed).map(row => row.id);
-      return JSON.stringify({ decision: evidence.length ? 'complete' : 'continue', reasonType: evidence.length ? 'fulfilled' : 'lookup_missing', reason: 'Read the project release note.', nextStep: 'Use test_reference.', requirements: [{ text: 'project release year', status: evidence.length ? 'met' : 'missing', evidenceIds: evidence }] });
+      return JSON.stringify({ decision: evidence.length ? 'complete' : 'continue', reasonType: evidence.length ? 'fulfilled' : 'lookup_missing', reason: 'Read the project release note.', nextStep: 'Use test_reference.', requirements: [{ text: 'project release year', kind: 'external_fact', status: evidence.length ? 'met' : 'missing', evidenceIds: evidence }] });
     }
     work++;
     if (work === 1) return 'Please tell me which directory.';
@@ -377,7 +377,7 @@ test('actual runner uses one tool-free progress report after the task round limi
   input.state.agentProfiles.main.collaboration = { maxTaskIterations: 2 };
   let work = 0, reports = 0, checks = 0;
   const result = await runChatAgentExecutionGraph({ ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
-    if (request.purpose === 'limit-check') { checks++; return JSON.stringify({ decision: 'partial', requirements: [{ text: 'Remaining records', status: 'missing', evidenceIds: [] }] }); }
+    if (request.purpose === 'limit-check') { checks++; return JSON.stringify({ decision: 'partial', requirements: [{ text: 'Remaining records', kind: 'external_fact', status: 'missing', evidenceIds: [] }] }); }
     if (request.purpose === 'limit-delivery') {
       reports++;
       assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
@@ -401,7 +401,7 @@ test('self-contained delivery records a completed check instead of a failure bad
   const result = await runChatAgentExecutionGraph({ ...fixture('Explain how a tree grows.'), sseEmitter: (event, payload) => {
     if (event === 'execution_event' && payload.id?.startsWith('goal-check:')) stages.push(payload);
   }, _dependencies: { getEmbedding: async () => null, createReply: async request => request.systemPrompt.includes('task completion checker')
-    ? JSON.stringify({ decision: 'complete', reasonType: 'self_contained', requirements: [{ text: 'Explain tree growth', status: 'met', evidenceIds: [] }] })
+    ? JSON.stringify({ decision: 'complete', reasonType: 'self_contained', requirements: [{ text: 'Explain tree growth', kind: 'response', status: 'met', evidenceIds: [] }] })
     : 'A tree grows by forming new cells.' } });
   assert.equal(result.normalizedReply.completion.outcome, 'completed');
   // The check is a stage from the moment it starts (2026-11-10) and ends completed, under one id.
@@ -417,7 +417,7 @@ test('the delivery check is announced before its request is sent and is closed w
   const passed = await runChatAgentExecutionGraph({ ...fixture('Explain how a tree grows.'), sseEmitter: emitter, _dependencies: { getEmbedding: async () => null, createReply: async request => {
     if (!request.systemPrompt.includes('task completion checker')) return answer;
     log.push('check-request');
-    return JSON.stringify({ decision: 'complete', reasonType: 'self_contained', reason: 'Explained.', requirements: [{ text: 'Explain tree growth', status: 'met', evidenceIds: [] }] });
+    return JSON.stringify({ decision: 'complete', reasonType: 'self_contained', reason: 'Explained.', requirements: [{ text: 'Explain tree growth', kind: 'response', status: 'met', evidenceIds: [] }] });
   } } });
   assert.equal(passed.normalizedReply.completion.outcome, 'completed');
   assert.deepEqual(log.map(entry => entry.split(':').slice(0, 2).join(':')), ['stage:running', 'check-request', 'stage:completed']);
@@ -434,4 +434,56 @@ test('the delivery check is announced before its request is sent and is closed w
   assert.equal(log[0], 'stage:running'); assert.equal(log[1], 'check-request');
   assert.match(log.at(-1), /^stage:failed:GOAL_CHECK_/, 'no check stage is left running');
   assert.equal(log.filter(entry => entry.startsWith('stage:running')).length, 1);
+});
+
+async function preparedTurn(question, { history = [], skills = [], connectors = [] } = {}) {
+  const input = fixture(question);
+  input.chat.messages.unshift(...history.map(([role, content], i) => ({ role, content, id: 'past-' + i })));
+  let prompt;
+  const result = await runChatAgentExecutionGraph({ ...input, skills, connectors, _dependencies: {
+    getEmbedding: async () => null,
+    createReply: async request => {
+      if (request.systemPrompt.includes('task completion checker')) return checkedAnswer(question);
+      prompt ??= fullPromptText(request);
+      return 'Done.';
+    },
+  } });
+  return { prompt, result };
+}
+
+test('a blanket tool prohibition, including a retry, removes conflicting approval and connector advertisements', async () => {
+  const connectors = [{ id: 'alpha', type: 'external-mcp', name: 'Alpha', enabled: true, prompt: 'ALPHA_PROMPT', manifest: { tools: [{ name: 'alpha_call' }] } }];
+  for (const [text, history] of [['Do not use tools. Only say OK.', []], ['retry', [['user', 'Do not use tools. Only say OK.'], ['assistant', 'OK']]]]) {
+    const { result, prompt } = await preparedTurn(text, { history, connectors });
+    assert.equal(result.toolContextPolicy.mode, 'none', text);
+    assert.deepEqual(result.visibleToolIds, []);
+    assert.match(prompt, /explicitly prohibited tools/);
+    assert.doesNotMatch(prompt, /Curated local commands are available|External connector tools are available|ALPHA_PROMPT/);
+  }
+});
+
+test('prompt skills only activate on the current user instruction, not fallback, quoted data or the previous topic', async () => {
+  const deploy = { id: 'publish-helper', name: 'Publisher', type: 'prompt', enabled: true, triggers: ['deploy'], systemPrompt: 'DEPLOY_INSTRUCTIONS' };
+  const skills = [deploy, { ...deploy, id: 'audit-helper', name: 'Auditor', triggers: ['audit'], systemPrompt: 'AUDIT_INSTRUCTIONS' }];
+  const history = [['user', 'Please deploy my package.'], ['assistant', 'I will also audit it.']];
+  for (const text of ['Calculate 17 times 19.', 'Translate "deploy" into Chinese.', 'Do not deploy. Just explain.']) {
+    const { prompt } = await preparedTurn(text, { history, skills });
+    assert.doesNotMatch(prompt, /DEPLOY_INSTRUCTIONS|AUDIT_INSTRUCTIONS/, text);
+  }
+  for (const text of ['Please deploy the package.', 'retry']) {
+    const { prompt } = await preparedTurn(text, { history, skills });
+    assert.match(prompt, /DEPLOY_INSTRUCTIONS/, text);
+    assert.doesNotMatch(prompt, /AUDIT_INSTRUCTIONS/, text);
+  }
+});
+
+test('an explicitly named authorized executable skill survives catalog crowding and stays a tool', async () => {
+  const skills = Array.from({ length: 18 }, (_, i) => ({
+    id: 'basic-' + i, name: 'Basic ' + i, type: 'executable', enabled: true, source: 'melo-bundle',
+  }));
+  skills.push({ id: 'publish-helper', name: 'Publisher', type: 'executable', enabled: true,
+    triggers: ['deploy'], systemPrompt: 'PRIVATE_EXECUTABLE_BODY' });
+  const { result, prompt } = await preparedTurn('Use publish-helper for this package.', { skills });
+  assert.ok(result.visibleToolIds.includes('skill:publish-helper'));
+  assert.doesNotMatch(prompt, /PRIVATE_EXECUTABLE_BODY/);
 });

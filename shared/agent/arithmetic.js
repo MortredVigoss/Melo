@@ -88,7 +88,7 @@ export function safeMathEval(expression) {
   if (cursor !== tokens.length || !Number.isFinite(result)) throw new Error('Invalid or nonfinite result');
   return result;
 }
-export const PHONE_CALCULATOR = { name:'calculator', description:'Calculate a numeric expression or convert units, e.g. 20 celsius to fahrenheit.', parameters:{
+export const PHONE_CALCULATOR = { name:'calculator', description:'Use action=math with a numeric expression or action=convert with a numeric value and compatible units in from and to.', parameters:{
   type:'object',additionalProperties:false,properties:{action:{type:'string',enum:['math','convert']}, expression:{type:'string',maxLength:1024},value:{type:'number'},from:{type:'string',maxLength:32},to:{type:'string',maxLength:32}},required:['action']
 } };
 // Six decimals for ordinary values; a small result keeps six significant digits instead of

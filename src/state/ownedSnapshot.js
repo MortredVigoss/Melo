@@ -5,10 +5,28 @@ import { measureStageSync } from '../runtime/performanceTrace.js';
 // fields are copied on first access, not during a settings/selection read. The
 // committed objects never escape this module through these accessors.
 const drafts = new WeakMap();
+// A cold, verified checkpoint remains owned by this snapshot until access.
+// Keeping the source in memory avoids racing pruning or another revision.
+// A deferred chat is never represented by an empty conversation.
+const pendingTranscripts = new WeakMap();
+export function deferTranscript(chat, preview, materialize) {
+  pendingTranscripts.set(chat, preview);
+  Object.defineProperty(chat, 'messages', {
+    enumerable: true, configurable: true,
+    get() {
+      const value = measureStageSync('state.transcript.expand', materialize);
+      Object.defineProperty(chat, 'messages', { value, enumerable:true, configurable:true, writable:true });
+      pendingTranscripts.delete(chat);
+      return value;
+    },
+  });
+  return chat;
+}
+
 const deferredFields = new Set(['messages', 'sessionMemory']);
 
 function ownChat(original) {
-  const small = Object.fromEntries(Object.entries(original).filter(([key]) => !deferredFields.has(key)));
+  const small = Object.fromEntries(Object.keys(original).filter(key => !deferredFields.has(key)).map(key => [key, original[key]]));
   const chat = structuredClone(small);
   const unaccessed = new Set();
   for (const key of deferredFields) {
@@ -57,7 +75,7 @@ export function commitSnapshot(state, previous, unchanged = new Set()) {
   const byId = new Map((previous?.chats || []).map(chat => [chat.id, chat]));
   const { chats, ...metadata } = state;
   return { ...structuredClone(metadata), chats: chats.map(chat => unchanged.has(chat.id) && byId.has(chat.id)
-    ? byId.get(chat.id) : structuredClone(chat)) };
+    ? byId.get(chat.id) : pendingTranscripts.has(chat) ? chat : structuredClone(chat)) };
 }
 
 export function metadataJson(state) {
@@ -68,7 +86,9 @@ export function metadataJson(state) {
 
 export function chatPreviewSource(chat) {
   const draft = drafts.get(chat);
-  const messages = draft?.unaccessed.has('messages') ? draft.original.messages : chat.messages;
+  const source = draft?.unaccessed.has('messages') ? draft.original : chat;
+  if (pendingTranscripts.has(source)) return structuredClone(pendingTranscripts.get(source));
+  const messages = source.messages;
   let lastMessage;
   for (let index = (messages?.length || 0) - 1; index >= 0; index--) {
     if (messages[index].role !== 'system') { lastMessage = messages[index]; break; }

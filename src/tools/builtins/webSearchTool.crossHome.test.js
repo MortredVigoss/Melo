@@ -19,6 +19,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
+import { createRequestContext } from '../../runtime/requestContext.js';
+import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
+import { withSearchLimits } from '../../services/search/searchLimits.js';
 import { join } from 'node:path';
 import {
   webSearchTool,
@@ -277,3 +281,180 @@ test('SWR refresh microtask writes to the home captured at SCHEDULE time, NOT wh
       'home B DB must NOT have a row for this query — refresh should have written to A (captured home)');
   }
 });
+
+// Two live requests use one tool instance and the same logical query. A
+// held page read keeps the real background refresh open until released.
+const sharedQuery = 'desktop refresh fixture';
+const sharedUrl = 'https://example.org/refresh';
+const bodyFor = label => (label + ' fixture paragraph ').repeat(12);
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function withDb(home, work) {
+  const db = new DatabaseSync(join(home,'desktop','search.sqlite'));
+  try { return work(db); } finally { db.close(); }
+}
+function cachedBodies(home) {
+  return withDb(home,db => {
+    const row = db.prepare('SELECT content_map FROM web_search_cache WHERE query_raw = ?').get(sharedQuery);
+    return [row && JSON.parse(row.content_map)[sharedUrl],
+      db.prepare('SELECT content FROM url_content_cache WHERE url = ?').get(sharedUrl)?.content];
+  });
+}
+async function seedStale(home, label) {
+  const result = await searchIn(home,label,{fresh:true});
+  assert.equal(result.ok,true);
+  withDb(home,db => {
+    const seeded = db.prepare('UPDATE web_search_cache SET created_at = ? WHERE query_raw = ?')
+      .run(Date.now()-3*3600_000,sharedQuery);
+    assert.equal(seeded.changes,1);
+    db.prepare('DELETE FROM url_content_cache WHERE url = ?').run(sharedUrl);
+  });
+}
+function searchIn(home,label,{fresh=false,read,provider,query=sharedQuery,config}={}) {
+  const context = createRequestContext({home,config,requestId:label,chatId:'fixture',env:{MELO_CDP_ENABLED:'0'}});
+  return runWithRequestContext(context,() => webSearchTool.run({query,num_results:1,noCache:fresh},{
+    requestContext:context,
+    _isPlaywrightCliAvailable: async () => false,
+    _searchViaDdg: provider || (async () => [{title:label,url:sharedUrl,snippet:'local fixture'}]),
+    _fetchViaJina: async (url,signal) => {
+      await read?.(currentRequestContext(),signal);
+      return {url,content:bodyFor(label),notModified:false};
+    },
+  }));
+}
+
+test('overlapping stale refreshes coalesce only within one database and preserve both request contexts',async () => {
+  await seedStale(_homeA,'seed-A');
+  await seedStale(_homeB,'seed-B');
+  const calls = [], release = Promise.withResolvers();
+  const read = async context => {
+    calls.push([context.home,context.requestId]);
+    await release.promise;
+  };
+  try {
+    for (const [home,label,seed] of [[_homeA,'A','seed-A'],[_homeA,'duplicate','seed-A'],[_homeB,'B','seed-B']]) {
+      const result = await searchIn(home,label,{read});
+      assert.equal(result.meta.timings.swr,true);
+      assert.equal(result.completionSources[0].content,bodyFor(seed));
+    }
+    await flush();
+    assert.deepEqual(calls,[[_homeA,'A'],[_homeB,'B']]);
+  } finally { release.resolve(); await flush(); }
+  for (const [home,label] of [[_homeA,'A'],[_homeB,'B']]) {
+    assert.deepEqual(cachedBodies(home),[bodyFor(label),bodyFor(label)]);
+  }
+});
+
+test('clearing one home retires even a late page read and does not cancel the other home',async () => {
+  await seedStale(_homeA,'seed-A');
+  await seedStale(_homeB,'seed-B');
+  const signals = [], release = Promise.withResolvers();
+  const read = async (_,signal) => { signals.push(signal); await release.promise; };
+  try {
+    await searchIn(_homeA,'late-A',{read});
+    await searchIn(_homeB,'fresh-B',{read});
+    await flush();
+    const cleared = runWithRequestContext(createRequestContext({home:_homeA}),()=>clearCache('all'));
+    assert.equal(cleared.ok,true);
+    assert.ok(cleared.deleted > 0);
+    assert.equal(signals.length,2);
+    assert.deepEqual(signals.map(signal => signal.aborted),[true,false]);
+  } finally { release.resolve(); await flush(); }
+  assert.deepEqual(cachedBodies(_homeA),[undefined,undefined]);
+  assert.deepEqual(cachedBodies(_homeB),[bodyFor('fresh-B'),bodyFor('fresh-B')]);
+});
+
+test('a successful foreground refresh wins over the older page read even if the reader ignores cancellation',async () => {
+  await seedStale(_homeA,'seed');
+  const release = Promise.withResolvers();
+  let calls=0;
+  try {
+    await searchIn(_homeA,'late',{read:async () => { calls++; await release.promise; }});
+    await flush();
+    assert.equal(calls,1);
+    assert.equal((await searchIn(_homeA,'manual',{fresh:true})).ok,true);
+  } finally { release.resolve(); await flush(); }
+  assert.deepEqual(cachedBodies(_homeA),[bodyFor('manual'),bodyFor('manual')]);
+});
+
+test('an invalidated provider cannot start page reads or release its replacement',async () => {
+  await seedStale(_homeA,'seed');
+  const older = Promise.withResolvers(), newer = Promise.withResolvers();
+  const providers = [], pages = [];
+  const launch = (label,gate) => searchIn(_homeA,label,{
+    provider:async (_query,_limit,signal) => {
+      providers.push({label,signal});
+      await gate;
+      return [{title:label,url:sharedUrl,snippet:'fixture'}];
+    },
+    read:async () => { pages.push(label); },
+  });
+  try {
+    await launch('older',older.promise);
+    await flush();
+    assert.equal(providers.length,1);
+    assert.equal(clearCache('url').ok,true);
+    assert.equal(providers[0].signal.aborted,true);
+    await launch('newer',newer.promise);
+    older.resolve();
+    await flush();
+    await launch('duplicate',Promise.resolve());
+    await flush();
+    assert.deepEqual(providers.map(row=>row.label),['older','newer']);
+    assert.deepEqual(pages,[]);
+  } finally {
+    older.resolve();
+    newer.resolve();
+    await flush();
+  }
+  assert.deepEqual(pages,['newer']);
+  assert.deepEqual(cachedBodies(_homeA),[bodyFor('newer'),bodyFor('newer')]);
+});
+
+test('a failed refresh releases the cache key for a later request', async () => {
+  await seedStale(_homeA,'seed');
+  let failures=0, retried=0;
+  await searchIn(_homeA,'offline',{provider:async () => { failures++; throw new Error('offline fixture'); }});
+  await flush();
+  assert.equal(failures,1);
+  assert.deepEqual(cachedBodies(_homeA),[bodyFor('seed'),undefined]);
+  await searchIn(_homeA,'retry',{read:async () => { retried++; }});
+  await flush();
+  assert.equal(retried,1);
+  assert.deepEqual(cachedBodies(_homeA),[bodyFor('retry'),bodyFor('retry')]);
+});
+
+for (const [policy,search,expired] of [
+  ['defaults',{},1],
+  ['reversed TTLs',{cacheTtlMs:15*60_000,freshCacheTtlMs:60*60_000},0],
+]) {
+  test('stats, stale cleanup and active refreshes share the query TTL under '+policy, async () => {
+    const config = {operationalLimits:{search}};
+    const terms = [sharedQuery,sharedQuery+' latest'];
+    for (const query of terms) assert.ok((await searchIn(_homeA,query,{fresh:true,query,config})).ok);
+    withDb(_homeA,db => {
+      db.prepare('UPDATE web_search_cache SET created_at = ?').run(Date.now()-30*60_000);
+      db.exec('DELETE FROM url_content_cache');
+      assert.deepEqual(db.prepare('SELECT time_sensitive FROM web_search_cache ORDER BY query_raw').all()
+        .map(row=>row.time_sensitive),[0,1]);
+    });
+    const release = Promise.withResolvers(), signals=[];
+    const read = async (_,signal) => { signals.push(signal); await release.promise; };
+    try {
+      for (const [index,query] of terms.entries()) {
+        const result = await searchIn(_homeA,'refresh-'+query,{read,query,config});
+        assert.equal(result.meta.timings.swr === true,index===expired);
+      }
+      await flush();
+      assert.equal(signals.length,1);
+      const stats = await withSearchLimits(config,()=>getCacheStats());
+      const cleared = withSearchLimits(config,()=>clearCache('stale'));
+      assert.deepEqual([stats.searchCache.rows,stats.searchCache.freshRows,cleared.deleted,signals[0].aborted],
+        [2,1,1,true]);
+    } finally { release.resolve(); await flush(); }
+    withDb(_homeA,db=>{
+      assert.deepEqual(db.prepare('SELECT query_raw FROM web_search_cache').all().map(row=>row.query_raw),
+        [terms[1-expired]]);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM url_content_cache').get().n,0);
+    });
+  });
+}

@@ -59,6 +59,18 @@ func code(_ envelope: String?) -> String? { envelope.map { PhoneToolEnvelope.par
 
 @main struct CapabilityElevationTests {
     @MainActor static func main() async throws {
+        do {
+            var own: Set<String> = ["generateMedia"]
+            var parent: Set<String> = ["generateMedia"]
+            let hosted = binding("creator", "Creator", own: { own }, parent: ("lead", "Lead", { parent }))
+            assert(hosted.allowsHostedTool("image_generation"))
+            assert(!hosted.allowsHostedTool("native_web_search"))
+            parent.removeAll()
+            assert(!hosted.allowsHostedTool("image_generation"))
+            parent.insert("generateMedia"); own.removeAll()
+            assert(!hosted.allowsHostedTool("image_generation"))
+        }
+
         let c = CapabilityElevation.contract
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("melo-capability-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -46,6 +46,7 @@ enum Network {
         return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension,usageModel:usageModel)
     }
     private static func postWithTrace(_ url: URL, token: String, body: Data, session: URLSession, headers: [String: String], maxBytes: Int, timeout: TimeInterval, optionalExtension: Bool, usageModel: String?) async throws -> Data {
+        if usageModel != nil { try await PhoneExecutionScope.dispatch.authorize(["image_generation"]) }
         let usageReservation = try usageModel.map { try NativeUsageBudget.begin(endpoint:url.absoluteString,key:token,model:$0,reserve:["images":1]) } ?? NativeUsageBudget.beginRequest(url, token:token, body:body)
         var usageFinished = false
         defer { if !usageFinished { try? usageReservation?.settle(status: Task.isCancelled ? "cancelled" : "failed") } }
@@ -87,19 +88,20 @@ enum Network {
     /// the caller handles both the same way. `onText` receives the text so far, at most ten times a
     /// second, and an empty string once a tool call starts. Never retried: a second request could be
     /// charged twice.
-    static func streamPost(_ url: URL, token: String, body: Data, anthropic: Bool, session: URLSession = Network.session, headers: [String: String] = [:], timeout: TimeInterval = 120,
+    static func streamPost(_ url: URL, token: String, body: Data, toolNames: [String], anthropic: Bool, session: URLSession = Network.session, headers: [String: String] = [:], timeout: TimeInterval = 120,
                            onAppearance: (@MainActor (ReasoningAppearance) -> Void)? = nil, onText: (@MainActor (String) -> Void)? = nil) async throws -> (data: Data, firstEventMs: Double?, firstTextMs: Double?) {
         let parsed = LoopTrace.current == nil ? nil : (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         if let parsed, parsed["model"] != nil {
             return try await LoopTrace.model(purpose: "provider", input: parsed, snapshot: { (try? JSONSerialization.jsonObject(with: $0.data)) ?? ["unparsed": true] }) {
                 await LoopTrace.providerPayload(parsed)
-                return try await streamWithTrace(url, token: token, body: body, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onAppearance: onAppearance, onText: onText)
+                return try await streamWithTrace(url, token: token, body: body, toolNames: toolNames, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onAppearance: onAppearance, onText: onText)
             }
         }
-        return try await streamWithTrace(url, token: token, body: body, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onAppearance: onAppearance, onText: onText)
+        return try await streamWithTrace(url, token: token, body: body, toolNames: toolNames, anthropic: anthropic, session: session, headers: headers, timeout: timeout, onAppearance: onAppearance, onText: onText)
     }
-    private static func streamWithTrace(_ url: URL, token: String, body: Data, anthropic: Bool, session: URLSession, headers: [String: String], timeout: TimeInterval,
+    private static func streamWithTrace(_ url: URL, token: String, body: Data, toolNames: [String], anthropic: Bool, session: URLSession, headers: [String: String], timeout: TimeInterval,
                                         onAppearance: (@MainActor (ReasoningAppearance) -> Void)?, onText: (@MainActor (String) -> Void)?) async throws -> (data: Data, firstEventMs: Double?, firstTextMs: Double?) {
+        try await PhoneExecutionScope.dispatch.authorize(toolNames)
         let usageReservation = try NativeUsageBudget.beginRequest(url, token:token, body:body)
         var usageFinished = false
         defer { if !usageFinished { try? usageReservation?.settle(status: Task.isCancelled ? "cancelled" : "failed") } }
@@ -402,7 +404,7 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
             observation.reasoningAppearance = tier
             await onObservation?(observation)
         }
-        let streamed = try await Network.streamPost(url, token: token, body: payload, anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onAppearance: { [self] tier in
+        let streamed = try await Network.streamPost(url, token: token, body: payload, toolNames: AgentLoopRequest.toolNames(body), anthropic: anthropic, session: session, headers: headers, timeout: max(1, min(timeoutCap, input.timeout)), onAppearance: { [self] tier in
             if observed { observation.reasoningAppearance = tier; onObservation?(observation) }
         }, onText: { [self] text in
             if observed, !text.isEmpty {

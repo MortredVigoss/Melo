@@ -1,6 +1,8 @@
+import { measureStage } from '../runtime/performanceTrace.js';
 import { openLiveCommand } from './liveCommand.js';
 import { reserveTurnEffect } from '../runtime/turnEffects.js';
-import { traceToolCall, traceToolDispatch } from '../runtime/loopTrace.js';
+import { traceToolCall, prepareToolDispatch, traceToolDispatch } from '../runtime/loopTrace.js';
+import { watchToolAuthority } from '../runtime/turnAccess.js';
 import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
 import {workspaceForTool,ownedWorkspaceSafety} from '../services/workspace/toolWorkspace.js';
 import {trackWorkspaceWork} from '../agents/workspaceScheduling.js';
@@ -68,10 +70,7 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   const ambient=currentRequestContext();
   const resolved=await resolveCapabilityContext(ambient || options.requestContext);
   if (!resolved) return missingCapabilityScope();
-  if (!requestAllowsTool(tool, resolved.requestToolPolicy)) return finalizeToolResult({
-    ok: false, error: 'REQUEST_TOOL_DENIED', output: 'The user prohibited this tool or network operation for the current turn.',
-    meta: { denied: true, executionStarted: false },
-  });
+  if (!requestAllowsTool(tool, resolved.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
   // Grants are never baked into a scope: every call is checked against the
   // grant-free view, and live grants (or a user prompt) are consulted only when
   // that view denies — so a revocation applies to the very next call.
@@ -84,6 +83,7 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
     try { outcome=await requestCapabilityElevation({scope:capabilityScope,tool,args,context:resolved,sseEmitter:options.sseEmitter,signal:options.signal}); }
     catch { outcome={allowed:false}; }
     if (!outcome.allowed) return finalizeToolResult(outcome.result || {ok:false,error:'CAPABILITY_DENIED',output:`Agent ${capabilityScope.agentId} is not allowed to execute ${tool.id}.`,meta:{denied:true,executionStarted:false}});
+    if (!requestAllowsTool(tool, resolved.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
     capabilityScope=outcome.scope;
     capabilityElevation=outcome.meta;
   }
@@ -98,6 +98,13 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   const result=await runWithRequestContext(requestContext,()=>executeScopedTool(tool,args,scopedOptions));
   // Audit (rule 7): the decision travels with the result into the tool record.
   return capabilityElevation && result && typeof result==='object' ? {...result,meta:{...result.meta,capabilityElevation}} : result;
+}
+
+function requestDenial() {
+  return {
+    ok: false, error: 'REQUEST_TOOL_DENIED', output: 'The user prohibited this tool or network operation for the current turn.',
+    meta: { denied: true, executionStarted: false },
+  };
 }
 
 async function executeScopedTool(tool,args,options) {
@@ -160,6 +167,8 @@ async function runObservedTool(tool, args, options = {}) {
     }
   }
 
+  if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
+
   // ── Abort guard ──────────────────────────────────────────────────────────────
   if (signal?.aborted) {
     return finalizeToolResult({
@@ -192,6 +201,20 @@ async function runObservedTool(tool, args, options = {}) {
   await emitHook('tool:before', { toolId: tool.id, args, runId: requestContext?.runId, requestId: requestContext?.requestId }, { signal });
 
   const controller = new AbortController();
+  // A permission can be raised inside a tool after dispatch. The owner
+  // cancels its pending approval from the abort listener, so its matching
+  // close must outlive the controller. Do not forward arbitrary late events.
+  const prompts = new Map();
+  function emitDuringExecution(type, payload, ...rest) {
+    const id = payload?.requestId;
+    const closesPrompt = id && prompts.get(id) === type;
+    if (controller.signal.aborted && !closesPrompt) return;
+    if (closesPrompt) prompts.delete(id);
+    if (id && (type === 'tool_permission' || type === 'capability_request')) {
+      prompts.set(id, type + '_closed');
+    }
+    sseEmitter(type, payload, ...rest);
+  }
   let cancelError = null;
   let rejectCancelled;
   const cancelled = new Promise((_, reject) => { rejectCancelled = reject; });
@@ -202,6 +225,7 @@ async function runObservedTool(tool, args, options = {}) {
     controller.abort(error);
   };
   const onAbort = () => cancel(Object.assign(new Error('Tool execution aborted.'), { code: 'ABORTED' }));
+  let unwatch;
   signal?.addEventListener('abort', onAbort, { once: true });
   if (signal?.aborted) onAbort();
 
@@ -234,9 +258,7 @@ async function runObservedTool(tool, args, options = {}) {
     chatId,
     config,
     onExecutionState: executionState,
-    sseEmitter: typeof sseEmitter === 'function' ? (...values) => {
-      if (!controller.signal.aborted) sseEmitter(...values);
-    } : sseEmitter,
+    sseEmitter: typeof sseEmitter === 'function' ? emitDuringExecution : sseEmitter,
     agentDepth: agentDepth || 0,
     agentId: options.agentId,
     capabilities: options.capabilities,
@@ -276,12 +298,24 @@ async function runObservedTool(tool, args, options = {}) {
       trackWorkspaceWork(Promise.resolve().then(async () => {
         if (controller.signal.aborted) throw cancelError;
         if (!tool.observesOwnLifecycle) options.observe?.('running');
-        await traceToolDispatch(tool.id);
+        await prepareToolDispatch(tool.id);
         if (controller.signal.aborted) throw cancelError;
-        return tool.run(args, context);
+        // Approvals, workspace resolution and tracing can all yield.
+        if (!requestAllowsTool(tool, requestContext.requestToolPolicy, args)) return requestDenial();
+        // Before dispatch a denial is known to have done nothing. After
+        // dispatch revoke the signal used for internal approvals and I/O;
+        // the operation may have started, so keep its uncertain receipt.
+        unwatch = watchToolAuthority(requestContext.requestToolPolicy,tool,args,() =>
+          cancel(Object.assign(new Error('Tool authorization revoked.'), {code:'REQUEST_TOOL_DENIED'})));
+        if (controller.signal.aborted) throw cancelError;
+        return measureStage('tool.run', () => {
+          traceToolDispatch(tool.id);
+          return tool.run(args, context);
+        });
       })),
       cancelled,
     ]);
+    unwatch?.();
     if (cancelError) throw cancelError;
     clearTimeout(timeoutId);
     // Normalise — ensure ok/output fields exist.  G-1d (2026-05-11):
@@ -339,6 +373,7 @@ async function runObservedTool(tool, args, options = {}) {
     return result;
   } finally {
     clearTimeout(timeoutId);
+    unwatch?.();
     liveCommand?.close();
     signal?.removeEventListener('abort', onAbort);
   }

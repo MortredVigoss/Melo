@@ -1133,6 +1133,17 @@ test('fileEditTool: file modified between approval and commit → STALE_CONTENT 
     assert.equal(result.error, 'STALE_CONTENT');
     // External edit preserved.
     assert.equal(await readFile(target, 'utf8'), 'foo MODIFIED');
+    const {createTurnEffects,reserveTurnEffect}=await import('../../runtime/turnEffects.js');
+    const ledger=createTurnEffects();
+    const args={path:target,old_string:'foo',new_string:'bar'};
+    reserveTurnEffect(ledger,fileEditTool,args,ws).finish({...result,meta:{executionStarted:true,...result.meta}});
+    const retry=reserveTurnEffect(ledger,fileEditTool,args,ws);
+    assert.equal(retry.result,undefined);
+    const edited=await fileEditTool.run(args,{workspacePath:ws,chatId:'chat-A',sseEmitter:(_,p)=>gate.resolveFileSafety(p.requestId,'once')});
+    assert.equal(edited.ok,true);
+    retry.finish(edited);
+    assert.equal(await readFile(target,'utf8'),'bar MODIFIED');
+    assert.equal(reserveTurnEffect(ledger,fileEditTool,args,ws).result.error,'TURN_EFFECT_ALREADY_ATTEMPTED');
   });
 });
 

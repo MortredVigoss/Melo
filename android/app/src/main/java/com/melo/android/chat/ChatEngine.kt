@@ -38,12 +38,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
         if (device.running && device.chatId == chatId) { mutable.update { it.copy(error = "这段对话正在操作手机，请先停止或等待结束。") }; return false }
         val state = repository.data.value
         val chat = state.chats.find { it.id == chatId }
-        val connectionId = chat?.connectionId ?: state.settings.activeConnection
-        val agentModel = state.agents.find { it.id == chat?.agentId }?.model.orEmpty()
-        // The model this chat runs on: its own choice, else its Agent's. Automatic selection between models is retired;
-        // a chat that was left on "smart" follows its Agent's model.
-        val fixedModel = if (chat?.modelMode == "smart" && agentModel.isNotBlank()) agentModel else chat?.model?.takeIf(String::isNotBlank) ?: agentModel
-        val connection = state.settings.connections.find { it.id == connectionId }?.let { if (fixedModel.isBlank()) it else it.copy(model = fixedModel) }
+        val connection = chat?.let { deviceConnection(state, it) }
         val instructions = chat?.let { repository.instructions(it, state) }.orEmpty()
         val historyEnabled = state.agents.find { it.id == chat?.agentId }?.source("memory") != false
         val phoneUse = chat?.phoneUseEnabled == true && connection?.protocol != "fixture"
@@ -75,6 +70,12 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     while (isActive) { delay(1000); val partial = mutable.value.turns[chatId]?.partial.orEmpty(); repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id && it.status == "running") it.copy(partial = partial) else it }) } }
                 }
                 val selected = if (retry) chat.messages.take(chat.messages.indexOfLast { it.id == message.id } + 1) else chat.messages + message
+                // Never look up another turn's Job by chat id after suspension.
+                val owner = currentCoroutineContext().job
+                val binding = ChatDeviceContext(chat, connection, key, instructions, run.id)
+                val workflows = PhoneWorkflowHost(context, repository,
+                    (context.applicationContext as com.melo.android.MeloApplication).deviceAgent, binding, owner = owner)
+                suspend fun deviceBinding() = binding.copy(budget = currentCoroutineContext()[com.melo.android.core.SharedRunBudget.Scope]?.budget)
                 val result = withContext(Dispatchers.IO + com.melo.android.network.UsageBudget.Task(run.id)) {
                     if (connection.protocol == "fixture") client.reply(connection, key, selected, instructions, repository::imageData) { partial -> updateTurn(chatId) { it.withDraft(partial) } }
                     else withTimeout(com.melo.android.core.AgentLoopDefaults.deepDeadlineMs.toLong()) {
@@ -86,28 +87,28 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                 val research = args.text("purpose") == "research"
                                 val researchInstructions = if (research) "\nThis is a live research task. Read the requested facts from current pages and return the findings, app/source, any visible useful links/addresses, and uncertainties in finish.summary (up to 2000 characters). Opening an app alone is not the research goal. Do not send messages, book, purchase or modify account/settings. Never fabricate facts or links. Current device time: ${java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX").format(java.time.ZonedDateTime.now())}." else ""
                                 val receipt = (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.invoke(
-                                    args.text("goal"), research, ChatDeviceContext(chat, connection, key, instructions + researchInstructions, run.id, currentCoroutineContext()[com.melo.android.core.SharedRunBudget.Scope]?.budget, scopeInstructions = instructions))
+                                    args.text("goal"), research, deviceBinding().copy(instructions = instructions + researchInstructions))
                                 currentCoroutineContext().ensureActive()
                                 // Melo is not brought back when phone work ends (user decision 2026-11-15); the reply is shown where the user is.
                                 receipt
                             },
                             validateOwner = {
-                                check(repository.data.value.chats.any { it.id == chatId } && runtime.value.turns[chatId]?.runId == run.id) { "所属对话已删除或任务已停止。" }
+                                val liveKey = repository.credential(connection.id)
+                                val live = repository.data.value
+                                val active = live.chats.find { it.id == chatId }
+                                check(owner.isActive && runtime.value.turns[chatId]?.runId == run.id && active != null &&
+                                    active.agentId == chat.agentId && active.projectId == chat.projectId &&
+                                    (!phoneUse || active.phoneUseEnabled) && deviceConnection(live, active) == connection &&
+                                    liveKey == key && live.settings.agentRuntime == state.settings.agentRuntime &&
+                                    repository.instructions(active, live) == instructions) { "对话、连接或权限已改变，本次任务已停止。" }
                             },
                             boardCredential = { board -> if (board.text("credentialRef") == "board") repository.credential(BoardSkillsAdapter.credentialId(board.text("endpoint"), BuildConfig.DEBUG)) else "" },
                             invokeDevice = { args ->
                                 (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.action(args,
-                                    ChatDeviceContext(chat, connection, key, instructions, run.id),
-                                    turns.getValue(chatId))
+                                    deviceBinding(), owner)
                             },
-                            workflowCatalog = {
-                                PhoneWorkflowHost(context, repository, (context.applicationContext as com.melo.android.MeloApplication).deviceAgent,
-                                    ChatDeviceContext(chat, connection, key, instructions, run.id)).catalog()
-                            },
-                            invokeWorkflow = { args ->
-                                PhoneWorkflowHost(context, repository, (context.applicationContext as com.melo.android.MeloApplication).deviceAgent,
-                                    ChatDeviceContext(chat, connection, key, instructions, run.id), owner = turns.getValue(chatId)).invoke(args)
-                            },
+                            workflowCatalog = { workflows.catalog() },
+                            invokeWorkflow = { args -> workflows.invoke(args) },
                             onPhase = { phase -> updateTurn(chatId) { it.copy(phase = phase) } },
                             onDelta = { partial -> updateTurn(chatId) { it.withDraft(partial) } },
                             previousScenes = if (historyEnabled) state.runs.filter { it.chatId == chatId }.takeLast(3).map { it.sharedScene } else emptyList(),
@@ -131,7 +132,7 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     runs = current.runs.map { if (it.id == run.id) completed else it },
                     workspace = SyncProtocol.put(current.workspace, "message", assistant.id, completed.messageMetadata(), current.deviceId)) }
                 // A reply to phone work, while the user is in another app: say it there instead of bringing Melo back.
-                val phoneWork = (observed.sharedScene?.get("operations") as? JsonArray).orEmpty().any { (it as? JsonObject)?.text("name") in setOf("phone_action", "phone_workflow", "phone_use") }
+                val phoneWork = (observed.sharedScene?.get("operations") as? JsonArray).orEmpty().any { (it as? JsonObject)?.text("name") in setOf("phone_action", "phone_workflow", "run_workflow", "phone_use") }
                 if (phoneWork && !(context.applicationContext as com.melo.android.MeloApplication).visible) withContext(Dispatchers.Main) { PhoneResult.show(context, chatId, result.outcome, result.text) }
             } catch (error: Throwable) {
                 checkpoint?.cancel()

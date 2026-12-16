@@ -47,15 +47,28 @@ export function createToolDeferral(tools = [], { enabled = true, native = true }
   const byName = new Map();
   for (const entry of entries) { byName.set(entry.name, entry.tool); byName.set(entry.tool.id, entry.tool); }
   const pending = new Set(deferredIds);
-  // The list stays the same for the whole turn so the request prefix before it keeps its provider cache.
-  const loaderTool = Object.freeze({ id: LOAD_TOOLS_NAME, name: LOAD_TOOLS_NAME, effect: 'compute', requiresPermission: false,
-    description: 'The tools listed below are available in this conversation, but their definitions are not loaded, to keep requests small. To use one, first call load_tools with the exact names you need; '
-      + 'their definitions are added and you call them in your next step. Loading runs nothing and needs no approval. Load only what the task needs, and never tell the user a listed tool is unavailable.\n'
-      + entries.map(entry => `- ${entry.name}: ${oneLine(entry.tool.description)}`).join('\n'),
+  // Keep the catalog stable across loads. A user amendment may only narrow it.
+  const restrictedIds = new Set();
+  const makeLoader = available => available.length ? Object.freeze({ id: LOAD_TOOLS_NAME, name: LOAD_TOOLS_NAME, effect: 'compute', requiresPermission: false,
+    description: 'The following tools have definitions you can load on demand. If a needed definition is missing, call load_tools with its exact name. '
+      + 'Loading runs nothing and needs no approval. Only call a loaded tool if the current task still needs it. Permissions and approval still apply. Report actual failures accurately.\n'
+      + available.map(entry => `- ${entry.name}: ${oneLine(entry.tool.description)}`).join('\n'),
     parametersSchema: { type: 'object', additionalProperties: false, required: ['names'],
-      properties: { names: { type: 'array', minItems: 1, maxItems: MAX_NAMES, items: { type: 'string' }, description: 'Exact tool names from the list.' } } } });
+      properties: { names: { type: 'array', minItems: 1, maxItems: MAX_NAMES, items: { type: 'string' }, description: 'Exact tool names from the list.' } } } }) : null;
+  let loaderTool = makeLoader(entries);
   return {
-    loaderTool,
+    get loaderTool() { return loaderTool; },
+    /** Rebuild only after revocation, including for definitions already loaded. */
+    restrict(ids) {
+      const previous = restrictedIds.size;
+      for (const id of deferredIds) {
+        if (!ids.has(id)) continue;
+        restrictedIds.add(id);
+        pending.delete(id);
+      }
+      if (previous !== restrictedIds.size) loaderTool = makeLoader(entries.filter(entry => !restrictedIds.has(entry.tool.id)));
+      return loaderTool;
+    },
     savedChars,
     /** Tools that keep their full definition in every request, in their original order. */
     active: tools.filter(tool => !deferredIds.has(tool?.id)),
@@ -66,16 +79,18 @@ export function createToolDeferral(tools = [], { enabled = true, native = true }
     /** Move the named tools into the loaded set; the report is the tool result the model reads. */
     load(names) {
       const requested = [...new Set((Array.isArray(names) ? names : []).filter(name => typeof name === 'string').map(name => name.trim()).filter(Boolean))].slice(0, MAX_NAMES);
-      const loaded = [], already = [], unknown = [];
+      const loaded = [], already = [], unknown = [], restricted = [];
       for (const name of requested) {
         const tool = byName.get(name);
         if (!tool) unknown.push(name.slice(0, 120));
+        else if (restrictedIds.has(tool.id)) restricted.push(name);
         else if (pending.delete(tool.id)) loaded.push(tool);
         else already.push(name);
       }
       const named = list => list.map(tool => entries.find(entry => entry.tool.id === tool.id).name);
       const report = { loaded: named(loaded), ...(already.length ? { alreadyLoaded: already } : {}), ...(unknown.length ? { unknown, hint: 'Use the exact names from the load_tools list.' } : {}),
-        next: loaded.length || already.length ? 'These tools are now callable: call them in your next step.' : 'Nothing was loaded.' };
+        ...(restricted.length ? { restricted } : {}),
+        next: loaded.length || already.length ? 'Loaded tools are now callable if still needed and permitted.' : 'Nothing was loaded.' };
       return { loaded, ok: loaded.length + already.length > 0, report: JSON.stringify(report) };
     },
   };

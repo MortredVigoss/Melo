@@ -208,3 +208,130 @@ test('a retired built-in lane cannot join a team, even when an old plan lists it
  await assert.rejects(runAgentTeam({plan:{members:['research','scout']},task:'t',lead:old,config:{},run}),/research/);
  assert.equal(started,0);
 });
+
+test('team summary reserves the remaining plan allowance and reconciles input and output', async () => {
+  const {currentRequestContext} = await import('../runtime/requestScope.js');
+  const {recordUsage, chargedInputTokens} = await import('../runtime/runBudget.js');
+  for (const [before,input,output,expectedCalls,over,cached=0] of [
+    [29999,500,100,0,false], [30000,500,100,0,true], [10000,500,100,1,false],
+    [20000,9990,120,1,true], [20000,9990,120,1,true,9000],
+  ]) {
+    let pool, calls=0;
+    const result=await runAgentTeam({plan:{members:['scout'],maxTokens:30000},task:'compare',lead,config:{model:'fixture'},
+      run:async({onProviderResponse})=>{
+        const budget=currentRequestContext().budget;
+        pool=budget.parent;
+        recordUsage(budget,{providerCalls:1,inputTokens:before-1000,outputTokens:1000});
+        onProviderResponse({requestedModel:'fixture',usage:{input:before-1000,output:1000,cached:0,cacheWrite:0}});
+        return {ok:true,output:'member finding'};
+      },
+      replyFn:async options=>{
+        calls++;
+        options.onProviderResponse({requestedModel:'fixture',usage:{input,output,cached,cacheWrite:0}});
+        return 'Lead summary';
+      }});
+    assert.equal(calls,expectedCalls);
+    assert.equal(result.usage.input+result.usage.output,before+calls*(input+output));
+    const charged = chargedInputTokens({usage:{input,cached}});
+    assert.equal(pool.used.inputTokens+pool.used.outputTokens,before+calls*(charged+output));
+    assert.equal(pool.pendingInput||0,0);
+    assert.equal(pool.pendingOutput||0,0);
+    assert.equal(result.budgetExceeded,over);
+    assert.equal(result.ok,!over);
+    if (!calls||over) assert.match(result.summary,/member finding/);
+  }
+});
+
+test('review cannot accept unfinished work based on a contradictory approval', async () => {
+  for (const unresolved of ['maker','critic']) {
+    const team=await runAgentTeam({plan:{members:['maker','critic'],mode:'review-loop',maxRounds:1},task:'fixture',config:{},
+      run:async({roleId})=>({ok:true,output:JSON.stringify({status:'completed',conclusion:'draft',review:roleId==='critic'?'approve':null,unfinished:roleId===unresolved?['Missing test']:[]})})});
+    assert.equal(team.accepted,false);
+    assert.equal(team.ok,false);
+    assert.match(team.summary,/Missing test/);
+  }
+});
+
+test('a repaired review round retires an old limit for continuation while preserving the history', async()=>{
+  let builds = 0;
+  const team = await runAgentTeam({plan:{members:['maker','critic'],mode:'review-loop',maxRounds:2},task:'fixture',config:{},recoverPartials:true,
+    run:async({roleId})=>{
+      if(roleId==='maker'&&++builds===1)return {ok:false,output:'partial',meta:{completion:{version:1,outcome:'partial',reason:'LIMIT_DELIVERED'}}};
+      return {ok:true,output:JSON.stringify({conclusion:'result',review:builds===2?'approve':'revise',unfinished:[]})};
+    }});
+  assert.equal(team.results.length,4);
+  assert.equal(team.accepted,true);
+  assert.equal(team.needsContinuation,false);
+});
+
+test('valid user-facing links survive summary fallback while a fenced JSON handoff does not',async()=>{
+  const run = async()=>({ok:true,output:handoffOutput('a finding')});
+  const summarize = text=>runAgentTeam({plan:{members:['scout']},task:'link please',lead,config:{},run,replyFn:async()=>text});
+  const markdown = '[Source](https://fixture.invalid) — dates and prices.';
+  assert.equal((await summarize(markdown)).summary,markdown);
+  const fenced = String.fromCharCode(96).repeat(3);
+  assert.match((await summarize(fenced+'json\n{"conclusion":"raw"}\n'+fenced)).summary,/a finding/);
+});
+
+test('malformed team membership or stale self-assignment cannot trigger member work', async () => {
+  assert.throws(()=>validateTeamPlan({members:'abc'}));
+  let runs=0;
+  await assert.rejects(runAgentTeam({plan:{members:['main']},task:'fixture',config:{},
+    lead:{...lead,collaboration:{...lead.collaboration,delegateTargets:['main']}},
+    run:async()=>{runs++;return {ok:true,output:'done'};},replyFn:async()=>''}),{code:'DELEGATION_DENIED'});
+  assert.equal(runs,0);
+});
+
+test('a running team observes network revocation in the current actor and the next member',async()=>{
+  const {createRequestContext}=await import('../runtime/requestContext.js');
+  const {currentRequestContext,runWithRequestContext}=await import('../runtime/requestScope.js');
+  const {getRequestNetworkPolicy,requestAllowsTool}=await import('../../shared/agent/retrieval/requestPolicy.js');
+  const {beginSupplements,addSupplement,supplementPolicy,endSupplements}=await import('../services/chat/supplements.js');
+  const chatId='live-policy';
+  const context=createRequestContext({chatId,requestId:'live-team'});
+  const run=beginSupplements(chatId,context,'search');
+  const seen=[];
+  try {
+    const policy=supplementPolicy(chatId,getRequestNetworkPolicy('search'),context);
+    await runWithRequestContext({...context,requestToolPolicy:policy},()=>runAgentTeam({
+      chatId,plan:{roles:['research','scout'],concurrency:1},task:'fixture',config:{model:'fixture'},
+      allowedToolIds:['web_search','file_read'],run:async({allowedToolIds})=>{
+        const canSearch=()=>requestAllowsTool('web_search',currentRequestContext().requestToolPolicy);
+        seen.push([canSearch(),allowedToolIds.includes('web_search')]);
+        if(seen.length===1){
+          assert.ok(addSupplement(chatId,'不要联网',{requestId:'live-team',supplementId:'stop'}));
+          seen.push([canSearch(),requestAllowsTool('native_web_search',policy)]);
+        }
+        return {ok:true,output:'recorded'};
+      },
+    }));
+    assert.deepEqual(seen,[[true,true],[false,false],[false,false]]);
+    assert.equal(run.used.length,0);
+  } finally {endSupplements(chatId,run);}
+});
+
+test('team cached input discounts cannot fund another request beyond the raw total',async()=>{
+  const {currentRequestContext}=await import('../runtime/requestScope.js');
+  const {reserveDelivery,memberTokenLimit}=await import('../runtime/runBudget.js');
+  const {budgetedMemberReply}=await import('../runtime/memberReply.js');
+  const {estimateTextTokens,estimateMessagesTokens}=await import('../memory/tokenEstimate.js');
+  const messages=[{role:'user',content:'中'.repeat(6000)}];
+  const input=estimateMessagesTokens(messages)+Math.ceil(estimateTextTokens('[]')*4/3)+32;
+  let raw=0, budget, stopped;
+  await runAgentTeam({plan:{members:['scout'],maxTokens:30000},task:'fixture',config:{model:'fixture'},
+    run:async({onProviderResponse,maxTokens})=>{
+      budget=reserveDelivery(memberTokenLimit(currentRequestContext().budget,maxTokens||32000));
+      const reply=budgetedMemberReply(async options=>{
+        options.onProviderResponse({requestedModel:'fixture',usage:{input,output:250,cached:input-100,cacheWrite:0}});
+        raw+=input+250;
+        return 'ok';
+      },budget);
+      try { for(let i=0;i<4;i++) await reply({messages,maxTokens:300,onProviderResponse}); }
+      catch(error){stopped=error.code;}
+      return {ok:true,output:'member result'};
+    }});
+  assert.ok(raw>0 && raw<=30000,'raw total '+raw);
+  assert.equal(stopped,'BUDGET_EXHAUSTED');
+  assert.equal(budget.used.rawInputTokens+budget.used.outputTokens,raw);
+  assert.ok(budget.used.inputTokens<budget.used.rawInputTokens);
+});

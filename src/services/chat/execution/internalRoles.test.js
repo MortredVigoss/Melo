@@ -37,3 +37,9 @@ test('every registered desktop tool lands where its declaration says, or stays w
   assert.ok(catalog.roles.lookup.includes('media_info') && catalog.roles.calculate.includes('translate'));
   assert.ok(!Object.values(catalog.roles).flat().some(id => ['delegate', 'development_job', 'route_task'].includes(id)));
 });
+
+test('a writable or dynamically scoped tool cannot land in a calculation lane on its compute hint alone', () => {
+  for (const capability of ['writeFiles', 'runCommands', () => 'generateMedia'])
+    assert.equal(suggestInternalRole({ id: 'custom_compute', effect: 'compute', capability }), 'execute');
+  assert.equal(suggestInternalRole({ id:'task_progress', effect:'compute' }),null);
+});

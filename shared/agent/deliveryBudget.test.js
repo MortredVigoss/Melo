@@ -66,3 +66,25 @@ test('member total tokens reserve output, account actual output and protect sibl
   settleModel(a, delivery.claim, { inputTokens: 1000, outputTokens: 2000 });
   assert.equal(admitModel(a, { phase: 'delivery-check', inputTokens: 1000, outputTokens: 2048 }).allowed, true);
 });
+
+test('compact member reserves survive the native budget bridge, siblings and strict exhaustion', async () => {
+  const { budgetOperation } = await import('./policyBridge.js');
+  const call = (budget, action, options = {}, usage = {}) => JSON.parse(JSON.stringify(
+    budgetOperation({ budget, action, options, usage, now: 1000 }),
+  ));
+  const root = call(call(null, 'create'), 'reserveDelivery');
+  const child = call(root, 'narrow', { deadlineMs: 60000, maxInputTokens: 4000 });
+  const member = call(call(child, 'memberLimit', { maxTokens: 4000 }), 'reserveDelivery');
+  assert.equal(call(member, 'workRemaining'), 30000);
+  assert.equal(call(member, 'outputLimit', { inputTokens: 100 }), 1149);
+  assert.equal(call(member, 'outputLimit', { phase: 'delivery', cap: 8192 }), 2000);
+  assert.equal(call(member, 'outputLimit', { phase: 'delivery-check', cap: 2048 }), 500);
+  const first = call(call(member, 'narrow'), 'admitModel', { inputTokens: 100, outputTokens: 1149 });
+  assert.equal(first.allowed, true);
+  const sibling = call(first.budget.parent, 'narrow');
+  assert.equal(call(sibling, 'outputLimit'), 0);
+  assert.equal(call(sibling, 'admitModel', { outputTokens: 1 }).allowed, false);
+  const settled = call(first.budget, 'settleModel', { claim: first.claim }, { inputTokens: 100, outputTokens: 150 });
+  assert.equal(call(settled.parent, 'outputLimit', { inputTokens: 100 }), 899);
+  assert.equal(settled.parent.parent.pendingInput, 0);
+});

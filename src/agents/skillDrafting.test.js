@@ -274,3 +274,20 @@ test('draftSkillFromConversation: passes sanitized conversation into the user tu
   assert.match(first.content, /HINT-MARKER/);
   assert.ok(!first.content.includes('SYS-SHOULD-NOT-APPEAR'));
 });
+
+test('skill drafting keeps the workflow in the supplied conversation and the schema in the prompt', async () => {
+  const prompts = [];
+  for (const task of ['清洗传感器数据并按小时聚合','Compare alternate translations of a poem']) {
+    const reply = makeReplyFn(JSON.stringify({id:'fixture',name:'Fixture',type:'prompt',systemPrompt:'Explain the workflow.'}));
+    const result = await draftSkillFromConversation({messages:[{role:'user',content:task}],config:validConfig(),replyFn:reply});
+    assert.equal(result.ok,true);
+    const request = reply.calls[0];
+    assert.ok(request.messages[0].content.includes(task));
+    assert.equal(request.nativeWebSearchEnabled,false);
+    assert.doesNotMatch(request.systemPrompt,/weekly-status|standup|5-bullet|140 chars|weekly summary/i);
+    assert.match(request.systemPrompt,/parametersSchema/);
+    assert.match(request.systemPrompt,/\{task\}/);
+    prompts.push(request.systemPrompt);
+  }
+  assert.equal(prompts[0],prompts[1]);
+});

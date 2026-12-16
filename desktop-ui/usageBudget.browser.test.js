@@ -34,8 +34,15 @@ test('connection budgets save through the live UI, retain secrets, and block a r
     const profile=(await (await fetch(base+'/api/bootstrap')).json()).settings.config.llmConnections.profiles.find(p=>p.id==='future');
     assert.equal(profile.usageBudget.prices['unlisted-model'].meters.find(m=>m.metric==='input').price,1.25);
     assert.equal(profile.usageBudget.limits.find(l=>l.metric==='cost').max,10.25);assert.equal(profile.hasKey,true);assert.equal(profile.apiKey,undefined);
-    await root.locator('[data-action=llm-test]').click();
-    await page.waitForFunction(()=>document.querySelector('.llm-connection-status')?.textContent.includes('budget reached'));
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>r.url()===base+'/api/settings/llm/test'&&r.request().method()==='POST'),
+      root.locator('[data-action=llm-test]').click(),
+    ]);
+    const diagnosis=await response.json();
+    assert.equal(diagnosis.ok,false);
+    assert.equal(diagnosis.code,'local_budget');
+    assert.equal(diagnosis.error,'A zero budget stops new requests. Increase or remove that limit to continue.');
+    await page.waitForFunction(message=>document.querySelector('.llm-connection-status')?.textContent.includes(message),diagnosis.error);
     assert.match(await root.locator('.llm-connection-status').innerText(),/local budget/);
     assert.doesNotMatch(await root.locator('.llm-connection-status').innerText(),/[\u4e00-\u9fff]/);
     const summary=await (await fetch(base+'/api/settings/usage?id=future')).json();assert.equal(summary.requests,0);

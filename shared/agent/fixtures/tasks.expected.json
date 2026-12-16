@@ -7,11 +7,10 @@
   "tasks": [
     {
       "id": "natural-search",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
@@ -195,7 +194,7 @@
     },
     {
       "id": "retry-with-phone-denied",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
         "fetch_url"
@@ -358,11 +357,10 @@
     },
     {
       "id": "mixed-tool-batch",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
@@ -574,15 +572,14 @@
     },
     {
       "id": "duplicate-batch-is-atomic",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
-        "kind": "answer",
+        "kind": "research",
         "outcome": "blocked",
         "goalState": "unverified",
         "reason": "DUPLICATE_CALL_ID",
@@ -661,11 +658,10 @@
     },
     {
       "id": "repeated-failure-stops",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
@@ -877,11 +873,10 @@
     },
     {
       "id": "search-snippet-is-not-read",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
@@ -1013,10 +1008,8 @@
     },
     {
       "id": "tool-ok-is-not-terminal",
-      "route": "auto",
+      "route": "phone",
       "allowedTools": [
-        "web_search",
-        "fetch_url",
         "phone_use"
       ],
       "completion": {
@@ -1149,15 +1142,14 @@
     },
     {
       "id": "cancel-rejects-late-call",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
-        "kind": "answer",
+        "kind": "research",
         "outcome": "cancelled",
         "goalState": "unverified",
         "reason": "CANCELLED",
@@ -1212,15 +1204,14 @@
     },
     {
       "id": "input-budget-blocks-tools",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
-        "kind": "answer",
+        "kind": "research",
         "outcome": "budget_exhausted",
         "goalState": "unverified",
         "reason": "BUDGET_INPUT_TOKENS",
@@ -1297,15 +1288,14 @@
     },
     {
       "id": "deadline-blocks-model",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,
-        "kind": "answer",
+        "kind": "research",
         "outcome": "budget_exhausted",
         "goalState": "unverified",
         "reason": "BUDGET_DEADLINE",
@@ -1358,11 +1348,10 @@
     },
     {
       "id": "tool-budget-admits-once",
-      "route": "auto",
+      "route": "http-search",
       "allowedTools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "completion": {
         "version": 1,

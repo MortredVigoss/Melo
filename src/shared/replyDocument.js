@@ -38,6 +38,40 @@ export function tableCells(line) {
   if (escaped) cell += '\\';
   result.push(cell.trim()); return result;
 }
+// Fences are lines, not substrings. Keep raw source lines for persistence
+// and let each reader choose its own projection of the body.
+export function readReplyFence(lines, start) {
+  const opener = /^(`{3,}|~{3,})(.*)$/.exec(lines[start].trim());
+  if (!opener) return null;
+  const [, marker, info] = opener;
+  if (marker[0] === '`' && info.includes('`')) return null;
+  // An info string can be a MIME type or include attributes after the
+  // language. It must never decide whether this is a fenced block.
+  const language = info.trim().split(/\s+/, 1)[0];
+  const patch = /^(diff|patch)$/i.test(language);
+  let old = 0, next = 0;
+  for (let end = start + 1; end < lines.length; end++) {
+    const line = lines[end];
+    if (patch) {
+      // A valid hunk can itself contain a closing Markdown fence, prefixed
+      // by one context space. Count only lines inside its declared ranges.
+      const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?:\s|$)/.exec(line);
+      if (hunk) {
+        old = Number(hunk[1] ?? 1);
+        next = Number(hunk[2] ?? 1);
+        continue;
+      }
+      if (line[0] === ' ' && old > 0 && next > 0) { old--; next--; continue; }
+      if (line[0] === '-' && old > 0) { old--; continue; }
+      if (line[0] === '+' && next > 0) { next--; continue; }
+      if (!line.startsWith('\\ ')) old = next = 0;
+    }
+    const close = line.trim();
+    if (close.startsWith(marker) && /^(?:`+|~+)$/.test(close)) return {end, language, patch};
+  }
+  return {end:lines.length, language, patch};
+}
+
 export function parseReplyDocument(value = '') {
   const lines = String(value).replace(/\r\n/g, '\n').split('\n'), blocks = [];
   let i = 0, paragraph = [];
@@ -45,11 +79,12 @@ export function parseReplyDocument(value = '') {
   while (i < lines.length) {
     const line = lines[i], trim = line.trim();
     if (!trim) { flush(); i++; continue; }
-    const fence = /^(?<marker>`{3,}|~{3,})(?<language>[^\s]*)\s*$/.exec(trim);
+    const fence = readReplyFence(lines, i);
     if (fence) {
-      flush(); const text = [], {marker,language} = fence.groups; i++;
-      while (i < lines.length && !lines[i].trim().startsWith(marker)) text.push(lines[i++]);
-      blocks.push({type:'code',language,text:text.join('\n')}); if(i < lines.length) i++; continue;
+      flush();
+      blocks.push({type:'code',language:fence.language,text:lines.slice(i + 1, fence.end).join('\n')});
+      i = fence.end + 1;
+      continue;
     }
     if (i+1 < lines.length && line.includes('|') && rule(lines[i+1])) {
       flush(); const rows = [tableCells(line)]; i+=2;

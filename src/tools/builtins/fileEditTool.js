@@ -291,8 +291,9 @@ export const fileEditTool = {
       }
 
       // ── 5. Commit ────────────────────────────────────────────────────
+      let committed;
       try {
-        await commitOperation(approved.operationToken, {
+        committed = await commitOperation(approved.operationToken, {
           identityOwner,
           expectedKinds: [OP_KIND.EDIT],
         });
@@ -381,11 +382,14 @@ export const fileEditTool = {
               `File at ${realPath} changed between approval and edit — ` +
               `stale-content check failed. Re-run file_edit with the latest content.`,
             error: 'STALE_CONTENT',
-            meta: { lexicalPath: absPath, realPath },
+            // No snapshot, truncate or write has happened. The turn may
+            // reserve this edit again after the caller rereads the file.
+            meta: { lexicalPath: absPath, realPath, executionStarted: false },
           };
         }
 
         // ── 9. Snapshot from oldBuffer ──────────────────────────────────
+        committed.assertActive();
         const snap = await snapshotBeforeWrite(realPath, {
           chatId,
           requestedBy: 'file_edit',
@@ -396,6 +400,7 @@ export const fileEditTool = {
 
         // ── 10. Truncate + write via leafFd ─────────────────────────────
         const writeBuf = Buffer.from(updated, 'utf8');
+        committed.assertActive();
         ftruncateSync(leafFd, 0);
         writeSync(leafFd, writeBuf, 0, writeBuf.length, 0);
 

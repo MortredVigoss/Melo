@@ -214,7 +214,6 @@ const wellFormedText = (key, value) => typeof value === 'string' && !value.isWel
 export async function traceProviderPayload(payload) {
   const body = JSON.stringify(payload, wellFormedText);
   traceEvent('model.provider.payload', { source: 'provider-wire', model: payload.model || null }, payload);
-  traceEvent('model.transport.started', { source: 'provider-wire' });
   await traceFlush(); return body;
 }
 export async function traceToolCall(tool, args, options, work) {
@@ -230,9 +229,13 @@ export async function traceToolCall(tool, args, options, work) {
     } catch (error) { traceEvent('tool.result', { callId: options.toolCallId || null, name: tool?.id || 'unknown', ok: false, effectState: scope.getStore().toolDispatch.started ? 'unknown' : 'not_started', code: error?.code || 'EXECUTOR_ERROR' }); throw error; }
   });
 }
-export async function traceToolDispatch(name) {
+export async function prepareToolDispatch(name) {
+  traceEvent('tool.dispatch.prepared', { name });
+  await traceFlush();
+}
+export function traceToolDispatch(name) {
   const current = scope.getStore(); if (current?.toolDispatch) current.toolDispatch.started = true;
-  traceEvent('tool.dispatch.started', { name, effectState: 'dispatched' }); await traceFlush();
+  traceEvent('tool.dispatch.started', { name, effectState: 'dispatched' });
 }
 export async function pruneLocalTraces(home, { now = Date.now(), limits = TRACE_LIMITS } = {}) {
   const base = join(home, 'traces');

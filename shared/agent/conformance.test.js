@@ -111,6 +111,7 @@ test('permanent failure stops after three executions and cannot burn ten model r
     state = event(state, 'calls', { calls: [{ id: `c${index}`, name: 'read' }] });
     state = event(state, 'result', { callId: `c${index}`, ok: false });
   }
+  assert.equal(state.recoveryHints?.errors,true);
   assert.equal(state.reason, 'REPEATED_TOOL_FAILURE');
   assert.equal(state.rounds, 3);
   assert.throws(() => event(state, 'request'), { code: 'TURN_CLOSED' });
@@ -122,6 +123,7 @@ test('identical successful reads stop, new evidence allows progress, chats remai
     state = event(state, 'calls', { calls: [{ id: `c${index}`, name: 'read' }] });
     state = event(state, 'result', { callId: `c${index}`, ok: true, progressKey: 'same-screen' });
   }
+  assert.equal(state.recoveryHints?.stagnant,true);
   assert.equal(state.reason, 'NO_PROGRESS');
   assert.equal(independent.rounds, 0);
   assert.equal(independent.status, 'running');

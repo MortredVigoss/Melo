@@ -173,8 +173,9 @@ export const fileMkdirTool = {
       }
 
       // ── 3. Commit ─────────────────────────────────────────────────────
+      let committed;
       try {
-        await commitOperation(approved.operationToken, {
+        committed = await commitOperation(approved.operationToken, {
           identityOwner,
           expectedKinds: [OP_KIND.WRITE_NEW, OP_KIND.WRITE_OVERWRITE],
         });
@@ -218,6 +219,7 @@ export const fileMkdirTool = {
 
         try {
           identity.assertEntry(parentFd);
+          committed.assertActive();
           _raw.mkdirat(parentFd, leafName, 0o755);
         } catch (err) {
           if (err.code === 'EEXIST') {

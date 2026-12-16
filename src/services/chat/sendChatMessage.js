@@ -3,9 +3,9 @@ import { replyLocale } from '../../../shared/agent/locale.js';
 import { executionMessage } from '../../../shared/agent/runtimeMessages.js';
 import { connectionForModel } from '../../../shared/agent/modelCapabilities.js';
 import { completionResult } from '../../../shared/agent/completion.js';
-import { usedSupplements } from './supplements.js';
+import { sealSupplements, supplementPolicy, remoteMediaSignal } from './supplements.js';
 import { hasPerformanceTrace, withPerformanceTrace } from '../../runtime/performanceTrace.js';
-import { conversationConfig, selectedMaterials, turnModel } from './conversationSelection.js';
+import { conversationConfig, selectedMaterials, turnModel, continuationKey } from './conversationSelection.js';
 import { visionConnection } from '../../images/imageSettings.js';
 import { createExecutionRecorder } from './executionScenes.js';
 import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
@@ -13,10 +13,12 @@ import { persistSessionMemorySnapshot } from './derivedState.js';
 import { createRequestContext, requestIdentity } from '../../runtime/requestContext.js';
 import { runWithRequestContext } from '../../runtime/requestScope.js';
 import { validateChatRequest } from './requestContract.js';
+import { turnDelivery, turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
+import { requireOpenTurn } from './turnState.js';
 import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js';
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
-import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress, finishPartialImageReply } from './imageTurnState.js';
+import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
 import { releaseRunGrants } from '../agent/capabilityElevation.js';
@@ -54,7 +56,6 @@ import { ensureSelectedEntities } from '../../state/stateSelections.js';
 import { findProjectById } from '../../state/stateLookups.js';
 import { effectiveAgentProfile } from '../../state/agentProfiles.js';
 import { refreshChatMemorySummary } from '../../memory/chatThreadContext.js';
-import { getDesktopBootstrap } from '../desktop/bootstrap.js';
 import { scanRecentChatsForSkillProposals } from '../skill/proposalScan.js';
 import { allAgentIdsFromProfiles } from '../../domain/agent/agentLibrary.js';
 import { buildWorkspaceSnapshot } from '../workspace/workspaceSnapshot.js';
@@ -77,7 +78,8 @@ import { extractArtifacts } from '../../domain/artifact/artifactService.js';
 import { summarizeMessagePreview } from '../../state/conversation.js';
 import { normalizePromptHistory } from '../../domain/activity/activityLog.js';
 import { promoteTextUrlsToAttachments } from '../../media/urlDetector.js';
-import { getRequestNetworkPolicy, requestUrls } from '../../retrieval/requestPolicy.js';
+import { initialTurnPolicy } from '../../../shared/agent/turnAccess.js';
+import { requestAllowsTool, requestUrls } from '../../retrieval/requestPolicy.js';
 import { modelSupportsVision } from '../../media/visionCapability.js';
 import { enrichMessageWithMediaContext } from '../../media/index.js';
 import { externalizeMessageAttachments, hydrateAttachments, migrateInlineAttachments, applyAttachmentMigration } from '../../media/attachments.js';
@@ -105,6 +107,28 @@ function isAbortError(error) {
   );
 }
 
+// A saved provider error is replayable but is not a successful delivery.
+// Keep the raw completion receipt on the message, alongside this transport-neutral result.
+export function chatReceipt(assistantMessage) {
+  const {outcome} = turnDelivery({assistantMessage,messageSaved:true});
+  return { assistantMessage, outcome, messageSaved: true, bootstrap: null };
+}
+
+// Capture used entries in the turn before the atomic write queue resolves
+// symlinks in its home. The request must keep its original home and ID.
+function appendUsedSupplements(chat, userMessage, assistantMessage, {used,requiresReview}) {
+  // Written in the same transaction as the terminal reply and run ledger.
+  // Even [] distinguishes a committed reply from an in-progress image.
+  assistantMessage.metadata.usedSupplementIds = used.map(entry => entry.id);
+  assistantMessage.metadata.supplementRequiresReview = requiresReview;
+  const question = used.length ? chat.messages.find(message => message.id === userMessage.id) : null;
+  if (!question) return userMessage;
+  question.content += '\n\n补充：' + used.map(entry => entry.text).join('\n');
+  // The next prompt and the UI prefer blocks to content.
+  question.blocks = normalizeMessageBlocks([], question.content);
+  return question;
+}
+
 export function sendChatMessage(options) {
   validateChatRequest(options);
   const context = options.context || createRequestContext({
@@ -122,8 +146,7 @@ export function sendChatMessage(options) {
     return scheduleChatTurn(context, async () => {
       const { record, replay, turnBinding } = await beginChatRun(options, context);
       if (replay) return {
-        bootstrap: options.skipBootstrap ? null : await getDesktopBootstrap(),
-        assistantMessage: replay, requestId: record.requestId, runId: record.runId, replayed: true,
+        ...chatReceipt(replay), requestId: record.requestId, runId: record.runId, replayed: true,
       };
       const identity = requestIdentity(context);
       const emit = (event, data) => options.sseEmitter?.(event, { ...identity, ...data });
@@ -149,20 +172,18 @@ export function sendChatMessage(options) {
         return { ...result, requestId: context.requestId, runId: context.runId };
       } catch (error) {
         const status = context.signal?.aborted ? 'cancelled' : 'failed';
-        const partialReply = await finishPartialImageReply(context, status);
+        // One commit closes the run, task and any saved images. Retry a
+        // failed write once so a transient disk error cannot strand the run.
+        const partialReply = await interruptChatRun(context, error, status === 'cancelled').catch(async firstError => {
+          try { return await interruptChatRun(context, error, status === 'cancelled'); }
+          catch (secondError) { recordFailure('chat:interrupt-run', secondError || firstError); }
+        });
         // Design audit D2: the tools this turn already ran are replayed to the
         // next turn as a short text trace (appended to the partial reply when
         // one exists, otherwise a `tool-trace` assistant message). Best
         // effort — the turn's own error is what the caller must see.
         await persistToolTrace(context, { status }).catch(traceError => recordFailure('chat:tool-trace', traceError));
-        // If marking the run interrupted fails, the chat stays `running` and
-        // rejects retries/deletion until restart (audit A-10): retry once,
-        // then count and log it so diagnostics can show the stuck ledger.
-        await interruptChatRun(context, error).catch(async firstError => {
-          try { await interruptChatRun(context, error); }
-          catch (secondError) { recordFailure('chat:interrupt-run', secondError || firstError); }
-        });
-        const completion = completionResult({ goal: options.content, reply: partialReply?.content || '', terminalReason: status === 'cancelled' ? 'CANCELLED' : error?.code === 'CONTEXT_BUDGET_EXCEEDED' ? error.code : 'REQUEST_FAILED' });
+        const completion = partialReply?.metadata?.completion ?? completionResult({ goal: options.content, reply: partialReply?.content || '', terminalReason: status === 'cancelled' ? 'CANCELLED' : error?.code === 'CONTEXT_BUDGET_EXCEEDED' ? error.code : 'REQUEST_FAILED' });
         await executionRecorder.finish(status, { ...partialReply, metadata: { ...partialReply?.metadata, completion } });
         throw error;
       } finally {
@@ -192,7 +213,9 @@ async function executeChatTurn({
   sseEmitter,
   agentId = null,
   background = false,
-  skipBootstrap = false,
+  preserveSelection = false,
+  continuationKey: expectedTarget = null,
+  continuationOf = null,
   channelContext = null,
   providerProfile = 'default',
   voiceTurn = false,
@@ -204,6 +227,28 @@ async function executeChatTurn({
   if (!chat) {
     throw new Error('Chat not found.');
   }
+  // A continuation may have waited behind a different turn. Check both
+  // the execution snapshot and the state we are about to persist into.
+  function verifyTarget(snapshot, target) {
+    if (!expectedTarget) return;
+    const effectiveMode = snapshot.settings.selectedChatId === target.id
+      ? snapshot.settings.activeMode || target.mode : target.mode;
+    // Settings alone cannot distinguish intervening messages in a second
+    // window. The exact parent must still be the latest committed reply.
+    const parent = target.messages.at(-1);
+    const metadata = parent?.metadata;
+    const {decision} = turnLifecycle({
+      action:'continuation', delivered:turnDelivery({assistantMessage:parent}).delivered,
+      saved:parent?.role === 'assistant' && Array.isArray(metadata?.usedSupplementIds),
+      current:!!metadata?.turnRequestId && (!continuationOf || metadata.turnRequestId === continuationOf) &&
+        mode === effectiveMode && continuationKey(snapshot, target, defaultConfig, context.env) === expectedTarget,
+      replayed:false, pending:false, requiresReview:metadata?.supplementRequiresReview,
+    });
+    if (decision !== 'continue') {
+      throw Object.assign(new Error('Conversation context changed.'), {code:'CONTINUATION_CHANGED', statusCode:409});
+    }
+  }
+  verifyTarget(state, chat);
   const config = conversationConfig(defaultConfig, chat.modelSelection);
   if (!channelContext?.channelId) selectedMaterials(state, chat);
   executionRecorder?.setSearchContext?.(chat.messages);
@@ -213,8 +258,11 @@ async function executeChatTurn({
   }
   attachments = await imageFollowUpAttachments({chat, content, attachments, imageTask, home});
   const trimmed = content?.trim();
-  const networkPolicy = getRequestNetworkPolicy(trimmed);
-  const textDerivedAttachments = trimmed && !networkPolicy.fetchForbidden
+  // Resolve inherited constraints before prefetch, not after the attachment
+  // has been enriched. Pass exactly the same live view on to the graph.
+  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(trimmed,chat.messages), context);
+  context = Object.freeze({...context,requestToolPolicy:networkPolicy});
+  const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
     ? promoteTextUrlsToAttachments(requestUrls(trimmed).join('\n'), attachments)
     : [];
   const normalizedAttachments = normalizeMessageAttachments([
@@ -283,7 +331,8 @@ async function executeChatTurn({
   userMessage.attachments = await hydrateAttachments(userMessage.attachments, { home });
   await enrichMessageWithMediaContext(userMessage, {
     config,
-    allowRemoteExtraction: !networkPolicy.fetchForbidden && !networkPolicy.publicSocialOnly,
+    get allowRemoteExtraction() { return requestAllowsTool('remote_media', networkPolicy); },
+    remoteMediaSignal: remoteMediaSignal(chatId, context),
     modelSupportsVision: modelSupportsVision(
       visualConnection.model, visualTest, connectionForModel(visualConnection),
     ) !== false,
@@ -314,7 +363,9 @@ async function executeChatTurn({
   if (!chat.title || chat.title === 'New chat') {
     chat.title = generateChatTitle(trimmed || summarizeMessagePreview(userMessage));
   }
-  if (!background) {
+  // Automatic continuations are ordinary desktop requests, but never
+  // navigate either the transient state or the persisted workspace.
+  if (!background && !preserveSelection) {
     state.settings.selectedChatId = chat.id;
     state.settings.activeMode = chat.mode;
     state.settings.activeView = 'chat';
@@ -327,6 +378,8 @@ async function executeChatTurn({
     const latestState = ensureSelectedEntities(s);
     const latestChat = latestState.chats.find(entry => entry.id === chat.id);
     if (!latestChat) throw new Error('Chat not found before persisting user message.');
+    requireOpenTurn(latestState, context);
+    verifyTarget(latestState, latestChat);
     signal?.throwIfAborted();
     {
       latestChat.messages.push(userMessage);
@@ -343,7 +396,7 @@ async function executeChatTurn({
         state.settings.promptHistory[0], ...(latestState.settings.promptHistory || []),
       ]);
     }
-    if (!background) {
+    if (!background && !preserveSelection) {
       latestState.settings.selectedChatId = chat.id;
       latestState.settings.activeMode = chat.mode;
       latestState.settings.activeView = 'chat';
@@ -404,7 +457,8 @@ async function executeChatTurn({
     const assistantMessage = {
       id: randomUUID(),
       role: 'assistant',
-      metadata: { ...requestIdentity(context), agent:{id:activeAgentProfile.id, name:activeAgentProfile.name}, executionError: error.code || error.name || 'PROVIDER_ERROR' },
+      metadata: { ...requestIdentity(context), agent:{id:activeAgentProfile.id, name:activeAgentProfile.name}, executionError: error.code || error.name || 'PROVIDER_ERROR',
+        completion: completionResult({ goal: trimmed, terminalReason: 'REQUEST_FAILED', locale: config.replyLanguage }) },
       content: normalizedFailureReply.content,
       blocks: normalizedFailureReply.blocks,
       attachments: [],
@@ -419,7 +473,8 @@ async function executeChatTurn({
     // writes (other chats, poller, UI edits) can't undo the append. We
     // re-find the chat inside the mutator to avoid writing based on a
     // snapshot that's already stale by the time the queue gets to us.
-    let latestChat = null;
+    const supplements = sealSupplements(chat.id, context);
+    let latestChat = null, savedQuestion;
     await updateStateAtomically(s => {
       const latestState = ensureSelectedEntities(s);
       latestChat = latestState.chats.find(entry => entry.id === chat.id);
@@ -429,6 +484,7 @@ async function executeChatTurn({
       signal?.throwIfAborted();
       if (traceMessage) latestChat.messages.push(traceMessage);
       latestChat.messages.push(assistantMessage);
+      savedQuestion = appendUsedSupplements(latestChat, userMessage, assistantMessage, supplements);
       completeChatRun(latestState, context, assistantMessage);
       latestChat.updatedAt = nowIso();
       refreshChatMemorySummary(latestChat);
@@ -449,14 +505,11 @@ async function executeChatTurn({
     // Index new messages (fire and forget)
     try {
       tagChatScope(latestChat.id, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
-      indexMessage(latestChat.id, latestChat.title, userMessage, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
+      indexMessage(latestChat.id, latestChat.title, savedQuestion, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
       indexMessage(latestChat.id, latestChat.title, assistantMessage, { audience: latestChat.source || 'desktop', projectId: latestChat.projectId || '' });
     } catch {}
 
-    return {
-      bootstrap: skipBootstrap ? null : await getDesktopBootstrap(),
-      assistantMessage,
-    };
+    return chatReceipt(assistantMessage);
   }
 
   executionRecorder?.event({ kind: 'pipeline', id: 'reply:save', messageId: 'stage.save', status: 'running', outputMessageId: 'output.saving' });
@@ -491,8 +544,8 @@ async function executeChatTurn({
     ...{ metadata: {
           ...requestIdentity(context),
           memoryUsage: normalizedReply.memoryUsage || [],
-          ...(normalizedReply.completion ? { completion: normalizedReply.completion } : {}),
-          ...(partialImageMessage ? {imageDelivery:{...partialImageMessage.metadata.imageDelivery,status:'completed'}} : {}),
+          completion: normalizedReply.completion || completionResult({ goal: trimmed, terminalReason: 'MISSING_COMPLETION', locale: config.replyLanguage }),
+          ...(partialImageMessage ? {imageDelivery:{...partialImageMessage.metadata.imageDelivery,status:normalizedReply.completion?.outcome || 'interrupted'}} : {}),
           agent: {id:effectiveAgentId, name:activeAgentProfile.name},
           ...(normalizedReply.team ? {team:normalizedReply.team} : {}),
           ...(normalizedReply.usage ? {usage:normalizedReply.usage} : {}),
@@ -515,6 +568,7 @@ async function executeChatTurn({
   // writes or artifact pushes). `latestChat` captures the in-queue chat
   // reference so the post-save indexing below sees the same record we
   // just wrote.
+  const supplements = sealSupplements(chat.id, context);
   let latestChat = null;
   await updateStateAtomically(s => {
     const latestState = ensureSelectedEntities(s);
@@ -531,16 +585,7 @@ async function executeChatTurn({
     const replyIndex = latestChat.messages.findIndex(m => m.id === assistantMessage.id);
     if (replyIndex >= 0) latestChat.messages[replyIndex] = assistantMessage;
     else latestChat.messages.push(assistantMessage);
-    // Supplements used during the turn become part of the question in the transcript.
-    const used = usedSupplements(chat.id);
-    const question = used.length ? latestChat.messages.find(m => m.id === userMessage.id) : null;
-    if (question) {
-      question.content = `${question.content}\n\n补充：${used.map(entry => entry.text).join('\n')}`;
-      // Blocks are what the UI and the next turn's model history read
-      // (messageVisibleText prefers them); rebuild them from the amended
-      // content or the supplement is invisible from the next turn on (audit L1).
-      question.blocks = normalizeMessageBlocks([], question.content);
-    }
+    appendUsedSupplements(latestChat, userMessage, assistantMessage, supplements);
     completeChatRun(latestState, context, assistantMessage);
     latestChat.updatedAt = nowIso();
     refreshChatMemorySummary(latestChat);
@@ -564,7 +609,7 @@ async function executeChatTurn({
   }, { home });
 
   executionRecorder?.event({ kind: 'pipeline', id: 'reply:save', status: 'completed', outputMessageId: 'output.saved' });
-  await executionRecorder?.finish('completed', assistantMessage);
+  await executionRecorder?.finish(chatReceipt(assistantMessage).outcome === 'failed' ? 'failed' : 'completed', assistantMessage);
 
   // Conversation history indexing (fire and forget — never blocks the response)
   try {
@@ -628,8 +673,5 @@ async function executeChatTurn({
     config,
   });
 
-  return {
-    bootstrap: skipBootstrap ? null : await getDesktopBootstrap(),
-    assistantMessage,
-  };
+  return chatReceipt(assistantMessage);
 }

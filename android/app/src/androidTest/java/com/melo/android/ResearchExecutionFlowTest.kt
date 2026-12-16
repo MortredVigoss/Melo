@@ -46,7 +46,7 @@ class ResearchExecutionFlowTest {
     }.toString())
     private fun review(protocol: String, complete: Boolean = false, evidence: String = "") = final(protocol, buildJsonObject {
         put("decision", if (complete) "complete" else "partial"); put("reasonType", if (complete) "fulfilled" else "unavailable"); put("reason", "Fixture delivery check"); put("nextStep", "")
-        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Requested delivery"); put("status", if (complete) "met" else "missing"); put("evidenceIds", buildJsonArray { if (complete) add(evidence) }) }) })
+        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Requested delivery"); put("kind", "external_effect"); put("status", if (complete) "met" else "missing"); put("evidenceIds", buildJsonArray { if (complete) add(evidence) }) }) })
     }.toString())
     @Test fun shortChineseRetryRetainsPhoneSchemaAndNeverCompletesAnUnexecutedTask() = runBlocking {
         for (protocol in listOf("chat-completions", "responses", "anthropic")) for (execute in listOf(true, false)) MockWebServer().use { model ->
@@ -160,8 +160,19 @@ class ResearchExecutionFlowTest {
                 onPhase = {}, previousScenes = listOf(restored))
             assertEquals("completed", follow.outcome)
             val followRequest = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-            assertTrue(followRequest.contains("research-r/tool/p/result"))
+            assertFalse("unrelated greeting must not carry tool history", followRequest.contains("research-r/tool/p/result"))
+            assertFalse(followRequest.contains(url))
             assertEquals(1, phoneCalls); assertEquals(9, model.requestCount); assertEquals(2, backend.requestCount)
+            assertTrue(model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8().contains("task completion checker"))
+            model.enqueue(final(protocol, "The previous run used the phone.")); model.enqueue(selfContained(protocol))
+            val related = SharedChatAgent(app, ModelClient(true), true).reply(connection, "fixture-only-key",
+                listOf(Message(role = "user", content = "Which tools did the previous run use?")), "", config, { "" }, true,
+                "related-r", "research-c", { "" }, invokePhone = { error("A history question must never repeat an action") },
+                onPhase = {}, previousScenes = listOf(restored))
+            assertEquals("completed", related.outcome)
+            val relatedRequest = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
+            assertTrue("the referenced run is preserved", relatedRequest.contains("research-r/tool/p/result"))
+            assertEquals(1, phoneCalls); assertEquals(11, model.requestCount); assertEquals(2, backend.requestCount)
         } }
     }
 

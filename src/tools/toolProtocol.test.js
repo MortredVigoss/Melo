@@ -440,3 +440,63 @@ test('T10: on the XML protocol a screenshot result tells the model the image is 
   const nativeMessages = native.append([], nativeTurn, [{ call: shotCall, result: shotResult }]);
   assert.equal(JSON.stringify(nativeMessages).includes(IMAGE_NOT_ATTACHED_NOTE), false);
 });
+
+test('live XML tools describe valid inputs without copying demonstration arguments from the registry', () => {
+  const fixture = {
+    ...tool, examples:[{query:'sample-only orchard',limit:7}],
+    parametersSchema:{type:'object',required:['query'],properties:{
+      query:{type:'string'}, limit:{type:'integer',minimum:2,maximum:8},
+      zone:{type:'string',enum:['north','south']},
+    }},
+  };
+  for (const options of [{}, {protocol:'xml'}, {includeExamples:false}]) {
+    const prompt = buildToolsSystemPrompt([fixture],options);
+    assert.doesNotMatch(prompt,/sample-only orchard|call_001/);
+    assert.match(prompt,/query.*string.*required/);
+    assert.match(prompt,/limit.*minimum.*2.*maximum.*8/);
+    assert.match(prompt,/zone.*north.*south/);
+    assert.match(prompt,/<tool_call>/);
+  }
+  const changed = {...fixture, examples:[{query:'unrelated invoice'}]};
+  assert.equal(buildToolsSystemPrompt([fixture]),buildToolsSystemPrompt([changed]));
+  assert.match(buildToolsSystemPrompt([fixture],{includeExamples:true}),/sample-only orchard/);
+});
+
+test('host lookup schemas carry operation names and field roles without seeding a query, artist or location', async () => {
+  const {mediaApiTool} = await import('./builtins/mediaApiTool.js');
+  const {deviceLocationTool} = await import('./builtins/deviceLocationTool.js');
+  const {translateTool} = await import('./builtins/translateTool.js');
+  const {createSharedSearchTool} = await import('../services/search/sharedSearchAdapter.js');
+  const tools = [mediaApiTool,deviceLocationTool,translateTool,createSharedSearchTool({})];
+  for (const entry of tools) {
+    const compiled = compileFunctionTool(entry);
+    assert.equal(compiled.schemaError,null);
+    const serialized = JSON.stringify([compiled.definition,compiled.looseDefinition,entry.examples]);
+    assert.doesNotMatch(serialized,/七里香|周杰伦|Jay Chou|Radiohead|Taylor Swift|Hey Jude|The Beatles|Surry Hills|今天的天气真不错|local weather/i);
+  }
+  const prompt = buildToolsSystemPrompt(tools);
+  assert.match(prompt,/search_track.*search_artist.*search_album/);
+  assert.match(prompt,/MBID/);
+  assert.match(prompt,/location.*place/i);
+  assert.match(prompt,/query.*string.*required/);
+});
+
+test('calculator exposes expression syntax without fixed numerical instructions and executes varied inputs', async () => {
+  const {calculatorTool} = await import('./builtins/calculatorTool.js');
+  const definition = compileFunctionTool(calculatorTool).definition;
+  assert.doesNotMatch(JSON.stringify(definition),/144|2025-05-20|100 km|7 days|2 months/);
+  assert.equal(definition.strict,true);
+  const stringDescription = key => definition.parameters.properties[key].anyOf.find(row=>row.type==='string').description;
+  assert.match(stringDescription('expression'),/operators|[+][^a-z]+[-]/i);
+  assert.match(stringDescription('offset'),/integer/i);
+  const values = [['sqrt(81) + 3^2',18],['(18 - 5) * 6',78],['min(7, 11) - 13',-6]];
+  for (const [expression,value] of values) {
+    const result = await calculatorTool.run({action:'math',expression});
+    assert.equal(result.meta.result,value);
+  }
+  assert.equal((await calculatorTool.run({action:'convert',value:1,from:'gb',to:'mb'})).meta.result,1024);
+  assert.equal((await calculatorTool.run({action:'convert',value:7,from:'lb',to:'min'})).error,'CONVERT_FAILED');
+  const invalid = await calculatorTool.run({action:'date',operation:'add',date:'2027-03-04',offset:'later'});
+  assert.equal(invalid.error,'DATE_FAILED');
+  assert.doesNotMatch(invalid.output,/7 days|2 months/);
+});

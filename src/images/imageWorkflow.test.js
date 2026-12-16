@@ -369,3 +369,46 @@ test('several photos with an edit request edit each photo once, each result pair
   const combine = inferImageTask('把这三张合成一张海报', messages, null);
   assert.notEqual(combine.separately, true);
 });
+
+test('discussion of an attached picture is not implicit consent to edit it', () => {
+  const photo=[{role:'user',content:[{type:'image_url'}]}];
+  for (const text of ['你为什么把图片的背景换成红的了？','不要换背景，只说怎么处理','翻译下面这句：“把这张图换背景。”','修图教程，如何替换背景','这张图换背景的 prompt 怎么写','Why did you crop this photo?', 'How do I crop the bottom of this image?']) {
+    assert.ok(!['edit','generate'].includes(inferImageTask(text,photo,null)?.action),text);
+  }
+  for (const text of ['你为什么换了背景？请把这张图的背景改回白色。','请分别把这两张图的背景换成白色。','可以帮我把这张图换背景吗？','请帮我把背景换成蓝色，别改脸','不要修改人物的脸，把图片换背景','把这张图里的字改成“如何修图”','Can you crop this photo?']) {
+    assert.equal(inferImageTask(text,photo,null)?.action,'edit',text);
+  }
+});
+
+test('image delivery reports actual saved outputs for none, some and all jobs',async t=>{
+  const {runImageTaskWithReceipt}=await import('../services/chat/imageTask.js');
+  const root=await mkdtemp(join(tmpdir(),'melo-image-receipt-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  for(const [count,outcome] of [[0,'blocked'],[1,'partial'],[2,'completed']]){
+    let requested=0;
+    const result=await runImageTaskWithReceipt({task:{action:'generate',count:2},config:{authMode:'codex',model:'test'},
+      messages:[{role:'user',content:'生成两张图'}],workspace:{rootPath:root},
+      dependencies:{generate:async()=>{if(++requested>count)throw new Error('quota');return {buffer:png};}}});
+    assert.equal(requested,2);
+    assert.equal(result.completion.outcome,outcome);
+    assert.equal(result.completion.completedSteps,count);
+    assert.equal(result.completion.evidenceIds.length,count);
+  }
+});
+
+test('revoking permission during the review event retains the edit without dispatching vision',async t=>{
+  const {runImageTaskWithReceipt}=await import('../services/chat/imageTask.js');
+  const root=await mkdtemp(join(tmpdir(),'melo-image-revoke-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  let allowed=true, edits=0, reviews=0;
+  const result=await runImageTaskWithReceipt({task:{action:'edit',inspect:true,count:2},config:{authMode:'codex',model:'chosen'},
+    messages:[{role:'user',content:[{type:'text',text:'把原图背景改成绿色'},{type:'image_url',image_url:{url}}]}],workspace:{rootPath:root},imageAllowed:()=>allowed,
+    attachments:[{id:'original',kind:'image',url}],
+    sseEmitter:(_,event)=>{if(event.messageId==='stage.imageCheck' && event.status==='running')allowed=false;},
+    dependencies:{edit:async()=>{edits++;return {buffer:png};},reply:async()=>{reviews++;return 'unused';}}});
+  assert.equal(allowed,false);
+  assert.equal(edits,1);
+  assert.equal(reviews,0);
+  assert.equal(result.completion.outcome,'partial');
+  assert.equal(result.completion.reason,'IMAGE_PERMISSION_REVOKED');
+});

@@ -1,18 +1,18 @@
+import { supplementPolicy } from './supplements.js';
 import { createTurnEffects } from '../../runtime/turnEffects.js';
 import { runDeadline } from '../../runtime/runDeadline.js';
 import { endTaskPermissions } from '../../safety/fileSafetyGate.js';
 import { endTaskToolPermissions } from '../../tools/permissions.js';
 import { withLoopTrace, currentLoopTrace, traceModelCall, traceEvent } from '../../runtime/loopTrace.js';
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
-import { getRequestNetworkPolicy } from '../../../shared/agent/retrieval/requestPolicy.js';
-import { resolvedRequestGoal } from '../../../shared/agent/search.js';
+import { initialTurnPolicy } from '../../../shared/agent/turnAccess.js';
 import {resolveCapabilityContext} from '../agent/capabilityContext.js';
 import {missingCapabilityScope} from '../../domain/agent/capabilityScope.js';
 import { measureStage, startStage } from '../../runtime/performanceTrace.js';
 import { observeModelReplies } from './executionPipeline.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
-import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, requestTimeoutMs } from '../../runtime/runBudget.js';
+import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, receiptInputTokens, modelOutputLimit, requestTimeoutMs } from '../../runtime/runBudget.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { estimateMessagesTokens, estimateTextTokens } from '../../memory/tokenEstimate.js';
 // Chat agent execution graph runner — sub-phase 7d-5δ commit 7b of the
@@ -71,7 +71,10 @@ export async function runChatAgentExecutionGraph({
     context=await resolveCapabilityContext(context,{state,chat,agentId});
     if (!context) throw Object.assign(new Error(missingCapabilityScope().output),{code:'CAPABILITY_SCOPE_MISSING'});
   }
-  if (!context.requestToolPolicy) context = Object.freeze({ ...context, requestToolPolicy: Object.freeze(getRequestNetworkPolicy(resolvedRequestGoal(latestUserMessage, chat.messages))) });
+  if (!context.requestToolPolicy) {
+    const policy = initialTurnPolicy(latestUserMessage,chat.messages);
+    context = Object.freeze({ ...context, requestToolPolicy: Object.freeze(supplementPolicy(chat.id, policy, context)) });
+  }
   if (!context.turnEffects) context = Object.freeze({ ...context, turnEffects: createTurnEffects() });
   if (currentRequestContext() !== context) return runWithRequestContext(context, () => runChatAgentExecutionGraph({ ...arguments[0], context }));
   home ||= context.home;
@@ -107,7 +110,10 @@ export async function runChatAgentExecutionGraph({
     // Tool definitions travel as `functionTools` on native protocols; `tools` was never set there, so the
     // estimate left the largest fixed part of a request out (2026-11-10 audit).
     const estimatedInput = estimateMessagesTokens(options.messages || []) + Math.ceil(estimateTextTokens(options.systemPrompt || '') * 4 / 3) + estimateTextTokens(JSON.stringify(options.tools?.length ? options.tools : options.functionTools || []));
-    const admission = admitModel(budget, { phase, inputTokens: estimatedInput });
+    const limit = budget?.maxTotalTokens == null ? null
+      : modelOutputLimit(budget, { phase, inputTokens: estimatedInput, cap: options.maxTokens });
+    if (limit === 0) throw Object.assign(new Error('No remaining total token allowance.'), { code: 'BUDGET_EXHAUSTED' });
+    const admission = admitModel(budget, { phase, inputTokens: estimatedInput, outputTokens: limit ?? 0 });
     if (!admission.allowed) throw Object.assign(new Error('The model request would spend the reserved delivery allowance.'), { code: 'BUDGET_EXHAUSTED', exhausted: admission.exhausted });
     const endFirstToken = typeof options.onDelta === 'function' ? startStage('model.first_token') : null;
     let accounted = false;
@@ -115,14 +121,15 @@ export async function runChatAgentExecutionGraph({
     // and exactly once per request even if the provider sends no receipt.
     const account = receipt => {
       if (accounted) return; accounted = true;
-      const inputTokens = chargedInputTokens(receipt)
-        ?? estimateMessagesTokens(options.messages || []) + Math.ceil(estimateTextTokens(options.systemPrompt || '') * 4 / 3);
-      settleModel(budget, admission.claim, { inputTokens });
+      const measured = receipt?.usage?.output ?? receipt?.usage?.output_tokens ?? receipt?.usage?.completion_tokens;
+      settleModel(budget, admission.claim, { inputTokens: chargedInputTokens(receipt) ?? estimatedInput,
+        rawInputTokens: receiptInputTokens(receipt) ?? estimatedInput,
+        outputTokens: Number.isFinite(Number(measured)) ? Number(measured) : limit ?? 0 });
       traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
     };
     try {
       return await measureStage('model.request', () => observedReply({
-        ...options,
+        ...options, ...(limit == null ? {} : { maxTokens: limit }),
         timeoutMs: budget ? requestTimeoutMs(budget, { phase, ...(options.timeoutMs ? { cap: options.timeoutMs } : {}) }) : options.timeoutMs,
         onDelta: endFirstToken ? (...args) => {
           if (args[0]?.delta || args[0]?.text) endFirstToken();

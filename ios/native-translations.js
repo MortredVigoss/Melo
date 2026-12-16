@@ -4,6 +4,12 @@ export { NATIVE_INTERFACE_TERMS as interfaceTermKeys } from '../desktop-ui/inter
 // Native-only authored copy. User names, prompts and model output are never translated.
 // Chinese / English / Japanese / Korean / Spanish.
 const rows = [
+["%lld/%lld","%lld/%lld","%lld/%lld","%lld/%lld","%lld/%lld"],
+["第 %lld 页，共 %lld 页","Page %lld of %lld","%lldページ目、全%lldページ","%lld페이지, 전체 %lld페이지","Página %lld de %lld"],
+["回复中的差异","Diff from reply","回答内の差分","답변의 변경 사항","Diferencias de la respuesta"],
+["新建","Create","新規作成","새로 만들기","Crear"],
+["团队、项目与知识","Team, project and knowledge","チーム、プロジェクト、ナレッジ","팀, 프로젝트 및 지식","Equipo, proyecto y conocimiento"],
+["图片选项与听写语言","Image options and dictation language","画像オプションと音声入力言語","이미지 옵션 및 받아쓰기 언어","Opciones de imagen e idioma de dictado"],
 ["语音连接操作失败，请检查配置后重试。", "Voice connection failed. Check the configuration and try again.", "音声接続に失敗しました。設定を確認して再試行してください。", "음성 연결에 실패했습니다. 설정을 확인하고 다시 시도하세요.", "La conexión de voz falló. Revisa la configuración e inténtalo de nuevo."],
 ["请填写安全 WebSocket 地址，以及协议要求的模型、凭证和音色。", "Enter a secure WebSocket URL and the model, credentials and voice required by the protocol.", "安全な WebSocket URL と、プロトコルに必要なモデル、認証情報、音声を入力してください。", "보안 WebSocket 주소와 프로토콜에 필요한 모델, 인증 정보 및 음색을 입력하세요.", "Introduce una URL WebSocket segura y el modelo, las credenciales y la voz requeridos por el protocolo."],
 ["实时语音协议配置无效，请检查 JSON、事件映射和 PCM16 采样率。", "Invalid voice protocol. Check the JSON, event mappings and PCM16 sample rates.", "音声プロトコルが無効です。JSON、イベント対応、PCM16 サンプルレートを確認してください。", "음성 프로토콜이 잘못되었습니다. JSON, 이벤트 매핑, PCM16 샘플레이트를 확인하세요.", "Protocolo de voz no válido. Revisa el JSON, los eventos y las frecuencias PCM16."],
@@ -76,7 +82,6 @@ const rows = [
 ["本机共享","Shared on this device","この端末で共有","이 기기에서 공유","Compartido en este dispositivo"],
 ["来源项目未同步","Source project has not synced","参照元プロジェクトは未同期です","원본 프로젝트가 동기화되지 않았습니다","El proyecto de origen no se ha sincronizado"],
 ["来源对话已删除或未同步","Source conversation was deleted or has not synced","参照元の会話は削除済みか未同期です","원본 대화가 삭제되었거나 동기화되지 않았습니다","La conversación de origen se eliminó o no se ha sincronizado"],
-["未选择","Not selected","未選択","선택되지 않음","Sin seleccionar"],
 ["未提供，不推断","Not reported; no inference","未提供・推測しません","제공되지 않음; 추정하지 않음","No indicado; sin inferencias"],
 ["%lld 段对话 · 按最近更新排序", "%lld conversations · Most recently updated first", "会話 %lld 件 · 更新日時順", "대화 %lld개 · 최근 업데이트 순", "%lld conversaciones · Más recientes primero"],
 ["%@的操作", "Actions for %@", "%@ の操作", "%@ 작업", "Acciones para %@"],
@@ -395,7 +400,6 @@ const rows = [
   ["导入文件","Import files","ファイルを取り込む","파일 가져오기","Importar archivos"],
   ["通过系统“文件”选择器访问你选中的内容。可记住指定文件夹，也可随时移除授权；无法读取其他 App 的私有数据。","Access selected items through the system Files picker. You can remember specific folders or remove access anytime; other apps’ private data is inaccessible.","システムのファイルピッカーで選択した内容にアクセスします。指定したフォルダを記憶し、いつでも許可を削除できます。他のアプリの非公開データにはアクセスできません。","시스템 파일 선택기에서 선택한 항목에 접근합니다. 지정 폴더를 기억하거나 언제든 권한을 제거할 수 있습니다. 다른 앱의 비공개 데이터에는 접근할 수 없습니다.","Accede a los elementos seleccionados mediante Archivos. Puedes recordar carpetas concretas o quitar el acceso cuando quieras; los datos privados de otras apps son inaccesibles."],
   ["读取结果会随本次请求发送给当前模型服务；关闭开关可停止后续访问。", "Results are sent to the current model service with this request. Turn off a switch to stop further access.", "読み取った結果は今回のリクエストとともに現在のモデルサービスに送信されます。スイッチをオフにすると以後のアクセスを停止できます。", "읽은 결과는 이번 요청과 함께 현재 모델 서비스로 전송됩니다. 스위치를 끄면 이후 접근을 중단할 수 있습니다.", "Los resultados se envían al servicio de modelos actual con esta solicitud. Desactiva el interruptor para detener el acceso posterior."],
-["团队", "Team", "チーム", "팀", "Equipo"],
 ["成员", "Members", "メンバー", "구성원", "Miembros"],
 ["执行顺序：", "Order: ", "実行順：", "실행 순서: ", "Orden: "],
 ["用于下一条消息", "Use for next message", "次のメッセージに使う", "다음 메시지에 사용", "Usar en el próximo mensaje"],
@@ -420,7 +424,6 @@ const rows = [
 ["此设备没有可用相机，请从相册选择图片。", "No camera is available on this device. Choose a photo from your library.", "この端末ではカメラを利用できません。写真ライブラリから選んでください。", "이 기기에서 카메라를 사용할 수 없습니다. 앨범에서 사진을 선택하세요.", "Este dispositivo no tiene una cámara disponible. Elige una foto de tu biblioteca."],
 ["允许相机后即可拍照，也可以返回选择相册。", "Allow camera access to take a photo, or go back to choose from your library.", "撮影するにはカメラを許可してください。戻って写真ライブラリから選ぶこともできます。", "사진을 촬영하려면 카메라를 허용하거나 돌아가서 앨범에서 선택하세요.", "Permite el acceso a la cámara para hacer una foto, o vuelve para elegir de tu biblioteca."],
 ["确认照片后加入草稿，点击发送才会交给模型。", "Confirmed photos join your draft. They reach the model only when you send.", "確認した写真を下書きに追加します。送信するまでモデルには渡されません。", "확인한 사진은 초안에 추가되며 전송을 눌러야 모델에 전달됩니다.", "Las fotos confirmadas se añaden al borrador. Solo se envían al modelo cuando pulsas Enviar."],
-["模型 ID", "Model ID", "モデル ID", "모델 ID", "ID del modelo"],
 ];
 if (new Set(rows.map(row => row[0])).size !== rows.length) throw new Error('Duplicate native translation key');
 export const nativeTranslations = Object.fromEntries(rows.map(([source,en,ja,ko,es]) => [source,{'zh-CN':source,en,ja,ko,es}]));

@@ -16,6 +16,7 @@ import { createChatRecord } from '../../state/conversation.js';
 export async function createChat({ mode, projectId, agentId, modelSelection, contextArtifactIds }) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => createChat(...arguments));
   const selectionConfig = await getResolvedConfig();
+  let createdChatId;
   // Recents is a presentation limit. Only explicit deletion removes history.
   await updateStateAtomically(async latestState => {
     const state = ensureSelectedEntities(latestState);
@@ -27,6 +28,7 @@ export async function createChat({ mode, projectId, agentId, modelSelection, con
     if (state.projects.find(p=>p.id===chat.projectId)?.archived) throw new Error('请先恢复此项目，再创建新的项目对话。');
 
     Object.assign(chat, validateConversationSelection({...(agentId ? {agentId} : {}), ...(modelSelection ? {modelSelection} : {}), ...(contextArtifactIds ? {contextArtifactIds} : {})}, state, selectionConfig));
+    createdChatId = chat.id;
     state.chats.unshift(chat);
     state.settings.selectedChatId = chat.id;
     state.settings.selectedProjectId = chat.projectId;
@@ -35,7 +37,8 @@ export async function createChat({ mode, projectId, agentId, modelSelection, con
     return state;
   });
 
-  return getDesktopBootstrap();
+  // A concurrent selection may already have changed the bootstrap.
+  return { ...await getDesktopBootstrap(), createdChatId };
 }
 
 export async function updateChat(chatId, patch = {}) {

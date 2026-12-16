@@ -1,8 +1,15 @@
-# Melo 跨线程接手规则（Codex 入口）
+# Melo 开发入口
 
-用户于 2026-10-27 决定：取消"Claude 开发、Codex 审计"的固定分工，任何被授权的 AI 都按同一标准修改 Melo。全部开发规范统一在根目录 [MELO_DEVELOPMENT_STANDARD.md](MELO_DEVELOPMENT_STANDARD.md)，本文件只是入口。
+用中文汇报。先用 `git rev-parse --show-toplevel` 确认所在检出。
 
-- 做任何修改前先完整读一遍该规范；再按规范 §10 的顺序读 `MELO_OVERVIEW.md`、核对 `git status --short` 与 `npm run scope -- <改动文件>`。
-- 修改前写执行链路与审计边界（规范 §3），修改中守硬性规则（§4），修改后按两档节奏跑回归并覆盖边界场景（§5），合并前附变更记录与证据（§6）；缺一项不得合并。
-- 只有用户明确要求才运行 `git pp`、推送或覆盖安装（§9）。共享树只按文件名暂存自己的改动（§1、§10）。
-- 检测规则细节见 [docs/testing-workflow.md](docs/testing-workflow.md)；提交末尾署名所用 AI。
+## 接手
+
+- 修改前通读[开发规范](MELO_DEVELOPMENT_STANDARD.md)。从[总览](MELO_OVERVIEW.md) §1 开始，按任务查功能索引和最新交接。记录缺失或与源码冲突时，才补读相关聊天。
+- 用 `git status --short`、`git diff` 和 `git diff --cached` 区分已有改动。只暂存自己的文件或片段。
+- 新功能按规范先给方案和评分。修改前运行 `npm run scope -- <文件…>`。涉及代码时，对照实际入口，按规范 §3 记录执行链路、跨端影响和审计边界。
+
+## 验证与交付
+
+- 先跑 `npm run test:plan -- --files <文件…>`，再用同一份完整清单跑 `npm test -- --files <文件…>`。合并或推送前按[检测规则](docs/testing-workflow.md)运行 `npm test -- --base <本批起点提交>`。
+- 按规范 §6 更新总览和 [PROGRESS.md](PROGRESS.md)，运行 `npm run progress:codex`。写清实际验证结果、证据和未验项。提交时署名实际使用的 AI。
+- 保护账号和原数据。`git pp`、推送、覆盖安装各需用户明确授权。按规范 §9 核对安装设备、版本与备份，已明确的授权无需重复询问。
