@@ -22,3 +22,9 @@
 - 按 paths.txt 的 85 个路径执行 npm run test:plan -- --files 和 npm test -- --files。日常回归 run-RpQ5JF 通过，覆盖 659 个 JS 文件的 5,933 项测试、43 组 Swift 测试、Android JVM、Lint、Debug 和 Release 构建及设置页浏览器验收。单独强制重跑 Android JVM 时通过 408 项。
 - npm test -- --base 2527119ebaaf5ba8056ce3837fb95d168ab75ca2 的集成回归 run-yQyTDi 按相同范围通过，5,933 项 JS 全部通过，无跳过、失败或隔离重试。43 组 Swift、Android 编译及检查、设置浏览器验收均通过。源码摘要前后一致。两档摘要分别为 quick.json 和 integration.json。
 - 使用 scripts/ci-audit-inventory.mjs 的 checkAudit 对比 2527119e 和第 19 号 PR 的 7f07321b。932 个文件在 H1 到 H20 均无新增命中，结果见 inventory.log 与 inventory19.log。远端审批和合并状态以文首对应的 GitHub 记录为准。
+
+## #19 的 Linux 浏览器回归
+
+- #20 在 39394f11 上通过 GitHub 三组检查，批准后合并为 1b840c97。#19 的 [Linux 浏览器验收](https://github.com/MortredVigoss/Melo/actions/runs/49687859801/job/153053904189) 在相同文件树上暴露一个重绘问题。任务区域详情收到同一任务的更新时，用浏览器序列化后的 HTML 与原始模板比较。空属性的表示不同，使返回按钮被重新创建，焦点丢失，滚动定位有时失败。
+- desktop-ui/warRoom.js 现在用原始内容判断是否需要重建标题控件。desktop-ui/desktopReachability.browser.test.js 在返回按钮获得焦点后主动派发一次更新，验证新备注可见、原控件仍在文档中且保留焦点。原有滚动、命中测试和实际点击仍执行。修复前 red-back.log 失败，修复后 green-back.log、green-updated.log 通过。任务空间与布局相关 26 项见 board.log。
+- 首次预检 run-xLsemc 检出 iOS 渲染资源需同步。运行 npm run build:ios-scene 后重建 ios/Melo/Scene/scene.js 和 desktop-manifest.json。按 extra-ui.paths 的 7 个路径执行 test:plan 与日常回归 run-ESQwjt，927 项 JS 全部通过。以 2527119e 为基线重跑 89 个文件的集成回归 run-wQcJOE，5,933 项 JS、43 组 Swift、Android JVM、Lint、两种构建和浏览器验收均通过。源码摘要前后一致，未发生重试。见 ui-quick.json、ui-integration.json 和 ui-inventory.log。

@@ -17,7 +17,7 @@ test('desktop controls remain reachable through short windows, long content, ove
   for (let i=0;i<24;i++) run.event({kind:'operation',id:`step-${i}`,module:'search',name:'fetch_url',status:'completed',input:`https://fixture.invalid/${i}`,resultSummary:`第 ${i+1} 份记录：${'可滚动的长记录。'.repeat(60)}`});
   run.event({kind:'operation',id:'edit-1',module:'tools',name:'file_edit',status:'completed',
     change:{path:'src/example.js',kind:'replacement',before:'const a = "<old>";',after:'const a = "<new>";'}});
-  await run.finish('completed', {id:'layout-answer'});
+  const completedScene = await run.finish('completed', {id:'layout-answer'});
   await writeFile(join(home, 'desktop/state.json'), JSON.stringify({
     chats:[{id:'layout-chat', source:'desktop', agentId:'main', title:'布局验收 · '+ '较长的聊天标题'.repeat(12), messages:[
       {id:'layout-question',role:'user',content:'检查聊天、输入与浮层'},
@@ -275,6 +275,16 @@ test('desktop controls remain reachable through short windows, long content, ove
   await room.locator('[data-war-back]').click();
   await visibleHit(room.locator('[data-war-region=search]'),'search records');
   await room.locator('[data-war-region=search]').click();
+  // A repeated scene update during navigation must not detach the focused control.
+  const retained = await page.evaluate(async scene => {
+    const { receiveExecutionScene } = await import('/executionPanel.js');
+    const back = document.querySelector('#execution-war-room [data-war-back]');
+    back.focus();
+    receiveExecutionScene({...scene, sequence: scene.sequence + 1, observationNote: 'Updated scene'});
+    return back.isConnected && document.activeElement === back;
+  }, completedScene);
+  assert.match(await room.locator('.war-note').textContent(), /^Updated scene/);
+  assert.ok(retained, 'the focused back button survives a scene update');
   await visibleHit(room.locator('[data-war-back]'),'back from search');
   await room.locator('[data-war-back]').click();
   await page.screenshot({path:join(proof,'after-task-space.png')});

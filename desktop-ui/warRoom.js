@@ -87,7 +87,15 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
     }
     return c;
   }
-  const head = (c, title, meta = '') => { if (c.title.textContent !== title) c.title.textContent = title; if (c.meta.innerHTML !== meta) { c.meta.innerHTML = meta; c.meta.title = c.meta.textContent; } };
+  const head = (c, title, meta = '') => {
+    if (c.title.textContent !== title) c.title.textContent = title;
+    // DOM serialization normalizes attributes. Compare the original markup so
+    // an unchanged scene keeps the same controls, including keyboard focus.
+    if (c.metaHtml === meta) return;
+    c.meta.innerHTML = meta;
+    c.metaHtml = meta;
+    c.meta.title = c.meta.textContent;
+  };
   const fill = (c, html) => { if (c.html === html) return; const top = c.body.scrollTop; c.body.innerHTML = html; c.html = html; c.list = null; c.rows.clear(); c.body.scrollTop = top; };
   function layout() {
     // A task checked without any assignment (review 2026-11-07) keeps regions

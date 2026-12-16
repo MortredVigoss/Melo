@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-- **Android 手机任务与工作流** PR #17 至 #20 已修复授权、完成核验、工作流与跨应用输入。本地集成通过。 [四项 PR 整合](docs/phone-integration-20261216.md)。
+- **Android 手机任务与工作流** #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。 [四项 PR 整合](docs/phone-integration-20261216.md)。
 
 - **Mellow架构审计新 · 量化评审** Git PP 两阶段共用百分制和独立高危拦截。完整校准 run-u4CEaq 覆盖 5,928 项 JS、43 组 Swift、Android 和设置浏览器，全部通过。 [量化评审与验收](docs/mellow-review-policy-20261216.md)。
 
@@ -179,7 +179,7 @@
 
 ### 2026-12-16 — Android PR 17 至 20
 
-基于 2527119e 与 8bd63c09 解决 13 个冲突，保留用户明确限制、设备授权和完成凭证。Android 16 模拟器实际通过 197 项，另有 11 项有条件跳过。日常 run-RpQ5JF 和集成 run-yQyTDi 各通过 5,933 项 JS 与 43 组 Swift。各层远端结果见 GitHub 审查与合并记录。 [四项 PR 整合](docs/phone-integration-20261216.md)。
+基于 2527119e 和原始 8bd63c09 解决 13 个冲突，完成授权、工作流与跨应用输入修复。Android 16 模拟器实际通过 197 项，另有 11 项按条件跳过。#20 在 39394f11 通过 GitHub 的 9 项检查。修复 #19 暴露的返回按钮重建问题并更新 iOS 资源后，集成 run-wQcJOE 通过 5,933 项 JS 与 43 组 Swift。各层远端状态见 GitHub。 [四项 PR 整合](docs/phone-integration-20261216.md)。
 
 ### 2026-12-16 — Mellow架构审计新 · 预审和复审量化
 
