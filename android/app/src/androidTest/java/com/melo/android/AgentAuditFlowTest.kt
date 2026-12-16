@@ -203,6 +203,46 @@ class AgentAuditFlowTest {
             if (request.path == missing) MockResponse().setResponseCode(404) else MockResponse().setHeader("Content-Type", "text/plain").setBody("Fixture page ${request.path}: nineteen degrees and partly cloudy.")
     }
 
+    @Test fun noLocalToolsDeniesUnadvertisedWritesButKeepsThePublicReader() = runBlocking {
+        app.organizer.initialize()
+        val before = app.organizer.data.value
+        val marker = "forbidden-todo-" + newId()
+        try {
+            MockWebServer().use { model -> MockWebServer().use { backend ->
+                backend.dispatcher = pages("/none")
+                backend.start()
+                val url = backend.url("/public-only").toString()
+                val answer = "The public source says nineteen degrees."
+                val roles = Roles { role, round, _ -> when {
+                    role == "check" -> say("""{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"read the page","kind":"external_fact","status":"met","evidenceIds":["public-read:source:0"]}]}""")
+                    round == 1 -> call("todo_create", "forbidden-write", buildJsonObject { put("title", marker) })
+                    round == 2 -> call("fetch_url", "public-read", buildJsonObject { put("url", url) })
+                    else -> say(answer)
+                } }
+                model.dispatcher = roles
+                model.start()
+                val run = send(chat(model), "Do not use local tools. Read $url and summarize it.")
+                assertEquals(listOf("lead", "lead", "lead", "check"), roles.roles())
+                for (wire in roles.of("lead")) {
+                    val body = MeloJson.parseToJsonElement(wire).jsonObject
+                    val names = body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
+                    assertTrue("public page read remains available", "fetch_url" in names)
+                    assertTrue(names.none { it.startsWith("todo_") || it.startsWith("calendar_") || it.startsWith("phone_") ||
+                        it in setOf("calculator", "read_history", "run_workflow", "route_task", "task_progress", "android_shell") })
+                }
+                assertTrue(roles.of("lead")[1].contains("CAPABILITY_DENIED"))
+                assertEquals(before.core.todos, app.organizer.data.value.core.todos)
+                assertEquals(1, backend.requestCount)
+                assertEquals(answer, run.partial)
+                assertEquals("completed", completion(run).text("outcome"))
+                assertFalse(completion(run)["evidenceIds"].toString().contains("forbidden-write"))
+            } }
+        } finally {
+            if (app.organizer.data.value.core.todos != before.core.todos) app.organizer.update { before }
+        }
+        Unit
+    }
+
     @Test fun directReadKeepsItsGrantedToolAndChecksTheOriginalGoal() = runBlocking {
         MockWebServer().use { model -> MockWebServer().use { backend ->
             backend.dispatcher = pages("/none"); backend.start()

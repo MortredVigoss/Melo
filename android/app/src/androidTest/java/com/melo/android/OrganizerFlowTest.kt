@@ -134,7 +134,7 @@ class OrganizerFlowTest {
                     fun text(value: String) = MockResponse().setBody(buildJsonObject { put("model", "fixture"); put("choices", buildJsonArray { add(buildJsonObject { put("message", buildJsonObject { put("role", "assistant"); put("content", value) }); put("finish_reason", "stop") }) }) }.toString())
                     if (body.toString().contains("You are Melo's task completion checker")) {
                         checks++; assertTrue((body["tools"] as? JsonArray).isNullOrEmpty())
-                        return text("""{"decision":"complete","reasonType":"fulfilled","reason":"Todo persisted","nextStep":"","requirements":[{"text":"Create todo","status":"met","evidenceIds":["create-todo"]}]}""")
+                        return text("""{"decision":"complete","reasonType":"fulfilled","reason":"Todo persisted","nextStep":"","requirements":[{"text":"Create todo","kind":"external_effect","status":"met","evidenceIds":["create-todo"]}]}""")
                     }
                     val names = body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
                     assertTrue(names.containsAll(listOf("todo_list", "todo_create", "todo_update", "todo_complete", "todo_delete", "calendar_list_events", "calendar_create_event", "calendar_update_event", "calendar_delete_event")))

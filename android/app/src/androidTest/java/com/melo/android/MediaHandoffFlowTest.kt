@@ -58,7 +58,7 @@ class MediaHandoffFlowTest {
     }) }) }.toString())
     private fun review(ok: Boolean) = reply(buildJsonObject {
         put("decision", if (ok) "complete" else "partial"); put("turnKind", "task"); put("reasonType", if (ok) "fulfilled" else "unavailable"); put("reason", "Synthetic media delivery check")
-        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Find and open the verified fixture video"); put("kind", "action"); put("status", if (ok) "met" else "missing"); put("evidenceIds", buildJsonArray { if (ok) add("finished") }) }) })
+        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Find and open the verified fixture video"); put("kind", "external_effect"); put("status", if (ok) "met" else "missing"); put("evidenceIds", buildJsonArray { if (ok) add("opened") }) }) })
     }.toString())
     private fun call(name: String, id: String, args: JsonObject): MockResponse {
         val function = buildJsonObject { put("name", name); put("arguments", args.toString()) }

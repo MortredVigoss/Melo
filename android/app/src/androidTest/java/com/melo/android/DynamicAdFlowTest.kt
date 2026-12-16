@@ -35,9 +35,7 @@ class DynamicAdFlowTest {
         app.repository.change { before!! }
         if (enabledBefore.isBlank()) shell("settings delete secure enabled_accessibility_services") else shell("settings put secure enabled_accessibility_services $enabledBefore")
     }
-    private fun call(id: String, args: JsonObject) = MockResponse().setBody(buildJsonObject {
-        put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "tool_calls"); put("message", buildJsonObject { put("role", "assistant"); put("tool_calls", buildJsonArray { add(buildJsonObject { put("id", id); put("type", "function"); put("function", buildJsonObject { put("name", "android_device"); put("arguments", args.toString()) }) }) }) }) }) })
-    }.toString())
+    private fun call(id: String, args: JsonObject) = PhoneLoopFixture.call(id, args)
     private suspend fun exercise(changeTarget: Boolean, dim: Boolean = false) {
         ActivityScenario.launch(DynamicAdFixtureActivity::class.java).use { scenario -> MockWebServer().use { server ->
             scenario.onActivity { it.canvas.dim = dim; it.canvas.invalidate() }
@@ -45,7 +43,10 @@ class DynamicAdFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.readUtf8()).jsonObject
-                    val previous = body.getValue("messages").jsonArray.map { it.jsonObject }.lastOrNull { it.text("role") == "tool" }?.text("content")?.let(ModelScreen::parse)
+                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "tap-1")
+                    val last = body.getValue("messages").jsonArray.map { it.jsonObject }.lastOrNull { it.text("role") == "tool" }
+                    if (last?.text("tool_call_id") == "done") return PhoneLoopFixture.answer("Ad closed")
+                    val previous = last?.text("content")?.let(ModelScreen::parse)
                     // The model taps a spot inside the advertisement, so it reads the screen with each element's box.
                     if (previous == null) return call("observe", buildJsonObject { put("action", "observe"); put("detail", true) })
                     if (previous["ok"]?.jsonPrimitive?.booleanOrNull == false) return call("blocked", buildJsonObject { put("action", "finish"); put("outcome", "blocked"); put("summary", "Fixture target changed; nothing clicked") })
@@ -62,7 +63,7 @@ class DynamicAdFlowTest {
             val connection = Connection(name = "Dynamic ad fixture", endpoint = server.url("/model").toString(), model = "fixture", stream = false)
             app.repository.saveConnection(connection, "fixture-local-only")
             app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
-            val goal = "Close offline fixture ad ${newId()}"
+            val goal = "Tap the close button on the phone. Close offline fixture ad ${newId()}"
             withContext(Dispatchers.Main) { app.deviceAgent.start(goal, 0, true, forceProbe = true) }
             withTimeout(20000) { while (app.deviceAgent.runtime.value.running) delay(50) }
             val run = app.repository.data.value.deviceRuns.last { it.goal == goal }

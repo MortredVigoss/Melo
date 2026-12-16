@@ -6,15 +6,15 @@ const todo = { ...fields, due: str(64, { description: 'ISO datetime with explici
 const event = { ...fields, start: str(64, { minLength: 1 }), end: str(64, { minLength: 1 }), timeZone: str(100), allDay: { type: 'boolean' }, location: str(1000), repeat: { type: 'string', enum: ['none', 'daily', 'weekly', 'monthly'] }, repeatUntil: str(64) };
 const spec = (name, description, properties, required = []) => ({ name, description, parameters: { type: 'object', additionalProperties: false, properties, required } });
 export const ORGANIZER_TOOLS = [
-  spec('todo_list', 'List this device’s Melo personal todos. This is not the agent run/task history.', { query: str(300), completed: { type: 'boolean' } }),
-  spec('todo_create', 'Create a Melo todo and optionally schedule a reminder. Report the actual reminder permission/scheduling status from the receipt.', todo, ['title']),
-  spec('todo_update', 'Edit an existing Melo todo by its returned ID; preserve unspecified fields.', { id, ...todo }, ['id']),
-  spec('todo_complete', 'Complete or reopen a Melo todo. Completing cancels its reminders.', { id, completed: { type: 'boolean' } }, ['id']),
-  spec('todo_delete', 'Delete a Melo todo and cancel its reminders.', { id }, ['id']),
-  spec('calendar_list_events', 'Read Melo and selected authorized system/ICS calendars in a bounded date range. External calendars are read-only. Returned source errors and freshness are part of the evidence.', { start: str(64, { minLength: 1 }), end: str(64, { minLength: 1 }), query: str(300) }, ['start', 'end']),
-  spec('calendar_create_event', 'Create an event in the Melo calendar. ISO start/end need explicit offsets; all-day boundaries are in timeZone, end exclusive.', event, ['title', 'start', 'end']),
-  spec('calendar_update_event', 'Edit an existing Melo event series by ID. External system/ICS entries are read-only; never silently copy them.', { id, ...event }, ['id']),
-  spec('calendar_delete_event', 'Delete a Melo event series and cancel reminders. Cannot delete remote system/ICS events.', { id }, ['id']),
+  spec('todo_list', 'List local Melo todos.', { query: str(300), completed: { type: 'boolean' } }),
+  spec('todo_create', 'Create a local Melo todo and optional reminder.', todo, ['title']),
+  spec('todo_update', 'Update a local Melo todo by ID.', { id, ...todo }, ['id']),
+  spec('todo_complete', 'Complete or reopen a local Melo todo.', { id, completed: { type: 'boolean' } }, ['id']),
+  spec('todo_delete', 'Delete a local Melo todo.', { id }, ['id']),
+  spec('calendar_list_events', 'List Melo and read-only system/ICS calendar events in a date range.', { start: str(64, { minLength: 1 }), end: str(64, { minLength: 1 }), query: str(300) }, ['start', 'end']),
+  spec('calendar_create_event', 'Create a Melo calendar event (explicit UTC offsets).', event, ['title', 'start', 'end']),
+  spec('calendar_update_event', 'Update a Melo calendar event by ID (external calendars are read-only).', { id, ...event }, ['id']),
+  spec('calendar_delete_event', 'Delete a Melo calendar event by ID.', { id }, ['id']),
 ];
 
 export function organizerEffect(name) { return ORGANIZER_TOOLS.some(tool => tool.name === name) ? name.endsWith('_list') || name === 'calendar_list_events' ? 'read' : 'write' : null; }

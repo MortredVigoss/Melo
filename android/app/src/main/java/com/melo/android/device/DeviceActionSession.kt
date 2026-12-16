@@ -2,6 +2,33 @@ package com.melo.android.device
 
 import com.melo.android.data.*
 import kotlinx.serialization.json.*
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+// Carried through dispatcher changes only for this call. A newer operation
+// must never replace an earlier operation's guard while its card is open.
+private class StepAuthority(val allows: suspend () -> Boolean) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<StepAuthority>
+}
+
+internal suspend fun <T> withDeviceStepAuthority(
+    allows: suspend () -> Boolean, dispatch: suspend () -> T,
+): T {
+    val parent = currentCoroutineContext()[StepAuthority]
+    return withContext(StepAuthority { parent?.allows?.invoke() != false && allows() }) { dispatch() }
+}
+
+internal suspend fun deviceStepAllowed(): Boolean {
+    val context = currentCoroutineContext()
+    context.ensureActive()
+    val current = context[StepAuthority]?.allows?.invoke() != false
+    context.ensureActive()
+    return current
+}
+
 
 /** Native effects only. The owning Chat loop is the sole model/decision loop. */
 internal class DeviceActionSession(
@@ -15,6 +42,11 @@ internal class DeviceActionSession(
     private val scriptCurrent: (DeviceScript) -> Boolean = { true },
     private val onReplay: suspend (DeviceScript, ScriptReplay) -> Unit = { _, _ -> },
     private val playbackRequired: Boolean = false,
+    private val displayId: Int = 0,
+    private val screenshots: Boolean = false,
+    private val credentialCurrent: suspend () -> Boolean = { true },
+    private val publishFinal: suspend (DeviceScript) -> DeviceScript? = { script -> publish(script); null },
+    private val extractWorkflow: (suspend (List<RawToolStep>, CacheEnvironment?) -> DeviceScript?)? = null,
 ) {
     var run = initial; private set
     private var latest: DeviceToolResult? = null
@@ -23,26 +55,57 @@ internal class DeviceActionSession(
     private var closed = false
     private var verifiedSubgoal: DeviceOutcome? = null
     private var pendingScript: DeviceScript? = null
+    private var usedWorkflowReplay = false
+    private var rawTrace: MutableList<RawToolStep>? = if (extractWorkflow != null && !playbackRequired) mutableListOf() else null
+    private fun remember(args: JsonObject, before: JsonObject?, result: DeviceToolResult) {
+        val trace = rawTrace ?: return
+        val action = args.text("action")
+        if (action in setOf("observe","list_apps","wait","notify","checkpoint")) return
+        // Bound the local extraction buffer. Never retain screenshots, shell
+        // output, handoffs, partial effects or an incomplete action chain.
+        if (trace.size >= 64 || action !in setOf("open_app","tap","type_text","submit_input","back","home","scroll","finish") ||
+            result.data["background"] == JsonPrimitive(true) || (!result.ok && result.data.text("code") !in setOf("stale_screen","stale_target","invalid_arguments"))) {
+            rawTrace = null
+            return
+        }
+        val relevant = setOf("ok","screen_id","package_name","target_package","window_title","verification","submitted",
+            "effect_state","code","scrolled_node_id","scrolled","window_width","window_height","nodes")
+        val prior = before?.let { JsonObject(it.filterKeys(relevant::contains)) }
+        val data = JsonObject(result.data.filterKeys(relevant::contains))
+        if (data.toString().length > 64_000 || (prior?.toString()?.length ?: 0) > 64_000) {
+            rawTrace = null
+            return
+        }
+        trace += RawToolStep(args, prior, DeviceToolResult(data))
+    }
+    private suspend fun authorized() = validateCurrent() && credentialCurrent() && validateCurrent()
+
     private val effects = mutableListOf<JsonObject>()
     private val launches = DeviceLaunchGuard()
     private val unsafeWorkflows = mutableSetOf<String>()
-    private val publisher = VerifiedScriptPublisher(scope, initial.id, { executor.cacheEnvironment(0, it) }, publish)
+    private val publisher = VerifiedScriptPublisher(scope, initial.id, { executor.cacheEnvironment(displayId, it) }, publish)
     private val recorder = ScriptRecorder(initial.goal)
     private var initialLayout: String? = null
     private val versions = mutableMapOf<String, Long>()
     private suspend fun step(action: String, result: DeviceToolResult, started: Long) {
+        val detail = if (action == "list_apps" && result.ok) {
+            val total = result.data["total_apps"]?.jsonPrimitive?.intOrNull ?: 0
+            val matches = result.data["matched_apps"]?.jsonPrimitive?.intOrNull ?: 0
+            "检索 $total 个 App，匹配 $matches 个，本页 ${result.data["apps"]?.jsonArray?.size ?: 0} 个"
+        } else result.data.text("error").ifBlank { "主 Loop 原子操作回执" }
         run = run.copy(steps = run.steps + DeviceStep(action, result.ok,
-            result.data.text("error").ifBlank { "主 Loop 原子操作回执" }, durationMs = (System.nanoTime() - started) / 1_000_000,
+            detail, durationMs = (System.nanoTime() - started) / 1_000_000,
             code = result.data.text("code")))
         persist(run)
     }
-    private suspend fun native(args: JsonObject): DeviceToolResult {
-        if (!validateCurrent()) return DeviceToolResult.error("所属对话、权限或设备连接已改变，未执行。", "device_scope_changed")
-        if (initialLayout == null) initialLayout = executor.cacheEnvironment(0, emptySet())?.layout
+    private suspend fun native(args: JsonObject, stillCurrent: () -> Boolean = { true }): DeviceToolResult {
+        if (!authorized() || !stillCurrent()) return DeviceToolResult.error("所属对话、权限或设备连接已改变，未执行。", "device_scope_changed")
+        if (initialLayout == null) initialLayout = executor.cacheEnvironment(displayId, emptySet())?.layout
         // After the screen was moved, by Melo or by the user, an earlier proof no longer describes it.
         if (args.text("action") in DeviceTools.effects + setOf("collect", "handoff", "shell")) { verifiedSubgoal = null; pendingScript = null }
         val before = latest
-        val result = executor.execute(args)
+        val result = withDeviceStepAuthority({ authorized() && stillCurrent() }) { executor.execute(args) }
+        remember(args, before?.data, result)
         val action = args.text("action")
         if (action in DeviceTools.effects && (result.ok && result.data.text("effect_state") != "read" || result.data.text("effect_state") == "applied")) {
             val target = before?.data?.get("nodes")?.jsonArray.orEmpty().map { it.jsonObject }.singleOrNull { it.text("node_id") == args.text("node_id") }
@@ -63,17 +126,26 @@ internal class DeviceActionSession(
             // A refused step comes back with the screen as it is now; that screen is the latest one either way.
             latest = if (result.ok) result else DeviceToolResult(JsonObject(result.data + ("ok" to JsonPrimitive(true))), result.jpeg)
         val pkg = result.data.text("package_name")
-        if (pkg.isNotBlank()) executor.cacheEnvironment(0, setOf(pkg))?.appVersions?.get(pkg)?.let { versions.putIfAbsent(pkg, it) }
-        recorder.record(args, result)
-        publisher.record(args, result)
+        if (pkg.isNotBlank()) executor.cacheEnvironment(displayId, setOf(pkg))?.appVersions?.get(pkg)?.let { versions.putIfAbsent(pkg, it) }
+        if (!usedWorkflowReplay) {
+            recorder.record(args, result)
+            publisher.record(args, result)
+        }
         return result
     }
+    suspend fun begin() {
+        if (begun) return
+        check(!closed && !terminal && authorized()) { "设备任务或授权已改变。" }
+        executor.begin(displayId, screenshots)
+        begun = true
+    }
+
     suspend fun execute(args: JsonObject): DeviceToolResult {
         if (closed) return DeviceToolResult.error("设备 Lease 已释放。", "DEVICE_TASK_CLOSED")
         if (terminal && !(run.status == "achieved" && args.text("action") == "observe")) return DeviceToolResult.error("本轮设备工作已结束；请使用已有回执继续回答。", "DEVICE_TASK_FINISHED")
-        if (!validateCurrent()) return DeviceToolResult.error("所属对话或权限已改变，未执行。", "device_scope_changed")
+        if (!authorized()) return DeviceToolResult.error("所属对话或权限已改变，未执行。", "device_scope_changed")
         try { DeviceTools.validate(args) } catch (error: IllegalArgumentException) { return DeviceToolResult.error(error.message.orEmpty(), "invalid_arguments") }
-        if (!begun) { executor.begin(0, false); begun = true }
+        begin()
         val action = args.text("action")
         if (action == "finish") { verifiedSubgoal = null; pendingScript = null }
         phase("手机 · $action")
@@ -88,13 +160,20 @@ internal class DeviceActionSession(
                 if (checked.ok && action == "finish" && playbackRequired) DevicePlayback.verify(run.goal, args, checked)
                 else if (action == "finish") DeviceCompletion.shown(run.goal, args, checked) else checked
             }
-        } else if (action == "open_app" && launches.count(args) >= 2) DeviceToolResult.error("已反复请求打开同一 App；请根据已有结果改变策略。", "repeated_launch")
-        else native(args)
+        } else if (action == "open_app" && launches.count(args) >= 4) DeviceToolResult.error("已反复请求打开同一 App；请根据已有结果改变策略。", "repeated_launch")
+        else native(args).let { res ->
+            if (action == "open_app" && launches.count(args) >= 1 && res.ok) {
+                DeviceToolResult(JsonObject(res.data + ("hint" to JsonPrimitive("You have launched this app more than once. Inspect the current screen and related_windows instead of launching again."))), res.jpeg)
+            } else res
+        }
         launches.record(args, result)
-        if (action in setOf("checkpoint", "finish")) { recorder.record(args, result); publisher.record(args, result) }
-        if (action == "finish" && result.ok && args.text("outcome") == "achieved" && !playbackRequired) {
+        if (!usedWorkflowReplay && action in setOf("checkpoint", "finish")) {
+            remember(args, latest?.data, result)
+            recorder.record(args, result); publisher.record(args, result)
+        }
+        if (!usedWorkflowReplay && action == "finish" && result.ok && args.text("outcome") == "achieved" && !playbackRequired) {
             recorder.compileCanonical(scope, run.id)?.copy(cacheKind = "subflow")?.let { script ->
-                val env = executor.cacheEnvironment(0, script.packages())
+                val env = executor.cacheEnvironment(displayId, script.packages())
                 if (env != null && env.layout == initialLayout && versions.all { (pkg, version) -> env.appVersions[pkg] == version }) {
                     val bound = script.copy(environment = env)
                     if (env.supports(bound)) pendingScript = bound
@@ -124,10 +203,25 @@ internal class DeviceActionSession(
         if (closed) return DeviceToolResult.error("设备 Lease 已释放。", "DEVICE_TASK_CLOSED")
         if (terminal) return DeviceToolResult.error("本轮设备工作已结束。", "DEVICE_TASK_FINISHED")
         if (script.id in unsafeWorkflows) return DeviceToolResult.error("该 Workflow 已有步骤产生效果；不能从头重放，请根据现状继续。", "WORKFLOW_ALREADY_APPLIED")
-        if (!begun) { executor.begin(0, false); begun = true }
+        if (!script.acceptsBoundParameters(run.goal, parameters)) {
+            return DeviceToolResult.error("工作流参数与本轮用户明确提供的内容不同，未执行。", "WORKFLOW_PARAMETER_MISMATCH")
+        }
+        val packages = script.packages()
+        fun compatible() = validateCurrent() && script.availableFor(scope, script.revision) &&
+            scriptCurrent(script) && executor.cacheEnvironment(displayId, packages)?.supports(script) == true
+        if (!compatible() || !authorized() || !compatible())
+            return DeviceToolResult.error("工作流、授权或设备环境已变化，未执行。", "WORKFLOW_SCOPE_CHANGED")
+        ScriptValidator.validate(script)
+        begin()
+        usedWorkflowReplay = true
+        pendingScript = null
+        rawTrace = null
         val started = System.nanoTime()
-        val result = ScriptRunner(::native, onStep = { row -> run = run.copy(steps = run.steps + row); persist(run) }, onPhase = phase,
-            compatible = { validateCurrent() && scriptCurrent(script) && script.environment?.let { saved -> executor.cacheEnvironment(0, script.packages())?.let { it.layout == saved.layout && it.supports(script) } } == true }).run(script, parameters)
+        val result = ScriptRunner(execute = { args ->
+            if (!compatible()) DeviceToolResult.error("脚本版本或授权已变化。", "device_scope_changed")
+            else native(args, ::compatible)
+        }, onStep = { row -> run = run.copy(steps = run.steps + row); persist(run) }, onPhase = phase,
+            compatible = ::compatible).run(script, parameters)
         if (result.unsafeToResume && result.outcome.status != "achieved") unsafeWorkflows += script.id
         if (result.outcome.status == "needs_user") {
             terminal = true; run = run.copy(status = "needs_user", error = result.outcome.error, finishedAt = now())
@@ -137,27 +231,48 @@ internal class DeviceActionSession(
         run = run.copy(scriptId = script.id, scriptRevision = script.revision, cacheId = if (result.outcome.status == "achieved") script.id else run.cacheId,
             cacheReplayMs = run.cacheReplayMs + (System.nanoTime() - started) / 1_000_000)
         persist(run)
+        val screenResult = if (validateCurrent()) result.lastScreen else null
+        val failed = result.outcome.status != "achieved"
         return DeviceToolResult(buildJsonObject {
-            latest?.data?.forEach { (key, value) -> put(key, value) }
-            put("ok", result.outcome.status == "achieved"); put("status", result.outcome.status); put("run_id", run.id)
-            put("applied_effects", JsonArray(effects)); if (result.outcome.status == "achieved") put("cache_id", script.id)
+            screenResult?.data?.forEach { (key, value) -> put(key, value) }
+            put("ok", !failed); put("status", result.outcome.status); put("run_id", run.id)
+            put("applied_effects", JsonArray(effects)); if (!failed) put("cache_id", script.id)
             put("goal", GoalTemplate.render(script.goalTemplate, parameters)); put("verification", result.outcome.verification.orEmpty())
             put("summary", result.outcome.answer); put("completed_steps", result.completedSteps); put("unsafe_to_restart", result.unsafeToResume)
+            result.failedStep?.let { put("failed_step", it) }
             result.outcome.error?.let { put("error", it); put("code", "WORKFLOW_INCOMPLETE") }
-            put("hint", "This receipt covers only the workflow subgoal. Continue remaining work from current state; never repeat applied steps.")
-        }, latest?.jpeg)
+            put("hint", if (failed) "Workflow stopped on mismatch. Take over manually from the returned current screen without restarting the workflow." else "Workflow succeeded. Check the returned screen and continue any remaining work without repeating applied steps.")
+        }, screenResult?.jpeg)
     }
     suspend fun close(cancelled: Boolean = false, rootCompleted: Boolean = false) {
         if (closed) return
         closed = true
         try {
             if (!terminal) {
-                val proof = verifiedSubgoal.takeIf { rootCompleted && !cancelled && validateCurrent() }
+                val proof = verifiedSubgoal.takeIf { rootCompleted && !cancelled && authorized() }
+                if (proof != null) {
+                    val trace = rawTrace
+                    val extracted = if (!usedWorkflowReplay && !playbackRequired && extractWorkflow != null && trace != null) {
+                        runCatching {
+                            val pkgs = trace.mapNotNull { it.result.data.text("package_name").takeIf(String::isNotBlank) }.toSet()
+                            val env = executor.cacheEnvironment(displayId, pkgs)
+                            if (env != null && initialLayout != null && env.layout == initialLayout &&
+                                versions.all { (pkg, version) -> env.appVersions[pkg] == version }) extractWorkflow?.invoke(trace, env) else null
+                        }.getOrNull()
+                    } else null
+                    val toPublish = extracted ?: pendingScript
+                    if (toPublish != null && authorized() && executor.cacheEnvironment(displayId, toPublish.packages())?.supports(toPublish) == true) {
+                        // Publication may deduplicate against a prior recipe. Bind
+                        // the receipt to the ID actually committed, never a proposed ID.
+                        val stored = runCatching { publishFinal(toPublish) }.getOrNull()
+                        if (stored != null) run = run.copy(cacheId = stored.id,
+                            learnedScriptIds = (run.learnedScriptIds + stored.id).distinct())
+                    }
+                }
                 run = if (proof != null) run.copy(status = "achieved", answer = proof.answer, verification = proof.verification, finishedAt = now())
                 else run.copy(status = if (cancelled) "cancelled" else "partial", finishedAt = now(), error = "设备步骤已保留；未提交经过校验的终态。")
                 persist(run)
-                if (proof != null) pendingScript?.let { publish(it) }
             }
-        } finally { closed = true; if (begun) { begun = false; executor.close() } }
+        } finally { rawTrace = null; closed = true; if (begun) { begun = false; executor.close() } }
     }
 }

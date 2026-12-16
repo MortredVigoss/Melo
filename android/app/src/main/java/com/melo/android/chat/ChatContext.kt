@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 
 /** Originals remain in Host storage. Every policy decision runs the packaged Core. */
 class ChatContext(private val runtime: SharedCoreRuntime, private val capacity: Int) {
-    data class Prepared(val messages: List<Message>, val instructions: String, val ledger: JsonObject, val omitted: Boolean)
+    data class Prepared(val messages: List<Message>, val instructions: String, val ledger: JsonObject, val omitted: Boolean, val summary: String = "")
 
     // Texts this reply has measured already. Every model round fits the whole chain again, and all of
     // it but the newest rows was measured the round before: each row cost one crossing of the Runtime
@@ -51,7 +51,8 @@ class ChatContext(private val runtime: SharedCoreRuntime, private val capacity: 
             put("messages", rows); put("capacity", capacity); put("fixedTokens", fixed); put("ledger", ledger); put("enabled", enabled)
         }) }).jsonObject
         val start = plan.getValue("start").jsonPrimitive.int
-        return Prepared(messages.drop(start), listOf(instructions, plan.text("summary")).filter(String::isNotBlank).joinToString("\n\n"), plan.getValue("ledger").jsonObject, start > 0)
+        val summary = plan.text("summary")
+        return Prepared(messages.drop(start), listOf(instructions, summary).filter(String::isNotBlank).joinToString("\n\n"), plan.getValue("ledger").jsonObject, start > 0, summary)
     }
 
     // Cost wire messages without ever passing base64 through the JS bridge.

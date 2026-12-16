@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import com.melo.android.core.SharedCoreTurn
 
 /** Built-in skill: instructions select a tool; only the host can grant device access. */
@@ -18,7 +19,7 @@ object ChatPhoneUse {
      * One set, because the rule "after a failed phone action the remaining calls of the same response are not
      * executed" knew only `phone_use` until 2026-11-14 and so never applied.
      */
-    val actionTools = setOf(name, "phone_workflow", "phone_action")
+    val actionTools = setOf(name, "phone_workflow", "run_workflow", "phone_action")
     val schema = buildJsonObject {
         put("type", "object"); put("additionalProperties", false)
         put("properties", buildJsonObject {
@@ -60,7 +61,7 @@ After successful phone_use continue this same conversation with a concise useful
         } }.toMutableList()
     }
 
-    fun context(instructions: String, at: ZonedDateTime = ZonedDateTime.now()) = instructions + "\nCurrent device local date/time: $at. Timezone: ${at.zone.id}.\n" + this.instructions
+    fun context(instructions: String, at: ZonedDateTime = ZonedDateTime.now()) = instructions + "\n" + this.instructions + "\nCurrent local date/time: ${DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX").format(at)}."
 
     fun receipt(run: DeviceRun, research: Boolean): DeviceToolResult = DeviceToolResult(buildJsonObject {
         put("ok", run.status == "achieved"); put("status", run.status); put("run_id", run.id)

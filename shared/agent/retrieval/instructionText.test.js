@@ -319,3 +319,18 @@ test('a calendar operand never absorbs an earlier public request', () => {
     assert.equal(plan(text).route,'hosted-search',text);
   }
 });
+
+test('batch catalog and individual dispatch use one authority, including on a resumed task',()=>{
+  const names=['read_history','calculator','calendar_create_event','todo_create','phone_action','phone_workflow','run_workflow','web_search','fetch_url'];
+  const localDenied='不要使用任何本地工具，请联网搜索展览';
+  for (const input of [{text:localDenied},{text:'重试',messages:[user(localDenied)]},{text:'不要调用任何工具'},{text:'禁止上网'}]) {
+    const request={version:1,op:'requestToolAllowed',...input};
+    const result=evaluate({...request,tools:[...names,...names]});
+    assert.equal(result.ok,true);
+    assert.deepEqual(result.value,names.filter(tool=>evaluate({...request,tool}).value===true));
+    if(input.text===localDenied || input.text==='重试')assert.deepEqual(result.value,['web_search','fetch_url']);
+  }
+  for(const invalid of [{tools:[null]},{tools:'web_search'},{tools:['web_search'],tool:'todo_create'}]){
+    assert.equal(evaluate({version:1,op:'requestToolAllowed',text:localDenied,...invalid}).ok,false);
+  }
+});

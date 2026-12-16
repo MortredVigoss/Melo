@@ -88,7 +88,7 @@ class ContextFlowTest {
         var saved = buildJsonObject {}
         for (protocol in listOf("chat-completions", "responses", "anthropic")) MockWebServer().use { server ->
             server.start(); server.enqueue(tool(protocol)); server.enqueue(final(protocol))
-            server.enqueue(final(protocol, """{"decision":"complete","reasonType":"fulfilled","reason":"Original history read","nextStep":"","requirements":[{"text":"Original account decision","status":"met","evidenceIds":["history1"]}]}"""))
+            server.enqueue(final(protocol, """{"decision":"complete","reasonType":"fulfilled","reason":"Original history read","nextStep":"","requirements":[{"text":"Original account decision","kind":"external_fact","status":"met","evidenceIds":["history1"]}]}"""))
             val result = SharedChatAgent(app, ModelClient(true), true).reply(
                 connections.register(Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = protocol, stream = false, contextTokens = 16000)),
                 "fixture-key", messages, "", buildJsonObject {}, { "" }, false, "context-$protocol", "context-chat", { error("No image loading") },

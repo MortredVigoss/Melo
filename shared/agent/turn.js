@@ -32,13 +32,25 @@ export function startTurn({ runId, turnId, allowedTools = [], requiredTools = []
   };
 }
 
-// phone_use and phone_workflow are two executors for the same granted phone
+// phone_use, phone_workflow and run_workflow are executors for the same granted phone
 // capability. This aliases evidence/prerequisites, never grants or goal success.
 function toolSucceeded(state, name) {
-  return state.successfulTools.includes(name) || name === 'phone_use' && state.allowedTools.includes('phone_workflow') && state.successfulTools.includes('phone_workflow');
+  return state.successfulTools.includes(name) || name === 'phone_use' && ['phone_workflow','run_workflow'].some(id => state.allowedTools.includes(id) && state.successfulTools.includes(id));
 }
 function prerequisites(state, name) {
-  return [...new Set([...(state.toolDependencies?.[name] || []), ...(name === 'phone_workflow' ? state.toolDependencies?.phone_use || [] : [])])];
+  return [...new Set([...(state.toolDependencies?.[name] || []), ...(['phone_workflow','run_workflow'].includes(name) ? state.toolDependencies?.phone_use || [] : [])])];
+}
+
+// Offer one chance to change course before the configured limit. The
+// caller cannot purchase extra attempts by ignoring the hint.
+function warnBeforeLimit(state, errors, stagnant) {
+  const kind = errors > 0 && errors === state.limits.errors - 1 ? 'errors' :
+    stagnant > 0 && stagnant === state.limits.stagnant - 1 ? 'stagnant' : null;
+  if (!kind || state.recoveryHints?.[kind] || state.recoveryHint) return;
+  state.recoveryHints = { ...state.recoveryHints, [kind]:true };
+  state.recoveryHint = { kind, message: kind === 'errors'
+    ? 'Repeated failures. Inspect the latest state and change approach or report the blocker. Do not repeat an uncertain effect.'
+    : 'Progress has stalled. Use new evidence or a different approach within the current budget, or report what remains.' };
 }
 
 export function advanceTurn(previous, event, now) {
@@ -73,6 +85,7 @@ export function advanceTurn(previous, event, now) {
       } else {
         delete state.requestMode;
       }
+      delete state.recoveryHint;
       delete state.nativeRound;
       state.awaitingModel = true;
       return state;
@@ -227,6 +240,7 @@ export function advanceTurn(previous, event, now) {
       // Let the Host drain the whole issued batch before closing the turn.
       if (!state.pending.length && state.errors >= state.limits.errors) return stop('REPEATED_TOOL_FAILURE');
       if (!state.pending.length && state.stagnant >= state.limits.stagnant) return stop('NO_PROGRESS');
+      if (!state.pending.length) warnBeforeLimit(state,state.errors,state.stagnant);
       return state;
     }
     case 'device-observation': {
@@ -239,6 +253,7 @@ export function advanceTurn(previous, event, now) {
       state.deviceProgress = { seen: repeated ? prior.seen : [...prior.seen, event.progressKey], unchanged: repeated ? prior.unchanged + 1 : 0, unresolvedErrors };
       if (unresolvedErrors >= state.limits.errors) return stop('REPEATED_DEVICE_FAILURE');
       if (state.deviceProgress.unchanged >= state.limits.stagnant) return stop('NO_PROGRESS');
+      warnBeforeLimit(state,unresolvedErrors,state.deviceProgress.unchanged);
       return state;
     }
     case 'complete':

@@ -54,7 +54,7 @@ class LoopTraceFlowTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"read-1","type":"function","function":{"name":"todo_list","arguments":"{}"}}]}}]}"""))
             server.enqueue(response("已读取当前 Todo 列表。"))
-            server.enqueue(response("""{"decision":"complete","reasonType":"fulfilled","reason":"Todo list read","nextStep":"","requirements":[{"text":"Read todos","status":"met","evidenceIds":["read-1"]}]}"""))
+            server.enqueue(response("""{"decision":"complete","reasonType":"fulfilled","reason":"Todo list read","nextStep":"","requirements":[{"text":"Read todos","kind":"external_fact","status":"met","evidenceIds":["read-1"]}]}"""))
             server.start()
             val connection = connections.register(Connection(name="Trace fixture",endpoint=server.url("/model").toString(),model="fixture-model",stream=false))
             val reply = SharedChatAgent(app,ModelClient(true),true).reply(connection,"local-fixture-secret",listOf(Message(role="user",content="列出当前 Todo")),"Skill marker for trace",buildJsonObject {},{ "" },false,"trace-${newId()}","trace-chat",{ "" },{ error("No phone operation expected") },{})

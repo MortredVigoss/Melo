@@ -25,6 +25,70 @@ object DeviceContextBudget {
         if (previous != null && previous != current) dropBoundThinking(history)
         return current
     }
+
+    // Transform each result independently. A single Anthropic user row can
+    // reference several distinct tool IDs as well as non-tool content.
+    private fun mapResults(row: JsonObject, protocol: String, transform: (String) -> String?): JsonObject {
+        fun replace(obj: JsonObject, key: String): JsonObject {
+            val old = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return obj
+            val text = transform(old) ?: return obj
+            return JsonObject(obj + (key to text.jp()))
+        }
+        return when {
+            protocol == "responses" && row.text("type") == "function_call_output" -> replace(row, "output")
+            protocol == "anthropic" && row.text("role") == "user" -> {
+                val content = row["content"] as? JsonArray ?: return row
+                val mapped = content.map { element ->
+                    val result = element as? JsonObject ?: return@map element
+                    if (result.text("type") != "tool_result") return@map element
+                    val blocks = result["content"] as? JsonArray
+                    if (blocks == null) replace(result, "content") else {
+                        val changed = blocks.map { block ->
+                            if (block is JsonObject && block.text("type") == "text") replace(block, "text") else block
+                        }
+                        JsonObject(result + ("content" to JsonArray(changed)))
+                    }
+                }
+                if (mapped == content) row else JsonObject(row + ("content" to JsonArray(mapped)))
+            }
+            row.text("role") == "tool" -> replace(row, "content")
+            else -> row
+        }
+    }
+
+    /** Remove old screen outlines in batches, keeping receipts, user notes and applied effects. */
+    fun compactOldScreens(
+        history: MutableList<JsonObject>,
+        protocol: String,
+        keepRecent: Int = 3,
+        triggerExcess: Int = 9,
+    ): Boolean {
+        require(keepRecent >= 1 && triggerExcess >= 1)
+        val marker = "\nScreen:\n"
+        fun screen(raw: String): JsonObject? {
+            if (marker !in raw) return null
+            return DeviceModelText.receipt(raw)?.takeIf { it.text("screen_id").isNotBlank() && it["ok"] is JsonPrimitive }
+        }
+        var count = 0
+        for (row in history) mapResults(row, protocol) { raw ->
+            if (screen(raw) != null) count++
+            null
+        }
+        var remaining = count - keepRecent
+        if (remaining < triggerExcess) return false
+        for (index in history.indices) {
+            if (remaining == 0) break
+            history[index] = mapResults(history[index], protocol) { raw ->
+                if (remaining == 0) return@mapResults null
+                val receipt = screen(raw) ?: return@mapResults null
+                remaining--
+                val brief = JsonObject(receipt + ("compacted" to JsonPrimitive(true))).toString()
+                raw.substringBefore(marker).replaceFirst(receipt.toString(), brief)
+            }
+        }
+        if (protocol == "anthropic") dropBoundThinking(history)
+        return true
+    }
     fun compact(history: MutableList<JsonObject>, protocol: String, force: Boolean = false) {
         if (history.isEmpty()) return
         fun textLength(wire: String) = wire.replace(Regex("data:image/jpeg;base64,[A-Za-z0-9+/=]+"), "[current image]")
@@ -60,13 +124,10 @@ object DeviceContextBudget {
         val kept = history.drop(cut).mapIndexed { offset, row ->
             val data = receipt(row)
             if (data == null || cut + offset == latest || cut + offset == latestResult) row else {
-                val brief = JsonObject(data.filterKeys { it in setOf("ok", "action", "code", "total_apps", "matched_apps", "has_more", "next_offset") } + ("compacted" to JsonPrimitive(true)))
-                when (protocol) {
-                    "responses" -> JsonObject(row + ("output" to brief.toString().jp()))
-                    "anthropic" -> JsonObject(row + ("content" to JsonArray(row["content"]!!.jsonArray.map { item ->
-                        if (item.jsonObject.text("type") == "tool_result") JsonObject(item.jsonObject + ("content" to brief.toString().jp())) else item
-                    })))
-                    else -> JsonObject(row + ("content" to brief.toString().jp()))
+                mapResults(row, protocol) { raw ->
+                    val ownReceipt = DeviceModelText.receipt(raw) ?: return@mapResults null
+                    JsonObject(ownReceipt.filterKeys { it in setOf("ok", "action", "code", "total_apps", "matched_apps", "has_more", "next_offset") } +
+                        ("compacted" to JsonPrimitive(true))).toString()
                 }
             }
         }

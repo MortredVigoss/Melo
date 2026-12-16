@@ -3,7 +3,7 @@ import { getRequestNetworkPolicy } from './requestPolicy.js';
 // Continue only an explicit retry/resume phrase. The latest concrete user
 // request is the authority; assistant statements cannot grant tools. Preserve
 // restrictions from intermediate retries and stop at topic/cancellation changes.
-const CONTINUATION = /^(?:(?:请|帮我|麻烦你?|你|那就|现在|please\b)\s*)*(?:重试(?:一次|一下)?|再试(?:一[次下]|试)?|重新(?:尝试|执行|试试|试)(?:一次|一下)?|继续(?:执行|刚才的任务)?|try again|retry|continue|go ahead)(?=[\s，,。.!！？?；;:]|$)/iu;
+const CONTINUATION = /^(?:(?:请|帮我|麻烦你?|你|那就|现在|再次|please\b)\s*)*(?:重试(?:一次|一下)?|再试(?:一[次下]|试)?|重新(?:尝试|执行|试试|试)(?:一次|一下)?|继续(?:执行|刚才的任务)?|try again|retry|continue|go ahead)(?=[\s，,。.!！？?；;:]|$)/iu;
 
 // A host may start a check with the original retry, or with the complete
 // transcript already saved by the planner. Only match that transcript to

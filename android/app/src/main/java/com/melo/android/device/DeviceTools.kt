@@ -138,11 +138,14 @@ object DeviceTools {
                     require(page in DeviceIntentPages.all) { "未知的设置页。" }
                     if (page in DeviceIntentPages.perApp) require(arguments.text("package_name").isNotBlank() || arguments.text("app_name").isNotBlank()) { "这个设置页需要指定 App。" }
                 }
+                "browser" -> require(DeviceIntents.isSafeBrowserUrl(arguments.text("url"))) { "browser 需要公开的 http(s) 网址（不支持本地/内网地址或含凭据的链接）。" }
             }
         }
         if (action == "submit_input") require(arguments.text("node_id").isNotBlank()) { "提交需要 focused editable node_id。" }
         if (action == "type_text") {
-            require(arguments.text("node_id").isNotBlank()) { "输入需要 editable node_id。" }
+            arguments["node_id"]?.let { id ->
+                require(id is JsonPrimitive && id.isString && id.content.isNotBlank() && id.content.length <= 64) { "node_id 必须为有效的输入框编号。" }
+            }
             require(arguments["text"] is JsonPrimitive && arguments.getValue("text").jsonPrimitive.isString && arguments.text("text").length <= 4000) { "请输入不超过 4000 字符的 text。" }
         }
     }

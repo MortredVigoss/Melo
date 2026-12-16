@@ -88,3 +88,14 @@ test('retries resolve references in the original conversation with all interveni
   assert.equal(ask('重试', [...info,user('重试，禁止联网')]).network.fetchForbidden, true);
   assert.equal(ask('重试', [...info, user('取消')]).route, 'none');
 });
+
+test('an adverb before an explicit retry preserves the original authority and any intervening revocation', () => {
+  const task = user('请在手机上打开设置');
+  const messages = [task, assistant('Unavailable')];
+  for (const text of ['再次重试', '请再次重试，换个办法', '现在再次重试一次']) {
+    assert.equal(ask(text, messages).route, 'phone', text);
+    assert.notEqual(ask(text, [task,user('重试，不要操作手机')]).route, 'phone', text);
+    assert.notEqual(ask(text, [task,user('取消')]).route, 'phone', text);
+  }
+  assert.notEqual(ask('再次问候大家',messages).route,'phone');
+});
