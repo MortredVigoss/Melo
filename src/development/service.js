@@ -421,12 +421,13 @@ export function createDevelopmentService({ home, env, implement, review, publish
         return job;
       });
     },
-    async approve(id, headSha) {
+    async approve(id, headSha, revision) {
       const approved = await store.lock(id, async () => {
         const job = await store.read(id);
-        if (job.status !== 'awaiting_review' || headSha !== job.headSha) fail('Review version changed');
+        if (job.status !== 'awaiting_review' || headSha !== job.headSha ||
+            !Number.isSafeInteger(revision) || revision !== job.revision) fail('Review version changed');
         await evidenceCurrent({ ...job, manualReview: { headSha } });
-        job.manualReview = { headSha, reviewedAt: new Date().toISOString() }; job.status = 'awaiting_merge';
+        job.manualReview = { headSha, revision, reviewedAt: new Date().toISOString() }; job.status = 'awaiting_merge';
         return save(job);
       });
       if (approved.iteration && this.prepare) {

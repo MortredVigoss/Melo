@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sceneSteps, renderRunSteps, stepState } from './runSteps.js';
+import { sceneSteps, renderRunSteps, stepState, renderActivity } from './runSteps.js';
 
 test('live steps come from the scene, keep running ones and the most recent finished ones', () => {
   const scene = {
@@ -103,9 +103,72 @@ test('live steps name stages, stop reasons, tools and refused calls in the inter
 test('the chat view passes those names to the live steps and the pills', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./viewThread.js', import.meta.url), 'utf8');
-  assert.match(source, /sceneSteps\(liveSceneFor\(chatId\), CHAT_STEP_LIMIT, RUN_TEXT\)/);
+  assert.match(source, /const scene = liveSceneFor\(chatId\)/);
+  assert.match(source, /renderActivity\(scene, escapeHtml, t, RUN_TEXT,/);
+  assert.match(source, /slice\(-CHAT_STEP_LIMIT\)/);
   assert.match(source, /livePreviewHtml\(chat\?\.id\)/);
   assert.match(source, /const html = livePreviewHtml\(chatId\)/);
   assert.match(source, /const RUN_TEXT = \{ stageName, stageOutput, toolName, callOutcome \}/);
   assert.match(source, /terminalIcon: icon\.terminal,\s+toolName,\s+callOutcome,/);
+});
+
+test('activity discloses the actual run, separating command records and successful changes', async () => {
+  const { escapeHtml } = await import('../../i18n.js');
+  const { renderCodeChange, renderPatchLines, renderChangeList } = await import('../../executionDetails.js');
+  const change = { kind:'replacement', path:'<path>', before:'line\n<old>\nend', after:'line\n<new>\nend' };
+  const scene = {runId:'r',operations:[
+    { id:'read',name:'file_read',status:'completed', input:'index.js'},
+    { id:'bad',name:'file_write',status:'failed',change:{path:'do-not-show-as-edited'}},
+    { id:'edit',name:'file_edit',status:'completed',change},
+    { id:'check',name:'bash',command:'npm test',status:'running'},
+  ]};
+  const markup=renderActivity(scene,escapeHtml,s=>s,{toolName:v=>'local-'+v});
+  assert.match(markup, /<summary>.*local-bash.*npm test.*<\/summary>/);
+  assert.match(markup, /activity-steps.*local-file_read.*index.js/);
+  assert.equal(markup.match(/class="file-record"/g).length,1);
+  assert.match(markup, /data-change-id="edit".*&lt;path&gt;/);
+  assert.doesNotMatch(markup, /<path>|<old>|<new>|data-change-id="bad"/);
+  assert.equal(markup.match(/&lt;path&gt;/g).length,1,'the timeline contains the edit only once');
+  assert.doesNotMatch(markup,/<details[^>]* open|class="code-change"/);
+  const saved=renderChangeList({ ...scene,operations:[...scene.operations,{...scene.operations[2],id:'edit-again'}] });
+  assert.match(saved,/^<details class="change-record"><summary>.* · 1<\/span><\/summary>/);
+  assert.equal(saved.match(/class="file-record"/g).length,2,'separate edits to the same file can be inspected independently');
+  assert.doesNotMatch(saved,/<details[^>]* open|class="code-change"|do-not-show-as-edited/);
+  assert.equal(renderChangeList({operations:scene.operations.slice(0,2)}),'');
+  const diff=renderCodeChange(change);
+  assert.match(diff, /is-remove.*<b>-<\/b><code>&lt;old&gt;/);
+  assert.match(diff, /is-add.*<b>\+<\/b><code>&lt;new&gt;/);
+  assert.match(diff, /is-context.*<code>end/);
+  assert.match(renderCodeChange({kind:'created',after:'a\nb\n'}), /is-add">\+2</);
+  const patch=renderPatchLines('--- a\n+++ b\n-<old>\n+new');
+  assert.equal(patch.match(/is-context/g).length,2);
+  assert.match(patch,/&lt;old&gt;/);
+});
+
+test('no execution before its first record and bounded rendering of a large unified diff',async()=>{
+  const {renderPatchLines}=await import('../../executionDetails.js');
+  assert.equal(renderActivity(null,String,s=>s,{}),'');
+  assert.equal(renderActivity({operations:[]},String,s=>s,{}),'');
+  const patch=['--- a.sql','+++ b.sql','@@ -1,1 +1,9998 @@','--- old','+++ new',...Array.from({length:9995},(_,i)=>'+'+i)].join('\n');
+  const first=renderPatchLines(patch);
+  assert.equal(first.match(/class="change-line /g).length,160);
+  assert.match(first,/is-remove.*<code>-- old/);
+  assert.match(first,/is-add.*<code>\+\+ new/);
+  assert.doesNotMatch(first,/<code>9994/);
+  const last=renderPatchLines(patch,62);
+  assert.equal(last.match(/class="change-line /g).length,80);
+  assert.match(last,/<code>9994/);
+});
+
+test('an entire long receipt is readable, including the middle, without rendering all pages', async () => {
+  const {renderCodeChange} = await import('../../executionDetails.js');
+  const lines = Array.from({length:450}, (_,i) => 'row-' + i);
+  const change = { kind:'created', after:lines.join('\n') };
+  const pages = [0,1,2].map(i => renderCodeChange(change, i));
+  assert.match(pages[0], /data-change-page="1"/);
+  assert.doesNotMatch(pages[0], /row-224</);
+  assert.match(pages[1], /row-224</);
+  assert.match(pages[2], /row-449</);
+  assert.deepEqual(pages.flatMap(html => [...html.matchAll(/<code>(row-\d+)<\/code>/g)].map(m => m[1])), lines);
+  assert.equal(renderCodeChange(change,999), pages[2]);
 });

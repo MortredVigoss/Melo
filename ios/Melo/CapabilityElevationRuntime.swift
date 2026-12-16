@@ -32,6 +32,20 @@ struct PhoneElevationBinding {
     /// Whether a card can be shown now (the app is in the foreground with its UI).
     var surface: @MainActor () -> Bool
     var budget: PhoneRunBudget? = nil
+
+    /// Hosted tools run inside the provider. They cannot open a local
+    /// approval card, so both live ceilings must permit their dispatch.
+    @MainActor func allowsHostedTool(_ name: String) -> Bool {
+        let capability: PhoneCapability
+        switch name {
+        case "native_web_search":
+            guard UserDefaults.standard.object(forKey:"webSearchEnabled") as? Bool ?? true else { return false }
+            capability = .network
+        case "image_generation": capability = .generateMedia
+        default: return true
+        }
+        return ceiling().contains(capability.rawValue) && parent?().contains(capability.rawValue) != false
+    }
 }
 
 /// One live request, as the card shows it. The id never reaches the model.

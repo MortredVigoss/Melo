@@ -103,3 +103,25 @@ test('a search whose settings allow more than the general tool limit is given th
   assert.equal(result.meta.timedOut, true);
   assert.match(JSON.stringify(result), /timed out after 105s/);
 });
+
+test('a timed-out direct write cannot start again under a new tool call id', async t => {
+  const {createRequestContext} = await import('../runtime/requestContext.js');
+  const {createTurnEffects} = await import('../runtime/turnEffects.js');
+  const home = await mkdtemp(join(tmpdir(), 'melo-direct-write-'));
+  t.after(() => rm(home, {recursive:true, force:true}));
+  const requestContext = Object.freeze({...createRequestContext({home,chatId:'direct'}),
+    turnBinding:{role:'main',taskId:null,project:null}, turnEffects:createTurnEffects()});
+  const pending = Promise.withResolvers();
+  let calls = 0, finished = 0;
+  const tool = {id:'fixture_write', effect:'write', requiresPermission:false, timeout:25,
+    async run() { calls++; await pending.promise; finished++; return {ok:true,output:'ok'}; }};
+  const invoke = toolCallId => executeTool(tool,{value:'same'},{requestContext,toolCallId,chatId:'direct',workspacePath:home});
+  try {
+    assert.equal((await invoke('first')).error,'TIMEOUT');
+    assert.equal((await invoke('next')).error,'TURN_EFFECT_ALREADY_ATTEMPTED');
+    assert.equal(calls,1);
+  } finally { pending.resolve(); await new Promise(resolve=>setImmediate(resolve)); }
+  assert.equal(finished,1);
+  assert.equal((await invoke('after-settle')).error,'TURN_EFFECT_ALREADY_ATTEMPTED');
+  assert.equal(calls,1);
+});

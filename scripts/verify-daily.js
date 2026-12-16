@@ -1,3 +1,4 @@
+import { reviewCommit, reviewSnapshot } from './review-evidence.mjs';
 import { createStageRunner } from './test-stage-runner.js';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir, loadavg, cpus } from 'node:os';
@@ -49,20 +50,25 @@ for(let i=0;i<args.length;i++) {
 if([base!==undefined,Boolean(taskFiles),all].filter(Boolean).length>1)throw Error('Use only one of --base, --files or --all');
 if(all&&tierFlag==='quick')throw Error('--all is always the integration tier');
 const tier=all?'integration':tierFlag||(taskFiles?'quick':'integration');
-const options={tier};
+const options={tier,all};
 // Stages a platform cannot execute (Swift needs Xcode, Android needs a JDK)
 // are reported as not executed here, never counted as passed. A Linux
 // container (the isolated development runner) selects this automatically.
 const platform=platformFlag||env.MELO_TEST_PLATFORM||(process.platform==='darwin'?'darwin':'linux');
 if(!['darwin','linux'].includes(platform))throw Error('MELO_TEST_PLATFORM must be darwin or linux');
+// Capture the inputs before selection. A fresh snapshot after waiting for
+// the shared runner also catches source changes while queued. Explicit
+// file plans and previews cannot certify a whole candidate.
+const evidence = !preview && tier==='integration' && !taskFiles
+  ? {version:1, base:reviewCommit(root,base), all, before:await reviewSnapshot({root})} : null;
 const {files,excluded}=await discoverRunnableTests();
 let plan=taskFiles?{...planTests(taskFiles,files,null,options),base:'显式任务文件（不代表整个共享工作树）'}:currentTestPlan(root,files,base,null,options);
-if(all)plan={...planTests([...plan.changed,'package.json'],files),base:'显式完整日常检查'};
+if(all)plan.base='显式完整日常检查';
 const code=plan.changed.filter(path=>!isDocOnly(path));
-if(code.some(path=>!path.endsWith('.test.js'))||code.some(path=>!files.includes(path))) {
+if(all||code.some(path=>!path.endsWith('.test.js'))||code.some(path=>!files.includes(path))) {
   let impact=null;
   try {impact=await buildTestImpact(root);} catch(error) {console.warn(`依赖分析不可用，保守扩大：${error.message}`);}
-  plan={...planTests(plan.changed,files,impact,all?{}:options),base:plan.base};
+  plan={...planTests(plan.changed,files,impact,options),base:plan.base};
 }
 const tierLabel=(plan.tier==='quick'?'快速档（只证明改动影响面）':'集成档（共享树规则）')+(plan.fullUnit?'，已扩大到全部':'');
 console.log(`日常回归 · ${tierLabel}：${plan.files.length}/${files.length} 个 JS 测试文件；${plan.base}；${plan.reason}`);
@@ -70,9 +76,11 @@ for(const reason of plan.reasons||[])console.log(`  · ${reason}`);
 console.log(`浏览器：${plan.browsers?'设置':'无'}；渲染：${plan.renderer?'是':'否'}；Swift：${plan.swift?(plan.swiftSuites===null?'全部':plan.swiftSuites.join(', ')):'无'}`);
 if(plan.integrationRequired)console.log('  ⚠ 快速档结果不代表共享树；合并前运行一次 npm test -- --base <该批开始前的提交>');
 const {stages,skipped:platformSkipped}=platformStages(plan,platform);
+const planned=stages.map(stage=>stage.label);
+console.log('本平台选中 '+(planned.join('、')||'无执行阶段'));
 if(platformSkipped.length)console.log(`  ⚠ 本平台（${platform}）不执行：${platformSkipped.join('、')}；这些阶段由 Mac / CI 覆盖，本次结果不是原生验收`);
 if(preview) {
-  console.log(JSON.stringify({...plan,excluded,platform,platformSkipped},null,2));
+  console.log(JSON.stringify({...plan,excluded,platform,platformSkipped,planned},null,2));
 } else {
   // Nested runs (the gate's own fixtures, CI) skip the machine guards.
   const nested=env.MELO_TEST_NESTED==='1'||env.CI==='true';
@@ -80,13 +88,21 @@ if(preview) {
   const lock=nested?{acquired:false,waitedMs:0,holder:null,release:()=>{}}:await acquireTestLock({waitMs:number(env.MELO_TEST_LOCK_WAIT_MS,10*60_000),label:`${tierLabel} ${root}`});
   if(lock.holder&&lock.waitedMs>0)console.log(`等待了 ${Math.round(lock.waitedMs/1000)} s：另一套测试正在运行（pid ${lock.holder.pid}${lock.holder.label?' · '+lock.holder.label:''}）${lock.acquired?'，已接手':'，等待超时后继续'}`);
   const load=nested?{waitedMs:0,samples:[loadavg()[0]],exceeded:false}:await waitForLoad({max:number(env.MELO_TEST_LOAD_MAX,cpus().length*1.5),waitMs:number(env.MELO_TEST_LOAD_WAIT_MS,5*60_000),emit:console.log});
+  if (evidence && (evidence.before!==await reviewSnapshot({root}) || evidence.base!==reviewCommit(root,base))) {
+    evidence.before=null;
+  }
   const home=await mkdtemp(join(tmpdir(),'melo-daily-'));
   const started=Date.now();
   // The load before this run's own stages: the JS pool sizes itself from what the machine had to spare.
   const runner=await createStageRunner({root,env:{...env,MELO_HOME:home,MELO_TEST_MODE:'1',MELO_TEST_NESTED:'1',MELO_TEST_BASELINE_LOAD:String(load.samples.at(-1)??0)}});
   const summary={version:1,tier:plan.tier,base:plan.base,reason:plan.reason,reasons:plan.reasons||[],selected:plan.files.length,total:files.length,integrationRequired:Boolean(plan.integrationRequired),platform:{name:platform,skipped:platformSkipped},
-    stages:[],js:null,flaky:null,lock:{waitedMs:lock.waitedMs,acquired:lock.acquired},load:{atStart:load.samples.at(-1),waitedMs:load.waitedMs,exceeded:load.exceeded},ok:false,elapsedSeconds:0,directory:runner.directory};
-  const writeSummary=async()=>{summary.elapsedSeconds=Number(((Date.now()-started)/1000).toFixed(1));await writeFile(join(runner.directory,'summary.json'),JSON.stringify(summary,null,2)+'\n');};
+    planned,stages:[],notRun:[],js:null,flaky:null,lock:{waitedMs:lock.waitedMs,acquired:lock.acquired},load:{atStart:load.samples.at(-1),waitedMs:load.waitedMs,exceeded:load.exceeded},ok:false,elapsedSeconds:0,directory:runner.directory};
+  const writeSummary=async()=>{
+    summary.notRun=planned.filter(label=>!summary.stages.some(stage=>stage.label===label));
+    if(summary.notRun.length)console.error('前序停止，尚未执行 '+summary.notRun.join('、'));
+    summary.elapsedSeconds=Number(((Date.now()-started)/1000).toFixed(1));
+    if (evidence) summary.evidence={...evidence,after:await reviewSnapshot({root}),finishedAt:Date.now()};
+    await writeFile(join(runner.directory,'summary.json'),JSON.stringify(summary,null,2)+'\n');};
   const record=stage=>summary.stages.push({label:stage.label,code:stage.code,seconds:Number(stage.seconds.toFixed(2)),log:stage.log});
   try {
     for(const [path,entry] of Object.entries(excluded))console.log(`QUARANTINED ${path}: ${entry.reason} (expires ${entry.expires})`);
@@ -101,9 +117,12 @@ if(preview) {
         continue;
       }
       const stage=batch[0];
-      if(stage.label!=='JS 回归') {record(await runner.run(stage.label,stage.command,stage.args));continue;}
       const result=await runner.run(stage.label,stage.command,stage.args,{allowFailure:true});
       record(result);
+      if(stage.label!=='JS 回归') {
+        if(result.code) {console.log(result.tail);throw Error(stage.label+' failed ('+result.code+')');}
+        continue;
+      }
       const log=await readFile(result.log,'utf8');
       const tap=parseTapSummary(log);
       summary.js={tests:tap.tests,pass:tap.pass,fail:tap.fail,cancelled:tap.cancelled,skipped:tap.skipped,failures:describeFailures(tap,root)};

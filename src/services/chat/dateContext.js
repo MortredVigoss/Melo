@@ -43,5 +43,5 @@ export function buildDateChangeNote(messages = [], { now = new Date(), timeZone 
   const elapsedDays = Math.round((Date.parse(today) - Date.parse(previousDay)) / 86_400_000);
   const gap = elapsedDays === 1 ? 'yesterday' : elapsedDays > 1 ? `${elapsedDays} days ago` : 'on a different day';
   return `[Date context] The previous message in this conversation was sent on ${previousDay} (${gap}); today is ${today}. ` +
-    'Treat "today" in earlier messages as that earlier day. If the user\'s new message depends on the date (plans, weather, deadlines), use today\'s date and mention the change briefly; otherwise do not comment on it.';
+    'Treat "today" in earlier messages as that earlier day. If the user\'s new message depends on the date, use today\'s date and mention the change briefly; otherwise do not comment on it.';
 }

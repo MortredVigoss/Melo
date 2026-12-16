@@ -187,6 +187,10 @@ import UniformTypeIdentifiers
         let config=URLSessionConfiguration.ephemeral;config.protocolClasses=[ImageHTTPFixture.self]
         let session=URLSession(configuration:config);defer{session.invalidateAndCancel()}
         ImageHTTPFixture.payload=try JSONSerialization.data(withJSONObject:["model":"image-provider-model","data":[["b64_json":encoded]]])
+        do {
+            _ = try await ImageNetwork.reply(prompt:"Generate", task:ImageTaskPlan(action:.generate), inputs:[], endpoint:"https://fixture.invalid/v1", token:"fixture-key", session:session, allowed:{ false })
+            try check(false, "A revoked image request reached the transport")
+        } catch MeloError.message(let message) { try check(message.contains("停止后续图片请求")) }
         let generated=try await ImageNetwork.reply(prompt:"Generate an image",task:ImageTaskPlan(action:.generate),inputs:[],endpoint:"https://fixture.invalid/v1/chat/completions",token:"fixture-key",session:session)
         try check(generated.images.count==1 && generated.images[0].reportedModel=="image-provider-model")
         ImageHTTPFixture.expectedPath="/v1/images/edits"

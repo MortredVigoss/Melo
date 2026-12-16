@@ -24,6 +24,18 @@ import java.text.Normalizer
     val hits: Int = 0, val successes: Int = 0, val failures: Int = 0, val lastError: String = "", val invalidated: Boolean = false, val schemaVersion: Int = 1,
     val environment: CacheEnvironment? = null, val cacheKind: String = "task", val description: String = "")
 
+internal fun DeviceScript.availableFor(ownerScope: String, expectedRevision: Int?): Boolean =
+    ownerScope.isNotBlank() && scope == ownerScope && expectedRevision == revision && enabled &&
+        verified && !invalidated && environment != null
+
+// Matching the user's own request binds literal values. A provider may
+// propose parameters for a different subtask, but cannot replace a value
+// that is already determined by the template for this request.
+internal fun DeviceScript.acceptsBoundParameters(goal: String, parameters: Map<String, String>): Boolean {
+    val bound = GoalTemplate.bind(goalTemplate, goal) ?: return true
+    return bound.all { (name, value) -> parameters[name] == value }
+}
+
 object ScriptValidator {
     const val MAX_BYTES = 96_000
     private val packagePattern = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
@@ -50,6 +62,7 @@ object ScriptValidator {
             require(step.parameter.isBlank() || step.parameter in script.parameters) { "步骤引用了未声明的输入参数。" }
             require(step.text.length <= 4000 && (step.parameter.isBlank() || step.text.isEmpty())) { "输入参数不能与固定文字同时出现。" }
             step.expect?.let { exp ->
+                require(listOf(exp.packageName, exp.viewId, exp.text).any(String::isNotBlank)) { "步骤预期不能为空。" }
                 require(exp.packageName.isBlank() || packagePattern.matches(exp.packageName)) { "步骤预期 App package 无效。" }
                 require(exp.viewId.length <= 300 && exp.text.length <= 300) { "步骤预期条件过长。" }
             }

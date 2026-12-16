@@ -3,7 +3,7 @@ import { runtimeMessage, stopReasonText } from './runtimeMessages.js';
 import { COMMON_TOOLS, validateCommonTool } from './tools.js';
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { createRepeatGuard, toolCallFingerprint } from './repeatGuard.js';
-import { toolEffect } from './toolEffects.js';
+import { interruptionCode, replacementTarget, toolEffect } from './toolEffects.js';
 
 // Portable turn state. All time and identity come from the owning Host.
 export const CORE_VERSION = 1;
@@ -21,27 +21,36 @@ function identity(value) {
 export function startTurn({ runId, turnId, allowedTools = [], requiredTools = [], toolDependencies = {}, now, limits = {}, hostToolSchemas = false }) {
   if (!identity(runId) || !identity(turnId) || !Number.isFinite(now)) fail('INVALID_TURN', 'Invalid turn identity or clock.');
   const bounded = (key, fallback, max) => Number.isInteger(limits[key]) && limits[key] > 0 && limits[key] <= max ? limits[key] : fallback;
+  const guardCount = (key, fallback, max) => Number.isSafeInteger(limits[key]) && limits[key] > 0 ? Math.min(limits[key], max) : fallback;
   return {
     version: CORE_VERSION, runId, turnId, status: 'running', startedAt: now, lastNow: now, successfulEffects: [], repairing: false,
     deadline: now + bounded('timeoutMs', AGENT_LOOP_CONTRACT.budget.deadlineMs, Number.MAX_SAFE_INTEGER - now),
-    limits: { ...(limits.finalReport === true ? { finalReport: true } : {}), rounds: Number.isFinite(limits.rounds) ? Math.max(0, Math.min(AGENT_LOOP_CONTRACT.guardLimits.maxRounds, Math.floor(limits.rounds))) : AGENT_LOOP_CONTRACT.loop.maxIterations, callsPerRound: bounded('callsPerRound', AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse, AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse), errors: bounded('errors', AGENT_LOOP_CONTRACT.guardLimits.consecutiveErrors, AGENT_LOOP_CONTRACT.guardLimits.maxConsecutiveErrors), stagnant: bounded('stagnant', AGENT_LOOP_CONTRACT.guardLimits.stagnantRounds, AGENT_LOOP_CONTRACT.guardLimits.maxStagnantRounds) },
+    limits: { ...(limits.finalReport === true ? { finalReport: true } : {}), rounds: Number.isFinite(limits.rounds) ? Math.max(0, Math.min(AGENT_LOOP_CONTRACT.guardLimits.maxRounds, Math.floor(limits.rounds))) : AGENT_LOOP_CONTRACT.loop.maxIterations, callsPerRound: bounded('callsPerRound', AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse, AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse), errors: guardCount('errors', AGENT_LOOP_CONTRACT.guardLimits.consecutiveErrors, AGENT_LOOP_CONTRACT.guardLimits.maxConsecutiveErrors), stagnant: guardCount('stagnant', AGENT_LOOP_CONTRACT.guardLimits.stagnantRounds, AGENT_LOOP_CONTRACT.guardLimits.maxStagnantRounds) },
     allowedTools: [...new Set(allowedTools.filter(identity))], requiredTools: [...new Set(requiredTools.filter(identity))], toolDependencies: Object.fromEntries(Object.entries(toolDependencies).filter(([name, needs]) => identity(name) && Array.isArray(needs)).map(([name, needs]) => [name, needs.filter(identity).slice(0, AGENT_LOOP_CONTRACT.guardLimits.dependencyTools)])), successfulTools: [], pendingTools: {}, rounds: 0, awaitingModel: false,
     hostToolSchemas: hostToolSchemas === true, failures: [], pendingFingerprints: {}, rejectionResults: {},
     callIds: [], pending: [], permitted: [], phoneTasks: [], rejections: {}, errors: 0, roundSucceeded: false, stagnant: 0, progressKeys: [], reason: null,
-    recoveryHints: { errors: false, stagnant: false }, recoveryHint: null,
   };
 }
 
-// phone_use and phone_workflow are two executors for the same granted phone
+// phone_use, phone_workflow and run_workflow are executors for the same granted phone
 // capability. This aliases evidence/prerequisites, never grants or goal success.
 function toolSucceeded(state, name) {
-  return state.successfulTools.includes(name) || name === 'phone_use' && (
-    state.allowedTools.includes('phone_workflow') && state.successfulTools.includes('phone_workflow') ||
-    state.allowedTools.includes('run_workflow') && state.successfulTools.includes('run_workflow')
-  );
+  return state.successfulTools.includes(name) || name === 'phone_use' && ['phone_workflow','run_workflow'].some(id => state.allowedTools.includes(id) && state.successfulTools.includes(id));
 }
 function prerequisites(state, name) {
-  return [...new Set([...(state.toolDependencies?.[name] || []), ...(name === 'phone_workflow' || name === 'run_workflow' ? state.toolDependencies?.phone_use || [] : [])])];
+  return [...new Set([...(state.toolDependencies?.[name] || []), ...(['phone_workflow','run_workflow'].includes(name) ? state.toolDependencies?.phone_use || [] : [])])];
+}
+
+// Offer one chance to change course before the configured limit. The
+// caller cannot purchase extra attempts by ignoring the hint.
+function warnBeforeLimit(state, errors, stagnant) {
+  const kind = errors > 0 && errors === state.limits.errors - 1 ? 'errors' :
+    stagnant > 0 && stagnant === state.limits.stagnant - 1 ? 'stagnant' : null;
+  if (!kind || state.recoveryHints?.[kind] || state.recoveryHint) return;
+  state.recoveryHints = { ...state.recoveryHints, [kind]:true };
+  state.recoveryHint = { kind, message: kind === 'errors'
+    ? 'Repeated failures. Inspect the latest state and change approach or report the blocker. Do not repeat an uncertain effect.'
+    : 'Progress has stalled. Use new evidence or a different approach within the current budget, or report what remains.' };
 }
 
 export function advanceTurn(previous, event, now) {
@@ -49,9 +58,10 @@ export function advanceTurn(previous, event, now) {
   if (!Number.isFinite(now) || now < previous.lastNow) fail('INVALID_CLOCK', 'The Host clock must be monotonic.');
   if (event?.runId !== previous.runId || event?.turnId !== previous.turnId) fail('TURN_MISMATCH', 'The event belongs to another turn.');
   if (previous.status !== 'running') fail('TURN_CLOSED', 'The turn has ended; late events cannot issue effects.');
-  const state = { ...previous, lastNow: now, callIds: [...previous.callIds], pending: [...previous.pending], progressKeys: [...previous.progressKeys], phoneTasks: [...(previous.phoneTasks || [])], successfulTools: [...(previous.successfulTools || [])], pendingTools: { ...previous.pendingTools }, pendingFingerprints: { ...previous.pendingFingerprints }, pendingEffects: { ...previous.pendingEffects }, recoveryHints: { errors: false, stagnant: false, ...(previous.recoveryHints || {}) } };
+  const state = { ...previous, lastNow: now, callIds: [...previous.callIds], pending: [...previous.pending], progressKeys: [...previous.progressKeys], phoneTasks: [...(previous.phoneTasks || [])], successfulTools: [...(previous.successfulTools || [])], pendingTools: { ...previous.pendingTools }, pendingFingerprints: { ...previous.pendingFingerprints }, pendingEffects: { ...previous.pendingEffects } };
   const stop = reason => ({ ...state, status: 'blocked', reason, awaitingModel: false, pending: [], permitted: [] });
   if (event.type === 'cancel') return { ...state, status: 'cancelled', reason: 'CANCELLED', pending: [], permitted: [], awaitingModel: false };
+  if (state.draining && (event.type !== 'result' || !state.pending.includes(event.callId))) fail('DEADLINE_EXCEEDED', 'Only pending receipts may drain after expiry.');
   if (event.type === 'extend-deadline') {
     if (!Number.isSafeInteger(event.deadline) || event.deadline <= now || event.deadline < state.deadline) fail('INVALID_DEADLINE', 'The Host must supply a later finite deadline.');
     return { ...state, deadline: event.deadline };
@@ -75,8 +85,8 @@ export function advanceTurn(previous, event, now) {
       } else {
         delete state.requestMode;
       }
+      delete state.recoveryHint;
       delete state.nativeRound;
-      state.recoveryHint = null;
       state.awaitingModel = true;
       return state;
     case 'hosted-call': {
@@ -108,6 +118,7 @@ export function advanceTurn(previous, event, now) {
       state.pending = calls.map(call => call.id);
       state.pendingTools = Object.fromEntries(calls.map(call => [call.id, call.name]));
       state.roundSucceeded = false;
+      const replacements = {};
       // Unknown tools still receive paired error receipts; they never get an
       // effect permit. One hallucinated name must not drop a valid sibling.
       state.rejections = {};
@@ -127,10 +138,22 @@ export function advanceTurn(previous, event, now) {
         // else succeeded since" says nothing about which of the two it is: a turn that replays its
         // steps in order would pass that test at every step (2026-11-10 pre-push review). Only a call
         // the host declares read-only stays out of this ledger and may repeat.
-        if ((state.repairing || state.internalRouting) && (state.successfulEffects || []).includes(fingerprint)) { state.rejections[call.id] = 'ALREADY_EXECUTED'; return false; }
-        const effectful = /^mcp[:_]/u.test(call.name) || !['read', 'compute'].includes(call.effect || toolEffect(call.name, call.arguments));
-        if (state.internalRouting && effectful && ((state.uncertainEffects || []).includes(fingerprint) ||
-            Object.values(state.pendingFingerprints).includes(fingerprint))) { state.rejections[call.id] = 'ALREADY_ATTEMPTED'; return false; }
+        const effect = call.effect || toolEffect(call.name, call.arguments);
+        // A declared write, like sending an invitation, is not a new
+        // operation merely because the next model response used a new id.
+        // Sequential device gestures can intentionally have identical args.
+        // phone_use has its own goal-level guard and REPEATED_TASK result.
+        const once = effect === 'write' && !['phone_action','phone_use'].includes(call.name);
+        const target = replacementTarget(call.name, call.arguments);
+        const previousWrite = target && state.replacements?.[target];
+        const restore = previousWrite && previousWrite !== fingerprint && !Object.values(replacements).includes(target);
+        if ((state.repairing || state.internalRouting || (once && !restore)) && (state.successfulEffects || []).includes(fingerprint)) { state.rejections[call.id] = 'ALREADY_EXECUTED'; return false; }
+        const effectful = /^mcp[:_]/u.test(call.name) || !['read', 'compute'].includes(effect);
+        // Direct unknown calls (e.g. browser paging) can be queued twice and
+        // run serially. The host reserves at dispatch to block overlap and
+        // any retry after interruption, including within the same batch.
+        if (effectful && ((state.uncertainEffects || []).includes(fingerprint) ||
+            ((state.internalRouting || effect === 'write') && Object.values(state.pendingFingerprints).includes(fingerprint)))) { state.rejections[call.id] = 'ALREADY_ATTEMPTED'; return false; }
         state.pendingFingerprints[call.id] = fingerprint;
         state.pendingEffects = { ...state.pendingEffects, [call.id]: effectful };
         const repeated = guard.check(call.name, fingerprint);
@@ -142,8 +165,10 @@ export function advanceTurn(previous, event, now) {
           if (state.phoneTasks.length >= 3) { state.rejections[call.id] = 'PHONE_TASK_LIMIT'; return false; }
           state.phoneTasks.push(task);
         }
+        if (target) replacements[call.id] = target;
         return true;
       }).map(call => call.id);
+      if (Object.keys(replacements).length) state.pendingReplacements = replacements;
       state.awaitingModel = false;
       return state;
     }
@@ -169,43 +194,53 @@ export function advanceTurn(previous, event, now) {
       if (typeof event.ok !== 'boolean') fail('INVALID_RESULT', 'A tool result must report success explicitly.');
       state.pending = state.pending.filter(id => id !== event.callId);
       const toolName = state.pendingTools[event.callId];
-      const permitted = state.permitted.includes(event.callId);
+      const permitted = (state.draining || state.permitted).includes(event.callId);
+      const executed = permitted && event.ok && event.executionStarted !== false;
       if (permitted) {
-        if (state.internalRouting && !event.ok && state.pendingEffects?.[event.callId] && ['TIMEOUT','ABORTED','DEADLINE_EXCEEDED'].includes(event.code || event.error)) {
+        // Even without routing, an interrupted effect may already have happened.
+        if (!event.ok && event.executionStarted !== false && state.pendingEffects?.[event.callId] && interruptionCode(event)) {
           state.uncertainEffects = [...new Set([...(state.uncertainEffects || []), state.pendingFingerprints[event.callId]])];
         }
-        if (event.ok && state.pendingEffects?.[event.callId]) state.successfulEffects = [...new Set([...(state.successfulEffects || []), state.pendingFingerprints[event.callId]])];
+        if (executed && state.pendingEffects?.[event.callId]) state.successfulEffects = [...new Set([...(state.successfulEffects || []), state.pendingFingerprints[event.callId]])];
         const guard = createRepeatGuard({ entries: state.failures, fingerprint: (_name, key) => key });
         guard.record(toolName, state.pendingFingerprints[event.callId], { ok: event.ok, code: event.code, error: event.error, output: event.output });
         state.failures = guard.entries;
       }
+      const target = state.pendingReplacements?.[event.callId];
+      if (target && permitted && event.executionStarted !== false) {
+        state.replacements = { ...state.replacements, [target]: executed ? state.pendingFingerprints[event.callId] : null };
+      }
+      if (!state.pending.length) delete state.pendingReplacements;
       delete state.pendingFingerprints[event.callId];
       delete state.pendingEffects[event.callId];
-      if (event.ok && state.permitted.includes(event.callId) && toolName && !state.successfulTools.includes(toolName)) state.successfulTools.push(toolName);
+      if (executed && toolName && !state.successfulTools.includes(toolName)) state.successfulTools.push(toolName);
       delete state.pendingTools[event.callId];
       state.roundSucceeded = state.roundSucceeded || (event.ok && permitted);
       if (!state.pending.length) state.errors = state.roundSucceeded ? 0 : state.errors + 1;
       if (event.ok && permitted && typeof event.progressKey === 'string' && event.progressKey.length <= 256 && event.progressKey) {
-        state.stagnant = state.progressKeys.includes(event.progressKey) ? state.stagnant + 1 : 0;
-        if (!state.progressKeys.includes(event.progressKey)) state.progressKeys.push(event.progressKey);
+        // A round with one new observation made progress, regardless of
+        // sibling order. A host-only catalog update can advance the loop
+        // without attesting that an external operation ran.
+        if (!state.progressKeys.includes(event.progressKey)) {
+          state.progressKeys.push(event.progressKey);
+          state.batchProgress = true;
+        } else state.batchProgress ??= false;
       }
-      if (now >= state.deadline) return stop('DEADLINE_EXCEEDED');
-      // Soften hard stops: first occurrence emits a recovery hint and resets the streak so the model
-      // can pivot; only hard-stop if repeated failures or stagnation persist after the hint.
-      if (!state.pending.length && state.errors >= state.limits.errors) {
-        if (!state.recoveryHints.errors) {
-          state.recoveryHints.errors = true;
-          state.errors = 0;
-          state.recoveryHint = { kind: 'errors', message: 'Several consecutive tool errors occurred. Inspect the current state and try a different approach instead of repeating the same step.' };
-        } else return stop('REPEATED_TOOL_FAILURE');
+      if (!state.pending.length && state.batchProgress !== undefined) {
+        state.stagnant = state.batchProgress ? 0 : state.stagnant + 1;
+        delete state.batchProgress;
       }
-      if (!state.pending.length && state.stagnant >= state.limits.stagnant) {
-        if (!state.recoveryHints.stagnant) {
-          state.recoveryHints.stagnant = true;
-          state.stagnant = 0;
-          state.recoveryHint = { kind: 'stagnant', message: 'Several consecutive steps produced no new progress. Try a different control, scroll, or approach, or report what is blocking you.' };
-        } else return stop('NO_PROGRESS');
+      if (now >= state.deadline) {
+        // Retire permits immediately. Keep their ids only for pairing
+        // receipts of effects dispatched before expiry, never for issuance.
+        if (state.pending.length) return { ...state, draining: state.draining || state.permitted, permitted: [] };
+        delete state.draining;
+        return stop('DEADLINE_EXCEEDED');
       }
+      // Let the Host drain the whole issued batch before closing the turn.
+      if (!state.pending.length && state.errors >= state.limits.errors) return stop('REPEATED_TOOL_FAILURE');
+      if (!state.pending.length && state.stagnant >= state.limits.stagnant) return stop('NO_PROGRESS');
+      if (!state.pending.length) warnBeforeLimit(state,state.errors,state.stagnant);
       return state;
     }
     case 'device-observation': {
@@ -216,20 +251,9 @@ export function advanceTurn(previous, event, now) {
       const unresolvedErrors = !event.ok ? prior.unresolvedErrors + 1 : resolves ? 0 : prior.unresolvedErrors;
       const repeated = prior.seen.includes(event.progressKey);
       state.deviceProgress = { seen: repeated ? prior.seen : [...prior.seen, event.progressKey], unchanged: repeated ? prior.unchanged + 1 : 0, unresolvedErrors };
-      if (unresolvedErrors >= state.limits.errors) {
-        if (!state.recoveryHints.errors) {
-          state.recoveryHints.errors = true;
-          state.deviceProgress.unresolvedErrors = 0;
-          state.recoveryHint = { kind: 'errors', message: 'Several consecutive phone actions failed. Inspect the latest screen and try a different approach or control.' };
-        } else return stop('REPEATED_DEVICE_FAILURE');
-      }
-      if (state.deviceProgress.unchanged >= state.limits.stagnant) {
-        if (!state.recoveryHints.stagnant) {
-          state.recoveryHints.stagnant = true;
-          state.deviceProgress.unchanged = 0;
-          state.recoveryHint = { kind: 'stagnant', message: 'The screen has not changed for several steps. Try a different element, scroll, press back, or take a screenshot.' };
-        } else return stop('NO_PROGRESS');
-      }
+      if (unresolvedErrors >= state.limits.errors) return stop('REPEATED_DEVICE_FAILURE');
+      if (state.deviceProgress.unchanged >= state.limits.stagnant) return stop('NO_PROGRESS');
+      warnBeforeLimit(state,unresolvedErrors,state.deviceProgress.unchanged);
       return state;
     }
     case 'complete':

@@ -8,9 +8,11 @@
 import { voiceInputSupported } from '../../voiceInput.js';
 
 function createChatState() {
+  let composer = '', attachments = [], draftRevision = 0;
   return {
     // The running reply: one at a time across all chats.
     sending: false,
+    inspectorOpen: false,
     sendAbortController: null,
     activeTurn: null,
     portraitPoses: Object.create(null),
@@ -28,8 +30,24 @@ function createChatState() {
     // { requestId, chatId, key, interrupted } of a failed send: an unchanged
     // resend in the same chat reuses the request id (sendRecovery).
     composerRetry: null,
-    // The composer draft (one draft; the chat it is sent to is decided at send time).
-    composer: '',
+    restartRisk: null,
+    pendingNotes: null,
+    // Per-chat drafts and a separate, temporary new-chat editor.
+    draftOwner: null,
+    editorEpoch: 0,
+    imageRetries: new Map(),
+    draftLifetimes: new Map(),
+    drafts: new Map(),
+    recoveredDrafts: [],
+    pendingTurns: new Map(),
+    followUps: [],
+    followUpPending: false,
+    get draftRevision() { return draftRevision; },
+    get composer() { return composer; },
+    set composer(text) {
+      if (composer !== text) draftRevision++;
+      composer = text;
+    },
     composerHistoryIndex: -1,
     composerHistoryDraft: '',
     // Phase 3.3.3 — slash-command palette for the composer. Shown when the
@@ -50,7 +68,11 @@ function createChatState() {
     },
     // Live voice call (desktop-ui/voiceCall.js); the native shell owns the audio.
     voiceCall: { sessionID: '', phase: 'idle', partial: '', muted: false, echoCancellation: true, onDevice: false, replying: false, lines: [], error: '', notice: '' },
-    composerAttachments: [],
+    get composerAttachments() { return attachments; },
+    set composerAttachments(value) {
+      if (value !== attachments) draftRevision++;
+      attachments = value;
+    },
     composerAttachmentMenuOpen: false,
     composerDragActive: false,
     // File name of a video being uploaded before it can be sent.

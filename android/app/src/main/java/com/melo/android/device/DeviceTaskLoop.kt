@@ -7,88 +7,91 @@ import java.text.Normalizer
 
 data class DeviceOutcome(val status: String, val answer: String = "", val error: String? = null, val verification: String? = null)
 
-/** Coordinates sequential execution of a short phone-action batch within one model turn. */
-internal class PhoneBatchGuard {
+/** A batch may follow a single input through observations, never guess a new target. */
+internal class PhoneBatchGuard(initialScreen: DeviceToolResult? = null) {
     sealed class Decision {
         data class Ready(val arguments: JsonObject) : Decision()
         data class Skipped(val code: String, val message: String) : Decision()
     }
-    private var stepCount = 0
-    private var initialScreenId = ""
-    private var initialPackage = ""
-    private var latestScreenId = ""
-    private var latestPackage = ""
-    private var latestNodes: List<JsonObject> = emptyList()
-    private var initialNodes: List<JsonObject> = emptyList()
-    private var lastAction = ""
-    private var stoppedCode: String? = null
-    private var stoppedMessage: String? = null
+
+    private val initial = initialScreen?.takeIf { it.ok }?.data
+    private var latest = initial
+    private var lastAction: String? = null
+    private var input: JsonObject? = null
+    private var stopped: Decision.Skipped? = null
+
+    private fun changed(): Decision.Skipped = Decision.Skipped(
+        "SCREEN_CHANGED_EARLY", "The input or its window changed. Observe and identify the target again before continuing.",
+    ).also { stopped = it }
+
+    private fun nodes(data: JsonObject) = (data["nodes"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+    private fun JsonObject.editable() = this["editable"] == JsonPrimitive(true) && this["enabled"] == JsonPrimitive(true)
+    private fun JsonObject.focused() = editable() && this["focused"] == JsonPrimitive(true)
+
+    private fun sameWindow(before: JsonObject, after: JsonObject): Boolean =
+        listOf("package_name", "window_id", "display_id").all {
+            before.text(it).isNotBlank() && before[it] == after[it]
+        } && before["read_only"] != JsonPrimitive(true) && after["read_only"] != JsonPrimitive(true) &&
+            before["stable"] != JsonPrimitive(false) && after["stable"] != JsonPrimitive(false)
+
+    // Node numbers are scoped to one observation and may be recycled even
+    // in the same app. Require a unique stable identity on both sides.
+    private fun followedInput(args: JsonObject, before: JsonObject, after: JsonObject): JsonObject? {
+        if (args.text("screen_id") != before.text("screen_id") || args["long"] == JsonPrimitive(true)) return null
+        val prior = nodes(before)
+        val id = args.text("node_id")
+        val source = if (id.isNotBlank()) prior.singleOrNull { it.text("node_id") == id }
+            else if (args.text("action") == "type_text") prior.singleOrNull { it.focused() } else null
+        if (source == null || !source.editable()) return null
+        val key = source.text("view_id")
+        if (key.isBlank() || prior.count { it.text("view_id") == key } != 1) return null
+        val current = nodes(after)
+        val focused = current.singleOrNull { it.focused() } ?: return null
+        if (current.singleOrNull { it.text("view_id") == key } != focused) return null
+        if (listOf("class_name", "input_type", "input_purpose", "bounds").any { source[it] != focused[it] }) return null
+        if (focused.text("node_id").isBlank()) return null
+        return focused
+    }
 
     fun prepare(args: JsonObject): Decision {
-        stoppedCode?.let { code ->
-            return Decision.Skipped(code, stoppedMessage ?: "Previous phone action ended this batch.")
-        }
+        stopped?.let { return it }
         val action = args.text("action")
-        if (stepCount == 0) {
-            initialScreenId = args.text("screen_id")
-            return Decision.Ready(args)
-        }
-        if (lastAction in setOf("finish", "handoff")) {
-            return Decision.Skipped("BATCH_STOPPED_EARLY", "Previous action ($lastAction) ended this batch; inspect the returned screen.")
-        }
-        val reqScreen = args.text("screen_id")
-        if (reqScreen.isBlank() || latestScreenId.isBlank() || reqScreen == latestScreenId) {
-            return Decision.Ready(args)
-        }
-        // The screen advanced during an earlier step in this same batch.
-        val noNodeTarget = args.text("node_id").isBlank() && args["x"] == null
-        if (noNodeTarget && action in setOf("observe", "wait", "back", "home", "recents", "notifications", "scroll", "finish", "checkpoint")) {
-            return Decision.Ready(JsonObject(args + ("screen_id" to JsonPrimitive(latestScreenId))))
-        }
-        // Safe chaining for tap -> type_text / submit_input on the same editable input in the same app.
-        if (action in setOf("type_text", "submit_input") && lastAction in setOf("tap", "type_text") &&
-            initialPackage.isNotBlank() && latestPackage == initialPackage) {
-            val origId = args.text("node_id")
-            val origNode = initialNodes.singleOrNull { it.text("node_id") == origId }
-            val origViewId = origNode?.text("view_id").orEmpty()
-            val mapped = when {
-                latestNodes.any { it.text("node_id") == origId && it["editable"]?.jsonPrimitive?.booleanOrNull == true } -> origId
-                origViewId.isNotBlank() -> latestNodes.firstOrNull { it.text("view_id") == origViewId && it["editable"]?.jsonPrimitive?.booleanOrNull == true }?.text("node_id")
-                else -> latestNodes.singleOrNull { it["focused"]?.jsonPrimitive?.booleanOrNull == true && it["editable"]?.jsonPrimitive?.booleanOrNull == true }?.text("node_id")
-            }
-            if (!mapped.isNullOrBlank()) {
-                return Decision.Ready(JsonObject(args + ("screen_id" to JsonPrimitive(latestScreenId)) + ("node_id" to JsonPrimitive(mapped))))
-            }
-        }
-        return Decision.Skipped("SCREEN_CHANGED_EARLY", "Screen changed after step $stepCount ($lastAction -> $latestPackage); skipped remaining batched $action so you can target the updated screen.")
+        if (lastAction == null) return Decision.Ready(args)
+        if (action == "observe" || action == "wait") return Decision.Ready(args)
+        val current = latest ?: return changed()
+        val original = initial ?: return changed()
+        val screen = args.text("screen_id")
+        if (action !in setOf("type_text", "submit_input") || !sameWindow(original, current)) return changed()
+        if (screen.isBlank() || screen != original.text("screen_id")) return changed()
+        val target = input ?: return changed()
+        val id = args.text("node_id")
+        if (id.isNotBlank()) {
+            val old = nodes(original).singleOrNull { it.text("node_id") == id } ?: return changed()
+            if (old.text("view_id") != target.text("view_id")) return changed()
+        } else if (action == "submit_input" || "node_id" in args) return changed()
+        return Decision.Ready(JsonObject(args + mapOf(
+            "screen_id" to JsonPrimitive(current.text("screen_id")), "node_id" to JsonPrimitive(target.text("node_id")),
+        )))
     }
 
     fun record(args: JsonObject, result: DeviceToolResult) {
         val action = args.text("action")
-        stepCount++
+        val before = latest
+        val after = result.data.takeIf { result.ok && it.text("screen_id").isNotBlank() && it.text("package_name").isNotBlank() }
         lastAction = action
-        val newScreenId = result.data.text("screen_id")
-        val newPkg = result.data.text("package_name")
-        val newNodes = (result.data["nodes"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-        if (stepCount == 1) {
-            if (initialScreenId.isBlank()) initialScreenId = newScreenId
-            initialPackage = newPkg
-            initialNodes = newNodes
+        latest = after
+        input = null
+        when {
+            result.data.text("code") == "user_declined" ->
+                stopped = Decision.Skipped("user_declined", "User declined the previous action.")
+            !result.ok -> stopped = Decision.Skipped("PRIOR_ACTION_FAILED", "The previous action failed.")
+            action in setOf("finish", "handoff") ->
+                stopped = Decision.Skipped("BATCH_STOPPED_EARLY", "The previous action ended the batch.")
+            action in setOf("tap", "type_text") -> {
+                if (before == null || after == null || !sameWindow(before, after)) { changed(); return }
+                if (args["submit"] != JsonPrimitive(true)) input = followedInput(args, before, after)
+            }
         }
-        if (newScreenId.isNotBlank()) latestScreenId = newScreenId
-        if (newNodes.isNotEmpty()) latestNodes = newNodes
-        if (!result.ok) {
-            stoppedCode = "PRIOR_ACTION_FAILED"
-            stoppedMessage = "Previous phone action ($action) failed; remaining batched action was not executed."
-        } else if (result.data.text("code") == "user_declined") {
-            stoppedCode = "user_declined"
-            stoppedMessage = "User declined the previous action; remaining batched actions were skipped."
-        } else if (stepCount > 1 && latestPackage.isNotBlank() && newPkg.isNotBlank() && newPkg != latestPackage &&
-            action !in setOf("open_app", "open_link", "intent", "home", "back")) {
-            stoppedCode = "SCREEN_CHANGED_EARLY"
-            stoppedMessage = "App changed unexpectedly to $newPkg after $action; remaining batched actions were skipped."
-        }
-        if (newPkg.isNotBlank()) latestPackage = newPkg
     }
 }
 

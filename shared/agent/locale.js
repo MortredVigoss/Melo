@@ -1,14 +1,16 @@
+import { maskQuotations } from './quotedText.js';
+
 export function normalizeLocale(value, fallback = 'en') {
   const base = String(value || '').replace('_', '-').split('-')[0].toLowerCase();
   return ['zh','en','ja','ko','es','ar','ru'].includes(base) ? base : fallback;
 }
 export function detectReplyLanguage(text = '') {
-  const value = String(text).replace(/```[\s\S]*?```|https?:\/\/\S+|@\w+/g, ' ').trim();
+  const original = String(text).replace(/```[\s\S]*?```|https?:\/\/\S+|@\w+/g, ' ').trim();
+  const instruction = maskQuotations(original);
+  const value = /\p{L}/u.test(instruction) ? instruction : original;
   const count = pattern => (value.match(pattern) || []).length;
-  // One borrowed word does not decide the language (2026-11-10): "ありがとう是什么意思" and
-  // "鮨の匠这家店怎么样" are Chinese, "Café Sydney" and "Pokémon" are not Spanish. Kana or Hangul
-  // decide unless the text also uses characters only Chinese writes, and kana must be a real share
-  // of the CJK text; an accented letter counts for Spanish only after English has been ruled out.
+  // Prefer the dominant script of the instruction. A borrowed word or
+  // accented name alone cannot establish the surrounding language.
   const kana = count(/[\u3040-\u30ff]/gu), hangul = count(/[\uac00-\ud7af\u1100-\u11ff]/gu), han = count(/[\u3400-\u9fff]/gu);
   const chineseOnly = /[这这么吗们没还给谁哪啊呢您你她它很什怎這麼嗎們沒還給誰]/u.test(value);
   if (kana && !chineseOnly && kana * 5 >= kana + han) return 'ja';
@@ -16,9 +18,11 @@ export function detectReplyLanguage(text = '') {
   if (han || kana || hangul) return 'zh';
   if (/[\u0600-\u06ff]/u.test(value)) return 'ar';
   if (/[\u0400-\u04ff]/u.test(value)) return 'ru';
-  if (/[¿¡]|\b(?:hola|gracias|quiero|puedes|cómo|tiempo|mañana|ayuda|necesito|dime|cambia|imagen|fondo|dónde|cuánto|por favor)\b/iu.test(value)) return 'es';
-  if (/\b(?:the|please|hello|thanks|what|how|can|could|would|is|are|weather|help|show|explain|tell|about|does|did|when|where|why|who|which|find|give|make|write|and|of|for|with|you|your|this|that)\b/iu.test(value)) return 'en';
-  if (/[ñáéíóú]/iu.test(value)) return 'es';
+  // Determine the language of the surrounding instruction before looking
+  // at accented words or a noun phrase that may be its quoted subject.
+  if (/[¿¡]|\b(?:hola|gracias|quiero|puedes|cómo|ayuda|necesito|dime|cambia|dónde|cuánto|por favor)\b/iu.test(value)) return 'es';
+  if (/\b(?:the|please|hello|thanks|what|how|can|could|would|is|are|help|show|explain|translate|tell|about|does|did|when|where|why|who|which|find|give|make|write|and|of|for|with|you|your|this|that)\b/iu.test(value)) return 'en';
+  if (/[ñáéíóú]/iu.test(value) || /\p{L}\s+(?:el|la|los|las|un|una|unos|unas|del|para)\s+\p{L}/u.test(value)) return 'es';
   if ((value.match(/[A-Za-z]+/g) || []).length >= 2 && /[A-Za-z]/.test(value)) return 'en';
   return null;
 }

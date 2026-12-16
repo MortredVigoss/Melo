@@ -106,6 +106,21 @@ import Foundation
     assert(ReplyDocument.plainText("`__init__` 和 ``**literal**``") == "__init__ 和 **literal**")
     assert(ReplyDocument.plainText("3. 第三步\n  4. 子步骤\n- [x] 完成") == "3. 第三步\n  4. 子步骤\n☑ 完成")
     assert(ReplyDocument.parse("````text\n```\n````").first?.text == "```")
+    // Use the very text the patch disclosure puts on the clipboard.
+    let patchBody = "--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n \n"
+    for newline in ["\n", "\r\n"] {
+        let source = patchBody.replacingOccurrences(of: "\n", with: newline)
+        let fenced = "~~~diff" + newline + source + "~~~"
+        assert(ReplyDocument.parse(fenced).first?.text == source)
+        assert(ReplyDocument.parse("~~~patch" + newline + source + newline + "~~~").first?.text == source + newline)
+        assert(ReplyDocument.parse("~~~diff" + newline + source + "+tail").first?.text == source + "+tail")
+    }
+    assert(ReplyDocument.parse("~~~swift\nlet x = 1\n~~~").first?.text == "let x = 1")
+    let typed = ReplyDocument.parse("```text/plain\nexample\n```\nwarning\n~~~diff\n" + patchBody + "~~~")
+    assert(typed.map(\.text) == ["example","warning",patchBody])
+    let markdownPatch = "--- x.md\n+++ x.md\n@@ -1,4 +1,4 @@\n ```js\n-a\n+b\n   ````\n \n"
+    let split = ReplyDocument.parse("```diff\n" + markdownPatch + " ````\ncheck\n~~~patch\n" + patchBody + "~~~~")
+    assert(split.map(\.text) == [markdownPatch,"check",patchBody])
     let wire = try JSONDecoder().decode(SyncWorkspace.self,from:Data(contentsOf:URL(fileURLWithPath:"mobile-sync/fixtures/workspace.json")))
     var imported = MobilePreferences(), records: [ExecutionRecord] = []
     let receipt = PortableModelReceipt(requestedModel: "fast", reportedModel: "fast", purpose: "intent-judge")

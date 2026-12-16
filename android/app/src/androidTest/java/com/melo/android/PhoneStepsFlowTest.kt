@@ -258,49 +258,49 @@ class PhoneStepsFlowTest {
         service.end()
     }
 
-    private fun call(id: String, name: String, arguments: JsonObject) = MockResponse().setBody(buildJsonObject {
-        put("choices", buildJsonArray { add(buildJsonObject {
-            put("finish_reason", "tool_calls"); put("message", buildJsonObject {
-                put("role", "assistant"); put("content", JsonNull); put("tool_calls", buildJsonArray { add(buildJsonObject {
-                    put("id", id); put("type", "function"); put("function", buildJsonObject { put("name", name); put("arguments", arguments.toString()) })
-                }) })
-            })
-        }) })
-    }.toString())
-    private fun tools(vararg fields: Pair<String, Any>) = buildJsonObject { fields.forEach { (key, value) -> when (value) { is Int -> put(key, value); is Boolean -> put(key, value); else -> put(key, value.toString()) } } }
-
     @Test fun aDeviceTaskIsDrivenThroughThePhoneToolsIncludingAStepHandedToTheUser() = runBlocking {
         for (answer in listOf(true, false)) MockWebServer().use { server ->
             app.startActivity(Intent(app, PhoneStepsFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); delay(1200)
             val offered = mutableSetOf<String>(); val seen = mutableListOf<String>()
+            val shellEnabled = app.getSharedPreferences("melo.shell", android.content.Context.MODE_PRIVATE).getBoolean("enabled", false)
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(answer, "c2")
                     offered += body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
                     val results = body.getValue("messages").jsonArray.map { it.jsonObject }.filter { it.text("role") == "tool" }
-                    val content = results.lastOrNull()?.text("content") ?: return call("c1", "phone_screen", tools())
+                    val content = results.lastOrNull()?.text("content") ?: return PhoneLoopFixture.call("c1", args("observe"))
                     seen += content
                     val screen = ModelScreen.parse(content)
-                    fun number(text: String) = screen.getValue("nodes").jsonArray.map { it.jsonObject }.first { it.text("text") == text }.text("node_id").removePrefix("n").toInt()
+                    fun id(text: String) = screen.getValue("nodes").jsonArray.map { it.jsonObject }.first { it.text("text") == text }.text("node_id")
                     return when (results.size) {
-                        1 -> call("c2", "phone_type", tools("screen" to screen.text("screen_id"), "id" to number("Search rows"), "text" to "咖啡", "submit" to true))
-                        2 -> call("c3", "phone_handoff", tools("reason" to "请输入验证码"))
-                        else -> if (screen["ok"]?.jsonPrimitive?.booleanOrNull == true) call("c4", "phone_finish", tools("outcome" to "achieved", "summary" to "已搜索", "screen" to screen.text("screen_id"), "visible_text" to "Searched 咖啡"))
-                            else call("c4", "phone_finish", tools("outcome" to "needs_user", "summary" to "用户未继续"))
+                        1 -> PhoneLoopFixture.call("c2", args("type_text", "screen_id" to screen.text("screen_id"), "node_id" to id("Search rows"), "text" to "咖啡", "submit" to true))
+                        2 -> PhoneLoopFixture.call("c3", args("handoff", "reason" to "请输入验证码"))
+                        3 -> if (screen["ok"] == JsonPrimitive(true)) PhoneLoopFixture.call("c4", args("finish", "outcome" to "achieved", "summary" to "已搜索", "screen_id" to screen.text("screen_id"), "visible_text" to "Searched 咖啡"))
+                            else PhoneLoopFixture.answer("用户未继续。")
+                        else -> PhoneLoopFixture.answer("已搜索。")
                     }
                 }
             }; server.start()
             val connection = Connection(name = "Phone tools fixture", endpoint = server.url("/v1/chat/completions").toString(), model = "device-fixture")
             app.repository.saveConnection(connection, "device-fixture-key")
             app.repository.change { it.copy(settings = it.settings.copy(activeConnection = connection.id)) }
-            val goal = "搜索咖啡 ${newId().take(8)}"
+            val goal = "在手机上操作当前页面，搜索咖啡，验证码交给我。${newId().take(8)}"
             withContext(Dispatchers.Main) { assertTrue(app.deviceAgent.start(goal, 0, false, forceProbe = true)) }
             val pending = withTimeout(20_000) { app.deviceAgent.runtime.first { it.approval != null }.approval!! }
             assertEquals("handoff", pending.kind); assertEquals("请输入验证码", pending.action)
             withContext(Dispatchers.Main) { app.deviceAgent.confirmApproval(pending.id, answer) }
             val run = withTimeout(20_000) { var found: DeviceRun? = null; while (found == null) { found = app.repository.data.value.deviceRuns.firstOrNull { it.goal == goal && it.status != "running" }; delay(100) }; found }
             assertEquals("answer=$answer; error=${run.error}; steps=${run.steps}", if (answer) "achieved" else "needs_user", run.status)
-            assertEquals(PhoneTools.names, offered)
+            // The unified loop also offers non-device tools. Check the entire
+            // public phone catalog, with shell exposure bound to its own grant.
+            val phoneNames = offered.filter { it.startsWith("phone_") || it == "android_shell" }.toSet()
+            assertEquals(if (shellEnabled) PhoneTools.names else PhoneTools.names - "android_shell", phoneNames)
+            assertFalse("phone_action" in offered)
+            assertFalse("phone_use" in offered)
+            assertTrue("todo_list" in offered)
+            assertTrue(seen.any { it.contains("Searched 咖啡") })
+            if (answer) assertEquals("finish", run.steps.last().action)
             // The model worked from the outline: receipt first, elements below, no node list.
             assertTrue(seen.first().lines().first().startsWith("{")); assertTrue(seen.first().contains("\nScreen:\n")); assertFalse(seen.first().contains("node_id"))
             assertEquals(listOf("observe", "type_text", "handoff"), run.steps.map { it.action }.take(3))

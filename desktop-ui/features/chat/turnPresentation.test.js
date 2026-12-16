@@ -159,15 +159,75 @@ test('Ultra thinking has a single rigid upward blade aligned in front of the fac
   assert.equal(metadata.pages ?? 1, 1);
   const { data, info: { width, height, channels } } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   // Above the head the only opaque silhouette must be the narrow, upright blade.
-  // Measure both edges at four heights so a horizontal pose or a bend fails.
+  // The portrait is now vertical, with the crown at 29% of the frame. Sample every row above it.
   const centers = [];
-  for (const fraction of [0.14, 0.20, 0.28, 0.34]) {
-    const row = Math.round(height * fraction);
+  for (let row = Math.round(height * 0.10); row < height * 0.275; row++) {
     const solid = Array.from({ length: width }, (_, x) => x)
       .filter(x => data[(row * width + x) * channels + 3] > 120);
     assert.ok(solid.length >= 3 && solid.at(-1) - solid[0] < width * 0.055);
     centers.push((solid[0] + solid.at(-1)) / (2 * width));
   }
-  assert.ok(centers.every(x => x > 0.55 && x < 0.61));
-  assert.ok(Math.max(...centers) - Math.min(...centers) < 0.015);
+  assert.ok(centers.every(x => Math.abs(x - 0.5) < 0.004));
+  assert.ok(Math.max(...centers) - Math.min(...centers) < 0.004);
+});
+
+test('SSE done lets a normal response finish instead of aborting it before EOF', async () => {
+  let cancelled = 0, close;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('event: done\ndata: {"messageSaved":true}\n\n'));
+      close = setImmediate(() => controller.close());
+    },
+    cancel() { cancelled++; clearImmediate(close); },
+  });
+  assert.equal((await stream(body)).messageSaved, true);
+  assert.equal(cancelled, 0);
+  assert.equal(body.locked, false);
+});
+
+test('SSE done remains final when the transport hangs or fails after the receipt', { timeout: 3000 }, async () => {
+  for (const hangs of [true, false]) {
+    let cancelled = 0;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: done\ndata: {"messageSaved":true}\n\n'));
+        if (!hangs) setImmediate(() => controller.error(new Error('late failure')));
+      },
+      cancel() { cancelled++; },
+    });
+    assert.equal((await stream(body)).messageSaved, true);
+    assert.equal(cancelled, hangs ? 1 : 0);
+    assert.equal(body.locked, false);
+  }
+});
+
+test('saved messages require affirmative delivery evidence before notifying or following up',()=>{
+  for(const status of [undefined,'blocked','partial','needs_user','completed']){
+    const turn=createTurnPresentation('saved');
+    receiveTurnPresentation(turn,'done',{messageSaved:true,assistantMessage:{metadata:{completion:{outcome:status}}}});
+    assert.equal(turn.phase,status==='completed'?'complete':'error');
+  }
+});
+
+test('foreign terminal, approval and image events cannot settle or alter a live request', async t => {
+  const events = [];
+  const frames = [
+    ['started',{turnRequestId:'mine',chatId:'chat',runId:'run'}],
+    ['delta',{turnRequestId:'other',delta:'wrong answer'}],
+    ['image_task_resolved',{chatId:'other',action:'generate'}],
+    ['tool_permission',{turnRequestId:'other',requestId:'foreign'}],
+    ['tool_permission',{turnRequestId:'mine',requestId:'permission-id'}],
+    ['aborted',{turnRequestId:'other'}],
+    ['error',{requestId:'other'}],
+    ['done',{turnRequestId:'mine',requestId:'other'}],
+    ['done',{turnRequestId:'mine',assistantMessage:{metadata:{turnRequestId:'other'}}}],
+    ['done',{turnRequestId:'mine',assistantMessage:{metadata:{runId:'wrong'}}}],
+    ['done',{turnRequestId:'mine',assistantMessage:{metadata:{chatId:'another'}}}],
+    ['done',{turnRequestId:'mine',outcome:'completed'}],
+  ];
+  t.mock.method(globalThis, 'fetch', async () => new Response(frames.map(([event,data]) =>
+    'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n').join('')));
+  const result = await streamApi('/test', { body:{requestId:'mine',chatId:'chat'}, onEvent:m=>events.push(m.event) });
+  assert.equal(result.outcome,'completed');
+  assert.deepEqual(events,['started','tool_permission','done']);
 });

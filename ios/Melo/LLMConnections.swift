@@ -113,11 +113,11 @@ private struct ConnectionMethodPicker: UIViewRepresentable {
         control.accessibilityLabel = InterfaceCopy.localized("连接方式", language: locale.identifier)
         control.isEnabled = enabled
         control.selectedSegmentIndex = selection == "chatgpt" ? 0 : 1
-        control.backgroundColor = UIColor(MeloTheme.inset)
-        control.selectedSegmentTintColor = UIColor(MeloTheme.smokeSelection)
+        control.backgroundColor = UIColor(MeloTheme.readingPanel)
+        control.selectedSegmentTintColor = UIColor(MeloTheme.readingGold.opacity(0.18))
         let preferred = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: control.traitCollection)
         control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.muted), .font: preferred], for: .normal)
-        control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.text), .font: preferred], for: .selected)
+        control.setTitleTextAttributes([.foregroundColor: UIColor(MeloTheme.readingGold), .font: preferred], for: .selected)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISegmentedControl, context: Context) -> CGSize? {
@@ -176,8 +176,6 @@ struct LLMConnectionsView: View {
                     ConnectionMethodPicker(selection: $connectionMethod)
                 }
             }.disabled(editing)
-            Text("先选连接方式，再配置账号和模型。保存连接后，可将它设为默认。")
-                .font(.caption).foregroundStyle(.secondary)
             if connectionMethod == "chatgpt" {
                 CodexLoginCard()
                 if account.signedIn { ModelSettingsSection() }
@@ -227,6 +225,13 @@ struct LLMConnectionsView: View {
                 } else { Button("编辑连接") { editing = true; saved = false; saveError = nil }.accessibilityIdentifier("connection.edit") }
             }
             if let draftError { Text(draftError).font(.caption).foregroundStyle(.red) }
+            if !editing, let connection = storedOriginal {
+                LabeledContent("模型 ID", value: connection.model)
+                if !connection.key.isEmpty {
+                    Label("API Key 已保存", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(meloGold)
+                }
+                DisclosureGroup("服务地址") { Text(connection.baseURL).font(.callout).textSelection(.enabled) }
+            } else {
             Group {
             Text("连接名称").font(.caption).foregroundStyle(.secondary)
             TextField("连接名称", text: $draft.name).meloInput()
@@ -255,12 +260,13 @@ struct LLMConnectionsView: View {
             }
             if editing && profiles.first(where: { $0.id == selected })?.key.isEmpty == false { Toggle("清除此连接的已保存密钥", isOn: $clearKey).font(.caption) }
             }.disabled(!editing)
-            UsageBudgetEditor(json: Binding(get: { draft.usageBudgetJSON ?? "{}" }, set: { draft.usageBudgetJSON = $0 }), model:draft.model, connectionID:draft.id, editing:editing)
+            }
             HStack(spacing: 16) {
                 Button(authMode == "api" && activeID == selected ? "当前默认连接" : "设为默认连接") { runSave(activate: true) }.disabled(editing || profiles.first { $0.id == selected } == nil)
                 Button("测试已保存连接") { Task { await test() } }.disabled(editing || profiles.first { $0.id == selected } == nil)
             }.font(.subheadline).frame(minHeight: 44)
-            Button("读取模型列表") { Task { await loadModels() } }.font(.caption).disabled(!editing)
+            if editing { Button("读取模型列表") { Task { await loadModels() } }.font(.subheadline).frame(minHeight: 44) }
+            UsageBudgetEditor(json: Binding(get: { draft.usageBudgetJSON ?? "{}" }, set: { draft.usageBudgetJSON = $0 }), model:draft.model, connectionID:draft.id, editing:editing)
             if draft.platform == "openrouter" {
                 Button("登录 OpenRouter") { Task {
                     do {

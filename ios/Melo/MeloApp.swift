@@ -13,12 +13,14 @@ import SwiftUI
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-melo-preview-device-approval") { return DeviceDataVerification.approvalStore() }
         if ProcessInfo.processInfo.arguments.contains("-melo-preview-team") { return TeamVerification.previewStore() }
+        if ProcessInfo.processInfo.arguments.contains("-melo-preview-compact") { return TopicPreview.compact() }
         if ProcessInfo.processInfo.arguments.contains("-melo-preview-topics") { return TopicPreview.store() }
         #endif
         return ChatStore()
     }()
     @Environment(\.scenePhase) private var scenePhase
     @State private var opening = true
+    @State private var workspaceAppeared = false
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @AppStorage("melo.reduceMotion") private var workspaceReducedMotion = false
 
@@ -32,16 +34,20 @@ import SwiftUI
     var body: some Scene {
         WindowGroup {
             ContentView()
+                // ChatStore has already restored its local records when the workspace mounts.
+                .onAppear { workspaceAppeared = true }
                 .accessibilityHidden(showsOpening)
                 .overlay {
                     if showsOpening {
                         ZStack {
                             MeloTheme.openingBackground
-                            WorkspaceOpening(language: InterfaceLanguage.resolve(interfaceLanguage).rawValue, finish: closeOpening)
+                            WorkspaceOpening(language: InterfaceLanguage.resolve(interfaceLanguage).rawValue,
+                                             workspaceReady: workspaceAppeared, finish: closeOpening)
                         }.ignoresSafeArea().transition(.opacity)
-                         .task {
-                            // A late explicit unmute can finish the two short cues after the visual reveal.
-                            do { try await Task.sleep(for: .seconds(16)) } catch { return }
+                         .task(id: workspaceAppeared) {
+                            // Recover from an unresponsive opening page only once there is a workspace to show.
+                            guard workspaceAppeared else { return }
+                            do { try await Task.sleep(for: .seconds(22)) } catch { return }
                             closeOpening(false)
                          }
                     }

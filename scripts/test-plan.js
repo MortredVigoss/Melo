@@ -19,16 +19,20 @@ export const isDocOnly = path => /^docs\/.*\.md$/.test(path) || /^docs\/(?:hando
 // 'quick' (one change at a time, see impactedPlan). Doc-only and test-only
 // plans are the same in both tiers.
 export function planTests(changed, files, impact = null, options = {}) {
-  const tier = options.tier === 'quick' ? 'quick' : 'integration';
+  const all = options.all === true;
+  const tier = !all && options.tier === 'quick' ? 'quick' : 'integration';
   const paths = [...new Set(changed)].sort();
   const code = paths.filter(path => !isDocOnly(path));
   const testsOnly = code.length > 0 && code.every(path => path.endsWith('.test.js'));
   const deletedTest = testsOnly && code.some(path => !files.includes(path));
   const androidPath = path => ANDROID_PATH.test(path);
-  const android = code.some(path => androidPath(path) || /^(shared\/(agent|protocol)\/|ios\/Melo\/Scene\/|src\/shared\/(replyDocument|sessionEvents)\.js$)/.test(path));
-  const androidOnly = code.length > 0 && code.every(androidPath);
+  const android = all || code.some(path => androidPath(path) || /^(shared\/(agent|protocol)\/|ios\/Melo\/Scene\/|src\/shared\/(replyDocument|sessionEvents)\.js$)/.test(path));
+  const androidOnly = !all && code.length > 0 && code.every(androidPath);
   let plan;
-  if (androidOnly) {
+  if (all) {
+    // Force the integration policy without presenting package.json as a user edit.
+    plan = impactedPlan([...code, 'package.json'], files, impact, {tier});
+  } else if (androidOnly) {
     plan = {files:files.filter(path => /^scripts\/android.*\.test\.js$/.test(path)), fullUnit:false, reason:'Android 本机 Gate 与构建脚本回归', reasons:[], browsers:false, ios:false, swift:false, renderer:false, swiftSuites:[], preflightTests:[]};
   } else if (!code.length) {
     plan = {files:[], fullUnit:false, reason:'仅文档变化，无运行时代码改动；只检查改动文档的相对链接', reasons:[], browsers:false, ios:false, swift:false, renderer:false, swiftSuites:[], preflightTests:[]};

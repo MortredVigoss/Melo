@@ -22,6 +22,42 @@ internal object DeviceIntents {
         "app_notifications" to Settings.ACTION_APP_NOTIFICATION_SETTINGS,
     )
     private const val MAPS = "com.google.android.apps.maps"
+    private const val CHROME = "com.android.chrome"
+
+    /** Validate the public URL syntax without resolving hostnames on the UI thread. */
+    fun isSafeBrowserUrl(raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty() || text.length > 2048 || text.any { it.isWhitespace() || it.isISOControl() }) return false
+        val uri = runCatching { java.net.URI(text) }.getOrNull() ?: return false
+        if (uri.scheme?.lowercase() !in setOf("https", "http") || uri.rawUserInfo != null ||
+            (uri.port != -1 && uri.port !in 1..65535)) return false
+        val host = uri.host?.lowercase()?.removeSuffix(".") ?: return false
+        val literal = when {
+            host.startsWith("[") && host.endsWith("]") -> {
+                val ip = host.removeSurrounding("[", "]")
+                if (':' !in ip || '%' in ip) return false
+                runCatching { java.net.InetAddress.getByName(ip) }.getOrNull() ?: return false
+            }
+            host.all { it.isDigit() || it == '.' } -> {
+                val parts = host.split('.')
+                if (parts.size != 4 || parts.any { token -> token.toIntOrNull()?.let { n -> n in 0..255 && n.toString() == token } != true }) return false
+                java.net.InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray())
+            }
+            else -> {
+                if (host.length > 253 || '.' !in host || host.endsWith('.') ||
+                    host.substringAfterLast('.').matches(Regex("0x[0-9a-f]*|[0-9]+"))) return false
+                return listOf(".localhost", ".local", ".internal", ".home.arpa", ".localdomain").none(host::endsWith)
+            }
+        }
+        if (literal.isAnyLocalAddress || literal.isLoopbackAddress || literal.isSiteLocalAddress ||
+            literal.isLinkLocalAddress || literal.isMulticastAddress) return false
+        val bytes = literal.address
+        val first = bytes[0].toInt() and 255
+        val second = bytes[1].toInt() and 255
+        return if (bytes.size == 4) first in 1..223 && !(first == 100 && second in 64..127) &&
+            !(first == 198 && second in 18..19)
+        else first in 0x20..0x3f
+    }
 
     fun build(arguments: JsonObject): List<Intent> {
         fun int(name: String) = arguments.getValue(name).jsonPrimitive.int
@@ -71,6 +107,14 @@ internal object DeviceIntents {
                 if (page == "app_details") intent.data = Uri.fromParts("package", app, null)
                 if (page == "app_notifications") intent.putExtra(Settings.EXTRA_APP_PACKAGE, app)
                 listOf(intent)
+            }
+            "browser" -> {
+                val url = arguments.text("url").trim()
+                if (!isSafeBrowserUrl(url)) return emptyList()
+                val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                val pkg = arguments.text("package_name")
+                if (pkg.isNotBlank()) listOf(Intent(view).setPackage(pkg))
+                else listOf(Intent(view).setPackage(CHROME), view)
             }
             else -> emptyList()
         }

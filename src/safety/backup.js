@@ -446,6 +446,7 @@ export async function restoreFromBackup(operationId, opts = {}) {
     // (2026-05-03): the no-UI path uses a module-private _commitRestore
     // helper instead of reaching into gate internals.
     let resolvedTarget;
+    let assertActive = () => opts.signal?.throwIfAborted();
     if (opts.sseEmitter && opts.chatId && !target.wasMissing) {
       const gate = await import('./fileSafetyGate.js');
       const ui = await gate.requestWrite({
@@ -463,6 +464,7 @@ export async function restoreFromBackup(operationId, opts = {}) {
         expectedKinds: [gate.OP_KIND.WRITE_NEW, gate.OP_KIND.WRITE_OVERWRITE],
       });
       resolvedTarget = committed.resolvedTarget;
+      assertActive = committed.assertActive;
     } else {
       resolvedTarget = await _commitRestore(target.originalPath, realOriginal);
     }
@@ -486,6 +488,7 @@ export async function restoreFromBackup(operationId, opts = {}) {
       // a parent rmdir+mkdir could redirect the unlink to the wrong
       // dir's same-named leaf.
       try {
+        assertActive();
         await unlinkatChecked(resolvedParent, resolvedLeaf, identity);
       } catch (err) {
         if (err && err.code === 'ENOENT') {
@@ -496,11 +499,13 @@ export async function restoreFromBackup(operationId, opts = {}) {
       }
     } else {
       const beforePath = join(target.opDir, 'before', basename(target.originalPath));
+      const buf = await readFile(beforePath);
       // atomicOpenLeaf with O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW (added
       // automatically). Parent dirfd is opened atomically inside; cross-
       // check parent {dev, ino} against precheck.
       let openLeaf;
       try {
+        assertActive();
         openLeaf = await atomicOpenLeaf(
           resolvedParent,
           resolvedLeaf,
@@ -527,12 +532,14 @@ export async function restoreFromBackup(operationId, opts = {}) {
             `between approval and restore — kernel-level race detected.`,
           );
         }
-        const buf = await readFile(beforePath);
         if ('expectedCurrentHash' in opts) {
           const current = readFileSync(openLeaf.leafFd);
           const hash = createHash('sha256').update(current).digest('hex');
           if (hash !== opts.expectedCurrentHash && !(opts.expectedCurrentHash === null && current.length === 0)) throw new Error('文件在恢复前发生变化，请重新预览。');
         }
+        // A missing target was already created by openat. Finish that
+        // creation, but recheck an existing target before its first change.
+        if (identity.existed) assertActive();
         ftruncateSync(openLeaf.leafFd, 0);
         writeSync(openLeaf.leafFd, buf, 0, buf.length, 0);
       } finally {

@@ -4,6 +4,7 @@ import {
   filterActiveFacts,
   formatSessionMemoryBlock,
   mergeMemoryFacts,
+  maybeExtractSessionMemory,
 } from './sessionMemory.js';
 
 test('mergeMemoryFacts stamps validFrom and leaves validTo null for active facts', () => {
@@ -147,4 +148,29 @@ test('corrections replace any explicit subject for the same speaker, while unkno
   assert.equal(facts[3].subjectKey, 'product.warranty');
   const unknown = mergeMemoryFacts([{fact: 'Build target ES2020', category: 'correction'}], [{fact: 'Actually ES2023', category: 'correction'}]);
   assert.equal(filterActiveFacts(unknown).length, 2, 'word overlap must not invent a correction subject');
+});
+
+test('extractor asks for sourced facts and only accepts user IDs present in the model input',async()=>{
+  const chat={messages:Array.from({length:8},(_,i)=>[
+    {role:'user',id:'u-'+i,content:'Question '+i},
+    {role:'assistant',id:'a-'+i,content:'Reply '+i},
+  ]).flat()};
+  chat.messages.at(-2).content='Archive format is lossless audio.';
+  let request;
+  await maybeExtractSessionMemory(chat, {config:{}, replyFn:async input=>{
+    request=input;
+    return JSON.stringify([
+      {fact:'Keep lossless audio',category:'decision',sourceMessageId:'u-7'},
+      {fact:'Assistant can supply facts',category:'decision',sourceMessageId:'a-7'},
+      {fact:'Missing context',category:'decision',sourceMessageId:'u-0'},
+      {fact:'Unknown author',category:'decision'},
+    ]);
+  }});
+  assert.equal(request.nativeWebSearchEnabled,false);
+  assert.match(request.messages[0].content,/u-7.*lossless audio/);
+  assert.doesNotMatch(request.messages[0].content,/u-0/);
+  assert.doesNotMatch(request.systemPrompt,/TypeScript|JavaScript|bun instead of npm/);
+  assert.match(request.systemPrompt,/sourceMessageId/);
+  assert.ok(chat.sessionMemory.some(row=>row.fact==='Keep lossless audio' && row.sourceMessageId==='u-7'));
+  assert.ok(!chat.sessionMemory.some(row=>['Assistant can supply facts','Missing context','Unknown author'].includes(row.fact)));
 });

@@ -88,17 +88,22 @@ export function shouldBypassCachedExtraction(attachment = {}, cached = {}) {
  * Always resolves to either the work's result or null (never rejects,
  * never hangs past `ms`).
  */
-function withTimeoutAndAbort(workFn, ms) {
+function withTimeoutAndAbort(workFn, ms, revoked) {
   const ac = new AbortController();
   return new Promise(resolve => {
     let settled = false;
     const finish = (val) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      revoked?.removeEventListener('abort', stop);
       ac.abort();
       resolve(val);
     };
-    const timer = setTimeout(() => finish(null), Math.max(0, ms));
+    const stop = () => finish(null);
+    const timer = setTimeout(stop, Math.max(0, ms));
+    if (revoked?.aborted) { stop(); return; }
+    revoked?.addEventListener('abort', stop, { once:true });
     Promise.resolve()
       .then(() => workFn(ac.signal))
       .then(
@@ -336,9 +341,13 @@ export async function enrichMessageWithMediaContext(message, context = {}) {
   const deadline = Date.now() + totalBudgetForAttachments(attachments);
   const extractionTasks = attachments.map(async attachment => {
     // Explicit closed-context/no-network requests must not prefetch links before routing.
-    if (context.allowRemoteExtraction === false && /^https?:\/\//iu.test(attachment.url || '')) return null;
+    const remote = /^https?:\/\//iu.test(attachment.url || '');
+    const revoked = remote ? context.remoteMediaSignal : undefined;
+    const denied = () => remote && (context.allowRemoteExtraction === false || revoked?.aborted);
+    if (denied()) return null;
     const cacheKey = `${attachment.kind}:${attachment.url}`;
     const cached = await getCachedExtraction(cacheKey);
+    if (denied()) return null;
     if (cached && !shouldBypassCachedExtraction(attachment, cached)) {
       const evidence = describeMediaEvidence(attachment, cached, { ...context, cached: true });
       void record(evidence.id, evidence);
@@ -364,9 +373,10 @@ export async function enrichMessageWithMediaContext(message, context = {}) {
 
     try {
       const result = await withTimeoutAndAbort(
-        signal => routeExtraction(attachment, context, signal).catch(() => null),
-        remaining,
+        signal => denied() ? null : routeExtraction(attachment, context, signal).catch(() => null),
+        remaining, revoked,
       );
+      if (denied()) return null;
       const evidence = describeMediaEvidence(attachment, result, context);
       void record(evidence.id, evidence);
       if (!result) {

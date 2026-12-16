@@ -31,6 +31,7 @@ import { startSocialHost } from './socialHost.js';
 import { socialSource } from './socialResult.js';
 import { readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { join, resolve } from 'node:path';
 import { McpStdioClient, mcpResultToToolResult } from './client.js';
 import { registerMcpTool, unregisterMcpServer, getMcpTool, getAllMcpTools, mcpFunctionName } from '../tools/mcpRegistry.js';
@@ -91,6 +92,8 @@ export function mcpServerWorkspaceDir(serverName) {
 
 // Active clients: serverName → McpStdioClient
 const _clients = new Map();
+// A single owner spans connection and active use. A configuration snapshot
+// distinguishes reconnects from unrelated settings updates, even mid-handshake.
 const _pending = new Map();
 const _states = new Map();
 export function platformLogin(id, action) {
@@ -112,9 +115,10 @@ export function mcpConnectionStates() { return Object.fromEntries([..._states].m
  *
  * @param {string} serverName
  * @param {{ command: string, args?: string[], env?: Object, disabled?: boolean }} serverConfig
+ * @param {{ reuse?: boolean }} [options] Reconciliation may reuse an existing connection.
  * @returns {Promise<{ connected: boolean, toolCount: number, error?: string }>}
  */
-export async function connectMcpServer(serverName, serverConfig) {
+export async function connectMcpServer(serverName, serverConfig, {reuse=false} = {}) {
   // Refuse server ids that don't match `[A-Za-z0-9_-]+`.  Codex
   // 2026-04-28 audit: a server named `safe:evil` produced
   // `mcp:safe:evil:<tool>` tool ids that the agent-whitelist parser
@@ -142,11 +146,6 @@ export async function connectMcpServer(serverName, serverConfig) {
     return { connected: false, toolCount: 0, error: 'disabled' };
   }
 
-  // Disconnect existing client if re-connecting
-  if (_pending.has(serverName)) {
-    disconnectMcpServer(serverName);
-  }
-
   // Pin the server's *default* working directory under the per-server
   // subtree so artefacts it writes without an explicit path land in
   // a predictable spot (see mcpServerWorkspaceDir for details — this
@@ -158,6 +157,14 @@ export async function connectMcpServer(serverName, serverConfig) {
   if (cwd === undefined) {
     cwd = mcpServerWorkspaceDir(serverName);
   }
+  const previous = _pending.get(serverName);
+  if (reuse && previous && previous.cwd === cwd && isDeepStrictEqual(previous.config, serverConfig)) {
+    if (!_clients.has(serverName)) return previous.ready;
+    const toolCount = getAllMcpTools().filter(tool => tool.id.startsWith(`mcp:${serverName}:`)).length;
+    return {connected:true,toolCount};
+  }
+  if (previous) disconnectMcpServer(serverName);
+
   if (cwd) {
     try { mkdirSync(cwd, { recursive: true }); } catch (err) {
       // mkdir failure isn't fatal; the spawn will surface a more specific
@@ -169,13 +176,18 @@ export async function connectMcpServer(serverName, serverConfig) {
   const builtinMedia = serverName===PUBLIC_MEDIA_SERVER;
   if(builtinMedia && (serverConfig.builtinPublicMedia!==true || Object.keys(serverConfig).some(k=>k!=='builtinPublicMedia')))
     return {connected:false,toolCount:0,error:'Reserved public media service ID.'};
-  const managed = socialSpec(serverName);
-  const owner = new AbortController();
-  _pending.get(serverName)?.abort();
-  _pending.set(serverName,owner);
+  const entry = {controller:new AbortController(), config:structuredClone(serverConfig), cwd};
+  _pending.set(serverName,entry);
   _states.set(serverName,'connecting');
+  entry.ready = openMcpSession(serverName,entry,builtinMedia);
+  return entry.ready;
+}
+
+async function openMcpSession(serverName,entry,builtinMedia) {
+  const {controller:owner, config:serverConfig, cwd} = entry;
+  const managed = socialSpec(serverName);
   let client, host, revision=0;
-  const current = () => _pending.get(serverName) === owner && !owner.signal.aborted;
+  const current = () => _pending.get(serverName) === entry && !owner.signal.aborted;
   const lost = () => { if (current()) { disconnectMcpServer(serverName); _states.set(serverName,'disconnected'); } };
   const refresh = async () => {
     const rev = ++revision;
@@ -189,7 +201,7 @@ export async function connectMcpServer(serverName, serverConfig) {
         const tool=buildMcpTool(serverName,item,client,!!managed,builtinMedia);
         const run=tool.run;
         tool.run=(args,ctx)=> current() && getMcpTool(tool.id)?.run === tool.run
-          ? run(args,ctx) : {ok:false,error:'MCP_TOOL_UNAVAILABLE',output:'This tool is no longer available.'};
+          ? run(args,ctx) : {ok:false,error:'MCP_TOOL_UNAVAILABLE',output:'This tool is no longer available.',meta:{executionStarted:false}};
         registerMcpTool(tool); count++;
       } catch(error) { console.warn(`[mcp] ${serverName}: tool not registered: ${error.message}`); }
     }
@@ -212,6 +224,7 @@ export async function connectMcpServer(serverName, serverConfig) {
     client.workspace=cwd;
     owner.signal.addEventListener('abort',()=>{ void client.disconnect().catch(()=>{}); },{once:true});
     await client.connect();
+    owner.signal.throwIfAborted();
     const registered=await refresh();
     owner.signal.throwIfAborted();
     _clients.set(serverName,client);
@@ -235,7 +248,7 @@ export function disconnectMcpServer(serverName) {
   _pending.delete(serverName);
   _clients.delete(serverName);
   _states.set(serverName,'disconnected');
-  owner?.abort();
+  owner?.controller.abort();
 
   // Unregister all tools belonging to this server (mcpRegistry only —
   // they were never in the global registry).
@@ -346,13 +359,11 @@ export async function bootstrapMcpServers(mcpServers = {}, flags = {}) {
     results[name] = { connected: false, toolCount: 0, error: reason };
   }
 
-  // Phase 2 — connect / reconnect every effective entry.  connectMcpServer
-  // is idempotent: if the same client is already running and the config
-  // hasn't materially changed, it disconnects and reconnects (cheap; the
-  // listTools roundtrip is the dominant cost, not spawn).
+  // Keep handles captured by active turns usable across unrelated changes.
+  // Explicit, individual connect requests still start a fresh session.
   await Promise.all(
     Object.entries(effective).map(async ([name, cfg]) => {
-      results[name] = await connectMcpServer(name, cfg);
+      results[name] = await connectMcpServer(name, cfg, {reuse:true});
     }),
   );
   return results;

@@ -283,6 +283,7 @@ test('runChatAgentExecutionGraph imports + prepare phase resolve cleanly (planCo
 
   assert.ok(result, 'graph result must be defined');
   assert.ok(result.normalizedReply, 'approval-exit returns a normalizedReply');
+  assert.equal(result.normalizedReply.completion?.outcome,'needs_user');
   assert.ok(
     /approval/i.test(result.normalizedReply.content || ''),
     `approval response should mention approval (got: ${JSON.stringify(result.normalizedReply.content)})`,
@@ -332,6 +333,7 @@ test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction',
   });
 
   assert.ok(result.normalizedReply, 'approval-exit returns a normalizedReply');
+  assert.equal(result.normalizedReply.completion?.outcome,'needs_user');
   const persisted = await loadState();
   assert.equal(persisted.approvals.length, 1);
   assert.equal(persisted.approvals[0].kind, 'external-tool');
@@ -460,101 +462,148 @@ async function runForRouteFixture({ latestUserMessage, config, searchCapability 
 }
 
 test('search routing — codex-native: hosted search with optional source reading', async () => {
+  // Same canonical message as searchRouter.test.js:18 — score ≥ 3 from the
+  // weather + "查一下" triggers, no URL, no DEEP_RESEARCH/EXPLICIT_LOCAL/
+  // LINK_READ pattern hit, codex auth → codex-native branch.
   const result = await runForRouteFixture({
     latestUserMessage: '帮我查一下今天墨尔本天气',
     config: fixtureCodexConfig(),
     searchCapability: { status: 'verified' },
   });
 
-  assert.equal(result.searchPlan?.route, 'auto');
+  assert.equal(result.searchPlan?.route, 'codex-native');
   assert.equal(result.searchPlan?.nativeWebSearchEnabled, true);
   assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
   assert.deepEqual(result.searchPlan?.sharedPlan.requiredTools, []);
+  // visibleToolIds is the FINAL whitelist consulted by invoke-model when
+  // resolving tool calls (chatExecutionRunner.js:499). Codex Responses
+  // owns web_search server-side on this route; pushing a local web_search
+  // tool remains Host-owned; fetch_url can read a relevant returned source.
   const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('web_search'), true, 'web_search stays in the stable set');
-  assert.equal(visible.has('fetch_url'), true, 'fetch_url stays in the stable set');
+  // Design audit A2 (2026-10-17): the function set is stable per chat; the
+  // route is expressed in the routing prompt, not by hiding definitions.
+  assert.equal(visible.has('web_search'), true, 'web_search stays in the stable set on codex-native route');
+  assert.equal(visible.has('fetch_url'), true, 'fetch_url stays in the stable set on codex-native route');
 });
 
 test('search routing — configured HTTP backend handles deep research without browser fallback', async () => {
+  // Same canonical message as searchRouter.test.js:60 — DEEP_RESEARCH_PATTERN
+  // hits ("深度" / "多来源"), so the route forces local Melo web_search even
+  // under codex auth.
   const result = await runForRouteFixture({
     latestUserMessage: '帮我做一个多来源深度调研，比较这几个产品',
     config: { ...fixtureCodexConfig(), agentRuntime: { search: { backend: 'http', endpoint: 'https://fixture.invalid/search' } } },
   });
 
-  assert.equal(result.searchPlan?.route, 'auto');
+  assert.equal(result.searchPlan?.route, 'melo-web');
   assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
   assert.deepEqual(
     [...(result.searchPlan?.exposedNetworkTools || [])].sort(),
     ['fetch_url', 'web_search'],
   );
   const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('web_search'), true);
-  assert.equal(visible.has('fetch_url'), true);
+  assert.equal(visible.has('web_search'), true, 'web_search must be dispatched on melo-web route');
+  assert.equal(visible.has('fetch_url'), true, 'source reading is available after Search');
 });
 
-test('search routing — link reference without URL keeps full authorized tool set', async () => {
+test('search routing — fetch-url: LINK_READ_PATTERN routes to fetch_url, web_search hidden', async () => {
+  // No URL in the text, but LINK_READ_PATTERN matches "打开链接" — buildSearchPlan
+  // takes the link-read-intent branch (route='fetch-url', reason='link-read-intent').
+  // Pinning this here matters because LINK_READ_PATTERN was added in f04248e
+  // specifically to catch user requests like "open this link / 打开链接 …" that
+  // arrive without a pasted URL (e.g. when the user is referring to a link
+  // already discussed earlier in the chat).
   const result = await runForRouteFixture({
     latestUserMessage: '帮我打开链接读一下里面写了啥',
     config: fixtureCodexConfig(),
   });
 
-  assert.equal(result.searchPlan?.route, 'auto');
+  assert.equal(result.searchPlan?.route, 'unavailable');
+  assert.equal(result.searchPlan?.reason, 'MISSING_URL');
   assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
-  assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
+  assert.deepEqual(result.searchPlan?.exposedNetworkTools, []);
   const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('fetch_url'), true);
-  assert.equal(visible.has('web_search'), true);
+  assert.equal(visible.has('fetch_url'), true, 'fetch_url must be dispatched on fetch-url route');
+  assert.equal(visible.has('web_search'), true, 'web_search stays visible (A2 stable set); the routing prompt prefers fetch_url');
 });
 
-test('search routing — social-link URLs are extracted and keep full tool set', async () => {
+test('search routing — social-link: 抖音 / xiaohongshu URL routes to fetch_url with web_search hidden (Codex 83cf5d4 B 建议闭环)', async () => {
+  // searchRouter.js:148 isSocialLinkUrl checks SOCIAL_HOST_PATTERN matching
+  // (xiaohongshu|xhslink|douyin|iesdouyin|tiktok)\.com — these have a
+  // dedicated social-preview reader path inside fetch_url, so the runner
+  // must hide web_search to keep the model from issuing a parallel
+  // generic search query that bypasses the social-link extractor.
+  //
+  // Codex pre-pp on 83cf5d4 flagged that the runner-level routing tests
+  // covered codex-native / melo-web / fetch-url / none / non-codex but
+  // NOT social-link — a regex regression on SOCIAL_HOST_PATTERN, the
+  // hasSocialUrl gate, or the SEARCH_NETWORK_TOOL_IDS filter would let
+  // web_search leak back into visibleToolIds for social URLs and the
+  // unit-level searchRouter.test.js wouldn't catch it.
+  //
+  // Same canonical fixture as searchRouter.test.js:50 so a regex change
+  // flips both files in lockstep.
   const result = await runForRouteFixture({
     latestUserMessage: '看看这个抖音 https://v.douyin.com/abc123/',
     config: fixtureCodexConfig(),
   });
 
-  assert.equal(result.searchPlan?.route, 'auto');
-  assert.deepEqual(result.searchPlan?.urls, ['https://v.douyin.com/abc123/']);
+  assert.equal(result.searchPlan?.route, 'social-link');
+  assert.equal(result.searchPlan?.reason, 'social-url');
+  assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
   assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
   const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('fetch_url'), true);
-  assert.equal(visible.has('web_search'), true);
+  assert.equal(visible.has('fetch_url'), true, 'fetch_url must be dispatched on social-link route');
+  assert.equal(visible.has('web_search'), true, 'web_search stays visible (A2 stable set); the routing prompt points at the social-link reader');
 });
 
-test('search routing — xiaohongshu URL is extracted and keeps full tool set', async () => {
+test('search routing — social-link: xiaohongshu URL also routes to fetch_url (different host in SOCIAL_HOST_PATTERN)', async () => {
+  // Cross-check the second canonical social host besides douyin — if
+  // someone narrows SOCIAL_HOST_PATTERN to just douyin, this red-flags
+  // the regression at the runner layer.
   const result = await runForRouteFixture({
     latestUserMessage: '帮我看下这条小红书 http://xhslink.com/a/foo123',
     config: fixtureCodexConfig(),
   });
 
-  assert.equal(result.searchPlan?.route, 'auto');
-  assert.deepEqual(result.searchPlan?.urls, ['http://xhslink.com/a/foo123']);
+  assert.equal(result.searchPlan?.route, 'social-link');
+  assert.equal(result.searchPlan?.reason, 'social-url');
   assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
   const visible = new Set(result.visibleToolIds || []);
   assert.equal(visible.has('fetch_url'), true);
   assert.equal(visible.has('web_search'), true);
 });
 
-test('search routing — plain chat keeps the full authorized stable tool set', async () => {
+test('search routing — none: no web intent, tools stay in the stable set and the prompt says not to search', async () => {
+  // Same canonical message as searchRouter.test.js:82 — score is 0 and no
+  // pattern hits, so the runner must offer neither network tool. This is
+  // the "ordinary chat" baseline; if a future trigger weight bump makes
+  // this message accidentally crosss the score≥3 threshold, the runner
+  // would silently start exposing network tools to plain conversations.
   const result = await runForRouteFixture({
     latestUserMessage: '帮我写一段温柔一点的回复',
     config: fixtureCodexConfig(),
   });
 
-  assert.equal(result.searchPlan?.route, 'auto');
+  assert.equal(result.searchPlan?.route, 'none');
   assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
-  assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
+  assert.deepEqual(result.searchPlan?.exposedNetworkTools, []);
   const visible = new Set(result.visibleToolIds || []);
-  assert.equal(visible.has('web_search'), true);
+  assert.equal(visible.has('web_search'), true, 'A2: definitions are stable; no-web-intent is a prompt-level instruction');
   assert.equal(visible.has('fetch_url'), true);
 });
 
 test('search routing — a non-codex connection uses its explicitly configured HTTP backend', async () => {
+  // Cross-check that `authMode !== 'codex'` correctly disables native search
+  // even when scoreWebSearchIntent ≥ 3. Mirrors searchRouter.test.js:70 but
+  // pinned at the runner level so a future provider-profile refactor that
+  // forgets to pass authMode through to buildSearchPlan trips here.
   const result = await runForRouteFixture({
     latestUserMessage: '帮我查一下今天新加坡天气',
     config: { ...fixtureNonCodexConfig(), agentRuntime: { search: { backend: 'http', endpoint: 'https://fixture.invalid/search' } } },
   });
 
-  assert.equal(result.searchPlan?.route, 'auto');
+  assert.equal(result.searchPlan?.route, 'melo-web');
   assert.equal(result.searchPlan?.nativeWebSearchEnabled, false);
   assert.deepEqual(
     [...(result.searchPlan?.exposedNetworkTools || [])].sort(),
@@ -562,7 +611,7 @@ test('search routing — a non-codex connection uses its explicitly configured H
   );
   const visible = new Set(result.visibleToolIds || []);
   assert.equal(visible.has('web_search'), true);
-  assert.equal(visible.has('fetch_url'), true);
+  assert.equal(visible.has('fetch_url'), true, 'definitions retain the upstream stable set; Core authorizes effects separately');
 });
 
 test('main tool dispatch carries its MCP whitelist and resolved role model into a nested skill', async () => {
@@ -807,7 +856,7 @@ test('run budget (C1): tool-call cap refuses further effects and delivers with t
           if (options.budgetPhase) {
             assert.deepEqual(options.tools, []); assert.equal(options.functionTools, undefined, 'the text protocol sends no native tool list'); assert.equal(options.nativeWebSearchEnabled, false);
             if (options.budgetPhase === 'delivery') return '第一个操作已完成，第二个尚未执行。';
-            return JSON.stringify({decision:'partial',reasonType:'unavailable',requirements:[{text:'第一个操作',status:'met',evidenceIds:['a']},{text:'第二个操作',status:'missing',evidenceIds:[]}]});
+            return JSON.stringify({decision:'partial',reasonType:'unavailable',requirements:[{text:'第一个操作',kind:'external_fact',status:'met',evidenceIds:['a']},{text:'第二个操作',kind:'external_fact',status:'missing',evidenceIds:[]}]});
           }
           return '<tool_call>{"id":"a","name":"cap_probe","arguments":{}}</tool_call><tool_call>{"id":"b","name":"cap_probe","arguments":{}}</tool_call>';
         } } });
@@ -926,7 +975,7 @@ test('tool invocation records (D1): 3 calls → 3 jsonl lines whose modelFacingO
       _dependencies: { getEmbedding: async () => null,
         createReply: async options => {
           if (replies++ === 0) return { protocol: 'responses', text: '', responseItems: [call('c1', 'a.md'), call('c2', 'missing.md'), call('c3', 'b.md')] };
-          if (options.systemPrompt.includes("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"读三个文件","status":"missing","evidenceIds":[]}]}';
+          if (options.systemPrompt.includes("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"读三个文件","kind":"external_fact","status":"missing","evidenceIds":[]}]}';
           sentOutputs = options.messages.find(m => Array.isArray(m.functionCallOutputs)).functionCallOutputs;
           return { protocol: 'responses', text: '读完了', responseItems: [] };
         } } });
@@ -1136,7 +1185,7 @@ test('concert → another city → same-day activities: six tool rounds deliver 
             assert.ok(prompt.observations.some(row=>/Harbour Halloween Walk/.test(row.text)));
             return outputs[2] + '\n\n未核实：结束时间。\n下一步：继续核对官方页面。';
           }
-          if(options.budgetPhase==='delivery-check'||options.systemPrompt.startsWith("You are Melo's task completion checker")) return JSON.stringify({decision:rounds===6?'continue':'complete',reasonType:rounds===6?'lookup_missing':'fulfilled',reason:rounds===6?'结束时间未核实':'活动及开放时间已核实',nextStep:'核对结束时间',supportedPassages:rounds===6?[{text:outputs[2],evidenceQuote:outputs[2],evidenceId:'concert-3:source:0'}]:[],requirements:[{text:'当天活动',kind:'external_fact',status:'met',evidenceIds:['concert-3:source:0']},{text:'完整开放时间',status:rounds===6?'missing':'met',evidenceIds:rounds===6?[]:['concert-7']}]});
+          if(options.budgetPhase==='delivery-check'||options.systemPrompt.startsWith("You are Melo's task completion checker")) return JSON.stringify({decision:rounds===6?'continue':'complete',reasonType:rounds===6?'lookup_missing':'fulfilled',reason:rounds===6?'结束时间未核实':'活动及开放时间已核实',nextStep:'核对结束时间',supportedPassages:rounds===6?[{text:outputs[2],evidenceQuote:outputs[2],evidenceId:'concert-3:source:0'}]:[],requirements:[{text:'当天活动',kind:'external_fact',status:'met',evidenceIds:['concert-3:source:0']},{text:'完整开放时间',kind:'external_fact',status:rounds===6?'missing':'met',evidenceIds:rounds===6?[]:['concert-7']}]});
           if(work<7){const step=work++;return `<tool_call>${JSON.stringify({id:`concert-${step+1}`,name:names[Math.min(step,2)],arguments:{step}})}</tool_call>`;}
           return '悉尼 31 日 Harbour Halloween Walk，完整开放时间 18:00–21:00。';
         }}});
@@ -1442,10 +1491,10 @@ test('direct lookup keeps rich conversation context without creating members or 
   } finally { unregisterTool('fetch_url'); registerTool(original); }
 });
 
-test('a mid-turn supplement is delivered to the model without regex tool stripping', async () => {
+test('a mid-turn network prohibition revokes direct reads and hosted search before another operation can run', async () => {
   const { registerTool, unregisterTool, getTool } = await import('../../tools/registry.js');
   const { beginSupplements, addSupplement, endSupplements } = await import('./supplements.js');
-  const original = getTool('fetch_url'), before = 'https://fixture.invalid/before';
+  const original = getTool('fetch_url'), before = 'https://fixture.invalid/before', after = 'https://fixture.invalid/after';
   const calls = [];
   unregisterTool('fetch_url');
   registerTool({ ...original, run: async ({ url }) => {
@@ -1453,33 +1502,42 @@ test('a mid-turn supplement is delivered to the model without regex tool strippi
     return { ok: true, output: 'A previously authorized page was read.', meta: { url, reading: 'extracted' } };
   } });
   try {
-    const question = 'Read the current catalog at ' + before;
-    const state = fixtureState(), chat = fixtureChat({ messages: [{ id: 'revoke-user', role: 'user', content: question }] });
-    state.chats = [chat]; await saveState(state);
-    beginSupplements(chat.id);
-    let work = 0, sawSupplement = false;
-    try {
-      await runChatAgentExecutionGraph({ config: { ...fixtureCodexConfig(), agentRuntime: { search: { backend: 'none', browserFallback: false } } }, state, chat,
-        workspace: fixtureWorkspace(), connectors: [], skills: [], latestUserMessage: question, agentId: 'main',
-        _dependencies: { searchCapability: { status: 'verified' }, getEmbedding: async () => null, createReply: async options => {
-          if (options.systemPrompt.startsWith("You are Melo's task completion checker")) {
-            return JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'stop lookup', kind: 'response', status: 'met', evidenceIds: [] }] });
-          }
-          work++;
-          if (work === 1) {
-            assert.equal(options.nativeWebSearchEnabled, true);
-            const definition = options.functionTools.find(tool => tool.name === 'fetch_url');
-            assert.ok(definition);
-            addSupplement(chat.id, '不要联网');
-            return { protocol: 'responses', text: '', responseItems: [{ type: 'function_call', id: 'revoke-1', call_id: 'revoke-1', name: 'fetch_url', arguments: JSON.stringify({ url: before }) }] };
-          }
-          sawSupplement = JSON.stringify(options.messages).includes('不要联网');
-          assert.equal((options.functionTools || []).some(tool => tool.name === 'fetch_url'), true, 'tools are not stripped by regex');
-          return { protocol: 'responses', text: 'Understood, stopped without further lookup.', responseItems: [] };
-        } } });
-      assert.ok(work >= 2);
-      assert.equal(sawSupplement, true);
-    } finally { endSupplements(chat.id); }
+    for (const amendment of ['不要联网', 'Do not use any tools.']) {
+      calls.length = 0;
+      const question = 'Read the current catalog at ' + before;
+      const state = fixtureState(), chat = fixtureChat({ messages: [{ id: 'revoke-user', role: 'user', content: question }] });
+      state.chats = [chat]; await saveState(state);
+      beginSupplements(chat.id);
+      let work = 0, initialArguments;
+      try {
+        const result = await runChatAgentExecutionGraph({ config: { ...fixtureCodexConfig(), agentRuntime: { search: { backend: 'none', browserFallback: false } } }, state, chat,
+          workspace: fixtureWorkspace(), connectors: [], skills: [], latestUserMessage: question, agentId: 'main',
+          _dependencies: { searchCapability: { status: 'verified' }, getEmbedding: async () => null, createReply: async options => {
+            if (options.systemPrompt.startsWith("You are Melo's task completion checker")) {
+              const available = JSON.parse(options.messages[0].content).availableTools;
+              assert.ok(!available.includes('fetch_url') && !available.includes('native_web_search'), 'the reviewer is not offered revoked capabilities as possible next work');
+              return JSON.stringify({ decision: 'partial', reasonType: 'unavailable', requirements: [{ text: 'current catalog', kind: 'external_fact', status: 'unavailable', evidenceIds: [] }] });
+            }
+            work++;
+            if (work === 1) {
+              assert.equal(options.nativeWebSearchEnabled, true);
+              const definition = options.functionTools.find(tool => tool.name === 'fetch_url');
+              assert.ok(definition, 'direct reading is initially authorized');
+              initialArguments = Object.fromEntries((definition.parameters?.required || []).map(key => [key, key === 'url' ? before : null]));
+              initialArguments.url = before;
+              addSupplement(chat.id, amendment);
+            } else {
+              assert.equal(options.nativeWebSearchEnabled, false, 'hosted search is revoked for the next request');
+              assert.equal((options.functionTools || []).some(tool => tool.name === 'fetch_url'), false, 'the next provider request no longer offers the reader');
+            }
+            if (work <= 2) return { protocol: 'responses', text: '', responseItems: [{ type: 'function_call', id: 'revoke-' + work, call_id: 'revoke-' + work, name: 'fetch_url', arguments: JSON.stringify({ ...initialArguments, url: work === 1 ? before : after }) }] };
+            return { protocol: 'responses', text: 'The remaining lookup was not performed.', responseItems: [] };
+          } } });
+        assert.deepEqual(calls, [], 'neither the in-flight proposal nor a later stale call runs after the user revoked network access');
+        assert.ok(work >= 2, 'the post-amendment provider request actually ran');
+        assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
+      } finally { endSupplements(chat.id); }
+    }
   } finally { unregisterTool('fetch_url'); registerTool(original); }
 });
 

@@ -1,11 +1,11 @@
 import { taskProgressResult, taskProgressPresentation } from './taskEvaluation.js';
-import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
 import { planRequest } from './search.js';
 import { toolEffect } from './toolEffects.js';
-import { startGoal, goalSnapshot, CHECK_WITHOUT_VERDICT } from './goal.js';
+import { startGoal, goalSnapshot, goalText, goalEvidence, CHECK_WITHOUT_VERDICT } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
+import { effectBinding } from './evidence.js';
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -37,36 +37,37 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
   // contains a device or file verb ("操作系统是什么？", "How do I open a file in Python?") was planned
   // as a phone or file action, and its checked answer was recorded and shown as blocked (2026-11-10).
   if (task?.decision === 'deliver' && task.reason === 'SELF_CONTAINED_ANSWER') kind = 'answer';
-  const rows = Array.isArray(observations) ? observations.slice(0, AGENT_LOOP_CONTRACT.guardLimits.completionObservations) : [];
-  const performed = rows.filter(row => row?.ok === true && row.executed === true);
+  // Mobile Hosts may still supply the first message alongside the amended
+  // goal snapshot. Do not drop later instructions when rechecking a receipt.
+  if (task?.original && (!goal || goal === task.original)) goal = goalText(task);
+  const ledger = goalEvidence(goal, observations);
+  const { rows, performed } = ledger;
+  const { supported, selfContained, evidenceIds, reason } = ledger.assess(task || {});
+  const unchecked = reason === 'GOAL_CHECK_TRUNCATED' || reason === 'GOAL_CHECK_UNAVAILABLE';
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(performed.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   if (terminalReason === 'LIMIT_DELIVERED' && String(reply).trim()) {
-    const evidenceIds = [...new Set((task?.requirements || []).flatMap(row => row.evidenceIds || []))];
-    const supported = task?.decision === 'complete' && evidenceIds.length > 0 && evidenceIds.every(id => performed.some(row => row.id === id));
-    const selfContained = task?.decision === 'deliver' && !performed.length;
-    return { ...base, outcome: task?.deliveryCheck === 'unverified' ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
+    return { ...base, outcome: unchecked ? 'unverified' : supported || selfContained ? 'completed' : 'partial',
       goalState: supported ? 'supported' : 'unverified', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds };
   }
   if (terminalReason === 'CANCELLED') return { ...base, outcome: 'cancelled', reason: terminalReason };
   if (/BUDGET|DEADLINE|ROUND_LIMIT|TOKEN_LIMIT/u.test(terminalReason)) return { ...base, outcome: 'budget_exhausted', reason: terminalReason };
   if (terminalReason) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: terminalReason };
   if (!String(reply).trim()) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'NO_FINAL_ANSWER' };
-  if (task?.decision && task.decision !== 'deliver') {
-    const evidenceIds = [...new Set((task.requirements || []).flatMap(row => row.evidenceIds || []))];
-    const conversational = ['answer', 'feedback', 'clarification'].includes(task.turnKind) && task.requirements?.length && task.requirements.every(row => row.status === 'met' && (row.evidenceIds?.length || ['response', 'context', 'constraint'].includes(row.kind)));
-    const external = row => !row.kind || ['external_fact', 'external_effect'].includes(row.kind);
-    const positive = task.requirements?.some(row => external(row) && row.evidenceIds?.length && row.evidenceIds.every(id => performed.some(observation => observation.id === id)));
-    const supported = task.decision === 'complete' && (positive || conversational) && (task.requirements || []).every(row => (row.evidenceIds || []).every(id => (external(row) ? performed : rows).some(observation => observation.id === id)));
+  if (unchecked) return { ...base, outcome: 'unverified', reason };
+  if (task?.decision && !selfContained) {
     // The answer was delivered and its check gave no verdict (the request failed, the verdict could not be
     // read, the content was too long to check). That is "unverified", the outcome a limit delivery already
     // uses for the same situation. It used to be recorded as blocked, or partial once any tool had run.
-    const unchecked = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
-    return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : unchecked ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
+    const noVerdict = !supported && task.decision === 'partial' && CHECK_WITHOUT_VERDICT.test(task.reason || '');
+    return { ...base, outcome: supported ? 'completed' : task.decision === 'needs_user' ? 'needs_user' : noVerdict ? 'unverified' : performed.length ? 'partial' : 'blocked', goalState: supported ? 'supported' : 'unverified', reason: supported ? 'GOAL_DELIVERY_SUPPORTED' : task.decision === 'complete' ? 'GOAL_COVERAGE_MISSING' : task.reason || 'GOAL_COVERAGE_MISSING', evidenceIds };
+  }
+  if (!ledger.filesSatisfied() || kind === 'answer' && ledger.actions.length) {
+    return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'GOAL_TERMINAL_EVIDENCE_MISSING' };
   }
   if (task?.decision === 'deliver' && kind === 'research' && !performed.length) return { ...base, outcome: 'completed', goalState: 'unverified', reason: 'ANSWERED_WITHOUT_SOURCES' };
   if (kind === 'answer') return { ...base, outcome: 'completed', goalState: 'not_applicable', reason: 'ANSWER_DELIVERED' };
   const needsResearch = kind === 'research' || kind === 'research-action';
-  const needsAction = kind === 'action' || kind === 'research-action';
+  const needsAction = kind === 'action' || kind === 'research-action' || ledger.actions.some(row => row.executed !== false);
   if (!needsResearch && !needsAction) return { ...base, outcome: performed.length ? 'partial' : 'blocked', reason: 'COMPLETION_CONTRACT_UNKNOWN' };
   let sources = [];
   if (needsResearch) {
@@ -97,7 +98,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
     const asksForPages = /https?:\/\/[^\s<>"]/iu.test(String(goal));
     const listed = (Array.isArray(citations) ? citations : []).map(row => url(typeof row === 'string' ? row : row?.url || row?.sourceUrl || row?.src)).filter(Boolean).flatMap(spellings);
     const cited = row => written(reply, row.url) || spellings(row.url).some(form => listed.includes(form));
-    sources = rows.filter(row => row?.ok === true && row.executed === true && row.type === 'source' && typeof row.id === 'string' && row.id.length > 0 && url(row.url) &&
+    sources = rows.filter(row => ledger.facts.has(row.id) && row.type === 'source' && url(row.url) &&
       ['extracted', 'partial'].includes(row.reading) && String(row.text || '').trim().length >= 40).filter(row => {
       const requested = asksForPages && written(goal, row.url);
       return (!asksForPages || requested) && (requested || relevant(row, goal) || cited(row));
@@ -131,16 +132,21 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   const rows = [{ id: String(id || '').slice(0, 256), name, type: 'tool', effect, ok: ok === true, executed: executed === true, output: prefix + String(output || data.text || '').slice(0, Math.max(0, (native ? 8000 : 4000) - prefix.length)) }];
   if (native) rows[0].nativeAction = args.action;
   if (native && args.action === 'finish' && data.native_completion && typeof data.native_completion === 'object' && !Array.isArray(data.native_completion)) rows[0].nativeCompletion = data.native_completion;
-  if (ok !== true || executed !== true) return rows;
+  if (executed !== true) return rows;
+  const batch = name === 'file_delete' || name === 'file_restore';
+  const binding = effect === 'write' && (ok === true || batch) && effectBinding(name, args, data);
+  if (binding) rows[0].binding = binding;
+  if (ok !== true) return rows;
   let page = data;
   if (name === 'open_url') {
     try { page = JSON.parse(output); } catch { page = {}; }
   }
-  const reads = ['fetch_url', 'open_url'].includes(name)
-    ? [{ url: page.url || page.finalUrl, text: page.text, reading: ['snippet','unread','partial'].includes(page.reading) ? page.reading : page.truncated ? 'partial' : 'extracted' }]
-    : name === 'web_search' || name?.startsWith('mcp:') ? sources : [];
+  const pageRead = name === 'fetch_url' || name === 'open_url';
+  const reads = pageRead
+    ? [{ url: page?.url || page?.finalUrl, text: page?.text, reading: page?.reading || 'extracted' }]
+    : (name === 'web_search' || name?.startsWith('mcp:')) && Array.isArray(sources) ? sources : [];
   for (const [index, source] of reads.slice(0, 16).entries()) {
-    if (!url(source.url)) continue;
+    if (typeof source?.url !== 'string' || !url(source.url)) continue;
     // What kind of source this is and how much of its text was kept are
     // separate facts (2026-11-07 review): cutting a long text marks it
     // truncated and turns only a read page into a partial read. A provider
@@ -148,10 +154,29 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
     // A source row keeps one whole page window (plus the reader's continuation line).
     // At 16 000 characters the last fifth of a full desktop window was invisible to the
     // completion check, which then reported facts read there as missing (2026-11-10).
-    const text = String(source.text || source.content || ''), truncated = text.length > SOURCE_TEXT_CHARS;
-    const kind = source.reading || 'extracted';
+    const body = source.text || source.content;
+    const text = typeof body === 'string' ? body : '';
+    const truncated = text.length > SOURCE_TEXT_CHARS;
+    let kind = source.reading ?? 'extracted';
+    // A bare resource link may explicitly be a snippet. Preserve that
+    // provenance while denying empty rows any positive reading status.
+    if (!text.slice(0, SOURCE_TEXT_CHARS).trim() && ['provider','extracted','partial'].includes(kind)) kind = 'unread';
+    else if (kind === 'extracted' && (truncated || (pageRead ? page.truncated : source.truncated))) kind = 'partial';
+    else if (!['extracted','partial','snippet','unread','metadata','blocked','unavailable'].includes(kind) &&
+        (pageRead || kind !== 'provider')) kind = 'unknown';
     rows.push({ id: `${rows[0].id}:source:${index}`, type: 'source', ok: true, executed: true,
-      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind === 'extracted' && truncated ? 'partial' : kind, ...(truncated ? { truncated: true } : {}) });
+      url: source.url, text: text.slice(0, SOURCE_TEXT_CHARS), reading: kind, ...(truncated ? { truncated: true } : {}) });
+  }
+  // A page tool ID is an alias for its own source, never a second proof
+  // with a stronger reading status. No valid URL/body means no reading.
+  if (pageRead) rows[0].reading = rows[1]?.reading || 'unread';
+  // Ordinary search results mix query echoes and previews. Cite the
+  // individual page. A verified hosted answer can retain its provider
+  // receipt only when every supplied source has that same attribution.
+  else if (name === 'web_search' || reads.length) {
+    const providerAnswer = name === 'web_search' && reads.length > 0 &&
+      rows.length === reads.length + 1 && rows.slice(1).every(row => row.reading === 'provider');
+    rows[0].reading = providerAnswer ? 'provider' : 'metadata';
   }
   return rows;
 }

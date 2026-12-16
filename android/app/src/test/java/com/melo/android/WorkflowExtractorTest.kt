@@ -1,9 +1,7 @@
 package com.melo.android
 
 import com.melo.android.data.*
-import com.melo.android.data.Connection
 import com.melo.android.device.*
-import com.melo.android.network.ModelClient
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import okhttp3.mockwebserver.*
@@ -71,7 +69,7 @@ class WorkflowExtractorTest {
         assertNull(WorkflowExtractor.extractEffectiveSteps(trace))
     }
 
-    @Test fun oneSmallModelCallNamesDescribesAndParameterizesWorkflowWithoutInventingSteps() = runBlocking {
+    @Test fun localExtractionParameterizesAllInputAndNeedsVerifiedCompletionWithoutAnyModelCall() = runBlocking {
         val searchBtn = node("n1", "com.android.settings:id/search_bar", desc = "Search settings")
         val inputBox = node("n3", "com.android.settings:id/search_src_text", editable = true)
         val sHome = screen(id = "s1", nodes = listOf(searchBtn))
@@ -85,35 +83,25 @@ class WorkflowExtractorTest {
         )
 
         MockWebServer().use { server ->
-            val modelBody = buildJsonObject {
-                put("choices", buildJsonArray {
-                    add(buildJsonObject {
-                        put("finish_reason", "stop")
-                        put("message", buildJsonObject {
-                            put("content", """{"name":"settings_search","description":"Search a keyword in Android Settings","parameters":{"Bluetooth":"keyword","Hallucinated":"bad"}}""")
-                        })
-                    })
-                })
-            }.toString()
-            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(modelBody))
             server.start()
-
-            val connection = Connection(endpoint = server.url("/chat").toString(), model = "fixture", stream = false)
-            val extracted = WorkflowExtractor(ModelClient(true)).extract(connection, "fixture-key", "Open settings and search Bluetooth", trace, "scope-1", "run-1", env)
+            val extracted = WorkflowExtractor.extract(trace, "scope-1", "run-1", env)
             assertNotNull(extracted)
-            assertEquals(1, server.requestCount)
-            assertEquals("settings_search", extracted!!.name)
-            assertEquals("Search a keyword in Android Settings", extracted.description)
-            assertEquals(listOf("keyword"), extracted.parameters)
-            assertEquals("keyword", extracted.steps[2].parameter)
+            assertTrue(extracted!!.name.matches(Regex("[a-z][a-z0-9_]{1,47}")))
+            assertTrue(extracted.description.contains("com.android.settings"))
+            assertEquals(listOf("input_1"), extracted.parameters)
+            assertEquals("input_1", extracted.steps[2].parameter)
             assertEquals("", extracted.steps[2].text)
-            assertEquals("keyword", extracted.completion.parameter)
+            assertEquals("input_1", extracted.completion.parameter)
             assertFalse(MeloJson.encodeToString(extracted).contains("Bluetooth"))
-
-            // Deduplication prevents redundant model call on an identical trace.
-            val dup = WorkflowExtractor(ModelClient(true)).extract(connection, "fixture-key", "Open settings and search WiFi", trace, "scope-1", "run-2", env, existing = listOf(extracted))
-            assertNull(dup)
-            assertEquals(1, server.requestCount)
+            assertFalse(extracted.description.contains("Search settings"))
+            assertEquals(0, server.requestCount)
+            assertNull(WorkflowExtractor.extract(trace, "scope-1", "run-2", env, existing = listOf(extracted)))
+            assertNull(WorkflowExtractor.extract(trace.dropLast(1), "scope-1", "run-3", env))
+            assertNull(WorkflowExtractor.extract(trace + trace[1], "scope-1", "run-4", env))
+            val failed = RawToolStep(args("tap"), sHome.data,
+                DeviceToolResult(buildJsonObject { put("ok", false); put("effect_state", "applied") }))
+            assertNull(WorkflowExtractor.extract(trace.take(1) + failed + trace.drop(1), "scope-1", "run-5", env))
+            assertEquals(0, server.requestCount)
         }
     }
 
@@ -141,5 +129,49 @@ class WorkflowExtractorTest {
         assertTrue(replay.outcome.error.orEmpty().startsWith("stuck at step 1 (open_app)"))
         assertEquals("s-popup", replay.lastScreen?.data?.text("screen_id"))
         assertEquals(listOf("open_app"), executed) // step 2 never executed
+    }
+
+    @Test fun unsuccessfulAppliedStepAndUserRefusalMustNotBeRepeated() = runBlocking {
+        for (code in listOf("stale_screen", "user_declined")) {
+            val actions = mutableListOf<String>()
+            val tap = ScriptStep("tap", "com.android.settings", selector = NodeSelector(viewId = "button"))
+            val script = DeviceScript(name = "button", goalTemplate = "Activate button", steps = listOf(tap),
+                completion = ScriptAssertion("com.android.settings", visibleText = "After"))
+            val result = ScriptRunner(execute = { call ->
+                actions += call.text("action")
+                if (call.text("action") == "observe") screen(id = "s", nodes = listOf(node("n","button")))
+                else DeviceToolResult(buildJsonObject {
+                    put("ok", false)
+                    put("code", code)
+                    if (code == "stale_screen") put("effect_state", "applied")
+                })
+            }).run(script, emptyMap())
+            assertEquals(1, actions.count { it == "tap" })
+            if (code == "user_declined") {
+                assertEquals("needs_user", result.outcome.status)
+                assertEquals(listOf("observe", "tap"), actions)
+                assertNull(result.lastScreen)
+            } else assertTrue(result.unsafeToResume)
+        }
+    }
+
+    @Test fun savedStepsCannotBypassNativeIntentChecksOrRunUnverifiedPrograms() = runBlocking {
+        for (action in listOf("intent", "open_link", "shell", "handoff")) {
+            val script = DeviceScript(name = "Unsafe", goalTemplate = "External action",
+                steps = listOf(ScriptStep(action, "fixture.app", text = "https://fixture.invalid")),
+                completion = ScriptAssertion("fixture.app", visibleText = "Done"))
+            var requested = 0
+            val rejected = runCatching {
+                ScriptRunner({ requested++; screen(id = "unused") }).run(script, emptyMap())
+            }
+            assertTrue(action, rejected.isFailure)
+            assertEquals(0, requested)
+            assertNull(WorkflowExtractor.extractEffectiveSteps(listOf(
+                RawToolStep(args("open_app", "package_name" to "fixture.app"), null, screen(id = "launch")),
+                RawToolStep(args(action, "url" to "https://fixture.invalid"), null, screen(id = "external")),
+                RawToolStep(args("home"), null, screen(id = "s3")),
+                RawToolStep(args("finish", "outcome" to "achieved", "visible_text" to "Done"), null, screen(id = "s4", verified = true)),
+            )))
+        }
     }
 }

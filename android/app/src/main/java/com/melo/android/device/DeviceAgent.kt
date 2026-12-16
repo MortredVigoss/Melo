@@ -18,6 +18,7 @@ import com.melo.android.network.SharedSearchAdapter
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.*
 
 /** [kind] is "confirm" for one sensitive step, "handoff" when the user does a step himself and then lets Melo go on. */
@@ -35,20 +36,55 @@ internal data class StandaloneDeviceContext(
 )
 
 internal fun resolveStandaloneDeviceContext(state: AppData, instructionsForChat: (Conversation) -> String, chatId: String? = null): StandaloneDeviceContext {
-    val chat = if (chatId != null) state.chats.find { it.id == chatId } else state.chats.maxByOrNull { it.updatedAt }
-    val agent = state.agents.find { it.id == chat?.agentId } ?: state.agents.firstOrNull()
-    val connectionId = chat?.connectionId ?: state.settings.activeConnection.takeIf { chat?.portableModel == null } ?: state.settings.activeConnection
-    val agentModel = agent?.model.orEmpty()
-    val fixedModel = if (chat?.modelMode == "smart" && agentModel.isNotBlank()) agentModel else chat?.model?.takeIf(String::isNotBlank) ?: agentModel
-    val connection = state.settings.connections.find { it.id == connectionId }?.let { if (fixedModel.isBlank()) it else it.copy(model = fixedModel) }
-    val instructions = chat?.let(instructionsForChat) ?: agent?.instructions.orEmpty()
-    val recentSummary = if (chatId == null && chat != null) buildRecentConversationSummary(chat) else ""
+    // A global voice or screen launch has no conversation authority. Selection
+    // by updatedAt would silently attach another chat and possibly its account.
+    val chat = chatId?.let { id -> state.chats.singleOrNull { it.id == id } }
+    val agent = if (chat == null) state.agents.firstOrNull() else state.agents.singleOrNull { it.id == chat.agentId }
+    val authorized = chatId == null || (chat != null && chat.phoneUseEnabled && !chat.archived && agent != null)
+    val connection = if (authorized) deviceConnection(state, chat) else null
+    val instructions = when {
+        !authorized -> ""
+        chat != null -> instructionsForChat(chat)
+        else -> agent?.prompt().orEmpty()
+    }
+    val recentSummary = if (chat != null && connection != null && agent?.source("memory") == true) {
+        buildRecentConversationSummary(chat)
+    } else ""
     val agentConfig = JsonObject(state.settings.agentRuntime + mapOf(
         "evaluationMode" to JsonPrimitive(agent?.evaluationMode ?: "quick"),
         "replyLanguage" to JsonPrimitive(agent?.replyLanguage.orEmpty()),
         "maxTaskIterations" to JsonPrimitive(agent?.maxTaskIterations ?: AgentLoopDefaults.maxIterations),
     ))
     return StandaloneDeviceContext(chat, connection, instructions, recentSummary, agentConfig)
+}
+
+internal fun deviceConnection(state: AppData, chat: Conversation?): Connection? {
+    val connectionId = chat?.connectionId ?: state.settings.activeConnection.takeIf { chat?.portableModel == null } ?: return null
+    val connection = state.settings.connections.singleOrNull { it.id == connectionId } ?: return null
+    val agent = if (chat == null) state.agents.firstOrNull() else state.agents.singleOrNull { it.id == chat.agentId }
+    val agentModel = agent?.model.orEmpty()
+    val model = if (chat?.modelMode == "smart" && agentModel.isNotBlank()) agentModel
+        else chat?.model?.takeIf { it.isNotBlank() } ?: agentModel
+    return if (model.isBlank()) connection else connection.copy(model = model)
+}
+
+// A catalog is local to its owner, execution context and selected connection.
+// Keep credentials and raw instructions out of the persisted scope identifier.
+internal fun workflowScope(chat: Conversation?, connection: Connection?, displayId: Int, instructions: String): String {
+    val binding = buildJsonArray {
+        add(chat?.id.orEmpty()); add(chat?.agentId.orEmpty()); add(chat?.projectId.orEmpty()); add(displayId)
+        add(connection?.id.orEmpty()); add(connection?.endpoint.orEmpty()); add(connection?.protocol.orEmpty())
+        add(connection?.model.orEmpty()); add(instructions)
+    }
+    return MessageDigest.getInstance("SHA-256").digest(binding.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+internal fun ChatDeviceContext.current(state: AppData, instructionsForChat: (Conversation) -> String): Boolean {
+    val live = state.chats.singleOrNull { it.id == chat.id } ?: return false
+    return live.phoneUseEnabled && !live.archived && live.agentId == chat.agentId && live.projectId == chat.projectId &&
+        live.connectionId == chat.connectionId && live.portableModel == chat.portableModel &&
+        state.agents.any { it.id == live.agentId } && deviceConnection(state, live) == connection &&
+        instructionsForChat(live) == scopeInstructions
 }
 
 internal fun buildRecentConversationSummary(chat: Conversation): String {
@@ -65,8 +101,7 @@ internal fun buildRecentConversationSummary(chat: Conversation): String {
     }.trim().take(1200)
 }
 
-class DeviceAgent(private val context: Context, private val repository: Repository,
-                  private val client: DeviceAgentClient = DeviceAgentClient(BuildConfig.DEBUG)) {
+class DeviceAgent(private val context: Context, private val repository: Repository) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutable = MutableStateFlow(DeviceRuntime())
     val runtime = mutable.asStateFlow()
@@ -90,14 +125,16 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val state = repository.data.value
         val current = state.chats.find { it.id == binding.chat.id }
         val engine = (context.applicationContext as com.melo.android.MeloApplication).engine
-        if (!owner.isActive || engine.runtime.value.turns[binding.chat.id]?.runId != binding.parentRunId || current?.phoneUseEnabled != true ||
-            current.agentId != binding.chat.agentId || current.projectId != binding.chat.projectId || repository.instructions(current, state) != binding.scopeInstructions) {
+        if (!owner.isActive || engine.runtime.value.turns[binding.chat.id]?.runId != binding.parentRunId || current == null ||
+            !binding.current(state) { repository.instructions(it, state) }) {
             mutable.update { it.copy(error = "所属对话、权限或作用域已改变。") }; return null
         }
         if (actionOwner == binding.parentRunId) return actionSession
         if (held || executor == null) { mutable.update { it.copy(error = "手机正忙或 Accessibility Service 未连接。") }; return null }
-        val cacheScope = MessageDigest.getInstance("SHA-256").digest("${current.agentId}|${current.projectId.orEmpty()}|0|${binding.scopeInstructions}".toByteArray()).joinToString("") { "%02x".format(it) }
-        val run = DeviceRun(goal = current.messages.lastOrNull { it.role == "user" }?.content.orEmpty(), connectionName = "Chat 主 Loop", executionMode = "unified", modelRequests = 0,
+        val cacheScope = workflowScope(current, binding.connection, 0, binding.scopeInstructions)
+        val request = state.runs.singleOrNull { it.id == binding.parentRunId && it.chatId == current.id }
+            ?: return null
+        val run = DeviceRun(goal = request.prompt, connectionName = "Chat 主 Loop", executionMode = "unified", modelRequests = 0,
             taskContext = DeviceTaskContext(current.id, current.agentId, current.projectId, binding.connection.id), parentRunId = binding.parentRunId)
         // Reserve the lease before repository I/O yields: another chat cannot replace this session while its row is saved.
         actionOwner = binding.parentRunId; job = owner
@@ -111,26 +148,24 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val playbackRequired = SharedCoreRuntime.open(context).use { it.value("mediaGoal", buildJsonObject { put("goal", run.goal) }).jsonObject["requiresPlayback"]?.jsonPrimitive?.booleanOrNull == true }
         val valid = {
             val live = repository.data.value
-            val liveChat = live.chats.find { it.id == current.id }
-            owner.isActive && liveChat?.phoneUseEnabled == true && liveChat.agentId == current.agentId && liveChat.projectId == current.projectId &&
-                repository.instructions(liveChat, live) == binding.scopeInstructions && (executor !is MeloAccessibilityService || executor === DeviceAccess.service)
+            owner.isActive && engine.runtime.value.turns[current.id]?.runId == binding.parentRunId &&
+                binding.current(live) { repository.instructions(it, live) } &&
+                (executor !is MeloAccessibilityService || executor === DeviceAccess.service)
         }
         val routed = if (executor is MeloAccessibilityService) com.melo.android.device.background.RoutedDeviceExecutor(context, executor, allowed = valid) else executor
-        actionSession = DeviceActionSession(routed, cacheScope, run, playbackRequired = playbackRequired, persist = { updated ->
+        actionSession = DeviceActionSession(routed, cacheScope, run, playbackRequired = playbackRequired, screenshots = false, persist = { updated ->
             val learned = repository.data.value.deviceRuns.find { it.id == updated.id }?.learnedScriptIds.orEmpty()
             save(updated.copy(learnedScriptIds = (updated.learnedScriptIds + learned).distinct()))
         },
             publish = { recipe -> repository.publishVerifiedScript(recipe, run.id, state.deviceScripts) },
+            publishFinal = { recipe -> repository.publishVerifiedScript(recipe, run.id, state.deviceScripts) },
             phase = { phase -> mutable.update { it.copy(phase = phase) } },
             validateCurrent = valid,
             scriptCurrent = { recipe -> repository.data.value.deviceScripts.any { it.id == recipe.id && it.revision == recipe.revision && it.enabled && it.verified && !it.invalidated } },
             onReplay = { recipe, replay -> recordReplay(recipe, replay) },
+            credentialCurrent = { repository.credential(binding.connection.id) == binding.key },
             extractWorkflow = { trace, env ->
-                withTimeoutOrNull(15_000) {
-                    WorkflowExtractor(ModelClient(BuildConfig.DEBUG)).extract(
-                        binding.connection, binding.key, run.goal, trace, cacheScope, run.id, env, repository.data.value.deviceScripts,
-                    )
-                }
+                WorkflowExtractor.extract(trace, cacheScope, run.id, env, repository.data.value.deviceScripts)
             })
         return actionSession
     }
@@ -204,7 +239,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         if (engine.runtime.value.turns[binding.chat.id]?.runId != binding.parentRunId)
             return@withContext DeviceToolResult.error("所属对话已停止，未开始手机操作。", "stale_chat")
         val previousRunIds = repository.data.value.deviceRuns.map { it.id }.toSet()
-        if (!startTask(goal, 0, true, executor, binding.chat.id, research, null, emptyMap(), binding.copy(trace = LoopTrace.captureScope()), !research))
+        if (!startTask(goal, 0, false, executor, binding.chat.id, research, null, emptyMap(), binding.copy(trace = LoopTrace.captureScope()), !research))
             return@withContext DeviceToolResult.error(mutable.value.error ?: "手机正被其他任务使用。", "device_busy")
         val owned = job!!
         try {
@@ -222,10 +257,18 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val engine = (context.applicationContext as com.melo.android.MeloApplication).engine
         if (engine.runtime.value.turns[binding.chat.id]?.runId != binding.parentRunId)
             return@withContext DeviceToolResult.error("所属对话已停止。", "stale_chat")
-        val script = repository.data.value.deviceScripts.find { it.id == plan.text("scriptId") }
-        if (script == null || script.revision != plan["revision"]?.jsonPrimitive?.intOrNull || !script.enabled || !script.verified || script.invalidated)
-            return@withContext DeviceToolResult.error("Workflow 已修改、删除或停用。", "WORKFLOW_REVISION_CHANGED")
+        val state = repository.data.value
+        val script = state.deviceScripts.singleOrNull { it.id == plan.text("scriptId") }
+        val expectedScope = workflowScope(binding.chat, binding.connection, 0, binding.scopeInstructions)
+        if (!binding.current(state) { repository.instructions(it, state) } || script == null ||
+            !script.availableFor(expectedScope, plan["revision"]?.jsonPrimitive?.intOrNull))
+            return@withContext DeviceToolResult.error("Workflow 已修改、删除、停用或作用域已改变。", "WORKFLOW_REVISION_CHANGED")
         val parameters = plan["parameters"]!!.jsonObject.mapValues { it.value.jsonPrimitive.content }
+        val request = state.runs.singleOrNull { it.id == binding.parentRunId && it.chatId == binding.chat.id }
+            ?: return@withContext DeviceToolResult.error("原任务不存在，未执行。", "stale_chat")
+        if (!script.acceptsBoundParameters(request.prompt, parameters)) {
+            return@withContext DeviceToolResult.error("工作流参数与本轮用户明确提供的内容不同，未执行。", "WORKFLOW_PARAMETER_MISMATCH")
+        }
         if (owner != null) {
             val session = session(binding, owner, executor) ?: return@withContext DeviceToolResult.error("设备不可用或作用域已改变。", "device_unavailable")
             return@withContext session.replay(script, parameters)
@@ -252,8 +295,8 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         val connection = binding?.connection ?: standalone.connection
         val taskContext = chat?.let { DeviceTaskContext(it.id, it.agentId, it.projectId, connection?.id.orEmpty()) }
         val instructions = binding?.instructions ?: standalone.instructions
-        val cacheScope = MessageDigest.getInstance("SHA-256").digest("${chat?.agentId.orEmpty()}|${chat?.projectId.orEmpty()}|$displayId|${binding?.scopeInstructions ?: instructions}".toByteArray()).joinToString("") { "%02x".format(it) }
-        val manualScript = scriptId?.let { id -> state.deviceScripts.find { it.id == id } }
+        val cacheScope = workflowScope(chat, connection, displayId, binding?.scopeInstructions ?: instructions)
+        val manualScript = scriptId?.let { id -> state.deviceScripts.singleOrNull { it.id == id } }
         val supplied = parameters.toMap()
         val trimmed = goal.trim()
         mutable.value = DeviceRuntime(running = true, chatId = chatId)
@@ -261,6 +304,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
             val self = currentCoroutineContext()[Job]
             val traceRunId = newId()
             var run: DeviceRun? = null
+            val modelRequests = AtomicInteger()
             var begun = false
             var activeExecutor: DeviceExecutor? = null
             var localSession: DeviceActionSession? = null
@@ -270,9 +314,24 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                 require(scriptId == null || manualScript != null) { "脚本已经被删除。" }
                 val selectedExecutor = executor ?: error("请先在 Android 设置中启用 Melo 手机助手的 Accessibility Service。")
                 val valid = {
-                    self?.isActive == true && (chatId == null || repository.data.value.chats.any { it.id == chatId }) &&
+                    val live = repository.data.value
+                    val current = chatId?.let { id -> live.chats.singleOrNull { it.id == id } }
+                    val bound = when {
+                        binding != null -> binding.current(live) { repository.instructions(it, live) } &&
+                            (context.applicationContext as com.melo.android.MeloApplication).engine.runtime.value.turns[binding.chat.id]?.runId == binding.parentRunId
+                        chatId != null -> current != null && current.phoneUseEnabled && !current.archived &&
+                            current.agentId == chat?.agentId && current.projectId == chat.projectId &&
+                            current.connectionId == chat.connectionId && current.portableModel == chat.portableModel &&
+                            current.messages == chat.messages && current.contextLedger == chat.contextLedger &&
+                            live.agents.singleOrNull { it.id == current.agentId } == state.agents.singleOrNull { it.id == chat.agentId } &&
+                            repository.instructions(current, live) == instructions
+                        else -> live.agents.firstOrNull() == state.agents.firstOrNull()
+                    }
+                    self?.isActive == true && bound && deviceConnection(live, current) == connection &&
+                        live.settings.agentRuntime == state.settings.agentRuntime &&
                         (selectedExecutor !is MeloAccessibilityService || selectedExecutor === DeviceAccess.service)
                 }
+                check(valid()) { "设备任务绑定、权限或连接已改变。" }
                 val device = if (selectedExecutor is MeloAccessibilityService) com.melo.android.device.background.RoutedDeviceExecutor(context, selectedExecutor, allowed = valid) else selectedExecutor
                 activeExecutor = device
 
@@ -284,31 +343,53 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                         run = started
                         repository.change { current -> current.copy(deviceRuns = (current.deviceRuns + started).takeLast(50)) }
                         mutable.update { it.copy(running = true, runId = started.id, phase = "正在运行已保存工作流…", chatId = chatId, scriptId = manualScript.id) }
+                        // Manual selection authorizes a local revalidation of an edited
+                        // or legacy recipe. A model-selected script must already be trusted.
+                        val packages = manualScript.packages()
+                        val initial = device.cacheEnvironment(displayId, packages)
+                        val pinned = manualScript.copy(environment = manualScript.environment ?: initial)
+                        fun compatible(): Boolean {
+                            val live = repository.data.value.deviceScripts.singleOrNull { it.id == manualScript.id }
+                            return valid() && live?.revision == manualScript.revision && live.enabled &&
+                                (binding == null || live.availableFor(cacheScope, manualScript.revision)) &&
+                                device.cacheEnvironment(displayId, packages)?.supports(pinned) == true
+                        }
+                        ScriptValidator.validate(manualScript)
+                        check(compatible()) { "脚本版本、权限、布局或应用版本已改变。" }
                         device.begin(displayId, false); begun = true
                         val replayStarted = System.nanoTime()
                         val replay = withTimeout(10 * 60 * 1000L) {
                             ScriptRunner(
-                                execute = { args -> device.execute(args) },
+                                execute = { args ->
+                                    withDeviceStepAuthority({
+                                        (binding == null || repository.credential(binding.connection.id) == binding.key) && compatible()
+                                    }) {
+                                        if (deviceStepAllowed()) device.execute(args)
+                                        else DeviceToolResult.error("脚本或任务授权已变化。", "device_scope_changed")
+                                    }
+                                },
                                 onStep = { step -> run = run!!.copy(steps = run!!.steps + step); save(run!!) },
                                 onPhase = { phase -> mutable.update { it.copy(phase = phase) } },
-                                compatible = {
-                                    val live = repository.data.value.deviceScripts.find { it.id == manualScript.id }
-                                    valid() && live != null && live.revision == manualScript.revision && live.enabled && live.verified && !live.invalidated &&
-                                        (manualScript.environment == null || device.cacheEnvironment(displayId, manualScript.packages())?.supports(manualScript) == true)
-                                },
+                                compatible = ::compatible,
                             ).run(manualScript, supplied)
                         }
                         run = run!!.copy(cacheReplayMs = (System.nanoTime() - replayStarted) / 1_000_000)
-                        recordReplay(manualScript, replay)
+                        if (replay.outcome.status != "achieved") recordReplay(manualScript, replay)
+                        // A manual replay has no owner to inspect a partially applied
+                        // action. Keep its result and require the user to take over.
+                        val needsReview = replay.unsafeToResume && replay.outcome.status == "blocked"
                         val finished = run!!.copy(
-                            status = replay.outcome.status,
+                            status = if (needsReview) "needs_user" else replay.outcome.status,
                             answer = replay.outcome.answer,
                             error = replay.outcome.error,
                             verification = replay.outcome.verification,
                             cacheId = if (replay.outcome.status == "achieved") manualScript.id else null,
                             finishedAt = now(),
                         )
-                        withContext(NonCancellable) { save(finished); run = finished }
+                        withContext(NonCancellable) {
+                            run = repository.commitDeviceOutcome(finished, null, state.deviceScripts,
+                                pinned.takeIf { replay.outcome.status == "achieved" && compatible() })
+                        }
                     }
                     return@launch
                 }
@@ -318,6 +399,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                 // user's chosen model config, and run_workflow catalog.
                 val selected = connection ?: error("请先在「系统 → 模型连接」配置支持 Tool Calling 的模型连接。")
                 val key = binding?.key ?: repository.credential(selected.id)
+                check(valid() && repository.credential(selected.id) == key) { "设备任务连接或凭据已改变。" }
                 ConnectionPolicy.validate(selected, key, BuildConfig.DEBUG)
                 require(selected.protocol != "fixture") { "手机操作需要支持 Tool Calling 的模型连接。" }
                 require(instructions.length <= 32_000) { "角色或项目指令超过任务预算，请减少资料后重试。" }
@@ -334,6 +416,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                 run = started
                 repository.change { current ->
                     require(chatId == null || current.chats.any { it.id == chatId }) { "对话已删除。" }
+                    check(valid()) { "设备任务绑定已改变。" }
                     current.copy(
                         deviceRuns = (current.deviceRuns + started).takeLast(50),
                         drafts = if (chatId == null || binding != null) current.drafts else current.drafts - chatId,
@@ -351,13 +434,14 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                     persist = { updated ->
                         val live = repository.data.value.deviceRuns.find { it.id == updated.id }
                         val merged = updated.copy(
-                            modelRequests = live?.modelRequests ?: run?.modelRequests ?: updated.modelRequests,
+                            modelRequests = maxOf(live?.modelRequests ?: 0, modelRequests.get(), updated.modelRequests ?: 0),
                             learnedScriptIds = (updated.learnedScriptIds + live?.learnedScriptIds.orEmpty()).distinct(),
                         )
                         run = merged
                         save(merged)
                     },
                     publish = { recipe -> repository.publishVerifiedScript(recipe, started.id, state.deviceScripts) },
+                    publishFinal = { recipe -> repository.publishVerifiedScript(recipe, started.id, state.deviceScripts) },
                     phase = { phase -> mutable.update { it.copy(phase = phase) } },
                     validateCurrent = valid,
                     scriptCurrent = { recipe -> repository.data.value.deviceScripts.any { it.id == recipe.id && it.revision == recipe.revision && it.enabled && it.verified && !it.invalidated } },
@@ -365,15 +449,15 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                     playbackRequired = playbackRequired,
                     displayId = displayId,
                     screenshots = screenshots,
+                    credentialCurrent = { repository.credential(selected.id) == key },
                     extractWorkflow = if (cacheEnabled) { trace, env ->
-                        withTimeoutOrNull(15_000) {
-                            WorkflowExtractor(ModelClient(BuildConfig.DEBUG)).extract(
-                                selected, key, trimmed, trace, cacheScope, started.id, env, repository.data.value.deviceScripts,
-                            )
-                        }
+                        WorkflowExtractor.extract(trace, cacheScope, started.id, env, repository.data.value.deviceScripts)
                     } else null,
                 )
                 localSession = session
+                // The standalone task owns a lease for its full lifetime, even
+                // if cancellation happens while the first model call is pending.
+                session.begin()
                 val workflowHost = PhoneWorkflowHost(
                     context = context,
                     repository = repository,
@@ -406,45 +490,52 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                             workflowCatalog = if (forceProbe) ({ emptyList() }) else ({ workflowHost.catalog() }),
                             invokeWorkflow = if (forceProbe) null else ({ args -> workflowHost.invoke(args) }),
                             invokeDevice = { args -> session.execute(args) },
-                            validateOwner = { check(valid()) { "设备任务已取消或作用域已改变。" } },
+                            validateOwner = {
+                                check(valid() && repository.credential(selected.id) == key && valid()) { "设备任务已取消或作用域已改变。" }
+                            },
                             boardCredential = { board -> if (board.text("credentialRef") == "board") repository.credential(BoardSkillsAdapter.credentialId(board.text("endpoint"), BuildConfig.DEBUG)) else "" },
                             extraContext = standalone.recentConversationSummary,
                             traceKind = "device",
-                            onModelRequest = {
-                                val nextCount = (run?.modelRequests ?: 0) + 1
-                                run = run?.copy(modelRequests = nextCount)
-                            },
+                            onModelRequest = { modelRequests.incrementAndGet() },
                             parentBudget = binding?.budget,
                         )
                     }
                 }
                 currentCoroutineContext().ensureActive()
+                check(valid() && repository.credential(selected.id) == key && valid()) { "任务执行期间设备绑定或凭据已变化。" }
                 val completed = reply.outcome == "completed"
                 session.close(cancelled = false, rootCompleted = completed)
                 localSession = null
                 val latestRun = session.run
                 val finalStatus = when {
                     latestRun.status in setOf("needs_user", "blocked", "cancelled") -> latestRun.status
-                    completed -> "achieved"
+                    completed && latestRun.status == "achieved" && latestRun.verification != null -> "achieved"
                     reply.outcome in setOf("needs_user", "cancelled") -> reply.outcome
                     else -> "blocked"
                 }
                 val finished = latestRun.copy(
                     status = finalStatus,
-                    answer = reply.text.ifBlank { latestRun.answer },
-                    error = if (finalStatus == "achieved") null else (reply.stopReason ?: latestRun.error),
-                    modelRequests = run?.modelRequests ?: latestRun.modelRequests,
+                    answer = if (finalStatus == "achieved") reply.text.ifBlank { latestRun.answer } else latestRun.answer,
+                    error = if (finalStatus == "achieved") null else (reply.stopReason ?: latestRun.error ?: "未取得设备执行凭证。"),
+                    modelRequests = modelRequests.get(),
                     finishedAt = now(),
                 )
                 withContext(NonCancellable) { save(finished); run = finished }
             } catch (e: Exception) {
                 val cancelled = e is CancellationException && e !is TimeoutCancellationException
+                val live = repository.data.value
+                val linked = chatId?.let { id -> live.chats.singleOrNull { it.id == id } }
+                val revoked = linked != null && (!linked.phoneUseEnabled || linked.archived ||
+                    linked.agentId != chat?.agentId || linked.projectId != chat?.projectId ||
+                    deviceConnection(live, linked) != connection ||
+                    repository.instructions(linked, live) != (binding?.scopeInstructions ?: instructions))
+                val outcome = when { cancelled -> "cancelled"; revoked -> "blocked"; else -> "failed" }
                 val message = when { e is TimeoutCancellationException -> "达到等待或执行时间上限，已停止。"; cancelled -> "已停止，已执行步骤不会撤销。"; else -> e.message ?: "手机助手执行失败。" }
                 withContext(NonCancellable) {
                     runCatching { localSession?.close(cancelled = cancelled, rootCompleted = false) }
                     localSession = null
                     if (!(cancelled && run?.status == "achieved")) {
-                        run?.let { save(it.copy(status = if (cancelled) "cancelled" else "failed", finishedAt = now(), error = message)) }
+                        run?.let { save(it.copy(status = outcome, modelRequests = modelRequests.get(), finishedAt = now(), error = message)) }
                         mutable.update { it.copy(error = if (cancelled) null else message) }
                     }
                 }
@@ -472,5 +563,14 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         job!!.start(); return true
     }
 
-    private suspend fun save(run: DeviceRun) { repository.change { it.copy(deviceRuns = it.deviceRuns.map { row -> if (row.id == run.id) run else row }) } }
+    private suspend fun save(run: DeviceRun) {
+        repository.change { state ->
+            state.copy(deviceRuns = state.deviceRuns.map { row ->
+                if (row.id != run.id) row else run.copy(
+                    modelRequests = maxOf(run.modelRequests ?: 0, row.modelRequests ?: 0),
+                    learnedScriptIds = (row.learnedScriptIds + run.learnedScriptIds).distinct(),
+                )
+            })
+        }
+    }
 }

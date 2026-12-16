@@ -3,6 +3,19 @@ import XCTest
 final class ConnectionSaveTests: XCTestCase {
     private let app = XCUIApplication()
 
+    func testWelcomeHandsOffToTheLocalWorkspace() {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "1", "-melo.reduceMotion", "NO",
+                               "-melo.interfaceLanguage", "en"]
+        app.launch()
+        // The app also hosts a WebView behind the opening. Select the opening's own action.
+        let skip = app.buttons["Skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 5))
+        // The welcome ends at 10.774 s. A broken native handshake would wait for the 22 s watchdog.
+        XCTAssertTrue(skip.waitForNonExistence(timeout: 17))
+        XCTAssertTrue(app.buttons["history.new"].isHittable)
+    }
+
     func testUsageBudgetDecimalPersistsInExistingVoiceSettings() {
         continueAfterFailure = false
         openSettings(); app.buttons["liveVoice.open"].tap()
@@ -103,6 +116,163 @@ final class ConnectionSaveTests: XCTestCase {
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
+    private func launchCompact(large: Bool = false, ambiguous: Bool = false) {
+        continueAfterFailure = false
+        app.launchArguments = ["-melo-preview-section", "1", "-melo-preview-compact",
+                               "-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN",
+                               "-AppleLanguages", "(zh-Hans)", "-melo.textSize", large ? "larger" : "system"]
+        if ambiguous { app.launchArguments.append("-melo-preview-ambiguous") }
+        app.launch()
+        let advisory = app.alerts.buttons["知道了"]
+        if advisory.waitForExistence(timeout: 1) { advisory.tap() }
+        XCTAssertTrue(app.buttons["chat.execution"].firstMatch.waitForExistence(timeout: 12))
+    }
+
+    func testCompactAmbiguousPaths() {
+        launchCompact(ambiguous: true)
+        app.buttons["chat.execution"].firstMatch.tap()
+        let files = app.buttons.matching(identifier: "chat.execution.file")
+        XCTAssertTrue(files.element(boundBy: 1).waitForExistence(timeout: 3))
+        XCTAssertEqual(files.count, 2)
+        let receipt = app.staticTexts["chat.execution.receipt"].firstMatch
+        let copy = app.buttons["chat.execution.copy"].firstMatch
+        files.element(boundBy: 0).tap()
+        XCTAssertTrue(receipt.waitForExistence(timeout: 3))
+        XCTAssertFalse(copy.exists)
+        files.element(boundBy: 0).tap()
+        XCTAssertTrue(receipt.waitForNonExistence(timeout: 3))
+        files.element(boundBy: 1).tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertFalse(receipt.exists)
+        XCTAssertTrue(app.staticTexts["+  gap: 12px;"].exists)
+        capture("compact-ambiguous-paths")
+    }
+
+    func testCompactExecutionDisclosures() {
+        launchCompact()
+        let details = app.buttons["chat.execution"].firstMatch
+        let file = app.buttons["chat.execution.file"].firstMatch
+        let copy = app.buttons["chat.execution.copy"].firstMatch
+        let receipt = app.staticTexts["chat.execution.receipt"].firstMatch
+        XCTAssertFalse(file.exists)
+        XCTAssertFalse(copy.exists)
+        XCTAssertFalse(receipt.exists)
+        XCTAssertFalse(app.staticTexts["+  gap: 12px;"].exists)
+        XCTAssertGreaterThanOrEqual(details.frame.height, 43)
+        capture("compact-01-summary")
+        details.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 3))
+        XCTAssertFalse(copy.exists)
+        XCTAssertFalse(receipt.exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "chat.execution.file").count, 1)
+        capture("compact-02-steps")
+        file.tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertTrue(receipt.exists)
+        XCTAssertTrue(app.staticTexts["+  gap: 12px;"].exists)
+        XCTAssertTrue(app.staticTexts["-  gap: 6px;"].exists)
+        XCTAssertTrue(copy.isHittable)
+        capture("compact-03-patch")
+        details.tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
+        details.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 3))
+        XCTAssertFalse(copy.exists)
+        XCTAssertFalse(receipt.exists)
+        details.tap()
+        let input = app.descendants(matching: .any).matching(identifier: "chat.composer").firstMatch
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        input.typeText("first\nsecond")
+        let two = input.frame.height
+        input.typeText("\nthird")
+        let three = input.frame.height
+        input.typeText("\nfourth\nfifth")
+        XCTAssertTrue((input.value as? String)?.contains("fifth") == true)
+        XCTAssertGreaterThan(three, two)
+        XCTAssertEqual(three, input.frame.height, accuracy: 1)
+        XCTAssertTrue(app.buttons["chat.voiceCall"].isHittable)
+        XCTAssertTrue(app.buttons["chat.dismissKeyboard"].isHittable)
+        capture("compact-04-keyboard")
+        app.buttons["发送消息"].tap()
+        XCTAssertTrue(app.buttons["chat.stop"].waitForExistence(timeout: 5))
+        let running = app.buttons.matching(identifier: "chat.execution").element(boundBy: 1)
+        XCTAssertTrue(running.isHittable)
+        capture("compact-05-running")
+        running.tap()
+        XCTAssertTrue(app.buttons["chat.stop"].isHittable)
+        app.buttons["chat.stop"].tap()
+        XCTAssertTrue(app.buttons["chat.stop"].waitForNonExistence(timeout: 5))
+    }
+
+    func testCompactExecutionLargeText() {
+        launchCompact(large: true)
+        let details = app.buttons["chat.execution"].firstMatch
+        XCTAssertTrue(details.isHittable)
+        details.tap()
+        let file = app.buttons["chat.execution.file"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 4))
+        XCTAssertTrue(file.isHittable)
+        XCTAssertLessThanOrEqual(file.frame.maxX, app.frame.maxX)
+        XCTAssertTrue(app.buttons["chat.voiceCall"].isHittable)
+        capture("compact-06-large")
+    }
+
+    func testHomeComposerAnchorsAndDismisses() {
+        checkComposer(home: true)
+    }
+
+    func testConversationComposerAnchorsAndDismisses() {
+        checkComposer(home: false)
+    }
+
+    private func checkComposer(home: Bool) {
+        continueAfterFailure = false
+        let scope = home ? "home" : "chat"
+        app.launchArguments = ["-melo-preview-section", home ? "0" : "1", "-melo-preview-topics",
+                               "-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        app.launch()
+        let advisory = app.alerts.buttons["知道了"].firstMatch
+        if advisory.waitForExistence(timeout: 2) { advisory.tap() }
+        let field = app.descendants(matching: .any).matching(identifier: scope + ".composer").firstMatch
+        let collapse = app.buttons[scope + ".dismissKeyboard"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        let initialBottom = field.frame.maxY
+        capture(scope + "-idle")
+        // Includes the home indicator and, in chat, the 44 pt action row.
+        XCTAssertLessThan(app.frame.maxY - initialBottom, home ? 60 : 108)
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(collapse.waitForExistence(timeout: 3))
+        XCTAssertTrue(collapse.isHittable)
+        XCTAssertGreaterThanOrEqual(collapse.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(collapse.frame.height, 44)
+        // XCUI's key grid excludes the candidate strip on a Chinese keyboard.
+        let panel = app.otherElements["inputView"].firstMatch
+        let top = panel.exists ? panel.frame.minY : keyboard.frame.minY
+        XCTAssertLessThanOrEqual(collapse.frame.maxY, top)
+        XCTAssertLessThan(top - field.frame.maxY, home ? 28 : 72)
+        field.typeText("draft")
+        capture(scope + "-typing")
+        collapse.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        XCTAssertTrue(collapse.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(field.frame.maxY, initialBottom, accuracy: 2)
+
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        let surface = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.30))
+        surface.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 4))
+        surface.press(forDuration: 0.05, thenDragTo: surface.withOffset(CGVector(dx: 0, dy: 86)))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        XCTAssertTrue((field.value as? String)?.contains("draft") == true)
+        XCTAssertEqual(field.frame.maxY, initialBottom, accuracy: 2)
     }
 
     func testOpeningHandsOffToAnEditableConversation() {
@@ -319,10 +489,11 @@ final class ConnectionSaveTests: XCTestCase {
             app.terminate()
             app.launchArguments = ["-melo.interfaceLanguage", "zh-CN"]
             app.launch()
-            app.buttons["从一个想法开始…"].tap()
+            let home = app.descendants(matching: .any)["home.composer"]
+            XCTAssertTrue(home.waitForExistence(timeout: 12))
+            home.tap()
+            home.typeText("Hello")
             let composer = app.descendants(matching: .any)["chat.composer"]
-            composer.tap()
-            composer.typeText("Hello")
             app.buttons["发送消息"].tap()
             let draft = app.descendants(matching: .any)["chat.replyDraft"].firstMatch
             XCTAssertTrue(draft.waitForExistence(timeout: 3), "Provisional text must appear before the delayed terminal frame.")

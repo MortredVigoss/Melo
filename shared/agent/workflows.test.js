@@ -64,7 +64,7 @@ test('Workflow reuse cannot bypass an existing research-before-phone dependency'
 test('run_workflow resolves by name + params, formats compact catalog lines, and rejects ambiguous names', () => {
   const named = { ...script, id: 'settings-search', name: 'settings_search', description: 'Search a keyword in Android Settings', parameters: ['keyword'], goalTemplate: 'Search {{keyword}} in Settings' };
   const entries = catalog([named]);
-  assert.equal(formatWorkflowCatalog(entries), '- settings_search(keyword): Search a keyword in Android Settings');
+  assert.equal(formatWorkflowCatalog(entries), '- settings_search(keyword): Search a keyword in Android Settings [script.settings-search @1]');
   assert.deepEqual(
     prepareWorkflowCall({ catalog: entries, args: { name: 'settings_search', params: { keyword: 'Bluetooth' } } }),
     { scriptId: 'settings-search', revision: 1, parameters: { keyword: 'Bluetooth' }, goal: 'Search Bluetooth in Settings' },
@@ -74,4 +74,26 @@ test('run_workflow resolves by name + params, formats compact catalog lines, and
   assert.equal(evaluate({ version: 1, op: 'catalog', names: ['run_workflow'] }).value[0].name, 'run_workflow');
   assert.equal(evaluate({ version: 1, op: 'validateTool', name: 'run_workflow', arguments: { name: 'settings_search', params: { keyword: 'Bluetooth' } } }).ok, true);
   assert.equal(evaluate({ version: 1, op: 'toolEffect', name: 'run_workflow' }).value, 'write');
+});
+
+test('named replays keep version binding, grant boundaries and required dependencies', () => {
+  const changed = { ...environment, appVersions: { 'fixture.app': 2 } };
+  assert.deepEqual(workflowCatalog({scripts:[script],scope:'owner',environment:changed}),[]);
+  const call = { id:'run', name:'run_workflow', arguments:{name:script.name,params:{}} };
+  const entries = catalog([script]);
+  assert.throws(() => prepareWorkflowCall({catalog:[...entries,{...entries[0],name:'Other'}],args:call.arguments}),{code:'WORKFLOW_NOT_AVAILABLE'});
+  assert.throws(() => prepareWorkflowCall({catalog:entries,args:{...call.arguments,params:{wrong:'value'}}}),{code:'INVALID_TOOL_ARGUMENTS'});
+  const denied=turnFixture();
+  denied.event({type:'request'});
+  assert.deepEqual(denied.event({type:'calls',calls:[call]}).permitted,[]);
+  const gated=turnFixture({allowedTools:['run_workflow','web_search'],toolDependencies:{phone_use:['web_search']}});
+  gated.event({type:'request'});
+  assert.equal(gated.event({type:'calls',calls:[call]}).rejections.run,'PREREQUISITE_MISSING');
+  for(const ok of [true,false]) {
+    const turn=turnFixture({allowedTools:['run_workflow']});
+    turn.event({type:'request'});
+    assert.deepEqual(turn.event({type:'calls',calls:[call]}).permitted,['run']);
+    turn.event({type:'result',callId:'run',ok});turn.event({type:'request'});
+    assert.equal(turn.event({type:'complete'}).status,ok?'completed':'blocked');
+  }
 });

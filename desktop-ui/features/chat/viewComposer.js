@@ -17,9 +17,10 @@ import { renderTeamPanel } from '../../teamPanel.js';
 import { voiceInputSupported, voiceInputActive, voiceInputLabel, renderVoiceInput } from '../../voiceInput.js';
 import { voiceCallActive, voiceCallSupported, renderVoiceCallToggle, renderVoiceCall } from '../../voiceCall.js';
 import { turnLabel } from './turnPresentation.js';
-import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
+import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, truncate, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
 import { chatState } from './state.js';
-import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './controller.js';
+import { selectEditor, readingAttachments } from './drafts.js';
+import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './composerSelectors.js';
 
 function thinkingLabel() {
   if (!chatState.sending) {
@@ -78,7 +79,7 @@ function renderComposerAttachmentMenu() {
   }
 
   return ui`
-    <div class="composer-attachment-menu">
+    <div class="composer-attachment-menu" data-neural-key="composer-attachment-menu">
       <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="image/*">
         <span class="chip-icon">${icon.image}</span>
         图片文件
@@ -193,11 +194,15 @@ function renderSlashPalette() {
 }
 
 function renderComposerCard({ inline = false } = {}) {
+  selectEditor();
   const data = getBootstrap();
   const composerChat = !isOverview() ? activeChat() : null;
   const project = data.projects.find(p=>p.id===(composerChat ? composerChat.projectId : newChatSelection().projectId));
   const workspace = data.workspace || {};
   const selectedFile = workspace.selectedFile;
+  const contextIds = new Set([...(composerChat?.contextArtifactIds || newChatSelection().artifactIds || []), ...(project?.knowledgeIds || [])]);
+  const team = composerTeamPlan();
+  const contextLabel = [project?.name, contextIds.size ? t("知识库") + " " + contextIds.size : "", team?.members?.length ? t("团队") + " " + team.members.length : ""].filter(Boolean).join(" · ");
   const voiceSupported = voiceInputSupported();
   const isHomeComposer = !inline;
   const voicePreviewMarkup = renderVoiceInput(chatState.voice, escapeHtml);
@@ -224,10 +229,14 @@ function renderComposerCard({ inline = false } = {}) {
 
   return ui`
     <div class="composer-shell">
-      <div class="composer-conversation-choice agent-chip-anchor">${renderAgentSelectorChip()}${chatState.agentSelectionSaving?ui`<span class="list-row-meta" role="status" aria-live="polite">正在切换Agent…</span>`:''}</div>
-      ${renderImageTaskControls(chatState.composerAttachments)}
       ${renderExecutionPanel()}
-      ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send">已核对，作为新请求重新执行</button></div>` : ''}
+      ${chatState.recoveredDrafts.length ? ui`<button class="small-button" type="button" data-action="recover-chat-draft" ${chatState.sending || readingAttachments(chatState.draftOwner) ? 'disabled' : ''}>${t('切换未发送的草稿')}</button>` : ''}
+      ${[...(chatState.imageRetries.get(composerChat?.id)?.values() || [])].map(item=>ui`<div class="inline-actions run-steps-note" role="status">
+        <span title="${escapeHtml(item.content)}">${t('补图未确认')} · ${escapeHtml(truncate(item.content, 14))}</span>
+        <button type="button" class="small-button" data-action="restart-interrupted-send" data-retry-mode="resume" data-image-request="${escapeHtml(item.requestId)}" ${chatState.sending?'disabled':''}>${t('按原请求重试')}</button>
+        <button type="button" class="small-button" data-action="restart-interrupted-send" data-retry-mode="new" data-image-request="${escapeHtml(item.requestId)}" ${chatState.sending?'disabled':''}>${t('重新执行（可能再次计费）')}</button>
+      </div>`).join('')}
+      ${chatState.composerRetry?.interrupted && chatState.composerRetry.chatId === composerChat?.id ? ui`<div class="alert">上次请求已中断，可能已有部分操作完成。请先核对对话与执行记录。<button type="button" class="small-button" data-action="restart-interrupted-send" data-request="${escapeHtml(chatState.composerRetry.requestId)}">已核对，作为新请求重新执行</button></div>` : ''}
       ${
         !conversationConnectionReady(data.settings.config, composerChat ? composerChat.modelSelection : newChatSelection().model)
           ? ui`
@@ -247,7 +256,8 @@ function renderComposerCard({ inline = false } = {}) {
       ${chatState.sending && !replyRunsElsewhere() ? ui`<div class="thinking-banner">${escapeHtml(thinkingLabel())}</div>` : ''}
 
       <div class="composer-card ${inline ? 'is-thread' : ''}">
-        <form data-form="composer" class="composer-form">
+        <form hidden id="image-task-settings"><button type="submit" disabled></button></form>
+        <form data-form="composer" data-editor-epoch="${chatState.editorEpoch}" class="composer-form">
           <div class="composer-core">
             ${footerMarkup}
             <div class="composer-actions">
@@ -261,12 +271,27 @@ function renderComposerCard({ inline = false } = {}) {
                   <span class="toolbar-icon">${icon.plus}</span>
                 </button>
                 ${renderComposerAttachmentMenu()}
+                <details class="reading-menu composer-tools" data-neural-key="composer-tools">
+                  <summary class="reading-control" title="${escapeHtml(contextLabel || t('工具'))}">
+                    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 6h3m4 0h9M2 14h9m4 0h3"/><circle cx="7" cy="6" r="2"/><circle cx="13" cy="14" r="2"/></svg>
+                    <span>工具</span>${contextLabel ? ui`<small>${escapeHtml(contextLabel)}</small>` : ''}
+                  </summary>
+                  <div class="reading-options">
+                ${renderTeamPanel({scope:'chat',lead:activeChatAgentProfile(),agents:conversationAgents(data,{overview:isOverview(),newProjectId:newChatSelection().projectId}),plan:team,disabled:false,escapeHtml})}
+                ${renderConversationContext({chat:!isOverview()?activeChat():null,projectId:newChatSelection().projectId,artifactIds:newChatSelection().artifactIds,projects:data.projects,artifacts:data.artifacts},escapeHtml)}
+                    ${renderImageTaskControls(chatState.composerAttachments, isOverview() ? null : data.settings.selectedChatId || null)}
+                    <label class="reading-language">语音识别语言
+                <select class="voice-language" aria-label="语音识别语言" data-voice-language ${voiceInputActive(chatState.voice) || chatState.agentSelectionSaving ? 'disabled' : ''}>
+                  ${[['zh-CN', t("中文")], ['en-US', 'English'], ['system', t("系统语言")]].map(([value, label]) => ui`<option value="${value}" ${(voiceLanguage() || 'system') === value ? 'selected' : ''}>${label}</option>`).join('')}
+                </select>
+                    </label>
+                  </div>
+                </details>
+      <div class="composer-conversation-choice agent-chip-anchor" data-neural-key="composer-agent-choice">${renderAgentSelectorChip()}${chatState.agentSelectionSaving?ui`<span class="list-row-meta" role="status" aria-live="polite">正在切换Agent…</span>`:''}</div>
                 <span class="composer-status-copy">${escapeHtml(composerHintText({ inline }))}</span>
               </div>
 
               <div class="composer-bottom-right">
-                ${renderTeamPanel({scope:'chat',lead:activeChatAgentProfile(),agents:conversationAgents(data,{overview:isOverview(),newProjectId:newChatSelection().projectId}),plan:composerTeamPlan(),disabled:false,escapeHtml})}
-                ${renderConversationContext({chat:!isOverview()?activeChat():null,projectId:newChatSelection().projectId,artifactIds:newChatSelection().artifactIds,projects:data.projects,artifacts:data.artifacts},escapeHtml)}
                 ${renderModelPicker({
                   config: data.settings.config,
                   selection:!isOverview() && activeChat() ? activeChat().modelSelection : newChatSelection().model,
@@ -281,9 +306,6 @@ function renderComposerCard({ inline = false } = {}) {
                   ${renderAtomicButton()}
                 </div>
 
-                <select class="voice-language" aria-label="语音识别语言" data-voice-language ${voiceInputActive(chatState.voice) || chatState.agentSelectionSaving ? 'disabled' : ''}>
-                  ${[['zh-CN', t("中文")], ['en-US', 'English'], ['system', t("系统语言")]].map(([value, label]) => ui`<option value="${value}" ${(voiceLanguage() || 'system') === value ? 'selected' : ''}>${label}</option>`).join('')}
-                </select>
                 ${callAvailable || callLive ? renderVoiceCallToggle(chatState.voiceCall, escapeHtml, { disabled: voiceInputActive(chatState.voice), icon: icon.callWave, liveIcon: icon.stop }) : ''}
                 <button
                   class="composer-icon-button ${chatState.voice.recording ? 'is-recording' : ''}"
@@ -359,7 +381,7 @@ function renderAgentSelectorChip() {
             data-action="toggle-agent-selector"
             aria-haspopup="dialog" aria-expanded="${chatState.agentSelectorOpen}" aria-controls="agent-selector-panel"
             title="选择对话Agent" aria-label="选择对话 Agent" ${chatState.agentSelectionSaving ? 'disabled' : ''}>
-      <span class="agent-selector-caption">Agent</span>${renderAgentAvatar(agent, escapeHtml, 22)} ${escapeHtml(agent.name)}
+      <span class="agent-selector-caption">Agent</span>${renderAgentAvatar(agent, escapeHtml, 22)} <span class="agent-chip-name">${escapeHtml(agent.name)}</span>
       <span class="selector-caret">▾</span>
     </button>
   `;

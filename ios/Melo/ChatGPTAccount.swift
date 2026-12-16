@@ -200,12 +200,12 @@ struct ImageSizeRejected: Error {}
         }
         // Ordinary replies may still make or edit an image when the wording was not
         // recognised up front: the model decides, instead of saying the tool is missing.
-        let offersImageTool = allowImageTool && imageTask?.makesImage != true && ChatGPTRequest.allowsTool("image", messages: requestHistory ?? messages)
+        let offersImageTool = allowImageTool && imageTask?.makesImage != true && imageInputs.isEmpty && ChatGPTRequest.allowsTool("image_generation", messages: requestHistory ?? messages)
         if offersImageTool {
             let plan = imageTask ?? ImageTaskPlan()
             body["tools"] = ((body["tools"] as? [[String: Any]]) ?? []) + [["type": "image_generation", "model": plan.model].merging(plan.size == "auto" ? [:] : ["size": plan.size]) { _, new in new }]
             if body["tool_choice"] == nil { body["tool_choice"] = "auto" }
-            body["instructions"] = ((body["instructions"] as? String) ?? "") + "\n你可以调用 image_generation 生成或修改图片。用户要求做图，或附上图片并提出修改要求时，直接调用它交付图片，不要说缺少工具；只是提问或看图分析时不要生成。用户提到之前的图片（如“第二张”“原图”）而本轮没有附带那张图时，不要凭空生成新图，请说明需要哪一张。"
+            body["instructions"] = ((body["instructions"] as? String) ?? "") + ChatGPTRequest.imageCapability
         }
         let imageMode = imageTask?.makesImage == true || offersImageTool
         // Phone tools (device data + web pages + read_history) are offered only for ordinary replies, never image generation.
@@ -385,6 +385,8 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
             await MainActor.run { updates.onObservation?(snapshot) }
         }
         let requestStarted = ProcessInfo.processInfo.systemUptime
+        // Includes size fallbacks, after the last trace/status await.
+        try await PhoneExecutionScope.dispatch.authorize(AgentLoopRequest.toolNames(body))
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw MeloError.message("模型服务没有响应。") }
         guard http.statusCode == 200 else {

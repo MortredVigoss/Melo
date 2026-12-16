@@ -89,3 +89,11 @@ test('the portable scene reducer keeps a normalized review on pipeline stages on
   scene = executionScene({ action: 'event', scene, at: 't3', event: { id: 'goal-check:4', name: '核对任务交付', kind: 'pipeline', status: 'failed', goalReview: { v: 1, decision: 'approved' } } });
   assert.equal(scene.pipeline.find(row => row.id === 'goal-check:4').goalReview, undefined, 'a malformed review is dropped, the stage stays');
 });
+
+test('a saved headline cannot mark missing requirements or uncited external claims as passed', () => {
+  for (const status of ['unavailable', 'missing', 'met']) {
+    const review = normalizeGoalReview({ v: 1, decision: 'complete',
+      requirements: [{ text: 'effect', kind: 'external_effect', status, evidenceIds: [] }] });
+    assert.equal(goalReviewTally(review).passed, false);
+  }
+});

@@ -262,11 +262,7 @@ export const webScreenshotTool = {
     },
     required: ['url'],
   },
-  examples: [
-    { url: 'https://example.com' },
-    { url: 'https://news.ycombinator.com', fullPage: true, width: 1024 },
-  ],
-
+  examples: [{ url: '<requested HTTP(S) URL>', fullPage: true }],
   async run({ url, fullPage = false, width, waitFor } = {}, context = {}) {
     const { signal, workspacePath } = context;
     const deps = {

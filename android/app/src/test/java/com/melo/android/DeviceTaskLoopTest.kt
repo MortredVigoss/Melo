@@ -134,13 +134,13 @@ class DeviceTaskLoopTest {
 
     @Test fun phoneBatchGuardChainsTapIntoTypeTextAndStopsEarlyOnUnexpectedScreenChange() {
         val guard = PhoneBatchGuard()
-        val inputNode = buildJsonObject { put("node_id", "n2"); put("view_id", "search_box"); put("editable", true); put("focused", true) }
-        val s1 = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "s1"); put("package_name", "com.app"); put("nodes", buildJsonArray { add(inputNode) }) })
-        val s2 = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "s2"); put("package_name", "com.app"); put("nodes", buildJsonArray { add(buildJsonObject { put("node_id", "n5"); put("view_id", "search_box"); put("editable", true); put("focused", true) }) }) })
+        val inputNode = buildJsonObject { put("node_id", "n2"); put("view_id", "search_box"); put("editable", true); put("enabled", true); put("focused", true) }
+        val s1 = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "s1"); put("package_name", "com.app"); put("display_id", 0); put("window_id", 5); put("nodes", buildJsonArray { add(inputNode) }) })
+        val s2 = DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "s2"); put("package_name", "com.app"); put("display_id", 0); put("window_id", 5); put("nodes", buildJsonArray { add(buildJsonObject { put("node_id", "n5"); put("view_id", "search_box"); put("editable", true); put("enabled", true); put("focused", true) }) }) })
         val tapArgs = args("tap", "screen_id" to "s1", "node_id" to "n2")
         assertTrue(guard.prepare(tapArgs) is PhoneBatchGuard.Decision.Ready)
         guard.record(tapArgs, s1)
-        val guard2 = PhoneBatchGuard()
+        val guard2 = PhoneBatchGuard(initialScreen = s1)
         guard2.prepare(tapArgs)
         guard2.record(tapArgs, s2)
         val typeArgs = args("type_text", "screen_id" to "s1", "node_id" to "n2", "text" to "coffee")

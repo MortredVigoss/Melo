@@ -99,7 +99,10 @@ export function intentAllowsUncertaintyMarker(intent) {
 
 // Only standalone greetings skip retrieval. Ongoing acknowledgements keep context.
 export function isStandaloneGreeting({ text = '', messages = [], compactSummary = '' } = {}) {
-  return messages.length <= 1 && !compactSummary && !messages.at(-1)?.attachments?.length &&
+  const only = messages[0];
+  const opening = !messages.length || (messages.length === 1 && only?.role === 'user' &&
+    typeof only.content === 'string' && only.content.trim() === text.trim() && !only.attachments?.length);
+  return opening && !compactSummary &&
     (GREETING_PATTERN.test(text.trim()) || SHORT_ACK_PATTERN.test(text.trim()));
 }
 

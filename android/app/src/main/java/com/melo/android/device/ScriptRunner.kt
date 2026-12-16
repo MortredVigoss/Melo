@@ -21,9 +21,20 @@ class ScriptRunner(private val execute: suspend (JsonObject) -> DeviceToolResult
     private fun expand(text: String, values: Map<String, String>): String {
         return GoalTemplate.render(text, values)
     }
-    private suspend fun observe(window: Int? = null): DeviceToolResult = execute(buildJsonObject {
-        put("action", "observe"); window?.let { put("window_id", it) }
-    })
+    private suspend fun observe(window: Int? = null): DeviceToolResult {
+        currentCoroutineContext().ensureActive()
+        ensureCompatible()
+        return execute(buildJsonObject {
+            put("action", "observe"); window?.let { put("window_id", it) }
+        })
+    }
+    private suspend fun currentScreen(): DeviceToolResult? {
+        if (!compatible()) return null
+        return try {
+            observe().takeIf { compatible() && it.ok && it.data.text("screen_id").isNotBlank() }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }
     private suspend fun prepare(step: ScriptStep, values: Map<String, String>, deadline: Long = Long.MAX_VALUE): Pair<DeviceToolResult, JsonObject?> {
         val until = minOf(deadline, System.nanoTime() + step.timeoutMs * 1_000_000L)
         var lastError = "目标页面或节点尚未出现。"
@@ -73,8 +84,8 @@ class ScriptRunner(private val execute: suspend (JsonObject) -> DeviceToolResult
     }
     suspend fun run(script: DeviceScript, parameters: Map<String, String>): ScriptReplay {
         ScriptValidator.validate(script)
-        require(parameters.keys.all { it in script.parameters } && script.parameters.all { it in parameters } && parameters.values.all { it.length <= 4000 }) { "脚本输入参数缺失或过长。" }
-        var completed = 0; var unsafe = false; var lastReceipt: DeviceToolResult? = null; var lastScreen: DeviceToolResult? = null; var activeAction = "observe"
+        require(parameters.keys.all { it in script.parameters } && script.parameters.all { it in parameters } && parameters.values.all { it.isNotBlank() && it.length <= 4000 }) { "脚本输入参数缺失或过长。" }
+        var completed = 0; var unsafe = false; var lastReceipt: DeviceToolResult? = null; var activeAction = "observe"
         val populated = mutableMapOf<Pair<String, NodeSelector?>, String>()
         fun matchesExpect(screen: JsonObject, expect: StepExpect, values: Map<String, String>): Boolean {
             if (expect.packageName.isNotBlank() && screen.text("package_name") != expect.packageName) return false
@@ -128,24 +139,28 @@ class ScriptRunner(private val execute: suspend (JsonObject) -> DeviceToolResult
                     ensureCompatible()
                     if (step.action in setOf("tap", "type_text", "submit_input", "swipe", "back")) unsafe = true
                     receipt = execute(args)
-                    if (!receipt.ok && receipt.data.text("code") in setOf("stale_screen", "stale_target", "user_declined", "invalid_arguments", "input_not_focused", "submission_unavailable")) unsafe = previouslyUnsafe
-                    if (receipt.ok || receipt.data.text("code") !in setOf("stale_screen", "stale_target") || attempt == 1) break
+                    val effectUncertain = receipt.data.text("effect_state") in setOf("applied", "unknown")
+                    if (!receipt.ok && !effectUncertain && receipt.data.text("code") in setOf("stale_screen", "stale_target", "user_declined", "invalid_arguments", "input_not_focused", "submission_unavailable")) unsafe = previouslyUnsafe
+                    if (receipt.ok || effectUncertain || receipt.data.text("code") !in setOf("stale_screen", "stale_target") || attempt == 1) break
                 }
                 val result = receipt!!
                 lastReceipt = result
-                if (result.data.text("screen_id").isNotBlank()) lastScreen = result
                 // Even a custom unlabeled button can commit. Never auto-resume a
                 // failed cache by replaying previous taps/typing from the beginning.
                 if (step.action in setOf("tap", "type_text", "submit_input", "swipe", "back") && (result.ok || result.data.text("code") !in setOf("stale_screen", "stale_target", "user_declined", "invalid_arguments", "input_not_focused", "submission_unavailable"))) unsafe = true
                 onStep(DeviceStep(step.action, result.ok, "本机脚本第 ${index + 1} 步" + if (result.ok) "已返回执行回执" else "失败，已停止", durationMs = (System.nanoTime() - started) / 1_000_000, code = result.data.text("code")))
                 if (!result.ok) {
-                    val current = lastScreen ?: runCatching { observe() }.getOrNull()
+                    val current = when {
+                        result.data.text("code") in setOf("user_declined","device_scope_changed") || !compatible() -> null
+                        result.data["fresh_screen"] == JsonPrimitive(true) && result.data.text("screen_id").isNotBlank() -> result
+                        else -> currentScreen()
+                    }
                     val reason = result.data.text("error").ifBlank { result.data.text("code").ifBlank { "step failed" } }
                     return ScriptReplay(DeviceOutcome(if (result.data.text("code") == "user_declined") "needs_user" else "blocked", error = "stuck at step ${index + 1} (${step.action}): $reason"), completed, unsafe || result.data.text("code") == "user_declined", failedStep = index + 1, lastScreen = current)
                 }
+                ensureCompatible()
                 if (step.expect != null) {
                     val checkScreen = if (result.data.text("screen_id").isNotBlank()) result else observe()
-                    if (checkScreen.data.text("screen_id").isNotBlank()) lastScreen = checkScreen
                     if (!checkScreen.ok || !matchesExpect(checkScreen.data, step.expect, parameters)) {
                         val expectedDesc = listOf(step.expect.packageName, step.expect.viewId, expand(step.expect.text, parameters)).filter(String::isNotBlank).joinToString(" / ")
                         onStep(DeviceStep(step.action, false, "步骤 ${index + 1} 后页面不符合预期（$expectedDesc）", code = "expect_mismatch"))
@@ -160,7 +175,6 @@ class ScriptRunner(private val execute: suspend (JsonObject) -> DeviceToolResult
                 onPhase("本机动作 · 核对当前前台 App…")
                 ensureCompatible()
                 val fresh = observe()
-                if (fresh.data.text("screen_id").isNotBlank()) lastScreen = fresh
                 ensureCompatible()
                 val verified = DeviceCompletion.verifyAppLaunch(script.completion.packageName, lastReceipt, fresh)
                 onStep(DeviceStep("finish", verified.ok, if (verified.ok) "已核对当前前台 App；尚未核对其他页面任务" else "目标 App 未在前台", code = verified.data.text("code")))
@@ -173,7 +187,6 @@ class ScriptRunner(private val execute: suspend (JsonObject) -> DeviceToolResult
             val target = ScriptStep("wait", assertion.packageName, assertion.windowTitle, timeoutMs = completionTimeoutMs)
             val until = System.nanoTime() + completionTimeoutMs * 1_000_000L
             var previous = prepare(target, parameters, until).first
-            if (previous.data.text("screen_id").isNotBlank()) lastScreen = previous
             fun visibleIn(screen: JsonObject, value: String) = DeviceCompletion.matchesVisibleText(screen, value)
             fun visible(): Boolean = (text.isBlank() || visibleIn(previous.data, text)) && required.all { visibleIn(previous.data, it) }
             while ((!visible() || previous.data["stable"]?.jsonPrimitive?.booleanOrNull == false) && System.nanoTime() < until) { delay(250); if (System.nanoTime() < until) previous = prepare(target, parameters, until).first }
@@ -181,7 +194,6 @@ class ScriptRunner(private val execute: suspend (JsonObject) -> DeviceToolResult
             val started = System.nanoTime()
             ensureCompatible()
             val fresh = observe(previous.data["window_id"]?.jsonPrimitive?.intOrNull)
-            if (fresh.data.text("screen_id").isNotBlank()) lastScreen = fresh
             ensureCompatible()
             val verified = DeviceCompletion.verify(claim, previous, fresh)
             if (verified.ok && !required.all { visibleIn(previous.data, it) && visibleIn(fresh.data, it) }) return ScriptReplay(DeviceOutcome("blocked", error = "stuck at completion: required visible text did not match parameters."), completed, unsafe, failedStep = completed, lastScreen = fresh)
@@ -189,12 +201,12 @@ class ScriptRunner(private val execute: suspend (JsonObject) -> DeviceToolResult
             return ScriptReplay(if (verified.ok) DeviceOutcome("achieved", claim.text("summary"), verification = "visible_facts") else DeviceOutcome("blocked", error = "stuck at completion: ${verified.data.text("error")}"), completed, unsafe, failedStep = if (verified.ok) null else completed, lastScreen = fresh)
         } catch (e: CancellationException) { throw e }
         catch (e: ReplayFailure) {
-            val current = lastScreen ?: if (e.code != "cache_environment_changed" && compatible()) runCatching { observe() }.getOrNull() else null
+            val current = if (e.code in setOf("cache_environment_changed","device_scope_changed","user_declined")) null else currentScreen()
             onStep(DeviceStep("observe", false, "脚本第 ${completed + 1} 步定位失败，未重放动作", code = e.code))
-            return ScriptReplay(DeviceOutcome("blocked", error = "stuck at step ${completed + 1} ($activeAction): ${e.message}"), completed, unsafe, failedStep = completed + 1, lastScreen = current)
+            return ScriptReplay(DeviceOutcome(if (e.code == "user_declined") "needs_user" else "blocked", error = "stuck at step ${completed + 1} ($activeAction): ${e.message}"), completed, unsafe, failedStep = completed + 1, lastScreen = current)
         }
         catch (_: Exception) {
-            val current = lastScreen ?: if (compatible()) runCatching { observe() }.getOrNull() else null
+            val current = currentScreen()
             onStep(DeviceStep("observe", false, "本机脚本执行中断，请检查步骤和目标页面。", code = "script_error"))
             return ScriptReplay(DeviceOutcome("blocked", error = "stuck at step ${completed + 1} ($activeAction): 本机脚本执行中断，请检查步骤和目标页面。"), completed, unsafe, failedStep = completed + 1, lastScreen = current)
         }

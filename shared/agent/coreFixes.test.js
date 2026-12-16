@@ -138,3 +138,69 @@ test('a stop reply says why in words, in every language, and never hides a code 
   // Every row of the table has all five languages.
   assert.deepEqual(Object.entries(RUNTIME_MESSAGES).filter(([, row]) => ['zh', 'en', 'ja', 'ko', 'es'].some(locale => typeof row[locale] !== 'string' || !row[locale])).map(([id]) => id), []);
 });
+
+test('progress is measured per drained batch and does not depend on the last receipt', () => {
+  for (const order of [['B','A','A'],['A','A','B']]) {
+    let state = startTurn({ runId:'r', turnId:'t', allowedTools:['file_read'], hostToolSchemas:true, now:0, limits:{stagnant:2} });
+    const step = (type, data={}) => { state = advanceTurn(state, { runId:'r', turnId:'t', type, ...data }, 1); };
+    const round = keys => {
+      step('request');
+      const calls = keys.map((path, i) => ({id:state.rounds + '-' + i, name:'file_read', arguments:{path}}));
+      step('calls',{calls});
+      keys.forEach((progressKey,i) => step('result',{callId:calls[i].id, ok:true, progressKey}));
+    };
+    round(['A']); round(order);
+    assert.equal(state.stagnant, 0);
+    round(['A','B','A']);
+    assert.equal(state.status,'running');
+    assert.equal(state.stagnant,1);
+    round(['A']);
+    assert.equal(state.reason,'NO_PROGRESS');
+  }
+});
+
+test('late batch keeps all already issued effects and cannot authorize new work', () => {
+  let state = startTurn({runId:'r', turnId:'t', allowedTools:['file_write'], now:0, hostToolSchemas:true, limits:{timeoutMs:10}});
+  const step = (type, fields={}, now=1) => { state=advanceTurn(state,{type,runId:'r',turnId:'t',...fields},now); };
+  step('request');
+  step('calls',{calls:['a','b','c'].map(id=>({id,name:'file_write',arguments:{path:id},fingerprint:id}))});
+  step('result',{callId:'a',ok:true},10);
+  assert.deepEqual(state.permitted,[]);
+  assert.throws(()=>step('extend-deadline',{deadline:40},11));
+  step('result',{callId:'b',ok:true},12);
+  step('result',{callId:'c',ok:false,code:'TIMEOUT'},13);
+  assert.deepEqual(state.successfulEffects,['a','b']);
+  assert.deepEqual(state.uncertainEffects,['c']);
+  assert.equal(state.reason,'DEADLINE_EXCEEDED');
+  assert.equal(state.status,'blocked');
+});
+
+test('a successful host response with no execution cannot certify a tool or a write', () => {
+  let state=startTurn({runId:'r',turnId:'t',allowedTools:['file_write'],requiredTools:['file_write'],now:0,hostToolSchemas:true});
+  const step=(type,fields={})=>{state=advanceTurn(state,{type,runId:'r',turnId:'t',...fields},1);};
+  step('request'); step('calls',{calls:[{name:'file_write',id:'a',arguments:{path:'a'}}]});
+  step('result',{callId:'a',ok:true,executionStarted:false,progressKey:'catalog'});
+  assert.deepEqual(state.successfulEffects,[]);
+  assert.deepEqual(state.successfulTools,[]);
+  assert.deepEqual(state.progressKeys,['catalog']);
+  step('request'); step('complete');
+  assert.equal(state.reason,'MISSING_TOOL_EVIDENCE');
+});
+
+test('declared writes are not replayed on direct turns, observations and repeated swipes still work', () => {
+  let state=startTurn({runId:'r',turnId:'t',allowedTools:['file_write','file_read','phone_action','browser_next'],hostToolSchemas:true,now:0});
+  const step=(type,fields={})=>{state=advanceTurn(state,{type,runId:'r',turnId:'t',...fields},1);};
+  const batch=suffix=>['file_write','file_read','phone_action','browser_next'].map(name=>({name,id:name+suffix,arguments:name==='phone_action'?{action:'swipe'}:{path:'same'}}));
+  step('request'); step('calls',{calls:batch('1')});
+  for(const call of batch('1')) step('result',{callId:call.id,ok:true});
+  step('request'); step('calls',{calls:batch('2')});
+  assert.equal(state.rejections.file_write2,'ALREADY_EXECUTED');
+  assert.deepEqual(state.permitted,['file_read2','phone_action2','browser_next2']);
+});
+
+test('positive oversized guard counts are clamped just like the round limit', () => {
+  const start=limits=>startTurn({runId:'r',turnId:'t',now:0,limits}).limits;
+  const limits=start({errors:99,stagnant:99,rounds:99});
+  assert.deepEqual([limits.errors,limits.stagnant,limits.rounds],[10,20,64]);
+  assert.deepEqual(start({errors:0,stagnant:-1}),start({}));
+});

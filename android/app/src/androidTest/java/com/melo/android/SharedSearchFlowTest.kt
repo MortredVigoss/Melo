@@ -86,7 +86,7 @@ class SharedSearchFlowTest {
     private fun toolNames(body: String): List<String> = MeloJson.parseToJsonElement(body).jsonObject["tools"]?.jsonArray.orEmpty().map { it.jsonObject.let { tool -> tool["function"]?.jsonObject?.text("name") ?: tool.text("name").ifBlank { tool.text("type") } } }
     private fun review(protocol: String, complete: Boolean = false, evidence: String = "", requirement: String = "Public facts") = final(protocol, buildJsonObject {
         put("decision", if (complete) "complete" else "partial"); put("reasonType", if (complete) "fulfilled" else "unavailable"); put("reason", "Fixture evidence check"); put("nextStep", "")
-        put("requirements", buildJsonArray { add(buildJsonObject { put("text", requirement); put("status", if (complete) "met" else "missing"); put("evidenceIds", buildJsonArray { if (complete) add(evidence) }) }) })
+        put("requirements", buildJsonArray { add(buildJsonObject { put("text", requirement); put("kind", "external_fact"); put("status", if (complete) "met" else "missing"); put("evidenceIds", buildJsonArray { if (complete) add(evidence) }) }) })
     }.toString())
 
     private fun assertDeliveredGap(run: RunRecord, gap: String, rejectedText: String) {

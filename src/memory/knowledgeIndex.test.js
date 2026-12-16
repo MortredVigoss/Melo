@@ -67,3 +67,35 @@ test('local embedding failure falls back to lexical evidence',()=>fixture(async 
  const provider={modelId:'broken',isAvailable:async()=>true,embed:async()=>{throw new Error('offline');}};
  const rows=await searchKnowledge({home,documents:[{id:'a',title:'Guide',content:'payment details'}],query:'payment',provider});assert.equal(rows[0].semantic,false);assert.match(rows[0].text,/payment/);
 }));
+
+test('cold and stale knowledge hash a pinned source once and return the same late match',()=>fixture(async home=>{
+ const content='synthetic '.repeat(50000)+'pear-at-the-end';
+ for(const stale of [false,true]) {
+  if(stale)indexKnowledgeDocuments({home,documents:[{id:'a',title:'Guide',content:'obsolete'}]});
+  let reads=0,ticked=false;
+  const doc={id:'a',title:'Guide',get content(){reads++;return content;}};
+  const timer=setImmediate(()=>{ticked=true;});
+  try {
+   const rows=await searchKnowledge({home,documents:[doc],query:'pear',limit:1,provider:offline});
+   assert.equal(reads,1);
+   assert.equal(ticked,true);
+   assert.match(rows[0].text,/pear-at-the-end/);
+   assert.ok(rows[0].start>498000);
+  } finally {clearImmediate(timer);}
+ }
+}));
+
+test('large fallback observes cancellation before embedding and does not read a pre-cancelled document',()=>fixture(async home=>{
+ const controller=new AbortController();
+ let reads=0,embeddings=0;
+ const opts={home,signal:controller.signal,query:'word',provider:{modelId:'none',isAvailable:async()=>{embeddings++;return false;}},
+  documents:[{id:'a',get content(){reads++;return 'word '.repeat(100000);}}]};
+ const timer=setImmediate(()=>controller.abort());
+ try {
+  await assert.rejects(searchKnowledge(opts),{name:'AbortError'});
+  assert.equal(reads,1);
+  await assert.rejects(searchKnowledge(opts),{name:'AbortError'});
+  assert.equal(reads,1);
+  assert.equal(embeddings,0);
+ } finally {clearImmediate(timer);}
+}));

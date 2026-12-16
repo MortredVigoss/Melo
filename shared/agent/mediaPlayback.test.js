@@ -39,3 +39,15 @@ test('native playback evidence is preserved before long UI output for fallback r
   assert.match(rows[0].output.slice(0,1500), /media.playing/);
   assert.deepEqual(rows[0].nativeCompletion, proof);
 });
+
+test('a subject in a media title is not a second instruction', () => {
+  for (const title of ['天气之子', 'Weather Report', '分析之美']) {
+    const g = '播放' + title;
+    assert.equal(playbackGoalReceipt(g, receipt({goal:g, title}))?.status, 'met', title);
+    assert.equal(playbackGoalReceipt(g, receipt({goal:g, title:'Another'})), null);
+    const mixed = g + '，顺便把灯关掉';
+    assert.equal(playbackGoalReceipt(mixed, receipt({goal:mixed,title})), null);
+    assert.equal(mediaGoal(mixed).simple, false);
+  }
+  assert.equal(mediaGoal('playlist').simple, false);
+});

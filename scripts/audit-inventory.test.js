@@ -15,6 +15,10 @@ const script = fileURLToPath(new URL('./audit-inventory.mjs', import.meta.url));
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'melo-audit-inventory-'));
   const put = async (path, text) => { await mkdir(join(root, path, '..'), { recursive: true }); await writeFile(join(root, path), text); };
+  await put('android/app/src/main/java/Chat.kt', 'val name = "opaque"');
+  await put('android/app/src/test/java/Other.kt', 'val test = true');
+  await put('desktop-pet/adapters/local.ts', 'export const active = true');
+  await put('native/io.cc', 'int result;');
   await put('src/services/chat/example.js', [
     "const model = 'gpt-4.1-mini';",                       // H1
     "if (/[\\u4e00-\\u9fff]/.test(text)) lang = 'zh';",    // H2
@@ -49,6 +53,9 @@ test('rules count known hits, honour allowlists, translation rows, docs and comm
     const output = run(root);
     assert.match(output, /audit-inventory: \d+ files/);
     const inv = await latest(root);
+    assert.deepEqual(inv.hostInventory['android/app/src/main'].paths, ['android/app/src/main/java/Chat.kt']);
+    assert.equal(inv.hostInventory.native.status, 'inventory-only');
+    assert.deepEqual(inv.hostInventory['desktop-pet/adapters'].paths, ['desktop-pet/adapters/local.ts']);
     const count = id => inv.rules[id].count;
     assert.equal(count('H1'), 1, 'catalog module is allowlisted and tests are skipped');
     assert.equal(count('H2'), 1);

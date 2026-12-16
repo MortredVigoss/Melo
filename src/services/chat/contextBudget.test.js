@@ -195,3 +195,17 @@ test('L4: budget exposes a chunk size for the summariser and the effective histo
   assert.equal(effectiveHistoryWindow(local, 100), local.windowTokens, 'a small prompt keeps the nominal window');
   assert.equal(effectiveHistoryWindow(local, 100000), 1024, 'never below the floor');
 });
+
+test('current user corrections and required instructions survive optional recall and deduplication', () => {
+  const current = { role: 'user', content: 'short' };
+  const request = { totalTokens: 400, outputReserve: 100, messages: [current] };
+  const text = 'MUST'.repeat(150);
+  const deduped = fitRequestContext({ ...request, sections: [{ id: 'optional', text }, { id: 'required', required: true, text }] });
+  assert.equal(deduped.systemPrompt, text);
+  assert.deepEqual(deduped.diagnostics.duplicateSections, ['optional']);
+  const sections = [{ id: 'recall', text: 'x'.repeat(370) }];
+  const correction = { role: 'user', isSupplement: true, content: 'S'.repeat(520) };
+  const messages = [current, correction];
+  assert.deepEqual(fitRequestContext({ ...request, sections, messages }).messages, messages);
+  assert.throws(() => fitRequestContext({ ...request, sections, messages: [...messages, correction] }), { code: 'CONTEXT_BUDGET_EXCEEDED' });
+});

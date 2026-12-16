@@ -7,7 +7,7 @@ import { isAgentChannelAvailable } from '../../shared/channelAvailability.js';
 import {projectText} from '../../domain/project/projectService.js';
 import {capabilityMigrationPreview,migrationOptions} from '../agent/capabilityMigration.js';
 import {CAPABILITY_LABELS} from '../../domain/agent/capabilities.js';
-import { pendingPersonaRecords } from '../chat/portableWorkspace.js';
+import { pendingPersonaRecords, pendingKnowledgeRecords } from '../chat/portableWorkspace.js';
 import { startStage } from '../../runtime/performanceTrace.js';
 import { imageSettings as resolvedImageSettings } from '../../images/imageSettings.js';
 import { publicLlmConnections } from '../../shared/llmProviders.js';
@@ -42,6 +42,7 @@ import {
 } from '../../config.js';
 import { loadState } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';
+import { continuationKey } from '../chat/conversationSelection.js';
 import { sortChats, summarizeChat } from '../../state/conversation.js';
 import { findProjectById } from '../../state/stateLookups.js';
 import { buildWorkspaceSnapshot } from '../workspace/workspaceSnapshot.js';
@@ -240,6 +241,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
   ]);
   const state = ensureSelectedEntities(rawState);
   const chats = sortChats(state.chats);
+  const continuationModels = new Map();
   const selectedChat = chats.find(chat => chat.id === state.settings.selectedChatId) || null;
   const selectedProject = findProjectById(state, state.settings.selectedProjectId);
   const activeProject = selectedProject?.deletedAt ? null : selectedProject;
@@ -359,9 +361,13 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
       },
     },
     recents: chats.slice(0, MAX_RECENT_CHATS).map(summarizeChat),
-    chats: chats.map(summarizeChat),
+    chats: chats.map(chat => ({
+      ...summarizeChat(chat), contextArtifactIds:chat.contextArtifactIds || [],
+      continuationKey:continuationKey(state, chat, config, ctx.env, continuationModels),
+    })),
     activeChat: selectedChat,
     syncPendingPersonas: pendingPersonaRecords(state),
+    syncPendingKnowledge: pendingKnowledgeRecords(state),
     agentPersonaRecoveries: state.agentPersonaRecoveries || [],
     projectMemoryConflicts: (state.projectMemorySync?.records || []).filter(r=>r.versions.length>1),
     agentSettingsConflicts: (state.agentSettingsSync?.records || []).filter(r=>r.versions.length>1),

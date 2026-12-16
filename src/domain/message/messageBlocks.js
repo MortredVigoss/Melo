@@ -1,4 +1,4 @@
-import { replyPlainText } from '../../shared/replyDocument.js';
+import { replyPlainText, readReplyFence } from '../../shared/replyDocument.js';
 // ─── Message blocks service ──────────────────────────────────────────────────
 // Pure string / regex helpers for the "message blocks" representation used by
 // the conversation view and the Telegram/Discord/voice mirrors. A message
@@ -35,38 +35,28 @@ export function parseMessageBlocksFromContent(content = '') {
   }
 
   const blocks = [];
-  const codeFencePattern = /```([\w.+-]+)?\n([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match;
-
-  while ((match = codeFencePattern.exec(raw))) {
-    const [fullMatch, language = '', code = ''] = match;
-    const before = raw.slice(lastIndex, match.index);
-    if (before.trim()) {
-      blocks.push({
-        type: 'text',
-        text: before.trim(),
-      });
-    }
-
-    if (String(code).trim()) {
-      blocks.push({
-        type: 'code',
-        language: String(language || '').trim() || 'text',
-        text: String(code).replace(/\s+$/u, ''),
-      });
-    }
-
-    lastIndex = match.index + fullMatch.length;
-  }
-
-  const trailing = raw.slice(lastIndex);
-  if (trailing.trim()) {
-    blocks.push({
-      type: 'text',
-      text: trailing.trim(),
+  // Split only on LF: the CR, context whitespace and final newline in a
+  // patch are file content, even when the surrounding prose is normalized.
+  const lines = raw.split('\n');
+  let first = 0;
+  const prose = end => {
+    const text = lines.slice(first, end).join('\n').trim();
+    if (text) blocks.push({type:'text', text});
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const fence = readReplyFence(lines, i);
+    if (!fence) continue;
+    if (fence.end === lines.length) break;
+    prose(i);
+    const body = lines.slice(i + 1, fence.end).join('\n');
+    if (body.trim()) blocks.push({
+      type:'code', language:fence.language || 'text',
+      text:fence.patch ? body + '\n' : body.trimEnd(),
     });
+    i = fence.end;
+    first = i + 1;
   }
+  prose(lines.length);
 
   if (!blocks.length && raw.trim()) {
     blocks.push({
@@ -179,8 +169,11 @@ export function serializeMessageBlocks(blocks = []) {
   return blocks
     .map(block => {
       if (block.type === 'code') {
-        const language = block.language ? `${block.language}\n` : '';
-        return `\`\`\`${language}${block.text}\n\`\`\``;
+        // Re-encoding an ordinary Markdown example must also protect any
+        // nested fences from becoming standalone patches on the next read.
+        const marker = '`'.repeat((block.text.match(/`{3,}/g) || []).reduce((n, run) => Math.max(n, run.length + 1), 3));
+        const separator = block.text.endsWith('\n') ? '' : '\n';
+        return marker + (block.language || '') + '\n' + block.text + separator + marker;
       }
 
       return block.text;

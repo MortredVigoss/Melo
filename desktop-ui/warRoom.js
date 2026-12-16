@@ -6,6 +6,7 @@ import { EXECUTION_MODULES, sceneFinished } from '/shared/executionScene.js';
 import { sceneMembers, sceneEvaluation, sceneGoalReview, sceneStageRail, sceneLog, sceneResources, sceneHasBoard, MEMBER_ROLE_MODULE } from '/shared/executionBoard.js';
 import { regionSummary, deliveryGate, goalGate, deliveryStatus, fieldCoverage, traceList } from '/shared/warRoom.js';
 
+import { createTaskMap } from './taskMap.js';
 import { createGoldGalaxy } from './taskSpaceOrbit.js';
 // The delivery check of a task without a contract (review 2026-11-07).
 const decisionName = decision => ({ complete: t('核验通过'), deliver: t('直接回答'), continue: t('继续补证'), needs_user: t('等你补充'), partial: t('部分满足') })[decision] || decision || '';
@@ -51,10 +52,15 @@ const empty = text => `<p class="war-empty">${escapeHtml(text)}</p>`;
 export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetail, regionExtra, traceExtra } = {}) {
   const root = document.createElement('section');
   root.className = 'war-room'; root.id = 'execution-war-room'; root.hidden = true;
-  root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true'); root.setAttribute('aria-label', t('任务空间'));
+  root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', document.querySelector('.reading-shell') ? 'false' : 'true'); root.setAttribute('aria-label', t('任务空间'));
   root.innerHTML = `<header class="war-top"><div class="war-brand"><b>${escapeHtml(t('任务空间'))}</b><span class="war-now" role="status"></span></div>
     <div class="war-controls"><span class="war-history"></span><button type="button" class="war-voice" data-action="toggle-tts-autoplay">${escapeHtml(t('朗读设置'))}</button><button type="button" class="war-close" data-war-close>${escapeHtml(t('回到对话'))}</button></div></header>
-    <main class="war-content"><section class="war-stage" tabindex="-1">
+    <main class="war-content">
+    <section class="task-map" hidden>
+      <header><h2></h2><button type="button" data-zoom="-0.1" aria-label="${escapeHtml(t('缩小'))}">−</button><button type="button" data-map-reset>100%</button><button type="button" data-zoom="0.1" aria-label="${escapeHtml(t('放大'))}">+</button></header>
+      <div class="task-surface"><div class="task-labels"></div></div>
+      <div class="task-track" hidden><button type="button" data-map-play>▶</button><span>${escapeHtml(t('任务回放'))}</span><input type="range" min="0" step="1" aria-label="${escapeHtml(t('任务回放'))}"><output></output></div>
+    </section><section class="war-stage" tabindex="-1">
     <div class="war-portrait" aria-hidden="true"><img alt=""><canvas></canvas></div>
     <div class="war-actions"><p class="war-kicker">${escapeHtml(t('最近步骤'))}</p><h2 class="war-goal"></h2><ol class="war-recent"></ol></div>
     <article class="war-result" hidden><p class="war-kicker">${escapeHtml(t('最终总结'))}</p><h2></h2><p class="war-answer"></p><ul class="war-gaps"></ul><div class="war-result-links"></div></article></section>
@@ -66,6 +72,11 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
   let scene = null, ctx = {}, opened = false, orbit = null, detail = null, mode = '', keepDetail = null;
   let following = true, unread = 0;
   const cells = new Map();
+  const taskMap = createTaskMap($('.task-map'), EXECUTION_MODULES, {
+    clock,
+    inspect(id, ids) { onInteract?.(); showDetail({type:'region',id,ids:new Set(ids)}); },
+    onReplay() { onInteract?.(); if (detail?.ids) showDetail(null); },
+  });
 
   function cell(id, wide = false) {
     let c = cells.get(id);
@@ -253,6 +264,10 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
     const c = cell('detail'), back = `<button type="button" class="war-back" data-war-back>${escapeHtml(t('返回任务面板'))}</button>`;
     if (detail.type === 'record') { head(c, t('执行详情'), back); fill(c, recordDetail?.(detail.id) || empty(t('这条记录已不在当前任务里'))); return; }
     const list = traceList(scene, detail.type === 'region' ? `region:${detail.id}` : detail.key);
+    if (detail.ids) {
+      list.rows = list.rows.filter(row=>detail.ids.has(row.id));
+      list.count = list.rows.length;
+    }
     const title = detail.type === 'region' ? regionName(detail.id) : traceTitle(list);
     const count = list.kind === 'tokens' ? t('{count} 次模型请求 · 共 {tokens} token', { count: list.count, tokens: num(list.total) }) : list.kind === 'time' ? t('用时 {time}', { time: clock(list.elapsedMs) }) : t('{count} 条记录', { count: list.count });
     head(c, title, `<span class="war-count">${escapeHtml(count)}</span>${back}`);
@@ -331,6 +346,7 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
       rows.push({id: stage.id, verb: 'stage', stage, status: stage.status, at, offsetMs: offset(scene, at), actor: {role: 'lead'}});
     }
     rows.sort((a, b) => (a.id === 'scene:finish') - (b.id === 'scene:finish') || (a.offsetMs ?? -1) - (b.offsetMs ?? -1));
+    taskMap.render(scene, ctx.still);
     renderTop(); layout(); renderLog(rows); renderStory(rows);
     if (detail) renderDetail();
     else if (sceneHasBoard(scene)) { const snapshot = sceneEvaluation(scene).snapshot; renderRegions(); renderDispatch(); renderGate(snapshot); renderHeat(snapshot); renderCoverage(snapshot); renderContract(snapshot); }
@@ -388,16 +404,16 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
     restore(region, runId = null) { detail = EXECUTION_MODULES.some(m => m.id === region) ? {type: 'region', id: region} : null; keepDetail = runId; },
     setOpen(value, {focus = false} = {}) {
       if (opened === value) return;
-      opened = value; root.hidden = !value; document.documentElement.dataset.warRoom = String(value);
+      opened = value; root.hidden = !value; taskMap.open(value); document.documentElement.dataset.warRoom = String(value);
       clearInterval(ticker); ticker = 0;
       if (!value) { card.dataset.playing = 'false'; return; }
       if (!orbit) {
-        card.querySelector('img').src = 'task-space-melo.webp';
+        card.querySelector('img').src = 'opening/pose-medium-work.webp';
         orbit = createGoldGalaxy(card);
       }
       render(scene, ctx);
       if (focus) stage.focus({preventScroll: true});
     },
-    dispose() { clearInterval(ticker); orbit?.dispose(); root.remove(); },
+    dispose() { taskMap.dispose(); clearInterval(ticker); orbit?.dispose(); root.remove(); },
   };
 }

@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 
 import {
   matchSkillsForMessage,
+  selectTurnSkills,
   scoreSkill,
   tokenizeForMatch,
   classifySkillTier,
@@ -450,4 +451,36 @@ test('cache keys include scoring options and recency snapshots', () => {
   const options = { cache, minKeep: 1, maxKeep: 1, now: 100_000_000 };
   assert.deepEqual(matchSkillsForMessage(all, 'python rust', { ...options, recencyByIdMap: { py: options.now } }).map(s => s.id), ['py']);
   assert.deepEqual(matchSkillsForMessage(all, 'python rust', { ...options, recencyByIdMap: { rs: options.now } }).map(s => s.id), ['rs']);
+});
+
+test('prompt activation ignores discovery fallbacks, description overlap and assistant suggestions', () => {
+  const prompt = { ...skill('publisher', { tags: ['python'], triggers: ['deploy'], description: 'cloud project' }), enabled: true, type: 'prompt' };
+  const defaults = [
+    { ...skill('notes'), type: 'prompt', enabled: true },
+    { ...skill('house-style', { tags: ['always-on'] }), type: 'prompt', enabled: true },
+  ];
+  const all = [...defaults, prompt, { ...prompt, id: 'other', enabled: false }];
+  for (const instruction of ['Explain a python cloud project.', 'Do not deploy.', '不要使用 Publisher。', '']) {
+    const context = [{ role: 'assistant', content: 'deploy' }, { role: 'user', content: instruction }];
+    assert.deepEqual(selectTurnSkills(all, instruction, context), defaults, instruction);
+  }
+  assert.deepEqual(selectTurnSkills(all, 'please deploy', ''), [...defaults, prompt]);
+  assert.deepEqual(selectTurnSkills(all, 'please deploy', '', { maxKeep: 1 }), [prompt]);
+  assert.deepEqual(selectTurnSkills(all, 'please do not use any skills', ''), []);
+  assert.deepEqual(selectTurnSkills(all, 'do not use house-style', ''), defaults.slice(0, 1));
+});
+
+test('executable skills remain discoverable below the budget without a trigger and current names beat old matches', () => {
+  const all = ['editor', 'reviewer', 'author'].map(id => ({
+    ...skill(id, { triggers: [id + '-trigger'] }), type: 'executable', enabled: true,
+  }));
+  const history = [{ role: 'assistant', content: 'editor-trigger reviewer-trigger' }, { role: 'user', content: 'author' }];
+  assert.deepEqual(selectTurnSkills(all, 'new task', 'new task'), all);
+  assert.deepEqual(selectTurnSkills(all, 'author', history, { maxKeep: 1 }), all.slice(-1));
+});
+
+test('an unrelated negative clause does not block an explicit prompt skill', () => {
+  const publish = { ...skill('publisher', { triggers: ['deploy'] }), enabled: true, type: 'prompt' };
+  assert.deepEqual(selectTurnSkills([publish], 'Use Publisher without logging in', ''), [publish]);
+  assert.deepEqual(selectTurnSkills([publish], 'Do not browse but deploy locally', ''), [publish]);
 });

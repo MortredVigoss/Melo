@@ -49,15 +49,21 @@ import Combine
 
     func preparePortraitTier(_ chatID: String) {
         guard portraitTiers[chatID] == nil else { return }
-        let choice = preferences.chatModels?[chatID]
-        let role = agent(for: chatID).model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        portraitTiers[chatID] = configuredPortraitTier(for: chatID)
+    }
+
+    // Home has no chat yet. Reuse the selected connection's public default
+    // without creating a conversation or changing any in-flight tier.
+    func configuredPortraitTier(for chatID: String? = nil, catalog: [ChatGPTModel]? = nil) -> ReasoningAppearance {
+        let choice = chatID.flatMap { preferences.chatModels?[$0] }
+        let role = chatID.flatMap { agent(for: $0).model }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let roleModel = (choice == nil || choice?.mode == "smart") && !role.isEmpty ? role : nil
         let defaults = UserDefaults.standard
         let codex = choice.map { $0.connectionID == "chatgpt" } ?? ((defaults.string(forKey: "modelAuthMode") ?? "chatgpt") == "chatgpt")
         let effort: String?
         if codex {
             let model = roleModel ?? choice?.model ?? defaults.string(forKey: "chatgptModel")
-            let entry = account.models.first { $0.id == model }
+            let entry = (catalog ?? account.models).first { $0.id == model }
             effort = entry?.default_reasoning_level ?? entry?.default_reasoning_effort
         } else {
             let saved = (try? loadConnections()) ?? []
@@ -65,7 +71,7 @@ import Combine
             let model = roleModel ?? choice?.model ?? connection?.model ?? defaults.string(forKey: "modelName") ?? ""
             effort = connection?.modelReasoningDefaults?[model]
         }
-        portraitTiers[chatID] = ReasoningAppearance.level(effort) ?? .medium
+        return ReasoningAppearance.level(effort) ?? .medium
     }
 
     func beganPortraitInput(_ chatID: String) {
@@ -96,9 +102,12 @@ import Combine
     /// before its next model call (no restart); what is left is sent as the next message.
     @Published private(set) var pendingSupplements: [String: [String]] = [:]
     private var supplementQueues: [String: PhoneSupplements] = [:]
+    func liveExecution(for chatID: String) -> ExecutionRecord? {
+        guard let runID = runs[chatID]?.runID else { return nil }
+        return executionRecords.last { $0.chatId == chatID && $0.runId == runID }
+    }
     func liveSteps(for chatID: String) -> [RunStep] {
-        guard let runID = runs[chatID]?.runID, let record = executionRecords.last(where: { $0.runId == runID }) else { return [] }
-        return RunProgress.steps(record)
+        liveExecution(for: chatID).map { RunProgress.steps($0) } ?? []
     }
     @Published private(set) var pendingDeviceAction: DeviceActionRequest?
     /// Capability elevation card (2026-10-20); shares the approval queue with device writes.
@@ -140,6 +149,20 @@ import Combine
     private var foregroundGeneration = 0
     private var foregroundReady = false
     private var cachedCheckpoints: [String: ReplyCheckpoint] = [:]
+    // These terminal runs still own their notes until the composer snapshot commits.
+    private var draftHandoffs = Set<String>()
+    private struct FollowUpBinding: Equatable {
+        let route: String
+        let capabilities: [String: Bool]
+        let webEnabled: Bool
+        let deviceAccess: [DeviceDataKind: SystemDeviceData.Access]
+    }
+    private func protectedDataAvailable(_ saved: ReplyCheckpoint) -> Bool {
+        saved.cursor.protectedKinds.allSatisfy { name in
+            guard let kind = DeviceDataKind(rawValue: name) else { return false }
+            return SystemDeviceData.shared.access(kind) == .granted
+        }
+    }
     private func checkpointFile(_ runID: String) -> URL {
         file.deletingLastPathComponent().appendingPathComponent("ReplyCheckpoints")
             .appendingPathComponent(PhoneCoreTurn.fingerprint(runID) + ".json")
@@ -182,6 +205,52 @@ import Combine
         guard let saved = recovery(for: chatID), saved.canContinue else { return }
         startReply("", chatID: chatID, retry: true, resuming: saved)
     }
+    /// The checkpoint keeps ownership until its unconsumed notes are durable
+    /// elsewhere. A new question consumes only its own submitted draft.
+    private func restoreNotes(_ notes: [String], chatID: String, submitted: String? = nil) -> Bool {
+        guard !notes.isEmpty else { return true }
+        var draft = composerDrafts[chatID] ?? ConversationDraft()
+        draft.text = PhoneSupplements.recoverDraft(notes, draft: draft.text, submitted: submitted)
+        composerDrafts[chatID] = draft
+        return flushDrafts()
+    }
+
+    private func handoffDraft(_ notes: [String], chatID: String, runID: String) {
+        // On failure/cancellation, previously joined notes also return to the
+        // composer. Keep the full block in the existing, protected checkpoint.
+        if var saved = checkpoint(runID), saved.supplements != notes {
+            saved.supplements = notes
+            do { try persist(saved) } catch { self.error = error.localizedDescription }
+        }
+        draftHandoffs.insert(runID)
+        let block = notes.map { String(localized: "补充：\($0)") }
+        if !restoreNotes(block, chatID: chatID) {
+            self.error = "草稿暂未保存，请保留当前页面后重试。"
+        }
+    }
+
+    /// A terminal checkpoint can survive a failed draft write or a crash
+    /// between the two atomic writes. Never resume or redispatch that run.
+    private func recoverDraftHandoffs() {
+        guard storageReady, executionReady, draftsReady else { return }
+        let directory = file.deletingLastPathComponent().appendingPathComponent("ReplyCheckpoints")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path), !names.isEmpty else { return }
+        let files = Set(names)
+        for record in executionRecords where record.terminal && record.status != "interrupted" {
+            guard files.contains(checkpointFile(record.runId).lastPathComponent),
+                  let saved = checkpoint(record.runId), saved.chatID == record.chatId,
+                  let chat = chats.first(where: { $0.id == record.chatId }),
+                  let question = chat.messages.firstIndex(where: { $0.id == saved.questionID && $0.role == "user" }) else { continue }
+            // A crash after the follow-up was saved must not return it again.
+            let next = chat.messages.dropFirst(question + 1).first { $0.role == "user" && !PhoneToolTrace.isTrace($0) }
+            if saved.supplements.isEmpty || (record.status == "completed" && next?.content == saved.supplements.joined(separator: "\n")) {
+                discardCheckpoint(record.runId)
+                continue
+            }
+            handoffDraft(saved.supplements, chatID: saved.chatID, runID: saved.runID)
+        }
+    }
+
     /// Close an interrupted turn with a local progress receipt. This path
     /// does not dispatch tools or claim the original task was delivered.
     func finishWithSavedProgress(_ chatID: String) {
@@ -189,6 +258,7 @@ import Combine
               let scene = executionRecords.lastIndex(where: { $0.chatId == chatID }) else { return }
         let runID = executionRecords[scene].runId
         let saved = recovery(for: chatID)
+        guard restoreNotes(saved?.supplements ?? [], chatID: chatID) else { return }
         let steps = RunProgress.steps(executionRecords[scene], limit: 12).filter { $0.state == .done }
         var lines = [InterfaceCopy.localized("任务已暂停，进度已保存。")]
         lines += steps.map { $0.detail.isEmpty ? $0.title : $0.title + " · " + $0.detail }
@@ -253,6 +323,7 @@ import Combine
             } catch { self.error = error.localizedDescription }
         }
         migrateLegacyReferences()
+        recoverDraftHandoffs()
         wireCapabilityBroker()
     }
     private func scheduleDraftSave() {
@@ -263,14 +334,17 @@ import Combine
             self?.flushDrafts()
         }
     }
-    func flushDrafts() {
+    @discardableResult func flushDrafts() -> Bool {
         draftSaveTask?.cancel(); draftSaveTask = nil
-        guard draftsReady, storageReady else { return }
+        guard draftsReady, storageReady else { return false }
         do {
             let live = Set(chats.map(\.id))
             let drafts = composerDrafts.filter { live.contains($0.key) }
             try BackgroundReplyStorage.write(JSONEncoder().encode(drafts), to: draftsFile)
-        } catch { self.error = "草稿暂未保存，请保留当前页面后重试。" }
+            for runID in draftHandoffs { discardCheckpoint(runID) }
+            draftHandoffs.removeAll()
+            return true
+        } catch { self.error = "草稿暂未保存，请保留当前页面后重试。"; return false }
     }
     private func migrateLegacyReferences() {
         guard executionReady, storageReady else { return }
@@ -299,13 +373,20 @@ import Combine
         let lifetime: ReplyBackgroundLifetime
         if let injected = injectedBackground, injected.runID == nil { lifetime = injected } else { lifetime = ReplyBackgroundLifetime(scheduler: IOSReplyBackground()) }
         lifetime.onProtectionChange = { [weak self] protection in
-            switch protection {
-            case .continued: self?.replyBackgroundStatus = "可切换应用 · 后台继续，系统可随时停止"
-            case .limited: self?.replyBackgroundStatus = "已申请短时后台续行 · 时长由系统决定"
-            case .unavailable: self?.replyBackgroundStatus = "当前未获后台执行时间，请保持应用在前台"
-            }
+            self?.replyBackgroundStatus = Self.backgroundText(protection)
         }
         return lifetime
+    }
+    private static func backgroundText(_ protection: ReplyBackgroundLifetime.Protection) -> String {
+        switch protection {
+        case .continued: return "可切换应用 · 后台继续，系统可随时停止"
+        case .limited: return "已申请短时后台续行 · 时长由系统决定"
+        case .unavailable: return "当前未获后台执行时间，请保持应用在前台"
+        }
+    }
+    func backgroundNotice(for chatID: String) -> (text: String, requiresForeground: Bool) {
+        guard let protection = runs[chatID]?.background.protection else { return ("", false) }
+        return (Self.backgroundText(protection), protection == .unavailable)
     }
     private func background(forRun runID: String) -> ReplyBackgroundLifetime? { runs.values.first { $0.runID == runID }?.background }
     private func observe(_ value: ExecutionObservation, runID: String) {
@@ -327,9 +408,10 @@ import Combine
         }
         if Date().timeIntervalSince(lastSceneSave) > 0.5 { saveExecutionRecords() }
     }
-    private func finishRun(_ runID: String, state: String, message: ChatMessage? = nil, sources: [WebSource] = [], completion: AgentCompletionReceipt? = nil) {
+    private func finishRun(_ runID: String, event: PhoneTurnLifecycle.Event, message: ChatMessage? = nil, sources: [WebSource] = [], completion: AgentCompletionReceipt? = nil) {
+        guard let index = executionRecords.firstIndex(where: { $0.runId == runID }),
+              let state = PhoneTurnLifecycle.finish(executionRecords[index].status, on: event) else { return }
         memberJobs[runID] = nil
-        guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
         executionRecords[index].completion = completion ?? (["completed", "interrupted"].contains(state) ? nil : AgentCompletionReceipt.make(goal: executionRecords[index].query, reply: "", terminalReason: state == "cancelled" ? "CANCELLED" : "REQUEST_FAILED"))
         executionRecords[index].finish(state, messageID: message?.id)
         if let message { executionRecords[index].reconcileReferences(message: message, annotations: sources) }
@@ -440,11 +522,11 @@ import Combine
     func send(_ text: String, chatID: String, retry: Bool = false, imageTask: ImageTaskPlan? = nil, voiceTurn: Bool = false, onPreflightFailure: ((String) -> Void)? = nil) {
         startReply(text, chatID: chatID, retry: retry, imageTask: imageTask, resuming: nil, voiceTurn: voiceTurn, onPreflightFailure: onPreflightFailure)
     }
-    private func startReply(_ text: String, chatID: String, retry: Bool, imageTask: ImageTaskPlan? = nil, resuming: ReplyCheckpoint?, voiceTurn: Bool = false, onPreflightFailure: ((String) -> Void)? = nil) {
+    private func startReply(_ text: String, chatID: String, retry: Bool, imageTask: ImageTaskPlan? = nil, resuming: ReplyCheckpoint?, voiceTurn: Bool = false, continuation: FollowUpBinding? = nil, onPreflightFailure: ((String) -> Void)? = nil) {
         func fail(_ reason: String) { if let onPreflightFailure { onPreflightFailure(reason) } else { self.error = reason } }
         guard !isSending(chatID), storageReady, let index = chats.firstIndex(where: { $0.id == chatID }) else { onPreflightFailure?("当前无法发送，请确认对话存在，且这个对话没有正在进行的回复。"); return }
-        if retry, resuming == nil, let saved = recovery(for: chatID) {
-            if saved.canContinue { continueReply(chatID) } else { fail(InterfaceCopy.localized("请先核对上一步操作的结果。")) }
+        if retry, resuming == nil, hasSavedReply(chatID) {
+            if canContinueReply(chatID) { continueReply(chatID) } else { fail(InterfaceCopy.localized("请先核对上一步操作的结果。")) }
             return
         }
         var clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -596,11 +678,33 @@ import Combine
                 ?? (matches.count == 1 ? matches[0] : nil)
         }
         let connectionCapabilities = useChatGPT ? [:] : (selectedConnection?.capabilities(for: plan.makesImage ? plan.model : model) ?? [:])
+        let requested = useChatGPT ? chatGPTModel : plan.makesImage ? plan.model : model
+        let devicePolicy = DeviceToolPolicy.load()
+        let deviceScope = devicePolicy.enabled.map(\.rawValue).sorted().joined(separator: ",")
+        let bindingFields: [String] = [chatID, selectedAgent.id, project(for: chatID)?.id ?? "", selectedConnection?.id ?? "",
+                             useChatGPT ? account.activeID ?? "chatgpt" : endpoint, requested, apiProtocol,
+                             useChatGPT ? "" : PhoneCoreTurn.fingerprint(key), leadSnapshot.map(\.rawValue).sorted().joined(separator: ","),
+                             deviceScope]
+        let binding = PhoneCoreTurn.fingerprint(bindingFields.map { String($0.utf8.count) + ":" + $0 }.joined())
+        // Compare the same resolved route that will be used below, before
+        // saving a question or starting a new request. A profile may have
+        // changed keys, grants or endpoint without changing its display name.
+        let followUpBinding = FollowUpBinding(
+            route: binding, capabilities: connectionCapabilities,
+            webEnabled: UserDefaults.standard.object(forKey: "webSearchEnabled") as? Bool ?? true,
+            deviceAccess: Dictionary(uniqueKeysWithValues: devicePolicy.enabled.map { ($0, SystemDeviceData.shared.access($0)) })
+        )
+        if let continuation, continuation != followUpBinding {
+            fail(InterfaceCopy.localized("恢复前请核对原对话的连接、Agent 和权限。"))
+            return
+        }
         if plan.makesImage, connectionCapabilities["imageGen"] == false { fail("此模型已设为不支持图片输出，请选择生图模型或修改能力设置。"); return }
         if retry, plan.makesImage, let question = chats[index].messages.last, question.role == "user" {
             do { try imageLibrary.bind(plan.references.compactMap { imageLibrary.index.assets[$0.id] }, to: question.id, request: plan) }
             catch { fail(error.localizedDescription); return }
         }
+        // Resolve against the prior question before appending the replacement.
+        let superseded = retry ? nil : recovery(for: chatID)
         if !retry {
             let original = chats[index]
             if plan.makesImage || !plan.references.isEmpty {
@@ -646,23 +750,26 @@ import Combine
         }
         let attempt = UUID()
         let isCurrent: @MainActor () -> Bool = { [weak self] in self?.runs[chatID]?.attempt == attempt }
-        let requested = useChatGPT ? chatGPTModel : plan.makesImage ? plan.model : model
-        let deviceScope = DeviceToolPolicy.load().enabled.map(\.rawValue).sorted().joined(separator: ",")
-        let bindingFields: [String] = [chatID, selectedAgent.id, project(for: chatID)?.id ?? "", selectedConnection?.id ?? "",
-                             useChatGPT ? account.activeID ?? "chatgpt" : endpoint, requested, apiProtocol,
-                             useChatGPT ? "" : PhoneCoreTurn.fingerprint(key), leadSnapshot.map(\.rawValue).sorted().joined(separator: ","),
-                             deviceScope]
-        let binding = PhoneCoreTurn.fingerprint(bindingFields.map { String($0.utf8.count) + ":" + $0 }.joined())
         var record: ExecutionRecord
         var saved: ReplyCheckpoint
+        let supplements = PhoneSupplements(history: history, resumeGoal: resuming?.cursor.goal)
         if let prior = resuming {
-            let accessIsCurrent = prior.cursor.protectedKinds.allSatisfy { name in
-                guard let kind = DeviceDataKind(rawValue: name) else { return false }
-                return SystemDeviceData.shared.access(kind) == .granted
-            }
-            guard prior.canContinue, accessIsCurrent, prior.binding == binding, prior.questionID == history.last?.id,
+            let verified = prior.canContinue && protectedDataAvailable(prior) && prior.binding == binding &&
+                prior.chatID == chatID && prior.questionID == history.last?.id && recovery(for: chatID)?.runID == prior.runID
+            guard PhoneTurnLifecycle.canResume(verifiedCheckpoint: verified),
                   let idx = executionRecords.firstIndex(where: { $0.runId == prior.runID && $0.status == "interrupted" }) else {
                 fail(InterfaceCopy.localized("恢复前请核对原对话的连接、Agent 和权限。")); return
+            }
+            var draft = composerDrafts[chatID] ?? ConversationDraft()
+            if let recovered = supplements.restore(prior.supplements, draft: draft.text) {
+                draft.text = recovered
+                composerDrafts[chatID] = draft
+                // Persist before retiring the continuation. Never resume with a prefix.
+                guard flushDrafts() else { fail("草稿暂未保存，请保留当前页面后重试。"); return }
+                finishWithSavedProgress(chatID)
+                guard recovery(for: chatID) == nil else { return }
+                fail(InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。"))
+                return
             }
             saved = prior; saved.automatic = false; saved.attempts += 1
             do { try persist(saved) } catch { fail(error.localizedDescription); return }
@@ -674,7 +781,9 @@ import Combine
             saved = ReplyCheckpoint(runID: record.runId, chatID: chatID, questionID: history.last!.id, binding: binding,
                                     supportsContinuation: teamPlan == nil && video == nil && !plan.makesImage)
             do { try persist(saved) } catch { fail(error.localizedDescription); return }
-            if let old = scenes(for: chatID).last { discardCheckpoint(old.runId) }
+            if let superseded, restoreNotes(superseded.supplements, chatID: chatID, submitted: voiceTurn ? nil : text) {
+                discardCheckpoint(superseded.runID)
+            }
             executionRecords.append(record)
         }
         saveExecutionRecords()
@@ -688,8 +797,6 @@ import Combine
         portraitIntents[chatID] = nil
         sendingChats.insert(chatID)
         callReplies.send((chatID, attempt, .started(voice: voiceTurn)))
-        let supplements = PhoneSupplements()
-        for text in saved.supplements { _ = supplements.add(text) }
         supplementQueues[chatID] = supplements; pendingSupplements[chatID] = supplements.queued
         let routeChatGPT = useChatGPT, routeEndpoint = endpoint, routeModel = model, routeKey = key, routeProtocol = apiProtocol, routeCodexModel = chatGPTModel
         let loader = replyLoader, chatAccount = account
@@ -726,7 +833,8 @@ import Combine
                 },
                 onToolCall: { [weak self] call in
                     var scoped = call; scoped.scopeId = callID
-                    self?.recordToolCall(scoped, runID: record.runId) })
+                    self?.recordToolCall(scoped, runID: record.runId) },
+                liveToolAllowed: { supplements.allows($0) && binding.allowsHostedTool($0) })
             let result = try await PhoneDeadline.run(seconds: child.remainingMs() / 1000) {
                 try await PhoneMemberWriters.run(enabled: writer) {
                     try await PhoneMemberLimits.$current.withValue(isLead ? nil : limits) {
@@ -764,22 +872,27 @@ import Combine
             onToolCall: { [weak self] call in if isCurrent() { self?.recordToolCall(call, runID: record.runId) } },
             onMemberJob: { [weak self] job in if isCurrent() { self?.memberJobs[record.runId] = job } },
             takeSupplements: { supplements.take() },
+            hasPendingSupplements: { !supplements.queued.isEmpty },
+            liveToolAllowed: { supplements.allows($0) },
             onSupplementsJoined: { [weak self] taken in self?.supplementsJoined(taken, chatID: chatID, runID: record.runId) })
         let replyBackground = makeBackground()
         let generationAtStart = foregroundGeneration
         runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil, background: replyBackground)
+        let leadBinding = elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget)
+        supplements.hostAllows = { isCurrent() && leadBinding.allowsHostedTool($0) }
         replyBackground.begin(runID: record.runId) { [weak self] in
             guard let self else { return }
             guard self.runs[chatID]?.runID == record.runId else { return }
             self.pauseReply(record.runId, automatic: replyBackground.automaticRecovery, budget: runBudget)
             self.expiredRuns.insert(record.runId)
-            self.finishRun(record.runId, state: "interrupted")
+            self.finishRun(record.runId, event: .restart)
             self.rejectApprovals(chatID: chatID)
             self.runs[chatID]?.task?.cancel()
         }
         let replyLanguage = PhoneReplyLanguage.resolve(clean, agent: selectedAgent.replyLanguage, history: (chats.first(where: { $0.id == chatID })?.messages ?? []).map { ["role": $0.role, "content": $0.content] })
         runs[chatID]?.task = Task { await NativeUsageBudget.$taskID.withValue(runBudget.usageTaskID) { await NativeUsageBudget.$currentConnectionID.withValue(selectedConnection?.id) { await PhoneReplyLanguage.$current.withValue(replyLanguage) { await PhoneContextBudget.$current.withValue(contextBudget) {
             var completed = false
+            var deliveryOutcome: String?
             defer {
                 replyBackground.finish(runID: record.runId, success: completed)
                 if runs[chatID]?.runID == record.runId { runs[chatID] = nil }
@@ -789,10 +902,13 @@ import Combine
                 if !completed, checkpoint(record.runId)?.canContinue == true,
                    scenes(for: chatID).last?.status == "interrupted" {
                     _ = supplements.end(); supplementQueues[chatID] = nil; pendingSupplements[chatID] = nil
-                } else { endSupplements(supplements, chatID: chatID, finished: completed, voiceTurn: voiceTurn) }
+                } else {
+                    endSupplements(supplements, chatID: chatID, runID: record.runId, saved: completed,
+                                   outcome: deliveryOutcome, replayed: resuming != nil, voiceTurn: voiceTurn,
+                                   binding: followUpBinding)
+                }
                 // Run grants end with the run; its open cards close.
                 capabilityBroker.releaseRun(record.runId)
-                if completed { discardCheckpoint(record.runId) }
                 if foregroundGeneration != generationAtStart { resumeOnReturn(chatID) }
             }
             do {
@@ -843,21 +959,22 @@ import Combine
                 let reply: ModelReply
                 let screenshots = CapturedScreenshots()
                 // The same phone tools (device data + web pages) on every connection.
-                let phoneTools = plan.makesImage ? nil : deviceToolContext(runID: record.runId, binding: elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget),
+                let phoneTools = plan.makesImage ? nil : deviceToolContext(runID: record.runId, binding: leadBinding,
                                                                            surfaceAtStart: surfaceAtStart, chatID: chatID, screenshots: screenshots, showsScreenshots: WebPageText.userWantsScreenshot(clean), readHistory: selectedAgent.contextSources?["memory"].bool != false)
-                if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
+                if plan.makesImage && !supplements.allows("image_generation") { throw MeloError.message("已按要求停止后续图片请求。") }
+                if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, supplements: supplements, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
                 else if let teamPlan { reply = try await runTeam(teamPlan, task: clean, lead: selectedAgent, runID: record.runId, permissions: phonePermissions, budget: teamBudget, agents: teamAgents, context: resolvedContext, memory: memoryText, background: AgentTeam.background(messages: modelHistory, compact: ""), compact: compactSummary, ask: ask) }
                 else if let replyLoader { reply = try await replyLoader(modelHistory, instructions) }
                 else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), allowImageTool: resuming == nil && phonePermissions.allows(selectedAgent.id, .generateMedia), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onReceiving: { replyBackground.update(runID: record.runId, completed: 1, subtitle: "回复中") }) }
                 else if plan.makesImage {
-                    reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, onObservation: { self.observe($0, runID: record.runId) })
+                    reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") }, onObservation: { self.observe($0, runID: record.runId) })
                 } else {
                     defer { account.setReplyStatus(nil, for: chatID) }
                     reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
                 }
                 try Task.checkCancellation()
                 replyBackground.update(runID: record.runId, completed: 2, subtitle: "保存中")
-                guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, state: "interrupted"); return }
+                guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, event: .restart); return }
                 let message = ChatMessage(role: "assistant", content: reply.text)
                 var attachments: [LocalImage] = []
                 // Web screenshots render under the reply like generated images, but only when the user asked to
@@ -896,53 +1013,54 @@ import Combine
                     if !reply.sources.isEmpty { if preferences.messageSources == nil { preferences.messageSources = [:] }; preferences.messageSources?[message.id] = reply.sources }
                     if reply.searched { if preferences.searchedMessages == nil { preferences.searchedMessages = [] }; preferences.searchedMessages?.insert(message.id) }
                 }
-                finishRun(record.runId, state: "completed", message: message, sources: reply.sources, completion: reply.completion)
+                finishRun(record.runId, event: .commit, message: message, sources: reply.sources, completion: reply.completion)
                 LocalDeviceServices.shared.completed(text: reply.text, background: isBackground)
+                deliveryOutcome = reply.completion?.outcome
                 completed = true
                 replyBackground.finish(runID: record.runId, success: true)
             } catch let failure as UsageBudgetFailure {
                 pauseReply(record.runId, automatic: false, budget: runBudget)
-                finishRun(record.runId, state: "interrupted"); self.error = failure.localizedDescription
-            } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
+                finishRun(record.runId, event: .restart); self.error = failure.localizedDescription
+            } catch is CancellationError { if !expiredRuns.contains(record.runId) { finishRun(record.runId, event: .cancel); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch let failure as URLError where failure.code == .cancelled {
                 if !Task.isCancelled, isBackground, checkpoint(record.runId) != nil {
-                    pauseReply(record.runId, automatic: true, budget: runBudget); finishRun(record.runId, state: "interrupted"); return
+                    pauseReply(record.runId, automatic: true, budget: runBudget); finishRun(record.runId, event: .restart); return
                 }
-                if !expiredRuns.contains(record.runId) { finishRun(record.runId, state: "cancelled"); discardCheckpoint(record.runId); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
+                if !expiredRuns.contains(record.runId) { finishRun(record.runId, event: .cancel); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch {
                 if !expiredRuns.contains(record.runId), checkpoint(record.runId) != nil, ((error as? URLError)?.interruptsPhoneReply == true || checkpoint(record.runId)?.cursor.inFlightEffect != nil) {
                     pauseReply(record.runId, automatic: isBackground, budget: runBudget)
-                    finishRun(record.runId, state: "interrupted")
+                    finishRun(record.runId, event: .restart)
                     return
                 }
                 if !expiredRuns.contains(record.runId) {
                 stage(record.runId, id: "reply:failure", name: "请求失败", status: "failed", output: String(error.localizedDescription.prefix(1000)))
-                finishRun(record.runId, state: "failed"); self.error = error.localizedDescription
+                finishRun(record.runId, event: .fail); self.error = error.localizedDescription
             }; persistToolTrace(runID: record.runId, chatID: chatID, status: "failed") }
         } } } } }
     }
     /// Several photos + an edit request: one request per photo, two at a time, each
     /// result linked to its own original. One failed photo does not drop the others.
-    private func editEachPhoto(_ plan: ImageTaskPlan, prompt: String, history: [ChatMessage], instructions: String, runID: String, useChatGPT: Bool, codexModel: String, endpoint: String, key: String) async throws -> ModelReply {
+    private func editEachPhoto(_ plan: ImageTaskPlan, supplements: PhoneSupplements, prompt: String, history: [ChatMessage], instructions: String, runID: String, useChatGPT: Bool, codexModel: String, endpoint: String, key: String) async throws -> ModelReply {
         let references = plan.references, total = references.count
         let library = imageLibrary, loader = replyLoader, chatAccount = account
         var outcomes = [Result<ModelReply, Error>?](repeating: nil, count: total)
-        let attempt: (Int) async -> Result<ModelReply, Error> = { index in
-            do {
-                let single = plan.single(references[index])
-                let inputs = try library.inputs(single.references)
-                if let loader { return .success(try await loader(history, single.instructions(instructions))) }
-                if useChatGPT { return .success(try await chatAccount.reply(messages: history, model: codexModel, instructions: instructions, imageInputs: inputs, imageTask: single)) }
-                return .success(try await ImageNetwork.reply(prompt: prompt, task: single, inputs: inputs, endpoint: endpoint, token: key))
-            } catch { return .failure(error) }
+        let attempt: @MainActor (Int) async throws -> ModelReply = { index in
+            let single = plan.single(references[index])
+            let inputs = try library.inputs(single.references)
+            if let loader { return try await loader(history, single.instructions(instructions)) }
+            if useChatGPT {
+                let hooks = AgentLoopHooks(liveToolAllowed: { supplements.allows($0) })
+                return try await chatAccount.reply(messages: history, model: codexModel, instructions: instructions, imageInputs: inputs, imageTask: single, hooks: hooks)
+            }
+            return try await ImageNetwork.reply(prompt: prompt, task: single, inputs: inputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") })
         }
         for start in stride(from: 0, to: total, by: 2) {
             try Task.checkCancellation()
-            let batch = Array(start..<min(start + 2, total))
+            let batch = start..<min(start + 2, total)
             for index in batch { stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: "running", output: "正在修改") }
-            await withTaskGroup(of: (Int, Result<ModelReply, Error>).self) { group in
-                for index in batch { group.addTask { (index, await attempt(index)) } }
-                for await (index, outcome) in group { outcomes[index] = outcome }
+            for (index, outcome) in await supplements.imageBatch(batch, operation: attempt) {
+                outcomes[index] = outcome
             }
             try Task.checkCancellation()
             for index in batch {
@@ -971,31 +1089,83 @@ import Combine
     /// A supplement typed during a reply (desktop parity): the running reply keeps going and
     /// the loop adds it before its next model call. If no further model call comes, it is sent
     /// as the next message when the reply finishes; a stopped or failed reply returns it to the composer.
-    func supplement(_ text: String, chatID: String) {
-        guard isSending(chatID), let queue = supplementQueues[chatID], queue.add(text) else { return }
-        pendingSupplements[chatID] = queue.queued
-        if let id = runs[chatID]?.runID, var saved = checkpoint(id), let latest = queue.queued.last {
-            saved.supplements.append(latest)
-            do { try persist(saved) } catch { self.error = error.localizedDescription }
+    @discardableResult func supplement(_ text: String, chatID: String) -> Bool {
+        func retainDraft() {
+            var draft = composerDrafts[chatID] ?? ConversationDraft()
+            if draft.text != text && !text.isEmpty {
+                draft.text = [draft.text, text].filter { !$0.isEmpty }.joined(separator: "\n")
+                composerDrafts[chatID] = draft
+            }
+            flushDrafts()
         }
+        guard isSending(chatID), let queue = supplementQueues[chatID],
+              let id = runs[chatID]?.runID, var saved = checkpoint(id), saved.chatID == chatID else {
+            retainDraft()
+            error = "草稿暂未保存，请保留当前页面后重试。"
+            return false
+        }
+        do {
+            let accepted = try queue.admit(text) { clean in
+                saved.supplements.append(clean)
+                try persist(saved)
+            }
+            guard accepted else {
+                retainDraft()
+                error = InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。")
+                return false
+            }
+        } catch {
+            retainDraft()
+            self.error = error.localizedDescription
+            return false
+        }
+        pendingSupplements[chatID] = queue.queued
+        return true
     }
     private func supplementsJoined(_ taken: [String], chatID: String, runID: String) {
         pendingSupplements[chatID] = supplementQueues[chatID]?.queued
         for text in taken { stage(runID, id: "supplement:\(UUID().uuidString)", name: "收到补充", status: "completed", output: String(text.prefix(200))) }
     }
-    private func endSupplements(_ queue: PhoneSupplements, chatID: String, finished: Bool, voiceTurn: Bool = false) {
+    private func endSupplements(_ queue: PhoneSupplements, chatID: String, runID: String, saved: Bool,
+                                outcome: String?, replayed: Bool, voiceTurn: Bool, binding: FollowUpBinding) {
         let unused = queue.end()
-        if supplementQueues[chatID] === queue { supplementQueues[chatID] = nil; pendingSupplements[chatID] = nil }
-        if finished {
-            // A follow-up of a spoken turn is spoken too.
-            if !unused.isEmpty { send(unused.joined(separator: "\n"), chatID: chatID, voiceTurn: voiceTurn) }
+        let ownsQueue = supplementQueues[chatID] === queue
+        if ownsQueue { supplementQueues[chatID] = nil; pendingSupplements[chatID] = nil }
+        let returned = saved ? unused : queue.used + unused
+        let last = scenes(for: chatID).last
+        guard !returned.isEmpty else {
+            if last?.runId == runID && last?.status != "interrupted" { discardCheckpoint(runID) }
             return
         }
-        let returned = queue.used + unused
-        guard !returned.isEmpty else { return }
-        var draft = composerDrafts[chatID] ?? ConversationDraft()
-        draft.text = ([draft.text.trimmingCharacters(in: .whitespacesAndNewlines)] + returned.map { String(localized: "补充：\($0)") }).filter { !$0.isEmpty }.joined(separator: "\n")
-        composerDrafts[chatID] = draft
+        if !saved, last?.runId == runID, last?.status == "interrupted", var paused = checkpoint(runID) {
+            // Non-resumable effects need review. Transfer the notes once,
+            // otherwise closing this checkpoint would append them again.
+            guard restoreNotes(returned, chatID: chatID) else { return }
+            paused.supplements = []
+            do { try persist(paused) } catch { self.error = error.localizedDescription }
+            return
+        }
+        let current = ownsQueue && last?.runId == runID && last?.status == "completed" &&
+            last?.messageId == chats.first(where: { $0.id == chatID })?.messages.last?.id
+        let edited = (composerDrafts[chatID] ?? ConversationDraft()) != ConversationDraft() ||
+            pendingTeams[chatID] != nil || pendingVideos[chatID] != nil
+        guard let prior = checkpoint(runID), prior.chatID == chatID, prior.binding == binding.route,
+              !Task.isCancelled, protectedDataAvailable(prior),
+              PhoneTurnLifecycle.canContinue(saved: saved, outcome: outcome, replayed: replayed, current: current,
+                                              requiresReview: edited || queue.requiresReview) else {
+            handoffDraft(returned, chatID: chatID, runID: runID)
+            return
+        }
+        // startReply performs its entire admission synchronously on this
+        // actor. Only release the original checkpoint after its successor is
+        // durably admitted. Rejection, including a binding change, keeps text.
+        startReply(unused.joined(separator: "\n"), chatID: chatID, retry: false, resuming: nil,
+                   voiceTurn: voiceTurn, continuation: binding) { reason in self.error = reason }
+        if let next = runs[chatID], next.runID != runID {
+            discardCheckpoint(runID)
+        } else {
+            handoffDraft(returned, chatID: chatID, runID: runID)
+        }
     }
     private func recordToolCall(_ call: ExecutionToolCall, runID: String) {
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }) else { return }
@@ -1115,7 +1285,7 @@ import Combine
     }
     /// Stops one conversation's reply (or every reply when no conversation is given).
     func cancel(chatID: String? = nil) {
-        for (id, run) in runs where chatID == nil || id == chatID { discardCheckpoint(run.runID); rejectApprovals(chatID: id); run.task?.cancel() }
+        for (id, run) in runs where chatID == nil || id == chatID { rejectApprovals(chatID: id); run.task?.cancel() }
         LocalDeviceServices.shared.stopSpeech()
     }
     // Phone data tools: reads run directly once the user enabled the kind;
@@ -1167,7 +1337,10 @@ import Combine
             let url = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String: Any])?["url"] as? String ?? ""
             self?.phoneOperation(runID, id: receiptID("web:\(call.callID)"), module: "search", name: WebPageToolSpec.named(call.name)?.recordName ?? "网页 · \(call.name)",
                                  status: "running", summary: "", page: ["url": url])
-            return await WebPageToolRunner.run(call: call, showsScreenshots: showsScreenshots, allowed: { webSwitch() && allowedNow(call.name) }).phoneResult
+            let dispatch = PhoneExecutionScope.dispatch
+            return await WebPageToolRunner.run(call: call, showsScreenshots: showsScreenshots, allowed: {
+                dispatch.permits(call.name) && webSwitch() && allowedNow(call.name)
+            }).phoneResult
         }, onCall: { [weak self] call, result in
             let summary = WebPageText.summary(result)
             let name = WebPageToolSpec.named(call.name)?.recordName ?? "网页 · \(call.name)"
@@ -1548,8 +1721,9 @@ extension ChatStore {
         var result: [String: Any] = ["completed": false, "startedAt": ISO8601DateFormatter().string(from: Date())]
         if let data = try? JSONSerialization.data(withJSONObject: result) { try? data.write(to: url, options: .atomic) }
         do {
-            let reply = try await account.reply(messages: [ChatMessage(role: "user", content: "请实际联网搜索悉尼明天的天气，说明具体日期和气温，并附来源。")], model: UserDefaults.standard.string(forKey: "chatgptModel") ?? "", instructions: "")
-            result = ["completed": true, "searched": reply.searched, "sourceCount": reply.sources.count, "hasText": !reply.text.isEmpty, "testReply": reply.text]
+            let query = SearchVerification.query(arguments: ProcessInfo.processInfo.arguments)
+            let reply = try await account.reply(messages: [ChatMessage(role: "user", content: query)], model: UserDefaults.standard.string(forKey: "chatgptModel") ?? "", instructions: "")
+            result = SearchVerification.receipt(reply)
         } catch { result["error"] = error.localizedDescription }
 
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

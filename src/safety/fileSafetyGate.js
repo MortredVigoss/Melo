@@ -477,7 +477,7 @@ function releaseOperationEntry(entry) {
 }
 
 // Re-verify the lexical→real mapping captured at approval time.
-// Returns { resolvedTarget, resolvedTargets, targets, kind } on
+// Returns { resolvedTarget, resolvedTargets, targets, kind, assertActive } on
 // success; throws on expired, unknown, kind-mismatched, or
 // symlink-swapped operations.
 //
@@ -545,7 +545,13 @@ export async function commitOperation(token, opts = {}) {
       resolved.push(fresh.realPath);
       targetPairs.push({ lexical: target.lexical, resolvedReal: fresh.realPath });
     }
-    if (entry.signal?.aborted) throw denyError('Operation cancelled before commit.');
+    // The approval token is consumed here, while revocation remains live
+    // through asynchronous preparation. Keep only the original signal.
+    const signal = entry.signal;
+    const assertActive = () => {
+      if (signal?.aborted) throw denyError('Operation cancelled before commit.');
+    };
+    assertActive();
     for (const identity of entry.identities) identity.assertCurrent();
     // Transfer ownership before finally disposes the single-use token.
     if (opts.identityOwner) {
@@ -553,6 +559,7 @@ export async function commitOperation(token, opts = {}) {
       entry.identities = [];
     }
     return {
+      assertActive,
       resolvedTarget: resolved[0],
       resolvedTargets: resolved,
       // Codex C round 4 (2026-05-03): expose the lexical→real pair so

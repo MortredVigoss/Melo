@@ -132,6 +132,20 @@ import Foundation
         for query in ["what is evaporation","what is a book","why is the sky blue","how does a compass work", "2加3等于几", "一加一等于几", "2.5 times 4", "把 hello 翻成中文", "translate good morning into Spanish","法国的首都是哪里"] {
             precondition(LiveVoiceRoute.decide(query,weatherAllowed:true) == .conversation,query)
         }
+        // The grammar applies to the whole utterance and is independent of its subject.
+        for query in ["天空为什么是蓝色的","雪花为什么是六角形的","海水为何有咸味","长江的源头在哪里",
+                      "植物的光合作用是什么","What is a prism?", "how does a sundial work",
+                      "请给我讲个有趣的笑话吧","我今天有点累，陪我聊会儿天吧","我想听一个好笑的笑话",
+                      "陪我聊一会儿吧","Can we just talk for a while?", "I am bored and feel like chatting",
+                      "please cheer me up","tell me something funny"] {
+            precondition(LiveVoiceRoute.decide(query, weatherAllowed:false) == .conversation, query)
+        }
+        for query in ["我上一段提到的城市在哪里","上次问的那条航线为什么涨价","这周机票为什么涨价",
+                      "明天的气温为什么这么低","股价为什么下跌","为什么呼吸困难","今天的活动在哪里","儿童为什么高烧不退","演员的住址在哪里","列车为什么晚点",
+                      "what is the current fare", "why are flights delayed", "why is the train late today",
+                      "I am bored and need my password", "讲个笑话并查一下网页", "陪我聊聊天，顺便发消息"] {
+            precondition(LiveVoiceRoute.decide(query, weatherAllowed:true) == .agent, query)
+        }
         for query in ["回邮件", "把刚才那句翻译成英语","为什么我突然呼吸困难","解释一下你说的原因","why do I feel dizzy","explain what you mentioned","解释一下我的胸痛","what is my insulin dose","how does a mortgage work","比较两种方案","把 hello 翻成中文然后转发","what is the price today","在上文里找天气","按那场演唱会的地点查天气"] {
             precondition(LiveVoiceRoute.decide(query,weatherAllowed:true) == .agent,query)
         }
@@ -143,6 +157,36 @@ import Foundation
         ] {
             guard case .weather(let value) = LiveVoiceRoute.decide(question,weatherAllowed:true) else { fatalError(question) }
             precondition(value.city == city && value.day == day,question)
+        }
+        for (text, city, day) in [("forecast for Auckland the day after tomorrow", "auckland", LiveVoiceWeatherQuery.Day.dayAfter),
+                                  ("weather in Lisbon today", "lisbon", .today)] {
+            precondition(LiveVoiceRoute.decide(text, weatherAllowed:false) == .agent)
+            guard case .weather(let query) = LiveVoiceRoute.decide(text, weatherAllowed:true) else { fatalError(text) }
+            precondition(query.city == city && query.day == day)
+        }
+        // Only the time slot determines the forecast day. Place names are
+        // never searched for fragments of date words.
+        for (text, city, day) in [
+            ("今天东京的气温多少度", "东京", LiveVoiceWeatherQuery.Day.today),
+            ("东京现在下雨吗", "东京", .now), ("后天的天气", nil, .dayAfter),
+            ("查明天天气", nil, .tomorrow), ("天气如何", nil, .today),
+            ("current weather for Toronto", "toronto", .now),
+            ("will it rain tomorrow in Lisbon", "lisbon", .tomorrow),
+            ("forecast the day after tomorrow", nil, .dayAfter),
+            ("weather in Tomorrowland", nil, .today), ("temperature in Currentlyville", nil, .today)
+        ] {
+            guard case .weather(let question) = LiveVoiceRoute.decide(text, weatherAllowed:true) else { fatalError(text) }
+            precondition(question.city == city && question.day == day, text)
+        }
+        let awaitingPlace = LiveVoiceWeatherQuery(city:nil, day:.tomorrow, chinese:true)
+        for text in ["今天东京明天天气", "明天东京明天气温多少", "现在东京后天会下雨吗", "大后天的天气",
+                     "不要查东京的天气", "不查天气", "星期五东京天气", "东京明天中午天气如何", "未来三天的天气",
+                     "weather tomorrow in Lisbon today", "weather today in Toronto today",
+                     "current temperature in Lisbon tomorrow", "is it raining tomorrow in Lisbon",
+                     "forecast in Toronto on Tuesday", "weather in Lisbon and Toronto", "forecast in Toronto this weekend",
+                     "do not check the weather", "weather in Lisbon not Toronto"] {
+            precondition(LiveVoiceRoute.decide(text, weatherAllowed:true) == .agent, text)
+            precondition(LiveVoiceRoute.decide(text, weatherAllowed:true, waitingForCity:awaitingPlace) == .agent, text)
         }
         let melbourne = LiveVoiceWeatherQuery(city:"墨尔本",day:.tomorrow,chinese:true)
         let fixed = ISO8601DateFormatter().date(from:"2026-11-25T15:00:00Z")! // already Nov 26 in Melbourne
@@ -185,7 +229,8 @@ import Foundation
         precondition(ambiguous == nil && hits == 1)
 
         let waiting = LiveVoiceWeatherQuery(city:nil,day:.tomorrow,chinese:true)
-        for input in ["不用查了","城市是不用查了","the city is never mind","Jordan Smith","weather in Jordan Smith"] {
+        for input in ["不用查了","城市是不用查了","the city is never mind","Jordan Smith","weather in Jordan Smith",
+                      "城市是苏州后天", "the city is Lisbon today", "城市是不要查天气", "the city is not Toronto"] {
             var httpRequests = 0
             if case .weather(let question) = LiveVoiceRoute.decide(input,weatherAllowed:true,waitingForCity:waiting) {
                 _ = try? await LiveVoiceWeather.report(question,fetch:{ _ in
@@ -195,7 +240,7 @@ import Foundation
             }
             precondition(httpRequests == 0,input)
         }
-        for (input,city) in [("我在墨尔本","墨尔本"),("城市是苏州","苏州"),("the city is Geelong","Geelong")] {
+        for (input,city) in [("我在墨尔本","墨尔本"),("城市是苏州","苏州"),("the city is Geelong","Geelong"),("the city is Todayville","Todayville")] {
             guard case .weather(let query) = LiveVoiceRoute.decide(input,weatherAllowed:true,waitingForCity:waiting) else { fatalError(input) }
             precondition(query.city == city && query.day == .tomorrow)
         }

@@ -36,7 +36,7 @@ export function createDevelopmentRoutes({ home, env, service = developmentRuntim
     { method: 'POST', path: '/api/development/start', auth: 'local-write', handler: action(async ({ id }) => service.start(id, await service.prepare(await service.read(id)))) },
     { method: 'POST', path: '/api/development/stop', auth: 'local-write', handler: action(({ id }) => service.stop(id)) },
     { method: 'POST', path: '/api/development/recover', auth: 'local-write', handler: action(({ id }) => service.recover(id)) },
-    { method: 'POST', path: '/api/development/approve', auth: 'local-write', handler: action(({ id, headSha }) => service.approve(id, headSha)) },
+    { method: 'POST', path: '/api/development/approve', auth: 'local-write', handler: action(({ id, headSha, revision }) => service.approve(id, headSha, revision)) },
     { method: 'POST', path: '/api/development/export', auth: 'local-write', handler: action(({ id }) => service.exportCandidate(id)) },
   ]);
 }

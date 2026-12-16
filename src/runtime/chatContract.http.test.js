@@ -81,6 +81,11 @@ test('HTTP and SSE share validation, turn identity and durable retry semantics',
   const done = events.find(item => item.event === 'done').data;
   assert.deepEqual(done.unusedSupplements, [], 'a turn with no supplements hands none back');
   assert.equal(done.requestId, body.requestId);
+  assert.equal(done.messageSaved, true);
+  assert.equal(done.outcome, 'completed');
+  assert.ok(done.bootstrap?.settings);
+  assert.deepEqual(done.unusedSupplementIds, []);
+  assert.deepEqual(done.usedSupplementIds, []);
   for (const item of events) {
     assert.equal(item.data.runId, done.runId);
     assert.equal(item.data.chatId, body.chatId);
@@ -99,6 +104,9 @@ test('HTTP and SSE share validation, turn identity and durable retry semantics',
   assert.ok(!finalScene.pipeline.some(stage => stage.id === 'reply:render'), 'the backend cannot claim the client has rendered the answer');
   const repeated = await (await post('/api/chat/send', body)).json();
   assert.equal(repeated.replayed, true);
+  assert.equal(repeated.outcome, done.outcome);
+  assert.equal(repeated.messageSaved, true);
+  assert.ok(repeated.bootstrap?.settings);
   assert.equal(repeated.assistantMessage.id, done.assistantMessage.id);
   const conflict = await post('/api/chat/send', { ...body, content: 'changed' });
   assert.equal(conflict.status, 409);

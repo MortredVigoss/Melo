@@ -341,9 +341,8 @@ button {
 .voice-call-line span { margin-right: 6px; color: var(--palette-7cf44b8d24); }
 .voice-call-error { color: var(--danger); font-size: var(--font-size-12px); overflow-wrap: anywhere; }
 .voice-call-status { display: inline-flex; align-items: center; gap: 8px; }
-/* Composer call toggle (redesign, option A): a labelled pill beside dictation, the same pill shape as
-   "Multi-Agent collaboration"; during a call it reads "Hang up" in the danger colour with a breathing dot. */
-.voice-call-toggle { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 36px; padding: 0 13px 0 11px; border: 1px solid var(--space-edge-raised); border-radius: 18px; background: var(--palette-7727b7fdde); color: var(--space-gold); font: inherit; font-size: var(--font-size-13px); line-height: 1; white-space: nowrap; cursor: pointer; }
+/* Live calls keep the state dot and danger colour within the standard control. */
+.voice-call-toggle { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; min-height: 36px; padding: 0 13px 0 11px; border: 1px solid var(--space-edge-raised); border-radius: var(--control-radius); background: var(--palette-7727b7fdde); color: var(--space-gold); font: inherit; font-size: var(--font-size-13px); line-height: 1; white-space: nowrap; cursor: pointer; }
 .voice-call-toggle:hover:not(:disabled) { border-color: var(--space-gold); }
 .voice-call-toggle:focus-visible { outline: 2px solid var(--space-gold); outline-offset: 2px; }
 .voice-call-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -410,8 +409,13 @@ select option {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  border-radius: 999px;
-  padding: 8px 13px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  border-radius: var(--control-radius);
+  padding: 5px 10px;
+  line-height: 20px;
   background: var(--palette-3c645f796b);
   border: 1px solid var(--palette-9ecb532b6e);
   font-size: var(--font-size-13px);
@@ -953,7 +957,7 @@ select option {
   color: var(--palette-23d4fa5c58);
   width: 34px;
   height: 34px;
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   font-size: var(--font-size-28px);
   line-height: 1;
   display: inline-flex;
@@ -1054,7 +1058,7 @@ select option {
 .search-action-badge {
   flex: 0 0 auto;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   border: 1px solid var(--palette-d371ff6396);
   background: var(--palette-3c645f796b);
   color: var(--palette-64a4a0d4f6);
@@ -1128,7 +1132,7 @@ select option {
   gap: 6px;
   padding: 4px 10px;
   margin-right: 10px;
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   border: 1px solid var(--palette-350ef69dbf);
   background: var(--palette-f826f455ad);
   color: var(--palette-8eb8d9bbfa);
@@ -2159,7 +2163,7 @@ select option {
   bottom: 32px;
   transform: translateX(-50%);
   padding: 9px 18px;
-  border-radius: 999px;
+  border-radius: var(--space-radius-control);
   background: var(--palette-5bb4c09f45);
   color: var(--text-primary, var(--palette-e08de71387));
   border: 1px solid var(--palette-208292b733);
@@ -2178,7 +2182,7 @@ select option {
   align-items: center;
   gap: 14px;
   padding: 9px 10px 9px 18px;
-  border-radius: 999px;
+  border-radius: var(--space-radius-control);
   background: var(--palette-27b11439ee);
   color: var(--text-primary, var(--palette-e08de71387));
   border: 1px solid var(--palette-208292b733);
@@ -2196,7 +2200,7 @@ select option {
   background: var(--palette-cfe5a4c097);
   color: var(--accent, var(--palette-55bb53e853));
   border: 1px solid var(--palette-c11b391ac8);
-  border-radius: 999px;
+  border-radius: var(--control-radius);
   padding: 5px 14px;
   font-size: var(--font-size-12_5px);
   font-weight: 600;
@@ -3040,7 +3044,7 @@ select option {
 .agent-photo { flex-shrink:0; border-radius:30%; object-fit:cover; vertical-align:middle; }
 .agent-photo-fallback { display:inline-flex; align-items:center; justify-content:center; color:var(--palette-3dfdd69715); background:var(--palette-8bacf965ea); font-size:var(--font-size-13px); }
 .conversation-context { position:relative; color:var(--text-secondary); font-size:var(--font-size-12px); }
-.conversation-context > summary { cursor:pointer; list-style:none; padding:8px 10px; border-radius:18px; background:var(--palette-7727b7fdde); }
+.conversation-context > summary { cursor:pointer; list-style:none; padding:8px 10px; border-radius:var(--control-radius); background:var(--palette-7727b7fdde); }
 .conversation-context-menu { position:absolute; z-index:var(--layer-60); bottom:calc(100% + 10px); right:0; width:min(320px,80vw); max-height:360px; overflow:auto; padding:16px; border:1px solid var(--palette-db7261794a); border-radius:16px; background:var(--palette-f59f3ba13f); box-shadow:0 15px 55px var(--palette-261361d0a3); backdrop-filter:blur(24px); }
 .conversation-context-menu p { font-size:var(--font-size-12px); line-height:1.6; color:var(--text-secondary); }
 /* Team panel copy matches the neighbouring context menu wherever the panel is placed. */

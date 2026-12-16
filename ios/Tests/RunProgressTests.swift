@@ -4,7 +4,112 @@ import Foundation
 // steps are always kept, finished ones trimmed to the most recent.
 @main struct RunProgressTests {
     static func main() {
+        var fileRun = ExecutionRecord(chatId: "chat", query: "Update CSS", requestedModel: "fixture")
+        let edit = ExecutionOperation(id: "write", module: "files", name: "[agent:a] file_edit",
+                                      status: "completed", input: "path: /temp/gallery.css", output: "Edited")
+        let patch = ReplyPatch(id: 1, text: "--- /temp/gallery.css\n+++ /temp/gallery.css\n@@ -1 +1 @@\n-0\n+1")
+        fileRun.operations = [edit]
+        let edits = RunProgress.steps(fileRun, limit: .max)
+        assert(edits.first?.receipt?.path == "/temp/gallery.css")
+        assert(ReplyPatch.links(steps: edits, patches: [patch])["op:write"]?.id == 1)
+        assert(ReplyPatch.links(steps: edits, patches: [patch, patch]).isEmpty)
+        assert(ReplyPatch.links(steps: edits, patches: [.init(id: 2, text: "+++ b/notgallery.css")]).isEmpty)
+        assert(ReplyPatch.links(steps: edits, patches: [.init(id: 3, text: "+++ b/gallery.css\n+++ b/other.css")]).isEmpty)
+        let code = ReplyPatch(id: 4, text: "diff --git a/config.json b/config.json\n--- a/config.json\n+++ b/config.json\n@@ -1 +1 @@\n--- old\n+++ new")
+        assert(code.path == "config.json" && code.presentation.headers == [1, 2])
+        let multiple = ReplyPatch(id: 5, text: code.text + "\n--- a/other\n+++ b/other\n@@ -0,0 +1 @@\n+1")
+        assert(multiple.path == nil && multiple.presentation.headers == [1, 2, 6, 7])
+        for suffix in ["old mode 100644\nnew mode 100755", "similarity index 100%\nrename from z\nrename to x", "Binary files a/z and b/z differ"] {
+            let extra = "diff --git a/z b/z\n" + suffix
+            for combined in [code.text + "\n" + extra, extra + "\n" + code.text] {
+                let ambiguous = ReplyPatch(id: 17, text: combined)
+                assert(ambiguous.path == nil, "A second Git section must not link to one receipt")
+            }
+        }
+        var nested = edit
+        nested.input = "path: tests/config.json"
+        fileRun.operations = [nested]
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [code]).isEmpty)
+        nested.input = "path: ./config.json"
+        fileRun.operations = [nested]
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [code])["op:write"]?.id == 4)
+        let noRoot = ReplyPatch(id: 6, text: "--- a/gallery.css\n+++ b/gallery.css\n@@ -1 +1 @@\n-0\n+1")
+        assert(ReplyPatch.links(steps: edits, patches: [noRoot]).isEmpty)
+        fileRun.operations = [edit]
+        assert(!RunProgress.shouldFollow(true, reading: "history"))
+        assert(!RunProgress.shouldFollow(false, reading: nil))
+        assert(RunProgress.shouldFollow(true, reading: nil))
+        let literalB = ReplyPatch(id: 7, text: "--- b/config.json\n+++ b/config.json\n@@ -1 +1 @@\n-1\n+2")
+        assert(literalB.path == "b/config.json")
+        assert(code.path == "config.json")
+        let created = ReplyPatch(id: 8, text: "diff --git a/config.json b/config.json\nnew file mode 100644\nindex 0000000..1111111\n--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")
+        assert(created.path == "config.json")
+        var subdir = nested
+        subdir.id = "sub"
+        subdir.input = "path: b/config.json"
+        fileRun.operations = [nested, subdir]
+        let linked = ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [created, literalB])
+        assert(linked["op:write"]?.id == created.id && linked["op:sub"]?.id == literalB.id)
+        let plainDirs = ReplyPatch(id: 12, text: "--- a/config.json\n+++ b/config.json\n@@ -1 +1 @@\n-1\n+2")
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [plainDirs]).isEmpty, "ambiguous a/ and b/ directories")
+        let wrongHeader = ReplyPatch(id: 13, text: "diff --git a/x b/x\n" + plainDirs.text)
+        assert(wrongHeader.path == nil)
+        let ambiguous = ReplyPatch(id: 9, text: "--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [ambiguous]).isEmpty)
+        let mismatch = ReplyPatch(id: 10, text: "diff --git a/other b/other\nnew file mode 100644\n--- /dev/null\n+++ b/config.json\n@@ -0,0 +1 @@\n+{}")
+        assert(mismatch.path == nil)
+        fileRun.operations = [edit]
+        var repeated = edit
+        repeated.id = "write2"
+        fileRun.operations.append(repeated)
+        assert(ReplyPatch.links(steps: RunProgress.steps(fileRun), patches: [patch]).isEmpty)
+        for status in ["queued", "running", "cancelled", "failed", "interrupted"] {
+            repeated.status = status
+            assert(RunFileReceipt(repeated) == nil)
+        }
+        repeated.status = "done"
+        repeated.name = "file_read"
+        assert(RunFileReceipt(repeated) == nil)
+        repeated.name = "file_write"
+        assert(RunFileReceipt(repeated)?.output == "Edited")
+        repeated.name = "bash"
+        assert(RunFileReceipt(repeated) == nil)
+
         let saved = Date(timeIntervalSince1970: 1_000)
+        // The two tall Ultra boards must not be stretched into squares. The
+        // visible slanted tip and hilt are inset inside a transparent square.
+        var plates = Set<String>()
+        for tier in [ReasoningAppearance.low, .medium, .high, .max] {
+            for pose in [ConversationPose.idle, .think, .work] {
+                let art = PortraitComposition(tier: tier, pose: pose)
+                plates.insert(art.image)
+                let layered = tier == .medium && pose == .idle
+                assert(art.image == (layered ? "portrait" : "pose-\(tier.rawValue)-\(pose.rawValue)"))
+                assert((art.fadeEnd == nil) == (tier == .max))
+                let anchors = art.ornaments
+                assert(anchors.clasp.x > 0.5 && anchors.clasp.x < anchors.brooch.x && anchors.brooch.x < 1)
+                assert(anchors.clasp.y > 0 && anchors.clasp.y < anchors.brooch.y && anchors.brooch.y < 1)
+                if let tail = art.fadeEnd {
+                    assert(tail - 0.12 > anchors.brooch.y && tail <= 1)
+                    if pose == .work { assert(tail == 0.932) }
+                }
+                for height in [CGFloat(84), 124, 259] {
+                    let size = CGSize(width: height * 204 / 129, height: height)
+                    let aspect: CGFloat = layered ? 204 / 129 : tier == .max && pose != .work ? 2 / 3 : 1
+                    let rect = art.frame(in: size, aspect: aspect)
+                    assert(abs(rect.width / rect.height - aspect) < 0.0001)
+                    if tier == .max {
+                        assert(rect.minX > 0 && rect.maxX < size.width)
+                        let top: CGFloat = pose == .work ? 0.085 : 0.018
+                        let bottom: CGFloat = pose == .work ? 0.89 : 0.99
+                        assert(rect.minY + top * rect.height > height * 0.01)
+                        assert(rect.minY + bottom * rect.height < height * 0.996)
+                    }
+                }
+            }
+        }
+        assert(plates.count == 12)
+
         let until = saved.addingTimeInterval(ConversationPose.readingHold)
         assert(until.timeIntervalSince(saved) == 30)
         let cases: [(ConversationPose?, Bool, Date?, Date, ConversationPose)] = [

@@ -7,6 +7,17 @@
    reads it); it loads after this file, so the --text / --border / --radius-*
    values it also defines still win exactly as before. */
 :root {
+  --reading-base: #0c0d0f;
+  --reading-rail: #141517;
+  --reading-panel: #1c1d20;
+  --reading-rise: #252528;
+  --reading-edge: rgba(225,221,216,.10);
+  --reading-gold: #c49a59;
+  --reading-purple: #804ba1;
+  --reading-orange: #e28242;
+  --reading-text: #eae8e4;
+  --reading-muted: #aaa8aa;
+  --change-add: #8fdbad;
   /* Black-gold palette (emerald.css) */
   --bg: #0c0b09;
   --bg-soft: #221e18;
@@ -55,6 +66,10 @@
   --type-small: 12px;
   --type-section: 15px;
   --type-pane: 17px;
+  /* Compact desktop controls share a straight edge, including read-only tags. */
+  --control-radius: 8px;
+  --control-height: 32px;
+  --title-meta-gap: 12px;
 }
 
 /* Shared palette and exact type/layer scales. Existing cascade and values are preserved. */
@@ -889,21 +904,21 @@
 
 /* Canvas and native scene identities; also generate server-side defaults. */
 :root {
-  --visual-chat: #ba793b;
-  --visual-chat-light: #e8ad66;
-  --visual-projects: #8f3945;
-  --visual-projects-light: #cb727b;
-  --visual-agents: #715087;
-  --visual-agents-light: #ae88c7;
-  --visual-knowledge: #506e77;
-  --visual-knowledge-light: #91b3bb;
-  --visual-system: #926044;
-  --visual-system-light: #ce9673;
-  --visual-execution-search: #edb866;
-  --visual-execution-compute: #82bccc;
-  --visual-execution-files: #b9b39b;
-  --visual-execution-tools: #b69bcb;
-  --visual-execution-create: #e88c62;
+  --visual-chat: #c49a59;
+  --visual-chat-light: #e8c389;
+  --visual-projects: #d57938;
+  --visual-projects-light: #efa569;
+  --visual-agents: #804ba1;
+  --visual-agents-light: #b993d2;
+  --visual-knowledge: #c49a59;
+  --visual-knowledge-light: #e8c389;
+  --visual-system: #804ba1;
+  --visual-system-light: #b993d2;
+  --visual-execution-search: #c49a59;
+  --visual-execution-compute: #804ba1;
+  --visual-execution-files: #c49a59;
+  --visual-execution-tools: #804ba1;
+  --visual-execution-create: #e28242;
   --visual-orbit-space: #000000;
   --visual-orbit-dust-amber: #d3974e;
   --visual-orbit-dust-gold: #eab567;
@@ -1059,6 +1074,61 @@
 .execution-image-progress progress {width:90px;height:5px;accent-color:var(--palette-928a48cbe9);}
 .execution-image-progress small {flex-basis:100%;font-size:var(--font-size-10px);color:var(--palette-a4a997b6bb);}
 [data-execution-timing-run] {flex-basis:100%;min-width:0;}
+
+/* Distinct reading, operation and source-code surfaces. The +/- markers also
+   convey changes with colour disabled. */
+.live-record,.file-record,.code-change {min-width:0;max-width:100%;box-sizing:border-box}
+.live-record,.file-record {margin:8px 0;border:1px solid var(--space-edge-raised);border-radius:13px;background:var(--space-hover)}
+.live-record > summary,.file-record > summary {
+  display:flex;gap:10px;align-items:center;min-height:42px;padding:5px 13px;
+  list-style:none;cursor:pointer;font-size:13px;
+}
+:is(.live-record,.file-record) > summary::-webkit-details-marker {display:none}
+:is(.live-record,.file-record) > summary::after {content:"›";font-size:18px;line-height:1;color:var(--space-muted)}
+:is(.live-record,.file-record)[open] > summary::after {transform:rotate(90deg)}
+.live-record > summary > .run-steps {margin:0;padding:0;border:0;flex:1;min-width:0}
+.live-record > summary .run-step {align-items:center;grid-template-columns:14px auto minmax(0,1fr)}
+.live-record > summary .run-step-title {max-width:16em;overflow:hidden;text-overflow:ellipsis}
+.live-label,.file-record > summary span {color:var(--space-gold);flex-shrink:0}
+.live-count {font-variant-numeric:tabular-nums;color:var(--space-muted)}
+.live-record .activity-body {border-top:1px solid var(--space-edge-soft);margin:0;padding:10px 14px;max-height:min(46vh,460px);overflow:auto;overscroll-behavior:contain}
+.activity-body .activity-steps {display:grid;list-style:none;padding:6px 0;border:0;gap:10px;font-size:13px}
+.activity-body .run-step {grid-template-columns:16px minmax(0,1fr);gap:3px 8px}
+.activity-body .run-step-title,.activity-body .run-step-detail {white-space:pre-wrap;overflow-wrap:anywhere}
+.activity-body .run-step-detail {grid-column:2;color:var(--space-muted)}
+.change-list:empty {display:none}
+.change-list {width:100%;min-width:0;flex-basis:100%}
+.file-record summary b {font:12px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;flex:1;min-width:0}
+.file-record[open] > summary {border-bottom:1px solid var(--space-edge-soft)}
+.code-change {display:block;overflow:hidden;margin:0;padding:0}
+/* Only expanded source code receives a frame, shared with the task room. */
+.change-host .code-change {
+  border:1px solid var(--space-edge-raised);border-radius:var(--control-radius);background:transparent;
+}
+.war-room .file-record {background:none;border:none;border-radius:0}
+.war-room .file-record > summary {padding-inline:0}
+.war-room .file-record > summary:focus-visible {outline:2px solid var(--space-gold);outline-offset:-2px}
+.change-caption {display:flex;align-items:center;gap:12px;font:12px/1.5 ui-monospace,monospace;padding:8px 12px;color:var(--space-muted)}
+.change-caption span:first-child {margin-right:auto}
+.change-scroll {max-height:360px;overflow:auto;overscroll-behavior:contain;min-width:0;max-width:100%;background:var(--bg);padding-block:6px}
+.change-lines {width:max-content;min-width:100%;font:12px/1.75 ui-monospace,Menlo,monospace;text-align:left}
+.change-line {display:grid;grid-template-columns:4ch 4ch 2ch auto;gap:6px;padding-inline:6px 16px}
+.change-line i {font-style:normal;opacity:.55;text-align:right;user-select:none}
+.change-line b {text-align:center;user-select:none}
+.change-line code {white-space:pre;tab-size:4;font:inherit;color:inherit;background:transparent;border:0;padding:0}
+.change-line.is-add,.change-caption .is-add {color:var(--change-add,lightgreen)}
+.change-line.is-remove,.change-caption .is-remove {color:var(--danger)}
+.change-line:is(.is-add,.is-remove) {background:color-mix(in srgb,currentColor 11%,transparent)}
+.no-diff {padding:8px 14px}
+.activity-body .run-step-detail {overflow:visible}
+.live-record > summary > .run-steps .run-step-title {white-space:nowrap}
+.live-record > summary > .run-steps .run-step-detail {min-width:0}
+.live-record > summary,.file-record > summary {scroll-margin-block:8px}
+.live-record .activity-body .file-record {margin-top:0;background:var(--bg)}
+@media (max-height:620px) {
+  .live-record .activity-body {max-height:37vh;padding:6px 8px}
+  .live-record > summary,.file-record > summary {min-height:34px;padding:3px 9px}
+}
 
 /* War room (layout A, 2026-11-06): the full-screen task space. Every colour
    is an existing Melo token; the aliases below only shorten them. */
@@ -1260,9 +1330,9 @@ html[data-scene-host=phone] .war-voice { display: inline-flex; align-items: cent
 .war-top { grid-template-columns: minmax(0,1fr) auto; min-height: 50px; padding-block: 8px; }
 .war-brand b { font-size: 14px; font-weight: 600; }
 .war-stage { outline: none; display: grid; grid-template-columns: minmax(140px, 30%) minmax(0,1fr); gap: 12px 24px; align-items: center; }
-.war-portrait { position: relative; background: var(--visual-orbit-space); border: 1px solid var(--wr-line); aspect-ratio: 2/3; width: 100%; align-self: center; max-height: 330px; overflow: hidden; border-radius: 14px; }
+.war-portrait { position: relative; background: transparent; border: 0; aspect-ratio: 2/3; width: 100%; align-self: center; max-height: 330px; overflow: hidden; border-radius: 14px; }
 .war-portrait canvas,.war-portrait img { position: absolute; inset: 0; width: 100%; height: 100%; }
-.war-portrait img { object-fit: contain; padding: 4.5%; z-index: 1; box-sizing: border-box; }
+.war-portrait img { object-fit: contain; padding: 4.5%; z-index: 1; box-sizing: border-box; mask-image:linear-gradient(black 68%,transparent 76%); }
 .war-portrait.drawn img { visibility: hidden; }
 .war-kicker { color: var(--wr-gold-bright); font-size: 12px; font-weight: 550; margin: 0 0 8px; }
 .war-actions,.war-result { min-width: 0; }
@@ -1685,3 +1755,57 @@ html[data-scene-host=phone] .execution-panel{display:none}
 /* Touch targets: primary controls 36pt+, list rows stay dense. */
 .war-room .war-views button,.war-room .war-close,.war-room .war-voice,.war-room .war-older,.war-room .war-history select{min-height:36px}.war-room .war-zoom button{width:40px;height:36px}.war-room .war-caption{min-height:30px}
 .war-source-grid .execution-source{width:auto;padding:8px}.execution-source strong{font-size:11px}.execution-source small{font-size:9px;line-height:1.45}.execution-search-trail button{min-height:30px;font-size:9px}
+
+/* A run owns its own graph. The accounting and inspection panels remain accessible below. */
+#execution-war-room .task-map { margin-bottom:12px; border-bottom:1px solid var(--wr-line); }
+.task-map[hidden], .task-track[hidden] { display:none }
+.task-map header,.task-track {display:flex; align-items:center; gap:12px}
+.task-map h2 {min-width:0; font-weight:540; line-height:1.4; font-size:19px; margin:0 auto 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.task-map button {cursor:pointer; flex:none; border:0; color:var(--text-muted); min-height:38px; min-width:34px; padding:0; background:transparent}
+.task-map button:hover,.task-map button:focus-visible {color:var(--wr-gold-bright)}
+.task-map .task-surface { height:clamp(250px,39vh,425px); position:relative; isolation:isolate; overflow:hidden; touch-action:pan-y }
+.task-surface canvas,.task-labels { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
+.task-surface .map-dust {mask-image:linear-gradient(transparent,black 25%,black 78%,transparent);opacity:.7}
+.task-map .task-labels button {position:absolute; transform:translate(-50%,-50%); width:var(--node-size);height:var(--node-size);pointer-events:auto; display:flex;justify-content:center;align-items:center}
+.task-labels button span {position:absolute; top:calc(50% + var(--label-shift)); font-size:15px; font-weight:480; min-width:84px; max-width:min(180px,30vw); line-height:1.24; color:var(--text); text-align:center;  padding:4px 0}
+.task-labels button span::first-letter,.task-labels button[data-active=true] span {color:color-mix(in srgb,var(--module-ink) 65%,var(--text))}
+.task-labels button:hover span,.task-labels button:focus-visible span {color:color-mix(in srgb,var(--module-ink) 46%,var(--text))}
+.task-map:not([data-ready=true]) .task-labels button::before {
+ content:""; width:6px; height:6px; border-radius:50%; background:var(--module-ink);
+ box-shadow:11px -10px var(--module-ink),-17px -5px var(--module-ink),-4px 12px var(--module-ink),16px 8px var(--module-ink);
+}
+.task-track { min-height:48px; font-size:12px; color:var(--text-muted); font-variant-numeric:tabular-nums }
+.task-track input {flex:1; min-width:0; height:30px; accent-color:var(--reading-gold); margin:0}
+.task-track button {color:var(--wr-gold-bright)}
+#execution-war-room {background:var(--reading-base);--bg:var(--reading-base);--wr-gold:var(--reading-gold);--wr-panel:transparent}
+#execution-war-room .war-cell {border:0; border-top:1px solid var(--wr-line); border-radius:0}
+#execution-war-room .war-portrait {background:transparent;border:0;box-shadow:none;border-radius:0;justify-self:center}
+#execution-war-room .war-result {border:none;padding:14px 0}
+#execution-war-room .war-stage {grid-template-columns:minmax(112px,24%) minmax(0,1fr)}
+#execution-war-room .war-top {background:var(--reading-base)}
+#execution-war-room .war-goal {font-size:17px}
+#execution-war-room .war-actions {min-width:0}
+#execution-war-room .war-recent button {border:0;border-radius:0;background:transparent;border-top:1px solid var(--wr-line)}
+@media (max-width:600px) {
+  .task-map h2 {font-size:16px}
+  .task-map header,.task-track{gap:6px}
+  .task-map .task-labels button span {font-size:12px;min-width:78px}
+  .task-map .task-surface {height:clamp(280px,38vh,350px)}
+  #execution-war-room .war-portrait {max-width:106px}
+  #execution-war-room .war-stage {grid-template-columns:106px minmax(0,1fr)}
+  #execution-war-room .war-goal {font-size:14px}
+}
+
+#execution-war-room .task-map:not([hidden]) + .war-stage .war-goal{display:none}
+#execution-war-room .task-map:not([hidden]) + .war-stage .war-actions {padding:8px 0}
+#execution-war-room .war-recent button b{color:var(--reading-text)}
+#execution-war-room .war-result h2{font:550 18px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+#execution-war-room .war-stage .war-portrait{max-width:255px;aspect-ratio:1.5;grid-row:1}
+#execution-war-room .war-stage .war-result{grid-column:1/-1;border-top:1px solid var(--reading-edge)}
+@media(min-width:701px){
+  html:has(#app .reading-shell:not([data-folded])) #execution-war-room{left:clamp(200px,18vw,255px)}
+}
+@media(max-width:600px){
+  #execution-war-room .war-stage .war-portrait{max-width:112px}
+  #execution-war-room .task-map button{min-height:44px;min-width:40px}
+}

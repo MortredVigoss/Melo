@@ -112,7 +112,7 @@ test('sub-agent and skill execute native same-tool batches through real local HT
     const body = JSON.parse(raw); requests.push({ url: req.url, body });
     const round = requests.length;
     const output = JSON.stringify(body).includes("You are Melo's task completion checker")
-      ? [message(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Read three fixture entries', status: 'met', evidenceIds: ['a','b','c'] }] }))]
+      ? [message(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: 'Read three fixture entries', kind: 'external_fact', status: 'met', evidenceIds: ['a','b','c'] }] }))]
       : round === 1 ? [reason, { ...call('a', 'A'), name: toolName }, { ...call('b', 'B'), name: toolName }]
       : round === 2 ? [{ ...reason, id: 'rs-2' }, { ...call('c', 'C'), name: toolName }] : [message('done')];
     res.setHeader('content-type', 'text/event-stream'); res.end(eventText([complete(output)]));

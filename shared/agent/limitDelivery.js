@@ -1,4 +1,4 @@
-import { goalText, goalReply, goalReviewRequest, reviewGoal, stopGoal, CHECK_WITHOUT_VERDICT, GOAL_LIMITS } from './goal.js';
+import { goalText, goalReply, goalReviewRequest, reviewGoal, stopGoal, CHECK_WITHOUT_VERDICT } from './goal.js';
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS } from './evidence.js';
 import { runtimeMessage } from './runtimeMessages.js';
 
@@ -11,10 +11,13 @@ export function deliveryCandidate(state, reply, observations = [], reason = 'ROU
   // The host hands back the answer that was written during the turn and still waited for its check: it keeps
   // the claim it flagged and is checked like any answer. A delivery written at the limit starts clean; a
   // claim flagged by an earlier answer is not in its text.
-  const written = state.phase === 'checking' && !!state.candidate && state.candidate === String(reply || '').slice(0, GOAL_LIMITS.answerChars);
-  const { uncertainClaim, claimReview, writtenCandidate, supportedPassages, userInputKind, ...current } = state;
-  return { ...current, ...(written && uncertainClaim ? { uncertainClaim } : {}), ...(written ? { writtenCandidate: true } : {}), candidate: String(reply || ''), phase: 'checking', availableTools: [],
-    evidenceRequired: observations.length > 0, limitDelivery: true, limitReason: reason,
+  const written = state.phase === 'checking' && !!state.candidate && state.candidate === String(reply || '');
+  const { uncertainClaim, claimReview, writtenCandidate, supportedPassages, userInputKind, feedback, ...current } = state;
+  return { ...current, ...(written && uncertainClaim ? { uncertainClaim } : {}), ...(written ? { writtenCandidate: true } : {}), candidate: String(reply || ''), candidateTruncated: false, phase: 'checking', availableTools: [],
+    // A smaller allowance does not change what needs proof. Keep earlier
+    // gaps in the writer's input, never as verdicts about this new text.
+    evidenceRequired: state.evidenceRequired === true || observations.length > 0,
+    requirements: [], explanation: '', limitDelivery: true, limitReason: reason,
     deliveryCheck: 'pending', decision: null, reason: '' };
 }
 export function reviewDelivery(state, response, observations = []) {

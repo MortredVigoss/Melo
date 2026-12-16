@@ -26,7 +26,7 @@ import { renderLocalSettings, installLocalSettings, applyLocalAppearance, should
 import { installImagePreview } from './imagePreview.js';
 import { renderSyncConflicts } from './syncConflicts.js';
 import { renderReplyDocument } from './replyDocument.js';
-import { renderImageSettings, clearImageTask, handleImageInput, handleImageAction } from './imageControls.js';
+import { renderImageSettings, handleImageInput, handleImageAction } from './imageControls.js';
 import { renderLlmConnections, editLlmConnection, handleLlmConnection } from './llmConnections.js';
 import { renderSearchSettings, editSearchSettings, handleSearchSettings } from './searchSettings.js';
 import { renderExecutionPanel, syncExecutionPanel, receiveExecutionScene, renderSceneReplay, selectedMessagePresentation, liveSceneFor, cancelLiveScene } from './executionPanel.js';
@@ -34,8 +34,8 @@ import { DEFAULT_MODELS_BY_AUTH_MODE } from '/shared/modelCatalog.js';
 import { modelLabel, modelPanelPosition, conversationAgents, conversationAgent, connectionModelOptions, renderDefaultModelSettings } from './modelPresentation.js';
 import { updateNeuralWorkspace, syncNeuralComposer, preserveNeuralRegion } from './neuralDom.js';
 import { resolveWorkspaceStage } from './neuralLayout.js';
-import { captureNeuralLayout, animateNeuralLayout } from './neuralMotion.js';
-import { neuralGroups, groupForSettings, renderNeuralNavigation, renderNeuralOverview, syncNeuralScene } from './neuralShell.js';
+import { renderReadingSidebar, sidebarToggle, syncReadingShell } from './readingShell.js';
+import { neuralGroups, groupForSettings } from './neuralShell.js';
 import {
   renderInlineSegmentWithCites,
   installCitationDrawer,
@@ -45,6 +45,7 @@ import { promoteTextUrlsToAttachments } from '/shared/urlDetector.js';
 import { extractTextUrls } from '/shared/textUrls.js';
 import { renderCopyLinkButton, copyLinkText } from './linkActions.js';
 import { createSearchPageRenderer } from './searchPage.js';
+import { createSearchSession, searchContext } from './searchSession.js';
 import { createScrollPreservation } from './scrollPreservation.js';
 import { renderTeamPanel, collectTeamPlan, noteTeamMemberToggle } from './teamPanel.js';
 import { routeHttpUrlClick } from './anchorRouting.js';
@@ -184,8 +185,8 @@ const uiState = {
 };
 
 let contentScrollbarHideTimer = 0;
-let activeSearchFileSource = null;
-let activeSearchFileSequence = 0;
+const searchSession = createSearchSession(window, bgRender);
+let pageSuspended = false;
 let activeEditableContextTarget = null;
 let activeCopyContextTarget = null;
 let activeAudioContextUrl = null;
@@ -204,7 +205,7 @@ let activeAudioContextUrl = null;
 // don't drop it — it fires as soon as the user goes idle.
 let lastUserKeystrokeAt = 0;
 let lastUserScrollAt = 0;
-let deferredRenderPending = false;
+let deferredRenderTimer = null;
 const TYPING_GUARD_WINDOW_MS = 500;
 const TYPING_GUARD_DEFER_CHECK_MS = 120;
 // Scroll guard window — must cover macOS trackpad momentum scroll, which
@@ -227,21 +228,20 @@ function userIsActivelyScrolling() {
 }
 
 function scheduleDeferredRender() {
-  if (deferredRenderPending) return;
-  deferredRenderPending = true;
+  if (deferredRenderTimer !== null || pageSuspended) return;
   const tick = () => {
     if (userIsActivelyTyping() || userIsActivelyScrolling()) {
-      window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
+      deferredRenderTimer = window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
       return;
     }
-    deferredRenderPending = false;
+    deferredRenderTimer = null;
     // Deferred path is itself a background render — keep recursing the same
     // guard until the user is truly idle (otherwise a sustained typing burst
     // every 400 ms would bypass the guard on the first tick we happen to
     // sample between keystrokes).
     render({ background: true });
   };
-  window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
+  deferredRenderTimer = window.setTimeout(tick, TYPING_GUARD_DEFER_CHECK_MS);
 }
 
 const icon = {
@@ -277,6 +277,8 @@ const icon = {
   link: '<svg viewBox="0 0 24 24"><path d="m10 14 4-4"/><path d="M7.5 15.5 5 18a3 3 0 1 1-4.2-4.2L3.3 11.3"/><path d="m16.5 8.5 2.5-2.5a3 3 0 1 1 4.2 4.2l-2.5 2.5"/></svg>',
   speak: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a9 9 0 0 1 0 12"/></svg>',
   speakOff: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>',
+  workspace: '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>',
+  backToBranch: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m10 6-6 6 6 6M4 12h16"/></svg>',
   code: '<svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5 10.5 19"/></svg>',
   eye: '<svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeOff:
@@ -339,7 +341,7 @@ const chatFeature = installChatFeature({
   getBootstrap: () => uiState.bootstrap,
   // The optimistic user message and the restore after a failed send replace
   // the page data without a render, exactly as the moved code did.
-  setBootstrap: payload => { uiState.bootstrap = payload; },
+  setBootstrap: acceptBootstrap,
   app, api, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts,
   refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
   activeChat,
@@ -935,8 +937,9 @@ function filteredChats() {
 }
 
 function searchResults() {
+  const results = uiState.bootstrap?.search;
   return (
-    uiState.bootstrap?.search || {
+    results && results.query?.trim() === uiState.searchQuery.trim() ? results : {
       query: uiState.searchQuery,
       items: [],
       suggestions: [],
@@ -1090,12 +1093,12 @@ function searchBucketsForRender() {
     return [
       {
         id: 'suggestions',
-        title: 'Suggested functions',
+        title: t('推荐功能'),
         items: results.features || results.suggestions || [],
       },
       {
         id: 'recent-prompts',
-        title: 'Prompt history',
+        title: t('历史提示词'),
         items: results.promptHistory || [],
       },
       {
@@ -1110,12 +1113,12 @@ function searchBucketsForRender() {
       },
       {
         id: 'recent-chats',
-        title: 'Recent chats',
+        title: t('最近对话'),
         items: results.chatThreads || [],
       },
       {
         id: 'recent-projects',
-        title: 'Projects',
+        title: t('项目'),
         items: results.projects || [],
       },
     ].filter(bucket => bucket.items.length);
@@ -1123,13 +1126,13 @@ function searchBucketsForRender() {
 
   return [
     { id: 'features', title: 'Functions', items: results.features || [] },
-    { id: 'prompt-history', title: 'Prompt history', items: results.promptHistory || [] },
+    { id: 'prompt-history', title: t('历史提示词'), items: results.promptHistory || [] },
     { id: 'skills', title: t('技能'), items: results.skills || [] },
     { id: 'connectors', title: t('连接器'), items: results.connectors || [] },
     { id: 'chat-threads', title: 'Chats', items: results.chatThreads || [] },
     { id: 'chat-hits', title: 'Messages', items: results.chatHits || [] },
     { id: 'memory-items', title: 'Memory', items: results.memoryItems || [] },
-    { id: 'projects', title: 'Projects', items: results.projects || [] },
+    { id: 'projects', title: t('项目'), items: results.projects || [] },
     { id: 'artifacts', title: 'Artifacts', items: results.artifacts || [] },
     { id: 'files', title: 'Workspace files', items: mergedSearchFileItems() },
   ].filter(bucket => bucket.items.length);
@@ -1279,19 +1282,19 @@ function startSelectedFileEdit() {
 }
 
 async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}) {
+  if (pageSuspended) return;
+  // Scope cancellation to search reads. Other bootstrap readers may be
+  // recovering a committed save or a chat and keep their existing semantics.
+  const searching = searchContext(uiState.bootstrap) !== null;
+  const signal = searching ? searchSession.beginRead() : null;
   if (!quiet && !uiState.bootstrap) {
     uiState.loading = true;
     bgRender();
   }
 
-  if (quiet) {
+  if (quiet && searching) {
     uiState.searchLoading = true;
-    // Only render the "loading" state when the user is actually looking at
-    // search — background polls on other views would otherwise trigger an
-    // unnecessary re-render that can disturb scroll mid-gesture.
-    if (uiState.bootstrap?.settings?.activeView === 'search') {
-      render({ background: true });
-    }
+    bgRender();
   }
 
   let changedSections = null;
@@ -1301,7 +1304,8 @@ async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}
       ? `?q=${encodeURIComponent(normalizedQuery)}`
       : '';
     const firstBootstrap = !uiState.bootstrap;
-    const incoming = await api(`/api/bootstrap${suffix}`);
+    const incoming = await api(`/api/bootstrap${suffix}`, { signal });
+    if (pageSuspended || (signal && !searchSession.isCurrent(signal))) return;
     if (olderBootstrap(incoming, uiState.bootstrap)) return;
     changedSections = changedBootstrapSections(uiState.bootstrap, incoming);
     uiState.bootstrap = incoming;
@@ -1309,37 +1313,37 @@ async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}
     if (firstBootstrap) {
       uiState.neuralOverview = uiState.bootstrap.settings.activeView === 'chat' && !uiState.bootstrap.settings.selectedChatId;
     }
-    // Only sync searchQuery from the server response when the user hasn't typed
-    // something newer while the request was in-flight. Full innerHTML re-renders
-    // recreate the input element, so overwriting with a stale value discards any
-    // characters the user typed during the round-trip.
-    if (uiState.searchQuery.trim() === normalizedQuery || !normalizedQuery) {
-      uiState.searchQuery = normalizedQuery;
-    }
+    // The input, including any trailing space, is owned by the user.
     uiState.error = '';
     syncSelectedArtifact();
-    syncSearchFileStream(normalizedQuery);
+    if (normalizedQuery === uiState.searchQuery.trim()) syncSearchFileStream(normalizedQuery);
   } catch (error) {
-    stopSearchFileStream();
+    if (pageSuspended || (signal && !searchSession.isCurrent(signal))) return;
+    if (searching) stopSearchFileStream();
     uiState.error = error.message;
   } finally {
-    uiState.loading = false;
-    uiState.searchLoading = false;
-    // When `quiet` is set, this is a background poll (runtime refresh every
-    // 4s while a TG/DC channel is enabled). Tag the render as background so
-    // the typing-guard in render() can defer it if the user is mid-keystroke
-    // in a config input — prevents the "cursor jumps between Discord Bot
-    // token fields" symptom.
-    render({ background: quiet, changedSections });
+    // A superseded read cannot dismiss the newer loading indicator or
+    // tear down its input. Keep the typing/scroll guards on quiet refresh.
+    if (!pageSuspended && (!signal || searchSession.finishRead(signal))) {
+      uiState.loading = false;
+      if (searching) {
+        uiState.searchLoading = false;
+        changedSections?.add('search');
+      }
+      render({ background: quiet, changedSections });
+    }
   }
 }
 
+function invalidateSearch() {
+  searchSession.invalidate();
+  uiState.searchLoading = false;
+  uiState.searchFileLoading = false;
+  uiState.searchFileHits = [];
+}
+
 function stopSearchFileStream() {
-  if (activeSearchFileSource) {
-    activeSearchFileSource.close();
-    activeSearchFileSource = null;
-  }
-  activeSearchFileSequence += 1;
+  searchSession.stopStream();
   uiState.searchFileLoading = false;
   uiState.searchFileHits = [];
 }
@@ -1366,67 +1370,60 @@ function syncSearchFileStream(query = uiState.searchQuery) {
     return;
   }
 
-  if (activeSearchFileSource) {
-    activeSearchFileSource.close();
-    activeSearchFileSource = null;
-  }
-
-  const projectId =
-    uiState.bootstrap?.activeProject?.id ||
-    uiState.bootstrap?.settings?.selectedProjectId ||
-    '';
-  const sequence = activeSearchFileSequence + 1;
-  activeSearchFileSequence = sequence;
-  uiState.searchFileHits = [];
-  uiState.searchFileLoading = true;
-
+  const projectId = searchContext(uiState.bootstrap);
   const url = new URL('/api/search/files', window.location.origin);
   url.searchParams.set('q', normalizedQuery);
   if (projectId) {
     url.searchParams.set('projectId', projectId);
   }
 
+  if (searchSession.hasStream(url.toString())) return;
   const source = new EventSource(url.toString());
-  activeSearchFileSource = source;
+  searchSession.attach(source);
+  uiState.searchFileHits = [];
+  uiState.searchFileLoading = true;
 
   // File-grouped events arrive on 'group' — one event per file, each
   // carrying `filePath` + `subtitle` + up to 3 representative `hits`.
   // (The transitional per-line 'hit' event was retired in P3 follow-up
   // #3; both server and smoke harness now speak 'group' only.)
   source.addEventListener('group', event => {
-    if (sequence !== activeSearchFileSequence) {
+    if (!searchSession.owns(source)) {
       return;
     }
 
     try {
       mergeStreamedFileGroup(JSON.parse(event.data));
-      bgRender();
+      searchSession.queuePaint();
     } catch {}
   });
 
   const finish = () => {
-    if (sequence !== activeSearchFileSequence) {
+    if (!searchSession.owns(source)) {
       return;
     }
 
     uiState.searchFileLoading = false;
-    if (activeSearchFileSource === source) {
-      activeSearchFileSource.close();
-      activeSearchFileSource = null;
-    }
-    bgRender();
+    searchSession.finishStream(source);
   };
 
   source.addEventListener('done', finish);
   source.addEventListener('error', finish);
-  render();
+  // loadBootstrap paints the new subscription in its guarded final render.
 }
 
 function scheduleSearchRefresh() {
-  window.clearTimeout(scheduleSearchRefresh.timer);
-  scheduleSearchRefresh.timer = window.setTimeout(() => {
-    loadBootstrap(uiState.searchQuery, { quiet: true });
-  }, 180);
+  searchSession.schedule(() => loadBootstrap(uiState.searchQuery, { quiet: true }));
+}
+
+function acceptBootstrap(payload) {
+  const previous = searchContext(uiState.bootstrap);
+  const next = searchContext(payload);
+  uiState.bootstrap = payload;
+  if (previous !== next) {
+    invalidateSearch();
+    if (previous !== null && next !== null && uiState.searchQuery.trim()) scheduleSearchRefresh();
+  }
 }
 
 function openExternalUrl(url) {
@@ -1744,7 +1741,7 @@ function applyBootstrap(payload) {
   if (chatFeature.voiceCaptureActive() && ['activeView', 'selectedChatId', 'selectedProjectId'].some(key => payload?.settings?.[key] !== uiState.bootstrap?.settings?.[key])) chatFeature.stopVoiceCapture();
   const prevProjectId = uiState.bootstrap?.settings?.selectedProjectId || null;
   const nextProjectId = payload?.settings?.selectedProjectId || null;
-  uiState.bootstrap = payload;
+  acceptBootstrap(payload);
   announceUsageBudgets(payload?.settings?.config?.usageBudgetWarnings, notify);
   chatFeature.checkVoiceCallContext();
   memoryFeature.onBootstrap(uiState.bootstrap);
@@ -1765,7 +1762,7 @@ function applyBootstrap(payload) {
 function applyBootstrapPreservingDrafts(payload, { background = false } = {}) {
   if (olderBootstrap(payload, uiState.bootstrap)) return;
   const changedSections = changedBootstrapSections(uiState.bootstrap, payload);
-  uiState.bootstrap = payload;
+  acceptBootstrap(payload);
   announceUsageBudgets(payload?.settings?.config?.usageBudgetWarnings, notify);
   chatFeature.checkVoiceCallContext();
   memoryFeature.onBootstrap(uiState.bootstrap);
@@ -1822,6 +1819,7 @@ async function handleDeleteChat(chatId) {
       body: { chatId, fileDecision, workspaceToken:preview.token },
     }),
   );
+  chatFeature.forgetChatDraft(chatId);
   } finally {chatDeletionPending=false;}
 }
 
@@ -3026,45 +3024,45 @@ function paletteCommands() {
   return [
     {
       id: 'palette-new-chat',
-      title: 'New chat',
-      subtitle: 'Start a fresh local conversation',
+      title: t('新对话'),
+      subtitle: t('开始新对话'),
       keywords: 'new chat conversation',
       action: 'new-chat',
     },
     {
       id: 'palette-open-projects',
-      title: 'Open Projects',
-      subtitle: 'Go to the project workspace',
+      title: t('项目'),
+      subtitle: t('打开项目工作区'),
       keywords: 'projects view',
       action: 'open-view',
       payload: { view: 'projects' },
     },
     {
       id: 'palette-open-search',
-      title: 'Open Search',
-      subtitle: 'Search chats, memory, projects, artifacts, and files',
+      title: t('搜索'),
+      subtitle: t('搜索对话、记忆、项目、知识与文件'),
       keywords: 'search view',
       action: 'open-view',
       payload: { view: 'search' },
     },
     {
       id: 'palette-open-runtime',
-      title: 'Open Advanced / MCP Runtime',
-      subtitle: 'Inspect MCP servers, plugins, tools, resources, and prompts',
+      title: t('工具与任务'),
+      subtitle: t('查看 MCP、插件、工具和资源'),
       keywords: 'advanced runtime mcp browser tools resources prompts plugins',
       action: 'open-runtime',
     },
     {
       id: 'palette-open-agents',
-      title: 'Open Agent',
+      title: t('Agent'),
       subtitle: t('设置 Agent 的人设、能力与消息渠道'),
       keywords: 'agent agents persona capabilities channels',
       action: 'open-agents',
     },
     {
       id: 'palette-mode-chat',
-      title: 'Switch to Chat mode',
-      subtitle: 'General collaboration and discussion',
+      title: t('对话'),
+      subtitle: t('切换到对话模式'),
       keywords: 'mode chat',
       action: 'switch-mode',
       payload: { mode: 'chat' },
@@ -3206,7 +3204,7 @@ async function executePaletteCommand(command) {
   }
 }
 
-async function handleComposerCommand() {
+async function handleComposerCommand(consumeCommand) {
   const raw = chatFeature.composerText().trim();
   if (!raw.startsWith('/')) {
     return false;
@@ -3334,7 +3332,7 @@ async function handleComposerCommand() {
       return true;
   }
 
-  chatFeature.setComposerText('');
+  consumeCommand();
   bgRender();
   return true;
 }
@@ -3909,40 +3907,44 @@ function renderProjectArtifactShelf() {
   `;
 }
 
+// Presentation only. Keep the current editor, file selection and task mounted.
 function renderCodePage() {
+  const expanded = chatFeature.inspectorOpen();
+  const queue = approvalQueue();
+  const pending = queue.filter(item => item.status === 'pending').length;
+  const uncertain = queue.filter(item => item.status === 'uncertain').length;
+  const review = pending || uncertain ? t('{0} 待确认 · {1} 待核对', {0:pending, 1:uncertain}) : '';
   const project = activeProject();
   const chat = activeChat();
   const workspace = uiState.bootstrap.workspace;
+  const title = escapeHtml(chat?.title || `${project?.name || 'Melo'} code workspace`);
 
   return ui`
     <section class="page page-code">
-      <div class="code-layout">
+      <div class="code-layout" data-inspector="${expanded}">
         <div class="code-main">
           <section class="surface-card code-thread-card">
-            <div class="thread-header">
+            <div class="thread-header${review ? ' has-review' : ''}">
               <div>
-                <h1 class="page-title compact">
-                  ${escapeHtml(chat?.title || `${project?.name || 'Melo'} code workspace`)}
-                </h1>
+                <h1 class="page-title compact" title="${title}">${title}</h1>
                 <div class="thread-meta">
-                  <span class="chip is-accent">CODE</span>
+                  <span class="chip is-accent">${icon.code}${t("编程模式")}</span>
                   ${
                     project ? ui`<span class="chip">${escapeHtml(project.name)}</span>` : ''
                   }
-                  <span class="chip">${workspace.fileCount || 0} files indexed</span>
+                  ${workspace.fileCount > 0 ? ui`<span class="chip">${t("工作区文件")} · ${workspace.fileCount}</span>` : ''}
                 </div>
               </div>
 
               <div class="inline-actions">
-                <button class="small-button" data-action="open-view" data-view="projects">
-                  Project
-                </button>
-                <button class="small-button" data-action="open-view" data-view="customize">
-                  Connectors
+                <button type="button" class="small-button" data-action="toggle-code-inspector"
+                    aria-expanded="${expanded}" aria-controls="code-inspector">
+                  ${icon.workspace}${review ? escapeHtml(review) + ' · ' : ''}${t('工作区')}
                 </button>
               </div>
             </div>
 
+            <div class="code-reading thread-scroll-region">
             ${
               chat && chat.messages.length
                 ? chatFeature.renderMessageList(chat)
@@ -3964,16 +3966,22 @@ function renderCodePage() {
             }
 
             ${chatFeature.renderThreadArtifactStrip(uiState.bootstrap.activeChatArtifacts || [])}
+            </div>
             ${chatFeature.renderComposer({ inline: true })}
           </section>
         </div>
 
-        <div class="code-sidebar">
+        <div class="code-sidebar" id="code-inspector" ${expanded ? '' : 'hidden'}>
+          <div class="inline-actions">
+            <button class="small-button" data-action="open-view" data-view="projects">项目</button>
+            <button class="small-button" data-action="open-view" data-view="customize">连接器</button>
+            <button type="button" class="small-button" data-action="close-code-inspector" aria-label="关闭">×</button>
+          </div>
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Project context</div>
-                <h2 class="pane-title">${escapeHtml(project?.name || 'No active project')}</h2>
+                <div class="eyebrow">项目</div>
+                <h2 class="pane-title">${escapeHtml(project?.name || t('未选择项目'))}</h2>
               </div>
             </div>
 
@@ -3987,7 +3995,7 @@ function renderCodePage() {
                     <span class="chip">${project.artifactCount} artifacts</span>
                   </div>
                   <div class="subsection">
-                    <div class="meta-block-label">Instructions</div>
+                    <div class="meta-block-label">项目指令</div>
                     <div class="detail-copy">${escapeHtml(project.instructions)}</div>
                   </div>
                 `
@@ -3998,7 +4006,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Workspace</div>
+                <div class="eyebrow">工作区</div>
                 <h2 class="pane-title">工作区文件</h2>
               </div>
               <span class="chip">${workspace.fileCount || 0}</span>
@@ -4009,7 +4017,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Context</div>
+                <div class="eyebrow">上下文</div>
                 <h2 class="pane-title">选中的文件</h2>
               </div>
             </div>
@@ -4033,7 +4041,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Reusable outputs</div>
+                <div class="eyebrow">成果库</div>
                 <h2 class="pane-title">项目成果</h2>
               </div>
               <button class="small-button" data-action="open-view" data-view="artifacts">
@@ -4064,7 +4072,7 @@ function renderChatsPage() {
           id="chat-search"
           type="search"
           value="${escapeHtml(uiState.chatSearch)}"
-          placeholder="Search chats..."
+          placeholder="搜索对话"
         />
 
         <div class="chat-list">
@@ -4143,7 +4151,7 @@ function renderArtifactsPage() {
       <div class="page-grid">
         <div class="header-row">
           <div>
-            <h1 class="page-title compact">${uiState.artifactCollection==='results'?term('artifacts'):term('knowledge')}</h1><p class="page-kicker">知识由你主动保存和选用。成果来自回复中的代码块，不自动加入知识上下文。</p><div class="inline-actions"><button class="small-button" data-action="artifact-collection" data-collection="knowledge">${term('knowledge')}</button><button class="small-button" data-action="artifact-collection" data-collection="results">${term('artifacts')}</button></div>
+            <h1 class="page-title compact">${uiState.artifactCollection==='results'?term('artifacts'):term('knowledge')}</h1><p class="page-kicker">知识由你主动保存和选用。成果来自回复中的代码块，不自动加入知识上下文。</p><div class="inline-actions"><button class="small-button" data-action="artifact-collection" data-collection="knowledge" aria-pressed="${uiState.artifactCollection!=='results'}">${term('knowledge')}</button><button class="small-button" data-action="artifact-collection" data-collection="results" aria-pressed="${uiState.artifactCollection==='results'}">${term('artifacts')}</button></div>
           </div>
 
           <div class="inline-actions">
@@ -4297,14 +4305,14 @@ function renderArtifactsPage() {
                           data-action="start-edit-artifact"
                           data-artifact-id="${active.id}"
                         >
-                          Edit
+                          编辑
                         </button>
                         <button
                           class="small-button is-danger"
                           data-action="delete-artifact"
                           data-artifact-id="${active.id}"
                         >
-                          Delete
+                          删除
                         </button>
                         ${
                           uiState.bootstrap.workspace?.selectedFilePath
@@ -4401,7 +4409,7 @@ function renderCommandPalette() {
             class="palette-input"
             type="text"
             value="${escapeHtml(uiState.commandPalette.query)}"
-            placeholder="Search actions, files, projects, approvals, and worker lanes..."
+            placeholder="搜索操作、文件、项目与审批"
           />
         </div>
         <div class="palette-list">
@@ -4695,6 +4703,7 @@ function bgRender(opts = {}) {
 }
 
 function render({ background = false, changedSections = null } = {}) {
+  if (pageSuspended) return;
   if (uiState.loading && !uiState.bootstrap) {
     window.MeloLaunch?.show({ phase: 'workspace' }, () => loadBootstrap());
     return;
@@ -4797,27 +4806,22 @@ function render({ background = false, changedSections = null } = {}) {
     uiState.bootstrap?.settings?.activeView === 'chat' && !!_chat && !uiState.neuralOverview;
   applyLocalAppearance(uiState.bootstrap, uiState);
   const neuralGroup = uiState.neuralGroup || groupForSettings(uiState.bootstrap.settings);
-  const neuralBefore = captureNeuralLayout();
   const neuralStage = resolveWorkspaceStage(uiState.neuralOverview, uiState.neuralExpanded);
   if (uiState.commandPalette.open || uiState.pendingToolPermissions.length) { uiState.modelPickerOpen = false; chatFeature.closeAgentSelector(); }
   const currentPage = app.querySelector('main.content-scroll');
   const keepPage = background && changedSections && !uiState.neuralOverview && !chatFeature.isSending() &&
     !pageAffected(uiState.bootstrap.settings.activeView, changedSections) && currentPage;
   const pageHtml = keepPage ? preserveNeuralRegion(currentPage) :
-    ui`<main class="content-scroll" data-neural-key="page-${uiState.neuralOverview ? 'overview' : escapeHtml(uiState.bootstrap.settings.activeView + ':' + (uiState.bootstrap.settings.selectedCustomizeSection || ''))}">${uiState.neuralOverview ? renderNeuralOverview(uiState.bootstrap, neuralGroup, { composer: chatFeature.renderComposer() }) : renderPage()}</main>`;
+    ui`<main class="content-scroll" data-neural-key="page-${uiState.neuralOverview ? 'overview' : escapeHtml(uiState.bootstrap.settings.activeView + ':' + (uiState.bootstrap.settings.selectedCustomizeSection || ''))}">${uiState.neuralOverview ? chatFeature.renderPage({overview:true}) : renderPage()}</main>`;
   updateNeuralWorkspace(app, ui`
-    <div data-neural-key="workspace" class="shell neural-shell ${uiState.neuralOverview ? 'is-overview' : 'is-working'}" data-neural-stage="${neuralStage}" data-neural-busy="${chatFeature.isSending()}" data-neural-permission="${!!uiState.pendingToolPermissions?.length}" data-neural-group="${neuralGroup}">
-      <div class="neural-cosmos" aria-hidden="true"></div>
-      <div class="neural-core-anchor" aria-hidden="true"></div>
-      ${renderNeuralNavigation(uiState.bootstrap, neuralGroup, { overview: uiState.neuralOverview, still: uiState.neuralStill })}
-      <div class="neural-activity" role="status" aria-live="polite">${chatFeature.isSending() ? escapeHtml(chatFeature.thinkingLabel()) : t("本地工作空间")}</div>
-      <div class="neural-preview" role="status" aria-live="polite" hidden></div>
+    <div data-neural-key="workspace" class="shell neural-shell reading-shell ${uiState.neuralOverview ? 'is-overview' : 'is-working'}" data-neural-stage="${neuralStage}" data-neural-busy="${chatFeature.isSending()}" data-neural-permission="${!!uiState.pendingToolPermissions?.length}" data-neural-group="${neuralGroup}">
+      ${renderReadingSidebar(uiState.bootstrap, neuralGroup, { overview: uiState.neuralOverview, expanded: uiState.neuralExpanded, still: uiState.neuralStill })}
       <div data-neural-key="dashboard" class="workspace neural-dashboard">
         ${renderSyncConflicts(uiState.bootstrap.syncConflicts,escapeHtml)}
         ${renderSyncConflicts(uiState.bootstrap.agentSettingsConflicts,escapeHtml,true)}
         ${renderSyncConflicts(uiState.bootstrap.projectMemoryConflicts,escapeHtml,'project-memory')}
         ${uiState.bootstrap.agentPersonaRecoveries?.length ? ui`<details><summary>本机人设恢复副本</summary><p>冲突选择前保留的全文；可复制到 Agent 编辑器后明确保存。</p>${uiState.bootstrap.agentPersonaRecoveries.map(row=>`<details><summary>${escapeHtml(row.key)} · ${escapeHtml(row.createdAt)}</summary><pre tabindex="0">${escapeHtml(JSON.stringify(row.agents,null,2))}</pre></details>`).join('')}</details>` : ''}
-        <div class="neural-dashboard-label"><span>${uiState.neuralOverview ? 'CONSTELLATION / OVERVIEW' : 'WORKSPACE / '+neuralGroup.toUpperCase()}</span><button data-action="neural-back">${neuralStage==='detail'?t("返回分支"):t("返回总览")} ↗</button></div>
+        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span><button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
         <div class="content-shell${_isChatView ? ' is-chat-view' : ''}">
           ${pageHtml}
           <div class="content-scrollbar" aria-hidden="true">
@@ -4848,8 +4852,7 @@ function render({ background = false, changedSections = null } = {}) {
   applyButtonStyles(app);
   decorateActionForms(app);
   syncNeuralComposer(app, chatFeature.composerText());
-  animateNeuralLayout(neuralBefore, uiState.neuralStill);
-  syncNeuralScene(uiState.neuralStill);
+  syncReadingShell(app, uiState.neuralStill);
   syncExecutionPanel({ chat: activeChat(), still: uiState.neuralStill, onImageRetry: chatFeature.retryMissingImages, onSelectionChanged: bgRender,
     leadName: agentProfileById(activeChat()?.agentId || 'main')?.name || '' });
   syncModelPickerPosition();
@@ -4881,7 +4884,8 @@ function render({ background = false, changedSections = null } = {}) {
   // restores selection + focus, which this generic path deliberately doesn't
   // touch — we only care about scrollTop here).
   restoreFormTextareaScrolls(_savedTextareaScrolls);
-  agentsFeature.syncRuntimeRefresh();
+  syncThinkingTimer();
+  agentsFeature.syncRuntimeRefresh({ paused: pageSuspended || document.hidden });
   syncSearchFieldFocus();
   syncFileEditorGoToLine();
   chatFeature.restoreComposerAfterRender(_savedComposerScroll);
@@ -5242,7 +5246,6 @@ document.addEventListener('click', async event => {
     try { await handleImageAction(action, { config: uiState.bootstrap.settings.config, attachments: chatFeature.composerAttachments(), api, render, refresh: () => loadBootstrap(uiState.searchQuery, { quiet: true }) }); } catch (error) { notify({level:'error',text:error.message}); }
     return;
   }
-  if (['new-chat', 'open-chat'].includes(action)) clearImageTask();
 
   if (action?.startsWith('behavior-settings-')) { event.preventDefault(); await handleBehaviorSettings(action,{api,render,refresh:()=>loadBootstrap(uiState.searchQuery,{quiet:true})}); return; }
   if (action?.startsWith('llm-') && trigger.tagName === 'BUTTON') {
@@ -5304,9 +5307,8 @@ document.addEventListener('click', async event => {
       }
       case 'neural-group':
         if (!neuralGroups.some(group => group.id === trigger.dataset.group)) break;
+        uiState.neuralExpanded = trigger.getAttribute('aria-expanded') !== 'true';
         uiState.neuralGroup = trigger.dataset.group;
-        uiState.neuralExpanded = true;
-        uiState.neuralOverview = true;
         render();
         break;
       case 'neural-back':
@@ -5350,6 +5352,7 @@ document.addEventListener('click', async event => {
         }
         break;
       case 'clear-search-query':
+        invalidateSearch();
         uiState.searchQuery = '';
         chatFeature.clearHighlightedMessage();
         uiState.shouldFocusSearch = true;
@@ -5732,6 +5735,7 @@ document.addEventListener('input', event => {
   if (customizeFeature.handleInput(target)) return;
 
   if (target.id === 'global-search') {
+    invalidateSearch();
     uiState.searchQuery = target.value;
     render();
     scheduleSearchRefresh();
@@ -6225,8 +6229,26 @@ initBrowserVoices();
 // Stop capture when the page leaves; reopening a chat never restarts listening.
 // A live call outlives a hidden window (the user may talk while working
 // elsewhere) but not the page itself.
-window.addEventListener('pagehide', () => { chatFeature.stopVoiceCapture(); chatFeature.endVoiceCall(); });
+window.addEventListener('pagehide', () => {
+  pageSuspended = true;
+  window.clearTimeout(deferredRenderTimer);
+  deferredRenderTimer = null;
+  syncThinkingTimer();
+  invalidateSearch();
+  agentsFeature.syncRuntimeRefresh({ paused: true });
+  chatFeature.stopVoiceCapture();
+  chatFeature.endVoiceCall();
+});
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  pageSuspended = false;
+  syncThinkingTimer();
+  agentsFeature.syncRuntimeRefresh({ paused: document.hidden });
+  loadBootstrap(uiState.searchQuery, { quiet: true });
+});
 document.addEventListener('visibilitychange', () => {
+  syncThinkingTimer();
+  agentsFeature.syncRuntimeRefresh({ paused: pageSuspended || document.hidden });
   chatFeature.syncConversationPortrait();
   if (document.hidden) chatFeature.stopVoiceCapture();
 });
@@ -6244,8 +6266,17 @@ installImagePreview({ saveNativeImage: window.webkit?.messageHandlers?.meloVoice
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(uiState.bootstrap)render();});
 window.addEventListener('melo-open-settings',()=>patchSettings({activeView:'settings'}));
 
-// A silent provider must still advance the visible wait timer.
-setInterval(() => {
-  if (!chatFeature.isSending() || document.hidden) return;
-  for (const node of document.querySelectorAll('.thinking-banner, .neural-activity')) node.textContent = chatFeature.thinkingLabel();
-}, 1000);
+// A silent provider must still advance the visible wait timer. There is
+// nothing to update while idle, in a hidden window or after pagehide.
+let thinkingTimer = null;
+function syncThinkingTimer() {
+  if (pageSuspended || document.hidden || !chatFeature.isSending()) {
+    if (thinkingTimer !== null) clearInterval(thinkingTimer);
+    thinkingTimer = null;
+    return;
+  }
+  if (thinkingTimer !== null) return;
+  thinkingTimer = setInterval(() => {
+    for (const node of document.querySelectorAll('.thinking-banner, .neural-activity')) node.textContent = chatFeature.thinkingLabel();
+  }, 1000);
+}

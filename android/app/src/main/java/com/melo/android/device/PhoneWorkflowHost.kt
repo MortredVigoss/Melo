@@ -5,7 +5,6 @@ import com.melo.android.core.*
 import com.melo.android.data.*
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
-import java.security.MessageDigest
 
 /** Per-turn adapter for saved phone workflows (`run_workflow` / `phone_workflow`). Core owns validation & catalog formatting. */
 internal class PhoneWorkflowHost(
@@ -20,8 +19,8 @@ internal class PhoneWorkflowHost(
     private val validateStandalone: (() -> Boolean)? = null,
     private val directSession: (() -> DeviceActionSession?)? = null,
 ) {
-    private val scope: String = explicitScope ?: binding?.let {
-        MessageDigest.getInstance("SHA-256").digest("${it.chat.agentId}|${it.chat.projectId.orEmpty()}|$displayId|${it.scopeInstructions}".toByteArray()).joinToString("") { b -> "%02x".format(b) }
+    private val scope = explicitScope ?: binding?.let {
+        workflowScope(it.chat, it.connection, displayId, it.scopeInstructions)
     }.orEmpty()
 
     private fun ownerCurrent(): Boolean {
@@ -29,20 +28,32 @@ internal class PhoneWorkflowHost(
         if (validateStandalone != null) return validateStandalone.invoke()
         val bound = binding ?: return false
         val state = repository.data.value
-        val chat = state.chats.find { it.id == bound.chat.id } ?: return false
-        return chat.phoneUseEnabled && chat.agentId == bound.chat.agentId && chat.projectId == bound.chat.projectId && repository.instructions(chat, state) == bound.scopeInstructions
+        val engine = (context.applicationContext as com.melo.android.MeloApplication).engine
+        return owner?.isActive != false && engine.runtime.value.turns[bound.chat.id]?.runId == bound.parentRunId &&
+            bound.current(state) { repository.instructions(it, state) }
     }
 
+    // A name alone is not stable. Pin it to the exact catalog shown to the
+    // current turn and also re-read the current revision at dispatch.
+    private var offered: List<JsonObject> = emptyList()
     suspend fun catalog(): List<JsonObject> = withContext(Dispatchers.Main.immediate) {
+        currentCatalog().also { offered = it }
+    }
+
+    private suspend fun currentCatalog(): List<JsonObject> = withContext(Dispatchers.Main.immediate) {
         if (!ownerCurrent() || scope.isBlank()) return@withContext emptyList()
-        val scripts = repository.data.value.deviceScripts.filter { runCatching { ScriptValidator.validate(it) }.isSuccess }
+        val scripts = repository.data.value.deviceScripts.filter {
+            it.availableFor(scope, it.revision) && runCatching { ScriptValidator.validate(it) }.isSuccess
+        }
+        if (scripts.isEmpty()) return@withContext emptyList()
         val environment = executor!!.cacheEnvironment(displayId, scripts.flatMap { it.packages() }.toSet())
+            ?: return@withContext emptyList()
         SharedCoreRuntime.open(context).use { runtime ->
             runtime.value("workflowCatalog", buildJsonObject {
                 put("catalog", buildJsonObject {
                     put("scope", scope)
-                    environment?.let { put("environment", MeloJson.encodeToJsonElement(it)) }
-                    put("scripts", JsonArray(scripts.map { script ->
+                    put("environment", MeloJson.encodeToJsonElement(environment))
+                    put("scripts", JsonArray(scripts.filter(environment::supports).map { script ->
                         buildJsonObject {
                             put("id", script.id); put("revision", script.revision); put("name", script.name)
                             if (script.description.isNotBlank()) put("description", script.description)
@@ -59,7 +70,7 @@ internal class PhoneWorkflowHost(
 
     suspend fun invoke(arguments: JsonObject): DeviceToolResult = withContext(Dispatchers.Main.immediate) {
         if (!ownerCurrent()) return@withContext DeviceToolResult.error("Workflow 的权限或作用域已改变。", "WORKFLOW_SCOPE_CHANGED")
-        val currentCatalog = catalog()
+        val currentCatalog = currentCatalog()
         val prepared = SharedCoreRuntime.open(context).use { runtime ->
             runtime.evaluate(buildJsonObject {
                 put("version", 1); put("op", "workflowCall")
@@ -71,11 +82,19 @@ internal class PhoneWorkflowHost(
             return@withContext DeviceToolResult.error(error?.text("message") ?: "Workflow 不可用。", error?.text("code") ?: "WORKFLOW_NOT_AVAILABLE")
         }
         currentCoroutineContext().ensureActive()
+        if (!ownerCurrent()) return@withContext DeviceToolResult.error("Workflow 的权限或作用域已改变。", "WORKFLOW_SCOPE_CHANGED")
         val plan = prepared.getValue("value").jsonObject
+        val requestedName = arguments.text("name")
+        if (requestedName.isNotBlank()) {
+            val selected = offered.singleOrNull { it.text("name") == requestedName }
+            if (selected == null || selected.text("id") != "script." + plan.text("scriptId") || selected["revision"] != plan["revision"]) {
+                return@withContext DeviceToolResult.error("Workflow 名称对应的脚本已改变，请刷新后重新选择。", "WORKFLOW_REVISION_CHANGED")
+            }
+        }
         val session = directSession?.invoke()
         if (session != null) {
-            val script = repository.data.value.deviceScripts.find { it.id == plan.text("scriptId") }
-            if (script == null || script.revision != plan["revision"]?.jsonPrimitive?.intOrNull || !script.enabled || !script.verified || script.invalidated)
+            val script = repository.data.value.deviceScripts.singleOrNull { it.id == plan.text("scriptId") }
+            if (script == null || !script.availableFor(scope, plan["revision"]?.jsonPrimitive?.intOrNull))
                 return@withContext DeviceToolResult.error("Workflow 已修改、删除或停用。", "WORKFLOW_REVISION_CHANGED")
             val parameters = plan["parameters"]!!.jsonObject.mapValues { it.value.jsonPrimitive.content }
             return@withContext session.replay(script, parameters)

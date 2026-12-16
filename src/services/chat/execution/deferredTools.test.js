@@ -31,7 +31,7 @@ test('loading moves named tools once, by wire name or id, and reports unknown na
   const first = deferral.load(['mcp__charts__chart_3', 'mcp:charts:chart_5', 'mcp__charts__nope', 7, ' mcp__charts__chart_3 ']);
   assert.deepEqual(first.loaded.map(tool => tool.id), ['mcp:charts:chart_3', 'mcp:charts:chart_5']);
   assert.equal(first.ok, true);
-  assert.deepEqual(JSON.parse(first.report), { loaded: ['mcp__charts__chart_3', 'mcp__charts__chart_5'], unknown: ['mcp__charts__nope'], hint: 'Use the exact names from the load_tools list.', next: 'These tools are now callable: call them in your next step.' });
+  assert.deepEqual(JSON.parse(first.report), { loaded: ['mcp__charts__chart_3', 'mcp__charts__chart_5'], unknown: ['mcp__charts__nope'], hint: 'Use the exact names from the load_tools list.', next: 'Loaded tools are now callable if still needed and permitted.' });
   assert.equal(deferral.isPending('mcp__charts__chart_3'), false);
   assert.equal(deferral.isPending('mcp:charts:chart_5'), false);
   assert.equal(deferral.isPending('mcp__charts__chart_4'), true);
@@ -54,4 +54,30 @@ test('deferring does not apply to the text protocol, when switched off, or when 
   assert.equal(small.reduce((sum, tool) => sum + JSON.stringify(compileFunctionTool(tool).definition).length, 0) < DEFERRED_MIN_CHARS, true);
   assert.equal(createToolDeferral(small), null, 'too little to save');
   assert.equal(createToolDeferral([builtin('file_read'), builtin('pdf')]), null);
+});
+
+test('tool loading does not mandate execution or suppress a real availability error', () => {
+  const deferral = createToolDeferral(tools);
+  assert.doesNotMatch(deferral.loaderTool.description, /never tell the user|and you call them in your next step/);
+  assert.match(deferral.loaderTool.description, /approval/i);
+  const result = deferral.load(['mcp:charts:chart_1']);
+  assert.doesNotMatch(JSON.parse(result.report).next, /call them in your next step/);
+});
+
+test('supplement restrictions remove revoked MCP definitions from discovery and loading for the rest of the turn', () => {
+  const deferral = createToolDeferral(tools);
+  deferral.load(['mcp__charts__chart_0']);
+  const restricted = deferral.restrict(new Set(['mcp:charts:chart_0', 'mcp:charts:chart_1']));
+  assert.equal(restricted, deferral.loaderTool);
+  assert.doesNotMatch(restricted.description, /mcp__charts__chart_[01]/);
+  assert.match(restricted.description, /mcp__charts__chart_2/);
+  assert.equal(deferral.isPending('mcp__charts__chart_1'), false);
+  assert.equal(deferral.isPending('mcp__charts__chart_2'), true);
+  deferral.restrict(new Set());
+  assert.equal(deferral.load(['mcp__charts__chart_0', 'mcp:charts:chart_1']).ok, false);
+  const mixed = deferral.load(['mcp__charts__chart_1', 'mcp__charts__chart_2']);
+  assert.deepEqual(mixed.loaded.map(t => t.id), ['mcp:charts:chart_2']);
+  assert.deepEqual(JSON.parse(mixed.report).restricted, ['mcp__charts__chart_1']);
+  assert.equal(deferral.restrict(new Set(tools.map(t => t.id))), null);
+  assert.equal(deferral.load(['mcp__charts__chart_3']).ok, false);
 });

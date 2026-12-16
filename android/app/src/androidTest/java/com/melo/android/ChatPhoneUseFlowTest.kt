@@ -71,6 +71,60 @@ class ChatPhoneUseFlowTest {
     }
     private suspend fun complete(id: String) { withTimeout(25_000) { while (app.engine.runtime.value.turns.containsKey(id)) delay(40) } }
 
+    private val shellPrefs get() = app.getSharedPreferences("melo.shell", android.content.Context.MODE_PRIVATE)
+
+    private fun assertPhoneCatalog(body: JsonObject, granted: Boolean, shell: Boolean = shellPrefs.getBoolean("enabled", false)) {
+        val functions = body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject }
+        val names = functions.map { it.text("name") }
+        val workflowNames = setOf("phone_workflow", "run_workflow")
+        val visible = names.filter { it.startsWith("phone_") || it in workflowNames || it == "android_shell" }
+        val allowed = if (shell) PhoneTools.names else PhoneTools.names - "android_shell"
+        assertEquals(names.toString(), if (granted) allowed + workflowNames else emptySet(), visible.toSet())
+        assertEquals(visible.toSet().size, visible.size)
+        assertEquals(granted && shell, "android_shell" in names)
+        assertFalse("phone_action" in names || "phone_use" in names || "android_device" in names)
+        assertTrue("todo_list" in names && "calendar_list_events" in names)
+        if (!granted) return
+        fun params(tool: String) = functions.single { it.text("name") == tool }.getValue("parameters").jsonObject
+        val intent = params("phone_intent").getValue("properties").jsonObject
+        assertTrue(intent.getValue("kind").jsonObject.getValue("enum").jsonArray.contains(JsonPrimitive("browser")))
+        assertEquals("string", intent.getValue("url").jsonObject.text("type"))
+        val type = params("phone_type")
+        assertTrue(type.getValue("properties").jsonObject.containsKey("id"))
+        assertEquals(setOf("screen"), type.getValue("required").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("name", "params"), params("run_workflow").getValue("required").jsonArray.map { it.jsonPrimitive.content }.toSet())
+        assertEquals(setOf("workflow_id", "revision", "parameters"), params("phone_workflow").getValue("required").jsonArray.map { it.jsonPrimitive.content }.toSet())
+    }
+
+    @Test fun shellSettingAndConversationGrantConstrainTheActualWireCatalog() = runBlocking {
+        val previous = if (shellPrefs.contains("enabled")) shellPrefs.getBoolean("enabled", false) else null
+        try {
+            for (grant in listOf(true, false)) for (shell in listOf(false, true)) MockWebServer().use { server ->
+                // Only inspect the catalog. No tool call or shell command is issued.
+                assertTrue(shellPrefs.edit().putBoolean("enabled", shell).commit())
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                        return if (PhoneLoopFixture.isReview(body)) review(true, conversational = true)
+                            else PhoneLoopFixture.answer("本轮没有操作设备。")
+                    }
+                }
+                server.start()
+                val id = chat(server, enabled = grant)
+                withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "说明可用的帮助功能")) }
+                complete(id)
+                val request = withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }!!
+                assertPhoneCatalog(MeloJson.parseToJsonElement(request.body.readUtf8()).jsonObject, grant, shell)
+                assertTrue(app.repository.data.value.deviceRuns.none { it.taskContext?.chatId == id })
+                assertFalse(app.deviceAgent.runtime.value.running)
+            }
+        } finally {
+            val restore = shellPrefs.edit()
+            if (previous == null) restore.remove("enabled") else restore.putBoolean("enabled", previous)
+            assertTrue(restore.commit())
+        }
+    }
+
     private fun device(id: String, args: JsonObject) = call("phone_action", id, args)
     private fun review(complete: Boolean, conversational: Boolean = false, evidenceID: String = "finished") = MockResponse().setBody(buildJsonObject {
         put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "stop"); put("message", buildJsonObject {
@@ -157,7 +211,7 @@ class ChatPhoneUseFlowTest {
                     if (body.toString().contains("You are Melo's task completion checker")) return review(true)
                     val offered = body["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
                     // 2026-11-14: the model is offered one tool per kind of phone step; phone_action is what the loop calls each of them.
-                    assertTrue(offered.containsAll(PhoneTools.names)); assertFalse("phone_action" in offered); assertTrue("todo_list" in offered); assertTrue("calendar_list_events" in offered)
+                    assertPhoneCatalog(body, granted = true); assertFalse("phone_action" in offered); assertTrue("todo_list" in offered); assertTrue("calendar_list_events" in offered)
                     assertFalse("phone_use" in offered); assertFalse("android_device" in offered)
                     return when (++round) {
                         1 -> MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
@@ -249,6 +303,7 @@ class ChatPhoneUseFlowTest {
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "普通问答")) }; complete(id)
             val body = server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
             val names = MeloJson.parseToJsonElement(body).jsonObject.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
+            assertPhoneCatalog(MeloJson.parseToJsonElement(body).jsonObject, granted = false)
             assertFalse(names.contains("phone_action")); assertTrue(names.none { it in PhoneTools.names }); assertFalse(names.contains("phone_use")); assertFalse(names.contains("android_device")); assertTrue(names.contains("todo_list"))
             assertEquals(2, server.requestCount); assertTrue(app.repository.data.value.deviceRuns.none { it.taskContext?.chatId == id })
         }
@@ -306,7 +361,9 @@ class ChatPhoneUseFlowTest {
             assertEquals(first["tools"], followup["tools"])
             val catalog = followup["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject.text("name") }
             // A configured search backend remains available to the lead alongside optional delegation.
-            assertTrue(catalog.toString(), catalog.containsAll(listOf("route_task", "todo_list", "calendar_list_events") + PhoneTools.names))
+            assertTrue(catalog.toString(), catalog.containsAll(listOf("route_task", "todo_list", "calendar_list_events")))
+            assertPhoneCatalog(first, granted = true)
+            assertPhoneCatalog(followup, granted = true)
             assertTrue("web_search" in catalog); assertTrue("fetch_url" in catalog)
             assertEquals(listOf("system", "user", "assistant", "user"), followup["messages"]!!.jsonArray.map { it.jsonObject.text("role") })
             assertTrue(saved.deviceRuns.none { it.taskContext?.chatId == id }); assertEquals(3, server.requestCount)

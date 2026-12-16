@@ -163,7 +163,7 @@ function renderSearchPage() {
               id="global-search"
               type="search"
               value="${escapeHtml(uiState.searchQuery)}"
-              placeholder="Search chats, memory, features, projects, artifacts, and files"
+              placeholder="搜索对话、记忆、功能、项目和文件"
             />
             <button
               class="search-clear-button"
@@ -184,16 +184,16 @@ function renderSearchPage() {
                     <span class="chip">${functionCount} functions</span>
                     <span class="chip">${chatCount} chat matches</span>
                   `
-                  : '<span class="meta-label">Search everything in Melo with fuzzy matching.</span>'
+                  : ui`<span class="meta-label">搜索对话、记忆、功能、项目和文件</span>`
               }
               ${
                 uiState.searchLoading
-                  ? '<span class="meta-label">Refreshing…</span>'
+                  ? ui`<span class="meta-label">正在刷新…</span>`
                   : ''
               }
               ${
                 uiState.searchFileLoading
-                  ? '<span class="meta-label">Searching files…</span>'
+                  ? ui`<span class="meta-label">正在搜索文件…</span>`
                   : ''
               }
             </div>

@@ -37,7 +37,7 @@ function compatible(script, environment) {
 export function workflowCatalog({ scripts = [], scope, environment } = {}) {
   if (!Array.isArray(scripts) || !text(scope, 256)) return [];
   return scripts.slice(0, 100).filter(script => object(script) && script.scope === scope && script.enabled === true && script.verified === true && script.invalidated !== true &&
-    text(script.id, 240) && Number.isSafeInteger(script.revision) && script.revision > 0 && script.revision <= 2147483647 && text(script.name, 100) && text(script.goalTemplate, 4000) &&
+    text(script.id, 240) && Number.isSafeInteger(script.revision) && script.revision > 0 && script.revision <= 2147483647 && text(script.name, 100) && !/[\r\n\0]/u.test(script.name) && text(script.goalTemplate, 4000) &&
     Array.isArray(script.parameters) && script.parameters.length <= 12 && script.parameters.every(name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/u.test(name)) && new Set(script.parameters).size === script.parameters.length && compatible(script, environment))
     .map(script => ({ id: 'script.' + script.id, revision: script.revision, name: script.name,
       description: text(script.description, 240) ? script.description.trim() : script.goalTemplate.slice(0, 160),
@@ -50,20 +50,18 @@ export function formatWorkflowCatalog(entries = []) {
   return entries.slice(0, 32).map(entry => {
     const params = Array.isArray(entry.parameters) ? entry.parameters.join(', ') : '';
     const desc = String(entry.description || entry.goalTemplate || '').replace(/\s+/gu, ' ').trim().slice(0, 160);
-    return `- ${entry.name}(${params}): ${desc}`;
+    return `- ${entry.name}(${params}): ${desc} [${entry.id} @${entry.revision}]`;
   }).join('\n');
 }
 export function prepareWorkflowCall({ catalog = [], args } = {}) {
   if (object(args) && Object.hasOwn(args, 'name') && Object.hasOwn(args, 'params')) {
     validateRunWorkflowArguments(args);
     const wanted = args.name.trim();
-    const found = Array.isArray(catalog) ? catalog.filter(item => item.name === wanted || item.id === wanted) : [];
-    if (found.length !== 1) fail('WORKFLOW_NOT_AVAILABLE', found.length > 1 ? 'Multiple saved workflows share that name.' : 'Workflow is no longer available in the current granted scope/environment.');
-    const entry = found[0];
-    if (Object.keys(args.params).some(key => !entry.parameters.includes(key)) || entry.parameters.some(key => !Object.hasOwn(args.params, key))) fail('INVALID_TOOL_ARGUMENTS', 'Supply exactly the declared workflow parameters.');
-    const goal = entry.goalTemplate.replace(/\{\{([A-Za-z][A-Za-z0-9_]{0,39})\}\}/gu, (_, name) => args.params[name] ?? '{{' + name + '}}');
-    if (goal.length > 4000) fail('INVALID_TOOL_ARGUMENTS', 'Expanded workflow goal is too long.');
-    return { scriptId: entry.id.slice('script.'.length), revision: entry.revision, parameters: { ...args.params }, goal };
+    // Resolve the name in the advertised catalog, then use the same ID,
+    // revision and argument checks as the original native tool.
+    const matches = Array.isArray(catalog) ? catalog.filter(item => item.name === wanted) : [];
+    if (matches.length !== 1) fail('WORKFLOW_NOT_AVAILABLE', 'Workflow name is unavailable or ambiguous.');
+    args = { workflow_id: matches[0].id, revision: matches[0].revision, parameters: args.params };
   }
   validateWorkflowArguments(args);
   const found = Array.isArray(catalog) ? catalog.filter(item => item.id === args.workflow_id) : [];

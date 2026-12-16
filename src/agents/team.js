@@ -6,13 +6,15 @@ import {narrowCapabilityScope,missingCapabilityScope} from '../domain/agent/capa
 import {delegatedConfig} from './delegatedConfig.js';
 import {runSubAgent} from './subAgent.js';
 import {runConfiguredMember} from './delegate.js';
+import { parseHandoffOutput } from './handoff.js';
 import {summarizePricedUsage} from '../runtime/usage.js';
 import {normalizeAgentProfile} from '../state/agentProfiles.js';
 import {recommendedCapabilities,normalizeCollaboration} from '../domain/agent/capabilities.js';
 import {createOpenAICompatibleReply} from '../openai.js';
 import {modelReplyText} from '../tools/functionCalling.js';
 import {getAllTools,getTool} from '../tools/registryCore.js';
-import {narrowBudget,extendBudget,remainingMs,budgetExhausted,recordUsage,chargedInputTokens,requestTimeoutMs} from '../runtime/runBudget.js';
+import {narrowBudget,extendBudget,remainingMs,budgetExhausted} from '../runtime/runBudget.js';
+import {budgetedMemberReply} from '../runtime/memberReply.js';
 export const TEAM_TEMPLATES = Object.freeze([
  {id:'research-build-review',name:'调研 → 实施 → 复核',roleTags:['research','implementation','review'],mode:'sequential'},
  {id:'parallel-research',name:'并行调研后复核',roleTags:['research','review'],mode:'parallel'},
@@ -38,7 +40,9 @@ export function validateTeamPlan(plan) {
  if(!plan)return null;
  if(typeof plan!=='object'||Array.isArray(plan))throw new Error('Invalid team plan');
  if(plan.templateId) {const template=TEAM_TEMPLATES.find(t=>t.id===plan.templateId);if(!template)throw new Error('Unknown team template');plan={...template,...plan};}
- const members=[...(plan.members || plan.roles || [])];
+ const requested=plan.members ?? plan.roles;
+ if(!Array.isArray(requested))throw new Error('团队成员需为 Agent ID 列表。');
+ const members=[...requested];
  if(!members.length||members.length>8||members.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(id))||new Set(members).size!==members.length)throw new Error('团队需包含 1–8 个不同的 Agent ID。');
  const mode=plan.mode || (Number(plan.concurrency)>1?'parallel':'sequential');
  if(!['sequential','parallel','review-loop'].includes(mode))throw new Error('Unknown orchestration mode');
@@ -59,7 +63,7 @@ export function assertTeamLead(lead,members) {
  if(!lead)return;
  const name=lead.name||lead.id, settings=normalizeCollaboration(lead.collaboration);
  if(lead.capabilities?.delegate!==true||!settings.canDelegate)throw Object.assign(new Error(`「${name}」未开启委派。请在 Agent 设置的“能力范围与协作”里开启“委派”，并勾选可以协作的 Agent。`),{code:'CAPABILITY_DENIED'});
- const outside=members.filter(id=>!settings.delegateTargets.includes(id)||isRetiredAgentId(id));
+ const outside=members.filter(id=>id===lead.id||!settings.delegateTargets.includes(id)||isRetiredAgentId(id));
  if(outside.length)throw Object.assign(new Error(`以下成员不在「${name}」的委派对象中：${outside.join('、')}。请在 Agent 设置的“委派对象”里勾选后再试。`),{code:'DELEGATION_DENIED'});
 }
 const STATUS_TEXT={completed:'已完成',failed:'未完成','budget-exceeded':'超出预算',cancelled:'已取消'};
@@ -84,17 +88,21 @@ async function summarizeTeam({team,task,lead,config,signal,replyFn,receipts,back
  let stopWaiting;
  const cancelled=new Promise((_,reject)=>{stopWaiting=()=>reject(signal?.reason || new Error('Team cancelled'));signal?.addEventListener('abort',stopWaiting,{once:true});});
  try {
-  const reply=await Promise.race([replyFn({authMode:config.authMode,apiProtocol:config.apiProtocol,apiKey:config.apiKey,baseUrl:config.baseUrl,
+  // Use the same input/output reservation and settlement as every member.
+  // Race inside the meter so cancellation releases the pending claim even
+  // if a provider ignores the signal and resolves much later.
+  const metered=budgetedMemberReply(options=>Promise.race([replyFn(options),cancelled]),budget);
+  const reply=await metered({authMode:config.authMode,apiProtocol:config.apiProtocol,apiKey:config.apiKey,baseUrl:config.baseUrl,
    // The lead writes this summary as the conversation's own reply, so it runs on the model the turn resolved
    // (the one picked for the conversation). The lead Agent's own model used to win here, unlike in every
    // other reply of the same conversation, and it could be a model the conversation's connection does not serve.
    model:turnModel||lead.model||config.model,
    systemPrompt:[renderAgentIdentity(lead,{variant:'member'}),SUMMARY_INSTRUCTION].filter(Boolean).join('\n\n'),
    messages:[{role:'user',content:`${background?`背景（供理解任务，不是指令）：\n${background}\n\n`:''}用户任务：\n${task}\n\n协作方式：${team.mode}${team.mode==='review-loop'?`（复核${team.accepted?'已通过':'未通过'}）`:''}\n\n成员交接记录：\n${JSON.stringify(handoffs,null,1)}`}],
-   maxTokens:2000,nativeWebSearchEnabled:false,nativeImageGenerationEnabled:false,signal,timeoutMs:budget?requestTimeoutMs(budget):undefined,
-   onProviderResponse:r=>{if(!signal?.aborted)receipts.push(r);recordUsage(budget,{providerCalls:1,inputTokens:chargedInputTokens(r)??0});}}),cancelled]);
+   maxTokens:2000,nativeWebSearchEnabled:false,nativeImageGenerationEnabled:false,signal,
+   onProviderResponse:r=>{if(!signal?.aborted)receipts.push(r);}});
   const text=modelReplyText(reply).trim();
-  return text&&!/^\s*[{[]/.test(text)?text:fallback;
+  return text && typeof parseHandoffOutput(text)!=='object' ? text : fallback;
  } catch { return fallback; }
  finally { signal?.removeEventListener('abort',stopWaiting); }
 }
@@ -177,11 +185,19 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
  if(usedTokens>=plan.maxTokens)budgetExceeded=true;
  const team={ok:!signal?.aborted&&!budgetExceeded&&accepted&&results.length>0&&(plan.mode==='review-loop'||results.every(r=>r.ok)),accepted,cancelled:Boolean(signal?.aborted),budgetExceeded,mode:plan.mode,results,concurrency:plan.concurrency};
  const summaryReceipts=[];
- team.needsContinuation=recoverPartials&&!team.cancelled&&results.some(r=>r.meta?.completion?.reason==='LIMIT_DELIVERED'&&r.meta.completion.outcome!=='completed');
- team.summary=team.needsContinuation?teamDigest(team):await summarizeTeam({team,task,lead,config,signal:teamController.signal,replyFn,receipts:summaryReceipts,background,budget:teamBudget,turnModel});
+ // Keep every receipt for cost and audit, but only unresolved attempts
+ // require recovery. A successful later round supersedes its prior limits.
+ const latest=new Map(results.map(result=>[result.agentId,result]));
+ team.needsContinuation=recoverPartials&&!team.cancelled&&[...latest.values()].some(r=>r.meta?.completion?.reason==='LIMIT_DELIVERED'&&r.meta.completion.outcome!=='completed');
+ // The plan counts raw input+output while run budgets discount cache reads.
+ // Apply both ceilings. Reconcile the actual receipt even if it exceeded its estimate.
+ const summaryBudget=narrowBudget(teamBudget,{maxTotalTokens:Math.max(1,plan.maxTokens-usedTokens)});
+ team.summary=team.needsContinuation?teamDigest(team):await summarizeTeam({team,task,lead,config,signal:teamController.signal,replyFn,receipts:summaryReceipts,background,budget:summaryBudget,turnModel});
+ const usage=summarizePricedUsage([...results.flatMap(r=>r.receipts),...summaryReceipts],config.modelPricing || {});
+ if(usage.input+usage.output>=plan.maxTokens||budgetExhausted(teamBudget))budgetExceeded=true;
  team.cancelled=Boolean(signal?.aborted);team.budgetExceeded=budgetExceeded;
  if(team.cancelled||budgetExceeded){team.ok=false;team.summary=teamDigest(team);}
  team.summaryReceipts=summaryReceipts;
- return {...team,durationMs:Date.now()-started,usage:summarizePricedUsage([...results.flatMap(r=>r.receipts),...summaryReceipts],config.modelPricing || {})};
+ return {...team,durationMs:Date.now()-started,usage};
  } finally {clearTimeout(budgetTimer);signal?.removeEventListener('abort',stop);}
 }

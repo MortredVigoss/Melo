@@ -173,6 +173,7 @@ export async function safeDeleteToTrash({ operationTokens, ctx = {} } = {}) {
     // deleted the external file the link pointed to and left the
     // symlink behind.
     const lexicalPaths = [];
+    const guards = [];
     for (const token of operationTokens) {
       const committed = await gate.commitOperation(token, {
         identityOwner,
@@ -192,10 +193,13 @@ export async function safeDeleteToTrash({ operationTokens, ctx = {} } = {}) {
           );
         }
         lexicalPaths.push(pair.lexical);
+        guards.push(committed.assertActive);
       }
     }
 
-    return await _unsafeRawDelete(lexicalPaths, { ...ctx, identityOwner });
+    const assertActive = () => { for (const check of guards) check(); };
+    assertActive();
+    return await _unsafeRawDelete(lexicalPaths, { ...ctx, identityOwner, assertActive });
   } finally {
     identityOwner.close();
     const gate = await import('./fileSafetyGate.js');
@@ -280,6 +284,7 @@ async function _unsafeRawDelete(paths, ctx = {}) {
   const opDir = join(root, folderName);
   const filesDir = join(opDir, 'files');
 
+  ctx.assertActive();
   await mkdir(filesDir, { recursive: true });
 
   // Round 13 follow-up #2 (2026-05-03): backup phase is now dirfd-bound.
@@ -443,6 +448,15 @@ async function _unsafeRawDelete(paths, ctx = {}) {
     try { await _postBackupHookForTests({ inputs, fileEntries, parentInoByPath }); } catch {}
   }
 
+  // If revoked during backup, no originals were removed. Roll back only
+  // this operation's freshly allocated staging area. After unlinking starts
+  // keep the backup and report each remaining failed entry individually.
+  try { ctx.assertActive(); }
+  catch (error) {
+    if (ctx.operationId == null) await rm(opDir, { recursive:true, force:true }).catch(() => {});
+    throw error;
+  }
+
   // Round 13 follow-up #2 (2026-05-03): final unlink phase opens the
   // parent dirfd, cross-checks {dev, ino} matches the snapshot taken
   // during backup, then unlinkat through that dirfd. Catches
@@ -463,6 +477,7 @@ async function _unsafeRawDelete(paths, ctx = {}) {
       // rmdir+mkdir between our prior probe and that re-open could
       // bind unlinkat to the new (different-inode) parent and delete
       // the wrong file at the same leaf name.
+      ctx.assertActive();
       await unlinkatChecked(parent, leaf, parentSnapshot);
       removed.push(entry.originalPath);
     } catch (err) {
@@ -666,6 +681,7 @@ export async function restoreFromTrash(operationId, opts = {}) {
       }
 
       let resolvedTarget;
+      let assertActive = () => opts.signal?.throwIfAborted();
       if (wantsUi) {
         const ui = await gate.requestWrite({
           path: entry.originalPath,
@@ -683,6 +699,7 @@ export async function restoreFromTrash(operationId, opts = {}) {
           expectedKinds: [gate.OP_KIND.WRITE_NEW, gate.OP_KIND.WRITE_OVERWRITE],
         });
         resolvedTarget = committed.resolvedTarget;
+        assertActive = committed.assertActive;
       } else {
         // No-UI path: module-private atomic re-resolve, no gate token mint.
         resolvedTarget = await _commitRestore(
@@ -703,6 +720,8 @@ export async function restoreFromTrash(operationId, opts = {}) {
         // leave a probe→reopen race window.
         const parentDir = dirname(entry.originalPath);
         const leaf = entry.originalPath.slice(parentDir.length + 1);
+        // Do not interrupt replacement between unlinking and recreating the link.
+        assertActive();
         if (exists && opts.overwrite) {
           try {
             await unlinkatChecked(parentDir, leaf, parentSnapshot);
@@ -731,9 +750,13 @@ export async function restoreFromTrash(operationId, opts = {}) {
         // File restore: atomicOpenLeaf binds parent through dirfd and
         // openat-creates the leaf. Cross-check parent {dev, ino}
         // matches precheck. Then writeSync via fd.
+        // Load the backup BEFORE the open that creates or truncates the target.
+        // Once the open begins, complete the write even on cancellation.
+        const buf = await readFile(src);
         const [resolvedParent, resolvedLeaf] = splitParentLeaf(resolvedTarget);
         let openLeaf;
         try {
+          assertActive();
           openLeaf = await atomicOpenLeaf(
             resolvedParent,
             resolvedLeaf,
@@ -751,7 +774,6 @@ export async function restoreFromTrash(operationId, opts = {}) {
           throw err;
         }
         try {
-          const buf = await readFile(src);
           writeSync(openLeaf.leafFd, buf, 0, buf.length, 0);
         } finally {
           openLeaf.closeLeaf();
