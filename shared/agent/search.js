@@ -61,6 +61,10 @@ function buildRequestPlan({ text = '', messages = [], capabilities = {}, config 
     if (!actions || phoneDenied.test(scope.instruction) || scope.appSearchForbidden ||
         (describesAction(actions) && !hasLookupAction(actions))) return false;
     if (publicLookupIntent(actions) === 'app') return !scope.searchForbidden;
+    // Only a native device-task entry point can supply this flag. A short
+    // tap still passes the normal grant, deny and native confirmation gates.
+    if (capabilities.deviceTask === true && !scope.searchForbidden && !publicLookupRequest(actions) &&
+        /^(?:(?:请|帮我)\s*)?(?:点|按)(?![。!?？])[\p{L}\p{N}]{1,16}(?:\s+[\p{L}\p{N}_.-]+)?[。！!]?$/u.test(actions)) return true;
     return instructionSteps(actions).some(deviceAction);
   };
   const previous = messages.filter(message => message?.role === 'user' && typeof message.content === 'string').map(message => message.content);

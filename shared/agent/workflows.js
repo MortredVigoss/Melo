@@ -2,13 +2,27 @@
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
+export const RUN_WORKFLOW_TOOL = {
+  name: 'run_workflow',
+  description: 'Run a saved phone workflow locally by name and params (0 model calls). Stops immediately and returns the current screen if any step mismatches.',
+  parameters: { type: 'object', additionalProperties: false, properties: {
+    name: { type: 'string', maxLength: 100 },
+    params: { type: 'object', additionalProperties: { type: 'string', maxLength: 4000 }, maxProperties: 12 },
+  }, required: ['name', 'params'] },
+};
 export const PHONE_WORKFLOW_TOOL = {
-  name: 'phone_workflow', description: 'Run a published, verified phone action or subflow natively, without a device-model Probe. Choose workflow_id and revision from the current Skill Manifest; supply its exact parameters. A subflow receipt covers only its own goal; continue the remaining user task. Never invent IDs or replay a completed commit.',
+  name: 'phone_workflow', description: 'Run a verified phone workflow natively using workflow_id, revision, and parameters from the catalog.',
   parameters: { type: 'object', additionalProperties: false, properties: {
     workflow_id: { type: 'string', maxLength: 256 }, revision: { type: 'integer', minimum: 1, maximum: 2147483647 },
     parameters: { type: 'object', additionalProperties: { type: 'string', maxLength: 4000 }, maxProperties: 12 },
   }, required: ['workflow_id', 'revision', 'parameters'] },
 };
+export function validateRunWorkflowArguments(args) {
+  if (!object(args) || Object.keys(args).some(key => !['name', 'params'].includes(key)) ||
+      !text(args.name, 100) ||
+      !object(args.params) || Object.keys(args.params).length > 12 || Object.entries(args.params).some(([key, value]) => !/^[A-Za-z][A-Za-z0-9_]{0,39}$/u.test(key) || !text(value, 4000))) fail('INVALID_TOOL_ARGUMENTS', 'Invalid run_workflow arguments.');
+  return args;
+}
 export function validateWorkflowArguments(args) {
   if (!object(args) || Object.keys(args).some(key => !['workflow_id', 'revision', 'parameters'].includes(key)) ||
       !text(args.workflow_id, 256) || !Number.isSafeInteger(args.revision) || args.revision < 1 || args.revision > 2147483647 ||
@@ -23,13 +37,32 @@ function compatible(script, environment) {
 export function workflowCatalog({ scripts = [], scope, environment } = {}) {
   if (!Array.isArray(scripts) || !text(scope, 256)) return [];
   return scripts.slice(0, 100).filter(script => object(script) && script.scope === scope && script.enabled === true && script.verified === true && script.invalidated !== true &&
-    text(script.id, 240) && Number.isSafeInteger(script.revision) && script.revision > 0 && script.revision <= 2147483647 && text(script.name, 100) && text(script.goalTemplate, 4000) &&
+    text(script.id, 240) && Number.isSafeInteger(script.revision) && script.revision > 0 && script.revision <= 2147483647 && text(script.name, 100) && !/[\r\n\0]/u.test(script.name) && text(script.goalTemplate, 4000) &&
     Array.isArray(script.parameters) && script.parameters.length <= 12 && script.parameters.every(name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,39}$/u.test(name)) && new Set(script.parameters).size === script.parameters.length && compatible(script, environment))
-    .map(script => ({ id: 'script.' + script.id, revision: script.revision, name: script.name, goalTemplate: script.goalTemplate,
+    .map(script => ({ id: 'script.' + script.id, revision: script.revision, name: script.name,
+      description: text(script.description, 240) ? script.description.trim() : script.goalTemplate.slice(0, 160),
+      goalTemplate: script.goalTemplate,
       kind: script.cacheKind || 'task', parameters: [...script.parameters],
       skill: { tool: 'phone_workflow', instruction: 'Reuse this verified action/subflow when it fits a part of the requested task. It executes native steps with fresh observations. Its success does not certify other requested work.' } }));
 }
+export function formatWorkflowCatalog(entries = []) {
+  if (!Array.isArray(entries) || !entries.length) return '';
+  return entries.slice(0, 32).map(entry => {
+    const params = Array.isArray(entry.parameters) ? entry.parameters.join(', ') : '';
+    const desc = String(entry.description || entry.goalTemplate || '').replace(/\s+/gu, ' ').trim().slice(0, 160);
+    return `- ${entry.name}(${params}): ${desc} [${entry.id} @${entry.revision}]`;
+  }).join('\n');
+}
 export function prepareWorkflowCall({ catalog = [], args } = {}) {
+  if (object(args) && Object.hasOwn(args, 'name') && Object.hasOwn(args, 'params')) {
+    validateRunWorkflowArguments(args);
+    const wanted = args.name.trim();
+    // Resolve the name in the advertised catalog, then use the same ID,
+    // revision and argument checks as the original native tool.
+    const matches = Array.isArray(catalog) ? catalog.filter(item => item.name === wanted) : [];
+    if (matches.length !== 1) fail('WORKFLOW_NOT_AVAILABLE', 'Workflow name is unavailable or ambiguous.');
+    args = { workflow_id: matches[0].id, revision: matches[0].revision, parameters: args.params };
+  }
   validateWorkflowArguments(args);
   const found = Array.isArray(catalog) ? catalog.filter(item => item.id === args.workflow_id) : [];
   if (found.length !== 1) fail('WORKFLOW_NOT_AVAILABLE', 'Workflow is no longer available in the current granted scope/environment.');

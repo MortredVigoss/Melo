@@ -22,7 +22,8 @@ class MobileUseFlowTest {
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
             ready()
             MockWebServer().use { server ->
-                server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"late","type":"function","function":{"name":"android_device","arguments":"{\"action\":\"observe\"}"}}]}}]}""").setBodyDelay(1, TimeUnit.SECONDS)); server.start()
+                server.enqueue(PhoneLoopFixture.call("late", buildJsonObject { put("action", "observe") })
+                    .setBodyDelay(1, TimeUnit.SECONDS)); server.start()
                 val connection = Connection(name = "Deleted chat fixture", endpoint = server.url("/device").toString(), model = "fixture")
                 app.repository.saveConnection(connection, "local-fixture-key")
                 val id = app.repository.newChat()
@@ -33,7 +34,7 @@ class MobileUseFlowTest {
                     override suspend fun execute(arguments: JsonObject): DeviceToolResult { actions++; return DeviceToolResult.error("Must not act") }
                     override fun end() { ended = true }
                 }
-                val goal = "Deleted context ${newId()}"
+                val goal = "在手机上查看当前页面。Deleted context ${newId()}"
                 withContext(Dispatchers.Main) { assertTrue(app.deviceAgent.start(goal, 0, false, executor, id, forceProbe = true)) }
                 withContext(Dispatchers.IO) { assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
                 val snapshot = app.repository.snapshot()
@@ -88,7 +89,16 @@ class MobileUseFlowTest {
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
             ready()
             MockWebServer().use { server ->
-                server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"blocked","type":"function","function":{"name":"android_device","arguments":"{\"action\":\"finish\",\"outcome\":\"blocked\",\"summary\":\"Fixture needs login\"}"}}]}}]}""").setBodyDelay(1, TimeUnit.SECONDS)); server.start()
+                val release = java.util.concurrent.CountDownLatch(1)
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        check(release.await(8, TimeUnit.SECONDS))
+                        return PhoneLoopFixture.call("blocked", buildJsonObject {
+                            put("action", "finish"); put("outcome", "blocked"); put("summary", "Fixture needs login")
+                        })
+                    }
+                }
+                server.start()
                 val connection = Connection(name = "Bound device model", endpoint = server.url("/device").toString(), model = "captured-device-model")
                 val unrelated = Connection(name = "Other model", model = "local-fixture", protocol = "fixture")
                 app.repository.saveConnection(connection, "local-fixture-key"); app.repository.saveConnection(unrelated, null)
@@ -103,16 +113,24 @@ class MobileUseFlowTest {
                     override suspend fun execute(arguments: JsonObject): DeviceToolResult { executed++; return DeviceToolResult.error("Should not act") }
                     override fun end() { ended++ }
                 }
-                val goal = "Device context isolation ${newId()}"
+                val goal = "在手机上查看当前页面。Device context isolation ${newId()}"
                 withContext(Dispatchers.Main) {
                     assertTrue(app.deviceAgent.start(goal, 0, false, executor, a, forceProbe = true))
                     assertFalse(app.deviceAgent.start("second owner", 0, false, executor, b, forceProbe = true))
                     assertFalse(app.engine.send(a, "must not overlap device task"))
                     app.engine.dismissError(); app.deviceAgent.dismissError()
                 }
-                app.repository.editChat(a) { it.copy(connectionId = unrelated.id, agentId = "main", projectId = null) }
-                app.repository.change { it.copy(settings = it.settings.copy(activeConnection = unrelated.id)) }
+                // Freeze the request in flight, then revoke its original binding before its first action.
                 val request = withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }!!.body.readUtf8()
+                try {
+                    // Project moves are forbidden once the device owner is registered.
+                    // Verify that guard first, then exercise a permitted rebind.
+                    val rejected = runCatching { app.repository.editChat(a) { it.copy(projectId = null) } }.exceptionOrNull()
+                    assertTrue(rejected is IllegalArgumentException)
+                    assertEquals(project.id, app.repository.data.value.chats.single { it.id == a }.projectId)
+                    app.repository.editChat(a) { it.copy(connectionId = unrelated.id, agentId = "main") }
+                    app.repository.change { it.copy(settings = it.settings.copy(activeConnection = unrelated.id)) }
+                } finally { release.countDown() }
                 assertTrue(request.contains("captured-device-model")); assertTrue(request.contains("agent-marker-captured")); assertTrue(request.contains("project-marker-captured"))
                 withTimeout(8000) { while (app.deviceAgent.runtime.value.running) delay(30) }
                 val run = app.repository.data.value.deviceRuns.last { it.goal == goal }

@@ -24,13 +24,13 @@ export function publicReasoning(items = []) {
 // Execution scenes can enter history/sync. Native screen payloads belong only
 // to the device-local Trace, not this portable presentation projection.
 function nativeSceneEvent(event) {
-  if (!['phone_action', 'phone_workflow'].includes(event.name)) return event;
+  if (!['phone_action', 'phone_workflow', 'run_workflow'].includes(event.name)) return event;
   const parse = value => { try { return typeof value === 'string' ? JSON.parse(value) : value || {}; } catch { return {}; } };
   const input = parse(event.input), result = event.result || parse(event.output);
   const safe = Object.fromEntries(['ok', 'status', 'verification', 'package_name', 'code', 'cache_id'].filter(key => result[key] != null).map(key => [key, result[key]]));
   if (input.action) safe.action = input.action;
   const hint = result.ok === true ? '原生操作回执已返回；详细证据仅保存在本机。' : '原生操作尚未完成；详细证据仅保存在本机。';
-  return { ...event, ...(event.input != null ? { input: JSON.stringify(event.name === 'phone_workflow' ? { workflow_id: input.workflow_id, revision: input.revision } : { action: input.action }) } : {}),
+  return { ...event, ...(event.input != null ? { input: JSON.stringify(event.name === 'run_workflow' ? { name: input.name } : event.name === 'phone_workflow' ? { workflow_id: input.workflow_id, revision: input.revision } : { action: input.action }) } : {}),
     ...(event.output != null ? { output: JSON.stringify({ ...safe, local_details: true }) } : {}),
     ...(event.result ? { result: { ...safe, summary: hint } } : {}) };
 }

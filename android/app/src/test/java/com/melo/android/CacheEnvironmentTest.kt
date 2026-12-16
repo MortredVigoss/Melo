@@ -13,19 +13,17 @@ class CacheEnvironmentTest {
     private fun script(env: CacheEnvironment? = outer) = DeviceScript(name = "Open fixture", goalTemplate = "Open fixture",
         steps = listOf(ScriptStep("tap", "fixture.app", selector = NodeSelector(text = "Target"))),
         completion = ScriptAssertion("fixture.app", visibleText = "Ready"), verified = true, scope = "owner", environment = env)
-    @Test fun layoutsHaveIndependentExactHitsWithoutAmbiguousFirstMatch() {
+    @Test fun layoutsAreCheckedIndependentlyByCacheEnvironment() {
         val a = script(); val b = script(inner)
-        assertEquals(a.id, TaskCacheRouter.lookup(a.goalTemplate, listOf(a, b), "owner", outer).exact!!.script.id)
-        assertEquals(b.id, TaskCacheRouter.lookup(a.goalTemplate, listOf(a, b), "owner", inner).exact!!.script.id)
-        assertEquals(1, TaskCacheRouter.lookup(a.goalTemplate, listOf(a, b), "owner", inner).incompatible)
+        assertTrue(outer.supports(a)); assertFalse(outer.supports(b))
+        assertTrue(inner.supports(b)); assertFalse(inner.supports(a))
     }
-    @Test fun oldUnknownUpdatedAndPendingEnvironmentsCannotAutomaticallyRunOrPlanFromAnIncompatibleScript() {
+    @Test fun oldUnknownUpdatedAndPendingEnvironmentsAreRejectedBySupports() {
         val saved = script()
-        for (env in listOf(null, outer.copy(appVersions = emptyMap()), outer.copy(appVersions = mapOf("fixture.app" to 2L)), outer.copy(layout = "hinge-pending"))) {
-            val match = TaskCacheRouter.lookup(saved.goalTemplate, listOf(saved), "owner", env)
-            assertNull(match.exact); assertTrue(match.similar.isEmpty()); assertEquals(1, match.incompatible)
+        for (env in listOf(outer.copy(appVersions = emptyMap()), outer.copy(appVersions = mapOf("fixture.app" to 2L)), outer.copy(layout = "hinge-pending"))) {
+            assertFalse(env.supports(saved))
         }
-        assertNull(TaskCacheRouter.lookup(saved.goalTemplate, listOf(script(null)), "owner", outer).exact)
+        assertFalse(outer.supports(script(null)))
     }
     @Test fun postureIsExplicitAndInvalidSensorsNeverPretendToBeFlat() {
         assertEquals("closed", hingePosture(0f)); assertEquals("half", hingePosture(90f)); assertEquals("flat", hingePosture(180f))

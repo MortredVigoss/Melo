@@ -22,6 +22,38 @@ class DeviceWindowPolicyTest {
         assertEquals("content that keeps changing is waited for too", 3, rest(listOf(0), listOf(0, 1, 2, 2, 2)).first)
         assertEquals("the wait is bounded: a page that never rests is read after five pauses", 5, rest((0..40).toList()).first)
     }
+    @Test fun postIntentReadWaitsForTheNewRootAndDoesNotRetryDenials() = runBlocking {
+        var elapsed = 0L
+        var calls = 0
+        val root = awaitIntentRoot({ elapsed }, { elapsed += it }) {
+            if (++calls < 3) null else "current foreground"
+        }
+        assertEquals("current foreground", root)
+        assertEquals(3, calls)
+        assertEquals(300L, elapsed)
+        val denied = runCatching {
+            awaitIntentRoot<String>({ elapsed }, { fail("Must not wait past a denial") }) {
+                throw SecurityException("protected")
+            }
+        }
+        assertTrue(denied.exceptionOrNull() is SecurityException)
+    }
+
+    @Test fun unavailablePostIntentRootTimesOutAndHonoursCancellation() = runBlocking {
+        var elapsed = 0L
+        var reads = 0
+        assertNull(awaitIntentRoot<String>({ elapsed }, { elapsed += it }) { reads++; null })
+        assertEquals(3_000L, elapsed)
+        assertEquals(21, reads)
+        var cancelledReads = 0
+        val task = launch {
+            awaitIntentRoot<String>({ elapsed }, { cancel() }) { cancelledReads++; null }
+        }
+        task.join()
+        assertTrue(task.isCancelled)
+        assertEquals(1, cancelledReads)
+    }
+
     @Test fun launchWaitsForDelayedAppWindowWithoutRetryingTheLaunch() = runBlocking {
         var checks = 0; var pauses = 0
         assertTrue(DeviceWindowPolicy.settleLaunch("com.tencent.mm", {

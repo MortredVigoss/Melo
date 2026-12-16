@@ -195,3 +195,14 @@ test('the object of a denied search is not a request to use another provider', (
   }
   assert.equal(plan('不要在阅读应用里搜票价，请改用网上搜索票价').route, 'http-search');
 });
+
+test('a short control tap in the dedicated device UI preserves the confirmation path', () => {
+  const device = {capabilities:{...capabilities,deviceTask:true}};
+  for (const text of ['点发送','点下一页','按确认键']) {
+    assert.equal(plan(text,device).route,'phone',text);
+    assert.notEqual(plan(text).route,'phone',text);
+  }
+  for (const text of ['不要点击发送','取消','点心的价格是多少？','搜索哪些应用可以点餐','只根据对话回答，点发送']) {
+    assert.equal(actionEvidence(plan(text, device),[]).ok,false,text);
+  }
+});

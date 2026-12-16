@@ -4,7 +4,7 @@ import { calculateNumber } from './arithmetic.js';
 import { internalRouting } from './internalRouting.js';
 import { deliveryOperation } from './limitDelivery.js';
 import { mediaGoal } from './media/playback.js';
-import { getRequestNetworkPolicy, requestAllowsTool } from './retrieval/requestPolicy.js';
+import { getRequestNetworkPolicy, requestAllowsTool, requestUrls } from './retrieval/requestPolicy.js';
 import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { intentOperation } from './retrieval/intentRouter.js';
 import { affirmativeImageText, imageDiscussion, multilingualImageAction } from './imageLanguage.js';
@@ -27,10 +27,10 @@ import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { resolveLoopLimits } from './loopLimits.js';
 import { goalOperation } from './goal.js';
 import { toolEffect } from './toolEffects.js';
-import { PHONE_POLICY } from './phonePolicy.js';
+import { PHONE_POLICY, phonePolicy } from './phonePolicy.js';
 import { mediaAppLink, mediaHandoffAction } from './media/appLinks.js';
 import { organizerCommand, ORGANIZER_TOOLS } from './organizer.js';
-import { workflowCatalog, prepareWorkflowCall } from './workflows.js';
+import { workflowCatalog, prepareWorkflowCall, formatWorkflowCatalog } from './workflows.js';
 import { traceOperation, tracedStart, tracedAdvance } from './trace.js';
 import { contextCost, contextPlan, contextWirePlan, historyPage } from './context.js';
 import { turnLifecycle } from './turnLifecycle.js';
@@ -44,8 +44,21 @@ export function evaluate(input) {
       case 'taskReplay': value = runTaskReplay(input.dataset); break;
       case 'turnLifecycle': value = turnLifecycle(input); break;
       case 'turnAccess': value = turnAccess(input); break;
+      case 'requestUrls': value = requestUrls(input.text); break;
       case 'requestPolicy': value = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages)); break;
-      case 'requestToolAllowed': value = requestAllowsTool(input.tool, getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages))); break;
+      case 'requestToolAllowed': {
+        const policy = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages));
+        if (!Object.hasOwn(input, 'tools')) {
+          value = requestAllowsTool(input.tool, policy);
+        } else {
+          if (Object.hasOwn(input,'tool') || !Array.isArray(input.tools) ||
+              input.tools.some(id => typeof id !== 'string' || !id.trim() || id.trim() !== id)) {
+            throw Object.assign(new Error('Expected a list of tool identifiers.'), {code:'INVALID_TOOL_ARGUMENTS'});
+          }
+          value = [...new Set(input.tools)].filter(id => requestAllowsTool(id, policy));
+        }
+        break;
+      }
       case 'lookupIntent': value = publicLookupRequest(input.text, input.messages); break;
       case 'intent': value = intentOperation(input); break;
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
@@ -77,7 +90,7 @@ export function evaluate(input) {
       case 'delivery': value = deliveryOperation(input); break;
       case 'goal': value = goalOperation(input); break;
       case 'toolEffect': value = toolEffect(input.name, input.arguments, input.declaration); break;
-      case 'phonePolicy': value = PHONE_POLICY; break;
+      case 'phonePolicy': value = (typeof input.background === 'boolean' || typeof input.mediaHandoff === 'boolean') ? phonePolicy({ background: input.background === true, mediaHandoff: input.mediaHandoff === true }) : PHONE_POLICY; break;
       case 'completionObservation': value = completionObservation(input.observation); break;
       case 'calculate': value = calculateNumber(input.arguments); break;
       case 'taskEvaluation': value = taskEvaluationOperation(input); break;
@@ -85,6 +98,7 @@ export function evaluate(input) {
       case 'plan': value = planRequest(input.request); break;
       case 'actionEvidence': value = actionEvidence(input.plan, input.urls, input.mediaVerified); break;
       case 'workflowCatalog': value = workflowCatalog(input.catalog); break;
+      case 'workflowCatalogText': value = formatWorkflowCatalog(input.entries); break;
       case 'workflowCall': value = prepareWorkflowCall(input.call); break;
       case 'catalog': value = toolCatalog(input.names); break;
       case 'validateTool': value = validateCommonTool(input.name, input.arguments); break;

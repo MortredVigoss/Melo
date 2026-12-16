@@ -102,12 +102,12 @@ class PhoneToolsTest {
         val other = DeviceCall("id-2", "web_search", args("query" to "x"))
         assertSame(other, PhoneTools.canonicalCall(other, "phone_action"))
     }
-    @Test fun aDeviceTaskIsToldHowToWorkThePhoneAndEveryPhoneRoundStaysOneCall() {
+    @Test fun aDeviceTaskIsToldHowToWorkThePhoneAndMayBatchShortSequences() {
         val device = DeviceAgentClient.payload(Connection(model = "fixture"), DeviceAgentClient.initial("chat-completions", "goal"))
         assertTrue(device.getValue("messages").jsonArray.first().jsonObject.text("content").contains(PhoneTools.GUIDE))
-        assertEquals(false, device.getValue("parallel_tool_calls").jsonPrimitive.boolean)
+        assertEquals(true, device.getValue("parallel_tool_calls").jsonPrimitive.boolean)
         val chat = DeviceAgentClient.payload(Connection(model = "fixture"), emptyList(), chatTools = true, toolSpecs = PhoneTools.specs + buildJsonObject { put("name", "web_search"); put("description", "d"); put("parameters", buildJsonObject {}) })
-        assertEquals(false, chat.getValue("parallel_tool_calls").jsonPrimitive.boolean)
+        assertEquals(true, chat.getValue("parallel_tool_calls").jsonPrimitive.boolean)
         // Everything the guide names exists, so the model is never sent to a tool it does not have.
         assertTrue(Regex("phone_[a-z]+").findAll(PhoneTools.GUIDE).map { it.value }.toSet().all { it in PhoneTools.names })
     }
@@ -128,7 +128,11 @@ class PhoneToolsTest {
         assertEquals(JsonPrimitive(false), canonical("phone_open", "app" to "fixture.app", "background" to false)["background"])
         assertTrue(runCatching { canonical("phone_finish", "outcome" to "achieved", "summary" to "done", "screen" to "s", "visible_text" to "Shown", "delivery" to "keep_forever") }.isFailure)
         assertTrue(runCatching { canonical("phone_tap", "screen" to "s", "id" to 1, "delivery" to "app_state") }.isFailure)
-        assertTrue(PhoneTools.GUIDE.contains("persistent background operation is not available"))
-        assertTrue(PhoneTools.GUIDE.contains("native confirmation"))
+        assertFalse(PhoneTools.GUIDE.contains("persistent background operation is not available"))
+        val bgGuide = PhoneTools.guide(backgroundEnabled = true)
+        assertTrue(bgGuide.contains("persistent background operation is not available"))
+        assertTrue(bgGuide.contains("native confirmation"))
+        assertFalse(PhoneTools.expand(listOf(buildJsonObject { put("name", "phone_action") }), "phone_action", includeShell = false).any { it.text("name") == "android_shell" })
+        assertTrue(PhoneTools.expand(listOf(buildJsonObject { put("name", "phone_action") }), "phone_action", includeShell = true).any { it.text("name") == "android_shell" })
     }
 }
