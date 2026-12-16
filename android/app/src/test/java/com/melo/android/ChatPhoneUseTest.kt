@@ -63,6 +63,39 @@ class ChatPhoneUseTest {
             assertTrue(history.toString().contains("Fixture B")); assertTrue(history.toString().contains("第二家"))
         }
     }
+    @Test fun followUpsKeepTheRequestedSourceAndDoNotImplyAPhoneAction() = runBlocking {
+        val context = ChatPhoneUse.context("persona")
+        for (seed in listOf("Google Maps", "Xiaohongshu", "restaurants", "open now")) {
+            assertFalse("Prompt inserted a source or example", context.contains(seed, ignoreCase = true))
+        }
+        assertTrue(context.contains("purpose=research") && context.contains("purpose=action"))
+        for (protocol in protocols) {
+            val messages = listOf(
+                Message(role = "user", content = "只根据我给的航空公司页面比较去程机票，不要预订"),
+                Message(role = "assistant", content = "1.航班甲 2.航班乙"),
+                Message(role = "user", content = "第二个呢？只解释已经给出的内容")
+            )
+            var calls = 0
+            val reply = ChatToolLoop(protocol, { history ->
+                assertEquals(messages.map { it.content }, history.map { it.text("content") })
+                DeviceTurn("航班乙", emptyList(), emptyList())
+            }, { calls++; receipt() }).run(ChatPhoneUse.history(messages, protocol) { error("No images") })
+            assertEquals("航班乙", reply.text)
+            assertEquals(0, calls)
+            val goal = "用馆藏 App 确认第二本的可借状态，只读"
+            var rounds = 0
+            ChatToolLoop(protocol, {
+                if (rounds++ == 0) call(args(goal)) else DeviceTurn("已查阅", emptyList(), emptyList())
+            }, { args ->
+                assertEquals(goal, args.text("goal"))
+                assertEquals("research", args.text("purpose"))
+                calls++
+                receipt()
+            }).run(mutableListOf())
+            assertEquals(1, calls)
+        }
+    }
+
     @Test fun receiptsContainRequestedSummaryButNoRawStepsOrScreenPixels() {
         val run = DeviceRun(goal = "fixture", connectionName = "fixture", status = "achieved", answer = "Observed result", steps = listOf(DeviceStep("observe", true, "private tree-marker")))
         val result = ChatPhoneUse.receipt(run, true)

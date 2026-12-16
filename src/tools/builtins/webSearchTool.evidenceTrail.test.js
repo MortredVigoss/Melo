@@ -77,13 +77,11 @@ test('evidenceTrail: invalid query (whitespace only) returns trail with validate
 });
 
 test('evidenceTrail: aborted weather-fast-path produces shape-stable trail with all 7 phases', async () => {
-  // Pre-aborted signal triggers the very first phase (weather-fast-path)
-  // bail.  weather query (matches WEATHER_KEYWORDS) so we enter the
-  // weather block; the pre-await abort gate then fires.
+  // The optional location is the explicit request for the provider.
   const ac = new AbortController();
   ac.abort();
   const result = await webSearchTool.run(
-    { query: '今天天气怎么样', noCache: true },
+    { query: '今天天气怎么样', weatherLocation: 'Bergen', noCache: true },
     { signal: ac.signal },
   );
   assert.equal(result.ok, false);
@@ -512,4 +510,45 @@ test('evidenceTrail: aborted return preserves backward-compat meta.intent and me
   assert.equal(result.meta.timings.cacheHit, false);
   assert.ok(result.meta?.intent);
   assert.equal(typeof result.meta.intent.kind, 'string');
+});
+
+test('free text never dispatches to a weather provider or discards the requested dates', async t => {
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    sent.push(String(url));
+    return Response.json({ current_condition:[{temp_C:'7'}] });
+  });
+  for (const query of ['今天天气怎么样', '新竹下个月的天气统计', 'training schedules', 'brainstorm', 'snowflake design', 'unknown']) {
+    const result = await webSearchTool.run({query, noCache:true}, {signal:AbortSignal.abort()});
+    assert.equal(result.aborted, true);
+    assert.ok(result.evidenceTrail.some(e => e.tier === 'serp' && e.outcome === 'fail'), query);
+    if (/^[a-z]/.test(query)) {
+      assert.notEqual(result.meta.intent.kind,'weather',query);
+      assert.equal(result.meta.intent.timeSensitive,false,query);
+    }
+  }
+  assert.deepEqual(sent, []);
+  const location = 'Sainte-Anne de Bellevue';
+  const query = '周末出行气象信息';
+  const result = await webSearchTool.run({query, weatherLocation:location, noCache:true});
+  assert.equal(result.ok,true);
+  assert.deepEqual(sent,['https://wttr.in/' + encodeURIComponent(location) + '?format=j1']);
+  assert.equal(result.meta.query,query);
+  assert.equal(result.meta.intent.kind,'weather');
+  assert.equal(result.completionSources[0].url,sent[0]);
+});
+
+test('ordinary weather text reaches the selected search path verbatim, even on a provider miss', async t => {
+  t.mock.method(globalThis, 'fetch', async url => { throw new Error('Unexpected external fetch ' + url); });
+  const calls = [];
+  const options = {
+    _isPlaywrightCliAvailable:async () => false,
+    _searchViaDdg:async value => { calls.push(value); return []; },
+    _tryApiDirect:async () => ({status:'skip', reason:'no-provider-match'}),
+  };
+  for (const query of ['下月新竹气温与过去十年同期对比', 'training schedules', 'Port Louis 明天和周末天气']) {
+    await webSearchTool.run({query, noCache:true}, options);
+    assert.deepEqual(calls.splice(0), [query]);
+  }
+  assert.equal(globalThis.fetch.mock.calls.length, 0);
 });

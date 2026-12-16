@@ -139,7 +139,9 @@ class PhoneOverlayFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "c2")
                     val results = body.getValue("messages").jsonArray.map { it.jsonObject }.filter { it.text("role") == "tool" }
+                    if (results.size >= 3) return PhoneLoopFixture.answer("已发送")
                     val content = results.lastOrNull()?.text("content") ?: return call("c1", "phone_screen", tools())
                     val screen = ModelScreen.parse(content)
                     fun number(text: String) = screen.getValue("nodes").jsonArray.map { it.jsonObject }.first { it.text("text") == text }.text("node_id").removePrefix("n").toInt()

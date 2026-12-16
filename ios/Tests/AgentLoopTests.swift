@@ -29,7 +29,15 @@ func calls(_ list: [ResponsesFunctionCall]) -> AgentRound { AgentRound(text: "",
 func answer(_ text: String) -> AgentRound { AgentRound(text: text, estimatedInputTokens: 100) }
 func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:] }
 
-@MainActor func loopTools(_ log: Log, output: @escaping (ResponsesFunctionCall) -> PhoneToolResult = { _ in PhoneToolResult(output: PhoneToolEnvelope.success(#"{"title":"page"}"#)) }) -> AgentLoopTools {
+func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult {
+    guard call.name == "open_url", let url = object(call.arguments)["url"] as? String else {
+        return PhoneToolResult(output: PhoneToolEnvelope.success(#"{"title":"page"}"#))
+    }
+    return PhoneToolResult(output: WebPageText.envelope(WebPageText.openResult(
+        url: url, finalURL: url, title: "page", description: "", text: text, page: 1)))
+}
+
+@MainActor func loopTools(_ log: Log, output: @escaping (ResponsesFunctionCall) -> PhoneToolResult = { pageFixture($0, text: "Fixture page body.") }) -> AgentLoopTools {
     AgentLoopTools(definitions: WebPageToolSpec.all.map(\.definition) + [PhoneReadHistory.definition], instructions: "tools", perform: { call in log.performed.append(call); return output(call) })
 }
 @MainActor func hooks(_ log: Log) -> AgentLoopHooks {
@@ -121,7 +129,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let cursor = try JSONDecoder().decode(PhoneReplyCursor.self, from: stored!)
             assert(cursor.iteration == 1 && cursor.inFlightEffect == nil && !cursor.receipts.isEmpty)
             let second = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","status":"met","evidenceIds":["first"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","kind":"external_effect","status":"met","evidenceIds":["first"]}]}"#) }
                 if request.iteration == 1 {
                     guard case .userText(let note)? = request.transcript.first, note.contains("first") else { throw MeloError.message("Missing saved evidence") }
                     return calls([fc("first", "reminders_create", args), fc("repeat", "reminders_create", args)])
@@ -178,7 +186,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             h.resumeCursor = saved; h.saveCursor = nil
             var handsBack = false
             let resume = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"save the reminder","status":"met","evidenceIds":["job-1:write"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"save the reminder","kind":"external_effect","status":"met","evidenceIds":["job-1:write"]}]}"#) }
                 if let job = request.internalJob {
                     assert(job["role"] as? String == "execute")
                     assert(job["scope"] as? String == "step" && (job["context"] as? String)?.contains("exact reminder title") == true)
@@ -214,7 +222,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let transport = ScriptedTransport { input in
                 if input.goalReview != nil {
                     let good = body.hasPrefix("Sydney")
-                    let report: [String: Any] = ["decision": good ? "complete" : "partial", "reasonType": good ? "fulfilled" : "unavailable", "requirements": [["text": "Research Sydney brunch", "status": good ? "met" : "missing", "evidenceIds": good ? ["read:source:0"] : []]]]
+                    let report: [String: Any] = ["decision": good ? "complete" : "partial", "reasonType": good ? "fulfilled" : "unavailable", "requirements": [["text": "Research Sydney brunch", "kind": "external_fact", "status": good ? "met" : "missing", "evidenceIds": good ? ["read:source:0"] : []]]]
                     return answer(String(decoding: try JSONSerialization.data(withJSONObject: report), as: UTF8.self))
                 }
                 return input.iteration == 0 ? calls([fc("read", "open_url", #"{"url":"https://fixture.invalid/menu"}"#)]) : answer("Sydney brunch: https://fixture.invalid/menu")
@@ -236,7 +244,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             h.onMemberJob = { log.memberJobs.append($0) }
             var leads = 0, reads = 0, maths = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast and conversion","status":"met","evidenceIds":["job-1:same","job-2:same"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast and conversion","kind":"external_fact","status":"met","evidenceIds":["job-1:same","job-2:same"]}]}"#) }
                 switch request.internalJob?["role"] as? String {
                 case "research":
                     reads += 1
@@ -285,7 +293,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 return ((body["tools"] as? [[String: Any]] ?? []).map { $0["name"] as? String ?? $0["type"] as? String ?? "" }, body["include"] as? [String] ?? [])
             }
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"venue hours","status":"met","evidenceIds":["job-1:read"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"venue hours","kind":"external_fact","status":"met","evidenceIds":["job-1:read"]}]}"#) }
                 if request.internalJob != nil {
                     let member = offered(request)
                     assert(member.names.contains("open_url") && member.names.contains("web_search"), "the research member holds the retrieval tools: \(member.names)")
@@ -330,8 +338,15 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             } }
             var routes = 0, memberRounds = 0, reviews = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil {
+                if let review = request.goalReview {
                     reviews += 1
+                    let rows = review["messages"] as? [[String: String]]
+                    let payload = object(rows?.first?["content"] ?? "")
+                    assert(payload["candidate"] as? String == (hasPage ? report : fallback))
+                    let evidence = payload["observations"] as? [[String: Any]] ?? []
+                    for id in ["job-1:read", "job-1:read:source:0"] {
+                        assert(evidence.contains { $0["id"] as? String == id && $0["reading"] as? String == reading }, id)
+                    }
                     return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"forecast","kind":"external_fact","status":"met","evidenceIds":["job-1:read"]}]}"#)
                 }
                 if request.internalJob != nil {
@@ -354,8 +369,15 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 result = try await AgentLoop(transport: transport, tools: loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.success(payload)) }, budget: PhoneRunBudget(), latestUserMessage: query, hooks: h).run()
             } else { result = try await loop.run() }
             assert(routes == (hasPage ? 1 : 2) && reviews == 1 && memberRounds == 2 && log.performed.count == 1)
-            assert(result.text == (hasPage ? report : fallback))
-            if hasPage { assert(result.completion?.outcome == "completed") }
+            if hasPage {
+                assert(result.text == report && result.completion?.outcome == "completed")
+            } else {
+                // The lead's fallback is checked above. The fake checker then
+                // cites the snippet's parent as proof. Reject that verdict.
+                assert(result.text.contains("The result could not be checked") && !result.text.contains("20 °C"), result.text)
+                assert(result.completion?.outcome == "unverified" && result.completion?.reason == "GOAL_EVIDENCE_INVALID",
+                       "\(String(describing: result.completion))")
+            }
             assert(log.events.contains { $0.id.hasPrefix("dispatch:") && $0.startedAt != nil })
             assert(log.events.contains { $0.id.hasPrefix("goal-check:") && $0.status == "running" })
         } }
@@ -396,6 +418,32 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             }
             let result = try await AgentLoop(transport:transport,tools:loopTools(log),budget:PhoneRunBudget(),latestUserMessage:"用一句话解释什么是递归",hooks:h).run()
             assert(result.text == report && transport.requests.count == 2 && log.performed.isEmpty)
+        }
+        // A supplement received between calls must also stop the remainder of the
+        // current batch. In a rolling window, only already started reads may finish.
+        for parallel in [false, true] {
+            let log = Log(), supplements = PhoneSupplements()
+            var h = hooks(log)
+            h.takeSupplements = { supplements.take() }
+            h.hasPendingSupplements = { !supplements.queued.isEmpty }
+            h.onToolCall = { record in
+                log.records.append(record)
+                if log.records.count == 1 { assert(supplements.add("不要联网")) }
+            }
+            let batch = parallel
+                ? (1...(AgentLoop.parallelPageReads + 2)).map { fc("next\($0)", "open_url", "{\"url\":\"https://\($0).example\"}") }
+                : [fc("before", "read_history", "{}"), fc("next")]
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"source","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
+                if request.iteration == 0 { return calls(batch) }
+                return answer("No further sources requested.")
+            }
+            _ = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "Read the public sources", hooks: h).run()
+            let limit = parallel ? AgentLoop.parallelPageReads : 1
+            assert(!log.performed.isEmpty && log.performed.count <= limit, "dispatch after amendment: \(log.performed.map(\.callID))")
+            assert(log.records.count == batch.count && log.records.first?.executed == true)
+            assert(log.records.dropFirst(limit).allSatisfy { !$0.executed && $0.code == "REQUEST_SUPERSEDED" })
+            assert(supplements.used == ["不要联网"] && supplements.queued.isEmpty)
         }
         // A later restriction narrows the direct lead too, including native search and the
         // parallel-read admission boundary. Resuming its checkpoint cannot restore a revoked grant.
@@ -495,7 +543,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var step = 0, memberStep = 0
             let source = (0..<count).map { "Product \($0), model F\($0), AU, price 100 AUD, available." }.joined(separator: "\n")
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","evaluationValid":true,"reasonType":"fulfilled","requirements":[{"text":"20 products","status":"met","evidenceIds":["job-1:catalog:source:0"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","evaluationValid":true,"reasonType":"fulfilled","requirements":[{"text":"20 products","kind":"external_fact","status":"met","evidenceIds":["job-1:catalog:source:0"]}]}"#) }
                 // The research member reads the catalog; the lead routes and evaluates (2026-11-07 review P1-2).
                 if request.internalJob != nil { memberStep += 1; return memberStep == 1 ? calls([fc("catalog")]) : answer("Read the catalog.") }
                 step += 1
@@ -542,7 +590,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let failure = ScriptedTransport { request in
                 if request.internalJob != nil { throw URLError(.badServerResponse) }
                 if request.iteration == 0 { return calls([fc("r","route_task",#"{"role":"research","task":"Check the venue","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
-                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 guard case .toolRound(_, let reports) = request.transcript.last else { preconditionFailure("No failed worker handoff") }
                 assert(reports.first?.modelOutput.contains("partial") == true)
                 return answer("Could not verify the venue.")
@@ -555,7 +603,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
         assert(plain.completion?.outcome == "completed" && plain.completion?.goalState == "not_applicable")
         let plainLog = Log()
         let plainTask = try await AgentLoop(transport: ScriptedTransport { input in
-            input.goalReview == nil ? answer("Trees grow new cells.") : answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"Explain tree growth","status":"met","evidenceIds":[]}]}"#)
+            input.goalReview == nil ? answer("Trees grow new cells.") : answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"Explain tree growth","kind":"response","status":"met","evidenceIds":[]}]}"#)
         }, tools: loopTools(plainLog), budget: PhoneRunBudget(), latestUserMessage: "Explain tree growth", hooks: hooks(plainLog)).run()
         assert(plainTask.completion?.outcome == "completed")
         assert(plainLog.stages.contains { $0.id.hasPrefix("goal-check:") && $0.status == "completed" })
@@ -587,7 +635,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 if system.contains("execution allowance is ending") { reports += 1; return answer("Read one page; more work remains.") }
                 if input.goalReview != nil {
                     checks += 1
-                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","nextStep":"Read the available page","requirements":[{"text":"inspect the task","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","nextStep":"Read the available page","requirements":[{"text":"inspect the task","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 }
                 work += 1
                 return work == 1 ? answer("Which directory?") : calls([fc("read-page")])
@@ -609,13 +657,13 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 case 1: return answer("演唱会已找到，请告诉我场馆地址。")
                 case 2:
                     assert(input.goalReview != nil)
-                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","reason":"还缺公开场馆和天气","nextStep":"查场馆后查当天预报","requirements":[{"text":"演唱会当天天气","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(#"{"decision":"continue","reasonType":"lookup_missing","reason":"还缺公开场馆和天气","nextStep":"查场馆后查当天预报","requirements":[{"text":"演唱会当天天气","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 case 3: assert(input.repairing); return calls([fc("venue", "open_url", #"{"url":"https://fixture.invalid/venue"}"#)])
                 case 4: return calls([fc("weather", "open_url", #"{"url":"https://fixture.invalid/weather"}"#)])
                 case 5: return answer("31 日演出在 Example Arena，当天约 18 度，降雨概率 20%。")
                 default:
                     assert(input.goalReview != nil)
-                    return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"演唱会当天天气","status":"met","evidenceIds":["weather:source:0"]}]}"#)
+                    return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"演唱会当天天气","kind":"external_fact","status":"met","evidenceIds":["weather:source:0"]}]}"#)
                 }
             }
             let tools = AgentLoopTools(definitions: DeviceToolSpec.all.map(\.definition) + WebPageToolSpec.all.map(\.definition), instructions: "", perform: { call in
@@ -643,7 +691,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     if mode == "failure" { throw URLError(.cannotConnectToHost) }
                     if mode == "tool-attempt" { return calls([fc("forbidden")]) }
                     if mode == "invalid" { return answer("invalid JSON") }
-                    return answer(mode == "ambiguity" ? #"{"decision":"needs_user","reasonType":"ambiguity","reason":"同日有两场，请选择","requirements":[{"text":"场次天气","status":"missing","evidenceIds":[]}]}"# : #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对剩余事实","requirements":[{"text":"完整回答","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(mode == "ambiguity" ? #"{"decision":"needs_user","reasonType":"ambiguity","reason":"同日有两场，请选择","requirements":[{"text":"场次天气","kind":"external_fact","status":"missing","evidenceIds":[]}]}"# : #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对剩余事实","requirements":[{"text":"完整回答","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 }
                 if input.iteration == 0 { return calls([fc("initial")]) }
                 answers += 1
@@ -716,7 +764,9 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let log = Log()
             var n = 0
             let transport = ScriptedTransport { _ in n += 1; return calls([fc("c\(n)", "open_url", #"{"url":"https://a.example/\#(n)"}"#)]) }
-            let outcome = try await AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "一直查", hooks: hooks(log)).run()
+            // Keep the exact minimal payload used by the envelope round-trip assertion below.
+            let titleOnly = loopTools(log) { _ in PhoneToolResult(output: PhoneToolEnvelope.success(#"{"title":"page"}"#)) }
+            let outcome = try await AgentLoop(transport: transport, tools: titleOnly, budget: PhoneRunBudget(), latestUserMessage: "一直查", hooks: hooks(log)).run()
             assert(outcome.stop == .toolLimit && outcome.text.hasPrefix(c.toolLimitReplyZH) && transport.requests.count == c.maxIterations + 1 && log.performed.count == c.maxIterations && log.records.count == c.maxIterations)
             let english = try await AgentLoop(transport: ScriptedTransport { _ in n += 1; return calls([fc("e\(n)", "open_url", #"{"url":"https://a.example/\#(n)"}"#)]) }, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "keep going").run()
             assert(english.text.hasPrefix(c.toolLimitReplyEN))
@@ -840,6 +890,207 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(plainOutcome.stop == .answered && plainLog.performed.isEmpty)
         }
 
+        // The checkpoint separates adopted amendments (goal) from notes still
+        // in the queue. A member consults the queue before every dispatch.
+        for restriction in ["不要联网", "不要使用任何工具"] {
+            let goal = try PhoneGoalState("research")
+            assert(goal.reserveSupplement(restriction))
+            let queue = PhoneSupplements(resumeGoal: try goal.resumeData())
+            assert(queue.restore(["a later note"], draft: "") == nil)
+            assert(queue.requiresReview && !queue.allows("native_web_search") && !queue.allows("open_url"))
+            assert(queue.allows("read_history") == (restriction == "不要联网"))
+            assert(queue.admit("another note") { _ in })
+            assert(!queue.allows("open_url"))
+            let log = Log()
+            var member = hooks(log)
+            member.liveToolAllowed = { queue.allows($0) }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"source","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
+                assert(request.leadWithheld.contains("native_web_search"))
+                return request.iteration == 0 ? calls([fc("denied")]) : answer("No calls.")
+            }
+            let loop = AgentLoop(transport:transport, tools:loopTools(log), budget:PhoneRunBudget(), latestUserMessage:"Read the source", hooks:member)
+            loop.nativeSearchAvailable = true
+            _ = try await loop.run()
+            assert(!transport.requests.isEmpty && log.performed.isEmpty)
+            assert(queue.used.isEmpty && queue.end() == ["a later note", "another note"])
+        }
+
+        do {
+            let local = PhoneSupplements()
+            assert(local.add("不要使用本地工具，请联网搜索"))
+            assert(local.requiresReview && !local.allows("read_history") && local.allows("native_web_search"))
+            assert(local.add("不要联网"))
+            assert(!local.allows("native_web_search") && !local.allows("read_history"))
+            let original = try PhoneGoalState("不要联网")
+            let resumed = PhoneSupplements(resumeGoal: try original.resumeData())
+            assert(resumed.restore([], draft: "") == nil && resumed.requiresReview)
+            assert(!resumed.allows("open_url") && resumed.allows("read_history"))
+            let broken = PhoneSupplements(resumeGoal: Data("{}".utf8))
+            assert(broken.requiresReview && !broken.allows("open_url"))
+            assert(!broken.admit("retain me") { _ in assertionFailure("invalid recovery") })
+            assert(broken.restore(["retain me"], draft:"") == "retain me")
+        }
+
+        do {
+            assert(PhoneTurnLifecycle.finish("running", on: .restart) == "interrupted")
+            assert(PhoneTurnLifecycle.finish("running", on: .commit) == "completed")
+            assert(PhoneTurnLifecycle.finish("cancelled", on: .commit) == nil)
+            assert(PhoneTurnLifecycle.finish("interrupted", on: .fail) == nil)
+            assert(!PhoneTurnLifecycle.canResume(verifiedCheckpoint: false))
+            assert(PhoneTurnLifecycle.canResume(verifiedCheckpoint: true))
+            func continues(_ outcome: String?, saved: Bool = true, replayed: Bool = false, current: Bool = true, review: Bool = false) -> Bool {
+                PhoneTurnLifecycle.canContinue(saved: saved, outcome: outcome, replayed: replayed, current: current, requiresReview: review)
+            }
+            assert(continues("completed") && !continues("completed", saved: false))
+            assert(!continues("completed", replayed: true) && !continues("completed", current: false))
+            assert(!continues("completed", review: true) && !continues(nil))
+            for outcome in ["partial","unverified","interrupted","cancelled","needs_user","failed"] { assert(!continues(outcome)) }
+            let broken = PhoneSupplements(resumeGoal: Data("{}".utf8))
+            assert(broken.restore([], draft:"stay") == "stay")
+            let block = [" first ", "same", "same"]
+            let saved = PhoneSupplements.recoverDraft(block, draft:"draft ")
+            assert(PhoneSupplements.recoverDraft(block, draft:"sent", submitted:"sent") == block.joined(separator:"\n"))
+            assert(PhoneSupplements.recoverDraft(block, draft:"draft ", submitted:"sent") == saved)
+            assert(saved == "draft \n first \nsame\nsame" && PhoneSupplements.recoverDraft(block, draft:saved) == saved)
+        }
+
+        do {
+            let queue = PhoneSupplements()
+            var enabled = true
+            queue.hostAllows = { _ in enabled }
+            let names = AgentLoopRequest.toolNames(["tools":[["type":"web_search_preview"], ["type":"image_generation"],
+                                                                ["type":"function", "function":["name":"calculator"]], ["name":"read_history"]]])
+            assert(names == ["native_web_search","image_generation","calculator","read_history"])
+            let gate = PhoneDispatchGate().narrowed { queue.allows($0) }
+            try gate.authorize(names)
+            enabled = false
+            assert(!gate.permits("image_generation"))
+            enabled = true
+            assert(queue.add("不要联网"))
+            assert(!gate.permits("native_web_search") && !gate.permits("image_generation"))
+            assert(gate.permits("calculator") && gate.permits("read_history"))
+            assert(!gate.narrowed { _ in true }.permits("native_web_search"))
+        }
+
+        // A team member has no take hook. It sees the lead's revocations
+        // before the next tool and before the next hosted search request.
+        do {
+            let queue = PhoneSupplements()
+            var sent: [Int] = [], delivered: [Int] = []
+            for batch in [0..<2, 2..<3] {
+                let results = await queue.imageBatch(batch) { index in
+                    sent.append(index)
+                    if sent.count == 2 { assert(queue.add("不要再用任何工具")) }
+                    await Task.yield()
+                    return index
+                }
+                for (_,result) in results {
+                    if case .success(let index) = result { delivered.append(index) }
+                }
+            }
+            assert(sent.sorted() == [0,1] && delivered.sorted() == [0,1])
+            assert(queue.end() == ["不要再用任何工具"])
+        }
+
+        for restriction in ["不要联网", "不要使用 任何工具"] {
+            let queue = PhoneSupplements()
+            let log = Log()
+            var member = hooks(log)
+            member.liveToolAllowed = { queue.allows($0) }
+            member.onToolCall = { record in
+                log.records.append(record)
+                if log.records.count == 1 { assert(queue.add(restriction)) }
+            }
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"source","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
+                if request.iteration == 0 { return calls([fc("local","read_history","{}"),fc("denied")]) }
+                assert(request.leadWithheld.contains("native_web_search"))
+                assert(request.leadWithheld.contains("open_url"))
+                assert(request.leadWithheld.contains("image_generation"))
+                let body = request.scopedBody(["tools":[["type":"web_search"], ["type":"image_generation"]],
+                    "tool_choice":["type":"image_generation"], "instructions":ChatGPTRequest.imageCapability], responses:true)
+                let remaining = body["tools"] as? [[String:Any]] ?? []
+                assert(!remaining.contains { ($0["type"] as? String) == "web_search" })
+                assert(!remaining.contains { ($0["type"] as? String) == "image_generation" })
+                assert(body["tool_choice"] == nil || body["tool_choice"] as? String == "auto")
+                assert(!(body["instructions"] as? String ?? "").contains("image_generation"))
+                return answer("No other calls.")
+            }
+            let loop = AgentLoop(transport:transport, tools:loopTools(log), budget:PhoneRunBudget(), latestUserMessage:"Read the source", hooks:member)
+            loop.nativeSearchAvailable = true
+            _ = try await loop.run()
+            assert(log.performed.map(\.callID) == ["local"])
+            assert(log.records.last?.executed == false && log.records.last?.code == "REQUEST_SUPERSEDED")
+            assert(transport.requests.count >= 2)
+            assert(queue.requiresReview && queue.used.isEmpty && queue.queued == [restriction])
+            assert(queue.allows("read_history") == (restriction == "不要联网"))
+            assert(queue.end() == [restriction])
+        }
+        do {
+            struct FailedWrite: Error {}
+            let queue = PhoneSupplements()
+            var saved: [String] = []
+            assert(queue.admit("first") { saved.append($0) })
+            assert(queue.take() == ["first"])
+            for _ in 0..<10 {
+                do {
+                    _ = try queue.admit("  retry me  ") { _ in throw FailedWrite() }
+                    assertionFailure("admitted after a failed checkpoint")
+                } catch is FailedWrite {}
+                assert(queue.queued.isEmpty && queue.used == ["first"])
+            }
+            assert(queue.admit("  retry me  ") { saved.append($0) })
+            assert(saved == ["first","retry me"])
+            assert(queue.take() == ["retry me"] && queue.take().isEmpty)
+            assert(!queue.requiresReview)
+            let resumed = PhoneSupplements()
+            assert(resumed.restore(["不要把我的请求发给搜索引擎"], draft:"") == nil)
+            assert(resumed.requiresReview && !resumed.allows("native_web_search") && resumed.allows("open_url"))
+        }
+
+        // A pre-limit checkpoint must recover as a single editable draft, never a prefix.
+        do {
+            let legacy = (1...9).map { " 第\($0)段原文 " }
+            let expected = (["已有草稿"] + legacy).joined(separator: "\n")
+            let restored = PhoneSupplements()
+            assert(restored.restore(legacy, draft: "已有草稿") == expected)
+            assert(restored.queued.isEmpty && restored.used.isEmpty)
+            assert(restored.restore(legacy, draft: expected) == expected)
+            assert(restored.restore(Array(legacy.prefix(8)), draft: "已有草稿") == nil)
+            assert(restored.take() == legacy.prefix(8).map { JSText.trim($0) })
+            let long = ["first", String(repeating: "原", count: AgentLoopContract.shared.supplementMaxChars + 1)]
+            let second = PhoneSupplements()
+            assert(second.restore(long, draft: "") == long.joined(separator: "\n"))
+            assert(second.queued.isEmpty)
+        }
+
+        // A supplement must fit intact. The model sees the wrapper, the
+        // review goal consumes only the original user text.
+        do {
+            let queue = PhoneSupplements()
+            let full = String(repeating: "长", count: 4000)
+            assert(!queue.add(full + "不要联网") && queue.queued.isEmpty)
+            assert(queue.add(full))
+            let transport = ScriptedTransport { request in
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"self_contained","turnKind":"answer","requirements":[{"text":"poem","kind":"response","status":"met","evidenceIds":[]}]}"#) }
+                return answer("按补充写好了")
+            }
+            var hooks = AgentLoopHooks()
+            hooks.takeSupplements = { queue.take() }
+            let outcome = try await AgentLoop(transport: transport, tools: loopTools(Log()), budget: PhoneRunBudget(), latestUserMessage: "写诗", hooks: hooks).run()
+            assert(queue.used == [full] && outcome.text == "按补充写好了")
+            assert(transport.requests.contains { $0.goalReview != nil })
+            let repeated = PhoneSupplements()
+            for _ in 0..<8 { assert(repeated.add("补充")); _ = repeated.take() }
+            assert(!repeated.add("第九次") && repeated.queued.isEmpty)
+            let original = String(repeating: "q", count: 91999)
+            let reserved = try PhoneGoalState(original, history: [["role":"user","content":original]])
+            try reserved.update("amend", ["amendment":full])
+            let restored = PhoneSupplements(resumeGoal: try reserved.resumeData())
+            assert(!restored.add("overflow") && restored.queued.isEmpty)
+        }
+
         // 6. Supplements join before the next model call, including one arriving before a final answer commits.
         do {
             let queue = PhoneSupplements()
@@ -926,7 +1177,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     if system == c.intentFallbackSystemPrompt { return "Factual" }
                     return String(data: try! JSONSerialization.data(withJSONObject: verdict), encoding: .utf8)!
                 }
-                let tools = loopTools(Log()) { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Tokyo Tower: 东京塔高 333 米，1958 年建成。")) }
+                let tools = loopTools(Log()) { pageFixture($0, text: "Tokyo Tower: 东京塔高 333 米，1958 年建成。") }
                 let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "东京塔有多高？",
                                                   verification: AgentVerification(question: "东京塔有多高？", classification: classification)).run()
                 return (outcome, transport)
@@ -969,7 +1220,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     return n == 1 ? calls([fc("v1", "open_url", #"{"url":"https://example.com/tower"}"#)]) : answer(reply)
                 }
                 transport.completeReply = { _, _ in #"{"verdict":"VERIFIED","evidenceId":"tool:v1","evidenceQuote":"333 米"}"# }
-                let tools = loopTools(Log()) { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Tokyo Tower: 东京塔高 333 米，1958 年建成。")) }
+                let tools = loopTools(Log()) { pageFixture($0, text: "Tokyo Tower: 东京塔高 333 米，1958 年建成。") }
                 let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "东京塔有多高？",
                                                   verification: AgentVerification(question: "东京塔有多高？", classification: factual, contextBlocks: context)).run()
                 return (outcome, transport)
@@ -1008,7 +1259,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 active = 0; peak = 0; started = []; finished = []
                 var n = 0
                 let transport = ScriptedTransport { input in
-                    if input.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"pages","status":"missing","evidenceIds":[]}]}"#) }
+                    if input.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"pages","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                     n += 1; return n == 1 ? calls(batch) : answer("done")
                 }
                 let begin = Date()
@@ -1071,7 +1322,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var work = 0, reports = 0, checks = 0
             let partial = ScriptedTransport { request in
                 if (request.goalReview?["systemPrompt"] as? String ?? "").contains("execution allowance is ending") { reports += 1; return answer("Found the concert in Sydney. Ticket availability remains unknown.") }
-                if request.goalReview != nil { checks += 1; return answer(#"{"decision":"partial","requirements":[{"text":"ticket availability","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { checks += 1; return answer(#"{"decision":"partial","requirements":[{"text":"ticket availability","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 work += 1; return calls([fc("calendar")])
             }
             let done = try await PhoneMemberLimits.$current.withValue(.init(iterations: 1, tokens: 32000, timeoutMs: 180000)) {
@@ -1090,7 +1341,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var leads = 0, memberRounds = 0, writeUps = 0, handoff = ""
             let transport = ScriptedTransport { request in
                 if (request.goalReview?["systemPrompt"] as? String ?? "").contains("execution allowance is ending") { writeUps += 1; return answer("None of the venue pages could be loaded.") }
-                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue hours","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"venue hours","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 if request.internalJob != nil { memberRounds += 1; return calls([fc("read-\(memberRounds)", "open_url", #"{"url":"https://a.example/page-\#(memberRounds)"}"#)]) }
                 leads += 1
                 if leads == 1 { return calls([fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)]) }
@@ -1110,7 +1361,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var h = hooks(log); h.internalRouting = true
             var leads = 0, refusals: [String] = []
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"hours","status":"missing","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"hours","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#) }
                 assert(request.internalJob == nil, "a refused assignment starts no member")
                 leads += 1
                 if case .toolRound(_, let outputs)? = request.transcript.last { refusals += outputs.map(\.modelOutput) }
@@ -1139,7 +1390,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             h.saveCursor = { cursor in inFlight.append(cursor.inFlightEffect) }
             var rounds = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","status":"met","evidenceIds":["fixed"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"create reminder","kind":"external_effect","status":"met","evidenceIds":["fixed"]}]}"#) }
                 rounds += 1
                 if rounds == 1 { return calls([fc("bad", "reminders_create", "{}")]) }
                 if rounds == 2 { return calls([fc("fixed", "reminders_create", #"{"title":"Call the venue"}"#)]) }
@@ -1185,6 +1436,19 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(drop > 0 && kept <= 1_200_000 && kept > 1_000_000, "the newest rows are kept up to the bound: dropped \(drop), kept \(kept) bytes")
             assert(AgentLoop.observationOverflow(Array(rows.prefix(20))) == 0, "twenty rows are never trimmed by size")
             assert(AgentLoop.observationOverflow((0..<200).map { ["id": "row-\($0)", "output": "ok"] }) == 72, "at most 128 rows")
+            var many: [[String:Any]] = (0..<129).map { ["id":"row-\($0)", "text":"kept"] }
+            assert(AgentLoop.retainObservations(&many) == 1)
+            assert(many.first?["historyTruncated"] as? Bool == true && many.first?["id"] as? String == "row-1")
+            let cursor = PhoneReplyCursor(observations: try JSONSerialization.data(withJSONObject: many))
+            let saved = try JSONDecoder().decode(PhoneReplyCursor.self, from: JSONEncoder().encode(cursor))
+            let restored = try JSONSerialization.jsonObject(with: saved.observations!) as! [[String:Any]]
+            let incomplete = AgentCompletionReceipt.make(goal:"Summarise the long pages", reply:"Done", observations:restored)
+            assert(incomplete?.outcome == "unverified" && incomplete?.reason == "GOAL_CHECK_TRUNCATED")
+            var huge: [[String:Any]] = [["text":String(repeating:"\n", count:650_000)]]
+            assert(AgentLoop.retainObservations(&huge) == 1 && huge.first?["historyTruncated"] as? Bool == true)
+            assert(huge.first?["type"] as? String == "history_gap")
+            var normal: [[String:Any]] = [["text":"partial excerpt", "truncated":true]]
+            assert(AgentLoop.retainObservations(&normal) == 0 && normal.first?["historyTruncated"] == nil)
             // Through the loop, with the reader's real result shape: sixty full pages are 2.9 MB of
             // observations, which the bridge refused; the reply then failed at its final check.
             let log = Log()
@@ -1194,7 +1458,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     checked += 1
                     let bytes = (try? JSONSerialization.data(withJSONObject: request.goalReview ?? [:]).count) ?? 0
                     assert(bytes < 2_000_000, "the check request stays inside the bridge limit: \(bytes)")
-                    return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"summary","status":"missing","evidenceIds":[]}]}"#)
+                    return answer(#"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"summary","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#)
                 }
                 reads += 1
                 return reads <= 60 ? calls([fc("read-\(reads)", "open_url", #"{"url":"https://a.example/long-\#(reads)"}"#)]) : answer("Summary of the pages.")
@@ -1205,7 +1469,8 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             }
             var h = hooks(log); h.maxTaskIterations = 80
             let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(), latestUserMessage: "Summarise the long pages", hooks: h).run()
-            assert(!outcome.text.contains("Summary of the pages") && outcome.text.contains("summary") && log.performed.count == 60 && checked >= 1, "\(outcome.text.prefix(60)) reads \(log.performed.count) checks \(checked)")
+            assert(outcome.completion?.reason == "GOAL_CHECK_TRUNCATED" && outcome.completion?.outcome == "unverified")
+            assert(!outcome.text.contains("Summary of the pages") && !outcome.text.isEmpty && log.performed.count == 60 && checked == 0, "\(outcome.text.prefix(60)) reads \(log.performed.count) checks \(checked)")
         }
 
         // 10. Team members run on a narrowed child of the turn budget; their use lands on the parent.
@@ -1255,8 +1520,8 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                 if input.goalReview != nil {
                     checks += 1
                     return answer(rounds == 6
-                        ? #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对结束时间","requirements":[{"text":"当天活动","kind":"external_fact","status":"met","evidenceIds":["concert-3:source:0"]},{"text":"完整开放时间","status":"missing","evidenceIds":[]}],"supportedPassages":[{"text":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。","evidenceId":"concert-3:source:0","evidenceQuote":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。"}]}"#
-                        : #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"当天活动","status":"met","evidenceIds":["concert-3"]},{"text":"完整开放时间","status":"met","evidenceIds":["concert-7"]}]}"#)
+                        ? #"{"decision":"continue","reasonType":"lookup_missing","nextStep":"核对结束时间","requirements":[{"text":"当天活动","kind":"external_fact","status":"met","evidenceIds":["concert-3:source:0"]},{"text":"完整开放时间","kind":"external_fact","status":"missing","evidenceIds":[]}],"supportedPassages":[{"text":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。","evidenceId":"concert-3:source:0","evidenceQuote":"悉尼 31 日 Harbour Halloween Walk，18:00 开始。"}]}"#
+                        : #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"当天活动","kind":"external_fact","status":"met","evidenceIds":["concert-3"]},{"text":"完整开放时间","kind":"external_fact","status":"met","evidenceIds":["concert-7"]}]}"#)
                 }
                 if work < 7 {
                     work += 1
@@ -1302,7 +1567,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             assert(restored.exhausted() == nil && restored.remainingMs() == 570_000, "the pause is not run time: \(restored.remainingMs())")
             var resumed = hooks(log); resumed.resumeCursor = cursor
             let continued = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"summary","status":"met","evidenceIds":["read"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"summary","kind":"external_fact","status":"met","evidenceIds":["read"]}]}"#) }
                 return answer("The page says hello.")
             }
             let outcome = try await AgentLoop(transport: continued, tools: loopTools(log), budget: restored, latestUserMessage: "Read the page and summarise it", hooks: resumed).run()
@@ -1395,7 +1660,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
                     return AgentRound(text: "东京塔高 330 米。\n[UNCERTAIN: 东京塔的确切高度]", inputTokens: 31_000)
                 }
                 transport.completeReply = { _, _ in #"{"verdict":"VERIFIED","evidenceId":"tool:v1","evidenceQuote":"333 米"}"# }
-                let tools = loopTools(Log()) { _ in PhoneToolResult(output: PhoneToolEnvelope.success("Tokyo Tower: 东京塔高 333 米，1958 年建成。")) }
+                let tools = loopTools(Log()) { pageFixture($0, text: "Tokyo Tower: 东京塔高 333 米，1958 年建成。") }
                 let outcome = try await AgentLoop(transport: transport, tools: tools, budget: PhoneRunBudget(maxInputTokens: 40_000), latestUserMessage: "东京塔有多高？",
                                                   verification: AgentVerification(question: "东京塔有多高？", classification: AgentLoop.classify("东京塔有多高？", history: []))).run()
                 assert(transport.completions.isEmpty, "an answer delivered at a limit makes no verification request of its own")
@@ -1447,7 +1712,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             let image = ImagePayload(data: Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==")!, mimeType: "image/png")
             var n = 0
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"picture and page","status":"met","evidenceIds":["read"]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"picture and page","kind":"external_fact","status":"met","evidenceIds":["read"]}]}"#) }
                 n += 1
                 if n == 1 { var round = calls([fc("read")]); round.images = [image]; return round }
                 return answer("Here is the picture, and the page says hello.")
@@ -1464,7 +1729,7 @@ func object(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObjec
             var h = hooks(log); h.internalRouting = true
             var leadRounds = 0, told = false
             let transport = ScriptedTransport { request in
-                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"hours","status":"met","evidenceIds":[]}]}"#) }
+                if request.goalReview != nil { return answer(#"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"hours","kind":"external_fact","status":"met","evidenceIds":[]}]}"#) }
                 assert(request.internalJob == nil, "no member may start on what is left")
                 leadRounds += 1
                 if leadRounds == 1 { return AgentRound(text: "", calls: [fc("route", "route_task", #"{"role":"research","task":"Read the venue page for today's hours","scope":"step","benefit":{"kind":"specialized_context","reason":"Use an isolated context for this independent fixture assignment."}}"#)], inputTokens: 300_000) }

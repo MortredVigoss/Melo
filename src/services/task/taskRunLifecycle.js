@@ -1,3 +1,5 @@
+import { closeTurn } from '../chat/turnState.js';
+import { finishPartialImageReply } from '../chat/imageTurnState.js';
 import { buildTaskAcceptance } from './taskAcceptance.js';
 // Task state follows a real chat turn. A model reply is evidence for review,
 // never proof that the user's acceptance criteria have been met.
@@ -40,6 +42,6 @@ export function recoverTaskRuns(state) {
     }
   }
   for (const run of state.chatRuns || []) {
-    if (run.status === 'running') Object.assign(run, { status: 'interrupted', finishedAt: new Date().toISOString(), errorCode: 'SERVER_RESTARTED' });
+    if (closeTurn(run, 'restart', {errorCode:'SERVER_RESTARTED'})) finishPartialImageReply(state, run);
   }
 }

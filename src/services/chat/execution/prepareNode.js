@@ -1,5 +1,5 @@
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
-import { isRetiredAgentId } from '../../../shared/userAgents.js';
+import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
 import { isStandaloneGreeting } from '../../../../shared/agent/retrieval/intentRouter.js';
 import { voiceTurnInstruction } from '../../../../shared/agent/voiceTurn.js';
 import { buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
@@ -37,7 +37,7 @@ import { buildModelMessagesFromChat, modelMessageSourceIds } from '../messageBui
 import { hydrateMessagesForModel } from '../../../media/attachments.js';
 import { buildDynamicContext } from '../dynamicContext.js';
 import { planChatGraphAction, buildApprovalResponse } from '../chatActionPlanning.js';
-import { buildReActPromptSections, buildLanguageConstraint } from '../systemPrompt.js';
+import { buildReActPromptSections, buildLanguageConstraint, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.js';
 import { MODE_DEFS } from '../../../domain/chat/modeDefs.js';
 import { summarizeConnectorPrompts } from '../../connector/connectorPrompts.js';
 import { summarizeSkillsPrompts } from '../../skill/skillPrompts.js';
@@ -45,10 +45,11 @@ import { listExecutableSkills } from '../../../domain/skill/skillService.js';
 import { buildProjectContextSection } from '../../project/projectContext.js';
 import { readRepositoryGuidance, repositoryGuidanceSection } from '../../project/repositoryGuidance.js';
 import { applyCodingBudget, codingPracticeInstructions } from '../codingProject.js';
+import { completionSummary } from '../../../../shared/agent/completion.js';
 import { normalizeApproval, normalizeApprovals } from '../../../domain/approval/approvalService.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { buildCitationInstructions } from '../../viz/citation.js';
-import { buildSkillIndex, defaultSkillMatchCache, matchSkillsForMessage } from '../../../agents/skillMatcher.js';
+import { buildSkillIndex, defaultSkillMatchCache, selectTurnSkills } from '../../../agents/skillMatcher.js';
 import { getSkillLastRunMap } from '../../../agents/skillRuns.js';
 import { wantedToolGroups, nextActivatedGroups, selectStableTools } from '../../../tools/toolGroups.js';
 import { buildSkillTool } from '../../../agents/skillExecutor.js';
@@ -63,7 +64,7 @@ import { buildDateChangeNote } from '../dateContext.js';
 import { getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent } from '../../../tools/mcpRegistry.js';
 import { fitRequestContext, requiredPromptTokens, effectiveHistoryWindow } from '../contextBudget.js';
-import { selectToolContextPolicy, requiresSkillToolContext } from '../../../retrieval/requestPolicy.js';
+import { selectToolContextPolicy } from '../../../retrieval/requestPolicy.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
 
 // `getSharedSkillIndex(skills)` — module-private factory bound to the
@@ -104,22 +105,14 @@ export function createPrepareNode(turn) {
     signal?.throwIfAborted();
     const agentConnectors = filterConnectorsForAgent(connectors, activeAgentProfile);
     const agentScopedSkills = filterSkillsForAgent(skills, activeAgentProfile);
-    // Phase 3.2.2 — rule-based pre-filter. Shrinks both the system prompt
-    // and the tool loop by keeping only skills whose triggers/tags/name
-    // match the current user message. Skills with no metadata, built-ins,
-    // and skills tagged `always-on` pass through unconditionally, so no
-    // regression vs the old behavior unless a custom-skill author has
-    // explicitly opted in to triggers/tags.
-    // Multi-turn context — weight the newest 3 user/assistant messages
-    // so intent that lived in a previous turn ("please also save to
-    // word") still boosts the right skills on a short follow-up.
-    const matcherContext = buildMatcherContextFromChat(chat, latestUserMessage);
-    const skillIndex = getSharedSkillIndex(agentScopedSkills);
-    const recencyByIdMap = getSkillLastRunMap({ windowDays: 30 });
-    const enabledSkills = matchSkillsForMessage(agentScopedSkills, matcherContext, {
-      skillIndex,
+    const requestToolPolicy = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
+    const instruction = requestToolPolicy.instruction ?? getRequestNetworkPolicy(latestUserMessage).instruction;
+    const toolContextPolicy = selectToolContextPolicy({ text: latestUserMessage, policy: requestToolPolicy });
+    const toolsProhibited = toolContextPolicy.mode === 'none';
+    const enabledSkills = !agentScopedSkills.length ? [] : selectTurnSkills(agentScopedSkills, instruction, buildMatcherContextFromChat(chat, latestUserMessage), {
+      skillIndex: getSharedSkillIndex(agentScopedSkills),
       cache: defaultSkillMatchCache,
-      recencyByIdMap,
+      recencyByIdMap: getSkillLastRunMap({ windowDays: 30 }),
     });
     const channelPrompt = buildChannelRoutePrompt({ chat, channelContext, profile: activeAgentProfile });
 
@@ -180,6 +173,7 @@ export function createPrepareNode(turn) {
       latestUserMessage,
       activeAgentProfile,
       agentConnectors,
+      requestToolPolicy,
       chat,
     });
 
@@ -201,13 +195,14 @@ export function createPrepareNode(turn) {
         latest.approvals = normalizeApprovals([approval, ...latest.approvals]);
       }, home ? { home } : {});
 
-      return {
-        normalizedReply: normalizeAssistantReplyForConversation(
-          buildApprovalResponse(plannedAction, approval),
-          { channelKind: isRemoteChannel ? 'remote' : 'desktop' },
-        ),
-        next: GRAPH_END,
-      };
+      const normalizedReply = normalizeAssistantReplyForConversation(
+        buildApprovalResponse(plannedAction, approval),
+        { channelKind: isRemoteChannel ? 'remote' : 'desktop' },
+      );
+      const completion = { version: 1, kind: 'action', outcome: 'needs_user', goalState: 'unverified',
+        reason: 'APPROVAL_PENDING', completedSteps: 0, evidenceIds: [] };
+      normalizedReply.completion = { ...completion, summary: completionSummary(completion, latestUserMessage, config.replyLanguage) };
+      return { normalizedReply, next: GRAPH_END };
     }
 
     // ── 4. Auto-compact check ─────────────────────────────────────────
@@ -363,31 +358,27 @@ export function createPrepareNode(turn) {
     // enabledMcpServerIds whitelist; the default is deny-all so a new
     // agent can't call any MCP without explicit opt-in.  Non-MCP tools
     // pass through filterMcpToolsForAgent untouched.
-    let toolsPrompt;
     let visibleToolIds = new Set();
     let promptTools = [];
-    const toolContextPolicy = selectToolContextPolicy({
-      text: latestUserMessage, chat, searchPlan,
-      hasExecutableSkills: requiresSkillToolContext(listExecutableSkills(enabledSkills), latestUserMessage),
-      highRisk: classification.riskLevel === 'high',
-    });
-    if (!allowLiveSpeech && toolContextPolicy.mode !== 'none' && shouldInjectToolsPrompt({ mode: chat.mode })) {
-      // prepare scope owns the local `activeAgentProfile` (line 150);
-      // graphState doesn't exist here (only invoke-model gets that).
+    if (!allowLiveSpeech && !toolsProhibited && shouldInjectToolsPrompt({ mode: chat.mode })) {
       const allowedTools = filterMcpToolsForAgent([...getAllTools(), ...mcpTools], activeAgentProfile);
       const wantedGroups = wantedToolGroups({ searchPlan, env });
-      const stableTools = selectStableTools(allowedTools, nextActivatedGroups([], wantedGroups))
-        .filter(tool => requestAllowsTool(tool, context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage)));
-      promptTools = toolsForCapabilityScope([...stableTools, ...skillTools].filter(tool => requestAllowsTool(tool, context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage))),context.capabilityScope).filter(t=>t.id!=='delegate'||activeAgentProfile.collaboration.canDelegate&&activeAgentProfile.collaboration.delegateTargets.some(id=>!isRetiredAgentId(id)));
+      const stableTools = selectStableTools(allowedTools, nextActivatedGroups([], wantedGroups));
+      const targets = delegationTargetIds({
+        collaboration: activeAgentProfile.collaboration,
+        agentId: activeAgentProfile.id,
+        agentProfiles: state.agentProfiles,
+      });
+      const permitted = [...stableTools, ...skillTools].filter(tool => requestAllowsTool(tool, requestToolPolicy));
+      promptTools = scopeDelegationTools(toolsForCapabilityScope(permitted, context.capabilityScope), targets);
       visibleToolIds = new Set(promptTools.map(tool => tool.id).filter(Boolean));
     }
-    toolsPrompt = buildSearchRoutingPrompt(searchPlan);
     const functionSession = createFunctionCallingSession({ ...config, baseUrl: modelOverrides.baseUrl,
       toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling }, promptTools);
-    toolsPrompt = [toolsPrompt, buildToolsSystemPrompt(promptTools, { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol })].filter(Boolean).join('\n\n');
-    if (toolContextPolicy.mode === 'none') {
-      toolsPrompt = [toolsPrompt, 'The user explicitly prohibited tools for this turn. Answer from the available context and state any information gaps without executing tools.'].filter(Boolean).join('\n\n');
-    }
+    const toolsPrompt = toolsProhibited ? TOOLS_PROHIBITED_PROMPT : [
+      buildSearchRoutingPrompt(searchPlan),
+      buildToolsSystemPrompt(promptTools, { includeExamples: false, native: functionSession.native, protocol: functionSession.protocol }),
+    ].filter(Boolean).join('\n\n');
     if (promptDebug) process.stdout.write(`[tool-context] ${JSON.stringify(toolContextPolicy)}\n`);
 
     // Standalone greetings need no retrieval or embedding. A short confirmation
@@ -475,7 +466,7 @@ export function createPrepareNode(turn) {
       config,
       profile: activeAgentProfile,
       modePrompt: modeDef.prompt,
-      codingPractice: codingProject ? codingPracticeInstructions(codingProject.gitRoot) : '',
+      codingPractice: codingProject && !toolsProhibited ? codingPracticeInstructions(codingProject.gitRoot) : '',
       repositoryGuidance: repositoryGuidanceSection(codingProject),
       projectContext,
       projectMemoryBook: projectBook.text,
@@ -483,13 +474,15 @@ export function createPrepareNode(turn) {
       selectedMaterials,
       channelPrompt,
       memoryContext,
-      toolRoutingPrompt,
-      connectorPrompts,
+      toolRoutingPrompt: allowLiveSpeech ? '' : toolRoutingPrompt,
+      connectorPrompts: allowLiveSpeech ? '' : connectorPrompts,
       skillsPrompts,
       dynamicContext,
       compactContext,
       topicExcerpts: topicExcerpts.text,
       toolsPrompt,
+      toolsProhibited,
+      executionHistory,
       sessionMemoryBlock,
       languageConstraint: buildLanguageConstraint(latestUserMessage, config.replyLanguage),
       dateContext: buildDateChangeNote(chat.messages),
@@ -498,7 +491,7 @@ export function createPrepareNode(turn) {
       kind: 'chat',
       isRemoteChannel,
       intent: classification,
-    }).concat(executionHistory ? [{ id: 'execution-history', text: executionHistory, required: false, placement: 'turn', priority: 95, maxTokens: 4000 }] : [])
+    })
       // Live voice call (2026-11-16): this turn only, beside the user's words, in the
       // Agent's speaking style when its card sets one (shared/agent/voiceTurn.js).
       .concat(voiceTurn ? [{ id: 'voice-turn', text: voiceTurnInstruction(latestUserMessage, { style: activeAgentProfile.voicePersonality }), required: true, placement: 'turn' }] : []);

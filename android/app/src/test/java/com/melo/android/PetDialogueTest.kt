@@ -106,7 +106,7 @@ class PetDialogueTest {
     @Test fun everyNameAPhoneActionArrivesUnderCountsForTheFailedActionRule() {
         // `phone_action` is the name the product sends; until 2026-11-14 the rule that stops the remaining calls of a
         // response after a failed phone action compared with `phone_use` only.
-        assertEquals(setOf("phone_use", "phone_workflow", "phone_action"), ChatPhoneUse.actionTools)
+        assertEquals(setOf("phone_use", "phone_workflow", "run_workflow", "phone_action"), ChatPhoneUse.actionTools)
         assertFalse("web_search" in ChatPhoneUse.actionTools)
     }
 }

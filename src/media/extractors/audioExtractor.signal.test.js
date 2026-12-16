@@ -17,9 +17,10 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, chmodSync, rmSync, watch, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, chmodSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -115,11 +116,16 @@ test('extractAudioContentFromBuffer: aborts fake whisper-cli child within budget
   }
 
   const ac = new AbortController();
-  const ready = Promise.withResolvers();
-  const watcher = watch(fakeBinDir, (_event, file) => {
-    if (file === 'running.pid') ready.resolve();
-  });
-  const timeout = setTimeout(() => ready.reject(new Error('whisper-cli did not start')), 10000);
+  // The child atomically renames its PID file. Directory watch events
+  // can be unavailable or coalesced, so wait for that actual marker.
+  const marker = join(fakeBinDir, 'running.pid');
+  const waitForChild = async () => {
+    const end = performance.now() + 10000;
+    while (!existsSync(marker)) {
+      if (performance.now() >= end) throw new Error('whisper-cli did not start');
+      await delay(10, undefined, { signal: ac.signal });
+    }
+  };
   const work = extractAudioContentFromBuffer(
     silentWav,
     { fileName: 'test.wav', mimeType: 'audio/wav', url: 'data:audio/wav;base64,QUJD' },
@@ -133,8 +139,8 @@ test('extractAudioContentFromBuffer: aborts fake whisper-cli child within budget
   );
   let pid;
   try {
-    await Promise.race([ready.promise, work.then(() => { throw new Error('transcription returned before whisper-cli started'); })]);
-    pid = Number(readFileSync(join(fakeBinDir, 'running.pid'), 'utf8'));
+    await Promise.race([waitForChild(), work.then(() => { throw new Error('transcription returned before whisper-cli started'); })]);
+    pid = Number(readFileSync(marker, 'utf8'));
     assert.ok(Number.isSafeInteger(pid) && pid > 1);
     process.kill(pid, 0);
     const start = performance.now();
@@ -151,8 +157,6 @@ test('extractAudioContentFromBuffer: aborts fake whisper-cli child within budget
     }
     assert.ok(!pid && performance.now() - start < 4000, 'whisper-cli must exit within 4s of cancellation');
   } finally {
-    clearTimeout(timeout);
-    watcher.close();
     ac.abort();
     if (pid) { try { process.kill(pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; } }
     _setWhisperCliForTests(null, null);
@@ -180,7 +184,8 @@ test('extractAudioContentFromBuffer: aborts OpenAI Whisper fetch within budget',
     }
     // Do not respond. Without signal propagation the fetch would keep waiting.
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   const { port } = server.address();
   const fakeUrl = `http://127.0.0.1:${port}/v1`;
 
@@ -233,7 +238,8 @@ test('extractAudioContent: aborts a hanging remote audio download within budget'
     downloadHit = true;
     /* hang */
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   const { port } = server.address();
 
   try {

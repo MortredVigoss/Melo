@@ -27,7 +27,7 @@ export function createSharedSearchTool(legacyTool) {
     id: spec.name, name: 'Web Search', category: 'web', description: spec.description,
     parametersSchema: spec.parameters, requiresPermission: false, isConcurrencySafe: false,
     capability: 'network', needsWorkspace: false, uiModule: 'search', inputKeys: ['query'],
-    examples: [{ query: 'Surry Hills restaurants', maxResults: 6 }],
+    examples: [{ query: '<search terms from the request>' }],
     async run(args, options = {}) {
       // Bind every config, secret and environment dependency before awaiting IO.
       const context = options.requestContext || currentRequestContext();
@@ -73,6 +73,12 @@ export function createCompatibleSearchTool(legacyTool) {
   return { ...legacyTool, async run(args, options = {}) {
     const config = options.config || options.requestContext?.config || currentRequestContext()?.config || {};
     if (!config.agentRuntime?.search) return legacyTool.run(args, options);
-    return portable.run({ query: args.query, maxResults: Math.min(config.agentRuntime?.search?.maxResults || 8, Math.max(1, args.num_results || config.agentRuntime?.search?.maxResults || 6)) }, options);
+    // Project only the portable fields. Provider-specific hints such as
+    // weatherLocation must not reach an HTTP endpoint or browser fallback.
+    const {maxResults} = config.agentRuntime.search;
+    return portable.run({
+      query: args.query,
+      maxResults: Math.min(maxResults || 8, Math.max(1, args.num_results || maxResults || 6)),
+    }, options);
   } };
 }

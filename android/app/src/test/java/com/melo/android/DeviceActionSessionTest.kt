@@ -39,7 +39,11 @@ class DeviceActionSessionTest {
     }
     @Test fun verifiedNavigationEndsDeviceEffectsAndPreservesOneSessionWithoutAModel() = runBlocking {
         val native = Native(); val saved = mutableListOf<DeviceRun>(); val recipes = mutableListOf<DeviceScript>()
-        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Navigate home", connectionName = "root", modelRequests = 0), { saved += it }, { recipes += it })
+        val session = DeviceActionSession(native, "scope", DeviceRun(goal = "Navigate home", connectionName = "root", modelRequests = 0),
+            { saved += it }, { recipes += it }, publishFinal = { script ->
+                recipes += script
+                script.copy(id = "already-stored")
+            })
         val launched = session.execute(args("open_app", "package_name" to "fixture.app"))
         val started = session.execute(args("tap", "screen_id" to launched.data.text("screen_id"), "node_id" to "page"))
         assertFalse(started.data["nodes"].toString().contains("Saved home"))
@@ -55,6 +59,8 @@ class DeviceActionSessionTest {
         assertEquals(count, native.actions.size)
         assertEquals(1, native.begun); assertEquals(1, native.ended)
         assertEquals("achieved", saved.last().status); assertEquals(0, saved.last().modelRequests)
+        assertEquals("already-stored", saved.last().cacheId)
+        assertEquals(listOf("already-stored"), saved.last().learnedScriptIds)
         assertEquals("action", recipes.single { it.cacheKind == "action" }.cacheKind)
         assertTrue(recipes.single { it.cacheKind == "subflow" }.goalTemplate.contains("Saved home"))
         assertFalse(session.execute(args("observe")).ok)
@@ -150,5 +156,115 @@ class DeviceActionSessionTest {
         val accepted = session.execute(args("finish", "outcome" to "achieved", "summary" to "value", "screen_id" to omitted.data.text("screen_id"), "expected_package" to "fixture.app", "visible_text" to native.page, "delivery" to "read_result"))
         assertTrue(accepted.data.toString(), accepted.ok)
         session.close(rootCompleted = true)
+    }
+
+    @Test fun wrongScopeVersionOrRevisionNeverAcquiresTheDevice() = runBlocking {
+        val script = DeviceScript(name = "Show", goalTemplate = "Open app", verified = true, scope = "A",
+            steps = listOf(ScriptStep("open_app", "fixture.app")), completion = ScriptAssertion("fixture.app"),
+            environment = CacheEnvironment("folded", mapOf("fixture.app" to 1L)))
+        val native = Native()
+        val session = DeviceActionSession(native, "A", DeviceRun(goal = "Open", connectionName = "root"), {}, {},
+            scriptCurrent = { it.revision == 1 })
+        for (wrong in listOf(script.copy(scope = "B"), script.copy(revision = 2), script.copy(enabled = false),
+            script.copy(verified = false), script.copy(invalidated = true), script.copy(environment = null),
+            script.copy(environment = CacheEnvironment("folded", mapOf("fixture.app" to 2L))))) {
+            assertFalse(session.replay(wrong, emptyMap()).ok)
+        }
+        assertEquals(0, native.begun)
+        assertTrue(native.actions.isEmpty())
+    }
+
+    @Test fun explicitDeviceLeaseClosesOnceOnCancellationAndNeverDispatchesAfterKeyChange() = runBlocking {
+        val native = Native()
+        var credentialOk = true
+        val session = DeviceActionSession(native, "A", DeviceRun(goal = "Open", connectionName = "root"), {}, {},
+            credentialCurrent = { credentialOk })
+        session.begin()
+        session.begin()
+        credentialOk = false
+        val result = session.execute(args("open_app", "package_name" to "fixture.app"))
+        assertFalse(result.ok)
+        assertTrue(native.actions.isEmpty())
+        session.close(cancelled = true)
+        session.close(cancelled = true)
+        assertEquals(1, native.begun)
+        assertEquals(1, native.ended)
+    }
+
+    @Test fun replayOfVerifiedLaunchDoesNotLearnAnotherRecipeOrLoseItsOriginalId() = runBlocking {
+        val native = Native()
+        val stored = mutableListOf<DeviceRun>()
+        var published = 0
+        val script = DeviceScript(name = "Open", goalTemplate = "Open fixture app", verified = true, scope = "owner",
+            steps = listOf(ScriptStep("open_app", "fixture.app")), completion = ScriptAssertion("fixture.app"),
+            environment = CacheEnvironment("folded", mapOf("fixture.app" to 1L)), cacheKind = "action")
+        val session = DeviceActionSession(native, "owner", DeviceRun(goal = "Open", connectionName = "root"),
+            { stored += it }, { published++ })
+        assertTrue(session.replay(script, emptyMap()).ok)
+        session.close(rootCompleted = true)
+        assertEquals(script.id, stored.last().cacheId)
+        assertEquals(0, published)
+    }
+
+    @Test fun approvalReturningAfterOwnerKeyOrWorkflowRevocationDispatchesNothing() = runBlocking {
+        for (revoked in listOf("owner", "credential", "workflow")) {
+            val native = Native()
+            var owner = true
+            var credential = true
+            var current = true
+            var commits = 0
+            val waiting = CompletableDeferred<Unit>()
+            val approved = CompletableDeferred<Unit>()
+            val device = object : DeviceExecutor by native {
+                override suspend fun execute(arguments: JsonObject): DeviceToolResult {
+                    if (arguments.text("action") != "tap") return native.execute(arguments)
+                    waiting.complete(Unit)
+                    approved.await()
+                    if (!deviceStepAllowed()) return DeviceToolResult.error("Revoked", "device_scope_changed")
+                    commits++
+                    return native.execute(arguments)
+                }
+            }
+            val session = DeviceActionSession(device, "owner", DeviceRun(goal = "Activate", connectionName = "root"),
+                {}, {}, validateCurrent = { owner }, credentialCurrent = { credential }, scriptCurrent = { current })
+            val task = async {
+                if (revoked == "workflow") {
+                    val script = DeviceScript(name = "Show", goalTemplate = "Activate", verified = true, scope = "owner",
+                        steps = listOf(ScriptStep("tap", "fixture.app", selector = NodeSelector(viewId = "fixture.app:id/page"))),
+                        completion = ScriptAssertion("fixture.app", visibleText = "Navigation active"),
+                        environment = CacheEnvironment("folded", mapOf("fixture.app" to 1L)))
+                    session.replay(script, emptyMap())
+                } else {
+                    val screen = session.execute(args("observe"))
+                    session.execute(args("tap", "screen_id" to screen.data.text("screen_id"), "node_id" to "page"))
+                }
+            }
+            withTimeout(5_000) { waiting.await() }
+            when (revoked) {
+                "owner" -> owner = false
+                "credential" -> credential = false
+                "workflow" -> current = false
+            }
+            approved.complete(Unit)
+            assertFalse(task.await().ok)
+            assertEquals(revoked, 0, commits)
+            assertFalse(native.actions.contains("tap"))
+            session.close()
+        }
+    }
+
+    @Test fun explicitlyBoundWorkflowValueIsImmutableBeforeAnyNativeCall() = runBlocking {
+        val device = Native()
+        val template = DeviceScript(name = "Find", goalTemplate = "Search {{query}}", verified = true,
+            scope = "owner", parameters = listOf("query"),
+            steps = listOf(ScriptStep("type_text", "fixture.app", selector = NodeSelector(viewId = "fixture.app:id/editor", editable = true), parameter = "query")),
+            completion = ScriptAssertion("fixture.app", parameter = "query"),
+            environment = CacheEnvironment("folded", mapOf("fixture.app" to 1L)))
+        val session = DeviceActionSession(device, "owner", DeviceRun(goal = "Search Purple", connectionName = "root"), {}, {})
+        val denied = session.replay(template, mapOf("query" to "purple"))
+        assertFalse(denied.ok)
+        assertEquals("WORKFLOW_PARAMETER_MISMATCH", denied.data.text("code"))
+        assertEquals(0, device.begun)
+        assertTrue(device.actions.isEmpty())
     }
 }

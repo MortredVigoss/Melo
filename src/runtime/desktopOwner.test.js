@@ -16,10 +16,11 @@ const serverScript = fileURLToPath(new URL('../server.js', import.meta.url));
 // its stdout. SIGKILL on this process is the case no signal handler can see.
 const OWNER = `const { spawn } = require('node:child_process');
 const [command, ...args] = JSON.parse(process.env.MELO_TEST_OWNED);
-const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'ignore'] });
+const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'inherit'] });
 child.stdout.on('data', chunk => process.stdout.write(chunk));
 process.stdout.write('owned ' + child.pid + '\\n');
-setInterval(() => {}, 1000);
+// The child keeps the window alive. Relay its exit on startup failure.
+child.once('close', code => { process.exitCode = code ?? 1; });
 `;
 
 function isAlive(pid) {
@@ -36,14 +37,42 @@ async function waitFor(check, what, timeoutMs = 15000) {
   }
 }
 
-async function startOwned(command, args, env, ready) {
-  const owner = spawn(process.execPath, ['-e', OWNER], { env: { ...env, MELO_TEST_OWNED: JSON.stringify([command, ...args]) }, stdio: ['ignore', 'pipe', 'ignore'] });
-  let output = '';
-  owner.stdout.on('data', chunk => { output += chunk; });
-  const pid = await waitFor(() => Number(output.match(/owned (\d+)/)?.[1]) || null, 'owned process');
-  const match = await waitFor(() => output.match(ready), `owned process ready (${ready})`);
-  return { owner, pid, match };
+async function startOwned(t, command, args, env, ready) {
+  const owner = spawn(process.execPath, ['-e', OWNER], { env: { ...env, MELO_TEST_OWNED: JSON.stringify([command, ...args]) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let pid, closed = false, spawnError, output = '', stderr = '';
+  t.after(() => {
+    if (!closed) owner.kill('SIGKILL');
+    // A normal window exit means it already reaped this child.
+    if (pid && owner.exitCode == null) {
+      try { process.kill(pid, 'SIGKILL'); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; }
+    }
+  });
+  owner.once('error', error => { spawnError = error; });
+  owner.once('close', () => { closed = true; });
+  owner.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-8192); });
+  owner.stdout.on('data', chunk => {
+    output += chunk;
+    pid ??= Number(output.match(/^owned (\d+)\n/)?.[1]) || undefined;
+  });
+  try {
+    const match = await waitFor(() => {
+      if (spawnError) throw spawnError;
+      if (closed) throw new Error('Owned process exited before ready (' + (owner.signalCode ?? owner.exitCode) + ')');
+      return pid && output.match(ready);
+    }, 'owned process ready (' + ready + ')');
+    return { owner, pid, match };
+  } catch (error) {
+    throw new Error([error.message, stderr.trim()].filter(Boolean).join('\n'), { cause: error });
+  }
 }
+
+test('an early server exit surfaces its status and stderr before the ready timeout', async t => {
+  await assert.rejects(
+    startOwned(t, process.execPath, ['-e', "console.error('startup fixture failed'); process.exit(17)"], process.env, /ready/),
+    /exited before ready \(17\)[\s\S]*startup fixture failed/,
+  );
+});
 
 test('only the window flag makes the server watch stdin, and its own children do not inherit it', () => {
   const input = Object.assign(new EventEmitter(), { resumed: false, resume() { this.resumed = true; } });
@@ -61,13 +90,9 @@ test('only the window flag makes the server watch stdin, and its own children do
 
 test('a SIGKILLed window takes its server with it; without the flag the server is orphaned', { timeout: 90000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'melo-desktop-owner-'));
-  const started = [];
-  t.after(async () => {
-    for (const pid of started) { try { process.kill(pid, 'SIGKILL'); } catch {} }
-    await rm(root, { recursive: true, force: true });
-  });
+  t.after(() => rm(root, { recursive: true, force: true }));
 
-  await t.test('the helper stops its process, which still exits cleanly after writing to the dead owner', async () => {
+  await t.test('the helper stops its process, which still exits cleanly after writing to the dead owner', async t => {
     const script = join(root, 'owned.mjs');
     const exitFile = join(root, 'exit-code');
     await writeFile(script, `import { writeFileSync } from 'node:fs';
@@ -78,8 +103,7 @@ console.log('ready');
 setInterval(() => {}, 1000);
 `);
     for (const flagged of [true, false]) {
-      const { owner, pid } = await startOwned(process.execPath, [script], { ...process.env, ...(flagged ? { [DESKTOP_OWNER_PIPE_ENV]: '1' } : {}) }, /ready/);
-      started.push(owner.pid, pid);
+      const { owner, pid } = await startOwned(t, process.execPath, [script], { ...process.env, ...(flagged ? { [DESKTOP_OWNER_PIPE_ENV]: '1' } : {}) }, /ready/);
       owner.kill('SIGKILL');
       if (flagged) {
         await waitFor(() => !isAlive(pid), 'flagged process to exit after its owner died', 5000);
@@ -92,12 +116,11 @@ setInterval(() => {}, 1000);
     }
   });
 
-  await t.test('the real server releases its home lock and port after its window is SIGKILLed', async () => {
+  await t.test('the real server releases its home lock and port after its window is SIGKILLed', async t => {
     for (const flagged of [true, false]) {
       const home = join(root, flagged ? 'home-owned' : 'home-orphan');
       const env = { ...process.env, MELO_HOME: home, MELO_TEST_MODE: '1', MELO_DREAMING_ENABLED: '0', ...(flagged ? { [DESKTOP_OWNER_PIPE_ENV]: '1' } : {}) };
-      const { owner, pid, match } = await startOwned(process.execPath, [serverScript, '--host', '127.0.0.1', '--port', '0'], env, /listening at (http:\/\/127\.0\.0\.1:\d+)/);
-      started.push(owner.pid, pid);
+      const { owner, pid, match } = await startOwned(t, process.execPath, [serverScript, '--host', '127.0.0.1', '--port', '0'], env, /listening at (http:\/\/127\.0\.0\.1:\d+)/);
       const origin = match[1];
       assert.equal((await fetch(origin + '/api/health')).status, 200);
       owner.kill('SIGKILL');

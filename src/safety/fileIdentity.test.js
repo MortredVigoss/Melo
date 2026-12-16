@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, fstatSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { captureFileIdentity, unlinkatChecked, unlinkOpenedLeaf, atomicOpenLeaf, C, _raw } from './dirfdOps.js';
+import { FileIdentityOwner, captureFileIdentity, unlinkatChecked, unlinkOpenedLeaf, atomicOpenLeaf, C, _raw } from './dirfdOps.js';
 import * as gate from './fileSafetyGate.js';
 import { clearChat } from './chatScopedGrants.js';
 import { fileWriteTool } from '../tools/builtins/fileWriteTool.js';
 import { fileEditTool } from '../tools/builtins/fileEditTool.js';
 import { fileMoveTool } from '../tools/builtins/fileMoveTool.js';
+import { snapshotBeforeWrite, restoreFromBackup } from './backup.js';
+import { _setPostBackupHookForTests } from './trash.js';
+import { fileRestoreTool } from '../tools/builtins/fileRestoreTool.js';
 import { fileDeleteTool } from '../tools/builtins/fileDeleteTool.js';
 import { fileMkdirTool } from '../tools/builtins/fileMkdirTool.js';
 
@@ -190,4 +193,71 @@ test('successful tool and failed commit release approval and pre-read handles', 
     } });
     await assert.rejects(gate.commitOperation(approval.operationToken, { expectedKind: gate.OP_KIND.DELETE }), /kind mismatch/);
   });
+}));
+
+function approved(workspacePath, signal) {
+  return { workspacePath, chatId:'identity', signal,
+    sseEmitter(_event, payload) {
+      queueMicrotask(() => gate.resolveFileSafety(payload.requestId,'once',{confirmInput:payload.expectedConfirmation}));
+    } };
+}
+
+// Transfer of a held lease to its second owner happens after commitOperation
+// checked the signal. Revoke before the tool resumes, using the real gate.
+function revokeOnTransfer(t,controller) {
+  const leases = new WeakSet();
+  const add = FileIdentityOwner.prototype.add;
+  t.mock.method(FileIdentityOwner.prototype,'add',function(lease) {
+    if (leases.has(lease)) queueMicrotask(() => controller.abort());
+    leases.add(lease);
+    return add.call(this,lease);
+  });
+}
+
+for (const [name,tool,args] of [...cases, ['create',fileWriteTool,path=>({path,content:'changed'})],
+  ['restore',fileRestoreTool,(_path,operationId)=>({action:'restore',operationId,overwrite:true})]]) {
+  test(`${name}: revocation after commit leaves the target unchanged`, async t => fixture(async ({ ws }) => {
+    const path = join(ws,'item');
+    const existing = !['create','mkdir'].includes(name);
+    let operationId;
+    if (name === 'restore') {
+      writeFileSync(path,'old backup');
+      const deleted = await fileDeleteTool.run({paths:[path]},approved(ws));
+      assert.equal(deleted.ok,true,deleted.output);
+      operationId = deleted.meta.operationId;
+    }
+    if (existing) writeFileSync(path,'original');
+    const controller = new AbortController();
+    revokeOnTransfer(t,controller);
+    const result = await tool.run(args(path,operationId),approved(ws,controller.signal));
+    assert.equal(controller.signal.aborted,true,'lease ownership was transferred');
+    assert.equal(result.ok,false,result.output);
+    assert.equal(existsSync(path),existing);
+    if (existing) assert.equal(readFileSync(path,'utf8'),'original');
+    assert.equal(existsSync(path+'.moved'),false);
+  }));
+}
+
+test('delete checks again after an asynchronous backup and before unlink', async () => fixture(async ({ ws }) => {
+  const path = join(ws,'item');
+  writeFileSync(path,'keep me');
+  const controller = new AbortController();
+  _setPostBackupHookForTests(() => controller.abort());
+  try {
+    const result = await fileDeleteTool.run({paths:[path]},approved(ws,controller.signal));
+    assert.equal(result.ok,false,result.output);
+    assert.equal(readFileSync(path,'utf8'),'keep me');
+  } finally { _setPostBackupHookForTests(null); }
+}));
+
+test('backup restore checks revocation before opening the live target',async t => fixture(async ({ ws }) => {
+  const path = join(ws,'item');
+  writeFileSync(path,'old version');
+  const { operationId } = await snapshotBeforeWrite(path);
+  writeFileSync(path,'current version');
+  const controller = new AbortController();
+  revokeOnTransfer(t,controller);
+  await assert.rejects(restoreFromBackup(operationId,approved(ws,controller.signal)),{code:'FILE_SAFETY_DENIED'});
+  assert.equal(controller.signal.aborted,true);
+  assert.equal(readFileSync(path,'utf8'),'current version');
 }));

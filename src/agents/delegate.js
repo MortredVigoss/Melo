@@ -1,21 +1,28 @@
+import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
+import { toolEffect } from '../../shared/agent/toolEffects.js';
 import { replyLocale } from '../../shared/agent/locale.js';
 import { serverText } from '../shared/serverText.js';
 import {resolveCapabilityContext} from '../services/agent/capabilityContext.js';
 import {narrowCapabilityScope,missingCapabilityScope,scopeAllowsTool,visibleCapabilities} from '../domain/agent/capabilityScope.js';
 import {randomUUID} from 'node:crypto';
 import {runSubAgent} from './subAgent.js';
-import {isRetiredAgentId} from '../shared/userAgents.js';
+import { delegationTargetIds } from './delegationTargets.js';
 import { toolCapabilityAllowed, normalizeCapabilities, intersectCapabilities, normalizeCollaboration } from '../domain/agent/capabilities.js';
 import {getAllTools,getTool} from '../tools/registryCore.js';
 import {currentRequestContext,runWithRequestContext} from '../runtime/requestScope.js';
 import {summarizePricedUsage} from '../runtime/usage.js';
 import {withWorkspaceWriter} from './workspaceScheduling.js';
-import { createHandoff } from './handoff.js';
+import { createMemberHandoff } from './handoff.js';
 import {narrowBudget,remainingMs} from '../runtime/runBudget.js';
 
-// Members researching side by side give up only what takes the workspace lease
-// for the whole run (see `writer` below); their MCP servers, skills and
-// connectors stay (an MCP or connector member still takes the lease, as before).
+// Keep configured equipment available. Only tools actually offered to this
+// member can require a writer lease. A remote read-only hint is not authority.
+function needsWriter(id) {
+  if (id.startsWith('mcp:') || id.startsWith('skill:')) return true;
+  const effect = toolEffect(id);
+  return effect !== 'read' && effect !== 'compute';
+}
+
 const parallelReader=capabilities=>normalizeCapabilities({...normalizeCapabilities(capabilities),writeFiles:false,runCommands:false,generateMedia:false});
 
 export async function runConfiguredMember({concurrentReader=false,profile,parentCapabilities,allowedToolIds,config,task,instructions='',background='',workspacePath,signal,sseEmitter,chatId,depth=1,agentProfiles,ancestry=[],maxDepth=1,extraTools=[],run=runSubAgent,chatSource,projectId}) {
@@ -40,7 +47,11 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
  const settings=normalizeCollaboration(profile.collaboration);
  extraTools=extraTools.filter(t=>!t.allowedAgentIds?.length||t.allowedAgentIds.includes(profile.id));
  const toolObject=id=>extraTools.find(t=>t.id===id)||getTool(id)||undefined;
- const toolIds=(Array.isArray(allowedToolIds)?allowedToolIds:[...getAllTools(),...extraTools].map(t=>t.id)).filter(id=>toolCapabilityAllowed(id,requestable,undefined,toolObject(id)));
+ // The narrowed scope includes any tighter whitelist inherited from the lead.
+ const toolIds=(capabilityScope.allowedToolIds ?? [...getAllTools(),...extraTools].map(t=>t.id)).filter(id=>{
+   const tool=toolObject(id);
+   return toolCapabilityAllowed(id,requestable,undefined,tool) && requestAllowsTool(tool || id,parent.requestToolPolicy);
+ });
  const controller=new AbortController();const abort=()=>controller.abort(signal?.reason);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  // Run budget (C1): the member gets a child pool — its own timeoutMs cut to
  // the parent's remaining time, token/tool limits = parent remaining — and
@@ -52,8 +63,11 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
  const emit=(type,event)=>sseEmitter?.(type,type==='execution_event'?{...event,id:`member:${memberId}:${event.id}`,actorName:profile.name}:{...event,agentId:profile.id});
  const invoke=()=>run({extraTools,task,instructions,background,agentProfile:profile,config:{...config,replyLanguage:language,model:profile.model || config.model,modelResolvedForTurn:true},workspacePath,signal:controller.signal,sseEmitter:emit,chatId,depth,allowedToolIds:toolIds,capabilities,roleId:profile.id,agentProfiles,collaboration:settings,ancestry:[...ancestry,profile.id],maxDepth,maxIterations:settings.maxIterations,maxTokens:settings.maxTokens,chatSource,projectId,onProviderResponse:r=>{if(!controller.signal.aborted)receipts.push(r);}});
  const scoped=()=>runWithRequestContext(Object.freeze({...parent,replyLocale:language,agentId:profile.id,memberBudgetOwner:profile.id,capabilityScope,...(budget?{budget}:{})}),invoke);
- // A member that may be granted a writing capability mid-run takes the writer lease up front.
- const writer=requestable.writeFiles||requestable.runCommands||requestable.generateMedia||requestable.mcpServers.length>0||requestable.connectors.length>0;
+ // The list already accounts for capabilities available via approval. Keep
+ // unknown actions exclusive, even if their provider says they are read-only.
+ const writer=concurrentReader
+   ? toolIds.some(needsWriter)
+   : requestable.writeFiles||requestable.runCommands||requestable.generateMedia||requestable.mcpServers.length>0||requestable.connectors.length>0;
  emit('execution_event',{kind:'pipeline',id:'handoff',messageId: 'stage.member',module:'compute',status:'running',input:task});
  let outcome, stopWaiting;
  const cancelled=new Promise((_,reject)=>{stopWaiting=()=>reject(controller.signal.reason || Object.assign(new Error('Member cancelled'),{code:'ABORTED'}));controller.signal.addEventListener('abort',stopWaiting,{once:true});});
@@ -68,7 +82,7 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
  // cancelled ("已取消") although "超出预算" exists for exactly this (2026-11-10 audit).
  const timedOut=controller.signal.aborted&&controller.signal.reason?.code==='MEMBER_TIMEOUT'&&!signal?.aborted;
  if(controller.signal.aborted) outcome={...outcome,ok:false,meta:{...outcome.meta,aborted:!timedOut,...(timedOut?{budgetExceeded:true}:{})}};
- const usage=summarizePricedUsage(receipts,config.modelPricing || {}),handoff=createHandoff(task,outcome,usage);
+ const usage=summarizePricedUsage(receipts,config.modelPricing || {}),handoff=createMemberHandoff(task,outcome,usage);
  const result={...outcome,ok:outcome.ok&&handoff.status==='completed',role:profile.id,agentId:profile.id,name:profile.name,memberId,receipts,usage,handoff,cancelled:controller.signal.aborted&&!timedOut,durationMs:Date.now()-started};
  emit('execution_event',{kind:'pipeline',id:'handoff',messageId: 'stage.handoff',module:'compute',status:result.cancelled?'cancelled':timedOut?'interrupted':result.ok?'completed':'failed',output:JSON.stringify(handoff),handoff,agentId:profile.id,memberId,
   // Counted in the task space's token total like the member's tool calls (see internalMembers.js).
@@ -77,12 +91,18 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
 }
 export async function delegateTask(args,context={}) {
  const resolved=await resolveCapabilityContext(currentRequestContext() || context.requestContext);
- const settings=normalizeCollaboration(context.collaboration), target=context.agentProfiles?.[args.agentId];
- const depth=(context.agentDepth || 0)+1, maxDepth=Math.min(context.maxDelegationDepth ?? settings.maxDelegationDepth,settings.maxDelegationDepth);
- // Retired built-in lanes are no delegation targets (src/shared/userAgents.js).
- if(!settings.canDelegate || !scopeAllowsTool(narrowCapabilityScope(resolved?.capabilityScope,{capabilities:context.capabilities}),'delegate') || !settings.delegateTargets.includes(args.agentId) || isRetiredAgentId(args.agentId) || !target || depth>maxDepth || (context.ancestry || [context.agentId]).includes(args.agentId)) return {ok:false,error:'DELEGATION_DENIED',output:serverText('delegationDenied')};
- const result=await runConfiguredMember({extraTools:context.extraTools,profile:target,parentCapabilities:context.capabilities,allowedToolIds:context.allowedToolIds,config:context.config,task:args.task,instructions:args.instructions,background:context.memberBackground || '',workspacePath:context.workspacePath,signal:context.signal,sseEmitter:context.sseEmitter,chatId:context.chatId,depth,maxDepth,agentProfiles:context.agentProfiles,ancestry:context.ancestry || [context.agentId],chatSource:context.chatSource,projectId:context.projectId});
- if(result.error)return result;
+ const settings=normalizeCollaboration(context.collaboration);
+ const maxDepth=Math.min(context.maxDelegationDepth ?? settings.maxDelegationDepth,settings.maxDelegationDepth);
+ const depth=context.agentDepth ?? 0;
+ const agentId=context.agentId || resolved?.capabilityScope?.agentId;
+ const ancestry=[...new Set([...(context.ancestry || []),agentId].filter(Boolean))];
+ const targets=delegationTargetIds({collaboration:settings,agentId,agentProfiles:context.agentProfiles,ancestry,depth,maxDepth});
+ if(!targets.includes(args?.agentId) || !scopeAllowsTool(narrowCapabilityScope(resolved?.capabilityScope,{capabilities:context.capabilities}),'delegate')) return {ok:false,error:'DELEGATION_DENIED',output:serverText('delegationDenied')};
+ const target=context.agentProfiles[args.agentId];
+ const result=await runConfiguredMember({extraTools:context.extraTools,profile:target,parentCapabilities:context.capabilities,allowedToolIds:context.allowedToolIds,config:context.config,task:args.task,instructions:args.instructions,background:context.memberBackground || '',workspacePath:context.workspacePath,signal:context.signal,sseEmitter:context.sseEmitter,chatId:context.chatId,depth:depth+1,maxDepth,agentProfiles:context.agentProfiles,ancestry,chatSource:context.chatSource,projectId:context.projectId});
+ // Preflight failures have no member. Once it ran, even an error carries a
+ // handoff, observations and usage needed by the lead and persisted history.
+ if(!result.handoff)return result;
  return {...result,output:JSON.stringify(result.handoff),meta:{...result.meta,handoff:result.handoff,member:{agentId:result.agentId,name:result.name,memberId:result.memberId,durationMs:result.durationMs},receipts:result.receipts}};
 }
 export const delegateTool={id:'delegate',name:'Delegate',description:'Delegate a focused task to an authorized configured Agent. The member uses its own persona/model and the intersection of both capability sets. Returns a structured handoff.',category:'agent',examples:[{agentId:'custom-1',task:'Draft the reply in your own voice from these verified findings.'}],requiresPermission:false,isConcurrencySafe:false,timeout:920000,parametersSchema:{type:'object',properties:{agentId:{type:'string'},task:{type:'string'},instructions:{type:'string'}},required:['agentId','task']},run:delegateTask};

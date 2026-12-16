@@ -44,7 +44,7 @@ import { tryApiDirect } from '../../services/search/apiDirect.js';
 // trail records what each phase did.  Phase vocabulary:
 //
 //   • validate           — query empty / wrong type
-//   • weather-fast-path  — wttr.in shortcut (only when query matches WEATHER_KEYWORDS)
+//   • weather-fast-path  — wttr.in shortcut for an explicit weatherLocation
 //   • cache              — fresh hit / stale (SWR) hit / miss
 //   • serp               — Playwright + DDG/Jina race result
 //   • synonym-retry      — additional SERP attempts when first is thin
@@ -155,61 +155,17 @@ const JINA_READER_BASE = 'https://r.jina.ai/';
 
 const CONTENT_FETCH_COUNT = 4;
 
-// P1-2 — synonym / alias expansion.  Every entry is a cluster of equivalents.
-// tokenizeQuery splits CJK into single graphemes and English into word tokens,
-// so keys here are kept in the same shape.  Retry is only triggered when the
-// primary SERP yields < SYNONYM_RETRY_THRESHOLD results to keep the happy
-// path a single round-trip.
 const SYNONYM_RETRY_THRESHOLD = 3;
-const SYNONYM_CLUSTERS = [
-  ['node', 'node.js', 'nodejs'],
-  ['k8s', 'kubernetes'],
-  ['ts', 'typescript'],
-  ['llm', 'large language model', 'foundation model', '大模型'],
-  ['lts', 'long term support', '长期支持'],
-  ['ai', '人工智能', 'artificial intelligence'],
-  ['rag', 'retrieval augmented generation', '检索增强生成'],
-  ['ml', 'machine learning', '机器学习'],
-  ['api', '接口'],
-  ['doc', 'docs', 'documentation', '文档'],
-];
 
-// Pre-compute a token → cluster index so expansion is O(tokens).
-const _SYNONYM_INDEX = (() => {
-  const map = new Map();
-  SYNONYM_CLUSTERS.forEach((cluster, idx) => {
-    for (const term of cluster) {
-      map.set(String(term).toLowerCase(), idx);
-    }
-  });
-  return map;
-})();
-
-// P0-3 — intent signals.  Keep the keyword sets small and obviously
-// time-sensitive; a false negative here just costs us 2h of cache, a false
-// positive burns extra Jina calls.  CJK and English co-exist on purpose.
-const TIME_SENSITIVE_KEYWORDS = [
-  // Chinese: "now / current / today / latest / just now / breaking"
-  '现在', '目前', '今天', '今日', '今晚', '最新', '最近', '刚刚', '实时', '当前', '本周', '本月', '近期',
-  // English
-  'now', 'current', 'currently', 'today', 'tonight', 'latest', 'live', 'breaking', 'just now',
-  'this week', 'this month', 'real-time', 'realtime', 'recent', 'recently',
-];
-const TIME_SENSITIVE_RE = new RegExp(
-  '(?:' +
-    TIME_SENSITIVE_KEYWORDS.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') +
-  ')',
-  'i',
-);
-
-// Heuristic intent buckets — used only for metadata and debug logging today,
-// but stored on the cache row so future TTL rules can branch per-kind.
+// Metadata affects cache freshness and ranking only. It must not select an
+// external service. English matches require whole words, including in mixed text.
+const TIME_SENSITIVE_RE = /现在|目前|今天|今日|今晚|最新|最近|刚刚|实时|当前|本周|本月|近期|\b(?:now|current(?:ly)?|today|tonight|latest|live|breaking|this (?:week|month)|real-?time|recent(?:ly)?)\b/iu;
 const INTENT_PATTERNS = [
-  { kind: 'weather',  re: /(?:天气|气温|温度|weather|forecast|下雨|下雪|rain|snow|humid)/i },
-  { kind: 'price',    re: /(?:价格|报价|多少钱|股价|price|stock|quote|exchange rate|汇率)/i },
-  { kind: 'news',     re: /(?:新闻|快讯|头条|突发|news|breaking|announce)/i },
-  { kind: 'schedule', re: /(?:日程|赛程|比赛时间|schedule|when is|几点开始)/i },
-  { kind: 'docs',     re: /(?:文档|api|reference|docs?\b|manual|guide)/i },
+  { kind: 'weather',  re: /天气|气温|温度|下雨|下雪|\b(?:weather|forecast|rain|snow|humid(?:ity)?)\b/iu },
+  { kind: 'price',    re: /价格|报价|多少钱|股价|汇率|\b(?:prices?|stocks?|quotes?|exchange rates?)\b/iu },
+  { kind: 'news',     re: /新闻|快讯|头条|突发|\b(?:news|breaking|announce(?:d|ments?)?)\b/iu },
+  { kind: 'schedule', re: /日程|赛程|比赛时间|几点开始|\b(?:schedule|when is)\b/iu },
+  { kind: 'docs',     re: /文档|\b(?:api|reference|docs?|manual|guide)\b/iu },
 ];
 
 function classifyQueryIntent(rawQuery) {
@@ -245,7 +201,17 @@ function classifyQueryIntent(rawQuery) {
 // signal from the previous home's directory.
 const WEB_SEARCH_DEBUG_LOG_MAX_BYTES = 256 * 1024;
 const _webSearchDebugDirReady = new Map(); // logPath → true once mkdir succeeded
-const _backgroundRefreshInFlight = new Set();
+// Background work belongs to one physical cache and one query. Clearing
+// that cache or committing a newer foreground result retires its writer.
+const _backgroundRefreshInFlight = new Map();
+const refreshId = (home, key) => JSON.stringify([home, key]);
+
+function retireRefresh(id) {
+  const flight = _backgroundRefreshInFlight.get(id);
+  if (!flight) return;
+  _backgroundRefreshInFlight.delete(id);
+  flight.controller.abort();
+}
 
 function webSearchDebugLogPath() {
   // §6 闭环: same captured-home context as cacheDbPath() — when a SWR
@@ -757,6 +723,13 @@ function ttlForIntent(intent) {
   return searchLimits().cacheTtlMs;
 }
 
+// Search rows share a table, not a TTL. Compare against the same cutoffs
+// as the read path, including when a profile reverses their usual order.
+const QUERY_CUTOFF_SQL = 'CASE WHEN time_sensitive = 1 THEN ? ELSE ? END';
+function queryCutoffs(now) {
+  return [now - ttlForIntent({timeSensitive:true}), now - ttlForIntent(null)];
+}
+
 /**
  * Read a fresh (within intent-TTL) row.  `intent` is computed by the caller
  * and threaded through so we don't re-run the regex here.
@@ -809,7 +782,8 @@ function getStaleCachedSearch(query, intent) {
   }
 }
 
-function setCachedSearch(query, provider, results, contentMap, intent) {
+function setCachedSearch(query, provider, results, contentMap, intent, refreshSignal) {
+  if (refreshSignal?.aborted) return;
   try {
     const db = getCacheDb();
     const contentObj = Object.fromEntries(contentMap.entries());
@@ -828,6 +802,7 @@ function setCachedSearch(query, provider, results, contentMap, intent) {
       intent?.kind || 'general',
       intent?.timeSensitive ? 1 : 0,
     );
+    if (!refreshSignal) retireRefresh(refreshId(resolveCacheHome(), key));
   } catch (error) {
     debugWarn('web_search', `cache write failed for "${query}":`, error?.message || error);
   }
@@ -1027,29 +1002,26 @@ function round3(n) {
  * few results.  The original query is always first.  Empty clusters and
  * tokens that have no alias just pass through.
  */
-function expandQuerySynonyms(query) {
-  const out = [String(query || '').trim()];
-  const { tokens } = tokenizeQuery(query);
-  if (!tokens.length) return out;
-  const hitClusters = new Set();
-  for (const t of tokens) {
-    const idx = _SYNONYM_INDEX.get(String(t).toLowerCase());
-    if (idx != null) hitClusters.add(idx);
-  }
-  if (!hitClusters.size) return out;
-  for (const idx of hitClusters) {
-    const cluster = SYNONYM_CLUSTERS[idx];
-    for (const alt of cluster) {
-      // Rebuild a candidate by swapping every hit token with `alt`.
-      const rebuilt = tokens
-        .map(t => (_SYNONYM_INDEX.get(String(t).toLowerCase()) === idx ? alt : t))
-        .join(' ');
-      if (rebuilt && !out.includes(rebuilt)) out.push(rebuilt);
-      if (out.length >= 4) break;
+function expandQuerySynonyms(query, clusters = []) {
+  const original = String(query || '').trim();
+  const variants = new Set([original]);
+  if (!Array.isArray(clusters) || !clusters.length) return [...variants];
+  // Only substitute whole, unquoted terms. Rebuilding the query from search
+  // tokens loses punctuation, script boundaries, operators and exclusions.
+  const terms = [...original.matchAll(/"[^"]*"|“[^”]*”|\S+/gu)]
+    .filter(([term]) => /^[\p{L}\p{N}][\p{L}\p{N}._+-]*$/u.test(term));
+  for (const match of terms) {
+    const key = match[0].toLowerCase();
+    for (const cluster of clusters) {
+      if (!Array.isArray(cluster) || !cluster.some(v => typeof v === 'string' && v.trim().toLowerCase() === key)) continue;
+      for (const alt of cluster) {
+        if (typeof alt !== 'string' || !alt.trim() || alt.trim().toLowerCase() === key) continue;
+        variants.add(original.slice(0, match.index) + alt.trim() + original.slice(match.index + match[0].length));
+        if (variants.size >= 4) return [...variants];
+      }
     }
-    if (out.length >= 4) break;
   }
-  return out;
+  return [...variants];
 }
 
 function extractDomain(url) {
@@ -1390,18 +1362,12 @@ async function fetchResultContents(urls, signal, {
     // cancels in-flight too).  Pass internalAc.signal to fetchViaJina
     // instead of the bare outer signal.
     const internalAc = new AbortController();
-    if (signal) {
-      if (signal.aborted) internalAc.abort();
-      else {
-        const fwd = () => internalAc.abort();
-        signal.addEventListener('abort', fwd, { once: true });
-      }
-    }
 
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(hardDeadline);
+      signal?.removeEventListener('abort', finish);
       // Cancel any Jina fetch still in flight — the .then bodies will
       // see internalAc.signal.aborted and short-circuit, and node's
       // fetch() will reject pending HTTP with AbortError so the socket
@@ -1410,6 +1376,10 @@ async function fetchResultContents(urls, signal, {
       resolveOuter();
     };
     const hardDeadline = setTimeout(finish, JINA_HARD_DEADLINE_MS);
+    // Retire the callback as well as the transport. A late response from
+    // a non-cooperative reader must not restore an invalidated cache row.
+    if (signal?.aborted) return finish();
+    signal?.addEventListener('abort', finish, { once: true });
 
     for (const url of needFetch) {
       const validators = condGetCandidates.get(url) || {};
@@ -1541,6 +1511,7 @@ async function fetchResultContents(urls, signal, {
         debugWarn('web_search', `${plannedTier} fallback failed for ${url}:`, err?.message || err);
         continue;
       }
+      if (signal?.aborted) break;
       if (body?.content && body.content.length >= 100) {
         results.set(url, body);
         setCachedUrlContent(url, body.content);
@@ -1594,18 +1565,12 @@ function formatResults(results, query, provider, contentMap, { queryTokens = nul
 
 // ─── Weather fast-path (wttr.in) ─────────────────────────────────────────────
 
-const WEATHER_KEYWORDS = /(?:天气|气温|温度|weather|forecast|几度|多少度|下雨|下雪|rain|snow|humid)/i;
-const WEATHER_NOISE = /(?:今天|明天|后天|这周|本周|今日|明日|现在|当前|查一下|帮我查|搜一下|查查|告诉我|请问|today'?s?|tomorrow'?s?|current(?:ly)?|now|this week|what'?s?\s*the|how'?s?\s*the|check|search|tell me|please)/gi;
-const WEATHER_STRIP = /(?:天气|气温|温度|weather|forecast|几度|多少度|下雨吗|下雪吗|会下雨|rain|snow|humid(?:ity)?|预报|怎么样|如何|咋样)/gi;
-
-function extractWeatherLocation(query) {
-  const stripped = query.trim()
-    .replace(WEATHER_NOISE, '')
-    .replace(WEATHER_STRIP, '')
-    .replace(/[?？。，,!！、的\s]+/g, ' ')
-    .trim();
-  if (stripped && stripped.length >= 1 && stripped.length < 50) return stripped;
-  return null;
+// Never derive a place by stripping words from a free-form query. Only a
+// structured place supplied for this provider may become its URL path.
+function weatherPlace(value) {
+  const place = typeof value === 'string' ? value.trim() : '';
+  return place.length <= 120 && /[\p{L}\p{N}]/u.test(place) &&
+    /^[\p{L}\p{M}\p{N} .,'’()+-]+$/u.test(place) ? place : '';
 }
 
 // Pure: the wttr.in report the model reads (exported for tests). Null when
@@ -1615,8 +1580,7 @@ export function formatWttrReport(query, data, location) {
   const today = data?.weather?.[0];
   if (!cur) return null;
 
-  // Region and country too: "Melbourne" alone let the model doubt which city
-  // it was (Australia or Florida) and refuse the forecast (2026-10-22).
+  // Keep administrative region and country for disambiguation.
   const area = data?.nearest_area?.[0];
   const place = [area?.areaName?.[0]?.value || location, area?.region?.[0]?.value, area?.country?.[0]?.value]
     .filter((part, index, parts) => part && parts.indexOf(part) === index)
@@ -1648,20 +1612,21 @@ export function formatWttrReport(query, data, location) {
     }
   }
 
-  const tomorrow = data?.weather?.[1];
-  if (tomorrow) {
+  const forecast = Array.isArray(data.weather) ? data.weather : [];
+  for (const [index, day] of forecast.entries()) {
+    if (!index || !day) continue;
+    const hours = Array.isArray(day.hourly) ? day.hourly : [];
+    const rain = Math.max(0, ...hours.map(hour => Number(hour.chanceofrain) || 0));
+    const summary = hours.find(hour => Number(hour.time) === 1200) ?? hours[Math.floor(hours.length / 2)];
+    const label = index === 1 ? 'Tomorrow' : 'Day ' + (index + 1);
     lines.push('');
-    const rain = Math.max(0, ...(tomorrow.hourly || []).map(hour => Number(hour.chanceofrain) || 0));
-    lines.push(`**Tomorrow${tomorrow.date ? ` (${tomorrow.date})` : ''}:** ${tomorrow.mintempC}°C ~ ${tomorrow.maxtempC}°C, ${tomorrow.hourly?.[4]?.weatherDesc?.[0]?.value || ''}, rain up to ${rain}%`);
+    lines.push(`**${label}${day.date ? ` (${day.date})` : ''}:** ${day.mintempC}°C ~ ${day.maxtempC}°C, ${summary?.weatherDesc?.[0]?.value || ''}, rain up to ${rain}%`);
   }
 
   return lines.join('\n');
 }
 
-async function fetchWeatherFastPath(query, signal) {
-  const location = extractWeatherLocation(query);
-  if (!location) return null;
-
+async function fetchWeatherFastPath(query, location, signal) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 6000);
   const combined = signal ? AbortSignal.any([signal, ac.signal]) : ac.signal;
@@ -1839,9 +1804,7 @@ export const webSearchTool = {
   description:
     'Search the web for current information. Returns titles, URLs, snippets, and actual page content ' +
     'from the top results. Use this when you need up-to-date information, current events, facts, ' +
-    'technical documentation, or anything not in your training data. A weather question (a place with ' +
-    'weather, forecast or temperature) returns the current conditions and the forecast for today and ' +
-    'tomorrow directly, in one call.',
+    'technical documentation, or information requiring external verification. Preserve the requested time range and constraints.',
   category: 'web',
   // The HTTP/Jina legs are concurrent-safe, but the Playwright SERP/session is
   // intentionally single-browser. Letting the tool runner overlap web_search
@@ -1855,13 +1818,17 @@ export const webSearchTool = {
   capability: 'network',
   needsWorkspace: false,
   uiModule: 'search',
-  inputKeys: ['query', 'num_results'],
+  inputKeys: ['query', 'num_results', 'weatherLocation'],
   parametersSchema: {
     type: 'object',
     properties: {
       query: {
         type: 'string',
         description: 'The search query. Be specific and include relevant keywords.',
+      },
+      weatherLocation: {
+        type: 'string',
+        description: 'Optional place for a current or near-term weather report via wttr.in. Use only for an explicitly identified location. Omit for other searches, unknown locations, historical data or longer forecasts. Preserve the full query.',
       },
       num_results: {
         type: 'number',
@@ -1885,16 +1852,13 @@ export const webSearchTool = {
     },
     required: ['query'],
   },
-  examples: [
-    { query: 'latest Node.js LTS version 2026' },
-    { query: 'React 19 new features', num_results: 3 },
-    { query: 'best pinterest boards for UI inspiration', allowBlockedDomains: true },
-  ],
+  // Documentation only. Tool prompts are built from the schema.
+  examples: [{ query: '<request scoped to an explicitly requested domain>', allowBlockedDomains: true }],
 
   // G-2b Phase 2: same trail-log wrap as fetchUrlTool — see
   // docs/search-task-rfc.md §7 for the rationale.
   run: wrapWithTrailLog('web-search', async function run(
-    { query, num_results = 5, noCache = false, allowBlockedDomains = false },
+    { query, weatherLocation, num_results = 5, noCache = false, allowBlockedDomains = false },
     { signal, config,
       // G-1c follow-up #4 (Codex C round-4 闭环 2026-05-10): test seams.
       // Production callers leave these empty; tests inject to construct
@@ -1933,7 +1897,8 @@ export const webSearchTool = {
 
     // P0-3 — classify once and thread everywhere.  Weather/price/news are
     // time-sensitive, which changes both TTL and ranking.
-    const intent = classifyQueryIntent(q);
+    const location = weatherPlace(weatherLocation);
+    const intent = location ? { kind: 'weather', timeSensitive: true } : classifyQueryIntent(q);
 
     // Shared query-token list (CJK-aware) — used by selectContentUrls AND
     // the biased-snippet formatter, so compute once.
@@ -1954,14 +1919,13 @@ export const webSearchTool = {
     let tAfterSerp = 0;
     let tAfterContent = 0;
 
-    // Fast-path: weather queries via wttr.in (~1s)
-    if (WEATHER_KEYWORDS.test(q)) {
+    if (location) {
       const tWeather = Date.now();
       // 3-layer abort: pre-await
       if (signal?.aborted) return bailAbortedWebSearch(trail, 'weather-fast-path', q, { intent, spanId });
       let weatherResult;
       try {
-        weatherResult = await fetchWeatherFastPath(q, signal);
+        weatherResult = await fetchWeatherFastPath(q, location, signal);
       } catch (err) {
         if (signal?.aborted || err?.name === 'AbortError') {
           return bailAbortedWebSearch(trail, 'weather-fast-path', q, { intent, spanId });
@@ -2088,11 +2052,13 @@ export const webSearchTool = {
         // G-1c follow-up #1: don't queue SWR if signal already aborted —
         // belt-and-braces with the abort gate above (covers the case where
         // the signal flips during getStaleCachedSearch).
-        const refreshKey = buildCacheKey(q, intent);
+        const capturedHome = resolveCacheHome();
+        const refreshKey = refreshId(capturedHome, buildCacheKey(q, intent));
         if (signal?.aborted) {
           writeWebSearchDebugLine(`[cache] span=${spanId} hit=stale refresh=skipped-aborted`);
         } else if (!_backgroundRefreshInFlight.has(refreshKey)) {
-          _backgroundRefreshInFlight.add(refreshKey);
+          const flight = { home: capturedHome, intent, createdAt: stale.createdAt, controller: new AbortController() };
+          _backgroundRefreshInFlight.set(refreshKey, flight);
           // Stage 2c B 留账 闭环 (2026-05-18): pass the DI seams through
           // so the background refresh path is testable (real stale-SWR
           // test in webSearchTool.swrAbort.test.js needs to assert the
@@ -2112,12 +2078,13 @@ export const webSearchTool = {
           // some future feature flips MELO_HOME between schedule and
           // execution.  Production single-home callers: capturedHome ===
           // current getMeloHome(), so behavior is identical to pre-fix.
-          const capturedHome = getMeloHome();
           queueMicrotask(() => {
             _homeCaptureContext.run(capturedHome, () => {
-              _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps)
+              _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps, flight.controller.signal)
                 .catch(err => debugWarn('web_search', `SWR refresh failed for "${q}":`, err?.message || err))
-                .finally(() => _backgroundRefreshInFlight.delete(refreshKey));
+                .finally(() => {
+                  if (_backgroundRefreshInFlight.get(refreshKey) === flight) _backgroundRefreshInFlight.delete(refreshKey);
+                });
             });
           });
         } else {
@@ -2347,7 +2314,7 @@ export const webSearchTool = {
     let synonymRetry = null;
     const tSynonym = Date.now();
     if (results.length < SYNONYM_RETRY_THRESHOLD) {
-      const variants = expandQuerySynonyms(q).slice(1); // index 0 is the raw query we already tried
+      const variants = expandQuerySynonyms(q, config?.webSearchSynonyms).slice(1); // index 0 is the raw query we already tried
       let synonymTried = 0;
       for (const variant of variants) {
         // 3-layer abort: pre-await
@@ -2557,7 +2524,7 @@ export const webSearchTool = {
 // only here because stale was served) and without awaiters outside the
 // cache write.  If we throw, the stale row still stands — safe fallback.
 
-async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps = {}) {
+async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedDomains, config, refreshDeps, signal) {
   // Stage 2c B 留账 闭环 (2026-05-18): thread the parent run()'s DI seams
   // into the background refresh too.  Pre-fix the refresh used module-
   // default impls (real Jina / DDG / Playwright net), so its end-to-end
@@ -2570,10 +2537,10 @@ async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedD
     _searchViaPlaywright, _searchViaDdg, _isPlaywrightCliAvailable,
     _fetchViaJina, _fetchViaPlaywrightCli, _fetchViaCdpChrome,
   } = refreshDeps;
-  const serp = await raceSerpProviders(q, limit, null, {
+  const serp = await raceSerpProviders(q, limit, signal, {
     _searchViaPlaywright, _searchViaDdg, _isPlaywrightCliAvailable,
   });
-  if (!serp.results.length) return;
+  if (signal.aborted || !serp.results.length) return;
   const smartUrls = selectContentUrls(serp.results, q, {
     timeSensitive: intent.timeSensitive,
     allowBlockedDomains,
@@ -2585,10 +2552,11 @@ async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedD
   // refreshed.  fallbackTier is dropped here: the SWR write goes through
   // setCachedSearch which doesn't surface trail info to the user, and
   // adding it would require widening the cache schema.
-  const cfResult = await fetchResultContents(smartUrls, null, {
+  const cfResult = await fetchResultContents(smartUrls, signal, {
     _fetchViaPlaywrightCli, _isPlaywrightCliAvailable,
     _fetchViaJina, _fetchViaCdpChrome,
   }).catch(() => ({ items: [], fallbackTier: null }));
+  if (signal.aborted) return;
   const contentItems = cfResult.items;
   const contentMap = new Map(
     contentItems.map(c => [c.url, c.content]).filter(([, v]) => v),
@@ -2600,7 +2568,7 @@ async function _refreshInBackground(q, limit, intent, queryTokens, allowBlockedD
   } catch {
     // rerank failure doesn't block the refresh.
   }
-  setCachedSearch(q, serp.provider, results, contentMap, intent);
+  setCachedSearch(q, serp.provider, results, contentMap, intent, signal);
 }
 
 // ─── Health-check surface for `melo doctor` ─────────────────────────────────
@@ -2645,8 +2613,8 @@ export async function getCacheStats() {
       'SELECT COUNT(*) AS c, MIN(created_at) AS oldest, MAX(created_at) AS newest FROM web_search_cache',
     ).get();
     const sFresh = db.prepare(
-      'SELECT COUNT(*) AS c FROM web_search_cache WHERE created_at > ?',
-    ).get(now - searchLimits().cacheTtlMs);
+      'SELECT COUNT(*) AS c FROM web_search_cache WHERE created_at > ' + QUERY_CUTOFF_SQL,
+    ).get(...queryCutoffs(now));
     searchStats = {
       rows: Number(sRow?.c || 0),
       freshRows: Number(sFresh?.c || 0),
@@ -2701,11 +2669,17 @@ export function clearCache(scope = 'all') {
       const r = db.prepare('DELETE FROM url_content_cache').run();
       deleted += Number(r.changes || 0);
     }
+    const now = Date.now();
     if (scope === 'stale') {
-      const now = Date.now();
-      const r1 = db.prepare('DELETE FROM web_search_cache WHERE created_at <= ?').run(now - searchLimits().cacheTtlMs);
+      const r1 = db.prepare('DELETE FROM web_search_cache WHERE created_at <= ' + QUERY_CUTOFF_SQL)
+        .run(...queryCutoffs(now));
       const r2 = db.prepare('DELETE FROM url_content_cache WHERE fetched_at <= ?').run(now - searchLimits().urlCacheTtlMs);
       deleted = Number(r1.changes || 0) + Number(r2.changes || 0);
+    }
+    const home = resolveCacheHome();
+    // Each refresh can write both query and URL rows.
+    for (const [id, flight] of _backgroundRefreshInFlight) {
+      if (flight.home === home && (scope !== 'stale' || flight.createdAt <= now - ttlForIntent(flight.intent))) retireRefresh(id);
     }
     return { ok: true, deleted, scope };
   } catch (error) {

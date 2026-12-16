@@ -40,3 +40,12 @@ for (const fixture of batchFixtures) test(`several photos: ${fixture.prompt} (${
   assert.equal(task?.action, 'edit');
   assert.equal(task?.separately === true, fixture.separately);
 });
+
+test('politeness alone cannot authorize an upload edit or OCR charge',()=>{
+  for(const prompt of ['能帮我描述一下这张照片吗？','请把图片中的文字提取出来','请把文字翻译成英文','能帮我看看这张图的风格吗？','请 OCR','请帮我读出图中的数字']){
+    for(const options of [null,{action:'auto',references:[]}]){
+      const task=inferImageTask(prompt,[{role:'user',content:[{type:'image_url',image_url:{url:'data:image/png;base64,AAAA'}}]}],options);
+      assert.equal(task?.action??'analyze','analyze',prompt);
+    }
+  }
+});

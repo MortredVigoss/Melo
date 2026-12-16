@@ -76,7 +76,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "completed",
         "reason": "RELEVANT_SOURCES_READ",
         "executedTools": [
@@ -106,7 +106,8 @@
           ],
           "grants": [
             "web_search",
-            "fetch_url"
+            "fetch_url",
+            "phone_use"
           ]
         },
         "config": {
@@ -161,7 +162,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "partial",
         "reason": "RELEVANT_READ_SOURCE_MISSING",
         "executedTools": [
@@ -263,7 +264,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "completed",
         "reason": "RELEVANT_SOURCES_READ",
         "executedTools": [
@@ -341,7 +342,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "blocked",
         "reason": "DUPLICATE_CALL_ID",
         "executedTools": [],
@@ -438,67 +439,10 @@
               }
             }
           ]
-        },
-        {
-          "type": "model",
-          "inputTokens": 10,
-          "outputTokens": 2,
-          "latencyMs": 5,
-          "calls": [
-            {
-              "id": "bad-3",
-              "name": "web_search",
-              "arguments": {
-                "query": "Surry Hills restaurants"
-              },
-              "receipt": {
-                "ok": false,
-                "code": "TEMPORARY_FAILURE"
-              }
-            }
-          ]
-        },
-        {
-          "type": "model",
-          "inputTokens": 10,
-          "outputTokens": 2,
-          "latencyMs": 5,
-          "calls": [
-            {
-              "id": "bad-4",
-              "name": "web_search",
-              "arguments": {
-                "query": "Surry Hills restaurants"
-              },
-              "receipt": {
-                "ok": false,
-                "code": "TEMPORARY_FAILURE"
-              }
-            }
-          ]
-        },
-        {
-          "type": "model",
-          "inputTokens": 10,
-          "outputTokens": 2,
-          "latencyMs": 5,
-          "calls": [
-            {
-              "id": "bad-5",
-              "name": "web_search",
-              "arguments": {
-                "query": "Surry Hills restaurants"
-              },
-              "receipt": {
-                "ok": false,
-                "code": "TEMPORARY_FAILURE"
-              }
-            }
-          ]
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "blocked",
         "reason": "REPEATED_TOOL_FAILURE",
         "executedTools": [
@@ -506,19 +450,16 @@
           "web_search"
         ],
         "rejected": [
-          "REPEATED_FAILURE",
-          "REPEATED_FAILURE",
-          "REPEATED_FAILURE",
           "REPEATED_FAILURE"
         ],
         "protocolErrors": [],
-        "modelCalls": 6,
-        "attemptedCalls": 6,
+        "modelCalls": 3,
+        "attemptedCalls": 3,
         "maxRepeat": 2,
         "readSources": 0,
-        "fixtureInputTokens": 60,
-        "fixtureOutputTokens": 12,
-        "simulatedElapsedMs": 30
+        "fixtureInputTokens": 30,
+        "fixtureOutputTokens": 6,
+        "simulatedElapsedMs": 15
       }
     },
     {
@@ -579,7 +520,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "partial",
         "reason": "RELEVANT_READ_SOURCE_MISSING",
         "executedTools": [
@@ -648,7 +589,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "phone",
         "outcome": "partial",
         "reason": "GOAL_TERMINAL_EVIDENCE_MISSING",
         "executedTools": [
@@ -709,7 +650,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "cancelled",
         "reason": "CANCELLED",
         "executedTools": [],
@@ -770,7 +711,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_INPUT_TOKENS",
         "executedTools": [],
@@ -833,7 +774,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_DEADLINE",
         "executedTools": [],
@@ -909,7 +850,7 @@
         }
       ],
       "expected": {
-        "route": "auto",
+        "route": "http-search",
         "outcome": "budget_exhausted",
         "reason": "BUDGET_EXHAUSTED",
         "executedTools": [

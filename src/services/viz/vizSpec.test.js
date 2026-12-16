@@ -38,7 +38,10 @@ test('buildVizSpecInstructions lists renderers and sets the emit rules', () => {
   assert.match(text, /drag/i);
   assert.match(text, /tree, flowchart, or timeline/);
   // Deny list
-  assert.match(text, /1\+1/);
+  assert.match(text, /Do NOT emit[^]*Trivial arithmetic[^]*fact lookup[^]*single-step calculation/);
+  assert.doesNotMatch(text, /1\+1|capital of France|UA837|SFO|NRT|United 837|37\.6189|140\.3863|how far from X to Y/);
+  assert.match(text, /origin[^]*destination[^]*decimal degrees/);
+  assert.match(text, /omit[^]*unverified/i);
   assert.match(text, /politic/i);
 });
 
@@ -431,4 +434,17 @@ test('buildVizSpecInstructions documents the globe-flight renderer', () => {
   assert.match(text, /destination/);
   // And the paramless rule should mention it.
   assert.match(text, /globe-flight.*params/s);
+});
+
+test('globe-flight uses the supplied coordinates, endpoints and identifiers for unrelated routes', () => {
+  for (const [origin,destination,flightNumber] of [
+    [{lat:8,lng:-173,label:'Cove'}, {lat:-24,lng:15,label:'Ridge'}, 'TR19'],
+    [{lat:-31,lng:62,label:'南岸'}, {lat:43,lng:19,label:'北站'}, 'XY203'],
+  ]) {
+    const raw = {kind:'interactive',renderer:'globe-flight',title:'Route',origin,destination,flightNumber};
+    const {viz} = extractVizSpec('<viz-spec>' + JSON.stringify(raw) + '</viz-spec>');
+    assert.deepEqual(viz.origin,origin);
+    assert.deepEqual(viz.destination,destination);
+    assert.equal(viz.flightNumber,flightNumber);
+  }
 });

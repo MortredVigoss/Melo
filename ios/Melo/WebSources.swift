@@ -59,6 +59,27 @@ struct ModelReply {
     var completion: AgentCompletionReceipt? = nil
 }
 
+#if DEBUG || MELO_TEST
+/// The debug launch flag may carry a public search request. Never use an
+/// account's history, device location or personal defaults as a probe.
+enum SearchVerification {
+    static func query(arguments: [String]) -> String {
+        if let flag = arguments.firstIndex(of: "-melo-verify-search"), arguments.indices.contains(flag + 1) {
+            let value = arguments[flag + 1].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty && !value.hasPrefix("-") { return value }
+        }
+        return "请联网搜索最新发布的公开信息，简要说明查到的内容，并附发布日期和可核对的来源链接。"
+    }
+    static func receipt(_ reply: ModelReply) -> [String:Any] {
+        let hasText = !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let sources = reply.sources.compactMap { WebSource.validated(title: $0.title, url: $0.url) }
+        let verified = reply.searched && !sources.isEmpty && hasText && reply.completion?.outcome == "completed"
+        return ["completed":verified, "searched":reply.searched, "sourceCount":sources.count,
+                "hasText":hasText, "testReply":reply.text]
+    }
+}
+#endif
+
 enum WebReplyFormatter {
     // Shared contract with src/media/textUrls.js (shared/protocol/contracts.json):
     // prose boundaries, balanced Wikipedia/IPv6 brackets, CJK punctuation.
@@ -125,14 +146,12 @@ enum WebReplyFormatter {
 }
 
 enum ChatGPTRequest {
+    static let imageCapability = "\n你可以调用 image_generation 生成或修改图片。用户要求做图，或附上图片并提出修改要求时，直接调用它交付图片，不要说缺少工具；只是提问或看图分析时不要生成。用户提到之前的图片（如“第二张”“原图”）而本轮没有附带那张图时，不要凭空生成新图，请说明需要哪一张。"
     static func requiresSearch(_ text: String) -> Bool {
         SharedLoopPolicy.value("lookupIntent", ["text": text]) as? Bool ?? false
     }
     static func allowsTool(_ name: String, messages: [ChatMessage]) -> Bool {
-        SharedLoopPolicy.value("requestToolAllowed", [
-            "tool": name, "text": messages.last(where: { $0.role == "user" })?.content ?? "",
-            "messages": messages.map { ["role": $0.role, "content": $0.content] }
-        ]) as? Bool ?? false
+        PhoneTurnAccess(history: messages).allowed([name]).contains(name)
     }
     static func allowsSearch(_ messages: [ChatMessage]) -> Bool { allowsTool("web_search", messages: messages) }
     static func requiresSearch(_ messages: [ChatMessage]) -> Bool {
@@ -156,10 +175,11 @@ enum ChatGPTRequest {
         return copy
     }
 
+    private static let relativeDateRule = "涉及相对日期时，按用户指定的地点和时区核对具体日期。缺少必要信息时先澄清。"
     /// What the instructions say about search when the model holds hosted search itself.
-    static let searchCapability = "你可以调用 web_search 获取最新资料。天气、新闻、价格、营业时间等时效性问题必须先实际搜索，再根据结果回答并引用来源；搜索失败要如实说明，不能凭记忆编造实时数据。涉及明天、周末等日期，结合用户指定城市的时区确认具体日期。"
+    static let searchCapability = "你可以调用 web_search 获取最新资料。需要时效性信息时必须先实际搜索，再根据结果回答并引用来源。搜索失败要如实说明，不能凭记忆编造实时数据。" + relativeDateRule
     /// The same rules for a lead whose retrieval tools are with its members (AgentLoopRequest.routedLeadInstructions).
-    static let routedSearchCapability = "联网检索和打开网页在本轮由成员完成：需要最新资料或网页内容时，用 route_task 把这项查找交给负责检索的成员，并把用户给出的网址、站点或平台名一并写进任务。天气、新闻、价格、营业时间等时效性问题必须先取得成员带回的结果，再据此回答并引用来源；成员没有查到要如实说明，不能凭记忆编造实时数据。涉及明天、周末等日期，结合用户指定城市的时区确认具体日期。"
+    static let routedSearchCapability = "联网检索和打开网页在本轮由成员完成。需要最新资料或网页内容时，用 route_task 把这项查找交给负责检索的成员，并把用户给出的网址、站点或平台名一并写进任务。需要时效性信息时必须先取得成员带回的结果，再据此回答并引用来源。成员没有查到要如实说明，不能凭记忆编造实时数据。" + relativeDateRule
     /// The instructions stay identical from turn to turn so the provider can reuse them and the
     /// earlier history from cache; the current time rides on the newest user message instead.
     static func body(messages: [ChatMessage], requestHistory: [ChatMessage]? = nil, model: String, instructions: String, webSearch: Bool, reasoningSummary: Bool = false, now: Date = Date(), timeZone: TimeZone = .current, cacheKey: String? = nil) -> [String: Any] {

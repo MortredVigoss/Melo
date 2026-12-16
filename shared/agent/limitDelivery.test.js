@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startGoal, goalReviewRequest } from './goal.js';
+import { startGoal, goalCandidate, goalReviewRequest, reviewGoal } from './goal.js';
 import { completionResult } from './completion.js';
 import { deliveryRequest, deliveryCandidate, reviewDelivery, deliveryReply, hostEvidenceReply } from './limitDelivery.js';
 import { runLimitDelivery } from '../../src/runtime/limitDelivery.js';
@@ -11,7 +11,7 @@ const observations = [
  {id:'venue',name:'fetch_url',type:'source',ok:true,executed:true,url:'https://fixture.invalid/venue',reading:'extracted',text:'Example Arena is in Sydney.'},
  {id:'activities',name:'fetch_url',type:'source',ok:true,executed:true,url:'https://fixture.invalid/events',reading:'extracted',text:'Sydney 31 October: Harbour Halloween Walk at 18:00. Booking availability is not verified.'},
 ];
-const partial = JSON.stringify({decision:'continue',reasonType:'lookup_missing',reason:'开放时间尚未核实',nextStep:'核对活动开放时间',requirements:[{text:'当天活动',status:'met',evidenceIds:['activities']},{text:'开放时间',status:'missing',evidenceIds:[]}]});
+const partial = JSON.stringify({decision:'continue',reasonType:'lookup_missing',reason:'开放时间尚未核实',nextStep:'核对活动开放时间',requirements:[{text:'当天活动',kind:'external_fact',status:'met',evidenceIds:['activities']},{text:'开放时间',kind:'external_fact',status:'missing',evidenceIds:[]}]});
 test('delivery keeps early and recent evidence, URLs and read states in both answer and checker inputs',()=>{
  const rows=[...observations,...Array.from({length:120},(_,i)=>({id:'extra'+i,type:'tool',ok:false,executed:false,output:'A'.repeat(2000)}))];
  const request=deliveryRequest(goal,rows,'ROUND_LIMIT');
@@ -26,11 +26,11 @@ test('delivery keeps early and recent evidence, URLs and read states in both ans
 });
 test('delivery completion requires checked evidence; unavailable or invented evidence cannot claim completion',()=>{
  const task=deliveryCandidate(goal,'Answer',observations);
- for(const response of [null,'bad json',JSON.stringify({decision:'complete',requirements:[{text:'done',status:'met',evidenceIds:['invented']}]})]) {
+ for(const response of [null,'bad json',JSON.stringify({decision:'complete',requirements:[{text:'done',kind:'external_fact',status:'met',evidenceIds:['invented']}]})]) {
   const checked=reviewDelivery(task,response,observations);
   assert.equal(completionResult({reply:'Answer',observations,task:checked,terminalReason:'LIMIT_DELIVERED'}).outcome,'unverified');
  }
- const checked=reviewDelivery(task,JSON.stringify({decision:'complete',reasonType:'fulfilled',requirements:[{text:'已确认的活动',status:'met',evidenceIds:['activities']}]}),observations);
+ const checked=reviewDelivery(task,JSON.stringify({decision:'complete',reasonType:'fulfilled',requirements:[{text:'已确认的活动',kind:'external_fact',status:'met',evidenceIds:['activities']}]}),observations);
  assert.equal(completionResult({reply:'Answer',observations,task:checked,terminalReason:'LIMIT_DELIVERED'}).outcome,'completed');
 });
 test('cancel and hard deadline invoke zero providers and keep private tool results out of the reply',async()=>{
@@ -125,4 +125,26 @@ test('an interrupted delivery discards the unchecked generated candidate and ret
  assert.equal(calls, 1);
  assert.equal(result.reply, 'Stopped by the user.');
  assert.equal(result.terminalReason, 'CANCELLED');
+});
+
+test('a final budget check cannot erase a requirement for external evidence', () => {
+  const state = goalCandidate(startGoal('查一下明天天气'), { reply: '明天 35°C。', research: true, tools: ['web_search'] });
+  const report = JSON.stringify({ decision: 'complete', turnKind: 'answer', reasonType: 'self_contained',
+    requirements: [{ text: '预报', kind: 'response', status: 'met', evidenceIds: [] }] });
+  assert.equal(state.evidenceRequired, true);
+  const normal = reviewGoal(state, report);
+  assert.equal(normal.reason, 'GOAL_COVERAGE_MISSING');
+  const final = reviewDelivery(deliveryCandidate(state, state.candidate), report);
+  assert.equal(final.decision, 'partial');
+  assert.equal(final.reason, normal.reason);
+  assert.doesNotMatch(deliveryReply(final, state.candidate, 'zh'), /35°C/);
+});
+
+test('a new limit answer is checked independently after its writer received the previous gaps', () => {
+  const prior = { ...goal, decision: 'continue', explanation: 'needs details',
+    requirements: [{ text: 'details', kind: 'external_fact', status: 'missing', evidenceIds: [] }] };
+  assert.deepEqual(JSON.parse(deliveryRequest(prior, observations).messages[0].content).knownGaps, prior.requirements);
+  const check = deliveryCandidate(prior, 'Here are the details.', observations);
+  assert.deepEqual(JSON.parse(goalReviewRequest(check, observations).messages[0].content).requirements, []);
+  assert.equal(check.explanation, '');
 });

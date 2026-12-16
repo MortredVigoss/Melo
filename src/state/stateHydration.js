@@ -8,6 +8,7 @@ import { DEFAULT_CONFIG } from '../config.js';
 import { hydrateAgentRecords, hydrateProjectAgentRecords } from '../domain/agent/agentState.js';
 import { isDeepStrictEqual } from 'node:util';
 import { serializeChatForPersistence } from './chatManifest.js';
+import { deferTranscript } from './ownedSnapshot.js';
 import { normalizeLocalPreferences } from '../domain/settings/localPreferences.js';
 // State hydration + default state — Phase 7d-5α-A1 (commit 7/9).
 //
@@ -390,8 +391,7 @@ function buildThreadMemorySummary(chat) {
   return renderStructuredThreadMemorySnapshot(ensureChatThreadContext(chat));
 }
 
-function threadCheckpointMatches(checkpoint, chat, threadContext) {
-  const messages = Array.isArray(chat?.messages) ? chat.messages : [];
+function threadCheckpointMatches(checkpoint, chat, threadContext, messages = chat.messages) {
   if (!checkpoint) {
     return messages.length === 0;
   }
@@ -455,57 +455,58 @@ function chatRuntimeCheckpointMatches(runtime, chat) {
  *   loop. Omitted = legacy lazy resolution (still works for any
  *   single-shot caller outside readStateSnapshot's orchestration).
  */
-export async function hydrateChatThreads(state, { threadsDir, previousChats = [] } = {}) {
+export async function hydrateChatThreads(state, { threadsDir, previousChats = [], deferHistory = false } = {}) {
   const previous = new Map(previousChats.map(chat => [chat.id,chat]));
   let repaired = false;
   const hydratedChats = [];
+  const stored = Array.isArray(state.chats) ? state.chats : [];
+  const selected = state.settings?.selectedChatId;
 
-  for (const storedChat of Array.isArray(state.chats) ? state.chats : []) {
+  async function hydrate(storedChat) {
     const prior = previous.get(storedChat.id);
     if (prior && storedChat.checkpointId && !(storedChat.messages?.length) &&
-        isDeepStrictEqual(serializeChatForPersistence(storedChat), serializeChatForPersistence(prior))) {
-      hydratedChats.push(prior);
-      continue;
-    }
+        isDeepStrictEqual(serializeChatForPersistence(storedChat), serializeChatForPersistence(prior))) return prior;
     const checkpoint = storedChat.checkpointId === null ? null
-      : await loadThreadCheckpoint(storedChat.checkpointId || storedChat.id, { threadsDir });
+      : await loadThreadCheckpoint(storedChat.checkpointId || storedChat.id, {
+        threadsDir, committedChatId: storedChat.checkpointId ? storedChat.id : null,
+      });
     if (storedChat.checkpointId && !checkpoint) {
       throw Object.assign(new Error(`Missing committed checkpoint for chat ${storedChat.id}.`), { code: 'STATE_CHECKPOINT_MISSING' });
     }
     const hasLegacyMessages = Array.isArray(storedChat.messages) && storedChat.messages.length > 0;
-    const sourceMessages = Array.isArray(checkpoint?.messages)
-      ? checkpoint.messages
-      : Array.isArray(storedChat.messages)
-        ? storedChat.messages
-        : [];
-    const checkpointRuntime =
-      checkpoint?.derived?.chatRuntime && typeof checkpoint.derived.chatRuntime === 'object'
-        ? checkpoint.derived.chatRuntime
-        : {};
+    const sourceMessages = Array.isArray(checkpoint?.messages) ? checkpoint.messages
+      : Array.isArray(storedChat.messages) ? storedChat.messages : [];
+    const runtime = checkpoint?.derived?.chatRuntime;
+    const checkpointRuntime = runtime && typeof runtime === 'object' ? runtime : {};
+    const cached = checkpoint?.derived?.threadContext;
+    const validContext = cached && cached.derivedFromMessageId === (sourceMessages.at(-1)?.id || null);
+    const defer = deferHistory && storedChat.id !== selected && storedChat.checkpointId && !hasLegacyMessages && validContext;
+    // A verified context already has a summary. Avoid deriving it once while
+    // normalizing every message and a second time while hydrating the chat.
     const hydratedChat = normalizeChat({
-      ...storedChat,
-      ...checkpointRuntime,
-      messages: sourceMessages,
-      memorySummary: '',
+      ...storedChat, ...checkpointRuntime, messages: defer ? [] : sourceMessages,
+      memorySummary: validContext ? renderStructuredThreadMemorySnapshot(cached) : '',
     });
-    const checkpointThreadContext = checkpoint?.derived?.threadContext || null;
-    const threadContext =
-      checkpointThreadContext &&
-      checkpointThreadContext.derivedFromMessageId ===
-        (hydratedChat.messages[hydratedChat.messages.length - 1]?.id || null)
-        ? checkpointThreadContext
-        : buildThreadContextForChat(hydratedChat);
-
+    const threadContext = validContext ? cached : buildThreadContextForChat(hydratedChat);
     setChatThreadContextCache(hydratedChat, threadContext);
     hydratedChat.memorySummary = renderStructuredThreadMemorySnapshot(threadContext);
-
-    if (hasLegacyMessages || !threadCheckpointMatches(checkpoint, hydratedChat, threadContext)) {
-      repaired = true;
+    if (hasLegacyMessages || !threadCheckpointMatches(checkpoint, hydratedChat, threadContext,
+      defer ? sourceMessages : hydratedChat.messages)) repaired = true;
+    if (defer) {
+      const last = sourceMessages.findLast(message => message.role !== 'system');
+      const normalize = messages => normalizeChat({ messages, memorySummary: hydratedChat.memorySummary || ' ' }).messages;
+      return deferTranscript(hydratedChat, {
+        lastMessage: last ? normalize([last])[0] : undefined, messageCount: sourceMessages.length,
+      }, () => normalize(sourceMessages));
     }
-
-    hydratedChats.push(hydratedChat);
+    return hydratedChat;
   }
 
+  // Limit concurrent file reads, preserve manifest order and propagate any
+  // failure before publishing even a partial revision.
+  for (let i = 0; i < stored.length; i += 8) {
+    hydratedChats.push(...await Promise.all(stored.slice(i, i + 8).map(hydrate)));
+  }
   state.chats = hydratedChats;
   return repaired;
 }

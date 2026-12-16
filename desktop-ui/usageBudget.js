@@ -80,13 +80,18 @@ export function announceUsageBudgets(warnings, notify) {
   if(fresh.length)notify({level:'info',text:t('连接预算提醒：{names}。可在模型连接的“用量与预算”查看或调整。',{names:[...new Set(fresh.map(w=>w.name||w.connection))].join(', ')})});
 }
 
-export function renderUsageReconcile(summary, disabled) {
-  const records=(summary?.recent||[]).filter(r=>r.cost===null || r.status==='pending');
-  if(!records.length)return '';
-  return ui`<details><summary>核对未知用量</summary><p>仅在已核对供应商记录后填写。原回执保留；仍在运行的请求不能修改。</p>
-    <label class="label">调用记录<select class="config-select" data-usage-correction="id"><option value="">—</option>${records.map(r=>`<option value="${e(r.id)}">${e(new Date(r.at).toLocaleString())} · ${e(r.model)} · ${e(r.status)}</option>`).join('')}</select></label>
-    <label class="label">已核对金额<input class="config-input" type="number" min="0" step="any" data-usage-correction="cost"></label>
-    <label class="label">已核对用量 JSON<textarea class="config-input" rows="2" data-usage-correction="quantities">{}</textarea></label>
-    <label class="label"><input type="checkbox" data-usage-correction="confirmed">我已核对该调用的金额和用量</label>
+export function renderUsageReconcile(summary, disabled = '', draft = {}) {
+  const records = summary?.corrections ?? (summary?.recent || []).filter(r => r.cost === null || r.status === 'pending');
+  if (!records.length) return '';
+  const pages = Math.ceil(records.length / 25);
+  const page = Math.max(0, Math.min(pages - 1, Number(draft.page) || 0));
+  const visible = records.slice(page * 25, (page + 1) * 25);
+  const pager = pages < 2 ? '' : `<select aria-label="${e(t('调用记录'))}" class="config-select" data-usage-correction="page">${Array.from({length:pages},(_,i)=>`<option value="${i}" ${i===page?'selected':''}>${i+1} / ${pages}</option>`).join('')}</select>`;
+  return ui`<details ${draft.id || draft.page ? 'open' : ''}><summary>核对未知用量</summary><p>仅在已核对供应商记录后填写。原回执保留；仍在运行的请求不能修改。</p>
+    ${pager}
+    <label class="label">调用记录<select class="config-select" data-usage-correction="id"><option value="">—</option>${visible.map(r=>`<option value="${e(r.id)}" ${draft.id===r.id?'selected':''}>${e(new Date(r.at).toLocaleString())} · ${e(r.model)} · ${e(r.status)} · ${e((r.missing || []).join(', '))} · ${e(r.id)}</option>`).join('')}</select></label>
+    <label class="label">已核对金额<input class="config-input" type="number" min="0" step="any" data-usage-correction="cost" value="${e(draft.cost ?? '')}"></label>
+    <label class="label">已核对用量 JSON<textarea class="config-input" rows="2" data-usage-correction="quantities">${e(draft.quantities ?? '{}')}</textarea></label>
+    <label class="label"><input type="checkbox" data-usage-correction="confirmed" ${draft.confirmed?'checked':''}>我已核对该调用的金额和用量</label>
     <button type="button" class="small-button" data-action="llm-usage-reconcile" ${disabled}>保存核对结果</button></details>`;
 }

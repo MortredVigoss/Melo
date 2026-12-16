@@ -48,3 +48,17 @@ test('edited or removed boundary does not retain invented references', () => {
   const plan = contextPlan({ messages: [{ id: 'new', role: 'user', tokens: 50 }], ledger: { cards: [{ fromMessageId: 'missing', toMessageId: 'missing', summary: 'old secret' }] } });
   assert.equal(plan.ledger.cards.length, 0); assert.equal(plan.summary, '');
 });
+
+test('tiny history pages make Unicode-safe progress even when the truncation marker does not fit', () => {
+  const message = { id: 'a', role: 'user', content: '😀中文'.repeat(20) };
+  let fromChar = 0;
+  while (fromChar < message.content.length) {
+    const page = historyPage({ message, fromChar, maxTokens: 48 });
+    assert.ok(page.nextOffset > fromChar);
+    assert.ok(page.output.endsWith(message.content.slice(fromChar, page.nextOffset)));
+    assert.ok(!/[\uD800-\uDBFF]$/.test(page.output));
+    assert.ok(contextCost(page.output) <= 48);
+    fromChar = page.nextOffset;
+  }
+  assert.throws(() => historyPage({ message, maxTokens: 1 }), { code: 'CONTEXT_BUDGET_EXCEEDED' });
+});

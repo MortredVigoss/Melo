@@ -10,7 +10,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { createCoreTurn } from '../../runtime/sharedAgentCore.js';
 import { mkdtemp, realpath, rm, writeFile, readFile, mkdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
@@ -298,6 +299,16 @@ test('through the executor: a real turn deletes, lists and restores in its own w
     const restored = await call(main, fileRestoreTool, { action: 'restore', operationId: deleted.result.meta.operationId });
     assert.equal(restored.result.ok, true, restored.result.output);
     assert.equal(await readFile(target, 'utf8'), 'first draft');
+    const verified = (...args) => verifiedIn(dirname(target),...args);
+    const write = ['file_write',{path:'draft.md',content:'first draft'},written];
+    const remove = ['file_delete',{paths:['draft.md']},deleted];
+    const restore = ['file_restore',{action:'restore',operationId:deleted.result.meta.operationId},restored];
+    assert.equal(verified('删除 draft.md',[remove],['file_delete']),true);
+    assert.equal(verified('恢复 draft.md',[restore],['file_restore']),true);
+    assert.equal(verified('创建 draft.md',[write,remove],['file_write']),false);
+    assert.equal(verified('创建 draft.md，不要删除 draft.md',[write,remove,restore],['file_write']),false);
+    assert.equal(verified('删除 draft.md 然后恢复 draft.md',[remove,restore],['file_delete','file_restore']),true);
+
     // Whether this write needed the user's approval is the file gate's decision, the same one it made for file_write above.
     assert.equal(restored.events.includes('tool_permission'), written.events.includes('tool_permission'), 'a restore is asked about exactly like a write to the same place');
 
@@ -305,5 +316,45 @@ test('through the executor: a real turn deletes, lists and restores in its own w
     assert.equal(noWrite.result.ok, false);
     assert.equal(noWrite.result.error, 'CAPABILITY_DENIED');
     assert.equal(noWrite.result.meta.executionStarted, false);
+  });
+});
+
+// Feed actual tool metadata through the same host as the chat loop.
+// A mock shaped like file_write would miss the batch contract entirely.
+function verifiedIn(workspacePath, goal, steps, cited) {
+  const core = createCoreTurn({goal,workspacePath,allowedTools:['file_write','file_delete','file_restore','file_move']});
+  for (const [name,args,{result}] of steps) {
+    const call = {id:name,name,arguments:args};
+    core.update('request');
+    core.update('calls',{calls:[call]});
+    assert(core.permits(call.id));
+    core.results([{call,result}]);
+  }
+  assert(core.candidate('done'));
+  const verdict = core.review(JSON.stringify({decision:'complete',reasonType:'fulfilled',turnKind:'task',
+    requirements:[{text:'交付',kind:'external_effect',status:'met',evidenceIds:cited}]}));
+  const completed = core.receipt(goal,'done','').outcome === 'completed';
+  assert.equal(verdict.decision === 'complete',completed);
+  return completed;
+}
+
+test('real restore and move receipts retain path identity even when the checker omits the move',async()=>{
+  const { fileMoveTool } = await import('./fileMoveTool.js');
+  await withTempEnv(async ({ ws }) => {
+    const gate = await freshGate();
+    const context = { workspacePath:ws, chatId:'chat-A', sseEmitter:approver(gate).emit };
+    const target = join(ws,'draft.md');
+    await writeFile(target,'first draft');
+    const operationId = await trash(gate,[target],context);
+    const restoreArgs = { action:'restore', operationId };
+    const restored = await fileRestoreTool.run(restoreArgs,context);
+    assert.equal(restored.ok,true,restored.output);
+    const moveArgs = { src:target, dst:join(ws,'renamed.md') };
+    const moved = await fileMoveTool.run(moveArgs,context);
+    assert.equal(moved.ok,true,moved.output);
+    assert.equal(await readFile(moveArgs.dst,'utf8'),'first draft');
+    const steps = [['file_restore',restoreArgs,{result:restored}],['file_move',moveArgs,{result:moved}]];
+    assert.equal(verifiedIn(ws,'恢复 draft.md',steps,['file_restore']),false);
+    assert.equal(verifiedIn(ws,'恢复 draft.md 然后把 draft.md 重命名为 renamed.md',steps,['file_restore','file_move']),true);
   });
 });

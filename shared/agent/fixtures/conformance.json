@@ -24,11 +24,8 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -56,11 +53,9 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "unavailable",
+      "reason": "SEARCH_UNAVAILABLE",
+      "tools": []
     }
   },
   {
@@ -88,10 +83,9 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "hosted-search",
       "tools": [
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "backend": "hosted"
     }
@@ -126,11 +120,10 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ]
     }
   },
@@ -159,9 +152,8 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -191,9 +183,8 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -223,11 +214,8 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -255,10 +243,9 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "fetch-url",
       "tools": [
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "urls": [
         "https://example.com/menu"
@@ -286,7 +273,8 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "unavailable",
+      "reason": "SEARCH_NOT_GRANTED",
       "tools": []
     }
   },
@@ -315,11 +303,8 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -352,11 +337,9 @@
       }
     },
     "expected": {
-      "route": "auto",
+      "route": "browser-search",
       "tools": [
-        "web_search",
-        "fetch_url",
-        "phone_use"
+        "web_search"
       ]
     }
   },
@@ -765,15 +748,8 @@
     "input": {
       "version": 1,
       "op": "boardSkillsRequest",
-      "arguments": {
-        "query": "部署 CDK",
-        "limit": 5
-      },
-      "config": {
-        "board": {
-          "endpoint": "https://board.example.com/"
-        }
-      },
+      "arguments": { "query": "部署 CDK", "limit": 5 },
+      "config": { "board": { "endpoint": "https://board.example.com/" } },
       "kind": "search"
     },
     "ok": true,
@@ -790,18 +766,8 @@
     "input": {
       "version": 1,
       "op": "boardSkillsResult",
-      "result": {
-        "name": "pdf",
-        "commit": "abc1234",
-        "body": "# PDF",
-        "files": [
-          "scripts/a.py"
-        ]
-      },
-      "observation": {
-        "fetchedAt": "2026-12-02T00:00:00Z",
-        "kind": "get"
-      }
+      "result": { "name": "pdf", "commit": "abc1234", "body": "# PDF", "files": ["scripts/a.py"] },
+      "observation": { "fetchedAt": "2026-12-02T00:00:00Z", "kind": "get" }
     },
     "ok": true,
     "expected": {
@@ -809,9 +775,7 @@
       "status": "ok",
       "name": "pdf",
       "body": "# PDF",
-      "files": [
-        "scripts/a.py"
-      ]
+      "files": ["scripts/a.py"]
     }
   },
   {
@@ -949,11 +913,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -980,11 +941,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "unavailable",
+      "reason": "MISSING_URL",
+      "tools": []
     }
   },
   {
@@ -1017,10 +976,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "fetch-url",
       "tools": [
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ],
       "urls": [
         "https://example.com/menu"
@@ -1061,9 +1019,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -1097,11 +1054,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "unavailable",
+      "reason": "SEARCH_UNAVAILABLE",
+      "tools": []
     }
   },
   {
@@ -1248,10 +1203,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search"
-      ]
+      "route": "http-search"
     }
   },
   {
@@ -1282,11 +1234,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "phone"
     }
   },
   {
@@ -1326,11 +1274,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "phone"
     }
   },
   {
@@ -1361,11 +1305,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "http-search"
     }
   },
   {
@@ -1401,11 +1341,7 @@
       }
     },
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "phone_use"
-      ]
+      "route": "http-search"
     }
   },
   {
@@ -1552,10 +1488,14 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
         "fetch_url",
+        "phone_use"
+      ],
+      "requiredTools": [],
+      "suggestedRequiredTools": [
         "phone_use"
       ]
     }
@@ -1584,11 +1524,9 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "reason": "execution-explanation",
+      "tools": []
     }
   },
   {
@@ -1651,12 +1589,13 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
         "fetch_url",
         "phone_use"
-      ]
+      ],
+      "continuation": "explicit-retry"
     }
   },
   {
@@ -1695,11 +1634,10 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "http-search",
       "tools": [
         "web_search",
-        "fetch_url",
-        "phone_use"
+        "fetch_url"
       ]
     }
   },
@@ -1743,12 +1681,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
-      "tools": [
-        "web_search",
-        "fetch_url",
-        "phone_use"
-      ]
+      "route": "none",
+      "tools": []
     }
   },
   {
@@ -1794,10 +1728,8 @@
     },
     "ok": true,
     "expected": {
-      "route": "auto",
+      "route": "phone",
       "tools": [
-        "web_search",
-        "fetch_url",
         "phone_use"
       ]
     }
@@ -2883,11 +2815,7 @@
         "roundSucceeded": false,
         "stagnant": 0,
         "progressKeys": [],
-        "reason": null,
-        "recoveryHints": {
-          "errors": true,
-          "stagnant": false
-        }
+        "reason": null
       },
       "event": {
         "type": "result",
@@ -2968,11 +2896,7 @@
         "progressKeys": [
           "same-evidence"
         ],
-        "reason": null,
-        "recoveryHints": {
-          "errors": false,
-          "stagnant": true
-        }
+        "reason": null
       },
       "event": {
         "type": "result",
@@ -3192,10 +3116,6 @@
           ],
           "unchanged": 2,
           "unresolvedErrors": 2
-        },
-        "recoveryHints": {
-          "errors": true,
-          "stagnant": false
         }
       },
       "now": 1000,
@@ -3273,10 +3193,6 @@
           ],
           "unchanged": 4,
           "unresolvedErrors": 0
-        },
-        "recoveryHints": {
-          "errors": false,
-          "stagnant": true
         }
       },
       "now": 1000,
@@ -4283,9 +4199,9 @@
     },
     "ok": true,
     "expected": {
-      "kind": "answer",
-      "outcome": "completed",
-      "reason": "ANSWER_DELIVERED"
+      "kind": "research",
+      "outcome": "blocked",
+      "reason": "RELEVANT_READ_SOURCE_MISSING"
     }
   },
   {
@@ -4317,8 +4233,8 @@
     },
     "ok": true,
     "expected": {
-      "kind": "answer",
-      "outcome": "completed"
+      "kind": "research",
+      "outcome": "blocked"
     }
   },
   {
@@ -4387,7 +4303,7 @@
     },
     "ok": true,
     "expected": {
-      "original": "继续"
+      "original": "查演唱会当天天气\n继续"
     }
   },
   {
@@ -4470,7 +4386,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
@@ -4512,7 +4428,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
@@ -4553,12 +4469,53 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
     },
     "ok": true,
     "expected": {
       "decision": "partial",
       "reason": "GOAL_CORRECTION_LIMIT"
+    }
+  },
+  {
+    "name": "a read without a typed requirement cannot verify a write",
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-untyped",
+        "original": "Create report.txt",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "Created report.txt",
+        "availableTools": [
+          "file_read",
+          "file_write"
+        ]
+      },
+      "observations": [
+        {
+          "id": "read",
+          "type": "tool",
+          "name": "file_read",
+          "ok": true,
+          "executed": true,
+          "output": "Read instructions."
+        }
+      ],
+      "response": "{\"decision\":\"complete\",\"requirements\":[{\"text\":\"Create report.txt\",\"status\":\"met\",\"evidenceIds\":[\"read\"]}]}"
+    },
+    "ok": true,
+    "expected": {
+      "decision": "partial",
+      "reason": "GOAL_CHECK_INVALID"
     }
   },
   {
@@ -4594,7 +4551,7 @@
           "output": "Concert on 31 October, place unspecified."
         }
       ],
-      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
+      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"kind\": \"external_fact\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
     },
     "ok": true,
     "expected": {
@@ -5991,185 +5948,6 @@
     "ok": false,
     "expected": {
       "code": "INVALID_TOOL_ARGUMENTS"
-    }
-  },
-  {
-    "name": "production-loop: first error streak emits soft recovery hint",
-    "input": {
-      "version": 1,
-      "op": "advance",
-      "state": {
-        "version": 1,
-        "runId": "shared-run",
-        "turnId": "shared-turn",
-        "status": "running",
-        "startedAt": 1000,
-        "lastNow": 1000,
-        "deadline": 1201000,
-        "limits": {
-          "rounds": 10,
-          "callsPerRound": 32,
-          "errors": 3,
-          "stagnant": 5
-        },
-        "allowedTools": [
-          "read",
-          "write",
-          "web_search"
-        ],
-        "requiredTools": [],
-        "toolDependencies": {},
-        "successfulTools": [],
-        "pendingTools": {
-          "third": "read"
-        },
-        "rounds": 3,
-        "awaitingModel": false,
-        "hostToolSchemas": false,
-        "failures": [
-          [
-            "[\"read\",{}]",
-            {
-              "count": 2,
-              "errorClass": "NOT_FOUND",
-              "name": "read"
-            }
-          ]
-        ],
-        "pendingFingerprints": {
-          "third": "[\"read\",{}]"
-        },
-        "rejectionResults": {
-          "third": {
-            "ok": false,
-            "error": "REPEATED_FAILURE",
-            "output": "Tool \"read\" already failed 2 times with identical arguments (NOT_FOUND). It was not run again. Change the arguments or the approach, or tell the user what is blocking you."
-          }
-        },
-        "callIds": [
-          "failure0",
-          "failure1",
-          "third"
-        ],
-        "pending": [
-          "third"
-        ],
-        "permitted": [],
-        "phoneTasks": [],
-        "rejections": {
-          "third": "REPEATED_FAILURE"
-        },
-        "errors": 2,
-        "roundSucceeded": false,
-        "stagnant": 0,
-        "progressKeys": [],
-        "reason": null,
-        "recoveryHints": {
-          "errors": false,
-          "stagnant": false
-        }
-      },
-      "event": {
-        "type": "result",
-        "runId": "shared-run",
-        "turnId": "shared-turn",
-        "callId": "third",
-        "ok": false,
-        "code": "REPEATED_FAILURE"
-      },
-      "now": 1000
-    },
-    "ok": true,
-    "expected": {
-      "status": "running",
-      "errors": 0,
-      "recoveryHints": {
-        "errors": true,
-        "stagnant": false
-      }
-    }
-  },
-  {
-    "name": "device identical pixels first emit soft recovery hint",
-    "input": {
-      "version": 1,
-      "op": "advance",
-      "state": {
-        "version": 1,
-        "runId": "device-fixture",
-        "turnId": "turn-fixture",
-        "status": "running",
-        "startedAt": 1000,
-        "lastNow": 1000,
-        "deadline": 1201000,
-        "limits": {
-          "rounds": 30,
-          "callsPerRound": 1,
-          "errors": 3,
-          "stagnant": 5
-        },
-        "allowedTools": [
-          "android_device"
-        ],
-        "requiredTools": [],
-        "toolDependencies": {},
-        "successfulTools": [
-          "android_device"
-        ],
-        "pendingTools": {},
-        "rounds": 5,
-        "awaitingModel": false,
-        "hostToolSchemas": true,
-        "failures": [],
-        "pendingFingerprints": {},
-        "rejectionResults": {},
-        "callIds": [
-          "d0",
-          "d1",
-          "d2",
-          "d3",
-          "d4"
-        ],
-        "pending": [],
-        "permitted": [
-          "d4"
-        ],
-        "phoneTasks": [],
-        "rejections": {},
-        "errors": 0,
-        "roundSucceeded": true,
-        "stagnant": 0,
-        "progressKeys": [],
-        "reason": null,
-        "deviceProgress": {
-          "seen": [
-            "same-pixels"
-          ],
-          "unchanged": 4,
-          "unresolvedErrors": 0
-        },
-        "recoveryHints": {
-          "errors": false,
-          "stagnant": false
-        }
-      },
-      "now": 1000,
-      "event": {
-        "runId": "device-fixture",
-        "turnId": "turn-fixture",
-        "type": "device-observation",
-        "action": "observe",
-        "ok": true,
-        "progressKey": "same-pixels"
-      }
-    },
-    "ok": true,
-    "expected": {
-      "status": "running",
-      "recoveryHints": {
-        "errors": false,
-        "stagnant": true
-      }
     }
   }
 ]

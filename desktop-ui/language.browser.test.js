@@ -74,8 +74,10 @@ test('interface language switches, persists, and never rewrites user content or 
       panel.receiveExecutionScene(scene);
     });
     await page.locator('#execution-panel:not([hidden])').waitFor();
-    // Layout A: the strip opens the full-screen war room; region details hold the delivery records.
-    if(await page.locator('#execution-war-room').evaluate(el=>el.hidden)) await page.locator('#execution-panel [data-execution-action=toggle]').click();
+    // Changing language and receiving a run must leave a single entry in the composer.
+    assert.equal(await page.locator('#execution-panel [data-execution-action=toggle]').count(), 0);
+    assert.equal(await page.locator('#execution-war-room').isHidden(), true);
+    await page.locator('.atomic-button[data-execution-action=toggle]').click();
     await page.locator('#execution-war-room .war-regions [data-war-region=create]').click();
     await page.locator('#execution-war-room .execution-pipeline [data-operation="model:1"]').click();
     await page.locator('#execution-war-room .execution-detail-output').waitFor();
@@ -118,7 +120,9 @@ test('interface language switches, persists, and never rewrites user content or 
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     // Creation forms use the same edit lifecycle as settings, including
     // failed persistence and cancellation. Only the isolated fixture is written.
+    await page.locator('.reading-bar [data-rail-toggle]').click();
     await switchTo('en');
+    await page.locator('.reading-sidebar [data-rail-toggle]').click();
     await page.setViewportSize({width:1200,height:850});
     await fetch(base+'/api/settings',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({activeView:'projects'})});
     await page.reload();

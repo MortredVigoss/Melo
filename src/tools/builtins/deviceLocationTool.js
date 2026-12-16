@@ -50,7 +50,7 @@ export const deviceLocationTool = {
   category: 'utility',
   description:
     "Get this computer's current approximate location (city, region, country, rounded coordinates, time zone) from macOS Location Services. " +
-    "Use it when the user asks about something near them, local weather or local time without naming a place. " +
+    "Use it only if the request depends on the user's current location and no target place is supplied. " +
     'The user turns it on per Agent in the Agent\'s settings (这台电脑上); if it is off, say so and ask for the city instead.',
   capability: 'network',
   needsWorkspace: false,

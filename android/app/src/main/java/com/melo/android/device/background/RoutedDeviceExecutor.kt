@@ -34,7 +34,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
         val show = (background || action == "open_app" && arguments["background"] == JsonPrimitive(true)) &&
             arguments["background"] != JsonPrimitive(false) && action !in DeviceTools.offScreen
         val description = describe(arguments)
-        val result = perform(arguments)
+        val result = withDeviceStepAuthority({ !closed && allowed() }) { perform(arguments) }
         if (show && action !in setOf("observe", "wait"))
             (foreground as? MeloAccessibilityService)?.noteBackgroundStep(BackgroundStepText.receipt(description, result.data))
         return result
@@ -109,7 +109,7 @@ internal class RoutedDeviceExecutor(private val context: Context, private val fo
                 sent.putBoolean("submit", action == "submit_input" || arguments["submit"] == JsonPrimitive(true))
             }
             sent.putBoolean("image", arguments["include_screenshot"] == JsonPrimitive(true))
-            if (!allowed()) return DeviceToolResult.error("确认期间任务或手机授权已改变，后台步骤未执行。", "device_scope_changed")
+            if (!deviceStepAllowed()) return DeviceToolResult.error("确认期间任务或手机授权已改变，后台步骤未执行。", "device_scope_changed")
             return decode(link!!.request(sent), action)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { return DeviceToolResult.error("后台步骤没有取得完整回执（${error.javaClass.simpleName}），不会在主屏重试。", "background_transport_failed") }

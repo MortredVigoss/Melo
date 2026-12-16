@@ -14,6 +14,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "작업이 완료되지 않았습니다. 근거가 없는 결론은 최종 결과에서 제외했습니다.",
     "es": "La tarea está incompleta. Se han omitido las conclusiones sin respaldo."
   },
+  "deliveryCheckTooLong": {
+    "zh": "内容过长，无法完整核对。请将任务拆成几部分，逐段核实。",
+    "en": "The content is too long to check in full. Please split the task into smaller parts for verification.",
+    "ja": "内容が長すぎて全体を確認できません。タスクを分けて、部分ごとに確認してください。",
+    "ko": "내용이 너무 길어 전체를 확인할 수 없습니다. 작업을 나누어 각 부분을 확인해 주세요.",
+    "es": "El contenido es demasiado largo para verificarlo por completo. Divide la tarea en partes más pequeñas para revisarlas por separado."
+  },
   "deliveryCheckFailed": {
     "zh": "这次未能完成结果核对，暂时无法给出可靠结论。已有执行记录已保留，可以继续核实。",
     "en": "The result could not be checked, so I cannot give a reliable conclusion yet. Execution records are preserved for further verification.",
@@ -100,6 +107,13 @@ export const RUNTIME_MESSAGES = {
     "ja": "回答を生成できませんでした。もう一度お試しください。",
     "ko": "답변을 생성하지 못했습니다. 다시 시도해 주세요.",
     "es": "No se pudo generar una respuesta. Inténtalo de nuevo."
+  },
+  "imagePermissionRevoked": {
+    "zh": "已按你的最新要求停止后续图片请求。",
+    "en": "Further image requests have stopped as requested.",
+    "ja": "ご要望に従い、以降の画像リクエストを停止しました。",
+    "ko": "요청에 따라 추가 이미지 요청을 중지했습니다.",
+    "es": "Se han detenido las solicitudes de imágenes restantes como pediste."
   },
   "mediaDenied": {
     "zh": "此 Agent 未开启生成媒体能力。请在 Agent 设置中开启后重试。",

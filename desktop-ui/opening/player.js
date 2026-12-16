@@ -6,31 +6,50 @@
   const sound = document.getElementById('sound');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const copy = {
-    zh: ['打开工作空间', '欢迎使用 Melo Harness', '跳过', '开场声音'],
-    en: ['Opening workspace', 'Welcome to Melo Harness', 'Skip', 'Opening audio'],
-    ja: ['ワークスペースを開く', 'Melo Harness へようこそ', 'スキップ', '起動音'],
-    ko: ['작업 공간 열기', '로컬 AI 작업 공간', '건너뛰기', '시작 효과음'],
-    es: ['Abriendo el espacio', 'Te damos la bienvenida a Melo Harness', 'Omitir', 'Sonido de inicio'],
+    zh: ['正在打开工作空间', '跳过', '开场声音'],
+    en: ['Opening workspace', 'Skip', 'Opening audio'],
+    ja: ['ワークスペースを開く', 'スキップ', '起動音'],
+    ko: ['작업 공간 열기', '건너뛰기', '시작 효과음'],
+    es: ['Abriendo el espacio', 'Omitir', 'Sonido de inicio'],
   };
   function setLanguage(value) {
     const base = (value || navigator.language).split(/[-_]/)[0];
-    const [opening, caption, skipText, soundText] = copy[base] || copy.en;
+    const [opening, skipText, soundText] = copy[base] || copy.en;
     document.documentElement.lang = copy[base] ? base : 'en';
     document.getElementById('opening-title').textContent = opening;
-    document.getElementById('signature-caption').textContent = caption;
     skip.textContent = skipText;
     sound.setAttribute('aria-label', soundText);
     sound.title = soundText;
   }
   setLanguage(new URLSearchParams(location.search).get('lang') || location.hash.slice(1));
+  const status = document.getElementById('workspace-status');
+  let welcomeEnded = false;
+  let workspaceState;
+  function showWorkspaceState() {
+    if (done || !welcomeEnded || !workspaceState) return;
+    const { ready, label } = workspaceState;
+    if (ready) { finish(true); return; }
+    status.textContent = label;
+    status.hidden = !label;
+  }
+  function setWorkspaceState(state) {
+    if (!state || typeof state.ready !== 'boolean') return;
+    workspaceState = { ready: state.ready, label: typeof state.label === 'string' ? state.label : '' };
+    showWorkspaceState();
+  }
+  window.meloOpeningSetWorkspaceState = setWorkspaceState;
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== location.origin) return;
     if (event.data?.type === 'melo-opening-language') setLanguage(event.data.language);
-    if (event.data?.type === 'melo-opening-continue') finish(true);
+    if (event.data?.type === 'melo-opening-workspace-state') setWorkspaceState(event.data);
+    if (event.data?.type === 'melo-opening-continue' && welcomeEnded) finish(true);
   });
   let done = false, startedAt = 0, endTimer;
-  const duration = 8.8;
-  const cues = [{ start: 0.45, end: 1.714 }, { start: 5.10, end: 6.874 }];
+  const cues = [
+    { start: 0.45, end: 1.714 }, // Opening workspace
+    { start: 3.80, end: 5.976 }, // Under the stars, I’m listening.
+    { start: 9.00, end: 10.774 }, // Welcome to Melo Harness
+  ];
   const played = new Set();
   let context, bufferLoad, piano, bedGain;
   let scheduledVoice = [];
@@ -126,7 +145,7 @@
       const includeMissed = native && mode === 'playback';
       let nextVoiceAt = now;
       for (const cue of cues) {
-        if (played.has(cue) || (!includeMissed && elapsed >= cue.end)) continue;
+        if (welcomeEnded || played.has(cue) || (!includeMissed && elapsed >= cue.end)) continue;
         const when = Math.max(nextVoiceAt, now + cue.start - elapsed);
         const length = cue.end - cue.start;
         const source = context.createBufferSource();
@@ -135,7 +154,7 @@
         scheduledVoice.push({ source, cue, when });
         source.start(when, cue.start, length);
         nextVoiceAt = when + length + 0.45;
-        if (includeMissed) finishVoiceAt = when + length;
+        finishVoiceAt = when + length;
         // Ease the piano below the narrator, then return to its listening level.
         bedGain.gain.setValueAtTime(0.55, Math.max(now, when - 0.10));
         bedGain.gain.linearRampToValueAtTime(0.30, when);
@@ -157,13 +176,19 @@
   }, { once: true });
   else if (window.webkit?.messageHandlers?.meloVoice) void enableSound('playback');
   function arrive() {
+    if (done || welcomeEnded) return;
     const loading = manualLoadDeadline - performance.now();
     if (loading > 0) { endTimer = setTimeout(arrive, loading + 10); return; }
     const tail = finishVoiceAt - (context?.currentTime || 0);
-    if (native && tail > 0) {
-      endTimer = setTimeout(() => finish(true), Math.min(tail * 1000 + 50, 4000));
-    } else if (native || parent === window) finish(true);
-    else parent.postMessage({ type: 'melo-opening-ready' }, parentOrigin);
+    if (tail > 0 && context.state === 'running') {
+      endTimer = setTimeout(arrive, tail * 1000 + 10);
+      return;
+    }
+    welcomeEnded = true;
+    if (native) native.postMessage('ready');
+    else if (parent !== window) parent.postMessage({ type: 'melo-opening-ready' }, parentOrigin);
+    else { finish(true); return; }
+    showWorkspaceState();
   }
   // CSS layers must be decoded before starting the shared reveal clock.
   const artwork = ['portrait.webp','hair-left.webp','hair-right.webp','rim.webp'].map(file => {
@@ -176,6 +201,6 @@
     startedAt = performance.now();
     sceneReady();
     document.body.classList.add('play');
-    endTimer = setTimeout(arrive, duration * 1000);
+    endTimer = setTimeout(arrive, cues[cues.length - 1].end * 1000);
   }).catch(() => finish());
 })();

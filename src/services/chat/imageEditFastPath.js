@@ -43,6 +43,7 @@ import { imageSettings } from '../../images/imageSettings.js';
 // the normal agent loop verbatim. No throwing, no warnings on the
 // happy path.
 
+import { affirmativeImageText, imageDiscussion } from '../../../shared/agent/imageLanguage.js';
 import { mkdir } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
@@ -219,6 +220,8 @@ export async function tryImageEditFastPath({
   signal,
   onDelta,
   sseEmitter,
+  onArtifact,
+  imageAllowed = () => true,
   editFn = editAndSaveImageViaCodex,
 } = {}) {
   // Gate 1: Codex OAuth only.
@@ -235,8 +238,9 @@ export async function tryImageEditFastPath({
 
   // Gate 4: latest user text must read as an edit ask.
   const userText = findLatestUserText(messages);
-  if (!userText) return null;
-  if (!detectImageEditIntent(userText)) return null;
+  if (!userText || imageDiscussion(userText)) return null;
+  const instruction = affirmativeImageText(userText);
+  if (!detectImageEditIntent(instruction)) return null;
 
   // Gate 5: latest user text must ALSO reference an image OBJECT.
   // Codex review round 5 (2026-04-30) flagged a misroute case: a
@@ -260,7 +264,7 @@ export async function tryImageEditFastPath({
   //   "把这个函数改成 async"  edit ✓ + image ✗ → fall through
   //   "换背景"  edit ✓ + image ✓ → fire
   //   "修改函数"  edit ✓ + image ✗ → fall through
-  if (!IMAGE_FOLLOW_UP_PATTERN.test(userText)) return null;
+  if (!IMAGE_FOLLOW_UP_PATTERN.test(instruction)) return null;
 
   // ── All gates passed. Resolve bytes and run the edit ────────────────
   // resolveImageBytes intentionally only accepts data: URIs — see the
@@ -287,6 +291,10 @@ export async function tryImageEditFastPath({
   };
   if (signal?.aborted) return null;
   observe('running');
+  if (!imageAllowed(true)) {
+    observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+    return null;
+  }
   let result;
   try {
     result = await editFn({
@@ -314,6 +322,7 @@ export async function tryImageEditFastPath({
     observe('failed', { errorCode: 'IMAGE_SAVE_FAILED' });
     return null;
   }
+  onArtifact?.(`artifact-${operationId}`);
   observe('completed', {
     outputMessageId: 'output.imageQuality', outputMessageParams: {quality:result.requestedQuality || imageSettings(config).quality, reportedQuality:result.reportedQuality || {messageId:'value.unreported'}},
     artifacts: [{ id: `artifact-${operationId}`, kind: 'image', title: '编辑后的图片', path: result.path, url,

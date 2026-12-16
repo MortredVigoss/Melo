@@ -122,3 +122,30 @@ test('schema exposes prompt + aspectRatio for the generate action', () => {
   assert.ok(props.aspectRatio.enum.includes('1:1'));
   assert.ok(props.aspectRatio.enum.includes('16:9'));
 });
+
+test('the resolved remote image engine refuses a network ban before allocating output',async()=>{
+  for(const engine of ['minimax','codex','openai-api','auto']){
+    const result=await imageTool.run({action:'generate',prompt:'fixture',engine},{
+      config:{imageSettings:{engine:'minimax'}},requestContext:{requestToolPolicy:{fetchForbidden:true}},
+    });
+    assert.equal(result.error,'REQUEST_TOOL_DENIED',engine);
+    assert.equal(result.meta.executionStarted,false);
+  }
+});
+
+test('every built-in network capability and hosted image obey the same request denial',async()=>{
+  const {getRequestNetworkPolicy:policy,requestAllowsTool}=await import('../../../shared/agent/retrieval/requestPolicy.js');
+  const {legacyCapabilityRequirement}=await import('../../domain/agent/capabilities.js');
+  const {nativeFeaturesForScope}=await import('../../domain/agent/capabilityScope.js');
+  const blocked=policy('不要联网');
+  for(const id of ['web_search','fetch_url','web_screenshot','media_api','translate','browser_open']){
+    assert.equal(legacyCapabilityRequirement(id),'network');
+    assert.equal(requestAllowsTool(id,blocked),false,id);
+  }
+  const scope={legacy:true};
+  assert.equal(nativeFeaturesForScope(scope,blocked).nativeImageGenerationEnabled,false);
+  assert.equal(nativeFeaturesForScope(scope,policy('不要搜索')).nativeImageGenerationEnabled,true);
+  assert.equal(requestAllowsTool('image',blocked,{action:'generate',engine:'minimax'}),false);
+  assert.equal(requestAllowsTool('image',blocked,{action:'generate',engine:'sdcpp'}),true);
+  assert.equal(requestAllowsTool('image',blocked,{action:'process'}),true);
+});

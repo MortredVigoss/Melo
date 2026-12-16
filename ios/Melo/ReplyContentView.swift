@@ -1,13 +1,31 @@
 import SwiftUI
 
+/// Only explicit diff/patch fences in assistant messages belong in the disclosure.
+/// User input, ordinary code samples, clipboard text and saved content stay intact.
+struct ChatReplyParts {
+    var body: [ReplyBlock] = []
+    var patches: [ReplyPatch] = []
+
+    init(_ content: String, assistant: Bool = true) {
+        for (index, block) in ReplyDocument.parse(content).enumerated() {
+            let language = block.language.trimmingCharacters(in: .whitespaces).lowercased()
+            if assistant && block.kind == .code && ["diff", "patch"].contains(language) {
+                patches.append(ReplyPatch(id: index, text: block.text))
+            } else {
+                body.append(block)
+            }
+        }
+    }
+}
+
 struct ReplyContentView: View {
-    let content: String
+    let blocks: [ReplyBlock]
     private func inline(_ value: String) -> Text {
         Text((try? AttributedString(markdown: value, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(value))
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(ReplyDocument.parse(content).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block.kind {
                 case .code:
                     VStack(alignment: .leading, spacing: 8) {

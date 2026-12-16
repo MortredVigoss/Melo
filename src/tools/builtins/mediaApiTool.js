@@ -221,7 +221,7 @@ export const mediaApiTool = {
       },
       query: {
         type: 'string',
-        description: 'Search query, e.g. "周杰伦 七里香" or "Jay Chou". For "lookup", provide the MBID.',
+        description: 'For search, use the requested track, artist or album name. For lookup, use the MusicBrainz ID (MBID) of the selected entity.',
       },
       artist: {
         type: 'string',
@@ -252,11 +252,11 @@ export const mediaApiTool = {
     required: ['operation'],
   },
   examples: [
-    { operation: 'search_track', query: '七里香 周杰伦' },
-    { operation: 'search_artist', query: 'Taylor Swift' },
-    { operation: 'top_tracks', artist: 'Radiohead' },
-    { operation: 'similar_tracks', artist: 'The Beatles', track: 'Hey Jude' },
-    { operation: 'lookup', query: '5b11f4ce-a62d-471e-81fc-a69a8278c7da', entity: 'artist' },
+    { operation: 'search_track', query: '<track title> <artist>' },
+    { operation: 'search_artist', query: '<artist>' },
+    { operation: 'top_tracks', artist: '<artist>' },
+    { operation: 'similar_tracks', artist: '<artist>', track: '<track title>' },
+    { operation: 'lookup', query: '<artist MBID>', entity: 'artist' },
   ],
 
   async run({ operation, query, artist, track, entity = 'recording', backend = 'auto', limit = 5 }, { signal, config } = {}) {

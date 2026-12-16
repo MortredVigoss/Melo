@@ -76,13 +76,13 @@ export function renderModelPicker({ config, models, agent, selection, open, savi
   const connectionName = (selection?.profileId ? profiles.find(p => p.id === selection.profileId)?.name : activeProfile?.name) || (config.authMode === 'codex' ? 'Codex OAuth' : t('当前连接'));
   const choices = [{id:activeID,name:activeProfile?.name || t("当前连接"),models}, ...profiles.filter(p=>p.id!==activeID).map(p=>({id:p.id,name:p.name,models:connectionModelOptions(config,p)}))];
   return ui`<div class="model-picker-anchor">
-    <button type="button" class="model-picker-trigger" data-action="toggle-model-picker" aria-label="选择对话模型" aria-expanded="${open}" aria-controls="model-picker-panel" ${saving ? 'disabled' : ''} title="本对话：${escape(current || '')}">
-      <span class="model-picker-dot" aria-hidden="true"></span><span>${escape(connectionName)} · ${escape(modelLabel(current))}</span><small>${selection?t("本对话"):t("默认")}</small><span aria-hidden="true">⌄</span>
+    <button type="button" class="model-picker-trigger" data-action="toggle-model-picker" aria-label="选择对话模型" aria-expanded="${open}" aria-controls="model-picker-panel" ${saving ? 'disabled' : ''} title="${escape(connectionName)} · ${escape(current || '')}">
+      <span class="model-picker-dot" aria-hidden="true"></span><span>${profiles.length > 1 || selection?.profileId ? escape(connectionName) + ' · ' : ''}${escape(modelLabel(current))}</span><small>${selection?t("本对话"):t("默认")}</small><span aria-hidden="true">⌄</span>
     </button>
     ${open ? ui`<section id="model-picker-panel" class="model-picker-panel" popover="manual" aria-label="对话模型选择">
       <header><div><small>MODEL / CONNECTION</small><h3 class="subsection-title">选择本对话的模型</h3></div></header>
       <p class="model-picker-context">${agent?.model ? `${escape(agent.name)} 单独指定了 ${escape(modelLabel(agent.model))}。` : t("未单独选择时沿用默认模型。")} 更改只影响本对话之后的请求。</p>
-      <p class="model-picker-context">这里选择文字对话模型；图片理解与生成可在系统中另行配置。网页搜索、文件及电脑工具由 Melo 按 Agent 权限执行，网页搜索无需额外配置。</p>
+      <details class="model-help"><summary>模型说明</summary><p class="model-picker-context">这里选择文字对话模型；图片理解与生成可在系统中另行配置。网页搜索、文件及电脑工具由 Melo 按 Agent 权限执行，网页搜索无需额外配置。</p></details>
       <div class="model-picker-options" role="group" aria-label="可选模型">
         <button type="button" class="model-picker-option ${!selection?'is-selected':''}" data-action="pick-default-model" data-model="" aria-pressed="${!selection}" ${saving?'disabled':''}>沿用Agent / 系统默认</button>
         ${choices.map(profile=>ui`<small>${escape(profile.name)}</small>${profile.models.map(model=>ui`<button type="button" class="model-picker-option ${selection?.mode!=='smart'&&selection?.model===model&&selection?.profileId===profile.id?'is-selected':''}" data-action="pick-default-model" data-model="${escape(model)}" data-profile-id="${escape(profile.id)}" aria-pressed="${selection?.mode!=='smart'&&selection?.model===model&&selection?.profileId===profile.id}" ${saving?'disabled':''}><span><strong>${escape(modelLabel(model))}</strong><small>${escape(model)}</small></span></button>`).join('')}`).join('')}

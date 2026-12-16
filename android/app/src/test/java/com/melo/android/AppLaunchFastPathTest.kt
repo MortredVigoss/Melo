@@ -36,19 +36,30 @@ class AppLaunchFastPathTest {
                 put("action", "finish"); put("outcome", "achieved"); put("summary", "已打开目标 App。"); put("screen_id", "fresh"); put("expected_package", "fixture.app265")
             }))); server.start()
             val connection = Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = protocol)
-            val client = DeviceAgentClient(true); val executed = mutableListOf<String>(); val traces = mutableListOf<DeviceStep>()
-            val outcome = DeviceTaskLoop(protocol,
-                next = { client.next(connection, "fixture-only-key", it) },
-                execute = { args ->
-                    executed += args.text("action")
-                    if (args.text("action") == "open_app") assertEquals("fixture.app265", catalog.exactName(args.text("app_name")).single().packageName)
-                    else assertEquals("observe", args.text("action"))
-                    DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "fresh"); put("package_name", "fixture.app265"); put("stable", true) })
-                }, onStep = { traces += it },
-            ).run("打开 Fixture 265")
-            assertEquals("achieved", outcome.status); assertEquals("visible_facts", outcome.verification)
+            val client = DeviceAgentClient(true)
+            val executed = mutableListOf<String>()
+            val executor = object : DeviceExecutor {
+                override suspend fun begin(displayId: Int, screenshots: Boolean) {}
+                override fun end() {}
+                override fun cacheEnvironment(displayId: Int, packages: Set<String>): CacheEnvironment? = null
+                override suspend fun execute(arguments: JsonObject): DeviceToolResult {
+                    executed += arguments.text("action")
+                    if (arguments.text("action") == "open_app") assertEquals("fixture.app265", catalog.exactName(arguments.text("app_name")).single().packageName)
+                    else assertEquals("observe", arguments.text("action"))
+                    return DeviceToolResult(buildJsonObject { put("ok", true); put("screen_id", "fresh"); put("package_name", "fixture.app265"); put("stable", true) })
+                }
+            }
+            val session = DeviceActionSession(executor, "scope", DeviceRun(goal = "打开 Fixture 265", connectionName = "fixture"), persist = {}, publish = {})
+            val history = DeviceAgentClient.initial(protocol, "打开 Fixture 265")
+            val turn1 = client.next(connection, "fixture-only-key", history)
+            history += turn1.wire
+            val r1 = session.execute(turn1.calls.single().arguments)
+            DeviceAgentClient.appendResult(history, protocol, turn1.calls.single(), r1)
+            val turn2 = client.next(connection, "fixture-only-key", history)
+            val r2 = session.execute(turn2.calls.single().arguments)
+            assertTrue(r2.ok)
+            assertEquals("visible_facts", r2.data.text("verification"))
             assertEquals(listOf("open_app", "observe"), executed)
-            assertEquals(listOf("open_app", "finish"), traces.map { it.action })
             assertEquals(2, server.requestCount)
             repeat(2) {
                 val request = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()

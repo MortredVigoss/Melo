@@ -102,3 +102,15 @@ test('a member token cap or timeout at or below the wrap-up reserve is raised to
   assert.equal(memberWorkMs(MEMBER_LIMIT_FLOORS.timeoutMs), 60000);
   assert.equal(workRemainingMs(timed(60000), 0), 0, 'the old lowest accepted timeout left no working time');
 });
+
+test('only explicit global and project iteration limits participate in their intersection', () => {
+  const effectiveRounds = (global, project) => effectiveAgentProfile({
+    agentProfiles: { main: { collaboration: global } },
+    projectAgentOverrides: { p: { main: { collaboration: project } } },
+  }, 'main', 'p').collaboration.maxTaskIterations;
+  assert.equal(effectiveRounds({}, {}), undefined);
+  assert.equal(effectiveRounds({ maxTaskIterations: 64 }, {}), 64);
+  assert.equal(effectiveRounds({}, { maxTaskIterations: 61 }), 61);
+  assert.equal(effectiveRounds({ maxTaskIterations: 64 }, { maxTaskIterations: 2 }), 2);
+  assert.equal(effectiveRounds({ maxTaskIterations: 1000 }, {}), 64);
+});

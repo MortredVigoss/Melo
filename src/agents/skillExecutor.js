@@ -212,10 +212,9 @@ async function runSkillLoop({
   }
 
   const providerConfig = delegatedConfig(config);
-  const allowedTools = toolsForCapabilityScope(resolveSkillTools(skill, allowedToolIds, extraTools),currentRequestContext().capabilityScope).filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
-  const functionSession = createFunctionCallingSession(providerConfig, allowedTools);
+  const initialTools = toolsForCapabilityScope(resolveSkillTools(skill, allowedToolIds, extraTools),currentRequestContext().capabilityScope).filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
+  const callIdScope = { callIds: new Set() };
   const contextBudget = resolveContextBudget(requestEnvironment());
-  const systemPrompt = buildSkillSystemPrompt(skill, allowedTools, { native: functionSession.native, protocol: functionSession.protocol });
 
   // Compose the first user turn. We include both the structured args (for
   // machine-readable invocation) and any task text the caller supplied.
@@ -240,7 +239,7 @@ async function runSkillLoop({
 
   let finalOutput = '';
   let totalToolCalls = 0;
-  const coreTurn = createCoreTurn({ goal: firstUserContent, tools: allowedTools, allowedTools: allowedTools.map(t => t.id), limits: { rounds: maxIterations } });
+  const coreTurn = createCoreTurn({ workspacePath, goal: firstUserContent, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: maxIterations } });
   let completed = false;
   let iterations = 0;
   const runBudget = currentRequestContext().budget;
@@ -260,6 +259,9 @@ async function runSkillLoop({
     iterations = coreTurn.routingProgress.rounds;
     const checkingGoal = coreTurn.checking;
     const toolFree = checkingGoal;
+    const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
+    const functionSession = createFunctionCallingSession(providerConfig, allowedTools, callIdScope);
+    const systemPrompt = buildSkillSystemPrompt(skill, allowedTools, { native: functionSession.native, protocol: functionSession.protocol });
     const review = checkingGoal ? coreTurn.reviewRequest() : null;
     let request;
     try { request = fitRequestContext({ sections: [{ id: 'instructions', text: review?.systemPrompt || systemPrompt, required: true }],

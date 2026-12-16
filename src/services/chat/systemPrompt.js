@@ -33,6 +33,8 @@ import {
   normalizeAgentChannels,
 } from '../../domain/agent/agentChannels.js';
 
+export const TOOLS_PROHIBITED_PROMPT = 'The user explicitly prohibited tools for this turn. Answer from the available context and state any information gaps without executing tools.';
+
 // Capability names as the model sees them. The legacy `tools` array is no
 // longer consulted here: it defaulted to "everything" for new agents whose
 // capabilities were all off, so the prompt promised Local command / Local
@@ -47,11 +49,11 @@ const CAPABILITY_PROMPT_LABELS = Object.freeze({
 export function summarizeAgentCapabilities(capabilities) {
   if (!capabilities || typeof capabilities !== 'object') return '';
   const enabled = Object.keys(CAPABILITY_LABELS).filter(key => capabilities[key] === true).map(key => CAPABILITY_PROMPT_LABELS[key]);
-  return enabled.length ? `Enabled capabilities: ${enabled.join(', ')}.` : 'Enabled capabilities: none (answer from the conversation and general knowledge only).';
+  return enabled.length ? `Enabled capabilities: ${enabled.join(', ')}.` : 'Enabled capabilities: none beyond the tools supplied for this turn.';
 }
 
-export function summarizeAgentPrompt(profile) {
-  const capabilitySummary = summarizeAgentCapabilities(profile.capabilities);
+export function summarizeAgentPrompt(profile, { toolsProhibited = false } = {}) {
+  const capabilitySummary = toolsProhibited ? '' : summarizeAgentCapabilities(profile.capabilities);
   const channelSummary = Object.values(normalizeAgentChannels(profile.channels))
     .filter(channel => channel.enabled && isAgentChannelAvailable(channel.id))
     .map(channel =>
@@ -72,21 +74,9 @@ export function summarizeAgentPrompt(profile) {
 export function buildConversationFormattingRules() {
   return [
     'Conversation formatting rules:',
-    '- In normal chat, reply in natural plain text.',
-    '- Do not use decorative markdown emphasis such as *...*, **...**, _..._, or heading markers unless the user explicitly asks for markdown formatting.',
-    '- Avoid markdown list syntax, quote syntax, and section headings in casual replies unless structure is genuinely necessary.',
-    '- Prefer natural sentences and short paragraphs over markdown-styled formatting.',
-    '- Use formatting only when it materially improves clarity for code blocks, tables, explicit lists, or links.',
-    '- Avoid decorative symbols and unnecessary markdown flair in casual replies.',
-    // No-repeat rule — anchor point. The model has a tendency to present the
-    // same information twice (e.g. "先说 X → 再说 Y" in the first half, then
-    // "关于 X 再说一次 → Y 的清单" in the second half), producing replies that
-    // feel like two near-identical answers glued together. Once a point has
-    // been made, the model must move on — no re-listing, no "顺手再给你一个
-    // 简版清单", no "一句话总结" that re-enumerates items already covered.
-    '- Cover each point exactly once. If you have already answered something, do NOT restate it under a new heading, a "short checklist", or a "one-sentence summary" that re-lists items already given.',
-    '- Never split a single answer into two passes over the same topics (e.g. a first pass of detailed explanation followed by a second pass of "checklist/summary" covering the same items). Pick one shape and stop.',
-    '- A closing line is fine ("Would you like me to look up more?"), but it must not re-enumerate anything from earlier in the same reply.',
+    '- In normal chat, prefer concise natural prose. Use structure when it improves clarity, especially for code, tables, lists and links.',
+    '- Cover each point exactly once by default. Avoid an unsolicited second pass over the same topics as a checklist, summary or closing line.',
+    '- Explicit requests override these style defaults. Preserve requested repetition, bilingual versions, examples, summaries and exact formatting.',
   ].join('\n');
 }
 
@@ -94,23 +84,15 @@ export function buildOutputHardConstraints({ isRemoteChannel = false } = {}) {
   return [
     'Final output hard constraints:',
     '- Safety, file-access approval and tool permission boundaries always apply; style requests never override them.',
-    '- Follow the user\'s explicit language, translation, format and length requests for this turn. Persona and normal-chat style are defaults, not conflicting commands.',
-    '- For exact excerpts or fixed-count output, return only the requested unit: "first sentence" means one complete source sentence, not the first paragraph. Preserve the source wording and do not add surrounding sentences.',
-    '- Without an explicit format request, prefer concise natural prose; use code, tables or lists when they improve clarity.',
+    '- Follow the latest user request and corrections, including explicit language, translation, format and length. Retain compatible earlier requirements. Persona, skill suggestions, prior plans and execution history must not override them.',
+    '- Use the current tool definitions and permissions to judge availability. Past tool outcomes and assistant claims are historical context. Recheck uncertain effects before repeating an action. Never claim that an approval was queued without a host confirmation.',
+    '- For exact excerpts preserve source wording. The "first sentence" means one complete source sentence. Respect fixed counts and include extra material only when requested.',
     '- Never present a tool attempt as a successful read. Titles, tags, previews and failed requests do not establish the contents of a page, image or video.',
     isRemoteChannel
       ? '- This reply will be delivered through a plain-text messaging channel. Decorative markdown will appear as broken literal characters.'
       : '',
-    // Remote-channel length + no-repeat cap. Telegram/Discord replies regularly
-    // ballooned to 1500–2000 Chinese chars where the second half was a lightly
-    // reworded restatement of the first half (e.g. "先说时间/装备 … 再说什么时候/简版清单").
-    // Hard-cap length and explicitly forbid the second-pass restatement shape
-    // so the model is forced to stop after the primary answer.
     isRemoteChannel
-      ? '- Keep remote-channel replies tight: aim for a few short paragraphs in the reply language for normal questions. If the answer genuinely needs more, still write it once — never as a primary explanation followed by a summary that re-covers the same items.'
-      : '',
-    isRemoteChannel
-      ? '- If you catch yourself writing "to repeat", "a shorter version", "one more checklist", "in summary" where those would repeat items already above, delete that section and end the reply instead.'
+      ? '- Keep remote-channel replies tight by default. Aim for a few short paragraphs in the reply language and omit unsolicited recaps such as "to repeat". Honor explicit requests for detail or a summary.'
       : '',
   ]
     .filter(Boolean)
@@ -191,6 +173,7 @@ export function buildReActPromptSections({
   connectorPrompts = '',
   skillsPrompts = '',
   dynamicContext = '',
+  executionHistory = '',
   memoryContext = '',
   channelPrompt = '',
   toolRoutingPrompt = '',
@@ -198,6 +181,7 @@ export function buildReActPromptSections({
   topicExcerpts = '',
   dateContext = '',
   toolsPrompt = '',
+  toolsProhibited = false,
   sessionMemoryBlock = '',
   languageConstraint = '',
   vizInstructions = '',
@@ -233,14 +217,14 @@ export function buildReActPromptSections({
     instruction('base', config.systemPrompt || DEFAULT_CONFIG.systemPrompt),
     instruction('format', buildConversationFormattingRules()),
     instruction('operating', buildReActOperatingInstructions({ kind })),
-    instruction('agent', summarizeAgentPrompt(profile)),
+    instruction('agent', summarizeAgentPrompt(profile, { toolsProhibited })),
     instruction('mode', modePrompt),
     // Coding projects (coding plan 2026-11-28): how to work on code, and the guidance the repository
     // carries (AGENTS.md / CLAUDE.md, at most 32 KB). Both are stable per project.
     instruction('coding', codingPractice),
     instruction('repository-guidance', repositoryGuidance),
-    instruction('tool-routing', toolRoutingPrompt),
-    instruction('connectors', connectorPrompts),
+    instruction('tool-routing', toolsProhibited ? '' : toolRoutingPrompt),
+    instruction('connectors', toolsProhibited ? '' : connectorPrompts),
     instruction('output', buildOutputHardConstraints({ isRemoteChannel })),
     instruction('channel', channelPrompt),
     instruction('visualization', vizInstructions),
@@ -278,6 +262,7 @@ export function buildReActPromptSections({
     reference('topic-excerpts', topicExcerpts, 85, 4000),
     reference('memory', memoryContext, 80, 5000),
     reference('dynamic', dynamicContext, 70, 6000),
+    reference('execution-history', executionHistory, 95, 4000),
   ].filter(section => section.text);
 }
 

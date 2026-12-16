@@ -214,7 +214,7 @@ class PetVoiceImageFlowTest {
             val round = java.util.concurrent.atomic.AtomicInteger(); val workflow = java.util.concurrent.atomic.AtomicReference<JsonObject?>(null)
             server.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                if (body.toString().contains("You are Melo's task completion checker")) return reply("""{"decision":"complete","turnKind":"task","reasonType":"fulfilled","reason":"Settings visibly opened","requirements":[{"text":"Open Android Settings","kind":"action","status":"met","evidenceIds":["opened"]}]}""")
+                if (body.toString().contains("You are Melo's task completion checker")) return reply("""{"decision":"complete","turnKind":"task","reasonType":"fulfilled","reason":"Settings visibly opened","requirements":[{"text":"Open Android Settings","kind":"external_effect","status":"met","evidenceIds":["opened"]}]}""")
                 assertTrue(body.getValue("tools").jsonArray.any { it.jsonObject["function"]?.jsonObject?.text("name") == "phone_tap" })
                 return when (round.incrementAndGet()) {
                     1 -> if (workflow.get() == null) call("opened", "phone_action", buildJsonObject { put("action", "open_app"); put("package_name", "com.android.settings") })

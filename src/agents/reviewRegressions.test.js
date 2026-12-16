@@ -36,10 +36,24 @@ test('API member reply is bounded by its remaining budget, not an arbitrary 4096
  assert.ok(seen.maxTokens>4096);assert.ok(seen.maxTokens<32000);
 });
 test('review loop can recover from a failed earlier build while retaining the failed round',async()=>{
- let builds=0;const result=await runAgentTeam({plan:{members:['builder','reviewer'],mode:'review-loop',maxRounds:2},task:'work',config:{},capabilities:recommendedCapabilities('main'),agentProfiles:{builder:member('builder'),reviewer:member('reviewer')},run:async({roleId})=>({ok:roleId!=='builder'||++builds>1,output:JSON.stringify({conclusion:'checked',review:builds>1?'approve':'revise'})})});
+ let builds=0;const result=await runAgentTeam({plan:{members:['builder','reviewer'],mode:'review-loop',maxRounds:2},task:'work',config:{},capabilities:recommendedCapabilities('main'),agentProfiles:{builder:member('builder'),reviewer:member('reviewer')},run:async({roleId})=>({ok:roleId!=='builder'||++builds>1,output:JSON.stringify({conclusion:'checked',unfinished:builds>1?[]:['build failed'],review:builds>1?'approve':'revise'})})});
  assert.equal(result.results[0].ok,false);assert.equal(result.results.length,4);assert.equal(result.ok,true);
 });
 test('project overrides cannot expand a global capability ceiling',()=>{
  const state={agentProfiles:{main:{capabilities:emptyCapabilities()}},projectAgentOverrides:{p:{main:{capabilities:recommendedCapabilities('main')}}}};
  assert.deepEqual(effectiveAgentProfile(state,'main','p').capabilities,emptyCapabilities());
+});
+
+test('an approval with no unfinished list cannot complete a review loop', async()=>{
+ const result=await runAgentTeam({
+   plan:{members:['builder','reviewer'],mode:'review-loop',maxRounds:1},
+   task:'work',config:{},capabilities:recommendedCapabilities('main'),
+   agentProfiles:{builder:member('builder'),reviewer:member('reviewer')},
+   run:async({roleId})=>({ok:true,output:JSON.stringify(roleId==='builder'
+     ? {conclusion:'built',unfinished:[]} : {conclusion:'checked',review:'approve'})}),
+ });
+ assert.equal(result.results.length,2);
+ assert.equal(result.results[1].handoff.review,null);
+ assert.equal(result.accepted,false);
+ assert.equal(result.ok,false);
 });

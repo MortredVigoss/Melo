@@ -11,7 +11,7 @@ import {
   restoreImageTask,
   handleImageInput,
   handleImageAction,
-  clearImageTask,
+  clearImageTask, imageTaskForSend, selectImageDraft, validateImageDraft, forgetImageDraft, maskFits, resetImageDrafts,
 } from './imageControls.js';
 
 test('image options keep engine, model and reference choices visible and in sync with submitted task', async () => {
@@ -81,4 +81,79 @@ test('image settings share registry defaults while keeping saved opaque model ID
   assert.ok(api.includes(`value="${PROVIDER_DEFAULTS.media.image}"`));
   assert.match(renderImageSettings({imageSettings:{engine:'openai-api',model:'custom-image-endpoint'}}), /value="custom-image-endpoint"/);
   assert.match(renderImageSettings({imageSettings:{engine:'codex-oauth',codexModel:'custom-language-endpoint'}}), /value="custom-language-endpoint"/);
+});
+
+test('closing image options preserves all draft settings until explicit reset', async () => {
+  const task = { action:'auto', count:3, detail:'high', ocr:true, inspect:true, mask:'fixture', maskSourceId:'one',
+    references:[{ attachmentId:'one', role:'subject', crop:{ x:10, y:5, width:80, height:90 } }] };
+  const context = { config:{}, attachments:[{ id:'one', kind:'image' }], render() {} };
+  restoreImageTask(task);
+  for (let i = 0; i < 2; i++) {
+    await handleImageAction('image-task-toggle',context);
+    renderImageTaskControls(context.attachments);
+  }
+  assert.deepEqual(consumeImageTask(), task);
+  restoreImageTask(task);
+  await handleImageAction('image-task-clear',context);
+  assert.equal(consumeImageTask(), null);
+});
+
+test('search, overview, prepared turns and late retries keep image options with their own chat', () => {
+  const a = {action:'auto', count:8, inspect:true, references:[]};
+  renderImageTaskControls([], 'a');
+  restoreImageTask(a);
+  renderImageTaskControls([], 'b');
+  assert.equal(imageTaskForSend(null, 'b'), null);
+  renderImageTaskControls([], null);
+  assert.equal(imageTaskForSend(null, null), null);
+  renderImageTaskControls([], 'a');
+  assert.equal(imageTaskForSend({content:'prepared'}, 'a'), null);
+  assert.deepEqual(imageTaskForSend({imageTask:{count:1}}, 'a'), {count:1});
+  assert.deepEqual(imageTaskForSend(null, 'a'), a);
+  selectImageDraft('b');
+  restoreImageTask(a, 'a', true);
+  assert.equal(consumeImageTask(), null);
+  selectImageDraft('a');
+  restoreImageTask({...a, count:4});
+  restoreImageTask(a, 'a', true);
+  assert.equal(consumeImageTask().count, 4);
+  selectImageDraft(null);
+});
+
+test('image draft limits survive redraw and combined percentage bounds are checked without the form', () => {
+  restoreImageTask({count:0, references:[]});
+  assert.match(renderImageTaskControls([]), /data-image-task="count"[^>]*value="0"/);
+  assert.equal(validateImageDraft(null), false);
+  for (const crop of [{x:50,y:0,width:100,height:100},{x:0,y:60,width:1,height:41},{x:0,y:0,width:0,height:10}]) {
+    restoreImageTask({references:[{attachmentId:'a',crop}]});
+    assert.equal(validateImageDraft(null),false);
+  }
+  restoreImageTask({count:20,references:[{attachmentId:'a',crop:{x:50,y:1,width:50,height:99}}]});
+  assert.equal(validateImageDraft(null), true);
+  clearImageTask();
+});
+
+test('retained mask budget protects drafts and releases deleted owners', () => {
+  resetImageDrafts();
+  selectImageDraft('a');
+  restoreImageTask({count:2, references:[], mask:'mask'});
+  selectImageDraft('b');
+  assert.equal(maskFits({length:32 * 1024 * 1024}),false);
+  forgetImageDraft('a');
+  assert.equal(maskFits({length:32 * 1024 * 1024}),true);
+  assert.equal(consumeImageTask('a'),null);
+  resetImageDrafts();
+});
+
+test('an untouched auto form can be inspected but does not enter requests or parked drafts',async()=>{
+  const {resetImageDrafts,peekImageTask}=await import('./imageControls.js');
+  resetImageDrafts();
+  const toggle=()=>handleImageAction('image-task-toggle',{config:{},attachments:[],render(){}});
+  await toggle();assert.equal(peekImageTask(),null);
+  assert.equal(consumeImageTask().action,'auto');
+  await toggle();assert.equal(imageTaskForSend(null,null),null);
+  await toggle();assert.equal(consumeImageTask(null,{configuredOnly:true}),null);
+  await toggle();handleImageInput({dataset:{imageTask:'count'},value:'4'},{});
+  assert.equal(peekImageTask().count,4);
+  assert.equal(imageTaskForSend(null,null).count,4);
 });

@@ -1,14 +1,15 @@
-import { toolEffect } from '../../shared/agent/toolEffects.js';
+import { interruptionCode, replacementTarget, toolEffect } from '../../shared/agent/toolEffects.js';
 import { toolCallFingerprint } from '../../shared/agent/repeatGuard.js';
 
 // One ledger per user turn, shared by the lead and every descendant. Reserve
 // synchronously before awaiting permission/execution so concurrent jobs cannot
 // both dispatch the same effect. Entries never authorize an operation.
 //
-// Scope (2026-11-05 review C1): a declared `write` never repeats once members
-// are active. An `unknown` effect (bash, MCP tools without a read-only hint,
+// A declared write is not repeated. A direct full-file restoration after
+// a different successful replacement is a change from the current value.
+// An `unknown` effect (bash, MCP tools without a read-only hint,
 // browser actions) repeats only for the actor that already ran it and only
-// after that run finished: paging through results or re-listing a directory
+// after that run finished without interruption: paging or listing a directory
 // stays possible, while a second member or the lead cannot replay it. A tool
 // may refine its own effect per call through `effectFor(args)`.
 export function createTurnEffects() { return { active: false, entries: new Map() }; }
@@ -20,14 +21,32 @@ export function reserveTurnEffect(ledger, tool, args, workspacePath, actor = nul
   if (!['write', 'unknown'].includes(effect)) return null;
   const key = JSON.stringify([workspacePath || '', toolCallFingerprint(tool.id, args)]);
   const prior = ledger.entries.get(key);
-  const blocked = Boolean(prior) && ledger.active && (effect === 'write' || prior.status === 'pending' || prior.actor !== actor);
+  const target = replacementTarget(tool.id, args);
+  const pathKey = target && JSON.stringify([workspacePath || '', target]);
+  const latest = pathKey && ledger.replacements?.get(pathKey);
+  const restore = !ledger.active && prior?.status === 'successful' && prior.actor === actor &&
+    latest?.status === 'successful' && latest.actor === actor && latest !== prior;
+  // A timeout ends the wait, not necessarily the underlying operation. Guard
+  // that gap even in direct chat (no task receipt and no member yet).
+  const blocked = prior && !restore && (effect === 'write' || prior.status === 'pending' || prior.interrupted ||
+    (ledger.active && prior.actor !== actor));
   if (blocked) return { result: { ok: false, error: 'TURN_EFFECT_ALREADY_ATTEMPTED',
     output: `This operation was already ${prior.status} in this turn. Read or verify its result; do not repeat the effect.`,
     meta: { executionStarted: false, priorStatus: prior.status } } };
   const entry = { status: 'pending', actor }; ledger.entries.set(key, entry);
+  if (pathKey) (ledger.replacements ??= new Map()).set(pathKey, entry);
   return { finish(result) {
     if (ledger.entries.get(key) !== entry) return;
-    if (result?.meta?.executionStarted === false) ledger.entries.delete(key);
-    else entry.status = result?.ok === true ? 'successful' : 'uncertain';
+    if (result?.meta?.executionStarted === false || result?.meta?.denied) {
+      if (pathKey && ledger.replacements.get(pathKey) === entry) {
+        if (latest) ledger.replacements.set(pathKey, latest);
+        else ledger.replacements.delete(pathKey);
+      }
+      if (prior) ledger.entries.set(key, prior);
+      else ledger.entries.delete(key);
+      return;
+    }
+    entry.status = result?.ok === true ? 'successful' : 'uncertain';
+    entry.interrupted = Boolean(interruptionCode(result));
   } };
 }

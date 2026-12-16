@@ -14,6 +14,7 @@ const fileUrl = path => JSON.stringify(new URL(path, import.meta.url).href);
 async function warRoomModule() {
   let code = (await readFile(new URL('./warRoom.js', import.meta.url), 'utf8'))
     .replace("'./i18n.js'", fileUrl('./i18n.js'))
+     .replace("'./taskMap.js'",fileUrl('./taskMap.js'))
     .replace("'./taskSpaceOrbit.js'", fileUrl('./taskSpaceOrbit.js'))
     .replace("'./executionText.js'", fileUrl('./executionText.js'))
     .replace("'/shared/executionScene.js'", fileUrl('../src/shared/executionScene.js'))

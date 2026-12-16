@@ -78,15 +78,15 @@ test('a connectivity reply is delivered without inventing a research requirement
 
 test('reply formatting and tool restrictions never fabricate external completion evidence', () => {
   for (const goal of [
+    '请搜索今天的新闻，只回复一句。',
+    '查一下悉尼早午餐，只回复餐厅名字。',
     '创建文件 result.txt，不要调用工具，只回复完成。',
+    'Please search current weather. The example phrase is "do not use tools".',
   ]) {
     const result = completionResult({ goal, reply: '完成。' });
     assert.equal(result.outcome, 'blocked', goal);
     assert.equal(result.goalState, 'unverified', goal);
   }
-  const researchBlocked = completionResult({ goal: '请搜索今天的新闻，只回复一句。', kind: 'research', reply: '完成。' });
-  assert.equal(researchBlocked.outcome, 'blocked');
-  assert.equal(researchBlocked.goalState, 'unverified');
   const goal = '连通性检查，请只回复 OK，不要调用工具';
   for (const terminalReason of ['CANCELLED', 'DEADLINE_EXCEEDED', 'REQUEST_FAILED']) {
     assert.notEqual(completionResult({ goal, reply: 'OK', terminalReason }).outcome, 'completed');
@@ -153,8 +153,8 @@ test('an answer the check judged self-contained is delivered whatever verbs the 
     const { receipt } = receiptFor(goal, ['web_search', 'fetch_url', 'phone_use']);
     assert.deepEqual([receipt.outcome, receipt.kind], ['completed', 'answer'], goal);
   }
-  // An action request that was only talked about is still not a delivered answer when marked action or partial.
-  const unchecked = completionResult({ goal: '打开设置', kind: 'action', reply: '已经打开了。', observations: [], locale: 'zh' });
+  // An action request that was only talked about is still not a delivered answer.
+  const unchecked = completionResult({ goal: '打开设置', reply: '已经打开了。', observations: [], locale: 'zh' });
   assert.equal(unchecked.outcome, 'blocked');
   const partial = completionResult({ goal: '打开设置', reply: '已经打开了。', observations: [], locale: 'zh', task: { decision: 'partial', reason: 'GOAL_UNAVAILABLE', requirements: [{ text: 'open settings', kind: 'external_effect', status: 'missing', evidenceIds: [] }] } });
   assert.equal(partial.outcome, 'blocked');
@@ -203,4 +203,57 @@ test('a requested URL may contain Chinese text or end in punctuation, and a long
   assert.deepEqual(result('墨尔本有多少人口', encodeURI(melbourne), { reply: '见 ' + melbourne + '。' }), read);
   assert.deepEqual(result('墨尔本有多少人口', encodeURI(melbourne), { citations: [{ url: melbourne }] }), read);
   assert.deepEqual(result('墨尔本有多少人口', encodeURI(melbourne), { reply: '见 https://zh.wikipedia.org/wiki/悉尼。' }), missing);
+});
+
+test('normal and reserved delivery agree on checked feedback, remaining gaps and execution evidence', () => {
+  const context = { text: 'Explain the earlier decision', kind: 'context', status: 'met', evidenceIds: [] };
+  const receiptFor = (terminalReason, turnKind, requirements) => receipt({ reply: 'A response', terminalReason, observations: [source],
+    task: { decision: 'complete', turnKind, reason: 'GOAL_DELIVERY_SUPPORTED', deliveryCheck: 'checked', requirements } });
+  for (const terminal of ['', 'LIMIT_DELIVERED']) {
+    assert.equal(receiptFor(terminal, 'feedback', [context]).outcome, 'completed');
+    const verified = { text: 'Read the menu', kind: 'external_fact', status: 'met', evidenceIds: [source.id] };
+    assert.equal(receiptFor(terminal, 'task', [verified]).outcome, 'completed');
+    assert.equal(receiptFor(terminal, 'task', [verified, { ...context, status: 'missing' }]).outcome, 'partial');
+    assert.equal(receiptFor(terminal, 'task', [verified, { ...verified, evidenceIds: [] }]).outcome, 'partial');
+    assert.equal(receiptFor(terminal, 'task', [{ ...verified, kind: 'external_effect' }]).outcome, 'partial');
+  }
+});
+
+test('terminal boundaries do not promote a stale or incomplete verdict to success',()=>{
+  const response={text:'reply',kind:'response',status:'met',evidenceIds:[]};
+  for (const task of [
+    {decision:'complete',turnKind:'answer',requirements:[{...response,kind:'invalid',evidenceIds:[source.id]}]},
+    {decision:'complete',turnKind:'answer',requirements:[response],deliveryCheck:'unverified'},
+    {decision:'complete',turnKind:'answer',requirements:[response],deliveryCheck:'pending'},
+    {decision:'complete',turnKind:'answer',requirements:[response],candidateTruncated:true},
+    {decision:'complete',turnKind:'answer',requirements:[response],research:true,evidenceRequired:true},
+    {decision:'deliver',turnKind:'answer',reason:'SELF_CONTAINED_ANSWER',requirements:[response],evidenceRequired:true},
+    {decision:'deliver',turnKind:'answer',requirements:[{...response,kind:'external_fact',status:'missing'}]},
+  ]) {
+    for (const terminalReason of ['','LIMIT_DELIVERED']) {
+      const actual=receipt({reply:'ok',task,terminalReason,observations:[source]});
+      assert.notEqual(actual.outcome,'completed',JSON.stringify([terminalReason,task]));
+    }
+  }
+});
+
+test('a failed operation cannot become a self-contained answer at the delivery limit',()=>{
+  const failed={id:'w',type:'tool',name:'file_write',ok:false,executed:false,output:'denied'};
+  const task={decision:'deliver',turnKind:'answer',reason:'SELF_CONTAINED_ANSWER'};
+  for (const terminalReason of ['','LIMIT_DELIVERED']){
+    assert.notEqual(receipt({reply:'ok',task,terminalReason,observations:[failed]}).outcome,'completed');
+    assert.equal(receipt({reply:'ok',task,terminalReason,observations:[]}).outcome,'completed');
+  }
+});
+
+test('an unchecked action cannot become an answer through route overrides or an unfinished check',()=>{
+  const write={id:'w',name:'file_write',type:'tool',effect:'write',ok:true,executed:true,output:'saved'};
+  for (const row of [write,{...write,ok:false,executed:false,output:'denied'}]) {
+    const args={kind:'answer',reply:'done',observations:[row]};
+    assert.notEqual(receipt(args).outcome,'completed');
+    assert.notEqual(receipt({...args,task:{decision:null,deliveryCheck:'pending'}}).outcome,'completed');
+  }
+  for(const task of [{decision:null,deliveryCheck:'pending'},{decision:null,goalTruncated:true}]) {
+    assert.notEqual(receipt({reply:'done',task}).outcome,'completed');
+  }
 });

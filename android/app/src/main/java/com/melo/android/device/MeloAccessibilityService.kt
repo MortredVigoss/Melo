@@ -43,6 +43,26 @@ interface DeviceExecutor {
     suspend fun close() { end() }
 }
 
+// An Intent may move through more than one focused application. The new
+// window can exist before Android publishes its Accessibility root. Only
+// retry a missing reading. Any denial, cancellation or other error escapes.
+internal suspend fun <T : Any> awaitIntentRoot(
+    monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000 },
+    pause: suspend (Long) -> Unit = { delay(it) },
+    read: () -> T?,
+): T? {
+    val started = monotonicMillis()
+    for (attempt in 0..20) {
+        currentCoroutineContext().ensureActive()
+        if (attempt > 0 && monotonicMillis() - started > 3_000L) break
+        read()?.let { return it }
+        val remaining = 3_000L - (monotonicMillis() - started)
+        if (remaining <= 0 || attempt == 20) break
+        pause(minOf(150L, remaining))
+    }
+    return null
+}
+
 /** User-enabled Android service. No screen collection occurs outside an explicit session. */
 class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private var authorized = false
@@ -212,6 +232,9 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private fun invalidateObservation() {
         screenId = ""; observedJpeg = null; observedLayout = null; nodes.values.forEach { @Suppress("DEPRECATION") it.recycle() }; nodes.clear(); targets.clear()
     }
+    private suspend fun checkStepAuthority() {
+        if (!deviceStepAllowed()) throw DeviceExecutionException("device_scope_changed", "此步骤的任务、脚本版本或手机授权已改变，未继续。")
+    }
     private fun checkSession() {
         check(authorized) { "手机助手尚未开始，或已停止。" }
         check(!getSystemService(KeyguardManager::class.java).isKeyguardLocked) { "手机已锁屏，请解锁后重新开始。" }
@@ -283,6 +306,9 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             val before = patch(original); val after = patch(current)
             before != null && after != null && CoordinateAnchor.matches(before, after)
         }
+        // Comparing image patches above suspends twice. Keep an expired
+        // lease from dispatching a gesture after that work completes.
+        checkStepAuthority()
         checkSession(); requireFresh(arguments, false)
         if (!same) throw DeviceExecutionException("stale_screen", "点击目标区域已变化或缺少稳定视觉特征，未执行点击，请重新定位。")
     }
@@ -310,12 +336,14 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         if (editor.packageName != node.packageName?.toString()) return null
         return editor.imeOptions and android.view.inputmethod.EditorInfo.IME_MASK_ACTION
     }
+    private fun browserPackages() = packageManager.queryIntentActivities(
+        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), 0,
+    ).map { it.activityInfo.packageName }.toSet()
     private fun browserAddress(node: AccessibilityNodeInfo): Boolean {
         val owner = node.packageName?.toString().orEmpty()
         val viewId = node.viewIdResourceName.orEmpty()
         if (viewId.substringAfterLast('/') !in setOf("url_bar", "urlbar_edit_text", "mozac_browser_toolbar_url_view")) return false
-        val browsers = packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE), 0).map { it.activityInfo.packageName }.toSet()
-        return DeviceTargetPolicy.browserAddress(viewId, owner, browsers)
+        return DeviceTargetPolicy.browserAddress(viewId, owner, browserPackages())
     }
     private suspend fun confirm(arguments: JsonObject, node: AccessibilityNodeInfo?, force: Boolean = false): Boolean {
         if (!force && !DeviceTargetPolicy.needsConfirmation(arguments.text("action"), node?.let(::target))) return true
@@ -384,6 +412,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         val label = submit.label?.toString().orEmpty()
         val imeAction = focusedImeAction(node)
         if (DeviceTargetPolicy.submitNeedsConfirmation(label, node.inputType, browserAddress(node), imeAction) && !confirm(arguments, node, force = true)) return DeviceToolResult.error("本步提交未获允许，已停止。", "user_declined")
+        checkStepAuthority()
         checkSession(); requireFresh(arguments, false)
         // A field this same call has just filled no longer equals its observed target; it is still the same node.
         if (observedTarget) node = freshNode(arguments) else if (!node.refresh()) return DeviceToolResult.error("输入框已改变，未提交。", "stale_target")
@@ -577,6 +606,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
     private suspend fun perform(arguments: JsonObject): DeviceToolResult = withContext(Dispatchers.Main.immediate) {
         var applied = false
         try {
+            checkStepAuthority()
             checkSession(); DeviceTools.validate(arguments)
             val action = arguments.text("action")
             var launchTarget: String? = null
@@ -614,6 +644,8 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(link.text("url")))
                             .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(launchTarget).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         val options = android.app.ActivityOptions.makeBasic().apply { launchDisplayId = selectedDisplay }
+                        checkStepAuthority()
+                        checkSession()
                         try { startActivity(intent, options.toBundle()) }
                         catch (_: android.content.ActivityNotFoundException) {
                             return@withContext DeviceToolResult.error("指定媒体 App 未安装或不支持该视频链接；未打开浏览器或替代 App。", "media_app_unavailable")
@@ -662,7 +694,13 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         try {
                             // The app the system routes it to; none when the system asks the user to choose.
                             intentHandler = packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName?.takeUnless { it == "android" }
+                            if (request.text("kind") == "browser") {
+                                val handler = intentHandler ?: return@any false
+                                if (handler !in browserPackages()) return@any false
+                                intent.setPackage(handler)
+                            }
                             intentHandler?.let { if (DeviceSafetyPolicy.protectedApp(it)) throw DeviceExecutionException("protected_app", DeviceSafetyPolicy.PROTECTED_APP) }
+                            checkSession()
                             startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options.toBundle()); intentAt = SystemClock.elapsedRealtime(); true
                         }
                         catch (_: android.content.ActivityNotFoundException) { false }
@@ -685,6 +723,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     if (nodeId.isNotBlank()) {
                         var node = freshNode(arguments)
                         if (!confirm(arguments, node)) return@withContext DeviceToolResult.error("本步操作未获允许，已停止。", "user_declined")
+                        checkStepAuthority()
                         checkSession(); requireFresh(arguments, false); node = freshNode(arguments)
                         // As dsh-Go's Actuator does: a node that takes the click gets it, and a refusal is reported,
                         // not followed by a second tap by gesture; a text inside a tappable row gives the click to
@@ -700,19 +739,33 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         // Validate coordinates before asking; approval never bypasses freshness.
                         point(arguments, "x", "y")
                         if (!confirm(arguments, coordinateCommitTarget(arguments))) return@withContext DeviceToolResult.error("本步操作未获允许，已停止。", "user_declined")
+                        checkStepAuthority()
                         checkSession(); requireFresh(arguments, false)
                         val (x, y) = point(arguments, "x", "y"); gesture(x, y, duration = press, verify = { requireCoordinateFresh(arguments) })
                     }
                 }
                 "type_text" -> {
-                    val node = freshNode(arguments)
+                    val requestedId = arguments.text("node_id")
+                    val resolvedId = if (requestedId.isNotBlank()) requestedId else {
+                        nodes.entries.singleOrNull { (_, n) -> n.isEditable && n.isEnabled && n.isFocused }?.key
+                            ?: throw DeviceExecutionException("stale_target", "没有唯一已聚焦的输入框，请重新观察并提供具体元素编号。")
+                    }
+                    val resolvedArgs = if (requestedId == resolvedId) arguments else JsonObject(arguments + ("node_id" to JsonPrimitive(resolvedId)))
+                    var node = freshNode(resolvedArgs)
                     require(node.isEditable) { "该节点不可编辑。" }
-                    if (DeviceSafetyPolicy.secretField(targets.getValue(arguments.text("node_id")))) return@withContext DeviceToolResult.error(DeviceSafetyPolicy.SECRET_FIELD, "secret_field")
+                    val targetMeta = targets.getValue(resolvedId)
+                    if (DeviceSafetyPolicy.secretField(targetMeta)) return@withContext DeviceToolResult.error(DeviceSafetyPolicy.SECRET_FIELD, "secret_field")
                     if ("set_text" !in NodeActions.read(node)) throw DeviceExecutionException("text_input_unavailable", "当前控件未提供整段文字写入，未修改内容。请根据返回的新观察选择可用控件，不要重复输入。")
-                    // Asking for input focus changes nothing on the page; it saves the model a tap and a round.
-                    if (!node.isFocused && node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) { delay(200); node.refresh() }
-                    if (!node.isFocused) return@withContext DeviceToolResult.error("输入框没有 Focus，未修改文字。请先 tap 此输入框并使用返回的新 screen_id 和 node_id。", "input_not_focused")
-                    checkSession(); requireFresh(arguments, false); freshNode(arguments)
+                    // Only an explicitly named input can request focus. A click
+                    // has its own permission, observation and effect receipt.
+                    if (!node.isFocused && requestedId.isNotBlank() && node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) delay(150)
+                    checkStepAuthority()
+                    checkSession()
+                    requireFresh(resolvedArgs, false)
+                    node = freshNode(resolvedArgs)
+                    if (!node.isFocused || readableWindows().none { it.id == node.windowId && it.isFocused }) {
+                        return@withContext DeviceToolResult.error("输入框没有 Focus，未修改文字。请先 tap 此输入框并使用返回的新 screen_id 和 node_id。", "input_not_focused")
+                    }
                     if ("set_text" !in NodeActions.read(node)) throw DeviceExecutionException("text_input_unavailable", "输入框能力已改变，未写入或提交。请根据新观察选择可用操作。")
                     require(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, arguments.text("text")) })) { "此 App 不支持节点输入。" }
                     applied = true
@@ -730,7 +783,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                         // The text is in from here on: whatever follows must not read as "nothing happened".
                         applied = true
                         delay(200)
-                        val refused = if (node.refresh()) submit(arguments, node, observedTarget = false) else DeviceToolResult.error("输入后输入框已改变，未提交。", "stale_target")
+                        val refused = if (node.refresh()) submit(resolvedArgs, node, observedTarget = false) else DeviceToolResult.error("输入后输入框已改变，未提交。", "stale_target")
                         if (refused?.data?.text("code") == "user_declined") return@withContext refused
                         notes["submitted"] = JsonPrimitive(refused == null)
                         if (refused != null) notes["hint"] = JsonPrimitive("The text is filled but was not submitted (${refused.data.text("code")}). Tap the visible search or send control on the returned screen; do not type again.")
@@ -775,7 +828,8 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
                     var pages = 0; var chars = 0; var empty = 0; var stopped = ""
                     val deadline = SystemClock.elapsedRealtime() + 100_000
                     while (true) {
-                        currentCoroutineContext().ensureActive(); checkSession()
+                        checkStepAuthority()
+                        checkSession()
                         pages++
                         var added = 0
                         // A row cut at the edge of the list reads as some of its parts; on the next page it comes back whole and
@@ -861,7 +915,8 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             }
             val observation = observe(if (action == "observe") arguments["window_id"]?.jsonPrimitive?.intOrNull else null,
                 action == "observe" && arguments["include_screenshot"]?.jsonPrimitive?.booleanOrNull == true,
-                action == "observe" && arguments["detail"]?.jsonPrimitive?.booleanOrNull == true)
+                action == "observe" && arguments["detail"]?.jsonPrimitive?.booleanOrNull == true,
+                afterIntent = action == "intent" && launchDispatched)
             if (launchTarget != null && observation.data.text("package_name") != launchTarget) return@withContext effectFailure(
                 "启动后窗口发生变化，当前为 ${observation.data.text("package_name")}，未取得目标 $launchTarget 的窗口。已停止，不会操作替代窗口。", "foreground_window_unavailable", applied)
             if (action == "scroll" && (notes["scrolled"] == JsonPrimitive(false) || keysBefore != null && keysBefore == outlineKeys)) notes["hint"] = JsonPrimitive("Nothing new came into view: this is the end of the list in that direction.")
@@ -906,7 +961,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         // A protected app is a reason of its own: reading again would be refused the same way.
         val guarded = code == "protected_app"
         put("ok", false); put("code", if (applied && !guarded) "post_action_observation_failed" else code); put("error", message.take(500))
-        put("effect_state", if (applied) "applied" else if (code in setOf("stale_screen", "stale_target", "invalid_arguments", "text_input_unavailable")) "not_started" else "unknown")
+        put("effect_state", if (applied) "applied" else if (code in setOf("stale_screen", "stale_target", "invalid_arguments", "text_input_unavailable", "device_scope_changed")) "not_started" else "unknown")
         if (guarded) put("hint", "Leave this app with the home key. Its content is never read; ask the user for anything needed from it.")
         else if (applied) put("hint", "The action was applied but its post-action observation failed. Observe current state; never repeat the action blindly.")
     })
@@ -940,7 +995,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         if (Build.VERSION.SDK_INT >= 30) builder.setDisplayId(selectedDisplay)
         // Injected coordinates reach the app even under Melo's own capsule or card, and those refuse touches meanwhile.
         board?.passThrough(true, duration)
-        val success = try { delay(80); currentCoroutineContext().ensureActive(); verify(); suspendCancellableCoroutine { continuation ->
+        val success = try { delay(80); checkStepAuthority(); verify(); suspendCancellableCoroutine { continuation ->
             val accepted = dispatchGesture(builder.build(), object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(true) }
                 override fun onCancelled(gestureDescription: GestureDescription?) { if (continuation.isActive) continuation.resume(false) }
@@ -949,14 +1004,34 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         } } finally { board?.passThrough(false) }
         check(success) { "手势被取消或系统拒绝。" }
     }
-    private suspend fun observe(requestedWindowId: Int? = null, requestedScreenshot: Boolean = false, places: Boolean = false): DeviceObservation {
+    private suspend fun observe(requestedWindowId: Int? = null, requestedScreenshot: Boolean = false, places: Boolean = false,
+                                afterIntent: Boolean = false): DeviceObservation {
         checkSession()
         // Bounded quiet wait: animated pages remain usable through node validation. A window the system
         // is still sliding into place (the end of an app launch) is not at rest either.
         DeviceWindowPolicy.awaitRest({ generation }, { runCatching { Rect().also(selectedWindow(requestedWindowId)::getBoundsInScreen) }.getOrNull() })
         checkSession(); invalidateObservation()
         val layoutAtStart = layoutKey(selectedDisplay)
-        val window = selectedWindow(requestedWindowId); val root = window.root ?: error("窗口内容不可读。")
+        val (window, root) = if (afterIntent && requestedWindowId == null) {
+            awaitIntentRoot {
+                checkSession()
+                // Always reselect the foreground window on this display. A
+                // blocked or unreadable dialog must never expose a lower pane.
+                val front = readableWindows().firstOrNull() ?: return@awaitIntentRoot null
+                val node = front.root ?: return@awaitIntentRoot null
+                if (DeviceSafetyPolicy.protectedApp(node.packageName?.toString().orEmpty())) {
+                    throw DeviceExecutionException("protected_app", DeviceSafetyPolicy.PROTECTED_APP)
+                }
+                if (!node.isVisibleToUser || node.packageName.isNullOrBlank()) {
+                    @Suppress("DEPRECATION") node.recycle()
+                    return@awaitIntentRoot null
+                }
+                front to node
+            } ?: error("窗口内容不可读。")
+        } else {
+            val selected = selectedWindow(requestedWindowId)
+            selected to (selected.root ?: error("窗口内容不可读。"))
+        }
         if (DeviceSafetyPolicy.protectedApp(root.packageName?.toString().orEmpty())) throw DeviceExecutionException("protected_app", DeviceSafetyPolicy.PROTECTED_APP)
         mediaState.select(root.packageName?.toString().orEmpty())
         windowId = window.id; bounds = Rect().also(window::getBoundsInScreen)
@@ -1033,10 +1108,19 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             (if (readOnly) "\n(A system permission, security or install page: Melo reads it and does not act on it. If something must be done here, use phone_handoff.)" else "") +
             (if (labelled < 5 && entries.isNotEmpty()) "\n(Very little text on this screen, as in games and pages drawn without accessibility data. Ask for a screenshot with phone_screen image=true, or hand the step to the user.)" else "")
         var screenshotError: String? = null
-        val needsImage = screenshots && ObservationPolicy.needsScreenshot(entries, requestedScreenshot)
-        // A screen with a card or ID number goes without pixels: the number would be in them.
-        val shot = if (needsImage && masked) { screenshotError = "本屏有银行卡号或身份证号，没有附截图。"; null }
-            else if (needsImage) try { screenshot(windowId, rendered.marks, secretBoxes) } catch (e: CancellationException) { throw e } catch (e: Exception) { screenshotError = e.message ?: "截图不可用。"; null } else null
+        // Passive capture is restricted to ordinary surfaces. Explicit
+        // visual inspection still masks every known secret input, while
+        // a card / ID anywhere in the tree suppresses all pixels.
+        val needsImage = screenshots && ObservationPolicy.needsScreenshot(entries, requestedScreenshot, packageName)
+        val shot = when {
+            !needsImage -> null
+            masked -> { screenshotError = "本屏有银行卡号或身份证号，没有附截图。"; null }
+            readOnly -> { screenshotError = DeviceSafetyPolicy.READ_ONLY; null }
+            !requestedScreenshot && secretBoxes.isNotEmpty() -> { screenshotError = "本屏有敏感输入框，未自动附截图。"; null }
+            else -> try { screenshot(windowId, rendered.marks, secretBoxes) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { screenshotError = e.message ?: "截图不可用。"; null }
+        }
         val jpeg = shot?.second
         if (layoutAtStart != layoutKey(selectedDisplay)) throw DeviceExecutionException("stale_screen", "观察期间显示布局已改变，请重新 observe。")
         // Coordinates are checked against the pixels as they were, not the copy with numbers drawn on it.
@@ -1060,7 +1144,7 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
             if (keyboard) put("keyboard", "shown")
             if (readOnly) put("read_only", true)
             put("observation_mode", if (jpeg == null) "ui_tree" else "ui_tree_and_screenshot")
-            if (screenshots && !needsImage) put("screenshot_hint", "UI tree provided first. If the target is not represented, request observe(include_screenshot=true); do not guess coordinates.")
+            if (screenshots && !readOnly && !masked && !needsImage) put("screenshot_hint", "UI tree provided first. If the target is not represented, request observe(include_screenshot=true); do not guess coordinates.")
             put("stable", generation == before)
             put("coordinate_space", "window screenshot pixels; top-left=(0,0)")
         }, jpeg)

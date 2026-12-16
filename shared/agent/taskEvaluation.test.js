@@ -230,3 +230,46 @@ test('C3: a member slice follows its round allowance plus the delivery reserve',
  assert.equal(evaluate({version:1,op:'taskEvaluation',action:'allocation',budget,rounds:2}).value.deadlineMs,memberDeadlineMs(2));
  assert.equal(evaluate({version:1,op:'taskEvaluation',action:'allocation',budget}).value.deadlineMs,memberDeadlineMs());
 });
+
+test('a frozen user count still permits adding a missed constraint without relaxing any earlier one', () => {
+  const context = { goal: 'Find 20 products in AU under 200 AUD and 2 alternatives.', revision: 1 };
+  const data = { category: 'products', explicitCount: { value: 20, quote: '20 products' } };
+  const contract = (state, changes) => updateTaskEvaluation(state, { action: 'contract', data: { ...data, ...changes } }, context);
+  const first = contract(null, {});
+  const constraints = [{ field: 'price', op: 'lte', value: 200, quote: '200 AUD' }];
+  const revised = contract(first, { constraints });
+  assert.equal(revised.error, null);
+  assert.equal(revised.contract.target.minimum, 20);
+  assert.deepEqual(revised.contract.constraints, constraints);
+  assert.match(contract(revised, { constraints, coverage: ['AU'], explicitCount: { value: 2, quote: '2 alternatives' } }).error, /frozen/);
+  assert.match(contract(revised, { constraints: [], coverage: ['AU'] }).error, /may only add/);
+  assert.match(contract(revised, { constraints }).error, /frozen/);
+});
+
+test('a verified change of task can supersede an obsolete ledger, but the checker alone cannot drop it', () => {
+  const question = 'Find 20 products in AU.';
+  const evaluation = updateTaskEvaluation(null, { action: 'contract', data: { category: 'products', explicitCount: { value: 20, quote: '20 products' } } }, { goal: question, revision: 1 });
+  const initial = { ...startGoal(question), evaluation };
+  const changed = goalOperation({ action: 'amend', state: initial, amendment: 'Cancel that comparison. Just explain what a model number is.' });
+  const check = (state, needsEvaluation = false) => reviewGoal(goalCandidate(state, { reply: 'A model number identifies the product variant.', tools: ['task_progress'] }),
+    JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation, turnKind: 'answer', reasonType: 'self_contained',
+      requirements: [{ text: 'Explain the term', kind: 'response', status: 'met', evidenceIds: [] }] }));
+  assert.equal(check(initial).decision, 'continue');
+  assert.equal(check(changed, true).decision, 'continue');
+  const checked = check(changed);
+  assert.equal(checked.decision, 'deliver');
+  assert.equal(checked.evaluation, undefined);
+  assert.equal(changed.evaluation.stale, true);
+});
+
+test('ledger excerpts leave evidence space for the newest gap-closing observation', () => {
+  const prior = Array.from({ length: 10 }, (_, i) => ({ id: 'page' + i, type: 'source', ok: true, executed: true,
+    reading: 'extracted', text: 'A'.repeat(900) + 'verified row ' + i + 'B'.repeat(900) }));
+  const newest = { id: 'latest', type: 'source', ok: true, executed: true, reading: 'extracted', text: 'The requested date and time are available.' };
+  const evaluation = { items: prior.map((row, i) => ({ fields: { name: { evidence: [{ id: row.id, quote: 'verified row ' + i }] } } })) };
+  const request = goalReviewRequest({ ...startGoal('Check the date'), evaluation }, [...prior, newest]);
+  const rows = JSON.parse(request.messages[0].content).observations;
+  assert.equal(rows.find(row => row.id === newest.id).text, newest.text);
+  assert.ok(rows.reduce((sum, row) => sum + row.text.length, 0) <= GOAL_LIMITS.evidenceChars);
+  prior.forEach((page, i) => assert.ok(rows.find(row => row.id === page.id).text.includes('verified row ' + i)));
+});

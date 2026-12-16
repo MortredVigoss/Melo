@@ -122,3 +122,28 @@ test('a delivered answer whose check gave no verdict is unverified, not blocked'
   // No answer at all is still not a delivery.
   assert.equal(completionReceipt({ goal: '整理这份笔记', reply: '', task: task('GOAL_CHECK_UNAVAILABLE') }).outcome, 'blocked');
 });
+
+test('a direct interrupted write stays uncertain across call ids, while a timed-out read can retry', () => {
+  const t = turn();
+  const read = id => ({id, name:'file_read', arguments:{path:'a.txt'},effect:'read'});
+  t.step('request');
+  const batch = t.step('calls',{calls:[write('first'),write('duplicate'),read('observation')]});
+  assert.deepEqual(batch.permitted,['first','observation']);
+  t.step('result',{callId:'first',ok:false,code:'TIMEOUT'});
+  t.step('result',{callId:'duplicate',ok:false,code:'ALREADY_ATTEMPTED'});
+  t.step('result',{callId:'observation',ok:false,code:'TIMEOUT'});
+  assert.equal(t.state.uncertainEffects.length,1);
+  t.step('request');
+  const next=t.step('calls',{calls:[write('retry'),read('inspect'),write('different','new')]});
+  assert.equal(next.rejections.retry,'ALREADY_ATTEMPTED');
+  assert.deepEqual(next.permitted,['inspect','different']);
+});
+
+test('a timeout before dispatch does not mark a write as attempted', () => {
+  const t = turn();
+  t.step('request');
+  t.step('calls', { calls: [write('not-started')] });
+  t.step('result', { callId: 'not-started', ok: false, code: 'TIMEOUT', executionStarted: false });
+  t.step('request');
+  assert.deepEqual(t.step('calls', { calls: [write('retry')] }).permitted, ['retry']);
+});

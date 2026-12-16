@@ -1,7 +1,8 @@
-import { multilingualImageAction } from '../../../shared/agent/imageLanguage.js';
+import { runtimeMessage } from '../../../shared/agent/runtimeMessages.js';
+import { affirmativeImageText, imageDiscussion, multilingualImageAction } from '../../../shared/agent/imageLanguage.js';
 import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, formatImageReview } from '../../images/imagePrompts.js';
 import sharp from 'sharp';
-import { requestsPhotoAdjustment, requestsNaturalImage, asksAboutImage, instructsImageChange, requestsReferenceImage, combinesImages } from '../../shared/imageRequestIntent.js';
+import { requestsPhotoAdjustment, requestsImageGeneration, instructsImageChange, combinesImages } from '../../shared/imageRequestIntent.js';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -28,7 +29,7 @@ export function inferImageTask(text, messages, explicit) {
   // Discussing a workflow or declining execution must not spend image quota.
   // An explicit analysis route also bypasses the legacy edit shortcut.
   if (
-    imageExecutionDeclined(instruction) ||
+    imageDiscussion(instruction) || imageExecutionDeclined(instruction) ||
     /^(?:请|帮我)?(?:解释|说明|讲讲)|^(?:如何|怎么|为什么)|(?:对比度|饱和度|曝光|亮度).{0,16}(?:有什么|会怎样|会怎么样|的原理)|(?:画|绘制|生成|做).{0,60}(?:的代码|的提示词)|\b(?:how|why)\b.{0,50}\b(?:contrast|saturation|exposure|brightness)|\b(?:in|as)\s+(?:svg|css|html)(?:\s+code)?\b/iu.test(instruction) ||
     /(?:生成|绘制|编辑|生图)[^，。；!?;\n]{0,20}(?:的代码|要怎么|要如何|教程)|^(?:请|帮我|给我)?(?:写|生成|提供)[^，。；!?;\n]{0,25}提示词(?:$|[，。；!?;：:\n])|\b(?:create|write|generate)\s+(?:an?\s+)?(?:image\s+)?(?:prompt|tutorial|code)\b|^(?:如何|怎么|how\s+(?:to|do|can))[^\n]{0,40}(?:生成|编辑|生图|generate|edit|draw)/iu.test(instruction)
   ) {
@@ -42,18 +43,18 @@ export function inferImageTask(text, messages, explicit) {
       Array.isArray(m.content) &&
       m.content.some((p) => p.type === 'image_url'),
   );
-  const affirmative = instruction.split(/[，。；！？,;!?\n]/).filter(clause => !/(?:不要|不用|不必|无需|禁止|别)|\b(?:do not|don't|never)\b/iu.test(clause)).join('，');
+  const affirmative = affirmativeImageText(instruction);
   const taskFor = action => validateImageTask({ ...explicit, action, count: explicit?.count ?? requestedImageCount(text), references: explicit?.references ?? [] });
   const multilingualAction = multilingualImageAction(instruction, hasImage);
   if (multilingualAction) return taskFor(multilingualAction);
-  const generationRequested = requestsNaturalImage(affirmative) || requestsReferenceImage(affirmative) ||
-    /^(?:请|帮我|给我|麻烦|你|请帮我)*\s*(?:生成|画|绘制|制作|做)[^。！？\n]{0,100}(?:图片|图像|插画|海报|照片|张图|幅图)|^(?:please\s+)?(?:generate|draw|create)\s+(?:an?\s+|\d+\s+)?(?:images?|pictures?|illustrations?|photos?)\b/i.test(
-      instruction,
-    );
-  // A photo on this message plus an instruction is an edit however it is phrased.
+  const generationRequested = requestsImageGeneration(instruction, affirmative);
+  // Courtesy and a reference to a photo are not editing operations.
+  // Keep analysis explicit so neither the legacy edit shortcut nor a hosted
+  // generator can take over if there is no paid image task.
   const latestUser = [...messages].reverse().find(m => m.role === 'user');
   const attachedNow = Array.isArray(latestUser?.content) && latestUser.content.some(p => p.type === 'image_url');
-  const uploadedInstruction = attachedNow && !asksAboutImage(instruction) && instructsImageChange(affirmative) && !generationRequested;
+  // The shared classifier has already checked interrogative forms.
+  const uploadedInstruction = attachedNow && instructsImageChange(affirmative) && !generationRequested;
   if (hasImage && ((detectImageEditIntent(affirmative) && IMAGE_FOLLOW_UP_PATTERN.test(affirmative)) || requestsPhotoAdjustment(affirmative) || uploadedInstruction)) {
     const photos = Array.isArray(latestUser?.content) ? latestUser.content.filter(p => p.type === 'image_url').length : 0;
     const edit = taskFor('edit');
@@ -79,7 +80,20 @@ function imageExecutionDeclined(instruction) {
 // A failed generation is reported and never silently retried on another paid
 // service. Each saved artifact belongs to one actual request, including partial
 // success. Reopening the scene only reads these observations.
-export async function runImageTask({
+export async function runImageTask(options) {
+  return (await runImageTaskWithReceipt(options))?.reply ?? null;
+}
+
+export function imageCompletion(evidenceIds, requested, reviewIncomplete = false) {
+  const completedSteps = evidenceIds.length;
+  const outcome = !completedSteps ? 'blocked' : completedSteps < requested || reviewIncomplete ? 'partial' : 'completed';
+  const reason = !completedSteps ? 'IMAGE_GENERATION_FAILED' : completedSteps < requested ? 'IMAGE_PARTIAL'
+    : reviewIncomplete ? 'IMAGE_REVIEW_INCOMPLETE' : 'IMAGE_SAVED';
+  return { version: 1, kind: 'action', outcome, reason, completedSteps, evidenceIds,
+    goalState: outcome === 'completed' ? 'verified' : 'unverified' };
+}
+
+export async function runImageTaskWithReceipt({
   task,
   config,
   messages,
@@ -92,6 +106,7 @@ export async function runImageTask({
   selectedModel,
   home,
   dependencies = {},
+  imageAllowed = () => true,
 }) {
   if (!task || task.action === 'analyze') return null;
   task = validateImageTask(task);
@@ -174,6 +189,7 @@ export async function runImageTask({
       prefix: 'reference',
       signal,
     });
+  let reviewIncomplete = false;
   const links = [],
     artifacts = [],
     failures = [],
@@ -182,7 +198,14 @@ export async function runImageTask({
   // otherwise the first photo is the base and the rest are references, repeated count times.
   const separately = task.separately === true && task.action === 'edit' && images.length > 1;
   const jobs = separately ? images.map(image => [image]) : Array.from({ length: task.count }, () => images);
+  let revoked = false;
+  const permitted = remote => {
+    if (!imageAllowed(remote)) revoked = true;
+    return !revoked;
+  };
   for (let index = 0; index < jobs.length; index++) {
+    signal?.throwIfAborted();
+    if (!permitted(engine !== 'sdcpp')) break;
     const jobImages = jobs[index];
     const jobBefore = separately ? await saveImageArtifact(workspace.rootPath, jobImages[0].buffer, { prefix: 'reference', signal }) : before;
     signal?.throwIfAborted();
@@ -211,6 +234,10 @@ export async function runImageTask({
       }
     };
     observe('running');
+    if (!permitted(engine !== 'sdcpp')) {
+      observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+      break;
+    }
     let generated = false;
     try {
       let result;
@@ -263,6 +290,10 @@ export async function runImageTask({
       else if (engine === 'sdcpp') {
         const { generateWithSdcpp } = await import('../../images/sdcppEngine.js');
         await mkdir(join(workspace.rootPath, 'generated'), { recursive: true });
+        if (!permitted(false)) {
+          observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+          break;
+        }
         const local = await generateWithSdcpp({
           prompt,
           config,
@@ -307,11 +338,13 @@ export async function runImageTask({
           /* A detached UI cannot revoke a saved image. */
         }
       if (task.inspect || (task.action === 'edit' && settings.inspectEdits)) {
+        if (!permitted(true)) break;
         const checkId = `${id}:inspect`;
         let vision;
         try {
           vision = visionConnection(config, { model: selectedModel || config.model });
         } catch {
+          reviewIncomplete = true;
           const note = `第 ${index + 1} 张未完成视觉核对：视觉连接不可用，已生成图片保留。`;
           reviews.push(note);
           emit({kind:'pipeline',id:checkId,messageId: 'stage.imageCheck',status:'failed',output:note});
@@ -324,6 +357,10 @@ export async function runImageTask({
           status: 'running',
           model: vision.model,
         });
+        if (!permitted(true)) {
+          emit({kind:'pipeline',id:checkId,messageId:'stage.imageCheck',status:'cancelled',errorCode:'IMAGE_PERMISSION_REVOKED'});
+          break;
+        }
         try {
           const report = await (dependencies.reply || createOpenAICompatibleReply)({
             ...vision,
@@ -350,10 +387,12 @@ export async function runImageTask({
             ],
           });
           const review = parseImageReview(report);
+          if (review.verdict !== 'matched') reviewIncomplete = true;
           const note = formatImageReview(review, index);
           reviews.push(note);
           emit({kind:'pipeline',id:checkId,messageId: 'stage.imageCheck',status:'completed',output:note});
         } catch (error) {
+          reviewIncomplete = true;
           reviews.push(`第 ${index + 1} 张未完成视觉核对，已生成图片保留。`);
           emit({
             kind: 'pipeline',
@@ -378,9 +417,12 @@ export async function runImageTask({
       observe('failed', { output: message, errorCode: 'IMAGE_GENERATION_FAILED' });
     }
   }
+  if (revoked) reviews.push(runtimeMessage('imagePermissionRevoked', config.replyLanguage || 'zh'));
   const reply = [...links, separately ? `已逐张修改 ${links.length}/${jobs.length} 张。` : `已成功生成 ${links.length}/${task.count} 张。`, ...reviews, ...failures].join(
     '\n\n',
   );
   sseEmitter?.('reply_text', { text: reply, final: true });
-  return reply;
+  const completion = imageCompletion(artifacts.map(row => row.id), jobs.length, revoked || reviewIncomplete || failures.length > 0);
+  if (revoked) completion.reason = 'IMAGE_PERMISSION_REVOKED';
+  return { reply, completion };
 }

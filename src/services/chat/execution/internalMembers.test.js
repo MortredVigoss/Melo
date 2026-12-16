@@ -456,3 +456,45 @@ test('a member\'s model requests count in the task space token total', async () 
     runInternalMembers({ jobs: [job('research', 'again', 3)], goal, run: async () => ({ ok: true, output: 'x', meta: { observations: [] } }), sseEmitter: (type, event) => { if (type === 'execution_event') events.push(event); } }));
   assert.equal(events.some(event => event.api), false);
 });
+
+test('a failed or incomplete member cannot supply an observed whole answer even after a successful read', async () => {
+  const {memberCandidate} = await import('../../../../shared/agent/internalRouting.js');
+  const observations = [{id:'r',type:'tool',name:'file_read',ok:true,executed:true,text:'fixture'}];
+  const whole = {...job('lookup','Read data',1),scope:'goal',deliver:true};
+  for (const result of [
+    {ok:false,output:'claim',meta:{observations,deniedTools:1,stopReason:'COMPLETED'}},
+    {ok:true,output:'claim',meta:{observations,completion:{outcome:'partial'}}},
+  ]) {
+    const [outcome] = await runInternalMembers({jobs:[whole],goal,run:async()=>result});
+    const h = JSON.parse(outcome.handoff);
+    assert.equal(h.status,'partial');
+    assert.equal(h.evidence[0].result,'fixture');
+    assert.equal(memberCandidate(whole,result.output,h.status),'');
+  }
+});
+
+test('approval infrastructure errors stay with that member, and cancellation never opens a new approval card', async () => {
+  const jobs = [job('lookup','Read data',1),job('calculate','Compute',2)];
+  const calls = [];
+  const approvals = {tool:id=>({id,requiresPermission:id==='file_read'}),check:async()=> 'ask',
+    request:async()=>{calls.push('approval');throw new Error('approval service unavailable');}};
+  const run = async options => { calls.push(options.roleId);return {ok:true,output:'ok'}; };
+  const failed = await runInternalMembers({jobs,goal,approvals,run,lanes:1});
+  assert.deepEqual(calls,['approval','job-2']);
+  assert.equal(failed[0].started,false);
+  assert.equal(JSON.parse(failed[0].handoff).status,'partial');
+  calls.length = 0;
+  const cancelled = await runInternalMembers({jobs,goal,approvals,run,signal:AbortSignal.abort(),lanes:1});
+  assert.deepEqual(calls,[]);
+  assert.ok(cancelled.every(row=>!row.started));
+});
+
+test('caller cancellation while awaiting prescreen cannot start the pending or queued writer', async () => {
+  const controller = new AbortController();
+  let requests = 0,started = 0;
+  const approvals = {tool:id=>({id}),check:async()=> 'ask',request:async()=>{requests++;controller.abort();return {decision:'deny'};}};
+  const rows = await runInternalMembers({jobs:[job('execute','Write A',1),job('execute','Write B',2)],goal,approvals,
+    signal:controller.signal,run:async()=>{started++;return {ok:true,output:'ok'};}});
+  assert.equal(requests,1);assert.equal(started,0);
+  assert.ok(rows.every(row=>!row.started && JSON.parse(row.handoff).status==='partial'));
+});

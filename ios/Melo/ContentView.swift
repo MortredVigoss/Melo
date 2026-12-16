@@ -1,8 +1,8 @@
 import SwiftUI
 
-let meloAccent = MeloTheme.gold
+let meloAccent = MeloTheme.readingGold
 let meloGold = MeloTheme.gold.opacity(0.85)
-let meloBackground = MeloTheme.phoneBackground
+let meloBackground = MeloTheme.readingBase
 
 struct MeloPanel: ViewModifier {
     @Environment(\.usesSmokeGlass) private var smoke
@@ -26,8 +26,10 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("melo.reduceMotion") private var localReduceMotion = false
     private var reduceMotion: Bool { systemReduceMotion || localReduceMotion }
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var showingRail = false
+    @State private var homeDraft = ""
     @State private var section = ContentView.previewSection
+    @State private var composingMessage = false
     private static var previewSection: Int {
         if ProcessInfo.processInfo.arguments.contains("-melo-open-task-space") { return 1 }
         #if DEBUG && targetEnvironment(simulator)
@@ -37,67 +39,51 @@ struct ContentView: View {
         return 0
     }
     @State private var path: [String] = []
-    @State private var moduleFrames: [Int: CGRect] = [:]
-    @State private var hoveredModule = -1
-    @State private var openingModule = -1
-    @State private var openingTask: Task<Void, Never>?
-    @State private var coreTap: NeuralTap?
-    private var expanded: Bool { section != 0 || !path.isEmpty }
     private var selected: Int { path.isEmpty ? section : 1 }
     private func selectModule(_ id: Int) {
-        openingTask?.cancel()
-        coreTap = nil
-        openingModule = id
-        openingTask = Task { @MainActor in
-            // Touch gives the same short alignment reveal as desktop hover.
-            if !reduceMotion { do { try await Task.sleep(for: .milliseconds(220)) } catch { return } }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { path = []; section = id }
-            openingModule = -1; hoveredModule = -1
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+            showingRail = false
+            path = []
+            section = id
         }
+    }
+    private func openChat(_ id: String) {
+        showingRail = false
+        path = [id]
     }
     var body: some View {
         GeometryReader { geometry in
-            ZStack(alignment: .top) {
-                NeuralField(selected: selected, transmitting: store.anySending, compact: expanded, moduleFrames: moduleFrames, hover: openingModule >= 0 ? openingModule : hoveredModule, tap: coreTap, select: selectModule)
-                    .frame(height: geometry.size.height)
-                    .mask(alignment: .top) { Rectangle().frame(height: expanded ? 138 : geometry.size.height) }
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: expanded)
+            ZStack(alignment: .leading) {
                 VStack(spacing: 0) {
-                    if expanded {
-                        VStack(spacing: 0) {
-                            HStack {
-                                Button { openingTask?.cancel(); openingModule = -1; coreTap = nil; withAnimation { path = []; section = 0 } } label: { Label("返回中枢", systemImage: "circle.hexagongrid.fill").font(MeloType.caption()).frame(minHeight: 44) }
-                                Spacer(minLength: 100)
-                            }.padding(.horizontal, 20).frame(height: 70)
-                            HStack(spacing: 0) {
-                                ForEach(NeuralModule.all) { module in
-                                    Button { selectModule(module.id) } label: {
-                                        VStack(spacing: 5) {
-                                            NeuralGlyphAnchor(module: module, size: 28)
-                                            Text(LocalizedStringKey(module.name)).font(MeloType.label(weight: selected == module.id ? .semibold : .regular))
-                                        }.foregroundStyle(module.color.opacity(selected == module.id ? 1 : 0.8))
-                                            .frame(maxWidth: .infinity).frame(height: 54).contentShape(Rectangle())
-                                    }.buttonStyle(NeuralPressStyle(id: module.id, hover: { hoveredModule = $0 }))
-                                        .accessibilityLabel(LocalizedStringKey(module.name)).accessibilityAddTraits(selected == module.id ? .isSelected : [])
-                                }
-                            }.padding(.horizontal, 10)
-                            Spacer(minLength: 0)
-                        }.frame(height: 138).overlay(alignment: .bottom) { Rectangle().fill(meloGold.opacity(0.16)).frame(height: 0.5) }
+                    if selected != 1 && !composingMessage {
+                        HStack(spacing: 10) {
+                            Button { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { showingRail = true } } label: {
+                                Image(systemName: "sidebar.left").frame(width: 44, height: 44)
+                            }.accessibilityLabel("工作空间")
+                            Text("melo").font(.system(.title2, design: .serif))
+                            Spacer()
+                            if section == 0 {
+                                Button { selectModule(3) } label: { LocalProfileBadge(size: 27).frame(width: 44, height: 44) }.accessibilityLabel("系统设置")
+                            } else {
+                                Button { selectModule(0) } label: { Image(systemName: "house").frame(width: 44, height: 44) }.accessibilityLabel("返回总览")
+                            }
+                        }.padding(.horizontal, 12)
                     }
                     Group {
-                        if let chatID = path.last { ChatView(chatID: chatID).id(chatID) }
+                        if let chatID = path.last { ChatView(chatID: chatID, navigate: selectModule).id(chatID) }
                         else { switch section {
-                        case 1: ConversationWorkspace()
-                        case 2: AgentsView { path.append($0) }
+                        case 1: ConversationWorkspace(navigate: selectModule)
+                        case 2: AgentsView { openChat($0) }
                         case 3: SettingsContent()
-                        case 4: ProjectsView(open: { path.append($0) })
+                        case 4: ProjectsView(open: openChat)
                         case 5: KnowledgeView()
-                        default: HomeView(open: { path.append($0) }, select: selectModule, hover: { hoveredModule = $0 })
-                            .contentShape(Rectangle())
-                            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("neuralHeader")).onEnded { coreTap = NeuralTap(point: $0.location) })
+                        default: HomeView(draft: $homeDraft, railVisible: showingRail, open: openChat)
                         } }
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity).background(expanded ? meloBackground : .clear)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .allowsHitTesting(!showingRail)
+                .accessibilityHidden(showingRail)
+                .onPreferenceChange(ComposerActiveKey.self) { composingMessage = $0 }
                 .alert("Melo", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("知道了") { store.error = nil } } message: { Text(store.error ?? "") }
                 .alert(LocalizedStringKey(store.pendingDeviceAction?.title ?? "确认手机数据操作"), isPresented: Binding(get: { store.pendingDeviceAction != nil }, set: { if !$0 { store.resolveDeviceAction(false) } }), presenting: store.pendingDeviceAction) { _ in
                     Button("允许") { store.resolveDeviceAction(true) }
@@ -111,80 +97,186 @@ struct ContentView: View {
                     if choices.count > 1 { Button(CapabilityCopy.option(request, choices[1])) { store.respondCapability(request.id, choices[1]) } }
                     Button(CapabilityCopy.option(request, "deny"), role: .cancel) { store.respondCapability(request.id, "deny") }
                 } message: { request in Text(verbatim: CapabilityCopy.message(request)) }
+                if showingRail {
+                    Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { showingRail = false }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("melo").font(.system(.title, design: .serif))
+                                Spacer()
+                                Button { showingRail = false } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("关闭")
+                            }
+                            Button { if let id = store.newChat() { openChat(id) } } label: {
+                                Label("新对话", systemImage: "square.and.pencil").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }.disabled(!store.storageReady)
+                            ReadingDestinations(selected: selected, navigate: selectModule)
+                            Divider()
+                            ForEach(store.chats.filter { !store.preferences.archivedChats.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.prefix(10)) { chat in
+                                Button { openChat(chat.id) } label: {
+                                    Text(verbatim: chat.title).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                }.foregroundStyle(MeloTheme.readingMuted)
+                            }
+                            InterfaceLanguageMenu()
+                        }.padding(.horizontal, 20)
+                    }.frame(width: min(350, geometry.size.width * 0.87)).background(MeloTheme.readingRail.ignoresSafeArea()).transition(.move(edge: .leading))
+                }
             }
-        }
-        .coordinateSpace(name: "neuralHeader").onPreferenceChange(ModuleFrameKey.self) { moduleFrames = $0 }.background(meloBackground.ignoresSafeArea()).tint(meloAccent)
-            .onDisappear { openingTask?.cancel() }
-            .onChange(of: path) { _, value in if !value.isEmpty { openingTask?.cancel(); openingModule = -1 } }
-            .onChange(of: scenePhase) { _, value in if value != .active { openingTask?.cancel(); openingModule = -1; hoveredModule = -1; coreTap = nil } }
+        }.background(meloBackground.ignoresSafeArea()).tint(meloAccent)
     }
 }
 
-struct ModuleFrameKey: PreferenceKey {
-    static var defaultValue: [Int: CGRect] = [:]
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue(), uniquingKeysWith: { _, new in new }) }
-}
-
-struct NeuralGlyphAnchor: View {
-    let module: NeuralModule
-    let size: CGFloat
+private struct ReadingDestinations: View {
+    let selected: Int
+    let navigate: (Int) -> Void
+    private let icons = ["house", "bubble.left", "person.2", "slider.horizontal.3", "folder", "book"]
     var body: some View {
-        Color.clear.frame(width: size, height: size)
-            .background(GeometryReader { proxy in Color.clear.preference(key: ModuleFrameKey.self, value: [module.id: proxy.frame(in: .named("neuralHeader"))]) })
-            .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 0) {
+            Button { navigate(0) } label: { Label("返回总览", systemImage: icons[0]).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+            ForEach(NeuralModule.all) { module in
+                Button { navigate(module.id) } label: {
+                    Label(LocalizedStringKey(module.name), systemImage: icons[module.id])
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .foregroundStyle(selected == module.id ? meloAccent : MeloTheme.readingText)
+                }.accessibilityAddTraits(selected == module.id ? .isSelected : [])
+            }
+        }.font(.subheadline)
     }
+}
+
+private struct ComposerActiveKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 struct PageHeading: View {
     let eyebrow: String
     let title: String
     let detail: String
+    var createLabel: LocalizedStringKey? = nil
+    var createID = ""
+    var onCreate: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(eyebrow).font(MeloType.caption(weight: .semibold)).tracking(3).foregroundStyle(meloAccent)
-            Text(LocalizedStringKey(title)).font(MeloType.title(weight: .medium, design: .rounded))
+            HStack(spacing: 12) {
+                Text(LocalizedStringKey(title)).font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if let createLabel, let onCreate {
+                    Button(action: onCreate) {
+                        ViewThatFits(in: .horizontal) {
+                            Label("新建", systemImage: "plus").fixedSize()
+                            Image(systemName: "plus")
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+                        .background(meloGold.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(meloGold)
+                    }.accessibilityLabel(Text(createLabel)).accessibilityIdentifier(createID)
+                }
+            }
             Text(LocalizedStringKey(detail)).font(.subheadline).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+private struct DismissKeyboardButton: View {
+    let identifier: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        Button(action: dismiss) {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .font(.body).foregroundStyle(meloAccent)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("收起键盘")
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+// Only the surface above the composer handles these gestures. Dragging or
+// placing the cursor inside the text field must leave it focused.
+private extension View {
+    func composerDismissal(_ focus: FocusState<Bool>.Binding) -> some View {
+        contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { focus.wrappedValue = false })
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { gesture in
+                let motion = gesture.translation
+                if motion.height > 32 && motion.height > abs(motion.width) { focus.wrappedValue = false }
+            })
+    }
+}
+
 struct HomeView: View {
     @EnvironmentObject var store: ChatStore
-    @EnvironmentObject var account: ChatGPTAccount
     @AppStorage("modelAuthMode") private var authMode = "chatgpt"
-    @AppStorage("modelName") private var apiModel = ""
+    @AppStorage("chatgptModel") private var defaultGPT = ""
+    @State private var homeTier = ReasoningAppearance.medium
+    @Binding var draft: String
+    let railVisible: Bool
+    @FocusState private var focused: Bool
     let open: (String) -> Void
-    let select: (Int) -> Void
-    let hover: (Int) -> Void
+    private func submit() {
+        let text = draft
+        guard store.storageReady, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let id = store.newChat() else { return }
+        focused = false
+        store.composerDrafts[id, default: ConversationDraft()].text = text
+        draft = ""
+        open(id)
+        store.send(text, chatID: id)
+        if store.isSending(id) { store.composerDrafts[id, default: ConversationDraft()].text = "" }
+    }
     var body: some View {
-        GeometryReader { geometry in
+        VStack(spacing: 0) {
             ZStack {
-                ForEach(NeuralModule.all) { module in
-                    Button { select(module.id) } label: {
-                        VStack(spacing: 7) {
-                            NeuralGlyphAnchor(module: module, size: 60)
-                            Text(LocalizedStringKey(module.name)).font(MeloType.row(weight: .medium)).foregroundStyle(module.color)
-                            if geometry.size.height >= 600 { Text(module.english).font(MeloType.micro()).tracking(1).foregroundStyle(module.color.opacity(0.66)) }
-                        }.frame(width: 94).contentShape(Rectangle())
-                    }.buttonStyle(NeuralPressStyle(id: module.id, hover: hover)).accessibilityLabel(LocalizedStringKey(module.name))
-                        .position(x: geometry.size.width * module.x, y: geometry.size.height < 600 ? min(max(128, geometry.size.height * module.y), geometry.size.height - 165) : geometry.size.height * module.y)
-                }
-                VStack {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 6) { HStack(spacing: 8) { Image(systemName: "asterisk").font(MeloType.symbol(weight: .ultraLight)).foregroundStyle(meloGold); Text("melo").font(MeloType.brand(weight: .light, design: .serif)) }; Text("NEURAL WORKSPACE").font(MeloType.eyebrow()).tracking(2.4).foregroundStyle(meloGold) }
-                        Spacer()
-                        Button { select(3) } label: { LocalProfileBadge(size: 26); Circle().fill((authMode == "api" ? !apiModel.isEmpty : account.signedIn) ? meloGold : Color.secondary).frame(width: 5, height: 5); Text(LocalizedStringKey(authMode == "api" ? (apiModel.isEmpty ? "选择模型" : "API 模型") : account.signedIn ? "ChatGPT" : "连接账号")).font(.caption2).foregroundStyle(.secondary) }
-                    }.padding(.horizontal, 26).padding(.top, 14)
-                    Spacer()
-                    VStack(spacing: 13) {
-                        if geometry.size.height >= 600 { Text("选择一个节点，展开思考。").font(.caption).foregroundStyle(MeloTheme.phoneHint) }
-                        Button { if let id = store.newChat() { open(id) } } label: {
-                            HStack { Text("从一个想法开始…").font(.subheadline).foregroundStyle(.secondary); Spacer(); Image(systemName: "arrow.up.right").font(.callout).foregroundStyle(meloAccent) }.padding(19).background(meloBackground.opacity(0.42), in: RoundedRectangle(cornerRadius: 20)).overlay(RoundedRectangle(cornerRadius: 20).stroke(meloGold.opacity(0.3), lineWidth: 0.6))
-                        }.disabled(!store.storageReady)
-                        HStack { InterfaceLanguageMenu(); Spacer(); VStack(alignment: .trailing, spacing: 4) { Text("\(store.chats.count) 段对话 · \(AgentProfile.userFacing(store.preferences.agents).count) 个Agent"); Text("本机工作空间") }.font(MeloType.meta()).foregroundStyle(meloGold.opacity(0.7)) }
-                    }.padding(.horizontal, 26).padding(.bottom, 22)
-                }
+                Canvas { ctx, size in
+                    let colors = [meloAccent, MeloTheme.readingPurple, MeloTheme.readingOrange]
+                    var seed: UInt64 = 721
+                    func sample() -> Double {
+                        seed = 1664525 &* seed &+ 1013904223
+                        return Double(seed & 0xffff) / 65536
+                    }
+                    for i in 0..<1700 {
+                        let u = sample(), v = i % 5 == 0 ? sample() : 0.71 - 0.43 * u + (sample() + sample() - 1) * 0.36
+                        let r = i % 37 == 0 ? 1.65 : 0.68
+                        let point = CGRect(x: u * size.width, y: v * size.height, width: r, height: r)
+                        ctx.fill(Path(ellipseIn: point), with: .color(colors[i % 3].opacity(0.12 + sample() * 0.54)))
+                    }
+                }.accessibilityHidden(true).allowsHitTesting(false)
+                ConversationPortrait(composing: false, pose: .idle, tier: homeTier, hero: true)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .composerDismissal($focused)
+            HStack(alignment: .center, spacing: 6) {
+                TextField("从一个想法开始…", text: $draft, axis: .vertical)
+                    .focused($focused).accessibilityIdentifier("home.composer")
+                    .font(.body).lineLimit(2...3).fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+                if focused {
+                    DismissKeyboardButton(identifier: "home.dismissKeyboard") { focused = false }
+                }
+                Button(action: submit) {
+                    Image(systemName: "arrow.up").font(.headline).frame(width: 44, height: 44).foregroundStyle(.black).background(meloAccent, in: RoundedRectangle(cornerRadius: 12))
+                }.disabled(!store.storageReady || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityLabel("发送消息")
+            }.padding(.leading, 14).padding(.trailing, 9).padding(.vertical, 8)
+             .background(MeloTheme.readingPanel, in: RoundedRectangle(cornerRadius: 17))
+             .overlay(RoundedRectangle(cornerRadius: 17).stroke(MeloTheme.readingMuted.opacity(0.18)))
+             .padding(.horizontal, 12).padding(.bottom, 6)
+             .layoutPriority(1)
         }
+        // The catalog publisher supplies its current value on first display.
+        // Never reload connection profiles on draft edits or animation frames.
+        .onReceive(store.account.$models) { catalog in
+            homeTier = store.configuredPortraitTier(catalog: catalog)
+        }
+        .onChange(of: [authMode, defaultGPT]) { _, _ in homeTier = store.configuredPortraitTier() }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MeloConnectionsChanged"))) { _ in
+            homeTier = store.configuredPortraitTier()
+        }
+        .onChange(of: railVisible) { _, visible in if visible { focused = false } }
     }
 }
 struct ConversationRow: View {
@@ -213,9 +305,9 @@ struct AgentsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                PageHeading(eyebrow: "AGENTS", title: "不同Agent，同样默契。", detail: "为每一种工作，选择合适的思考方式。")
-                Button { editing = AgentStarter.newAgent() } label: { Label("创建你的Agent", systemImage: "plus").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(20).background(meloAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 20)) }
-                    .accessibilityIdentifier("agents.create")
+                PageHeading(eyebrow: "AGENTS", title: "Agent", detail: "为每一种工作，选择合适的思考方式。",
+                            createLabel: "创建你的Agent", createID: "agents.create",
+                            onCreate: { editing = AgentStarter.newAgent() })
                 ForEach(AgentProfile.userFacing(store.preferences.agents)) { agent in
                     VStack(alignment: .leading, spacing: 18) {
                         HStack { AgentAvatar(agent: agent, size: 48); Spacer(); Button { editing = agent } label: { Image(systemName: "slider.horizontal.3").foregroundStyle(.secondary).padding(8) }.accessibilityLabel("查看\(agent.name)") }
@@ -230,12 +322,13 @@ struct AgentsView: View {
 }
 
 struct ConversationWorkspace: View {
+    let navigate: (Int) -> Void
     @EnvironmentObject var store: ChatStore
     @State private var selected: String?
     var body: some View {
         Group {
-            if let selected { ChatView(chatID: selected).id(selected) }
-            else { HistoryView { selected = $0 } }
+            if let selected { ChatView(chatID: selected, navigate: navigate).id(selected) }
+            else { VStack { Menu { ReadingDestinations(selected: 1, navigate: navigate) } label: { Label("工作空间", systemImage: "sidebar.left").frame(minHeight: 44) }; HistoryView { selected = $0 } } }
 
         }.onAppear { if selected == nil { selected = store.chats.first { $0.id == store.selectedConversationID }?.id ?? store.chats.filter { !store.preferences.archivedChats.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.first?.id } }
     }
@@ -252,7 +345,9 @@ struct ChatView: View {
     @StateObject private var voiceCall = DirectVoiceController()
     @State private var showVoiceSettings = false
     @State var chatID: String
+    let navigate: (Int) -> Void
     @State private var followReplyDraft = true
+    @State private var readingExecution: String?
     @State private var historyVisible = ChatView.previewHistory
     private static var previewHistory: Bool {
         #if DEBUG && targetEnvironment(simulator)
@@ -289,14 +384,26 @@ struct ChatView: View {
     private var chat: Conversation? { store.chats.first { $0.id == chatID } }
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Button { withAnimation(.easeInOut(duration: 0.3)) { historyVisible.toggle() } } label: { VStack(spacing: 3) { Image(systemName: "sidebar.left").font(MeloType.control(weight: .light)); Text("历史").font(MeloType.meta()) }.frame(width: 40, height: 44) }.accessibilityLabel("展开历史对话")
-                VStack(alignment: .leading, spacing: 3) { Text("WORKSPACE / CHAT").font(MeloType.eyebrow()).tracking(1.5).foregroundStyle(meloGold); Button { editedTitle = chat?.title ?? ""; renaming = true } label: { HStack(spacing: 6) { Text(chat?.title ?? CapabilityCopy.localized(InterfaceTerm.conversation.key)).font(.subheadline).lineLimit(1); Image(systemName: "pencil").font(.caption2).foregroundStyle(meloGold) } }.foregroundStyle(.primary).accessibilityLabel("重命名当前对话") }
-                Spacer()
-                Button { settings = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 36, height: 38) }.accessibilityLabel("模型设置")
-            }.padding(.horizontal, 16).padding(.vertical, 9).background(meloBackground.opacity(0.3)).overlay(alignment: .bottom) { Rectangle().fill(meloGold.opacity(0.13)).frame(height: 0.5) }
+            HStack(spacing: 8) {
+                Button { withAnimation(.easeInOut(duration: 0.3)) { historyVisible.toggle() } } label: {
+                    Image(systemName: "sidebar.left").frame(width: 44, height: 44)
+                }.accessibilityLabel("展开历史对话")
+                Button { editedTitle = chat?.title ?? ""; renaming = true } label: {
+                    Text(chat?.title ?? CapabilityCopy.localized(InterfaceTerm.conversation.key))
+                        .font(.headline).lineLimit(1).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.foregroundStyle(.primary).accessibilityLabel("重命名当前对话")
+                Button { settings = true } label: {
+                    Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                }.accessibilityLabel("模型设置")
+            }.padding(.horizontal, 12).padding(.vertical, 4)
+                .overlay(alignment: .bottom) { Divider() }
             ConversationControls(chatID: chatID, settings: { settings = true })
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+        GeometryReader { viewport in
+            // Keep the reading surface and the figure disjoint, even while scrolling.
+            let portraitHeight = composerFocused || readingExecution != nil || viewport.size.height < 272
+                ? CGFloat.zero : min(138, max(94, viewport.size.height * 0.31))
+            VStack(spacing: 0) {
         ScrollViewReader { reader in
             let dividers = TopicDividers.dividers(chatID: chatID, messages: chat?.messages ?? [])
             ScrollView {
@@ -317,10 +424,15 @@ struct ChatView: View {
                         if PhoneToolTrace.isTrace(message) { ToolTraceRow(content: message.content).id(message.id) } else {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack { if message.role == "user" { LocalProfileBadge(size: 24) } else if let persona = store.preferences.messageAgents?[message.id], let agent = store.preferences.agents.first(where: { $0.id == persona.agentID }) { AgentAvatar(agent: agent, size: 24) } else { Image(systemName: "sparkles") }; Text(message.role == "user" ? localName : (store.preferences.messageAgents?[message.id]?.name ?? "Melo")).font(.caption.weight(.semibold)); Spacer(); Button { UIPasteboard.general.string = ReplyDocument.plainText(message.content) } label: { Image(systemName: "doc.on.doc").font(.caption2).foregroundStyle(.tertiary) }.accessibilityLabel("复制消息") }.foregroundStyle(message.role == "user" ? Color.secondary : meloAccent)
-                            ReplyContentView(content: message.content)
+                            let parts = ChatReplyParts(message.content, assistant: message.role == "assistant")
+                            if !parts.body.isEmpty { ReplyContentView(blocks: parts.body) }
                             MessageImages(messageID: message.id, preview: { imagePreview = $0 }, edit: useImage)
-                            if let run = store.execution(for: message.id) {
-                                ExecutionTimingView(record: run)
+                            let run = store.execution(for: message.id)
+                            if run != nil || !parts.patches.isEmpty {
+                                RunDisclosure(selection: $readingExecution, key: message.id, reader: reader,
+                                              record: run, patches: parts.patches)
+                            }
+                            if let run {
                                 HStack {
                                     Button { executionRunID = run.runId; showExecution = true } label: { Label("回看任务空间", systemImage: "atom").font(.caption) }.disabled(needsUser)
                                     Spacer()
@@ -350,8 +462,8 @@ struct ChatView: View {
                                     }
                                 }
                             }
-                        }.padding(14).padding(.leading, 10)
-                        .background(message.role == "user" ? meloGold.opacity(0.065) : meloBackground.opacity(0.3), in: RoundedRectangle(cornerRadius: 22))
+                        }.padding(.vertical, 12).padding(.leading, 18).padding(.trailing, 10)
+                        .background(message.role == "user" ? meloGold.opacity(0.065) : Color.clear, in: RoundedRectangle(cornerRadius: 22))
                         .overlay(alignment: .leading) {
                             VStack(spacing: 6) { Circle().fill(meloGold.opacity(0.7)).frame(width: 4, height: 4); Rectangle().fill(LinearGradient(colors: [meloGold.opacity(0.3), meloGold.opacity(0.04)], startPoint: .top, endPoint: .bottom)).frame(width: 0.5) }.padding(.vertical, 20).padding(.leading, 10)
                         }.id(message.id)
@@ -360,17 +472,26 @@ struct ChatView: View {
                     }
                     // The answer while it is being written: the card of a reply, without the rail that marks a
                     // saved message. It is replaced by the saved message when the reply ends.
-                    if store.isSending(chatID), let draft = store.replyDrafts[chatID], !draft.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("回复草稿 · 核验完成后保存", systemImage: "text.bubble").font(.caption).foregroundStyle(.secondary)
-                            ReplyContentView(content: draft)
-                        }.padding(14).background(meloBackground.opacity(0.3), in: RoundedRectangle(cornerRadius: 22))
-                        .accessibilityIdentifier("chat.replyDraft")
+                    if store.isSending(chatID) {
+                        let parts = ChatReplyParts(store.replyDrafts[chatID] ?? "")
+                        if !parts.body.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label("回复草稿 · 核验完成后保存", systemImage: "text.bubble").font(.caption).foregroundStyle(.secondary)
+                                ReplyContentView(blocks: parts.body)
+                            }.padding(.horizontal, 12).accessibilityIdentifier("chat.replyDraft")
+                        }
+                        let run = store.liveExecution(for: chatID)
+                        let notice = store.backgroundNotice(for: chatID)
+                        RunDisclosure(selection: $readingExecution, key: run?.runId ?? chatID, reader: reader,
+                                      record: run, patches: parts.patches,
+                                      status: store.activeImageAction(for: chatID).map { $0.title + "…" } ?? account.replyStatus(for: chatID),
+                                      background: notice.text, stop: { store.cancel(chatID: chatID) },
+                                      requiresForeground: notice.requiresForeground)
+                            .id(run?.runId ?? chatID).padding(.horizontal, 8)
+                        ForEach(Array((store.pendingSupplements[chatID] ?? []).enumerated()), id: \.offset) { _, text in
+                            Text("补充已送达，会在下一步加入：\(text)").font(.caption2).foregroundStyle(meloGold).lineLimit(2)
+                        }
                     }
-                    if store.isSending(chatID) { VStack(alignment: .leading, spacing: 6) {
-                        HStack { ProgressView().tint(meloAccent); VStack(alignment: .leading, spacing: 5) { Text(store.activeImageAction(for: chatID).map { $0.title + "…" } ?? account.replyStatus(for: chatID)).font(.subheadline).foregroundStyle(.secondary); RunProgressList(steps: store.liveSteps(for: chatID)); ForEach(Array((store.pendingSupplements[chatID] ?? []).enumerated()), id: \.offset) { _, text in Text("补充已送达，会在下一步加入：\(text)").font(.caption2).foregroundStyle(meloGold).lineLimit(2) }; Text(store.replyBackgroundStatus).font(.caption2).foregroundStyle(meloGold) }; Spacer(); Button("停止") { store.cancel(chatID: chatID) } }
-                        if let run = store.scenes(for: chatID).last { ExecutionTimingView(record: run) }
-                    }.padding() }
                     else if store.awaitingReply(chatID) {
                         if let notice = store.interruptionNotice(for: chatID) { Label(notice, systemImage: "pause.circle").font(.caption).foregroundStyle(meloGold).padding(.horizontal) }
                         if store.canContinueReply(chatID) {
@@ -380,7 +501,8 @@ struct ChatView: View {
                         }
                         if store.hasSavedReply(chatID) {
                             if !store.canContinueReply(chatID), let run = store.scenes(for: chatID).last {
-                                RunProgressList(steps: RunProgress.steps(run)).padding(.horizontal)
+                                RunDisclosure(selection: $readingExecution, key: run.runId, reader: reader, record: run)
+                                    .padding(.horizontal)
                             }
                             Button("保存当前进度并结束") { store.finishWithSavedProgress(chatID) }
                                 .font(.footnote).padding(.horizontal)
@@ -391,36 +513,76 @@ struct ChatView: View {
                     Color.clear.frame(height: 1).id("bottom")
                 }.padding(16)
             }.scrollDismissesKeyboard(.interactively)
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+            .composerDismissal($composerFocused)
             .accessibilityIdentifier("chat.messages")
             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in followReplyDraft = false })
-            .onChange(of: store.isSending(chatID)) { _, sending in if sending { followReplyDraft = true } }
-            .onChange(of: store.replyDrafts[chatID]) { _, _ in if followReplyDraft { reader.scrollTo("bottom", anchor: .bottom) } }
-            .onChange(of: chat?.messages.count) { _, _ in withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: store.isSending(chatID)) { _, sending in
+                if sending {
+                    readingExecution = nil
+                    followReplyDraft = true
+                } else if let key = readingExecution, chat?.messages.contains(where: { $0.id == key }) != true {
+                    readingExecution = nil
+                }
+            }
+            .onChange(of: chatID) { _, _ in readingExecution = nil }
+            // The keyboard and the figure both resize this viewport after send.
+            // Follow until the user starts reading a previous message or a file.
+            .onChange(of: viewport.size.height) { _, _ in
+                if store.isSending(chatID) && RunProgress.shouldFollow(followReplyDraft, reading: readingExecution) {
+                    reader.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: store.replyDrafts[chatID]) { _, _ in if RunProgress.shouldFollow(followReplyDraft, reading: readingExecution) { reader.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: chat?.messages.count) { _, _ in
+                guard readingExecution == nil else { return }
+                if store.isSending(chatID) && !followReplyDraft { return }
+                if store.isSending(chatID) { reader.scrollTo("bottom", anchor: .bottom) }
+                else { withAnimation { reader.scrollTo("bottom", anchor: .bottom) } }
+            }
             .onAppear { reader.scrollTo("bottom", anchor: .bottom) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-         .background {
+         if portraitHeight > 0 {
              let until = store.portraitReadingDeadline(for: chatID)
              let dates = scenePhase == .active ? [Date.distantPast] + [until].compactMap { $0 } : [.distantPast]
              TimelineView(.explicit(dates)) { _ in
                  ConversationPortrait(composing: composerFocused, pose: store.conversationPose(for: chatID, readingUntil: until),
                                       tier: store.portraitTier(for: chatID))
-             }
+             }.frame(height: portraitHeight)
          }
-            VStack(spacing: 8) {
-                ImageComposerBar(plan: Binding(get: { imagePlan }, set: { imagePlan = $0 }), importID: $imageImportID, chatID: chatID, onPreview: { imagePreview = $0 }).id(chatID)
-                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+            }
+        }
+            if !composerFocused {
+                Text("回复可能有误，请核实重要信息").font(.caption2).foregroundStyle(.secondary)
+                    .padding(.horizontal, 18).padding(.vertical, 4)
+            }
+            VStack(alignment: .leading, spacing: 3) {
                 voiceInputPanel
                 voiceCallPanel
-                HStack(alignment: .bottom, spacing: 8) {
                     if deviceSpeech.speechFailed { Text(deviceSpeech.speechStatus).font(.caption2).foregroundStyle(.red) }
                     if deviceSpeech.speechActive { Button { LocalDeviceServices.shared.stopSpeech() } label: { Image(systemName: "speaker.slash") }.accessibilityLabel("停止朗读") }
-                    AtomicButton(busy: store.isSending(chatID)) { executionRunID = nil; showExecution = true }.disabled(needsUser)
+                HStack(spacing: 4) {
                     TextField(store.isSending(chatID) ? "输入补充要求" : "给\(store.agent(for: chatID).name)发消息", text: Binding(get: { draft }, set: { value in
                         if value != draft && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { store.beganPortraitInput(chatID) }
                         draft = value
-                    }), axis: .vertical).focused($composerFocused).accessibilityIdentifier("chat.composer").font(.subheadline).lineLimit(2...4).padding(.horizontal, 10).padding(.vertical, 8).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
+                    }), axis: .vertical)
+                    .focused($composerFocused).accessibilityIdentifier("chat.composer")
+                    .font(.footnote).lineLimit(2...3).fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .preference(key: ComposerActiveKey.self, value: composerFocused)
+                    .padding(.horizontal, 9).padding(.vertical, 2)
+                    if composerFocused {
+                        DismissKeyboardButton(identifier: "chat.dismissKeyboard") { composerFocused = false }
+                    }
+                }
+                ImageComposerBar(plan: Binding(get: { imagePlan }, set: { imagePlan = $0 }),
+                                 importID: $imageImportID, chatID: chatID,
+                                 onPreview: { imagePreview = $0 }, languageOptions: {
+                        Picker("语音识别语言", selection: $voiceLanguage) {
+                            Text("中文").tag("zh-CN"); Text("English").tag("en-US"); Text("系统语言").tag("system")
+                        }
+                        .disabled(voiceInput.state.active)
+                    }, actions: {
+                    AtomicButton(busy: store.isSending(chatID)) { executionRunID = nil; showExecution = true }.disabled(needsUser)
                     Button {
                         composerFocused = false
                         if voiceCall.active { voiceCall.end(clearTranscript: true) }
@@ -432,7 +594,7 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: voiceCall.active ? "phone.down.fill" : "waveform")
                             .font(MeloType.control()).foregroundStyle(voiceCall.active ? meloGold : meloAccent)
-                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: Circle())
+                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
                     }.accessibilityIdentifier("chat.voiceCall")
                      .accessibilityLabel(voiceCall.active ? InterfaceCopy.localized("挂断语音通话") : InterfaceCopy.localized("开始语音通话"))
                     Button {
@@ -448,25 +610,18 @@ struct ChatView: View {
                     } label: {
                         Image(systemName: voiceInput.state.recording ? "stop.fill" : "mic.fill")
                             .font(MeloType.control()).foregroundStyle(voiceInput.state.active ? meloGold : meloAccent)
-                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: Circle())
+                            .frame(width: 44, height: 44).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 13))
                     }.disabled(voiceInput.state.status == "stopping" || voiceCall.active)
                      .accessibilityLabel(voiceInput.state.active ? "停止语音输入" : "语音输入，转为文字后确认发送")
-                    Button { let text = draft; if store.isSending(chatID) { store.supplement(text, chatID: chatID); draft = ""; return }; store.send(text, chatID: chatID, imageTask: imagePlan); if store.isSending(chatID) { composerFocused = false; draft = ""; imagePlan = ImageTaskPlan(model: imagePlan.model, size: imagePlan.size, quality: imagePlan.quality, connectionID: imagePlan.connectionID) } } label: { Image(systemName: store.isSending(chatID) ? "text.badge.plus" : "arrow.up").font(.headline).frame(width: 44, height: 44).background(meloAccent, in: Circle()).foregroundStyle(.black) }.disabled(chat == nil || imageImportID != nil || voiceInput.state.active || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (store.isSending(chatID) || ((imagePlan.references.isEmpty || imagePlan.makesImage) && store.pendingVideos[chatID] == nil))) || !store.storageReady).accessibilityLabel(store.isSending(chatID) ? "补充到正在进行的回复" : "发送消息")
-                }
-                HStack {
-                    if composerFocused {
-                        Button("收起键盘", systemImage: "keyboard.chevron.compact.down") { composerFocused = false }
-                            .font(.caption).frame(minHeight: 32).accessibilityIdentifier("chat.dismissKeyboard")
-                    }
-                    Menu {
-                        Picker("语音识别语言", selection: $voiceLanguage) {
-                            Text("中文").tag("zh-CN"); Text("English").tag("en-US"); Text("系统语言").tag("system")
-                        }
-                    } label: { Text(voiceLanguage == "zh-CN" ? "听写 · 中文" : voiceLanguage == "en-US" ? "听写 · English" : "听写 · 系统语言").font(.caption2) }.disabled(voiceInput.state.active)
-                    Spacer()
-                    Text("回复可能有误，请核实重要信息").font(MeloType.meta()).foregroundStyle(.tertiary)
-                }
-            }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 6).background(meloBackground.opacity(0.65))
+                    Button { let text = draft; if store.isSending(chatID) { if store.supplement(text, chatID: chatID) { draft = "" }; return }; store.send(text, chatID: chatID, imageTask: imagePlan); if store.isSending(chatID) { composerFocused = false; if draft == text { draft = "" }; imagePlan = ImageTaskPlan(model: imagePlan.model, size: imagePlan.size, quality: imagePlan.quality, connectionID: imagePlan.connectionID) } } label: { Image(systemName: store.isSending(chatID) ? "text.badge.plus" : "arrow.up").font(.headline).frame(width: 44, height: 44).background(meloAccent, in: RoundedRectangle(cornerRadius: 13)).foregroundStyle(.black) }.disabled(chat == nil || imageImportID != nil || voiceInput.state.active || (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (store.isSending(chatID) || ((imagePlan.references.isEmpty || imagePlan.makesImage) && store.pendingVideos[chatID] == nil))) || !store.storageReady).accessibilityLabel(store.isSending(chatID) ? "补充到正在进行的回复" : "发送消息")
+                    })
+                    .id(chatID)
+                    .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(MeloTheme.inset, in: RoundedRectangle(cornerRadius: 21))
+            .overlay { RoundedRectangle(cornerRadius: 21).stroke(meloGold.opacity(0.22), lineWidth: 0.8) }
+            .padding(.horizontal, 12).padding(.bottom, 6)
         }
         .onAppear { store.selectedConversationID = chatID; store.preparePortraitTier(chatID) }
         .onDisappear { voiceInput.cancel(); voiceCall.end(); store.flushDrafts() }
@@ -522,6 +677,12 @@ struct ChatView: View {
                         Color.black.opacity(0.25).ignoresSafeArea().onTapGesture { withAnimation { historyVisible = false } }
                         VStack(spacing: 0) {
                             HStack { Text("melo").font(.title3.weight(.medium)); Spacer(); Button { withAnimation { historyVisible = false } } label: { Label("回到对话", systemImage: "xmark").font(.caption).frame(minHeight: 44) }.accessibilityLabel("关闭历史对话") }.padding(.horizontal, 24).padding(.top, 14)
+                            if geometry.size.height > 620 {
+                                ReadingDestinations(selected: 1) { id in historyVisible = false; navigate(id) }.padding(.horizontal, 24)
+                            } else {
+                                Menu { ReadingDestinations(selected: 1) { id in historyVisible = false; navigate(id) } } label: { Label("工作空间", systemImage: "sidebar.left").frame(minHeight: 44) }
+                            }
+                            Divider()
                             HistoryView(selectedID: chatID) { id in chatID = id; withAnimation { historyVisible = false } }
                         }.frame(width: min(geometry.size.width * 0.9, 390)).frame(maxHeight: .infinity).background { SmokeSheetSurface() }.overlay(alignment: .trailing) { Rectangle().fill(meloGold.opacity(0.25)).frame(width: 0.5) }.transition(.move(edge: .leading))
                     }
@@ -634,14 +795,23 @@ struct ToolTraceRow: View {
     private var failed: Bool {
         content.split(separator: "\n", maxSplits: 1).first?.contains(AgentLoopContract.shared.traceStatusLabels["failed"] ?? "本轮失败") == true
     }
+    @State private var expanded = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(failed ? LocalizedStringKey("失败") : LocalizedStringKey("已取消"), systemImage: "wrench.and.screwdriver").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            Text(verbatim: content).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 4) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 8) {
+                    Label(failed ? LocalizedStringKey("失败") : LocalizedStringKey("已取消"), systemImage: "wrench.and.screwdriver")
+                        .foregroundStyle(.secondary)
+                    Text("工具轨迹")
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
+                }.font(.footnote).foregroundStyle(meloAccent)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if expanded {
+                Text(verbatim: content).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) { Rectangle().fill(MeloTheme.edge).frame(width: 1) }
+            }
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("工具轨迹")
     }
 }

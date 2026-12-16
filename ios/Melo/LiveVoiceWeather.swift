@@ -24,7 +24,7 @@ struct LiveVoiceWeatherQuery: Equatable {
         options: .regularExpression) != nil,
       name.range(
         of:
-          #"我|你|她|不用查|别查|算了|取消|住址|办公室|医院|学校|酒店|餐厅|机场|车站|门口|家里|外面|那儿|这里|天气|预报|降雨|几度|现在|今天|明天|后天|下午|晚上|小时|早上|周|昨天|附近|当地|那边|哪里|会不会|是否|能否|一下|怎么样|并|再|顺便|且|以及|然后|如果|的话|帮|请|\b(here|there|home|office|hotel|hospital|school|airport|station|stop|cancel|never mind|find|write|draft|account|remind|what|who|where|how|me|my|us|then|and|nearby|week|next|hour|afternoon|tonight|today|tomorrow|yesterday|weather|forecast|please|also|in|for|at|is|it|going|will|be|can)\b"#,
+          #"我|你|她|不要|不用|不查|不必|别查|禁止|算了|取消|住址|办公室|医院|学校|酒店|餐厅|机场|车站|门口|家里|外面|那儿|这里|天气|预报|降雨|几度|现在|今天|明天|后天|上午|中午|下午|晚上|小时|早上|今晚|明早|明晚|凌晨|周|星期|昨天|前天|未来|下月|下个月|[一二两三四五六七八九十几多]天|附近|当地|那边|哪里|会不会|是否|能否|一下|怎么样|并|再|顺便|且|以及|然后|如果|的话|帮|请|\b(here|there|home|office|hotel|hospital|school|airport|station|stop|cancel|never mind|find|write|draft|account|remind|what|who|where|how|me|my|us|then|and|nearby|no|not|on|or|this|week|weekend|next|days|hour|morning|afternoon|evening|tonight|now|current|currently|today|tomorrow|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|raining|rain|temperature|weather|forecast|please|also|in|for|at|is|it|going|will|be|can)\b"#,
         options: [.regularExpression, .caseInsensitive]) == nil
     else { return nil }
     return name
@@ -47,53 +47,41 @@ struct LiveVoiceWeatherQuery: Equatable {
     return names
   }()
 
+  // Parse only a complete, single-location question. The date can precede
+  // or follow the place, but cannot be inferred from characters inside it.
+  private static let chineseQuestion = try! NSRegularExpression(pattern:
+    #"^(?:请(?:问)?|帮我|给我)?(?:查(?:一?下|查)?|看看|看一下)?(?<before>今天|明天|大后天|后天|现在)?(?<city>[\p{Han}\p{Latin} '’-]{0,48}?)(?<after>今天|明天|大后天|后天|现在)?的?(?<weather>天气(?:预报)?(?:怎么样|如何|怎样|好吗)?|会(?:不会)?下雨吗?|下不下雨|下雨(?:吗|么)?|气温(?:多少(?:度)?|怎么样)?|冷不冷|热不热|多少度|几度)$"#)
+  private static let englishQuestion = try! NSRegularExpression(pattern:
+    #"^(?:(?:what(?:['’]s| is)(?: the)? |how(?:['’]s| is)(?: the)? |(?:check |tell me )(?:the )?|the )?(?:(?<before>current) )?(?<weather>weather(?: forecast)?|forecast|temperature)(?: like)?|(?<presentRain>is it raining)|(?<futureRain>will it rain))(?: (?<day>(?:the )?day after tomorrow|tomorrow|today|right now|currently))?(?: (?:in|for|at) (?<city>[\p{Latin}][\p{Latin} '’-]{0,47}?)(?: (?<after>(?:the )?day after tomorrow|tomorrow|today|right now|currently))?)?$"#)
+
   static func parseEligible(_ raw: String) -> Self? {
-    let s = raw.lowercased().trimmingCharacters(
-      in: .whitespacesAndNewlines.union(.punctuationCharacters))
-    guard !s.isEmpty else { return nil }
-    let zh = s.range(of: #"\p{Han}"#, options: .regularExpression) != nil
-    let day: Day =
-      s.contains("后天") || s.contains("day after tomorrow")
-      ? .dayAfter
-      : s.contains("明天") || s.contains("tomorrow")
-        ? .tomorrow
-        : s.contains("现在") || s.contains("right now") || s.contains("currently")
-          || s.contains("current ") || s.hasPrefix("is it raining") ? .now : .today
-    let weather =
-      #"(?:天气(?:预报)?(?:怎么样|如何|怎样|好吗)?|会(?:不会)?下雨吗?|下不下雨|下雨(?:吗|么)?|气温(?:多少(?:度)?|怎么样)?|冷不冷|热不热|多少度|几度)"#
-    let time = #"(?:今天|明天|后天|现在)"#
-    let place = #"([\p{Han}\p{Latin}][\p{Han}\p{Latin} '’-]{0,47}?)"#
-    let enPlace = #"([\p{Latin}][\p{Latin} '’-]{0,47}?)"#
-    let enDay = #"(?:the day after tomorrow|day after tomorrow|tomorrow|today|right now|currently)"#
-    let enWeather = #"(?:weather(?: forecast)?|forecast|temperature)"#
-    let enStart =
-      #"(?:what(?:'s| is)(?: the)? |how(?:'s| is)(?: the)? |(?:check |tell me )(?:the )?|the )?"#
-    let patterns: [String]
-    if zh {
-      let prefix = #"^(?:请(?:问)?|帮我|给我)?(?:查(?:一?下|查)?|看看|看一下)?"#
-      patterns = [
-        prefix + "(?:" + time + ")?" + place + "(?:" + time + ")?的?" + weather + "$",
-        prefix + "(?:" + time + ")?的?" + weather + "()$",
-      ]
-    } else {
-      patterns = [
-        "^" + enStart + "(?:current )?" + enWeather + "(?: like)?(?: " + enDay + ")? (?:in|for|at) "
-          + enPlace + "(?: " + enDay + ")?$",
-        "^is it raining in " + enPlace + "(?: right now)?$",
-        "^will it rain(?: " + enDay + ")? in " + enPlace + "(?: " + enDay + ")?$",
-        "^" + enStart + "(?:current )?" + enWeather + "(?: like)?(?: " + enDay + ")?()$",
-        "^will it rain(?: " + enDay + ")?()$",
-      ]
+    let text = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    guard !text.isEmpty, text.utf16.count <= 160 else { return nil }
+    let zh = text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+    let pattern = zh ? chineseQuestion : englishQuestion
+    guard let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+    func field(_ name: String) -> String? {
+      guard let range = Range(match.range(withName: name), in: text), !range.isEmpty else { return nil }
+      return String(text[range]).trimmingCharacters(in: .whitespaces)
     }
-    for pattern in patterns {
-      if let value = capture(pattern, in: s) {
-        if value.isEmpty { return Self(city: nil, day: day, chinese: zh) }
-        if let city = cityName(value) {
-          return Self(city: knownCities.contains(city.lowercased()) ? city : nil, day: day, chinese: zh)
-        }
-      }
+    let times = (zh ? ["before", "after"] : ["before", "day", "after"]).compactMap(field)
+    guard times.count <= 1 else { return nil }
+    let presentRain = !zh && field("presentRain") != nil
+    let futureRain = !zh && field("futureRain") != nil
+    let day: Day
+    switch times.first {
+    case "现在", "current", "currently", "right now": day = .now
+    case "今天", "today": day = .today
+    case "明天", "tomorrow": day = .tomorrow
+    case "后天", "day after tomorrow", "the day after tomorrow": day = .dayAfter
+    case nil: day = presentRain ? .now : .today
+    default: return nil
     }
-    return nil
+    guard !presentRain || day == .now, !futureRain || day != .now else { return nil }
+
+    guard let place = field("city") else { return Self(city:nil, day:day, chinese:zh) }
+    guard let city = cityName(place) else { return nil }
+    return Self(city: knownCities.contains(city.lowercased()) ? city : nil, day:day, chinese:zh)
   }
 
   func followingCity(_ text: String) -> Self? {

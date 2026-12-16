@@ -73,6 +73,19 @@ struct AgentLoopRequest: @unchecked Sendable {
     /// member's report, a check's verdict or tool arguments. The text is a draft until the reply is saved.
     var onDraft: (@MainActor (String) -> Void)? = nil
 
+    // All providers use this mapping both to scope their catalog and to authorize
+    // what will actually go over the wire after any suspended work.
+    private static func toolName(_ spec: [String: Any]) -> String? {
+        switch spec["type"] as? String {
+        case "web_search", "web_search_preview": return "native_web_search"
+        case "image_generation": return "image_generation"
+        default: return spec["name"] as? String ?? (spec["function"] as? [String: Any])?["name"] as? String
+        }
+    }
+    static func toolNames(_ body: [String: Any]) -> [String] {
+        (body["tools"] as? [[String: Any]] ?? []).map { toolName($0) ?? "" }
+    }
+
     // Start each member with a fresh model context. Keep provider-specific
     // function/result pairs together within that member's own transcript.
     func scopedBody(_ base: [String: Any], responses: Bool, anthropic: Bool = false) -> [String: Any] {
@@ -104,12 +117,7 @@ struct AgentLoopRequest: @unchecked Sendable {
             }
         } else if let job = internalJob {
             let allowed = Set(job["tools"] as? [String] ?? [])
-            specs = specs.filter { spec in
-                let type = spec["type"] as? String ?? ""
-                if ["web_search","web_search_preview"].contains(type) { return allowed.contains("native_web_search") }
-                let name = spec["name"] as? String ?? (spec["function"] as? [String: Any])?["name"] as? String
-                return name.map(allowed.contains) == true
-            }
+            specs = specs.filter { Self.toolName($0).map(allowed.contains) == true }
             if allowed.contains("calculator"), let calc = Self.definition((SharedLoopPolicy.value("catalog", ["names":["calculator"]]) as? [[String: Any]])?.first) {
                 specs.append(wire(calc))
             }
@@ -132,12 +140,7 @@ struct AgentLoopRequest: @unchecked Sendable {
                 body["messages"] = rows
             }
             if !leadWithheld.isEmpty {
-                specs = specs.filter { spec in
-                    let type = spec["type"] as? String ?? ""
-                    if ["web_search","web_search_preview"].contains(type) { return !leadWithheld.contains("native_web_search") }
-                    let name = spec["name"] as? String ?? (spec["function"] as? [String: Any])?["name"] as? String
-                    return name.map { !leadWithheld.contains($0) } ?? true
-                }
+                specs = specs.filter { Self.toolName($0).map { !leadWithheld.contains($0) } == true }
                 dropUnusedSearchInclude()
                 if responses, let text = body["instructions"] as? String { body["instructions"] = Self.restrictedLeadInstructions(text, withheld: leadWithheld) }
                 else if anthropic, let text = body["system"] as? String { body["system"] = Self.restrictedLeadInstructions(text, withheld: leadWithheld) }
@@ -150,6 +153,12 @@ struct AgentLoopRequest: @unchecked Sendable {
             if let control = internalDefinition { specs.append(wire(control)) }
             if leadCalculator, !specs.contains(where: { ($0["name"] as? String ?? ($0["function"] as? [String: Any])?["name"] as? String) == "calculator" }),
                let calculator = Self.definition((SharedLoopPolicy.value("catalog", ["names": ["calculator"]]) as? [[String: Any]])?.first) { specs.append(wire(calculator)) }
+        }
+        if !leadWithheld.isEmpty {
+            let choice = body["tool_choice"] as? String ?? (body["tool_choice"] as? [String:Any]).flatMap(Self.toolName)
+            if let choice, choice == "required" || leadWithheld.contains(choice) {
+                body.removeValue(forKey: "tool_choice")
+            }
         }
         if internalJob == nil, textMemberInstruction == nil, let progressDefinition { specs.append(wire(progressDefinition)) }
         if specs.isEmpty {
@@ -171,6 +180,7 @@ struct AgentLoopRequest: @unchecked Sendable {
     /// A restriction never instructs the lead to recreate the denied work through a member.
     static func restrictedLeadInstructions(_ text: String, withheld: Set<String>) -> String {
         var text = text
+        if withheld.contains("image_generation") { text = text.replacingOccurrences(of: ChatGPTRequest.imageCapability, with: "") }
         if withheld.contains("native_web_search") && withheld.contains("web_search") { text = text.replacingOccurrences(of: ChatGPTRequest.searchCapability, with: "") }
         if withheld.contains("open_url") && withheld.contains("web_screenshot") { text = text.replacingOccurrences(of: WebPageToolSpec.instructions, with: "") }
         return text
@@ -342,6 +352,9 @@ struct AgentLoopHooks {
     var onMemberJob: (@MainActor (Int?) -> Void)? = nil
     /// Supplements typed while the turn runs; taken before every model call from the second on.
     var takeSupplements: (@MainActor () -> [String])? = nil
+    var hasPendingSupplements: (@MainActor () -> Bool)? = nil
+    /// Shared by the lead and every member. Reading never consumes the lead's queue.
+    var liveToolAllowed: (@MainActor (String) -> Bool)? = nil
     var onSupplementsJoined: (@MainActor ([String]) -> Void)? = nil
 }
 
@@ -365,12 +378,27 @@ final class AgentLoop: @unchecked Sendable {
     /// accepts 2 000 000 bytes (SharedAgentCore.evaluateSync). Their number and their total size are
     /// bounded, oldest rows first, as on Android; the result is how many leading rows to drop.
     static func observationOverflow(_ rows: [[String: Any]], maxRows: Int = 128, maxBytes: Int = 1_200_000) -> Int {
-        var drop = max(0, rows.count - maxRows)
-        guard rows.count - drop > 32 else { return drop }
-        let sizes = rows.map { row in 200 + ["output", "text"].reduce(0) { $0 + ((row[$1] as? String)?.utf8.count ?? 0) } }
-        var total = sizes.dropFirst(drop).reduce(0, +)
-        while rows.count - drop > 1 && total > maxBytes { total -= sizes[drop]; drop += 1 }
-        return drop
+        var kept = 0, bytes = 2 // [] and a comma between serialized rows.
+        for row in rows.reversed().prefix(maxRows) {
+            guard let data = try? JSONSerialization.data(withJSONObject: row) else { break }
+            bytes += data.count + (kept == 0 ? 0 : 1)
+            // If earlier rows are omitted, reserve the marker on the first retained row.
+            guard bytes + (kept + 1 < rows.count ? 24 : 0) <= maxBytes else { break }
+            kept += 1
+        }
+        return rows.count - kept
+    }
+    /// Persist the gap with the affected turn, including across member boundaries
+    /// and cursor recovery. Text excerpts and ordinary chat history are unrelated.
+    static func retainObservations(_ rows: inout [[String: Any]]) -> Int {
+        let dropped = observationOverflow(rows)
+        guard dropped > 0 else { return 0 }
+        rows.removeFirst(dropped)
+        if rows.isEmpty {
+            rows.append(["type":"history_gap", "id":"history-gap", "ok":false, "executed":false])
+        }
+        rows[0]["historyTruncated"] = true
+        return dropped
     }
     private var contract: AgentLoopContract { .shared }
     private var completionObservations: [[String: Any]] = []
@@ -410,8 +438,10 @@ final class AgentLoop: @unchecked Sendable {
     func run() async throws -> AgentLoopOutcome {
         // One reply shares the pages it has read in full (PhonePageCache): a later part of the same page
         // does not load the page again.
-        try await PhoneExecutionScope.$pageCache.withValue(PhoneExecutionScope.pageCache ?? PhonePageCache()) {
-            try await LoopTrace.withRun(runID: hooks.traceRunID ?? UUID().uuidString, goal: latestUserMessage, outcome: { $0.completion?.outcome ?? "unknown" }) { try await self.runWithTrace() }
+        try await PhoneExecutionScope.$dispatch.withValue(PhoneExecutionScope.dispatch.narrowed(by: hooks.liveToolAllowed)) {
+            try await PhoneExecutionScope.$pageCache.withValue(PhoneExecutionScope.pageCache ?? PhonePageCache()) {
+                try await LoopTrace.withRun(runID: hooks.traceRunID ?? UUID().uuidString, goal: latestUserMessage, outcome: { $0.completion?.outcome ?? "unknown" }) { try await self.runWithTrace() }
+            }
         }
     }
     /// An answer as it is shown while it is written: without the `[UNCERTAIN: …]` note the model may put
@@ -468,9 +498,40 @@ final class AgentLoop: @unchecked Sendable {
         return PhoneRunBudget.reply(exhausted)
     }
 
+    private struct SupersededCall: Error {}
+    private static func supersededOutcome() -> PhoneToolOutcome {
+        PhoneToolEnvelope.finalize(ok: false, error: "REQUEST_SUPERSEDED", output: "Not started. Reconsider this call under the updated user instructions.")
+    }
+
+    // Check on the same actor as the host entry, after status, checkpoint and
+    // trace awaits. Only joinSupplements may consume or acknowledge the queue.
+    @MainActor private func performCurrent(_ call: ResponsesFunctionCall, using tools: AgentLoopTools) async throws -> PhoneToolResult {
+        try Task.checkCancellation()
+        guard hooks.hasPendingSupplements?() != true, hooks.liveToolAllowed?(call.name) != false else { throw SupersededCall() }
+        return await tools.perform(call)
+    }
+
+    // Apply the latest restrictions after draft/status/trace awaits, just
+    // before the provider receives its catalog (including hosted search).
+    @MainActor private func currentRequest(_ input: AgentLoopRequest, names: Set<String>) -> AgentLoopRequest {
+        guard let allowed = hooks.liveToolAllowed else { return input }
+        var request = input
+        if var job = request.internalJob {
+            job["tools"] = (job["tools"] as? [String] ?? []).filter { allowed($0) }
+            request.internalJob = job
+        }
+        for name in names.union(["native_web_search", "image_generation", "calculator"]) where !allowed(name) {
+            request.leadWithheld.insert(name)
+        }
+        if request.leadWithheld.contains("calculator") { request.leadCalculator = false }
+        if !allowed("route_task") { request.internalDefinition = nil }
+        if !allowed("task_progress") { request.progressDefinition = nil }
+        return request
+    }
+
     private func takeSupplements() async -> [String] {
         guard let take = hooks.takeSupplements else { return [] }
-        return await take().map { JSText.prefix(JSText.trim($0), contract.supplementMaxChars) }.filter { !$0.isEmpty }
+        return await take().map { JSText.trim($0) }.filter { !$0.isEmpty }
     }
 
     // MARK: invoke-model
@@ -484,8 +545,11 @@ final class AgentLoop: @unchecked Sendable {
         var evidence: [PhoneUncertainty.ToolPair] = []
 
         var screenshots = hooks.resumeCursor?.screenshots ?? 0
-        let permittedDefinitions = (tools?.definitions ?? []).filter { ChatGPTRequest.allowsTool($0.name, messages: goalHistory.isEmpty ? [ChatMessage(role: "user", content: latestUserMessage)] : goalHistory) }
-        var offered = Set(permittedDefinitions.map(\.name))
+        let userHistory = goalHistory.isEmpty ? [ChatMessage(role: "user", content: latestUserMessage)] : goalHistory
+        var access = PhoneTurnAccess(history: userHistory)
+        let requestsPublicEvidence = ChatGPTRequest.requiresSearch(userHistory)
+        let declared = Set((tools?.definitions ?? []).map(\.name))
+        var offered = access.allowed(declared)
         if let exhausted = budget.exhausted(), exhausted.reason == "policy-unavailable" {
             return AgentLoopOutcome(text: await exhaustedStop(exhausted), stop: .budget, finalRound: nil, sources: sources, searched: searched, calls: records)
         }
@@ -497,10 +561,9 @@ final class AgentLoop: @unchecked Sendable {
         var initialWithheld = Self.leadWithheld(catalog)
         var routeGoal = goal.original
         func narrowCapabilities(_ instruction: String) {
-            for name in Array(offered) + ["calculator", "native_web_search"] {
-                let allowed = SharedLoopPolicy.value("requestToolAllowed", ["tool": name == "native_web_search" ? "web_search" : name, "text": instruction]) as? Bool == true
-                if !allowed { initialWithheld.insert(name) }
-            }
+            access.narrow([instruction])
+            let all = declared.union(["calculator", "native_web_search", "image_generation"])
+            initialWithheld.formUnion(all.subtracting(access.allowed(all)))
         }
         narrowCapabilities(routeGoal)
         func narrowRouting(_ amendment: String) {
@@ -530,9 +593,7 @@ final class AgentLoop: @unchecked Sendable {
         var leadAssignmentRound: AgentRound?
         var observationsAtStart = member.firstObservation, jobRounds = member.rounds
         func boundObservations() {
-            let dropped = Self.observationOverflow(completionObservations)
-            guard dropped > 0 else { return }
-            completionObservations.removeFirst(dropped)
+            let dropped = Self.retainObservations(&completionObservations)
             observationsAtStart = max(0, observationsAtStart - dropped)
         }
         let transport = self.transport
@@ -637,7 +698,14 @@ final class AgentLoop: @unchecked Sendable {
             try leadCore.resume(cursor.core)
             try goal.resume(cursor.goal)
             for amendment in goal.snapshot?["amendments"] as? [String] ?? [] { narrowRouting(amendment) }
-            if let data = cursor.observations { completionObservations = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? [] }
+            if let data = cursor.observations {
+                guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                    throw MeloError.message("恢复前请核对原对话的连接、Agent 和权限。")
+                }
+                completionObservations = rows
+                boundObservations()
+                cursor.observations = try JSONSerialization.data(withJSONObject: completionObservations)
+            }
             sources = cursor.sources; searched = cursor.searched
             candidateRound = cursor.candidate.map { AgentRound(text: $0) }
             if iteration > 0 || !completionObservations.isEmpty { transcript.append(.userText(cursor.context())) }
@@ -682,9 +750,11 @@ final class AgentLoop: @unchecked Sendable {
                 assignments[index].removeValue(forKey: "submitted")
                 member.assignments[index].removeValue(forKey: "submitted")
             }
-            for supplement in supplements { narrowRouting(supplement) }
+            for supplement in supplements {
+                narrowRouting(supplement)
+                try goal.update("amend", ["amendment": supplement])
+            }
             member.disabled = catalog == nil
-            try goal.update("amend", ["amendment": contract.supplementMessage(supplements)])
             candidateRound = nil
             transcript.append(.userText(contract.supplementMessage(supplements)))
             await hooks.onSupplementsJoined?(supplements)
@@ -747,10 +817,13 @@ final class AgentLoop: @unchecked Sendable {
                     request.onDraft = { [hooks] text in hooks.onDraft?(Self.draftText(text), false) }
                 } else if job == nil { await hooks.onDraft?(Self.draftText(candidateRound?.text ?? ""), true) }
                 do {
-                    let roundTransport = transport, roundRequest = request
+                    let roundTransport = transport, roundRequest = request, roundTools = offered
                     round = try await LoopTrace.model(purpose: checkingGoal ? "goal-check" : "loop", input: ["iteration":iteration,"toolNames":Array(offered),"loadedToolInstructions":tools?.instructionsWithContract ?? ""], snapshot: { value in
                         ["text":value.text,"calls":value.calls.map { ["id":$0.callID,"name":$0.name,"arguments":$0.arguments] },"inputTokens":value.inputTokens as Any? ?? NSNull(),"outputTokens":value.outputTokens as Any? ?? NSNull(),"usageOrigin":value.inputTokens == nil ? "unknown" : "provider"]
-                    }) { try await withDeadline(budget) { try await roundTransport.round(roundRequest) } }
+                    }) { try await withDeadline(budget) {
+                        let current = await self.currentRequest(roundRequest, names: roundTools)
+                        return try await roundTransport.round(current)
+                    } }
                     break
                 } catch let error as RequestTooLarge where !checkingGoal {
                     // audit C-8 parity: condense older tool outputs once and retry; never on the first call.
@@ -902,7 +975,7 @@ final class AgentLoop: @unchecked Sendable {
                 // The completion check also judges the claim this answer flags as
                 // uncertain, as on the desktop; finalize then needs no request of its own.
                 let currentTools = Array(offered.subtracting(initialWithheld)) + (nativeSearchAvailable && !initialWithheld.contains("native_web_search") ? ["native_web_search"] : [])
-                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }, "capabilities": currentTools], "reply": round.text, "uncertainClaim": flaggedClaim(round.text), "tools": currentTools + (catalog != nil && job == nil && !isTextMember ? ["task_progress"] : []), "research": ChatGPTRequest.requiresSearch(latestUserMessage), "roundsLeft": maxIterations - core.rounds]])
+                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }, "capabilities": currentTools], "reply": round.text, "uncertainClaim": flaggedClaim(round.text), "tools": currentTools + (catalog != nil && job == nil && !isTextMember ? ["task_progress"] : []), "research": requestsPublicEvidence, "roundsLeft": maxIterations - core.rounds]])
                 if goal.checking {
                     if !memberCandidate { try core.event("feedback") }
                     iteration += 1; continue
@@ -978,7 +1051,7 @@ final class AgentLoop: @unchecked Sendable {
                             LoopTrace.emit("tool.dispatch.started",["callId":call.callID,"name":call.name,"effectState":"dispatched","dispatchLayer":"host-executor","parallel":true])
                             await LoopTrace.current?.root.flush()
                             try Task.checkCancellation()
-                            return try await self.withDeadline(scopedBudget) { await tools.perform(call) }
+                            return try await self.withDeadline(scopedBudget) { try await self.performCurrent(call, using: tools) }
                         }
                     }
                 }
@@ -987,16 +1060,21 @@ final class AgentLoop: @unchecked Sendable {
             for (callIndex, wire) in calls.enumerated() {
                 let call = localCall(wire)
                 let args = OrderedJSON.arguments(call.arguments)
-                startPageReads(before: callIndex + Self.parallelPageReads)
+                let denied = await hooks.liveToolAllowed?(call.name) == false
+                let superseded = await hooks.hasPendingSupplements?() == true
+                if !superseded && !denied { startPageReads(before: callIndex + Self.parallelPageReads) }
                 let started = pageReadStarted[call.callID] ?? Date()
                 var outcome: PhoneToolOutcome
                 var executed = false
+                var withheldBeforeStart = false
                 var cancelled = false
                 var image: (Data, String)? = nil
                 var capability: CapabilityAudit? = nil
                 let key = PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON)
                 if Task.isCancelled {
                     outcome = PhoneToolEnvelope.finalize(ok: false, error: "ABORTED", output: "Aborted before execution.")
+                } else if (superseded || denied) && pageReads[call.callID] == nil {
+                    outcome = Self.supersededOutcome()
                 } else if let job, !(job["tools"] as? [String] ?? []).contains(call.name) {
                     outcome = PhoneToolEnvelope.finalize(ok:false, error:"CAPABILITY_DENIED", output:"Tool outside the internal job scope.")
                 } else if job == nil, initialWithheld.contains(call.name) {
@@ -1040,13 +1118,16 @@ final class AgentLoop: @unchecked Sendable {
                                     LoopTrace.emit("tool.dispatch.started",["callId":call.callID,"name":call.name,"effectState":"dispatched","dispatchLayer":"host-executor"])
                                     await LoopTrace.current?.root.flush()
                                     try Task.checkCancellation()
-                                    return try await withDeadline(budget) { await tools.perform(call) }
+                                    return try await withDeadline(budget) { try await self.performCurrent(call, using: tools) }
                                 }
                             }
                             capability = result.capability
                             try PhoneExecutionScope.check(deadline: budget)
                             outcome = PhoneToolEnvelope.parse(result.output)
                             if let jpeg = result.imageJPEG { image = (jpeg, result.imageURL); screenshots += 1 }
+                        } catch is SupersededCall {
+                            withheldBeforeStart = true
+                            outcome = Self.supersededOutcome()
                         } catch is PhoneDeadline.Reached {
                             outcome = PhoneToolEnvelope.finalize(ok: false, error: contract.budgetCode, output: "The run deadline expired during this tool call.")
                         } catch {
@@ -1055,7 +1136,7 @@ final class AgentLoop: @unchecked Sendable {
                         }
                     } else { outcome = PhoneToolEnvelope.finalize(ok: false, error: "UNKNOWN_TOOL", output: contract.unknownToolOutput) }
                     // A call the capability check refused never reached the tool.
-                    executed = capability?.allowed != false
+                    executed = capability?.allowed != false && !withheldBeforeStart
                 }
                 LoopTrace.emit("tool.result",["callId":call.callID,"name":call.name,"ok":outcome.ok,"effectState":!executed ? "not_started" : cancelled || outcome.code == "TIMEOUT" || outcome.code == "BUDGET_EXHAUSTED" ? "unknown" : outcome.ok ? "returned" : "error_returned"],payload:["output":outcome.output,"code":outcome.code as Any? ?? NSNull()])
                 var record = ExecutionToolCall(iteration: iteration, call: call, args: args, outcome: outcome, executed: executed, started: started, finished: Date())
@@ -1313,7 +1394,29 @@ final class AgentLoop: @unchecked Sendable {
 }
 
 /// Shared by the loop, approval queue and the real device/web dispatchers.
+/// A reply owns its live authorization. Nested members can narrow it but
+/// cannot replace it, and retries and child tasks inherit the same checks.
+struct PhoneDispatchGate: @unchecked Sendable {
+    private var checks: [@MainActor (String) -> Bool] = []
+    func narrowed(by check: (@MainActor (String) -> Bool)?) -> Self {
+        guard let check else { return self }
+        var next = self
+        next.checks.append(check)
+        return next
+    }
+    @MainActor func permits(_ name: String) -> Bool {
+        !name.isEmpty && checks.allSatisfy { $0(name) }
+    }
+    @MainActor func authorize(_ names: [String]) throws {
+        try Task.checkCancellation()
+        if let denied = names.first(where: { !permits($0) }) {
+            throw MeloError.message(denied == "image_generation" ? "已按要求停止后续图片请求。" : "工具权限已变更，已停止本次请求。")
+        }
+    }
+}
+
 enum PhoneExecutionScope {
+    @TaskLocal static var dispatch = PhoneDispatchGate()
     @TaskLocal static var budget: PhoneRunBudget?
     @TaskLocal static var phase = "work"
     /// The pages this reply has read in full (WebPageText.swift); nil outside a reply.
@@ -1379,16 +1482,168 @@ private final class DeadlineRace<T>: @unchecked Sendable {
     }
 }
 
+/// The host contributes facts only. A committed reply and a delivered goal
+/// are different events, and only a verified cursor can resume a phone run.
+enum PhoneTurnLifecycle {
+    enum Event: String { case commit, fail, cancel, restart }
+    private static func resolve(_ facts: [String:Any]) -> [String:Any]? {
+        SharedLoopPolicy.value("turnLifecycle", facts) as? [String:Any]
+    }
+    static func finish(_ status: String, on event: Event) -> String? {
+        let result = resolve(["action":"transition", "status":status, "event":event.rawValue])
+        guard result?["decision"] as? String == "finish" else { return nil }
+        return result?["status"] as? String
+    }
+    static func canResume(verifiedCheckpoint: Bool) -> Bool {
+        resolve(["action":"retry", "interrupted":true, "sameContent":true,
+                 "checkpoint":verifiedCheckpoint])?["decision"] as? String == "resume"
+    }
+    static func canContinue(saved: Bool, outcome: String?, replayed: Bool, current: Bool, requiresReview: Bool) -> Bool {
+        let receipt = resolve(["action":"delivery", "messageSaved":saved, "outcome":outcome ?? ""])
+        return resolve(["action":"continuation", "saved":saved, "delivered":receipt?["delivered"] as? Bool ?? false,
+                        "replayed":replayed, "current":current, "requiresReview":requiresReview, "pending":false])?["decision"] as? String == "continue"
+    }
+}
+
+/// The shared policy owns the vocabulary and the merge rules. Keep only
+/// restrictions. A bridge error cannot restore a grant on a later amendment.
+struct PhoneTurnAccess {
+    private var policy: [String:Bool]?
+    var restricted: Bool { policy?.isEmpty != true }
+
+    init(history: [ChatMessage]) {
+        policy = Self.resolve([
+            "text": history.last(where: { $0.role == "user" })?.content ?? "",
+            "messages": history.map { ["role": $0.role, "content": $0.content] }
+        ])?["policy"] as? [String:Bool]
+    }
+    private static func resolve(_ input: [String:Any]) -> [String:Any]? {
+        SharedLoopPolicy.value("turnAccess", input) as? [String:Any]
+    }
+    mutating func narrow(_ texts: [String]) {
+        guard let current = policy, !texts.isEmpty else { return }
+        policy = Self.resolve(["policy":current, "texts":texts])?["policy"] as? [String:Bool]
+    }
+    func allowed(_ names: Set<String>) -> Set<String> {
+        guard let policy, !names.isEmpty,
+              let allowed = Self.resolve(["policy":policy, "tools":Array(names)])?["allowed"] as? [String] else { return [] }
+        return names.intersection(allowed)
+    }
+}
+
 /// Supplements typed while a reply runs (src/services/chat/supplements.js).
 /// The loop takes them before its next model call; whatever is left when the
 /// reply ends is handed back so it can be sent as the next message.
 @MainActor final class PhoneSupplements {
     private(set) var queued: [String] = []
     private(set) var used: [String] = []
+    private let history: [ChatMessage]
+    private let resumeGoal: Data?
+    private var admission: PhoneGoalState?
+    private var access: PhoneTurnAccess
+    private var decisions: [String: Bool] = [:]
+    private var invalidResume = false
+    // This decision changes while a model call or a permission dialog is pending.
+    // Only the shared user policy below may be memoized.
+    var hostAllows: (@MainActor (String) -> Bool)?
+    var requiresReview: Bool { invalidResume || access.restricted }
+
+    private func restrict(_ text: String) {
+        access.narrow([text])
+        decisions.removeAll()
+    }
+    // Run the admission check on the main actor at each individual start.
+    // Keep in-flight results even if the user revokes subsequent requests.
+    func imageBatch<Value>(_ indices: Range<Int>, operation: @escaping @MainActor (Int) async throws -> Value) async -> [(Int, Result<Value, Error>)] {
+        await withTaskGroup(of: (Int, Result<Value, Error>).self) { group in
+            for index in indices {
+                group.addTask { @MainActor in
+                    do {
+                        try Task.checkCancellation()
+                        guard self.allows("image_generation") else { throw MeloError.message("已按要求停止后续图片请求。") }
+                        return (index, .success(try await operation(index)))
+                    } catch { return (index, .failure(error)) }
+                }
+            }
+            var results: [(Int, Result<Value, Error>)] = []
+            for await result in group { results.append(result) }
+            return results
+        }
+    }
+
+    func allows(_ name: String) -> Bool {
+        guard !invalidResume, hostAllows?(name) != false else { return false }
+        if let decision = decisions[name] { return decision }
+        let allowed = access.allowed([name]).contains(name)
+        decisions[name] = allowed
+        return allowed
+    }
+    init(history: [ChatMessage] = [], resumeGoal: Data? = nil) {
+        self.history = history
+        self.resumeGoal = resumeGoal
+        self.access = PhoneTurnAccess(history: history)
+        // Adopted notes live in the goal. Only not-yet-consumed notes are
+        // restored to the queue below. Read restrictions without re-enqueuing
+        // the message, spending capacity twice, or replaying any of its work.
+        if let resumeGoal {
+            guard let saved = try? JSONSerialization.jsonObject(with: resumeGoal) as? [String: Any],
+                  saved["version"] as? Int == 1, let source = saved["original"] as? String,
+                  let adopted = saved["amendments"] as? [String] else {
+                invalidResume = true
+                return
+            }
+            access.narrow([source] + adopted)
+        }
+    }
+
+    // Stage admission privately. A failed checkpoint must not consume
+    // capacity or expose the new entry to a member or to the lead.
+    func admit(_ text: String, persist: (String) throws -> Void) rethrows -> Bool {
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal)
+        guard (used + queued).allSatisfy({ trial.add($0) }), trial.add(text),
+              let clean = trial.queued.last else { return false }
+        try persist(clean)
+        admission = trial.admission
+        queued.append(clean)
+        restrict(clean)
+        return true
+    }
+
     func add(_ text: String) -> Bool {
-        let clean = JSText.prefix(JSText.trim(text), AgentLoopContract.shared.supplementMaxChars)
-        guard !clean.isEmpty else { return false }
-        queued.append(clean); return true
+        guard !invalidResume else { return false }
+        let clean = JSText.trim(text)
+        guard !clean.isEmpty, JSText.length(clean) <= AgentLoopContract.shared.supplementMaxChars else { return false }
+        if admission == nil {
+            do {
+                let original = history.last(where: { $0.role == "user" })?.content ?? ""
+                let copy = try PhoneGoalState(original, history: history.map { ["role": $0.role, "content": $0.content] })
+                try copy.resume(resumeGoal)
+                admission = copy
+            } catch { return false }
+        }
+        guard admission?.reserveSupplement(clean) == true else { return false }
+        queued.append(clean); restrict(clean); return true
+    }
+    /// A crash between persisting a draft and closing its run can retry here.
+    /// Preserve whitespace and repeated entries inside the checkpoint.
+    static func recoverDraft(_ pending: [String], draft: String, submitted: String? = nil) -> String {
+        let draft = draft == submitted ? "" : draft
+        guard !pending.isEmpty else { return draft }
+        let block = pending.joined(separator: "\n")
+        if draft == block || draft.hasSuffix("\n" + block) { return draft }
+        return draft.isEmpty ? block : draft + "\n" + block
+    }
+    /// Try the entire checkpoint against a private admission ledger before dispatch.
+    func restore(_ pending: [String], draft: String) -> String? {
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal)
+        guard !trial.invalidResume, pending.allSatisfy({ trial.add($0) }) else {
+            return Self.recoverDraft(pending, draft: draft)
+        }
+        admission = trial.admission
+        queued = trial.queued
+        access = trial.access
+        decisions.removeAll()
+        return nil
     }
     func take() -> [String] { let taken = queued; queued = []; used += taken; return taken }
     /// Ends the turn: the supplements that were never used.

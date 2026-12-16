@@ -15,7 +15,9 @@ test('desktop controls remain reachable through short windows, long content, ove
   await mkdir(proof, { recursive:true }); await mkdir(join(home, 'desktop'));
   const run = createExecutionRecorder({home, chatId:'layout-chat', runId:'layout-run'}, '核对布局与长记录');
   for (let i=0;i<24;i++) run.event({kind:'operation',id:`step-${i}`,module:'search',name:'fetch_url',status:'completed',input:`https://fixture.invalid/${i}`,resultSummary:`第 ${i+1} 份记录：${'可滚动的长记录。'.repeat(60)}`});
-  await run.finish('completed', {id:'layout-answer'});
+  run.event({kind:'operation',id:'edit-1',module:'tools',name:'file_edit',status:'completed',
+    change:{path:'src/example.js',kind:'replacement',before:'const a = "<old>";',after:'const a = "<new>";'}});
+  const completedScene = await run.finish('completed', {id:'layout-answer'});
   await writeFile(join(home, 'desktop/state.json'), JSON.stringify({
     chats:[{id:'layout-chat', source:'desktop', agentId:'main', title:'布局验收 · '+ '较长的聊天标题'.repeat(12), messages:[
       {id:'layout-question',role:'user',content:'检查聊天、输入与浮层'},
@@ -64,19 +66,45 @@ test('desktop controls remain reachable through short windows, long content, ove
   };
   const draft=Array.from({length:12},(_,i)=>`第 ${i+1} 行：保留输入中的草稿`).join('\n');
   const openChat=async()=>{
-    await page.locator('[data-action=neural-group][data-group=chat]').click();
-    await page.waitForFunction(()=>{const shell=document.querySelector('.neural-shell');return shell.dataset.neuralStage==='module'&&shell.dataset.flight!=='true';});
+    const toggle=page.locator('[data-action=neural-group][data-group=chat]');
+    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
     const history=page.locator('[data-action=open-chat][data-chat-id=layout-chat]');
     await visibleHit(history,'small-window history entry');
     await page.screenshot({path:join(proof,'after-chat-branches-800x500.png')});
     await history.click();await page.locator('.message.assistant').waitFor();
   };
-  await openChat();await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#composer').fill(draft);
+  await openChat();
+  await page.emulateMedia({reducedMotion:'reduce'});
+  // A file menu must leave the top layer when it closes. In a short
+  // window, reusing it as the Agent chip can cover the send button.
+  await page.locator('[data-action=toggle-composer-attachment-menu]').click();
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.locator('[data-action=pick-composer-attachment][data-accept*="pdf"]').click(),
+  ]);
+  await chooser.setFiles({name:'local-copy.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-fixture')});
+  const remove = page.locator('[data-action=remove-composer-attachment]');
+  await remove.waitFor();
+  assert.equal(await page.locator('.agent-chip-anchor:popover-open').count(),0);
+  await remove.click();
+  await remove.waitFor({state:'detached'});
+  await page.locator('#composer').fill(draft);
+  await visibleHit(page.locator('[data-form=composer] button[type=submit]'),'send after removing a file');
+  const entry = await page.locator('.atomic-button').evaluate(button => ({
+    dots: [...button.querySelectorAll('.atomic-electron')].map(el => getComputedStyle(el).backgroundColor),
+    mist: [...button.querySelectorAll('*')].some(el => {
+      const style = getComputedStyle(el);
+      return style.boxShadow !== 'none' || style.backgroundImage.includes('radial-gradient');
+    })
+  }));
+  assert.deepEqual(entry.dots, ['rgb(196, 154, 89)', 'rgb(128, 75, 161)', 'rgb(226, 130, 66)']);
+  assert.equal(entry.mist, false, 'Task shortcut must use crisp strokes without halo layers');
   const metrics=[];
   for(const [width,height] of [[1440,900],[1280,800],[900,600],[800,500],[1024,640]]) {
     await page.setViewportSize({width,height});
-    await page.waitForFunction(([w,h])=>{const shell=document.querySelector('.neural-shell'),dashboard=document.querySelector('.neural-dashboard');return shell.clientWidth===w&&shell.clientHeight===h&&Math.abs(dashboard.getBoundingClientRect().right-(w-16))<2;},[width,height]);
-    for(const [selector,label] of [['[data-action=toggle-model-picker]','模型'],['.atomic-button','任务空间'],['[data-action=toggle-voice-call]','通话'],['[data-action=toggle-voice-input]','听写'],['[data-form=composer] button[type=submit]','发送'],['.conversation-context:last-of-type > summary','项目与知识']]) await visibleHit(page.locator(selector),`${width}×${height} ${label}`);
+    await page.waitForFunction(([w,h])=>{const shell=document.querySelector('.neural-shell'),dashboard=document.querySelector('.neural-dashboard');return shell.clientWidth===w&&shell.clientHeight===h&&Math.abs(dashboard.getBoundingClientRect().right-w)<2;},[width,height]);
+    for(const [selector,label] of [['[data-action=toggle-model-picker]','模型'],['.atomic-button','任务空间'],['[data-action=toggle-voice-call]','通话'],['[data-action=toggle-voice-input]','听写'],['[data-form=composer] button[type=submit]','发送'],['.composer-tools > summary','工具']]) await visibleHit(page.locator(selector),`${width}×${height} ${label}`);
     assert.equal(await page.locator('#composer').inputValue(),draft);
     const reading=await page.locator('.thread-scroll-region').evaluate(el=>({width:el.clientWidth,scrollWidth:el.scrollWidth,height:el.clientHeight}));
     assert.ok(reading.height>=60,`reading space ${width}×${height}: ${JSON.stringify(reading)}`);
@@ -97,6 +125,8 @@ test('desktop controls remain reachable through short windows, long content, ove
   await visibleHit(page.locator('.agent-selector-row').first(),'Agent option');
   await page.keyboard.press('Escape');
   await page.locator('.agent-selector-dropdown').waitFor({state:'hidden'});
+  await page.locator('.composer-tools > summary').click();
+  await visibleHit(page.locator('.conversation-context:last-of-type > summary'),'项目与知识');
   const context=page.locator('.conversation-context').last();
   await context.locator('summary').click();
   const menu=context.locator('.conversation-context-menu');
@@ -107,9 +137,52 @@ test('desktop controls remain reachable through short windows, long content, ove
   await page.keyboard.press('Escape');
   assert.equal(await context.getAttribute('open'),null);
   assert.equal(await page.locator('#composer').inputValue(),draft);
+  if (!await page.locator('.composer-tools[open]').count()) await page.locator('.composer-tools > summary').click();
   await page.locator('[data-action=image-task-toggle]').click();
   await visibleHit(page.locator('.image-task-fields input[type=number]'),'image options');
-  await page.locator('.image-task-fields input[type=number]').fill('2');
+  const amount = page.locator('[data-image-task=count]');
+  assert.equal(await amount.evaluate(input=>input.form.id),'image-task-settings');
+  // Stop a valid fixture submit before transport. Let the invalid case
+  // reach the real handler, which must reopen and focus the offending field.
+  await page.evaluate(()=>{
+    window.probeSends=0;
+    window.probeListener=event=>{
+      if (!event.target.matches('[data-form=composer]')) return;
+      if (document.querySelector('[data-image-task=count]:invalid')) return;
+      window.probeSends++;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener('submit',window.probeListener,true);
+  });
+  await amount.fill('2');
+  await amount.press('Enter');
+  assert.equal(await page.evaluate(()=>window.probeSends),0,'quantity Enter must not send');
+  await page.keyboard.press('Escape');
+  await amount.waitFor({state:'hidden'});
+  await visibleHit(page.locator('.composer-tools [data-voice-language]'), 'language after closing image options');
+  await page.locator('[data-action=image-task-toggle]').click();
+  assert.equal(await amount.inputValue(), '2');
+  await page.locator('.composer-tools > summary').click();
+  await amount.waitFor({state:'hidden'});
+  await page.locator('.composer-tools > summary').click();
+  await visibleHit(page.locator('[data-action=image-task-toggle]'), 'image options after reopening tools');
+  assert.equal(await amount.isVisible(), false);
+  await page.locator('[data-action=image-task-toggle]').click();
+  assert.equal(await amount.inputValue(), '2');
+  await amount.fill('21');
+  await page.locator('.composer-tools').evaluate(el=>el.open=false);
+  await amount.waitFor({state:'hidden'});
+  const send=page.locator('[data-form=composer] button[type=submit]');
+  await send.click();
+  await amount.waitFor({timeout:4000});
+  await page.waitForFunction(()=>document.activeElement?.matches('[data-image-task=count]:invalid'),null,{timeout:4000});
+  assert.equal(await page.locator('#composer').inputValue(),draft);
+  await amount.fill('2');
+  await send.click();
+  assert.equal(await page.evaluate(()=>window.probeSends),1,'corrected draft submits exactly once');
+  await page.evaluate(()=>window.removeEventListener('submit',window.probeListener,true));
+  if (!await amount.isVisible()) await page.locator('.composer-tools > summary').click();
   await page.keyboard.press('Escape');
   await page.locator('.image-task-fields').waitFor({state:'hidden'});
   await page.locator('[data-action=toggle-composer-attachment-menu]').click();
@@ -135,26 +208,99 @@ test('desktop controls remain reachable through short windows, long content, ove
   await method.selectOption('codex');await page.locator('[data-connection-method=codex]').waitFor();
   assert.equal(await page.locator('.neural-dashboard').evaluate(el=>el.scrollLeft),0,'focus never shifts the entire surface sideways');
   await page.screenshot({path:join(proof,'after-settings.png')});
-  await openChat();await page.locator('.atomic-button').click();
+  await openChat();
+  const thread=page.locator('.chat-thread');
+  await page.locator('.message.assistant pre').first().scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector('.chat-thread[data-wide-visible]'),null,{timeout:4000});
+  await page.locator('.thread-scroll-region').evaluate(el=>el.scrollTop=0);
+  await page.waitForFunction(()=>!document.querySelector('.chat-thread[data-wide-visible]'),null,{timeout:4000});
+  assert.equal(await thread.locator('.conversation-figure').evaluate(el=>getComputedStyle(el).visibility),'visible');
+  const changes=page.locator('.message.assistant .change-record');
+  const file=changes.locator('.file-record');
+  await changes.waitFor();
+  assert.equal(await changes.getAttribute('open'),null);
+  assert.equal(await file.isVisible(),false);
+  assert.equal(await changes.locator('.code-change').count(),0);
+  await changes.locator(':scope > summary').press('Enter');
+  await file.waitFor();
+  assert.equal(await file.getAttribute('open'),null);
+  assert.equal(await changes.locator('.code-change').count(),0);
+  await file.locator('summary').click();
+  await visibleHit(file.locator('.change-line.is-add code'),'saved addition');
+  assert.equal(await file.locator('.change-host:popover-open').count(),1);
+  await page.screenshot({path:join(proof,'code-preview.png')});
+  await file.locator('[data-dismiss-change]').click();
+  await file.locator('.change-host:popover-open').waitFor({state:'detached'});
+  await file.locator('summary').click();
+  await visibleHit(file.locator('.change-line.is-add code'),'saved addition after reopening');
+  const changeStyles=await file.evaluate(el=>{
+    const row=kind=>getComputedStyle(el.querySelector('.change-line.'+kind)).color;
+    const plain=[el,el.querySelector('.change-scroll')].every(node=>{
+      const s=getComputedStyle(node);
+      return s.backgroundColor==='rgba(0, 0, 0, 0)' && s.backgroundImage==='none' && s.borderLeftWidth==='0px';
+    });
+    const frame=getComputedStyle(el.querySelector('.code-change'));
+    return {plain,border:frame.borderWidth,style:frame.borderStyle,add:row('is-add'),remove:row('is-remove')};
+  });
+  assert.ok(changeStyles.plain,'the file row and inner scroller have no extra frame');
+  assert.equal(changeStyles.border,'1px');
+  assert.equal(changeStyles.style,'solid');
+  assert.notEqual(changeStyles.add,changeStyles.remove);
+  assert.equal(await file.locator('.change-line.is-remove code').textContent(),'const a = "<old>";');
+  assert.equal(await file.locator('.change-line.is-add code').textContent(),'const a = "<new>";');
+  await page.keyboard.press('Escape');
+  await changes.locator('.code-change').waitFor({state:'detached'});
+  await file.locator('summary').click();
+  await visibleHit(file.locator('.change-line.is-add code'),'reopening after keyboard dismissal');
+  await changes.locator(':scope > summary').press('Enter');
+  await changes.locator('.code-change').waitFor({state:'detached'});
+  await changes.locator(':scope > summary').click();
+  assert.equal(await file.getAttribute('open'),null,'reopening the list does not reveal earlier code');
+  await changes.locator(':scope > summary').click();
+  await page.locator('.atomic-button').click();
   const room=page.locator('#execution-war-room');await room.locator('.war-portrait canvas').waitFor();
   await visibleHit(room.locator('[data-war-close]'),'task close');
+  assert.equal(await room.locator('.war-cell').first().evaluate(el=>getComputedStyle(el).borderLeftWidth),'0px');
+  await room.locator('.war-log [data-war-record="edit-1"]').click();
+  const taskFile=room.locator('.file-record');
+  await taskFile.waitFor();
+  assert.equal(await taskFile.getAttribute('open'),null);
+  assert.equal(await taskFile.locator('.code-change').count(),0);
+  await taskFile.locator('summary').click();
+  await visibleHit(taskFile.locator('.change-line.is-add code'),'task file after second click');
+  await room.locator('[data-war-back]').click();
   await room.locator('.war-status [data-war-trace=calls]').click();
   await visibleHit(room.locator('[data-war-back]'),'task detail back');
-  await visibleHit(room.locator('.war-trace button').last(),'last of 24 tool records');
+  await visibleHit(room.locator('.war-trace button').last(),'last tool record');
   await room.locator('[data-war-back]').click();
   await visibleHit(room.locator('[data-war-region=search]'),'search records');
   await room.locator('[data-war-region=search]').click();
+  // A repeated scene update during navigation must not detach the focused control.
+  const retained = await page.evaluate(async scene => {
+    const { receiveExecutionScene } = await import('/executionPanel.js');
+    const back = document.querySelector('#execution-war-room [data-war-back]');
+    back.focus();
+    receiveExecutionScene({...scene, sequence: scene.sequence + 1, observationNote: 'Updated scene'});
+    return back.isConnected && document.activeElement === back;
+  }, completedScene);
+  assert.match(await room.locator('.war-note').textContent(), /^Updated scene/);
+  assert.ok(retained, 'the focused back button survives a scene update');
   await visibleHit(room.locator('[data-war-back]'),'back from search');
   await room.locator('[data-war-back]').click();
   await page.screenshot({path:join(proof,'after-task-space.png')});
   await room.locator('[data-war-close]').click();await room.waitFor({state:'hidden'});
-  // Real animated and stationary projections both keep the core away from names.
+  // Navigation stays outside the task visualization, in either motion mode.
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.mouse.move(790,5);
-  const neural=page.locator('.neural-cosmos canvas');
-  await page.waitForFunction(()=>document.querySelector('.neural-cosmos canvas')?.dataset.animating==='true');
   const clearRail=async mode=>{
-    await page.waitForFunction(()=>{const canvas=document.querySelector('.neural-cosmos canvas'),labels=[...document.querySelectorAll('.neural-cluster-copy')],regions=JSON.parse(canvas?.dataset.coreRegions||'[]');return regions.length===5&&regions.every(r=>labels.every(el=>r.x+r.rx+8<el.getBoundingClientRect().left));});
+    assert.equal(await page.locator('.neural-cosmos,.reading-sidebar canvas').count(),0);
+    assert.equal(await page.locator('.reading-sidebar [data-action=neural-motion]').getAttribute('aria-pressed'), String(mode==='static'));
+    const boxes=await page.locator('.reading-sidebar .neural-cluster').evaluateAll(items=>items.map(item=>{
+      const r=item.getBoundingClientRect(),label=item.querySelector('strong').getBoundingClientRect();
+      return {top:r.top,bottom:r.bottom,inside:label.width>0&&label.top>=r.top&&label.bottom<=r.bottom&&r.right<=document.querySelector('.neural-dashboard').getBoundingClientRect().left};
+    }));
+    assert.equal(boxes.length,5);
+    assert.ok(boxes.every((b,i)=>b.inside&&(!i||boxes[i-1].bottom<=b.top)),JSON.stringify(boxes));
     for(const group of ['chat','projects','agents','knowledge','system']) {
       const label=page.locator(`[data-action=neural-group][data-group=${group}] .neural-cluster-copy`);
       await visibleHit(label,`${mode} label ${group}`);
@@ -165,7 +311,7 @@ test('desktop controls remain reachable through short windows, long content, ove
   };
   await clearRail('animated');
   await page.locator('[data-action=neural-motion]').click();
-  await page.waitForFunction(()=>document.querySelector('.neural-cosmos canvas')?.dataset.animating==='false');
+  await page.waitForFunction(()=>document.querySelector('.reading-shell')?.classList.contains('is-still'));
   await clearRail('static');
   for(const group of ['projects','agents','knowledge','system','chat']) {
     await page.locator(`[data-action=neural-group][data-group=${group}] .neural-cluster-copy`).click();

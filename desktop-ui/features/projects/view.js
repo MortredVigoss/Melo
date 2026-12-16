@@ -233,6 +233,11 @@ function renderProjectsDetailView(project) {
           </div>
 
           <div class="inline-actions">
+            ${projectsState.pendingDeleteProjectId===project.id?ui`<div role="alert">
+              <p>对话将解除项目归属，知识、图片与外部文件夹保留；项目记忆隔离保存，待审批失效。</p>
+              <button class="small-button is-danger" data-action="confirm-delete-project" data-project-id="${project.id}" ${projectsState.lifecycleBusy?'disabled':''}>确认删除项目</button>
+              <button class="small-button is-outline" data-action="cancel-delete-project">取消</button>
+            </div>` : ui`
             <button
               class="small-button"
               data-action="chat-from-project"
@@ -251,11 +256,7 @@ function renderProjectsDetailView(project) {
             </button>
             <button class="small-button is-outline" data-action="archive-project" data-project-id="${project.id}" data-archived="${!project.archived}">${project.archived?t("恢复项目"):t("归档项目")}</button>
             <button class="small-button is-outline" data-action="preview-delete-project" data-project-id="${project.id}">删除项目</button>
-            ${projectsState.pendingDeleteProjectId===project.id?ui`<div role="alert">
-              <p>对话将解除项目归属，知识、图片与外部文件夹保留；项目记忆隔离保存，待审批失效。</p>
-              <button class="small-button" data-action="confirm-delete-project" data-project-id="${project.id}" ${projectsState.lifecycleBusy?'disabled':''}>确认删除项目</button>
-              <button class="small-button is-outline" data-action="cancel-delete-project">取消</button>
-            </div>`:''}
+            `}
           </div>
         </div>
 

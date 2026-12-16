@@ -49,11 +49,12 @@ const defaultApprovals = {
 export async function prescreenApprovals({ job, extraTools = [], chatId, sseEmitter, signal, approvals = defaultApprovals }) {
   const gated = [];
   for (const id of job.tools || []) {
+    if (signal?.aborted) return null;
     const tool = approvals.tool(id, extraTools);
     if (!tool || tool.requiresPermission === false || tool.permissionGate === 'file-safety') continue;
     if (await approvals.check(id, {}, chatId) === 'ask') gated.push(id);
   }
-  if (!gated.length) return null;
+  if (!gated.length || signal?.aborted) return null;
   const outcome = await approvals.request({ toolIds: gated, task: job.task, label: job.label, chatId, sseEmitter, signal });
   const allowed = ['task', 'session', 'always'].includes(outcome?.decision);
   sseEmitter?.('execution_event', { kind: 'pipeline', id: `routing:approval:${job.index}`, module: 'compute', name: job.label, role: job.role, status: allowed ? 'completed' : 'failed',
@@ -103,7 +104,8 @@ export function memberShare(budget, running = []) {
 }
 
 function limitedResult(result, signal) {
-  if (!result) return true;
+  if (result?.ok !== true || result.meta?.budgetExceeded === true) return true;
+  if (result.meta?.completion && result.meta.completion.outcome !== 'completed') return true;
   if (signal?.aborted || result.meta?.aborted === true || result.meta?.exhausted === true) return true;
   return LIMITED_STOPS.has(result.meta?.stopReason);
 }
@@ -120,6 +122,13 @@ export async function runInternalMembers({ jobs = [], goal = '', background = ''
   const pipeline = (job, fields) => sseEmitter?.('execution_event', { kind: 'pipeline', id: `internal:${job.index}`, module: 'compute', name: job.label, role: job.role, limits: { rounds: job.roundLimit || MAX_MEMBER_ROUNDS }, ...fields });
   const runOne = async index => {
     const job = jobs[index];
+    const notStarted = (message, code, aborted = false) => {
+      const result = { ok: false, error: code, output: message, meta: { stopReason: aborted ? 'CANCELLED' : 'ERROR', aborted, observations: [] } };
+      outcomes[index] = { job, result, started: false, handoff: internalHandoff({ job, answer: message, limited: true }) };
+      pipeline(job, { status: aborted ? 'cancelled' : 'failed', output: message, handoffStatus: 'partial' });
+    };
+    const cancelled = () => notStarted('Member cancelled before starting.', 'CANCELLED', true);
+    if (signal?.aborted) return cancelled();
     let jobConfig;
     // Hosted search is verified for the conversation's exact configuration
     // (connection, model, endpoint and credentials), not for a profile id: a
@@ -130,12 +139,7 @@ export async function runInternalMembers({ jobs = [], goal = '', background = ''
     const hostedJob = Array.isArray(job.tools) && job.tools.includes('native_web_search');
     const conversationForSearch = hostedJob && typeof jobModels?.[job.role] === 'string' && !!jobModels[job.role];
     try { jobConfig = memberConfig(hostedJob ? config : jobConnectionConfig(config, jobModels, job.role)); }
-    catch (error) {
-      const result = { ok: false, error: error.code, output: error.message, meta: { stopReason: 'ERROR', observations: [] } };
-      outcomes[index] = { job, result, started: false, handoff: internalHandoff({ job, answer: result.output, observations: [], limited: true }) };
-      pipeline(job, { status: 'failed', output: result.output, handoffStatus: 'partial' });
-      return;
-    }
+    catch (error) { return notStarted(error.message, error.code); }
     pipeline(job, { status: 'running', input: job.task, ...(jobConfig?.model ? { model: jobConfig.model } : {}), ...(conversationForSearch ? { outputMessageId: 'output.searchConversationConnection', output: runtimeMessage('output.searchConversationConnection', config?.replyLanguage) } : {}) });
     const { share, reason } = memberShare(budget, [...running]);
     if (reason === 'LEAD_RESERVE') {
@@ -162,7 +166,15 @@ export async function runInternalMembers({ jobs = [], goal = '', background = ''
     if (child) running.add(child);
     let result;
     try {
-      await prescreenApprovals({ job, extraTools, chatId, sseEmitter, signal, approvals });
+      // A declined card still falls through to the normal per-tool checks.
+      // A failed approval service cannot stand in for a decision or discard
+      // a sibling's results, especially receipts for earlier writes.
+      try { await prescreenApprovals({ job, extraTools, chatId, sseEmitter, signal, approvals }); }
+      catch (error) {
+        if (signal?.aborted) return cancelled();
+        return notStarted(String(error?.message || error), error?.code || 'APPROVAL_ERROR');
+      }
+      if (signal?.aborted) return cancelled();
       try { result = await (context ? runWithRequestContext(Object.freeze({ ...context, ...(child ? { budget: child } : {}) }), invoke) : invoke()); }
       catch (error) { result = { ok: false, output: String(error?.message || error), meta: { aborted: signal?.aborted === true, stopReason: 'ERROR' } }; }
     } finally { running.delete(child); }

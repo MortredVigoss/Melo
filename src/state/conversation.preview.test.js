@@ -13,3 +13,14 @@ test('shared project materials count once and deleted references disappear',()=>
  const normalized=normalizeProject({summary:'',instructions:''},{sanitizeWorkspacePath:p=>p,fallbackWorkspaceRoot:'/tmp',defaultProjectTime:'2026-10-09'});
  assert.equal(normalized.summary,'');assert.equal(normalized.instructions,'');
 });
+
+test('gate9: a background chat exposes its continuation target without connection credentials',async()=>{
+  const {summarizeChat}=await import('./conversation.js');
+  const chat={id:'a',projectId:'p',agentId:'helper',messages:[],modelSelection:{
+    profileId:'id',model:'choice',mode:'smart',baseUrl:'sensitive',portable:{connectionID:'private'},
+  }};
+  const summary=summarizeChat(chat);
+  assert.equal(summary.agentId,'helper');
+  assert.deepEqual(summary.modelSelection,{profileId:'id',model:'choice',mode:'smart'});
+  assert.equal(summary.projectId,'p');
+});

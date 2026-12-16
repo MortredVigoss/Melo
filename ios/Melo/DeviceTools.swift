@@ -225,6 +225,18 @@ enum DeviceToolError: LocalizedError {
 enum DeviceToolRunner {
     static let maxOutputCharacters = 8000
     private struct AccessRevoked: Error {}
+    private struct DeviceDispatch: Sendable {
+        let name: String
+        let gate: PhoneDispatchGate
+    }
+    @TaskLocal private static var active: DeviceDispatch?
+
+    /// The OS can ask for consent after our own approval. Carry the same
+    /// run, device switch and grant checks through to the system data source.
+    @MainActor static func checkAccess() throws {
+        try PhoneExecutionScope.check()
+        guard let active, active.gate.permits(active.name) else { throw AccessRevoked() }
+    }
 
     static func parseDate(_ value: Any?) -> Date? {
         guard let text = value as? String, !text.isEmpty else { return nil }
@@ -248,6 +260,14 @@ enum DeviceToolRunner {
     static func run(_ call: ResponsesFunctionCall, policy: DeviceToolPolicy, source: DeviceDataSource,
                     approve: (DeviceActionRequest) async -> Bool, timeZone: TimeZone = .current,
                     isAllowed: (@MainActor () -> Bool)? = nil) async -> String {
+        let gate = PhoneExecutionScope.dispatch.narrowed { _ in isAllowed?() != false }
+        return await $active.withValue(DeviceDispatch(name: call.name, gate: gate)) {
+            await execute(call, policy: policy, source: source, approve: approve, timeZone: timeZone)
+        }
+    }
+
+    private static func execute(_ call: ResponsesFunctionCall, policy: DeviceToolPolicy, source: DeviceDataSource,
+                                approve: (DeviceActionRequest) async -> Bool, timeZone: TimeZone) async -> String {
         func encode(_ object: [String: Any]) -> String {
             var bounded = object
             let rowsKey = ["events", "reminders", "contacts"].first { bounded[$0] is [[String: Any]] }
@@ -270,10 +290,6 @@ enum DeviceToolRunner {
             return PhoneToolEnvelope.failure("UNKNOWN", "The result could not be encoded.")
         }
         func failure(_ code: String, _ message: String) -> String { PhoneToolEnvelope.failure(code, message) }
-        func checkAccess() async throws {
-            try PhoneExecutionScope.check()
-            if let isAllowed, !(await isAllowed()) { throw AccessRevoked() }
-        }
         guard let spec = DeviceToolSpec.named(call.name) else { return failure("UNKNOWN_TOOL", "This phone tool does not exist.") }
         guard policy.enabled.contains(spec.kind) else { return failure("CAPABILITY_DENIED", "The user has not enabled \(spec.kind.label) access for Melo on this iPhone.") }
         guard let data = call.arguments.data(using: .utf8),
@@ -364,22 +380,6 @@ enum DeviceToolRunner {
 /// loop itself (limits, budget, envelopes) is AgentLoop.swift.
 enum DeviceToolLoop {
 
-    static func requiresWebSearch(_ messages: [ChatMessage], policy: DeviceToolPolicy) -> Bool {
-        guard ChatGPTRequest.requiresSearch(messages) else { return false }
-        let query = messages.last(where: { $0.role == "user" })?.content.lowercased() ?? ""
-        let terms: [DeviceDataKind: [String]] = [
-            .calendar: ["日历", "日程", "我的安排", "calendar", "schedule", "agenda"],
-            .reminders: ["提醒", "reminder"], .contacts: ["联系人", "通讯录", "contact"],
-            .location: ["我在哪", "我现在在哪", "我的位置", "where am i", "my location"]
-        ]
-        let local = policy.enabled.contains { kind in (terms[kind] ?? []).contains { query.contains($0) } }
-        guard local else { return true }
-        // Generic "look up" wording must not turn a local-data request into a
-        // mandatory web search. Explicit weather/news/web requirements remain.
-        let specific = ["查一下", "搜索", "search"].reduce(query) { $0.replacingOccurrences(of: $1, with: "") }
-        return ChatGPTRequest.requiresSearch(specific)
-    }
-
     static func instructions(_ policy: DeviceToolPolicy) -> String {
         guard !policy.enabled.isEmpty else { return "" }
         let kinds = DeviceDataKind.allCases.filter { policy.enabled.contains($0) }.map(\.label).joined(separator: "、")
@@ -469,13 +469,20 @@ struct DeviceToolContext {
             do { try PhoneExecutionScope.check(); return nil }
             catch { return PhoneToolResult(output: PhoneToolEnvelope.failure("ABORTED", "The tool scope has ended.")) }
         }
-        if let stopped = aborted() { return stopped }
+        func beforeDispatch() -> PhoneToolResult? {
+            if let stopped = aborted() { return stopped }
+            guard PhoneExecutionScope.dispatch.permits(call.name) else {
+                return PhoneToolResult(output: PhoneToolEnvelope.failure("CAPABILITY_DENIED", "This tool is no longer allowed."))
+            }
+            return nil
+        }
+        if let stopped = beforeDispatch() { return stopped }
         // The single capability choke point for phone tools (main reply and team members).
         var audit: CapabilityAudit? = nil
         if let gate {
             let verdict = await gate(call)
             if let denial = verdict.denial { return PhoneToolResult(output: denial, capability: verdict.audit) }
-            if let stopped = aborted() { return stopped }
+            if let stopped = beforeDispatch() { return stopped }
             audit = verdict.audit
         }
         if let web, WebPageToolSpec.named(call.name) != nil {

@@ -31,7 +31,7 @@ function dateCalc(operation, dateStr, offsetStr) {
     target = dateStr ? new Date(dateStr) : now;
     if (isNaN(target)) return { error: `Invalid date: ${dateStr}` };
     const match = String(offsetStr || '').match(/^(-?\d+)\s*(day|week|month|year|hour|min|minute|s|sec|second)s?$/i);
-    if (!match) return { error: `Invalid offset: ${offsetStr}. Use like "7 days", "2 months"` };
+    if (!match) return { error: `Invalid offset: ${offsetStr}. Use an integer followed by a unit (second, minute, hour, day, week, month or year).` };
     let amount = parseInt(match[1]) * (operation === 'subtract' ? -1 : 1);
     const unit = match[2].toLowerCase();
     if (unit === 'day') target.setDate(target.getDate() + amount);
@@ -56,8 +56,7 @@ export const calculatorTool = {
   name: 'Calculator',
   description:
     'Perform math calculations, unit conversions, and date arithmetic. ' +
-    'Math: evaluate expressions like "sqrt(144) + 2^3". ' +
-    'Convert: units like "100 km to mi", "30 celsius to fahrenheit". ' +
+    'Math evaluates numeric expressions. Convert uses compatible units of length, mass, temperature, time or data size. ' +
     'Date: diff between dates, add/subtract offsets, get current time.',
   category: 'utility',
   isConcurrencySafe: true,
@@ -72,7 +71,7 @@ export const calculatorTool = {
       },
       expression: {
         type: 'string',
-        description: 'For math: the expression to evaluate, e.g. "2 * (3 + 4)".',
+        description: 'For math, provide a numeric expression using parentheses, operators (+ - * / % ^ **), PI, E or supported math functions.',
       },
       value: {
         type: 'number',
@@ -80,7 +79,7 @@ export const calculatorTool = {
       },
       from: {
         type: 'string',
-        description: 'For convert: source unit (e.g. "km", "celsius", "lb").',
+        description: 'For convert, provide the source unit symbol or temperature scale.',
       },
       to: {
         type: 'string',
@@ -93,19 +92,18 @@ export const calculatorTool = {
       },
       date: {
         type: 'string',
-        description: 'For date: a date string (ISO or natural, e.g. "2025-05-20").',
+        description: 'For date operations provide a parseable date, preferably ISO 8601.',
       },
       offset: {
         type: 'string',
-        description: 'For date add/subtract: e.g. "7 days", "2 months". For date diff: second date.',
+        description: 'For add or subtract, give an integer followed by a time unit from seconds through years. For diff, supply the second date.',
       },
     },
     required: ['action'],
   },
   examples: [
-    { action: 'math', expression: '(2 + 3) * 4' },
-    { action: 'convert', value: 100, from: 'USD', to: 'JPY' },
-    { action: 'date', operation: 'add', date: '2026-05-23', offset: '7 days' },
+    { action: 'math', expression: '<numeric expression>' },
+    { action: 'date', operation: 'now' },
   ],
 
   async run({ action, expression, value, from, to, operation, date, offset }) {

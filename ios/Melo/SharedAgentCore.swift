@@ -53,6 +53,16 @@ final class PhoneGoalState {
         state = initial
     }
     var original: String { state["original"] as? String ?? "" }
+    // Run on the queue's private admission copy. The live loop amends its
+    // own state only when the corresponding user text reaches the model.
+    func reserveSupplement(_ text: String) -> Bool {
+        let input: [String: Any] = ["action": "amend", "state": state, "amendment": text]
+        guard let next = SharedLoopPolicy.value("goal", input) as? [String: Any],
+              next["goalTruncated"] as? Bool == false,
+              (next["amendments"] as? [String])?.last == text else { return false }
+        state = next
+        return true
+    }
     func resumeData() throws -> Data { try JSONSerialization.data(withJSONObject: state) }
     func resume(_ data: Data?) throws {
         guard let data else { return }

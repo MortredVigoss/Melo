@@ -75,6 +75,11 @@ test('Node schema compatibility delegates explicit HTTP configuration without a 
     config: { agentRuntime: { search: { backend: 'http', endpoint: server.endpoint } } } });
   assert.equal(result.ok, true);
   assert.deepEqual(JSON.parse(server.requests[0].body), { query: 'fixture', maxResults: 3 });
+  const args = {query:'regional rainfall totals',weatherLocation:'unrelated location',num_results:2};
+  const request = await tool.run(args, {fixture:true,config:{agentRuntime:{search:{backend:'http',endpoint:server.endpoint}}}});
+  assert.equal(request.ok,true);
+  assert.deepEqual(JSON.parse(server.requests[1].body), {query:args.query,maxResults:2});
+  assert.ok(!JSON.stringify(server.requests[1]).includes(args.weatherLocation));
 });
 test('Node compatibility preserves legacy requests but explicit unavailable search never opens a browser', async () => {
   let calls = 0;
@@ -97,4 +102,13 @@ test('backend availability is independent of classifier hints and does not impos
  assert.equal(result.nativeWebSearchEnabled,true);
  const denied=buildSharedSearchPlan({latestUserMessage:'不要联网，17*19',capabilities:{hostedSearch:'verified',grants:['web_search']}});
  assert.equal(denied.nativeWebSearchEnabled,false);
+});
+
+test('optional structured location is restricted to the unconfigured legacy provider',async()=>{
+  const calls=[];
+  const tool=createCompatibleSearchTool({async run(args){calls.push(args);return {ok:true};}});
+  const args={query:'regional bulletin',weatherLocation:'station by the west shore',num_results:4};
+  await tool.run(args,{config:{}});
+  await tool.run(args,{config:{agentRuntime:{search:{browserFallback:true}}}});
+  assert.deepEqual(calls,[args,{query:args.query,num_results:4}]);
 });

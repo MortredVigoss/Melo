@@ -100,9 +100,8 @@ export function estimateMessagesTokens(messages = []) {
   return Math.ceil(messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0) * (4 / 3));
 }
 
-export function truncateToTokens(text, budget) {
+export function truncateToTokens(text, budget, suffix = '\n[Context excerpt truncated to fit request budget.]') {
   if (estimateTextTokens(text) <= budget) return text;
-  const suffix = '\n[Context excerpt truncated to fit request budget.]';
   const suffixTokens = estimateTextTokens(suffix);
   if (suffixTokens >= budget) return '';
   // Single forward pass instead of a binary search over string slices (each
