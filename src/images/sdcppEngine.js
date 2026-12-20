@@ -1,3 +1,4 @@
+import { traceEvent } from '../runtime/loopTrace.js';
 /**
  * Local image generation via sd.cpp (Apple Silicon Metal backend).
  *
@@ -241,6 +242,7 @@ export function runSdcpp(opts) {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
+    if (child.pid) traceEvent('image.dispatch.started', {remote:false});
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;

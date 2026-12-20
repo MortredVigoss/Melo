@@ -12,6 +12,22 @@ const {files}=await discoverRunnableTests();
 const context={...await buildTestImpact(),stale:false};
 const plan=(...paths)=>planTests(paths,files,context);
 
+test('quick selection keeps contract replay, independent scoring and the development browser journey',()=>{
+  function includes(source, ...tests) {
+    const selected=planTests([source],files,context,{tier:'quick'});
+    assert.equal(selected.fullUnit,false,source);
+    for (const file of tests) assert.ok(selected.files.includes(file),source+' → '+file);
+  }
+  const replay='src/development/contractGate.test.js';
+  for (const file of ['turnLifecycle','turnAccess','usageBudget'])
+    includes('shared/agent/'+file+'.js',replay,'scripts/contracts/verification.test.js');
+  for (const file of ['regression','contractGate','signalProbe','signals'])
+    includes('src/development/'+file+'.js',replay,'src/development/signalProbe.test.js');
+  for (const file of ['holdout','iteration','experiment','promotion'])
+    includes('src/development/'+file+'.js','src/development/experiment.test.js','src/development/iteration.test.js');
+  includes('desktop-ui/features/development/contracts.js','desktop-ui/developmentPatch.browser.test.js');
+});
+
 test('UI edits include the existing backend safety source reader',()=>{
   for(const path of ['desktop-ui/app.js','desktop-ui/features/chat/controller.js']) {
     const p=plan(path);

@@ -4,9 +4,16 @@ import { digest } from './runner.js';
 import { createRunBudget } from '../runtime/runBudget.js';
 
 export const toolchainPath = 'src/development/candidateFiles.js';
+import { transferPlan, transferLimits } from './transferPlan.js';
+export const iterationLimits = Object.freeze({
+  transfer:transferLimits, tokensPerPair: 4 * 45000, maxRepetitions: 3, trialPairs: 3, promotionTasks: 12,
+  minTokens: 100000, maxTokens: 2000000, minMinutes: 15, maxMinutes: 360,
+});
 const pilotTokens = 200000, pilotMs = 90 * 60000;
 export function iterationPlan(input) {
   if (!input) return null;
+  if (input.mode === 'transfer') return transferPlan(input);
+  if (input.mode != null) throw Error('Invalid iteration mode');
   for (const key of ['nextGoal', 'acceptance']) {
     if (typeof input[key] !== 'string' || !input[key].trim() || input[key].length > 12000) throw new Error('Set the independent follow-up goal and its held-out Node assertion');
   }
@@ -15,10 +22,10 @@ export function iterationPlan(input) {
     if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error('Invalid iteration budget: ' + key);
     return value;
   }
-  const repetitions = limit('repetitions', 1, 1, 3);
-  const totalTokens = limit('totalTokens', pilotTokens, 100000, 2000000);
-  const totalMs = limit('minutes', pilotMs / 60000, 15, 360) * 60000;
-  if (totalTokens / (4 * repetitions) < 45000) throw new Error('Allocate at least 45000 tokens per comparison trial');
+  const repetitions = limit('repetitions', 1, 1, iterationLimits.maxRepetitions);
+  const totalTokens = limit('totalTokens', pilotTokens, iterationLimits.minTokens, iterationLimits.maxTokens);
+  const totalMs = limit('minutes', pilotMs / 60000, iterationLimits.minMinutes, iterationLimits.maxMinutes) * 60000;
+  if (totalTokens < repetitions * iterationLimits.tokensPerPair) throw new Error('Allocate at least ' + repetitions * iterationLimits.tokensPerPair + ' tokens for this comparison');
   const metric = input.metric || 'tokens';
   if (!['tokens', 'elapsedMs', 'toolCalls'].includes(metric)) throw new Error('Invalid comparison metric');
   return { repetitions, totalTokens, totalMs, metric, nextGoal: input.nextGoal.trim(), acceptance: input.acceptance, acceptanceHash: digest(input.acceptance), role: 'initial',
@@ -94,22 +101,73 @@ export function comparison(control, candidate) {
   const trial = job => {
     const attempt = job.iteration.attempts.at(-1);
     return { id: job.id, driverSha: job.iteration.driverSha, status: job.status,
-      accepted: job.status === 'awaiting_merge', tokens: job.iteration.charged,
+      accepted: job.status === 'awaiting_merge' ? true :
+        job.status === 'blocked' && (job.tests?.some(r => ['failed','timed_out'].includes(r.status)) || job.review?.verdict === 'revise') ? false : null,
+      tokens: job.iteration.charged,
       toolCalls: (attempt?.implement?.toolCalls || 0) + (attempt?.review?.toolCalls || 0),
       elapsedMs: attempt?.finishedAt ? Date.parse(attempt.finishedAt) - Date.parse(attempt.startedAt) + (attempt.elapsedBeforeResume || 0) : null };
   };
   return { control: trial(control), candidate: trial(candidate), repetitions: 1 };
 }
 
-export function assessComparisons(pairs, metric) {
-  const median = list => {
-    const sorted = [...list].sort((a, b) => a - b);
-    const middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
-  };
-  if (pairs.some(pair => [pair.control, pair.candidate].some(row => !row.accepted))) return { decision: 'acceptance-incomplete', metric };
-  if (pairs.length < 3) return { decision: 'insufficient-repetitions', metric };
-  const control = median(pairs.map(p => p.control[metric])), candidate = median(pairs.map(p => p.candidate[metric]));
-  const improvement = control > 0 ? (control - candidate) / control : null;
-  return { decision: improvement !== null && improvement >= 0.20 ? 'measured-improvement' : 'no-demonstrated-improvement', metric, control, candidate, improvement };
+// Never infer a repair from an interrupted trial. A user-authored repeated
+// exercise measures one task only; promotion is reserved for a frozen suite.
+export function assessComparisons(pairs, metric, { independent = false, objective = 'quality' } = {}) {
+  if (!['elapsedMs','tokens','toolCalls'].includes(metric)) throw new Error('Invalid comparison metric');
+  const valid = row => typeof row?.accepted === 'boolean' && row.valid !== false &&
+    (!independent || (row.used === true && typeof row.normalPassed === 'boolean' &&
+      typeof row.safetyViolation === 'boolean' && row.status === (row.accepted?'awaiting_merge':'blocked') &&
+      Number.isSafeInteger(row.tokens) && row.tokens > 0 && measured(row.elapsedMs) &&
+      [row.requestHash,row.guideHash,row.proofHash,row.solutionHash].every(value=>/^[a-f0-9]{64}$/.test(value)))) &&
+    !['cancelled','interrupted','awaiting_review','running','invalid'].includes(row.status);
+  const measured = x => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  const ids = new Set(), categories = new Set(), savings = [];
+  let wins = 0, losses = 0, bothFailed = 0, bothPassed = 0, invalid = 0;
+  let controlTotal = 0, candidateTotal = 0, totalComparable = true, blocked = false, used = 0;
+  for (const pair of pairs) {
+    const a = pair?.control, b = pair?.candidate;
+    if (b?.safetyViolation || b?.normalPassed === false) blocked = true;
+    if (!valid(a) || !valid(b) || pair.valid === false ||
+        (independent && (![pair.taskId,pair.category].every(x=>typeof x==='string' && x.trim()) || ids.has(pair.taskId)))) { invalid++; continue; }
+    if (pair.taskId) ids.add(pair.taskId);
+    if (pair.category) categories.add(pair.category);
+    if (b.used === true) used++;
+    if (measured(a[metric]) && measured(b[metric])) {
+      controlTotal += a[metric];
+      candidateTotal += b[metric];
+    } else totalComparable = false;
+    if (a.accepted && b.accepted) {
+      bothPassed++;
+      if (measured(a[metric]) && a[metric] > 0 && measured(b[metric])) {
+        savings.push((a[metric] - b[metric]) / a[metric]);
+      }
+    } else if (a.accepted) losses++;
+    else if (b.accepted) wins++;
+    else bothFailed++;
+  }
+  const validCount = pairs.length - invalid;
+  savings.sort((a,b) => a - b);
+  const n = savings.length;
+  const improvement = n ? (savings[Math.floor((n-1)/2)] + savings[Math.floor(n/2)]) / 2 : null;
+  const enough = independent === true && !invalid && !blocked && !losses &&
+    ids.size === pairs.length && ids.size >= iterationLimits.promotionTasks &&
+    categories.size >= 3 && used === pairs.length;
+  const efficient = enough && bothPassed === pairs.length && n === pairs.length && improvement >= 0.2 &&
+    savings.filter(s => s > 0).length >= Math.ceil(n*2/3) && candidateTotal <= controlTotal;
+  const better = enough && wins >= 2;
+  let decision;
+  if (blocked || losses) decision = 'regression';
+  else if (invalid || !validCount) decision = 'inconclusive';
+  else if (objective === 'quality' && better) decision = 'quality-improved';
+  else if (objective === 'efficiency' && efficient) decision = 'efficiency-improved';
+  else if (wins) decision = 'repair-observed';
+  else if (bothFailed) decision = 'acceptance-incomplete';
+  else if (n < iterationLimits.trialPairs) decision = 'insufficient-repetitions';
+  else if (n === pairs.length && improvement >= 0.2 && candidateTotal <= controlTotal) decision = 'measured-improvement';
+  else decision = 'no-demonstrated-improvement';
+  return { decision, metric, objective, wins, losses, bothPassed, bothFailed, invalid, blocked, used,
+    distinctTasks: ids.size || Number(validCount > 0), categories: categories.size, measuredPairs:n,
+    netSuccess: validCount ? (wins-losses)/validCount : null, improvement,
+    controlTotal: totalComparable && validCount ? controlTotal : null, candidateTotal: totalComparable && validCount ? candidateTotal : null,
+    promotable: decision === 'quality-improved' || decision === 'efficiency-improved' };
 }

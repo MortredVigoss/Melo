@@ -1,3 +1,4 @@
+import { currentLoopTrace } from '../../runtime/loopTrace.js';
 import { TURN_LIMITS, amendmentAccess } from '../../../shared/agent/turnAccess.js';
 // Supplements belong to one turn. HTTP acknowledgements and model reads can
 // arrive after another turn has started, even in the same chat.
@@ -52,6 +53,13 @@ function applyNote(run, text) {
   const decision = amendmentAccess(text, run.imagePlan);
   run.imageStop ||= decision.imageStop;
   run.access.restrict(decision.policy);
+  // Supplements arrive on a separate HTTP request. Record only structural
+  // transitions on the original turn, never the supplement or the plan.
+  if (decision.imageStop === 'IMAGE_PLAN_CHANGED') run.observe?.('image.plan.changed');
+  const tools = decision.policy.toolsForbidden === true;
+  const images = decision.imageStop === 'IMAGE_PERMISSION_REVOKED';
+  const offline = decision.policy.fetchForbidden === true;
+  if (tools || images || offline) run.observe?.('authority.tightened',{tools,images,offline});
 }
 
 // The plan is resolved after any attachment hydration. Re-evaluate pending
@@ -61,6 +69,8 @@ export function bindImagePlan(chatId, context, plan = {}) {
   const run = current(chatId,context);
   if (!run) return () => null;
   run.imagePlan = plan;
+  const trace = currentLoopTrace();
+  run.observe = trace && ((type,data) => trace.root.record({type,data},trace.context));
   for (const {text} of run.byId.values()) applyNote(run,text);
   return () => run.imageStop;
 }

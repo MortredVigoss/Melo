@@ -56,7 +56,7 @@ test('the external assessor requires accepted pairs and repeated measurements', 
   const pair = { control: { accepted: true, tokens: 100 }, candidate: { accepted: true, tokens: 70 } };
   assert.equal(assessComparisons([pair], 'tokens').decision, 'insufficient-repetitions');
   assert.equal(assessComparisons([pair, pair, pair], 'tokens').decision, 'measured-improvement');
-  assert.equal(assessComparisons([{ ...pair, candidate: { ...pair.candidate, accepted: false } }, pair, pair], 'tokens').decision, 'acceptance-incomplete');
+  assert.equal(assessComparisons([{ ...pair, candidate: { ...pair.candidate, accepted: false } }, pair, pair], 'tokens').decision, 'regression');
   assert.throws(() => iterationPlan({ nextGoal: 'x', acceptance: 'x', repetitions: 3, totalTokens: 100000 }), /Allocate/);
 });
 
@@ -68,4 +68,25 @@ test('an explicit simulator screenshot uses the model image channel while the te
   const screenshot = await tool.run({ action: 'screenshot' });
   assert.equal(reads, 1); assert.match(screenshot.meta.modelImage, /^data:image/); assert.ok(!screenshot.output.includes('base64'));
   await tool.run({ action: 'status' }); assert.equal(reads, 1);
+});
+
+test('classifies repairs apart from regression, invalid evidence, and unverified engineering status', () => {
+  const compare = (a, b) => assessComparisons([{control:{accepted:a},candidate:{accepted:b}}], 'tokens');
+  assert.equal(compare(false,true).decision,'repair-observed');
+  assert.equal(compare(true,false).decision,'regression');
+  assert.equal(compare(false,false).decision,'acceptance-incomplete');
+  assert.equal(compare(undefined,true).decision,'inconclusive');
+  const paused = {control:{accepted:false,status:'interrupted'},candidate:{accepted:true}};
+  assert.equal(assessComparisons([paused],'elapsedMs').invalid,1);
+  assert.equal(iterationPlan({nextGoal:'test', acceptance:'true',repetitions:3,totalTokens:540000}).repetitions,3);
+});
+test('a ratio of separate medians cannot hide two slower tasks; repetitions cannot promote a tool', () => {
+  const pair = (a,b) => ({control:{accepted:true,tokens:a},candidate:{accepted:true,tokens:b}});
+  const result = assessComparisons([pair(1,2),pair(100,120),pair(110,10)],'tokens');
+  assert.equal(result.decision,'no-demonstrated-improvement');
+  assert.equal(result.improvement,-0.2);
+  const repeated=assessComparisons(Array.from({length:12},()=>({...pair(100,50),taskId:'one',category:'one'})),'tokens');
+  assert.equal(repeated.distinctTasks,1);
+  assert.equal(repeated.promotable,false);
+  assert.equal(assessComparisons([pair(0,0)],'tokens').improvement,null);
 });

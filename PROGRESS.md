@@ -1,3 +1,9 @@
+## 2026-12-20 — [Melo 契约第四阶段](docs/contracts-phase4-20261220.md)
+
+codex/melo-contracts-1220 从 7f4924f0 继续第四种方案。接入本机自选观察、自动生成的回归、独立对照与人工晋级。修补与退步分开计数，成本改按同题比较。
+
+run-a7QUdL 全部 9 阶段通过，6,265 项 JS、43 组 Swift、417 项 Android JVM、构建检查与设置浏览器通过。相同撤权与本机范围检查 3/8 到 8/8，原 177 项结果相同。断网实验与模拟对照见[证据](docs/evidence/contracts-phase4-20261220.json)。未使用真实模型、未发布。
+
 ## 2026-12-20 — [Melo 契约第三阶段](docs/contracts-phase3-20261220.md)
 
 run-HH4Rs1 全部 9 阶段通过。6,185 项 JS、43 组 Swift、417 项 JVM、Android 构建和设置浏览器通过。专用模拟器、跨端与 Xcode 记录见实施文档，未使用真实账户或真机。

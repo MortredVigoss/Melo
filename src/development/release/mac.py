@@ -7,7 +7,7 @@ import signal
 import tempfile
 import time
 import urllib.request
-from common import ROOT, copy_tree, inventory, output, plist, read, require, run, save, seal, verified_copy
+from common import ROOT, copy_tree, inventory, output, plist, read, require, run, save, seal, verified_copy, installation_authority
 
 
 def runtime(home):
@@ -137,7 +137,13 @@ def deploy(folder, req, cfg, candidate, stage):
             # Preserve old data and receipt; the next user-approved resume snapshots the new state.
             intent.rename(Path(rec['backup'])/'superseded-intent.json')
             raise ValueError('备份后数据已变化。原版已重开，继续发布会重新备份')
-        swap(dest,slot)
+        try:
+            with installation_authority(folder,req):
+                swap(dest,slot)
+        except BaseException:
+            if seal(dest) == rec['previous']:
+                run(['/usr/bin/open','-a',dest])
+            raise
     else:
         require(current == rec['digest'] and seal(slot) == rec['previous'], '当前安装版本与记录不符')
     stage('verifying')

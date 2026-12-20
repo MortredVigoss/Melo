@@ -1,3 +1,4 @@
+import { traceEvent } from '../runtime/loopTrace.js';
 import { requireImageAccess } from '../runtime/providerDispatch.js';
 import { buildImagePromptText, validateImagePrompt, IMAGE_INTENT_RULES } from './imagePrompts.js';
 import { DEFAULT_CHAT_MODEL } from '../shared/modelCatalog.js';
@@ -357,6 +358,7 @@ export async function generateImageViaCodex({
   await debugLog(`${tracePrefix} start generation`);
 
   requireImageAccess();
+  traceEvent('image.dispatch.started', {remote:true});
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',
     headers: buildHeaders({
@@ -742,6 +744,7 @@ async function runCodexResponsesImageRequest({
   await debugLog(`${tracePrefix} → POST ${CODEX_RESPONSES_ENDPOINT} (image stage)`);
 
   requireImageAccess();
+  traceEvent('image.dispatch.started', {remote:true});
   const response = await fetchImpl(CODEX_RESPONSES_ENDPOINT, {
     method: 'POST',
     headers: buildHeaders({

@@ -6,7 +6,7 @@ import traceback
 
 # -I disables user site/package injection. Only the frozen controller directory is added.
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from common import ROOT, CONFIG, lock, now, read, require, run, save, seal
+from common import ROOT, CONFIG, lock, now, read, require, run, save, seal, filehash, verify_experiment
 from build import prepare
 
 
@@ -34,6 +34,10 @@ def main(folder, operation):
                 cfg = read(CONFIG)
                 if state.get('phase') in ('completed','rolled_back') and operation != 'rollback':
                     return
+                if operation != 'rollback':
+                    if len(sys.argv) > 4 and sys.argv[4]:
+                        require(filehash(folder/'request.json') == sys.argv[4], '发布请求已变化')
+                    verify_experiment(folder,req)
                 if operation == 'prepare':
                     require(not (folder/'install-intent.json').exists(),'已有安装回执，请继续恢复')
                     state.pop('digest',None)
@@ -63,6 +67,7 @@ def main(folder, operation):
                     rollback(folder,req)
                     stage('rolled_back')
                 else:
+                    verify_experiment(folder,req)
                     if req['target'] == 'mac':
                         from mac import deploy
                     else:

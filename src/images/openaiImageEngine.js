@@ -1,3 +1,4 @@
+import { traceEvent } from '../runtime/loopTrace.js';
 import { requireImageAccess } from '../runtime/providerDispatch.js';
 import { beginUsage } from '../runtime/usageLedger.js';
 import { buildImagePromptText } from './imagePrompts.js';
@@ -50,6 +51,7 @@ export async function generateApiImage({
   const reservation = beginUsage({ ...connection, signal }, { reserve: { images: 1 } });
   let billedUsage, billedImages;
   try {
+  traceEvent('image.dispatch.started', {remote:true});
   const response = await fetchImpl(`${base}/images/${images.length ? 'edits' : 'generations'}`, {
     method: 'POST',
     headers,

@@ -69,6 +69,30 @@ test('two jobs never share candidate files or Git databases', async t => {
   assert.notEqual(other.workspace, f.job.workspace); assert.notEqual(other.gitDir, f.job.gitDir);
   await f.start(); assert.equal(await readFile(join(other.workspace, 'app.cjs'), 'utf8'), 'module.exports = 1;\n');
 });
+test('revocation after an edit blocks the mandatory command before runner dispatch',async t=>{
+  let live=true,reviews=0;
+  const f=await fixture(t,{implement:async ({job})=>{
+    await writeFile(join(job.workspace,'app.cjs'),'module.exports = 2;\n');
+    live=false;
+    return {ok:true};
+  },review:async()=>{reviews++;return {verdict:'approve'};}});
+  await f.service.start(f.job.id,{authorize:async()=>{if (!live) throw Error('Access revoked');}});
+  const result=await f.service.wait(f.job.id);
+  assert.equal(result.status,'blocked');
+  assert.match(result.error,/revoked/);
+  assert.equal(f.calls(),0);
+  assert.equal(reviews,0);
+});
+test('revocation while the controller persists a worker receipt blocks the command',async t=>{
+  let live=true;
+  const f=await fixture(t,{publish:async job=>{if (job.activeRun) live=false;}});
+  await f.service.start(f.job.id,{authorize:async()=>{if (!live) throw Error('Access revoked');}});
+  const result=await f.service.wait(f.job.id);
+  assert.equal(result.status,'blocked');
+  assert.match(result.error,/revoked/);
+  assert.equal(result.tests.length,0);
+  assert.equal(f.calls(),1);
+});
 test('red verification cannot call reviewer or export a merge candidate', async t => {
   let reviews = 0;
   const f = await fixture(t, { implement: async ({ job }) => { await writeFile(join(job.workspace, 'app.cjs'), 'module.exports = 3;'); return { ok: true }; }, review: async () => { reviews++; return { verdict: 'approve' }; } });
@@ -239,4 +263,20 @@ test('raw patch: a copied candidate retains its final blank context and is appli
   await writeFile(file,patch);
   await f.git.invoke(['apply','--check','--reverse',file],repo);
   assert.equal(patch,await f.git.invoke(['diff',baseSha,headSha,'--'],repo,{},{raw:true}));
+});
+
+test('recovery reconciles a blind worker created before the first start callback', async t => {
+  const f=await fixture(t);
+  const job=await f.service.read(f.job.id);
+  job.iteration={mode:'transfer',comparisonState:'running'};
+  await f.service.store.save(job);
+  const dir=join(f.service.store.directory(job.id),'blind-abCD42','runs');
+  await mkdir(dir,{recursive:true});
+  const id=randomUUID(), filename=join(dir,id+'.json');
+  await atomicJSON(filename,{name:'unrelated',status:'starting'});
+  await assert.rejects(f.service.recover(job.id),/Unrecognized/);
+  await atomicJSON(filename,{name:'melo-dev-'+id,status:'starting'});
+  const result=await f.service.recover(job.id);
+  assert.equal(result.iteration.comparisonState,'interrupted');
+  await assert.rejects(readFile(filename),{code:'ENOENT'});
 });

@@ -79,7 +79,10 @@ export async function runChatAgentExecutionGraph({
   if (currentRequestContext() !== context) return runWithRequestContext(context, () => runChatAgentExecutionGraph({ ...arguments[0], context }));
   home ||= context.home;
   if (currentLoopTrace()?.context.logicalRunId !== String(context.requestId)) return withLoopTrace({ home, runId: String(context.requestId), goal: latestUserMessage,
-    metadata: { chatId: chat.id, agentId: agentId || null, projectId: chat.projectId || null } }, () => runChatAgentExecutionGraph({ ...arguments[0], context, home }));
+    metadata: { chatId: chat.id, agentId: agentId || null, projectId: chat.projectId || null,
+      simulated: Boolean(context.env?.MELO_MOCK_RESPONSE || config.simulated),
+      localObservation: !channelContext?.channelId && (!chat.source || chat.source === 'desktop'),
+    } }, () => runChatAgentExecutionGraph({ ...arguments[0], context, home }));
   const env = captureBehavior(config, context.env);
   const firstToken = startStage('turn.prepare_to_first_token');
   const originalDelta = onDelta;
@@ -125,7 +128,7 @@ export async function runChatAgentExecutionGraph({
       settleModel(budget, admission.claim, { inputTokens: chargedInputTokens(receipt) ?? estimatedInput,
         rawInputTokens: receiptInputTokens(receipt) ?? estimatedInput,
         outputTokens: Number.isFinite(Number(measured)) ? Number(measured) : limit ?? 0 });
-      traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
+      traceEvent('budget.snapshot', {claimIssue:Boolean(budget?.claimIssue)}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
     };
     try {
       return await measureStage('model.request', () => observedReply({

@@ -1294,6 +1294,25 @@
       "note": "浏览器测试从 index.html 读取 importmap 与样式表清单；新增/改名页面模块或 CSS 时同步 index.html"
     },
     {
+      "id": "development-panel-interactions",
+      "kind": "source-reading-test",
+      "reads": [
+        "desktop-ui/index.html",
+        "desktop-ui/**/*.css",
+        "desktop-ui/features/development/**/*.js",
+        "desktop-ui/executionDetails.js",
+        "desktop-ui/neuralDom.js",
+        "desktop-ui/i18n.js",
+        "desktop-ui/translations.js",
+        "src/development/iteration.js",
+        "src/development/transferPlan.js"
+      ],
+      "tests": [
+        "desktop-ui/developmentPatch.browser.test.js"
+      ],
+      "note": "开发作业浏览器回归读取页面样式、审批控件和控制器预算，在宽屏与窄屏核对操作及重复点击。"
+    },
+    {
       "id": "neural-home-cascade",
       "kind": "source-reading-test",
       "reads": [

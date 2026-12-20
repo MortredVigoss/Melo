@@ -1,3 +1,6 @@
+import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
+import { developmentSignals } from '../development/signals.js';
+import { schedulePostTurnTask } from './postTurnTasks.js';
 import { readFileSync } from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
@@ -10,7 +13,8 @@ const buildInfo = (() => {
   try {
     const root = new URL('../../', import.meta.url);
     const manifest = JSON.parse(readFileSync(new URL('shared/agent/dist/manifest.json', root), 'utf8'));
-    const verified = Object.entries(manifest.sources || {}).every(([path, digest]) => createHash('sha256').update(readFileSync(new URL(path, root))).digest('hex') === digest);
+    const verified = createHash('sha256').update(readFileSync(new URL('shared/agent/dist/agent-core.js',root))).digest('hex') === manifest.sha256 &&
+      Object.keys(manifest.sources || {}).length > 0 && Object.entries(manifest.sources).every(([path, digest]) => createHash('sha256').update(readFileSync(new URL(path, root))).digest('hex') === digest);
     return { coreBundleHash: manifest.sha256, sourceManifestVerified: verified, runtimeVersion: process.version };
   } catch { return { coreBundleHash: null, sourceManifestVerified: false, runtimeVersion: process.version }; }
 })();
@@ -159,11 +163,17 @@ export async function withLoopTrace({ home, runId = randomUUID(), kind = 'chat',
   const inherited = scope.getStore();
   const parent = inherited?.root.closed ? null : inherited;
   if (!parent && !home) return work();
-  const logicalRunId = runId; if (!validId(runId)) runId = randomUUID();
+  const releaseRevision = process.env.MELO_RELEASE_REVISION;
+  const logicalRunId = runId;
+  // Request identity permits punctuation the storage ID grammar rejects.
+  // Keep the run stable across retries while the trace ID stays unique.
+  if (!validId(runId)) runId = createHash('sha256').update(String(runId)).digest('hex');
   const root = parent?.root || createLoopTrace({ home, runId });
   const context = { runId, logicalRunId, scopeId: kind, spanId: runId, parentRunId: parent?.context.runId || null, parentSpanId: parent?.context.spanId || null };
   return scope.run({ root, context }, async () => {
-    traceEvent('run.started', { host: 'node', kind, ...buildInfo, ...metadata }, { goal });
+    traceEvent('run.started', { ...metadata, host: 'node', kind, ...buildInfo,
+      localObservation: kind === 'chat' && metadata.localObservation !== false,
+      releaseRevision: /^[a-f0-9]{40}$/.test(releaseRevision || '') ? releaseRevision : null }, { goal });
     try {
       const result = await work();
       const completion = result?.normalizedReply?.completion || result?.meta?.completion || result?.completion;
@@ -175,7 +185,19 @@ export async function withLoopTrace({ home, runId = randomUUID(), kind = 'chat',
       const data = { outcome: error?.name === 'AbortError' || error?.code === 'ABORTED' ? 'cancelled' : 'failed', code: error?.code || error?.name || 'ERROR' };
       if (parent) { traceEvent('run.finished', data); await root.flush(); } else await root.finish(data);
       throw error;
-    } finally { if (!parent) await pruneLocalTraces(home).catch(() => {}); }
+    } finally {
+      if (!parent) {
+        if (kind === 'chat' && metadata.localObservation !== false && !metadata.simulated) {
+          schedulePostTurnTask(home, async () => {
+            await root.pending;
+            if (root.manifest?.complete) await developmentSignals(home).scan({
+              traceId: root.traceId, background: true, trustedRevision: releaseRevision,
+            });
+          }, {label:'development-signals'});
+        }
+        await pruneLocalTraces(home).catch(() => {});
+      }
+    }
   });
 }
 export async function traceModelCall(options, work, { offlineReplay = false } = {}) {
@@ -219,12 +241,17 @@ export async function traceProviderPayload(payload) {
 export async function traceToolCall(tool, args, options, work) {
   const parent = scope.getStore(); if (!parent) return work();
   const context = { ...parent.context, spanId: parent.context.runId + ':tool:' + (options.toolCallId || randomUUID()), parentSpanId: parent.context.spanId };
-  return scope.run({ ...parent, context, toolDispatch: { started: false } }, async () => {
+  const effect = toolEffect(tool?.id,args || {},tool || {});
+  return scope.run({ ...parent, context, toolDispatch: { started:false, effect } }, async () => {
     traceEvent('tool.executor.requested', { callId: options.toolCallId || null, name: tool?.id || 'unknown' }, args);
     try {
-      const result = await work(); const started = scope.getStore().toolDispatch.started;
+      const result = await work();
+      const started = scope.getStore().toolDispatch.started && result?.meta?.executionStarted !== false;
+      const unknown = interruptionCode(result) || result?.meta?.outcome === 'uncertain';
       traceEvent('tool.result', { callId: options.toolCallId || null, name: tool?.id || 'unknown', ok: result?.ok === true,
-        effectState: !started ? 'not_started' : result?.meta?.aborted || ['TIMEOUT', 'TOOL_TIMEOUT', 'ABORTED', 'BUDGET_EXHAUSTED'].includes(result?.code || result?.error) ? 'unknown' : result?.ok ? 'returned' : 'error_returned' }, result);
+        ...(result?.meta?.replayed === true && {replayed:true}),
+        ...([result?.code,result?.error,result?.meta?.code].includes('FILE_OUTCOME_UNKNOWN') && {fileUnconfirmed:true}),
+        effectState: !started ? 'not_started' : unknown ? 'unknown' : result?.ok ? 'returned' : 'error_returned' }, result);
       return result;
     } catch (error) { traceEvent('tool.result', { callId: options.toolCallId || null, name: tool?.id || 'unknown', ok: false, effectState: scope.getStore().toolDispatch.started ? 'unknown' : 'not_started', code: error?.code || 'EXECUTOR_ERROR' }); throw error; }
   });
@@ -235,7 +262,9 @@ export async function prepareToolDispatch(name) {
 }
 export function traceToolDispatch(name) {
   const current = scope.getStore(); if (current?.toolDispatch) current.toolDispatch.started = true;
-  traceEvent('tool.dispatch.started', { name, effectState: 'dispatched' });
+  const effect = current?.toolDispatch?.effect;
+  traceEvent('tool.dispatch.started', { name, effectState: 'dispatched', write: effect === 'write',
+    readOnly: effect === 'read' || effect === 'compute' });
 }
 export async function pruneLocalTraces(home, { now = Date.now(), limits = TRACE_LIMITS } = {}) {
   const base = join(home, 'traces');

@@ -2,7 +2,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote,urlparse
 import tempfile
 import time
-from common import ROOT, inventory, plist, read, require, run, save
+from common import ROOT, inventory, plist, read, require, run, save, installation_authority
 
 
 def ctl(device, *args, timeout=180):
@@ -79,7 +79,8 @@ def deploy(folder, req, cfg, app, stage):
         save(record,{'path':str(root/'original'),'files':first})
         save(intent,{'digest':req['digest'],'device':device,'previous':versions(current),'oldApp':str(old)})
         stage('installing')
-        ctl(device,'install','app',str(app),timeout=360)
+        with installation_authority(folder,req):
+            ctl(device,'install','app',str(app),timeout=360)
     current = installed(device,bundle)
     require(versions(current) == bundle_version(new), '设备上的版本没有更新')
     stage('verifying')

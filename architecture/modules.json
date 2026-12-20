@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 722,
-      "edges": 2477,
+      "modules": 740,
+      "edges": 2542,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,11 +34,11 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 196,
+    "routes": 203,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 51,
+      "detected": 52,
       "unannotated": []
     }
   },
@@ -978,6 +978,7 @@
         {
           "module": "shared/agent/trace.js",
           "importedBy": [
+            "development",
             "platform"
           ]
         },
@@ -1056,6 +1057,7 @@
             "agents",
             "channels",
             "desktop-shell",
+            "development",
             "media",
             "memory",
             "settings",
@@ -1207,7 +1209,7 @@
         "knowledge": 5,
         "media": 30,
         "memory": 28,
-        "platform": 81,
+        "platform": 82,
         "projects": 10,
         "settings": 12,
         "sync": 2,
@@ -1219,11 +1221,11 @@
         "approvals": 3,
         "channels": 9,
         "desktop-shell": 15,
-        "development": 4,
+        "development": 7,
         "knowledge": 1,
         "media": 20,
         "memory": 12,
-        "platform": 41,
+        "platform": 42,
         "projects": 1,
         "settings": 13,
         "sync": 4,
@@ -1475,6 +1477,7 @@
       },
       "implicit": [
         "agent-core-bundle",
+        "development-panel-interactions",
         "gen-agent-core",
         "gen-agent-loop",
         "gen-ios-scene",
@@ -2665,6 +2668,7 @@
           "importedBy": [
             "agents",
             "chat",
+            "development",
             "platform"
           ]
         },
@@ -2808,6 +2812,7 @@
         "approvals": 3,
         "chat": 49,
         "desktop-shell": 13,
+        "development": 1,
         "media": 4,
         "memory": 1,
         "platform": 21,
@@ -3202,7 +3207,7 @@
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
-        "platform": 19,
+        "platform": 23,
         "settings": 8,
         "tools": 4,
         "voice": 2
@@ -3983,7 +3988,7 @@
         "agents": 10,
         "approvals": 8,
         "chat": 24,
-        "development": 1,
+        "development": 6,
         "media": 6,
         "memory": 6,
         "platform": 2,
@@ -4162,6 +4167,7 @@
         "bridge-desktop-pet",
         "bridge-process-shutdown",
         "bridge-stale-server",
+        "development-panel-interactions",
         "gen-interface-catalog",
         "gen-interface-languages",
         "gen-ios-scene",
@@ -4384,6 +4390,7 @@
           "importedBy": [
             "agents",
             "chat",
+            "media",
             "tools"
           ]
         },
@@ -4703,9 +4710,9 @@
         "agents": 32,
         "approvals": 17,
         "channels": 6,
-        "chat": 41,
+        "chat": 42,
         "desktop-shell": 2,
-        "development": 2,
+        "development": 3,
         "knowledge": 2,
         "media": 2,
         "memory": 19,
@@ -4719,11 +4726,11 @@
         "agents": 56,
         "approvals": 44,
         "channels": 22,
-        "chat": 81,
+        "chat": 82,
         "desktop-shell": 21,
-        "development": 9,
+        "development": 11,
         "knowledge": 2,
-        "media": 19,
+        "media": 23,
         "memory": 28,
         "projects": 23,
         "settings": 24,
@@ -5059,8 +5066,8 @@
         "desktop-ui/features/development/**"
       ],
       "modules": {
-        "desktop-ui": 1,
-        "src": 15
+        "desktop-ui": 6,
+        "src": 28
       },
       "entryModules": [
         {
@@ -5088,6 +5095,12 @@
           ]
         },
         {
+          "module": "src/development/signals.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "src/development/store.js",
           "importedBy": [
             "sync"
@@ -5108,14 +5121,15 @@
       ],
       "dependsOn": {
         "agents": 4,
-        "chat": 4,
-        "desktop-shell": 1,
-        "platform": 9,
-        "settings": 1
+        "chat": 7,
+        "desktop-shell": 6,
+        "platform": 11,
+        "settings": 1,
+        "tools": 1
       },
       "usedBy": {
         "desktop-shell": 1,
-        "platform": 2,
+        "platform": 3,
         "sync": 4,
         "tools": 1
       },
@@ -5123,24 +5137,36 @@
         "POST /api/development/approve ← src/http/developmentRoutes.js",
         "GET /api/development/capabilities ← src/http/developmentRoutes.js",
         "POST /api/development/compare ← src/http/developmentRoutes.js",
+        "POST /api/development/contracts ← src/http/developmentRoutes.js",
         "POST /api/development/create ← src/http/developmentRoutes.js",
         "POST /api/development/device-hub ← src/http/developmentRoutes.js",
         "POST /api/development/export ← src/http/developmentRoutes.js",
         "GET /api/development/file-pilot ← src/http/developmentRoutes.js",
+        "POST /api/development/integrate ← src/http/developmentRoutes.js",
         "GET /api/development/job ← src/http/developmentRoutes.js",
         "GET /api/development/jobs ← src/http/developmentRoutes.js",
         "GET /api/development/progress ← src/http/developmentRoutes.js",
+        "POST /api/development/promote ← src/http/developmentRoutes.js",
         "POST /api/development/recover ← src/http/developmentRoutes.js",
         "POST /api/development/release ← src/http/developmentRoutes.js",
         "GET /api/development/release-devices ← src/http/developmentRoutes.js",
         "GET /api/development/releases ← src/http/developmentRoutes.js",
+        "POST /api/development/retire ← src/http/developmentRoutes.js",
+        "POST /api/development/retry ← src/http/developmentRoutes.js",
         "GET /api/development/screenshot ← src/http/developmentRoutes.js",
+        "GET /api/development/signals ← src/http/developmentRoutes.js",
+        "POST /api/development/signals ← src/http/developmentRoutes.js",
         "POST /api/development/simulator ← src/http/developmentRoutes.js",
         "POST /api/development/start ← src/http/developmentRoutes.js",
         "POST /api/development/stop ← src/http/developmentRoutes.js"
       ],
       "desktopUi": [
-        "desktop-ui/features/development/panel.js"
+        "desktop-ui/features/development/comparison.js",
+        "desktop-ui/features/development/contracts.js",
+        "desktop-ui/features/development/panel.js",
+        "desktop-ui/features/development/promotion.js",
+        "desktop-ui/features/development/signals.js",
+        "desktop-ui/features/development/transfer.js"
       ],
       "iphone": {
         "owned": [],
@@ -5159,16 +5185,24 @@
         "js": [
           "desktop-ui/features/development/panel.test.js",
           "src/development/agent.test.js",
+          "src/development/contractGate.test.js",
+          "src/development/experiment.test.js",
           "src/development/gitOutput.test.js",
+          "src/development/holdout.test.js",
+          "src/development/integration.test.js",
           "src/development/iteration.test.js",
           "src/development/nativeRelease.test.js",
           "src/development/service.test.js",
+          "src/development/signalProbe.test.js",
+          "src/development/signals.test.js",
           "src/http/developmentRoutes.http.test.js",
           "src/tools/builtins/developmentTool.test.js"
         ],
         "swift": []
       },
-      "implicit": [],
+      "implicit": [
+        "development-panel-interactions"
+      ],
       "notes": [
         "固定候选、容器执行、只读审查与待合并包；手机复用 v1 任务检查点，不授予桌面执行权限。"
       ]
@@ -6410,6 +6444,30 @@
       "features": [
         "chat",
         "desktop-shell"
+      ]
+    },
+    {
+      "id": "development-panel-interactions",
+      "kind": "source-reading-test",
+      "reads": [
+        "desktop-ui/index.html",
+        "desktop-ui/**/*.css",
+        "desktop-ui/features/development/**/*.js",
+        "desktop-ui/executionDetails.js",
+        "desktop-ui/neuralDom.js",
+        "desktop-ui/i18n.js",
+        "desktop-ui/translations.js",
+        "src/development/iteration.js",
+        "src/development/transferPlan.js"
+      ],
+      "tests": [
+        "desktop-ui/developmentPatch.browser.test.js"
+      ],
+      "note": "开发作业浏览器回归读取页面样式、审批控件和控制器预算，在宽屏与窄屏核对操作及重复点击。",
+      "features": [
+        "chat",
+        "desktop-shell",
+        "development"
       ]
     },
     {

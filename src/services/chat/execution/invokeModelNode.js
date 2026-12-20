@@ -394,7 +394,9 @@ export function createInvokeModelNode(turn) {
         const receipt = hostedSearchReceipt({ items, text: rawReply?.text });
         if (receipt.verified && coreTurn.observeNative({ id: `hosted:${iteration}`, name: 'native_web_search', status: 'completed', output: receipt.evidence + '\n' + receipt.answer, sources: receipt.sources.map(source => ({ ...source, reading: 'provider', text: rawReply?.text || '' })) })) recordUsage(budget, { toolCalls: 1 });
       }
-      const turn = roundSession.parse(rawReply);
+      let turn;
+      try { turn = roundSession.parse(rawReply); }
+      catch (error) { traceEvent('protocol.rejected'); throw error; }
       // Provider IDs are local to a member conversation; preserve wire IDs in
       // the protocol transcript, but use unique IDs in the shared execution ledger.
       let toolCalls = turn.toolCalls;

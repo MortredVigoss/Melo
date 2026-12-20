@@ -65,7 +65,7 @@ try {
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   await page.locator('[data-development-panel]').waitFor({ timeout: 25000 });
-  await page.locator('[data-development-panel] > details > summary').click();
+  await page.locator('[data-development-panel] [data-neural-key="draft-development"] > summary').click();
   const form = page.locator('[data-development-form]');
   await form.locator('[name=repository]').fill(repo); await form.locator('[name=goal]').fill('Make the candidate return 2 and preserve the original repository');
   await form.locator('[name=agentId]').selectOption('custom-builder'); await form.locator('[name=reviewerId]').selectOption('custom-reviewer');

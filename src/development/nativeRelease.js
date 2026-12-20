@@ -17,6 +17,64 @@ const load = async path => JSON.parse(await readFile(path, 'utf8'));
 const optional = async path => load(path).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
 const area = home => join(control, 'jobs', digest(home));
 
+// A release folder persists across application restarts. An install intent
+// describes the work in progress; it never extends an RSI approval.
+const guardVersion = 'promotion-v1';
+const candidateKey = ({head, target, device, experiment}) =>
+  digest([head,target,device,...(experiment ? [guardVersion] : [])].join('/'));
+
+async function freezeExperiment(home, job, proof) {
+  if (!job.iteration && !proof.experiment) return null;
+  const binding=proof.experiment?.binding;
+  if (job.iteration?.mode !== 'transfer' || !proof.experiment?.releaseEligible ||
+      !/^[a-f0-9]{64}$/.test(binding) || job.promotion?.binding !== binding ||
+      job.promotion?.valid !== true || job.promotion?.retiredAt || job.promotion?.headSha !== proof.headSha ||
+      job.headSha !== proof.headSha || job.treeSha !== proof.treeSha || job.id !== proof.id)
+    throw Error('未核实本次改进的晋级记录');
+  const root=await realpath(home);
+  const freeze = async id => {
+    if (!/^dev_[a-f0-9-]{36}$/.test(id)) throw Error('无效的晋级作业');
+    const folder=join(root,'development',id);
+    if (await realpath(folder)!==folder) throw Error('晋级作业目录已变化');
+    return {id, assessment:digest(await readFile(join(folder,'assessment.json'))),
+      holdout:digest(await readFile(join(folder,'holdout-seed')))};
+  };
+  const ancestor=job.iteration.predecessor;
+  return {version:guardVersion, area:digest(home), candidate:await freeze(job.id),
+    parent:ancestor ? await freeze(ancestor) : null, bundle:digest(JSON.stringify(proof,null,2)+'\n')};
+}
+
+// A pre-upgrade engine cannot recheck consent after it detaches. Never patch
+// the operator's registered copy or invalidate an older recovery path.
+async function checkHelper(folder,registered) {
+  for(const name of trustedFiles) {
+    const expected=registered.engineHashes?.[name];
+    if (!expected || digest(await readFile(join(folder,name)))!==expected ||
+        (['controller.py','common.py','mac.py','phone.py'].includes(name) &&
+        digest(await readFile(new URL('./release/'+name,import.meta.url)))!==expected))
+      throw Error('请用当前受信任的发布助手重新登记工具链并重新准备候选，已有备份和回滚入口仍可用');
+  }
+}
+
+export async function validateNativeLaunch({operation,folder,job,home,registered,service,prepared}) {
+  if (operation === 'rollback') return '';
+  const raw=await readFile(join(folder,'request.json'));
+  const request=JSON.parse(raw);
+  const guarded=!!(job.iteration || request.experiment || request.releaseProof);
+  if (!guarded && await access(join(folder,'install-intent.json')).then(()=>true,()=>false)) return '';
+  const proof = prepared || await service.exportCandidate(job.id,{forRelease:true});
+  if (proof.headSha!==request.head || proof.treeSha!==request.tree ||
+      (request.experiment || null)!==(proof.experiment?.binding || null)) throw Error('候选版本已变化');
+  if (!guarded) return '';
+  const expected=await freezeExperiment(home,job,proof);
+  if (!expected || request.id !== job.id || request.home!==await realpath(home) ||
+      request.gitDir!==job.gitDir || await realpath(job.gitDir)!==join(request.home,'development',job.id,'git') ||
+      folder!==join(area(home),job.id,candidateKey(request)) || await realpath(folder)!==folder ||
+      JSON.stringify(request.releaseProof)!==JSON.stringify(expected)) throw Error('改进实验凭据已变化，请重新准备候选');
+  await checkHelper(folder,registered);
+  return digest(raw);
+}
+
 export async function nativeBuilderConfig() {
   return optional(join(control, 'host.json'));
 }
@@ -55,7 +113,7 @@ export async function releaseAction({ service, home, env }, { id, operation, tar
   const registered = await nativeBuilderConfig();
   if (!registered?.worker) throw new Error('请先登记本机构建工具链');
   const job = await service.read(id);
-  let folder;
+  let folder, prepared;
   if (operation === 'show') {
     if (!/^[a-f0-9]{64}$/.test(key)) throw new Error('无效的发布记录');
     const path = join(area(home),job.id,key);
@@ -65,9 +123,10 @@ export async function releaseAction({ service, home, env }, { id, operation, tar
   }
   if (operation === 'prepare') {
     if (!targets.includes(target) || (target === 'iphone' && !deviceId.test(device)) || (target === 'mac' && device !== '')) throw new Error('请选择本机 Mac 或原 iPhone');
-    const proof = await service.exportCandidate(id);
+    const proof = prepared = await service.exportCandidate(id,{forRelease:true});
+    const releaseProof=await freezeExperiment(home,job,proof);
     if (target === 'iphone' && (!registered.iphoneOriginal || proof.nativeValidation?.headSha !== proof.headSha)) throw new Error('iPhone 发布需要原签名包和本候选的模拟器验收回执');
-    key = digest([proof.headSha,target,device].join('/'));
+    key = candidateKey({head:proof.headSha,target,device,experiment:releaseProof});
     folder = join(area(home),job.id,key);
     const parent = join(area(home),job.id);
     await mkdir(parent,{ recursive:true, mode:0o700 });
@@ -80,9 +139,11 @@ export async function releaseAction({ service, home, env }, { id, operation, tar
           await copyFile(join(registered.engine,name),frozen);
           if (digest(await readFile(frozen)) !== registered.engineHashes?.[name]) throw new Error('发布助手摘要不匹配');
         }
+        if (releaseProof) await checkHelper(staging,registered);
         // A source-backed dev server can prepare artifacts. Installing Mac requires the real native app and home.
         const macApp = env.MELO_DESKTOP_BUNDLE || join(homedir(),'Applications/Melo.app');
         await atomicJSON(join(staging,'request.json'),{ id:job.id, target, device, head:proof.headSha, tree:proof.treeSha,
+          experiment:proof.experiment?.binding || null, releaseProof,
           gitDir:job.gitDir, home:await realpath(home), macApp, created:new Date().toISOString() });
         await rename(staging,folder).catch(e => { if (!['EEXIST','ENOTEMPTY'].includes(e.code)) throw e; });
       } finally { await rm(staging,{ recursive:true,force:true }); }
@@ -90,21 +151,18 @@ export async function releaseAction({ service, home, env }, { id, operation, tar
   } else {
     if (!['install','resume','rollback'].includes(operation) || !/^[a-f0-9]{64}$/.test(key)) throw new Error('无效的发布操作');
     folder = join(area(home),job.id,key);
-    const req = await load(join(folder,'request.json'));
+    await access(join(folder,'request.json'));
     if (operation === 'rollback' && !await access(join(folder,'install-intent.json')).then(()=>true,()=>false)) throw new Error('此版本还没有覆盖安装记录');
-    if (operation !== 'rollback' && !await access(join(folder,'install-intent.json')).then(()=>true,()=>false)) {
-      const proof = await service.exportCandidate(id);
-      if (proof.headSha !== req.head || proof.treeSha !== req.tree) throw new Error('候选版本已变化');
-    }
     const status = await optional(join(folder,'status.json'));
     if (!status?.digest && operation === 'resume') operation = 'prepare';
     else if (!artifact || status?.digest !== artifact) throw new Error('请重新查看签名产物并确认');
   }
+  const requestHash=await validateNativeLaunch({operation,folder,job,home,registered,service,prepared});
   if (pending.has(folder)) throw new Error('发布助手正在处理');
   pending.add(folder);
   try {
     // The helper opens its own log. It must survive the desktop shell and its owned Node child.
-    const child = spawn('/usr/bin/python3',['-IB',join(folder,'controller.py'),folder,operation,artifact || ''],{
+    const child = spawn('/usr/bin/python3',['-IB',join(folder,'controller.py'),folder,operation,artifact || '',requestHash],{
       detached:true, cwd:folder, stdio:'ignore', env:{ HOME:homedir(), PATH:'/usr/bin:/bin:/usr/sbin:/sbin', LANG:'en_US.UTF-8' },
     });
     await new Promise((resolve,reject) => { child.once('spawn',resolve); child.once('error',reject); });

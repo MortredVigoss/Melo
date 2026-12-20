@@ -1,3 +1,4 @@
+import { traceEvent } from '../runtime/loopTrace.js';
 import { requireImageAccess } from '../runtime/providerDispatch.js';
 import { beginUsage } from '../runtime/usageLedger.js';
 /**
@@ -120,6 +121,7 @@ export async function generateImageViaMinimax({ prompt, aspectRatio = '1:1', api
   const reservation=beginUsage({baseUrl:MINIMAX_IMAGE_BASE,apiKey,model:MINIMAX_IMAGE_MODEL,signal},{reserve:{images:1}});
   let generated=false;
   try {
+  traceEvent('image.dispatch.started', {remote:true});
   const res = await fetch(url, {
     method: 'POST',
     signal: limited(),

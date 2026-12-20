@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- 12 月 20 日 [隔离改进与晋级](docs/contracts-phase4-20261220.md) 从 7f4924f0 接入第四阶段。桌面可手动生成、重放和修复契约失败，观察默认关闭，晋级与发布分开。仅独立分支，未合并。
+
 - 12 月 20 日 [契约第三阶段](docs/contracts-phase3-20261220.md) 在 98506fe0 之上完成，run-HH4Rs1 通过，未合并。
 
 - 12 月 20 日 [可执行契约阶段一、二](docs/contracts-phases-1-2-20261220.md) 从 704d01f3 在 codex/melo-contracts-1220 独立开发，未合并。
@@ -180,6 +182,12 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-20 — Melo 契约第四阶段
+
+codex/melo-contracts-1220 本地完成，基准 7f4924f0，选择性复用 31817010 的隔离作业。新增 /api/development/contracts、src/development/contractGate.js 和 signalProbe.js，失败复现后才允许修改临时副本，补丁自带测试，修复后以新输入复验。experiment.js、promotion.js 按原始观测重判，通过后仍需手动审核。桌面开发接口限本机回环，模型请求、工具和验证前复查权限。
+
+原 177 项与新增 61 项检查通过。受控故障 60/61，修复后 122/122。临时仓库、真实断网容器和模拟回答下，10/12 到 12/12 可晋级，12/12 到 11/12 被拦截。与第三阶段同测 3/8 到 8/8。run-a7QUdL 全部 9 阶段通过，6,265 项 JS、43 组 Swift、417 项 Android JVM、构建检查与设置浏览器通过。见[实施记录](docs/contracts-phase4-20261220.md)及[脱敏证据](docs/evidence/contracts-phase4-20261220.json)。真实模型泛化、真机发布与回滚未验，未开启本机观察、合并或安装。
 
 ### 2026-12-20 — Melo 契约第三阶段
 
@@ -979,7 +987,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 
 | 线程（原名） | ID | 最新交接 / 实际范围 | 状态与证据 |
 | --- | --- | --- | --- |
-| Melo 契约与对照 | codex/melo-contracts-1220 | 自动验证、权限与外部操作 | [记录](docs/contracts-phases-1-2-20261220.md) |
+| Melo 契约与对照 | codex/melo-contracts-1220 | 自动验证、权限与外部操作、隔离改进 | [阶段一二](docs/contracts-phases-1-2-20261220.md) · [阶段三](docs/contracts-phase3-20261220.md) · [阶段四](docs/contracts-phase4-20261220.md) |
 | Mac 覆盖复核 | codex/mac-integrated-20261213 | 本机界面与桌面架构兼容 | Git PP 进程受限，正式安装前停止，见第 4 节 |
 | Mac 桌面架构与发布 | codex/desktop-architecture-20261212 | 工具策略、状态、用量、检索和界面 | [架构记录](docs/desktop-architecture-20261212.md) |
 | Melo Agent 决策审计 | codex/agent-logic-20261212 | 请求、授权、循环、成员、预算、交付 | [审计记录](docs/agent-logic-20261212.md)，b99913cf 未发布 |

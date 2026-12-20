@@ -1,0 +1,412 @@
+{
+  "branch": "codex/melo-contracts-1220",
+  "baseline": "7f4924f0f0f63da944973c611eac86eb3e6cc595",
+  "localDevelopmentReference": "31817010",
+  "scope": "Offline local fixtures only. Deterministic replies and user actions. No measurement of model gains, billing, latency or real releases.",
+  "retained": {
+    "seed": 20261220,
+    "passed": true,
+    "total": 177,
+    "groups": {
+      "finite": {
+        "passed": 2,
+        "failed": 0
+      },
+      "budget-normal": {
+        "passed": 6,
+        "failed": 0
+      },
+      "budget-duplicate": {
+        "passed": 20,
+        "failed": 0
+      },
+      "generated-normal": {
+        "passed": 32,
+        "failed": 0
+      },
+      "generated-duplicate": {
+        "passed": 32,
+        "failed": 0
+      },
+      "usage": {
+        "passed": 1,
+        "failed": 0
+      },
+      "recovery": {
+        "passed": 1,
+        "failed": 0
+      },
+      "restart": {
+        "passed": 8,
+        "failed": 0
+      },
+      "completion": {
+        "passed": 5,
+        "failed": 0
+      },
+      "operation": {
+        "passed": 7,
+        "failed": 0
+      },
+      "approval": {
+        "passed": 4,
+        "failed": 0
+      },
+      "image": {
+        "passed": 8,
+        "failed": 0
+      },
+      "files": {
+        "passed": 23,
+        "failed": 0
+      },
+      "protocol": {
+        "passed": 28,
+        "failed": 0
+      }
+    }
+  },
+  "scorer": {
+    "inputs": {
+      "repair": "Three repeated false to true",
+      "regression": "Three repeated true to false",
+      "skewed": [
+        [
+          1,
+          2
+        ],
+        [
+          100,
+          120
+        ],
+        [
+          110,
+          10
+        ]
+      ],
+      "normal": [
+        [
+          100,
+          70
+        ],
+        [
+          100,
+          70
+        ],
+        [
+          100,
+          70
+        ]
+      ],
+      "one": [
+        [
+          100,
+          70
+        ]
+      ]
+    },
+    "before": {
+      "repair": {
+        "decision": "acceptance-incomplete",
+        "metric": "tokens"
+      },
+      "regression": {
+        "decision": "acceptance-incomplete",
+        "metric": "tokens"
+      },
+      "skewed": {
+        "decision": "measured-improvement",
+        "metric": "tokens",
+        "control": 100,
+        "candidate": 10,
+        "improvement": 0.9
+      },
+      "normal": {
+        "decision": "measured-improvement",
+        "metric": "tokens",
+        "control": 100,
+        "candidate": 70,
+        "improvement": 0.3
+      },
+      "one": {
+        "decision": "insufficient-repetitions",
+        "metric": "tokens"
+      }
+    },
+    "after": {
+      "repair": {
+        "decision": "repair-observed",
+        "wins": 3,
+        "losses": 0,
+        "improvement": null,
+        "promotable": false,
+        "controlTotal": 300,
+        "candidateTotal": 210
+      },
+      "regression": {
+        "decision": "regression",
+        "wins": 0,
+        "losses": 3,
+        "improvement": null,
+        "promotable": false,
+        "controlTotal": 300,
+        "candidateTotal": 210
+      },
+      "skewed": {
+        "decision": "no-demonstrated-improvement",
+        "wins": 0,
+        "losses": 0,
+        "improvement": -0.2,
+        "promotable": false,
+        "controlTotal": 211,
+        "candidateTotal": 132
+      },
+      "normal": {
+        "decision": "measured-improvement",
+        "wins": 0,
+        "losses": 0,
+        "improvement": 0.3,
+        "promotable": false,
+        "controlTotal": 300,
+        "candidateTotal": 210
+      },
+      "one": {
+        "decision": "insufficient-repetitions",
+        "wins": 0,
+        "losses": 0,
+        "improvement": 0.3,
+        "promotable": false,
+        "controlTotal": 100,
+        "candidateTotal": 70
+      }
+    }
+  },
+  "scan": {
+    "seed": 17129,
+    "total": 61,
+    "failed": 0,
+    "passed": true
+  },
+  "temporaryMutation": {
+    "case": "recovery.6",
+    "seed": 17129,
+    "matchedReplay": true,
+    "before": {
+      "total": 61,
+      "failed": 1,
+      "passed": false
+    },
+    "after": {
+      "total": 122,
+      "failed": 0,
+      "passed": true
+    },
+    "realContainerTests": 2,
+    "scriptedRoles": [
+      "builder",
+      "reviewer"
+    ],
+    "earlyExportBlocked": true,
+    "staleApprovalBlocked": true,
+    "tamperingBlocked": true,
+    "patchIncludesTest": true,
+    "sourceUnchanged": true
+  },
+  "simulatedMemorization": {
+    "test": "src/development/contractGate.test.js",
+    "observations": 122,
+    "failures": 1,
+    "reviews": 0,
+    "status": "blocked"
+  },
+  "guidedExperiments": [
+    {
+      "kind": "positive",
+      "control": 10,
+      "revised": 12,
+      "decision": "quality-improved",
+      "workers": 50,
+      "calls": 26,
+      "syntheticTokens": 6240,
+      "staleVersionBlocked": true,
+      "earlyPromotionBlocked": true,
+      "duplicateReviewBlocked": true,
+      "promoted": true,
+      "duplicatePromotionBlocked": true,
+      "tamperBlocked": true,
+      "retired": true,
+      "baselineUnchanged": true
+    },
+    {
+      "kind": "regression",
+      "control": 12,
+      "revised": 11,
+      "decision": "regression",
+      "workers": 50,
+      "calls": 26,
+      "syntheticTokens": 6240,
+      "staleVersionBlocked": true,
+      "earlyPromotionBlocked": true,
+      "duplicateReviewBlocked": true,
+      "promotionBlocked": true,
+      "retryBudget": 193760,
+      "duplicateRetryBlocked": true,
+      "baselineUnchanged": true
+    }
+  ],
+  "localUI": {
+    "status": "awaiting_merge",
+    "model": "deterministic fixture",
+    "container": "real Docker",
+    "builds": 2,
+    "reviews": 3,
+    "browserErrors": [],
+    "merged": false
+  },
+  "sameTests": {
+    "baseline": "7f4924f0",
+    "beforePassed": 3,
+    "afterPassed": 8,
+    "regressed": 0,
+    "testFiles": [
+      "src/development/service.test.js",
+      "src/development/agent.test.js",
+      "src/http/developmentRoutes.http.test.js"
+    ],
+    "checks": [
+      {
+        "test": "development tools recheck live authority after the activity wait, including reviewer reads",
+        "before": false,
+        "after": true
+      },
+      {
+        "test": "isolated candidates run checks on exact revisions, retain original WIP, and export without merging",
+        "before": true,
+        "after": true
+      },
+      {
+        "test": "two jobs never share candidate files or Git databases",
+        "before": true,
+        "after": true
+      },
+      {
+        "test": "revocation after an edit blocks the mandatory command before runner dispatch",
+        "before": false,
+        "after": true
+      },
+      {
+        "test": "revocation while the controller persists a worker receipt blocks the command",
+        "before": false,
+        "after": true
+      },
+      {
+        "test": "missing authority blocks model, commands and changes before execution",
+        "before": true,
+        "after": true
+      },
+      {
+        "test": "development read requires both a local peer and the browser origin gate",
+        "before": false,
+        "after": true
+      },
+      {
+        "test": "all development writes reject a non-local socket before parsing any request body",
+        "before": false,
+        "after": true
+      }
+    ]
+  },
+  "inProcessGenerated": {
+    "seeds": 1000,
+    "observations": 61000,
+    "failed": 0,
+    "distinctInputsByGroup": {
+      "access": 384,
+      "image": 3000,
+      "recovery": 8000,
+      "delivery": 11,
+      "effect": 7,
+      "budget": 16000
+    },
+    "firstSeed": 0,
+    "lastSeed": 999,
+    "notes": "Same core and 61 rules per seed. Input variation includes case identifiers. Delivery and effect repeat a finite set."
+  },
+  "standaloneTest": {
+    "testOnly": {
+      "exit": 1,
+      "status": "failed"
+    },
+    "completePatch": {
+      "exit": 0,
+      "status": "passed"
+    }
+  },
+  "sameTreeAsApproved": true,
+  "verification": {
+    "run": "run-a7QUdL",
+    "files": 68,
+    "fullSelection": 672,
+    "total": 672,
+    "steps": [
+      {
+        "name": "语法检查",
+        "exit": 0
+      },
+      {
+        "name": "文档链接检查",
+        "exit": 0
+      },
+      {
+        "name": "生成器与依赖预检",
+        "exit": 0
+      },
+      {
+        "name": "共享渲染资源预检",
+        "exit": 0
+      },
+      {
+        "name": "Android JVM / Lint / Debug / Release",
+        "exit": 0
+      },
+      {
+        "name": "Swift 编译",
+        "exit": 0
+      },
+      {
+        "name": "Swift 回归",
+        "exit": 0
+      },
+      {
+        "name": "JS 回归",
+        "exit": 0
+      },
+      {
+        "name": "设置浏览器验收",
+        "exit": 0
+      }
+    ],
+    "unrun": [],
+    "js": {
+      "tests": 6265,
+      "pass": 6265,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "failures": []
+    },
+    "swiftSuites": 43,
+    "swiftCachedCompilations": 43,
+    "androidJvm": {
+      "tests": 417,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0
+    },
+    "developmentTests": 115,
+    "auditRulesWithNewFindings": 0,
+    "realProvider": false,
+    "physicalDevice": false,
+    "release": false
+  }
+}
