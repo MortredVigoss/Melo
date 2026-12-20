@@ -26,7 +26,7 @@ import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/c
 import { recordMemoryFeedback } from '../../../memory/store.js';
 import { runAgentTeam } from '../../../agents/team.js';
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
-import { takeSupplements, supplementMessage, supplementPolicy } from '../supplements.js';
+import { takeSupplements, supplementMessage, supplementPolicy, bindImagePlan } from '../supplements.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
 import { nowIso } from '../../../shared/helpers.js';
 import { effectiveAgentProfile } from '../../../state/agentProfiles.js';
@@ -77,6 +77,9 @@ export function createInvokeModelNode(turn) {
     const currentPolicy = (base = preparedPolicy) => supplementPolicy(chat.id, base, context);
     const teamPolicy = currentPolicy();
     if ((teamTask || teamPlan) && !teamPolicy.toolsForbidden) {
+      // Delegation precedes direct plan resolution. No member may use a
+      // changed set of inputs as an implicit grant while the lead waits.
+      bindImagePlan(chat.id, context);
       const teamContext = Object.freeze({...context,requestToolPolicy:teamPolicy});
       const extras = [...(graphState.skillTools || []), ...(graphState.mcpTools || [])];
       const team = await runWithRequestContext(teamContext, () => runAgentTeam({recoverPartials:true,
@@ -105,25 +108,33 @@ export function createInvokeModelNode(turn) {
     // See imageEditFastPath.js for the gating + pipeline. Failures /
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
-    const imageAllowed = (remote = false) => requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
-    let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
+    const imageAllowed = remote => requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy(),
+      remote === false ? {action:'generate',engine:'sdcpp'} : undefined);
+    const task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
     // Image references are matched against model parts by URL, so the task
     // attachments use the same hydrated data URLs as the model window.
     const attachments = await hydrateAttachments(taskMessage?.attachments || [], { home });
-    if (!imageAllowed()) task = null;
+    const ids = attachments.filter(item => item.kind === 'image').map(item => item.id);
+    const plan = task && task.action !== 'analyze' ? {
+      grouping:task.separately ? 'separate' : 'combine',
+      ids, order:taskMessage?.metadata?.imageSelection?.order ?? ids,
+      count:task.separately ? ids.length : task.count,
+    } : {};
+    const imageStop = bindImagePlan(chat.id, context, plan);
+    if (imageTask?.retryOf && (!task || task.action !== imageTask.action))
+      throw Object.assign(new Error('原图片任务已停止，请确认范围后重新发送。'),{code:'IMAGE_PLAN_CLOSED'});
     if (task && taskMessage) {
       taskMessage.metadata = {...taskMessage.metadata,imageTask:task};
-      await onImageTaskResolved?.(task);
+      await onImageTaskResolved?.(task,attachments);
       sseEmitter?.('image_task_resolved', {action: task.action, count: task.count});
-      if (!imageAllowed()) task = null;
     }
     if (task && task.action !== 'analyze' && !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'})) return {
       reply: runtimeMessage('mediaDenied', config.replyLanguage), next: 'finalize',
       completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }),
     };
     if (task && task.action !== 'analyze') {
-      const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
+      const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,imageStop,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
       return { reply, completionForReply: () => completion, next: 'finalize' };
     }
     if (task?.action === 'analyze') {
@@ -139,7 +150,7 @@ export function createInvokeModelNode(turn) {
     const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
     const editedImages = [];
-    const fastPathReply = !imageAllowed() || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+    const fastPathReply = !imageAllowed(true) || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
       imageAllowed,
       onArtifact: id => editedImages.push(id),
       config: { ...config, model:selectedModel },

@@ -2,6 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTurnEffects, reserveTurnEffect } from './turnEffects.js';
 const tool={id:'fixture_write',effect:'write'};
+test('a direct call id binds content, but distinct calls may perform distinct operations',()=>{
+  const ledger=createTurnEffects();
+  const send=(id,value)=>reserveTurnEffect(ledger,tool,{value},'/work',null,id);
+  const one=send('one',1);
+  assert.equal(send('one',2).result.error,'OPERATION_ID_CONFLICT');
+  one.finish({ok:true});
+  assert.equal(send('one',2).result.error,'OPERATION_ID_CONFLICT');
+  assert.equal(send('two',2).result,undefined);
+});
+test('a second callback cannot undo the first terminal effect or release a sibling',()=>{
+  const ledger=createTurnEffects();
+  const claim=reserveTurnEffect(ledger,tool,{value:1},'/ws');
+  claim.finish({ok:true});
+  claim.finish({ok:false,meta:{executionStarted:false}});
+  assert.equal(reserveTurnEffect(ledger,tool,{value:1},'/ws').result?.meta.priorStatus,'successful');
+  const other=reserveTurnEffect(ledger,tool,{value:2},'/ws');
+  other.finish({ok:false,meta:{executionStarted:true,denied:true}});
+  assert.equal(reserveTurnEffect(ledger,tool,{value:2},'/ws').result?.meta.priorStatus,'uncertain');
+});
 test('turn ledger shares pending, success and uncertainty without blocking read-only work or denied retries',()=>{
  const ledger=createTurnEffects();let calls=0;
  const execute=result=>{const ticket=reserveTurnEffect(ledger,tool,{x:1},'/workspace');if(ticket?.result)return ticket.result;calls++;ticket?.finish(result);return result;};
@@ -78,6 +97,9 @@ test('an interrupted outcome cannot be masked by an unrelated provider error cod
     {ok:false, code:'WRITE_FAILED', meta:{timedOut:true}},
     {ok:false, code:'WIRE_ERROR', error:'TOOL_TIMEOUT'},
     {ok:false, code:'WIRE_ERROR', meta:{code:'OPERATION_UNCERTAIN'}},
+    {ok:false, error:'ECONNRESET',meta:{executionStarted:true}},
+    {ok:false, error:'DENIED',meta:{executionStarted:true,denied:true}},
+    {ok:false, error:'TOOL_ERROR',meta:{code:'CONNECTOR_OUTCOME_UNKNOWN'}},
   ]) {
     const ledger=createTurnEffects();
     const operation={id:'fixture_op', effect:'unknown'};

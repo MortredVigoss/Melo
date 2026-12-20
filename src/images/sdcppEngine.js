@@ -232,6 +232,11 @@ export function runSdcpp(opts) {
     let settled = false;
     let stderrChunks = '';
 
+    signal?.throwIfAborted();
+    // Binary and model resolution can span a user amendment. Recheck
+    // the actual local generation operation immediately before spawning.
+    if (opts.allowed && !opts.allowed()) throw Object.assign(
+      new Error('本轮已禁止图片生成，未启动本地进程。'), {code:'REQUEST_TOOL_DENIED'});
     const child = spawn(binary, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -337,6 +342,7 @@ export async function generateWithSdcpp({
   sampler,
   scheduler,
   signal,
+  allowed,
   onProgress,
 }) {
   const binary = await resolveSdcppBinary({ config, homeDir });
@@ -355,7 +361,7 @@ export async function generateWithSdcpp({
     height,
     sampler,
     scheduler,
-    signal,
+    signal, allowed,
     onStderr: onProgress,
   });
 

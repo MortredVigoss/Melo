@@ -106,6 +106,36 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let memberAgain = rootAgain.narrowed(deadlineMs: 120_000); try memberAgain.restoreMember(memberSaved)
             assert(memberLeft == 100_000 && memberAgain.remainingMs() == memberLeft && memberAgain.exhausted() == nil, "\(memberAgain.remainingMs())")
         }
+        do {
+            let root = PhoneRunBudget(now: { 1000 })
+            root.setMemberTokens(2000)
+            let a = root.narrowed(), b = root.narrowed()
+            let left = try a.admitModel(estimatedInput: 60, outputTokens: 20)
+            let right = try b.admitModel(estimatedInput: 60, outputTokens: 20)
+            assert(left["claimId"] as? String != right["claimId"] as? String)
+            a.settleModel(right, inputTokens: 1)
+            assert(root.used.providerCalls == 0)
+            a.settleModel(left, inputTokens: 40, outputTokens: 10)
+            a.settleModel(left, inputTokens: 40, outputTokens: 10)
+            assert(root.used.inputTokens == 40 && root.used.providerCalls == 1)
+            let saved = try root.resumeData(), memberSaved = try b.resumeData()
+            let resumed = PhoneRunBudget(now: { 1000 })
+            try resumed.restore(saved)
+            let member = resumed.narrowed()
+            try member.restoreMember(memberSaved)
+            assert(resumed.used.inputTokens == 100 && resumed.used.outputTokens == 30 && resumed.used.providerCalls == 2)
+            assert(member.used.inputTokens == 60 && member.used.providerCalls == 1)
+            member.settleModel(right, inputTokens: 42, outputTokens: 5)
+            assert(resumed.used.inputTokens == 100 && member.used.inputTokens == 60)
+            let next = try member.admitModel(estimatedInput: 60, outputTokens: 20)
+            member.settleModel(next, inputTokens: 17, outputTokens: 2)
+            assert(resumed.used.inputTokens == 117 && resumed.used.providerCalls == 3)
+            var legacy = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
+            legacy.removeValue(forKey: "modelClaims")
+            let old = PhoneRunBudget(now: { 1000 })
+            try old.restore(JSONSerialization.data(withJSONObject: legacy))
+            assert(old.used.inputTokens == 100 && old.used.outputTokens == 30 && old.used.providerCalls == 2)
+        }
         // Interrupt between a real tool result and the next model request.
         // A new loop uses a decoded disk cursor and the same successful effect
         // is never dispatched a second time, even under a different call ID.
@@ -971,6 +1001,27 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             assert(!gate.permits("native_web_search") && !gate.permits("image_generation"))
             assert(gate.permits("calculator") && gate.permits("read_history"))
             assert(!gate.narrowed { _ in true }.permits("native_web_search"))
+        }
+
+        // Re-reading a numbered original and restating the admitted grouping
+        // leave the plan intact. A new grouping stops only the image requests.
+        do {
+            var plan = ImageTaskPlan(action: .edit, references: [ImageReference(id:"a"), ImageReference(id:"b")])
+            plan.separately = true
+            let prompt = "逐张调亮这些照片"
+            let queue = PhoneSupplements(history: [ChatMessage(role:"user",content:prompt)], imagePlan:plan)
+            assert(queue.allows("image_generation"))
+            assert(queue.add("仍然分别处理"))
+            assert(queue.allows("image_generation"))
+            assert(queue.add("合成一张"))
+            assert(!queue.allows("image_generation") && queue.imagePlanChanged)
+            assert(queue.allows("calculator"))
+            let restored = PhoneSupplements(history: [ChatMessage(role:"user",content:prompt)], imagePlan:plan)
+            assert(restored.restore(queue.queued,draft:"") == nil)
+            assert(restored.imagePlanChanged && !restored.allows("image_generation"))
+            var access = PhoneTurnAccess(history: [])
+            access.narrowInitial("请生成两张海报")
+            assert(access.allowed(["image_generation"]).contains("image_generation"))
         }
 
         // A team member has no take hook. It sees the lead's revocations

@@ -1,3 +1,6 @@
+import { serverText } from '../../../shared/serverText.js';
+import { bindConnectorApproval, checkConnectorApproval } from '../../approval/connectorAuthority.js';
+import { sealSupplements } from '../supplements.js';
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
 import { isStandaloneGreeting } from '../../../../shared/agent/retrieval/intentRouter.js';
@@ -190,8 +193,17 @@ export function createPrepareNode(turn) {
         createdAt: nowIso(),
         updatedAt: nowIso(),
       });
+      bindConnectorApproval(state, approval);
       await updateStateAtomically(latest => {
         if (!latest.chats.some(entry => entry.id === chat.id)) throw new Error('Chat not found.');
+        signal?.throwIfAborted();
+        if (approval.kind === 'external-tool') checkConnectorApproval(latest,approval);
+        // This branch ends the model turn. Check live restrictions after queueing.
+        sealSupplements(chat.id,context);
+        if (requestToolPolicy.toolsForbidden || requestToolPolicy.localToolsForbidden ||
+            requestToolPolicy.contextOnly || (approval.kind === 'external-tool' && requestToolPolicy.fetchForbidden)) {
+          throw Object.assign(new Error(serverText('approvalNotPermitted')), {code:'REQUEST_TOOL_DENIED'});
+        }
         latest.approvals = normalizeApprovals([approval, ...latest.approvals]);
       }, home ? { home } : {});
 

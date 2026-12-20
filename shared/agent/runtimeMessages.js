@@ -108,6 +108,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "답변을 생성하지 못했습니다. 다시 시도해 주세요.",
     "es": "No se pudo generar una respuesta. Inténtalo de nuevo."
   },
+  "imagePlanChanged": {
+    "zh": "图片处理要求已变更，原计划已暂停。请确认新的处理范围后再继续。",
+    "en": "The image request changed. The original plan is paused. Confirm the new scope to continue.",
+    "ja": "画像処理のご要望が変わったため、元の処理を一時停止しました。新しい対象をご確認ください。",
+    "ko": "이미지 요청이 변경되어 기존 작업을 일시 중지했습니다. 새 작업 범위를 확인해 주세요.",
+    "es": "La solicitud de imágenes ha cambiado. El plan anterior está en pausa. Confirma el nuevo alcance para continuar."
+  },
   "imagePermissionRevoked": {
     "zh": "已按你的最新要求停止后续图片请求。",
     "en": "Further image requests have stopped as requested.",
@@ -369,6 +376,13 @@ export const RUNTIME_MESSAGES = {
     "ja": "この操作には作業フォルダが必要です。",
     "ko": "이 작업에는 작업 폴더가 필요합니다.",
     "es": "Esta operación necesita una carpeta de trabajo."
+  },
+  "operationIdentityConflict": {
+    "zh": "这次调用的内容已改变，未执行。请核对原请求和回执。",
+    "en": "This call changed. Check the original request and receipt. No new action ran.",
+    "ja": "呼び出し内容が変更されました。元の要求と記録を確認してください。追加の操作は実行していません。",
+    "ko": "호출 내용이 변경되었습니다. 이전 요청과 기록을 확인하세요. 추가 작업을 실행하지 않았습니다.",
+    "es": "La llamada cambió. Comprueba la solicitud y el comprobante originales. No se ejecutó otra acción."
   },
   "operationReplay": {
     "zh": "复用同一次调用的执行记录；当前效果仍需核对。",

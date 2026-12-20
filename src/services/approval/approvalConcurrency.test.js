@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { executeApproval } from './approvalMutations.js';
+import { createApproval, executeApproval } from './approvalMutations.js';
 import { updateStateAtomically, loadState } from '../../state/stateStore.js';
 
 test('an approval is claimed once, concurrent settings survive, and completed approval retries do not rerun effects', async t => {
@@ -22,16 +22,19 @@ test('an approval is claimed once, concurrent settings survive, and completed ap
   await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
   t.after(async () => { fixture.closeAllConnections(); fixture.close(); await rm(home, { recursive: true, force: true }); });
   await updateStateAtomically(s => {
-    s.externalConnectors = [{ id: 'local-fixture', name: 'Local', endpoint: `http://127.0.0.1:${fixture.address().port}` }];
-    s.approvals = [{ id: 'only-once', kind: 'external-tool', status: 'pending', payload: { connectorId: 'local-fixture', toolName: 'write' } }];
+    s.settings.enabledConnectorIds=['local-fixture'];
+    s.externalConnectors = [{ id: 'local-fixture', name: 'Local', manifest:{tools:[{name:'write'}]}, endpoint: `http://127.0.0.1:${fixture.address().port}` }];
+    s.approvals = [];
   });
-  const executing = executeApproval('only-once');
+  await createApproval({kind:'external-tool',projectId:null,payload:{connectorId:'local-fixture',toolName:'write'}});
+  const id=(await loadState()).approvals[0].id;
+  const executing = executeApproval(id);
   await entered;
-  await assert.rejects(executeApproval('only-once'), { code: 'APPROVAL_NOT_PENDING' });
+  await assert.rejects(executeApproval(id), { code: 'APPROVAL_NOT_PENDING' });
   await updateStateAtomically(s => { s.settings.duringApproval = 'retained'; });
   finish();
   await executing;
-  assert.equal((await executeApproval('only-once')).replayed, true);
+  assert.equal((await executeApproval(id)).replayed, true);
   assert.equal(hits, 1);
   const state = await loadState();
   assert.equal(state.settings.duringApproval, 'retained');

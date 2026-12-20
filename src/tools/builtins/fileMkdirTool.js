@@ -86,7 +86,7 @@ export const fileMkdirTool = {
           ok: false,
           output: precheck.denyReason,
           error: 'DENIED',
-          meta: { denied: true, category: precheck.category },
+          meta: { executionStarted: false, denied: true, category: precheck.category },
         };
       }
 
@@ -168,7 +168,7 @@ export const fileMkdirTool = {
           ok: false,
           output: err.message,
           error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : err.code === 'PERMISSION_NO_SURFACE' ? err.code : 'GATE_ERROR',
-          meta: { denied: ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code) },
+          meta: { executionStarted: false, denied: ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code) },
         };
       }
 

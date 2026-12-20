@@ -107,6 +107,7 @@ export async function runImageTaskWithReceipt({
   home,
   dependencies = {},
   imageAllowed = () => true,
+  imageStop = () => null,
 }) {
   if (!task || task.action === 'analyze') return null;
   task = validateImageTask(task);
@@ -135,7 +136,7 @@ export async function runImageTaskWithReceipt({
     inputs = (Array.isArray(latest?.content) ? latest.content : []).filter(
       (p) => p.type === 'image_url',
     );
-  if (task.action === 'generate')
+  if (task.action === 'generate' || (task.separately && attachments.some(a => a.kind === 'image')))
     inputs = attachments
       .filter((a) => a.kind === 'image')
       .map((a) => ({ type: 'image_url', image_url: { url: a.url }, role: 'reference' }));
@@ -179,9 +180,10 @@ export async function runImageTaskWithReceipt({
       sseEmitter?.('execution_event', e);
     } catch {}
   };
+  const separately = task.separately === true && task.action === 'edit' && images.length > 1;
   emit({
     kind: 'image-task',
-    task: { action: task.action, count: task.count, engine, model: requestModel },
+    task: { action: task.action, count: separately ? images.length : task.count, engine, model: requestModel },
   });
   let before;
   if (images.length)
@@ -196,11 +198,11 @@ export async function runImageTaskWithReceipt({
     reviews = [];
   // Several photos + an edit request edit each photo on its own (one job per photo);
   // otherwise the first photo is the base and the rest are references, repeated count times.
-  const separately = task.separately === true && task.action === 'edit' && images.length > 1;
   const jobs = separately ? images.map(image => [image]) : Array.from({ length: task.count }, () => images);
-  let revoked = false;
+  const refused = [];
+  let revoked = null;
   const permitted = remote => {
-    if (!imageAllowed(remote)) revoked = true;
+    if (!imageAllowed(remote)) revoked ||= imageStop() || 'IMAGE_PERMISSION_REVOKED';
     return !revoked;
   };
   for (let index = 0; index < jobs.length; index++) {
@@ -235,7 +237,7 @@ export async function runImageTaskWithReceipt({
     };
     observe('running');
     if (!permitted(engine !== 'sdcpp')) {
-      observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+      observe('cancelled', { errorCode: revoked });
       break;
     }
     let generated = false;
@@ -291,13 +293,14 @@ export async function runImageTaskWithReceipt({
         const { generateWithSdcpp } = await import('../../images/sdcppEngine.js');
         await mkdir(join(workspace.rootPath, 'generated'), { recursive: true });
         if (!permitted(false)) {
-          observe('cancelled', { errorCode: 'IMAGE_PERMISSION_REVOKED' });
+          observe('cancelled', { errorCode: revoked });
           break;
         }
         const local = await generateWithSdcpp({
           prompt,
           config,
           homeDir: home,
+          allowed: () => permitted(false),
           outputPath: join(workspace.rootPath, 'generated', `local-${randomUUID()}.png`),
           signal,
         });
@@ -358,7 +361,7 @@ export async function runImageTaskWithReceipt({
           model: vision.model,
         });
         if (!permitted(true)) {
-          emit({kind:'pipeline',id:checkId,messageId:'stage.imageCheck',status:'cancelled',errorCode:'IMAGE_PERMISSION_REVOKED'});
+          emit({kind:'pipeline',id:checkId,messageId:'stage.imageCheck',status:'cancelled',errorCode:revoked});
           break;
         }
         try {
@@ -409,6 +412,11 @@ export async function runImageTaskWithReceipt({
         if (!generated) observe('cancelled');
         throw error;
       }
+      if (!generated && !permitted(engine !== 'sdcpp')) {
+        observe('cancelled', { errorCode:revoked });
+        break;
+      }
+      if (!generated && error.code === 'IMAGE_PROVIDER_REJECTED') refused.push(index);
       let message = String(error.message || error);
       for (const key of [config.apiKey, config.minimaxApiKey, api?.apiKey].filter(Boolean))
         message = message.split(key).join('[redacted]');
@@ -417,12 +425,18 @@ export async function runImageTaskWithReceipt({
       observe('failed', { output: message, errorCode: 'IMAGE_GENERATION_FAILED' });
     }
   }
-  if (revoked) reviews.push(runtimeMessage('imagePermissionRevoked', config.replyLanguage || 'zh'));
+  // Even a revocation during the last failed job must retire its retry.
+  if (artifacts.length < jobs.length) permitted(engine !== 'sdcpp');
+  if (revoked) reviews.push(runtimeMessage(revoked === 'IMAGE_PLAN_CHANGED' ? 'imagePlanChanged' : 'imagePermissionRevoked', config.replyLanguage || 'zh'));
   const reply = [...links, separately ? `已逐张修改 ${links.length}/${jobs.length} 张。` : `已成功生成 ${links.length}/${task.count} 张。`, ...reviews, ...failures].join(
     '\n\n',
   );
   sseEmitter?.('reply_text', { text: reply, final: true });
   const completion = imageCompletion(artifacts.map(row => row.id), jobs.length, revoked || reviewIncomplete || failures.length > 0);
-  if (revoked) completion.reason = 'IMAGE_PERMISSION_REVOKED';
+  if (revoked) completion.reason = revoked;
+  // A timeout, failed artifact save or truncated success may already have
+  // incurred a charge. Never mix those with conclusively refused jobs.
+  if (!revoked && refused.length && refused.length + artifacts.length === jobs.length)
+    completion.rejectedImageJobs = refused;
   return { reply, completion };
 }

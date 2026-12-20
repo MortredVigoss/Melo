@@ -50,6 +50,9 @@ export function normalizeExternalToolRuns(toolRuns) {
     .map(run => ({
       id: run?.id || randomUUID(),
       connectorId: run?.connectorId || '',
+      ...(typeof run?.approvalId === 'string' && {approvalId:run.approvalId}),
+      ...(['approved','failed','uncertain'].includes(run?.outcome) && {outcome:run.outcome}),
+      ...(run?.attemptedAt && {attemptedAt:coerceIso(run.attemptedAt)}),
       connectorName: run?.connectorName || 'External connector',
       toolName: run?.toolName || 'tool',
       success: Boolean(run?.success),
@@ -58,9 +61,9 @@ export function normalizeExternalToolRuns(toolRuns) {
           ? run.input
           : JSON.stringify(run?.input || {}, null, 2),
       output: typeof run?.output === 'string' ? run.output : '',
-      executedAt: coerceIso(run?.executedAt),
+      executedAt: ['failed','uncertain'].includes(run?.outcome) ? null : coerceIso(run?.executedAt),
     }))
-    .sort((left, right) => new Date(right.executedAt).getTime() - new Date(left.executedAt).getTime())
+    .sort((left, right) => Date.parse(right.executedAt || right.attemptedAt) - Date.parse(left.executedAt || left.attemptedAt))
     .slice(0, MAX_EXTERNAL_TOOL_RUNS);
 }
 

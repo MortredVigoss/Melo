@@ -1,0 +1,1270 @@
+{
+  "baseline": "704d01f3c2796c5818bc83a73014e21e971d3946",
+  "branch": "codex/melo-contracts-1220",
+  "environment": "Darwin arm64, Node 22.22.2, synthetic fixtures only",
+  "harness": {
+    "scripts/verify-contracts.js": "6705433f722747279cd0cca2acd67868ee74cdf50d3930bda6f8901077ae7e61",
+    "scripts/contracts/fixtures.js": "0f1caa4513d692c321c9162e411df5d155bb44bf57498ce1358452c72138e933",
+    "scripts/contracts/harness.js": "8b5479cb8f603f1dd6ceaa2c65089447e069d92a8f863f4f1936152f48f21bb3",
+    "scripts/contracts/observations.js": "67c7b34d5edf1c08183d1517847009295c417e8effb68266c36a198018249725",
+    "scripts/contracts/properties.js": "ca5d08ad7d450a2158861f1b876fd1d78d2cd220539b6f2abeced3cd04b31759",
+    "scripts/contracts/verification.test.js": "c3605b011b38be4c24d6332e6bdb3cd1869928afffefcf3ae7f20f553aa97ba1"
+  },
+  "primary": {
+    "seed": 20261220,
+    "counts": {
+      "total": 112,
+      "before": 52,
+      "after": 112,
+      "improved": 60,
+      "regressed": 0
+    },
+    "groups": {
+      "finite": {
+        "total": 2,
+        "before": 2,
+        "after": 2,
+        "improved": 0,
+        "regressed": 0
+      },
+      "budget-normal": {
+        "total": 6,
+        "before": 6,
+        "after": 6,
+        "improved": 0,
+        "regressed": 0
+      },
+      "budget-duplicate": {
+        "total": 20,
+        "before": 0,
+        "after": 20,
+        "improved": 20,
+        "regressed": 0
+      },
+      "generated-normal": {
+        "total": 32,
+        "before": 32,
+        "after": 32,
+        "improved": 0,
+        "regressed": 0
+      },
+      "generated-duplicate": {
+        "total": 32,
+        "before": 0,
+        "after": 32,
+        "improved": 32,
+        "regressed": 0
+      },
+      "usage": {
+        "total": 1,
+        "before": 1,
+        "after": 1,
+        "improved": 0,
+        "regressed": 0
+      },
+      "operation": {
+        "total": 7,
+        "before": 4,
+        "after": 7,
+        "improved": 3,
+        "regressed": 0
+      },
+      "approval": {
+        "total": 4,
+        "before": 1,
+        "after": 4,
+        "improved": 3,
+        "regressed": 0
+      },
+      "image": {
+        "total": 8,
+        "before": 6,
+        "after": 8,
+        "improved": 2,
+        "regressed": 0
+      }
+    },
+    "beforeFailed": [
+      "budget.A+B+A-B-A-",
+      "budget.A+B+A-A-B-",
+      "budget.A+B+B-A-A-",
+      "budget.A+A-B+B-A-",
+      "budget.A+A-B+A-B-",
+      "budget.A+A-A-B+B-",
+      "budget.B+A+A-B-A-",
+      "budget.B+A+A-A-B-",
+      "budget.B+A+B-A-A-",
+      "budget.B+B-A+A-A-",
+      "budget.A+B+A-B-B-",
+      "budget.A+B+B-A-B-",
+      "budget.A+B+B-B-A-",
+      "budget.A+A-B+B-B-",
+      "budget.B+A+A-B-B-",
+      "budget.B+A+B-A-B-",
+      "budget.B+A+B-B-A-",
+      "budget.B+B-A+A-B-",
+      "budget.B+B-A+B-A-",
+      "budget.B+B-B-A+A-",
+      "generated.1",
+      "generated.3",
+      "generated.5",
+      "generated.7",
+      "generated.9",
+      "generated.11",
+      "generated.13",
+      "generated.15",
+      "generated.17",
+      "generated.19",
+      "generated.21",
+      "generated.23",
+      "generated.25",
+      "generated.27",
+      "generated.29",
+      "generated.31",
+      "generated.33",
+      "generated.35",
+      "generated.37",
+      "generated.39",
+      "generated.41",
+      "generated.43",
+      "generated.45",
+      "generated.47",
+      "generated.49",
+      "generated.51",
+      "generated.53",
+      "generated.55",
+      "generated.57",
+      "generated.59",
+      "generated.61",
+      "generated.63",
+      "operation.edited",
+      "operation.denied-after-start",
+      "operation.late",
+      "approval.disconnected",
+      "approval.truncated",
+      "approval.pending",
+      "image.2.regroup",
+      "image.3.regroup"
+    ],
+    "afterFailed": [],
+    "observations": {
+      "operation.same": {
+        "before": "replayed",
+        "after": "replayed"
+      },
+      "operation.edited": {
+        "before": "admitted",
+        "after": "OPERATION_ID_CONFLICT"
+      },
+      "operation.new": {
+        "before": "admitted",
+        "after": "admitted"
+      },
+      "operation.unknown": {
+        "before": "OPERATION_UNCERTAIN",
+        "after": "OPERATION_UNCERTAIN"
+      },
+      "operation.denied-after-start": {
+        "before": "admitted",
+        "after": "OPERATION_UNCERTAIN"
+      },
+      "operation.unstarted": {
+        "before": "admitted",
+        "after": "admitted"
+      },
+      "operation.late": {
+        "before": "released",
+        "after": "successful"
+      },
+      "approval.confirmed": {
+        "before": {
+          "first": "returned",
+          "before": "approved",
+          "after": "approved",
+          "second": "replay",
+          "posts": 1
+        },
+        "after": {
+          "first": "returned",
+          "before": "approved",
+          "after": "approved",
+          "second": "replay",
+          "posts": 1
+        }
+      },
+      "approval.disconnected": {
+        "before": {
+          "first": "failed",
+          "before": "rejected",
+          "after": "rejected",
+          "second": "blocked",
+          "posts": 1
+        },
+        "after": {
+          "first": "failed",
+          "before": "uncertain",
+          "after": "uncertain",
+          "second": "blocked",
+          "posts": 1
+        }
+      },
+      "approval.truncated": {
+        "before": {
+          "first": "failed",
+          "before": "rejected",
+          "after": "rejected",
+          "second": "blocked",
+          "posts": 1
+        },
+        "after": {
+          "first": "failed",
+          "before": "uncertain",
+          "after": "uncertain",
+          "second": "blocked",
+          "posts": 1
+        }
+      },
+      "approval.pending": {
+        "before": {
+          "first": "returned",
+          "before": "approved",
+          "after": "approved",
+          "second": "replay",
+          "posts": 1
+        },
+        "after": {
+          "first": "failed",
+          "before": "uncertain",
+          "after": "uncertain",
+          "second": "blocked",
+          "posts": 1
+        }
+      },
+      "image.2.continue": {
+        "before": {
+          "received": [
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        }
+      },
+      "image.2.regroup": {
+        "before": {
+          "received": [
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              0
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "partial",
+          "saved": 1,
+          "reason": "IMAGE_PLAN_CHANGED",
+          "replay": true,
+          "added": 0
+        }
+      },
+      "image.2.revoke": {
+        "before": {
+          "received": [
+            [
+              0
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "partial",
+          "saved": 1,
+          "reason": "IMAGE_PERMISSION_REVOKED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              0
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "partial",
+          "saved": 1,
+          "reason": "IMAGE_PERMISSION_REVOKED",
+          "replay": true,
+          "added": 0
+        }
+      },
+      "image.2.original": {
+        "before": {
+          "received": [
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        }
+      },
+      "image.3.continue": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        }
+      },
+      "image.3.regroup": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "partial",
+          "saved": 2,
+          "reason": "IMAGE_PLAN_CHANGED",
+          "replay": true,
+          "added": 0
+        }
+      },
+      "image.3.revoke": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "partial",
+          "saved": 2,
+          "reason": "IMAGE_PERMISSION_REVOKED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "partial",
+          "saved": 2,
+          "reason": "IMAGE_PERMISSION_REVOKED",
+          "replay": true,
+          "added": 0
+        }
+      },
+      "image.3.original": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "acknowledged": true,
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED",
+          "replay": true,
+          "added": 0
+        }
+      }
+    }
+  },
+  "additionalGeneratedOnly": [
+    {
+      "seed": 48150211,
+      "counts": {
+        "total": 64,
+        "before": 32,
+        "after": 64,
+        "improved": 32,
+        "regressed": 0
+      },
+      "groups": {
+        "generated-normal": {
+          "total": 32,
+          "before": 32,
+          "after": 32,
+          "improved": 0,
+          "regressed": 0
+        },
+        "generated-duplicate": {
+          "total": 32,
+          "before": 0,
+          "after": 32,
+          "improved": 32,
+          "regressed": 0
+        }
+      },
+      "beforeFailed": [
+        "generated.1",
+        "generated.3",
+        "generated.5",
+        "generated.7",
+        "generated.9",
+        "generated.11",
+        "generated.13",
+        "generated.15",
+        "generated.17",
+        "generated.19",
+        "generated.21",
+        "generated.23",
+        "generated.25",
+        "generated.27",
+        "generated.29",
+        "generated.31",
+        "generated.33",
+        "generated.35",
+        "generated.37",
+        "generated.39",
+        "generated.41",
+        "generated.43",
+        "generated.45",
+        "generated.47",
+        "generated.49",
+        "generated.51",
+        "generated.53",
+        "generated.55",
+        "generated.57",
+        "generated.59",
+        "generated.61",
+        "generated.63"
+      ],
+      "afterFailed": []
+    },
+    {
+      "seed": 78234119,
+      "counts": {
+        "total": 64,
+        "before": 32,
+        "after": 64,
+        "improved": 32,
+        "regressed": 0
+      },
+      "groups": {
+        "generated-normal": {
+          "total": 32,
+          "before": 32,
+          "after": 32,
+          "improved": 0,
+          "regressed": 0
+        },
+        "generated-duplicate": {
+          "total": 32,
+          "before": 0,
+          "after": 32,
+          "improved": 32,
+          "regressed": 0
+        }
+      },
+      "beforeFailed": [
+        "generated.1",
+        "generated.3",
+        "generated.5",
+        "generated.7",
+        "generated.9",
+        "generated.11",
+        "generated.13",
+        "generated.15",
+        "generated.17",
+        "generated.19",
+        "generated.21",
+        "generated.23",
+        "generated.25",
+        "generated.27",
+        "generated.29",
+        "generated.31",
+        "generated.33",
+        "generated.35",
+        "generated.37",
+        "generated.39",
+        "generated.41",
+        "generated.43",
+        "generated.45",
+        "generated.47",
+        "generated.49",
+        "generated.51",
+        "generated.53",
+        "generated.55",
+        "generated.57",
+        "generated.59",
+        "generated.61",
+        "generated.63"
+      ],
+      "afterFailed": []
+    }
+  ],
+  "counterexample": {
+    "id": "budget.A+B+A-B-A-",
+    "group": "budget-duplicate",
+    "passed": false,
+    "rule": "conservation",
+    "expected": {
+      "pending": 0,
+      "charged": 60,
+      "calls": 1
+    },
+    "actual": {
+      "pending": 0,
+      "charged": 120,
+      "calls": 2
+    },
+    "events": [
+      "A+",
+      "B+",
+      "A-",
+      "B-",
+      "A-"
+    ],
+    "minimal": [
+      "A+",
+      "A-",
+      "A-"
+    ]
+  },
+  "httpImages": {
+    "before": {
+      "matches": 6,
+      "requests": 24,
+      "replayedExtra": 0
+    },
+    "after": {
+      "matches": 10,
+      "requests": 18,
+      "replayedExtra": 0
+    },
+    "cases": {
+      "base": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          "R",
+          "B"
+        ]
+      },
+      "same": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          "R",
+          "B"
+        ]
+      },
+      "regroup": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": [
+          "R"
+        ]
+      },
+      "stop": {
+        "704d01f3": {
+          "received": [
+            "R"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PERMISSION_REVOKED"
+        },
+        "candidate": {
+          "received": [
+            "R"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PERMISSION_REVOKED"
+        },
+        "expected": [
+          "R"
+        ]
+      },
+      "late-regroup": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B",
+            "G"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": [
+          "R",
+          "B"
+        ]
+      },
+      "late-same": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B",
+            "G"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R",
+            "B",
+            "G"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          "R",
+          "B",
+          "G"
+        ]
+      },
+      "late-stop": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PERMISSION_REVOKED"
+        },
+        "candidate": {
+          "received": [
+            "R",
+            "B"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PERMISSION_REVOKED"
+        },
+        "expected": [
+          "R",
+          "B"
+        ]
+      },
+      "switch": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B",
+            "G"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": [
+          "R"
+        ]
+      },
+      "keep": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B",
+            "G"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R",
+            "B",
+            "G"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          "R",
+          "B",
+          "G"
+        ]
+      },
+      "narrow": {
+        "704d01f3": {
+          "received": [
+            "R",
+            "B",
+            "G"
+          ],
+          "outcome": "completed",
+          "reason": "IMAGE_SAVED"
+        },
+        "candidate": {
+          "received": [
+            "R"
+          ],
+          "outcome": "partial",
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": [
+          "R"
+        ]
+      }
+    }
+  },
+  "budgetBenchmark": [
+    {
+      "medianMs40": 0.0023541749999999697,
+      "bytes": 174,
+      "rounds": 21,
+      "iterationsPerRound": 40
+    },
+    {
+      "medianMs40": 0.23065624999999984,
+      "bytes": 5270,
+      "rounds": 21,
+      "iterationsPerRound": 40
+    }
+  ],
+  "selection": {
+    "order": [
+      2,
+      0,
+      1
+    ],
+    "before": 1,
+    "after": 10,
+    "cases": {
+      "test-all": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          [
+            2
+          ],
+          [
+            0
+          ],
+          [
+            1
+          ]
+        ]
+      },
+      "test-subset": {
+        "before": {
+          "received": [
+            [
+              2,
+              0,
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 1,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          [
+            2
+          ],
+          [
+            1
+          ]
+        ]
+      },
+      "test-subset2": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              0
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 1,
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          [
+            0
+          ]
+        ]
+      },
+      "test-subset3": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          [
+            2
+          ],
+          [
+            1
+          ]
+        ]
+      },
+      "test-unknown": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [],
+          "reason": "IMAGE_SELECTION_UNRESOLVED"
+        },
+        "expected": []
+      },
+      "test-narrow": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ]
+          ],
+          "outcome": "partial",
+          "saved": 1,
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": [
+          [
+            2
+          ]
+        ]
+      },
+      "test-late-narrow": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ]
+          ],
+          "outcome": "partial",
+          "saved": 2,
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": [
+          [
+            2
+          ],
+          [
+            0
+          ]
+        ]
+      },
+      "test-pre-narrow": {
+        "before": {
+          "received": [
+            [
+              2
+            ],
+            [
+              0
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 3,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [],
+          "outcome": "failed",
+          "saved": 0,
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": []
+      },
+      "test-narrow-subset": {
+        "before": {
+          "received": [
+            [
+              2,
+              0,
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 1,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ]
+          ],
+          "outcome": "partial",
+          "saved": 1,
+          "reason": "IMAGE_PLAN_CHANGED"
+        },
+        "expected": [
+          [
+            2
+          ]
+        ]
+      },
+      "test-same": {
+        "before": {
+          "received": [
+            [
+              2,
+              0,
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 1,
+          "reason": "IMAGE_SAVED"
+        },
+        "after": {
+          "received": [
+            [
+              2
+            ],
+            [
+              1
+            ]
+          ],
+          "outcome": "completed",
+          "saved": 2,
+          "reason": "IMAGE_SAVED"
+        },
+        "expected": [
+          [
+            2
+          ],
+          [
+            1
+          ]
+        ]
+      }
+    }
+  }
+}

@@ -625,6 +625,20 @@ export function enqueueStateWrite(work, { home = getMeloHome() } = {}) {
   return result;
 }
 
+// Order the final admission and the start of an effect with settings changes.
+// authorize sees a private committed snapshot. It cannot replace persisted
+// state. start must initiate the operation synchronously, returning a promise
+// whose network/process lifetime is outside the state queue.
+export function startAuthorizedEffect({ home = getMeloHome(), authorize, start }) {
+  const ctx = captureLoadContext(home);
+  return enqueueStateWrite(async () => {
+    const snapshot = ownCommitted(await readCommitted(ctx));
+    const authorized = authorize(snapshot);
+    const pending = start(authorized);
+    return { authorized, pending };
+  }, { home: ctx.home });
+}
+
 export async function updateStateAtomically(mutator, { home = getMeloHome() } = {}) {
   const ctx = captureLoadContext(home);
   return enqueueStateWrite(async () => {

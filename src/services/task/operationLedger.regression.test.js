@@ -3,7 +3,44 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reserveTaskOperation } from './operationLedger.js';
+import { reserveTaskOperation, listTaskOperations, releaseTaskOperation } from './operationLedger.js';
+
+test('identity and canonical payload agree across pending, completion and retransmission', async t => {
+  const base = {...await fixture(t), invocationId:'turn:call', args:{command:'build',options:{b:2,a:1}}};
+  const ticket=reserveTaskOperation(base);
+  const changed = {...base, args:{command:'different'}};
+  assert.equal(reserveTaskOperation(changed).result?.error, 'OPERATION_ID_CONFLICT');
+  const [pending]=listTaskOperations(base.taskId,base.home);
+  assert.throws(()=>releaseTaskOperation(base.taskId,pending.key,base.home),{code:'OPERATION_RUNNING'});
+  ticket.finish({ok:true,output:'expected'});
+  assert.equal(reserveTaskOperation({...base,args:{options:{a:1,b:2},command:'build'}}).result.meta.replayed,true);
+  assert.equal(reserveTaskOperation(changed).result?.error, 'OPERATION_ID_CONFLICT');
+  assert.equal(reserveTaskOperation({...base,workspacePath:'elsewhere'}).result?.error,'OPERATION_ID_CONFLICT');
+  const separate = reserveTaskOperation({...changed,taskId:'other'});
+  assert.equal(separate.result,undefined);
+  separate.finish({ok:true});
+});
+
+test('a denied flag after the effect began cannot erase an uncertain receipt', async t=>{
+  const base=await fixture(t);
+  reserveTaskOperation({...base,invocationId:'one'}).finish({ok:false,meta:{executionStarted:true,denied:true}});
+  assert.equal(reserveTaskOperation({...base,invocationId:'two'}).result?.error,'OPERATION_UNCERTAIN');
+  const [unknown]=listTaskOperations(base.taskId,base.home);
+  assert.equal(releaseTaskOperation(base.taskId,unknown.key,base.home).ok,true);
+  const approved=reserveTaskOperation({...base,invocationId:'three'});
+  assert.equal(approved.result,undefined);
+  approved.finish({ok:true});
+});
+
+test('declared writes retain receipts independently of prompt and concurrency settings',async t=>{
+  const base={...await fixture(t),tool:{id:'publish',effect:'write',requiresPermission:false,concurrency:true}};
+  const ticket=reserveTaskOperation(base);
+  assert.ok(ticket);
+  ticket.finish({ok:true,output:'private response'});
+  const replay=reserveTaskOperation(base).result;
+  assert.equal(replay.meta.replayed,true);
+  assert.doesNotMatch(JSON.stringify(replay),/private response/);
+});
 
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(), 'melo-operation-retry-'));

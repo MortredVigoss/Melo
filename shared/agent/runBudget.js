@@ -90,7 +90,7 @@ function currentTime(budget, now) {
 export function armBudget(budget, now) {
   if (!budget || budget.parent) return budget;
   const { inputTokens, toolCalls, providerCalls } = budget.used;
-  if (inputTokens || toolCalls || providerCalls) return budget;
+  if (inputTokens || toolCalls || providerCalls || budget.pendingInput || budget.pendingOutput || budget.modelClaims) return budget;
   const time = currentTime(budget, now);
   budget.deadlineAt = time + (budget.deadlineAt - budget.startedAt);
   budget.startedAt = time;
@@ -261,28 +261,116 @@ export function workRemainingMs(budget, now) {
   const own = Math.max(0, remainingMs(budget, now) - (budget.delivery?.deadlineMs || 0));
   return Math.min(own, budget.parent ? workRemainingMs(budget.parent, now) : Infinity);
 }
-export function admitModel(budget, { phase = 'work', inputTokens = 0, outputTokens = 0 } = {}) {
-  if (!['work', 'delivery', 'delivery-check'].includes(phase)) throw new Error('Unknown model budget phase');
-  const estimate = Math.max(0, Number(inputTokens) || 0);
-  const output = Math.max(0, Number(outputTokens) || 0);
-  const exhausted = budgetExhausted(budget, undefined, { phase, inputTokens: estimate, outputTokens: output });
+// The hosts supply an opaque ID per transport attempt. Portable callers that
+// do not have an ID source use the next free slot in this root's own ledger.
+// A claim belongs to the admitting pool. Ancestors only mirror its charge.
+const validClaimId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id);
+const tokenCount = n => Number.isSafeInteger(n) && n >= 0;
+const phases = ['work', 'delivery', 'delivery-check'];
+
+// A damaged aggregate may still cover this one claim while omitting a live
+// sibling. Reconcile against all open reservations before spending or releasing.
+function holdsMatch({ modelClaims = {}, pendingInput = 0, pendingOutput = 0, maxTotalTokens }) {
+  if (!modelClaims || typeof modelClaims !== 'object' || Array.isArray(modelClaims)) return false;
+  let input = 0, output = 0;
+  for (const [id, row] of Object.entries(modelClaims)) {
+    if (!validClaimId(id) || !row || !tokenCount(row.inputTokens) || !tokenCount(row.outputTokens)
+        || !phases.includes(row.phase) || typeof row.owner !== 'boolean') return false;
+    if (row.receipt !== undefined) {
+      if (typeof row.receipt !== 'string' || !/^(recovered|[0-9]+:[0-9]+:[0-9]+)$/.test(row.receipt)) return false;
+      continue;
+    }
+    input += row.inputTokens;
+    if (maxTotalTokens != null) output += row.outputTokens;
+  }
+  return tokenCount(input) && input === pendingInput && tokenCount(output) && output === pendingOutput;
+}
+
+function localClaimId(budget) {
+  let root = budget;
+  while (root?.parent) root = root.parent;
+  const history = root?.modelClaims || {};
+  let next = Object.keys(history).length + 1;
+  while (Object.hasOwn(history, 'model:' + next)) next++;
+  return 'model:' + next;
+}
+
+export function admitModel(budget, { phase = 'work', inputTokens = 0, outputTokens = 0, claimId = localClaimId(budget) } = {}) {
+  if (!phases.includes(phase)) throw new Error('Unknown model budget phase');
+  const refuse = reason => ({ allowed: false, exhausted: { code: BUDGET_EXHAUSTED, reason }, budget });
+  if (!validClaimId(claimId) || !tokenCount(inputTokens) || !tokenCount(outputTokens)) return refuse('invalid-reservation');
+  const exhausted = budgetExhausted(budget, undefined, { phase, inputTokens, outputTokens });
   if (exhausted) return { allowed: false, exhausted, budget };
   if (phase !== 'work' && (!budget?.delivery || budget.delivery[phase === 'delivery' ? 'issued' : 'checked'])) {
-    return { allowed: false, exhausted: { code: BUDGET_EXHAUSTED, reason: 'delivery-unavailable' }, budget };
+    return refuse('delivery-unavailable');
+  }
+  for (let node = budget; node; node = node.parent) {
+    if (!holdsMatch(node)) return refuse('invalid-reservation');
+    if (Object.hasOwn(node.modelClaims || {}, claimId)) return refuse('duplicate-reservation');
   }
   if (phase !== 'work') budget.delivery[phase === 'delivery' ? 'issued' : 'checked'] = true;
   for (let node = budget; node; node = node.parent) {
-    node.pendingInput = (node.pendingInput || 0) + estimate;
-    if (node.maxTotalTokens != null) node.pendingOutput = (node.pendingOutput || 0) + output;
+    node.modelClaims ??= {};
+    node.modelClaims[claimId] = { inputTokens, outputTokens, phase, owner: node === budget };
+    node.pendingInput = (node.pendingInput || 0) + inputTokens;
+    if (node.maxTotalTokens != null) node.pendingOutput = (node.pendingOutput || 0) + outputTokens;
   }
-  return { allowed: true, budget, claim: { inputTokens: estimate, ...(output ? { outputTokens: output } : {}), phase } };
+  return { allowed: true, budget, claim: { claimId, inputTokens, outputTokens, phase } };
 }
+
+// Validate the entire chain before modifying any pool. Retain settled identities
+// for the lifetime of the run so a late callback cannot release a sibling's hold.
 export function settleModel(budget, claim, usage = {}) {
+  if (!budget) return budget;
+  const issue = code => { budget.claimIssue = code; return budget; };
+  const id = claim?.claimId;
+  if (!validClaimId(id)) return issue('BUDGET_CLAIM_UNKNOWN');
+  const { inputTokens = 0, rawInputTokens = inputTokens, outputTokens = 0 } = usage || {};
+  if (!usage || ![inputTokens, rawInputTokens, outputTokens].every(tokenCount)) return issue('BUDGET_CLAIM_INVALID');
+  const receipt = [inputTokens, rawInputTokens, outputTokens].join(':');
   for (let node = budget; node; node = node.parent) {
-    node.pendingInput = Math.max(0, (node.pendingInput || 0) - (claim?.inputTokens || 0));
-    if (node.maxTotalTokens != null) node.pendingOutput = Math.max(0, (node.pendingOutput || 0) - (claim?.outputTokens || 0));
+    if (!Object.hasOwn(node.modelClaims || {}, id)) return issue('BUDGET_CLAIM_UNKNOWN');
+    if (!holdsMatch(node)) return issue('BUDGET_CLAIM_INVALID');
+    const row = node.modelClaims[id];
+    if (row.owner !== (node === budget) || row.phase !== claim.phase ||
+        row.inputTokens !== claim.inputTokens || row.outputTokens !== claim.outputTokens) return issue('BUDGET_CLAIM_INVALID');
+    if (row.receipt !== undefined) {
+      return node === budget && row.receipt === receipt ? budget : issue('BUDGET_CLAIM_CONFLICT');
+    }
   }
-  return recordUsage(budget, { providerCalls: 1, ...usage });
+  for (let node = budget; node; node = node.parent) {
+    const row = node.modelClaims[id];
+    node.modelClaims[id] = { ...row, receipt };
+    node.pendingInput -= row.inputTokens;
+    if (node.maxTotalTokens != null) node.pendingOutput -= row.outputTokens;
+  }
+  return recordUsage(budget, { providerCalls: 1, inputTokens, rawInputTokens, outputTokens });
+}
+
+// On resume each pool absorbs its own saved totals. Its ancestors have their
+// own checkpoints and must not be charged again when a member is restored.
+export function recoverModels(budget) {
+  const invalid = () => { throw Object.assign(new Error('Invalid model reservation snapshot.'), { code: 'BUDGET_CLAIM_INVALID' }); };
+  const { modelClaims, pendingInput = 0, pendingOutput = 0 } = budget;
+  if (!tokenCount(pendingInput) || !tokenCount(pendingOutput)) invalid();
+  let calls = 0;
+  if (modelClaims === undefined) {
+    // Older phone snapshots only stored an aggregate in-flight allowance.
+    if (pendingInput || pendingOutput) calls = 1;
+  } else {
+    if (!holdsMatch(budget)) invalid();
+    for (const [id, row] of Object.entries(modelClaims)) {
+      if (row.receipt !== undefined) continue;
+      calls++;
+      modelClaims[id] = { ...row, receipt: 'recovered' };
+    }
+  }
+  if (calls) {
+    recordUsage({ ...budget, parent: null }, { inputTokens: pendingInput, outputTokens: pendingOutput, providerCalls: calls });
+    budget.pendingInput = 0;
+    budget.pendingOutput = 0;
+  }
+  return budget;
 }
 
 // The output allowance is shared by API/native/member Hosts. It includes

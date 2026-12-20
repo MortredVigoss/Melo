@@ -1,10 +1,10 @@
-import { TURN_LIMITS } from '../../../shared/agent/turnAccess.js';
+import { TURN_LIMITS, amendmentAccess } from '../../../shared/agent/turnAccess.js';
 // Supplements belong to one turn. HTTP acknowledgements and model reads can
 // arrive after another turn has started, even in the same chat.
 import { startGoal, amendGoal, remainingAmendmentChars } from '../../../shared/agent/goal.js';
 import { turnAccessBinding, createTurnAccess, restrictTurn } from '../../runtime/turnAccess.js';
 import { randomUUID } from 'node:crypto';
-import { getRequestNetworkPolicy } from '../../../shared/agent/retrieval/requestPolicy.js';
+import { getRequestNetworkPolicy, requestAllowsTool } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { currentRequestContext } from '../../runtime/requestScope.js';
 
@@ -40,11 +40,29 @@ export function supplementPolicy(chatId, policy, context = currentRequestContext
 export function beginSupplements(chatId, { home, requestId } = {}, content = '') {
   if (!chatId) return null;
   const access = createTurnAccess(getRequestNetworkPolicy(content));
-  const run = { home, requestId, queued: [], used: [], byId: new Map(), access,
+  const run = { home, requestId, initial:String(content ?? '').trim(), imagePlan:null, queued: [], used: [], byId: new Map(), access,
     get restrictions() { return access.restrictions; } };
   run.review = startGoal(content, '', [{ role:'user', content }]);
   runs.set(chatId, [...(runs.get(chatId) || []), run]);
   return run;
+}
+
+function applyNote(run, text) {
+  if (text === run.initial) return;
+  const decision = amendmentAccess(text, run.imagePlan);
+  run.imageStop ||= decision.imageStop;
+  run.access.restrict(decision.policy);
+}
+
+// The plan is resolved after any attachment hydration. Re-evaluate pending
+// amendments in order, including those already read by a member. Unplanned
+// fallback tools get no implicit authority over a newly selected input.
+export function bindImagePlan(chatId, context, plan = {}) {
+  const run = current(chatId,context);
+  if (!run) return () => null;
+  run.imagePlan = plan;
+  for (const {text} of run.byId.values()) applyNote(run,text);
+  return () => run.imageStop;
 }
 
 export function addSupplement(chatId, text, { requestId, supplementId, afterId, home = currentRequestContext()?.home } = {}) {
@@ -78,7 +96,7 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
   }
   run.review = amendGoal(run.review, clean);
   const entry = { id, text: clean };
-  run.access.restrict(getRequestNetworkPolicy(clean));
+  applyNote(run,clean);
   run.byId.set(id, entry);
   run.queued.push(entry);
   return entry;
@@ -117,6 +135,9 @@ export function sealSupplements(chatId, context) {
   const limits = run?.restrictions ?? context.requestToolPolicy;
   return {
     used: [...(run?.used || [])],
+    // The only retryable refusal currently comes from a remote image
+    // service. A network denial during finalization retires that retry too.
+    imageStop: run?.imageStop || (!requestAllowsTool('image_generation',limits) ? 'IMAGE_PERMISSION_REVOKED' : null),
     requiresReview: !!run?.requiresReview || TURN_LIMITS.some(key => limits?.[key] === true),
   };
 }

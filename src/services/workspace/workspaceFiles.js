@@ -139,7 +139,7 @@ export async function readWorkspaceFile(rootPath, relativeFilePath) {
   };
 }
 
-export async function writeWorkspaceFile(rootPath, relativeFilePath, content) {
+export async function writeWorkspaceFile(rootPath, relativeFilePath, content, onOpened) {
   const absolutePath = resolveWorkspaceFilePath(rootPath, relativeFilePath);
   const root=await realpath(rootPath);
   const parts=relative(resolve(rootPath),absolutePath).split('/');
@@ -151,7 +151,12 @@ export async function writeWorkspaceFile(rootPath, relativeFilePath, content) {
     if(!info) await mkdir(parent);
   }
   const handle=await open(resolve(parent,parts.at(-1)),constants.O_WRONLY|constants.O_CREAT|constants.O_TRUNC|constants.O_NOFOLLOW,0o600);
-  try {await handle.writeFile(content,'utf8');} finally {await handle.close();}
+  try {
+    // O_CREAT / O_TRUNC may already have changed the target, even if a
+    // subsequent write, close or readback fails.
+    onOpened?.();
+    await handle.writeFile(content,'utf8');
+  } finally {await handle.close();}
   invalidateWorkspaceTree(rootPath);
   return readWorkspaceFile(rootPath, relativeFilePath);
 }

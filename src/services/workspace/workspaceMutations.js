@@ -1,6 +1,6 @@
 import {workspaceForTool} from './toolWorkspace.js';
 import {chatWorkspaceStatus} from './chatWorkspaceFiles.js';
-import {readWorkspaceFile} from './workspaceFiles.js';
+import {readWorkspaceFile, writeWorkspaceFile} from './workspaceFiles.js';
 import {requireProjectWorkspace} from './workspacePolicy.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
@@ -73,12 +73,19 @@ export async function readWorkspaceFilePreview(params = {}) {
   });
 }
 
-export async function saveWorkspaceFile({ filePath, content, projectId, chatId } = {}) {
+function writeDependencies(state, chatId, onEffect) {
+  return {
+    resolveProject: buildWorkspaceProjectResolver(state,chatId),
+    writeFile: (root,path,text) => writeWorkspaceFile(root,path,text,onEffect),
+  };
+}
+
+export async function saveWorkspaceFile({ filePath, content, projectId, chatId } = {}, onEffect) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => saveWorkspaceFile(...arguments));
   const state = ensureSelectedEntities(await loadState());
   const { project, relativeFilePath } = await saveWorkspaceFileContentService(
     { filePath, content, projectId },
-    { resolveProject: buildWorkspaceProjectResolver(state,chatId) },
+    writeDependencies(state,chatId,onEffect),
   );
 
   await updateStateAtomically(latest => {
@@ -316,7 +323,7 @@ export async function purgeStaleSoftDeletes({ olderThanDays = 7, nowMs = Date.no
   return { purged };
 }
 
-export async function applyArtifactToWorkspaceFile({ artifactId, filePath, projectId, chatId } = {}) {
+export async function applyArtifactToWorkspaceFile({ artifactId, filePath, projectId, chatId } = {}, onEffect) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => applyArtifactToWorkspaceFile(...arguments));
   const state = ensureSelectedEntities(await loadState());
   const artifact = state.artifacts.find(entry => entry.id === artifactId);
@@ -335,7 +342,7 @@ export async function applyArtifactToWorkspaceFile({ artifactId, filePath, proje
       targetFilePath: filePath || state.settings.selectedFilePath,
       projectId: chatId ? projectId : projectId || artifact.projectId,
     },
-    { resolveProject: buildWorkspaceProjectResolver(state,chatId) },
+    writeDependencies(state,chatId,onEffect),
   );
 
   await updateStateAtomically(latest => {
@@ -349,7 +356,7 @@ export async function applyArtifactToWorkspaceFile({ artifactId, filePath, proje
   return getDesktopBootstrap();
 }
 
-export async function runLocalCommand({ templateId, query, projectId, chatId }) {
+export async function runLocalCommand({ templateId, query, projectId, chatId }, onEffect) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => runLocalCommand(...arguments));
   const state = ensureSelectedEntities(await loadState());
   const project = await buildWorkspaceProjectResolver(state,chatId)(projectId);
@@ -379,8 +386,12 @@ export async function runLocalCommand({ templateId, query, projectId, chatId }) 
       maxBuffer: 1024 * 1024,
     });
     success = true;
+    onEffect?.();
     output = `${stdout || ''}${stderr || ''}`.trim() || '(no output)';
   } catch (error) {
+    // A signal, timeout or truncated process stream is not an exit verdict.
+    // A known nonzero exit or spawn failure is still a definite failure.
+    if (error.killed || error.signal || error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') onEffect?.();
     output = `${error.stdout || ''}${error.stderr || ''}`.trim() || error.message;
   }
 

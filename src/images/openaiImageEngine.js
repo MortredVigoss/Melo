@@ -59,7 +59,14 @@ export async function generateApiImage({
   });
   if (!response.ok) {
     const text = (await response.text()).split(connection.apiKey).join('[redacted]').slice(0, 600);
-    throw new Error(`图像 API 请求失败 (${response.status})：${text}`);
+    const refusal = new Error(`图像 API 请求失败 (${response.status})：${text}`);
+    // Only a definitive provider refusal authorizes a per-input retry.
+    // Timeouts, ambiguous gateway failures and malformed successes do not.
+    // A conflict can refer to an already-running job. Fail closed on
+    // unknown statuses rather than silently repeating a paid operation.
+    if ([400,401,403,404,405,413,415,422,429].includes(response.status))
+      refusal.code = 'IMAGE_PROVIDER_REJECTED';
+    throw refusal;
   }
   let encoded,
     usage,

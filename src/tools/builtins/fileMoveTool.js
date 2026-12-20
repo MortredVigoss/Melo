@@ -161,7 +161,7 @@ export const fileMoveTool = {
           ok: false,
           output: err.message,
           error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : 'GATE_ERROR',
-          meta: { denied: err.code === 'FILE_SAFETY_DENIED' },
+          meta: { executionStarted: false, denied: err.code === 'FILE_SAFETY_DENIED' },
         };
       }
 

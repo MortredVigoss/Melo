@@ -100,7 +100,7 @@ enum NativeUsageBudget {
     }
     static func settle(_ r: UsageReservation, quantities: [String: Double], status: String) throws {
         lock.lock(); defer { lock.unlock() }
-        let next = try evaluate(["action":"settle", "state":load("ledger", fallback:["version":1,"entries":[]]), "policy":r.policy, "id":r.id, "now":Date().timeIntervalSince1970*1000, "status":status, "quantities":quantities])
+        let next = try evaluate(["action":"settle", "state":load("ledger", fallback:["version":1,"entries":[]]), "policy":r.policy, "id":r.id, "connection":r.connection, "now":Date().timeIntervalSince1970*1000, "status":status, "quantities":quantities])
         try save("ledger",next)
         active.remove(r.id)
     }

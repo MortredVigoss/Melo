@@ -752,7 +752,7 @@ import Combine
         let isCurrent: @MainActor () -> Bool = { [weak self] in self?.runs[chatID]?.attempt == attempt }
         var record: ExecutionRecord
         var saved: ReplyCheckpoint
-        let supplements = PhoneSupplements(history: history, resumeGoal: resuming?.cursor.goal)
+        let supplements = PhoneSupplements(history: history, resumeGoal: resuming?.cursor.goal, imagePlan: plan)
         if let prior = resuming {
             let verified = prior.canContinue && protectedDataAvailable(prior) && prior.binding == binding &&
                 prior.chatID == chatID && prior.questionID == history.last?.id && recovery(for: chatID)?.runID == prior.runID

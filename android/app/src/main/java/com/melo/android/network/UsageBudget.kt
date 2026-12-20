@@ -69,7 +69,7 @@ object UsageBudget {
         try { withContext(NonCancellable) {
             val ctx = context ?: error("Usage budget storage unavailable.")
             val quantities = evaluate(ctx,buildJsonObject { put("action","meters"); usage?.let { put("usage",it) } })
-            change(buildJsonObject { put("action","settle"); put("policy",reservation.connection.usageBudget); put("id",reservation.id); put("quantities",quantities); put("status",status); put("now",System.currentTimeMillis()) })
+            change(buildJsonObject { put("action","settle"); put("policy",reservation.connection.usageBudget); put("id",reservation.id); put("connection",reservation.connection.id); put("quantities",quantities); put("status",status); put("now",System.currentTimeMillis()) })
         } } catch (e: Exception) {
             if(status=="completed") throw e
             android.util.Log.w("MeloUsage", "Settlement failed; reservation remains pending.")

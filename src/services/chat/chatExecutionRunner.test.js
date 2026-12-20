@@ -315,13 +315,14 @@ test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction',
       type: 'external-mcp',
       enabled: true,
       name: 'fakeconnector',
+      endpoint: 'https://fixture.invalid',
       manifest: {
         tools: [{ name: 'lookup' }],
       },
     },
   ];
 
-  const result = await runChatAgentExecutionGraph({
+  const run = () => runChatAgentExecutionGraph({
     config: fixtureConfig,
     state,
     chat,
@@ -332,11 +333,20 @@ test('runChatAgentExecutionGraph approval-exit via planExternalConnectorAction',
     agentId: 'main',
   });
 
+  // A catalog alone cannot authorize a target missing from committed state.
+  await assert.rejects(run(), {code:'CONNECTOR_CHANGED'});
+  assert.equal((await loadState()).approvals.length,0);
+  state.externalConnectors=connectors;
+  state.settings.enabledConnectorIds=['mcp-fake'];
+  state.agentProfiles.main.capabilities={network:true,connectors:['mcp-fake']};
+  await saveState(state);
+  const result=await run();
   assert.ok(result.normalizedReply, 'approval-exit returns a normalizedReply');
   assert.equal(result.normalizedReply.completion?.outcome,'needs_user');
   const persisted = await loadState();
   assert.equal(persisted.approvals.length, 1);
   assert.equal(persisted.approvals[0].kind, 'external-tool');
+  assert.ok(persisted.approvals[0].connectorBinding);
 });
 
 test('runChatAgentExecutionGraph: prepare phase smoke — non-approval message must not throw a scope error', async () => {

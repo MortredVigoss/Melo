@@ -132,3 +132,24 @@ test('calendar windows are scoped to connection and local date even through DST 
   const before=reserve(undefined,{policy:daily,now:summer-1});
   assert.throws(()=>reserve(before,{id:'b',policy:daily,now:summer}),{code:'BUDGET_EXCEEDED'});
 });
+
+test('settlement rejects ambiguous identities and changed connection without modifying either hold',()=>{
+  const first=reserve();
+  const state=reserve(first,{id:'b',connection:'second-provider'});
+  const pay=(ledger,connection)=>usageBudget({action:'settle',state:ledger,policy,id:'a',now,connection,status:'completed'});
+  assert.throws(()=>pay(state,'second-provider'),{code:'BUDGET_REQUEST'});
+  assert.throws(()=>pay({...state,entries:[...state.entries,first.entries[0]]},'future-provider'),{code:'BUDGET_LEDGER'});
+  const settled=pay(state,'future-provider');
+  assert.equal(settled.entries[0].status,'completed');
+  assert.deepEqual(pay(settled,'future-provider'),settled);
+  assert.deepEqual(settled.entries[1],state.entries[1]);
+  assert.ok(state.entries.every(row=>row.status==='pending'));
+});
+
+test('a confirmed manual correction cannot choose between duplicate request identities',()=>{
+  const pending=reserve();
+  const state={...pending,entries:[pending.entries[0],{...pending.entries[0]}]};
+  assert.throws(()=>usageBudget({action:'reconcile',id:'a',state,policy,connection:'future-provider',confirmed:true,
+    now,cost:1,quantities:{tokens:1}}),{code:'BUDGET_LEDGER'});
+  assert.ok(state.entries.every(row=>row.status==='pending'));
+});

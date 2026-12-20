@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- 12 月 20 日 [可执行契约阶段一、二](docs/contracts-phases-1-2-20261220.md) 从 704d01f3 在 codex/melo-contracts-1220 独立开发，未合并。
+
 - **Android 手机任务与工作流** #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。 [四项 PR 整合](docs/phone-integration-20261216.md)。
 
 - **Mellow架构审计新 · 量化评审** Git PP 两阶段共用百分制和独立高危拦截。完整校准 run-u4CEaq 覆盖 5,928 项 JS、43 组 Swift、Android 和设置浏览器，全部通过。 [量化评审与验收](docs/mellow-review-policy-20261216.md)。
@@ -176,6 +178,12 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-20 — Melo 契约与对照
+
+codex/melo-contracts-1220 本地完成两阶段。最终 run-unRaUb 通过 6,017 项 JS、43 组 Swift、408 项 JVM、Android 构建检查和设置浏览器。旧连接器未执行审批需重新确认，旧图片记录缺少已核验的拒绝回执时不显示直接补图入口。未做实体设备、真实收费或发布验证。
+
+独立分支从 704d01f3 开发。新增 `npm run verify:contracts`，覆盖共享权限、预算、回合终态与桌面末端动作。固定 112 项从 52 到 112，原通过项无退步。桌面 HTTP 合成图片 10 组请求共 24 次降至 18 次，另 10 组按选图身份核对从 1 组符合到 10 组符合。非真实付费、真机或整体成功率测量。[实施和边界](docs/contracts-phases-1-2-20261220.md) · [证据](docs/evidence/contracts-20261220.json)。未合并、推送或安装。
 
 ### 2026-12-16 — Android PR 17 至 20
 
@@ -965,6 +973,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 
 | 线程（原名） | ID | 最新交接 / 实际范围 | 状态与证据 |
 | --- | --- | --- | --- |
+| Melo 契约与对照 | codex/melo-contracts-1220 | 自动验证、权限与外部操作 | [记录](docs/contracts-phases-1-2-20261220.md) |
 | Mac 覆盖复核 | codex/mac-integrated-20261213 | 本机界面与桌面架构兼容 | Git PP 进程受限，正式安装前停止，见第 4 节 |
 | Mac 桌面架构与发布 | codex/desktop-architecture-20261212 | 工具策略、状态、用量、检索和界面 | [架构记录](docs/desktop-architecture-20261212.md) |
 | Melo Agent 决策审计 | codex/agent-logic-20261212 | 请求、授权、循环、成员、预算、交付 | [审计记录](docs/agent-logic-20261212.md)，b99913cf 未发布 |

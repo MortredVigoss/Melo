@@ -4,6 +4,48 @@ import { currentRequestContext } from '../runtime/requestScope.js';
 
 // Authored replies/errors only. Never pass user names or model prose as keys.
 export const SERVER_TEXT = {
+  "connectorReceiptUnstored": {
+    "zh": "连接器已返回成功，本地回执保存失败。请核对外部服务记录，勿重复执行。",
+    "en": "The connector reported success, but the receipt could not be saved. Check the service records. Do not repeat the action.",
+    "ja": "コネクタは成功を返しましたが、記録を保存できませんでした。サービスの履歴を確認し、再実行しないでください。",
+    "ko": "커넥터가 성공을 반환했지만 결과를 저장하지 못했습니다. 서비스 기록을 확인하세요. 다시 실행하지 마세요.",
+    "es": "El conector indicó que la acción se completó, pero no se pudo guardar el comprobante. Consulta el registro del servicio. No repitas la acción."
+  },
+  "connectorRetired": {
+    "zh": "连接器、权限或请求内容已变化，当前审批未执行。请重新发起审批。",
+    "en": "The connector, authorization or request changed. No action was taken. Request a new approval.",
+    "ja": "コネクタの認証が失効したため、保留中の操作は実行されませんでした。",
+    "ko": "커넥터 인증이 만료되어 대기 중인 작업이 실행되지 않았습니다.",
+    "es": "La autorización del conector caducó. No se ejecutó la acción pendiente."
+  },
+  "approvalOutcomeUnknown": {
+    "zh": "操作已启动，结果或记录尚未确认。请先核对文件或命令结果，勿重复执行。",
+    "en": "The action started but its result or receipt is unconfirmed. Check the file or command output before doing anything else.",
+    "ja": "操作は開始されましたが、結果または記録を確認できませんでした。再実行せず、まずファイルやコマンドの結果を確認してください。",
+    "ko": "작업이 시작되었지만 결과나 기록을 확인하지 못했습니다. 다시 실행하지 말고 파일이나 명령 결과를 확인하세요.",
+    "es": "La acción se inició, pero no se pudo confirmar el resultado o el registro. Comprueba el archivo o la salida del comando antes de repetirla."
+  },
+  "approvalNotPermitted": {
+    "zh": "当前请求已限制此操作，未创建审批。",
+    "en": "This turn no longer permits the action. No approval was created.",
+    "ja": "現在のリクエストではこの操作は許可されていないため、承認を作成しませんでした。",
+    "ko": "현재 요청에서 이 작업을 허용하지 않아 승인을 생성하지 않았습니다.",
+    "es": "La solicitud actual ya no permite esta acción. No se creó ninguna aprobación."
+  },
+  "connectorUnknown": {
+    "zh": "连接器请求的结果尚未确认。请核对外部服务记录，不会自动重发。",
+    "en": "The connector outcome is unknown. Check the service records. Melo will not resend the request.",
+    "ja": "コネクタの処理結果が不明です。サービスの履歴を確認してください。自動で再送されることはありません。",
+    "ko": "커넥터 요청 결과를 확인할 수 없습니다. 서비스 기록을 확인하세요. 자동으로 다시 보내지 않습니다.",
+    "es": "No se pudo confirmar el resultado del conector. Consulta el historial del servicio. Melo no volverá a enviar la solicitud."
+  },
+  "connectorFailed": {
+    "zh": "连接器报告操作失败。请核对服务记录。",
+    "en": "The connector reported a failure. Check the service records.",
+    "ja": "コネクタが失敗を報告しました。サービスの履歴を確認してください。",
+    "ko": "커넥터에서 오류를 보고했습니다. 서비스 기록을 확인하세요.",
+    "es": "El conector informó de un fallo. Consulta el historial del servicio."
+  },
   "agentMigration": {
     "zh": "请先在桌面完成 Agent「{name}」的能力迁移，再启动协作。",
     "en": "Complete the capability migration for Agent “{name}” on the desktop before starting collaboration.",

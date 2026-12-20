@@ -1,3 +1,6 @@
+import { bindConnectorApproval, checkConnectorApproval } from '../approval/connectorAuthority.js';
+import { normalizeApprovals } from '../../domain/approval/approvalService.js';
+import { serverText } from '../../shared/serverText.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
 // External-connector mutation handlers — sub-phase 7d-5ε commit 1 of
@@ -28,6 +31,7 @@ import { randomUUID } from 'node:crypto';
 import { nowIso } from '../../shared/helpers.js';
 import {
   loadState,
+  startAuthorizedEffect,
   updateStateAtomically,
 } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';
@@ -44,6 +48,7 @@ import {
   readExternalConnectorResourcePayload,
   readExternalConnectorPromptPayload,
   requestExternalConnectorJson,
+  connectorFailure,
 } from './externalConnector.js';
 import { normalizeExternalToolRuns } from '../../domain/activity/activityLog.js';
 
@@ -245,111 +250,133 @@ export async function previewExternalConnectorPrompt({
   });
 }
 
-export async function invokeExternalConnectorTool({
-  connectorId,
-  toolName,
-  input,
-  projectId,
-}) {
-  if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => invokeExternalConnectorTool(...arguments));
-  const state = ensureSelectedEntities(await loadState());
-  const connector = findExternalConnectorById(state, connectorId);
-  if (!connector) {
-    throw new Error('External connector not found.');
+// Transport success is insufficient for a write. Keep the established
+// output-only protocol, but do not guess when the evidence conflicts.
+function validateToolReceipt(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw connectorFailure(false);
+  const {ok,success,isError,error,output} = payload;
+  const status = typeof payload.status === 'string' ? payload.status.trim().toLowerCase() : '';
+  const completed = ['success','ok','completed','succeeded'].includes(status);
+  const rejected = ['failed','failure','rejected','error','denied','cancelled','canceled'].includes(status);
+  // A declared status takes precedence over progress text. Unknown states
+  // and conflicting signals cannot establish either success or safe retry.
+  if ((Object.hasOwn(payload,'status') && !completed && !rejected) ||
+      ['ok','success','isError'].some(key => Object.hasOwn(payload,key) && typeof payload[key] !== 'boolean')) {
+    throw connectorFailure(false);
   }
-
-  const normalizedToolName = String(toolName || '').trim();
-  if (!normalizedToolName) {
-    throw new Error('Tool name is required.');
-  }
-
-  const project = findProjectById(state, projectId);
-  const workspace = await buildWorkspaceSnapshot(state, project);
-
-  let parsedInput = {};
-  if (typeof input === 'string') {
-    const trimmed = input.trim();
-    parsedInput = trimmed ? JSON.parse(trimmed) : {};
-  } else if (input && typeof input === 'object') {
-    parsedInput = input;
-  }
-
-  try {
-    const payload = await requestExternalConnectorJson(connector, connector.invokePath, {
-      method: 'POST',
-      body: {
-        tool: normalizedToolName,
-        input: parsedInput,
-        activeMode: state.settings.activeMode,
-        project: project
-          ? {
-              id: project.id,
-              name: project.name,
-              summary: project.summary,
-              instructions: project.instructions,
-              workspacePath: project.workspacePath,
-            }
-          : null,
-        selectedFile: workspace.selectedFile
-          ? {
-              path: workspace.selectedFile.path,
-              language: workspace.selectedFile.language,
-            }
-          : null,
-      },
-    });
-
-    state.externalToolRuns.unshift({
-      id: randomUUID(),
-      connectorId: connector.id,
-      connectorName: connector.name,
-      toolName: normalizedToolName,
-      success: true,
-      input: JSON.stringify(parsedInput, null, 2),
-      output:
-        typeof payload?.output === 'string'
-          ? payload.output
-          : JSON.stringify(payload, null, 2),
-      executedAt: nowIso(),
-    });
-    state.externalToolRuns = normalizeExternalToolRuns(state.externalToolRuns);
-    connector.lastStatus = 'connected';
-    connector.lastError = '';
-    connector.lastCheckedAt = nowIso();
-    connector.updatedAt = nowIso();
-    await persistConnectorToolOutcome(connector, state.externalToolRuns[0]);
-
-    return {
-      bootstrap: await getDesktopBootstrap(),
-      toolRun: state.externalToolRuns[0],
-    };
-  } catch (error) {
-    state.externalToolRuns.unshift({
-      id: randomUUID(),
-      connectorId: connector.id,
-      connectorName: connector.name,
-      toolName: normalizedToolName,
-      success: false,
-      input: JSON.stringify(parsedInput, null, 2),
-      output: error.message,
-      executedAt: nowIso(),
-    });
-    state.externalToolRuns = normalizeExternalToolRuns(state.externalToolRuns);
-    connector.lastStatus = 'error';
-    connector.lastError = error.message;
-    connector.lastCheckedAt = nowIso();
-    connector.updatedAt = nowIso();
-    await persistConnectorToolOutcome(connector, state.externalToolRuns[0]);
-    throw error;
-  }
+  const hasError = !!error && (typeof error !== 'string' || !!error.trim());
+  const negative = rejected || ok === false || success === false || isError === true || hasError;
+  const positive = completed || ok === true || success === true;
+  if (negative) throw connectorFailure(!positive);
+  const hasOutput = typeof output === 'string' ? !!output.trim() :
+    output != null && (typeof output !== 'object' || Object.keys(output).length > 0);
+  if (!positive && !hasOutput) throw connectorFailure(false);
+  return output ?? payload;
 }
 
-async function persistConnectorToolOutcome(connector, toolRun) {
+export async function invokeExternalConnectorTool({connectorId,toolName,input,projectId}, approvalId = null) {
+  if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => invokeExternalConnectorTool(...arguments));
+  const home = currentRequestContext().home;
+  const state = ensureSelectedEntities(await loadState({home}));
+  const name = String(toolName || '').trim();
+  if (!name) throw new Error('Tool name is required.');
+
+  // Bind a direct management call for the duration of workspace preparation.
+  // An approved call must retain its original private binding across both reads.
+  const direct = !approvalId && {
+    kind:'external-tool', manual:true, id:randomUUID(), projectId:projectId || null,
+    payload:{connectorId,toolName:name,input},
+  };
+  if (direct) bindConnectorApproval(state,direct);
+  function validate(live) {
+    const claim = direct || live.approvals.find(a=>a.id===approvalId);
+    if (claim?.kind !== 'external-tool' || (!direct && claim.status !== 'running') ||
+        claim.payload.connectorId !== connectorId || claim.payload.toolName !== name ||
+        claim.projectId !== (projectId || null) || JSON.stringify(claim.payload.input) !== JSON.stringify(input)) {
+      throw Object.assign(new Error(serverText('connectorRetired')), {code:'CONNECTOR_CHANGED',statusCode:409});
+    }
+    return checkConnectorApproval(live,claim);
+  }
+  const initial = validate(state);
+  const workspace = initial.context.selectedFilePath
+    ? await buildWorkspaceSnapshot(state,findProjectById(state,projectId)) : null;
+  const parsedInput = typeof input === 'string' && input.trim() ? JSON.parse(input)
+    : input && typeof input === 'object' ? input : {};
+
+  const {authorized:{connector,attemptedAt}, pending} = await startAuthorizedEffect({
+    home,
+    authorize: live => {
+      const target = validate(live);
+      if (target.context.selectedFilePath && workspace?.selectedFile?.path !== target.context.selectedFilePath) {
+        throw Object.assign(new Error(serverText('connectorRetired')), {code:'CONNECTOR_CHANGED',statusCode:409});
+      }
+      return {...target,attemptedAt:nowIso()};
+    },
+    start: ({connector:target,context}) => requestExternalConnectorJson(target, target.invokePath, {
+      method:'POST', toolInvocation:true,
+      body: {
+        tool:name, input:parsedInput, activeMode:context.activeMode, project:context.project,
+        selectedFile: context.selectedFilePath ? {
+          path:workspace.selectedFile.path, language:workspace.selectedFile.language,
+        } : null,
+      },
+    }),
+  });
+
+  // No raw network exception or upstream error body is persisted. A terminal
+  // negative and an interruption require different follow-up by the user.
+  let failure, output;
+  try {
+    const result = validateToolReceipt(await pending);
+    output = typeof result === 'string' ? result : JSON.stringify(result,null,2);
+  } catch (error) {
+    failure = error?.code === 'CONNECTOR_REPORTED_FAILURE' ? error : connectorFailure(false);
+    output = failure.message;
+  }
+  const clean = text => connector.authToken ? text.replaceAll(connector.authToken,'[redacted]') : text;
+  const toolRun = {
+    id:randomUUID(), ...(approvalId && {approvalId}), connectorId:connector.id,
+    connectorName:clean(connector.name), toolName:clean(name), success:!failure,
+    outcome:!failure ? 'approved' : failure.code === 'CONNECTOR_OUTCOME_UNKNOWN' ? 'uncertain' : 'failed',
+    input:clean(JSON.stringify(parsedInput,null,2)), output:clean(output),
+    attemptedAt, executedAt:failure ? null : nowIso(),
+  };
+  try {
+    await persistConnectorToolOutcome(connector,toolRun,home);
+  } catch {
+    // Only the local, idempotent transaction can be retried.
+    try { await persistConnectorToolOutcome(connector,toolRun,home); }
+    catch {
+      if (failure) throw failure;
+      throw Object.assign(connectorFailure(false),{message:serverText('connectorReceiptUnstored')});
+    }
+  }
+  if (failure) throw failure;
+  if (approvalId) return {toolRun};
+  return {bootstrap:await getDesktopBootstrap(),toolRun};
+}
+
+async function persistConnectorToolOutcome(connector,toolRun,home) {
   await updateStateAtomically(latest => {
+    if (latest.externalToolRuns.some(run=>run.id===toolRun.id)) return;
+    if (toolRun.approvalId) {
+      const claim = latest.approvals.find(a=>a.id===toolRun.approvalId);
+      if (claim?.kind !== 'external-tool' || claim.status !== 'running' || claim.payload.connectorId !== connector.id) {
+        throw new Error('Connector approval is no longer running.');
+      }
+      claim.status=toolRun.outcome;
+      claim.executedAt=toolRun.executedAt;
+      claim.updatedAt=nowIso();
+      claim.resultSummary=toolRun.success ? toolRun.toolName : toolRun.output;
+      latest.approvals=normalizeApprovals(latest.approvals);
+    }
     latest.externalToolRuns = normalizeExternalToolRuns([toolRun, ...latest.externalToolRuns]);
     const current = findExternalConnectorById(latest, connector.id);
-    if (!current || current.endpoint !== connector.endpoint || current.authToken !== connector.authToken) return;
-    for (const key of ['lastStatus', 'lastError', 'lastCheckedAt']) current[key] = connector[key];
+    if (!current || current.endpoint !== connector.endpoint || current.authToken !== connector.authToken ||
+        current.invokePath !== connector.invokePath) return;
+    current.lastStatus = toolRun.success ? 'connected' : 'error';
+    current.lastError = toolRun.success ? '' : toolRun.output;
+    current.lastCheckedAt = nowIso();
     current.updatedAt = nowIso();
-  });
+  },{home});
 }

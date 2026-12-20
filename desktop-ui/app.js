@@ -2959,10 +2959,17 @@ async function createApprovalRequest(body) {
 }
 
 async function handleExecuteApproval(approvalId) {
-  const result = await api('/api/approvals/execute', {
-    method: 'POST',
-    body: { approvalId },
-  });
+  let result;
+  try {
+    result = await api('/api/approvals/execute', {
+      method: 'POST',
+      body: { approvalId },
+    });
+  } catch (error) {
+    // A failed response can still leave a durable receipt or a pending review.
+    await loadBootstrap(uiState.searchQuery, {quiet:true}).catch(() => {});
+    throw error;
+  }
   resetFileEditor();
   applyBootstrap(result.bootstrap);
 }
@@ -3649,7 +3656,7 @@ function renderApprovalPanel({ compact = false } = {}) {
                     <article class="run-card">
                       <div class="thread-meta">
                         <span class="chip is-accent">${escapeHtml(approval.kind)}</span>
-                        <span class="chip">${escapeHtml(({pending:t("等待确认"),running:t("执行中"),uncertain:'结果待核对',approved:t("已执行"),rejected:t("已关闭")})[approval.status] || approval.status)}</span>
+                        <span class="chip">${escapeHtml(({pending:t("等待确认"),running:t("执行中"),uncertain:'结果待核对',approved:t("已执行"),rejected:t("已关闭"),failed:t("失败")})[approval.status] || approval.status)}</span>
                         <span class="meta-label">${escapeHtml(approval.updatedLabel)}</span>
                       </div>
                       <div class="list-row-title">${escapeHtml(approval.title)}</div>

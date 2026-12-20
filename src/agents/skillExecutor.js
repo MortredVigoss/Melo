@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { runLimitDelivery } from '../runtime/limitDelivery.js';
 import { budgetedMemberReply } from '../runtime/memberReply.js';
 import { isDeliveryLimit, hostEvidenceReply } from '../../shared/agent/limitDelivery.js';
@@ -214,6 +215,9 @@ async function runSkillLoop({
   const providerConfig = delegatedConfig(config);
   const initialTools = toolsForCapabilityScope(resolveSkillTools(skill, allowedToolIds, extraTools),currentRequestContext().capabilityScope).filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
   const callIdScope = { callIds: new Set() };
+  // Provider IDs are local to this loop. Its turn ID also scopes task
+  // receipts, while sibling loops still share the parent's effect guard.
+  const operationScopeId = randomUUID();
   const contextBudget = resolveContextBudget(requestEnvironment());
 
   // Compose the first user turn. We include both the structured args (for
@@ -239,7 +243,7 @@ async function runSkillLoop({
 
   let finalOutput = '';
   let totalToolCalls = 0;
-  const coreTurn = createCoreTurn({ workspacePath, goal: firstUserContent, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: maxIterations } });
+  const coreTurn = createCoreTurn({ turnId: operationScopeId, workspacePath, goal: firstUserContent, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: maxIterations } });
   let completed = false;
   let iterations = 0;
   const runBudget = currentRequestContext().budget;
@@ -365,6 +369,7 @@ async function runSkillLoop({
     const execResults = await executeToolCalls(
       executableCalls.filter(c => c.tool !== null),
       {
+        operationScopeId,
         sseEmitter,
         workspacePath,
         signal,

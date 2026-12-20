@@ -168,6 +168,11 @@ function correction({id, model, at, status, cost}, missing, blocked) {
 export function budgetSummary(state = {}, policy = {}, input = {}) {
   return aggregate(state.entries || [], budgetPolicy(policy), input, true);
 }
+function reservationIndex(entries, id) {
+  const index = entries.findIndex(row => row.id === id);
+  if (index !== entries.findLastIndex(row => row.id === id)) fail('BUDGET_LEDGER', 'Ambiguous usage reservation.');
+  return index;
+}
 export function usageBudget(input) {
   const policy = budgetPolicy(input.policy || {}), state = input.state || { version: 1, entries: [] };
   if (state.version !== 1 || !Array.isArray(state.entries)) fail('BUDGET_LEDGER', 'Usage ledger is invalid; no request was sent.');
@@ -192,8 +197,8 @@ export function usageBudget(input) {
     }
     entries.push({ id: input.id, connection: input.connection, task: input.task || input.id, model: input.model || '', at: input.now, status:'pending', currency:policy.currency, price: price ? JSON.parse(JSON.stringify(price)) : null, reserved, reservedCost, quantities: {}, cost:null });
   } else if (input.action === 'reconcile') {
-    const index = entries.findIndex(e=>e.id===input.id && e.connection===input.connection);
-    if (index < 0 || input.confirmed !== true) fail('BUDGET_RECONCILE', 'Select a recorded request and confirm the correction.');
+    const index = reservationIndex(entries, input.id);
+    if (index < 0 || entries[index].connection !== input.connection || input.confirmed !== true) fail('BUDGET_RECONCILE', 'Select a recorded request and confirm the correction.');
     if (!object(input.quantities) || Object.values(input.quantities).some(v=>!finite(v)) || !finite(input.cost)) fail('BUDGET_RECONCILE','Enter confirmed quantities and cost.');
     const row = entries[index] = {...entries[index]};
     const quantities = {...(row.usageIncomplete ? {} : row.quantities), ...input.quantities, requests:1};
@@ -205,8 +210,9 @@ export function usageBudget(input) {
     delete row.usageIncomplete;
     row.status='reconciled';row.quantities=quantities;row.cost=input.cost;row.currency=policy.currency;row.reconciledAt=input.now;row.source='manual';
   } else if (input.action === 'settle') {
-    const index = entries.findIndex(e=>e.id === input.id);
-    if (index < 0) fail('BUDGET_REQUEST', 'Unknown usage reservation.');
+    const index = reservationIndex(entries, input.id);
+    if (index < 0 || !safeKey(input.id) || (input.connection !== undefined && entries[index].connection !== input.connection))
+      fail('BUDGET_REQUEST', 'Unknown usage reservation.');
     const row = entries[index] = {...entries[index]};
     if (row.status !== 'pending') return state; // Idempotent completion, never double charge.
     const quantities = { ...input.quantities, requests: 1 };

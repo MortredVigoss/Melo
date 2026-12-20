@@ -208,3 +208,17 @@ test('failed atomic replacement cannot publish an encoded settlement or release 
     assert.deepEqual(readUsageLedger(home).entries.map(row => row.quantities.tokens), [1, 1, 2]);
   });
 });
+
+test('durable settlement refuses a swapped connection even when its reservation ID is intact',()=>fixture({},home=>{
+  const held=beginUsage(options), state=readUsageLedger(home);
+  const path=join(home,'usage-ledger.json');
+  const changed=structuredClone(state);
+  changed.entries[0].connection='different';
+  writeFileSync(path,JSON.stringify(changed));
+  assert.throws(()=>held.settle({input_tokens:4,output_tokens:6}),{code:'BUDGET_REQUEST'});
+  assert.deepEqual(readUsageLedger(home),changed);
+  writeFileSync(path,JSON.stringify(state));
+  held.settle({input_tokens:4,output_tokens:6});
+  held.settle({input_tokens:10,output_tokens:8});
+  assert.equal(readUsageLedger(home).entries[0].quantities.tokens,10);
+}));

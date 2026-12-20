@@ -131,7 +131,7 @@ export function beginUsage(options, { now = Date.now(), reserve = {} } = {}) {
     settle(raw, status = 'completed', quantities = {}, usageIncomplete = false) {
       if (settled) return;
       try {
-        const receipt = transitionUsage(paths.home, {action:'settle', policy, id, now:Date.now(), status, usageIncomplete, quantities:{ ...usageMeters(raw), ...quantities }});
+        const receipt = transitionUsage(paths.home, {action:'settle', policy, id, connection:connection.id, now:Date.now(), status, usageIncomplete, quantities:{ ...usageMeters(raw), ...quantities }});
         settled = true; return receipt;
       } catch (error) {
         // A failed settlement leaves the durable reservation unresolved. Preserve the

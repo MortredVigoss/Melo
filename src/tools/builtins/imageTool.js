@@ -253,7 +253,7 @@ export const imageTool = {
     const { workspacePath, config, signal, sseEmitter, chatId } = context;
 
     if (!action) {
-      return { ok: false, output: 'Missing required: action.', error: 'INVALID_PARAMS' };
+      return { ok: false, output: 'Missing required: action.', error: 'INVALID_PARAMS', meta:{executionStarted:false} };
     }
 
     if (output && !isAbsolute(output) && !workspacePath) return {ok:false,error:'WORKSPACE_REQUIRED',output:serverText('workspaceRequired'),meta:{executionStarted:false}};
@@ -262,7 +262,7 @@ export const imageTool = {
     if (action === 'generate') {
       const prompt = String(args?.prompt || '').trim();
       if (!prompt) {
-        return { ok: false, output: 'Missing "prompt" for generate.', error: 'INVALID_PARAMS' };
+        return { ok: false, output: 'Missing "prompt" for generate.', error: 'INVALID_PARAMS', meta:{executionStarted:false} };
       }
 
       const engineArg = String(args?.engine || 'auto').toLowerCase();
@@ -297,6 +297,7 @@ export const imageTool = {
             ok: false,
             output: 'No workspace available and no "output" path provided.',
             error: 'NO_OUTPUT_PATH',
+            meta:{executionStarted:false},
           };
         }
         try {
@@ -313,6 +314,7 @@ export const imageTool = {
             const homeDir = config?.meloHomeDir || context?.meloHome || defaultMeloHomeDir(context?.projectRoot);
             if (!allowed()) return denied();
             const result = await generateWithSdcpp({
+              allowed,
               prompt,
               negativePrompt: args?.negativePrompt,
               outputPath: outPath,
@@ -347,7 +349,12 @@ export const imageTool = {
           if (engine === 'openai-api') {
             const settings=imageSettings(config);
             if (!allowed()) return denied();
-            const result=await generateApiImage({connection:imageConnection(config,{...settings,engine}),prompt,quality:settings.quality,size:settings.size,signal});
+            let connection;
+            try { connection = imageConnection(config,{...settings,engine}); }
+            catch (error) {
+              return {ok:false,error:error.code || 'NOT_CONFIGURED',output:error.message,meta:{executionStarted:false}};
+            }
+            const result=await generateApiImage({connection,prompt,quality:settings.quality,size:settings.size,signal});
             signal?.throwIfAborted();
             await writeFile(outPath,result.buffer);
             const url=signWorkspaceFileUrl(outPath);
@@ -457,6 +464,7 @@ export const imageTool = {
               ok: false,
               output: `Image generation failed (${engine}): ${e.message}`,
               error: e.code || 'GENERATE_FAILED',
+              ...(isSetupFailure && {meta:{executionStarted:false}}),
             };
           }
           // auto-fallback to the next engine
@@ -487,6 +495,7 @@ export const imageTool = {
             `MiniMax needs minimaxApiKey; Codex OAuth needs an active login; ` +
             `sd.cpp needs a local model file.`,
           error: 'NOT_CONFIGURED',
+          meta:{executionStarted:false},
         };
       }
 
@@ -504,10 +513,10 @@ export const imageTool = {
     // ACTION" branch below would never be reached.
     const READING_ACTIONS = new Set(['ocr', 'info', 'process']);
     if (!READING_ACTIONS.has(action)) {
-      return { ok: false, output: `Unknown action "${action}".`, error: 'INVALID_ACTION' };
+      return { ok: false, output: `Unknown action "${action}".`, error: 'INVALID_ACTION', meta:{executionStarted:false} };
     }
     if (!inputPath) {
-      return { ok: false, output: 'Missing required: path.', error: 'INVALID_PARAMS' };
+      return { ok: false, output: 'Missing required: path.', error: 'INVALID_PARAMS', meta:{executionStarted:false} };
     }
     if (!isAbsolute(inputPath) && !workspacePath) return {ok:false,error:'WORKSPACE_REQUIRED',output:serverText('workspaceRequired'),meta:{executionStarted:false}};
     const absPath = isAbsolute(inputPath) ? inputPath : resolve(workspacePath, inputPath);
@@ -521,7 +530,7 @@ export const imageTool = {
       toolName: `image:${action}`,
     });
     if (!gated.ok) {
-      return { ok: false, output: gated.output, error: gated.error, meta: gated.meta };
+      return { ok: false, output: gated.output, error: gated.error, meta: {...gated.meta,executionStarted:false} };
     }
     const inputBuffer = gated.buffer;
 
@@ -572,6 +581,7 @@ export const imageTool = {
           ok: false,
           output: 'No workspace available and no "output" path provided.',
           error: 'NO_OUTPUT_PATH',
+          meta:{executionStarted:false},
         };
       }
       try {

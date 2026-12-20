@@ -371,7 +371,17 @@ async function queueComposerFiles(fileList, targetDraft = attachmentTarget()) {
   }
 }
 
+// Match normalizeMessageAttachments in the host. Recheck after async reads
+// so two concurrent picks cannot silently truncate one another's selection.
+function fitsComposer(target, count) {
+  const limit = 8;
+  if (target.composerAttachments.length + count <= limit) return true;
+  notify({level:'error',text:t('每次最多添加 {limit} 个附件。本批未添加，请分批发送。',{limit})});
+  return false;
+}
+
 async function appendComposerFiles(files, targetDraft) {
+  if (!fitsComposer(targetDraft.destination(),files.length)) return;
   const nextAttachments = [];
   for (const file of files) {
     const kind = detectAttachmentKindFromFile(file);
@@ -406,8 +416,8 @@ async function appendComposerFiles(files, targetDraft) {
   }
 
   const target = targetDraft.destination();
-  if (target && nextAttachments.length) {
-    target.composerAttachments = [...target.composerAttachments, ...nextAttachments].slice(0, 8);
+  if (target && nextAttachments.length && fitsComposer(target,nextAttachments.length)) {
+    target.composerAttachments = [...target.composerAttachments, ...nextAttachments];
     if (target === chatState) chatState.composerAttachmentMenuOpen = false;
   }
 }
@@ -460,7 +470,8 @@ async function promptComposerLinkAttachment() {
     id: crypto.randomUUID(),
     sizeLabel: '',
   }));
-  chatState.composerAttachments = [...chatState.composerAttachments, ...enriched].slice(0, 8);
+  if (!fitsComposer(chatState,enriched.length)) return;
+  chatState.composerAttachments = [...chatState.composerAttachments, ...enriched];
   chatState.composerAttachmentMenuOpen = false;
   render();
 }
@@ -1377,8 +1388,8 @@ function syncThreadViewport() {
 }
 
 function retryMissingImages({ chatId, query, task }) {
-  if (chatState.sending || !chatId || !editorMatches(chatId, chatState.editorEpoch) || !task?.retryOf) return;
-  handleSendMessage({ chatId, content: query || '继续图片任务', imageTask: task });
+  if (chatState.sending || chatState.agentSelectionSaving || !chatId || !editorMatches(chatId, chatState.editorEpoch) || !task?.retryOf) return false;
+  return handleSendMessage({ chatId, content: query || '继续图片任务', imageTask: task });
 }
 
 // Code mode keeps the same editor, workspace and session during disclosure.

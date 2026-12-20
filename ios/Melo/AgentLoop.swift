@@ -560,12 +560,13 @@ final class AgentLoop: @unchecked Sendable {
         let progressDefinition = AgentLoopRequest.definition(SharedLoopPolicy.value("taskEvaluation", ["action":"definition"]) as? [String:Any])
         var initialWithheld = Self.leadWithheld(catalog)
         var routeGoal = goal.original
-        func narrowCapabilities(_ instruction: String) {
-            access.narrow([instruction])
+        func narrowCapabilities(_ instruction: String, initial: Bool = false) {
+            if initial { access.narrowInitial(instruction) }
+            else { access.amend([instruction]) }
             let all = declared.union(["calculator", "native_web_search", "image_generation"])
             initialWithheld.formUnion(all.subtracting(access.allowed(all)))
         }
-        narrowCapabilities(routeGoal)
+        narrowCapabilities(routeGoal, initial: true)
         func narrowRouting(_ amendment: String) {
             narrowCapabilities(amendment)
             if let previous = catalog {
@@ -1520,9 +1521,22 @@ struct PhoneTurnAccess {
     private static func resolve(_ input: [String:Any]) -> [String:Any]? {
         SharedLoopPolicy.value("turnAccess", input) as? [String:Any]
     }
-    mutating func narrow(_ texts: [String]) {
+    mutating func narrowInitial(_ text: String) {
+        guard let current = policy else { return }
+        policy = Self.resolve(["policy":current, "text":text])?["policy"] as? [String:Bool]
+    }
+    private(set) var imageStop: String?
+    mutating func amend(_ texts: [String], plan: ImageTaskPlan? = nil) {
         guard let current = policy, !texts.isEmpty else { return }
-        policy = Self.resolve(["policy":current, "texts":texts])?["policy"] as? [String:Bool]
+        var input: [String:Any] = ["policy":current, "amendments":texts]
+        if let plan, plan.makesImage {
+            let ids = plan.references.map { $0.id }
+            input["plan"] = ["grouping":plan.separately == true ? "separate" : "combine",
+                             "ids":ids, "count":plan.separately == true ? ids.count : 1] as [String:Any]
+        }
+        let result = Self.resolve(input)
+        policy = result?["policy"] as? [String:Bool]
+        if imageStop == nil { imageStop = result?["imageStop"] as? String }
     }
     func allowed(_ names: Set<String>) -> Set<String> {
         guard let policy, !names.isEmpty,
@@ -1541,6 +1555,8 @@ struct PhoneTurnAccess {
     private let resumeGoal: Data?
     private var admission: PhoneGoalState?
     private var access: PhoneTurnAccess
+    private let imagePlan: ImageTaskPlan?
+    var imagePlanChanged: Bool { access.imageStop == "IMAGE_PLAN_CHANGED" }
     private var decisions: [String: Bool] = [:]
     private var invalidResume = false
     // This decision changes while a model call or a permission dialog is pending.
@@ -1549,7 +1565,8 @@ struct PhoneTurnAccess {
     var requiresReview: Bool { invalidResume || access.restricted }
 
     private func restrict(_ text: String) {
-        access.narrow([text])
+        guard text != history.last(where: { $0.role == "user" })?.content else { return }
+        access.amend([text], plan:imagePlan)
         decisions.removeAll()
     }
     // Run the admission check on the main actor at each individual start.
@@ -1578,7 +1595,8 @@ struct PhoneTurnAccess {
         decisions[name] = allowed
         return allowed
     }
-    init(history: [ChatMessage] = [], resumeGoal: Data? = nil) {
+    init(history: [ChatMessage] = [], resumeGoal: Data? = nil, imagePlan: ImageTaskPlan? = nil) {
+        self.imagePlan = imagePlan
         self.history = history
         self.resumeGoal = resumeGoal
         self.access = PhoneTurnAccess(history: history)
@@ -1592,14 +1610,15 @@ struct PhoneTurnAccess {
                 invalidResume = true
                 return
             }
-            access.narrow([source] + adopted)
+            access.narrowInitial(source)
+            access.amend(adopted, plan:imagePlan)
         }
     }
 
     // Stage admission privately. A failed checkpoint must not consume
     // capacity or expose the new entry to a member or to the lead.
     func admit(_ text: String, persist: (String) throws -> Void) rethrows -> Bool {
-        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal)
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal, imagePlan: imagePlan)
         guard (used + queued).allSatisfy({ trial.add($0) }), trial.add(text),
               let clean = trial.queued.last else { return false }
         try persist(clean)
@@ -1635,7 +1654,7 @@ struct PhoneTurnAccess {
     }
     /// Try the entire checkpoint against a private admission ledger before dispatch.
     func restore(_ pending: [String], draft: String) -> String? {
-        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal)
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal, imagePlan: imagePlan)
         guard !trial.invalidResume, pending.allSatisfy({ trial.add($0) }) else {
             return Self.recoverDraft(pending, draft: draft)
         }

@@ -2,6 +2,8 @@ import { requireOpenTurn, recordedReply } from './turnState.js';
 // Image identity and delivery belong to the saved turn, not to an expiring
 // presentation URL or a shortened scene label.
 import { open } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { imageSettings, imageConnection } from '../../images/imageSettings.js';
 import { constants } from 'node:fs';
 import sharp from 'sharp';
 import { readExecutionScene } from './executionScenes.js';
@@ -65,12 +67,82 @@ export function restoreImageRetry(chat, task) {
     imageTask:{...(source.metadata?.imageTask || task),count:task.count,retryOf:task.retryOf}};
 }
 
-export async function persistResolvedImageTask(context, task) {
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const imagesOf = (inputs = []) => inputs.filter(a => a.kind === 'image');
+const closedPlan = () => Object.assign(new Error('原图片操作已完成、发生变更或结果尚未确认。请核对图片和费用后重新选择。'),
+  {code:'IMAGE_PLAN_CLOSED',statusCode:409});
+
+// Only the API engine can currently distinguish a definitive refusal.
+// Pin content, ordered identities, settings and destination together. Raw
+// credentials, provider endpoints and image bytes never enter the receipt.
+function binding(source, config) {
+  const settings = imageSettings(config);
+  if (settings.engine !== 'openai-api') return null;
+  const connection = imageConnection(config,settings);
+  return digest([source.id,source.content,source.metadata.imageTask,settings,
+    connection.baseUrl,connection.apiKey,connection.accountId,
+    imagesOf(source.attachments).map(a=>[a.id,a.url])]);
+}
+
+function retryInputs(source, task, config) {
+  const receipt = source?.metadata?.imageRetry;
+  if (!receipt?.binding || receipt.binding !== binding(source,config) || receipt.claimedBy ||
+      !Array.isArray(receipt.indices) || !receipt.indices.length || receipt.indices.length !== task.count)
+    throw closedPlan();
+  const original = source.metadata.imageTask;
+  const inputs = imagesOf(source.attachments);
+  const size = original.separately ? inputs.length : original.count;
+  if (receipt.indices.some((i,n,list)=>!Number.isInteger(i) || i<0 || i>=size || (n && i<=list[n-1])))
+    throw closedPlan();
+  return original.separately ? receipt.indices.map(i=>inputs[i]) : inputs;
+}
+
+// History can outlive the chat, provider configuration, or an earlier
+// claim. Reuse the exact server-side check, exposing only the job count.
+export function imageRetryCount(source, config) {
+  const count = source?.metadata?.imageRetry?.indices?.length;
+  if (!count || !config) return 0;
+  try {
+    retryInputs(source,{count},config);
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+export function resumeImageRetry(chat, task, config) {
+  const source = chat.messages.find(m=>m.role==='user' && m.metadata?.runId===task.retryOf);
+  const inputs = retryInputs(source,task,config);
+  const restored = restoreImageRetry(chat,task);
+  const ids = new Set(inputs.map(a=>a.id));
+  restored.attachments = inputs;
+  restored.imageTask.references = (restored.imageTask.references || []).filter(ref=>ids.has(ref.attachmentId));
+  return restored;
+}
+
+export async function persistResolvedImageTask(context, task, hydrated, config) {
+  const stamps = imagesOf(hydrated).map(image=>({id:image.id,digest:digest(image.url)}));
   await updateStateAtomically(state => {
     requireOpenTurn(state, context);
-    const message = state.chats.find(c => c.id === context.chatId)?.messages.find(m => m.role === 'user' && m.metadata?.runId === context.runId);
+    const chat = state.chats.find(c => c.id === context.chatId);
+    const message = chat?.messages.find(m => m.role === 'user' && m.metadata?.runId === context.runId);
     if (!message) throw new Error('原图像请求已不存在。');
+    if (task.retryOf) {
+      // Claim before dispatch, under the same lock as the new request. A
+      // second retry ID cannot consume an already claimed set of inputs.
+      const source = chat.messages.find(m=>m.role==='user' && m.metadata?.runId===task.retryOf);
+      const expected = retryInputs(source, task, config);
+      if (source.content!==message.content || stamps.length!==expected.length ||
+          stamps.some((entry,i)=>entry.id!==expected[i].id ||
+            source.metadata.imageRetry.stamps.find(row=>row.id===entry.id)?.digest!==entry.digest)) throw closedPlan();
+      source.metadata.imageRetry.claimedBy = context.runId;
+    }
     message.metadata.imageTask = task;
+    if (task.action === 'analyze') return;
+    const images = imagesOf(message.attachments);
+    if (images.length!==stamps.length || new Set(images.map(a=>a.id)).size!==images.length ||
+        images.some((a,i)=>!a.id || a.id!==stamps[i].id)) throw closedPlan();
+    message.metadata.imageRetry = {binding:binding(message,config),stamps};
   }, {home:context.home});
 }
 

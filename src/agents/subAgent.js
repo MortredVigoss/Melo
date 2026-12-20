@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { measureStage } from '../runtime/performanceTrace.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../shared/agent/modelCapabilities.js';
 
@@ -218,6 +219,9 @@ async function runSubAgentLoop({
   const initialTools = scopeDelegationTools(visible.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy)), targets);
   const providerConfig = delegatedConfig(config);
   const callIdScope = { callIds: new Set() };
+  // Provider IDs are local to this loop. Its turn ID also scopes task
+  // receipts, while sibling loops still share the parent's effect guard.
+  const operationScopeId = randomUUID();
   const contextBudget = resolveContextBudget(requestEnvironment(), { config: providerConfig });
 
   // Tool prompt is scoped to the allowed subset so the model doesn't hallucinate
@@ -262,7 +266,7 @@ async function runSubAgentLoop({
   let deniedTools = 0;
   let authorityDenied = false, wrongRole = false;
   const runBudget = currentRequestContext().budget;
-  const coreTurn = createCoreTurn({ workspacePath, budget: runBudget, goal: task, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
+  const coreTurn = createCoreTurn({ turnId: operationScopeId, workspacePath, budget: runBudget, goal: task, tools: initialTools, allowedTools: initialTools.map(t => t.id), limits: { rounds: Math.min(20, maxIterations), timeoutMs: Math.max(1, Math.ceil(runBudget.deadlineAt - runBudget.now())) } });
   const toolResults = [];
   const createReply = budgetedMemberReply(replyFn, runBudget);
   let terminalReason = '';
@@ -423,6 +427,7 @@ async function runSubAgentLoop({
     const execResults = await executeToolCalls(
       executableCalls.filter(c => c.tool !== null),
       {
+        operationScopeId,
         sseEmitter,
         workspacePath,
         signal,

@@ -6,7 +6,7 @@ import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
 import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
-import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
+import { interruptionCode, operationOutcome, toolEffect } from '../../shared/agent/toolEffects.js';
 
 // File receipts use absolute paths. Keep the full original identity and
 // add a workspace-relative identity only for paths inside this workspace.
@@ -130,7 +130,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     },
     results(pairs) {
       for (const { call, result } of pairs) {
-        const started = result?.meta?.executionStarted !== false && !result?.meta?.denied;
+        const started = operationOutcome(result) !== 'unstarted';
         const admitted = started && (state.draining || state.permitted).includes(call.id);
         const files = admitted ? fileResults(call.name, result?.meta, workspacePath) : {};
         const executed = admitted && (result?.ok === true || Boolean(files.removed?.length || files.restored?.length));
