@@ -1646,3 +1646,47 @@ test('round 13 followup: fileMove — dst symlink check uses SAME dstFd as renam
     assert.equal(await readFile(join(outside, 'tgt'), 'utf8'), 'external');
   });
 });
+
+for(const tool of [fileEditTool,fileWriteTool]) test(tool.id+' atomic preparation failure leaves the reviewed bytes unchanged',async t=>{
+  await withTempEnv(async ({ws})=>{
+    const gate=await freshGate();
+    const path=join(ws,' notes ');
+    await writeFile(path,'before');
+    const fs=(await import('node:fs')).default;
+    const sync=fs.fsyncSync;
+    let writes=0;
+    t.mock.method(fs,'fsyncSync',fd=>{
+      if(fs.fstatSync(fd).isFile() && fs.fstatSync(fd).size==='after'.length){
+        writes++;
+        throw Object.assign(new Error('no space'),{code:'ENOSPC'});
+      }
+      return sync(fd);
+    });
+    const args=tool===fileWriteTool?{path,content:'after'}:{path,old_string:'before',new_string:'after'};
+    const result=await tool.run(args,{workspacePath:ws,sseEmitter:autoApprove(gate),chatId:'chat-A'});
+    assert.equal(result.ok,false);
+    assert.equal(writes,1);
+    assert.equal(result.error,'ENOSPC');
+    assert.ok(result.meta.backupOperationId);
+    assert.equal(await readFile(path,'utf8'),'before');
+  });
+});
+
+test('failed restore preserves the current file and keeps the backup available for a fresh restore',async t=>{
+  await withTempEnv(async ({ws})=>{
+    const gate=await freshGate();
+    const {restoreFromBackup,listBackups}=await import('../../safety/backup.js');
+    const fs=(await import('node:fs')).default;
+    const path=join(ws,' notes ');
+    await writeFile(path,'before');
+    const result=await fileWriteTool.run({path,content:'after'},{workspacePath:ws,sseEmitter:autoApprove(gate),chatId:'backup'});
+    assert.equal(result.ok,true);
+    const id=result.meta.backupOperationId;
+    t.mock.method(fs,'fsyncSync',()=>{throw Object.assign(new Error('sync failed'),{code:'EIO'});},{times:1});
+    await assert.rejects(restoreFromBackup(id),{code:'EIO'});
+    assert.equal(await readFile(path,'utf8'),'after');
+    assert.ok((await listBackups()).some(item=>item.operationId===id));
+    await restoreFromBackup(id);
+    assert.equal(await readFile(path,'utf8'),'before');
+  });
+});

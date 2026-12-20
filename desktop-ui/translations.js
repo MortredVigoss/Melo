@@ -4,6 +4,9 @@ export { INTERFACE_TERMS as interfaceTermKeys } from './interfaceLanguages.js';
 // Authored interface copy only. User messages, names and provider output never enter this catalog.
 // Columns: Chinese source / English / Japanese / Korean / Spanish.
 const rows = [
+["只读预览，仅完整的 UTF-8 文本可编辑。","Read-only preview. Only complete UTF-8 text can be edited.","読み取り専用プレビューです。完全な UTF-8 テキストのみ編集できます。","읽기 전용 미리보기입니다. 전체 UTF-8 텍스트만 편집할 수 있습니다.","Vista de solo lectura. Solo se puede editar texto UTF-8 completo."],
+["文件已变化，请核对原件。草稿已保留。","The file changed. Review the original. Your draft is retained.","ファイルが変更されました。元のファイルを確認してください。下書きは保持されます。","파일이 변경되었습니다. 원본을 확인하세요. 초안은 유지됩니다.","El archivo ha cambiado. Revisa el original. Se conserva el borrador."],
+["结果待核对", "Outcome to verify", "結果の確認待ち", "결과 확인 필요", "Resultado por verificar"],
 ["切换侧栏","Toggle sidebar","サイドバーの表示を切り替え","사이드바 전환","Mostrar u ocultar la barra lateral"],
 ["代码改动","Code changes","コードの変更","코드 변경 사항","Cambios de código"],
 ["工作空间","Workspace","ワークスペース","작업 공간","Espacio de trabajo"],

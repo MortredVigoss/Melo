@@ -3,6 +3,48 @@ package com.melo.android.network
 import com.melo.android.data.*
 import kotlinx.serialization.json.*
 
+// Validate the entire reply as a unit before a single call can be admitted.
+// JSON fallback and the stream assembler share the same wire contract.
+internal fun JsonObject.responsesOutput(allowTools: Boolean): List<JsonObject> {
+    if (text("status") == "incomplete") {
+        ModelRequestFailure.incomplete((this["incomplete_details"] as? JsonObject)?.text("reason").orEmpty())?.let { throw it }
+    }
+    require(text("status") == "completed") { "模型请求尚未完成。" }
+    // Some compatible providers omit per-item status. Once supplied it
+    // must confirm the call. Do not filter an invalid item out of a batch.
+    val output = get("output")?.jsonArray.orEmpty().map { it.jsonObject }
+    require(output.all { item ->
+        item.text("type") != "function_call" ||
+            (allowTools && ("status" !in item || item["status"] == JsonPrimitive("completed")))
+    }) { "模型工具内容和结束状态不一致，未执行。" }
+    for (item in output.filter { it.text("type") == "function_call" }) {
+        require(listOf("name", "call_id", "arguments").all { (item[it] as? JsonPrimitive)?.isString == true })
+        require(item.text("call_id").isNotBlank())
+    }
+    return output
+}
+
+internal fun JsonObject.anthropicContent(
+    allowTools: Boolean, argumentLimit: Int = ToolStreamDecoder.MAX_ARGUMENT_CHARS,
+): JsonArray {
+    val reason = text("stop_reason")
+    ModelRequestFailure.incomplete(reason)?.let { throw it }
+    val content = get("content") as? JsonArray ?: error("模型没有返回内容。")
+    val tools = content.map { it.jsonObject }.filter { it.text("type") == "tool_use" }
+    require(if (tools.isEmpty()) reason in setOf("end_turn", "stop_sequence") else allowTools && reason == "tool_use") {
+        "模型工具内容和结束状态不一致，未执行。"
+    }
+    for (block in tools) {
+        val name = block["name"] as? JsonPrimitive
+        val input = block["input"] as? JsonObject
+        require((block["id"] as? JsonPrimitive)?.isString == true && block.text("id").isNotBlank())
+        require(name?.isString == true && name.content.isNotBlank() && input != null && input.toString().length <= argumentLimit) {
+            "模型工具名称或参数无效，未执行。"
+        }
+    }
+    return content
+}
+
 /**
  * Collect wire fragments; no call can be dispatched until a valid terminal receipt.
  * `onText` receives the answer text accumulated so far, so the host can show it while it
@@ -17,6 +59,8 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
     private var finishReason = ""
     private var terminal = false
     private var usage: JsonObject? = null
+    private val responseItems = sortedMapOf<Int, JsonObject>()
+    private val openItems = mutableSetOf<Int>()
     private var response: JsonObject? = null
     private val calls = sortedMapOf<Int, JsonObject>()
     private val blocks = sortedMapOf<Int, JsonObject>()
@@ -29,8 +73,8 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
 
     private fun JsonObject.index(): Int = get("index")?.jsonPrimitive?.intOrNull?.also { require(it in 0..127) } ?: error("Missing stream index")
     fun accept(data: String) {
-        if (data == "[DONE]") { require(protocol == "chat-completions" && finishReason.isNotBlank()); terminal = true; return }
         require(!terminal) { "Data after terminal response" }
+        if (data == "[DONE]") { require(protocol == "chat-completions" && finishReason.isNotBlank()); terminal = true; return }
         val value = MeloJson.parseToJsonElement(data).jsonObject
         require(value["error"] == null || value["error"] == JsonNull) { "Provider stream error" }
         if (protocol != "anthropic") value["usage"]?.takeIf { it is JsonObject }?.jsonObject?.let { usage = it }
@@ -41,28 +85,54 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                 "error", "response.failed" -> error("Incomplete response stream")
                 "response.output_text.delta" -> { streamed += value.text("delta"); progress("模型正在返回文字…"); onText(streamed) }
                 "response.function_call_arguments.delta" -> progress("模型正在生成工具参数，尚未执行…")
-                "response.completed" -> { response = value["response"]!!.jsonObject; terminal = true }
+                "response.output_item.added", "response.output_item.done" -> {
+                    val item = value.getValue("item").jsonObject
+                    val index = value.index()
+                    if (value.text("type").endsWith(".done")) {
+                        responseItems[index] = item
+                        openItems.remove(index)
+                    } else openItems += index
+                }
+                "response.completed" -> {
+                    val final = value.getValue("response").jsonObject
+                    response = if ("output" in final) final else {
+                        require(openItems.isEmpty())
+                        JsonObject(final + ("output" to JsonArray(responseItems.values.toList())))
+                    }
+                    terminal = true
+                }
             }
             "anthropic" -> when (value.text("type")) {
                 "error" -> error("Provider stream error")
                 "message_start" -> {
+                    require(finishReason.isEmpty())
                     val message = value["message"]!!.jsonObject
                     model = message.text("model"); usage = message["usage"]?.jsonObject
                 }
                 "content_block_start" -> {
-                    val index = value.index(); require(index !in blocks)
+                    val index = value.index(); require(finishReason.isEmpty() && index !in blocks)
                     blocks[index] = value["content_block"]!!.jsonObject
                     openBlocks += index
                 }
                 "content_block_delta" -> {
                     val index = value.index(); val block = blocks[index] ?: error("Unknown block")
+                    require(index in openBlocks)
                     val delta = value["delta"]!!.jsonObject
                     when (delta.text("type")) {
                         "text_delta" -> {
+                            require(block.text("type") == "text")
                             blocks[index] = JsonObject(block + ("text" to JsonPrimitive(block.text("text") + delta.text("text")))); progress("模型正在返回文字…")
                             onText(blocks.values.filter { it.text("type") == "text" }.joinToString("") { it.text("text") })
                         }
-                        "input_json_delta" -> { inputs[index] = inputs[index].orEmpty() + delta.text("partial_json"); require(inputs[index]!!.length <= MAX_ARGUMENT_CHARS); progress("模型正在生成工具参数，尚未执行…") }
+                        "input_json_delta" -> {
+                            val part = delta["partial_json"] as? JsonPrimitive
+                            // Only an empty opening object may be populated by deltas.
+                            // An already populated object owns the entire input.
+                            require(block.text("type") == "tool_use" && (block["input"] as? JsonObject)?.isEmpty() == true && part?.isString == true)
+                            inputs[index] = inputs[index].orEmpty() + part.content
+                            require(inputs[index]!!.length <= MAX_ARGUMENT_CHARS)
+                            progress("模型正在生成工具参数，尚未执行…")
+                        }
                         // Keep signed opaque content for subsequent provider requests. Never display it.
                         "thinking_delta" -> blocks[index] = JsonObject(block + ("thinking" to JsonPrimitive(block.text("thinking") + delta.text("thinking"))))
                         "signature_delta" -> blocks[index] = JsonObject(block + ("signature" to JsonPrimitive(block.text("signature") + delta.text("signature"))))
@@ -79,7 +149,11 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                     }
                 }
                 "message_delta" -> {
-                    finishReason = value["delta"]!!.jsonObject.text("stop_reason")
+                    val reason = (value["delta"] as? JsonObject)?.text("stop_reason").orEmpty()
+                    if (reason.isNotBlank()) {
+                        require(finishReason.isEmpty() && openBlocks.isEmpty())
+                        finishReason = reason
+                    }
                     value["usage"]?.jsonObject?.let { usage = JsonObject(usage.orEmpty() + it) }
                 }
                 "message_stop" -> { require(inputs.isEmpty() && openBlocks.isEmpty()); terminal = true }
@@ -88,6 +162,10 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                 val choice = row.jsonObject
                 if ((choice["index"]?.jsonPrimitive?.intOrNull ?: 0) != 0) return@forEach
                 val delta = choice["delta"]?.takeIf { it is JsonObject }?.jsonObject
+                val reason = choice.text("finish_reason")
+                require(finishReason.isEmpty() || (reason.isBlank() && delta.isNullOrEmpty())) {
+                    "Data after terminal choice"
+                }
                 if (delta != null) {
                     delta["reasoning_content"]?.takeIf { it is JsonPrimitive && it != JsonNull }?.jsonPrimitive?.content?.let { reasoning = reasoning.orEmpty() + it }
                     delta["content"]?.takeIf { it is JsonPrimitive && it != JsonNull }?.jsonPrimitive?.content?.let { text += it; progress("模型正在返回文字…"); onText(text) }
@@ -96,30 +174,43 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                         val fragment = item.jsonObject; val index = fragment.index(); val prior = calls[index]
                         val oldFunction = prior?.get("function")?.jsonObject
                         val fn = fragment["function"]?.jsonObject
+                        val id = fragment.text("id").ifBlank { prior?.text("id").orEmpty() }
+                        val name = fn?.text("name").orEmpty().ifBlank { oldFunction?.text("name").orEmpty() }
+                        require(prior?.text("id").isNullOrBlank() || prior?.text("id") == id)
+                        require(oldFunction?.text("name").isNullOrBlank() || oldFunction?.text("name") == name)
+                        require("type" !in fragment || fragment.text("type") == "function")
+                        if (fn != null && "arguments" in fn) require((fn["arguments"] as? JsonPrimitive)?.isString == true)
                         val args = oldFunction?.text("arguments").orEmpty() + fn?.text("arguments").orEmpty()
                         require(args.length <= MAX_ARGUMENT_CHARS)
                         calls[index] = buildJsonObject {
-                            put("id", prior?.text("id").orEmpty() + fragment.text("id")); put("type", "function")
-                            put("function", buildJsonObject { put("name", oldFunction?.text("name").orEmpty() + fn?.text("name").orEmpty()); put("arguments", args) })
+                            put("id", id); put("type", "function")
+                            put("function", buildJsonObject { put("name", name); put("arguments", args) })
                         }
                         progress("模型正在生成工具参数，尚未执行…")
                     }
                 }
-                choice.text("finish_reason").takeIf(String::isNotBlank)?.let { finishReason = it }
+                if (reason.isNotBlank()) finishReason = reason
             }
         }
     }
     fun finish(): JsonObject = when (protocol) {
-        "responses" -> { require(terminal); response ?: error("No completed response") }
+        "responses" -> {
+            require(terminal)
+            (response ?: error("No completed response")).also { it.responsesOutput(allowTools = true) }
+        }
         "anthropic" -> {
             if (terminal) ModelRequestFailure.incomplete(finishReason)?.let { throw it }
-            require(terminal && !brokenInput && finishReason in setOf("end_turn", "tool_use"))
-            buildJsonObject { put("model", model); put("stop_reason", finishReason); put("content", JsonArray(blocks.values.toList())); usage?.let { put("usage", it) } }
+            require(terminal && !brokenInput)
+            buildJsonObject {
+                put("model", model); put("stop_reason", finishReason); put("content", JsonArray(blocks.values.toList()))
+                usage?.let { put("usage", it) }
+            }.also { it.anthropicContent(allowTools = true) }
         }
         else -> {
             // Compatible servers may end at finish_reason instead of sending [DONE].
             ModelRequestFailure.incomplete(finishReason)?.let { throw it }
             require(finishReason in setOf("stop", "tool_calls"))
+            require((finishReason == "tool_calls") == calls.isNotEmpty())
             buildJsonObject {
                 put("model", model); usage?.let { put("usage", it) }
                 put("choices", buildJsonArray { add(buildJsonObject {

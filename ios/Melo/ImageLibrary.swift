@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 import CoreGraphics
@@ -58,13 +59,16 @@ final class ImageLibrary {
     func images(for message: String) -> [LocalImage] { (index.messages[message] ?? []).compactMap { index.assets[$0] } }
     /// Transfer copies for a request: stored images are sent as-is when small, otherwise
     /// re-encoded (JPEG unless transparent) at most `maxDimension` px. Stored files never change.
-    func inputs(_ refs: [ImageReference], maxDimension: Int = 4096) throws -> [ImageInput] {
+    func inputs(_ refs: [ImageReference], maxDimension: Int = 4096, originalDigest: Data? = nil) throws -> [ImageInput] {
         if refs.isEmpty { return [] }
         guard ready else { throw MeloError.message("图片目录无法读取，原文件已保留。") }
         var total = 0
         return try refs.map { ref in
             guard let image = index.assets[ref.id] else { throw MeloError.message("参考图已不存在，请重新选择。") }
             var bytes = try data(image), mimeType = image.mimeType
+            if let originalDigest, Data(SHA256.hash(data:bytes)) != originalDigest {
+                throw MeloError.message("原图已变化，请核对后重新选择。")
+            }
             if bytes.count > 6*1024*1024 || max(image.width, image.height) > maxDimension || Self.orientation(bytes) != 1 {
                 let copy = try Self.decoded(bytes, maxDimension: maxDimension)
                 let jpeg = !Self.hasAlpha(copy)
@@ -190,5 +194,113 @@ final class ImageLibrary {
             guard let image = ctx.makeImage() else { throw MeloError.message("图片处理失败。") };output=image
         } else if operation != "jpeg" && operation != "png" { throw MeloError.message("不支持的图片操作。") }
         return try store(output,title:"处理后的图片",references:[asset.id],jpeg:operation == "jpeg")
+    }
+}
+
+
+// Checkpoint one operation per original. An absent response is never evidence
+// that a request was not sent. Only an explicitly pending slot may start.
+struct PhotoRecovery: Codable {
+    private struct Slot: Codable {
+        let id: String
+        let original: Data
+        var status = "pending"
+        var outputs = [String:Data]()
+    }
+    private let plan: ImageTaskPlan
+    private let promptDigest: String
+    private var slots: [Slot]
+    var total: Int { slots.count }
+    var hasPending: Bool { slots.contains { $0.status == "pending" } }
+
+    private static func digest(_ image: LocalImage, in library: ImageLibrary) throws -> Data {
+        let file = try library.url(image)
+        guard try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey]).isRegularFile == true,
+              try file.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true else { throw SharedAgentCoreError.invalidReply }
+        return Data(SHA256.hash(data:try library.data(image)))
+    }
+
+    init(plan: ImageTaskPlan, prompt: String, library: ImageLibrary) throws {
+        guard plan.action == .edit, plan.separately == true, plan.references.count > 1,
+              plan.references.count <= ImageTaskPlan.maxReferences,
+              Set(plan.references.map(\.id)).count == plan.references.count else { throw SharedAgentCoreError.invalidReply }
+        self.plan = plan
+        promptDigest = PhoneCoreTurn.fingerprint(prompt)
+        slots = try plan.references.map { ref in
+            guard let image = library.index.assets[ref.id] else { throw SharedAgentCoreError.invalidReply }
+            return Slot(id:ref.id,original:try Self.digest(image,in:library))
+        }
+    }
+    func matches(plan: ImageTaskPlan, prompt: String) -> Bool {
+        self.plan == plan && slots.map(\.id) == plan.references.map(\.id) && promptDigest == PhoneCoreTurn.fingerprint(prompt)
+    }
+    func isPending(_ index: Int) -> Bool {
+        slots.indices.contains(index) && slots[index].status == "pending" && slots[index].outputs.isEmpty
+    }
+    func inputs(_ index: Int, library: ImageLibrary) throws -> [ImageInput] {
+        guard isPending(index),
+              let image = library.index.assets[slots[index].id],
+              try Self.digest(image,in:library) == slots[index].original else {
+            throw MeloError.message("原图或操作记录已变化，请核对后重新选择。")
+        }
+        return try library.inputs([plan.references[index]],originalDigest:slots[index].original)
+    }
+    // A dispatched slot must be discoverable through its scene on cold launch.
+    // Publish in this order so either write failing keeps the old slot pending.
+    func admit(_ index: Int, saveScene: () throws -> Void, saveCheckpoint: (PhotoRecovery) throws -> Void) throws {
+        guard isPending(index) else { throw SharedAgentCoreError.invalidReply }
+        var staged = self
+        staged.slots[index].status = "dispatched"
+        try saveScene()
+        try saveCheckpoint(staged)
+    }
+    mutating func save(_ index: Int, results: [LocalImage], library: ImageLibrary) throws {
+        guard slots.indices.contains(index), slots[index].status == "dispatched", !results.isEmpty else { throw SharedAgentCoreError.invalidReply }
+        var outputs = [String:Data]()
+        for image in results {
+            guard image.referenceIDs == [slots[index].id], outputs[image.id] == nil,
+                  library.index.assets[image.id] == image else { throw SharedAgentCoreError.invalidReply }
+            outputs[image.id] = try Self.digest(image,in:library)
+        }
+        slots[index].outputs = outputs
+        slots[index].status = "saved"
+    }
+    struct Delivery {
+        let images: [LocalImage]
+        let receipt: AgentCompletionReceipt
+        let pending: [Int]
+    }
+    func delivery(in library: ImageLibrary, bindingMatches: Bool = false, authorized: Bool = false, resume: Bool = false) throws -> Delivery {
+        guard slots.map(\.id) == plan.references.map(\.id), slots.count <= ImageTaskPlan.maxReferences,
+              Set(slots.map(\.id)).count == slots.count else { throw SharedAgentCoreError.invalidReply }
+        var verified = [String:[LocalImage]]()
+        let items: [[String:Any]] = try slots.map { slot in
+            guard ["pending","dispatched","saved"].contains(slot.status),
+                  (slot.status == "saved") == !slot.outputs.isEmpty else { throw SharedAgentCoreError.invalidReply }
+            if slot.status == "saved" {
+                let valid = slot.outputs.keys.sorted().compactMap { id -> LocalImage? in
+                    guard let asset = library.index.assets[id], asset.referenceIDs == [slot.id],
+                          let stamp = try? Self.digest(asset,in:library), stamp == slot.outputs[id] else { return nil }
+                    return asset
+                }
+                if valid.count == slot.outputs.count { verified[slot.id] = valid }
+            }
+            return ["id":slot.id,"status":slot.status,"verified":verified[slot.id] != nil]
+        }
+        guard let result = SharedLoopPolicy.value("turnLifecycle", ["action":"recover","items":items,
+            "authorized":authorized,"bindingMatches":bindingMatches,"explicitResume":resume]) as? [String:Any],
+              let done = result["completedIds"] as? [String], let pending = result["resumeIds"] as? [String],
+              let review = result["reviewIds"] as? [String] else { throw SharedAgentCoreError.unavailable }
+        let evidence = done.compactMap { verified[$0]?.first?.id }
+        let complete = !slots.isEmpty && slots.count == evidence.count
+        var summary = "已逐张修改 \(evidence.count)/\(total) 张。"
+        if !review.isEmpty { summary += "另有 \(review.count) 张结果待核对，可能已经计费，不会自动重发。" }
+        let remaining = slots.filter { $0.status == "pending" }.count
+        if remaining > 0 { summary += "还有 \(remaining) 张未发出。" }
+        let receipt = AgentCompletionReceipt(version:1,kind:"action",outcome:complete ? "completed" : "partial",
+            goalState:complete ? "verified" : "unverified",reason:complete ? "IMAGE_SAVED" : "IMAGE_PARTIAL",
+            evidenceIds:evidence,completedSteps:evidence.count,summary:summary)
+        return Delivery(images:done.flatMap { verified[$0] ?? [] },receipt:receipt,
+                        pending:slots.indices.filter { pending.contains(slots[$0].id) })
     }
 }

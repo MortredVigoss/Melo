@@ -283,8 +283,9 @@ for (const [kind,payload] of [
 }
 
 test('unstarted invalid command, invalid target and explicit command failure remain failed',async t=>{
+  await assert.rejects(localApproval(t,'file-save',{filePath:'',content:'not saved'}),/File path is required/);
   for (const [kind,payload] of [
-    ['command',{templateId:'unknown'}],['file-save',{filePath:'',content:'not saved'}],
+    ['command',{templateId:'unknown'}],
     ['command',{templateId:'git-status'}],
   ]) {
     const f=await localApproval(t,kind,payload);
@@ -298,31 +299,26 @@ test('unstarted invalid command, invalid target and explicit command failure rem
   }
 });
 
-test('a write error after target truncation is unresolved and never repeated',async t=>{
+test('a write error during staging preserves target absence and is not automatically retried',async t=>{
+  const sync=(await import('node:fs')).default;
   const f=await localApproval(t,'file-save',{filePath:'target.txt',content:'replacement'});
   const target=join(f.workspace,'target.txt');
-  await fs.writeFile(target,'before');
-  const open=fs.open;
   let writes=0;
-  const fault=t.mock.method(fs,'open',async(path,...args)=>{
-    const handle=await open(path,...args);
-    if(path===target && typeof args[0]==='number' && (args[0]&fs.constants.O_TRUNC)) {
+  const write=sync.writeSync;
+  const fault=t.mock.method(sync,'writeSync',(...args)=>{
+    if(Buffer.isBuffer(args[1]) && args[1].toString()==='replacement'){
       writes++;
-      handle.writeFile=async()=>{throw Object.assign(new Error('short write'),{code:'ENOSPC'});};
+      throw Object.assign(new Error('short write'),{code:'ENOSPC'});
     }
-    return handle;
+    return write(...args);
   });
-  syncBuiltinESMExports();
   try {
-    await assert.rejects(f.execute,{code:'APPROVAL_OUTCOME_UNKNOWN'});
-    assert.equal(await readFile(target,'utf8'),'');
+    await assert.rejects(f.execute,{code:'ENOSPC'});
+    await assert.rejects(fs.stat(target),{code:'ENOENT'});
     await assert.rejects(f.execute,{code:'APPROVAL_NOT_PENDING'});
     assert.equal(writes,1);
-    assert.equal((await f.read()).approvals[0].status,'uncertain');
-  } finally {
-    fault.mock.restore();
-    syncBuiltinESMExports();
-  }
+    assert.equal((await f.read()).approvals[0].status,'failed');
+  } finally {fault.mock.restore();}
 });
 
 test('permanent receipt storage outage preserves the post-write warning and running claim for recovery',async t=>{

@@ -1,33 +1,12 @@
 import { FileIdentityOwner } from '../../safety/dirfdOps.js';
 import {missingWorkspaceResult} from '../workspace.js';
-/**
- * Built-in tool: file_edit
- *
- * Round 13 architectural refactor (2026-05-03, post-Codex round 12 D):
- * Same dirfd-bound pattern as fileWriteTool — see that file's
- * header for the threat-model rationale. file_edit is always an
- * overwrite (no create branch), so the flow is simpler:
- *
- *   1. precheck (sensitivity)
- *   2. open parent dirfd briefly → record parent {dev, ino} for
- *      cross-check (catches "parent dir replaced" later)
- *   3. atomicOpenLeaf(parent, leaf, O_RDONLY) → read content +
- *      capture preReadInoIdent → close. Pre-approval; zero target
- *      mutation.
- *   4. compute diff, occurrence count, validate replacement
- *   5. requestEdit (UI) + commit (lexical→real verify)
- *   6. atomicOpenLeaf(parent, leaf, O_RDWR) → leafFd. Parent dirfd
- *      bound through the same call; cross-check parent {dev, ino}.
- *   7. inode anchor: leafStat ↔ preReadInoIdent
- *   8. stale check via readFromStartFd(leafFd) — content must
- *      match what we read pre-approval
- *   9. snapshot via preReadContent
- *  10. ftruncate + write via leafFd (bound to inode)
- *  11. post-write semantic check — same as write tool
- *  12. recordAfterDiff. closeFd in finally.
- */
+import { isUtf8 } from 'node:buffer';
+import { publishApprovedFile } from '../../safety/atomicPublication.js';
+import { filePublicationFailure } from '../filePublicationResult.js';
+// Hold the pre-read identity through approval, stale-content check and backup.
+// Only a complete, synced file can replace that exact version.
 
-import { readSync, writeSync, ftruncateSync, fstatSync, closeSync as closeFdSync } from 'node:fs';
+import { readSync, fstatSync, closeSync as closeFdSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 import {
@@ -42,7 +21,6 @@ import {
 } from '../../safety/backup.js';
 import {
   atomicOpenLeaf,
-  atomicLstat,
   openParentDirFd,
   splitParentLeaf,
   C as DC,
@@ -60,7 +38,7 @@ function readFromStartFd(fd) {
   let total = 0;
   while (total < st.size) {
     const bytesRead = readSync(fd, buf, total, st.size - total, total);
-    if (bytesRead === 0) break;
+    if (bytesRead === 0) throw new Error('Incomplete file read.');
     total += bytesRead;
   }
   return buf.subarray(0, total);
@@ -156,6 +134,9 @@ export const fileEditTool = {
       const { path: filePath, old_string, new_string, replace_all = false } = args;
       const { workspacePath, sseEmitter, signal, chatId } = context;
 
+      if (typeof filePath !== 'string' || !filePath.trim() || !filePath.isWellFormed() || filePath.includes('\0')) {
+        return { ok:false,error:'INVALID_PATH',output:'A valid file path is required.' };
+      }
       const missingWorkspace = missingWorkspaceResult(workspacePath);
       if (missingWorkspace) return missingWorkspace;
 
@@ -239,6 +220,9 @@ export const fileEditTool = {
         }
       }
 
+      if (!isUtf8(oldBuffer) || oldBuffer.includes(0)) {
+        return { ok:false,error:'INVALID_CONTENT',output:'Text editing requires a complete UTF-8 file.' };
+      }
       const original = oldBuffer.toString('utf8');
 
       const count = original.split(old_string).length - 1;
@@ -265,6 +249,9 @@ export const fileEditTool = {
         ? original.split(old_string).join(new_string)
         : original.replace(old_string, () => new_string);
 
+      if (!updated.isWellFormed() || updated.includes('\0')) {
+        return {ok:false,error:'INVALID_CONTENT',output:'Replacement must be UTF-8 text.'};
+      }
       const diffPreview = buildEditDiffPreview(old_string, new_string, count, replace_all);
 
       // ── 4. UI approval — until this returns, ZERO disk side-effect ────
@@ -374,8 +361,7 @@ export const fileEditTool = {
 
         // ── 8. Stale check via leafFd ───────────────────────────────────
         const currentBuffer = readFromStartFd(leafFd);
-        const currentOriginal = currentBuffer.toString('utf8');
-        if (currentOriginal !== original) {
+        if (!currentBuffer.equals(oldBuffer)) {
           return {
             ok: false,
             output:
@@ -398,49 +384,10 @@ export const fileEditTool = {
           preReadContent: oldBuffer,
         });
 
-        // ── 10. Truncate + write via leafFd ─────────────────────────────
-        const writeBuf = Buffer.from(updated, 'utf8');
-        committed.assertActive();
-        ftruncateSync(leafFd, 0);
-        writeSync(leafFd, writeBuf, 0, writeBuf.length, 0);
-
-        // ── 10b. Post-write semantic check ──────────────────────────────
-        // Round 13 follow-up #2 (Codex 🟡): atomicLstat throwing is
-        // ALSO an orphan signal — don't silently report success.
-        let orphanReason = null;
         try {
-          const postLst = await atomicLstat(parentDir, leafName);
-          const postFhStat = fstatSync(leafFd);
-          if (
-            !postLst ||
-            postLst.isSymlink ||
-            postLst.ino !== postFhStat.ino ||
-            postLst.dev !== postFhStat.dev
-          ) {
-            orphanReason = !postLst
-              ? 'leaf no longer present at parent'
-              : postLst.isSymlink
-                ? 'leaf now a symlink'
-                : 'leaf inode/device changed';
-          }
-        } catch (err) {
-          orphanReason = `parent stat failed: ${err.message}`;
-        }
-        if (orphanReason !== null) {
-          return {
-            ok: false,
-            output:
-              `Target ${realPath} was unlinked or replaced after edit completed ` +
-              `(${orphanReason}); our content is at the inode you reviewed but the ` +
-              `user-visible path now points elsewhere or is gone. ` +
-              `Backup retained at operationId=${snap.operationId}.`,
-            error: 'COMMIT_FAILED',
-            meta: {
-              lexicalPath: absPath, realPath,
-              raceKind: 'post-write-orphaned',
-              backupOperationId: snap.operationId,
-            },
-          };
+          publishApprovedFile(identity,Buffer.from(updated,'utf8'),committed.assertActive);
+        } catch (error) {
+          return filePublicationFailure(error,{workspacePath,lexicalPath:absPath,realPath,backupOperationId:snap.operationId});
         }
 
         // ── 11. recordAfterDiff ─────────────────────────────────────────

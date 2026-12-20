@@ -228,7 +228,11 @@ await recoverStateAtomically(state => { stageDeletionCatchUp(state); return stat
 await finishChatDeletions(runtimePaths.home);
 await recoverStateAtomically(state => { replayPortableMemory(state); return state; });
 reconcileLegacyFacts(await loadState());
-await recoverStateAtomically(state => { recoverTaskRuns(state); recoverApprovalRuns(state); return state; });
+await recoverStateAtomically(async state => {
+  await recoverTaskRuns(state, runtimePaths.home);
+  recoverApprovalRuns(state);
+  return state;
+}, {home:runtimePaths.home});
 const reminderScheduler = getReminderScheduler(runtimePaths.home);
 await reminderScheduler.start(createReminderDelivery({ home: runtimePaths.home })).catch(() => {
   process.stderr.write('[reminder] startup failed; reminders were not overwritten.\n');

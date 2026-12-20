@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha256": "472aa60197a6ac1d12c124acf0ac84e52694f5a91d8d420d49e7fdea5b3655ad",
+  "sha256": "48ba9845f8536b9dd33f8d35e2c9404b4d2f7d11ff97a07388df0c2731ffe0cf",
   "sources": {
     "shared/agent/index.js": "14782adb0d0b7db7c041cfeb49ec4b0500ffbfa1f3df00d1aecb6edd408ee73d",
     "shared/agent/usageBudget.js": "bc912897fb5486fe7099f71bff0c7515cd5d4fc0dd25f97cebe324f72ba0cb18",
@@ -52,7 +52,7 @@
     "shared/agent/trace.js": "60b6ac1bd749f5a46e365c0a4184edf3e61219c079fdc1f97de99ac42f39579b",
     "shared/agent/context.js": "fae3c6055f026c3dd29dbafbc6b44b2e1711066cd7fe0a38884c6f08e0eca995",
     "shared/agent/contextBudget.js": "8d41c36688855ce3db10b6b4cbfddd5d97ab54cfeed4ebdcc9159d4e7023c8fb",
-    "shared/agent/turnLifecycle.js": "6ef5e6809e9fd992c7dcad7185f4c9e952d32885e0d5c5f1c8b3c6f4563830e6",
+    "shared/agent/turnLifecycle.js": "d9e78a42cd93545b9bf3906da20cf4eee54a67b6d91af13524464045a66f3405",
     "shared/agent/turnAccess.js": "0b77d9fc7f5e0b0bf2a00ba6e93b7dd5b4ff5d7333fc93f0edd47e5824593e57",
     "shared/agent/imagePlan.js": "7d9bb0b186adb03029a7bef80006bb0132e74668098048832f00f5614157c934",
     "shared/agent/imageSelection.js": "4197a0276067a1460a41621e1d48bba9b5dc43fb9fe6585230bee07e0224b1c1"

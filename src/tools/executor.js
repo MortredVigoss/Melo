@@ -142,12 +142,12 @@ async function executeScopedTool(tool,args,options) {
     }
     let effect, result;
     const finish = receipt => {
-      try { ticket?.finish(receipt); }
+      try { ticket?.finish(effect?.result ? {ok:false,meta:{executionStarted:false}} : receipt); }
       finally { effect?.finish?.(receipt); }
     };
     try {
       effect = reserveTurnEffect(requestContext?.turnEffects, tool, args, options.workspacePath,
-        requestContext?.budget || null, invocationId, options.config?.replyLanguage);
+        requestContext?.budget || null, invocationId, options.config?.replyLanguage, requestContext);
       result = effect?.result || await runObservedTool(tool, args, {
         ...options, sseEmitter:emit, observe, track:ticket?.track,
         dispatched:()=>{ executionStarted = true; },

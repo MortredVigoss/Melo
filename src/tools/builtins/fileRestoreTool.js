@@ -1,3 +1,5 @@
+import { createRequestContext } from '../../runtime/requestContext.js';
+import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
 import { missingWorkspaceResult } from '../workspace.js';
 /**
  * Built-in tool: file_restore
@@ -27,6 +29,7 @@ import { missingWorkspaceResult } from '../workspace.js';
  */
 
 import { isAbsolute, relative, sep } from 'node:path';
+import { fileReviewPaths, fileReviewResult } from '../filePublicationResult.js';
 
 import { listTrash, restoreFromTrash } from '../../safety/trash.js';
 
@@ -46,9 +49,15 @@ function displayPath(path, workspacePath) {
   return inside && !inside.startsWith('..') && !isAbsolute(inside) ? inside.split(sep).join('/') : String(path);
 }
 
+function listedPaths(entry,workspacePath) {
+  const paths=Array.isArray(entry.files) ? entry.files.map(file=>file.originalPath) : entry.originalPaths || [];
+  return paths.map(target=>fileReviewPaths({target},workspacePath).target).filter(Boolean);
+}
+
 function describeEntry(entry, workspacePath) {
-  const paths = (Array.isArray(entry.files) ? entry.files.map(file => file.originalPath) : entry.originalPaths || []).map(path => displayPath(path, workspacePath));
+  const paths = listedPaths(entry,workspacePath);
   const shown = paths.slice(0, PATHS_PER_ENTRY).join(', ') + (paths.length > PATHS_PER_ENTRY ? `, … (${paths.length - PATHS_PER_ENTRY} more)` : '');
+  if (entry.recovery) return fileReviewResult(entry.recovery,{operationId:entry.operationId,workspacePath}).output;
   return `- operationId=${entry.operationId} · deleted ${entry.deletedAt} · ${paths.length} file(s): ${shown}${entry.reason ? ` · reason: ${entry.reason}` : ''}`;
 }
 
@@ -82,7 +91,7 @@ export const fileRestoreTool = {
       },
       operationId: {
         type: 'string',
-        description: 'For restore: the operationId shown by "list" or returned by file_delete.',
+        description: 'Required for restore. For list, optionally limit read-only review to one operation.',
       },
       overwrite: {
         type: 'boolean',
@@ -102,6 +111,7 @@ export const fileRestoreTool = {
    * @returns {Promise<import('../tool.js').ToolResult>}
    */
   async run(args = {}, context = {}) {
+    if (!currentRequestContext()) return runWithRequestContext(createRequestContext(),()=>fileRestoreTool.run(args,context));
     const { action, operationId } = args;
     const overwrite = args.overwrite === true;
     const { workspacePath, sseEmitter, signal, chatId } = context;
@@ -120,6 +130,7 @@ export const fileRestoreTool = {
     }
 
     if (action === 'list') {
+      if (typeof operationId==='string' && operationId.trim()) entries=entries.filter(entry=>entry.operationId===operationId.trim());
       if (!entries.length) {
         return { ok: true, output: 'Nothing to restore: no file deleted in this conversation or under its workspace is in the trash.', meta: { count: 0, entries: [] } };
       }
@@ -127,10 +138,10 @@ export const fileRestoreTool = {
       const more = entries.length > shown.length ? `\n… and ${entries.length - shown.length} older operation(s).` : '';
       return {
         ok: true,
-        output: `${entries.length} delete operation(s) can be restored (newest first):\n${shown.map(entry => describeEntry(entry, workspacePath)).join('\n')}${more}`,
+        output: `${entries.length} delete operation(s) in the trash (newest first):\n${shown.map(entry => describeEntry(entry, workspacePath)).join('\n')}${more}`,
         meta: {
           count: entries.length,
-          entries: shown.map(entry => ({ operationId: entry.operationId, deletedAt: entry.deletedAt, paths: (entry.files || []).map(file => file.originalPath) })),
+          entries: shown.map(entry => ({ operationId: entry.operationId, deletedAt: entry.deletedAt, ...(entry.recovery && {outcome:'uncertain',...fileReviewPaths(entry.recovery,workspacePath)}), paths: listedPaths(entry,workspacePath) })),
         },
       };
     }
@@ -153,12 +164,15 @@ export const fileRestoreTool = {
 
     let result;
     try {
-      result = await restoreFromTrash(target.operationId, { sseEmitter, chatId, signal, workspacePath, overwrite });
+      result = await restoreFromTrash(target.operationId, { sseEmitter, chatId, signal, workspacePath, overwrite, expectedVersion:target.restoreVersion });
     } catch (err) {
+      if (err.code==='FILE_OUTCOME_UNKNOWN') {
+        return fileReviewResult(err,{operationId:target.operationId,workspacePath});
+      }
       const denied = ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code);
       return {
         ok: false,
-        output: `Restore did not complete: ${err.message} Files restored before this point stay restored; the operation is still in the trash and can be tried again.`,
+        output: `Restore did not complete: ${err.message} Files restored before this point stay restored; check the original files and the trash with action "list" before any further changes.`,
         error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : err.code === 'PERMISSION_NO_SURFACE' ? err.code : 'RESTORE_FAILED',
         meta: { operationId: target.operationId, denied },
       };

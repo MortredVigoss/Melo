@@ -66,12 +66,12 @@ const app = document.querySelector('#app');
 // installed below; these callbacks only run on later events).
 const settingsFormEditors = createSettingsFormEditors({render,
   ownsDraft: form => agentsFeature.ownsFormDraft(form),
-  scope: form => form.dataset.agentId ? agentsFeature.formDraftScope(form) : form.dataset.form==='task-pricing' ? uiState.bootstrap?.settings?.config?.model || '' : '',
+  scope: form => form.dataset.editorSession || (form.dataset.agentId ? agentsFeature.formDraftScope(form) : form.dataset.form==='task-pricing' ? uiState.bootstrap?.settings?.config?.model || '' : ''),
   onCancel: form => {
     if(form.dataset.agentId) agentsFeature.discardFormDraft(form);
     if(form.dataset.form==='project-create') projectsFeature.cancelCreateForm();
     if(form.dataset.form==='project-book-create') memoryFeature.cancelCreateForm();
-    if(form.dataset.form==='file-save') resetFileEditor();
+    if(form.dataset.form==='file-save') fileDrafts.delete(form.dataset.editorSession);
     if(form.dataset.form==='task-create') { uiState.showTaskForm=false; uiState.draftTask={title:'',summary:'',owner:'builder',kind:'task'}; }
     if(form.dataset.form==='artifact-create') { uiState.showArtifactForm=false; uiState.draftArtifact={title:'',language:'markdown',kind:'note',content:''}; }
     if(form.dataset.form==='artifact-update') { uiState.editingArtifactId=null; uiState.editingArtifactDraft={title:'',language:'',kind:'',content:''}; }
@@ -112,9 +112,6 @@ const uiState = {
   searchQuery: '',
   showArtifactForm: false,
   selectedArtifactId: null,
-  fileEditMode: false,
-  fileDraftPath: null,
-  fileDraftContent: '',
   draftArtifact: {
     title: '',
     language: 'markdown',
@@ -1262,22 +1259,49 @@ function syncSelectedArtifact() {
   }
 }
 
-function resetFileEditor() {
-  uiState.fileEditMode = false;
-  uiState.fileDraftPath = null;
-  uiState.fileDraftContent = '';
+function workspaceEditorOwner(bootstrap = uiState.bootstrap) {
+  const workspace = bootstrap?.workspace;
+  return JSON.stringify([bootstrap?.activeChat?.id ?? null,workspace?.projectId ?? null,workspace?.rootPath ?? null]);
+}
+
+// The DOM can lag behind a background bootstrap. Route events and receipts
+// by editor session, and choose what to render by owner and exact path.
+const fileDrafts = new Map();
+function selectedFileDraft() {
+  const owner = workspaceEditorOwner();
+  const path = uiState.bootstrap?.workspace?.selectedFile?.path;
+  for (const draft of fileDrafts.values()) {
+    if (draft.owner === owner && draft.path === path) return draft;
+  }
+  return null;
+}
+
+function workspaceFileLabel(path) {
+  return path.split('/').some(part=>part.trim()!==part || /[\r\n\t]/.test(part)) ? JSON.stringify(path) : path;
+}
+
+function editableWorkspaceFile(file) {
+  if (!file?.fileVersion || file.isBinary || file.truncated || typeof file.content!=='string') return false;
+  // A textarea normalizes line breaks. A mixture cannot round-trip safely.
+  return new Set(file.content.match(/\r\n|\r|\n/g)).size<=1;
 }
 
 function startSelectedFileEdit() {
   const selectedFile = uiState.bootstrap?.workspace?.selectedFile;
-  if (!selectedFile) {
-    notify({level:'error',text:'Select a file before editing it.'});
+  if (!editableWorkspaceFile(selectedFile)) {
+    notify({level:'error',text:t('只读预览，仅完整的 UTF-8 文本可编辑。')});
     return;
   }
 
-  uiState.fileEditMode = true;
-  uiState.fileDraftPath = selectedFile.path;
-  uiState.fileDraftContent = selectedFile.content;
+  if (selectedFileDraft()) return;
+  const sessionId = crypto.randomUUID();
+  fileDrafts.set(sessionId,{
+    sessionId, owner:workspaceEditorOwner(), path:selectedFile.path,
+    chatId:creationContext().chatId || null, projectId:creationContext().projectId || null,
+    version:crypto.randomUUID(), content:selectedFile.content,
+    baseVersion:selectedFile.fileVersion, baseContent:selectedFile.content,
+    eol:selectedFile.content.match(/\r\n|\r|\n/)?.[0] || '\n',
+  });
   render();
 }
 
@@ -2970,7 +2994,20 @@ async function handleExecuteApproval(approvalId) {
     await loadBootstrap(uiState.searchQuery, {quiet:true}).catch(() => {});
     throw error;
   }
-  resetFileEditor();
+  const approval = result.bootstrap?.approvals?.find(item => item.id === approvalId);
+  // Advance a continuing edit only to the version this request published.
+  // A new bootstrap might already reflect someone else's subsequent write.
+  const draft = fileDrafts.get(approval?.payload?.editorSession);
+  if (!result.replayed && approval?.kind === 'file-save' && approval.status === 'approved' &&
+      draft && approval.payload.fileVersion === draft.baseVersion && approval.payload.filePath === draft.path &&
+      approval.chatId === draft.chatId && approval.projectId === draft.projectId) {
+    if (approval.payload.fileDraftVersion === draft.version && approval.payload.content === draft.content) {
+      fileDrafts.delete(draft.sessionId);
+    } else if (result.publishedVersion) {
+      draft.baseVersion = result.publishedVersion;
+      draft.baseContent = approval.payload.content;
+    }
+  }
   applyBootstrap(result.bootstrap);
 }
 
@@ -3365,7 +3402,6 @@ async function handleSelectWorkspaceFile(filePath, { lineNumber = null } = {}) {
     method: 'POST',
     body: { filePath, chatId:activeChat()?.id },
   });
-  resetFileEditor();
   applyBootstrap(payload);
   // Stash the desired line number for the post-render scroll hook.  We only
   // record it when the caller actually asked for one; otherwise leave any
@@ -3376,42 +3412,49 @@ async function handleSelectWorkspaceFile(filePath, { lineNumber = null } = {}) {
   }
 }
 
-async function handleSaveWorkspaceFile() {
-  const filePath = uiState.fileDraftPath || uiState.bootstrap?.workspace?.selectedFile?.path;
-  if (!filePath) {
-    throw new Error('Choose a file before saving.');
+async function handleSaveWorkspaceFile(form) {
+  const draft = selectedFileDraft();
+  const selected = uiState.bootstrap?.workspace?.selectedFile;
+  if (!draft || draft.sessionId !== form.dataset.editorSession || !editableWorkspaceFile(selected) ||
+      selected.fileVersion !== draft.baseVersion) {
+    throw new Error(t('文件已变化，请核对原件。草稿已保留。'));
   }
 
+  const filePath = draft.path;
   await createApprovalRequest({
     kind: 'file-save',
-    title: `Save ${filePath}`,
+    title: `Save ${workspaceFileLabel(filePath)}`,
     description: 'Write the current editor draft back into the workspace.',
     projectId: creationContext().projectId,
     chatId: creationContext().chatId,
     payload: {
       filePath,
-      content: uiState.fileDraftContent,
+      content: draft.content,
+      fileDraftVersion: draft.version,
+      fileVersion: draft.baseVersion,
+      editorSession: draft.sessionId,
       projectId: creationContext().projectId,
     },
   });
 }
 
 async function handleApplyArtifactToSelectedFile(artifactId) {
-  const selectedFilePath = uiState.bootstrap?.workspace?.selectedFilePath;
-  if (!selectedFilePath) {
-    notify({level:'error',text:'Select a target file before applying an artifact.'});
+  const selected=uiState.bootstrap?.workspace?.selectedFile;
+  if (!editableWorkspaceFile(selected)) {
+    notify({level:'error',text:t('只读预览，仅完整的 UTF-8 文本可编辑。')});
     return;
   }
 
   await createApprovalRequest({
     kind: 'artifact-apply',
-    title: `Apply artifact to ${selectedFilePath}`,
+    title: `Apply artifact to ${workspaceFileLabel(selected.path)}`,
     description: 'Write the selected artifact into the currently selected workspace file.',
     projectId: creationContext().projectId,
     chatId: creationContext().chatId,
     payload: {
       artifactId,
-      filePath: selectedFilePath,
+      filePath: selected.path,
+      fileVersion: selected.fileVersion,
       projectId: creationContext().projectId,
     },
   });
@@ -3462,12 +3505,47 @@ function modelOptionsForAuthMode(authMode) {
   );
 }
 
+function showRestoreError(error) {
+  if (error.code==='FILE_OUTCOME_UNKNOWN') {
+    uiState.taskRestoreNotice=error.message;
+    render();
+    document.querySelector('[data-restore-notice]')?.scrollIntoView({block:'center'});
+  } else notify({level:'error',text:error.message});
+}
 async function previewTaskBackup(operationId) {
-  try { uiState.taskRestore = await api('/api/tasks/restore-preview', {method:'POST',body:{operationId}}); render(); } catch(error) { notify({level:'error',text:error.message}); }
+  if (uiState.restoring) return;
+  uiState.taskRestore=null;
+  const requestId=crypto.randomUUID();
+  uiState.restoreRequest=requestId;
+  try {
+    const preview=await api('/api/tasks/restore-preview',{method:'POST',body:{operationId}});
+    if (uiState.restoreRequest!==requestId) return;
+    uiState.taskRestore=preview;
+    render();
+  } catch(error) { if (uiState.restoreRequest===requestId) showRestoreError(error); }
 }
 async function confirmTaskRestore(token) {
-  try { const result = await api('/api/tasks/restore-confirm', {method:'POST',body:{token}}); uiState.taskRestore = null; notify({level:'success',text:t('已恢复；恢复前的内容也已备份：{path}', { path: result.safetyBackupId })}); render(); } catch(error) { notify({level:'error',text:error.message}); }
+  if (uiState.restoring || uiState.taskRestore?.token!==token) return;
+  uiState.restoring=true;
+  uiState.taskRestore=null;
+  render();
+  try {
+    const result=await api('/api/tasks/restore-confirm',{method:'POST',body:{token}});
+    notify({level:'success',text:t('已恢复；恢复前的内容也已备份：{path}',{path:result.safetyBackupId})});
+  } catch(error) { showRestoreError(error); }
+  finally { uiState.restoring=false; }
 }
+
+function uncertainTaskLabel(toolName) {
+  return escapeHtml(t('{0} · 执行效果不明。请先核对目标系统或文件。',{0:toolName}));
+}
+
+function taskCriterionChecked(task,criterion) {
+  const checks=uiState.taskChecks?.[task.id];
+  if (!checks || !task.execution?.runId || checks.runId!==task.execution.runId) return criterion.checked;
+  return checks[criterion.id] ?? criterion.checked;
+}
+
 function renderTaskPanel({ compact = false } = {}) {
   const developmentPanel = renderDevelopmentPanel({ profiles: allChatAgentProfiles(), escapeHtml, api, render });
   const tasks = activeTasks();
@@ -3486,6 +3564,7 @@ function renderTaskPanel({ compact = false } = {}) {
           ${uiState.showTaskForm ? t("收起") : t("新建任务")}
         </button>
       </div>
+      ${uiState.taskRestoreNotice ? ui`<div role="alert" data-restore-notice class="alert compact-alert workspace-root">${uiState.taskRestoreNotice.split('\n').map(escapeHtml).join('<br>')}</div>` : ''}
       ${(() => {
         // Lane row: main is the default agent, so it stays as the primary
         // chip. The other three live behind a "⋯" overflow menu — pre-
@@ -3601,14 +3680,16 @@ function renderTaskPanel({ compact = false } = {}) {
                         <span class="meta-label">${escapeHtml(task.lastRunLabel)}</span>
                         <span class="meta-label">已执行 ${task.runCount} 次</span>
                       </div>
-                      ${task.status === 'blocked' ? ui`<button class="small-button" data-action="task-operations" data-task-id="${task.id}">检查中断操作</button>${(uiState.taskOperations?.[task.id] || []).filter(r=>r.uncertain).map(r=>ui`<p>${escapeHtml(r.toolId)} · 执行效果不明。请先核对目标系统或文件。<button class="small-button" data-action="task-operation-retry" data-task-id="${task.id}" data-key="${r.key}">已核对未产生效果，允许重试</button></p>`).join('')}` : ''}
+                      ${task.status === 'blocked' ? ui`<button class="small-button" data-action="task-operations" data-task-id="${task.id}">检查中断操作</button>${(uiState.taskOperations?.[task.id] || []).filter(r=>r.uncertain).map(r=>ui`<p>${uncertainTaskLabel(r.toolId)} ${r.outcome==='uncertain' ? escapeHtml([r.operationId,r.recoveryPath].filter(Boolean).join(' ')) : ui`<button class="small-button" data-action="task-operation-retry" data-task-id="${task.id}" data-key="${r.key}">已核对未产生效果，允许重试</button>`}</p>`).join('')}` : ''}
                       ${task.status !== 'running' ? renderTeamPanel({scope:'task',target:task.id,lead:taskTeamLead(task),agents:conversationAgents(uiState.bootstrap,{overview:true,newProjectId:task.projectId || null}),disabled:chatFeature.isSending(),escapeHtml}) : ''}
                       ${task.acceptance?.team ? ui`<details class="quality-details" open><summary>各成员结果与成本</summary>${task.acceptance.team.results.map(r=>ui`<p>${escapeHtml(r.role)} · ${r.ok ? '待核对' : t("失败")} · ${(r.durationMs/1000).toFixed(1)} 秒 · ${r.usage?.unknown || !r.usage?.requests ? '用量未报告' : `${r.usage.input+r.usage.output} tokens`} · ${escapeHtml(formatUsageCost(r.usage))}</p>`).join('')}</details>` : ''}
                       ${task.runHistory?.length ? ui`<details class="quality-details"><summary>历次执行对比 · ${task.runHistory.length}</summary>${task.runHistory.map(r=>ui`<p>${escapeHtml(r.startedAt || r.createdAt)} · ${escapeHtml(r.status)} · ${r.startedAt && r.finishedAt ? ((Date.parse(r.finishedAt)-Date.parse(r.startedAt))/1000).toFixed(1) : '—'} 秒 · ${escapeHtml(formatUsageCost(r.usage))} · ${r.qualityScore == null ? '尚未验收评分' : `${r.qualityScore}/5`}</p>`).join('')}</details>` : ''}
                       ${task.acceptance ? ui`<details class="quality-details" ${task.status === 'review' || task.status === 'blocked' ? 'open' : ''}><summary>验收与恢复 · ${task.acceptance.tools?.length || 0} 条工具记录</summary>
                       ${(task.acceptance.failures || []).map(f => ui`<p class="alert compact-alert">${escapeHtml(f.name)} · ${escapeHtml(f.error)}</p>`).join('')}
-                      ${(task.acceptance.criteria || []).map(c => ui`<label class="toggle-row"><input type="checkbox" data-task-check="${escapeHtml(task.id)}" data-criterion="${escapeHtml(c.id)}" ${(uiState.taskChecks?.[task.id]?.runId === task.execution?.runId ? uiState.taskChecks[task.id][c.id] : c.checked) ? 'checked' : ''} ${task.status !== 'review' ? 'disabled' : ''} />${escapeHtml(c.label)}</label>`).join('')}
-                      ${(task.acceptance.tools || []).map(t => ui`<p>${escapeHtml(t.toolName)} · ${t.ok ? t("成功") : t("失败")}${t.exitCode != null ? ` · 退出码 ${t.exitCode}` : ''} ${escapeHtml(t.path || '')}${t.backupOperationId ? ui`<button class="small-button" data-action="preview-task-backup" data-operation-id="${escapeHtml(t.backupOperationId)}">预览恢复</button>` : ''}</p>`).join('')}
+                      ${(task.acceptance.criteria || []).map(c => ui`<label class="toggle-row"><input type="checkbox" data-task-check="${escapeHtml(task.id)}" data-criterion="${escapeHtml(c.id)}" ${taskCriterionChecked(task,c) ? 'checked' : ''} ${task.status !== 'review' ? 'disabled' : ''} />${escapeHtml(c.label)}</label>`).join('')}
+                      ${(task.acceptance.tools || []).map(tool => tool.outcome==='uncertain'
+                        ? ui`<p class="workspace-root">${uncertainTaskLabel(tool.toolName)} ${escapeHtml([tool.operationId,tool.path,tool.recoveryPath].filter(Boolean).join(' '))}</p>`
+                        : ui`<p>${escapeHtml(tool.toolName)} · ${tool.ok ? t("成功") : t("失败")}${tool.exitCode != null ? ` · 退出码 ${tool.exitCode}` : ''} ${escapeHtml(tool.path || '')}${tool.backupOperationId ? ui`<button class="small-button" data-action="preview-task-backup" data-operation-id="${escapeHtml(tool.backupOperationId)}">预览恢复</button>` : ''}</p>`).join('')}
                       ${task.status === 'review' ? ui`<label>验收评分<select id="quality-score-${task.id}"><option value="">暂不评分</option><option value="5">5 · 满足要求</option><option value="4">4 · 小幅改善</option><option value="3">3 · 部分满足</option><option value="2">2 · 明显不足</option><option value="1">1 · 不可用</option></select></label>` : ''}
                       </details>` : ''}
                       <div class="inline-actions">
@@ -3717,7 +3798,7 @@ function renderWorkspaceExplorer() {
             return ui`
               <div class="tree-row is-directory" data-tree-depth="${depth}">
                 <span class="tree-icon">${icon.folder}</span>
-                <span>${escapeHtml(entry.name)}</span>
+                <span>${escapeHtml(workspaceFileLabel(entry.name))}</span>
               </div>
             `;
           }
@@ -3729,10 +3810,10 @@ function renderWorkspaceExplorer() {
               }"
               data-tree-depth="${depth}"
               data-action="select-file"
-              data-file-path="${escapeHtml(entry.path)}"
+              data-file-path="${escapeHtml(entry.path).replaceAll('\r','&#13;')}"
             >
               <span class="tree-icon">${icon.file}</span>
-              <span>${escapeHtml(entry.name)}</span>
+              <span>${escapeHtml(workspaceFileLabel(entry.name))}</span>
             </button>
           `;
         })
@@ -3768,17 +3849,17 @@ function renderSelectedFilePreview() {
     return ui`<div class="empty-state compact">选择文件以预览内容。</div>`;
   }
 
-  const isEditing =
-    uiState.fileEditMode && uiState.fileDraftPath === selectedFile.path;
+  const draft = selectedFileDraft();
+  const isEditing = !!draft;
 
   return ui`
     <div class="selected-file-card">
       <div class="thread-meta selected-file-meta">
         <span class="chip is-accent">${escapeHtml(selectedFile.language)}</span>
-        <span class="chip">${escapeHtml(selectedFile.name)}</span>
+        <span class="chip">${escapeHtml(workspaceFileLabel(selectedFile.name))}</span>
         ${
-          selectedFile.truncated
-            ? '<span class="chip">Truncated preview</span>'
+          !editableWorkspaceFile(selectedFile)
+            ? ui`<span class="meta-label">只读预览，仅完整的 UTF-8 文本可编辑。</span>`
             : ''
         }
         ${
@@ -3787,10 +3868,10 @@ function renderSelectedFilePreview() {
             : ''
         }
       </div>
-      <div class="workspace-root">${escapeHtml(selectedFile.path)}</div>
+      <div class="workspace-root">${escapeHtml(workspaceFileLabel(selectedFile.path))}</div>
       <div class="inline-actions">
         ${
-          isEditing
+          isEditing || !editableWorkspaceFile(selectedFile)
             ? ''
             : ui`
               <button class="small-button is-primary" data-action="start-edit-file">
@@ -3802,16 +3883,14 @@ function renderSelectedFilePreview() {
       ${
         isEditing
           ? ui`
-            <form id="file-save-form" data-form="file-save" data-file-path="${escapeHtml(selectedFile.path)}">
-              <textarea class="textarea code-editor" id="selected-file-editor">${escapeHtml(
-                uiState.fileDraftContent,
-              )}</textarea>
+            <form id="file-save-form" data-form="file-save" data-editor-session="${draft.sessionId}" data-file-path="${escapeHtml(selectedFile.path)}">
+              <textarea class="textarea code-editor" id="selected-file-editor">${'\n'+escapeHtml(draft.content)}</textarea>
             </form>
             ${renderPatchPreviewBlock(
               'Patch preview',
               selectedFile.path,
-              selectedFile.content,
-              uiState.fileDraftContent,
+              draft.baseContent,
+              draft.content,
             )}
           `
           : ui`<pre class="code-preview" data-copyable-surface><code>${renderCodePreviewLines(
@@ -4322,7 +4401,7 @@ function renderArtifactsPage() {
                           删除
                         </button>
                         ${
-                          uiState.bootstrap.workspace?.selectedFilePath
+                          editableWorkspaceFile(uiState.bootstrap.workspace?.selectedFile)
                             ? ui`
                               <button
                                 class="small-button is-primary"
@@ -4330,7 +4409,7 @@ function renderArtifactsPage() {
                                 data-artifact-id="${active.id}"
                               >
                                 Queue write to ${escapeHtml(
-                                  uiState.bootstrap.workspace.selectedFilePath,
+                                  workspaceFileLabel(uiState.bootstrap.workspace.selectedFile.path),
                                 )}
                               </button>
                             `
@@ -4340,7 +4419,7 @@ function renderArtifactsPage() {
                     </div>
 
                     ${
-                      uiState.bootstrap.workspace?.selectedFile
+                      editableWorkspaceFile(uiState.bootstrap.workspace?.selectedFile)
                         ? renderPatchPreviewBlock(
                             'Artifact to file preview',
                             uiState.bootstrap.workspace.selectedFile.path,
@@ -5757,7 +5836,10 @@ document.addEventListener('input', event => {
   }
 
   if (target.id === 'selected-file-editor') {
-    uiState.fileDraftContent = target.value;
+    const draft = fileDrafts.get(target.form?.dataset.editorSession);
+    if (!draft) return;
+    draft.version = crypto.randomUUID();
+    draft.content = target.value.replaceAll('\n',draft.eol);
     return;
   }
 
@@ -6029,7 +6111,7 @@ document.addEventListener('submit', async event => {
         await handleCreateTask();
         break;
       case 'file-save':
-        await handleSaveWorkspaceFile();
+        await handleSaveWorkspaceFile(form);
         break;
       case 'command-run':
         await handleRunCommand(form);

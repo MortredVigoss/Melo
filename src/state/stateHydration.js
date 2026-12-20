@@ -67,6 +67,7 @@ import {
 } from './agentProfiles.js';
 import {
   normalizeCommandRuns,
+  recoveryReceipt,
   normalizeExternalToolRuns,
   normalizePromptHistory,
 } from '../domain/activity/activityLog.js';
@@ -128,6 +129,7 @@ function normalizeToolResultsForHydration(rawList) {
       toolCallId: typeof item.toolCallId === 'string' ? item.toolCallId : '',
       toolName: typeof item.toolName === 'string' ? item.toolName : '',
       ok: item.ok !== false,
+      ...recoveryReceipt(item),
     };
     if (Array.isArray(item.evidenceTrail) && item.evidenceTrail.length > 0) {
       // Filter trail items defensively too — same shape as G-1e parser /
@@ -141,7 +143,7 @@ function normalizeToolResultsForHydration(rawList) {
     if (typeof item.backupOperationId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(item.backupOperationId)) entry.backupOperationId = item.backupOperationId;
     if (item.handoff) entry.handoff=normalizeHandoff(item.handoff);
     if (item.member) entry.member={agentId:String(item.member.agentId),name:String(item.member.name),memberId:String(item.member.memberId),durationMs:Number(item.member.durationMs)||0};
-    if (typeof item.path === 'string') entry.path = item.path;
+    if (!entry.outcome && typeof item.path === 'string') entry.path = item.path;
     if (Number.isInteger(item.exitCode)) entry.exitCode = item.exitCode;
     if (typeof item.summary === 'string' && item.summary.trim()) entry.summary = item.summary.slice(0, 200);
     if (item.status === 'empty') entry.status = 'empty';

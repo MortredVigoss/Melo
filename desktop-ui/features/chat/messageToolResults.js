@@ -17,6 +17,7 @@
  * exactly 1 row instead of 5 cluttering shells.
  */
 
+import { t } from '../../i18n.js';
 import {
   shouldShowEvidenceTrail,
   renderEvidenceTrailList,
@@ -44,6 +45,11 @@ function renderOneRow(tr, escapeHtml) {
   const trailHtml = shouldShowEvidenceTrail(tr.evidenceTrail, ok)
     ? renderEvidenceTrailList(tr.evidenceTrail, escapeHtml)
     : '';
+  if (tr.outcome==='uncertain') {
+    const label=t('{0} · 执行效果不明。请先核对目标系统或文件。',{0:tr.toolName});
+    const detail=[tr.operationId,tr.path,tr.recoveryPath].filter(Boolean).map(escapeHtml).join('<br>');
+    return `<div class="message-tool-result is-error"><strong>${escapeHtml(label)}</strong><div class="workspace-root">${detail}</div></div>`;
+  }
   if (!trailHtml) return '';
   const okClass = ok ? 'is-ok' : 'is-error';
   const okSymbol = ok ? '✓' : '✗';

@@ -164,6 +164,9 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         var stream=ChatGPTStream(acceptImageCompletion:true)
         try stream.accept(String(decoding:json(["type":"response.created","response":["tools":[["type":"image_generation","model":"gpt-image-2-codex"]]]]),as:UTF8.self))
         try stream.accept(String(decoding:json(imageEvent),as:UTF8.self))
+        assert(!stream.completed && stream.images.isEmpty)
+        let imageTerminal:[String:Any]=["type":"response.completed","response":["status":"completed","output":[imageEvent["item"]!]]]
+        try stream.accept(String(decoding:json(imageTerminal),as:UTF8.self))
         assert(stream.completed && stream.images.count==1 && stream.images[0].reportedModel=="gpt-image-2-codex")
         var regular=ChatGPTStream();try regular.accept(String(decoding:json(imageEvent),as:UTF8.self));assert(!regular.completed)
         var partial=ChatGPTStream(acceptImageCompletion:true)
@@ -233,6 +236,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         _=await(first,second)
         assert(refreshCalls==1 && refreshWrites==1 && refreshing.active?.refreshToken=="rotated")
         let imageSSE="data: " + String(decoding:try json(imageEvent),as:UTF8.self) + "\n\n"
+            + "data: " + String(decoding:try json(imageTerminal),as:UTF8.self) + "\n\n"
         var imageRequests=0
         CodexFixture.handler={ request in
             imageRequests+=1;assert(request.url!.path=="/backend-api/codex/responses")
@@ -440,6 +444,31 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         }
         _=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"把天空弄成晚霞的感觉吧")],model:"gpt-6.1-sol",instructions:"",allowWebSearch:false,allowImageTool:false)
         assert(imageRounds==2)
+        // The server can return an undeclared tool item in an ordinary text
+        // turn. Admission depends on the outbound body, never the event itself.
+        CodexFixture.handler = { request in
+            let body = try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
+            assert(!AgentLoopRequest.toolNames(body).contains("image_generation"))
+            imageRounds += 1
+            return (200,Data(imageSSE.utf8))
+        }
+        do {
+            _ = try await refreshing.reply(messages:[ChatMessage(role:"user",content:"Explain a sunset")],
+                model:"gpt-6.1-sol",instructions:"",allowWebSearch:false,allowImageTool:false)
+            fatalError("Undeclared image was accepted")
+        } catch { assert(imageRounds == 3) }
+        // A completed item followed by failure cannot produce a durable receipt.
+        CodexFixture.handler = { _ in
+            imageRounds += 1
+            let fail = try json(["type":"response.failed","response":["status":"failed"]])
+            return (200,Data(("data: " + String(decoding:try json(imageEvent),as:UTF8.self) + "\n\ndata: " +
+                String(decoding:fail,as:UTF8.self) + "\n\n").utf8))
+        }
+        do {
+            _ = try await refreshing.reply(messages:[ChatMessage(role:"user",content:"Edit this photo")],
+                model:"gpt-6.1-sol",instructions:"",imageInputs:[input],imageTask:task)
+            fatalError("Failed image response was accepted")
+        } catch { assert(imageRounds == 4) }
         // An Agent without phone search permission gets no web_search tool, even for news-style questions.
         var searchRounds=0
         CodexFixture.handler={ request in

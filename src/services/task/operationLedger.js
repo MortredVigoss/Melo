@@ -1,3 +1,4 @@
+import { recoveryReceipt } from '../../domain/activity/activityLog.js';
 import { runtimeMessage } from '../../../shared/agent/runtimeMessages.js';
 import { getMeloHome } from '../../config.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -34,7 +35,7 @@ export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, 
   const liveKey = identity(path,key);
   try {
     db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS operations (key TEXT PRIMARY KEY, result TEXT)');
-    for (const column of ['taskId', 'toolId', 'fingerprint', 'invocation', 'nonce']) {
+    for (const column of ['taskId', 'toolId', 'fingerprint', 'invocation', 'nonce', 'recovery']) {
       if (!db.prepare('PRAGMA table_info(operations)').all().some(c => c.name === column)) db.exec(`ALTER TABLE operations ADD COLUMN ${column} TEXT`);
     }
     db.exec('CREATE INDEX IF NOT EXISTS operations_fingerprint ON operations(fingerprint)');
@@ -48,12 +49,19 @@ export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, 
     }
     // Old receipts used the fingerprint as their primary key. Unknown effects
     // remain guarded across turns, even when the model assigns a new call id.
-    const previous = db.prepare('SELECT key,result FROM operations WHERE key=? OR (result IS NULL AND (fingerprint=? OR key=?)) ORDER BY result IS NULL DESC LIMIT 1').get(key, fingerprint, fingerprint);
+    const previous = db.prepare('SELECT key,result,recovery FROM operations WHERE key=? OR (result IS NULL AND (fingerprint=? OR key=?)) ORDER BY result IS NULL DESC LIMIT 1').get(key, fingerprint, fingerprint);
     if (previous) {
       if (invocation && previous.key === key && !bound)
         db.prepare('UPDATE operations SET invocation=? WHERE key=? AND invocation IS NULL').run(invocation,key);
       db.exec('COMMIT');
       db.close();
+      if (previous.recovery) {
+        const receipt = recoveryReceipt(JSON.parse(previous.recovery));
+        return {result:{ok:false,status:'error',error:'FILE_OUTCOME_UNKNOWN',code:'FILE_OUTCOME_UNKNOWN',
+          output:['FILE_OUTCOME_UNKNOWN','Read-only review required. Do not repeat the write.',
+            receipt.operationId,receipt.path,receipt.recoveryPath].filter(Boolean).join(' '),
+          meta:{...receipt,replayed:true,executionStarted:false}}};
+      }
       const result = previous.result && JSON.parse(previous.result);
       return { result: result ? { ...result, output: runtimeMessage('operationReplay',locale) + '\n' + (result.output || ''), meta: { ...result.meta, replayed: true } }
         : { ok: false, error: 'OPERATION_UNCERTAIN', output: runtimeMessage('operationUncertain',locale) } };
@@ -80,7 +88,11 @@ export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, 
       finished = true;
       try {
         const outcome = operationOutcome(result);
-        if (outcome === 'unstarted') {
+        if (result?.ok === false && result.meta?.outcome === 'uncertain' &&
+            (result.code || result.error) === 'FILE_OUTCOME_UNKNOWN') {
+          const recovery=JSON.stringify(recoveryReceipt(result.meta));
+          db.prepare('UPDATE operations SET recovery=? WHERE key=? AND nonce=?').run(recovery,key,nonce);
+        } else if (outcome === 'unstarted') {
           db.prepare('DELETE FROM operations WHERE key=? AND nonce=?').run(key,nonce);
         } else if (outcome === 'successful' || (tool.id === 'bash' && Number.isInteger(result.meta?.exitCode) && !interruptionCode(result))) {
           // A known nonzero exit is a result, not an unknown interruption. A new
@@ -101,11 +113,22 @@ export function reserveTaskOperation({ home, taskId, tool, args, workspacePath, 
 export function listTaskOperations(taskId, home = getMeloHome()) {
   const path=join(home,'desktop','task-operations.sqlite');if(!existsSync(path)) return [];
   const db=new DatabaseSync(path);
-  try { if(!db.prepare('PRAGMA table_info(operations)').all().some(c=>c.name==='taskId')) return []; return db.prepare('SELECT key,toolId,result IS NULL AS uncertain FROM operations WHERE taskId=?').all(taskId); } finally { db.close(); }
+  try {
+    const columns=db.prepare('PRAGMA table_info(operations)').all().map(c=>c.name);
+    if (!columns.includes('taskId')) return [];
+    const recovery=columns.includes('recovery')?'recovery':'NULL AS recovery';
+    return db.prepare('SELECT key,toolId,result IS NULL AS uncertain,'+recovery+' FROM operations WHERE taskId=?').all(taskId)
+      .map(({recovery,...row})=>recovery ? {...row,...recoveryReceipt(JSON.parse(recovery))} : row);
+  } finally {db.close();}
 }
 export function releaseTaskOperation(taskId,key,home=getMeloHome()) {
   const path=join(home,'desktop','task-operations.sqlite');if(!existsSync(path)) throw new Error('找不到操作记录。');
   if (active.has(identity(path,key))) throw Object.assign(new Error('操作仍在执行，暂不能释放记录。'),{code:'OPERATION_RUNNING',statusCode:409});
   const db=new DatabaseSync(path);
-  try { const changed=db.prepare('DELETE FROM operations WHERE key=? AND taskId=? AND result IS NULL').run(key,taskId);if(!changed.changes) throw new Error('操作已确认或不存在。');return {ok:true}; } finally {db.close();}
+  try {
+    const guard=db.prepare('PRAGMA table_info(operations)').all().some(c=>c.name==='recovery')?' AND recovery IS NULL':'';
+    const changed=db.prepare('DELETE FROM operations WHERE key=? AND taskId=? AND result IS NULL'+guard).run(key,taskId);
+    if(!changed.changes) throw new Error('操作已确认或不存在。');
+    return {ok:true};
+  } finally {db.close();}
 }

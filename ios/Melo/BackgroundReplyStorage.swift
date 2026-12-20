@@ -26,5 +26,12 @@ struct ReplyCheckpoint: Codable {
     var automatic = false
     var attempts = 0
     var supplements: [String] = []
-    var canContinue: Bool { supportsContinuation && cursor.inFlightEffect == nil }
+    var restrictions: [String:Bool]?
+    var photos: PhotoRecovery?
+    var canContinue: Bool {
+        guard supportsContinuation, cursor.inFlightEffect == nil else { return false }
+        guard let photos else { return true }
+        guard let restrictions else { return false }
+        return photos.hasPending && !["imageAnalysisOnly","toolsForbidden","fetchForbidden","contextOnly"].contains { restrictions[$0] == true }
+    }
 }

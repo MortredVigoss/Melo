@@ -12,7 +12,13 @@ import { decodeBootstrap } from '../../desktop-ui/bootstrapPatch.js';
 test('HTTP and SSE share validation, turn identity and durable retry semantics', { timeout: 45000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'melo-chat-contract-'));
   await atomicWriteJson(join(home, 'desktop/state.json'), {
-    chats: [{ id: 'contract', title: 'Contract', messages: [] }],
+    chats: [{ id: 'contract', title: 'Contract', messages: [] },
+      {id:'saved-chat',title:'Previous',messages:[{id:'verified-answer',role:'assistant',content:'Saved reply',
+        metadata:{turnRequestId:'previous',runId:'persisted',chatId:'saved-chat',completion:{outcome:'completed'}}}]}],
+    chatRuns:[{chatId:'saved-chat',runId:'persisted',requestId:'previous',status:'completed',assistantMessageId:'verified-answer',
+      createdAt:'2026-01-01T00:00:00.000Z'}],
+    tasks:[{id:'saved-task',title:'Saved',status:'running',execution:{runId:'persisted',chatId:'saved-chat',requestId:'previous',
+      status:'running',pendingApprovals:{old:'file_write'}}}],
     approvals: [{ id: 'crashed-approval', status: 'running', kind: 'command', payload: { command: 'must not run' } }],
   });
   let child;
@@ -52,6 +58,11 @@ test('HTTP and SSE share validation, turn identity and durable retry semantics',
   assert.doesNotMatch(sharedPreferences,/export \* from/,'browser aliases must serve browser-safe leaf modules, not filesystem re-export shims');
   const boot = await (await fetch(base + '/api/bootstrap')).json();
   assert.equal(boot.approvals.find(a => a.id === 'crashed-approval').status, 'uncertain');
+  const task=boot.tasks.find(row=>row.id==='saved-task');
+  assert.equal(task.status,'review');
+  assert.equal(task.execution.assistantMessageId,'verified-answer');
+  assert.deepEqual(task.execution.pendingApprovals,{});
+  assert.equal(task.runHistory.length,1);
   const patchResponse = await fetch(base + '/api/settings/local', {method:'POST',headers:{'content-type':'application/json','x-melo-bootstrap-base':boot._snapshot.token},body:JSON.stringify({name:'Contract profile'})});
   assert.equal(patchResponse.status,200);
   const patch = await patchResponse.json();
@@ -113,6 +124,9 @@ test('HTTP and SSE share validation, turn identity and durable retry semantics',
   assert.equal((await conflict.json()).code, 'REQUEST_ID_CONFLICT');
   await stop();
   base = await start();
+  const reopened=(await (await fetch(base+'/api/bootstrap')).json()).tasks.find(row=>row.id==='saved-task');
+  assert.deepEqual(reopened.runHistory,task.runHistory);
+  assert.equal(reopened.status,'review');
   const afterRestart = await (await post('/api/chat/send', body)).json();
   assert.equal(afterRestart.replayed, true);
   assert.equal(afterRestart.assistantMessage.id, done.assistantMessage.id);

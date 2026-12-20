@@ -30,6 +30,36 @@ import UniformTypeIdentifiers
         let library=ImageLibrary(directory:root)
         let original=try library.store(data,title:"fixture")
         let originalStoredBytes = try library.data(original)
+        do {
+            let items = try (0..<4).map { try library.store(data,title:"input-\($0)") }
+            let plan = ImageTaskPlan(action:.edit,references:items.map { ImageReference(id:$0.id) },separately:true)
+            var batch = try PhotoRecovery(plan:plan, prompt:"edit", library:library)
+            for i in 0...1 {
+                _ = try batch.inputs(i,library:library)
+                try batch.admit(i,saveScene:{}) { batch = $0 }
+                let result = try library.store(data,title:"result",references:[items[i].id])
+                try batch.save(i,results:[result],library:library)
+            }
+            try batch.admit(2,saveScene:{}) { batch = $0 }
+            let reopened = ImageLibrary(directory:root)
+            let saved = try JSONDecoder().decode(PhotoRecovery.self,from:JSONEncoder().encode(batch))
+            let before = try saved.delivery(in:reopened)
+            assert(before.images.count == 2 && before.receipt.completedSteps == 2 && before.pending.isEmpty)
+            let bad = try library.url(before.images[0])
+            try Data("replaced".utf8).write(to:bad)
+            let firstScreen = try saved.delivery(in:reopened)
+            let finish = try saved.delivery(in:reopened, authorized:false, resume:true)
+            let changed = try saved.delivery(in:reopened, bindingMatches:false, authorized:true, resume:true)
+            assert(changed.pending.isEmpty)
+            let resume = try saved.delivery(in:reopened, bindingMatches:true, authorized:true, resume:true)
+            assert(firstScreen.receipt.completedSteps == 1 && finish.receipt == firstScreen.receipt)
+            assert(resume.pending == [3] && resume.receipt == finish.receipt && finish.pending.isEmpty)
+            assert(saved.matches(plan:plan,prompt:"edit") && !saved.matches(plan:plan,prompt:"changed"))
+            let again = saved
+            for i in 0...2 { do { _ = try again.inputs(i,library:reopened); assertionFailure("Duplicate dispatch") } catch {} }
+            try Data("changed source".utf8).write(to:library.url(items[3]))
+            do { _ = try again.inputs(3,library:reopened); assertionFailure("Changed source") } catch {}
+        }
         // Native capture originals survive storage, preview, orientation fixes
         // and request downsampling byte-for-byte, including after cold reload.
         let captured = try ImageLibrary.encoded(context.makeImage()!, jpeg:true)
@@ -162,7 +192,7 @@ import UniformTypeIdentifiers
         let encoded=data.base64EncodedString()
         let item:[String:Any]=["id":"image-1","type":"image_generation_call","status":"completed","result":encoded,"model":"reported-image-model","revised_prompt":"fixture"]
         func wire(_ object:[String:Any]) throws -> Data { Data(("data: "+String(data:try JSONSerialization.data(withJSONObject:object),encoding:.utf8)!+"\r\n\r\n").utf8) }
-        var stream=ChatGPTSSE(maxBytes:64*1024*1024)
+        var stream=ChatGPTSSE(maxBytes:64*1024*1024,acceptImageCompletion:true)
         for byte in try wire(["type":"response.output_item.done","item":item]) {try stream.accept(byte)}
         do{_=try stream.finish();fatalError("Tool completion must not substitute response completion")}catch{}
         try check(stream.stream.images.isEmpty)
@@ -173,7 +203,33 @@ import UniformTypeIdentifiers
         for status in ["failed","incomplete"] {
             var broken=ChatGPTSSE();do{for byte in try wire(["type":"response.\(status)","response":["status":status]]){try broken.accept(byte)};fatalError("Incomplete accepted")}catch{}
         }
-        var invalid=ChatGPTStream()
+        var invalid=ChatGPTStream(acceptImageCompletion:true)
+        do {
+            func receive(_ event: [String:Any], _ parser: inout ChatGPTStream) throws {
+                try parser.accept(String(decoding:JSONSerialization.data(withJSONObject:event),as:UTF8.self))
+            }
+            let provisional: [String:Any] = ["type":"response.output_item.done","item":item,"output_index":0]
+            var replacement = item; replacement["id"] = "another-image"
+            var failed = item; failed["status"] = "failed"
+            var changed = item; changed["result"] = captured.base64EncodedString()
+            let tails: [[String:Any]] = [
+                ["status":"completed","output":[item]], ["status":"completed","output":[]],
+                ["status":"completed"], ["status":"completed","output":[replacement]],
+                ["status":"completed","output":[failed]], ["status":"completed","output":[changed]]
+            ]
+            for (index,tail) in tails.enumerated() {
+                var parser = ChatGPTStream(acceptImageCompletion:index != 0)
+                try receive(provisional,&parser)
+                assert(!parser.completed && parser.images.isEmpty)
+                do {
+                    try receive(["type":"response.completed","response":tail],&parser)
+                    _ = try parser.result()
+                    fatalError("Unconfirmed image reached delivery")
+                } catch {
+                    assert(parser.images.isEmpty && !parser.observation.pipeline.contains { $0.id=="image:generate" && $0.status=="completed" })
+                }
+            }
+        }
         do{try invalid.accept(String(data:try JSONSerialization.data(withJSONObject:["type":"response.completed","response":["status":"completed","output":[["type":"image_generation_call","status":"completed","result":"bad"]]]]),encoding:.utf8)!);fatalError("Bad image accepted")}catch{}
         var limited=ChatGPTSSE(maxBytes:10)
         do{for byte in Data(repeating:65,count:11){try limited.accept(byte)};fatalError("Unbounded SSE accepted")}catch{}
@@ -209,6 +265,48 @@ import UniformTypeIdentifiers
         var failedStream=ChatGPTStream()
         do { try failedStream.accept(#"{"type":"response.failed","response":{"error":{"code":"unsupported_tool","param":"tools[0].type"}}}"#); fatalError("failed stream accepted") }
         catch { try check(error.localizedDescription.contains("unsupported_tool")) }
+        do {
+            let refs = try (0..<2).map { try library.store(data,title:"pending-\($0)") }
+            let task = ImageTaskPlan(action:.edit,references:refs.map { ImageReference(id:$0.id) },separately:true)
+            var batch = try PhotoRecovery(plan:task,prompt:"first",library:library)
+            let zero = #"{"limits":[{"period":"day","metric":"requests","max":0}]}"#
+            let endpoint = "https://fixture.invalid/v1"
+            try NativeUsageBudget.register(id:"not-sent",endpoint:endpoint,key:"no-allowance",json:zero)
+            try NativeUsageBudget.register(id:"batch-test",endpoint:endpoint,key:"fixture-key",json:nil)
+            let before = ImageHTTPFixture.calls
+            let selected = try batch.inputs(0,library:library)
+            ImageHTTPFixture.expectedPath="/v1/images/edits"
+            for failure in ["budget","scene","checkpoint","response"] {
+                var steps = [String]()
+                let record: @MainActor () throws -> Void = {
+                    try batch.admit(0,saveScene:{
+                        steps.append("scene")
+                        if failure == "scene" { throw CocoaError(.fileWriteOutOfSpace) }
+                    }) { admitted in
+                        steps.append("checkpoint")
+                        if failure == "checkpoint" { throw CocoaError(.fileWriteOutOfSpace) }
+                        batch = admitted
+                    }
+                }
+                do {
+                    _ = try await ImageNetwork.reply(prompt:"first",task:task.single(task.references[0]),inputs:selected,endpoint:endpoint,
+                        token:failure == "budget" ? "no-allowance" : "fixture-key",session:session,beforeDispatch:record)
+                    fatalError("expected preflight or HTTP failure")
+                } catch is UsageBudgetFailure { try check(failure == "budget") }
+                catch is CocoaError { try check(failure == "scene" || failure == "checkpoint") }
+                catch { try check(failure == "response") }
+                let saved = try JSONDecoder().decode(PhotoRecovery.self,from:JSONEncoder().encode(batch))
+                let resumed = try saved.delivery(in:library,bindingMatches:true,authorized:true,resume:true)
+                let sent = failure == "response"
+                try check(steps == (failure == "budget" ? [] : failure == "scene" ? ["scene"] : ["scene","checkpoint"]))
+                try check(ImageHTTPFixture.calls-before == (sent ? 1 : 0))
+                try check(resumed.pending == (sent ? [1] : [0,1]))
+                let usage = try NativeUsageBudget.summary(id:"batch-test",json:nil)
+                let receipts = usage["recent"] as? [[String:Any]]
+                try check(receipts?.count == (sent ? 1 : 0), "A preflight failure must not consume a request")
+                print("Photo recovery",failure,"requests",ImageHTTPFixture.calls-before,"eligible",resumed.pending)
+            }
+        }
         // A damaged image index must not disable ordinary text chat.
         try Data("broken".utf8).write(to:root.appendingPathComponent("index.json"))
         let broken=ImageLibrary(directory:root);try check(!broken.ready && (try broken.inputs([])).isEmpty)

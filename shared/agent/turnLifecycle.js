@@ -54,8 +54,34 @@ function retry({ interrupted, exact, checkpoint, paid, sameContent, explicitRest
   return 'confirm';
 }
 
+// Recovery is a projection of a durable checkpoint, never a grant. Only
+// evidence verified by the host belongs in the delivered set. An operation
+// that might already have left the device is not eligible for dispatch.
+function recover({items, bindingMatches, authorized, explicitResume}) {
+  const invalid = {decision:'hold',completedIds:[],resumeIds:[],reviewIds:[]};
+  if (!Array.isArray(items) || !items.length || items.length > 128) return invalid;
+  const seen = new Set(), completedIds = [], resumeIds = [], reviewIds = [];
+  const resume = bindingMatches === true && authorized === true && explicitResume === true;
+  for (const item of items) {
+    const id = item?.id;
+    if (typeof id !== 'string' || id.length > 128 || !id || id.trim() !== id || seen.has(id) ||
+        !['pending','dispatched','saved','unknown','failed','cancelled'].includes(item.status) ||
+        (item.verified !== undefined && typeof item.verified !== 'boolean') ||
+        (item.verified && item.status !== 'saved')) return invalid;
+    seen.add(id);
+    if (item.status === 'saved' && item.verified === true) completedIds.push(id);
+    else if (item.status === 'pending') {
+      if (resume) resumeIds.push(id);
+    } else reviewIds.push(id);
+  }
+  const decision = completedIds.length === items.length ? 'complete'
+    : resumeIds.length ? 'resume' : reviewIds.length ? 'review' : 'hold';
+  return {decision,completedIds,resumeIds,reviewIds};
+}
+
 export function turnLifecycle(input = {}) {
   switch (input.action) {
+    case 'recover': return recover(input);
     case 'admit': return {decision: admission(input)};
     case 'transition': {
       const { status, event } = input;

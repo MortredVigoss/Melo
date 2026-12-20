@@ -115,6 +115,39 @@ class SharedContractTest {
         val value = workspace.records.single().versions.single().value
         assertEquals("interrupted", value.getValue("scene").jsonObject.text("status"))
     }
+    @Test fun restartCannotPublishAProvisionalCompletionOrKeepWaitingStepsAlive() {
+        val scene = MeloJson.parseToJsonElement("""{"status":"completed","completion":{"outcome":"completed"},"operations":[{"name":"phone_action","status":"waiting"},{"name":"phone_action","status":"completed"}],"pipeline":[{"status":"queued"}]}""").jsonObject
+        val saved = RunRecord(id="run",chatId="chat",prompt="check",sharedScene=scene).interrupted()
+        val restored = saved.scene()
+        assertFalse(restored.containsKey("completion"))
+        assertEquals("interrupted",restored.text("status"))
+        assertEquals(listOf("interrupted","completed"),restored.getValue("operations").jsonArray.map { it.jsonObject.text("status") })
+        assertEquals("interrupted",restored.getValue("pipeline").jsonArray[0].jsonObject.text("status"))
+    }
+    @Test fun retryRequiresTheSameQuestionAndAuthorityAndNoPriorDeviceEffect() {
+        val connection = Connection(id="local",name="local",model="local")
+        val question = Message(role="user",content="fixture")
+        val chat = Conversation(messages=listOf(question),connectionId=connection.id,phoneUseEnabled=false)
+        val initial = AppData(chats=listOf(chat),settings=Settings(connections=listOf(connection)))
+        val run = RunRecord(chatId=chat.id,prompt=question.content,retryBinding=initial.retryIdentity(chat,question,connection,"generation-a"))
+        fun allowed(record:RunRecord, current:Conversation=chat, revision:String="generation-a"):Boolean {
+            val snapshot = record.interrupted()
+            return initial.copy(chats=listOf(current),runs=listOf(snapshot)).canRetryQuestion(current,snapshot,revision)
+        }
+        assertTrue(allowed(run))
+        assertFalse(allowed(run,revision="generation-b"))
+        assertFalse(allowed(run,revision=""))
+        assertFalse(allowed(run,chat.copy(messages=listOf(question.copy(id="another")))))
+        assertFalse(allowed(run,chat.copy(phoneUseEnabled=true)))
+        assertFalse(allowed(run.copy(retryBinding=null)))
+        for (status in listOf("running","completed","interrupted")) {
+            val scene = MeloJson.parseToJsonElement("""{"operations":[{"name":"phone_action","status":"$status"}]}""").jsonObject
+            assertFalse(allowed(run.copy(sharedScene=scene)))
+        }
+        assertFalse(allowed(run.copy(sharedScene=buildJsonObject { put("status","completed") })))
+        val closed=run.copy(status="completed")
+        assertEquals(closed,closed.interrupted())
+    }
     @Test fun nodeNormalizationNeverCreatesSameClockConflicts() {
         val golden = MeloJson.parseToJsonElement(resource("portable-records.json")).jsonArray
         golden.forEach { item ->

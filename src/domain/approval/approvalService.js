@@ -57,9 +57,11 @@ export function normalizeApprovals(approvals) {
     .filter(approval => ['pending', 'running', 'uncertain'].includes(approval.status) || completedCount++ < MAX_APPROVALS);
 }
 
-export function summarizeApproval({ connectorBinding, ...approval }) {
+export function summarizeApproval({ connectorBinding, payload, ...approval }) {
+  const {fileBinding,...visible} = payload || {};
   return {
     ...approval,
+    payload: visible,
     createdLabel: formatUpdatedAt(approval.createdAt),
     updatedLabel: formatUpdatedAt(approval.updatedAt),
   };

@@ -136,6 +136,17 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             try old.restore(JSONSerialization.data(withJSONObject: legacy))
             assert(old.used.inputTokens == 100 && old.used.outputTokens == 30 && old.used.providerCalls == 2)
         }
+        do {
+            let history = [ChatMessage(role:"user",content:"Edit these images")]
+            let original = PhoneSupplements(history:history)
+            let policy = original.restrictions(adding:"不要再使用工具")
+            let restored = PhoneSupplements(history:history, restrictions:policy)
+            assert(!restored.allows("image_generation") && !restored.allows("web_search"))
+            assert(restored.restore([],draft:"") == nil)
+            let second = PhoneSupplements(history:history, restrictions:restored.restrictions())
+            assert(!second.allows("image_generation") && !second.allows("web_search"))
+            assert(PhoneSupplements(history:history).allows("image_generation"))
+        }
         // Interrupt between a real tool result and the next model request.
         // A new loop uses a decoded disk cursor and the same successful effect
         // is never dispatched a second time, even under a different call ID.

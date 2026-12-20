@@ -4,6 +4,27 @@ import { currentRequestContext } from '../runtime/requestScope.js';
 
 // Authored replies/errors only. Never pass user names or model prose as keys.
 export const SERVER_TEXT = {
+  "restoreChanged": {
+    "zh": "恢复记录、文件或备份内容已修改，未写入。请重新核对。",
+    "en": "The recovery record, file or backup changed. Nothing was written. Check the files again.",
+    "ja": "復元記録、ファイルまたはバックアップが変更されました。書き込んでいません。再確認してください。",
+    "ko": "복원 기록, 파일 또는 백업이 변경되었습니다. 기록하지 않았습니다. 다시 확인하세요.",
+    "es": "El registro de recuperación, el archivo o la copia han cambiado. No se escribió nada. Vuelve a comprobarlos."
+  },
+  "restoreUnknown": {
+    "zh": "文件发布结果待核对，勿重复写入。请只读检查以下文件。",
+    "en": "The write outcome is unknown. Do not write again. Inspect the following files in read-only mode.",
+    "ja": "書き込み結果が不明です。再度書き込まず、次のファイルを読み取り専用で確認してください。",
+    "ko": "파일 기록 결과를 알 수 없습니다. 다시 쓰지 말고 다음 파일을 읽기 전용으로 확인하세요.",
+    "es": "Se desconoce el resultado de la escritura. No vuelvas a escribir. Revisa estos archivos en modo de solo lectura."
+  },
+  "restoreRecordMissing": {
+    "zh": "恢复记录不完整。",
+    "en": "The recovery record is incomplete.",
+    "ja": "復元記録が不完全です。",
+    "ko": "복원 기록이 불완전합니다.",
+    "es": "El registro de recuperación está incompleto."
+  },
   "connectorReceiptUnstored": {
     "zh": "连接器已返回成功，本地回执保存失败。请核对外部服务记录，勿重复执行。",
     "en": "The connector reported success, but the receipt could not be saved. Check the service records. Do not repeat the action.",
@@ -131,9 +152,9 @@ export const SERVER_TEXT = {
     "es": "No se guardó la autorización. La conexión puede haber cambiado o el servicio no estar disponible. Vuelve a Melo e inténtalo otra vez."
   }
 };
-export function serverText(id, params = {}, locale) {
+export function serverText(id, params = {}, locale, fallback = 'en') {
   const context = currentRequestContext();
-  const language = normalizeLocale(locale || context?.replyLocale || context?.config?.replyLanguage || context?.interfaceLanguage);
+  const language = normalizeLocale(locale || context?.replyLocale || context?.config?.replyLanguage || context?.interfaceLanguage, fallback);
   if (RUNTIME_MESSAGES[id]) return runtimeMessage(id, language, params);
   const row = SERVER_TEXT[id];
   return (row?.[language] || row?.en || id).replace(/\{(\w+)\}/g, (match, key) => Object.hasOwn(params, key) ? String(params[key]) : match);

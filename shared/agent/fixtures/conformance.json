@@ -5949,5 +5949,240 @@
     "expected": {
       "code": "INVALID_TOOL_ARGUMENTS"
     }
+  },
+  {
+    "name": "recovery: never dispatch on cold start",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "next",
+          "status": "pending"
+        }
+      ],
+      "authorized": true,
+      "bindingMatches": true,
+      "explicitResume": false
+    },
+    "expected": {
+      "decision": "hold",
+      "completedIds": [],
+      "resumeIds": [],
+      "reviewIds": []
+    }
+  },
+  {
+    "name": "recovery: resume only unissued after confirmation",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "done",
+          "status": "saved",
+          "verified": true
+        },
+        {
+          "id": "inflight",
+          "status": "dispatched"
+        },
+        {
+          "id": "next",
+          "status": "pending"
+        }
+      ],
+      "authorized": true,
+      "bindingMatches": true,
+      "explicitResume": true
+    },
+    "expected": {
+      "decision": "resume",
+      "completedIds": [
+        "done"
+      ],
+      "resumeIds": [
+        "next"
+      ],
+      "reviewIds": [
+        "inflight"
+      ]
+    }
+  },
+  {
+    "name": "recovery: changed workspace cannot inherit a grant",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "done",
+          "status": "saved",
+          "verified": true
+        },
+        {
+          "id": "next",
+          "status": "pending"
+        }
+      ],
+      "authorized": true,
+      "bindingMatches": false,
+      "explicitResume": true
+    },
+    "expected": {
+      "decision": "hold",
+      "completedIds": [
+        "done"
+      ],
+      "resumeIds": [],
+      "reviewIds": []
+    }
+  },
+  {
+    "name": "recovery: revoked permission plus unverifiable output",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "lost",
+          "status": "saved",
+          "verified": false
+        },
+        {
+          "id": "next",
+          "status": "pending"
+        }
+      ],
+      "authorized": false,
+      "bindingMatches": true,
+      "explicitResume": true
+    },
+    "expected": {
+      "decision": "review",
+      "completedIds": [],
+      "resumeIds": [],
+      "reviewIds": [
+        "lost"
+      ]
+    }
+  },
+  {
+    "name": "recovery: late failure is not automatically retried",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "late",
+          "status": "failed"
+        },
+        {
+          "id": "inflight",
+          "status": "dispatched"
+        }
+      ],
+      "authorized": true,
+      "bindingMatches": true,
+      "explicitResume": true
+    },
+    "expected": {
+      "decision": "review",
+      "completedIds": [],
+      "resumeIds": [],
+      "reviewIds": [
+        "late",
+        "inflight"
+      ]
+    }
+  },
+  {
+    "name": "recovery: all outputs verified",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "done",
+          "status": "saved",
+          "verified": true
+        }
+      ],
+      "authorized": true,
+      "bindingMatches": true,
+      "explicitResume": true
+    },
+    "expected": {
+      "decision": "complete",
+      "completedIds": [
+        "done"
+      ],
+      "resumeIds": [],
+      "reviewIds": []
+    }
+  },
+  {
+    "name": "recovery: duplicate identity invalidates the checkpoint",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "next",
+          "status": "pending"
+        },
+        {
+          "id": "next",
+          "status": "pending"
+        }
+      ],
+      "authorized": true,
+      "bindingMatches": true,
+      "explicitResume": true
+    },
+    "expected": {
+      "decision": "hold",
+      "completedIds": [],
+      "resumeIds": [],
+      "reviewIds": []
+    }
+  },
+  {
+    "name": "recovery: malformed authority does not grant",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "turnLifecycle",
+      "action": "recover",
+      "items": [
+        {
+          "id": "next",
+          "status": "pending"
+        }
+      ],
+      "authorized": "true",
+      "bindingMatches": true,
+      "explicitResume": true
+    },
+    "expected": {
+      "decision": "hold",
+      "completedIds": [],
+      "resumeIds": [],
+      "reviewIds": []
+    }
   }
 ]

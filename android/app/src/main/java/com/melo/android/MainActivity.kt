@@ -276,7 +276,13 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
             // the old filter skipped: no retry was offered, or an older cancelled run's text was shown instead.
             val failed = data.runs.lastOrNull { it.chatId == chat.id }?.takeIf { it.status != "running" }
             if (!busy && failed != null && chat.messages.lastOrNull()?.role == "user") item {
-                Column { Text(failed.error ?: "上次请求未完成。", color = MaterialTheme.colorScheme.error); if (failed.partial.isNotBlank()) Text(failed.partial, color = MeloMuted); TextButton(onClick = { vm.engine.send(chat.id, "", retry = true) }) { Text("重试这次提问") } }
+                Column {
+                    Text(failed.error ?: "上次请求未完成。", color = MaterialTheme.colorScheme.error)
+                    if (failed.partial.isNotBlank()) Text(failed.partial, color = MeloMuted)
+                    if (vm.repository.canRetryQuestion(data, chat, failed)) {
+                        TextButton(onClick = { vm.engine.send(chat.id, "", retry = true) }) { Text("重试这次提问") }
+                    } else Text("请先核对执行记录和当前权限，再发起新的提问。", color = MeloMuted)
+                }
             }
         }
         if (images.isNotEmpty()) Row(Modifier.padding(horizontal = 12.dp)) { Text("已选 ${images.size} 张图片", color = MeloGold); TextButton(onClick = { images = emptyList() }) { Text("移除") } }

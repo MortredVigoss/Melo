@@ -7,7 +7,10 @@ import { createRequire } from 'node:module';
 import { parseArgs } from 'node:util';
 import { measure } from './contracts/harness.js';
 import { checkCore } from './contracts/properties.js';
+import { checkRecovery, checkTaskRecovery } from './contracts/recovery.js';
 import { checkHosts } from './contracts/observations.js';
+import { checkFiles } from './contracts/files.js';
+import { checkProtocols } from './contracts/protocol.js';
 
 const { values } = parseArgs({options:{
   seed:{type:'string',default:'20261220'},replay:{type:'string'},
@@ -43,7 +46,13 @@ if (!values.child) {
   const require = createRequire(join(process.cwd(),'scripts/verify-contracts.js'));
   const run=measure(seed,values.replay);
   checkCore(run,{...require('../shared/agent/index.js'),...require('../shared/agent/turnAccess.js')},seed);
-  if (!values.core) await checkHosts(run,process.env.HOME);
+  checkRecovery(run,require('../shared/agent/index.js').evaluate);
+  if (!values.core) {
+    await checkTaskRecovery(run,require('../src/services/task/taskRunLifecycle.js'));
+    await checkHosts(run,process.env.HOME);
+    await checkFiles(run,process.env.HOME);
+    await checkProtocols(run);
+  }
   const report=run.report();
   report.elapsedMs=Math.round(performance.now()-started);
   if (values.json) console.log(JSON.stringify(report));

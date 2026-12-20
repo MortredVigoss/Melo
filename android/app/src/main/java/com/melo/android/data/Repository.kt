@@ -35,6 +35,13 @@ class Repository(private val context: Context) {
         val next = transform(mutable.value)
         storage.save(next); mutable.value = next; next
     }
+    internal fun credentialRevision(connection: Connection): String =
+        if (connection.protocol == "fixture") "fixture" else storage.credentials.revision(connection.id)
+
+    internal fun canRetryQuestion(state: AppData, chat: Conversation, run: RunRecord): Boolean {
+        val connection = com.melo.android.device.deviceConnection(state, chat) ?: return false
+        return state.canRetryQuestion(chat, run, credentialRevision(connection))
+    }
     suspend fun credential(id: String): String = withContext(Dispatchers.IO) { storage.credentials.get(id) }
     suspend fun saveCredential(id: String, value: String) = withContext(Dispatchers.IO) { storage.credentials.set(id, value) }
     suspend fun newChat(agentId: String = "main", projectId: String? = null): String {

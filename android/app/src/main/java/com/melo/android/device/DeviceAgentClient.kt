@@ -297,9 +297,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
             val argumentLimit = if (toolNames == null) 12_000 else ToolStreamDecoder.MAX_ARGUMENT_CHARS
             when (protocol) {
                 "responses" -> {
-                    if (value.text("status") == "incomplete") ModelRequestFailure.incomplete((value["incomplete_details"] as? JsonObject)?.text("reason").orEmpty())?.let { throw it }
-                    require(value.text("status") == "completed") { "模型请求尚未完成。" }
-                    wire = value["output"]?.jsonArray.orEmpty().map { it.jsonObject }
+                    wire = value.responsesOutput(allowTools = true)
                     val parts = wire.filter { it.text("type") == "message" }.flatMap { it["content"]?.jsonArray.orEmpty() }
                     // A completed reply whose content is the model declining is a reply: its words are the
                     // answer. It used to fail as "模型没有返回可执行工具或回答" because they are not `output_text`.
@@ -308,9 +306,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     calls = wire.filter { it.text("type") == "function_call" }.map { DeviceCall(it.text("call_id"), it.text("name"), arguments(it.text("arguments"), argumentLimit)) }
                 }
                 "anthropic" -> {
-                    ModelRequestFailure.incomplete(value.text("stop_reason"))?.let { throw it }
-                    require(value.text("stop_reason") in setOf("end_turn", "tool_use")) { "模型请求没有正常结束。" }
-                    val content = value["content"]?.jsonArray ?: error("模型没有返回内容。")
+                    val content = value.anthropicContent(allowTools = true, argumentLimit = argumentLimit)
                     wire = listOf(buildJsonObject { put("role", "assistant"); put("content", content) })
                     text = content.filter { it.jsonObject.text("type") == "text" }.joinToString("") { it.jsonObject.text("text") }
                     calls = content.filter { it.jsonObject.text("type") == "tool_use" }.map { val c = it.jsonObject; DeviceCall(c.text("id"), c.text("name"), c["input"]?.jsonObject ?: error("缺少工具参数。")) }
@@ -328,6 +324,10 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
                     require((choice.text("finish_reason") == "tool_calls") == calls.isNotEmpty()) { "工具回执不完整。" }
                 }
             }
+            // Missing compatible-chat identifiers can be synthesized. Two
+            // explicit identifiers in the same batch cannot name one effect.
+            val explicit = calls.map { it.id }.filter(String::isNotBlank)
+            require(explicit.size == explicit.toSet().size && calls.all { it.name.isNotBlank() }) { "工具调用身份或名称无效。" }
             // A chat reply owns the ids of all its calls; a device step keeps the provider's id as it is.
             if (callIds != null) identified(protocol, calls, wire, callIds).let { (named, completed) -> calls = named; wire = completed }
             // Allow short phone action batches (up to 6 on standalone device path, up to 32 in chat).

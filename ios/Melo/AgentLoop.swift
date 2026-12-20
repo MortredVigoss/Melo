@@ -1509,7 +1509,12 @@ enum PhoneTurnLifecycle {
 /// The shared policy owns the vocabulary and the merge rules. Keep only
 /// restrictions. A bridge error cannot restore a grant on a later amendment.
 struct PhoneTurnAccess {
-    private var policy: [String:Bool]?
+    fileprivate private(set) var policy: [String:Bool]?
+    mutating func inherit(_ restrictions: [String:Bool]?) {
+        guard let restrictions, let current = policy else { return }
+        let combined = current.merging(restrictions) { $0 || $1 }
+        policy = Self.resolve(["policy":combined])?["policy"] as? [String:Bool]
+    }
     var restricted: Bool { policy?.isEmpty != true }
 
     init(history: [ChatMessage]) {
@@ -1595,11 +1600,21 @@ struct PhoneTurnAccess {
         decisions[name] = allowed
         return allowed
     }
-    init(history: [ChatMessage] = [], resumeGoal: Data? = nil, imagePlan: ImageTaskPlan? = nil) {
+    // Persist the effective restriction bits independently of the editable
+    // supplement queue. A failed policy read may never widen a restored turn.
+    func restrictions(adding note: String? = nil) -> [String:Bool] {
+        var snapshot = access
+        if let note, note != history.last(where: { $0.role == "user" })?.content {
+            snapshot.amend([note],plan:imagePlan)
+        }
+        return snapshot.policy ?? ["toolsForbidden":true]
+    }
+    init(history: [ChatMessage] = [], resumeGoal: Data? = nil, imagePlan: ImageTaskPlan? = nil, restrictions: [String:Bool]? = nil) {
         self.imagePlan = imagePlan
         self.history = history
         self.resumeGoal = resumeGoal
         self.access = PhoneTurnAccess(history: history)
+        self.access.inherit(restrictions)
         // Adopted notes live in the goal. Only not-yet-consumed notes are
         // restored to the queue below. Read restrictions without re-enqueuing
         // the message, spending capacity twice, or replaying any of its work.
@@ -1618,7 +1633,7 @@ struct PhoneTurnAccess {
     // Stage admission privately. A failed checkpoint must not consume
     // capacity or expose the new entry to a member or to the lead.
     func admit(_ text: String, persist: (String) throws -> Void) rethrows -> Bool {
-        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal, imagePlan: imagePlan)
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal, imagePlan: imagePlan, restrictions: restrictions())
         guard (used + queued).allSatisfy({ trial.add($0) }), trial.add(text),
               let clean = trial.queued.last else { return false }
         try persist(clean)
@@ -1654,7 +1669,7 @@ struct PhoneTurnAccess {
     }
     /// Try the entire checkpoint against a private admission ledger before dispatch.
     func restore(_ pending: [String], draft: String) -> String? {
-        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal, imagePlan: imagePlan)
+        let trial = PhoneSupplements(history: history, resumeGoal: resumeGoal, imagePlan: imagePlan, restrictions: restrictions())
         guard !trial.invalidResume, pending.allSatisfy({ trial.add($0) }) else {
             return Self.recoverDraft(pending, draft: draft)
         }

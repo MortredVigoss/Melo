@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTurnEffects, reserveTurnEffect } from './turnEffects.js';
+import { createTurnEffects, reserveTurnEffect, turnRecovery } from './turnEffects.js';
 const tool={id:'fixture_write',effect:'write'};
 test('a direct call id binds content, but distinct calls may perform distinct operations',()=>{
   const ledger=createTurnEffects();
@@ -144,4 +144,51 @@ test('a confirmed replacement on the same path permits a direct restoration, nev
     assert.equal(core.permits('repeat'),false,mode);
     assert.equal(reserveTurnEffect(ledger,file,first,'/ws').result?.error,'TURN_EFFECT_ALREADY_ATTEMPTED',mode);
   }
+});
+
+test('same-turn interrupted receipts contain only safe recovery fields, even across actors',()=>{
+  const ledger=createTurnEffects();
+  ledger.active=true;
+  const operation={id:'fixture_receipt',effect:'unknown'};
+  const actor={}, reserve=(owner=actor)=>reserveTurnEffect(ledger,operation,{},'/ws',owner);
+  const meta={executionStarted:true,outcome:'uncertain',published:true,operationId:'original-42',
+    path:'../sensitive',recoveryPath:'/absolute/private',detail:'private details',credentials:'private token'};
+  reserve().finish({ok:false,code:'ACTION_OUTCOME_UNKNOWN',error:'raw private payload',
+                    output:'not for a second recipient',meta});
+  meta.operationId='mutated';
+  for (let n=0;n<2;n++) {
+    const result=reserve(actor).result;
+    assert.equal(result?.code,'ACTION_OUTCOME_UNKNOWN');
+    assert.equal(result.meta.operationId,'original-42');
+    assert.equal(result.meta.executionStarted,false);
+    assert.equal(result.meta.replayed,true);
+    assert.doesNotMatch(JSON.stringify(result),/private|sensitive|mutated|second recipient/);
+    result.meta.operationId='mutated';
+  }
+  const foreign=reserve({}).result;
+  assert.equal(foreign.error,'TURN_EFFECT_ALREADY_ATTEMPTED');
+  assert.doesNotMatch(JSON.stringify(foreign),/original-42/);
+  assert.equal(reserveTurnEffect(ledger,operation,{},'/other',actor).result,undefined);
+});
+
+test('core rejection lookup is exact to the authorized turn, actor, arguments and workspace',()=>{
+  const context={home:'/home',runId:'run',chatId:'chat',requestId:'request',budget:{},turnEffects:createTurnEffects(),
+    turnBinding:{taskId:'task',project:'project',role:'lead'},capabilityScope:{agentId:'main'}};
+  const args={item:'a',mode:'full'};
+  const pending=reserveTurnEffect(context.turnEffects,tool,args,'/ws',context.budget,undefined,undefined,context);
+  const read=(change={},name=tool.id,input=args,workspace='/ws')=>turnRecovery({...context,...change},name,input,workspace);
+  assert.equal(read(),null);
+  pending.finish({ok:false,code:'ACTION_UNCERTAIN',meta:{outcome:'uncertain',executionStarted:true,
+    operationId:'operation-123',path:'notes.txt',recoveryPath:'copy.txt?token=private-token'}});
+  const known=read({},tool.id,{mode:'full',item:'a'});
+  assert.equal(known.meta.path,'notes.txt');
+  assert.doesNotMatch(JSON.stringify(known),/private-token/);
+  for(const change of [{home:'/other'},{runId:'other'},{chatId:'other'},{requestId:'other'},{budget:{}},
+    {capabilityScope:{agentId:'other'}},...['taskId','project','role'].map(key=>({turnBinding:{...context.turnBinding,[key]:'other'}}))]) {
+    assert.equal(read(change),null);
+  }
+  assert.equal(read({},'another_tool'),null);
+  assert.equal(read({},tool.id,{...args,item:'b'}),null);
+  assert.equal(read({},tool.id,args,'/different'),null);
+  assert.equal(context.turnEffects.entries.size,1);
 });

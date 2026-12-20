@@ -51,7 +51,66 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
 }
 
 @main struct ModelStreamTests {
+    static func portableReceiptMatrix() throws {
+        let file = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("shared/protocol/tool-receipt-cases.json")
+        let fixtures = try JSONSerialization.jsonObject(with:Data(contentsOf:file)) as! [[String:Any]]
+        var failures = [String]()
+        for row in fixtures {
+            let expected = row["expected"] as! [String]
+            let frames = row["frames"] as? [Any]
+            let body = row["body"] as? [String:Any]
+            let kind = row["protocol"] as! String
+            var received = [String]()
+            do {
+                let calls: [ResponsesFunctionCall]
+                if kind == "responses" {
+                    var stream = ChatGPTStream()
+                    for value in frames ?? [["type":"response.completed","response":body!]] {
+                        try stream.accept(String(decoding:try JSONSerialization.data(withJSONObject:value),as:UTF8.self))
+                    }
+                    calls = stream.functionCalls
+                } else {
+                    let raw = frames?.map { x in (x as? String).map { "data: " + $0 + "\n\n" } ?? frame(x as! [String:Any]) }.joined()
+                    let receipt = try body ?? decode(raw!,anthropic:kind == "anthropic")
+                    if kind == "anthropic" {
+                        calls = try Network.anthropicToolCalls(receipt["content"] as! [[String:Any]],stopReason:receipt["stop_reason"] as? String)
+                    } else {
+                        calls = try Network.chatToolCalls(message(receipt),reason:(receipt["choices"] as? [[String:Any]])?.first?["finish_reason"] as? String)
+                    }
+                }
+                received = calls.map { call in
+                    let args = try? JSONSerialization.jsonObject(with:Data(call.arguments.utf8)) as? [String:Any]
+                    return args?["action"] as? String ?? "empty"
+                }
+            } catch { if !expected.isEmpty { throw error } }
+            if received != expected { failures.append(row["id"] as! String) }
+        }
+        print("Tool protocol fixtures",fixtures.count,"failures",failures)
+        precondition(failures.isEmpty, failures.joined(separator:","))
+    }
+
     @MainActor static func main() async throws {
+        try portableReceiptMatrix()
+        for outer in [false,true] {
+            let item = ["type":"function_call","call_id":"x","name":"lookup","arguments":"{}"]
+            for invalid in [false,true] {
+                let fault: Any = invalid ? ["code":"failure"] as Any : NSNull()
+                var response:[String:Any] = ["status":"completed","output":[item]]
+                var event:[String:Any] = ["type":"response.completed"]
+                if outer { event["error"] = fault } else { response["error"] = fault }
+                event["response"] = response
+                let json = String(decoding:try JSONSerialization.data(withJSONObject:event),as:UTF8.self)
+                var stream = ChatGPTStream()
+                if invalid {
+                    do { try stream.accept(json); fatalError("An error released a confirmed tool") }
+                    catch { assert(stream.functionCalls.isEmpty) }
+                } else {
+                    try stream.accept(json)
+                    assert(stream.functionCalls.map(\.callID) == ["x"])
+                }
+            }
+        }
         // A character split across network chunks, usage, and the same JSON as a non-streamed reply.
         let chat = frame(["id":"r1", "model":"opaque", "choices":[["index":0,"delta":["content":"你好 🌌"],"finish_reason":NSNull()]]]) + frame(["choices":[["index":0,"delta":[:],"finish_reason":"stop"]],"usage":["prompt_tokens":15,"completion_tokens":8]]) + "data: [DONE]\n\n"
         let object = try decode(chat)
@@ -65,7 +124,7 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
             + frame(["choices":[["index":0,"delta":["tool_calls":[["index":0,"function":["name":NSNull(),"arguments":"\"https://exa"]]]]]]])
             + frame(["choices":[["index":0,"delta":["tool_calls":[["index":0,"function":["name":"open_url","arguments":"mple.com\"}"]]]],"finish_reason":"tool_calls"]]]) + "data: [DONE]\n\n"
         let toolReceipt = try decode(tools)
-        let call = Network.chatToolCalls(message(toolReceipt)).first
+        let call = try Network.chatToolCalls(message(toolReceipt)).first
         assert(call?.callID == "c1" && call?.name == "open_url" && call?.arguments == "{\"url\":\"https://example.com\"}")
         assert((toolReceipt["choices"] as! [[String: Any]])[0]["finish_reason"] as? String == "tool_calls")
 
@@ -75,27 +134,30 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
             + frame(["choices":[["index":0,"delta":["tool_calls":[["function":["name":"open_url","arguments":"{\"url\":\"https://b.example\"}"]]]],"finish_reason":"tool_calls"]]]) + "data: [DONE]\n\n"
         var used = Set<String>()
         let identified = Network.identifiedToolCalls(message(try decode(unnamed)), used: &used)
-        let unnamedCalls = Network.chatToolCalls(identified)
+        let unnamedCalls = try Network.chatToolCalls(identified)
         assert(unnamedCalls.map(\.callID) == ["call_1", "call_2"], "a fragment without an index starts a new call (desktop rule)")
         assert(unnamedCalls.map(\.arguments) == ["{\"url\":\"https://a.example\"}", "{\"url\":\"https://b.example\"}"])
 
         // A tool that takes no arguments streams none: it runs with an empty object, on both protocols.
         let bare = frame(["choices":[["index":0,"delta":["tool_calls":[["index":0,"id":"c2","function":["name":"device_location","arguments":""]]]],"finish_reason":"tool_calls"]]]) + "data: [DONE]\n\n"
-        let bareCalls = Network.chatToolCalls(message(try decode(bare)))
+        let bareCalls = try Network.chatToolCalls(message(try decode(bare)))
         assert(bareCalls.first?.arguments == "{}")
         let native = frame(["type":"message_start","message":["id":"a","model":"opaque","usage":["input_tokens":10,"cache_read_input_tokens":20]]])
           + frame(["type":"content_block_start","index":0,"content_block":["type":"text","text":""]])
           + frame(["type":"content_block_delta","index":0,"delta":["type":"text_delta","text":"原生 🌌"]])
+          + frame(["type":"content_block_stop","index":0])
           + frame(["type":"content_block_start","index":1,"content_block":["type":"tool_use","id":"a1","name":"open_url","input":[:]]])
           + frame(["type":"content_block_delta","index":1,"delta":["type":"input_json_delta","partial_json":"{\"url\":\"https://exam"]])
           + frame(["type":"content_block_delta","index":1,"delta":["type":"input_json_delta","partial_json":"ple.com\"}"]])
+          + frame(["type":"content_block_stop","index":1])
           + frame(["type":"content_block_start","index":2,"content_block":["type":"tool_use","id":"a2","name":"device_location","input":[:]]])
           + frame(["type":"content_block_delta","index":2,"delta":["type":"input_json_delta","partial_json":""]])
+          + frame(["type":"content_block_stop","index":2])
           + frame(["type":"message_delta","delta":["stop_reason":"tool_use"],"usage":["output_tokens":7]])
           + frame(["type":"message_stop"])
         let a = try decode(native, anthropic: true)
         assert(Network.usageInputTokens(a) == 30 && a["stop_reason"] as? String == "tool_use")
-        let nativeCalls = Network.anthropicToolCalls(a["content"] as! [[String:Any]])
+        let nativeCalls = try Network.anthropicToolCalls(a["content"] as! [[String:Any]],stopReason:a["stop_reason"] as? String)
         let nativeArguments = (try JSONSerialization.jsonObject(with: Data(nativeCalls[0].arguments.utf8))) as? [String: String]
         assert(nativeCalls.map(\.callID) == ["a1", "a2"] && nativeArguments == ["url": "https://example.com"] && nativeCalls[1].arguments == "{}")
         assert(((a["content"] as! [[String: Any]])[0]["text"] as? String) == "原生 🌌")

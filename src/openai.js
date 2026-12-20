@@ -11,7 +11,8 @@ import { fastGenerationOptions } from './shared/fastGeneration.js';
 import { requestAnthropicReply } from './providers/anthropic.js';
 import { DEFAULT_MODEL_CATALOGS, normalizeReasoningEffort } from './shared/modelCatalog.js';
 import { readCodexModelCatalog } from './providers/codexModels.js';
-import { readCodexSseResponse, readChatCompletionsSseResponse } from './providers/streams.js';
+import { assertWireArguments } from './tools/toolProtocol.js';
+import { readCodexSseResponse, readChatCompletionsSseResponse, validateChatCompletion } from './providers/streams.js';
 export { readCodexSseResponse } from './providers/streams.js';
 import { normalizeMessageContent, extractAssistantText, extractProviderErrorMessage } from './providers/responseText.js';
 import { requestEnvironment } from './runtime/requestScope.js';
@@ -328,6 +329,7 @@ function codexInlineImageExt(mimeType) {
 // Exported for tests so we can assert the save path / mime sniffing /
 // signed-URL shape without going through the streaming pipeline.
 export async function saveCodexInlineImageItem(item, workspacePath) {
+  if (item?.status !== 'completed' || item.error || item.incomplete_details) return null;
   // `result` is base64 (per the spec). Be defensive: strip a leading data:
   // URI prefix in case upstream starts emitting one.
   const raw = String(item?.result || '').trim();
@@ -347,13 +349,21 @@ export async function saveCodexInlineImageItem(item, workspacePath) {
   const mimeType = codexInlineImageMime(buffer);
   if (!mimeType) return null;
 
+  // A valid signature and dimensions alone do not prove that the received
+  // pixels are intact. Decode before creating any user-visible artifact.
+  try {
+    const {default:sharp}=await import('sharp');
+    await sharp(buffer,{failOn:'error',limitInputPixels:80_000_000})
+      .resize(1,1,{fit:'fill'}).raw().toBuffer();
+  } catch { return null; }
+
   const dir = join(workspacePath, 'generated');
   await mkdir(dir, { recursive: true });
   const ts = Date.now().toString(36);
   const rand = randomBytes(4).toString('hex');
   const ext = codexInlineImageExt(mimeType);
   const path = join(dir, `img-${ts}-${rand}${ext}`);
-  await writeFile(path, buffer);
+  await writeFile(path, buffer, {flag:'wx', mode:0o600});
 
   let url;
   try {
@@ -1351,11 +1361,12 @@ async function requestOpenAICompatibleReply({
 
   const responseType = response.headers.get('content-type') || '';
   if (typeof onDelta === 'function' && responseType.includes('text/event-stream')) {
-    return readChatCompletionsSseResponse(response, { onDelta, onModelMetadata, returnToolResponse: chatTools });
+    return readChatCompletionsSseResponse(response, { onDelta, onModelMetadata, signal, returnToolResponse: chatTools });
   }
 
   const json = await response.json();
   onModelMetadata?.({ ...(payloadAppearance(json) ? { reasoningAppearance: payloadAppearance(json) } : {}), reportedModel: json.model || '', responseId: json.id || '', usage: json.usage, finishReason: json.choices?.[0]?.finish_reason });
+  if (json?.error != null) throw new Error('Provider completion reported an error. No tool calls were executed.');
   if (chatTools) return chatCompletionsToolReply(json, { onDelta });
   const assistantText = extractAssistantText(json);
   if (typeof onDelta === 'function') {
@@ -1374,10 +1385,8 @@ async function chatCompletionsToolReply(json, { onDelta } = {}) {
   const choice = json?.choices?.[0];
   const message = choice?.message && typeof choice.message === 'object' ? choice.message : null;
   const toolCalls = Array.isArray(message?.tool_calls) ? message.tool_calls : [];
-  const finishReason = choice?.finish_reason;
-  if (finishReason && finishReason !== 'stop' && !(finishReason === 'tool_calls' && toolCalls.length)) {
-    throw new Error(`Provider response incomplete (finish_reason: ${String(finishReason).slice(0, 60)}).`);
-  }
+  validateChatCompletion(choice?.finish_reason, toolCalls.length > 0);
+  assertWireArguments(toolCalls);
   const text = normalizeMessageContent(message?.content);
   if (!text && !toolCalls.length) throw new Error('Provider returned an empty response without a final reply.');
   if (typeof onDelta === 'function' && text) await onDelta({ delta: text, text });

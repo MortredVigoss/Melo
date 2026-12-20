@@ -1,4 +1,9 @@
-import {constants} from 'node:fs';
+import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
+import { isPublicationStage, publishFile } from '../../safety/atomicPublication.js';
+import { C, openParentDirFd, _raw as dirfd } from '../../safety/dirfdOps.js';
+import { workspaceError } from './workspacePolicy.js';
 // ─── Workspace file service ──────────────────────────────────────────────────
 // Path sanitation + safe read/write/list helpers for a project's workspace
 // directory. Every function that touches the filesystem goes through the
@@ -13,21 +18,21 @@ import {constants} from 'node:fs';
 //   - readWorkspaceFile(rootPath, relativeFilePath) — reads the file,
 //     returns a preview object; handles binary detection (NUL byte sniff)
 //     and truncation past MAX_FILE_PREVIEW_CHARS
-//   - writeWorkspaceFile(rootPath, relativeFilePath, content) — mkdir -p
+//   - writeWorkspaceFile(rootPath, relativeFilePath, content, fileVersion) — mkdir -p
 //     parent + write + re-read for the caller's UI refresh
 //   - listWorkspaceEntries(rootPath) — depth-2 file tree with ignored dirs
 //     (.git, node_modules, etc.) and capped at MAX_TREE_ENTRIES /
 //     MAX_WORKSPACE_INDEXED_FILES
 //
 // Extracted from desktopStore.js in the Phase 7a refactor (see
-// _refactor-backup/REFACTOR_PLAN.md). Pure module — only imports from
-// node: modules. Constants are exported so desktopStore can keep its
-// canonical copy too without drift.
+// _refactor-backup/REFACTOR_PLAN.md). Guarded writes use the same native
+// descriptor primitives as the file tools.
 
-import { mkdir, readdir, stat, realpath, open, lstat } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 import { invalidateWorkspaceTree } from './workspaceTreeCache.js';
 import {
   basename,
+  dirname,
   extname,
   isAbsolute,
   relative,
@@ -59,7 +64,7 @@ function resolveWorkspaceFilePath(rootPath, relativePathValue) {
   const candidate = resolve(rootPath, relativePathValue || '.');
   const rel = relative(rootPath, candidate);
 
-  if (rel.startsWith('..') || rel.includes(`..${basename('/')}`)) {
+  if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) {
     throw new Error('File path escapes the workspace root.');
   }
 
@@ -100,65 +105,160 @@ function extensionToLanguage(filePath) {
   }
 }
 
-export async function readWorkspaceFile(rootPath, relativeFilePath) {
-  const absolutePath = resolveWorkspaceFilePath(rootPath, relativeFilePath);
-  const canonicalRoot=await realpath(rootPath), canonicalFile=await realpath(absolutePath);
-  const rel=relative(canonicalRoot,canonicalFile);
-  if(rel==='..' || rel.startsWith('../') || isAbsolute(rel)) throw new Error('File path escapes the workspace root.');
-  const fileStat = await stat(canonicalFile);
-
-  if (!fileStat.isFile()) {
-    throw new Error('Selected path is not a file.');
+export function exactWorkspacePath(path, message='File path is required.') {
+  if (typeof path !== 'string' || !path.trim()) throw new Error(message);
+  if (isAbsolute(path) || path.includes('\0') || !path.isWellFormed() ||
+      path.split('/').some(part => !part || part === '.' || part === '..')) {
+    throw new Error('File path escapes the workspace root or is ambiguous.');
   }
+  return path;
+}
 
-  const handle=await open(canonicalFile,'r');
-  let raw;
-  try {const buffer=Buffer.alloc(MAX_FILE_PREVIEW_CHARS*4);const {bytesRead}=await handle.read(buffer,0,buffer.length,0);raw=buffer.subarray(0,bytesRead);} finally {await handle.close();}
-  if (raw.includes(0)) {
-    return {
-      path: relativeFilePath,
-      name: basename(relativeFilePath),
-      language: extensionToLanguage(relativeFilePath),
-      content: '[Binary file preview is not available.]',
-      truncated: false,
-      size: fileStat.size,
-      isBinary: true,
-    };
+function editVersion(target,raw) {
+  return createHash('sha256').update(JSON.stringify(['workspace-edit-v1',target])).update(raw).digest('hex');
+}
+
+// Keep the bounded read, decoding and token decision together. An invalid
+// UTF-8 byte must not turn into replacement text in a later whole-file save.
+function preview(target,filePath,fd) {
+  const before = fstatSync(fd,{bigint:true});
+  if (version(before,false)!==target.file) throw changedTarget();
+  const size = Number(before.size);
+  const raw = Buffer.allocUnsafe(Math.min(size,MAX_FILE_PREVIEW_CHARS*4));
+  for (let offset=0;offset<raw.length;) {
+    const n = readSync(fd,raw,offset,raw.length-offset,offset);
+    if (!n) throw changedTarget();
+    offset+=n;
   }
-
-  const text = raw.toString('utf8');
-  const truncated = text.length > MAX_FILE_PREVIEW_CHARS || fileStat.size > raw.length;
+  if (version(fstatSync(fd,{bigint:true}),false)!==target.file) throw changedTarget();
+  const isBinary = raw.includes(0) || (raw.length===size && !isUtf8(raw));
+  const text = isBinary ? '[Binary file preview is not available.]' : raw.toString('utf8');
+  const truncated = !isBinary && (text.length>MAX_FILE_PREVIEW_CHARS || raw.length!==size);
   return {
-    path: relativeFilePath,
-    name: basename(relativeFilePath),
-    language: extensionToLanguage(relativeFilePath),
-    content: truncated ? `${text.slice(0, MAX_FILE_PREVIEW_CHARS)}\n\n... [truncated]` : text,
-    truncated,
-    size: fileStat.size,
-    isBinary: false,
+    path:filePath,name:basename(filePath),language:extensionToLanguage(filePath),
+    size,isBinary,truncated,
+    content:truncated ? text.slice(0,MAX_FILE_PREVIEW_CHARS)+'\n\n... [truncated]' : text,
+    fileVersion:isBinary || truncated ? null : editVersion(target,raw),
   };
 }
 
-export async function writeWorkspaceFile(rootPath, relativeFilePath, content, onOpened) {
-  const absolutePath = resolveWorkspaceFilePath(rootPath, relativeFilePath);
-  const root=await realpath(rootPath);
-  const parts=relative(resolve(rootPath),absolutePath).split('/');
-  let parent=root;
-  for(const part of parts.slice(0,-1)) {
-    parent=resolve(parent,part);
-    const info=await lstat(parent).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
-    if(info?.isSymbolicLink() || info && !info.isDirectory()) throw new Error('Workspace write parent is not a regular directory.');
-    if(!info) await mkdir(parent);
-  }
-  const handle=await open(resolve(parent,parts.at(-1)),constants.O_WRONLY|constants.O_CREAT|constants.O_TRUNC|constants.O_NOFOLLOW,0o600);
+function readTarget(target,filePath) {
+  if (!target.file) throw changedTarget();
+  const parent = openParentDirFd(dirname(resolve(target.root,filePath)));
+  let file;
   try {
-    // O_CREAT / O_TRUNC may already have changed the target, even if a
-    // subsequent write, close or readback fails.
-    onOpened?.();
-    await handle.writeFile(content,'utf8');
-  } finally {await handle.close();}
-  invalidateWorkspaceTree(rootPath);
-  return readWorkspaceFile(rootPath, relativeFilePath);
+    if (version(fstatSync(parent,{bigint:true}),true)!==(target.directories.at(-1)?.id || target.baseId)) throw changedTarget();
+    file=dirfd.openat(parent,target.leaf,C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK);
+    return preview(target,filePath,file);
+  } finally {
+    if (file!=null) closeSync(file);
+    closeSync(parent);
+  }
+}
+
+export async function readWorkspaceFile(rootPath,relativeFilePath) {
+  const path=exactWorkspacePath(relativeFilePath);
+  const root=await realpath(rootPath);
+  const absolutePath=resolveWorkspaceFilePath(root,path);
+  const canonical=await realpath(absolutePath);
+  if (canonical!==absolutePath) throw new Error('File path escapes the workspace root or follows an alias.');
+  return readTarget(workspaceWriteTarget(root,path),path);
+}
+
+// Missing is a separate create precondition, never an implicit recreation of
+// a deleted editor target. Do not issue a fresh token on behalf of a writer.
+export function requireWorkspaceVersion(target,filePath,fileVersion) {
+  if (!target.file && fileVersion === undefined) return;
+  if (!target.file || !fileVersion || readTarget(target,filePath).fileVersion!==fileVersion) throw changedTarget();
+}
+
+function changedTarget() {
+  return workspaceError('WORKSPACE_CHANGED','文件或工作目录已变化，请刷新文件并重新发起审批。');
+}
+
+function version(info, directory) {
+  if (!info) return null;
+  if (directory ? !info.isDirectory() : !info.isFile() || info.nlink !== 1n) throw changedTarget();
+  const id = [info.dev,info.ino,info.birthtimeNs];
+  // Unrelated edits to siblings change directory timestamps. Only bind
+  // timestamps and length on the actual file, including same-length edits.
+  if (!directory) id.push(info.size,info.mtimeNs,info.ctimeNs);
+  return id.join(':');
+}
+
+// base is the canonical root or, for a lazily allocated chat, the canonical
+// app home. A missing parent/file is a precondition, never an overwrite.
+export function workspaceWriteTarget(root, filePath, base = root) {
+  exactWorkspacePath(filePath);
+  const path = resolveWorkspaceFilePath(root,filePath);
+  const parts = relative(base,path).split('/');
+  const leaf = parts.pop();
+  if (path === root || !leaf || parts.includes('..')) throw changedTarget();
+  const inspect = path => lstatSync(path,{bigint:true,throwIfNoEntry:false});
+  const baseId = version(inspect(base),true);
+  if (!baseId) throw changedTarget();
+  let parent = base;
+  const directories = parts.map(name => {
+    parent = resolve(parent,name);
+    return {name,id:version(inspect(parent),true)};
+  });
+  return {root,base,baseId,directories,leaf,file:version(inspect(path),false)};
+}
+
+// Materialize only approved missing ancestors. Bind the resulting parent
+// and recheck the entire chain before exchanging the staged file.
+function prepareParent(target,createMissing=true) {
+  let parent = openParentDirFd(target.base);
+  let path = target.base;
+  try {
+    if (version(fstatSync(parent,{bigint:true}),true) !== target.baseId) throw changedTarget();
+    for (const {name,id} of target.directories) {
+      if (!id && createMissing) dirfd.mkdirat(parent,name,0o700);
+      const next = dirfd.openat(parent,name,C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+      closeSync(parent);
+      parent = next;
+      path = resolve(path,name);
+      if (id && version(fstatSync(parent,{bigint:true}),true)!==id) throw changedTarget();
+    }
+    return {path,id:version(fstatSync(parent,{bigint:true}),true)};
+  } finally { closeSync(parent); }
+}
+
+export function writeBoundWorkspaceFile(target,content,fileVersion) {
+  try {
+    if (target.file ? !fileVersion : fileVersion!==undefined) throw changedTarget();
+    if (typeof content!=='string' || !content.isWellFormed()) throw new Error('File content must be UTF-8 text.');
+    const bytes=Buffer.from(content,'utf8');
+    const parent=prepareParent(target);
+    const path=resolve(parent.path,target.leaf);
+    const filePath=relative(target.root,path);
+    const expected=lstatSync(path,{bigint:true,throwIfNoEntry:false}) ?? null;
+    if (version(expected,false)!==target.file) throw changedTarget();
+    const current=publishFile({
+      parentPath:parent.path,leaf:target.leaf,bytes,expected,
+      checkParent(fd) {
+        if (version(fstatSync(fd,{bigint:true}),true)!==parent.id ||
+            prepareParent(target,false).id!==parent.id) throw changedTarget();
+      },
+      verifyOriginal(fd) {
+        if (expected && preview(target,filePath,fd).fileVersion!==fileVersion) throw changedTarget();
+      },
+    });
+    invalidateWorkspaceTree(target.root);
+    return target.file && content.length<=MAX_FILE_PREVIEW_CHARS && !bytes.includes(0)
+      ? editVersion({...target,file:version(current,false)},bytes) : null;
+  } catch (error) {
+    if (['EEXIST','ENOENT','ELOOP','ENOTDIR','EISDIR','ESTALE'].includes(error.code)) throw changedTarget();
+    throw error;
+  }
+}
+
+export async function writeWorkspaceFile(rootPath,relativeFilePath,content,fileVersion) {
+  const root=await realpath(rootPath);
+  const target=workspaceWriteTarget(root,relativeFilePath);
+  requireWorkspaceVersion(target,relativeFilePath,fileVersion);
+  writeBoundWorkspaceFile(target,content,fileVersion);
+  return readWorkspaceFile(root,relativeFilePath);
 }
 
 export async function listWorkspaceEntries(rootPath) {
@@ -171,7 +271,7 @@ export async function listWorkspaceEntries(rootPath) {
     dirEntries.sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }));
 
     for (const entry of dirEntries) {
-      if (entry.name === '.DS_Store') {
+      if (entry.name === '.DS_Store' || isPublicationStage(entry.name)) {
         continue;
       }
 

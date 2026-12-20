@@ -35,17 +35,17 @@ enum Network {
         let suffix = base.lastPathComponent == "mobile-sync" ? name + "-sync" : name
         return base.deletingLastPathComponent().appendingPathComponent(suffix)
     }
-    static func post(_ url: URL, token: String, body: Data, session: URLSession = Network.session, headers: [String: String] = [:], maxBytes: Int = 8 * 1024 * 1024, timeout: TimeInterval = 120, optionalExtension: Bool = false, usageModel: String? = nil) async throws -> Data {
+    static func post(_ url: URL, token: String, body: Data, session: URLSession = Network.session, headers: [String: String] = [:], maxBytes: Int = 8 * 1024 * 1024, timeout: TimeInterval = 120, optionalExtension: Bool = false, usageModel: String? = nil, beforeImageDispatch: (@MainActor () throws -> Void)? = nil) async throws -> Data {
         let parsed = LoopTrace.current == nil ? nil : (try? JSONSerialization.jsonObject(with:body)) as? [String: Any]
         if let parsed, parsed["model"] != nil {
             return try await LoopTrace.model(purpose:"provider",input:parsed,snapshot:{ (try? JSONSerialization.jsonObject(with:$0)) ?? ["unparsed":true] }) {
                 await LoopTrace.providerPayload(parsed)
-                return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension,usageModel:usageModel)
+                return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension,usageModel:usageModel,beforeImageDispatch:beforeImageDispatch)
             }
         }
-        return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension,usageModel:usageModel)
+        return try await postWithTrace(url,token:token,body:body,session:session,headers:headers,maxBytes:maxBytes,timeout:timeout,optionalExtension:optionalExtension,usageModel:usageModel,beforeImageDispatch:beforeImageDispatch)
     }
-    private static func postWithTrace(_ url: URL, token: String, body: Data, session: URLSession, headers: [String: String], maxBytes: Int, timeout: TimeInterval, optionalExtension: Bool, usageModel: String?) async throws -> Data {
+    private static func postWithTrace(_ url: URL, token: String, body: Data, session: URLSession, headers: [String: String], maxBytes: Int, timeout: TimeInterval, optionalExtension: Bool, usageModel: String?, beforeImageDispatch: (@MainActor () throws -> Void)?) async throws -> Data {
         if usageModel != nil { try await PhoneExecutionScope.dispatch.authorize(["image_generation"]) }
         let usageReservation = try usageModel.map { try NativeUsageBudget.begin(endpoint:url.absoluteString,key:token,model:$0,reserve:["images":1]) } ?? NativeUsageBudget.beginRequest(url, token:token, body:body)
         var usageFinished = false
@@ -57,6 +57,18 @@ enum Network {
         if headers["x-api-key"] == nil { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
         request.httpBody = body
+        // An admission error means no transport was started. A settlement
+        // error below is already post-dispatch and must never reopen the slot.
+        if let beforeImageDispatch {
+            do {
+                try Task.checkCancellation()
+                try await beforeImageDispatch()
+            } catch {
+                usageFinished = true
+                if let usageReservation { try NativeUsageBudget.releaseUnsent(usageReservation) }
+                throw error
+            }
+        }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw MeloError.message("服务未返回有效响应。") }
         if LoopTrace.current?.model == true { LoopTrace.emit("model.provider.receipt",["httpStatus":http.statusCode],payload:(try? JSONSerialization.jsonObject(with:data))) }
@@ -197,19 +209,48 @@ enum Network {
         var identified = message; identified["tool_calls"] = calls
         return identified
     }
-    static func chatToolCalls(_ message: [String: Any]) -> [ResponsesFunctionCall] {
-        ((message["tool_calls"] as? [[String: Any]]) ?? []).compactMap { call in
-            guard let id = call["id"] as? String, let function = call["function"] as? [String: Any], let name = function["name"] as? String else { return nil }
-            return ResponsesFunctionCall(callID: id, name: name, arguments: function["arguments"] as? String ?? "{}")
+    static func validateToolInput(id: String, name: String, raw: Any?) throws {
+        guard !JSText.trim(id).isEmpty, !JSText.trim(name).isEmpty,
+              let text = raw as? String, text.utf16.count <= ModelStreamDecoder.maxToolArgumentCharacters,
+              JSText.trim(text).isEmpty || (try? JSONSerialization.jsonObject(with:Data(text.utf8))) is [String:Any]
+        else { throw MeloError.message("模型工具参数不完整，未执行。") }
+    }
+    // One throwing projection for Chat JSON and assembled SSE. Validate
+    // before publishing a single call, never silently drop a malformed item.
+    static func chatToolCalls(_ message: [String:Any], reason: String? = "tool_calls") throws -> [ResponsesFunctionCall] {
+        let invalid = MeloError.message("模型工具内容和结束原因不符，未执行。")
+        let raw = message["tool_calls"]
+        if raw != nil && !(raw is NSNull) && !(raw is [[String:Any]]) { throw invalid }
+        let calls = raw as? [[String:Any]] ?? []
+        guard (reason == "tool_calls") == !calls.isEmpty else { throw invalid }
+        var seen = Set<String>()
+        return try calls.map { call in
+            guard let id = call["id"] as? String, seen.insert(id).inserted,
+                  call["type"] == nil || call["type"] as? String == "function",
+                  let fn = call["function"] as? [String:Any], let name = fn["name"] as? String else { throw invalid }
+            guard let arguments = fn["arguments"] as? String else { throw invalid }
+            try validateToolInput(id:id, name:name, raw:arguments)
+            return ResponsesFunctionCall(callID:id, name:name, arguments:arguments)
         }
     }
-    /// tool_use blocks of one Anthropic assistant message; input is re-serialized as a JSON string.
-    static func anthropicToolCalls(_ content: [[String: Any]]) -> [ResponsesFunctionCall] {
-        content.compactMap { block in
-            guard block["type"] as? String == "tool_use", let id = block["id"] as? String, let name = block["name"] as? String else { return nil }
-            let input = block["input"] as? [String: Any] ?? [:]
-            let arguments = (try? JSONSerialization.data(withJSONObject: input)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-            return ResponsesFunctionCall(callID: id, name: name, arguments: arguments)
+    /// SSE and JSON both reach this boundary. Admit the whole turn or none
+    /// of it. No default arguments or partial extraction from invalid blocks.
+    static func anthropicToolCalls(_ content: [[String: Any]], stopReason: String?) throws -> [ResponsesFunctionCall] {
+        let blocks = content.filter { $0["type"] as? String == "tool_use" }
+        guard (stopReason == "tool_use") == !blocks.isEmpty else {
+            if stopReason == "max_tokens" { throw MeloError.message("模型的回复达到了输出长度上限（max_tokens），未保存为完整回答。") }
+            throw MeloError.message("模型未完成回复（\(stopReason ?? "unknown")），工具内容和结束原因不符，未执行。")
+        }
+        var ids = Set<String>()
+        return try blocks.map { block in
+            guard let id = block["id"] as? String, !JSText.trim(id).isEmpty, ids.insert(id).inserted,
+                  let name = block["name"] as? String, !JSText.trim(name).isEmpty,
+                  let input = block["input"] as? [String:Any] else {
+                throw MeloError.message("模型工具参数不完整，未执行。")
+            }
+            let arguments = String(decoding:try JSONSerialization.data(withJSONObject:input),as:UTF8.self)
+            guard arguments.utf16.count <= ModelStreamDecoder.maxToolArgumentCharacters else { throw MeloError.message("模型工具参数过长。") }
+            return ResponsesFunctionCall(callID:id, name:name, arguments:arguments)
         }
     }
     /// The assistant message echoed back in a Chat Completions tool round:
@@ -426,7 +467,7 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         var finishReason: String?
         if let receipt, input.goalReview == nil {
             let choices = receipt["choices"] as? [[String: Any]]
-            finishReason = receipt["stop_reason"] as? String ?? choices?.first?["finish_reason"] as? String
+            finishReason = anthropic ? receipt["stop_reason"] as? String : choices?.first?["finish_reason"] as? String
             observation.apiReceipt(receipt, transport: apiProtocol, finishReason: finishReason)
             await onObservation?(observation)
         }
@@ -435,13 +476,25 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         let usageObject = receipt?["usage"] as? [String: Any]
         let outputTokens = Network.usageNumber(usageObject?["output_tokens"]) ?? Network.usageNumber(usageObject?["completion_tokens"])
         meter.outputTokens = outputTokens ?? RequestSizeEstimate.tokens(data)
+        if let error = receipt?["error"], !(error is NSNull) {
+            throw MeloError.message("模型返回的错误与结束状态冲突，未执行。")
+        }
+        let assistantContent = receipt?["content"] as? [[String: Any]] ?? []
+        let nativeCalls = anthropic ? try Network.anthropicToolCalls(assistantContent, stopReason:receipt?["stop_reason"] as? String) : []
         // Tool round: only a completed tool turn counts; calls cut off by `length` /
         // `max_tokens` are never executed (the truncation is reported below).
+        if !anthropic, finishReason != "tool_calls", finishReason != "length", let message = (receipt?["choices"] as? [[String:Any]])?.first?["message"] as? [String:Any] {
+            _ = try Network.chatToolCalls(message,reason:finishReason)
+        }
         if input.goalReview == nil, (offersTools || input.internalDefinition != nil || input.internalJob != nil), let receipt, finishReason == (anthropic ? "tool_use" : "tool_calls") {
             var assistantMessage = ((receipt["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any]) ?? [:]
-            if !anthropic { assistantMessage = Network.identifiedToolCalls(assistantMessage, used: &toolCallIDs) }
-            let assistantContent = receipt["content"] as? [[String: Any]] ?? []
-            let calls = anthropic ? Network.anthropicToolCalls(assistantContent) : Network.chatToolCalls(assistantMessage)
+            var calls = nativeCalls
+            if !anthropic {
+                var ids = toolCallIDs
+                assistantMessage = Network.identifiedToolCalls(assistantMessage, used:&ids)
+                calls = try Network.chatToolCalls(assistantMessage,reason:finishReason)
+                toolCallIDs = ids
+            }
             if !calls.isEmpty {
                 let text = anthropic ? assistantContent.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined() : assistantMessage["content"] as? String ?? ""
                 observation.stage(observation.modelStageID, name: "模型请求", status: "completed", output: "模型返回完成 · 请求调用 \(calls.count) 个工具")

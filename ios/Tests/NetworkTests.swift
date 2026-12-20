@@ -1,6 +1,7 @@
 import Foundation
 final class MockProtocol: URLProtocol {
     static var status = 200
+    static var eventStream = false
     static var failure: URLError.Code?
     static var anthropic = false
     static var requestBody: [String: Any] = [:]
@@ -34,7 +35,7 @@ final class MockProtocol: URLProtocol {
             assert(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
         }
         if let failure = Self.failure { client?.urlProtocol(self, didFailWithError: URLError(failure)); return }
-        let response = HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
+        let response = HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":Self.eventStream ? "text/event-stream" : "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         let payload = Self.payloads.isEmpty ? Self.payload : Self.payloads.removeFirst()
         client?.urlProtocol(self, didLoad: Data(payload.utf8))
@@ -267,6 +268,102 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         assert(resultBlocks[0]["type"] as? String == "tool_result" && resultBlocks[0]["tool_use_id"] as? String == "toolu_1" && json(resultBlocks[0]["content"] as? String ?? "")["output"] as? String == #"{"ok":true,"screenshot":"attached"}"#)
         assert(resultBlocks[1]["type"] as? String == "text" && resultBlocks[2]["type"] as? String == "image" && ((resultBlocks[2]["source"] as? [String: Any])?["media_type"] as? String) == "image/jpeg")
 
+        // The native content and stop reason must agree, including JSON
+        // fallback. One invalid block must reject the entire tool round.
+        let nativeTool: [String:Any] = ["type":"tool_use","id":"good","name":"open_url","input":["url":"https://a.example"]]
+        let prose: [String:Any] = ["type":"text","text":"ordinary answer"]
+        let malformed = nativeTool.merging(["id":"bad","input":["not an object"]]) { _, new in new }
+        let missing = nativeTool.merging(["input":NSNull()]) { _, new in new }
+        for streamed in [false, true] {
+            MockProtocol.eventStream = streamed
+            for (reason, blocks) in [("end_turn",[prose,nativeTool]),("stop_sequence",[nativeTool]),
+                                      ("tool_use",[prose]),("tool_use",[missing]),("tool_use",[nativeTool,malformed])] {
+                MockProtocol.requestBodies = []; performed = []
+                func wire(_ object:[String:Any]) throws -> String {
+                    String(decoding:try JSONSerialization.data(withJSONObject:object),as:UTF8.self)
+                }
+                if streamed {
+                    var events:[[String:Any]] = [["type":"message_start","message":["id":"turn"]]]
+                    for (index, block) in blocks.enumerated() {
+                        events.append(["type":"content_block_start","index":index,"content_block":block])
+                        events.append(["type":"content_block_stop","index":index])
+                    }
+                    events.append(["type":"message_delta","delta":["stop_reason":reason]])
+                    events.append(["type":"message_delta","usage":["output_tokens":7]])
+                    events.append(["type":"message_stop"])
+                    MockProtocol.payloads = [try events.map { "data: " + (try wire($0)) + "\n\n" }.joined()]
+                } else {
+                    MockProtocol.payloads = [try wire(["content":blocks,"stop_reason":reason])]
+                }
+                do {
+                    _ = try await Network.reply(messages:[ChatMessage(role:"user",content:"Read https://a.example")],
+                        endpoint:"https://example.invalid/v1/messages",model:"fixture",token:"test-key",
+                        apiProtocol:"anthropic",tools:toolSet,session:session)
+                    fatalError("Conflicting native tool response accepted: \(reason)")
+                } catch { assert(performed.isEmpty && MockProtocol.requestBodies.count == 1) }
+            }
+        }
+        MockProtocol.eventStream = true
+        for partial in ["", #"{"url":"https://a.example"}"#, #"{"url":"https://b.example"}"#] {
+            MockProtocol.requestBodies = []; performed = []
+            let nextBlock = nativeTool.merging(["id":"second"]) { _, new in new }
+            let frames:[[String:Any]] = [
+                ["type":"content_block_start","index":0,"content_block":nativeTool],
+                ["type":"content_block_stop","index":0],
+                ["type":"content_block_start","index":1,"content_block":nextBlock],
+                ["type":"content_block_delta","index":1,"delta":["type":"input_json_delta","partial_json":partial]],
+                ["type":"content_block_stop","index":1],
+                ["type":"message_delta","delta":["stop_reason":"tool_use"]],
+                ["type":"message_stop"]
+            ]
+            MockProtocol.payloads = [try frames.map {
+                "data: " + String(decoding:try JSONSerialization.data(withJSONObject:$0),as:UTF8.self) + "\n\n"
+            }.joined()]
+            let answer = try? await Network.reply(messages:[ChatMessage(role:"user",content:"Read https://a.example")],
+                endpoint:"https://example.invalid/v1/messages",model:"fixture",token:"test-key",
+                apiProtocol:"anthropic",tools:toolSet,session:session)
+            assert(answer == nil && performed.isEmpty && MockProtocol.requestBodies.count == 1)
+        }
+        MockProtocol.eventStream = false
+
+        // Even valid tool arguments never reach the executor if appended
+        // after the model choice has closed.
+        MockProtocol.anthropic = false
+        MockProtocol.eventStream = true
+        let seal = #"{"choices":[{"finish_reason":"tool_calls","delta":{}}]}"#
+        let call = #"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"late","function":{"name":"open_url","arguments":"{\"url\":\"https://a.example\"}"}}]}}]}"#
+        let trailer = #"{"choices":[],"usage":{"prompt_tokens":42}}"#
+        for sequence in [[seal,call], [call,seal,trailer,seal], [call,seal,trailer,call]] {
+            MockProtocol.requestBodies = []; performed = []
+            MockProtocol.payloads = [(sequence + ["[DONE]"]).map { "data: " + $0 + "\n\n" }.joined()]
+            do {
+                _ = try await Network.reply(messages:[ChatMessage(role:"user",content:"Read https://a.example")],
+                    endpoint:"https://example.invalid/chat",model:"fixture",token:"test-key",tools:toolSet,session:session)
+                fatalError("Malformed stream admitted")
+            } catch { assert(performed.isEmpty && MockProtocol.requestBodies.count == 1) }
+        }
+        MockProtocol.eventStream = false
+
+        // A malformed second Chat call must not disappear while the first
+        // enters approval. Conversely a missing compatibility ID is safe.
+        let goodCall: [String:Any] = ["id":"c1","type":"function","function":["name":"open_url","arguments":#"{"url":"https://a.example"}"#]]
+        let missingName: [String:Any] = ["id":"c2","type":"function","function":["arguments":"{}"]]
+        let missingFunction: [String:Any] = ["id":"c3","type":"function"]
+        for malformed in [missingName,missingFunction,[:]] {
+            MockProtocol.requestBodies = []; performed = []
+            let value:[String:Any] = ["choices":[["finish_reason":"tool_calls","message":["role":"assistant","tool_calls":[goodCall,malformed]]]]]
+            MockProtocol.payloads = [String(decoding:try JSONSerialization.data(withJSONObject:value),as:UTF8.self)]
+            let rejected = try? await Network.reply(messages:[ChatMessage(role:"user",content:"Read https://a.example")],
+                endpoint:"https://example.invalid/chat",model:"fixture",token:"test-key",tools:toolSet,session:session)
+            assert(rejected == nil && performed.isEmpty && MockProtocol.requestBodies.count == 1)
+        }
+        MockProtocol.requestBodies = []; performed = []
+        let conflict: [String:Any] = ["error":["code":"failure"],"choices":[["finish_reason":"tool_calls","message":["role":"assistant","tool_calls":[goodCall]]]]]
+        MockProtocol.payloads = [String(decoding:try JSONSerialization.data(withJSONObject:conflict),as:UTF8.self)]
+        let rejected = try? await Network.reply(messages:[ChatMessage(role:"user",content:"Read https://a.example")],
+            endpoint:"https://example.invalid/chat",model:"fixture",token:"test-key",tools:toolSet,session:session)
+        assert(rejected == nil && performed.isEmpty && MockProtocol.requestBodies.count == 1)
+
         // Audit I11: tool calls cut off by `length` / `max_tokens` are never executed; the truncation is reported.
         MockProtocol.anthropic = false; MockProtocol.requestBodies = []; performed = []
         MockProtocol.payloads = ["{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_cut\",\"type\":\"function\",\"function\":{\"name\":\"open_url\",\"arguments\":\"{\\\"url\\\":\\\"https://a.exa\"}}]}}]}"]
@@ -294,9 +391,10 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         assert(echoedIDs == ["call_1", "call_2"] && resultIDs == ["call_1", "call_2"], "each result follows its own call: \(echoedIDs) \(resultIDs)")
         // Ids the server gave are kept, and a made-up one never repeats one of them.
         var usedIDs: Set<String> = []
-        let mixed = Network.identifiedToolCalls(["tool_calls": [["function": ["name": "a"]], ["id": "call_1", "function": ["name": "b"]], ["id": " ", "function": ["name": "c"]]]], used: &usedIDs)
+        let mixed = Network.identifiedToolCalls(["tool_calls": [["function": ["name": "a", "arguments":"{}"]], ["id": "call_1", "function": ["name": "b", "arguments":"{}"]], ["id": " ", "function": ["name": "c", "arguments":"{}"]]]], used: &usedIDs)
         assert((mixed["tool_calls"] as? [[String: Any]])?.map { $0["id"] as? String } == ["call_2", "call_1", "call_3"], "\(String(describing: mixed["tool_calls"]))")
-        assert(usedIDs == ["call_1", "call_2", "call_3"] && Network.chatToolCalls(mixed).map(\.name) == ["a", "b", "c"])
+        let paired = try Network.chatToolCalls(mixed)
+        assert(usedIDs == ["call_1", "call_2", "call_3"] && paired.map(\.name) == ["a", "b", "c"])
 
         // Audit I12: the echoed assistant row carries only role/content/tool_calls (+ reasoning_content when sent).
         MockProtocol.anthropic = false; MockProtocol.requestBodies = []; performed = []

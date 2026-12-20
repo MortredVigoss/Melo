@@ -59,7 +59,7 @@ test('cancellation is recorded, preserves history and offers a fresh explicit re
   assert.equal(task.runHistory.length, 2);
 });
 
-test('provider error, stale completion and restart cannot falsely mark tasks done', () => {
+test('provider error, stale completion and restart cannot falsely mark tasks done', async () => {
   const state = { tasks: [{ id: 'x', status: 'running', execution: { status: 'running', runId: 'new' } }], chatRuns: [{ status: 'running' }] };
   finishTaskRun(state, { runId: 'old' }, { message: { id: 'late', content: 'done' } });
   assert.equal(state.tasks[0].status, 'running');
@@ -67,7 +67,7 @@ test('provider error, stale completion and restart cannot falsely mark tasks don
   assert.equal(state.tasks[0].status, 'blocked');
   state.tasks[0].status = 'running';
   state.tasks[0].execution = { status: 'running', runId: 'restart' };
-  recoverTaskRuns(state);
+  await recoverTaskRuns(state);
   assert.equal(state.tasks[0].status, 'blocked');
   assert.equal(state.chatRuns[0].status, 'interrupted');
   assert.match(state.tasks[0].latestNote, /不会自动重复/);

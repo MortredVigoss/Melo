@@ -1,3 +1,9 @@
+## 2026-12-20 — [Melo 契约第三阶段](docs/contracts-phase3-20261220.md)
+
+run-HH4Rs1 全部 9 阶段通过。6,185 项 JS、43 组 Swift、417 项 JVM、Android 构建和设置浏览器通过。专用模拟器、跨端与 Xcode 记录见实施文档，未使用真实账户或真机。
+
+继续前两阶段的独立分支，基线 98506fe0。新增 65 个检查项从 24 到 65，原 112 项保持通过。28 项协议样本三端合计从 40 到 84，单独计数。文件完整性、恢复和待核对边界见[对照](docs/evidence/contracts-phase3-20261220.json)。未合并或发布。
+
 ## 2026-12-20 — [可执行契约阶段一、二](docs/contracts-phases-1-2-20261220.md)
 
 独立分支 codex/melo-contracts-1220。完整日常显式清单 run-unRaUb 通过 6,017 项 JS、43 组 Swift、408 项 JVM、Android Lint / Debug / Release 和设置浏览器。未做真机、真实模型或付费测试。

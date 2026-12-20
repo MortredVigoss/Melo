@@ -25,8 +25,9 @@ export function closeTurn(run, event, details) {
 // never compatible, even when both messages carry the same local id.
 export function recordedReply(chat, run) {
   if (!run.assistantMessageId) return;
-  return chat.messages.find(({role,id,metadata}) => role === 'assistant' && id === run.assistantMessageId &&
+  const replies = (chat.messages || []).filter(({role,id,metadata}) => role === 'assistant' && id === run.assistantMessageId &&
     (metadata?.turnRequestId == null || metadata.turnRequestId === run.requestId) &&
     (metadata?.runId == null || metadata.runId === run.runId) &&
     (metadata?.chatId == null || metadata.chatId === run.chatId));
+  return replies.length === 1 ? replies[0] : undefined;
 }

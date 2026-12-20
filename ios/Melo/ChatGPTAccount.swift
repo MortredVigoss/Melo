@@ -407,7 +407,10 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         // base64, and byte-by-byte work here would stall the interface.
         let quiet = ChatGPTAccount.StreamUpdates(onObservation: nil, onReceiving: nil, setStatus: { _ in })
         let shown = onDraft == nil ? updates : ChatGPTAccount.StreamUpdates(onObservation: updates.onObservation, onReceiving: updates.onReceiving, setStatus: updates.setStatus, onText: onDraft)
-        let stream = try await ChatGPTAccount.readStream(bytes, maxBytes: imageMode ? 64 * 1024 * 1024 : 8 * 1024 * 1024, acceptImageCompletion: imageMode, requestStarted: requestStarted, requestKey: requestKey, updates: observe ? shown : quiet)
+        // This round may have removed the hosted image tool for a member,
+        // repair, completion check or revocation since the base request.
+        let offeredImage = (body["tools"] as? [[String:Any]])?.contains { $0["type"] as? String == "image_generation" } == true
+        let stream = try await ChatGPTAccount.readStream(bytes, maxBytes: offeredImage ? 64 * 1024 * 1024 : 8 * 1024 * 1024, acceptImageCompletion: offeredImage, requestStarted: requestStarted, requestKey: requestKey, updates: observe ? shown : quiet)
         try await checkCurrent()
         return (stream, RequestSizeEstimate.tokens(payload))
     }

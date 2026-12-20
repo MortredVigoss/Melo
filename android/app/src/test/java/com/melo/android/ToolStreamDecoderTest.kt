@@ -11,6 +11,27 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class ToolStreamDecoderTest {
+    @Test fun portableReceiptMatrix() {
+        val fixtures = MeloJson.parseToJsonElement(java.io.File("../../shared/protocol/tool-receipt-cases.json").readText()).jsonArray
+        val failures = mutableListOf<String>()
+        for (entry in fixtures) {
+            val row = entry.jsonObject
+            val protocol = row.text("protocol")
+            val expected = row.getValue("expected").jsonArray.map { it.jsonPrimitive.content }
+            val result = runCatching {
+                val value = row["body"]?.jsonObject ?: ToolStreamDecoder(protocol).run {
+                    row.getValue("frames").jsonArray.forEach { accept(if (it is JsonPrimitive) it.content else it.toString()) }
+                    finish()
+                }
+                DeviceAgentClient.decode(value, protocol, toolNames = setOf("phone_action"), callIds = mutableSetOf())
+                    .calls.map { it.arguments.text("action").ifBlank { "empty" } }
+            }
+            val actual = result.getOrNull().orEmpty()
+            if (actual != expected) failures += row.text("id") + " got " + actual + " " + result.exceptionOrNull()?.message
+        }
+        assertEquals(emptyList<String>(), failures)
+    }
+
     private val protocols = listOf("chat-completions", "responses", "anthropic")
     private fun frames(protocol: String): List<String> = when (protocol) {
         "responses" -> listOf(
@@ -47,6 +68,216 @@ class ToolStreamDecoderTest {
             assertTrue(progress.any { it.contains("工具参数") })
         }
     }
+    @Test fun choiceSealsBeforeUsageTrailersAndTransportClosure() = runBlocking {
+        val protocol = "chat-completions"
+        val (start, end, seal, done) = frames(protocol)
+        val stop = seal.replace("tool_calls", "stop")
+        val trailer = """{"choices":[],"usage":{"prompt_tokens":53}}"""
+        val complete = listOf(start, end, seal)
+        val after = """{"choices":[{"index":0,"delta":{"content":"late"}}]}"""
+        val invalid = listOf(
+            listOf(start, end, done), listOf(start, end, stop, done),
+            listOf(start, end, seal.replace("tool_calls", "length")), listOf(seal, done),
+            listOf(seal, start, end, done), listOf(start, seal, end, done),
+            listOf(stop, start, end, seal), complete + listOf(seal, done), complete + after,
+            complete + listOf(trailer, start, end, done),
+        )
+        MockWebServer().use { server ->
+            server.start()
+            val connection = Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = protocol, stream = true)
+            var dispatched = 0
+            for (events in invalid + listOf(complete + trailer, complete + listOf(trailer, done))) {
+                server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream")
+                    .setBody(events.joinToString("") { "data: $it\n\n" }))
+                val result = runCatching {
+                    DeviceAgentClient(true).next(connection, "fixture", emptyList(), chatTools = true, toolSpecs = listOf(spec())).also {
+                        dispatched += it.calls.size
+                    }
+                }
+                if (events in invalid) {
+                    assertEquals(events.toString(), 0, dispatched)
+                    assertTrue(events.toString(), result.exceptionOrNull() is ModelRequestFailure)
+                } else {
+                    assertEquals(53L, result.getOrThrow().inputTokens)
+                    assertEquals("observe", result.getOrThrow().calls.single().arguments.text("action"))
+                }
+            }
+            assertEquals(2, dispatched)
+            assertEquals(invalid.size + 2, server.requestCount)
+        }
+    }
+
+    @Test fun responsesItemStateIsCheckedBeforeChatApprovalOrDeviceAdmission() = runBlocking {
+        val arguments = buildJsonObject { put("purpose", "research"); put("goal", "read a page") }
+        fun item(id: String, status: JsonElement?) = buildJsonObject {
+            put("type", "function_call"); put("call_id", id); put("name", "phone_use"); put("arguments", arguments.toString())
+            if (status != null) put("status", status)
+        }
+        val finished = item("valid", JsonPrimitive("completed"))
+        val text = MeloJson.parseToJsonElement("""{"type":"message","content":[{"type":"output_text","text":"done"}]}""")
+        val mixed = buildJsonObject { put("status", "completed"); put("output", JsonArray(listOf(text, finished))) }
+        assertTrue(runCatching { ModelClient.decodeResponse(mixed, "responses") }.isFailure)
+        for (stream in listOf(false, true)) MockWebServer().use { server ->
+            server.start()
+            val c = Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = "responses", stream = stream)
+            fun enqueue(vararg output: JsonElement) {
+                val receipt = buildJsonObject { put("status", "completed"); put("output", JsonArray(output.toList())) }
+                server.enqueue(if (stream) MockResponse().setHeader("Content-Type", "text/event-stream")
+                    .setBody("data: {\"type\":\"response.completed\",\"response\":$receipt}\n\n")
+                else MockResponse().setBody(receipt.toString()))
+            }
+            val approvals = mutableListOf<JsonObject>()
+            val executions = mutableListOf<JsonObject>()
+            val handedOff = mutableListOf<String>()
+            suspend fun runTurn() = com.melo.android.chat.ChatToolLoop(c.protocol, {
+                DeviceAgentClient(true).next(c, "fixture", it, chatTools = true).also { turn -> handedOff += turn.calls.map { call -> call.id } }
+            }, { args ->
+                approvals += args
+                check(args == arguments)
+                executions += args
+                DeviceToolResult(buildJsonObject { put("ok", true) })
+            }).run(mutableListOf())
+            for (status in listOf(JsonPrimitive("incomplete"), JsonPrimitive("failed"), JsonPrimitive("in_progress"),
+                    JsonPrimitive("cancelled"), JsonPrimitive(""), JsonNull, JsonPrimitive(false))) {
+                for (mix in listOf(false, true)) {
+                    if (mix) enqueue(finished, text, item("rejected", status)) else enqueue(item("rejected", status))
+                    enqueue(text)
+                    val error = runCatching { runTurn() }.exceptionOrNull()
+                    assertEquals("stream=$stream status=$status mixed=$mix", emptyList<String>(), handedOff)
+                    assertTrue(error is ModelRequestFailure)
+                    assertTrue(approvals.isEmpty() && executions.isEmpty())
+                    assertEquals("done", runTurn().text)
+                }
+            }
+            for (allowed in listOf(finished, item("legacy", null))) {
+                enqueue(allowed); enqueue(text)
+                assertEquals("done", runTurn().text)
+            }
+            assertEquals(listOf("valid", "legacy"), handedOff)
+            assertEquals(listOf(arguments, arguments), executions)
+            assertEquals(executions, approvals)
+        }
+    }
+
+    @Test fun anthropicStreamCannotReplaceAnAlreadySuppliedArgumentObject() = runBlocking {
+        val good = buildJsonObject { put("purpose", "research"); put("goal", "read the label") }
+        val replacement = JsonObject(good + ("goal" to JsonPrimitive("read the price")))
+        MockWebServer().use { server ->
+            server.start()
+            val c = Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = "anthropic", stream = true)
+            val approvals = mutableListOf<JsonObject>()
+            val calls = mutableListOf<JsonObject>()
+            fun enqueue(initial: JsonElement, vararg fragments: String) {
+                val frames = buildList {
+                    add("""{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call","name":"phone_use","input":$initial}}""")
+                    for (part in fragments) add("""{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":${JsonPrimitive(part)}}}""")
+                    add("""{"type":"content_block_stop","index":0}""")
+                    add("""{"type":"message_delta","delta":{"stop_reason":"tool_use"}}""")
+                    add("""{"type":"message_stop"}""")
+                }
+                server.enqueue(MockResponse().setHeader("Content-Type","text/event-stream").setBody(frames.joinToString("") { "data: $it\n\n" }))
+                server.enqueue(MockResponse().setBody("""{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}"""))
+            }
+            suspend fun runTurn() = com.melo.android.chat.ChatToolLoop(c.protocol, {
+                DeviceAgentClient(true).next(c, "fixture", it, chatTools = true)
+            }, { args ->
+                approvals += args
+                check(args.text("purpose") == "research")
+                calls += args
+                DeviceToolResult(buildJsonObject { put("ok", true) })
+            }).run(mutableListOf())
+            for ((initial, delta) in listOf(good to replacement.toString(), good to good.toString(), good to "",
+                     JsonNull to good.toString(), buildJsonObject {} to "{")) {
+                enqueue(initial, delta)
+                val error = runCatching { runTurn() }.exceptionOrNull()
+                assertTrue(approvals.isEmpty() && calls.isEmpty())
+                assertTrue(error is ModelRequestFailure)
+                assertEquals("done", runTurn().text)
+            }
+            enqueue(good)
+            assertEquals("done", runTurn().text)
+            enqueue(buildJsonObject {}, *replacement.toString().chunked(2).toTypedArray())
+            assertEquals("done", runTurn().text)
+            assertEquals(listOf(good, replacement), calls)
+            assertEquals(calls, approvals)
+        }
+    }
+
+    @Test fun anthropicTerminalsBindApprovalAndDispatchToCompleteBlocks() = runBlocking {
+        val protocol = "anthropic"
+        val input = """{"purpose":"research","goal":"read a page"}"""
+        val block = """{"type":"tool_use","id":"a","name":"phone_use","input":$input}"""
+        val text = """{"type":"text","text":"done"}"""
+        for (stream in listOf(false, true)) MockWebServer().use { server ->
+            server.start()
+            val c = Connection(endpoint = server.url("/model").toString(), model = "fixture", protocol = protocol, stream = stream)
+            fun response(content: String, reason: String): MockResponse {
+                if (!stream) return MockResponse().setBody("""{"stop_reason":"$reason","content":[$content],"usage":{"input_tokens":51}}""")
+                return MockResponse().setHeader("Content-Type", "text/event-stream").setBody(listOf(
+                    """{"type":"content_block_start","index":0,"content_block":$content}""",
+                    """{"type":"content_block_stop","index":0}""",
+                    """{"type":"message_delta","delta":{"stop_reason":"$reason"}}""",
+                    """{"type":"message_delta","delta":{},"usage":{"input_tokens":51}}""",
+                    """{"type":"message_stop"}"""
+                ).joinToString("") { "data: $it\n\n" })
+            }
+            var approvals = 0
+            var effects = 0
+            fun requestApproval(args: JsonObject): Boolean {
+                approvals++
+                return args.text("purpose") == "research"
+            }
+            suspend fun runTurn() = com.melo.android.chat.ChatToolLoop(protocol, {
+                DeviceAgentClient(true).next(c, "fixture", it, chatTools = true).also { turn -> assertEquals(51L, turn.inputTokens) }
+            }, { args ->
+                check(requestApproval(args))
+                effects++
+                DeviceToolResult(buildJsonObject { put("ok", true) })
+            }).run(mutableListOf())
+            for ((content, reason) in listOf(block to "end_turn", text to "tool_use", block.replace(input, "null") to "tool_use")) {
+                server.enqueue(response(content, reason))
+                server.enqueue(response(text, "end_turn"))
+                val result = runCatching { runTurn() }
+                assertEquals(0, approvals)
+                assertEquals(0, effects)
+                assertTrue(result.exceptionOrNull() is ModelRequestFailure)
+                assertEquals("done", runTurn().text)
+            }
+            server.enqueue(response(block, "tool_use"))
+            server.enqueue(response(text, "end_turn"))
+            assertEquals("done", runTurn().text)
+            assertEquals(1, approvals)
+            assertEquals(1, effects)
+            assertEquals(8, server.requestCount)
+        }
+    }
+
+    @Test fun anthropicToolContractAlsoAppliesToBareDecodersAndTextOnlyRequests() {
+        val decoder = ToolStreamDecoder("anthropic")
+        frames("anthropic").map { it.replace(""""stop_reason":"tool_use"""", """"stop_reason":"end_turn"""") }.forEach(decoder::accept)
+        assertTrue(runCatching { decoder.finish() }.isFailure)
+        val text = """{"type":"text","text":"answer"}"""
+        val call = """{"type":"tool_use","id":"a","name":"todo_list","input":{}}"""
+        val json = MeloJson.parseToJsonElement("""{"content":[$text,$call],"stop_reason":"end_turn"}""").jsonObject
+        assertTrue(runCatching { ModelClient.decodeResponse(json, "anthropic") }.isFailure)
+        val stream = StreamDecoder("anthropic")
+        assertTrue(runCatching {
+            stream.accept("""{"type":"content_block_start","index":0,"content_block":$call}""")
+        }.isFailure)
+    }
+
+    @Test fun closedMessagesCannotStartAnotherBlockOrReplaceTheStopReason() {
+        val events = frames("anthropic")
+        for (extra in listOf(events[1], events[5])) {
+            val decoder = ToolStreamDecoder("anthropic")
+            events.dropLast(1).forEach(decoder::accept)
+            assertTrue(runCatching { decoder.accept(extra) }.isFailure)
+        }
+        val stream = ToolStreamDecoder("chat-completions")
+        frames("chat-completions").forEach(stream::accept)
+        assertTrue(runCatching { stream.accept("[DONE]") }.isFailure)
+    }
+
     @Test fun actualHttpSseIsParsedForAllProtocolsAndJsonFallbackStillWorks() = runBlocking {
         for (protocol in protocols) MockWebServer().use { server ->
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream; charset=utf-8").setBody(": heartbeat\n\n" + frames(protocol).joinToString("") { "data: $it\n\n" })); server.start()

@@ -27,8 +27,9 @@ import { FileIdentityOwner } from './dirfdOps.js';
  */
 
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdir, rm, writeFile, readFile, realpath, stat, lstat, symlink, readdir } from 'node:fs/promises';
-import { writeSync, readSync, closeSync as closeFdSync, fstatSync } from 'node:fs';
+import { mkdir, rm, writeFile, realpath, lstat, symlink, readdir } from 'node:fs/promises';
+import { checkRestoreRecord, publishRestore, readRestoreRecord, readRestoreSource } from './restoreIntegrity.js';
+import { readSync, closeSync as closeFdSync, fstatSync, fsyncSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 
 import { getMeloHome } from '../config.js';
@@ -38,7 +39,7 @@ import {
   classifyPath,
 } from './sensitivePaths.js';
 import { safeResolvePath } from './pathResolver.js';
-import { atomicOpenLeaf, unlinkatChecked, symlinkatChecked, openParentDirFd, splitParentLeaf, _raw, C as DC } from './dirfdOps.js';
+import { atomicOpenLeaf, unlinkatChecked, openParentDirFd, splitParentLeaf, _raw, C as DC } from './dirfdOps.js';
 
 const TRASH_DIR_NAME = '.melo-trash';
 export const TRASH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -405,6 +406,10 @@ async function _unsafeRawDelete(paths, ctx = {}) {
           if (n === 0) break;
           total += n;
         }
+        const end=fstatSync(openLeaf.leafFd,{bigint:true});
+        if (total!==fileStat.size || end.size!==BigInt(total) || end.ctimeNs!==identity.original.ctimeNs) {
+          throw new Error('File changed during backup; deletion stopped.');
+        }
         const finalBuf = buf.subarray(0, total);
         await writeFile(dest, finalBuf);
         const sha = createHash('sha256').update(finalBuf).digest('hex');
@@ -457,13 +462,8 @@ async function _unsafeRawDelete(paths, ctx = {}) {
     throw error;
   }
 
-  // Round 13 follow-up #2 (2026-05-03): final unlink phase opens the
-  // parent dirfd, cross-checks {dev, ino} matches the snapshot taken
-  // during backup, then unlinkat through that dirfd. Catches
-  // parent-rmdir+mkdir-different-inode race during the backup→unlink
-  // gap. unlinkat with flags=0 doesn't follow symlinks — symlink
-  // entries delete the link, never the target. Directories never reach
-  // this loop: the backup phase above refuses them.
+  // Verify the saved copy before removing each entry. Link text cannot be
+  // edited in place. A regular file additionally needs a version check.
   const removed = [];
   const failed = [];
   for (const entry of fileEntries) {
@@ -471,18 +471,21 @@ async function _unsafeRawDelete(paths, ctx = {}) {
       const [parent, leaf] = splitParentLeaf(entry.originalPath);
       const parentSnapshot = parentInoByPath.get(entry.originalPath);
 
-      // Round 13 follow-up #5 (Codex 🔴): use unlinkatChecked so the
-      // {dev, ino} check and the unlinkat syscall happen on the SAME
-      // dirfd. Bare atomicUnlink would re-open the parent — a
-      // rmdir+mkdir between our prior probe and that re-open could
-      // bind unlinkat to the new (different-inode) parent and delete
-      // the wrong file at the same leaf name.
       ctx.assertActive();
-      await unlinkatChecked(parent, leaf, parentSnapshot);
+      const persisted=readRestoreRecord(root,folderName);
+      checkRestoreRecord(persisted);
+      if (persisted.operationId!==operationId || JSON.stringify(persisted.files)!==JSON.stringify(fileEntries)) {
+        throw new Error('Trash manifest changed; deletion stopped.');
+      }
+      readRestoreSource(join(persisted.opDir,'files'),entry,entry.trashedAs,Infinity,{link:entry.wasSymlink});
+      ctx.assertActive();
+      if (entry.wasSymlink) await unlinkatChecked(parent,leaf,parentSnapshot);
+      else removeSavedVersion(parent,leaf,parentSnapshot,entry,ctx.assertActive,persisted.opDir);
       removed.push(entry.originalPath);
     } catch (err) {
       failed.push({
         path: entry.originalPath,
+        ...(err?.recoveryPath && {recoveryPath:err.recoveryPath}),
         error: err?.message || String(err),
       });
     }
@@ -496,6 +499,77 @@ async function _unsafeRawDelete(paths, ctx = {}) {
     removed,
     failed,
   };
+}
+
+// Read the pinned file from offset zero, independently of its current
+// cursor. Verify the entire backup again after isolating the live entry.
+function matchesBackup(fd,entry) {
+  const hash=createHash('sha256');
+  const block=Buffer.allocUnsafe(Math.min(entry.size,65536));
+  for (let offset=0;offset<entry.size;) {
+    const read=readSync(fd,block,0,Math.min(block.length,entry.size-offset),offset);
+    if (!read) return false;
+    hash.update(block.subarray(0,read));
+    offset+=read;
+  }
+  return hash.digest('hex')===entry.sha256;
+}
+
+// Use the same on-disk review marker as restore. The original location
+// and its sibling conflict copy must survive a cold restart together.
+function retainConflict(directory,target,stage) {
+  const parent=openParentDirFd(directory);
+  let fd;
+  try {
+    fd=_raw.openat(parent,'restore.pending.json',DC.O_WRONLY|DC.O_CREAT|DC.O_EXCL|DC.O_NOFOLLOW,0o600);
+    writeFileSync(fd,JSON.stringify({target,stage}));
+    fsyncSync(fd);
+    fsyncSync(parent);
+  } finally {
+    if (fd!=null) closeFdSync(fd);
+    closeFdSync(parent);
+  }
+}
+
+function removeSavedVersion(parent,leaf,identity,entry,assertActive,directory) {
+  const dir=openParentDirFd(parent);
+  const stage='.melo-publish-'+randomUUID()+'.tmp';
+  let fd;
+  const changed=()=>Object.assign(new Error('File changed after backup. Review the current file before deleting.'),{code:'ESTALE'});
+  const version=()=>fstatSync(fd,{bigint:true});
+  try {
+    identity.assertEntry(dir);
+    fd=_raw.openat(dir,leaf,DC.O_RDONLY|DC.O_NONBLOCK|DC.O_NOFOLLOW);
+    identity.assertOpened(fd);
+    const before=version();
+    if (!before.isFile() || before.nlink!==1n || before.ctimeNs!==identity.original.ctimeNs ||
+        before.size!==BigInt(entry.size) || !matchesBackup(fd,entry)) throw changed();
+    assertActive();
+    // The native operation checks the original descriptor, ctime and
+    // parent again. Move exclusively before unlinking. If a concurrent
+    // writer changes the pinned file, never discard their new bytes.
+    _raw.publishAt(dir,parent,leaf,fd,before.ctimeNs,stage,-1,0n);
+    try {
+      const staged=version();
+      if (staged.size!==before.size || staged.mtimeNs!==before.mtimeNs || !matchesBackup(fd,entry)) throw changed();
+      assertActive();
+      _raw.discardAt(dir,stage,fd,staged.ctimeNs);
+    } catch (error) {
+      try {
+        _raw.publishAt(dir,parent,stage,fd,version().ctimeNs,leaf,-1,0n);
+      } catch {
+        // An independent creation now owns the target. Do not replace it.
+        let markerError;
+        try { retainConflict(directory,entry.originalPath,stage); }
+        catch (failure) { markerError=failure; }
+        throw Object.assign(new Error('Review the changed file beside the original: '+stage,{cause:markerError}),{recoveryPath:stage});
+      }
+      throw error;
+    }
+  } finally {
+    if (fd!=null) closeFdSync(fd);
+    closeFdSync(dir);
+  }
 }
 
 // ── listTrash ────────────────────────────────────────────────────────
@@ -517,11 +591,9 @@ export async function listTrash() {
   const out = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const manifestPath = join(root, entry.name, 'manifest.json');
     try {
-      const raw = await readFile(manifestPath, 'utf8');
-      const manifest = JSON.parse(raw);
-      out.push({ folderName: entry.name, ...manifest });
+      const record = readRestoreRecord(root,entry.name);
+      if (entry.name.endsWith('_'+shortHash(record.operationId))) out.push({...record,folderName:entry.name});
     } catch {
       // Missing/corrupt manifest → skip; UI can offer "purge orphans"
       // from a future admin button.
@@ -547,6 +619,7 @@ export async function restoreFromTrash(operationId, opts = {}) {
   try {
     assertValidOperationId(operationId);
 
+    const meloHome = getMeloHome();
     const all = await listTrash();
     const target = all.find(x => x.operationId === operationId);
     if (!target) {
@@ -556,15 +629,16 @@ export async function restoreFromTrash(operationId, opts = {}) {
       throw new Error(`Trash entry is marked non-restorable.`);
     }
 
-    const meloHome = getMeloHome();
     const root = trashRoot(meloHome);
-    const opDir = join(root, target.folderName);
+    const opDir = target.opDir;
+    checkRestoreRecord(target,opts.expectedVersion);
     await assertWithinRoot(opDir, root);
     const filesDir = join(opDir, 'files');
 
     // Round 13 (2026-05-03): parent inode anchor captured via dirfd
     // probe; final fs op binds parent through openat/unlinkat.
     const expectedRealByLexical = new Map();
+    const linkTargets = new Map();
     const parentInoByLexical = new Map();
     for (const entry of target.files) {
       const { realPath, hasSymlinkInChain } = await safeResolvePath(entry.originalPath);
@@ -595,13 +669,11 @@ export async function restoreFromTrash(operationId, opts = {}) {
             `manifest is missing a symlinkTarget field.`,
           );
         }
-        const targetResolved = await safeResolvePath(
-          entry.symlinkTarget.startsWith('/')
-            ? entry.symlinkTarget
-            // Relative symlink — resolve relative to the link's parent
-            // directory (mirrors how the kernel would interpret it).
-            : join(dirname(entry.originalPath), entry.symlinkTarget),
-        );
+        // Relative targets resolve from the original parent, not the trash.
+        const targetPath = entry.symlinkTarget.startsWith('/') ? entry.symlinkTarget :
+          join(dirname(entry.originalPath),entry.symlinkTarget);
+        const targetResolved = await safeResolvePath(targetPath);
+        linkTargets.set(entry,{path:targetPath,real:targetResolved.realPath});
         if (
           isHardBlockedWrite(entry.symlinkTarget) ||
           isHardBlockedWrite(targetResolved.realPath)
@@ -650,6 +722,15 @@ export async function restoreFromTrash(operationId, opts = {}) {
       }
     }
 
+    // Check every file and link before publishing the first member. Retain
+    // identities only, not the contents of an entire multi-file deletion.
+    const sources = new Map();
+    for (const entry of target.files) {
+      if (entry.wasDirectory) continue;
+      const {read,version} = readRestoreSource(filesDir,entry,entry.trashedAs,Infinity,{link:linkTargets.has(entry)});
+      sources.set(entry,{read,version});
+    }
+
     // Layer (c)+(d): optional UI approval, then atomic commit. Codex C
     // round 5 (2026-05-03): no-UI path now uses module-private
     // _commitRestore (no gate token mint exposure). UI path still
@@ -662,8 +743,9 @@ export async function restoreFromTrash(operationId, opts = {}) {
     const restored = [];
     const skipped = [];
     for (const entry of target.files) {
-      let exists = false;
-      try { await stat(entry.originalPath); exists = true; } catch {}
+      // The named entry, including a dangling link, occupies the slot.
+      const parentSnapshot = parentInoByLexical.get(entry.originalPath);
+      const exists = parentSnapshot.existed;
       if (exists && !opts.overwrite) {
         skipped.push({ path: entry.originalPath, reason: 'already exists' });
         continue;
@@ -708,33 +790,12 @@ export async function restoreFromTrash(operationId, opts = {}) {
         );
       }
 
-      const src = join(filesDir, entry.trashedAs);
-      const parentSnapshot = parentInoByLexical.get(entry.originalPath);
-
-      if (entry.wasSymlink) {
-        // Round 13 follow-up #5 (Codex 🟠): symlink restore uses
-        // symlinkatChecked so the parent {dev, ino} verification and
-        // the symlinkat syscall both go through the same dirfd. Same
-        // for the overwrite-slot unlink (unlinkatChecked). Bare
-        // atomicSymlink/atomicUnlink would re-open the parent and
-        // leave a probe→reopen race window.
-        const parentDir = dirname(entry.originalPath);
-        const leaf = entry.originalPath.slice(parentDir.length + 1);
-        // Do not interrupt replacement between unlinking and recreating the link.
-        assertActive();
-        if (exists && opts.overwrite) {
-          try {
-            await unlinkatChecked(parentDir, leaf, parentSnapshot);
-          } catch (err) {
-            throw new Error(
-              `Cannot remove existing entry at ${entry.originalPath} before ` +
-              `symlink restore: ${err.message}`,
-            );
-          }
-        }
-        await symlinkatChecked(parentDir, leaf, entry.symlinkTarget, parentSnapshot);
-        restored.push(entry.originalPath);
-      } else if (entry.wasDirectory) {
+      // Authorizing a name must not implicitly authorize a redirection
+      // while the client was waiting for file permission.
+      const link = linkTargets.get(entry);
+      if (link) await _commitRestore(link.path,link.real);
+      checkRestoreRecord(target);
+      if (entry.wasDirectory) {
         // Round 13 follow-up #2 (2026-05-03): directory restore is
         // refused along with directory delete. Legacy manifests
         // (pre-round-13-followup-2) may contain wasDirectory entries;
@@ -747,38 +808,13 @@ export async function restoreFromTrash(operationId, opts = {}) {
           `file_write per-entry, or bash (with Phase 2D safety gate).`,
         );
       } else {
-        // File restore: atomicOpenLeaf binds parent through dirfd and
-        // openat-creates the leaf. Cross-check parent {dev, ino}
-        // matches precheck. Then writeSync via fd.
-        // Load the backup BEFORE the open that creates or truncates the target.
-        // Once the open begins, complete the write even on cancellation.
-        const buf = await readFile(src);
-        const [resolvedParent, resolvedLeaf] = splitParentLeaf(resolvedTarget);
-        let openLeaf;
-        try {
-          assertActive();
-          openLeaf = await atomicOpenLeaf(
-            resolvedParent,
-            resolvedLeaf,
-            DC.O_WRONLY | DC.O_TRUNC | (exists ? 0 : DC.O_CREAT | DC.O_EXCL),
-            0o644,
-            parentSnapshot,
-          );
-        } catch (err) {
-          if (err.code === 'ELOOP') {
-            throw new Error(
-              `Refusing to restore over symlink at ${resolvedTarget} ` +
-              `(kernel ELOOP via O_NOFOLLOW).`,
-            );
-          }
-          throw err;
+        // A restored link replaces the lexical entry, never its referent.
+        if (resolvedTarget !== (entry.wasSymlink ? expectedRealByLexical.get(entry.originalPath) : parentSnapshot.path)) {
+          throw new Error('Restore target changed after approval.');
         }
-        try {
-          writeSync(openLeaf.leafFd, buf, 0, buf.length, 0);
-        } finally {
-          openLeaf.closeLeaf();
-        }
-        restored.push(resolvedTarget);
+        assertActive();
+        publishRestore({record:target,identity:parentSnapshot,source:sources.get(entry),assertActive});
+        restored.push(parentSnapshot.path);
       }
     }
 

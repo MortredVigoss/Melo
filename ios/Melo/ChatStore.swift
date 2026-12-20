@@ -259,19 +259,27 @@ import Combine
         let runID = executionRecords[scene].runId
         let saved = recovery(for: chatID)
         guard restoreNotes(saved?.supplements ?? [], chatID: chatID) else { return }
-        let steps = RunProgress.steps(executionRecords[scene], limit: 12).filter { $0.state == .done }
-        var lines = [InterfaceCopy.localized("任务已暂停，进度已保存。")]
+        let photos: PhotoRecovery.Delivery?
+        do { photos = try saved?.photos?.delivery(in:imageLibrary) }
+        catch { self.error = error.localizedDescription; return }
+        let steps = RunProgress.steps(executionRecords[scene], limit: 12).filter { $0.state == .done && photos == nil }
+        var lines = [photos?.receipt.summary ?? InterfaceCopy.localized("任务已暂停，进度已保存。")]
         lines += steps.map { $0.detail.isEmpty ? $0.title : $0.title + " · " + $0.detail }
-        if saved?.canContinue != true { lines.append(InterfaceCopy.localized("请先核对上一步操作的结果。")) }
+        if photos == nil && saved?.canContinue != true { lines.append(InterfaceCopy.localized("请先核对上一步操作的结果。")) }
         let message = ChatMessage(role: "assistant", content: lines.joined(separator: "\n"))
+        if let photos, !photos.images.isEmpty {
+            do { try imageLibrary.bind(photos.images,to:message.id); imageRevision += 1 }
+            catch { self.error = error.localizedDescription; return }
+        }
         let before = chats[idx]
         chats[idx].messages.append(message); chats[idx].updatedAt = timestamp()
         do { try save() } catch { chats[idx] = before; self.error = error.localizedDescription; return }
+        if let photos { applyPhotoReceipt(photos.receipt, index:scene) }
         executionRecords[scene].messageId = message.id; saveExecutionRecords()
         discardCheckpoint(runID)
     }
     private func resumeOnReturn(_ chatID: String) {
-        guard foregroundReady, !isBackground, let saved = recovery(for: chatID), saved.automatic,
+        guard foregroundReady, !isBackground, let saved = recovery(for: chatID), saved.photos == nil, saved.automatic,
               saved.canContinue, saved.attempts < 3 else { return }
         continueReply(chatID)
     }
@@ -351,22 +359,38 @@ import Combine
         let reconciled = ExecutionRecord.reconcilingHistory(executionRecords, chats: chats, messageSources: preferences.messageSources ?? [:])
         if reconciled != executionRecords { executionRecords = reconciled; saveExecutionRecords() }
     }
+    private func applyPhotoReceipt(_ receipt: AgentCompletionReceipt?, index: Int) {
+        executionRecords[index].imageProgress?.saved = receipt?.completedSteps ?? 0
+        executionRecords[index].completion = receipt
+        // Discard provisional per-photo labels. Only verified saved outputs
+        // can contribute to the first frame or the local closing message.
+        executionRecords[index].pipeline?.removeAll { $0.id.hasPrefix("image:each:") }
+    }
     private func loadExecutionRecords() {
         guard storageReady else { executionReady = false; return }
         guard FileManager.default.fileExists(atPath: sceneFile.path) else { return }
         do {
             executionRecords = try JSONDecoder().decode([ExecutionRecord].self, from: Data(contentsOf: sceneFile))
-            for index in executionRecords.indices where !executionRecords[index].terminal { executionRecords[index].finish("interrupted") }
+            for index in executionRecords.indices {
+                if !executionRecords[index].terminal { executionRecords[index].finish("interrupted") }
+                let record = executionRecords[index]
+                guard record.status == "interrupted", record.imageProgress != nil, record.messageId == nil else { continue }
+                let saved = recovery(for: record.chatId)
+                let receipt = saved?.runID == record.runId ? try? saved?.photos?.delivery(in:imageLibrary).receipt : nil
+                applyPhotoReceipt(receipt,index:index)
+            }
             saveExecutionRecords()
         } catch { executionReady = false; self.error = "任务回看记录读取失败，已保留原文件。对话仍可使用。" }
     }
+    private func persistExecutionRecords() throws {
+        guard executionReady, storageReady else { throw SharedAgentCoreError.unavailable }
+        try BackgroundReplyStorage.write(JSONEncoder().encode(executionRecords), to: sceneFile)
+        lastSceneSave = Date()
+    }
     private func saveExecutionRecords() {
         guard executionReady, storageReady else { return }
-        do {
-            try FileManager.default.createDirectory(at: sceneFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try BackgroundReplyStorage.write(JSONEncoder().encode(executionRecords), to: sceneFile)
-            lastSceneSave = Date()
-        } catch { self.error = "任务记录暂未保存，对话记录不受影响。" }
+        do { try persistExecutionRecords() }
+        catch { self.error = "任务记录暂未保存，对话记录不受影响。" }
     }
     /// One background allowance per running reply (iOS identifiers are per run).
     private func makeBackground() -> ReplyBackgroundLifetime {
@@ -412,8 +436,22 @@ import Combine
         guard let index = executionRecords.firstIndex(where: { $0.runId == runID }),
               let state = PhoneTurnLifecycle.finish(executionRecords[index].status, on: event) else { return }
         memberJobs[runID] = nil
+        if state == "cancelled", var stopped = checkpoint(runID), stopped.photos != nil {
+            // A user stop may leave paid work on the device. Retain it for
+            // local closing, with no authority to send the remaining jobs.
+            stopped.supportsContinuation = false
+            stopped.automatic = false
+            do { try persist(stopped) } catch { self.error = error.localizedDescription; cachedCheckpoints[runID] = stopped }
+            executionRecords[index].finish("interrupted")
+            applyPhotoReceipt(try? stopped.photos?.delivery(in:imageLibrary).receipt,index:index)
+            saveExecutionRecords()
+            return
+        }
         executionRecords[index].completion = completion ?? (["completed", "interrupted"].contains(state) ? nil : AgentCompletionReceipt.make(goal: executionRecords[index].query, reply: "", terminalReason: state == "cancelled" ? "CANCELLED" : "REQUEST_FAILED"))
         executionRecords[index].finish(state, messageID: message?.id)
+        if state == "interrupted", let batch = checkpoint(runID)?.photos {
+            applyPhotoReceipt(try? batch.delivery(in:imageLibrary).receipt,index:index)
+        }
         if let message { executionRecords[index].reconcileReferences(message: message, annotations: sources) }
         saveExecutionRecords()
     }
@@ -699,7 +737,12 @@ import Combine
             return
         }
         if plan.makesImage, connectionCapabilities["imageGen"] == false { fail("此模型已设为不支持图片输出，请选择生图模型或修改能力设置。"); return }
-        if retry, plan.makesImage, let question = chats[index].messages.last, question.role == "user" {
+        if let prior = resuming {
+            guard prior.photos?.matches(plan:plan,prompt:clean) ?? !plan.makesImage else {
+                fail("图片任务或输入已变化，请先核对已保存的进度。"); return
+            }
+        }
+        if retry, resuming == nil, plan.makesImage, let question = chats[index].messages.last, question.role == "user" {
             do { try imageLibrary.bind(plan.references.compactMap { imageLibrary.index.assets[$0.id] }, to: question.id, request: plan) }
             catch { fail(error.localizedDescription); return }
         }
@@ -752,7 +795,7 @@ import Combine
         let isCurrent: @MainActor () -> Bool = { [weak self] in self?.runs[chatID]?.attempt == attempt }
         var record: ExecutionRecord
         var saved: ReplyCheckpoint
-        let supplements = PhoneSupplements(history: history, resumeGoal: resuming?.cursor.goal, imagePlan: plan)
+        let supplements = PhoneSupplements(history: history, resumeGoal: resuming?.cursor.goal, imagePlan: plan, restrictions:resuming?.restrictions)
         if let prior = resuming {
             let verified = prior.canContinue && protectedDataAvailable(prior) && prior.binding == binding &&
                 prior.chatID == chatID && prior.questionID == history.last?.id && recovery(for: chatID)?.runID == prior.runID
@@ -771,16 +814,26 @@ import Combine
                 fail(InterfaceCopy.localized("本轮无法再容纳这段补充，已保留全文。请拆分或另发。"))
                 return
             }
+            if let photos = prior.photos {
+                guard let delivery = try? photos.delivery(in:imageLibrary, bindingMatches:verified, authorized:supplements.allows("image_generation"), resume:true),
+                      !delivery.pending.isEmpty else { fail("请先核对上一步操作的结果。"); return }
+            }
             saved = prior; saved.automatic = false; saved.attempts += 1
+            saved.restrictions = supplements.restrictions()
             do { try persist(saved) } catch { fail(error.localizedDescription); return }
             record = executionRecords[idx]; record.status = "running"; record.finishedAt = nil; record.completion = nil; record.beginActivity()
             executionRecords[idx] = record
         } else {
             record = ExecutionRecord(chatId: chatID, query: history.last?.content ?? "", requestedModel: requested); record.beginActivity(newRun: true)
-            if plan.makesImage { record.imageProgress = ExecutionImageProgress(startedAt: record.startedAt) }
+            let separate = plan.separately == true && plan.references.count > 1
+            if plan.makesImage { record.imageProgress = ExecutionImageProgress(requested:separate ? plan.references.count : 1, startedAt: record.startedAt) }
             saved = ReplyCheckpoint(runID: record.runId, chatID: chatID, questionID: history.last!.id, binding: binding,
-                                    supportsContinuation: teamPlan == nil && video == nil && !plan.makesImage)
-            do { try persist(saved) } catch { fail(error.localizedDescription); return }
+                                    supportsContinuation: teamPlan == nil && video == nil && (!plan.makesImage || separate))
+            do {
+                if separate { saved.photos = try PhotoRecovery(plan:plan,prompt:clean,library:imageLibrary) }
+                saved.restrictions = supplements.restrictions()
+                try persist(saved)
+            } catch { fail(error.localizedDescription); return }
             if let superseded, restoreNotes(superseded.supplements, chatID: chatID, submitted: voiceTurn ? nil : text) {
                 discardCheckpoint(superseded.runID)
             }
@@ -862,7 +915,9 @@ import Combine
                 try Task.checkCancellation()
                 guard let self, isCurrent(), !self.expiredRuns.contains(record.runId),
                       var current = self.checkpoint(record.runId) else { throw CancellationError() }
-                current.cursor = cursor; current.supplements = supplements.queued; try self.persist(current)
+                current.cursor = cursor; current.supplements = supplements.queued
+                current.restrictions = supplements.restrictions()
+                try self.persist(current)
             },
             maxTaskIterations: selectedAgent.maxTaskIterations,
             evaluationMode: selectedAgent.evaluationMode ?? "quick",
@@ -879,7 +934,18 @@ import Combine
         let generationAtStart = foregroundGeneration
         runs[chatID] = ActiveRun(runID: record.runId, attempt: attempt, task: nil, background: replyBackground)
         let leadBinding = elevationBinding(runID: record.runId, agent: selectedAgent, parent: nil, chatID: chatID, ownSnapshot: leadSnapshot, parentSnapshot: nil, budget: runBudget)
-        supplements.hostAllows = { isCurrent() && leadBinding.allowsHostedTool($0) }
+        let routeAccount = account.activeID, routeProject = project(for:chatID)?.id
+        supplements.hostAllows = { [weak self] name in
+            guard let self, isCurrent(), leadBinding.allowsHostedTool(name) else { return false }
+            guard name == "image_generation", plan.makesImage else { return true }
+            guard self.agent(for:chatID).id == selectedAgent.id,
+                  self.project(for:chatID)?.id == routeProject else { return false }
+            if useChatGPT { return self.account.activeID == routeAccount }
+            if let connection = selectedConnection {
+                return (try? self.loadConnections().first { $0.id == connection.id }) == connection
+            }
+            return self.replyLoader != nil || (Secrets.read("modelKey") == key && UserDefaults.standard.string(forKey:"modelEndpoint") == endpoint)
+        }
         replyBackground.begin(runID: record.runId) { [weak self] in
             guard let self else { return }
             guard self.runs[chatID]?.runID == record.runId else { return }
@@ -977,6 +1043,14 @@ import Combine
                 guard let position = chats.firstIndex(where: { $0.id == chatID }) else { finishRun(record.runId, event: .restart); return }
                 let message = ChatMessage(role: "assistant", content: reply.text)
                 var attachments: [LocalImage] = []
+                if let batch = checkpoint(record.runId)?.photos {
+                    let verified = try batch.delivery(in:imageLibrary)
+                    attachments = verified.images
+                    if let index = executionRecords.firstIndex(where: { $0.runId == record.runId }) {
+                        executionRecords[index].imageProgress?.saved = verified.receipt.completedSteps
+                        executionRecords[index].imageProgress?.finishedAt = timestamp()
+                    }
+                }
                 // Web screenshots render under the reply like generated images, but only when the user asked to
                 // see a page: the ones taken to read or navigate stay with the model. A failed save never loses the answer.
                 for shot in WebPageText.userWantsScreenshot(clean) ? screenshots.items + teamScreenshots.items : [] {
@@ -1028,7 +1102,7 @@ import Combine
                 }
                 if !expiredRuns.contains(record.runId) { finishRun(record.runId, event: .cancel); persistToolTrace(runID: record.runId, chatID: chatID, status: "cancelled") } }
             catch {
-                if !expiredRuns.contains(record.runId), checkpoint(record.runId) != nil, ((error as? URLError)?.interruptsPhoneReply == true || checkpoint(record.runId)?.cursor.inFlightEffect != nil) {
+                if !expiredRuns.contains(record.runId), checkpoint(record.runId) != nil, ((error as? URLError)?.interruptsPhoneReply == true || checkpoint(record.runId)?.cursor.inFlightEffect != nil || checkpoint(record.runId)?.photos != nil) {
                     pauseReply(record.runId, automatic: isBackground, budget: runBudget)
                     finishRun(record.runId, event: .restart)
                     return
@@ -1044,46 +1118,67 @@ import Combine
     private func editEachPhoto(_ plan: ImageTaskPlan, supplements: PhoneSupplements, prompt: String, history: [ChatMessage], instructions: String, runID: String, useChatGPT: Bool, codexModel: String, endpoint: String, key: String) async throws -> ModelReply {
         let references = plan.references, total = references.count
         let library = imageLibrary, loader = replyLoader, chatAccount = account
-        var outcomes = [Result<ModelReply, Error>?](repeating: nil, count: total)
-        let attempt: @MainActor (Int) async throws -> ModelReply = { index in
-            let single = plan.single(references[index])
-            let inputs = try library.inputs(single.references)
-            if let loader { return try await loader(history, single.instructions(instructions)) }
-            if useChatGPT {
-                let hooks = AgentLoopHooks(liveToolAllowed: { supplements.allows($0) })
-                return try await chatAccount.reply(messages: history, model: codexModel, instructions: instructions, imageInputs: inputs, imageTask: single, hooks: hooks)
-            }
-            return try await ImageNetwork.reply(prompt: prompt, task: single, inputs: inputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") })
-        }
-        for start in stride(from: 0, to: total, by: 2) {
-            try Task.checkCancellation()
-            let batch = start..<min(start + 2, total)
-            for index in batch { stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: "running", output: "正在修改") }
-            for (index, outcome) in await supplements.imageBatch(batch, operation: attempt) {
-                outcomes[index] = outcome
-            }
-            try Task.checkCancellation()
-            for index in batch {
-                switch outcomes[index] {
-                case .success(let reply)?: stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: reply.images.isEmpty ? "failed" : "completed", output: reply.images.isEmpty ? "服务没有返回图片" : "已收到修改后的图片")
-                case .failure(let error)?: stage(runID, id: "image:each:\(index)", name: "第 \(index + 1)/\(total) 张", status: "failed", output: String(error.localizedDescription.prefix(300)))
-                case nil: break
+        guard let batch = checkpoint(runID)?.photos, batch.matches(plan:plan,prompt:prompt) else { throw SharedAgentCoreError.invalidReply }
+        let pending = try batch.delivery(in:library,bindingMatches:batch.matches(plan:plan,prompt:prompt),
+                                         authorized:supplements.allows("image_generation"),resume:true).pending
+        guard !pending.isEmpty else { throw MeloError.message("请先核对上一步操作的结果。") }
+        let attempt: @MainActor (Int) async throws -> Void = { [self] position in
+            let index = pending[position], original = references[index]
+            let single = plan.single(original)
+            let inputs = try batch.inputs(index,library:library)
+            let mark: @MainActor () throws -> Void = { [self] in
+                try Task.checkCancellation()
+                guard !expiredRuns.contains(runID), supplements.allows("image_generation"),
+                      executionRecords.contains(where: { $0.runId == runID && $0.status == "running" }),
+                      var saved = checkpoint(runID), let current = saved.photos else { throw CancellationError() }
+                try current.admit(index,saveScene:persistExecutionRecords) { admitted in
+                    saved.photos = admitted
+                    try persist(saved)
                 }
             }
-        }
-        var images: [ImagePayload] = [], owners: [[String]] = [], failures: [String] = []
-        for (index, outcome) in outcomes.enumerated() {
-            switch outcome {
-            case .success(let reply)? where !reply.images.isEmpty:
-                images.append(contentsOf: reply.images); owners.append(contentsOf: reply.images.map { _ in [references[index].id] })
-            case .failure(let error)?: failures.append("第 \(index + 1) 张未完成：\(error.localizedDescription)")
-            default: failures.append("第 \(index + 1) 张未完成：服务没有返回图片。")
+            let reply: ModelReply
+            if let loader {
+                try mark()
+                reply = try await loader(history,single.instructions(instructions))
+            } else if useChatGPT {
+                try mark()
+                let hooks = AgentLoopHooks(liveToolAllowed: { supplements.allows($0) })
+                reply = try await chatAccount.reply(messages:history,model:codexModel,instructions:instructions,imageInputs:inputs,imageTask:single,hooks:hooks)
+            } else {
+                reply = try await ImageNetwork.reply(prompt:prompt,task:single,inputs:inputs,endpoint:endpoint,token:key,allowed:{ supplements.allows("image_generation") },beforeDispatch:mark)
             }
+            // A concurrent sibling or a supplement can have changed the checkpoint.
+            guard var current = checkpoint(runID), current.photos != nil, !expiredRuns.contains(runID) else { throw CancellationError() }
+            let assets = try reply.images.map {
+                try library.store($0.data,title:"修改后的图片",references:[original.id],reportedModel:$0.reportedModel,revisedPrompt:$0.revisedPrompt)
+            }
+            try current.photos?.save(index,results:assets,library:library)
+            try persist(current)
         }
-        if images.isEmpty, case .failure(let error)? = outcomes.first { throw error }
-        if images.isEmpty { throw MeloError.message("这几张图片都没有修改成功，要求和原图已保留。") }
-        let summary = (["已逐张修改 \(total - failures.count)/\(total) 张。"] + failures).joined(separator: "\n")
-        return ModelReply(text: summary, images: images, imageReferences: owners)
+        for start in stride(from:0,to:pending.count,by:2) {
+            try Task.checkCancellation()
+            if !supplements.allows("image_generation") { break }
+            let pair = start..<min(start + 2,pending.count)
+            for i in pair { stage(runID,id:"image:each:\(pending[i])",name:"第 \(pending[i]+1)/\(total) 张",status:"running",output:"正在修改") }
+            var admissionFailure: Error?
+            for (position,outcome) in await supplements.imageBatch(pair,operation:attempt) {
+                let i = pending[position]
+                switch outcome {
+                case .success: stage(runID,id:"image:each:\(i)",name:"第 \(i+1)/\(total) 张",status:"completed",output:"图片已保存")
+                case .failure(let error):
+                    // The durable marker, not the error class, distinguishes
+                    // a refused reservation from a lost provider receipt.
+                    if checkpoint(runID)?.photos?.isPending(i) == true { admissionFailure = error }
+                    stage(runID,id:"image:each:\(i)",name:"第 \(i+1)/\(total) 张",status:"failed",output:String(error.localizedDescription.prefix(300)))
+                }
+            }
+            try Task.checkCancellation()
+            if let admissionFailure { throw admissionFailure }
+        }
+        try Task.checkCancellation()
+        guard let current = checkpoint(runID)?.photos else { throw SharedAgentCoreError.invalidReply }
+        let result = try current.delivery(in:library)
+        return ModelReply(text:result.receipt.summary,completion:result.receipt)
     }
     func armTeam(_ team: PhoneTeamPlan?, chatID: String) { pendingTeams[chatID] = team }
     /// A supplement typed during a reply (desktop parity): the running reply keeps going and
@@ -1107,6 +1202,7 @@ import Combine
         do {
             let accepted = try queue.admit(text) { clean in
                 saved.supplements.append(clean)
+                saved.restrictions = queue.restrictions(adding:clean)
                 try persist(saved)
             }
             guard accepted else {
@@ -1496,7 +1592,7 @@ import Combine
     }
     private func pauseReply(_ runID: String, automatic: Bool, budget: PhoneRunBudget) {
         guard var saved = checkpoint(runID) else { return }
-        saved.automatic = automatic && saved.canContinue
+        saved.automatic = automatic && saved.photos == nil && saved.canContinue
         saved.cursor.budget = (try? budget.resumeData()) ?? saved.cursor.budget
         do { try persist(saved) } catch { self.error = error.localizedDescription }
     }
@@ -1524,6 +1620,7 @@ import Combine
         guard !isSending(chatID), awaitingReply(chatID),
               scenes(for: chatID).last?.status == "interrupted" else { return nil }
         if let saved = recovery(for: chatID) {
+            if saved.photos != nil { return scenes(for:chatID).last?.completion?.summary ?? "图片进度待核对，不会自动重发。" }
             return InterfaceCopy.localized(saved.canContinue ? "任务已暂停，进度已保存。" : "请先核对上一步操作的结果。")
         }
         return InterfaceCopy.localized("缺少续行记录，请先核对已执行的步骤。")

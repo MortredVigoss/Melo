@@ -42,7 +42,7 @@ export function createSharedApi({ getBootstrap, onRecoveryChange = () => {}, req
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(payload.error || 'Request failed.');
+      throw Object.assign(new Error(payload.error || 'Request failed.'),{code:payload.code,status:response.status});
     }
 
     // A project/Agent save that committed but could not rebuild the page data

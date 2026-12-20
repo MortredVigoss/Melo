@@ -38,7 +38,13 @@ class ChatEngine(private val context: Context, val repository: Repository) {
         if (device.running && device.chatId == chatId) { mutable.update { it.copy(error = "这段对话正在操作手机，请先停止或等待结束。") }; return false }
         val state = repository.data.value
         val chat = state.chats.find { it.id == chatId }
+        val prior = if (retry) state.runs.lastOrNull { it.chatId == chatId } else null
         val connection = chat?.let { deviceConnection(state, it) }
+        val revision = connection?.let(repository::credentialRevision).orEmpty()
+        if (retry && (chat == null || prior == null || !state.canRetryQuestion(chat, prior, revision))) {
+            mutable.update { it.copy(error = "请先核对上次任务和当前权限，再发起新的提问。") }
+            return false
+        }
         val instructions = chat?.let { repository.instructions(it, state) }.orEmpty()
         val historyEnabled = state.agents.find { it.id == chat?.agentId }?.source("memory") != false
         val phoneUse = chat?.phoneUseEnabled == true && connection?.protocol != "fixture"
@@ -52,13 +58,18 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                 require(chat.portableModel == null || chat.connectionId != null) { "此对话的模型连接尚未在本机配置，请在对话设置选择已保存连接；原选择与资料已保留。" }
                 requireNotNull(connection) { "请先在「系统 → 模型连接」配置服务，或在 Debug 中添加本地 Fixture。" }
                 val key = if (connection.protocol == "fixture") "" else repository.credential(connection.id)
+                check(repository.credentialRevision(connection) == revision) { "连接凭据已变化，请重新发起请求。" }
                 ConnectionPolicy.validate(connection, key, BuildConfig.DEBUG)
                 val message = if (retry) chat.messages.lastOrNull { it.role == "user" } ?: error("没有可重试的提问。") else Message(role = "user", content = text.trim(), attachments = capturedAttachments)
                 require(message.content.isNotBlank() || message.attachments.isNotEmpty()) { "请输入内容或选择图片。" }
-                record = RunRecord(chatId = chatId, prompt = message.content, requestedModel = connection.model, simulated = connection.protocol == "fixture")
+                record = RunRecord(chatId = chatId, prompt = message.content, requestedModel = connection.model,
+                    simulated = connection.protocol == "fixture", retryBinding = state.retryIdentity(chat, message, connection, revision))
                 val run = record
                 repository.change { current ->
-                    require(current.chats.any { it.id == chatId }) { "对话已删除。" }
+                    val activeChat = current.chats.singleOrNull { it.id == chatId } ?: error("对话已删除。")
+                    if (prior != null) require(repository.canRetryQuestion(current, activeChat, prior) && activeChat.messages == chat.messages) {
+                        "对话或权限已改变，请核对后重新提问。"
+                    }
                     current.copy(chats = current.chats.map { row -> if (row.id != chatId) row else row.copy(
                         title = if (row.messages.isEmpty()) message.content.take(40).ifBlank { "图片对话" } else row.title,
                         messages = if (retry) row.messages else row.messages + message, updatedAt = now()) },
@@ -99,7 +110,8 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                                 check(owner.isActive && runtime.value.turns[chatId]?.runId == run.id && active != null &&
                                     active.agentId == chat.agentId && active.projectId == chat.projectId &&
                                     (!phoneUse || active.phoneUseEnabled) && deviceConnection(live, active) == connection &&
-                                    liveKey == key && live.settings.agentRuntime == state.settings.agentRuntime &&
+                                    liveKey == key && repository.credentialRevision(connection) == revision &&
+                                    live.settings.agentRuntime == state.settings.agentRuntime &&
                                     repository.instructions(active, live) == instructions) { "对话、连接或权限已改变，本次任务已停止。" }
                             },
                             boardCredential = { board -> if (board.text("credentialRef") == "board") repository.credential(BoardSkillsAdapter.credentialId(board.text("endpoint"), BuildConfig.DEBUG)) else "" },
@@ -139,7 +151,12 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                 val cancelled = error is CancellationException
                 withContext(NonCancellable) {
                     val partial = mutable.value.turns[chatId]?.partial.orEmpty()
-                    val persistence = runCatching { record?.let { run -> repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id) it.copy(status = it.sharedScene?.get("completion")?.jsonObject?.text("outcome")?.takeIf(String::isNotBlank) ?: if (cancelled) "cancelled" else "failed", finishedAt = now(), partial = partial, error = if (cancelled) "请求已取消，提问和部分文字已保留。" else error.message) else it }) } } }.exceptionOrNull()
+                    val persistence = runCatching { record?.let { run -> repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id && it.status == "running") {
+                        val outcome = (it.sharedScene?.get("completion") as? JsonObject)?.text("outcome")
+                        if (outcome == "completed") it.interrupted().copy(partial = partial, error = "回答未确认保存，请先核对执行记录。")
+                        else it.copy(status = outcome?.takeIf(String::isNotBlank) ?: if (cancelled) "cancelled" else "failed",
+                            finishedAt = now(), partial = partial, error = if (cancelled) "请求已取消，提问和部分文字已保留。" else error.message)
+                    } else it }) } } }.exceptionOrNull()
                     mutable.update { it.copy(error = if (persistence != null) "本次请求状态无法写入本机存储；已保存的提问仍保留，请检查剩余空间后重启。" else if (cancelled) null else error.message ?: "请求失败，原记录已保留。") }
                 }
             } finally {

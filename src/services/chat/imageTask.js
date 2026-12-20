@@ -4,8 +4,8 @@ import { validateImagePrompt, IMAGE_REVIEW_INSTRUCTIONS, parseImageReview, forma
 import sharp from 'sharp';
 import { requestsPhotoAdjustment, requestsImageGeneration, instructsImageChange, combinesImages } from '../../shared/imageRequestIntent.js';
 import { mkdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { basename, join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   imageSettings,
   imageConnection,
@@ -194,6 +194,7 @@ export async function runImageTaskWithReceipt({
   let reviewIncomplete = false;
   const links = [],
     artifacts = [],
+    proofs = [],
     failures = [],
     reviews = [];
   // Several photos + an edit request edit each photo on its own (one job per photo);
@@ -333,7 +334,13 @@ export async function runImageTaskWithReceipt({
         outputMessageId: 'output.imageSaved', outputMessageParams: {requestedModel: requestModel, model: result.reportedModel || {messageId:'value.unreported'}, quality:settings.quality,reportedQuality:result.reportedQuality || {messageId:'value.unreported'}},
         artifacts: [artifact],
       });
-      await onImageProgress?.({artifacts:[...artifacts],count:jobs.length});
+      if (onImageProgress) {
+        // Bind the actual encoded bytes, not the provider input or a signed
+        // display URL. This private checkpoint travels only to the run store.
+        proofs.push({id:artifact.id,name:basename(saved.path),url:saved.url,
+          sha256:createHash('sha256').update(saved.buffer).digest('hex')});
+        await onImageProgress({artifacts:[...artifacts],count:jobs.length,proofs:[...proofs]});
+      }
       if (typeof onDelta === 'function')
         try {
           await onDelta({ delta: `\n\n${links.at(-1)}\n\n`, text: links.join('\n\n') });

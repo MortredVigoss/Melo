@@ -75,9 +75,14 @@ export const _raw = {
   openat: addon.openat,
   openIdentityAt: addon.openIdentityAt,
   mkdirat: addon.mkdirat,
+  copyMetadata: addon.copyMetadata,
+  publishAt: addon.publishAt,
+  discardAt: addon.discardAt,
   renameat: addon.renameat,
   fstatat: addon.fstatat,
   readlinkat: addon.readlinkat,
+  // Match the loaded native API even in fault-injection tests.
+  symlinkat: (target, parent, name) => addon.symlinkat(target, parent, name),
   readdirAt: addon.readdirAt,
   closeFd: addon.closeFd,
 };
@@ -264,8 +269,7 @@ export async function symlinkatChecked(parentPath, leafName, target, identity) {
   requireFileIdentity(identity, parentPath, leafName);
   const dirfd = openParentDirFd(parentPath);
   try {
-    // A restore may have just unlinked the old slot under this same lease.
-    // symlinkat itself refuses any entry created in the gap (EEXIST).
+    // Exclusive creation only. Replacements use atomic publication.
     identity.assertParent(dirfd);
     addon.symlinkat(target, dirfd, leafName);
   } catch (err) {
@@ -362,6 +366,7 @@ export function captureFileIdentity(path) {
     const leafStat = leafFd === null ? null : fstatSync(leafFd, { bigint: true });
     const lease = {
       path, parent, leaf, existed: leafStat !== null,
+      original: leafStat,
       assertParent(fd) {
         if (!live.has(lease)) throw denied('File identity is missing or already released.');
         if (!same(parentStat, fstatSync(fd, { bigint: true }))) {

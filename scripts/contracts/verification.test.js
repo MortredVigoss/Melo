@@ -40,6 +40,11 @@ test('contract gate verifies the checkout and can replay one deterministic case'
   assert.equal(all.groups.image.passed,8);
   assert.equal(all.groups.approval.passed,4);
   assert.equal(all.groups.operation.passed,7);
+  assert.equal(all.groups.restart.passed,8);
+  assert.equal(all.groups.completion.passed,5);
+  assert.equal(all.groups.files.passed,23);
+  assert.equal(all.groups.protocol.passed,28);
+  assert.equal(all.results.find(r=>r.id==='recovery.decisions').checked,2744);
   const id='generated.37';
   assert.deepEqual(call('--replay',id).results,[all.results.find(r=>r.id===id)]);
 });

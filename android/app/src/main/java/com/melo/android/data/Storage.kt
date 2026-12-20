@@ -35,6 +35,12 @@ class CredentialVault(context: Context) {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setKeySize(256).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
         }.generateKey()
     }
+    // One opaque generation per encrypted write. The fresh random IV and
+    // ciphertext are committed as a single value, including after a restart.
+    // Never derive a retry identity from the plaintext or a hash of it.
+    internal fun revision(id: String): String =
+        preferences.getString(id, null)?.substringBefore(':', missingDelimiterValue = "").orEmpty()
+
     @Synchronized fun get(id: String): String {
         val encoded = preferences.getString(id, null) ?: return ""
         val parts = encoded.split(':', limit = 2)

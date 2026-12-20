@@ -1,3 +1,5 @@
+import { createInlineImageCollector } from './imageResults.js';
+import { assertWireArguments } from '../tools/toolProtocol.js';
 import { payloadAppearance } from '../shared/reasoningAppearance.js';
 import { observeNativeItem } from '../tools/executionObservation.js';
 import { requestEnvironment } from '../runtime/requestScope.js';
@@ -23,7 +25,7 @@ function resolveStreamIdleTimeoutMs() {
     : DEFAULT_STREAM_IDLE_TIMEOUT_MS;
 }
 
-function parseCodexSseEvent(block) {
+function parseCodexSseEvent(block, strict) {
   const lines = block
     .split(/\r?\n/)
     .map(line => line.trimEnd());
@@ -51,11 +53,12 @@ function parseCodexSseEvent(block) {
   try {
     return JSON.parse(payload);
   } catch {
+    if (strict) throw new Error('Malformed provider event in a tool response.');
     return null;
   }
 }
 
-function parseChatCompletionsSseEvent(block) {
+function parseChatCompletionsSseEvent(block, strict) {
   const lines = block
     .split(/\r?\n/)
     .map(line => line.trimEnd());
@@ -76,6 +79,7 @@ function parseChatCompletionsSseEvent(block) {
   try {
     return JSON.parse(payload);
   } catch {
+    if (strict) throw new Error('Malformed provider event in a tool response.');
     return null;
   }
 }
@@ -127,22 +131,31 @@ function buildStreamStalledError(idleTimeoutMs) {
   );
 }
 
-async function drainSseBuffer(buffer, onBlock, { includeTrailing = false } = {}) {
+// A completed text response need not wait for the transport to close.
+// Only a protocol terminal can return this sentinel, never a partial frame.
+const STREAM_END = Symbol('stream-end');
+
+async function drainSseBuffer(buffer, onBlock, { includeTrailing = false, signal } = {}) {
   let remaining = buffer;
 
   while (true) {
-    const separatorIndex = remaining.search(/\r?\n\r?\n/);
+    const separator = /\r?\n\r?\n/.exec(remaining);
+    const separatorIndex = separator?.index ?? -1;
     if (separatorIndex === -1) {
       break;
     }
 
-    const separatorLength = remaining.startsWith('\r\n\r\n', separatorIndex) ? 4 : 2;
+    const separatorLength = separator[0].length;
     const block = remaining.slice(0, separatorIndex);
     remaining = remaining.slice(separatorIndex + separatorLength);
-    await onBlock(block);
+    // A callback can cancel while further events (including a terminal)
+    // are already buffered in the very same network packet.
+    signal?.throwIfAborted();
+    if (await onBlock(block) === STREAM_END) return STREAM_END;
   }
 
   if (includeTrailing && remaining.trim()) {
+    signal?.throwIfAborted();
     await onBlock(remaining);
     remaining = '';
   }
@@ -154,6 +167,7 @@ async function readSseStream(
   response,
   {
     missingBodyMessage,
+    signal,
     idleTimeoutMs = resolveStreamIdleTimeoutMs(),
     processEventBlock,
   },
@@ -201,7 +215,9 @@ async function readSseStream(
       buffer += decoder.decode(value, { stream: true });
       handlingEvent = true;
       try {
-        buffer = await drainSseBuffer(buffer, processEventBlock);
+        buffer = await drainSseBuffer(buffer, processEventBlock, { signal });
+        signal?.throwIfAborted();
+        if (buffer === STREAM_END) return;
       } finally {
         handlingEvent = false;
         lastActivityAt = Date.now();
@@ -209,7 +225,7 @@ async function readSseStream(
     }
 
     buffer += decoder.decode();
-    buffer = await drainSseBuffer(buffer, processEventBlock, { includeTrailing: true });
+    buffer = await drainSseBuffer(buffer, processEventBlock, { includeTrailing: true, signal });
   } catch (error) {
     if (stalled && !normalCompletion) {
       throw buildStreamStalledError(idleTimeoutMs);
@@ -218,6 +234,7 @@ async function readSseStream(
   } finally {
     clearInterval(stallChecker);
     await cleanupReader(reader);
+    signal?.throwIfAborted();
   }
 }
 
@@ -241,6 +258,7 @@ export async function readCodexSseResponse(
   const summaries = createReasoningSummaryCollector();
   let completedResponse = null;
   const responseItems = returnToolResponse ? createResponseItemCollector() : null;
+  const images = typeof onInlineImage === 'function' ? createInlineImageCollector() : null;
   // attemptedImageIds — dedup so we don't re-invoke onInlineImage for a
   // single image_generation_call that the stream surfaces twice (once
   // via response.output_item.done, again inside response.completed).
@@ -286,7 +304,7 @@ export async function readCodexSseResponse(
   // When an inline image lands, emit it as a markdown URL into the
   // streamed reply text. The snippet is appended to deltaText so the URL
   // survives the final return path AND streamed via onDelta so the
-  // desktop UI can render it inline before completion.
+  // desktop UI can render it inline after the stream is confirmed.
   const emitInlineImage = async item => {
     if (typeof onInlineImage !== 'function') return;
     if (!item || typeof item !== 'object') return;
@@ -312,7 +330,7 @@ export async function readCodexSseResponse(
   };
 
   const processEventBlock = async block => {
-    const event = parseCodexSseEvent(block);
+    const event = parseCodexSseEvent(block, returnToolResponse || !!images);
     if (!event) {
       return;
     }
@@ -325,6 +343,7 @@ export async function readCodexSseResponse(
       finishReason: event.response.incomplete_details?.reason || event.response.error?.code,
     });
     responseItems?.accept(event);
+    images?.accept(event);
     if(event.type === 'response.image_generation_call.partial_image') await onInlineImagePreview?.(event);
     if (event.type === 'response.output_item.added') observeItem(event.item, 'running');
     if (event.type === 'response.output_item.done') {
@@ -346,41 +365,17 @@ export async function readCodexSseResponse(
       return;
     }
 
-    // Streaming-path success signal for the built-in image_generation tool.
-    // Same shape as codexImageEngine (which uses this endpoint standalone).
-    if (
-      event.type === 'response.output_item.done' &&
-      event.item?.type === 'image_generation_call' &&
-      typeof event.item.result === 'string' &&
-      event.item.result
-    ) {
-      await emitInlineImage(event.item);
-      return;
-    }
-
     if (
       event.type === CODEX_EVENT_TYPES.COMPLETED ||
       event.type === CODEX_EVENT_TYPES.DONE ||
       event.type === CODEX_EVENT_TYPES.INCOMPLETE
     ) {
       completedResponse = event.response || completedResponse;
-      // Fallback: under heavy load, some output_item.done events arrive
-      // out-of-order or are merged into the terminal response payload.
-      // Walk the completed output once for any image_generation_call we
-      // haven't emitted yet so the user still sees the image.
       const output = completedResponse?.output;
       if (Array.isArray(output)) {
         for (const item of output) {
           observeItem(item, item.status === 'failed' ? 'failed' : item.status === 'cancelled' ? 'cancelled' : item.status === 'incomplete' ? 'interrupted' : 'completed');
           await observeSearch(item);
-          if (
-            item &&
-            item.type === 'image_generation_call' &&
-            typeof item.result === 'string' &&
-            item.result
-          ) {
-            await emitInlineImage(item);
-          }
         }
       }
       return;
@@ -401,6 +396,7 @@ export async function readCodexSseResponse(
   });
 
   const outputItems = responseItems?.complete();
+  for (const item of images?.completed() || []) await emitInlineImage(item);
   const finish = text => returnToolResponse ? { protocol: 'responses', text, responseItems: outputItems } : text;
 
   // Final-text contract (Codex review round 2, 2026-04-29):
@@ -475,6 +471,13 @@ export async function readCodexSseResponse(
   throw new Error('Codex OAuth request completed without returning a final reply.');
 }
 
+// A transport ending (EOF or [DONE]) is not a decision to invoke tools.
+// Use the same receipt contract for complete JSON and assembled SSE replies.
+export function validateChatCompletion(finishReason, hasCalls) {
+  if (hasCalls ? finishReason === 'tool_calls' : !finishReason || finishReason === 'stop') return;
+  throw new Error(`Provider response incomplete (finish_reason: ${String(finishReason ?? 'missing').slice(0, 60)}).`);
+}
+
 // Tool protocol (design audit E1): with `returnToolResponse` the streamed
 // `delta.tool_calls` fragments are accumulated by `index` (id / function.name
 // arrive on the first fragment, `function.arguments` is concatenated) and the
@@ -482,7 +485,7 @@ export async function readCodexSseResponse(
 // tool_calls? } }`; `finish_reason:'tool_calls'` then counts as completion.
 export async function readChatCompletionsSseResponse(
   response,
-  { onDelta, onModelMetadata, idleTimeoutMs = resolveStreamIdleTimeoutMs(), returnToolResponse = false } = {},
+  { onDelta, signal, enableTextStreamingOptimizations = false, onModelMetadata, idleTimeoutMs = resolveStreamIdleTimeoutMs(), returnToolResponse = false } = {},
 ) {
   let fullText = '';
   let metadata = {};
@@ -490,11 +493,19 @@ export async function readChatCompletionsSseResponse(
   const toolCallsByIndex = new Map();
   const accumulateToolCalls = event => {
     const fragments = event.choices?.[0]?.delta?.tool_calls;
-    if (!Array.isArray(fragments)) return;
+    if (fragments == null) return;
+    if (!Array.isArray(fragments)) throw new Error('Malformed tool fragments.');
     for (const fragment of fragments) {
-      if (!fragment || typeof fragment !== 'object') continue;
-      const index = Number.isInteger(fragment.index) ? fragment.index : toolCallsByIndex.size;
+      if (!fragment || typeof fragment !== 'object' || (fragment.type && fragment.type !== 'function'))
+        throw new Error('Invalid streamed tool call.');
+      if (fragment.index != null && (!Number.isSafeInteger(fragment.index) || fragment.index < 0) ||
+          (fragment.function?.arguments != null && typeof fragment.function.arguments !== 'string'))
+        throw new Error('Malformed tool fragment.');
+      const index = fragment.index ?? toolCallsByIndex.size;
       const current = toolCallsByIndex.get(index) || { id: '', type: 'function', function: { name: '', arguments: '' } };
+      if ((current.id && fragment.id && current.id !== fragment.id) ||
+          (current.function.name && fragment.function?.name && current.function.name !== fragment.function.name))
+        throw new Error('Conflicting streamed tool identity.');
       if (typeof fragment.id === 'string' && fragment.id) current.id = fragment.id;
       if (typeof fragment.type === 'string' && fragment.type) current.type = fragment.type;
       if (typeof fragment.function?.name === 'string' && fragment.function.name) current.function.name = fragment.function.name;
@@ -508,9 +519,12 @@ export async function readChatCompletionsSseResponse(
   const processEventBlock = async block => {
     if (block.split(/\r?\n/).some(line => /^data:\s*\[DONE\]\s*$/.test(line))) {
       completed = true;
+      // A finish_reason may be followed by a separate usage event. Wait for
+      // [DONE] (or the existing EOF path), not just the final choice.
+      if (enableTextStreamingOptimizations) return STREAM_END;
       return;
     }
-    const event = parseChatCompletionsSseEvent(block);
+    const event = parseChatCompletionsSseEvent(block, returnToolResponse);
     if (!event) {
       return;
     }
@@ -522,17 +536,25 @@ export async function readChatCompletionsSseResponse(
     if (effort) metadata.reasoningAppearance = effort;
     if (event.model) metadata = { ...metadata, reportedModel: event.model, responseId: event.id || '' };
     if (event.usage) metadata.usage = event.usage;
-    if (returnToolResponse) accumulateToolCalls(event);
-    const finishReason = event.choices?.[0]?.finish_reason;
-    if (finishReason) metadata.finishReason = finishReason;
-    const toolFinish = returnToolResponse && finishReason === 'tool_calls' && toolCallsByIndex.size > 0;
-    if (effort || event.model || event.usage || finishReason) onModelMetadata?.({ ...metadata, responseStatus: finishReason ? (finishReason === 'stop' || toolFinish ? 'completed' : 'incomplete') : 'in_progress' });
-    if (finishReason && finishReason !== 'stop' && !toolFinish) {
-      // Partial text must not be saved as a successful reply after a token
-      // limit, content filter or unsupported native tool-only completion.
-      throw new Error(`Provider response incomplete (finish_reason: ${String(finishReason).slice(0, 60)}).`);
+    const choice = event.choices?.[0];
+    const finishReason = choice?.finish_reason;
+    // Usage-only trailers can follow a terminal choice. Never append or
+    // substitute tool arguments after the provider has closed that choice.
+    if (returnToolResponse && completed && (finishReason || Object.keys(choice?.delta || {}).length)) {
+      throw new Error('Provider response incomplete (data after terminal choice).');
     }
-    if (finishReason === 'stop' || toolFinish) completed = true;
+    if (returnToolResponse) accumulateToolCalls(event);
+    if (finishReason) {
+      metadata.finishReason = finishReason;
+      try {
+        validateChatCompletion(finishReason, toolCallsByIndex.size > 0);
+      } catch (error) {
+        onModelMetadata?.({ ...metadata, responseStatus:'incomplete' });
+        throw error;
+      }
+      completed = true;
+    }
+    if (effort || event.model || event.usage || finishReason) onModelMetadata?.({ ...metadata, responseStatus: completed ? 'completed' : 'in_progress' });
 
     const delta = extractChatCompletionDelta(event);
     if (delta) {
@@ -547,6 +569,7 @@ export async function readChatCompletionsSseResponse(
   };
 
   await readSseStream(response, {
+    signal: enableTextStreamingOptimizations || returnToolResponse ? signal : undefined,
     missingBodyMessage: 'Streaming request returned no response body.',
     idleTimeoutMs,
     processEventBlock,
@@ -554,10 +577,13 @@ export async function readChatCompletionsSseResponse(
 
   if (!completed) throw new Error('Provider stream ended before a completion event; the reply is incomplete.');
   if (returnToolResponse) {
+    validateChatCompletion(metadata.finishReason, toolCallsByIndex.size > 0);
     const toolCalls = assembledToolCalls();
+    assertWireArguments(toolCalls);
     const text = fullText.trim();
     if (!text && !toolCalls.length) throw new Error('Streaming request completed without returning a final reply.');
     onModelMetadata?.({ ...metadata, responseStatus: 'completed' });
+    signal?.throwIfAborted();
     return { protocol: 'chat-completions', text, message: { role: 'assistant', content: fullText, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } };
   }
   if (fullText.trim()) {

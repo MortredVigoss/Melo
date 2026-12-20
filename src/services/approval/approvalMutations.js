@@ -1,3 +1,4 @@
+import {bindFileApproval, checkFileApproval} from './fileAuthority.js';
 import { serverText } from '../../shared/serverText.js';
 import {bindConnectorApproval, checkConnectorApproval} from './connectorAuthority.js';
 import {creationProjectId} from '../../domain/project/projectMembership.js';
@@ -39,7 +40,8 @@ export async function createApproval({
   chatId,
 }) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => createApproval(...arguments));
-  await updateStateAtomically(state => {
+  const home = currentRequestContext().home;
+  await updateStateAtomically(async state => {
     const inheritedProjectId=creationProjectId(state,{projectId,chatId,operation:'approval'});
     const boundPayload = kind === 'external-tool'
       ? {connectorId:payload?.connectorId,toolName:String(payload?.toolName || '').trim(),input:payload?.input,projectId:inheritedProjectId}
@@ -57,6 +59,7 @@ export async function createApproval({
       updatedAt: nowIso(),
     });
 
+    await bindFileApproval(state,approval,home);
     bindConnectorApproval(state, approval);
     state.approvals.unshift(approval);
     state.approvals = normalizeApprovals(state.approvals);
@@ -86,9 +89,10 @@ export async function rejectApproval(approvalId) {
 
 export async function executeApproval(approvalId) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => executeApproval(...arguments));
+  const home = currentRequestContext().home;
   let approval;
   let replayed = false;
-  await updateStateAtomically(latestState => {
+  await updateStateAtomically(async latestState => {
     approval = findApprovalById(latestState, approvalId);
     if (!approval) throw new Error('Approval request not found.');
     if (approval.status === 'approved') { replayed = true; return; }
@@ -98,11 +102,11 @@ export async function executeApproval(approvalId) {
     const chat=latestState.chats.find(c=>c.id===approval.chatId);
     if(approval.chatId && !chat) throw Object.assign(new Error('对话已删除，不能执行此审批。'),{code:'CHAT_NOT_FOUND',statusCode:409});
     if(chat && (chat.projectId || null)!==(approval.projectId || null)) throw Object.assign(new Error('对话项目已变化，请重新发起审批。'),{code:'WORKSPACE_CHANGED',statusCode:409});
-    if (chat && approval.kind !== 'external-tool') {
+    if (chat && approval.kind === 'command') {
       const profile=effectiveAgentProfile(latestState,chat.agentId || 'main',chat.projectId), caps=profile.capabilities;
-      const required=approval.kind==='command'?'runCommands':['file-save','artifact-apply'].includes(approval.kind)?'writeFiles':null;
-      if (required&&!hasCapability(caps,required)) throw Object.assign(new Error('Agent capability no longer permits this action.'),{code:'CAPABILITY_DENIED',statusCode:403});
+      if (!hasCapability(caps,'runCommands')) throw Object.assign(new Error('Agent capability no longer permits this action.'),{code:'CAPABILITY_DENIED',statusCode:403});
     }
+    if (['file-save','artifact-apply'].includes(approval.kind)) await checkFileApproval(latestState,approval,home);
     if (approval.kind === 'external-tool') checkConnectorApproval(latestState,approval);
     approval.status = 'running';
     approval.updatedAt = nowIso();
@@ -122,10 +126,10 @@ export async function executeApproval(approvalId) {
         result = await runLocalCommand(approval.payload,observed);
         break;
       case 'file-save':
-        result = await saveWorkspaceFile(approval.payload,observed);
+        result = await saveWorkspaceFile(approval.payload,approval.id,observed);
         break;
       case 'artifact-apply':
-        result = await applyArtifactToWorkspaceFile(approval.payload,observed);
+        result = await applyArtifactToWorkspaceFile(approval.payload,approval.id,observed);
         break;
       case 'external-tool':
         // This transaction stores the terminal claim and its matching receipt together.
@@ -153,7 +157,7 @@ export async function executeApproval(approvalId) {
       completedApproval.executedAt = nowIso();
       completedApproval.resultSummary =
         result?.commandRun?.label ||
-        result?.workspace?.selectedFilePath ||
+        result?.publishedPath ||
         'Action completed.';
       latestState.approvals = normalizeApprovals(latestState.approvals);
       return latestState;

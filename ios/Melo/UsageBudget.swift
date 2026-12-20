@@ -98,6 +98,24 @@ enum NativeUsageBudget {
         active.insert(reservation.id)
         return reservation
     }
+    // Only the transport's pre-dispatch callback can prove a request did
+    // not start. Never infer this from cancellation or from a failed POST.
+    static func releaseUnsent(_ r: UsageReservation) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard active.contains(r.id) else { return }
+        defer { active.remove(r.id) }
+        var state = try load("ledger", fallback:["version":1,"entries":[]])
+        guard state["version"] as? Int == 1, var entries = state["entries"] as? [[String:Any]],
+              let index = entries.firstIndex(where:{ $0["id"] as? String == r.id }),
+              entries.lastIndex(where:{ $0["id"] as? String == r.id }) == index,
+              entries[index]["connection"] as? String == r.connection,
+              entries[index]["status"] as? String == "pending" else {
+            throw UsageBudgetFailure(message:"Cannot verify the unsent reservation. Review local usage.")
+        }
+        entries.remove(at:index)
+        state["entries"] = entries
+        try save("ledger",state)
+    }
     static func settle(_ r: UsageReservation, quantities: [String: Double], status: String) throws {
         lock.lock(); defer { lock.unlock() }
         let next = try evaluate(["action":"settle", "state":load("ledger", fallback:["version":1,"entries":[]]), "policy":r.policy, "id":r.id, "connection":r.connection, "now":Date().timeIntervalSince1970*1000, "status":status, "quantities":quantities])

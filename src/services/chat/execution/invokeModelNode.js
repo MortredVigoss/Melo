@@ -1,3 +1,4 @@
+import { turnRecovery } from '../../../runtime/turnEffects.js';
 import { createTurnToolPolicy } from './turnToolPolicy.js';
 import { runWithRequestContext } from '../../../runtime/requestScope.js';
 import { deliveryEvidence } from '../../../../shared/agent/evidence.js';
@@ -22,7 +23,7 @@ import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
 // are destructured under their original names; none is reassigned inside the
 // node (checked by scope analysis before the move), so this is equivalent to
 // the closure it replaces.
-import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/capabilityScope.js';
+import { scopeAllowsTool, nativeFeaturesForScope, liveCapabilityScope } from '../../../domain/agent/capabilityScope.js';
 import { recordMemoryFeedback } from '../../../memory/store.js';
 import { runAgentTeam } from '../../../agents/team.js';
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
@@ -642,7 +643,21 @@ export function createInvokeModelNode(turn) {
       for(const execution of execResults) if(execution.result?.meta?.receipts) modelResponses.push(...execution.result.meta.receipts);
       // Also handle unresolved tool names (not in registry)
       const allResults = toolCalls.map(tc => {
-        if (tc.rejectedResult) return { call: tc, result: tc.rejectedResult };
+        if (tc.rejectedResult) {
+          // Another call in this very batch may just have returned an
+          // uncertain effect. Keep its receipt without re-entering dispatch.
+          const denial = coreTurn.rejection(tc.id);
+          if (tc.rejectedResult.error === denial && ['ALREADY_ATTEMPTED','REPEATED_FAILURE'].includes(denial)) {
+            const tool = skillToolsById.get(tc.name) || mcpToolsByName.get(tc.name) || getTool(tc.name);
+            if (tool && isVisible(tool.id) && !isRestricted(tool.id) &&
+                scopeAllowsTool(liveCapabilityScope(dispatchContext.capabilityScope),tool,tc.arguments) &&
+                requestAllowsTool(tool,currentPolicy(),tc.arguments)) {
+              const recovery = turnRecovery(dispatchContext,tool.id,tc.arguments,workspace?.rootPath);
+              if (recovery) return {call:tc,result:recovery};
+            }
+          }
+          return {call:tc,result:tc.rejectedResult};
+        }
         const found = resultsById.get(tc.id);
         if (found) return { call: tc, result: found.result };
         return {

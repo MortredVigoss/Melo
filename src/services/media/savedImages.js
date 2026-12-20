@@ -7,6 +7,7 @@ import { loadState } from '../../state/stateStore.js';
 import { readExecutionScene } from '../chat/executionScenes.js';
 import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
 import { atomicOpenLeaf, C } from '../../safety/dirfdOps.js';
+import { signWorkspaceFileUrl } from '../../web/urlSigning.js';
 import { archiveSceneImages, bindImageWorkspace, readImageRecords, imageHomeScope, validRunId } from '../../media/imageRecords.js';
 
 const MAX_BYTES = 64 * 1024 * 1024;
@@ -143,6 +144,41 @@ async function originalBytes(record, artifact, fallbackRoot) {
   const type = MIME[metadata.format];
   if (!type) throw failure('IMAGE_DAMAGED', 422, '图片格式不受支持。');
   return { bytes, type, width: metadata.width, height: metadata.height };
+}
+
+// The caller holds the state queue: do not re-read state, import untrusted
+// paths from a URL, or grant access to a different workspace after restart.
+export async function verifyProgressImages(home,state,chat,run,message) {
+  const checkpoint = run.imageCheckpoint;
+  if (!checkpoint || checkpoint.chatId !== chat.id || checkpoint.runId !== run.runId ||
+      checkpoint.requestId !== run.requestId || !Array.isArray(checkpoint.proofs) ||
+      checkpoint.proofs.length > 20 || message.metadata?.runId !== run.runId ||
+      message.metadata?.turnRequestId !== run.requestId) return [];
+  const verified = [], seen = new Set();
+  try {
+    const root = workspaceFor(state,chat,home);
+    const project = chat.projectId && state.projects.find(p=>p.id===chat.projectId);
+    const delivery = message.metadata.imageDelivery;
+    if (!root || !isAbsolute(root) || project?.deletedAt || project?.deleted ||
+        checkpoint.proofs.length !== delivery?.generated || checkpoint.proofs.length > delivery.count) return [];
+    for (const proof of checkpoint.proofs) {
+      if (!proof || typeof proof.id !== 'string' || typeof proof.name !== 'string' ||
+          !/^image-[a-f0-9-]{36}\.png$/.test(proof.name) ||
+          seen.has(proof.id) || seen.has(proof.name)) return [];
+      seen.add(proof.id);
+      seen.add(proof.name);
+      const path = join(root,'generated',proof.name);
+      // Attachment projections can be capped. The private transaction still
+      // carries every saved item in its original order, including items 9–20.
+      if (!savedUrlMatchesPath(proof.url,path)) continue;
+      try {
+        const {bytes} = await originalBytes({workspacePath:root},{path},root);
+        if (createHash('sha256').update(bytes).digest('hex') !== proof.sha256) continue;
+        verified.push({id:proof.id,kind:'image',url:signWorkspaceFileUrl(path),title:'图片 '+(verified.length+1)});
+      } catch { /* keep the private checkpoint for manual reconciliation */ }
+    }
+  } catch { return []; }
+  return verified;
 }
 
 export async function resolveSavedImage(home, reference) {

@@ -172,6 +172,38 @@ class AndroidFlowTest {
             assertEquals(3, server.requestCount)
         }
     }
+    @Test fun rotatingACredentialTwiceCannotReplayAnOldQuestion() {
+        ready()
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            server.start()
+            val connection = Connection(name="Rotation",endpoint=server.url("/model").toString(),
+                model="local-fixture",protocol="chat-completions",stream=false)
+            val repository = app.repository
+            val chatId = runBlocking {
+                repository.saveConnection(connection,"synthetic-A")
+                repository.newChat().also { id -> repository.editChat(id) { it.copy(connectionId=connection.id) } }
+            }
+            compose.runOnIdle { assertTrue(app.engine.send(chatId,"Synthetic retry")) }
+            compose.waitUntil(15000) { server.requestCount == 1 }
+            compose.runOnIdle { app.engine.cancel(chatId) }
+            compose.waitUntil(8000) { chatId !in app.engine.runtime.value.turns }
+            val chat = repository.data.value.chats.single { it.id == chatId }
+            val run = repository.data.value.runs.single { it.chatId == chatId }
+            assertEquals("cancelled",run.status)
+            runBlocking { repository.saveConnection(connection,null) }
+            assertTrue(repository.canRetryQuestion(repository.data.value,chat,run))
+            for (replacement in listOf("synthetic-B","synthetic-A")) {
+                runBlocking { repository.saveConnection(connection,replacement) }
+                val reopened = Repository(app)
+                runBlocking { reopened.initialize() }
+                assertFalse(reopened.canRetryQuestion(reopened.data.value,chat,run))
+                compose.runOnIdle { assertFalse(app.engine.send(chatId,"",retry=true)) }
+                assertEquals(1,server.requestCount)
+                assertEquals(1,repository.data.value.runs.count { it.chatId == chatId })
+            }
+        }
+    }
     @Test fun projectDeletionConfirmationRestoreAndOfflineMergePreserveOriginals() {
         ready()
         val project = Project(name = "Lifecycle ${newId().take(8)}")

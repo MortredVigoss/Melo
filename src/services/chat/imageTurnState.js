@@ -15,6 +15,8 @@ import { refreshChatMemorySummary } from '../../memory/chatThreadContext.js';
 import { inferImageTask, imageCompletion } from './imageTask.js';
 import { requestsPhotoAdjustment } from '../../shared/imageRequestIntent.js';
 import { hydrateAttachments } from '../../media/attachments.js';
+import { verifyProgressImages } from '../media/savedImages.js';
+import { turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
 
 export async function imageFollowUpAttachments({ chat, content, attachments, imageTask, home }) {
   if (attachments.some(a => a.kind === 'image') || imageTask?.action === 'generate' || imageTask?.retryOf) return attachments;
@@ -34,7 +36,10 @@ export async function imageFollowUpAttachments({ chat, content, attachments, ima
         : attachments;
     }
     if (message.role !== 'assistant' || !message.metadata?.runId) continue;
-    const scene = await readExecutionScene(home, message.metadata.runId);
+    const scene = await readExecutionScene(home, message.metadata.runId, {message});
+    if (message.metadata.imageDelivery?.unverified) {
+      throw new Error('上次任务有图片无法核实，请重新选择原图。不会退回更早的原图。');
+    }
     if (!scene || scene.chatId !== chat.id || scene.messageId !== message.id) continue;
     const images = (scene.selectedImageIds || []).map(id => scene.artifacts.find(a => a.id === id && a.kind === 'image')).filter(Boolean);
     if (!images.length) continue;
@@ -146,7 +151,7 @@ export async function persistResolvedImageTask(context, task, hydrated, config) 
   }, {home:context.home});
 }
 
-export async function persistImageProgress(context, {artifacts, count}, agent) {
+export async function persistImageProgress(context, {artifacts, count, proofs}, agent) {
   let message;
   await updateStateAtomically(state => {
     const run = requireOpenTurn(state, context);
@@ -160,11 +165,43 @@ export async function persistImageProgress(context, {artifacts, count}, agent) {
     }
     Object.assign(message,{content,blocks:normalizeMessageBlocks([],content),attachments:artifacts.map(a=>({id:a.id,kind:'image',url:a.url,label:a.title}))});
     message.metadata.imageDelivery = {status:'running',count,generated:artifacts.length};
+    if (proofs) run.imageCheckpoint = {chatId:chat.id,runId:run.runId,requestId:run.requestId,proofs};
     run.assistantMessageId = message.id;
     chat.updatedAt = new Date().toISOString();
     refreshChatMemorySummary(chat);
   }, {home:context.home});
   return message;
+}
+
+// Boot recovery runs inside the state transaction, before bootstrap can read
+// the chat. Never infer "not yet dispatched" from a missing or changed file.
+export async function verifyInterruptedReply(state, run, home) {
+  const chat = state.chats?.find(c=>c.id===run.chatId);
+  const message = chat && recordedReply(chat,run);
+  const delivery = message?.metadata?.imageDelivery;
+  if (delivery?.status !== 'running') return;
+  const valid = await verifyProgressImages(home,state,chat,run,message);
+  const ids = new Set(valid.map(a=>a.id));
+  const submitted = (message.attachments || []).filter(a=>a.kind==='image');
+  const records = Array.isArray(run.imageCheckpoint?.proofs) ? run.imageCheckpoint.proofs : submitted;
+  const items = records.map(a=>({id:a?.id,status:'saved',verified:ids.has(a?.id)}));
+  const {completedIds} = turnLifecycle({action:'recover',items,explicitResume:false});
+  const attachments = valid.filter(a=>completedIds.includes(a.id));
+  const checked = attachments.length;
+  const count = Number.isSafeInteger(delivery.count) && delivery.count > 0 ? delivery.count : submitted.length;
+  const unresolved = Math.max(0,Math.max(submitted.length,records.length,
+    Number.isSafeInteger(delivery.generated) ? delivery.generated : 0)-checked);
+  // Never discard an older interrupted turn's only pointers to its originals.
+  if (unresolved && !run.imageCheckpoint) run.unverifiedAttachments = submitted;
+  delivery.generated = checked;
+  delivery.unverified = unresolved;
+  delivery.verifiedIds = attachments.map(a=>a.id);
+  message.attachments = attachments;
+  const lines = attachments.map(a=>`![${a.title}](${a.url})`);
+  lines.push(`已核实 ${checked}/${count} 张。`);
+  if (unresolved) lines.push(`${unresolved} 张原有记录无法核实，请先检查文件和费用。`);
+  lines.push('图片任务已中断，未自动重发。');
+  message.content = lines.join('\n\n');
 }
 
 // Close saved progress under the same lock as the run, including at startup.

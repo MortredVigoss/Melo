@@ -17,7 +17,9 @@ export async function beginChatRun(input, context) {
     const chat = state.chats.find(chat => chat.id === input.chatId);
     if (!chat) throw requestError('CHAT_NOT_FOUND', 'Chat not found.', 404);
     state.chatRuns ||= [];
-    record = state.chatRuns.find(run => run.chatId === input.chatId && run.requestId === context.requestId) || findArchivedRun(context.home, input.chatId, { requestId: context.requestId });
+    const matches = state.chatRuns.filter(run => run.chatId === input.chatId && run.requestId === context.requestId);
+    if (matches.length > 1) throw requestError('REQUEST_ID_CONFLICT','Multiple records claim this request.',409);
+    record = matches[0] || findArchivedRun(context.home, input.chatId, { requestId: context.requestId });
     const {decision} = turnLifecycle({
       action:'admit', exists:Boolean(record), matches:record?.fingerprint === fingerprint,
       status:record?.status, replayOnly:input.replayOnly,
@@ -51,6 +53,7 @@ export async function beginChatRun(input, context) {
 export function completeChatRun(state, context, message) {
   const record = requireOpenTurn(state, context);
   closeTurn(record, 'commit', {assistantMessageId:message.id});
+  delete record.imageCheckpoint;
   finishTaskRun(state, context, {message});
 }
 

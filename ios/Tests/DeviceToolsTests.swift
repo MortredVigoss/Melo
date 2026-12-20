@@ -203,8 +203,18 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         var streamed = ChatGPTStream()
         try! streamed.accept(event(["type": "response.output_item.done", "output_index": 1, "item": fc]))
         try! streamed.accept(event(["type": "response.output_item.done", "output_index": 0, "item": reasoning]))
-        try! streamed.accept(event(["type": "response.completed", "response": ["status": "completed", "output": []]]))
+        var retracted = streamed
+        var replaced = streamed
+        try! streamed.accept(event(["type": "response.completed", "response": ["status": "completed"]]))
         assert(streamed.outputItems.first?["type"] as? String == "reasoning" && streamed.functionCalls.count == 1)
+        assert(streamed.functionCalls.first?.callID == "call_1")
+        // An explicit collection owns both the executable set and the next
+        // turn's replay, even if it intentionally supersedes every call.
+        try! retracted.accept(event(["type": "response.completed", "response": ["status": "completed", "output": []]]))
+        assert(retracted.completed && retracted.outputItems.isEmpty && retracted.functionCalls.isEmpty)
+        var replacement = fc; replacement["call_id"] = "replacement"
+        try! replaced.accept(event(["type": "response.completed", "response": ["status": "completed", "output": [replacement]]]))
+        assert(replaced.outputItems.count == 1 && replaced.functionCalls.map(\.callID) == ["replacement"])
 
         // Unfinished function calls are refused rather than executed.
         var unfinished = ChatGPTStream()

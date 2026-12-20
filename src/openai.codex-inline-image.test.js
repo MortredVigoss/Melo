@@ -33,6 +33,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import sharp from 'sharp';
 import {
   readCodexSseResponse,
   saveCodexInlineImageItem,
@@ -770,11 +771,29 @@ test('latestUserMessageHasImage — defensive: bad shapes never throw', () => {
 
 // ─── saveCodexInlineImageItem ───────────────────────────────────────────────
 
+async function encodedImage() {
+  const png=await sharp({create:{width:64,height:64,channels:3,background:'#336699'}}).png({compressionLevel:0}).toBuffer();
+  return png.toString('base64');
+}
+
+test('a failed receipt or a plausible header without decodable pixels cannot publish a file', async t=>{
+  const workspace=await mkdtemp(join(tmpdir(),'melo-inline-incomplete-'));
+  t.after(()=>rm(workspace,{recursive:true,force:true}));
+  const result=await encodedImage();
+  const damaged=Buffer.from(result,'base64').subarray(0,4096).toString('base64');
+  for (const item of [
+    {status:'completed',result:fakePngBase64(2048)},
+    {status:'completed',result:damaged},
+    {status:'failed',result},{status:'incomplete',result},{status:'completed',error:{code:'invalid'},result},
+  ]) assert.equal(await saveCodexInlineImageItem(item,workspace),null);
+  await assert.rejects(stat(join(workspace,'generated')),{code:'ENOENT'});
+});
+
 test('saveCodexInlineImageItem writes the file and returns a signed URL', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'melo-inline-img-'));
   try {
     const result = await saveCodexInlineImageItem(
-      { result: fakePngBase64(2048), output_format: 'png' },
+      { status:'completed', result: await encodedImage(), output_format: 'png' },
       workspace,
     );
     assert.ok(result, 'expected save result');
@@ -854,8 +873,8 @@ test('saveCodexInlineImageItem rejects non-image bytes EVEN WHEN output_format c
 test('saveCodexInlineImageItem strips data: URI prefix if upstream emits one', async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'melo-inline-img-'));
   try {
-    const dataUri = `data:image/png;base64,${fakePngBase64(2048)}`;
-    const result = await saveCodexInlineImageItem({ result: dataUri }, workspace);
+    const dataUri = `data:image/png;base64,${await encodedImage()}`;
+    const result = await saveCodexInlineImageItem({ status:'completed',result: dataUri }, workspace);
     assert.ok(result);
     assert.equal(result.mimeType, 'image/png');
   } finally {
@@ -865,6 +884,25 @@ test('saveCodexInlineImageItem strips data: URI prefix if upstream emits one', a
 
 // ─── readCodexSseResponse + onInlineImage ───────────────────────────────────
 
+const confirmedItem = id => ({
+  id,type:'image_generation_call',status:'completed',result:fakePngBase64(2048),output_format:'png',
+});
+
+test('an inline image is not published before the terminal grants the same item and bytes', async()=>{
+  const item=confirmedItem('pending-image');
+  for (const receipt of [{output:[]},{},{output:[{type:'message',content:[]}]},
+    {status:'failed',output:[item]}, {error:{code:'failed'},output:[item]},
+    {output:[{...item,id:'replacement'}]}, {output:[{...item,result:fakePngBase64(2049)}]},
+    {output:[{...item,status:'failed'}]}, {output:[item,item]}]) {
+    const calls=[];
+    const result=await readCodexSseResponse(mockResponseFromEvents([
+      sseTextDelta('text'),sseImageItemDone(item),sseCompleted(receipt),
+    ]),{onInlineImage:async image=>{calls.push(image.id);return 'SHOULD_NOT_RENDER';}});
+    assert.deepEqual(calls,[]);
+    assert.doesNotMatch(result,/SHOULD_NOT_RENDER/);
+  }
+});
+
 test('streams an image_generation_call.done into the deltaText (markdown URL preserved)', async () => {
   const onDeltas = [];
   const inlineCalls = [];
@@ -873,7 +911,7 @@ test('streams an image_generation_call.done into the deltaText (markdown URL pre
     sseImageItemDone({ id: 'igc_1', result: fakePngBase64(2048) }),
     // Note: no `output_text` in completed → forces fallback path that
     // would normally drop image markdown if we returned completedText.
-    sseCompleted({ output: [] }),
+    sseCompleted({ output: [confirmedItem('igc_1')] }),
   ]);
 
   const reply = await readCodexSseResponse(response, {
@@ -891,7 +929,7 @@ test('streams an image_generation_call.done into the deltaText (markdown URL pre
   assert.match(reply, /Here is a cat: /);
   assert.match(reply, /!\[generated image\]\(https:\/\/test\/file\.png\?s=abc\)/);
   // The delta callback should have streamed the markdown so the UI can
-  // render the image inline before the response finalises.
+  // render the image inline after confirmation.
   assert.ok(onDeltas.some(d => d.includes('![generated image]')));
 });
 
@@ -972,7 +1010,7 @@ test('save failure leaves text reply intact (no crash, no markdown injected)', a
   const response = mockResponseFromEvents([
     sseTextDelta('text only.'),
     sseImageItemDone({ id: 'igc_fail', result: fakePngBase64(2048) }),
-    sseCompleted({ output: [] }),
+    sseCompleted({ output: [confirmedItem('igc_fail')] }),
   ]);
 
   const reply = await readCodexSseResponse(response, {
@@ -1010,7 +1048,7 @@ test('save failure with non-empty completed output still returns canonical compl
     sseImageItemDone({ id: 'igc_failpath', result: fakePngBase64(2048) }),
     sseTextDelta('streaming chunk two.'),
     sseCompleted({
-      output: [
+      output: [confirmedItem('igc_failpath'),
         {
           type: 'message',
           content: [{ text: 'streaming chunk one. streaming chunk two.' }],
@@ -1102,7 +1140,7 @@ test('streamed text includes every word of completedText AND image → return de
       sseTextDelta('hello world.'),
       sseImageItemDone({ id: 'igc_x', result: fakePngBase64(2048) }),
       sseCompleted({
-        output: [
+        output: [confirmedItem('igc_x'),
           { type: 'message', content: [{ text: 'hello world.' }] },
         ],
       }),
@@ -1127,7 +1165,7 @@ test('save callback returning null (silent failure) does NOT corrupt completedTe
     sseTextDelta('a'),
     sseImageItemDone({ id: 'igc_null', result: fakePngBase64(2048) }),
     sseCompleted({
-      output: [{ type: 'message', content: [{ text: 'canonical' }] }],
+      output: [confirmedItem('igc_null'),{ type: 'message', content: [{ text: 'canonical' }] }],
     }),
   ]);
 

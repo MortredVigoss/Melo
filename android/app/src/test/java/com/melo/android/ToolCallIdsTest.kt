@@ -68,9 +68,13 @@ class ToolCallIdsTest {
             // A third round is new again.
             assertEquals(3, setOf(first.id, again.id, DeviceAgentClient.decode(reply, protocol, toolNames = setOf("todo_list"), callIds = ids).calls.single().id).size)
         }
-        // Twice in one response: the message itself is made unambiguous, a synthesized id never collides with one the provider gave.
+        // Explicit duplicates invalidate the batch. Missing IDs may still
+        // be synthesized without colliding with any provider-supplied ID.
         val ids = mutableSetOf<String>()
-        val twice = DeviceAgentClient.decode(chat("call_1" to "todo_list", "call_1" to "calendar_list_events", null to "todo_list"), "chat-completions", toolNames = setOf("todo_list", "calendar_list_events"), callIds = ids)
+        assertTrue(runCatching { DeviceAgentClient.decode(chat("call_1" to "todo_list", "call_1" to "calendar_list_events"),
+            "chat-completions", toolNames=setOf("todo_list","calendar_list_events"), callIds=ids) }.isFailure)
+        assertTrue(ids.isEmpty())
+        val twice = DeviceAgentClient.decode(chat("call_1" to "todo_list", null to "calendar_list_events", null to "todo_list"), "chat-completions", toolNames = setOf("todo_list", "calendar_list_events"), callIds = ids)
         assertEquals(3, twice.calls.map { it.id }.toSet().size); assertEquals("call_1", twice.calls.first().id)
         assertEquals(twice.calls.map { it.wireId }, twice.wire.single().getValue("tool_calls").jsonArray.map { it.jsonObject.text("id") })
         assertEquals(twice.calls.map { it.id }, twice.calls.map { it.wireId })

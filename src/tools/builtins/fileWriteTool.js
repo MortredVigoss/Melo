@@ -1,72 +1,13 @@
 import { FileIdentityOwner } from '../../safety/dirfdOps.js';
 import {missingWorkspaceResult} from '../workspace.js';
-/**
- * Built-in tool: file_write
- *
- * Round 13 architectural refactor (2026-05-03, post-Codex round 12 D):
- * Path-based open() / lstat() are no longer atomic with respect to
- * parent-directory swaps. Round 12 mitigated by re-anchoring the
- * parent's {dev, ino} immediately before open(), but the kernel
- * still resolves the path AGAIN inside open() — a microsecond-scale
- * race window remained, and Codex graded D for 12+ rounds.
- *
- * Round 13 closes the window via a native addon exposing POSIX
- * `*at()` syscalls (`src/safety/dirfdOps.js`). The pattern: open
- * the parent directory as a dirfd (O_DIRECTORY|O_NOFOLLOW), then
- * `openat(dirfd, leafName, ...)` resolves the leaf relative to the
- * dirfd's INODE, not its path. Once the dirfd is open, the parent
- * inode is anchored — subsequent path swaps are invisible to our
- * op. Combined with leaf O_NOFOLLOW, the entire write pipeline is
- * race-free.
- *
- * Two-phase flow (zero pre-approval side-effect preserved):
- *   1. precheckHardBlockedWrite (lstat-based, no read)
- *   2. for overwrite: atomicOpenLeaf(parent, leaf, O_RDONLY) →
- *      read content via fd, capture preRead {dev, ino}, close fd.
- *      The parent dirfd is opened+closed inside this call; leaf
- *      O_NOFOLLOW catches symlink-leaf at open time.
- *   3. for both: separately fetch parent {dev, ino} via
- *      openParentDirFd+fstat (so we can detect "parent dir entirely
- *      replaced" when reopening in step 5).
- *   4. requestWrite (UI) + commit (lexical→real verify)
- *   5. atomicOpenLeaf(parent, leaf, O_RDWR | O_CREAT|O_EXCL?) →
- *      leafFd. Parent dirfd is opened atomically inside, openat
- *      binds the leaf to a specific inode through the dirfd.
- *      Cross-check: parent {dev, ino} from this call must match
- *      step 3 — otherwise the parent dir itself was replaced.
- *   6. (overwrite only) leafStat ↔ preReadInoIdent {dev, ino}
- *      cross-check — catches rm+recreate during approval (where
- *      sha256 may match but inode differs).
- *   7. stale check via readFromStartFd(leafFd) — for overwrite
- *      compare to oldHash; for create the baseline is sha256('').
- *   8. snapshotBeforeWrite using the preRead buffer (no second open).
- *   9. ftruncateSync(leafFd, 0) + writeSync(leafFd, content, ...).
- *  10. post-write semantic check (NOT a safety race — see below):
- *      if path now points elsewhere, our content went to an orphan
- *      inode and the user-visible path no longer reflects it. Tell
- *      the caller via raceKind='post-write-orphaned' so they can
- *      retry. Backup retained.
- *  11. recordAfterDiff. finally: closeFd + (createdEmpty && !stale)
- *      → unlinkOpenedLeaf the empty placeholder.
- *
- * Threat model (round 13):
- *   - dirfd binds parent inode → parent path swap during op = no-op.
- *   - openat with O_NOFOLLOW → leaf-symlink swap = ELOOP at open.
- *   - O_EXCL on create → leaf race-create = EEXIST → STALE_CONTENT.
- *   - leafFd bound to inode → all writes/reads go to the same inode
- *     regardless of subsequent path manipulation.
- *   - post-write orphan detection → tells the agent the user-visible
- *     path doesn't point at our write (defensive; we wrote to the
- *     reviewed inode — no safety violation, just semantic surprise).
- *
- * Pending-approval invariant (unchanged from round 12):
- *   - pending approval has zero target side-effect — no file
- *     created, no content modified, no directory mkdir'd
- *   - deny / timeout leave the disk untouched
- */
+import { isUtf8 } from 'node:buffer';
+import { publishApprovedFile } from '../../safety/atomicPublication.js';
+import { filePublicationFailure } from '../filePublicationResult.js';
+// Hold the pre-read identity through approval, stale-content check and backup.
+// Only a complete, synced file can replace that exact version.
 
 import { createHash } from 'node:crypto';
-import { readSync, writeSync, ftruncateSync, fstatSync } from 'node:fs';
+import { readSync, fstatSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 import {
@@ -81,8 +22,6 @@ import {
 } from '../../safety/backup.js';
 import {
   atomicOpenLeaf,
-  unlinkOpenedLeaf,
-  atomicLstat,
   openParentDirFd,
   splitParentLeaf,
   C as DC,
@@ -105,7 +44,7 @@ function readFromStartFd(fd) {
   let total = 0;
   while (total < st.size) {
     const bytesRead = readSync(fd, buf, total, st.size - total, total);
-    if (bytesRead === 0) break;
+    if (bytesRead === 0) throw new Error('Incomplete file read.');
     total += bytesRead;
   }
   return buf.subarray(0, total);
@@ -191,10 +130,13 @@ export const fileWriteTool = {
       const { path: filePath, content } = args;
       const { workspacePath, sseEmitter, signal, chatId } = context;
 
-      if (typeof content !== 'string') {
+      if (typeof content !== 'string' || !content.isWellFormed() || content.includes('\0')) {
         return { ok: false, output: 'content must be a string.', error: 'INVALID_CONTENT' };
       }
 
+      if (typeof filePath !== 'string' || !filePath.trim() || !filePath.isWellFormed() || filePath.includes('\0')) {
+        return { ok:false,error:'INVALID_PATH',output:'A valid file path is required.' };
+      }
       const missingWorkspace = missingWorkspaceResult(workspacePath);
       if (missingWorkspace) return missingWorkspace;
 
@@ -304,6 +246,9 @@ export const fileWriteTool = {
         }
       }
 
+      if (!isUtf8(oldBuffer) || oldBuffer.includes(0)) {
+        return { ok:false,error:'INVALID_CONTENT',output:'Text editing requires a complete UTF-8 file.' };
+      }
       const oldContent = oldBuffer.toString('utf8');
       const oldHash = isCreate ? null : sha256(oldContent);
       const newHash = sha256(content);
@@ -355,18 +300,15 @@ export const fileWriteTool = {
         try { await _postCommitHookForTests({ realPath, isCreate, lexicalPath: absPath }); } catch {}
       }
 
-      committed.assertActive(); // O_CREAT can already change the directory.
-      // ── 6. Post-approval atomicOpenLeaf — bind through parent dirfd ──
-      // openParentDirFd inside atomicOpenLeaf does O_DIRECTORY|O_NOFOLLOW;
-      // a parent-symlink swap during the approval window throws ELOOP.
-      // The returned parentDev/Ino lets us cross-check that the parent
-      // dir wasn't replaced with a *different* dir (different inode).
+      committed.assertActive();
       let openLeaf;
       try {
-        const flags = isCreate
-          ? DC.O_RDWR | DC.O_CREAT | DC.O_EXCL
-          : DC.O_RDWR;
-        openLeaf = await atomicOpenLeaf(parentDir, leafName, flags, 0o644, identity);
+        if (isCreate) {
+          identity.assertCurrent();
+          if (identity.existed) throw Object.assign(new Error('Target appeared before approval.'),{code:'EEXIST'});
+        } else {
+          openLeaf = await atomicOpenLeaf(parentDir,leafName,DC.O_RDWR,0o644,identity);
+        }
       } catch (err) {
         if (err.code === 'EEXIST') {
           return {
@@ -412,71 +354,20 @@ export const fileWriteTool = {
           meta: { raceKind: err.raceKind } };
       }
 
-      const leafFd = openLeaf.leafFd;
-      let createdEmptyFile = isCreate;
-      let staleContentDetected = false;
-
       try {
-        // ── 6b. Cross-check: parent {dev, ino} matches precheck ──────────
-        // Catches "parent dir was entirely replaced (different inode)
-        // during the approval window". O_NOFOLLOW already catches the
-        // parent-now-symlink case (ELOOP above); this catches the
-        // parent-now-different-real-dir case (e.g. attacker rmdir
-        // parent + mkdir parent — same path, new inode).
-        if (
-          openLeaf.parentDev !== parentDevAtPrecheck ||
-          openLeaf.parentIno !== parentInoAtPrecheck
-        ) {
-          return {
-            ok: false,
-            output:
-              `Parent directory ${parentDir} was replaced (inode/device changed) ` +
-              `between approval and write — kernel-level race detected.`,
-            error: 'COMMIT_FAILED',
-            meta: { lexicalPath: absPath, realPath, raceKind: 'parent-swap' },
-          };
+        if (openLeaf && (openLeaf.parentDev !== parentDevAtPrecheck ||
+            openLeaf.parentIno !== parentInoAtPrecheck ||
+            openLeaf.leafStat.ino !== preReadInoIdent.ino ||
+            openLeaf.leafStat.dev !== preReadInoIdent.dev)) {
+          return {ok:false,error:'COMMIT_FAILED',output:'Target or parent replaced before write.',
+            meta:{lexicalPath:absPath,realPath,raceKind:'inode-mismatch'}};
         }
-
-        // ── 7. Inode anchor (overwrite only) ─────────────────────────────
-        // For create, leafStat is ours by construction (O_EXCL).
-        // For overwrite, leafStat must match preReadInoIdent — catches
-        // rm+recreate-same-path-same-content (sha256 matches, inode
-        // doesn't). The leaf has been openat'd through the dirfd, so
-        // it's bound to a specific inode regardless of path swaps.
-        if (!isCreate && preReadInoIdent && (
-          openLeaf.leafStat.ino !== preReadInoIdent.ino ||
-          openLeaf.leafStat.dev !== preReadInoIdent.dev
-        )) {
-          return {
-            ok: false,
-            output:
-              `Target ${realPath} was replaced (inode/device changed) ` +
-              `between approval and write — kernel-level race detected.`,
-            error: 'COMMIT_FAILED',
-            meta: { lexicalPath: absPath, realPath, raceKind: 'inode-mismatch' },
-          };
+        const currentBuffer = openLeaf ? readFromStartFd(openLeaf.leafFd) : Buffer.alloc(0);
+        if (!currentBuffer.equals(oldBuffer)) {
+          return {ok:false,error:'STALE_CONTENT',output:'File changed before write. Review the latest content.',
+            meta:{lexicalPath:absPath,realPath}};
         }
-
-        // ── 8. Stale check via leafFd (bound to the inode) ───────────────
-        const baselineHash = isCreate ? sha256('') : oldHash;
-        const currentBuffer = readFromStartFd(leafFd);
-        if (sha256(currentBuffer.toString('utf8')) !== baselineHash) {
-          staleContentDetected = true;
-          if (isCreate) createdEmptyFile = false; // racer's bytes are at our inode
-          return {
-            ok: false,
-            output:
-              `File at ${realPath} changed between approval and write — ` +
-              `stale-content check failed. Re-run file_write with the latest content.`,
-            error: 'STALE_CONTENT',
-            meta: {
-              lexicalPath: absPath,
-              realPath,
-              raceKind: isCreate ? 'create-eexist' : undefined,
-            },
-          };
-        }
-
+        committed.assertActive();
         // ── 9. Snapshot from buffer we already have ──────────────────────
         const snap = await snapshotBeforeWrite(realPath, {
           chatId,
@@ -486,66 +377,16 @@ export const fileWriteTool = {
           preReadContent: isCreate ? null : oldBuffer,
         });
 
-        // ── 10. Truncate + write via leafFd (bound to inode) ─────────────
-        const writeBuf = Buffer.from(content, 'utf8');
-        committed.assertActive(); // Snapshot completed. Keep truncate and write together.
-        if (!isCreate) {
-          ftruncateSync(leafFd, 0);
-        }
-        writeSync(leafFd, writeBuf, 0, writeBuf.length, 0);
-
-        // ── 10b. Post-write semantic check ───────────────────────────────
-        // Not a safety race (our writes went to the inode the user
-        // reviewed — leafFd is bound to it). But if the leaf path now
-        // points elsewhere, the user-visible file no longer reflects
-        // our write. Tell the caller. Keep the backup so the agent /
-        // user can decide what to do.
-        //
-        // Round 13 follow-up #2 (Codex 🟡): atomicLstat throwing
-        // (parent gone, parent now non-dir, etc.) is ALSO an orphan
-        // signal — silently swallowing it would falsely report success.
-        let orphanReason = null;
         try {
-          const postLst = await atomicLstat(parentDir, leafName);
-          const postFhStat = fstatSync(leafFd);
-          if (
-            !postLst ||
-            postLst.isSymlink ||
-            postLst.ino !== postFhStat.ino ||
-            postLst.dev !== postFhStat.dev
-          ) {
-            orphanReason = !postLst
-              ? 'leaf no longer present at parent'
-              : postLst.isSymlink
-                ? 'leaf now a symlink'
-                : 'leaf inode/device changed';
-          }
-        } catch (err) {
-          orphanReason = `parent stat failed: ${err.message}`;
-        }
-        if (orphanReason !== null) {
-          return {
-            ok: false,
-            output:
-              `Target ${realPath} was unlinked or replaced after write completed ` +
-              `(${orphanReason}); our content is at the inode you reviewed but the ` +
-              `user-visible path now points elsewhere or is gone. ` +
-              `Backup retained at operationId=${snap.operationId}.`,
-            error: 'COMMIT_FAILED',
-            meta: {
-              lexicalPath: absPath, realPath,
-              raceKind: 'post-write-orphaned',
-              backupOperationId: snap.operationId,
-            },
-          };
+          publishApprovedFile(identity,Buffer.from(content,'utf8'),committed.assertActive);
+        } catch (error) {
+          return filePublicationFailure(error,{workspacePath,lexicalPath:absPath,realPath,backupOperationId:snap.operationId});
         }
 
         // ── 11. Record diff for restore-with-context ─────────────────────
         if (!isCreate && diffPreview) {
           try { await recordAfterDiff(snap.operationId, diffPreview); } catch {}
         }
-
-        createdEmptyFile = false; // success — keep the file we wrote
 
         const lineCount = content.split('\n').length;
         return {
@@ -568,11 +409,7 @@ export const fileWriteTool = {
           error: err.message,
         };
       } finally {
-        try {
-          if (createdEmptyFile && !staleContentDetected) {
-            try { unlinkOpenedLeaf(parentDir, leafName, leafFd, identity); } catch {}
-          }
-        } finally { openLeaf.closeLeaf(); }
+        openLeaf?.closeLeaf();
       }
     } catch (error) {
       return { ok: false, error: 'COMMIT_FAILED', output: error.message };

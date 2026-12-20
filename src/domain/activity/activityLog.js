@@ -19,11 +19,28 @@
 // helpers.
 
 import { randomUUID } from 'node:crypto';
+import { redactSecretsInText } from '../../shared/secretRedaction.js';
 import { coerceIso, nowIso } from '../../shared/helpers.js';
 
 export const MAX_COMMAND_RUNS = 16;
 const MAX_EXTERNAL_TOOL_RUNS = 16;
 const MAX_PROMPT_HISTORY = 40;
+
+// Persist recovery display labels, never raw diagnostics or absolute paths.
+export function recoveryReceipt(data) {
+  if (data?.outcome !== 'uncertain') return {};
+  const receipt={outcome:'uncertain'};
+  if (typeof data.published==='boolean') receipt.published=data.published;
+  for (const key of ['operationId','backupOperationId']) {
+    if (typeof data[key]==='string' && /^[a-zA-Z0-9_-]{8,64}$/.test(data[key])) receipt[key]=data[key];
+  }
+  for (const key of ['path','recoveryPath']) {
+    const path=data[key];
+    if (typeof path==='string' && path && !/^(?:\/|[a-z][a-z\d+.-]*:)|[\\\u0000-\u001f]/iu.test(path) &&
+        !path.split('/').includes('..') && redactSecretsInText(path)===path) receipt[key]=path;
+  }
+  return receipt;
+}
 
 export function normalizeCommandRuns(commandRuns) {
   if (!Array.isArray(commandRuns)) {

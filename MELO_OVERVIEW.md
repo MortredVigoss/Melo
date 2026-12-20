@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- 12 月 20 日 [契约第三阶段](docs/contracts-phase3-20261220.md) 在 98506fe0 之上完成，run-HH4Rs1 通过，未合并。
+
 - 12 月 20 日 [可执行契约阶段一、二](docs/contracts-phases-1-2-20261220.md) 从 704d01f3 在 codex/melo-contracts-1220 独立开发，未合并。
 
 - **Android 手机任务与工作流** #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。 [四项 PR 整合](docs/phone-integration-20261216.md)。
@@ -178,6 +180,10 @@
 基础设施另列 `platform`（`src/state/`、`src/runtime/`、`src/http/` 传输）、`channels`（已归档渠道）、`tooling`（脚本与 gate）。
 
 ## 4. 最新交接
+
+### 2026-12-20 — Melo 契约第三阶段
+
+codex/melo-contracts-1220，从 98506fe0 实现恢复、文件完整性、工具终态和多端共享决定。独立对照 136/177 到 177/177，11 项固定任务在 Node、JavaScriptCore 和 Android 沙箱的报告一致。run-HH4Rs1 通过 6,185 项 JS、43 组 Swift、417 项 JVM、Android 构建和设置浏览器，iOS 模拟器整应用编译通过。专用 Android 模拟器首次整套 197 项通过、11 项条件未满足，凭据版本修复后定向 5 项通过。实际界面、设备与计费限制见[实施记录](docs/contracts-phase3-20261220.md)和[证据](docs/evidence/contracts-phase3-20261220.json)。未做真机或真实计费，未合并或发布。
 
 ### 2026-12-20 — Melo 契约与对照
 

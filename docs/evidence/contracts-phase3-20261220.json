@@ -1,0 +1,1251 @@
+{
+  "baseline": "98506fe0a61b94b3b71a3b91d5c2c9cf11447f63",
+  "branch": "codex/melo-contracts-1220",
+  "scope": "Synthetic inputs only. Older snapshot lacks the recovery action. Protocol matrix scores decoded lists. No live accounts, billing or physical device tests.",
+  "files": {
+    "scripts/contracts/files.js": "b866adea19fcff7e7e3fe7090b36481796cf8eedbe25685d50ab0e0d595e504b",
+    "scripts/contracts/fixtures.js": "0f1caa4513d692c321c9162e411df5d155bb44bf57498ce1358452c72138e933",
+    "scripts/contracts/harness.js": "8b5479cb8f603f1dd6ceaa2c65089447e069d92a8f863f4f1936152f48f21bb3",
+    "scripts/contracts/observations.js": "67c7b34d5edf1c08183d1517847009295c417e8effb68266c36a198018249725",
+    "scripts/contracts/properties.js": "ca5d08ad7d450a2158861f1b876fd1d78d2cd220539b6f2abeced3cd04b31759",
+    "scripts/contracts/protocol.js": "19566a0c4c88051eac4a0bc83666a0273a63819516c7f8715faa6eb73b8a5559",
+    "scripts/contracts/recovery.js": "d56ec5ec3caea1cdf85c6f554920c91339a27c2fe558df7457f428683e1dc2d5",
+    "scripts/contracts/verification.test.js": "2b133c033a5e3745cb21c80aecca725bc91ceb12cabc8279cbb71f5ef797b3ce",
+    "scripts/verify-contracts.js": "e645cd17ec660ffbefb38a7185bcf7a7de8c63a158b0184f7d591cbab6fdf131",
+    "shared/agent/fixtures/conformance.json": "c9b5c86a2841eee8eb29d4f0ddbaa751df4798901ab33152ee5e731ea5f81f33",
+    "shared/protocol/tool-receipt-cases.json": "4ac148f2b032d3bcbe2d3364e971c7874d002f7b976a2189f5980e7ec51c36c2"
+  },
+  "fixedSeed": 20261220,
+  "pairedChecks": {
+    "total": 177,
+    "beforePassed": 136,
+    "afterPassed": 177,
+    "gains": 41,
+    "regressions": 0
+  },
+  "phase3": {
+    "total": 65,
+    "beforePassed": 24,
+    "afterPassed": 65,
+    "gains": 41,
+    "regressions": 0
+  },
+  "previous112": {
+    "before": 112,
+    "after": 112
+  },
+  "groups": {
+    "recovery": {
+      "before": {
+        "passed": 0,
+        "failed": 1
+      },
+      "after": {
+        "passed": 1,
+        "failed": 0
+      }
+    },
+    "restart": {
+      "before": {
+        "passed": 6,
+        "failed": 2
+      },
+      "after": {
+        "passed": 8,
+        "failed": 0
+      }
+    },
+    "completion": {
+      "before": {
+        "passed": 1,
+        "failed": 4
+      },
+      "after": {
+        "passed": 5,
+        "failed": 0
+      }
+    },
+    "files": {
+      "before": {
+        "passed": 5,
+        "failed": 18
+      },
+      "after": {
+        "passed": 23,
+        "failed": 0
+      }
+    },
+    "protocol": {
+      "before": {
+        "passed": 12,
+        "failed": 16
+      },
+      "after": {
+        "passed": 28,
+        "failed": 0
+      }
+    }
+  },
+  "recovery": {
+    "checked": 2744,
+    "mismatches": 0,
+    "baseline": "unsupported"
+  },
+  "protocol": {
+    "ids": [
+      "responses.valid",
+      "responses.withdrawn",
+      "responses.invalid-tail",
+      "responses.mixed-null",
+      "responses.mixed-failed",
+      "responses.duplicate",
+      "responses.pair",
+      "responses.json-cleared",
+      "responses.json-incomplete",
+      "responses.json-valid",
+      "chat.usage",
+      "chat.stop",
+      "chat.unconfirmed",
+      "chat.late",
+      "chat.duplicate",
+      "chat.ordinary",
+      "anthropic.valid",
+      "anthropic.fragmented",
+      "anthropic.no-args",
+      "anthropic.unsealed",
+      "anthropic.replace",
+      "anthropic.empty-fragment",
+      "anthropic.late",
+      "anthropic.wrong-stop",
+      "anthropic.json-valid",
+      "anthropic.json-conflict",
+      "anthropic.json-malformed",
+      "anthropic.json-duplicate"
+    ],
+    "beforeFailures": {
+      "node": [
+        "responses.invalid-tail",
+        "responses.mixed-null",
+        "responses.duplicate",
+        "responses.json-cleared",
+        "chat.stop",
+        "chat.unconfirmed",
+        "chat.late",
+        "chat.duplicate",
+        "anthropic.unsealed",
+        "anthropic.replace",
+        "anthropic.empty-fragment",
+        "anthropic.late",
+        "anthropic.wrong-stop",
+        "anthropic.json-conflict",
+        "anthropic.json-malformed",
+        "anthropic.json-duplicate"
+      ],
+      "swift": [
+        "responses.withdrawn",
+        "responses.invalid-tail",
+        "responses.mixed-null",
+        "responses.duplicate",
+        "chat.stop",
+        "chat.unconfirmed",
+        "chat.late",
+        "chat.duplicate",
+        "anthropic.unsealed",
+        "anthropic.replace",
+        "anthropic.empty-fragment",
+        "anthropic.late",
+        "anthropic.wrong-stop",
+        "anthropic.json-conflict",
+        "anthropic.json-malformed",
+        "anthropic.json-duplicate"
+      ],
+      "android": [
+        "responses.mixed-null",
+        "responses.mixed-failed",
+        "responses.duplicate",
+        "responses.json-cleared",
+        "responses.json-incomplete",
+        "chat.late",
+        "chat.duplicate",
+        "anthropic.replace",
+        "anthropic.empty-fragment",
+        "anthropic.wrong-stop",
+        "anthropic.json-conflict",
+        "anthropic.json-duplicate"
+      ]
+    },
+    "afterFailures": {
+      "node": [],
+      "swift": [],
+      "android": []
+    }
+  },
+  "crossHost": {
+    "identical": true,
+    "tasks": 11,
+    "hosts": [
+      "node",
+      "JavaScriptCore",
+      "Android-JavaScriptSandbox"
+    ],
+    "bundle": "48ba9845f8536b9dd33f8d35e2c9404b4d2f7d11ff97a07388df0c2731ffe0cf",
+    "dataset": "5173517d10fbb9ca0e8bed934bbe326288f1cf30a05a4e666673d2d9f9f1a814",
+    "conformance": 162
+  },
+  "androidJvm": {
+    "tests": 417,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "connectedBeforeCredentialRefresh": {
+    "passed": 197,
+    "notRun": [
+      "realRoutingObservesTheDeliveredTaskWithTheProductionAccessibilityService",
+      "realShizukuTransfersTheSameApplicationStateAndCleanupDoesNotRemoveIt",
+      "realShizukuBindsCreatesReleasesAndRebindsAnEmptyDisplay",
+      "realModelCanSearchAndFinishUsingProductionDeviceTools",
+      "storeTheBenchmarkCredential",
+      "liveBedrockChoosesWebBeforeAContentLink",
+      "userApprovedEpisodeOpensThroughProductionChat",
+      "repeatedNaturalLanguageTaskMeasuresActualCacheAndWallTime",
+      "runPhoneAgentBenchmark",
+      "charactersSentForOneScreenOfInstalledApps",
+      "hostTimePerPhoneStepWithAnInstantModel"
+    ]
+  },
+  "observations": [
+    {
+      "id": "recovery.decisions",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "decision": "hold"
+      },
+      "candidateObservation": {
+        "decision": "hold",
+        "completedIds": [],
+        "resumeIds": [],
+        "reviewIds": []
+      }
+    },
+    {
+      "id": "restart.committed",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "review",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "restart.missing",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "restart.mismatch",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "restart.lost-run",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "restart.split-status",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "status": "running",
+        "waiting": 1,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "restart.cancelled",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "restart.incomplete",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "restart.running",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      },
+      "candidateObservation": {
+        "status": "blocked",
+        "waiting": 0,
+        "stable": true
+      }
+    },
+    {
+      "id": "completion.completed",
+      "before": true,
+      "after": true,
+      "baselineObservation": "review",
+      "candidateObservation": "review"
+    },
+    {
+      "id": "completion.partial",
+      "before": false,
+      "after": true,
+      "baselineObservation": "review",
+      "candidateObservation": "blocked"
+    },
+    {
+      "id": "completion.blocked",
+      "before": false,
+      "after": true,
+      "baselineObservation": "review",
+      "candidateObservation": "blocked"
+    },
+    {
+      "id": "completion.cancelled",
+      "before": false,
+      "after": true,
+      "baselineObservation": "review",
+      "candidateObservation": "blocked"
+    },
+    {
+      "id": "completion.needs_user",
+      "before": false,
+      "after": true,
+      "baselineObservation": "review",
+      "candidateObservation": "blocked"
+    },
+    {
+      "id": "file-save.edit",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      }
+    },
+    {
+      "id": "file-save.create",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      }
+    },
+    {
+      "id": "file-save.changed-before",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6f74686572",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "file-save.raced-after",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6f74686572",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "file-save.raced-create",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6f74686572",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "file-save.replaced-inode",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6669727374",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "file-save.no-version",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6669727374",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "file-save.binary",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "00ff0c",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "file-save.disk-full",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": false,
+        "bytes": "",
+        "replay": false,
+        "code": "APPROVAL_OUTCOME_UNKNOWN"
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6669727374",
+        "replay": false,
+        "code": "ENOSPC"
+      }
+    },
+    {
+      "id": "artifact-apply.edit",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      }
+    },
+    {
+      "id": "artifact-apply.create",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      }
+    },
+    {
+      "id": "artifact-apply.changed-before",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6f74686572",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "artifact-apply.raced-after",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6f74686572",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "artifact-apply.raced-create",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6f74686572",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "artifact-apply.replaced-inode",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6669727374",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "artifact-apply.no-version",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6669727374",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "artifact-apply.binary",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": true,
+        "bytes": "6166746572",
+        "replay": true,
+        "code": null
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "00ff0c",
+        "replay": false,
+        "code": "WORKSPACE_CHANGED"
+      }
+    },
+    {
+      "id": "artifact-apply.disk-full",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "done": false,
+        "bytes": "",
+        "replay": false,
+        "code": "APPROVAL_OUTCOME_UNKNOWN"
+      },
+      "candidateObservation": {
+        "done": false,
+        "bytes": "6669727374",
+        "replay": false,
+        "code": "ENOSPC"
+      }
+    },
+    {
+      "id": "restore.valid",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "bytes": "saved",
+        "code": null
+      },
+      "candidateObservation": {
+        "bytes": "saved",
+        "code": null
+      }
+    },
+    {
+      "id": "restore.source-same-length",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "bytes": "other",
+        "code": null
+      },
+      "candidateObservation": {
+        "bytes": "later",
+        "code": "RESTORE_CHANGED"
+      }
+    },
+    {
+      "id": "restore.replaced-source-inode",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "bytes": "saved",
+        "code": null
+      },
+      "candidateObservation": {
+        "bytes": "later",
+        "code": "RESTORE_CHANGED"
+      }
+    },
+    {
+      "id": "restore.replaced-target-inode",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "bytes": "saved",
+        "code": null
+      },
+      "candidateObservation": {
+        "bytes": "later",
+        "code": "RESTORE_CHANGED"
+      }
+    },
+    {
+      "id": "restore.changed-manifest",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "bytes": "saved",
+        "code": null
+      },
+      "candidateObservation": {
+        "bytes": "later",
+        "code": "RESTORE_CHANGED"
+      }
+    },
+    {
+      "id": "wire.responses.valid",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.responses.withdrawn",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.responses.invalid-tail",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.responses.mixed-null",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.responses.mixed-failed",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [],
+        "rejected": true
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.responses.duplicate",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.responses.pair",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.responses.json-cleared",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.responses.json-incomplete",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [],
+        "rejected": true
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.responses.json-valid",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.chat.usage",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.chat.stop",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.chat.unconfirmed",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.chat.late",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.chat.duplicate",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.chat.ordinary",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.anthropic.valid",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.anthropic.fragmented",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.anthropic.no-args",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "empty"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "empty"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.anthropic.unsealed",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.anthropic.replace",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.anthropic.empty-fragment",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.anthropic.late",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.anthropic.wrong-stop",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.anthropic.json-valid",
+      "before": true,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      }
+    },
+    {
+      "id": "wire.anthropic.json-conflict",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.anthropic.json-malformed",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "empty"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    },
+    {
+      "id": "wire.anthropic.json-duplicate",
+      "before": false,
+      "after": true,
+      "baselineObservation": {
+        "actions": [
+          "observe",
+          "tap"
+        ],
+        "rejected": false
+      },
+      "candidateObservation": {
+        "actions": [],
+        "rejected": true
+      }
+    }
+  ],
+  "connectedAfterCredentialRefresh": [
+    "connectionEditorRequiresALocalCredentialAndBlankEditsPreserveIt",
+    "fixtureChatCancellationRetryAndActivityRecreation",
+    "persistedDraftAndInterruptedTurnRecoverWithoutDuplicatePrompt",
+    "rotatingACredentialTwiceCannotReplayAnOldQuestion",
+    "samePackagedBundlePassesTheSharedConformanceFixtures"
+  ],
+  "imageRecovery": {
+    "swiftBeforeSendFaults": {
+      "budget": 0,
+      "scene": 0,
+      "checkpoint": 0
+    },
+    "swiftAfterSendFaults": {
+      "response": 1
+    },
+    "nodeColdStartVerifiedCounts": {
+      "valid": 1,
+      "sameLengthModified": 0,
+      "symlink": 0,
+      "missing": 0
+    },
+    "nodeRestartRequests": 0
+  },
+  "verification": {
+    "run": "run-HH4Rs1",
+    "tier": "integration",
+    "js": {
+      "tests": 6185,
+      "pass": 6185,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "failures": []
+    },
+    "swiftSuites": 43,
+    "iosSimulatorBuild": "passed",
+    "checks": [
+      "语法检查",
+      "文档链接检查",
+      "生成器与依赖预检",
+      "共享渲染资源预检",
+      "Android JVM / Lint / Debug / Release",
+      "Swift 编译",
+      "Swift 回归",
+      "JS 回归",
+      "设置浏览器验收"
+    ],
+    "filesInPlan": 115,
+    "fixtureEnvironment": "macOS arm64, Node 22.22.2, JDK 21, temporary Android 16 emulator"
+  }
+}
