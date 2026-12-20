@@ -102,6 +102,11 @@ test('a browser session that was closed can be opened again, and leaves neither 
 
   await session.withLock(() => session.navigate('about:blank', 30_000));
   assert.equal((await daemonsOfThisProcess()).length, 1, 'the first open started one daemon');
+  const privateDir = !process.env.PLAYWRIGHT_SOCKETS_DIR && !process.env.PWTEST_SOCKETS_DIR &&
+    defaultSocketPathLength(`melo-shared-p${process.pid}-00000000`) > (process.platform === 'darwin' ? 103 : 107);
+  const ownedSockets = () => readdirSync(`/tmp/melo-pw-${process.getuid()}/cli`)
+    .filter(name => name.includes(`-p${process.pid}-`));
+  if (privateDir) assert.equal(ownedSockets().length, 1, 'the running daemon uses the private directory');
   await session.close();
   assert.deepEqual(await daemonsOfThisProcess(), [], 'close ends it');
 
@@ -111,8 +116,5 @@ test('a browser session that was closed can be opened again, and leaves neither 
   await session.close();
   assert.deepEqual(await daemonsOfThisProcess(), []);
 
-  if (!process.env.PLAYWRIGHT_SOCKETS_DIR && defaultSocketPathLength(`melo-shared-p${process.pid}-00000000`) > (process.platform === 'darwin' ? 103 : 107)) {
-    const left = readdirSync(`/tmp/melo-pw-${process.getuid()}/cli`).filter(name => name.includes(`-p${process.pid}-`));
-    assert.deepEqual(left, [], 'the socket file is removed on close');
-  }
+  if (privateDir) assert.deepEqual(ownedSockets(), [], 'the socket file is removed on close');
 });

@@ -110,7 +110,7 @@ const packageOptions = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE ? [] : ['--prefer
 //
 // The CLI keeps one unix socket per session at
 //   <tmpdir>/pw-<8 hex>/cli/<16 hex>-<session name>.sock
-// and does not check the length. A unix socket path holds 103 bytes on macOS
+// in older releases. A unix socket path holds 103 bytes on macOS
 // (107 on Linux). macOS's temp directory alone is 49, so with Melo's session
 // names (`melo-search-p<pid>-<8 hex>`) the kernel cut the path short when the
 // daemon bound it. The daemon then looked for its socket under the full name,
@@ -121,8 +121,8 @@ const packageOptions = process.env.MELO_PLAYWRIGHT_CLI_PACKAGE ? [] : ['--prefer
 // session. Found 2026-11-14 while fixing the PDF tool, by running the CLI.
 //
 // When the default path does not fit, the CLI is pointed at a short directory
-// only this user can enter. PLAYWRIGHT_SOCKETS_DIR is the CLI's own setting;
-// a value the user has set is left alone.
+// only this user can enter. The pinned 0.1.25 uses PWTEST_SOCKETS_DIR and
+// may hash long names. Preserve the earlier variable for legacy CLI builds.
 const SOCKET_PATH_LIMIT = process.platform === 'darwin' ? 103 : 107;
 
 export function defaultSocketPathLength(ownedSessionName, tempDir = tmpdir()) {
@@ -151,12 +151,13 @@ export function ensurePrivateSocketsDir(dir, uid = process.getuid?.()) {
 
 let _socketsEnv;
 function playwrightSocketsEnv(ownedSessionName) {
-  if (process.platform === 'win32' || process.env.PLAYWRIGHT_SOCKETS_DIR) return {};
+  if (process.platform === 'win32' || process.env.PWTEST_SOCKETS_DIR) return {};
+  if (process.env.PLAYWRIGHT_SOCKETS_DIR) return { PWTEST_SOCKETS_DIR: process.env.PLAYWRIGHT_SOCKETS_DIR };
   if (defaultSocketPathLength(ownedSessionName) <= SOCKET_PATH_LIMIT) return {};
   if (_socketsEnv === undefined) {
     const dir = ensurePrivateSocketsDir(`/tmp/melo-pw-${process.getuid?.()}`);
     if (!dir) debugWarn('playwright', 'no private socket directory; a closed browser session may not reopen');
-    _socketsEnv = dir ? { PLAYWRIGHT_SOCKETS_DIR: dir } : {};
+    _socketsEnv = dir ? { PLAYWRIGHT_SOCKETS_DIR: dir, PWTEST_SOCKETS_DIR: dir } : {};
   }
   return _socketsEnv;
 }
