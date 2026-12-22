@@ -2,7 +2,8 @@
 // emitter to record execution, so a Telegram / Discord / background turn
 // reached the approval gate with a function and waited the full 120 s for a
 // prompt nobody could answer, holding the polling loop. The turn now marks
-// itself as having no approval surface; the live desktop stream still prompts.
+// itself as having no approval surface. That the live desktop stream still
+// prompts is covered by desktop-ui/e2e/approval.browser.test.js.
 import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ const full = { version: 1, readFiles: true, writeFiles: true, runCommands: true,
 const chat = id => ({ id, title: id, mode: 'chat', projectId: null, agentId: 'main', messages: [], sessionMemory: [] });
 writeFileSync(join(TEST_HOME, 'desktop', 'state.json'), JSON.stringify({
   projects: [], tasks: [], approvals: [], artifacts: [], commandRuns: [], externalConnectors: [], externalToolRuns: [],
-  chats: [chat('remote-chat'), chat('desktop-chat')],
+  chats: [chat('remote-chat')],
   agentProfiles: { main: { id: 'main', name: 'main', model: 'gpt-4', identity: '', soulMd: '', tools: ['local-files'], skills: [], channels: {}, capabilities: full } },
   projectAgentOverrides: {},
   settings: { selectedProjectId: null, selectedChatId: 'remote-chat', selectedAgentId: 'main', selectedConnectorId: null, selectedFilePath: null, activeMode: 'chat', promptHistory: [], enabledConnectorIds: [], enabledSkillIds: [], customSkills: [] },
@@ -27,8 +28,6 @@ writeFileSync(join(TEST_HOME, 'desktop', 'state.json'), JSON.stringify({
 
 const { sendChatMessage } = await import('./sendChatMessage.js');
 const { readToolInvocationRecords } = await import('../../tools/toolInvocationRecord.js');
-const { resolvePermission } = await import('../../tools/permissions.js');
-const { resolveFileSafety } = await import('../../safety/fileSafetyGate.js');
 const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
 bootstrapBuiltinTools();
 
@@ -54,18 +53,4 @@ test('a background (Telegram-style) turn refuses an approval-gated tool at once 
   assert.equal(writes[0].resultEnvelope?.code, 'PERMISSION_NO_SURFACE');
   assert.ok(writes.every(r => r.resultEnvelope?.ok === false && ['PERMISSION_NO_SURFACE', 'REPEATED_FAILURE'].includes(r.resultEnvelope?.code)), JSON.stringify(writes.map(r => r.resultEnvelope)));
   assert.equal(existsSync(join(TEST_HOME, 'workspaces', 'chats', 'remote-chat', 'remote-proof.txt')), false, 'nothing was written');
-});
-
-test('the live desktop stream still gets the prompt and the approved write happens', { timeout: 60_000 }, async () => {
-  process.env.MELO_MOCK_RESPONSE = writeCall('desktop-proof.txt');
-  let prompts = 0;
-  const sseEmitter = (event, payload) => {
-    if (event !== 'tool_permission') return;
-    prompts += 1;
-    resolveFileSafety(payload.requestId, 'once');
-    resolvePermission(payload.requestId, true);
-  };
-  await sendChatMessage({ chatId: 'desktop-chat', content: '写个文件', requestId: 'desktop-1', skipBootstrap: true, sseEmitter });
-  assert.ok(prompts >= 1, 'the desktop was asked');
-  assert.equal(existsSync(join(TEST_HOME, 'workspaces', 'chats', 'desktop-chat', 'desktop-proof.txt')), true, 'the approved write happened');
 });
