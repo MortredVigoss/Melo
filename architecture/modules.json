@@ -707,6 +707,7 @@
       },
       "implicit": [
         "source-tests-cross-module",
+        "source-tests-directory-scan",
         "source-tests-self",
         "source-tests-user-agents"
       ],
@@ -3048,6 +3049,7 @@
       "implicit": [
         "source-tests-app-js",
         "source-tests-cross-module",
+        "source-tests-directory-scan",
         "source-tests-self"
       ],
       "notes": [
@@ -4179,6 +4181,7 @@
         "source-tests-app-js",
         "source-tests-cross-module",
         "source-tests-desktop-shell-lifecycle",
+        "source-tests-directory-scan",
         "source-tests-galaxy-backdrop",
         "source-tests-index-html",
         "source-tests-self",
@@ -4830,6 +4833,7 @@
         "gen-visual-palette",
         "served-shared-modules",
         "source-tests-cross-module",
+        "source-tests-directory-scan",
         "source-tests-self",
         "source-tests-user-agents"
       ],
@@ -5041,6 +5045,7 @@
         "gen-module-map",
         "gen-visual-palette",
         "source-tests-desktop-shell-lifecycle",
+        "source-tests-directory-scan",
         "source-tests-task-replay",
         "tooling-ios-tests",
         "tooling-test-plan"
@@ -6403,6 +6408,48 @@
         "memory",
         "platform",
         "settings",
+        "tools"
+      ]
+    },
+    {
+      "id": "source-tests-directory-scan",
+      "kind": "source-reading-test",
+      "pairs": {
+        "desktop-ui/connectorDraftDispatch.test.js": [
+          "desktop-ui/features/**/*.js"
+        ],
+        "desktop-ui/i18nCoverage.test.js": [
+          "desktop-ui/**/*.js"
+        ],
+        "scripts/env-flags.test.js": [
+          "src/**/*.js"
+        ],
+        "src/runtime/architectureBoundary.test.js": [
+          "src/services/**/*.js"
+        ],
+        "src/services/agent/capabilityElevation.boundary.test.js": [
+          "src/**/*.js"
+        ]
+      },
+      "note": "测试遍历整个目录的源码（翻译齐全、模块边界、环境开关、自动保存守卫），静态导入看不到；目录下任何源码改动都要选中它们",
+      "tests": [
+        "desktop-ui/connectorDraftDispatch.test.js",
+        "desktop-ui/i18nCoverage.test.js",
+        "scripts/env-flags.test.js",
+        "src/runtime/architectureBoundary.test.js",
+        "src/services/agent/capabilityElevation.boundary.test.js"
+      ],
+      "reads": [
+        "desktop-ui/**/*.js",
+        "desktop-ui/features/**/*.js",
+        "src/**/*.js",
+        "src/services/**/*.js"
+      ],
+      "features": [
+        "agents",
+        "desktop-shell",
+        "platform",
+        "tooling",
         "tools"
       ]
     },

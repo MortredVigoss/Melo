@@ -131,7 +131,7 @@
 
 10-26 Android 接手：已将本地 master fast-forward 到 `248364b`，从最新主线建立 `codex/android-organizer-20261026`；原 Android 未推送工作保留在原分支 `1be64ad`，未混合合并。Goal Check 的 Calendar→Weather 受控回归通过，旧手机循环问题尚未全部解决；见 [主线复核](docs/master-loop-recheck-20261026.md)。用户已认可并实施 Todo / Calendar 独立页面、系统日历/ICS、通知与可选强提醒、同一 Repository 的 Chat Tools；[实施回执](docs/android-organizer-implementation-20261026.md)。补充修复动态广告引起的坐标 stale_screen 误拒绝，见[专项](docs/android-dynamic-ad-freshness-20261026.md)。当前 0.10.0 已完成：Core 212、JVM 160、Native 专项 26 全通过；完整 Native 87/88，宠物拖动仍失败；快速档两项缺失私有宠物素材，不能称全仓 GREEN。10-26 使用 Emulator；10-27 用户重新授权后，0.10.0（24）已覆盖安装到 Fold6 并确认启动，见[安装回执](docs/android-organizer-install-20261027.md)。真实汽水和强提醒交回用户试用，未推送。
 
-每个功能只保留一个现行状态和证据入口。测试数字只属于当次源码，见所链带日期的回执；当前树需重新运行 `npm test`（日常）或 `npm run test:full`（发布）。过程与旧状态见[历史交接](docs/handoffs/overview-history-20261019.md)。
+每个功能只保留一个现行状态和证据入口。测试数字只属于当次源码，见所链带日期的回执；当前树按[检测规则](docs/testing-workflow.md)重新验证。过程与旧状态见[历史交接](docs/handoffs/overview-history-20261019.md)。
 
 | 功能 | 现行状态 | 证据 / 待验 |
 | --- | --- | --- |
@@ -153,7 +153,7 @@
 | Android 桌宠 | 10-22 分支 `feature/android-desktop-pet`（0.8.0 (17)）：「系统 → 桌宠」开关后金冬天 / 大肥鱼以自有前台服务常驻其他 App 之上，窗口只按当前动作的不透明包围盒布局；拖动贴边、单击换动作、双击系统语音识别 → 专用「桌宠」对话 → 朗读与气泡、长按菜单；自动动作沿用桌面「优先待机、动作后休息 30–60 秒」；素材不进 Git，`assets/pet/catalog.json` 记录 hash 与 Release `android-pet-assets-1`，Gradle `preparePetAssets` 构建时校验 / 下载 | [android/README.md → 桌宠](android/README.md)、[verification.md](android/verification.md)；JVM 144、Lint 零 Error、Debug / R8、Emulator `PetOverlayFlowTest` 2/2 通过；Fold6 真机（朋友测试）、三星省电、真实语音未验，PR 待用户决定合入 |
 | 远程渠道 | Telegram（10-16）、Discord（10-17）按用户决定归档，配置与历史保留 | [Telegram 归档](docs/telegram-archive-20261016.md)、[Discord 归档](docs/discord-archive-20261017.md) |
 | 架构维护 | B2 执行节点、B3 自定义页与桌面 token 已合入；当前拆分质量与剩余 B4/B5 见[10-21 核对](docs/architecture-split-review-20261021.md)。方案已获批执行 P0–P2；P0 已交付：生成的功能地图、`npm run scope`、`npm run boundaries`、纯文档选组纠正与本总览重整；P1 项目 / Agent 提交回执已交付；P2 完成：P2a 记忆页、项目页拆入 `desktop-ui/features/` 并补齐 `bootstrapError` 重新拉取；P2b Agent 设置；P2c 聊天状态 / 事件与其余 CSS，`render()` 只调功能钩子，共享请求层为 `sharedApi.js` | [方案与第 8 节执行修订](docs/architecture-maintainability-plan-20261019.md)；P1 / P2 状态以最新交接为准；[独立审计](docs/claude-architecture-review-20261019.md)确认的提交后刷新失败回归已在 `46554b2` 修复，日常选定范围通过 |
-| 发布 gate | 11-14 检测提速已本地提交（`c5ee2c6b` 起）：快速档不再因生成产物、Android 混改、功能地图没登记的文件、验收脚本扩大到全量；Android 与 Swift 并行、Swift 并行编译并清理缓存、JS 测试池按机器余量取 4–8 个位置且重文件最多 3 个，见[记录第 6 节](docs/dead-code-cleanup-20261114.md)。10-21 降本已本地提交 `8304aab`：[实现与校准](docs/test-cost-camera-plan-20261021.md)；纯文档 CI 先计划并省去重型任务，局部 UI 按整组和实际依赖选取，Swift 复用编译但每次执行测试；日常按功能、反向依赖、隐式边与平台选组；任务 `--files` / 集成 `--base` / 强制 `--all`；先预检、JS / 资源 / Swift 去重；公共 / 未知边界保留扩大，发布完整 gate 保留 | [统一检测规则](docs/testing-workflow.md)（AGENTS / CLAUDE 共用）、[实施验证](docs/test-selection-implementation-20261020.md)：最终工具 29/29，隔离完整日常、两项浏览器与 32 Swift 通过；本地模型资源项补测 3/3 |
+| 发布 gate | 12-22 快速档改选直接相关的测试，集成档每批一次、走 PR 时由 CI 执行，见[检测规则](docs/testing-workflow.md)。11-14 检测提速已本地提交（`c5ee2c6b` 起）：快速档不再因生成产物、Android 混改、功能地图没登记的文件、验收脚本扩大到全量；Android 与 Swift 并行、Swift 并行编译并清理缓存、JS 测试池按机器余量取 4–8 个位置且重文件最多 3 个，见[记录第 6 节](docs/dead-code-cleanup-20261114.md)。10-21 降本已本地提交 `8304aab`：[实现与校准](docs/test-cost-camera-plan-20261021.md)；纯文档 CI 先计划并省去重型任务，局部 UI 按整组和实际依赖选取，Swift 复用编译但每次执行测试；日常按功能、反向依赖、隐式边与平台选组；任务 `--files` / 集成 `--base` / 强制 `--all`；先预检、JS / 资源 / Swift 去重；公共 / 未知边界保留扩大，发布完整 gate 保留 | [统一检测规则](docs/testing-workflow.md)（AGENTS / CLAUDE 共用）、[实施验证](docs/test-selection-implementation-20261020.md)：最终工具 29/29，隔离完整日常、两项浏览器与 32 Swift 通过；本地模型资源项补测 3/3 |
 
 ## 3. 功能索引
 
@@ -1035,7 +1035,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 | 改动边界 | 常用检查 |
 | --- | --- |
 | 改动前定位 | `npm run scope -- <文件…>`（只报告）、`npm run boundaries`；新增文件 / 路由 / 跨功能 import 后 `npm run generate:module-map` |
-| 日常变更 | `npm run test:plan`、`npm test`；按 `docs/testing-workflow.md` 确认范围；纯说明文档只做相对链接检查 |
+| 日常变更 | `npm test -- --files <文件…>`；按 `docs/testing-workflow.md` 确认范围；纯说明文档只做相对链接检查 |
 | 完整发布 | `npm run test:full`；含构建、安装和启动阶段，注意并行线程/运行中用户任务 |
 | 手机 | `npm run test:ios`，再独立记录编译、签名、安装、数据核对、真机 UI 和真实服务 |
 | Android 桌宠 | `npm run check:android`；`ANDROID_SERIAL=emulator-5554 npm run test:android:connected`（含 `PetOverlayFlowTest`，需 `appops`/`pm grant` 由测试自行授予）；素材 `node android/scripts/import-pet-skins.mjs verify`，重导入 `import`、发布 `bundle --tag` |
