@@ -106,7 +106,7 @@ class SharedSearchFlowTest {
         assertTrue(operation.text("resultSummary").isNotBlank())
     }
 
-    @Test fun threeProtocolsSearchPublicSourcesAndReturnToChatWithoutAnyDeviceRun() = runBlocking {
+    @CoreFlow @Test fun threeProtocolsSearchPublicSourcesAndReturnToChatWithoutAnyDeviceRun() = runBlocking {
         for (protocol in listOf("chat-completions", "responses", "anthropic")) MockWebServer().use { model -> MockWebServer().use { backend ->
             val gap = "只有检索摘要，尚未核实餐厅当前是否营业"
             val routed = Routed(protocol, listOf(tool(protocol), final(protocol, "Fixture A https://fixture.invalid/menu 营业时间未核实。")), final(protocol), review(protocol, requirement = gap))

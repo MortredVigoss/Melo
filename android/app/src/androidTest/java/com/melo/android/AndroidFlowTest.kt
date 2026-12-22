@@ -61,7 +61,7 @@ class AndroidFlowTest {
             java.io.File(app.cacheDir, "mobile-use-chat-ui.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
         }
     }
-    @Test fun connectionEditorRequiresALocalCredentialAndBlankEditsPreserveIt() {
+    @CoreFlow @Test fun connectionEditorRequiresALocalCredentialAndBlankEditsPreserveIt() {
         ready()
         val connectionName = "Credential regression ${newId().take(8)}"
         compose.onAllNodesWithText("系统").onFirst().performClick()
@@ -119,7 +119,7 @@ class AndroidFlowTest {
         assertTrue(app.repository.data.value.runs.none { it.chatId == id })
         compose.runOnIdle { app.engine.dismissError() }
     }
-    @Test fun fixtureChatCancellationRetryAndActivityRecreation() {
+    @CoreFlow @Test fun fixtureChatCancellationRetryAndActivityRecreation() {
         ready()
         runBlocking {
             val fixture = Connection(id = "instrumentation-fixture", name = "本地 Fixture", model = "local-fixture", protocol = "fixture")
@@ -241,7 +241,7 @@ class AndroidFlowTest {
         }
         compose.onNodeWithText("场景暂时不可用，原生页面和任务记录仍可使用。").assertDoesNotExist()
     }
-    @Test fun persistedDraftAndInterruptedTurnRecoverWithoutDuplicatePrompt() {
+    @CoreFlow @Test fun persistedDraftAndInterruptedTurnRecoverWithoutDuplicatePrompt() {
         ready()
         runBlocking {
             val repository = app.repository
@@ -364,7 +364,7 @@ class AndroidFlowTest {
         }
         compose.onNodeWithText("场景暂时不可用，原生页面和任务记录仍可使用。").assertDoesNotExist()
     }
-    @Test fun bidirectionalSyncUsesTheExistingNodeServiceWithoutFalseConflicts() {
+    @CoreFlow @Test fun bidirectionalSyncUsesTheExistingNodeServiceWithoutFalseConflicts() {
         ready()
         val endpoint = InstrumentationRegistry.getArguments().getString("syncEndpoint")
         assumeNotNull("Run npm run test:android:connected for the isolated Node fixture service.", endpoint)

@@ -31,7 +31,7 @@ class PhoneStepLatencyProbeTest {
     private var before: AppData? = null
     private val serviceName = "com.melo.android/com.melo.android.device.MeloAccessibilityService"
     private fun shell(command: String): String = automation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText().trim() } }
-    private fun waitFor(check: () -> Boolean) { val end = SystemClock.elapsedRealtime() + 15_000; while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(80); assertTrue("Condition not reached", check()) }
+    private fun waitFor(check: () -> Boolean) = waitUntil(15_000, check = check)
     @Before fun setup() {
         assumeTrue("Explicit opt-in only", InstrumentationRegistry.getArguments().getString("stepLatency") == "true")
         assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))

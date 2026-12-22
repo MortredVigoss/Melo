@@ -215,7 +215,7 @@ class TaskCacheFlowTest {
         assertFalse(environment.supports(legacy))
         for (layout in listOf("", "hinge-pending")) assertFalse(environment.copy(layout = layout).supports(cached(goal)))
     }
-    @Test fun unifiedProbePersistsAVerifiedWorkflowForExplicitOfflineReplay() = runBlocking {
+    @CoreFlow @Test fun unifiedProbePersistsAVerifiedWorkflowForExplicitOfflineReplay() = runBlocking {
         MockWebServer().use { server ->
             queueProbe(server); server.start(); connection(server)
             val goal = "Open fixture settings ${newId()}"
