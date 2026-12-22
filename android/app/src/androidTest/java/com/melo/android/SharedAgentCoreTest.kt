@@ -43,7 +43,7 @@ class SharedAgentCoreTest {
         }
     }
 
-    @Test fun taskDatasetMatchesCanonicalEventsAndEmitsComparableReport() = runBlocking {
+    @CoreFlow @Test fun taskDatasetMatchesCanonicalEventsAndEmitsComparableReport() = runBlocking {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val source = assets.open("tasks.json").use { it.readBytes() }
         val dataset = Json.parseToJsonElement(source.toString(Charsets.UTF_8)).jsonObject

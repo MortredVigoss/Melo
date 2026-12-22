@@ -3,7 +3,6 @@ package com.melo.android
 import android.app.UiAutomation
 import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.melo.android.data.*
@@ -24,7 +23,7 @@ class PhoneStepsFlowTest {
     private var enabledBefore = ""
     private val serviceName = "com.melo.android/com.melo.android.device.MeloAccessibilityService"
     private fun shell(command: String): String = automation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText().trim() } }
-    private fun waitFor(check: () -> Boolean) { val end = SystemClock.elapsedRealtime() + 12_000; while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(100); assertTrue("Condition not reached", check()) }
+    private fun waitFor(check: () -> Boolean) = waitUntil(12_000, check = check)
     @Before fun connectRealServiceOnEmulatorOnly() {
         assumeTrue("Device fixture tests only run on Emulator", Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -230,6 +229,8 @@ class PhoneStepsFlowTest {
         val manager = app.getSystemService(android.app.NotificationManager::class.java)
         val posted = service.execute(args("notify", "title" to "记得带伞", "text" to "明天有雨"))
         assertTrue(posted.data.toString(), posted.ok); assertNull("no screen of its own", posted.data["screen_id"])
+        // The system lists a notification a moment after notify() has returned.
+        waitFor { manager.activeNotifications.any { it.tag == "phone-notify" } }
         val shown = manager.activeNotifications.single { it.tag == "phone-notify" }
         assertEquals("记得带伞", shown.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
         // The fixture is Melo's own screen, so the clipboard can be read back.
@@ -258,7 +259,7 @@ class PhoneStepsFlowTest {
         service.end()
     }
 
-    @Test fun aDeviceTaskIsDrivenThroughThePhoneToolsIncludingAStepHandedToTheUser() = runBlocking {
+    @CoreFlow @Test fun aDeviceTaskIsDrivenThroughThePhoneToolsIncludingAStepHandedToTheUser() = runBlocking {
         for (answer in listOf(true, false)) MockWebServer().use { server ->
             app.startActivity(Intent(app, PhoneStepsFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); delay(1200)
             val offered = mutableSetOf<String>(); val seen = mutableListOf<String>()

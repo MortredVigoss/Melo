@@ -36,7 +36,7 @@ class PhoneOverlayFlowTest {
     private var before: AppData? = null
     private val serviceName = "com.melo.android/com.melo.android.device.MeloAccessibilityService"
     private fun shell(command: String): String = automation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText().trim() } }
-    private fun waitFor(check: () -> Boolean) { val end = SystemClock.elapsedRealtime() + 15_000; while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(100); assertTrue("Condition not reached", check()) }
+    private fun waitFor(check: () -> Boolean) = waitUntil(15_000, check = check)
 
     @Before fun setup() {
         assumeTrue("Device fixture tests only run on Emulator", Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
@@ -134,7 +134,7 @@ class PhoneOverlayFlowTest {
         assertNull(overlay("暂停"))
     }
 
-    @Test fun aSensitiveTapIsAskedOnACardOverTheAppAndOnlyAFingerCanAnswer() = runBlocking<Unit> {
+    @CoreFlow @Test fun aSensitiveTapIsAskedOnACardOverTheAppAndOnlyAFingerCanAnswer() = runBlocking<Unit> {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -199,6 +199,8 @@ class PhoneOverlayFlowTest {
             assertEquals("com.android.settings", automation.rootInActiveWindow?.packageName?.toString())
             // The reply is shown where the user is, without its Markdown, and kept as a notification that opens the chat.
             assertTrue(awaitOverlay("Melo · 完成") != null); assertNotNull(overlay("设置已经打开。"))
+            // The system lists a notification a moment after notify() has returned.
+            waitFor { app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.tag == "phone-result:$chatId" } }
             val posted = app.getSystemService(NotificationManager::class.java).activeNotifications.single { it.tag == "phone-result:$chatId" }
             assertEquals("Melo · 完成", posted.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
             assertEquals(android.app.Notification.VISIBILITY_PRIVATE, posted.notification.visibility)

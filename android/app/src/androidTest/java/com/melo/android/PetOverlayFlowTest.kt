@@ -30,11 +30,7 @@ class PetOverlayFlowTest {
     private val state get() = PetOverlayService.state.value
     private fun shell(command: String) = automation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { r -> r.readText().trim() } }
     // Generous budgets: a fresh WebView renderer plus VP9 software decode can take over a minute on a loaded CI emulator.
-    private fun waitFor(timeout: Long = 60_000, message: String = "Condition not reached", check: () -> Boolean) {
-        val end = SystemClock.elapsedRealtime() + timeout
-        while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(80)
-        assertTrue("$message · $state", check())
-    }
+    private fun waitFor(timeout: Long = 60_000, message: String = "Condition not reached", check: () -> Boolean) = waitUntil(timeout, { "$message · $state" }, check)
     /** A finger-shaped touch event, like the ones `adb shell input` produces. */
     private fun inject(action: Int, x: Float, y: Float, downTime: Long) {
         val properties = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
@@ -204,8 +200,10 @@ class PetOverlayFlowTest {
 
     @Test fun skinSwitchAndStopActionRemoveAndRebuildTheWindows() {
         val catalog = PetCatalog.load(app)
+        // The state names the new skin a moment before the old clip stops: only a later clip is the new skin's.
+        val previous = state.token
         app.petPreferences.update { it.copy(skin = "fish") }
-        waitFor(message = "fish skin plays") { state.skin == "fish" && state.playing && state.clip == catalog.animations.idle.first() }
+        waitFor(message = "fish skin plays") { state.let { it.skin == "fish" && it.token != previous && it.playing && it.clip == catalog.animations.idle.first() } }
         assertEquals(480, state.videoWidth)
         app.startService(Intent(app, PetOverlayService::class.java).setAction(PetOverlayService.ACTION_STOP))
         waitFor(message = "stop action removes the overlay") { !state.attached }

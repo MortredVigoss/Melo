@@ -30,7 +30,7 @@ class MediaHandoffFlowTest {
     private val serviceName = "com.melo.android/com.melo.android.device.MeloAccessibilityService"
     private val url = "https://www.bilibili.com/video/BV13U4y1s7zE/"
     private fun shell(text: String) = automation.executeShellCommand(text).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { it.readText().trim() } }
-    private fun waitFor(check: () -> Boolean) { val deadline = SystemClock.elapsedRealtime() + 15_000; while (!check() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50); assertTrue("Condition not reached", check()) }
+    private fun waitFor(check: () -> Boolean) = waitUntil(15_000, check = check)
     @Before fun setup() = runBlocking {
         Assume.assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         automation = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)

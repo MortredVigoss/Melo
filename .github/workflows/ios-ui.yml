@@ -1,0 +1,50 @@
+name: iPhone UI flow
+
+on:
+  push:
+    branches: [master]
+    paths: &app # Shared code reaches the app only as generated copies under ios/Melo.
+      - 'ios/**'
+      - 'desktop-ui/opening/**'
+      - '.github/workflows/ios-ui.yml'
+      - '!ios/Tests/**'
+      - '!**/*.md'
+  pull_request:
+    paths: *app
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flow:
+    name: Save a connection, reopen, chat
+    runs-on: macos-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # A new simulator downloads certificate data after it boots. While it installs that, every TLS
+      # connection waits a minute or more, the app's included. Only this disposable runner is changed.
+      - name: Keep the simulator from updating its certificate data mid-run
+        run: echo '127.0.0.1 gdmf.apple.com mesu.apple.com valid.apple.com' | sudo tee -a /etc/hosts
+      - name: Connection to chat on an isolated simulator
+        id: flow
+        run: python3 ios/scripts/test-connection-save-ui.py --only testSaveKeyThenReopenAndUseConnection
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure() || cancelled() || steps.flow.outputs.rerun == 'true'
+        with:
+          name: ios-ui-evidence
+          include-hidden-files: true
+          path: |
+            .tmp/key-save-ui-results/**/screenshots/
+            .tmp/key-save-ui-results/**/*.log
+            .tmp/key-save-ui-results/**/receipts.json
+          retention-days: 7
