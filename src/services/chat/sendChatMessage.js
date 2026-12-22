@@ -1,5 +1,6 @@
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { replyLocale } from '../../../shared/agent/locale.js';
+import { familyReading } from '../../../shared/agent/interpretation/reading.js';
 import { executionMessage } from '../../../shared/agent/runtimeMessages.js';
 import { connectionForModel } from '../../../shared/agent/modelCapabilities.js';
 import { completionResult } from '../../../shared/agent/completion.js';
@@ -415,7 +416,7 @@ async function executeChatTurn({
   const reading = await pendingReading;
   signal?.throwIfAborted();
   context = Object.freeze({ ...context, interpretation: reading });
-  config.replyLanguage = replyLocale(chat, trimmed, { ...languageChoices, interpretation: reading });
+  config.replyLanguage = replyLocale(chat, trimmed, { ...languageChoices, readLanguage: familyReading(reading, 'intent')?.replyLanguage });
 
   // Plugin hook: chat:message:before
   await emitHook('chat:message:before', { chat, message: userMessage, config });
