@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 727,
-      "edges": 2486,
+      "edges": 2487,
       "roots": [
         "src",
         "desktop-ui",
@@ -38,8 +38,10 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 52,
-      "unannotated": []
+      "detected": 53,
+      "unannotated": [
+        "desktop-ui/servedModules.test.js"
+      ]
     }
   },
   "features": {
@@ -4136,6 +4138,7 @@
           "desktop-ui/runtimeRefactor.test.js",
           "desktop-ui/searchSession.test.js",
           "desktop-ui/searchSettings.test.js",
+          "desktop-ui/servedModules.test.js",
           "desktop-ui/sharedUi.test.js",
           "desktop-ui/taskMap.test.js",
           "desktop-ui/taskPermissions.browser.test.js",
