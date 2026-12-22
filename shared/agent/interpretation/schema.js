@@ -30,7 +30,8 @@ export function interpretationSchema() {
     }), describe('requestedEffects', POLICY.effectKinds)),
     needsCurrentData: { type: 'boolean', description: describe('needsCurrentData') },
     continuesPrevious: { type: 'boolean', description: describe('continuesPrevious') },
-    replyLanguage: { enum: REPLY_LOCALES, description: describe('replyLanguage') },
+    // `und` is the standard code for a language that cannot be told.
+    replyLanguage: { enum: [...REPLY_LOCALES, 'und'], description: describe('replyLanguage') },
     refersToPreviousAttachment: { type: 'boolean', description: describe('refersToPreviousAttachment') },
     linksToRead: list({ type: 'integer' }, describe('linksToRead')),
   });

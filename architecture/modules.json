@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 722,
-      "edges": 2448,
+      "modules": 727,
+      "edges": 2479,
       "roots": [
         "src",
         "desktop-ui",
@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 52,
+      "detected": 53,
       "unannotated": []
     }
   },
@@ -565,7 +565,7 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 38,
+        "chat": 39,
         "desktop-shell": 10,
         "memory": 10,
         "platform": 56,
@@ -753,8 +753,8 @@
       ],
       "modules": {
         "desktop-ui": 35,
-        "shared": 59,
-        "src": 71
+        "shared": 63,
+        "src": 72
       },
       "entryModules": [
         {
@@ -862,6 +862,12 @@
             "memory",
             "tools",
             "voice"
+          ]
+        },
+        {
+          "module": "shared/agent/media/connectorTraits.js",
+          "importedBy": [
+            "agents"
           ]
         },
         {
@@ -1196,17 +1202,17 @@
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
-        "media": 30,
+        "media": 31,
         "memory": 28,
-        "platform": 81,
+        "platform": 82,
         "projects": 10,
         "settings": 13,
         "sync": 2,
-        "tools": 48,
+        "tools": 49,
         "voice": 7
       },
       "usedBy": {
-        "agents": 38,
+        "agents": 39,
         "approvals": 2,
         "channels": 9,
         "desktop-shell": 15,
@@ -1357,7 +1363,10 @@
           "shared/agent/goalEvidence.test.js",
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",
+          "shared/agent/interpretation/intentFamily.test.js",
           "shared/agent/interpretation/interpretation.test.js",
+          "shared/agent/interpretation/restrictionsFamily.test.js",
+          "shared/agent/interpretation/routingFamily.test.js",
           "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
           "shared/agent/loopLimits.test.js",
@@ -1420,6 +1429,7 @@
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
           "src/services/chat/interpretation/turnInterpretation.test.js",
+          "src/services/chat/interpretation/turnReading.test.js",
           "src/services/chat/liveVoiceExchange.test.js",
           "src/services/chat/loopTrace.integration.test.js",
           "src/services/chat/messageBuilder.test.js",
@@ -2798,7 +2808,7 @@
       "usedBy": {
         "agents": 21,
         "approvals": 2,
-        "chat": 48,
+        "chat": 49,
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
@@ -3203,7 +3213,7 @@
       "usedBy": {
         "approvals": 1,
         "channels": 3,
-        "chat": 30,
+        "chat": 31,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,
@@ -4111,6 +4121,7 @@
           "desktop-ui/runtimeRefactor.test.js",
           "desktop-ui/searchSession.test.js",
           "desktop-ui/searchSettings.test.js",
+          "desktop-ui/servedModules.test.js",
           "desktop-ui/sharedUi.test.js",
           "desktop-ui/taskMap.test.js",
           "desktop-ui/taskPermissions.browser.test.js",
@@ -4680,7 +4691,7 @@
         "agents": 56,
         "approvals": 34,
         "channels": 22,
-        "chat": 81,
+        "chat": 82,
         "desktop-shell": 21,
         "development": 9,
         "knowledge": 2,
@@ -4791,6 +4802,7 @@
         "gen-visual-palette",
         "served-shared-modules",
         "source-tests-cross-module",
+        "source-tests-self",
         "source-tests-user-agents"
       ],
       "notes": [
@@ -6280,6 +6292,10 @@
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
         ],
+        "desktop-ui/servedModules.test.js": [
+          "src/server.js",
+          "shared/agent/locale.js"
+        ],
         "src/services/remote/privateSenderAllowlist.source.test.js": [
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
@@ -6311,6 +6327,7 @@
         "desktop-ui/localSettings.desktopPet.test.js",
         "desktop-ui/localSettings.launchAtLogin.test.js",
         "desktop-ui/localSettings.test.js",
+        "desktop-ui/servedModules.test.js",
         "scripts/desktop-pet-assets.test.js",
         "src/agents/skillRuns.crossHome.test.js",
         "src/memory/conversationIndex.crossHome.test.js",
@@ -6332,9 +6349,11 @@
         "desktop-ui/launchScreen.js",
         "desktop-ui/localSettings.js",
         "scripts/desktop-pet-assets.js",
+        "shared/agent/locale.js",
         "shared/protocol/agent-loop.json",
         "src/agents/skillRuns.js",
         "src/memory/conversationIndex.js",
+        "src/server.js",
         "src/services/chat/chatExecutionRunner.js",
         "src/services/chat/execution/finalizeNode.js",
         "src/services/chat/execution/invokeModelNode.js",
@@ -6355,6 +6374,7 @@
         "desktop-pet",
         "desktop-shell",
         "memory",
+        "platform",
         "settings",
         "tools"
       ]

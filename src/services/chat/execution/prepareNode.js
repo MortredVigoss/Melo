@@ -1,4 +1,5 @@
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
 import { isStandaloneGreeting } from '../../../../shared/agent/retrieval/intentRouter.js';
 import { voiceTurnInstruction } from '../../../../shared/agent/voiceTurn.js';
@@ -144,7 +145,7 @@ export function createPrepareNode(turn) {
       model: modelOverrides.model || activeAgentProfile.model || config.model });
     const mcpTools = mcpToolsForAgent(activeAgentProfile);
     const planningTools=[...getAllTools(),...mcpTools].filter(tool=>scopeAllowsTool(context.capabilityScope,tool)).map(tool=>tool.id);
-    let searchPlan = buildSharedSearchPlan({ latestUserMessage, modelMessages, config,
+    let searchPlan = buildSharedSearchPlan({ latestUserMessage, modelMessages, config, interpretation: context.interpretation,
       capabilities: { executors: planningTools,
         grants: planningTools,
         hostedSearch: searchCapability.status, browserSearch: true } });
@@ -157,14 +158,14 @@ export function createPrepareNode(turn) {
     const [classification, dynamicContext] = await Promise.all([
       measureStage('intent.classify', () => classifyRequest(latestUserMessage, {
         config: { ...config, model: modelOverrides.model || activeAgentProfile.model || config.model },
-        signal, contextMessages: chat.messages,
+        signal, contextMessages: chat.messages, interpretation: context.interpretation,
       })),
       isRemoteChannel
         ? Promise.resolve('')
         : buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage),
     ]);
     const intent = classification.taskType;
-    const standaloneGreeting = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary });
+    const standaloneGreeting = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary, interpretation: context.interpretation });
     const allowLiveSpeech = classification.riskLevel === 'normal' && intent === 'casual' && standaloneGreeting;
     sseEmitter?.('speech_policy', { allowLiveSpeech });
 
@@ -383,14 +384,15 @@ export function createPrepareNode(turn) {
 
     // Standalone greetings need no retrieval or embedding. A short confirmation
     // in an ongoing task ("好" / "ok") still keeps its full context.
-    const skipMemory = activeAgentProfile.contextSources?.memory === false || allowLiveSpeech;
+    const memoryDenied = requestToolPolicy[denialKey('knowledgeMemory')] === true;
+    const skipMemory = activeAgentProfile.contextSources?.memory === false || allowLiveSpeech || memoryDenied;
     // Project memory book + personal profile (design 2B): stable blocks for
     // local chats only — never for a remote channel audience, never when the
     // agent has memory switched off. Their rows are reported in memoryUsage
     // and excluded from the per-turn recall so the corrections group and the
     // Hot Attic do not repeat them; they are NOT recall feedback (bug audit
     // M8: 50 stable rows × every turn made every book row "hot").
-    const stableMemoryAllowed = !isRemoteChannel && isLocalChat(chat) && activeAgentProfile.contextSources?.memory !== false;
+    const stableMemoryAllowed = !memoryDenied && !isRemoteChannel && isLocalChat(chat) && activeAgentProfile.contextSources?.memory !== false;
     const projectBook = stableMemoryAllowed && project?.id
       ? measureStageSync('memory.project-book', () => { try { return renderProjectBook(listProjectBook(project.id)); } catch (error) { console.warn(`[memory.book] ${error.message}`); return { text: '', rows: [] }; } })
       : { text: '', rows: [] };
@@ -447,8 +449,8 @@ export function createPrepareNode(turn) {
     });
 
     const [selectedMaterials, executionHistory] = await Promise.all([
-      isRemoteChannel || activeAgentProfile.contextSources?.knowledge === false ? '' : retrieveKnowledgeContext({state,chat,home:context.home,query:latestUserMessage,signal,onRetrieved:rows=>sseEmitter?.('execution_event',{kind:'pipeline',id:'knowledge:retrieval',module:'compute',messageId: 'stage.knowledge',status:'completed',output:rows.map(r=>`${r.title} [${r.start}-${r.end}]`).join('\n')})}),
-      readExecutionContext(context.home, chat, { excludedRunId: context.runId, enabled: !isRemoteChannel && activeAgentProfile.contextSources?.memory !== false }),
+      isRemoteChannel || memoryDenied || activeAgentProfile.contextSources?.knowledge === false ? '' : retrieveKnowledgeContext({state,chat,home:context.home,query:latestUserMessage,signal,onRetrieved:rows=>sseEmitter?.('execution_event',{kind:'pipeline',id:'knowledge:retrieval',module:'compute',messageId: 'stage.knowledge',status:'completed',output:rows.map(r=>`${r.title} [${r.start}-${r.end}]`).join('\n')})}),
+      readExecutionContext(context.home, chat, { excludedRunId: context.runId, enabled: !memoryDenied && !isRemoteChannel && activeAgentProfile.contextSources?.memory !== false }),
     ]);
     refreshCompactContext({ readHistory: visibleToolIds.has('read_history') });
     // Coding project (coding plan 2026-11-28): a project chat whose working directory lies in a git

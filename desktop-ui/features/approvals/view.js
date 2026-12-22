@@ -62,8 +62,8 @@ export function renderTaskScopePrompt(entry) {
         <div class="tool-permission-header">
           <span class="tool-permission-icon">${icon.chip}</span>
           <div>
-            <div class="tool-permission-title">${escapeHtml(t('{label}需要以下工具', { label }))}</div>
-            <div class="tool-permission-subtitle">${escapeHtml(t('一次决定本次任务里这些工具的使用；文件改动仍逐项确认'))}</div>
+            <div class="tool-permission-title">${escapeHtml(entry.network ? t('这条消息可以联网吗？') : t('{label}需要以下工具', { label }))}</div>
+            <div class="tool-permission-subtitle">${escapeHtml(entry.network ? t('没能确认这条消息是否不允许联网，所以先问你；回答只对这条消息有效') : t('一次决定本次任务里这些工具的使用；文件改动仍逐项确认'))}</div>
           </div>
         </div>
         <div class="tool-permission-body">
@@ -75,7 +75,7 @@ export function renderTaskScopePrompt(entry) {
         <div class="tool-permission-footer">
           <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
             <button class="small-button is-primary" data-action="tool-permission-allow-task" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本次任务允许'))}</button>
-            <button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>
+            ${entry.network ? '' : ui`<button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>`}
             <button class="small-button" data-action="tool-permission-deny" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('拒绝'))}</button>
           </fieldset>
         </div>

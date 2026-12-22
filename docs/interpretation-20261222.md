@@ -14,7 +14,7 @@
 | --- | --- |
 | `rules` | 只用现有规则，不发解读请求 |
 | `shadow` | 仍由规则决定。另发一次解读请求，只把两边不同的字段写入本机日志 |
-| `model` | 该家族改用解读结果。家族在对应步骤接入前，这个值等同 `shadow` |
+| `model` | 该家族改用解读结果，读取失败时回到规则。家族在对应步骤接入前，这个值等同 `shadow` |
 
 | 家族 | 内容 |
 | --- | --- |
@@ -39,6 +39,43 @@
 
 `shared/agent/interpretation/` 是纯函数，不做 IO。字段含义、阈值和提示词在 `shared/protocol/agent-loop.json` 的 `interpretation` 节，不含任何具体场景或例句。
 
+## 第 2 步：任务类型与风险
+
+已接入的家族设为 `model` 时，`sendChatMessage.js:executeChatTurn` 在准备和保存消息的同时用 `turnReading.js:readTurn` 读一次消息，结果放在请求上下文的 `interpretation`，用量计入本轮回执和预算。消息先保存再等结果，读取途中停止不会丢消息。回合后的比较复用这次结果，不再请求。带图片且设了单独视觉连接时，只用那条视觉连接和它自己的模型读取。
+
+共享代码统一通过 `shared/agent/interpretation/reading.js:familyReading` 取值：家族不在 `model`、请求失败或字段读不清时一律返回空，调用方回到规则。`intent` 家族接管这些位置：
+
+- `intentRouter.js:classifyLocalRequest`：任务类型、风险、是否需要核验。可能属于上一任务的回复不会降低上一任务的风险。
+- `intentRouter.js:isStandaloneGreeting`：只有对话开头、类型为 `casual`、没有要求任何操作或限制时才走问候快速通道。`goal.js:startGoal` 把结果记在目标里，用户补充要求后失效。
+- `locale.js:replyLocale`：角色或对话固定的语言优先，其次是解读结果，最后是词表和文字种类计数。
+
+另外删掉了 `uncertainty.fuzzy`（从回复措辞里猜“不太确定”），电脑和 iPhone 都只认 `[UNCERTAIN: …]` 标记。这一项不受开关控制，回滚需要还原本步提交。
+
+## 第 3 步：检索路由
+
+`routing` 家族设为 `model` 后：
+
+- `search.js:interpretedPlan` 只根据解读里的 `needsCurrentData` 和用户给出的链接决定要不要检索，再由 `withSearchBackend` 按本机能力选后端。计划只列能力和通用取证要求，不写任何平台名，也不指定先用哪个工具。手机任务仍由规则决定，等第 5 步。
+- `searchRouter.js:shouldUseNativeWebSearch` 用同一结果。解读只对它读过的那条消息有效，成员任务继承上下文时不会误用。
+- `goal.js:startGoal` 用同一结果决定交付时是否必须有检索证据。
+
+不受开关影响的整理：
+
+- 随 Melo 提供的连接器是否联网、是否需要账号、是否属于搜索，集中写在 `shared/agent/media/connectorTraits.js`，`requestAllowsTool` 和 `capabilities.js` 不再用正则匹配平台工具 ID。限制效果不变。
+- 平台读取要点移到对应工具的描述，`internalRouting.js` 社交成员的职责说明去掉平台名和网站列表。
+- `web_search` 新增可选参数 `freshness`（live / recent / any），由模型填写。不填时仍按查询词判断。
+
+## 第 4 步：限制
+
+`restrictions` 家族设为 `model` 后，规则和解读各自读出的限制取并集。任何一方都不能取消另一方读出的限制，现有语言规则一条未删。
+
+- `interpretation/limits.js:interpretedLimits` 把解读里的限制换成现有回合策略的字段。`turnAccess.js:TURN_LIMITS` 新增按能力和按操作的限制（`deny_<名称>`，名称来自契约），随回合策略传给成员任务，运行中只能再收紧。
+- `requestPolicy.js:requestAllowsTool` 仍是唯一闸门，工具目录和执行前各查一次。工具需要哪些能力，优先用工具自己的声明，只有 ID 时查 `retrieval/toolNeeds.js`。操作限制先看表里登记的操作，没有登记的工具按它声明的能力从严处理。限制改文件时，命令行只放行已知只读或只计算的命令。
+- 消息带网址或附件时，先等解读再决定是否预先下载。
+- 禁止读文件时，命令行只放行只计算的命令，知识库不能建索引。禁止使用记忆时，项目记忆本、个人资料、资料检索和执行历史也不进入提示词。“只根据对话回答”同时关闭读文件和命令行。
+- 限制读取失败时先重试一次。仍失败时（`networkUnconfirmed`），本轮第一次联网前用一张卡片问用户，回答覆盖本轮的主代理和成员，不会存成规则。图片直出流程同样先问，用户在界面上直接选了生图或改图时除外。官方内置搜索、内置生图和预先下载无法先问，直接关闭。没有审批界面的渠道不联网，并请用户重发。没有文字、没有可用连接、连接设了用量上限时本来就不发请求，仍按规则处理。
+- “发送”这一项目前没有工具声明，只能记录，不能由闸门执行；外部连接器的写操作仍靠原有审批。
+
 ## 读取结果时的安全规则
 
 - 每条禁令单独带原话。原话对不上时禁令仍然生效，读不懂的禁令让整次解读失败，不会被悄悄丢掉。
@@ -59,4 +96,5 @@
 ## 覆盖与未覆盖
 
 - 已覆盖：开关解析、请求内容边界、逐条禁令与授权校验、超时、取消、缓存、用量上限、日志内容，以及影子模式下回复、保存的消息和界面事件与关闭时相同（`src/services/chat/sendChatMessage.test.js`）。
+- 运行中途补充的消息仍由规则判断，不另发解读请求。
 - 未覆盖：真实模型的准确率、延迟和额度消耗。iPhone 与 Android 尚未发起解读请求，只同步了契约。

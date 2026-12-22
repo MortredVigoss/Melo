@@ -570,11 +570,7 @@ enum PhoneUncertainty {
         if let match = c.uncertaintyMarker.firstMatch(reply) {
             return Parsed(hasMarker: true, uncertainClaim: JSText.trim(match[1] ?? ""), cleanReply: JSText.trim(c.uncertaintyMarker.replacingFirst(in: reply, with: "")), source: "explicit")
         }
-        for pattern in c.uncertaintyFuzzy {
-            if let match = pattern.firstMatch(reply) {
-                return Parsed(hasMarker: true, uncertainClaim: JSText.prefix(JSText.trim(match[0] ?? ""), c.fuzzyClaimMaxChars), cleanReply: JSText.trim(reply), source: "fuzzy")
-            }
-        }
+        // Doubt expressed in prose is part of the answer. Only the marker asks for a check.
         return Parsed(hasMarker: false, uncertainClaim: "", cleanReply: JSText.trim(reply), source: "none")
     }
     /// `applyVerificationToReply`

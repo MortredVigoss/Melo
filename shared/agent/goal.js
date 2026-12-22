@@ -2,6 +2,8 @@ import { visitEvidenceTokens } from './locale.js';
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRequirement, MAX_REQUIREMENTS } from './evidence.js';
 import { classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
+import { familyReading } from './interpretation/reading.js';
+import { interpretedLimits } from './interpretation/limits.js';
 import { playbackGoalReceipt } from './media/playback.js';
 import { getRequestNetworkPolicy, isTranslationRequest, requestUrls } from './retrieval/requestPolicy.js';
 import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
@@ -36,14 +38,18 @@ export function remainingAmendmentChars(state) {
   return Math.max(0, Math.min(AGENT_LOOP_CONTRACT.supplement.maxChars, goalLimit(state) - goalText(state).length - 1));
 }
 
-export function startGoal(goal, id = '', messages = []) {
+/** `interpretation` is the reading of the turn that sets this goal, when the host has one. */
+export function startGoal(goal, id = '', messages = [], interpretation = null) {
   goal = resolvedRequestGoal(goal, messages);
   // Compute intent before the host clips conversation history for review.
   // Compact state carries a requirement, never an authority or an observation.
-  const lookupRequired = publicLookupRequest(goal, messages);
+  const limits = interpretedLimits(interpretation);
+  const needed = familyReading(interpretation, 'routing')?.needsCurrentData;
+  const lookupRead = typeof needed === 'boolean', lookupRequired = lookupRead ? needed : publicLookupRequest(goal, messages);
   const complete = fullSource(messages, goal);
+  const greeting = familyReading(interpretation, 'intent')?.taskType ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
 export function goalText(state) {
@@ -158,7 +164,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
     ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}) };
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
-  const policy = getRequestNetworkPolicy(goalText(state));
+  const policy = { ...getRequestNetworkPolicy(goalText(state)), ...state.limits };
   const ledger = goalEvidence(goalText(state), observations);
   const used = observations.some(row => row.type === 'tool' || row.executed === true);
   // Keep the established evidence path, but do not treat a task with zero
@@ -166,7 +172,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // second multilingual task-keyword router is needed.
   // Use the same request policy as retrieval. A topic or verb alone cannot
   // impose an independent, conflicting lookup requirement at delivery.
-  const lookup = (state.revision === 1 && state.lookupRequired === true) || publicLookupRequest(goalText(state), boundedContext.messages);
+  const lookup = (state.revision === 1 && state.lookupRequired === true) || (!(state.revision === 1 && state.lookupRead) && publicLookupRequest(goalText(state), boundedContext.messages));
   const explicitEvidence = (!policy.searchForbidden && lookup) ||
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), messages: boundedContext.messages, capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
@@ -176,7 +182,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&
-    !isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages });
+    !(typeof state.greeting === 'boolean' && state.revision === 1 ? state.greeting : isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages }));
   const outstandingReview = !!(state.sentBack || state.corrections || state.evaluation?.contract || state.decision === 'continue');
   if (next.goalTruncated || next.candidateTruncated || ledger.truncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
   if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
@@ -480,8 +486,8 @@ export function goalReply(state, reply = '', locale, observations = []) {
   ].join('\n\n');
 }
 
-export function goalOperation({ action, state, goal, messages, id, amendment, candidate, observations, response, progress, resourceUse, evaluationMode, reply, locale } = {}) {
-  if (action === 'start') return startGoal(goal, id, messages);
+export function goalOperation({ action, state, goal, messages, id, interpretation, amendment, candidate, observations, response, progress, resourceUse, evaluationMode, reply, locale } = {}) {
+  if (action === 'start') return startGoal(goal, id, messages, interpretation);
   if (!state || state.version !== 1) throw new Error('Unknown goal state');
   if (action === 'reply') return goalReply(state, reply, locale, observations);
   if (action === 'progress') return { ...state, evaluation: updateTaskEvaluation(state.evaluation, progress, { goal: goalText(state), revision: state.revision, observations, resourceUse, mode: evaluationMode }) };

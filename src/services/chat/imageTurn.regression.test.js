@@ -18,7 +18,7 @@ import { imageFollowUpAttachments, restoreImageRetry } from './imageTurnState.js
 const png = color => sharp({create:{width:512,height:512,channels:4,background:color}}).png().toBuffer();
 const red = await png('#ff0000'), blue = await png('#0000ff');
 const dataUrl = bytes => `data:image/png;base64,${bytes.toString('base64')}`;
-async function fixture(t, respond = () => ({bytes:blue})) {
+async function fixture(t, respond = () => ({bytes:blue}), extraEnv = {}) {
   const home = await mkdtemp(join(tmpdir(),'melo-image-turn-'));
   const workspace = join(home,'workspace');
   await mkdir(join(home,'desktop'),{recursive:true});
@@ -47,7 +47,7 @@ async function fixture(t, respond = () => ({bytes:blue})) {
     llmProfiles:{fixture:{id:'fixture',name:'Fixture',authMode:'api-key',apiProtocol:'chat-completions',baseUrl,apiKey:'fixture',model:'fixture-image'}},
   }));
   await writeFile(join(home,'desktop/state.json'),JSON.stringify({chats:[{id:'chat',title:'Audit',projectId:'project',messages:[]}],projects:[{id:'project',title:'Audit',workspacePath:workspace}]}));
-  const env={MELO_TEST_MODE:'1',MELO_DREAMING_ENABLED:'0',MELO_MOCK_RESPONSE:'fixture reply',MELO_AUTH_MODE:'local',MELO_BASE_URL:baseUrl,OPENAI_BASE_URL:baseUrl,MELO_API_KEY:'fixture',OPENAI_API_KEY:'fixture',MELO_MODEL:'fixture-vision'};
+  const env={MELO_TEST_MODE:'1',MELO_DREAMING_ENABLED:'0',MELO_MOCK_RESPONSE:'fixture reply',MELO_AUTH_MODE:'local',MELO_BASE_URL:baseUrl,OPENAI_BASE_URL:baseUrl,MELO_API_KEY:'fixture',OPENAI_API_KEY:'fixture',MELO_MODEL:'fixture-vision',...extraEnv};
   const context=(requestId,signal)=>createRequestContext({home,chatId:'chat',requestId,signal,env});
   const scope=context('read');
   const state=()=>runWithRequestContext(scope,()=>loadState({home}));
@@ -213,4 +213,31 @@ test('revocation while generating stops the next image and preserves the first r
   assert.equal(saved.metadata.completion.reason,'IMAGE_PERMISSION_REVOKED');
   assert.equal((await f.send('revoke',options)).outcome,'partial');
   assert.equal(f.requests.length,1);
+});
+
+test('a message that could not be read asks before a picture is sent to a service, and changes nothing on a refusal', async t => {
+  const { resolvePermission } = await import('../../tools/permissions.js');
+  const { runtimeMessage } = await import('../../../shared/agent/runtimeMessages.js');
+  // The fixture answers the interpretation with plain text, so no reading ever arrives.
+  const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'restrictions=model' });
+  const cards = [];
+  const run = (id, answer, options = {}) => f.send(id, { imageTask: { action: 'auto' }, ...options, sseEmitter: (type, event) => {
+    if (type !== 'tool_permission') return;
+    cards.push([id, event.kind, event.network]);
+    runWithRequestContext(f.context('answer'), () => resolvePermission(event.requestId, answer, 'task'));
+  } });
+  const refused = await run('refused', false);
+  assert.equal(f.requests.length, 0); assert.equal(refused.assistantMessage.content, runtimeMessage('networkUnconfirmed', 'zh-CN'));
+  await run('agreed', true); assert.equal(f.requests.length, 1);
+  await run('chosen', false, { imageTask: { action: 'generate' } }); assert.equal(f.requests.length, 2, 'the picture action was chosen on screen');
+  assert.deepEqual(cards, [['refused', 'task_scope', true], ['agreed', 'task_scope', true]]);
+});
+
+test('a limit on producing pictures turns the image task into looking at the picture', async t => {
+  const text = '生成一张海报', reading = JSON.stringify({ taskType: 'factual', risk: 'normal', restrictions: [{ limit: 'generate_media', quote: text, standing: false }], requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'zh', refersToPreviousAttachment: false, linksToRead: [] });
+  const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'restrictions=model', MELO_MOCK_RESPONSE: reading });
+  const { userMessage } = await f.send('limited', { content: text, imageTask: { action: 'generate' }, imageAttachments: [], attachments: [{ id: 'a', kind: 'image', name: 'a.png', mimeType: 'image/png', url: dataUrl(red) }] });
+  assert.equal(f.requests.length, 0);
+  const saved = (await f.state()).chats[0].messages.find(row => row.role === 'user');
+  assert.equal(saved.metadata.imageTask.action, 'analyze', JSON.stringify(userMessage?.metadata));
 });
