@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 720,
-      "edges": 2442,
+      "modules": 722,
+      "edges": 2451,
       "roots": [
         "src",
         "desktop-ui",
@@ -752,8 +752,8 @@
       ],
       "modules": {
         "desktop-ui": 35,
-        "shared": 58,
-        "src": 71
+        "shared": 59,
+        "src": 72
       },
       "entryModules": [
         {
@@ -1195,7 +1195,7 @@
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
-        "media": 30,
+        "media": 31,
         "memory": 28,
         "platform": 81,
         "projects": 10,
@@ -1356,6 +1356,7 @@
           "shared/agent/goalEvidence.test.js",
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",
+          "shared/agent/interpretation/intentFamily.test.js",
           "shared/agent/interpretation/interpretation.test.js",
           "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
@@ -1419,6 +1420,7 @@
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
           "src/services/chat/interpretation/turnInterpretation.test.js",
+          "src/services/chat/interpretation/turnReading.test.js",
           "src/services/chat/liveVoiceExchange.test.js",
           "src/services/chat/loopTrace.integration.test.js",
           "src/services/chat/messageBuilder.test.js",
@@ -3192,7 +3194,7 @@
       "usedBy": {
         "approvals": 1,
         "channels": 3,
-        "chat": 30,
+        "chat": 31,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,

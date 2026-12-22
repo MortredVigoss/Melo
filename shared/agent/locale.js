@@ -1,4 +1,5 @@
 import { maskQuotations } from './quotedText.js';
+import { familyReading } from './interpretation/reading.js';
 
 export const REPLY_LOCALES = Object.freeze(['zh','en','ja','ko','es','ar','ru']);
 export function normalizeLocale(value, fallback = 'en') {
@@ -37,6 +38,9 @@ export function localeOperation(input) {
 // Conversation language is request-local. An attachment-only turn inherits the
 // most recent user language; assistant prose never overrides the user's choice.
 export function replyLocale(chat = {}, userMessage = '', preferences = {}) {
+  const fixed = normalizeLocale(preferences.agentLanguage || chat.replyLanguage, '');
+  const read = familyReading(preferences.interpretation, 'intent')?.replyLanguage;
+  if (!fixed && read) return read;
   const text = [userMessage, ...(chat.messages || []).filter(row => row.role === 'user').reverse().map(row => typeof row.content === 'string' ? row.content : '')]
     .find(value => detectReplyLanguage(value)) || '';
   return resolveReplyLocale({ ...preferences, agentLanguage: preferences.agentLanguage || chat.replyLanguage, text });

@@ -1,5 +1,6 @@
 import { isTranslationRequest } from './requestPolicy.js';
 import { AGENT_LOOP_CONTRACT, contractRegExp } from '../loopContract.js';
+import { familyReading } from '../interpretation/reading.js';
 
 // Rule patterns, thresholds and the classifier prompt are shared with the
 // iPhone finalize step (shared/protocol/agent-loop.json).
@@ -23,7 +24,15 @@ export async function classifyRequest(userMessage, options = {}) {
   return classifyLocalRequest(userMessage, options);
 }
 
+/** `options.interpretation` is the reading of this turn. A field it could not read falls back to the rules. */
 export function classifyLocalRequest(userMessage, options = {}) {
+  const read = familyReading(options.interpretation, 'intent');
+  if (read?.taskType && read.risk) {
+    // A message that may belong to the previous task cannot lower the risk that task had.
+    const inherited = read.continuesPrevious !== false && classifyLocalRequest(userMessage, { contextMessages: options.contextMessages }).riskLevel === 'high';
+    const riskLevel = read.taskType === 'high-stakes' || inherited ? 'high' : read.risk;
+    return { taskType: read.taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType: read.taskType, riskLevel }) };
+  }
   let taskType = classifyByRules(userMessage) || 'factual';
   let riskText = String(userMessage || '');
   const contextualReply = CONTEXTUAL_REPLY_PATTERN.test(riskText.trim());
@@ -98,10 +107,13 @@ export function intentAllowsUncertaintyMarker(intent) {
 }
 
 // Only standalone greetings skip retrieval. Ongoing acknowledgements keep context.
-export function isStandaloneGreeting({ text = '', messages = [], compactSummary = '' } = {}) {
+export function isStandaloneGreeting({ text = '', messages = [], compactSummary = '', interpretation = null } = {}) {
   const only = messages[0];
   const opening = !messages.length || (messages.length === 1 && only?.role === 'user' &&
     typeof only.content === 'string' && only.content.trim() === text.trim() && !only.attachments?.length);
+  const read = familyReading(interpretation, 'intent');
+  if (read?.taskType && read.risk && typeof read.needsCurrentData === 'boolean') return opening && !compactSummary && read.taskType === 'casual' &&
+    read.risk === 'normal' && !read.effects.length && !read.restrictions.sources.length && !read.needsCurrentData;
   return opening && !compactSummary &&
     (GREETING_PATTERN.test(text.trim()) || SHORT_ACK_PATTERN.test(text.trim()));
 }
@@ -109,5 +121,5 @@ export function isStandaloneGreeting({ text = '', messages = [], compactSummary 
 export function intentOperation(input = {}) {
   if (input.action === 'rules') return classifyByRules(input.text);
   if (input.action === 'risk') return classifyRisk(input.text);
-  return classifyLocalRequest(input.text, { contextMessages: input.messages });
+  return classifyLocalRequest(input.text, { contextMessages: input.messages, interpretation: input.interpretation });
 }

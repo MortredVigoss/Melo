@@ -247,3 +247,42 @@ test('comparing the rules with an interpretation changes nothing about the turn'
     for (const [name, value] of [['MELO_MOCK_RESPONSE', saved.mock], ['MELO_INTERPRETATION', saved.modes]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   }
 });
+
+test('a family in model mode reads the message before the turn, and a failed reading leaves the rules in charge', async () => {
+  const { updateStateAtomically, loadState } = await import('../../state/stateStore.js');
+  const saved = { mock: process.env.MELO_MOCK_RESPONSE, modes: process.env.MELO_INTERPRETATION };
+  const turn = async (id, content, mock, modes) => {
+    await updateStateAtomically(state => { state.chats.push({ id, title: id, mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
+    process.env.MELO_MOCK_RESPONSE = mock;
+    if (modes) process.env.MELO_INTERPRETATION = modes; else delete process.env.MELO_INTERPRETATION;
+    const policies = [];
+    const { assistantMessage } = await sendChatMessage({ chatId: id, content, mode: 'chat', skipBootstrap: true, onDelta: async () => {}, sseEmitter: (type, data) => { if (type === 'speech_policy') policies.push(data.allowLiveSpeech); } });
+    return { policies, purposes: (assistantMessage.metadata?.modelResponses || []).map(row => row.purpose || '').filter(purpose => purpose === 'interpretation') };
+  };
+  const reading = JSON.stringify({ taskType: 'casual', risk: 'normal', restrictions: [], requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'es', refersToPreviousAttachment: false, linksToRead: [] });
+  try {
+    // The fixture answers every request of the turn with the same text, so the reading also becomes the reply.
+    assert.deepEqual(await turn('desk-model-off', 'Seid mir gegrüßt', reading), { policies: [false], purposes: [] });
+    const on = await turn('desk-model-on', 'Seid mir gegrüßt', reading, 'intent=model');
+    assert.deepEqual(on.policies, [true]);
+    // Stopping while the message is read keeps it in the conversation.
+    const controller = new AbortController();
+    await updateStateAtomically(state => { state.chats.push({ id: 'desk-model-stopped', title: 'x', mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
+    const { clearInterpretationCache } = await import('./interpretation/turnInterpretation.js');
+    clearInterpretationCache();
+    const { createServer } = await import('node:http');
+    const silent = createServer(() => setTimeout(() => controller.abort(), 500));
+    await new Promise(resolve => silent.listen(0, '127.0.0.1', resolve));
+    const connection = { MELO_API_KEY: 'fixture', MELO_BASE_URL: `http://127.0.0.1:${silent.address().port}/v1`, MELO_AUTH_MODE: 'api-key' };
+    const before = Object.fromEntries(Object.keys(connection).map(name => [name, process.env[name]]));
+    Object.assign(process.env, connection); delete process.env.MELO_MOCK_RESPONSE;
+    try { await assert.rejects(sendChatMessage({ chatId: 'desk-model-stopped', content: 'bitte merken', mode: 'chat', skipBootstrap: true, onDelta: async () => {}, signal: controller.signal })); }
+    finally { for (const [name, value] of Object.entries(before)) if (value === undefined) delete process.env[name]; else process.env[name] = value; silent.closeAllConnections(); silent.close(); }
+    assert.equal(controller.signal.aborted, true, 'the reader was asked');
+    assert.equal((await loadState()).chats.find(chat => chat.id === 'desk-model-stopped').messages[0]?.content, 'bitte merken');
+    assert.deepEqual((await turn('desk-model-failed', 'Seid mir alle gegrüßt', 'not a reading', 'intent=model')).policies, [false]);
+    assert.deepEqual((await turn('desk-model-failed-2', 'hello', 'not a reading', 'intent=model')).policies, [true]);
+  } finally {
+    for (const [name, value] of [['MELO_MOCK_RESPONSE', saved.mock], ['MELO_INTERPRETATION', saved.modes]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+});

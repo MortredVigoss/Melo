@@ -157,14 +157,14 @@ export function createPrepareNode(turn) {
     const [classification, dynamicContext] = await Promise.all([
       measureStage('intent.classify', () => classifyRequest(latestUserMessage, {
         config: { ...config, model: modelOverrides.model || activeAgentProfile.model || config.model },
-        signal, contextMessages: chat.messages,
+        signal, contextMessages: chat.messages, interpretation: context.interpretation,
       })),
       isRemoteChannel
         ? Promise.resolve('')
         : buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage),
     ]);
     const intent = classification.taskType;
-    const standaloneGreeting = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary });
+    const standaloneGreeting = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary, interpretation: context.interpretation });
     const allowLiveSpeech = classification.riskLevel === 'normal' && intent === 'casual' && standaloneGreeting;
     sseEmitter?.('speech_policy', { allowLiveSpeech });
 
