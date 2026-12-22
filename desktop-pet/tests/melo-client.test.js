@@ -225,3 +225,26 @@ test('connection errors retain upstream details and do not silently choose anoth
   assert.throws(() => new MeloClient({ baseUrl: 'https://remote.example' }), { code: 'INVALID_MELO_URL' });
   assert.throws(() => new MeloClient({ baseUrl: 'http://user:pass@localhost:43127' }), { code: 'INVALID_MELO_URL' });
 });
+
+test('sends Melo local API token on every request when the desktop app passes one', async () => {
+  const token = 't'.repeat(43);
+  const seen = [];
+  const client = new MeloClient({
+    apiToken: token,
+    readState: () => ({ chatId: 'main-chat' }),
+    writeState: () => {},
+    fetchImpl: async (url, options = {}) => {
+      seen.push({ route: new URL(url).pathname, token: options.headers?.['x-melo-token'] });
+      const route = new URL(url).pathname;
+      if (route === '/api/bootstrap') return json({ chats: [{ id: 'main-chat', agentId: 'main' }] });
+      if (route === '/api/settings') return json({ activeChat: { id: 'main-chat', agentId: 'main' } });
+      if (route === '/api/chat/send/stream') return new Response(finalFrame());
+      throw new Error(`Unexpected route: ${route}`);
+    },
+  });
+  await client.send('你好');
+  assert.ok(seen.length >= 2);
+  assert.deepEqual(seen.map(entry => entry.token), seen.map(() => token));
+  const plain = new MeloClient({ fetchImpl: async () => json({}) });
+  assert.deepEqual(plain.headers({ a: '1' }), { a: '1' });
+});
