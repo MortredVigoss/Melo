@@ -14,6 +14,8 @@ npm run build:android
 npm run check:android
 # 已连接 Android 16 Emulator 后：
 npm run test:android:connected
+# 只跑标了 @CoreFlow 的核心流程
+node scripts/android.mjs core
 
 # 或直接运行
 cd android
@@ -21,6 +23,19 @@ cd android
 ```
 
 `test:android:connected` 会启动隔离的本地 Node mobile-sync Fixture，通过临时 ADB reverse 供 Emulator 访问，完成后关闭服务和 port mapping；不使用真实模型或现有用户数据。直接运行 Gradle 的 connected task 时，未提供该服务的 integration test 会标记 skipped。Node golden normalization Fixture 可用 `node android/scripts/generate-portable-fixtures.mjs` 从现有协议实现重新生成。
+
+### 核心流程与每晚全量
+
+模拟器用例分两档，都只连本机的模拟模型、模拟搜索和隔离的 Node 同步服务，不用真实账号或 Key。
+
+| 档 | 什么时候跑 | 内容 |
+| --- | --- | --- |
+| 核心流程 | 每个影响 Android 的 PR 和 master 推送 | 标了 `@CoreFlow` 的用例，与编译检查在两台机器上同时跑 |
+| 全量 | 每晚一次；也可在 Actions → Android → Run workflow 选 `full` | 全部模拟器用例，含核心流程 |
+
+- 把一条流程列为核心：在 `@Test` 旁加 `@CoreFlow`。一条核心流程被跳过或没跑到，按失败处理；一个标记都没有时也算失败。
+- 失败时看任务日志末尾、PR 上的错误标注或运行页的 Summary，三处都写明用例名、错误和测试代码行号。测试进程中途崩溃时，还会列出没跑到的用例和崩溃日志。
+- 失败不自动重跑。每晚全量失败时，master 最新提交显示红叉，用例名在该次运行的 Summary 里。
 
 WSL 默认 checkout：`/home/zhouy/workplace/Melo`。本机共用 SDK：`/home/zhouy/workplace/.android-sdk`，npm runner 会在没有显式 SDK 设置时识别它。新机器可以使用任何 SDK 位置。
 

@@ -134,7 +134,7 @@ class PhoneOverlayFlowTest {
         assertNull(overlay("暂停"))
     }
 
-    @Test fun aSensitiveTapIsAskedOnACardOverTheAppAndOnlyAFingerCanAnswer() = runBlocking<Unit> {
+    @CoreFlow @Test fun aSensitiveTapIsAskedOnACardOverTheAppAndOnlyAFingerCanAnswer() = runBlocking<Unit> {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {

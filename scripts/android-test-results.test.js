@@ -17,6 +17,8 @@ second line
 </failure>
   </testcase>
   <testcase name="live" classname="com.example.ChatTest" time="0.0"><skipped /></testcase>
+  <testcase name="optIn" classname="com.example.ChatTest" time="0.0"><failure>org.junit.AssumptionViolatedException: opt-in only
+	at com.melo.android.ChatTest.optIn(ChatTest.kt:50)</failure></testcase>
 </testsuite>`;
 const source = `package com.example
 /** Mentions @CoreFlow and @Test fun documented() without declaring one. */
@@ -32,7 +34,7 @@ class ChatTest {
 
 test('results name each failed test with its error and its line in the app tests', () => {
   const results = parseResults(xml);
-  assert.deepEqual(results.map(({ name, status, seconds }) => [name, status, seconds]), [['sends', 'passed', 1.25], ['searches & reads', 'failed', 3.2], ['live', 'skipped', 0]]);
+  assert.deepEqual(results.map(({ name, status, seconds }) => [name, status, seconds]), [['sends', 'passed', 1.25], ['searches & reads', 'failed', 3.2], ['live', 'skipped', 0], ['optIn', 'skipped', 0]]);
   const review = reviewRun(results, declaredTests(source));
   assert.equal(review.complete, false);
   const report = runReport(review, results, { title: 'Run', github: true }).join('\n');
@@ -67,9 +69,10 @@ test('a run is complete only when every expected test reported and no core flow 
 
 test('the crash excerpt keeps the app process and drops other apps', () => {
   const log = ['12-22 02:00:01.000  900  900 E AndroidRuntime: FATAL EXCEPTION: main', '12-22 02:00:01.000  900  900 E AndroidRuntime: java.lang.IllegalStateException: gone',
-    '12-22 02:00:01.100  500  520 I ActivityManager: Process com.melo.android (pid 900) has died: fg  TOP', '12-22 02:00:01.200  777  777 E OtherApp: noise'].join('\n');
+    '12-22 02:00:01.100  500  520 I ActivityManager: Process com.melo.android (pid 900) has died: fg  TOP', '12-22 02:00:01.200  777  777 E OtherApp: noise',
+    '12-22 02:09:20.497  500  520 I ActivityManager: Killing 900:com.melo.android/u0a217 (adj 0): stop com.melo.android due to finished inst'].join('\n');
   assert.equal(crashLines(log).length, 3);
-  assert.doesNotMatch(crashLines(log).join('\n'), /noise/);
+  assert.doesNotMatch(crashLines(log).join('\n'), /noise|finished inst/);
 });
 
 test('results and sources are read from nested folders and a missing result folder is empty', async () => {
@@ -77,7 +80,7 @@ test('results and sources are read from nested folders and a missing result fold
   try {
     await mkdir(join(root, 'connected/debug'), { recursive: true }); await mkdir(join(root, 'java/com'), { recursive: true });
     await writeFile(join(root, 'connected/debug/TEST-device.xml'), xml); await writeFile(join(root, 'connected/debug/other.xml'), xml); await writeFile(join(root, 'java/com/ChatTest.kt'), source);
-    assert.equal((await readResults(join(root, 'connected'))).length, 3);
+    assert.equal((await readResults(join(root, 'connected'))).length, 4);
     assert.deepEqual(await readResults(join(root, 'absent')), []);
     assert.equal((await readDeclaredTests(join(root, 'java'))).length, 3);
   } finally { await rm(root, { recursive: true, force: true }); }

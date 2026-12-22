@@ -69,7 +69,7 @@ class OrganizerFlowTest {
         assertTrue(app.organizer.data.value.planned.isEmpty())
         assertNull(app.organizer.claim(original.key, original.revision, original.fireAt))
     }
-    @Test fun ordinaryAlarmReallyPostsAndDeletingOwnerCancelsNotification() = runBlocking<Unit> {
+    @CoreFlow @Test fun ordinaryAlarmReallyPostsAndDeletingOwnerCancelsNotification() = runBlocking<Unit> {
         val id = todo("Notification fixture", System.currentTimeMillis() + 4000).text("id")
         val key = "todo:$id"
         assertTrue(app.organizer.data.value.planned.any { it.key == key })

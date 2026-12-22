@@ -202,7 +202,7 @@ class ChatPhoneUseFlowTest {
         }
     }
 
-    @Test fun ordinaryChatUsesOneLoopWithRealNativeReceiptsAndNoChildModel() = runBlocking {
+    @CoreFlow @Test fun ordinaryChatUsesOneLoopWithRealNativeReceiptsAndNoChildModel() = runBlocking {
         MockWebServer().use { server ->
             var round = 0
             server.dispatcher = object : Dispatcher() {

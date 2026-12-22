@@ -434,7 +434,7 @@ class DeviceAgentTest {
             assertFalse(MeloJson.encodeToString(run).contains("Target button"))
         }
     }
-    @Test fun cancellingTheAgentPreventsAQueuedToolFromExecuting() = runBlocking {
+    @CoreFlow @Test fun cancellingTheAgentPreventsAQueuedToolFromExecuting() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(fixtureCall("late", buildJsonObject { put("action", "home"); put("screen_id", "s") })
                 .setBodyDelay(2, TimeUnit.SECONDS)); server.start()

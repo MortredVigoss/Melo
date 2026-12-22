@@ -13,8 +13,10 @@ export function parseResults(xml) {
   return [...xml.matchAll(/<testcase\b((?:[^>"]|"[^"]*")*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map(([, tag, body = '']) => {
     const failure = /<(?:failure|error)\b((?:[^>"]|"[^"]*")*?)(?:\/>|>([\s\S]*?)<\/(?:failure|error)>)/.exec(body);
     const detail = failure ? (decode(failure[2] ?? '').replace(/^<!\[CDATA\[|\]\]>$/g, '').trim() || attribute(failure[1], 'message')) : '';
+    // Gradle records an unmet assumption, which is how an opt-in test skips itself, as a failure element.
+    const skipped = /<skipped\b/.test(body) || /^(?:[\w.]*\.)?AssumptionViolatedException\b/.test(detail);
     return { className: attribute(tag, 'classname'), name: attribute(tag, 'name'), seconds: Number(attribute(tag, 'time')) || 0,
-      status: failure ? 'failed' : /<skipped\b/.test(body) ? 'skipped' : 'passed', detail };
+      status: skipped ? 'skipped' : failure ? 'failed' : 'passed', detail };
   });
 }
 
@@ -66,7 +68,7 @@ export function crashLines(log, limit = 60) {
   for (const line of lines) {
     const pid = line.trim().split(/\s+/)[2];
     if ((pids.has(pid) && /\sE AndroidRuntime:|\sF libc\s*:/.test(line)) || /\sF DEBUG\s*:/.test(line)
-      || /ANR in com\.melo\.android|lowmemorykiller: Kill 'com\.melo\.android|Force stopping com\.melo\.android|Killing \d+:com\.melo\.android|Process com\.melo\.android \(pid \d+\) has died/.test(line)) found.push(line.slice(0, 400));
+      || /ANR in com\.melo\.android|lowmemorykiller: Kill 'com\.melo\.android|Killing \d+:com\.melo\.android(?!.*(?:finished inst|start instr|deletePackage|pkg removed))|Process com\.melo\.android \(pid \d+\) has died/.test(line)) found.push(line.slice(0, 400));
   }
   return found.slice(-limit);
 }

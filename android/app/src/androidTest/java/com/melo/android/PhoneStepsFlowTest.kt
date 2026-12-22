@@ -258,7 +258,7 @@ class PhoneStepsFlowTest {
         service.end()
     }
 
-    @Test fun aDeviceTaskIsDrivenThroughThePhoneToolsIncludingAStepHandedToTheUser() = runBlocking {
+    @CoreFlow @Test fun aDeviceTaskIsDrivenThroughThePhoneToolsIncludingAStepHandedToTheUser() = runBlocking {
         for (answer in listOf(true, false)) MockWebServer().use { server ->
             app.startActivity(Intent(app, PhoneStepsFixtureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)); delay(1200)
             val offered = mutableSetOf<String>(); val seen = mutableListOf<String>()
