@@ -1,5 +1,6 @@
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 import { REPLY_LOCALES } from '../locale.js';
+import { UNSPACED_SCRIPT } from '../unspacedScripts.js';
 import { interpretationInput } from './request.js';
 import { CAPABILITY_NAMES, EFFECT_KINDS, LIMIT_NAMES, RESTRICTION_FLAGS, RISKS, TASK_TYPES } from './schema.js';
 
@@ -19,8 +20,8 @@ function replyObject(reply) {
 // Case, width and spacing may differ in a copied quotation; its words may not.
 const folded = value => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
 const MARKER = /\[(?:quoted|link \d+)\]/gu;
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
-const wordCharacter = value => /^[\p{L}\p{M}\p{N}]$/u.test(value) && !new RegExp(UNSPACED.source, 'u').test(value);
+const UNSPACED = new RegExp(UNSPACED_SCRIPT, 'gu');
+const wordCharacter = value => /^[\p{L}\p{M}\p{N}]$/u.test(value) && !new RegExp(UNSPACED_SCRIPT, 'u').test(value);
 
 /** A letter or a fragment occurs in almost any message and proves nothing. */
 function substantial(quote, { minLetters, minIdeographs }) {
