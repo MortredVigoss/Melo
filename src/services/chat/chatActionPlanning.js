@@ -2,7 +2,9 @@
 // shortcut for an unambiguous target the template can actually represent.
 // Everything else continues through the regular permission-checked tool loop.
 import { agentUsesTool } from '../../domain/agent/agentTools.js';
-import { getRequestNetworkPolicy, isExplicitActionRequest, isExplicitLocalSearch, maskQuotedText } from '../../retrieval/requestPolicy.js';
+import { COMMAND_TEMPLATES } from '../command/commandTemplates.js';
+import { readingDecides } from '../../../shared/agent/interpretation/reading.js';
+import { getRequestNetworkPolicy, isExplicitActionRequest, isExplicitLocalSearch, maskQuotedText, requestAllowsTool } from '../../retrieval/requestPolicy.js';
 
 const QUOTE_PAIRS = new Map(['""', "''", '\x60\x60', '“”', '‘’', '「」', '『』'].map(pair => [...pair]));
 function quotedArgument(text) {
@@ -35,6 +37,24 @@ const COMMAND_SPECS = [
   ['list-files', 'List workspace files', /^(?:ls|list files|show files|列出文件|文件列表)$/iu],
 ];
 
+const commandAction = ({ templateId, title, query, chat }) => ({
+  kind: 'command',
+  requiresApproval: true,
+  title,
+  description: query ? `Queue approval to search the workspace for "${query}".` : `Queue approval to run ${title.toLowerCase()} for this chat.`,
+  payload: { templateId, query, projectId: chat?.projectId || null },
+});
+
+/** `/<template id> [query]` names a command template in any language. */
+function planSlashCommand({ latestUserMessage: raw, activeAgentProfile, chat }) {
+  const [, templateId = '', rest = ''] = /^\/([a-z][a-z0-9-]*)(?:\s+(.+))?$/iu.exec(raw) || [];
+  const template = COMMAND_TEMPLATES.find(entry => entry.id === templateId.toLowerCase());
+  if (!template || !agentUsesTool(activeAgentProfile, 'local-command')) return null;
+  // Text the template has no place for, or a missing term, is for the model to sort out.
+  if (Boolean(rest) !== Boolean(template.requiresInput) || rest.startsWith('-')) return null;
+  return commandAction({ templateId: template.id, title: template.label, query: rest.trim(), chat });
+}
+
 function planCommandAction({ latestUserMessage: raw, activeAgentProfile, chat }) {
   if (!agentUsesTool(activeAgentProfile, 'local-command')) return null;
   const commandText = raw.replace(/^(?:(?:please|can you|could you|would you)\s+)+|^(?:(?:请|麻烦|帮我)\s*)+/iu, '')
@@ -53,13 +73,7 @@ function planCommandAction({ latestUserMessage: raw, activeAgentProfile, chat })
   }
   if (!spec) return null;
   const [templateId, title] = spec;
-  return {
-    kind: 'command',
-    requiresApproval: true,
-    title,
-    description: query ? `Queue approval to search the workspace for "${query}".` : `Queue approval to run ${title.toLowerCase()} for this chat.`,
-    payload: { templateId, query, projectId: chat?.projectId || null },
-  };
+  return commandAction({ templateId, title, query, chat });
 }
 
 // Compare literal names at the requested position. Punctuation in ids is
@@ -119,12 +133,16 @@ export function planChatGraphAction({
   agentConnectors = [],
   chat,
   requestToolPolicy,
+  interpretation = null,
 }) {
   const raw = String(latestUserMessage || '').trim();
   const policy = requestToolPolicy || getRequestNetworkPolicy(raw);
-  if (policy.toolsForbidden || policy.localToolsForbidden || !isExplicitActionRequest(raw)) return null;
+  if (policy.toolsForbidden || policy.localToolsForbidden || !requestAllowsTool('bash', policy)) return null;
   const request = { latestUserMessage: raw, activeAgentProfile, agentConnectors, chat };
-  return planCommandAction(request) || planExternalConnectorAction(request);
+  const named = planSlashCommand(request);
+  if (named || !isExplicitActionRequest(raw)) return named;
+  // A sentence about a command is left to the model, which can run it with its usual confirmation.
+  return (readingDecides(interpretation, 'authorization') ? null : planCommandAction(request)) || planExternalConnectorAction(request);
 }
 
 export function buildApprovalResponse(plannedAction, approval) {

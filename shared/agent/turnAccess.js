@@ -1,11 +1,15 @@
+import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { getRequestNetworkPolicy, requestAllowsTool } from './retrieval/requestPolicy.js';
+import { denialKey } from './retrieval/toolNeeds.js';
+import { interpretedLimits } from './interpretation/limits.js';
 import { resolvedRequestGoal } from './search.js';
 
 // This is the entire set of restrictions a turn can inherit. Positive
 // capabilities, prompt text and credentials never enter this projection.
 export const TURN_LIMITS = Object.freeze([
   'toolsForbidden', 'localToolsForbidden', 'fetchForbidden', 'searchForbidden',
-  'publicSocialOnly', 'appSearchForbidden', 'contextOnly', 'localSearch', 'imageAnalysisOnly',
+  'publicSocialOnly', 'appSearchForbidden', 'contextOnly', 'localSearch', 'imageAnalysisOnly', 'networkUnconfirmed', 'mediaUnconfirmed',
+  ...[...AGENT_LOOP_CONTRACT.capabilityElevation.booleanCapabilities, ...Object.keys(AGENT_LOOP_CONTRACT.interpretation.effectKinds)].map(denialKey),
 ]);
 
 export function narrowTurnPolicy(base = {}, ...sources) {
@@ -23,10 +27,13 @@ export function hasNewLimits(previous, next) {
   return TURN_LIMITS.some(key => next?.[key] === true && !previous?.[key]);
 }
 
-export function initialTurnPolicy(text = '', messages = []) {
-  const goal = resolvedRequestGoal(text, messages);
-  const resolved = getRequestNetworkPolicy(goal);
-  return narrowTurnPolicy(resolved, goal === text ? undefined : getRequestNetworkPolicy(text));
+/** The rules and the interpretation each may add a limit; neither can lift one the other found. */
+export function initialTurnPolicy(text = '', messages = [], interpretation = null) {
+  const goal = resolvedRequestGoal(text, messages, interpretation);
+  // Whoever finds that this message resumes a task keeps the limits of that task.
+  const others = new Set([resolvedRequestGoal(text, messages), text]);
+  others.delete(goal);
+  return narrowTurnPolicy(getRequestNetworkPolicy(goal), ...[...others].map(value => getRequestNetworkPolicy(value)), interpretedLimits(interpretation));
 }
 
 // Portable bridge. Persist only restriction bits. An unavailable or malformed

@@ -23,11 +23,9 @@ test('parseUncertaintyMarker extracts explicit marker and strips it from reply',
   });
 });
 
-test('parseUncertaintyMarker falls back to fuzzy uncertainty language', () => {
-  const parsed = parseUncertaintyMarker('I am not entirely sure, but I think it shipped in 2025.');
-  assert.equal(parsed.hasMarker, true);
-  assert.equal(parsed.source, 'fuzzy');
-  assert.match(parsed.uncertainClaim, /not entirely sure/i);
+test('doubt expressed in prose is no marker and stays part of the reply', () => {
+  const text = 'I am not entirely sure, but I think it shipped in 2025.';
+  assert.deepEqual(parseUncertaintyMarker(text), { hasMarker: false, uncertainClaim: '', cleanReply: text, source: 'none' });
 });
 
 test('applyVerificationToReply replaces supported corrections or adds an uncertainty warning', () => {

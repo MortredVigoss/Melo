@@ -408,7 +408,7 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
     // Readable wire name for the model (F3); the registry re-derives it on
     // registration, this is only so unregistered fixtures carry it too.
     functionName: mcpFunctionName(serverName, mcpTool?.name),
-    description: (mcpTool.description || `MCP tool from ${serverName}`) + (managed && mcpTool.name.startsWith('search_') ? ' Search results are candidates; open get_feed_detail or get_video_detail before citing the content.' : ''),
+    description: (mcpTool.description || `MCP tool from ${serverName}`) + (managed && mcpTool.name.startsWith('search_') ? ' Search results are candidates; open get_feed_detail or get_video_detail before citing the content.' : managed ? ' A video description is not a transcript. If the post needs a sign-in, report that limit.' : ''),
     category: 'mcp',
     readOnly: builtinMedia || managed || mcpTool.annotations?.readOnlyHint === true,
     ...((managed || builtinMedia || client?.transportKind==='http') ? {capability:'network'} : {}),
