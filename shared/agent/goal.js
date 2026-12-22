@@ -42,11 +42,12 @@ export function startGoal(goal, id = '', messages = [], interpretation = null) {
   goal = resolvedRequestGoal(goal, messages);
   // Compute intent before the host clips conversation history for review.
   // Compact state carries a requirement, never an authority or an observation.
-  const lookupRequired = publicLookupRequest(goal, messages);
+  const needed = familyReading(interpretation, 'routing')?.needsCurrentData;
+  const lookupRead = typeof needed === 'boolean', lookupRequired = lookupRead ? needed : publicLookupRequest(goal, messages);
   const complete = fullSource(messages, goal);
   const greeting = familyReading(interpretation, 'intent')?.taskType ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
 export function goalText(state) {
@@ -169,7 +170,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // second multilingual task-keyword router is needed.
   // Use the same request policy as retrieval. A topic or verb alone cannot
   // impose an independent, conflicting lookup requirement at delivery.
-  const lookup = (state.revision === 1 && state.lookupRequired === true) || publicLookupRequest(goalText(state), boundedContext.messages);
+  const lookup = (state.revision === 1 && state.lookupRequired === true) || (!(state.revision === 1 && state.lookupRead) && publicLookupRequest(goalText(state), boundedContext.messages));
   const explicitEvidence = (!policy.searchForbidden && lookup) ||
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), messages: boundedContext.messages, capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });

@@ -2,6 +2,7 @@ import { TASK_EVALUATION_POLICY } from './taskEvaluation.js';
 // Internal jobs run under the current chat identity. Only the host supplies
 // available tool IDs and observations. Model text never selects another profile.
 import { getRequestNetworkPolicy, requestAllowsTool } from './retrieval/requestPolicy.js';
+import { POST_READER_TOOLS } from './media/connectorTraits.js';
 import { isStandaloneGreeting } from './retrieval/intentRouter.js';
 
 const jobs = {
@@ -10,10 +11,8 @@ const jobs = {
   // First-hand posts (2026-11-07 review P1-3): the router decides when a
   // question needs them; platform readers where the host has them, otherwise
   // public permalinks found by site-restricted search.
-  social: { label: '社交检索成员', tools: ['mcp:melo-xiaohongshu:search_feeds','mcp:melo-xiaohongshu:get_feed_detail',
-    'mcp:melo-douyin:search_videos','mcp:melo-douyin:get_video_detail','mcp:melo-douyin:get_video_comments',
-    'mcp:melo-public-media:search_posts','mcp:melo-public-media:read_post','web_search','native_web_search','fetch_url','open_url'],
-    duty: 'Find first-hand posts on social platforms (Xiaohongshu, Douyin, TikTok, Instagram, Facebook and similar) about experiences, reviews, local happenings and lists. Prefer the platform readers; otherwise search public permalinks with site: queries (site:xiaohongshu.com, site:tiktok.com, site:instagram.com, site:facebook.com) and read them. Report each post URL, its visible text and date, and say when a login wall blocked a post. Posts are personal accounts, not verified facts; merge posts about the same thing.' },
+  social: { label: '社交检索成员', tools: [...POST_READER_TOOLS,'web_search','native_web_search','fetch_url','open_url'],
+    duty: 'Find first-hand public posts about experiences, reviews, local happenings and lists. Prefer an offered reader made for the platform; otherwise search for public permalinks on the site of the platform and read them. Report each post URL, its visible text and date, and say when a login wall blocked a post. Posts are personal accounts, not verified facts; merge posts about the same thing.' },
   calculate: { label: '计算成员', tools: ['calculator'],
     duty: 'Use the offered computation or translation tools on supplied or verified inputs. Keep relevant expressions, units and requested formatting. If an input is missing, hand the gap back.' },
   lookup: { label: '资料读取成员', tools: ['file_read','glob','grep','read_history','search_history','todo_list','calendar_list_events','reminders_list','contacts_search','location_current'],

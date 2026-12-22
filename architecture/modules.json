@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 722,
-      "edges": 2451,
+      "modules": 723,
+      "edges": 2457,
       "roots": [
         "src",
         "desktop-ui",
@@ -565,7 +565,7 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 38,
+        "chat": 39,
         "desktop-shell": 10,
         "memory": 10,
         "platform": 56,
@@ -752,7 +752,7 @@
       ],
       "modules": {
         "desktop-ui": 35,
-        "shared": 59,
+        "shared": 60,
         "src": 72
       },
       "entryModules": [
@@ -861,6 +861,12 @@
             "memory",
             "tools",
             "voice"
+          ]
+        },
+        {
+          "module": "shared/agent/media/connectorTraits.js",
+          "importedBy": [
+            "agents"
           ]
         },
         {
@@ -1205,7 +1211,7 @@
         "voice": 7
       },
       "usedBy": {
-        "agents": 38,
+        "agents": 39,
         "approvals": 2,
         "channels": 9,
         "desktop-shell": 15,
@@ -1358,6 +1364,7 @@
           "shared/agent/internalRouting.test.js",
           "shared/agent/interpretation/intentFamily.test.js",
           "shared/agent/interpretation/interpretation.test.js",
+          "shared/agent/interpretation/routingFamily.test.js",
           "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
           "shared/agent/loopLimits.test.js",
