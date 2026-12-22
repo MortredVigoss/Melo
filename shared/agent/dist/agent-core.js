@@ -1547,7 +1547,6 @@ return { ROUTE_NAME, MAX_ASSIGNMENTS, MAX_MEMBER_ROUNDS, INTERNAL_JOB_ROLES, INT
 
 modules["shared/agent/locale.js"] = (() => {
 const { maskQuotations } = modules["shared/agent/quotedText.js"];
-const { familyReading } = modules["shared/agent/interpretation/reading.js"];
 
 const REPLY_LOCALES = Object.freeze(['zh','en','ja','ko','es','ar','ru']);
 function normalizeLocale(value, fallback = 'en') {
@@ -1587,8 +1586,8 @@ function localeOperation(input) {
 // most recent user language; assistant prose never overrides the user's choice.
 function replyLocale(chat = {}, userMessage = '', preferences = {}) {
   const fixed = normalizeLocale(preferences.agentLanguage || chat.replyLanguage, '');
-  const read = familyReading(preferences.interpretation, 'intent')?.replyLanguage;
-  if (!fixed && read) return read;
+  // `readLanguage`: the interpretation of the message named it. This module also runs in the browser and reads nothing itself.
+  if (!fixed && preferences.readLanguage) return preferences.readLanguage;
   const text = [userMessage, ...(chat.messages || []).filter(row => row.role === 'user').reverse().map(row => typeof row.content === 'string' ? row.content : '')]
     .find(value => detectReplyLanguage(value)) || '';
   return resolveReplyLocale({ ...preferences, agentLanguage: preferences.agentLanguage || chat.replyLanguage, text });
@@ -7639,6 +7638,7 @@ const { publicLookupRequest } = modules["shared/agent/retrieval/publicLookupInte
 const { intentOperation } = modules["shared/agent/retrieval/intentRouter.js"];
 const { affirmativeImageText, imageDiscussion, multilingualImageAction } = modules["shared/agent/imageLanguage.js"];
 const { localeOperation } = modules["shared/agent/locale.js"];
+const { familyReading } = modules["shared/agent/interpretation/reading.js"];
 const { modelCapabilityOperation } = modules["shared/agent/modelCapabilities.js"];
 const { PROVIDER_DEFAULTS } = modules["shared/agent/providerDefaults.js"];
 const { runTaskReplay } = modules["shared/agent/taskReplay.js"];
@@ -7713,7 +7713,7 @@ function evaluate(input) {
       case 'affirmativeImageText': value = affirmativeImageText(input.text); break;
       case 'imageDiscussion': value = imageDiscussion(input.text); break;
       case 'imageLanguage': value = multilingualImageAction(input.text, input.hasInputImage); break;
-      case 'locale': value = localeOperation(input); break;
+      case 'locale': value = localeOperation({ ...input, readLanguage: familyReading(input.interpretation, 'intent')?.replyLanguage }); break;
       case 'providerDefaults': value = PROVIDER_DEFAULTS; break;
       case 'modelCapabilities': value = modelCapabilityOperation(input); break;
       case 'loopPolicy': value = AGENT_LOOP_CONTRACT.loop; break;

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { familyReading, readingMissing } from './reading.js';
 import { classifyLocalRequest, intentOperation, isStandaloneGreeting } from '../retrieval/intentRouter.js';
-import { replyLocale } from '../locale.js';
+import { evaluate } from '../index.js';
 import { startGoal, goalCandidate, amendGoal } from '../goal.js';
 
 const value = (overrides = {}) => ({ taskType: 'casual', risk: 'normal', continuesPrevious: false, replyLanguage: 'es', effects: [], restrictions: { sources: [] }, needsCurrentData: false, ...overrides });
@@ -38,11 +38,8 @@ test('only an opening message that asks for nothing takes the short path', () =>
 });
 
 test('a fixed reply language outranks the interpretation, which outranks the word lists', () => {
-  const interpretation = read({ replyLanguage: 'ja' });
-  assert.equal(replyLocale({}, 'please explain this', { interpretation }), 'ja');
-  assert.equal(replyLocale({}, 'please explain this', { interpretation, agentLanguage: 'ko' }), 'ko');
-  assert.equal(replyLocale({ replyLanguage: 'es' }, 'please explain this', { interpretation }), 'es');
-  assert.equal(replyLocale({}, 'please explain this', { interpretation: read({ replyLanguage: null }) }), 'en');
+  const locale = (chat, fields, replyLanguage = 'ja') => evaluate({ version: 1, op: 'locale', chat, text: 'please explain this', interpretation: read({ replyLanguage }), ...fields }).value;
+  assert.deepEqual([locale({}), locale({}, { agentLanguage: 'ko' }), locale({ replyLanguage: 'es' }), locale({}, {}, null)], ['ja', 'ko', 'es', 'en']);
 });
 
 test('a goal remembers how its message was read until the user amends it', () => {
