@@ -18,6 +18,9 @@ export async function serverConsumers(root, tests) {
 
 export const IOS_JS = ['ios/Tests/SceneBridge.test.js', 'ios/Tests/NeuralLayout.test.js'];
 const CORE = /^(?:package(?:-lock)?\.json$|binding\.gyp$|native\/|src\/(?:state\/|persistence\/|runtime\/|safety\/|providers\/|server\.js$|desktopStore\.js$|config\.js$|openai\.js$|tools\/(?:executor|permissions|permissionPersistence|registry)\.|services\/chat\/(?:chatExecutionRunner|sendChatMessage|turnLifecycle|turnScheduler)\.)|shared\/(?:protocol|agent)\/|mobile-sync\/.*(?:protocol|Protocol|syncContract))/;
+// Boundaries where a wrong change costs data, permissions or cross-device agreement.
+// The quick tier always adds every test beside such a file.
+const PROTECTED = /^(?:src\/(?:state|persistence|safety|services\/approval|domain\/approval)\/|src\/(?:domain|services)\/agent\/capabilit|src\/tools\/[^/]+$|shared\/(?:protocol|agent)\/|mobile-sync\/)/;
 const GATE = /^(?:scripts\/(?:test-(?:plan|impact|discovery|stages|stage-runner|pool|tap-summary|run-guards)|run-test-pool|ci-test-plan|verify-daily|run-unit-tests|verify-red-green|generate-module-map|check-dependencies|check-syntax)\.js|scripts\/test-quarantine\.json|ios\/scripts\/(?:test|swift_test_cache)\.py|\.github\/workflows\/.*\.ya?ml)$/;
 // Android sources, its Gradle build and its gate scripts: built and tested by the Android stage.
 export const ANDROID_PATH = /^(android\/|scripts\/android(?:\.mjs|-target(?:\.test)?\.js)$|\.github\/workflows\/android\.yml$)/;
@@ -77,6 +80,9 @@ export async function buildTestImpact(root = process.cwd(), built = null) {
   const reverse = new Map();
   const edge=(input,consumer)=>{if(!reverse.has(input))reverse.set(input,new Set());reverse.get(input).add(consumer);};
   for(const [consumer,inputs] of graph) for(const input of inputs) edge(input,consumer);
+  // Import edges alone, before the source readers below: a test that only scans
+  // a file's text does not count as that file's own coverage.
+  const importers=new Map([...reverse].map(([input,consumers])=>[input,new Set(consumers)]));
   // Pet runtime files are bridge candidates (desktop-app/DesktopPet.swift ↔ desktop-pet/main.cjs)
   // but not graph paths: their dynamic requires must not widen unrelated plans.
   const candidates=sorted([...paths,...Object.values(built.map.features).flatMap(f=>[...f.desktopUi,...f.iphone.owned,...f.tests.swift]),...await jsFiles(root,'desktop-pet')]);
@@ -109,16 +115,18 @@ export async function buildTestImpact(root = process.cwd(), built = null) {
     const word=/\.[A-Za-z0-9]+$/.test(base)&&base.length>=6?new RegExp(`(?:^|[^\\w-])${base.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}(?![\\w-])`):null;
     return paths.filter(file=>file!==path&&(texts.get(file).includes(path)||word?.test(texts.get(file))));
   };
-  return {root,built,reverse,opaque,swiftSources,manifest,problems,serverConsumers:servers,readers,stale:!built.partial&&saved!==`${JSON.stringify(built.map,null,2)}\n`,exists:path=>existsSync(resolve(root,path))};
+  return {root,built,reverse,importers,opaque,swiftSources,manifest,problems,serverConsumers:servers,readers,stale:!built.partial&&saved!==`${JSON.stringify(built.map,null,2)}\n`,exists:path=>existsSync(resolve(root,path))};
 }
 
 // Two tiers (2026-10-24, user decision "改什么都要 4500 个测试"):
 //   integration (default) — the 2026-10-20 rules unchanged: public runtime
 //     boundaries, stale maps and unknown dependencies widen to every test.
-//   quick — one change at a time. Public boundaries select their owning
-//     feature, the reverse-import closure and the tests that start the real
-//     server instead of everything; a stale / unregistered map only runs the
-//     preflight (fail fast, fix the map) instead of 4500 tests. The gate
+//   quick — one change at a time. A backend file selects its direct tests
+//     (see `direct`), not its whole feature and import closure: over a graph
+//     this connected the closure of an ordinary change is most of the suite
+//     (2026-12-22). A public boundary adds the tests that start the real server,
+//     a protected one every test beside it; a stale / unregistered map only runs
+//     the preflight (fail fast, fix the map). Desktop UI groups stay whole. The gate
 //     itself and deletions still widen. A path the map does not know (2026-11-14:
 //     62% of the recorded quick runs ran everything, mostly for a project file,
 //     a fixture or a rebuilt bundle beside the real change) selects the files
@@ -134,21 +142,52 @@ export function impactedPlan(code, files, impact, {tier='integration'}={}) {
   const add=(paths,reason)=>{for(const path of paths)if(files.includes(path))chosen.add(path);if(reason)reasons.push(reason);};
   const widen=reason=>{full=true;allSwift=true;renderer=true;browsers=true;reasons.push(reason);};
   if(!impact) {widen('依赖地图不可用，保守回退全量');return finish();}
-  const {built,reverse,swiftSources,manifest}=impact;
+  const {built,reverse,swiftSources,manifest}=impact, importers=impact.importers||reverse;
   const owner=path=>ownerOf(path,built.rules)?.feature;
   const feature=(id,reason)=>{if(!id)return;selectedFeatures.add(id);add(built.map.features[id]?.tests.js||[],reason);};
   const toolbox=()=>add(files.filter(p=>p.startsWith('scripts/')),'开发工具：脚本测试组');
   const expand=seeds=>{const queue=[...seeds],seen=new Set(queue);for(const p of queue)for(const next of reverse.get(p)||[])if(!seen.has(next)){seen.add(next);queue.push(next);}return seen;};
   // The tests in the nearest directory above `path` that holds any (a fixture's own tests).
   const nearestTests=path=>{for(let dir=dirname(path);dir&&dir!=='.';dir=dirname(dir)){const here=files.filter(file=>dirname(file)===dir);if(here.length)return here;}return [];};
-  // Public boundary in the quick tier: the owning feature group plus every
-  // test reachable through reverse imports; the real-server tests join below.
-  const boundary=(path,label)=>{
-    publicBoundary=true;
-    const id=owner(path);
-    if(id&&!['platform','tooling'].includes(id))feature(id,`${path}：${label} → ${id} 功能组`);
-    add([...expand([path])].filter(p=>p.endsWith('.test.js')),`${path}：${label} → 反向依赖测试`);
+  const isTest=path=>path.endsWith('.test.js');
+  // The quick tier's selection for one file: every test that imports it, reads its
+  // source or checks what is generated from it. A module no test imports climbs its
+  // importers, one level at a time, to the first level that tests do import. When
+  // those tests all live elsewhere, the climb goes on for the module's neighbours:
+  // a distant test of one helper must not hide the tests of the code it serves.
+  const importing=path=>{
+    const seen=new Set([path]);
+    const beside=test=>dirname(test)===dirname(path);
+    let found=[];
+    for(let level=[path];level.length;) {
+      level=[...new Set(level.flatMap(p=>[...(importers.get(p)||[])]))].filter(p=>!seen.has(p));
+      for(const p of level)seen.add(p);
+      const tests=level.filter(isTest), near=tests.filter(beside);
+      if(near.length)return [...found,...(found.length?near:tests)];
+      if(!found.length)found=tests;
+    }
+    return found;
   };
+  // Tests named after the module, whatever way they load it.
+  const named=path=>{const stem=path.replace(/\.[cm]?js$/,'.');return stem===path?[]:files.filter(file=>file!==path&&file.startsWith(stem));};
+  const consumers=path=>[...(reverse.get(path)||[])];
+  const direct=path=>sorted([...consumers(path).filter(isTest),...importing(path),...named(path)]);
+  const quickly=(path,label='')=>{
+    const tests=direct(path);
+    add(tests,`${path}：${label}直接相关的 ${tests.length} 个测试文件`);
+    if(PROTECTED.test(path)) {
+      // A protocol file has no tests beside it; its generated and importing modules do.
+      const beside=nearestTests(path);
+      add(beside.length?beside:consumers(path).flatMap(nearestTests),`${path}：受保护边界 → 同目录全部测试`);
+      // A policy module only states the rule: the tests of the modules that enforce it join.
+      if(path.startsWith('src/domain/'))add([...(importers.get(path)||[])].filter(p=>!isTest(p)).flatMap(direct),`${path}：权限规则 → 使用它的模块的直接测试`);
+    }
+    // No test reaches a module that is not wired up yet: fall back to its feature.
+    const id=owner(path);
+    if(!importing(path).length&&!named(path).length&&!['platform','tooling'].includes(id))feature(id,`${path}：没有测试经由导入覆盖它 → 所属功能组`);
+  };
+  // Public boundary in the quick tier: the real-server tests join below.
+  const boundary=(path,label)=>{publicBoundary=true;quickly(path,`${label}，`);};
   if(impact.problems.length||impact.stale) {
     const why=impact.problems.length?`依赖登记不完整：${impact.problems.join('；')}`:'生成的功能地图过期；先更新地图';
     if(quick) {preflightOnly=true;reasons.push(`${why}（快速档只跑预检：npm run generate:module-map 后重试）`);}
@@ -159,6 +198,9 @@ export function impactedPlan(code, files, impact, {tier='integration'}={}) {
     if(path.endsWith('.test.js')) {add([path],`${path}：改动测试`);continue;}
     if(GATE.test(path)) {widen(`${path}：检测基础设施`);continue;}
     if(CORE.test(path)) {if(quick)boundary(path,'公共运行边界');else widen(`${path}：公共运行边界 / 检测基础设施`);continue;}
+    // The generated map and its annotations: the quick tier checks that they match the
+    // source, without running every script's own tests for each added file.
+    if(quick&&path.startsWith('architecture/')&&TOOLING.test(path)) {add(['scripts/generate-module-map.test.js'],`${path}：功能地图 → 一致性检查`);continue;}
     if(TOOLING.test(path)) {toolbox();continue;}
     if(path.startsWith('ios/Melo/Scene/')||path.startsWith('ios/SceneSource/')||path==='ios/scripts/build-scene.py') {renderer=true;reasons.push(`${path}：手机渲染资源`);continue;}
     if(/^ios\/(Melo|Tests)\/.*\.swift$/.test(path)) {
@@ -181,21 +223,21 @@ export function impactedPlan(code, files, impact, {tier='integration'}={}) {
       // by the same transitive graph, rather than by unrelated feature labels.
       if(id)selectedFeatures.add(id);
       add((built.map.features[id]?.tests.js||[]).filter(test=>test.startsWith('desktop-ui/')),`${path}：${id} 界面测试`);
-      if(id==='desktop-shell')add(files.filter(p=>p.startsWith('desktop-ui/')));
+      if(id==='desktop-shell'&&!quick)add(files.filter(p=>p.startsWith('desktop-ui/')));
       if(id==='settings'||id==='desktop-shell')browsers=true;
       continue;
     }
     if(/^(src|mobile-sync|shared)\/.*\.js$/.test(path)&&built.graph.has(path)) {
       const id=owner(path);
       if(!id||['platform','tooling'].includes(id)) {if(quick)boundary(path,'未分离的公共基础设施');else widen(`${path}：未分离的公共基础设施`);}
-      else {feature(id,`${path}：${id} 功能组`);if(id==='settings')browsers=true;}
+      else {if(quick)quickly(path);else feature(id,`${path}：${id} 功能组`);if(id==='settings')browsers=true;}
       continue;
     }
     // The settings acceptance script is its own check: the quick tier runs the acceptance and the scripts' tests.
     if(quick&&path==='scripts/verify-settings-design.mjs') {browsers=true;toolbox();reasons.push(`${path}：设置浏览器验收脚本 → 运行验收本身`);continue;}
     // A developer script that is not part of the gate (a benchmark, a smoke run,
-    // a mock): in the quick tier the scripts' own tests and whatever imports it
-    // (the reverse closure below). The integration tier still treats it as unknown.
+    // a mock): in the quick tier the scripts' own tests and its direct tests
+    // (added below). The integration tier still treats it as unknown.
     if(quick&&/^scripts\/[^/]+\.[cm]?js$/.test(path)) {toolbox();reasons.push(`${path}：开发脚本 → 脚本测试组与引用它的测试`);continue;}
     // In a change that also touches JS, an Android path is still only an Android
     // path: the Android stage builds and tests it (`plan.android`), and the gate
@@ -213,22 +255,27 @@ export function impactedPlan(code, files, impact, {tier='integration'}={}) {
     if(quick) {
       if(impact.readers) {
         if(path.startsWith('ios/')) {allSwift=true;reasons.push(`${path}：iPhone 工程 / 脚本 / 资源 → 全部 Swift 组`);}
+        const readers=impact.readers(path), beside=nearestTests(path);
+        const tests=[...beside,...readers.flatMap(file=>isTest(file)?[file]:direct(file))];
+        add(tests,`${path}：功能地图未登记的文件 → 提到它的 ${readers.length} 个文件的直接测试、同目录的 ${beside.length} 个测试`);
+        // No test is that close: its registered feature is the only lead.
         const id=owner(path);
-        if(id&&!['platform','tooling'].includes(id))feature(id,`${path}：${id} 功能组`);
-        const named=impact.readers(path), beside=nearestTests(path);
-        add([...expand([...named,...beside])].filter(p=>p.endsWith('.test.js')),`${path}：功能地图未登记的文件 → 提到它的 ${named.length} 个文件、同目录的 ${beside.length} 个测试及其反向依赖`);
+        if(!tests.length&&!['platform','tooling'].includes(id))feature(id,`${path}：没有直接相关的测试 → 所属功能组`);
         continue;
       }
     }
     widen(`${path}：未知运行时 / 构建边界`);
   }
-  // Always include opaque readers and their consumers. This costs extra checks
-  // but prevents unresolvable dynamic imports from silently excluding tests.
+  // The integration tier always includes opaque readers and their consumers. This
+  // costs extra checks but prevents unresolvable dynamic imports from silently
+  // excluding tests. The quick tier adds them only for an opaque runtime module,
+  // and otherwise leaves tests with such imports to the integration run.
   const runtimeJS=code.some(p=>/^(src|desktop-ui|mobile-sync|shared)\/.*\.js$/.test(p));
-  const uncertain=runtimeJS?impact.opaque:[];
+  const uncertain=runtimeJS?impact.opaque.filter(path=>!quick||!isTest(path)):[];
   const reached=expand([...code,...uncertain]);
+  // Phone suites, shared rendering and the settings acceptance follow the full closure in both tiers.
   for(const path of reached)touched.add(path);
-  add([...reached].filter(p=>p.endsWith('.test.js')));
+  add(quick?[...code.flatMap(direct),...expand(uncertain)].filter(isTest):[...reached].filter(isTest));
   for(const path of uncertain.filter(p=>!p.endsWith('.test.js'))) {
     if(quick) {publicBoundary=true;reasons.push(`${path}：运行时动态依赖无法确定；快速档加入其反向依赖与真实服务测试`);}
     else widen(`${path}：运行时动态依赖无法确定，回退全量`);
@@ -240,7 +287,7 @@ export function impactedPlan(code, files, impact, {tier='integration'}={}) {
   }
   for(const pair of built.map.counterparts) if(pair.contract&&code.some(p=>pair.desktop.includes(p)||pair.iphone.includes(p))) {
     for(const p of [...pair.desktop,...pair.iphone])touched.add(p);
-    add([...expand(pair.desktop)].filter(p=>p.endsWith('.test.js')));
+    add(quick?pair.desktop.flatMap(direct):[...expand(pair.desktop)].filter(isTest));
   }
   for(const [name,sources] of Object.entries(swiftSources))if(sources.some(p=>touched.has(p)))swiftSuites.add(name);
   if([...touched].some(p=>Object.hasOwn(manifest,p)))renderer=true;
@@ -260,7 +307,7 @@ export function impactedPlan(code, files, impact, {tier='integration'}={}) {
     for(const file of chosen)if(/^scripts\/generate-.*\.test\.js$/.test(file))preflight.add(file);
     if(impact&&code.some(p=>!p.endsWith('.test.js')))preflight.add('scripts/generate-module-map.test.js');
     for(const file of preflight)if(files.includes(file))chosen.add(file);else preflight.delete(file);
-    const reason=full?'公共或未知边界，扩大回归':quick?'快速档：按反向依赖、所属功能与真实服务测试选择；合并前跑集成档':'按功能、反向依赖与跨端契约选择';
+    const reason=full?'公共或未知边界，扩大回归':quick?'快速档：按直接相关、受保护边界与真实服务测试选择；集成档每批合并前跑一次':'按功能、反向依赖与跨端契约选择';
     return {files:files.filter(p=>chosen.has(p)),fullUnit:full,reason,reasons:sorted(reasons),features:sorted(selectedFeatures),preflightTests:sorted(preflight),browsers,renderer,ios:renderer||allSwift||swiftSuites.size>0,swift:allSwift||swiftSuites.size>0,swiftSuites:allSwift?null:sorted(swiftSuites),tier,integrationRequired:quick&&!full&&code.some(p=>!p.endsWith('.test.js')),preflightOnly:false};
   }
 }
