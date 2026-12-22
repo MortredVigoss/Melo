@@ -12,7 +12,7 @@ const { texts } = JSON.parse(await readFile(new URL('../shared/protocol/agent-lo
 // settings allow → the prompt card appears in the chat → «本对话 24 小时» →
 // the tool runs and the reply completes → the grant is listed on Builder's
 // Agent page → revoke empties the list and the ledger.
-test('beyond-parent prompt → approve → tool runs → grant listed → revoke', { timeout: 120_000 }, journey({
+for (let run = 1; run <= 3; run++) test(`${run} beyond-parent prompt → approve → tool runs → grant listed → revoke`, { timeout: 120_000 }, journey({
   entry: 'src/server.js', locale: 'zh-CN',
   state: { agentProfiles: {
     main: { id: 'main', capabilities: capabilitiesFromAtoms(['readFiles', 'delegate']), collaboration: { canDelegate: true, delegateTargets: ['custom-builder'] } },
