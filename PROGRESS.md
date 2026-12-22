@@ -1,3 +1,10 @@
+## 2026-12-22 — 命令行在计算向量时退出 · fix/cli-interrupt-during-embedding
+
+承接 #40 的服务端修复。`melo memory fill-embeddings` 计算时按 Ctrl-C，进程会等原生推理算完再崩溃（SIGABRT），未处理的异常同样如此。
+链路：`src/index.js` 的信号与异常处理 → `BuiltinEmbedProvider.js:closeBuiltinEmbeddings` → worker 算完当前一条，由 `memoryPromotion.js:scheduleEmbeddingFillIn` 写入后退出。排队的留给下次。最多等 5 秒，到点或再按一次 Ctrl-C 即按信号的默认动作结束。`melo search` 同时取消，避免缺向量的排序写进搜索缓存。
+`src/index.exitDuringEmbedding.test.js` 启动真实命令，5 条通过，其中 4 条修前失败，第 5 条（再按一次）修前也通过，用作保护。Linux 伪终端里实际按键核对过。复查为另一个 Claude Opus 5.6 会话。
+未覆盖：服务端紧急退出由另一 PR 处理，macOS 未实测，真实向量模型未测（测试用替身模型跑真实 ONNX 运行时）。
+
 ## 2026-12-22 — 端到端测试整理 · #34 至 #40
 
 用户认为单元测试用处有限，更看重端到端测试，并要求拆成几块同时做。盘点后确认慢的是串行浏览器测试，所以没有整批删单元测试。
