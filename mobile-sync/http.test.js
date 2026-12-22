@@ -7,7 +7,7 @@ import { journey } from '../src/testSupport/e2e/journey.js';
 import { putWorkspace } from './workspaceProtocol.js';
 
 const TOKEN = 'fixture-sync-token-'.repeat(3);
-// The memory runtime stays on: a restart has to replay synced memories before it extracts any.
+// Synced memories are tested with the memory runtime on, as in the product.
 const options = { entry: 'src/server.js', connected: false, env: { MELO_SYNC_TOKEN: TOKEN, MELO_LOCAL_API_AUTH: 'required', MELO_MEMORY_RUNTIME: '1' } };
 
 // A client of the desktop's sync endpoint: the desktop's own token, which the relay adds, and the sync password.
@@ -22,7 +22,7 @@ const syncClient = melo => async (body, { path = '/api/mobile-sync', headers = {
 };
 const record = (snapshot, kind, id) => snapshot.workspace.records.find(row => row.kind === kind && row.id === id);
 
-test('sync requires authentication, survives restarts and never revives a deleted chat', { timeout: 60_000 }, journey({
+test('sync requires authentication, survives restarts and never revives a deleted chat', { timeout: 50_000 }, journey({
   ...options,
   state: { chats: [{ id: 'desktop-test', title: 'Desktop', messages: [{ id: 'reminder:legacy', role: 'assistant', content: 'Reminder received', createdAt: '2026-10-06T12:00:00.000Z' }] }] },
 }, async ({ melo }) => {
@@ -54,7 +54,7 @@ test('sync requires authentication, survives restarts and never revives a delete
   assert.equal(unchanged.deletedChats.length, 2);
 }));
 
-test('context sync persists across restart, retains conflicts, and replays sources without rerunning tasks', { timeout: 60_000 }, journey(options, async ({ melo }) => {
+test('context sync persists across restart, retains conflicts, and replays sources without rerunning tasks', { timeout: 50_000 }, journey(options, async ({ melo }) => {
   const sync = syncClient(melo);
   assert.equal((await sync()).workspace.version, 1);
 
@@ -84,7 +84,7 @@ test('context sync persists across restart, retains conflicts, and replays sourc
   await sync(paused);
 
   await melo.restart();
-  assert.equal(record(await sync(), 'memory', memoryKey).versions[0].value.status, 'forgotten', 'restart must replay before legacy extraction can restore a forgotten memory');
+  assert.equal(record(await sync(), 'memory', memoryKey).versions[0].value.status, 'forgotten', 'a forgotten memory stays forgotten after a restart');
   const changed = structuredClone(record(after, 'knowledge', 'note'));
   changed.versions = [{ clock: { other: 1 }, value: { ...changed.versions[0].value, content: 'other edit' } }];
   const { versions } = record(await sync({ version: 1, chats: [], workspace: { version: 1, records: [changed] } }), 'knowledge', 'note');

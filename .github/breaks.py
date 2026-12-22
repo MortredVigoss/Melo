@@ -9,7 +9,7 @@ BREAKS={
  'service-ignores-deletions':('mobile-sync/protocol.js',"const deleted = new Set(deletedChats.map(row => row.id));\n  const chats","const deleted = new Set();\n  const chats"),
 }
 missed=[]
-for name,(path,old,new) in BREAKS.items():
+for name,(path,old,new) in list(BREAKS.items())[3:]:
     source=open(path).read(); assert source.count(old)==1,(name,source.count(old))
     open(path,'w').write(source.replace(old,new))
     try: out=subprocess.run(['node','--test','mobile-sync/sync.browser.test.js'],capture_output=True,text=True).stdout

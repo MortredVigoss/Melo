@@ -33,18 +33,19 @@ async function startSyncService() {
   };
 }
 
-// A phone keeps its own copy, posts all of it and merges the answer. It speaks
-// the real protocol; only the screen and the storage of a phone are missing.
-function createPhone(service, snapshot = { version: 1, chats: [], workspace: { version: 1, records: [] } }) {
+// Follows the phones' sync steps with the JavaScript protocol: post the whole
+// copy, check that deletions were acknowledged, merge the answer. The Swift and
+// Kotlin implementations have their own tests.
+function createPhone(service, device = 'phone', snapshot = { version: 1, chats: [], workspace: { version: 1, records: [] } }) {
   return {
     snapshot: () => snapshot,
     say(id, title, content, minute) {
       const at = new Date(Date.UTC(2026, 9, 1, 9, minute)).toISOString();
       const chat = snapshot.chats.find(row => row.id === id) || { id, title, createdAt: at, messages: [] };
-      const messages = [...chat.messages, { id: `phone-message-${minute}`, role: 'user', content, createdAt: at }];
+      const messages = [...chat.messages, { id: `${device}-message-${minute}`, role: 'user', content, createdAt: at }];
       snapshot = { ...snapshot, chats: [...snapshot.chats.filter(row => row !== chat), { ...chat, updatedAt: at, messages }] };
     },
-    edit(kind, id, value) { putWorkspace(snapshot.workspace, kind, id, value, 'phone'); },
+    edit(kind, id, value) { putWorkspace(snapshot.workspace, kind, id, value, device); },
     versions: (kind, id) => snapshot.workspace.records.find(row => row.kind === kind && row.id === id)?.versions.map(version => version.value) || [],
     async sync() {
       const response = await fetch(service.url, { method: 'POST', headers: { ...AUTHORIZATION, 'content-type': 'application/json' }, body: JSON.stringify(snapshot) });
@@ -53,14 +54,14 @@ function createPhone(service, snapshot = { version: 1, chats: [], workspace: { v
       requireDeletionAcknowledgement(snapshot, remote);
       snapshot = mergeSnapshots(snapshot, remote);
     },
-    /** The same phone as it is now, for a device that goes offline here. */
-    copy: () => createPhone(service, structuredClone(snapshot)),
+    /** Another device with the same data, as of now. */
+    copy: name => createPhone(service, name, structuredClone(snapshot)),
   };
 }
 
 // One round of the real relay process. It finds the desktop's token by itself.
 async function relay(melo, service) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('MELO_')));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:MELO_|NODE_OPTIONS$)/.test(name)));
   const { stdout, stderr } = await promisify(execFile)(process.execPath, ['mobile-sync/desktop-relay.js', '--once'], {
     cwd: ROOT, timeout: 30_000,
     env: { ...env, MELO_HOME: melo.home, MELO_DESKTOP_PORT: new URL(melo.base).port, MELO_SYNC_URL: service.url, MELO_SYNC_TOKEN: TOKEN },
@@ -68,7 +69,8 @@ async function relay(melo, service) {
   assert.deepEqual({ stdout: stdout.trim(), stderr }, { stdout: 'Chat and context sync complete', stderr: '' });
 }
 
-test('a phone and the desktop share a chat, settle a conflict in the interface and keep a deletion', { timeout: 120_000 }, journey({
+// The runner kills a test file after 120 s; stopping earlier leaves time for the cleanup and the evidence.
+test('a phone and the desktop share a chat, settle a conflict in the interface and keep a deletion', { timeout: 75_000 }, journey({
   entry: 'src/server.js', locale: 'zh-CN', env: { MELO_SYNC_TOKEN: TOKEN, MELO_LOCAL_API_AUTH: 'required' },
 }, async ({ melo, openPage }) => {
   const service = await startSyncService();
@@ -91,7 +93,7 @@ test('a phone and the desktop share a chat, settle a conflict in the interface a
     // The sync password alone does not open the desktop; the relay adds the desktop's own token.
     assert.equal((await fetch(`${melo.base}/api/mobile-sync`, { headers: AUTHORIZATION })).status, 401);
 
-    // A message from the phone reaches a window that is already open.
+    // A message from the phone shows in a window that was already open, once its chat list is opened.
     const project = { name: '搬家', goal: '月底前搬完', instructions: '先列清单' };
     phone.say(CHAT, '搬家清单', '帮我记住要先打包厨房', 1);
     phone.edit('project', PROJECT, project);
@@ -105,6 +107,9 @@ test('a phone and the desktop share a chat, settle a conflict in the interface a
     // Both change the same project before the next sync.
     await openProject();
     const form = page.locator('form[data-form=project-update]');
+    await form.waitFor();
+    // The page renders once more when the project memory arrives, which could swallow a click.
+    await page.getByText('正在读取记忆本…').waitFor({ state: 'detached' });
     await form.locator('[data-action=form-settings-edit]').click();
     await instructions.fill('电脑上改的要求');
     await form.locator('[data-action=form-settings-save]').click();
@@ -133,7 +138,7 @@ test('a phone and the desktop share a chat, settle a conflict in the interface a
     assert.deepEqual(phone.versions('project', PROJECT).map(value => value.instructions), ['手机上改的要求']);
 
     // A second device still has the chat, and writes in it, when the desktop deletes it.
-    const offline = phone.copy();
+    const offline = phone.copy('tablet');
     offline.say(CHAT, '搬家清单', '离线时又写了一句', 2);
     await openChats();
     await chatRow.click();
