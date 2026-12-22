@@ -601,9 +601,33 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     launchRequest?.resume()
   }
 
+  /// Melo's local API token (src/web/localApiAuth.js). The server creates it
+  /// before it starts listening, so it exists once /api/health answers.
+  private func readLocalApiToken() -> String? {
+    let path = runtimeMeloHomePath + "/desktop/local-api-token"
+    guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+    let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard token.count == 43, token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+    return token
+  }
+
+  /// Opening "/?melo_token=…" makes the server set the HttpOnly cookie the UI
+  /// uses for /api, then redirect to "/" without the token.
+  private func authenticatedPageURL(origin: URL, token: String) -> URL {
+    var components = URLComponents(url: origin, resolvingAgainstBaseURL: false)!
+    components.path = "/"
+    components.queryItems = [URLQueryItem(name: "melo_token", value: token)]
+    return components.url ?? origin
+  }
+
   private func prepareWorkspacePage(attempt: UUID, origin: URL) {
+    guard let apiToken = readLocalApiToken() else {
+      loadErrorPage(message: "工作空间已连接，但读不到本地接口令牌。请重试。")
+      return
+    }
     var request = URLRequest(url: origin.appendingPathComponent("api/launch/reset"))
     request.timeoutInterval = 5
+    request.setValue(apiToken, forHTTPHeaderField: "x-melo-token")
     launchRequest = URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
       DispatchQueue.main.async {
         guard let self, self.launchAttempt == attempt else { return }
@@ -613,7 +637,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         }
         self.hasLoadedServer = true
         self.writeDebug("status=server-ready\nbundlePath=\(self.bundlePath)\nserverURL=\(origin.absoluteString)\nprojectDir=\(self.projectDir)")
-        self.webView.load(URLRequest(url: origin))
+        self.webView.load(URLRequest(url: self.authenticatedPageURL(origin: origin, token: apiToken)))
         self.startDesktopPetIfEnabled(origin: origin)
       }
     }
@@ -938,7 +962,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     guard desktopPet.isAvailable else { localSettingsReply(requestID, extra: ["error": "当前安装未包含桌面宠物。"]); return }
     UserDefaults.standard.set(enabled, forKey: DesktopPetManager.preferenceKey)
     if enabled {
-      desktopPet.start(baseURL: serverURL) { [weak self] error in
+      desktopPet.start(baseURL: serverURL, apiToken: readLocalApiToken()) { [weak self] error in
         self?.localSettingsReply(requestID, extra: error.map { ["error": $0] } ?? [:])
       }
     } else {
@@ -948,7 +972,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   private func startDesktopPetIfEnabled(origin: URL) {
     guard desktopPet.isAvailable, UserDefaults.standard.bool(forKey: DesktopPetManager.preferenceKey) else { return }
-    desktopPet.start(baseURL: origin) { error in NSLog("Melo desktop pet: %@", error ?? "started") }
+    desktopPet.start(baseURL: origin, apiToken: readLocalApiToken()) { error in NSLog("Melo desktop pet: %@", error ?? "started") }
   }
 
   /// The pet quit on its own (its menu, a crash): keep the preference and the settings page truthful.

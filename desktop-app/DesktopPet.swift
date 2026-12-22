@@ -87,7 +87,7 @@ final class DesktopPetManager {
 
   // MARK: start
 
-  func start(baseURL: URL, completion: @escaping (String?) -> Void) {
+  func start(baseURL: URL, apiToken: String?, completion: @escaping (String?) -> Void) {
     guard let directory else { completion("当前安装未包含桌面宠物。"); return }
     stopRequested = false
     if isRunning() { startWatching(); completion(nil); return }
@@ -99,6 +99,8 @@ final class DesktopPetManager {
     environment["HOME"] = NSHomeDirectory()
     // The pet connects to this Melo, whatever port it bound (see prepareLaunchPort in main.swift).
     environment["MELO_BASE_URL"] = baseURL.absoluteString
+    // Melo's local API token; main.cjs reads it once and removes it from its environment.
+    if let apiToken, !apiToken.isEmpty { environment["MELO_LOCAL_API_TOKEN"] = apiToken } else { environment.removeValue(forKey: "MELO_LOCAL_API_TOKEN") }
     environment.removeValue(forKey: "ELECTRON_RUN_AS_NODE")
     // Same guard as the server's owner pipe (main.swift): a SIGKILLed or crashed
     // Melo closes the write end and desktop-pet/owner-pipe.cjs stops the pet.

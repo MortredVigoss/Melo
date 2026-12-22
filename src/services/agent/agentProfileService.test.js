@@ -161,6 +161,15 @@ test('mergeChannelsWithStaleDraftGuard: non-empty incoming wins (regular edits c
   assert.equal(merged.telegram.botToken, 'new');
 });
 
+test('mergeChannelsWithStaleDraftGuard: a draft without the allowlist field keeps the saved private-chat allowlist', () => {
+  const persisted = { telegram: { botToken: 'old', allowedSenderIds: '111' }, discord: { allowedSenderIds: '222' } };
+  const merged = mergeChannelsWithStaleDraftGuard({ telegram: { botToken: 'new' }, discord: { botToken: 'd', allowedSenderIds: '' } }, persisted);
+  assert.equal(merged.telegram.botToken, 'new');
+  assert.equal(merged.telegram.allowedSenderIds, '111');
+  // A form that has the field can clear it.
+  assert.equal(merged.discord.allowedSenderIds, '');
+});
+
 test('mergeChannelsWithStaleDraftGuard: incoming with only `enabled=true` counts as user config', () => {
   // Flipping the enabled switch is a deliberate edit — must not be treated
   // as "empty draft" and clobbered by persisted.

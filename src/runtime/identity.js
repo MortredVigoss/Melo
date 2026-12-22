@@ -5,6 +5,7 @@ import { readFile, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { atomicWriteJson } from '../storage.js';
 import { resolveRuntimePaths } from './paths.js';
+import { LOCAL_API_TOKEN_HEADER, resolveClientLocalApiToken } from '../web/localApiAuth.js';
 
 const run = promisify(execFile);
 
@@ -69,7 +70,9 @@ export async function readDesktopDiagnostics(paths, desktop, { includeStorage = 
   if (!Number.isInteger(runtime.port) || runtime.port < 1 || runtime.port > 65535) return null;
   try {
     const query = new URLSearchParams({ storage: includeStorage ? '1' : '0', probe: probe ? '1' : '0' });
-    const response = await fetchImpl(`http://127.0.0.1:${runtime.port}/api/diagnostics?${query}`, { signal: AbortSignal.timeout(12000) });
+    const token = await resolveClientLocalApiToken(paths.localApiTokenPath);
+    const headers = token ? { [LOCAL_API_TOKEN_HEADER]: token } : {};
+    const response = await fetchImpl(`http://127.0.0.1:${runtime.port}/api/diagnostics?${query}`, { headers, signal: AbortSignal.timeout(12000) });
     const report = await response.json();
     if (!response.ok || report?.paths?.home !== paths.home || report.desktop?.runtime?.instanceId !== runtime.instanceId) return null;
     return report;
