@@ -59,7 +59,7 @@ export function reviewRun(results, declared, { core = false, fault = '' } = {}) 
   // Opt-in tests skip themselves in a full run. A core flow never may.
   const skippedCore = declared.filter(test => test.core && skippedIds.has(testId(test))).map(testId);
   return { passed: of('passed').length, failed: of('failed'), skipped: [...skippedIds], missing, skippedCore, fault,
-    complete: !fault && expected.length > 0 && !of('failed').length && !missing.length && !skippedCore.length };
+    complete: !fault && declared.some(test => test.core) && !of('failed').length && !missing.length && !skippedCore.length };
 }
 
 const lines = text => text.split(/\r?\n/);
@@ -69,30 +69,44 @@ export function failureSummary(detail) {
     .map(line => line.trim().slice(0, 500));
 }
 
-// Tests the runner had started but not finished: what hung, or was running when the app died.
-export function unfinishedTests(log) {
-  const running = new Set();
+// What the runner itself logged on the device. Gradle writes its result files only
+// at the end, so after a hang or a lost device this is all there is.
+export function loggedTests(log) {
+  const tests = new Map();
   for (const line of lines(log)) {
-    const [, event, name, className] = /\sTestRunner\s*: (started|finished|failed): ([^(]+)\(([\w.$]+)\)/.exec(line) ?? [];
-    if (event === 'started') running.add(testId({ className, name }));
-    else if (event) running.delete(testId({ className, name }));
+    const [, event, name, className] = /\sTestRunner\s*: (started|finished|failed|assumption failed): ([^(]+)\(([\w.$]+)\)/.exec(line) ?? [];
+    if (!event) continue;
+    const test = tests.get(`${className}.${name}`) ?? { className, name, seconds: 0, status: 'running', detail: '' };
+    if (event === 'failed') { test.status = 'failed'; test.detail = 'Failed according to the device log; Gradle wrote no details'; }
+    else if (event === 'assumption failed') test.status = 'skipped';
+    else if (event === 'finished' && test.status === 'running') test.status = 'passed';
+    tests.set(`${className}.${name}`, test);
   }
-  return [...running];
+  return [...tests.values()];
 }
 
 // Why the app process went away, from a log recorded while the tests ran.
 export function crashLines(log, { perCrash = 18, limit = 80 } = {}) {
-  const found = [], left = new Map();
-  let tombstone = 0;
+  const found = [], java = new Map();
+  let native = 0;
+  const keep = line => found.push(line.slice(0, 400));
   for (const line of lines(log)) {
     const pid = line.trim().split(/\s+/)[2];
-    if (/\sE AndroidRuntime: FATAL EXCEPTION|\sF libc\s*: Fatal signal/.test(line)) left.set(pid, perCrash);
-    if (/\sF DEBUG\s*:.*>>> com\.melo\.android/.test(line)) tombstone = perCrash;
-    const crash = /\sE AndroidRuntime:|\sF libc\s*:/.test(line) && left.has(pid), native = /\sF DEBUG\s*:/.test(line) && tombstone > 0;
-    if ((crash && (left.get(pid) > 0 || /Caused by:/.test(line))) || native
-      || /ANR in com\.melo\.android|lowmemorykiller: Kill 'com\.melo\.android|Killing \d+:com\.melo\.android(?!.*(?:finished inst|start instr|deletePackage|pkg removed))|Process com\.melo\.android \(pid \d+\) has died/.test(line)) found.push(line.slice(0, 400));
-    if (crash) left.set(pid, left.get(pid) - 1);
-    if (native) tombstone--;
+    if (/\sE AndroidRuntime: /.test(line)) {
+      // The second line of a report names the process; other apps are dropped there.
+      if (line.includes('FATAL EXCEPTION')) java.set(pid, { left: perCrash, held: [line] });
+      const crash = java.get(pid);
+      if (!crash || line.includes('FATAL EXCEPTION')) continue;
+      if (crash.held) {
+        if (!/AndroidRuntime: Process: /.test(line)) { crash.held.push(line); if (crash.held.length > 3) java.delete(pid); continue; }
+        if (!/Process: com\.melo\.android[,:\s]/.test(line)) { java.delete(pid); continue; }
+        crash.held.forEach(keep); crash.held = undefined;
+      }
+      if (crash.left-- > 0 || line.includes('Caused by:')) keep(line);
+    } else if (/\sF DEBUG\s*:/.test(line)) {
+      if (line.includes('>>> com.melo.android')) native = perCrash;
+      if (native-- > 0) keep(line);
+    } else if (/ANR in com\.melo\.android|lowmemorykiller: Kill 'com\.melo\.android|Killing \d+:com\.melo\.android(?!.*(?:finished inst|start instr|deletePackage|pkg removed))|Process com\.melo\.android \(pid \d+\) has died/.test(line)) keep(line);
   }
   return found.slice(0, limit);
 }

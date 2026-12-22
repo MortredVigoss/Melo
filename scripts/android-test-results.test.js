@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { crashLines, declaredTests, parseResults, readDeclaredTests, readResults, reviewRun, runReport, runSummary, unfinishedTests } from '../android/scripts/test-results.mjs';
+import { crashLines, declaredTests, loggedTests, parseResults, readDeclaredTests, readResults, reviewRun, runReport, runSummary } from '../android/scripts/test-results.mjs';
 
 const xml = `<?xml version='1.0' encoding='UTF-8' ?>
 <testsuite name="test(AVD) - 16" tests="3" failures="1" errors="0" skipped="1" time="4.5">
@@ -78,27 +78,29 @@ test('a run is complete only when every expected test reported and no core flow 
 });
 
 test('the crash excerpt keeps the app process and drops other apps', () => {
-  const log = ['12-22 02:00:01.000  900  900 E AndroidRuntime: FATAL EXCEPTION: main', '12-22 02:00:01.000  900  900 E AndroidRuntime: java.lang.IllegalStateException: gone',
+  const log = ['12-22 02:00:01.000  900  900 E AndroidRuntime: FATAL EXCEPTION: main', '12-22 02:00:01.000  900  900 E AndroidRuntime: Process: com.melo.android, PID: 900', '12-22 02:00:01.000  900  900 E AndroidRuntime: java.lang.IllegalStateException: gone',
     '12-22 02:00:01.100  500  520 I ActivityManager: Process com.melo.android (pid 900) has died: fg  TOP', '12-22 02:00:01.200  777  777 E OtherApp: noise',
     '12-22 02:09:20.497  500  520 I ActivityManager: Killing 900:com.melo.android/u0a217 (adj 0): stop com.melo.android due to finished inst'].join('\n');
-  assert.equal(crashLines(log).length, 3);
+  assert.equal(crashLines(log).length, 4);
   assert.doesNotMatch(crashLines(log).join('\n'), /noise|finished inst/);
 });
 
 test('a long crash keeps its first lines and causes, and a native crash only the app process', () => {
   const at = '12-22 02:00:01.000  900  900 ';
-  const java = [`${at}E AndroidRuntime: FATAL EXCEPTION: main`, ...Array.from({ length: 90 }, (_, i) => `${at}E AndroidRuntime: \tat frame${i}`), `${at}E AndroidRuntime: Caused by: java.io.IOException: closed`];
+  const java = [`${at}E AndroidRuntime: FATAL EXCEPTION: main`, `${at}E AndroidRuntime: Process: com.melo.android, PID: 900`, ...Array.from({ length: 90 }, (_, i) => `${at}E AndroidRuntime: \tat frame${i}`), `${at}E AndroidRuntime: Caused by: java.io.IOException: closed`];
   const other = Array.from({ length: 90 }, (_, i) => `12-22 02:00:02.000  950  950 F DEBUG   : other${i}`);
-  const kept = crashLines([...java, ...other, '12-22 02:00:03.000  960  960 F DEBUG   : pid: 900, tid: 901, name: x  >>> com.melo.android <<<'].join('\n'));
+  const elsewhere = Array.from({ length: 9 }, (_, i) => [`x 1 ${i} ${i} E AndroidRuntime: FATAL EXCEPTION: main`, `x 1 ${i} ${i} E AndroidRuntime: Process: com.example.other, PID: ${i}`, `x 1 ${i} ${i} E AndroidRuntime: other${i}`]).flat();
+  const kept = crashLines([...elsewhere, ...java, ...other, '12-22 02:00:03.000  960  960 F DEBUG   : pid: 900, tid: 901, name: x  >>> com.melo.android <<<'].join('\n'));
   assert.match(kept[0], /FATAL EXCEPTION/);
   assert.ok(kept.some(line => line.includes('Caused by')) && kept.length < 30);
   assert.equal(kept.filter(line => line.includes('other')).length, 0);
   assert.match(kept.at(-1), />>> com\.melo\.android/);
 });
 
-test('the test that hung or was running at a crash is named', () => {
-  const log = ['I TestRunner: started: sends(com.example.ChatTest)', 'I TestRunner: finished: sends(com.example.ChatTest)', 'I TestRunner: started: live(com.example.ChatTest)'].map(line => `12-22 02:00:01.000  900  910 ${line}`).join('\n');
-  assert.deepEqual(unfinishedTests(log), ['ChatTest.live']);
+test('without result files the device log still tells failed, finished and hanging tests apart', () => {
+  const log = ['started: sends', 'finished: sends', 'started: reads', 'failed: reads', 'finished: reads', 'started: optIn', 'assumption failed: optIn', 'finished: optIn', 'started: live']
+    .map(event => `12-22 02:00:01.000  900  910 I TestRunner: ${event}(com.example.ChatTest)`).join('\n');
+  assert.deepEqual(loggedTests(log).map(test => [test.name, test.status]), [['sends', 'passed'], ['reads', 'failed'], ['optIn', 'skipped'], ['live', 'running']]);
 });
 
 test('unusual result files keep a failure a failure', () => {

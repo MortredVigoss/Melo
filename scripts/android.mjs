@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { createAndroidTaskCollector } from './android-task-report.js';
 import { fixtureEmulator } from './android-target.js';
-import { crashLines, readDeclaredTests, readResults, reviewRun, runReport, runSummary, unfinishedTests } from '../android/scripts/test-results.mjs';
+import { crashLines, loggedTests, readDeclaredTests, readResults, reviewRun, runReport, runSummary, testId } from '../android/scripts/test-results.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tasks = {
@@ -58,12 +58,20 @@ async function stopDeviceLog() {
 }
 async function publishRun() {
   const core = process.argv[2] === 'core', title = core ? 'Android core flows' : 'All Android emulator tests';
-  const results = launched ? await readResults(resultsPath) : [];
+  let results = launched ? await readResults(resultsPath) : [], declared = [], log = '', unfinished = [];
   // A failed test explains Gradle's exit code. Without one, the run needs its own reason.
   if (status !== 0 && !results.some(test => test.status === 'failed')) fault ||= `Gradle ended with exit code ${status}; its own output is above.`;
-  const review = reviewRun(results, await readDeclaredTests(resolve(root, 'android/app/src/androidTest')), { core, fault });
-  const log = launched && !review.complete ? await readFile(deviceLogPath, 'utf8') : '';
-  const unfinished = review.missing.length ? unfinishedTests(log) : [];
+  // Neither of these may keep the results that do exist from being reported.
+  try { declared = await readDeclaredTests(resolve(root, 'android/app/src/androidTest')); } catch (error) { fault ||= error.message; }
+  try { if (launched) log = await readFile(deviceLogPath, 'utf8'); } catch (error) { fault ||= error.message; }
+  const logged = loggedTests(log);
+  if (logged.length && !results.length) {
+    fault ||= 'Gradle wrote no result files.';
+    results = logged.filter(test => test.status !== 'running');
+  }
+  const review = reviewRun(results, declared, { core, fault });
+  if (review.missing.length) unfinished = logged.filter(test => test.status === 'running').map(testId);
+  if (review.complete) log = '';
   console.log(runReport(review, results, { title, crash: crashLines(log), unfinished, github: env.GITHUB_ACTIONS === 'true' }).join('\n'));
   if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, runSummary(review, title, { unfinished }));
   return review.complete;
@@ -107,7 +115,7 @@ try {
     // crash when the run ends.
     await rm(resultsPath, { recursive: true, force: true });
     const logFile = openSync(deviceLogPath, 'w');
-    deviceLog = spawn(adb, ['logcat', '-v', 'threadtime'], { env, stdio: ['ignore', logFile, 'ignore'] });
+    deviceLog = spawn(adb, ['logcat', '-T', '1', '-v', 'threadtime'], { env, stdio: ['ignore', logFile, 'ignore'] });
     deviceLog.once('error', () => {});
     closeSync(logFile);
     launched = true;
@@ -124,8 +132,8 @@ try {
       const child = spawn(windows ? 'gradlew.bat' : './gradlew', invocation, {
         cwd: resolve(root, 'android'), env, stdio: 'inherit', shell: windows,
       });
-      const limit = onEmulator && setTimeout(() => { fault = `Stopped after ${runLimitMinutes} minutes without finishing.`; child.kill(); }, runLimitMinutes * 60_000);
-      child.once('error', reject); child.once('exit', code => { clearTimeout(limit); accept(code ?? 1); });
+      const limit = onEmulator && setTimeout(() => { fault = `Stopped after ${runLimitMinutes} minutes without finishing.`; child.kill(); setTimeout(() => child.kill('SIGKILL'), 20_000).unref(); }, runLimitMinutes * 60_000);
+      child.once('error', error => { clearTimeout(limit); reject(error); }); child.once('exit', code => { clearTimeout(limit); accept(code ?? 1); });
     });
     if (status !== 0) break;
   }
