@@ -27,6 +27,7 @@
 - 打开页面的流程要写明 `locale`，不依赖机器语言。
 - 模型只回答对话。底座自带完成核对和记忆抽取的默认回答，出现其他内部请求时测试会失败，除非用 `internal.other` 回答。
 - 底座去掉 `MELO_`、`OPENAI_`、`ANTHROPIC_`、`CODEX_` 开头的环境变量和本机 Codex 登录，对话不会连到真实账号。`MINIMAX_API_KEY` 还没去掉，涉及语音或图片的流程要自己清掉。
+- 浏览器测试经页面用到的文件，选组从静态导入看不出来，要在 `architecture/module-annotations.json` 登记，再运行 `npm run generate:module-map`。
 - 失败时看 `.tmp/e2e/<文件和测试名>/`：错误、服务日志、模型请求、页面截图和文字。
 
 ## 时间
@@ -54,5 +55,4 @@
 - 真实模型、真实账号、实体手机和 Mac 正式窗口。
 - 授权流程里的删除、移动、命令和敏感路径。
 - Swift 的同步代码。电脑和手机同步这条流程用仓库里的 JavaScript 协议模拟手机，Kotlin 与 Node 服务的双向同步由 Android 核心流程覆盖。
-- 只改 `desktop-ui/features/customize/` 的 `view.js` 或 `controller.js`、`desktop-ui/features/chat/controller.js`、`src/tools/builtins/fileWriteTool.js` 时，快速档和 CI 的集成档都不会选中授权流程。需要在 `architecture/module-annotations.json` 登记，尚未改。
 - `projectR1.browser.test.js` 在 CI 里等页面超时过一次，原因未查清。
