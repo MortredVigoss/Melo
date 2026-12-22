@@ -9,7 +9,8 @@ const scope = new AsyncLocalStorage();
 const writers = new Map();
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
 
-function writeBatch(path, rows) {
+// Also used by other local diagnostics that append small JSON rows.
+export function writeBatch(path, rows) {
   if (!path || !rows.length) return;
   const pending = (writers.get(path) || Promise.resolve()).catch(() => {}).then(async () => {
     await mkdir(dirname(path), { recursive: true });
