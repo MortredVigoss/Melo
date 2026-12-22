@@ -23,7 +23,7 @@ class PlaybackCompletionFlowTest {
     private var before: AppData? = null
     private var enabled = ""
     private fun shell(command: String) = ui.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { r -> r.readText().trim() } }
-    private fun waitFor(message: String, check: () -> Boolean) { val end = SystemClock.elapsedRealtime() + 30_000; while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50); assertTrue(message, check()) }
+    private fun waitFor(message: String, check: () -> Boolean) = waitUntil(30_000, { message }, check = check)
     @Before fun setup(): Unit = runBlocking {
         Assume.assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         ui = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)

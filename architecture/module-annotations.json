@@ -89,6 +89,7 @@
         "desktop-ui/execution*.js",
         "desktop-ui/execution*.css",
         "desktop-ui/{liveRun,chatDensity,topics}.browser.test.js",
+        "desktop-ui/e2e/firstChat.browser.test.js",
         "ios/Melo/AgentLoop*.swift",
         "ios/Melo/Conversation*.swift",
         "ios/Melo/Reply*.swift",
@@ -1291,6 +1292,19 @@
         ]
       },
       "note": "测试读取自身被测模块的源码文本（规则/正则守卫），逐字节移植时保持文本"
+    },
+    {
+      "id": "browser-tests-connection-form",
+      "kind": "source-reading-test",
+      "pairs": {
+        "desktop-ui/e2e/firstChat.browser.test.js": [
+          "desktop-ui/llmConnections.js"
+        ],
+        "desktop-ui/usageBudget.browser.test.js": [
+          "desktop-ui/{llmConnections,usageBudget}.js"
+        ]
+      },
+      "note": "浏览器测试经真实服务加载并操作连接表单，静态导入看不到；改表单要选中它们"
     },
     {
       "id": "source-tests-directory-scan",

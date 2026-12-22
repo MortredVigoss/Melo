@@ -3,7 +3,6 @@ package com.melo.android
 import android.app.UiAutomation
 import android.content.Intent
 import android.os.Build
-import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,7 +24,7 @@ class DeviceAgentTest {
     private var enabledBefore = ""
     private val serviceName = "com.melo.android/com.melo.android.device.MeloAccessibilityService"
     private fun shell(command: String): String = automation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { reader -> reader.readText().trim() } }
-    private fun waitFor(check: () -> Boolean) { val end = SystemClock.elapsedRealtime() + 12_000; while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(100); assertTrue("Condition not reached", check()) }
+    private fun waitFor(check: () -> Boolean) = waitUntil(12_000, check = check)
     @Before fun connectRealServiceOnEmulatorOnly() {
         assumeTrue("Device fixture tests only run on Emulator", Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
@@ -434,7 +433,7 @@ class DeviceAgentTest {
             assertFalse(MeloJson.encodeToString(run).contains("Target button"))
         }
     }
-    @Test fun cancellingTheAgentPreventsAQueuedToolFromExecuting() = runBlocking {
+    @CoreFlow @Test fun cancellingTheAgentPreventsAQueuedToolFromExecuting() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(fixtureCall("late", buildJsonObject { put("action", "home"); put("screen_id", "s") })
                 .setBodyDelay(2, TimeUnit.SECONDS)); server.start()
@@ -455,7 +454,7 @@ class DeviceAgentTest {
             assertEquals("cancelled", app.repository.data.value.deviceRuns.last().status)
         }
     }
-    @Test fun sensitiveCoordinatesAndNodesKeepApprovalAndDeclineOrCancelExecutesNothing() = runBlocking {
+    @CoreFlow @Test fun sensitiveCoordinatesAndNodesKeepApprovalAndDeclineOrCancelExecutesNothing() = runBlocking {
         for (decision in listOf("allow", "decline", "cancel", "changed", "node_commit")) ActivityScenario.launch<DeviceFixtureActivity>(Intent(app, DeviceFixtureActivity::class.java)).use { scenario ->
             scenario.onActivity { activity ->
                 val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup
