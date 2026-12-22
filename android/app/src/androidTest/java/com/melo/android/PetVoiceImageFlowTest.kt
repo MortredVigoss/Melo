@@ -394,7 +394,7 @@ class PetVoiceImageFlowTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync { PetOverlayService.start(app) }
         waitFor("restored image") { state.attached && state.skin == "custom" && state.videoWidth == 5 }
         app.petPreferences.update { it.copy(customImage = "") }
-        waitFor("restored builtin", 45_000) { state.skin != "custom" && state.playing }
+        waitFor("restored builtin", 45_000) { state.skin != "custom" && state.clip != "static" && state.playing }
         waitFor("unused private image removed") { store.file(id) == null }
     }
 }

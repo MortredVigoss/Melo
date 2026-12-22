@@ -11,6 +11,6 @@ internal fun waitUntil(timeoutMs: Long, failure: () -> String = { "Condition not
     val end = SystemClock.elapsedRealtime() + timeoutMs
     while (!check()) {
         if (SystemClock.elapsedRealtime() >= end) throw AssertionError(failure())
-        SystemClock.sleep(80)
+        SystemClock.sleep(50)
     }
 }

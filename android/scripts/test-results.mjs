@@ -77,7 +77,8 @@ export function loggedTests(log) {
     const [, event, name, className] = /\sTestRunner\s*: (started|finished|failed|assumption failed): ([^(]+)\(([\w.$]+)\)/.exec(line) ?? [];
     if (!event) continue;
     const test = tests.get(`${className}.${name}`) ?? { className, name, seconds: 0, status: 'running', detail: '' };
-    if (event === 'failed') { test.status = 'failed'; test.detail = 'Failed according to the device log; Gradle wrote no details'; }
+    if (event === 'started') { test.status = 'running'; test.detail = ''; }
+    else if (event === 'failed') { test.status = 'failed'; test.detail = 'Failed according to the device log; Gradle wrote no details'; }
     else if (event === 'assumption failed') test.status = 'skipped';
     else if (event === 'finished' && test.status === 'running') test.status = 'passed';
     tests.set(`${className}.${name}`, test);

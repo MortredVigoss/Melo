@@ -99,8 +99,9 @@ class PetDuckFlowTest {
     @Test fun changingSkinsAndStaticImageDuringDictationKeepsOneVoiceTurn() = runBlocking {
         doubleTap(); waitFor("duck listens") { inputs.size == 1 && state.microphone && state.clip == "duck.listen" && state.playing }
         inputs[0].listener.onPartial("解释一下 Kotlin")
+        val duckClip = state.token // The skin is named a moment before the old clip stops.
         app.petPreferences.update { it.copy(skin = "fish") }
-        waitFor("fish retains listening") { state.skin == "fish" && state.mode == PetMode.LISTEN && state.microphone && state.playing }
+        waitFor("fish retains listening") { state.skin == "fish" && state.token != duckClip && state.mode == PetMode.LISTEN && state.microphone && state.playing }
         val bitmap = android.graphics.Bitmap.createBitmap(20, 30, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xff3366aa.toInt()) }
         val bytes = java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(); bitmap.recycle()
         image = PetImageStore(app).importImage(java.io.ByteArrayInputStream(bytes))
