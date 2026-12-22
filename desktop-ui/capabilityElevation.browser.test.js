@@ -31,7 +31,7 @@ for (let run = 1; run <= 3; run++) test(`${run} beyond-parent prompt → approve
   const errors = [], failed = [];
   // Headless Chrome asks for /favicon.ico on its own (the native WebView does not); that 404 is not the page's.
   page.on('console', message => { if (message.type() === 'error' && !/favicon\.ico$/.test(message.location()?.url || '')) errors.push(`${message.text()} ${message.location()?.url || ''}`); });
-  page.on('response', response => { if (response.status() >= 400 && !response.url().endsWith('/favicon.ico')) failed.push(`${response.status()} ${new URL(response.url()).pathname}`); });
+  page.on('response', response => { if (response.status() >= 400) failed.push(`${response.status()} ${new URL(response.url()).pathname}`); });
   await page.reload();
   const composer = page.locator('#composer');
   await composer.fill('请让 Builder 查一下以前的对话');

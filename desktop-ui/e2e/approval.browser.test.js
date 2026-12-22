@@ -1,51 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { journey } from '../../src/testSupport/e2e/journey.js';
 
 const FILE = 'notes.txt', DONE = '已经改好了。';
-const request = content => `把 ${FILE} 改成“${content}”`;
+const request = contents => `把 ${FILE} 依次写成${contents.map(content => `“${content}”`).join('和')}`;
 
-// The model writes what the user asked for. After a refusal it tries the same
-// write once more, as a real model may, and then claims success either way.
+// The model writes the texts the user quoted, one call at a time. It tries a
+// refused write once more, as a real model may. In the end it always claims
+// success; what the user reads after a refusal is up to the product.
 function reply({ userText, toolResults }) {
-  const refusedOnce = toolResults.length === 1 && !JSON.parse(toolResults[0].output).ok;
-  if (toolResults.length && !refusedOnce) return DONE;
-  return { toolCalls: [{ name: 'file_write', arguments: { path: FILE, content: userText.match(/“(.+)”/)[1] } }] };
+  const wanted = [...userText.matchAll(/“(.+?)”/g)].map(match => match[1]);
+  const written = toolResults.filter(result => JSON.parse(result.output).ok).length;
+  if (written === wanted.length || toolResults.length - written === 2) return DONE;
+  return { toolCalls: [{ name: 'file_write', arguments: { path: FILE, content: wanted[written] } }] };
 }
 
 // The completion check goes by what the tools really did.
 function check({ userText }) {
   const { goal, observations } = JSON.parse(userText);
-  const written = observations.find(row => row.ok && row.executed);
+  const written = observations.filter(row => row.ok && row.executed).map(row => row.id);
   return JSON.stringify({
     evaluationValid: true, needsEvaluation: false, turnKind: 'task', nextStep: '',
-    ...(written ? { decision: 'complete', reasonType: 'fulfilled', reason: '文件已写入。' }
+    ...(written.length ? { decision: 'complete', reasonType: 'fulfilled', reason: '文件已写入。' }
       : { decision: 'needs_user', reasonType: 'permission', reason: '修改文件没有得到允许。' }),
-    requirements: [{ text: goal, kind: 'external_effect', status: written ? 'met' : 'unavailable', evidenceIds: written ? [written.id] : [] }],
+    requirements: [{ text: goal, kind: 'external_effect', status: written.length ? 'met' : 'unavailable', evidenceIds: written }],
   });
 }
 
-// One chat, one file: refuse, allow once, allow always, change without a
-// question, revoke in the settings, and be asked again. The file on disk is
-// read at every step, because a card that closes proves nothing by itself.
+// One chat, one file: create it, refuse a change, allow one change only, allow
+// always, change without a question, revoke in the settings, and be asked
+// again. The file on disk is read at every step, because a card that closes
+// proves nothing by itself.
 for (let run = 1; run <= 5; run++) test(`${run} a refused change never reaches the file, an allowed one does, and a revoked permission asks again`, { timeout: 120_000 }, journey({
   entry: 'src/server.js', locale: 'zh-CN', model: { reply, internal: { check } },
 }, async ({ melo, model, openPage }) => {
   const chatId = await melo.openChat();
-  const workspace = join(melo.home, 'workspaces', 'chats', chatId), path = join(workspace, FILE);
-  await mkdir(workspace, { recursive: true });
-  await writeFile(path, 'first');
-  const onDisk = () => readFile(path, 'utf8');
+  const path = join(melo.home, 'workspaces', 'chats', chatId, FILE);
+  const onDisk = () => readFile(path, 'utf8').catch(error => error.code);
+  const savedRules = async () => JSON.parse(await readFile(join(melo.home, 'config.json'), 'utf8')).fileSafetyAllowlist ?? [];
 
   const page = await openPage();
-  const composer = page.locator('#composer'), card = page.locator('.file-safety-shell');
-  const allow = scope => card.locator(`[data-action=file-safety-allow]${scope}`);
-  const deny = card.locator('[data-action=file-safety-deny]');
+  const composer = page.locator('#composer');
+  // The card for one text; the text is on the card, so an earlier card never matches.
+  const card = content => page.locator('.file-safety-shell').filter({ hasText: content });
+  const once = '[data-action=file-safety-allow][data-scope=once]', always = '[data-action=file-safety-allow][data-persistent="1"]', deny = '[data-action=file-safety-deny]';
   let asked = 0;
-  const ask = async content => {
-    await composer.fill(request(content));
+  const ask = async (...contents) => {
+    await composer.fill(request(contents));
     await composer.press('Enter');
     asked++;
   };
@@ -55,38 +58,42 @@ for (let run = 1; run <= 5; run++) test(`${run} a refused change never reaches t
       && !document.querySelector('[data-action=stop-send]'), asked, { timeout: 20_000 });
     return page.locator('.message.assistant').last().innerText();
   };
-  const results = () => model.turns().at(-1).toolResults.map(result => JSON.parse(result.output));
+
+  await ask('first');
+  await card('first').waitFor();
+  assert.equal(await onDisk(), 'ENOENT', 'nothing is created while the card waits');
+  await card('first').locator(once).click();
+  assert.ok((await answer()).includes(DONE));
+  assert.equal(await onDisk(), 'first');
 
   // Refuse. The second try of the model is refused without another question.
   await ask('second');
-  await card.waitFor();
-  assert.match(await card.innerText(), new RegExp(`${FILE}[\\s\\S]*first[\\s\\S]*second`), 'the card names the file and shows the old and the new text');
-  assert.equal(await onDisk(), 'first', 'nothing is written while the card waits');
-  await deny.click();
+  await card('second').waitFor();
+  assert.match(await card('second').innerText(), new RegExp(`${FILE}[\\s\\S]*first[\\s\\S]*second`), 'the card names the file and shows the old and the new text');
+  await card('second').locator(deny).click();
   const refused = await answer();
   assert.equal(await onDisk(), 'first', 'a refused change leaves the file alone');
-  assert.deepEqual(results().map(result => result.code), ['PERMISSION_DENIED', 'PERMISSION_DENIED']);
+  assert.deepEqual(model.turns().at(-1).toolResults.map(result => JSON.parse(result.output).code), ['PERMISSION_DENIED', 'PERMISSION_DENIED']);
   assert.match(refused, /需要你的授权/);
   assert.ok(!refused.includes(DONE), 'the reply does not claim a change that was refused');
 
-  // Allow this one change. It neither remembers the refusal nor the permission.
-  await ask('second');
-  await card.waitFor();
-  assert.equal(await onDisk(), 'first');
-  await allow('[data-scope=once]').click();
-  assert.ok((await answer()).includes(DONE));
-  assert.equal(await onDisk(), 'second');
-
-  // Allow always, then change the file again without a question.
-  await ask('third');
-  await card.waitFor();
-  assert.equal(await onDisk(), 'second', 'allowing one change does not allow the next');
-  await allow('[data-persistent="1"]').click();
-  await answer();
+  // Two changes in one turn. Allowing the first does not allow the second.
+  await ask('third', 'fourth');
+  await card('third').waitFor();
+  assert.equal(await onDisk(), 'first', 'a new request asks again and waits');
+  await card('third').locator(once).click();
+  await card('fourth').waitFor();
   assert.equal(await onDisk(), 'third');
-  await ask('fourth');
-  await answer();
+  assert.deepEqual(await savedRules(), []);
+  await card('fourth').locator(always).click();
+  assert.ok((await answer()).includes(DONE));
   assert.equal(await onDisk(), 'fourth');
+  assert.deepEqual((await savedRules()).map(rule => [rule.operation, rule.scope, rule.realPath]), [['write', 'file', path]]);
+
+  // The permission holds in the next turn, without a question.
+  await ask('fifth');
+  await answer();
+  assert.equal(await onDisk(), 'fifth');
 
   // Revoke it where the card says it can be revoked.
   await page.locator('[data-action=neural-group][data-group=system]').click();
@@ -97,13 +104,15 @@ for (let run = 1; run <= 5; run++) test(`${run} a refused change never reaches t
   await rule.locator('[data-action=safety-allowlist-remove]').click();
   await rule.waitFor({ state: 'detached' });
   await page.getByText('还没有长期授权').waitFor();
+  assert.deepEqual(await savedRules(), []);
 
+  await page.locator('[data-action=neural-group][data-group=chat]').click();
   await page.locator(`.neural-branch[data-action=open-chat][data-chat-id="${chatId}"]`).click();
   await composer.waitFor();
-  await ask('fifth');
-  await card.waitFor();
-  assert.equal(await onDisk(), 'fourth', 'a revoked permission asks before it writes');
-  await deny.click();
+  await ask('sixth');
+  await card('sixth').waitFor();
+  assert.equal(await onDisk(), 'fifth', 'a revoked permission asks before it writes');
+  await card('sixth').locator(deny).click();
   await answer();
-  assert.equal(await onDisk(), 'fourth');
+  assert.equal(await onDisk(), 'fifth');
 }));
