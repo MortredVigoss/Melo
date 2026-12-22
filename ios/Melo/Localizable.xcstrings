@@ -18971,6 +18971,76 @@
         }
       }
     },
+    "这条消息可以联网吗？": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条消息可以联网吗？"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "May this message go online?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメッセージでオンライン接続してよいですか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 메시지에서 온라인에 연결해도 될까요?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Puede este mensaje conectarse a internet?"
+          }
+        }
+      }
+    },
+    "没能确认这条消息是否不允许联网，所以先问你；回答只对这条消息有效": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能确认这条消息是否不允许联网，所以先问你；回答只对这条消息有效"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It could not be determined whether this message forbids going online, so you are asked first. The answer covers this message only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメッセージがオンライン接続を禁じているか確認できなかったため、先にお尋ねします。回答はこのメッセージにのみ有効です"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 메시지가 온라인 연결을 금지하는지 확인하지 못해 먼저 묻습니다. 답변은 이 메시지에만 적용됩니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo determinar si este mensaje prohíbe conectarse, así que te lo preguntamos antes. La respuesta solo vale para este mensaje"
+          }
+        }
+      }
+    },
     "一次决定本次任务里这些工具的使用；文件改动仍逐项确认": {
       "extractionState": "manual",
       "localizations": {

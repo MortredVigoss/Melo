@@ -558,6 +558,8 @@ const rows = [
 ["执行成员", "Action specialist", "操作担当", "작업 실행 담당", "Especialista en ejecución"],
 ["本次任务授权", "Approval for this task", "今回のタスクの承認", "이번 작업 승인", "Aprobación para esta tarea"],
 ["{label}需要以下工具", "{label} needs these tools", "{label}は次のツールが必要です", "{label}에 다음 도구가 필요합니다", "{label} necesita estas herramientas"],
+["这条消息可以联网吗？", "May this message go online?", "このメッセージでオンライン接続してよいですか？", "이 메시지에서 온라인에 연결해도 될까요?", "¿Puede este mensaje conectarse a internet?"],
+["没能确认这条消息是否不允许联网，所以先问你；回答只对这条消息有效", "It could not be determined whether this message forbids going online, so you are asked first. The answer covers this message only", "このメッセージがオンライン接続を禁じているか確認できなかったため、先にお尋ねします。回答はこのメッセージにのみ有効です", "이 메시지가 온라인 연결을 금지하는지 확인하지 못해 먼저 묻습니다. 답변은 이 메시지에만 적용됩니다", "No se pudo determinar si este mensaje prohíbe conectarse, así que te lo preguntamos antes. La respuesta solo vale para este mensaje"],
 ["一次决定本次任务里这些工具的使用；文件改动仍逐项确认", "Decide once for this task; file changes are still confirmed one by one", "このタスク内でのツール使用を一度に決定します。ファイル変更は引き続き個別に確認します", "이번 작업에서의 도구 사용을 한 번에 결정합니다. 파일 변경은 계속 개별 확인합니다", "Decide una vez para esta tarea; los cambios de archivos se confirman uno por uno"],
 ["子任务：{task}", "Subtask: {task}", "サブタスク：{task}", "하위 작업: {task}", "Subtarea: {task}"],
 ["本对话允许", "Allow in this chat", "この会話で許可", "이 대화에서 허용", "Permitir en esta conversación"],

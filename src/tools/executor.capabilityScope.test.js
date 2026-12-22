@@ -156,3 +156,46 @@ test('revocation closes the matching live approval only, suppressing unrelated l
     assert.deepEqual(seen,[['tool_permission',id],['tool_permission_closed',id]]);
   } finally {endSupplements(chatId,run);}
 });
+
+test('limits read from the message are enforced at dispatch, and an unread message asks before going online',async()=>{
+ const {initialTurnPolicy}=await import('../../shared/agent/turnAccess.js');
+ const call=async(tool,args,interpretation,approve=true,text='x')=>{
+  let runs=0,prompts=0;
+  const result=await runWithRequestContext({...context(scope(null,true)),requestToolPolicy:initialTurnPolicy(text,[],interpretation)},()=>executeTool({requiresPermission:false,run:async()=>{runs++;return{ok:true,output:'done'};},...tool},args,
+   {workspacePath:'/tmp/melo-capability-scope-fixture',sseEmitter:(type,payload)=>{if(type==='tool_permission'){prompts++;resolvePermission(payload.requestId,approve);}}}));
+  return {error:result.error,runs,prompts};
+ };
+ const read=(...limits)=>({modes:{restrictions:'model'},ok:true,value:{restrictions:{sources:limits.map(limit=>({limit}))}}});
+ const fetch={id:'fetch_url',capability:'network'},missing={modes:{restrictions:'model'},ok:false,reason:'TIMEOUT'};
+ assert.deepEqual(await call(fetch,{url:'https://example.com'},read()),{error:undefined,runs:1,prompts:0});
+ assert.deepEqual(await call(fetch,{url:'https://example.com'},read('noNetwork')),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0});
+ assert.deepEqual(await call({id:'file_delete',capability:'writeFiles'},{paths:['a']},read('delete')),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0});
+ assert.deepEqual(await call(fetch,{url:'https://example.com'},missing),{error:undefined,runs:1,prompts:1});
+ assert.deepEqual(await call(fetch,{url:'https://example.com'},missing,false),{error:'PERMISSION_DENIED',runs:0,prompts:1});
+ assert.deepEqual(await call({id:'glob',capability:'readFiles'},{pattern:'*'},missing),{error:undefined,runs:1,prompts:0},'local work does not ask');
+ assert.deepEqual(await call(fetch,{url:'https://example.com'},missing,true,'do not go online'),{error:'REQUEST_TOOL_DENIED',runs:0,prompts:0},'the rules still apply');
+});
+
+test('the question about going online is asked once per turn, covers its members and leaves no rule',async()=>{
+ const {initialTurnPolicy}=await import('../../shared/agent/turnAccess.js');
+ const {createTurnEffects}=await import('../runtime/turnEffects.js');
+ const {checkPermissionRule}=await import('./permissions.js');
+ const missing={modes:{restrictions:'model'},ok:false,reason:'TIMEOUT'};
+ const turn=()=>({...context(scope(null,true)),turnEffects:createTurnEffects(),requestToolPolicy:initialTurnPolicy('x',[],missing)});
+ const cards=[];
+ const call=(ctx,id,{granted=true,answer='session',surface=true,...tool}={})=>runWithRequestContext(ctx,()=>executeTool({id,capability:'network',requiresPermission:false,run:async()=>({ok:true,output:'done'}),...tool},{},{chatId:'chat',workspacePath:'/tmp/melo-capability-scope-fixture',
+  ...(surface?{sseEmitter:(type,payload)=>{if(type==='tool_permission'){cards.push(payload.kind || payload.toolId);resolvePermission(payload.requestId,granted,payload.kind?answer:'once');}}}:{})}));
+ const first=turn(),member={...first,turnBinding:{role:'writer',project:null}};
+ const together=await Promise.all([call(first,'web_search'),call(member,'fetch_url')]);
+ assert.deepEqual(together.map(r=>r.ok),[true,true]);assert.equal((await call(first,'translate')).ok,true);assert.deepEqual(cards,['task_scope']);
+ assert.equal(await checkPermissionRule('web_search',{},'chat'),'ask','the answer is not a rule');
+ assert.equal((await call(turn(),'web_search')).ok,true);assert.equal(cards.length,2,'another turn asks again');
+ const refused=turn();
+ for(let i=0;i<2;i++)assert.equal((await call(refused,'web_search',{granted:false})).error,'PERMISSION_DENIED');
+ assert.equal(cards.length,3,'a refusal holds for the turn');
+ cards.length=0;
+ assert.equal((await call(turn(),'location_probe',{requiresPermission:true})).ok,true);assert.deepEqual(cards,['location_probe'],'a call that asks anyway asks once');
+ cards.length=0;
+ const silent=await call({...turn(),permissionSurface:'none'},'web_search',{surface:false});
+ assert.equal(silent.error,'PERMISSION_NO_SURFACE');assert.doesNotMatch(silent.output,/desktop app/);assert.match(silent.output,/again/);
+});

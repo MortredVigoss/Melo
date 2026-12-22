@@ -2,7 +2,7 @@
 // shortcut for an unambiguous target the template can actually represent.
 // Everything else continues through the regular permission-checked tool loop.
 import { agentUsesTool } from '../../domain/agent/agentTools.js';
-import { getRequestNetworkPolicy, isExplicitActionRequest, isExplicitLocalSearch, maskQuotedText } from '../../retrieval/requestPolicy.js';
+import { getRequestNetworkPolicy, isExplicitActionRequest, isExplicitLocalSearch, maskQuotedText, requestAllowsTool } from '../../retrieval/requestPolicy.js';
 
 const QUOTE_PAIRS = new Map(['""', "''", '\x60\x60', '“”', '‘’', '「」', '『』'].map(pair => [...pair]));
 function quotedArgument(text) {
@@ -122,7 +122,7 @@ export function planChatGraphAction({
 }) {
   const raw = String(latestUserMessage || '').trim();
   const policy = requestToolPolicy || getRequestNetworkPolicy(raw);
-  if (policy.toolsForbidden || policy.localToolsForbidden || !isExplicitActionRequest(raw)) return null;
+  if (policy.toolsForbidden || policy.localToolsForbidden || !requestAllowsTool('bash', policy) || !isExplicitActionRequest(raw)) return null;
   const request = { latestUserMessage: raw, activeAgentProfile, agentConnectors, chat };
   return planCommandAction(request) || planExternalConnectorAction(request);
 }

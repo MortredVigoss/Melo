@@ -45,3 +45,13 @@ test('the comparison after the turn reuses its reading, also a failed one', asyn
   }
   assert.deepEqual(interpretationTurn({ text: 'x', attachments: picture, messages: [{ role: 'user', attachments: [{ kind: 'Audio' }] }, { role: 'assistant', attachments: picture }] }).attachments, { current: ['image'], previous: ['audio'] });
 });
+
+test('a missing reading of the limits is tried once more before the turn goes on without it', async () => {
+  const run = async (modes, answers, text) => { let calls = 0; const row = await readTurn({ text, messages: [], config, modes, createReply: async options => { options.onProviderResponse?.({ id: ++calls }); return answers[calls - 1] ?? 'no json'; } }); return [row.ok, calls, row.receipts.length, row.skipped]; };
+  assert.deepEqual(await run({ restrictions: 'model' }, ['no json', reply], 'a1'), [true, 2, 2, undefined]);
+  assert.deepEqual(await run({ restrictions: 'model' }, [], 'a2'), [false, 2, 2, undefined]);
+  assert.deepEqual(await run({ intent: 'model' }, ['no json', reply], 'a3'), [false, 1, 1, undefined]);
+  const stop = new AbortController(); let calls = 0;
+  const stopped = await readTurn({ text: 'a4', messages: [], config, modes: { restrictions: 'model' }, signal: stop.signal, createReply: async () => { calls++; stop.abort(new Error('stop')); throw stop.signal.reason; } });
+  assert.deepEqual([stopped.reason, calls], ['CANCELLED', 1]);
+});

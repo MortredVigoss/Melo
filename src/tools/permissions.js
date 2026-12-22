@@ -216,6 +216,34 @@ export async function requestPermission(toolId, args, sseEmitter, signal, chatId
   });
 }
 
+// The answer a turn gave to `confirmTurnNetwork`, keyed by the ledger its lead and members share.
+const networkAnswers = new WeakMap();
+
+/**
+ * The words of this turn could not be read, so nobody knows whether they forbid
+ * going online. Ask once per turn, for every online tool of the lead and its
+ * members. The answer is never stored: it says nothing about another message.
+ */
+export async function confirmTurnNetwork({ toolId = '', sseEmitter, signal, chatId = undefined, context = null } = {}) {
+  context ||= currentRequestContext() || createRequestContext({ chatId, signal });
+  const turn = context.turnEffects;
+  for (;;) {
+    signal?.throwIfAborted();
+    const asked = turn && networkAnswers.get(turn);
+    const answer = asked || requestTaskScopeApproval({ toolIds: [toolId], sseEmitter, signal, chatId, context, network: true });
+    if (turn && !asked) networkAnswers.set(turn, answer);
+    const { decision } = await answer;
+    if (decision === 'task') return;
+    // Only an answer of the user stands for the rest of the turn.
+    if (decision !== 'denied' && turn && networkAnswers.get(turn) === answer) networkAnswers.delete(turn);
+    signal?.throwIfAborted();
+    // A member that was stopped took its question with it; this caller asks again.
+    if (decision === 'cancelled' && asked) continue;
+    if (decision === 'no-surface') throw Object.assign(new Error('It could not be determined whether the user\'s message forbids going online, and this channel cannot ask. Nothing was sent. Answer without online tools, and tell the user that sending the message again lets you try once more.'), { code: 'PERMISSION_NO_SURFACE' });
+    throw new Error(decision === 'denied' ? 'The user does not want to go online for this message. Continue without online tools.' : 'The question whether this message may go online was not answered. Continue without online tools.');
+  }
+}
+
 /**
  * Ask the user, with one card, to allow a member's gated tools for this turn
  * (plan A phase A4-1). Resolves to a decision and never throws: 'task'
@@ -223,7 +251,7 @@ export async function requestPermission(toolId, args, sseEmitter, signal, chatId
  * 'denied', 'timeout', 'cancelled', 'no-surface' or 'none' (nothing to ask).
  * Rules are written by resolvePermission when the user answers the card.
  */
-export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null } = {}) {
+export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null, network = false } = {}) {
   context ||= currentRequestContext() || createRequestContext({ chatId, signal });
   const ids = [...new Set((Array.isArray(toolIds) ? toolIds : []).filter(id => typeof id === 'string' && id.trim()))];
   if (!ids.length) return { decision: 'none', toolIds: [] };
@@ -244,7 +272,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
     const timer = setTimeout(() => finish('timeout'), PERMISSION_TIMEOUT_MS);
     const onAbort = () => finish('cancelled');
     signal?.addEventListener('abort', onAbort, { once: true });
-    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''),
+    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), network,
       resolve: scope => finish(scope || 'task'), reject: () => finish('denied') });
     if (typeof sseEmitter === 'function') {
       sseEmitter('tool_permission', {
@@ -253,6 +281,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
         toolIds: ids,
         task: String(task || '').slice(0, 2000),
         label: String(label || ''),
+        ...(network ? { network } : {}),
         chatId,
         runId: context.runId,
         turnRequestId: context.requestId,
@@ -288,14 +317,15 @@ export async function resolvePermission(requestId, granted, scope = 'once', tool
   if (pending.context.signal?.aborted) return { ok: false, reason: 'Request was cancelled.' };
   if (pending.resolving) return { ok: false, reason: 'A decision is already being applied.' };
   if (taskScope) {
-    if (scope === 'once') scope = 'task';
+    if (scope === 'once' || pending.network) scope = 'task';
     if (!['task', 'session', 'always'].includes(scope)) return { ok: false, reason: 'Invalid permission scope.' };
     pending.resolving = true;
     try {
       const chatId = pending.chatId;
       if (granted) {
         for (const id of pending.toolIds) {
-          if (scope === 'task') { const key = taskKey(chatId, pending.context.requestId); if (!taskAllow.has(key)) taskAllow.set(key, new Set()); taskAllow.get(key).add(id); }
+          if (pending.network) { /* Covers this turn only and leaves no rule behind. */ }
+          else if (scope === 'task') { const key = taskKey(chatId, pending.context.requestId); if (!taskAllow.has(key)) taskAllow.set(key, new Set()); taskAllow.get(key).add(id); }
           else if (scope === 'session') ensureChatBucket(sessionAlwaysAllow, chatId).add(id);
           else await persistPermissionRule(id, 'allow');
           recordPermission({ operation: id, decision: 'allow', reason: `用户决定 · 本次任务卡片 · ${scope}` }, pending.context);

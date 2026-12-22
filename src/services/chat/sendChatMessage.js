@@ -19,7 +19,7 @@ import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
 import { runShadowInterpretation } from './interpretation/shadowRun.js';
-import { readingConnection, readTurn } from './interpretation/turnReading.js';
+import { interpretationDecides, readingConnection, readTurn } from './interpretation/turnReading.js';
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
@@ -80,7 +80,9 @@ import { extractArtifacts } from '../../domain/artifact/artifactService.js';
 import { summarizeMessagePreview } from '../../state/conversation.js';
 import { normalizePromptHistory } from '../../domain/activity/activityLog.js';
 import { promoteTextUrlsToAttachments } from '../../media/urlDetector.js';
-import { initialTurnPolicy } from '../../../shared/agent/turnAccess.js';
+import { initialTurnPolicy, narrowTurnPolicy } from '../../../shared/agent/turnAccess.js';
+import { interpretedLimits } from '../../../shared/agent/interpretation/limits.js';
+import { restrictTurn } from '../../runtime/turnAccess.js';
 import { requestAllowsTool, requestUrls } from '../../retrieval/requestPolicy.js';
 import { modelSupportsVision } from '../../media/visionCapability.js';
 import { enrichMessageWithMediaContext } from '../../media/index.js';
@@ -260,21 +262,6 @@ async function executeChatTurn({
   }
   attachments = await imageFollowUpAttachments({chat, content, attachments, imageTask, home});
   const trimmed = content?.trim();
-  // Resolve inherited constraints before prefetch, not after the attachment
-  // has been enriched. Pass exactly the same live view on to the graph.
-  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(trimmed,chat.messages), context);
-  context = Object.freeze({...context,requestToolPolicy:networkPolicy});
-  const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
-    ? promoteTextUrlsToAttachments(requestUrls(trimmed).join('\n'), attachments)
-    : [];
-  const normalizedAttachments = normalizeMessageAttachments([
-    ...(attachments || []),
-    ...textDerivedAttachments,
-  ]);
-  if (!trimmed && !normalizedAttachments.length) {
-    throw new Error('Message cannot be empty.');
-  }
-
   const effectiveAgentId = allAgentIdsFromProfiles(state.agentProfiles).includes(agentId)
     ? agentId
     : chat.agentId || 'main';
@@ -288,8 +275,26 @@ async function executeChatTurn({
   );
   // Read what the user asks for while the message is prepared and saved. Resolves
   // at once unless a family of config.interpretation is set to `model`.
-  const pendingReading = measureStage('intent.interpret', () => readTurn({ text: trimmed, attachments: normalizedAttachments, messages: chat.messages.slice(),
-    modes: config.interpretation, env: context.env, signal, ...readingConnection(config, { attachments: normalizedAttachments, env: context.env, agentModel: activeAgentProfile?.model }) }));
+  const pendingReading = measureStage('intent.interpret', () => readTurn({ text: trimmed, attachments: attachments || [], messages: chat.messages.slice(),
+    modes: config.interpretation, env: context.env, signal, ...readingConnection(config, { attachments: attachments || [], env: context.env, agentModel: activeAgentProfile?.model }) }));
+  // What may be downloaded ahead of the turn depends on the limits in the message.
+  const downloads = Boolean(trimmed) && (attachments?.length > 0 || requestUrls(trimmed).length > 0) && interpretationDecides(config, context.env, 'restrictions');
+  const readBeforeDownload = downloads ? await pendingReading : null;
+  // Resolve inherited constraints before prefetch, not after the attachment
+  // has been enriched. Pass exactly the same live view on to the graph.
+  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(trimmed, chat.messages, readBeforeDownload), context);
+  context = Object.freeze({...context,requestToolPolicy:networkPolicy});
+  const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
+    ? promoteTextUrlsToAttachments(requestUrls(trimmed).join('\n'), attachments)
+    : [];
+  const normalizedAttachments = normalizeMessageAttachments([
+    ...(attachments || []),
+    ...textDerivedAttachments,
+  ]);
+  if (!trimmed && !normalizedAttachments.length) {
+    throw new Error('Message cannot be empty.');
+  }
+
   const shouldUseBackgroundWorkspace = background && Boolean(channelContext?.channelId);
   const workspace = shouldUseBackgroundWorkspace
     ? {
@@ -414,7 +419,10 @@ async function executeChatTurn({
   // The message is saved, so stopping here loses nothing.
   const reading = await pendingReading;
   signal?.throwIfAborted();
-  context = Object.freeze({ ...context, interpretation: reading });
+  // The same live policy, narrowed by the limits the interpretation found.
+  const readLimits = interpretedLimits(reading);
+  context = Object.freeze({ ...context, interpretation: reading,
+    ...(Object.keys(readLimits).length ? { requestToolPolicy: restrictTurn(networkPolicy, narrowTurnPolicy(networkPolicy, readLimits)) } : {}) });
   config.replyLanguage = replyLocale(chat, trimmed, { ...languageChoices, interpretation: reading });
 
   // Plugin hook: chat:message:before

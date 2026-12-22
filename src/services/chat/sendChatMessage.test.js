@@ -286,3 +286,20 @@ test('a family in model mode reads the message before the turn, and a failed rea
     for (const [name, value] of [['MELO_MOCK_RESPONSE', saved.mock], ['MELO_INTERPRETATION', saved.modes]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   }
 });
+
+test('a limit that only the interpretation found holds before anything is downloaded', async () => {
+  const { updateStateAtomically, loadState } = await import('../../state/stateStore.js');
+  const { clearInterpretationCache } = await import('./interpretation/turnInterpretation.js');
+  const text = 'Erkläre die Adresse, ohne sie zu öffnen: https://example.com/a';
+  const reading = JSON.stringify({ taskType: 'factual', risk: 'normal', restrictions: [{ limit: 'noNetwork', quote: 'ohne sie zu öffnen', standing: false }], requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'de', refersToPreviousAttachment: false, linksToRead: [] });
+  const saved = { MELO_MOCK_RESPONSE: process.env.MELO_MOCK_RESPONSE, MELO_INTERPRETATION: process.env.MELO_INTERPRETATION };
+  Object.assign(process.env, { MELO_MOCK_RESPONSE: reading, MELO_INTERPRETATION: 'restrictions=model' });
+  try {
+    clearInterpretationCache();
+    await updateStateAtomically(state => { state.chats.push({ id: 'desk-limit', title: 'x', mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
+    await sendChatMessage({ chatId: 'desk-limit', content: text, mode: 'chat', skipBootstrap: true, onDelta: async () => {} });
+    assert.deepEqual((await loadState()).chats.find(chat => chat.id === 'desk-limit').messages[0].attachments, [], 'the address was not turned into a download');
+  } finally {
+    for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }
+});

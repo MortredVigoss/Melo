@@ -72,7 +72,7 @@ export async function runChatAgentExecutionGraph({
     if (!context) throw Object.assign(new Error(missingCapabilityScope().output),{code:'CAPABILITY_SCOPE_MISSING'});
   }
   if (!context.requestToolPolicy) {
-    const policy = initialTurnPolicy(latestUserMessage,chat.messages);
+    const policy = initialTurnPolicy(latestUserMessage,chat.messages,context.interpretation);
     context = Object.freeze({ ...context, requestToolPolicy: Object.freeze(supplementPolicy(chat.id, policy, context)) });
   }
   if (!context.turnEffects) context = Object.freeze({ ...context, turnEffects: createTurnEffects() });

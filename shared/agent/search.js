@@ -6,6 +6,7 @@ import { instructionSteps, routingActions } from './retrieval/instructionText.js
 import { describesAction, hasLookupAction, publicLookupRequest, publicLookupFollowUp, publicLookupIntent } from './retrieval/publicLookupIntent.js';
 import { normalizeRuntimeConfig } from './tools.js';
 import { familyReading } from './interpretation/reading.js';
+import { interpretedLimits } from './interpretation/limits.js';
 
 // A restriction on one control (e.g. Close navigation) is not revocation of the
 // entire device capability. Only explicit phone/screen-wide prohibitions hide it.
@@ -200,6 +201,14 @@ function interpretedPlan({ capabilities = {}, config = {} } = {}, plan, read, po
     guidance: RESEARCH_GUIDANCE + STANDARD_GUIDANCE + (research.navigate ? NAVIGATION_GUIDANCE : '') + 'Search failure does not authorize taking over the phone screen.' }));
 }
 
+// A plan made from the rules may use what only the interpretation found forbidden.
+function withinLimits(plan, policy) {
+  const network = { searchForbidden: policy.searchForbidden, fetchForbidden: policy.fetchForbidden };
+  if ((plan.tools || []).every(id => requestAllowsTool(id, policy)) && !(policy.searchForbidden && plan.research)) return { ...plan, network };
+  const { research, mediaHandoffRequested, ...rest } = plan;
+  return { ...rest, network, route: 'none', reason: 'user-limits', tools: [], requiredTools: [], toolDependencies: {}, backend: null, urls: policy.fetchForbidden ? [] : plan.urls, instructions: '' };
+}
+
 // Planning suggests a backend; availability is a separate capability snapshot.
 // Mobile hosts use this catalog too, so an unrecognised question cannot hide
 // search/URL reading from the later steps of the same turn.
@@ -215,8 +224,9 @@ export function planRequest(request = {}) {
   }
   const read = familyReading(request.interpretation, 'routing');
   const { capabilities = {}, config = {} } = request;
-  const policy = getRequestNetworkPolicy(resolvedRequestGoal(request.text, request.messages));
-  const plan = read ? interpretedPlan(request, buildRequestPlan(request), read, policy) : buildRequestPlan(request);
+  const policy = { ...getRequestNetworkPolicy(resolvedRequestGoal(request.text, request.messages)), ...interpretedLimits(request.interpretation) };
+  const planned = withinLimits(buildRequestPlan(request), policy);
+  const plan = read ? interpretedPlan(request, planned, read, policy) : planned;
   const runtime = normalizeRuntimeConfig(config);
   const grants = new Set(capabilities.grants || []);
   const executors = new Set(capabilities.executors || []);
@@ -228,7 +238,7 @@ export function planRequest(request = {}) {
     ...(!policy.fetchForbidden && available('fetch_url') ? ['fetch_url'] : []),
     ...(!policy.searchForbidden && searchBackend && available('web_search') ? ['web_search'] : []),
     ...(!policy.contextOnly && available('board_skill_search') && runtime.board.endpoint ? ['board_skill_search', 'board_skill_get'] : []),
-    ...(!policy.contextOnly && !policy.localSearch && !PHONE_DENIED.test(policy.instruction) && available('phone_use') ? ['phone_use'] : []),
+    ...(!policy.contextOnly && !policy.localSearch && !PHONE_DENIED.test(policy.instruction) && requestAllowsTool('phone_use', policy) && available('phone_use') ? ['phone_use'] : []),
   ])];
   // Lexical routing offers a strategy, not a user-authorized action contract.
   // Only an explicitly authored workflow may impose prerequisites on the loop.

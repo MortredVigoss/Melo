@@ -30,6 +30,9 @@ test('the task-scope card shows the member, its subtask, every gated tool and th
   const actions = [...shell.querySelectorAll('button')].map(button => [button.dataset.action, button.dataset.requestId, button.dataset.toolId]);
   assert.deepEqual(actions, [['tool-permission-allow-task', 'req-1', ''], ['tool-permission-allow-session', 'req-1', ''], ['tool-permission-deny', 'req-1', '']]);
   assert.match(shell.textContent, /文件改动仍逐项确认/);
+  document.body.innerHTML = renderTaskScopePrompt({ requestId: 'req-3', kind: 'task_scope', network: true, toolIds: ['web_search'] });
+  assert.match(document.body.textContent, /这条消息可以联网吗/);
+  assert.deepEqual([...document.querySelectorAll('button')].map(button => button.dataset.action), ['tool-permission-allow-task', 'tool-permission-deny'], 'the answer covers one message, so nothing longer is offered');
   const busy = renderTaskScopePrompt({ requestId: 'req-2', toolIds: ['bash'], submitting: true, confirmError: '网络错误' });
   assert.match(busy, /disabled aria-busy="true"/);
   assert.match(busy, /网络错误/);

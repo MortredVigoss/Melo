@@ -1,6 +1,7 @@
 import { extractTextUrls } from '../media/textUrls.js';
 import { connectorTraits } from '../media/connectorTraits.js';
 import { AGENT_LOOP_CONTRACT, contractRegExp } from '../loopContract.js';
+import { deniedByLimits } from './toolNeeds.js';
 import { currentInstruction, instructionSteps, maskedInstruction, withUrlOperands } from './instructionText.js';
 
 export function maskQuotedText(value = '') { return maskedInstruction(value); }
@@ -170,10 +171,27 @@ export function selectToolContextPolicy({ text = '', policy } = {}) {
 const NETWORK=new Set(['web_search','fetch_url','web_screenshot','media_api','translate','browser_open','browser_snapshot','browser_click','browser_fill','browser_wait_for','browser_close']);
 export const networkToolId = id => NETWORK.has(id);
 
+/** Whether this tool, or this call of it, goes online. */
+export function usesNetwork(tool, args) {
+  const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  // The engine is chosen in the settings unless the call names the local one.
+  const generated = id === 'image' && args?.action === 'generate' && String(args.engine).toLowerCase() !== 'sdcpp';
+  if (networkToolId(id) || ['remote_media', 'native_web_search', 'image_generation'].includes(id) || generated || connectorTraits(id)?.network === true || /^(?:open_url|browser_.*)$/.test(id)) return true;
+  let needed = tool?.capability;
+  if (typeof needed === 'function') { if (args === undefined) return false; try { needed = needed(args); } catch { return true; } }
+  return [needed?.anyOf ?? needed].flat().includes('network');
+}
+
+/** A feature the provider runs inside its own request goes online without a call the user could be asked about. */
+export const hostedToolAllowed = (id, policy = {}) => policy.networkUnconfirmed !== true && requestAllowsTool(id, policy);
+
 /** Same user restrictions at catalog and execution boundaries, including members. */
 export function requestAllowsTool(tool, policy = {}, args) {
   if (policy.toolsForbidden) return false;
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  if (deniedByLimits(typeof tool === 'string' ? undefined : tool, id, policy, args)) return false;
+  // The same holds for these two wherever they are checked.
+  if (policy.networkUnconfirmed && ['native_web_search', 'remote_media'].includes(id)) return false;
   if (policy.imageAnalysisOnly && (id === 'image_generation' ||
       (id === 'image' && args !== undefined && !['ocr','info'].includes(args?.action)))) return false;
   const connector = connectorTraits(id);
