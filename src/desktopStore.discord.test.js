@@ -168,6 +168,13 @@ test('latestProcessableDiscordMessage: DM (no guild_id) → chatType=private', a
   assert.equal(out.receivedAt, '2026-04-19T10:00:00Z');
 });
 
+test('latestProcessableDiscordMessage: polled server channel without guild_id uses the configured server id', async () => {
+  // GET /channels/{id}/messages omits guild_id; only gateway events carry it.
+  const msg = { id: '124', content: 'hello', channel_id: '500', author: { id: 'u1', username: 'alice' }, attachments: [] };
+  assert.equal((await latestProcessableDiscordMessage(msg, { guildId: '900' })).chatType, 'group');
+  assert.equal((await latestProcessableDiscordMessage(msg, { guildId: '' })).chatType, 'private');
+});
+
 test('latestProcessableDiscordMessage: guild message → chatType=group', async () => {
   const msg = {
     id: '456',

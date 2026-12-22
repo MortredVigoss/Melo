@@ -476,20 +476,23 @@ export function handleAgentSectionToggle(event) {
   if (key) agentsState.agentOpenSections[key] = event.target.open;
 }
 
+// Text inputs on the channel cards: form field name → [channel id, channel field].
+const CHANNEL_TEXT_FIELDS = Object.freeze({
+  telegramBotToken: ['telegram', 'botToken'],
+  telegramChatId: ['telegram', 'chatId'],
+  telegramAllowedSenderIds: ['telegram', 'allowedSenderIds'],
+  discordBotToken: ['discord', 'botToken'],
+  discordGuildId: ['discord', 'guildId'],
+  discordChannelId: ['discord', 'channelId'],
+  discordAllowedSenderIds: ['discord', 'allowedSenderIds'],
+});
+
 // Last branch of app.js's 'input' listener. Returns true when it handled the event.
 export function handleAgentProfileInput(target) {
   if (target.form?.dataset.form === 'agent-profile-update') {
     const agentId = target.form.dataset.agentId;
-    if (['telegramBotToken', 'telegramChatId', 'discordBotToken', 'discordGuildId', 'discordChannelId'].includes(target.name)) {
-      const channelId = target.name.startsWith('telegram') ? 'telegram' : 'discord';
-      const fieldName =
-        target.name === 'telegramBotToken' || target.name === 'discordBotToken'
-          ? 'botToken'
-          : target.name === 'telegramChatId'
-            ? 'chatId'
-            : target.name === 'discordGuildId'
-              ? 'guildId'
-              : 'channelId';
+    if (Object.hasOwn(CHANNEL_TEXT_FIELDS, target.name)) {
+      const [channelId, fieldName] = CHANNEL_TEXT_FIELDS[target.name];
       updateAgentChannelDraft(agentId, channelId, {
         [fieldName]: target.value,
       });
@@ -614,16 +617,8 @@ export function handleAgentProfileChange(target) {
       return true;
     }
 
-    if (['telegramBotToken', 'telegramChatId', 'discordBotToken', 'discordGuildId', 'discordChannelId'].includes(target.name)) {
-      const channelId = target.name.startsWith('telegram') ? 'telegram' : 'discord';
-      const fieldName =
-        target.name === 'telegramBotToken' || target.name === 'discordBotToken'
-          ? 'botToken'
-          : target.name === 'telegramChatId'
-            ? 'chatId'
-            : target.name === 'discordGuildId'
-              ? 'guildId'
-              : 'channelId';
+    if (Object.hasOwn(CHANNEL_TEXT_FIELDS, target.name)) {
+      const [channelId, fieldName] = CHANNEL_TEXT_FIELDS[target.name];
       updateAgentChannelDraft(agentId, channelId, {
         [fieldName]: target.value,
       });
