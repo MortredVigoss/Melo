@@ -223,7 +223,7 @@ function renderThreadLoadEarlier(hiddenCount) {
 function renderTopicDivider(divider) {
   if (!divider) return '';
   return divider.returnsTo
-    ? ui`<div class="topic-divider is-return" role="separator"><button type="button" data-action="jump-to-topic" data-message-id="${escapeHtml(divider.returnsTo)}" title="跳到这个话题开始处">${escapeHtml(t('回到话题：{label}', { label: divider.label }))}</button></div>`
+    ? ui`<div class="topic-divider is-return" role="separator"><button type="button" data-action="jump-to-topic" data-message-id="" title="跳到这个话题开始处">${escapeHtml(t('回到话题：{label}', { label: divider.label }))}</button></div>`
     : ui`<div class="topic-divider" role="separator"><span>${escapeHtml(t('话题：{label}', { label: divider.label }))}</span></div>`;
 }
 
