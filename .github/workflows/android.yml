@@ -71,7 +71,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build:native
       - name: Shared agent source and generated bundle
-        run: npm run check:agent-core && npm run test:agent-core && node --test scripts/android-task-report.test.js scripts/android-target.test.js
+        run: npm run check:agent-core && npm run test:agent-core && node --test scripts/android-task-report.test.js scripts/android-target.test.js scripts/android-test-results.test.js
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       # Downloads only, no build outputs or results: a run must not fail because a
       # plugin or library host did not answer.
