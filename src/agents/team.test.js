@@ -116,12 +116,15 @@ test('the team token budget stops later members from starting',async()=>{
  assert.deepEqual(team.results.map(r=>r.handoff?.status),['completed','budget-exceeded','budget-exceeded']);
  assert.match(team.summary,/总预算/);
 });
+// A member first takes the workspace lease, a real filesystem check that has no
+// fixed number of ticks. Real time is the bound; these tests mock setTimeout.
+async function until(ready){const end=performance.now()+30_000;while(!ready()&&performance.now()<end)await new Promise(r=>setImmediate(r));}
 test('the team time budget cancels a running member and starts no more',async t=>{
  t.mock.timers.enable({apis:['setTimeout']});
  let started=0,sawAbort=false;
  const pending=runAgentTeam({plan:{members:['scout','critic'],maxMinutes:1},task:'t',config:{},run:({signal})=>{started++;return new Promise(resolve=>signal.addEventListener('abort',()=>{sawAbort=true;resolve({ok:false,output:'stopped',meta:{aborted:true}});},{once:true}));}});
  // The first member may take the workspace lease first (a real filesystem check); wait until it runs.
- for(let i=0;i<200&&started===0;i++)await new Promise(r=>setImmediate(r));
+ await until(()=>started>0);
  t.mock.timers.tick(60000);
  const team=await pending;
  assert.equal(started,1);assert.equal(sawAbort,true);assert.equal(team.budgetExceeded,true);assert.equal(team.cancelled,false);
@@ -135,7 +138,7 @@ test('the original team deadline covers summary and ignores late text and receip
   run:async()=>({ok:true,output:handoffOutput('verified finding')}),
   replyFn:options=>{summaries++;summarySignal=options.signal;return new Promise(resolve=>{release=()=>{options.onProviderResponse({usage:{input:5,output:5}});resolve('Late success');};});}});
  // The member holds the workspace lease (real realpath I/O) before the summary starts.
- for(let i=0;i<200&&summaries===0;i++)await new Promise(r=>setImmediate(r));
+ await until(()=>summaries>0);
  assert.equal(summaries,1);t.mock.timers.tick(60001);
  const team=await pending;
  assert.equal(summarySignal.aborted,true);assert.equal(team.budgetExceeded,true);assert.equal(team.ok,false);assert.equal(team.cancelled,false);
@@ -148,7 +151,7 @@ test('stopping during summary cancels it and never reports a successful team',as
  const pending=runAgentTeam({plan:{members:['scout']},task:'t',lead,config:{},signal:controller.signal,
   run:async()=>({ok:true,output:handoffOutput('finding')}),
   replyFn:({signal})=>{summaries++;return new Promise(resolve=>signal.addEventListener('abort',()=>{sawAbort=true;resolve('Should be discarded');},{once:true}));}});
- for(let i=0;i<200&&summaries===0;i++)await new Promise(r=>setImmediate(r));
+ await until(()=>summaries>0);
  controller.abort();const team=await pending;
  assert.equal(summaries,1);assert.equal(sawAbort,true);assert.equal(team.cancelled,true);assert.equal(team.ok,false);assert.match(team.summary,/团队已停止/);
 });

@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { clearInterpretationCache } from './turnInterpretation.js';
+import { interpretationTurn, readingConnection, readTurn } from './turnReading.js';
+import { runShadowInterpretation } from './shadowRun.js';
+
+const config = { authMode: 'api-key', apiProtocol: 'chat-completions', apiKey: 'main-key', baseUrl: 'https://main.invalid/v1', model: 'chat-model', activeLlmProfileId: 'main',
+  llmProfiles: { eyes: { authMode: 'api-key', apiKey: 'vision-key', baseUrl: 'https://vision.invalid/v1', model: 'vision-model' } }, imageSettings: { visionProfileId: 'eyes' } };
+const reply = JSON.stringify({ taskType: 'factual', risk: 'normal', restrictions: [], requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'en', refersToPreviousAttachment: false, linksToRead: [] });
+const picture = [{ kind: 'image' }];
+test.beforeEach(clearInterpretationCache);
+
+test('nothing is requested before the turn unless a family uses the interpretation', async () => {
+  const createReply = async () => assert.fail('no request');
+  for (const modes of [undefined, {}, { intent: 'shadow', routing: 'rules' }, { nonsense: 'model' }]) {
+    const reading = await readTurn({ text: 'hi', messages: [], config, modes, createReply });
+    assert.equal(reading.ok, undefined); assert.equal(reading.receipts, undefined);
+  }
+  assert.equal((await readTurn({ text: '', messages: [], config, modes: { intent: 'model' }, createReply })).reason, 'NO_TEXT');
+});
+
+test('a message with a picture is read by the connection that sees the picture, and by no other', async () => {
+  const seen = [];
+  const read = attachments => readTurn({ text: 'what is this', attachments, messages: [], modes: { intent: 'model' }, ...readingConnection(config, { attachments, env: {}, agentModel: '' }),
+    createReply: async options => { seen.push([options.baseUrl, options.apiKey, options.model]); return reply; } });
+  assert.equal((await read([])).ok, true); assert.equal((await read(picture)).ok, true);
+  assert.deepEqual(seen, [['https://main.invalid/v1', 'main-key', 'chat-model'], ['https://vision.invalid/v1', 'vision-key', 'vision-model']]);
+  // The reader chosen for the main connection may not exist on the other one.
+  const chosen = { ...config, interpretation: { intent: 'model', model: 'small-main' } }, asked = [];
+  for (const attachments of [[], picture]) await readTurn({ text: 'and this', attachments, messages: [], modes: chosen.interpretation, ...readingConnection(chosen, { attachments, env: {}, agentModel: '' }), env: { MELO_INTERPRETER_MODEL: 'small-env' },
+    createReply: async options => { asked.push(options.model); return reply; } });
+  assert.deepEqual(asked, ['small-env', 'vision-model']);
+  const broken = readingConnection({ ...config, imageSettings: { visionProfileId: 'gone' } }, { attachments: picture, env: {}, agentModel: '' });
+  assert.equal((await readTurn({ text: 'what is this', attachments: picture, messages: [], modes: { intent: 'model' }, ...broken, createReply: async () => assert.fail('no request') })).reason, 'NO_CONNECTION');
+});
+
+test('the comparison after the turn reuses its reading, also a failed one', async () => {
+  const message = { id: 'm1', role: 'user', content: 'what is this', attachments: [] }, chat = { messages: [message] };
+  const createReply = async () => assert.fail('the turn has already asked');
+  for (const answer of [async () => reply, async () => { throw Object.assign(new Error('x'), { code: 'ECONNRESET' }); }]) {
+    clearInterpretationCache();
+    const reading = await readTurn({ text: message.content, messages: [], config, modes: { intent: 'model' }, createReply: answer });
+    const row = await runShadowInterpretation({ chat, message, text: message.content, config: { ...config, interpretation: { intent: 'model' } }, reading, otherConnection: true, createReply });
+    assert.deepEqual([row.ok, row.decided], [reading.ok, reading.ok ? ['intent'] : []]);
+  }
+  assert.deepEqual(interpretationTurn({ text: 'x', attachments: picture, messages: [{ role: 'user', attachments: [{ kind: 'Audio' }] }, { role: 'assistant', attachments: picture }] }).attachments, { current: ['image'], previous: ['audio', 'image'] });
+});
+
+test('a missing reading of the limits is tried once more before the turn goes on without it', async () => {
+  const run = async (modes, answers, text) => { let calls = 0; const row = await readTurn({ text, messages: [], config, modes, createReply: async options => { options.onProviderResponse?.({ id: ++calls }); return answers[calls - 1] ?? 'no json'; } }); return [row.ok, calls, row.receipts.length, row.skipped]; };
+  assert.deepEqual(await run({ restrictions: 'model' }, ['no json', reply], 'a1'), [true, 2, 2, undefined]);
+  assert.deepEqual(await run({ restrictions: 'model' }, [], 'a2'), [false, 2, 2, undefined]);
+  assert.deepEqual(await run({ intent: 'model' }, ['no json', reply], 'a3'), [false, 1, 1, undefined]);
+  const stop = new AbortController(); let calls = 0;
+  const stopped = await readTurn({ text: 'a4', messages: [], config, modes: { restrictions: 'model' }, signal: stop.signal, createReply: async () => { calls++; stop.abort(new Error('stop')); throw stop.signal.reason; } });
+  assert.deepEqual([stopped.reason, calls], ['CANCELLED', 1]);
+});

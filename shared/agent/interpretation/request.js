@@ -83,6 +83,7 @@ export function interpretationInput({ text = '', messages = [], attachments = {}
     links: currentLinks,
     proof: { message: message.proof, previous: previous.map(row => row.proof) },
     // The reader saw less than the user wrote. A missing limit then proves nothing.
+    clipped: message.clipped,
     truncated: message.clipped || earlier.length > recent.length || previous.some(row => row.clipped),
   };
 }

@@ -24,8 +24,11 @@ import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
 // the closure it replaces.
 import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/capabilityScope.js';
 import { recordMemoryFeedback } from '../../../memory/store.js';
+import { confirmTurn } from '../../../tools/permissions.js';
 import { runAgentTeam } from '../../../agents/team.js';
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
+import { readingDecides } from '../../../../shared/agent/interpretation/reading.js';
 import { takeSupplements, supplementMessage, supplementPolicy } from '../supplements.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
 import { nowIso } from '../../../shared/helpers.js';
@@ -33,6 +36,7 @@ import { effectiveAgentProfile } from '../../../state/agentProfiles.js';
 import { filterMcpToolsForAgent } from '../../../domain/agent/agentTools.js';
 import { hydrateAttachments } from '../../../media/attachments.js';
 import { tryImageEditFastPath } from '../imageEditFastPath.js';
+import { planningMessages } from '../messageBuilder.js';
 import { formatModelMessageForVisionDebug } from '../visionDebug.js';
 import { createCoreTurn } from '../../../runtime/sharedAgentCore.js';
 import { buildMemberBackground } from '../../../agents/memberBackground.js';
@@ -42,7 +46,7 @@ import { toolsForAgent as mcpToolsForAgent, indexMcpTools } from '../../../tools
 import { executeToolCalls } from '../../../tools/executor.js';
 import { buildToolInvocationRecord, appendToolInvocationRecord, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
 import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
-import { visionConnection, imageSettings } from '../../../images/imageSettings.js';
+import { visionConnection, imageSettings, validateImageTask } from '../../../images/imageSettings.js';
 import { prepareVisionInputs } from '../../../media/visionInputs.js';
 import { collectVerificationEvidence } from '../../../retrieval/verificationEvidence.js';
 import { parseUncertaintyMarker } from '../../../retrieval/selfVerification.js';
@@ -76,7 +80,7 @@ export function createInvokeModelNode(turn) {
     const preparedPolicy = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
     const currentPolicy = (base = preparedPolicy) => supplementPolicy(chat.id, base, context);
     const teamPolicy = currentPolicy();
-    if ((teamTask || teamPlan) && !teamPolicy.toolsForbidden) {
+    if ((teamTask || teamPlan) && !teamPolicy.toolsForbidden && !teamPolicy[denialKey('delegate')]) {
       const teamContext = Object.freeze({...context,requestToolPolicy:teamPolicy});
       const extras = [...(graphState.skillTools || []), ...(graphState.mcpTools || [])];
       const team = await runWithRequestContext(teamContext, () => runAgentTeam({recoverPartials:true,
@@ -106,7 +110,16 @@ export function createInvokeModelNode(turn) {
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
     const imageAllowed = (remote = false) => requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
-    let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
+    let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask, context.interpretation) : null;
+    // The words forbid producing media; looking at the picture is still allowed.
+    if (task && ['generateMedia', 'generate_media'].some(name => currentPolicy()[denialKey(name)])) task = validateImageTask({ action: 'analyze' });
+    // Nobody knows whether these words forbid going online: ask before a picture is sent to a service.
+    // Choosing the picture action itself on screen already answers that.
+    const confirmImage = async () => {
+      if (!currentPolicy().networkUnconfirmed || imageSettings(config).engine === 'sdcpp' || (imageTask && imageTask.action !== 'auto')) return true;
+      try { await confirmTurn({ topics: ['network'], toolId: 'image', sseEmitter, signal, chatId: chat.id, context }); return true; }
+      catch { signal?.throwIfAborted(); return false; }
+    };
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
     // Image references are matched against model parts by URL, so the task
     // attachments use the same hydrated data URLs as the model window.
@@ -123,6 +136,8 @@ export function createInvokeModelNode(turn) {
       completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }),
     };
     if (task && task.action !== 'analyze') {
+      if (!(await confirmImage())) return { reply: runtimeMessage('networkUnconfirmed', config.replyLanguage), next: 'finalize',
+        completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }) };
       const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
       return { reply, completionForReply: () => completion, next: 'finalize' };
     }
@@ -139,8 +154,10 @@ export function createInvokeModelNode(turn) {
     const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
     const editedImages = [];
-    const fastPathReply = !imageAllowed() || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+    // This shortcut matches words. With an interpretation the task above is the only one that runs by itself.
+    const fastPathReply = !imageAllowed() || readingDecides(context.interpretation, 'authorization') || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
       imageAllowed,
+      confirm: confirmImage,
       onArtifact: id => editedImages.push(id),
       config: { ...config, model:selectedModel },
       messages: graphState.modelMessages,
@@ -193,7 +210,7 @@ export function createInvokeModelNode(turn) {
     // MCP tools resolve by id (`mcp:s:t`, XML prompt) or wire name (`mcp__s__t`).
     const mcpToolsByName = indexMcpTools(graphState.mcpTools || []);
     const coreTurn = createCoreTurn({ budget, workspacePath:workspace?.rootPath, runId: String(context.requestId), turnId: chat.id,
-      goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: graphState.modelMessages, tools: declaredTools,
+      goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: planningMessages(graphState.modelMessages), interpretation: context.interpretation, tools: declaredTools,
       allowedTools: turnTools.initialToolIds, requiredTools: graphState.searchPlan.sharedPlan?.requiredTools, toolDependencies: graphState.searchPlan.sharedPlan?.toolDependencies, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });

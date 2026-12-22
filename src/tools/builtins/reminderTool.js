@@ -15,6 +15,9 @@ export function parseDelay(input, now = Date.now()) {
       : /^(h|小时)/.test(unit) ? 3600_000 : /^(d|天)/.test(unit) ? 86400_000 : 604800_000;
     return Number(match[1]) * factor;
   }
+  // ISO 8601 duration.
+  const parts = /^p(?=[\dt])(?:(\d+)w)?(?:(\d+)d)?(?:t(?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?)?$/.exec(text);
+  if (parts) return parts.slice(1).reduce((sum, value, index) => sum + Number(value || 0) * [604800_000, 86400_000, 3600_000, 60_000, 1000][index], 0);
   const time = text.match(/^(\d{1,2}):(\d{2})$/);
   if (time) {
     if (Number(time[1]) > 23 || Number(time[2]) > 59) return null;
@@ -30,7 +33,7 @@ export function parseDelay(input, now = Date.now()) {
 export const reminderTool = {
   id: 'reminder',
   name: 'Reminder',
-  description: 'Set, list, or cancel reminders in the current chat. Supports relative times ("30 min", "3天") and absolute times ("14:30", ISO dates). Melo must be running to deliver. Temporary failures retry up to five times; failed, paused, or uncertain records remain visible in list. Inspect uncertain external delivery before cancelling or setting another reminder.',
+  description: 'Set, list, or cancel reminders in the current chat. Give a relative time as delaySeconds and a fixed one as an ISO 8601 date and time. Melo must be running to deliver. Temporary failures retry up to five times; failed, paused, or uncertain records remain visible in list. Inspect uncertain external delivery before cancelling or setting another reminder.',
   category: 'utility',
   isConcurrencySafe: true,
   requiresPermission: false,
@@ -38,7 +41,8 @@ export const reminderTool = {
     type: 'object',
     properties: {
       action: { type: 'string', enum: ['set', 'list', 'cancel'] },
-      time: { type: 'string', description: 'When to fire, e.g. "30 min", "3天", "14:30".' },
+      delaySeconds: { type: 'number', description: 'How long from now to fire, in seconds. Use it for every relative time, in whatever words the user gave it.' },
+      time: { type: 'string', description: 'When to fire if the user named a moment: an ISO 8601 date and time with offset, or HH:MM for the next time the clock shows it. An ISO 8601 duration is accepted as well.' },
       text: { type: 'string', description: 'Reminder message, at most 1800 characters.' },
       id: { type: 'string', description: 'Reminder ID to cancel in the current chat.' },
       chatId: { type: 'string', description: 'Legacy field; execution context determines the destination.' },
@@ -46,17 +50,17 @@ export const reminderTool = {
     },
     required: ['action'],
   },
-  examples: [{ action: 'list' }, { action: 'set', time: '30 min', text: 'Submit expense report' },
+  examples: [{ action: 'list' }, { action: 'set', delaySeconds: 1800, text: 'Submit expense report' },
     { action: 'cancel', id: 'rem-example' }],
 
-  async run({ action, time, text, id }, context = {}) {
+  async run({ action, delaySeconds, time, text, id }, context = {}) {
     const scheduler = getReminderScheduler(context.meloHome);
     const chatId = context.chatId;
     const timeFormat = new Intl.DateTimeFormat(context.config?.replyLanguage || 'en', {dateStyle:'medium', timeStyle:'long', timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone});
     if (!chatId) return { ok: false, output: 'A current chat is required for reminder delivery.', error: 'NO_CHAT' };
     context.signal?.throwIfAborted();
     if (action === 'set') {
-      const delayMs = parseDelay(time);
+      const delayMs = delaySeconds > 0 || !time ? Number(delaySeconds) * 1000 : parseDelay(time);
       const fireAt = Date.now() + delayMs;
       if (!Number.isFinite(delayMs) || delayMs < 5000 || !Number.isFinite(new Date(fireAt).getTime())) {
         return { ok: false, output: 'Invalid reminder time (minimum 5 seconds).', error: 'INVALID_TIME' };

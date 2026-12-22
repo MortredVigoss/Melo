@@ -153,7 +153,7 @@ for (const hasBody of [true, false]) test(hasBody
   } });
   t.after(() => { unregisterTool('web_search'); if (original) registerTool(original); });
   const searchCall = { ...fn('search', 'Surry Hills brunch', 'web_search'),
-    arguments: JSON.stringify({ query: 'Surry Hills brunch', weatherLocation: null, num_results: null, noCache: null, allowBlockedDomains: null }) };
+    arguments: JSON.stringify({ query: 'Surry Hills brunch', weatherLocation: null, num_results: null, freshness: null, noCache: null, allowBlockedDomains: null }) };
   const venue = [{ ...message, content: [{ type: 'output_text', text: '[Fixture venue](https://example.com/venue)', annotations: [] }] }];
   const lead = [], member = [];
   const h = await harness(t, (_, body) => {
@@ -371,7 +371,7 @@ for (const evidence of ['read', 'snippet', 'unrelated', 'empty']) test('completi
     return { ok: true, output: 'Query Research Sydney brunch; https://fixture.invalid/menu', completionSources: evidence === 'empty' ? [] : [{ url: 'https://fixture.invalid/menu', reading: evidence === 'snippet' ? 'snippet' : 'extracted', content: evidence === 'unrelated' ? 'Distant stars and galaxies have different spectra and their light is redshifted.' : 'Sydney brunch menu with breakfast dishes and observed opening hours for this fixture.' }] };
   } });
   t.after(() => { unregisterTool('web_search'); if (original) registerTool(original); });
-  const call = { ...fn('research-read', 'Sydney brunch', 'web_search'), arguments: JSON.stringify({ query: 'Sydney brunch', weatherLocation: null, num_results: null, noCache: null, allowBlockedDomains: null }) };
+  const call = { ...fn('research-read', 'Sydney brunch', 'web_search'), arguments: JSON.stringify({ query: 'Sydney brunch', weatherLocation: null, num_results: null, freshness: null, noCache: null, allowBlockedDomains: null }) };
   let modelTurns = 0, memberTurns = 0;
   const h = await harness(t, (_, body) => {
     if (JSON.stringify(body).includes("You are Melo's task completion checker")) {
@@ -446,7 +446,7 @@ test('calendar intermediate answer continues through venue and weather in one me
     if (!body.tools?.length) return textReply('factual');
     if (memberBody(body)) {
       memberTurns++;
-      if (memberTurns <= 2) { const first = memberTurns === 1; return done([{ ...fn(first ? 'venue' : 'weather', first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', 'web_search'), arguments: JSON.stringify({ query: first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', weatherLocation: null, num_results: null, noCache: null, allowBlockedDomains: null }) }]); }
+      if (memberTurns <= 2) { const first = memberTurns === 1; return done([{ ...fn(first ? 'venue' : 'weather', first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', 'web_search'), arguments: JSON.stringify({ query: first ? 'BigBang 31 October official venue' : 'Example Arena Sydney 31 October weather', weatherLocation: null, num_results: null, freshness: null, noCache: null, allowBlockedDomains: null }) }]); }
       return textReply('Example Arena, Sydney; 31 October 2026: 18 C, rain probability 20%.');
     }
     work++;

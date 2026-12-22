@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { journey, runJourney } from './journey.js';
+import { promisify } from 'node:util';
+import { journey, runJourney, timeLeft } from './journey.js';
 import { readModelRequest } from './modelFixture.js';
 
 const entry = 'src/server.js';
@@ -88,3 +90,54 @@ for (const [name, options, run, message, cause] of [
     } finally { await rm(evidence, { recursive: true, force: true }); }
   });
 }
+
+test('a journey stopped in the middle of a restart leaves no server behind', { timeout: 60_000 }, async () => {
+  const evidence = await mkdtemp(join(tmpdir(), 'melo-e2e-evidence-')), stopped = new AbortController();
+  let melo, restart;
+  try {
+    await assert.rejects(runJourney('restart', { entry, evidence, signal: stopped.signal }, async context => {
+      melo = context.melo;
+      restart = melo.restart();
+      stopped.abort(new Error('The test timed out'));
+      await restart;
+    }), /timed out/);
+    // Which one it is depends on whether the old server was already gone.
+    await assert.rejects(restart, /already disposed|exited during startup/);
+    assert.equal(melo.pid(), undefined);
+    await assert.rejects(access(melo.home), { code: 'ENOENT' });
+  } finally { await rm(evidence, { recursive: true, force: true }); }
+});
+
+test('a journey stops itself before the time limit of its file', { timeout: 60_000 }, async () => {
+  for (const none of [[], ['--test-timeout=0'], ['--test-timeout=Infinity']]) assert.equal(timeLeft(none, 5), null);
+  assert.equal(timeLeft(['--test-timeout', '120000'], 30_000), 70_000);
+  assert.equal(timeLeft(['--test-timeout=120000'], 30_000), 70_000);
+  assert.equal(timeLeft(['--test-timeout=120000'], 110_000), 0);
+  const evidence = await mkdtemp(join(tmpdir(), 'melo-e2e-evidence-'));
+  const script = `import { runJourney } from ${JSON.stringify(new URL('./journey.js', import.meta.url).href)};
+    let home;
+    await runJourney('hung', { entry: ${JSON.stringify(entry)}, evidence: ${JSON.stringify(evidence)} }, ({ melo }) => { home = melo.home; return new Promise(() => {}); })
+      .catch(error => console.log(JSON.stringify({ home, message: error.message })));`;
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, ['--test-timeout=10000', '--input-type=module', '--eval', script], { timeout: 40_000 });
+    const { home, message } = JSON.parse(stdout);
+    assert.match(message, /time limit of its test file/);
+    assert.match(await readFile(join(evidence, 'hung/error.txt'), 'utf8'), /time limit of its test file/);
+    await assert.rejects(access(home), { code: 'ENOENT' });
+  } finally { await rm(evidence, { recursive: true, force: true }); }
+});
+
+test('a server that hangs while it starts is stopped with the journey', { timeout: 60_000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'melo-e2e-hung-')), stopped = new AbortController();
+  const hung = join(directory, 'server.mjs'), started = join(directory, 'pid');
+  await writeFile(hung, `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(started)}, String(process.pid)); setInterval(() => {}, 1000);`);
+  try {
+    const running = assert.rejects(runJourney('hung start', { entry: hung, evidence: directory, signal: stopped.signal }, async () => {}), /timed out/);
+    let pid;
+    while (!pid) { await new Promise(done => setTimeout(done, 20)); pid = Number(await readFile(started, 'utf8').catch(() => 0)); }
+    stopped.abort(new Error('The test timed out'));
+    await running;
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.match(await readFile(join(directory, 'hung-start/error.txt'), 'utf8'), /timed out/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

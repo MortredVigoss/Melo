@@ -405,6 +405,8 @@ const NEGATED_SKILL = /(?:不要|不用|别|禁止|无需|不必)\s*(?:再)?(?:�
 
 export function selectTurnSkills(skills, instruction, history, options = {}) {
   const maxKeep = options.maxKeep ?? DEFAULT_MAX_KEEP;
+  // Related by meaning (skillRecall.js), in addition to what the words name.
+  const recalled = new Set(options.recalled || []);
   // Scope opt-outs to their direct object. "Use Publisher without logging
   // in" still asks for Publisher. This does not revoke callable tools.
   const lower = instruction.toLowerCase();
@@ -424,7 +426,7 @@ export function selectTurnSkills(skills, instruction, history, options = {}) {
     const tags = skill.tags || [];
     const signals = [...names(skill), ...triggers];
     const byDefault = tags.includes('always-on') || (!triggers.length && !tags.length);
-    if (!byDefault && !matches(signals, instruction)) continue;
+    if (!byDefault && !recalled.has(skill.id) && !matches(signals, instruction)) continue;
     if (optOuts.some(offset => signals.some(value =>
       lower.startsWith(value.toLowerCase(), offset) && hasWordMatch(lower.slice(offset, offset + value.length + 1), value)))) continue;
     prompts.push(skill);
@@ -437,7 +439,8 @@ export function selectTurnSkills(skills, instruction, history, options = {}) {
     const named = candidates.filter(skill => matches(names(skill), instruction));
     const triggered = candidates.filter(skill => matches(skill.triggers || [], instruction));
     const ranked = rankHistory ? matchSkillsForMessage(candidates, history, { ...options, minKeep: 0 }) : [];
-    return [...new Set([...named, ...triggered, ...ranked, ...candidates])].slice(0, maxKeep);
+    const related = candidates.filter(skill => recalled.has(skill.id));
+    return [...new Set([...named, ...triggered, ...related, ...ranked, ...candidates])].slice(0, maxKeep);
   }
   return [...prioritize(prompts, false), ...prioritize(executable, true)];
 }

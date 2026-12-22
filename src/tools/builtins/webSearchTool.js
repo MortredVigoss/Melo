@@ -168,7 +168,10 @@ const INTENT_PATTERNS = [
   { kind: 'docs',     re: /文档|\b(?:api|reference|docs?|manual|guide)\b/iu },
 ];
 
-function classifyQueryIntent(rawQuery) {
+const FRESHNESS = ['live', 'recent', 'any'];
+
+/** `freshness` is the statement of the caller. Without one the words of the query are read as before. */
+function classifyQueryIntent(rawQuery, freshness) {
   const query = String(rawQuery || '').trim();
   const lower = query.toLowerCase();
   const timeSensitive = TIME_SENSITIVE_RE.test(lower);
@@ -180,7 +183,7 @@ function classifyQueryIntent(rawQuery) {
   // an explicit keyword — override.
   const intrinsicallyFresh = new Set(['weather', 'price', 'news']);
   const effectiveTimeSensitive = timeSensitive || intrinsicallyFresh.has(kind);
-  return { kind, timeSensitive: effectiveTimeSensitive };
+  return { kind, timeSensitive: FRESHNESS.includes(freshness) ? freshness !== 'any' : effectiveTimeSensitive };
 }
 
 // ─── Debug log (P2-3) ────────────────────────────────────────────────────────
@@ -1835,6 +1838,11 @@ export const webSearchTool = {
         description: `Number of results to return (1–${searchLimits().maxResults}). Default: 5.`,
         default: 5,
       },
+      freshness: {
+        type: 'string',
+        enum: FRESHNESS,
+        description: 'How soon a correct answer goes out of date: live for values that change within hours, recent for events of the last weeks, any for facts that rarely change. Affects ranking and how long a cached result may be reused.',
+      },
       noCache: {
         type: 'boolean',
         description:
@@ -1858,7 +1866,7 @@ export const webSearchTool = {
   // G-2b Phase 2: same trail-log wrap as fetchUrlTool — see
   // docs/search-task-rfc.md §7 for the rationale.
   run: wrapWithTrailLog('web-search', async function run(
-    { query, weatherLocation, num_results = 5, noCache = false, allowBlockedDomains = false },
+    { query, weatherLocation, freshness, num_results = 5, noCache = false, allowBlockedDomains = false },
     { signal, config,
       // G-1c follow-up #4 (Codex C round-4 闭环 2026-05-10): test seams.
       // Production callers leave these empty; tests inject to construct
@@ -1898,7 +1906,7 @@ export const webSearchTool = {
     // P0-3 — classify once and thread everywhere.  Weather/price/news are
     // time-sensitive, which changes both TTL and ranking.
     const location = weatherPlace(weatherLocation);
-    const intent = location ? { kind: 'weather', timeSensitive: true } : classifyQueryIntent(q);
+    const intent = location ? { kind: 'weather', timeSensitive: true } : classifyQueryIntent(q, freshness);
 
     // Shared query-token list (CJK-aware) — used by selectContentUrls AND
     // the biased-snippet formatter, so compute once.

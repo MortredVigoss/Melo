@@ -1,5 +1,7 @@
 import { extractTextUrls } from '../media/textUrls.js';
+import { connectorTraits } from '../media/connectorTraits.js';
 import { AGENT_LOOP_CONTRACT, contractRegExp } from '../loopContract.js';
+import { deniedByLimits } from './toolNeeds.js';
 import { currentInstruction, instructionSteps, maskedInstruction, withUrlOperands } from './instructionText.js';
 
 export function maskQuotedText(value = '') { return maskedInstruction(value); }
@@ -169,13 +171,40 @@ export function selectToolContextPolicy({ text = '', policy } = {}) {
 const NETWORK=new Set(['web_search','fetch_url','web_screenshot','media_api','translate','browser_open','browser_snapshot','browser_click','browser_fill','browser_wait_for','browser_close']);
 export const networkToolId = id => NETWORK.has(id);
 
+/** Whether this tool, or this call of it, goes online. */
+export function usesNetwork(tool, args) {
+  const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  // The engine is chosen in the settings unless the call names the local one.
+  const generated = id === 'image' && args?.action === 'generate' && String(args.engine).toLowerCase() !== 'sdcpp';
+  if (networkToolId(id) || ['remote_media', 'native_web_search', 'image_generation'].includes(id) || generated || connectorTraits(id)?.network === true || /^(?:open_url|browser_.*)$/.test(id)) return true;
+  let needed = tool?.capability;
+  if (typeof needed === 'function') { if (args === undefined) return false; try { needed = needed(args); } catch { return true; } }
+  return [needed?.anyOf ?? needed].flat().includes('network');
+}
+
+/** Whether this call produces new media. Changing a file on this device does not. */
+export function producesMedia(tool, args) {
+  const id = String(tool?.id || '');
+  if (id === 'image') return args?.action === 'generate';
+  let needed = tool?.capability;
+  if (typeof needed === 'function') try { needed = needed(args); } catch { return true; }
+  return id === 'image_generation' || [needed?.anyOf ?? needed].flat().includes('generateMedia');
+}
+
+/** A feature the provider runs inside its own request goes online without a call the user could be asked about. */
+export const hostedToolAllowed = (id, policy = {}) => policy.networkUnconfirmed !== true && !(id === 'image_generation' && policy.mediaUnconfirmed === true) && requestAllowsTool(id, policy);
+
 /** Same user restrictions at catalog and execution boundaries, including members. */
 export function requestAllowsTool(tool, policy = {}, args) {
   if (policy.toolsForbidden) return false;
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  if (deniedByLimits(typeof tool === 'string' ? undefined : tool, id, policy, args)) return false;
+  // The same holds for these two wherever they are checked.
+  if (policy.networkUnconfirmed && ['native_web_search', 'remote_media'].includes(id)) return false;
   if (policy.imageAnalysisOnly && (id === 'image_generation' ||
       (id === 'image' && args !== undefined && !['ocr','info'].includes(args?.action)))) return false;
-  if (policy.publicSocialOnly && (id === 'remote_media' || /^mcp:melo-(?:douyin|xiaohongshu):/.test(id))) return false;
+  const connector = connectorTraits(id);
+  if (policy.publicSocialOnly && (id === 'remote_media' || connector?.account)) return false;
   if (policy.fetchForbidden && tool?.capability != null) {
     // Catalogs have no concrete action. At dispatch a dynamic declaration
     // must resolve successfully, including every required capability.
@@ -192,10 +221,10 @@ export function requestAllowsTool(tool, policy = {}, args) {
     }
   }
   const remoteImage = id === 'image' && args?.action === 'generate' && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
-  const network = networkToolId(id) || id === 'remote_media' || id === 'native_web_search' || id === 'image_generation' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
+  const network = networkToolId(id) || id === 'remote_media' || id === 'native_web_search' || id === 'image_generation' || remoteImage || connector?.network === true || /^(?:open_url|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
   if (policy.localToolsForbidden && !network) return false;
   const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');
-  if (policy.searchForbidden && (mediaDiscovery || id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || /^mcp:melo-(?:douyin|xiaohongshu|public-media):search_/.test(id))) return false;
+  if (policy.searchForbidden && (mediaDiscovery || id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || connector?.discovery)) return false;
   return true;
 }

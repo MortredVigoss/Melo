@@ -26,7 +26,7 @@ class PhoneWorkflowFlowTest {
     private var enabledBefore = ""
     private val serviceName = "com.melo.android/com.melo.android.device.MeloAccessibilityService"
     private fun shell(command: String) = automation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { r -> r.readText().trim() } }
-    private fun waitFor(check: () -> Boolean) { val end = SystemClock.elapsedRealtime() + 15_000; while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(80); assertTrue("Condition not reached", check()) }
+    private fun waitFor(check: () -> Boolean) = waitUntil(15_000, check = check)
     @Before fun setup() {
         Assume.assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         automation = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)

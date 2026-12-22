@@ -22,10 +22,41 @@ import { hydrateAttachments } from '../../media/attachments.js';
 import { detectImageEditIntent, IMAGE_FOLLOW_UP_PATTERN } from './messageBuilder.js';
 import { createOpenAICompatibleReply } from '../../openai.js';
 import { maskQuotedText } from '../../retrieval/requestPolicy.js';
+import { familyReading, readingDecides } from '../../../shared/agent/interpretation/reading.js';
+import { possibleEffects, requestsPicture } from '../../../shared/agent/interpretation/parse.js';
 
-export function inferImageTask(text, messages, explicit) {
+const hasPicture = message => message?.role === 'user' && Array.isArray(message.content) && message.content.some(part => part.type === 'image_url');
+
+/**
+ * The picture this turn produces without asking the model first. It needs a
+ * request the interpretation could prove in the current message, whose words
+ * become the prompt; a choice on screen is a request by itself. Work that has
+ * more parts goes through the loop, where the image tool is one step.
+ */
+function interpretedImageTask(text, instruction, messages, explicit, read) {
+  const taskFor = (action, options) => ({ ...validateImageTask({ ...explicit, action, count: explicit?.count ?? requestedImageCount(text), references: explicit?.references ?? [] }), ...options });
+  const declined = imageExecutionDeclined(instruction);
+  if (explicit && explicit.action !== 'auto') return taskFor(declined ? 'analyze' : explicit.action);
+  const effects = possibleEffects(read), pictures = effects.some(row => row.kind === 'generate_media');
+  // Options chosen on screen for looking at a picture still apply. Until a reading
+  // says that nothing is to be produced, the loop may ask to produce it.
+  const otherwise = explicit ? taskFor('analyze', !declined && (!read || pictures) ? { undecided: true } : {}) : null;
+  if (declined || effects.length !== 1 || !effects[0].current || !requestsPicture(read) || read.urlsToRead.length) return otherwise;
+  const [{ revises }] = effects;
+  const latest = messages.findLast(message => message.role === 'user');
+  const supplied = hasPicture(latest) ? latest.content.filter(part => part.type === 'image_url').length : 0;
+  // An earlier picture that is not at hand, or an unclear use of supplied ones, must not turn into a different paid request.
+  if (!supplied && (revises !== false || read.refersToPreviousAttachment !== false) || typeof revises !== 'boolean') return otherwise;
+  if (revises) return taskFor('edit', supplied > 1 ? { separately: true } : {});
+  // What a new picture shows may have to be looked up first.
+  return read.needsCurrentData === false ? taskFor('generate') : otherwise;
+}
+
+export function inferImageTask(text, messages, explicit, interpretation = null) {
   if (explicit?.action === 'analyze') return validateImageTask(explicit);
   const instruction = maskQuotedText(text);
+  if (readingDecides(interpretation, 'authorization')) return interpretedImageTask(text, instruction, messages, explicit,
+    interpretation.text === text ? familyReading(interpretation, 'authorization') : null);
   // Discussing a workflow or declining execution must not spend image quota.
   // An explicit analysis route also bypasses the legacy edit shortcut.
   if (
