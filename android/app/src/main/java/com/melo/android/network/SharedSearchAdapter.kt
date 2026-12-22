@@ -67,7 +67,9 @@ class SharedSearchAdapter(private val debug: Boolean, http: OkHttpClient) {
         // TimeoutCancellationException, which the loop reads as the run deadline: one slow search ended the
         // reply as "limit reached" (or cut a member off) with most of the budget unused.
         val limit = search["timeoutMs"]?.jsonPrimitive?.longOrNull ?: 20000
-        val result = withTimeoutOrNull(limit) { exchange(request, 262_144, timeoutMs = search["timeoutMs"]?.jsonPrimitive?.longOrNull) }
+        // Only this limit decides. The HTTP client had the same one, and when its timer won the race the
+        // lookup was reported as an interrupted request or an unreadable response, not as a timeout.
+        val result = withTimeoutOrNull(limit) { exchange(request, 262_144, timeoutMs = limit + 5_000) }
             ?: return DeviceToolResult.error("检索服务在 ${limit / 1000} 秒内没有返回，本次检索未完成。", "SEARCH_TIMEOUT")
         if (!result.ok) return result
         val raw = runCatching { MeloJson.parseToJsonElement(result.data.text("body")) }.getOrNull()
@@ -123,7 +125,7 @@ class SharedSearchAdapter(private val debug: Boolean, http: OkHttpClient) {
         }).jsonObject)
     }
     private suspend fun exchange(request: Request, limit: Int, publicPage: Boolean = false, timeoutMs: Long? = null): DeviceToolResult = suspendCancellableCoroutine { continuation ->
-        val scopedClient = if(timeoutMs == null) client else client.newBuilder().callTimeout(timeoutMs.coerceIn(3000,120000), TimeUnit.MILLISECONDS).build()
+        val scopedClient = if(timeoutMs == null) client else client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         val pageClient = if (!publicPage) scopedClient else scopedClient.newBuilder().dns { hostname ->
             val addresses = Dns.SYSTEM.lookup(hostname)
             if (!(debug && hostname in fixtureHosts) && addresses.any(::privateAddress)) throw java.net.UnknownHostException("网页来源不能读取本地或私有网络地址。")
