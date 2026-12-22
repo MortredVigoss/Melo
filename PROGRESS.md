@@ -1,10 +1,17 @@
-## 2026-12-22 — 退出时不再因本机推理中止进程 · #40 与 fix/emergency-exit-during-embedding
+## 2026-12-22 — 退出时不再因本机推理中止进程 · #40 与 #44
 
 内置记忆模型计算时调用 process.exit 或 worker.terminate，onnxruntime 会抛出 Napi::Error，进程以 SIGABRT 结束。#40 修了收到停止信号的退出，本批修 `server.js:_emergencyExit`（未捕获的异常或 Promise 拒绝）。
 链路：`_emergencyExit` 先写 stderr，再同步清理自有浏览器进程，然后由 `nativeInference.js:endNativeInference` 阻塞主线程，等 `builtinWorker.js` 里正在算的一条结束，以退出码 1 退出。等待期间主线程不处理请求、定时器或保存，沿用“异常后不再跑异步流程”的约定。超过 5 秒改用 SIGKILL，此时没有退出码 1。已在正常退出时沿用原期限，不重新计时。
 加载原生库、加载模型、推理和释放都计数，计数放在各线程共享的内存里，经 `setEnvironmentData` 传到派生索引线程及其嵌套的模型线程。
 修前稳定复现 SIGABRT。`src/runtime/exitDuringEmbedding.http.test.js` 覆盖停止信号与未捕获异常两种结束，各含知识索引、记忆修复、算不完三种情况，核对退出码、日志、数据库完整性和已保存内容。`mobile-sync/http.test.js` 恢复使用真实模型。
-边界：`src/index.js` 命令行的退出由另一 PR 处理。派生索引线程自身若有未捕获异常，Node 会直接终止其模型线程，仍可能中止进程，目前未找到会触发的代码路径，本批未改。macOS 未实际触发过，Windows 未验。异常发生时尚未落盘的内容仍会丢，与修前相同。
+边界：`src/index.js` 命令行的退出见下一条。派生索引线程自身若有未捕获异常，Node 会直接终止其模型线程，仍可能中止进程，目前未找到会触发的代码路径，本批未改。macOS 未实际触发过，Windows 未验。异常发生时尚未落盘的内容仍会丢，与修前相同。
+
+## 2026-12-22 — 命令行在计算向量时退出 · fix/cli-interrupt-during-embedding
+
+承接 #40 的服务端修复。`melo memory fill-embeddings` 计算时按 Ctrl-C，进程会等原生推理算完再崩溃（SIGABRT），未处理的异常同样如此。
+链路：`src/index.js` 的信号与异常处理 → `BuiltinEmbedProvider.js:closeBuiltinEmbeddings` → worker 算完当前一条，由 `memoryPromotion.js:scheduleEmbeddingFillIn` 写入后退出。排队的留给下次。最多等 5 秒，到点或再按一次 Ctrl-C 即按信号的默认动作结束。`melo search` 同时取消，避免缺向量的排序写进搜索缓存。
+`src/index.exitDuringEmbedding.test.js` 启动真实命令，5 条通过，其中 4 条修前失败，第 5 条（再按一次）修前也通过，用作保护。Linux 伪终端里实际按键核对过。复查为另一个 Claude Opus 5.6 会话。
+未覆盖：服务端紧急退出由另一 PR 处理，macOS 未实测，真实向量模型未测（测试用替身模型跑真实 ONNX 运行时）。
 
 ## 2026-12-22 — 端到端测试整理 · #34 至 #40
 

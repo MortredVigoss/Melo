@@ -231,7 +231,9 @@ and nothing ever used it.
 entries) so repeated `embed(text)` calls inside the same process are free.
 `embeddingProviderOrder()` is the one place that decides which provider is
 tried; `melo memory status` and `melo memory fill-embeddings` ask it too, so
-what they report is what the product uses.
+what they report is what the product uses. Ctrl-C during `fill-embeddings`
+saves the vector being computed, waits at most five seconds for it and leaves
+the remaining rows for the next run.
 
 ## 11 · Operational notes
 

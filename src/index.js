@@ -14,6 +14,7 @@ import { webSearchTool, getCacheStats, clearCache } from './tools/builtins/webSe
 import { searchHistoryTool } from './tools/builtins/searchHistoryTool.js';
 import { draftSkillFromConversation } from './agents/skillDrafting.js';
 import { createCustomSkill } from './desktopStore.js';
+import { closeBuiltinEmbeddings } from './memory/embedProviders/BuiltinEmbedProvider.js';
 import { cleanupStalePlaywrightDaemons } from './web/playwrightFetcher.js';
 
 // Codex C fix #11 (review #12, 2026-05-04): CLI mode cleanup. melo
@@ -29,24 +30,43 @@ import { cleanupStalePlaywrightDaemons } from './web/playwrightFetcher.js';
 //     (covers crashes / SIGKILL).
 //   - signal cleanup here reaps daemons from THIS run before the
 //     CLI exits (covers Ctrl-C / kill TERM during search).
-function _cliCleanup(exitCode) {
-  try { cleanupStalePlaywrightDaemons(); } catch {}
-  process.exit(exitCode);
+//
+// A worker may be computing an embedding. process.exit would wait for it
+// without a limit and then abort the process, so the exit comes after it:
+// that vector is still saved, queued texts are left for the next run.
+const EXIT_LIMIT_MS = 5000;
+const _leaving = new AbortController();
+function _afterRunningEmbedding(exit, lastResort) {
+  setTimeout(() => process.kill(process.pid, lastResort), EXIT_LIMIT_MS);
+  _leaving.abort();
+  closeBuiltinEmbeddings().catch(() => {}).then(exit);
 }
-process.once('SIGINT', () => _cliCleanup(130));
-process.once('SIGTERM', () => _cliCleanup(143));
+// `once` gives the signal its default action back, which ends the process on
+// the spot: when the exit is already under way, and as the last resort.
+function _cliCleanup(signal, exitCode) {
+  if (_leaving.signal.aborted) { process.kill(process.pid, signal); return; }
+  try { cleanupStalePlaywrightDaemons(); } catch {}
+  setTimeout(() => process.stderr.write(
+    `Finishing the current embedding, for ${EXIT_LIMIT_MS / 1000} seconds at most. Press Ctrl-C to stop now.\n`,
+  ), 300);
+  _afterRunningEmbedding(() => process.exit(exitCode), signal);
+}
+process.once('SIGINT', () => _cliCleanup('SIGINT', 130));
+process.once('SIGTERM', () => _cliCleanup('SIGTERM', 143));
 
 // Codex P2 (review #11/#12, 2026-05-04): uncaughtException /
 // unhandledRejection emergency-exit. Same rationale as server.js:
-// state is untrusted, do synchronous owned-process cleanup only + exit
-// immediately. Without this, Node 19+ default behavior is exit on
+// state is untrusted, do owned-process cleanup only + exit, waiting for
+// nothing but a running embedding (see above).
+// Without this, Node 19+ default behavior is exit on
 // unhandled rejection — and our cleanupStalePlaywrightDaemons
 // startup hook on the NEXT melo run reaps any leaked daemons.
 // Adding the hook here moves cleanup to THIS run, no waiting.
 function _cliEmergencyExit(label, errorObj) {
+  if (_leaving.signal.aborted) return; // Also when the report below fails, or it would repeat until the exit.
   try { process.stderr.write(`[melo-cli] ${label}: ${errorObj?.stack || errorObj}\n`); } catch {}
   try { cleanupStalePlaywrightDaemons(); } catch {}
-  process.exit(1);
+  _afterRunningEmbedding(() => process.exit(1), 'SIGKILL');
 }
 process.on('uncaughtException', err => _cliEmergencyExit('uncaughtException', err));
 process.on('unhandledRejection', reason => _cliEmergencyExit('unhandledRejection', reason));
@@ -165,11 +185,13 @@ async function runSearchCommand(args) {
     throw new Error('Usage: melo search "<query>" [--json] [--num N] [--no-cache]  |  melo search --cache stats|clear');
   }
 
-  const signal = AbortSignal.timeout(30_000);
+  // Leaving gives the re-rank no more vectors: that order must not be cached or shown.
+  const signal = AbortSignal.any([AbortSignal.timeout(30_000), _leaving.signal]);
   const result = await webSearchTool.run(
     { query, num_results: num ?? 5, noCache },
     { signal },
   );
+  if (_leaving.signal.aborted) return;
 
   if (json) {
     output.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -599,6 +621,7 @@ async function runMemoryFillEmbeddingsCommand({ json = false } = {}) {
   const pendingBefore = await uncappedNullCount();
   const start = Date.now();
   await scheduleEmbeddingFillIn(config);
+  if (_leaving.signal.aborted) return; // Interrupted: the process is about to exit, there is no result to report.
   const elapsedMs = Date.now() - start;
   const pendingAfter = await uncappedNullCount();
   const filled = pendingBefore != null && pendingAfter != null

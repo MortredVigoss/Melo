@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 736,
-      "edges": 2520,
+      "edges": 2521,
       "roots": [
         "src",
         "desktop-ui",
@@ -1630,6 +1630,7 @@
           "module": "src/memory/embedProviders/BuiltinEmbedProvider.js",
           "importedBy": [
             "agents",
+            "desktop-shell",
             "knowledge",
             "platform"
           ]
@@ -1778,7 +1779,7 @@
         "agents": 12,
         "channels": 4,
         "chat": 28,
-        "desktop-shell": 1,
+        "desktop-shell": 2,
         "knowledge": 2,
         "media": 1,
         "platform": 21,
@@ -4010,7 +4011,7 @@
         "development": 1,
         "knowledge": 1,
         "media": 5,
-        "memory": 1,
+        "memory": 2,
         "platform": 21,
         "projects": 5,
         "settings": 13,
@@ -4190,6 +4191,7 @@
           "desktop-ui/usageBudget.test.js",
           "desktop-ui/warRoomLayout.test.js",
           "src/index.cli.test.js",
+          "src/index.exitDuringEmbedding.test.js",
           "src/index.memoryCli.test.js"
         ],
         "swift": []
