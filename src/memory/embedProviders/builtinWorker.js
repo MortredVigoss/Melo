@@ -1,10 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import { pipeline, env } from '@huggingface/transformers';
 import { runNativeInference } from './nativeInference.js';
-env.allowRemoteModels=false;
 // Inference is local-only even if a dependency attempts an implicit fetch.
 globalThis.fetch=async()=>{throw new Error('Network is disabled in Melo local embeddings');};
-env.useBrowserCache=false;
 let extractor;
 let queue=Promise.resolve();
 let discarding=false;
@@ -20,6 +17,9 @@ parentPort.on('message',({id,text,shutdown,discard})=>{
     if(discarding){parentPort.postMessage({id,error:'Embedding worker is closing'});return;}
     try {
       const output=await runNativeInference(async()=>{
+        // Imported here: loading the native runtime must be counted as well.
+        const {pipeline,env}=await import('@huggingface/transformers');
+        env.allowRemoteModels=false;env.useBrowserCache=false;
         extractor ||= await pipeline('feature-extraction',workerData.modelDir,{
           local_files_only:true,dtype:'q8',device:'cpu',
           session_options:{intraOpNumThreads:2,interOpNumThreads:1},

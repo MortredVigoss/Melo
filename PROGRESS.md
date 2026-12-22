@@ -1,10 +1,10 @@
 ## 2026-12-22 — 退出时不再因本机推理中止进程 · #40 与 fix/emergency-exit-during-embedding
 
 内置记忆模型计算时调用 process.exit 或 worker.terminate，onnxruntime 会抛出 Napi::Error，进程以 SIGABRT 结束。#40 修了收到停止信号的退出，本批修 `server.js:_emergencyExit`（未捕获的异常或 Promise 拒绝）。
-链路：`_emergencyExit` 先写 stderr，再同步清理自有浏览器进程，然后由 `nativeInference.js:endNativeInference` 阻塞主线程，等 `builtinWorker.js` 里正在算的一条结束，以退出码 1 退出。等待期间主线程不处理请求、定时器或保存，沿用“异常后不再跑异步流程”的约定。超过 5 秒改用 SIGKILL，此时没有退出码 1。
-计数放在各线程共享的内存里，经 `setEnvironmentData` 传到派生索引线程及其嵌套的模型线程。
+链路：`_emergencyExit` 先写 stderr，再同步清理自有浏览器进程，然后由 `nativeInference.js:endNativeInference` 阻塞主线程，等 `builtinWorker.js` 里正在算的一条结束，以退出码 1 退出。等待期间主线程不处理请求、定时器或保存，沿用“异常后不再跑异步流程”的约定。超过 5 秒改用 SIGKILL，此时没有退出码 1。已在正常退出时沿用原期限，不重新计时。
+加载原生库、加载模型、推理和释放都计数，计数放在各线程共享的内存里，经 `setEnvironmentData` 传到派生索引线程及其嵌套的模型线程。
 修前稳定复现 SIGABRT。`src/runtime/exitDuringEmbedding.http.test.js` 覆盖停止信号与未捕获异常两种结束，各含知识索引、记忆修复、算不完三种情况，核对退出码、日志、数据库完整性和已保存内容。`mobile-sync/http.test.js` 恢复使用真实模型。
-边界：`src/index.js` 命令行的退出由另一 PR 处理。macOS 未实际触发过，Windows 未验。异常发生时尚未落盘的内容仍会丢，与修前相同。
+边界：`src/index.js` 命令行的退出由另一 PR 处理。派生索引线程自身若有未捕获异常，Node 会直接终止其模型线程，仍可能中止进程，目前未找到会触发的代码路径，本批未改。macOS 未实际触发过，Windows 未验。异常发生时尚未落盘的内容仍会丢，与修前相同。
 
 ## 2026-12-22 — 减少重复测试 · chore/narrow-agent-test-runs
 

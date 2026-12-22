@@ -112,11 +112,11 @@ const endings = [
 for (const { name, by, exitCode, reported } of endings) {
   test(`${name} during a knowledge embedding ends with code ${exitCode} and keeps what was saved`, { timeout: 60_000 }, async t => {
     // All long notes together take longer than the exit may: the waiting ones must be dropped.
-    const { home, start, server, notes } = await startWithNotes(t, { long: 10, length: 35 });
+    const { home, start, server, notes } = await startWithNotes(t, { long: 30, length: 25 });
     const { code, signal, log } = await server.end(by);
     assert.deepEqual({ code, signal }, { code: exitCode, signal: null }, log.slice(-1500));
     assert.match(log, reported);
-    assert.ok(vectors(home) < 26, 'the end came during the computation');
+    assert.ok(vectors(home) < 46, 'the end came during the computation');
     assertDatabasesIntact(home);
     const again = await start({ embeddings: false });
     assert.equal((await again.request('/api/bootstrap')).artifacts.length, notes);
@@ -125,10 +125,10 @@ for (const { name, by, exitCode, reported } of endings) {
 
   test(`${name} during a memory repair ends with code ${exitCode} and keeps the finished vectors`, { timeout: 60_000 }, async t => {
     const { home, start } = await setup(t, { chats: [{ id: 'chat', title: 'Chat', createdAt: at, updatedAt: at, messages: [],
-      sessionMemory: ['one', 'two', 'three', 'four'].map(name => ({ fact: `${name} ${words(34)}`, category: 'preference', extractedAt: at })) }] });
+      sessionMemory: ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'].map(name => ({ fact: `${name} ${words(24)}`, category: 'preference', extractedAt: at })) }] });
     const memories = () => rows(home, 'store.sqlite', 'SELECT id FROM memories').length;
     const first = await start({ embeddings: false });
-    await until(() => memories() >= 4, 'the memories in the index');
+    await until(() => memories() >= 8, 'the memories in the index');
     assert.equal((await first.end()).code, 0);
 
     const server = await start();
@@ -139,7 +139,7 @@ for (const { name, by, exitCode, reported } of endings) {
     assert.deepEqual({ code, signal }, { code: exitCode, signal: null }, log.slice(-1500));
     assert.match(log, reported);
     assertDatabasesIntact(home);
-    assert.ok(memories() >= 4);
+    assert.ok(memories() >= 8);
     assert.ok(staged() >= 1 && staged() < memories(), 'the end came during the repair, and its result so far is kept');
     assert.notEqual(JSON.parse(rows(home, 'memory-repair.sqlite', 'SELECT data FROM job')[0].data).status, 'failed');
   });

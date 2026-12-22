@@ -1121,10 +1121,12 @@ if (isAgentChannelAvailable('discord')) _acquireDiscordLock().then(acquired => {
   }
 });
 
-let shuttingDown = false;
+const EXIT_LIMIT_MS = 5000;
+let shuttingDown = false, exitBy = Infinity;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  exitBy = Date.now() + EXIT_LIMIT_MS;
   let nativeWorkMayRun = true;
   const serverClosed = new Promise(resolve => server.close(resolve));
   server.closeIdleConnections?.();
@@ -1135,7 +1137,7 @@ function shutdown() {
     // Everything saved so far is on disk.
     if (nativeWorkMayRun) process.kill(process.pid, 'SIGKILL');
     process.exit(0);
-  }, 5000);
+  }, EXIT_LIMIT_MS);
   deadline.unref?.();
   telegramPollingStopped = true;
   discordPollingStopped = true;
@@ -1213,11 +1215,12 @@ stopWhenDesktopOwnerExits({ onOwnerGone: shutdown });
 // reliably even from a corrupt event loop.
 // The same holds for native inference in a worker: process.exit would abort the
 // process, so this thread blocks until it ends. No request, timer or save runs
-// in the meantime, and after the limit SIGKILL replaces the exit code.
+// in the meantime, and after the limit SIGKILL replaces the exit code. A shutdown
+// that already waits keeps its limit.
 function _emergencyExit(label, errorObj) {
   try { process.stderr.write(`[melo-server] ${label}: ${errorObj?.stack || errorObj}\n`); } catch {}
   try { cleanupStalePlaywrightDaemons(); } catch {}
-  if (!endNativeInference(5000)) process.kill(process.pid, 'SIGKILL');
+  if (!endNativeInference(Math.min(EXIT_LIMIT_MS, exitBy - Date.now()))) process.kill(process.pid, 'SIGKILL');
   process.exit(1);
 }
 process.on('uncaughtException', err => _emergencyExit('uncaughtException', err));
