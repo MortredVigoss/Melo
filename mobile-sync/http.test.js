@@ -7,8 +7,11 @@ import { journey } from '../src/testSupport/e2e/journey.js';
 import { putWorkspace } from './workspaceProtocol.js';
 
 const TOKEN = 'fixture-sync-token-'.repeat(3);
-// Synced memories are tested with the memory runtime on, as in the product.
-const options = { entry: 'src/server.js', connected: false, env: { MELO_SYNC_TOKEN: TOKEN, MELO_LOCAL_API_AUTH: 'required', MELO_MEMORY_RUNTIME: '1' } };
+// The memory runtime is on, as in the product, but without its embedding model:
+// sync needs no vectors, and a server that stops while the model is computing
+// one aborts instead of exiting, which the journey reports.
+const env = { MELO_SYNC_TOKEN: TOKEN, MELO_LOCAL_API_AUTH: 'required', MELO_MEMORY_RUNTIME: '1', MELO_EMBED_MODEL_DIR: '/nonexistent/melo-model' };
+const options = { entry: 'src/server.js', connected: false, env };
 
 // A client of the desktop's sync endpoint: the desktop's own token, which the relay adds, and the sync password.
 const syncClient = melo => async (body, { path = '/api/mobile-sync', headers = {}, status = 200 } = {}) => {
