@@ -216,32 +216,58 @@ export async function requestPermission(toolId, args, sseEmitter, signal, chatId
   });
 }
 
-// The answer a turn gave to `confirmTurnNetwork`, keyed by the ledger its lead and members share.
-const networkAnswers = new WeakMap();
+// What the user answered in a turn, keyed by the ledger its lead and members share.
+const turnAnswers = new WeakMap();
+const UNCONFIRMED = {
+  network: { unknown: "It could not be determined whether the user's message forbids going online", denied: 'The user does not want to go online for this message. Continue without online tools.' },
+  media: { unknown: 'It could not be determined whether the user asked to produce media, which can cost them money', denied: 'The user does not want media to be produced for this message. Continue without it.' },
+};
 
 /**
- * The words of this turn could not be read, so nobody knows whether they forbid
- * going online. Ask once per turn, for every online tool of the lead and its
- * members. The answer is never stored: it says nothing about another message.
+ * The words of this turn leave something open that the user has to settle.
+ * Ask once per turn and topic, for the lead and its members. The answer is
+ * never stored: it says nothing about another message.
  */
-export async function confirmTurnNetwork({ toolId = '', sseEmitter, signal, chatId = undefined, context = null } = {}) {
+export async function confirmTurn({ topics = [], toolId = '', sseEmitter, signal, chatId = undefined, context = null } = {}) {
   context ||= currentRequestContext() || createRequestContext({ chatId, signal });
   const turn = context.turnEffects;
-  for (;;) {
-    signal?.throwIfAborted();
-    const asked = turn && networkAnswers.get(turn);
-    const answer = asked || requestTaskScopeApproval({ toolIds: [toolId], sseEmitter, signal, chatId, context, network: true });
-    if (turn && !asked) networkAnswers.set(turn, answer);
-    const { decision } = await answer;
-    if (decision === 'task') return;
+  const answers = turn && (turnAnswers.get(turn) || turnAnswers.set(turn, new Map()).get(turn)) || new Map();
+  const settle = async (topic, answer, own = false) => {
+    const { decision } = await untilAborted(answer, signal);
+    if (decision === 'task') return true;
     // Only an answer of the user stands for the rest of the turn.
-    if (decision !== 'denied' && turn && networkAnswers.get(turn) === answer) networkAnswers.delete(turn);
+    if (decision !== 'denied' && answers.get(topic) === answer) answers.delete(topic);
     signal?.throwIfAborted();
     // A member that was stopped took its question with it; this caller asks again.
-    if (decision === 'cancelled' && asked) continue;
-    if (decision === 'no-surface') throw Object.assign(new Error('It could not be determined whether the user\'s message forbids going online, and this channel cannot ask. Nothing was sent. Answer without online tools, and tell the user that sending the message again lets you try once more.'), { code: 'PERMISSION_NO_SURFACE' });
-    throw new Error(decision === 'denied' ? 'The user does not want to go online for this message. Continue without online tools.' : 'The question whether this message may go online was not answered. Continue without online tools.');
-  }
+    if (decision === 'cancelled' && !own) return false;
+    const { unknown, denied } = UNCONFIRMED[topic];
+    if (decision === 'no-surface') throw Object.assign(new Error(`${unknown}, and this channel cannot ask. Nothing was sent. Continue without this tool, and tell the user that they can send the message again and say plainly what they want.`), { code: 'PERMISSION_NO_SURFACE' });
+    throw new Error(decision === 'denied' ? denied : `${unknown}, and the question to the user was not answered. Continue without this tool.`);
+  };
+  signal?.throwIfAborted();
+  // An answer that is there, or on its way, comes first: it may make another question pointless.
+  const allowed = new Set();
+  const answered = () => topics.find(topic => !allowed.has(topic) && answers.has(topic));
+  for (let topic = answered(); topic; topic = answered()) if (await settle(topic, answers.get(topic))) allowed.add(topic);
+  const open = topics.filter(topic => !allowed.has(topic));
+  if (!open.length) return;
+  const answer = requestTaskScopeApproval({ toolIds: [toolId], sseEmitter, signal, chatId, context, confirm: open });
+  // One refusal of two questions does not tell which of them was meant, so only the last one, the larger step, stands.
+  const main = open.at(-1);
+  for (const topic of open) answers.set(topic, topic === main ? answer : answer.then(row => {
+    if (row.decision !== 'denied') return row;
+    answers.delete(topic);
+    return { decision: 'cancelled' };
+  }));
+  await settle(main, answer, true);
+}
+
+/** Someone else's question must not hold a caller that was stopped. */
+function untilAborted(work, signal) {
+  if (!signal) return work;
+  let stop;
+  const aborted = new Promise((_, reject) => { stop = () => reject(signal.reason); if (signal.aborted) stop(); else signal.addEventListener('abort', stop, { once: true }); });
+  return Promise.race([work, aborted]).finally(() => signal.removeEventListener('abort', stop));
 }
 
 /**
@@ -251,7 +277,7 @@ export async function confirmTurnNetwork({ toolId = '', sseEmitter, signal, chat
  * 'denied', 'timeout', 'cancelled', 'no-surface' or 'none' (nothing to ask).
  * Rules are written by resolvePermission when the user answers the card.
  */
-export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null, network = false } = {}) {
+export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null, confirm = null } = {}) {
   context ||= currentRequestContext() || createRequestContext({ chatId, signal });
   const ids = [...new Set((Array.isArray(toolIds) ? toolIds : []).filter(id => typeof id === 'string' && id.trim()))];
   if (!ids.length) return { decision: 'none', toolIds: [] };
@@ -272,7 +298,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
     const timer = setTimeout(() => finish('timeout'), PERMISSION_TIMEOUT_MS);
     const onAbort = () => finish('cancelled');
     signal?.addEventListener('abort', onAbort, { once: true });
-    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), network,
+    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), confirm,
       resolve: scope => finish(scope || 'task'), reject: () => finish('denied') });
     if (typeof sseEmitter === 'function') {
       sseEmitter('tool_permission', {
@@ -281,7 +307,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
         toolIds: ids,
         task: String(task || '').slice(0, 2000),
         label: String(label || ''),
-        ...(network ? { network } : {}),
+        ...(confirm ? { confirm } : {}),
         chatId,
         runId: context.runId,
         turnRequestId: context.requestId,
@@ -317,14 +343,14 @@ export async function resolvePermission(requestId, granted, scope = 'once', tool
   if (pending.context.signal?.aborted) return { ok: false, reason: 'Request was cancelled.' };
   if (pending.resolving) return { ok: false, reason: 'A decision is already being applied.' };
   if (taskScope) {
-    if (scope === 'once' || pending.network) scope = 'task';
+    if (scope === 'once' || pending.confirm) scope = 'task';
     if (!['task', 'session', 'always'].includes(scope)) return { ok: false, reason: 'Invalid permission scope.' };
     pending.resolving = true;
     try {
       const chatId = pending.chatId;
       if (granted) {
         for (const id of pending.toolIds) {
-          if (pending.network) { /* Covers this turn only and leaves no rule behind. */ }
+          if (pending.confirm) { /* Covers this turn only and leaves no rule behind. */ }
           else if (scope === 'task') { const key = taskKey(chatId, pending.context.requestId); if (!taskAllow.has(key)) taskAllow.set(key, new Set()); taskAllow.get(key).add(id); }
           else if (scope === 'session') ensureChatBucket(sessionAlwaysAllow, chatId).add(id);
           else await persistPermissionRule(id, 'allow');

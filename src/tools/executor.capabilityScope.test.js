@@ -199,3 +199,23 @@ test('the question about going online is asked once per turn, covers its members
  const silent=await call({...turn(),permissionSurface:'none'},'web_search',{surface:false});
  assert.equal(silent.error,'PERMISSION_NO_SURFACE');assert.doesNotMatch(silent.output,/desktop app/);assert.match(silent.output,/again/);
 });
+
+test('producing media that was not clearly asked for needs one answer per turn',async()=>{
+ const {initialTurnPolicy}=await import('../../shared/agent/turnAccess.js');
+ const {createTurnEffects}=await import('../runtime/turnEffects.js');
+ const reading=(effects,extra={})=>({modes:{authorization:'model',restrictions:'model'},ok:true,value:{restrictions:{sources:[]},effects},...extra});
+ const asked={kind:'generate_media',medium:'image',verified:true,denied:false,confidence:0.9};
+ const picture={id:'image',capability:args=>args.action==='info'?'readFiles':'generateMedia'};
+ const turn=interpretation=>({...context(scope(null,true)),turnEffects:createTurnEffects(),requestToolPolicy:initialTurnPolicy('x',[],interpretation)});
+ let cards=[];
+ const call=(ctx,args,tool=picture)=>runWithRequestContext(ctx,()=>executeTool({requiresPermission:false,run:async()=>({ok:true,output:'done'}),...tool},args,{chatId:'chat',workspacePath:'/tmp/melo-capability-scope-fixture',
+  sseEmitter:(type,payload)=>{if(type==='tool_permission'){cards.push(payload.confirm);resolvePermission(payload.requestId,true,'task');}}}));
+ await call(turn(reading([asked])),{action:'generate'});assert.deepEqual(cards,[]);
+ const unsure=turn(reading([{...asked,confidence:0.3}]));
+ await call(unsure,{action:'info'});assert.deepEqual(cards,[]);
+ await call(unsure,{action:'generate'});await call(unsure,{action:'generate',prompt:'b'});assert.deepEqual(cards,[['media']]);
+ cards=[];const missing=turn(reading([],{ok:false,value:undefined}));
+ await call(missing,{},{id:'fetch_url',capability:'network'});await call(missing,{action:'generate'});assert.deepEqual(cards,[['network'],['media']],'an answered topic is not asked again');
+ cards=[];await call(turn(reading([],{ok:false,value:undefined})),{action:'generate'});assert.deepEqual(cards,[['network','media']],'one card for both');
+ assert.equal((await call(turn(reading([{...asked,medium:'audio'}])),{action:'generate'})).ok,true);assert.equal(cards.length,2,'a request for sound does not cover a picture');
+});

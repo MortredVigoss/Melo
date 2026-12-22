@@ -3220,7 +3220,10 @@ async function handleComposerCommand(consumeCommand) {
   const lowerName = name.toLowerCase();
   const remainder = parts.join(' ').trim();
 
-  switch (lowerName) {
+  // `/<template id>` is short for `/run <template id>`.
+  const template = (uiState.bootstrap?.workspace?.commandTemplates || []).some(entry => entry.id === lowerName);
+  if (template) parts.unshift(lowerName);
+  switch (template ? 'run' : lowerName) {
     case 'new':
       await handleOpenNewChatHome();
       break;

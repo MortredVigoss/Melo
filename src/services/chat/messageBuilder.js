@@ -363,7 +363,9 @@ export function messageToModelContent(message, { includeSenderPrefix = false } =
  *   - historical rich-media stripping for older user turns.
  */
 // Weak metadata never enters provider payloads or JSON serialization.
-const sourceIds = new WeakMap();
+const sourceIds = new WeakMap(), resumed = new WeakSet();
+/** The messages for planning, where a confirmation that only resumed a task is marked as one. The mark never reaches a provider. */
+export const planningMessages = messages => messages.map(message => resumed.has(message) ? { ...message, metadata: { resumesTask: true } } : message);
 export function modelMessageSourceIds(messages) { return messages.map(message=>sourceIds.get(message)).filter(Boolean); }
 
 /**
@@ -388,7 +390,8 @@ function toolChainHistoryMessages(message, protocol, seenIds) {
   try { return toolChainToMessages(chain, protocol, { idPrefix, seenIds }); } catch { return []; }
 }
 
-export function buildModelMessagesFromChat(chat, { windowTokens, toolChainProtocol = null } = {}) {
+/** `refersToPrevious`: whether the interpretation found that the message is about an earlier attachment; null leaves it to the words. */
+export function buildModelMessagesFromChat(chat, { windowTokens, toolChainProtocol = null, refersToPrevious = null } = {}) {
   const isGroupChat = chat?.chatType === 'group' || chat?.chatType === 'supergroup';
   const allMessages = Array.isArray(chat?.messages) ? chat.messages : [];
 
@@ -420,7 +423,7 @@ export function buildModelMessagesFromChat(chat, { windowTokens, toolChainProtoc
       for (let index = latestIndex - 1; index >= 0; index -= 1) {
         if (messages[index]?.role !== 'user') continue;
         if (!modelRichMediaAttachments(messages[index]).length) continue;
-        carryForwardSourceIndex = shouldCarryForwardRecentMedia(messages, latestIndex, index)
+        carryForwardSourceIndex = (typeof refersToPrevious === 'boolean' ? refersToPrevious && latestIndex - index <= 4 : shouldCarryForwardRecentMedia(messages, latestIndex, index))
           ? index
           : -1;
         break;
@@ -441,6 +444,7 @@ export function buildModelMessagesFromChat(chat, { windowTokens, toolChainProtoc
       content: messageToModelContent(effectiveMessage, { includeSenderPrefix: isGroupChat }),
     };
     sourceIds.set(modelMessage,message.id);
+    if (message.metadata?.resumesTask === true) resumed.add(modelMessage);
     // Chain messages carry no source id of their own: the prose message that
     // follows them already stands for the persisted assistant message.
     return [...toolChainHistoryMessages(message, toolChainProtocol, replayedCallIds), modelMessage];

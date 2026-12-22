@@ -38,7 +38,7 @@ test('only an opening message that asks for nothing takes the short path', () =>
 });
 
 test('a fixed reply language outranks the interpretation, which outranks the word lists', () => {
-  const locale = (chat, fields, replyLanguage = 'ja') => evaluate({ version: 1, op: 'locale', chat, text: 'please explain this', interpretation: read({ replyLanguage }), ...fields }).value;
+  const locale = (chat, fields, replyLanguage = 'ja') => evaluate({ version: 1, op: 'locale', chat, text: 'please explain this', interpretation: { ...read({ replyLanguage }), text: 'please explain this' }, ...fields }).value;
   assert.deepEqual([locale({}), locale({}, { agentLanguage: 'ko' }), locale({ replyLanguage: 'es' }), locale({}, {}, null)], ['ja', 'ko', 'es', 'en']);
 });
 
