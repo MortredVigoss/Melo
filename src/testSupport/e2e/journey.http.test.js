@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { journey, runJourney } from './journey.js';
+import { promisify } from 'node:util';
+import { journey, runJourney, timeLeft } from './journey.js';
 import { readModelRequest } from './modelFixture.js';
 
 const entry = 'src/server.js';
@@ -88,3 +90,37 @@ for (const [name, options, run, message, cause] of [
     } finally { await rm(evidence, { recursive: true, force: true }); }
   });
 }
+
+test('a journey stopped in the middle of a restart leaves no server behind', { timeout: 60_000 }, async () => {
+  const evidence = await mkdtemp(join(tmpdir(), 'melo-e2e-evidence-')), stopped = new AbortController();
+  let melo, restart;
+  try {
+    await assert.rejects(runJourney('restart', { entry, evidence, signal: stopped.signal }, async context => {
+      melo = context.melo;
+      restart = melo.restart();
+      stopped.abort(new Error('The test timed out'));
+      await restart;
+    }), /timed out/);
+    await assert.rejects(restart, /already disposed/);
+    assert.equal(melo.pid(), undefined);
+    await assert.rejects(access(melo.home), { code: 'ENOENT' });
+  } finally { await rm(evidence, { recursive: true, force: true }); }
+});
+
+test('a journey stops itself before the time limit of its file', { timeout: 60_000 }, async () => {
+  assert.equal(timeLeft([], 5), null);
+  assert.equal(timeLeft(['--test-timeout=120000'], 30_000), 70_000);
+  assert.equal(timeLeft(['--test-timeout=120000'], 110_000), 0);
+  const evidence = await mkdtemp(join(tmpdir(), 'melo-e2e-evidence-'));
+  const script = `import { runJourney } from ${JSON.stringify(new URL('./journey.js', import.meta.url).href)};
+    let home;
+    await runJourney('hung', { entry: ${JSON.stringify(entry)}, evidence: ${JSON.stringify(evidence)} }, ({ melo }) => { home = melo.home; return new Promise(() => {}); })
+      .catch(error => console.log(JSON.stringify({ home, message: error.message })));`;
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, ['--test-timeout=10000', '--input-type=module', '--eval', script]);
+    const { home, message } = JSON.parse(stdout);
+    assert.match(message, /time limit of its test file/);
+    assert.match(await readFile(join(evidence, 'hung/error.txt'), 'utf8'), /time limit of its test file/);
+    await assert.rejects(access(home), { code: 'ENOENT' });
+  } finally { await rm(evidence, { recursive: true, force: true }); }
+});

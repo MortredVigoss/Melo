@@ -23,9 +23,11 @@ export async function startMelo({ entry, config, state, env = {} }) {
   if (state) { await mkdir(join(home, 'desktop')); await writeFile(join(home, 'desktop/state.json'), JSON.stringify(state)); }
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !PRODUCT_ENV.test(name)));
   const problems = [];
-  let child = null, closed = null, log = '';
+  let child = null, closed = null, log = '', disposed = false;
 
   async function start() {
+    // A journey can be stopped while it restarts the server.
+    if (disposed) throw new Error('Melo was already disposed');
     const running = spawn(process.execPath, [entry, '--host', '127.0.0.1', '--port', '0'], {
       cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...inherited, MELO_MEMORY_RUNTIME: '0', MELO_DREAMING_ENABLED: '0', ...env, CODEX_HOME: join(home, 'codex'), MELO_HOME: home, MELO_TEST_MODE: '1' },
@@ -52,9 +54,10 @@ export async function startMelo({ entry, config, state, env = {} }) {
     finally { clearTimeout(timer); }
   }
   async function stop() {
-    if (!child) return;
     const running = child, done = closed;
     child = null;
+    // Another caller is stopping it; the data directory is free only after that.
+    if (!running) return done;
     const timer = setTimeout(() => running.kill('SIGKILL'), STOP_TIMEOUT);
     running.kill('SIGTERM');
     await done;
@@ -84,7 +87,7 @@ export async function startMelo({ entry, config, state, env = {} }) {
       await melo.post('/api/settings', { activeMode: 'chat', activeView: 'chat', selectedChatId: id });
       return id;
     },
-    async dispose() { try { await stop(); } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }); } },
+    async dispose() { disposed = true; try { await stop(); } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }); } },
   };
   try { await start(); } catch (error) { await rm(home, { recursive: true, force: true, maxRetries: 5 }); throw error; }
   return melo;

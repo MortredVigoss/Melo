@@ -19,6 +19,15 @@ import { startMelo } from './startMelo.js';
 const EVIDENCE = fileURLToPath(new URL('../../../.tmp/e2e/', import.meta.url));
 const slug = name => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 100) || 'journey';
 
+// The gate runs each file with `--test-timeout`, and that limit also kills the
+// whole file: no cleanup, no evidence, no server log. A journey stops itself
+// before that, counted from the start of the process. Null means no limit.
+const CLEANUP_TIME = 20_000;
+export function timeLeft(execArgv = process.execArgv, elapsed = performance.now()) {
+  const limit = Number(execArgv.find(option => option.startsWith('--test-timeout='))?.split('=')[1]);
+  return limit > 0 ? Math.max(0, limit - Math.min(CLEANUP_TIME, limit / 2) - elapsed) : null;
+}
+
 async function saveEvidence(directory, { error, causes, melo, model, pages }) {
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'error.txt'), `${[error?.stack || error, ...causes].join('\n\n')}\n`);
@@ -43,7 +52,7 @@ export async function runJourney(name, { entry, model: answers, connected = true
   const directory = join(evidence, slug(name));
   await rm(directory, { recursive: true, force: true });
   const pages = [], pageErrors = [];
-  let model, melo, browser;
+  let model, melo, browser, deadline;
   try {
     model = await startModelFixture(answers);
     melo = await startMelo({ entry, state, env, config: connected ? model.config(protocol) : undefined });
@@ -62,6 +71,8 @@ export async function runJourney(name, { entry, model: answers, connected = true
     const stopped = new Promise((_, reject) => {
       const stop = () => reject(signal.reason ?? new Error('The journey was stopped'));
       if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
+      const left = timeLeft();
+      if (left !== null) deadline = setTimeout(() => reject(new Error('The journey used up the time limit of its test file')), left);
     });
     await Promise.race([run({ melo, model, openPage }), stopped]);
     assert.deepEqual(pageErrors, [], 'the page threw no uncaught error');
@@ -80,6 +91,7 @@ export async function runJourney(name, { entry, model: answers, connected = true
     await saveEvidence(directory, { error, causes, melo, model, pages }).catch(() => {});
     throw error;
   } finally {
+    clearTimeout(deadline);
     // Every step runs even when an earlier one fails, so no server or browser is left behind.
     await browser?.close().catch(() => {});
     await model?.close();
