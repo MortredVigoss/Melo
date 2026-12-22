@@ -18,6 +18,7 @@ import { requireOpenTurn } from './turnState.js';
 import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js';
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
+import { runShadowInterpretation } from './interpretation/shadowRun.js';
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
@@ -631,6 +632,11 @@ async function executeChatTurn({
   // once pending history passes 70% of the window, so the next turn does not
   // stall on a synchronous summarising request.
   schedulePostTurnTask(home, () => precompactIfNeeded(latestChat, { config, home, historyWindowTokens: normalizedReply.promptDiagnostics?.historyWindowTokens || 0 }), { label: 'precompact' });
+
+  // Compare the structured reading of this message with the rules that decided
+  // it (config.interpretation). Does nothing while every family uses its rules.
+  schedulePostTurnTask(home, () => runShadowInterpretation({ chat: latestChat, message: userMessage, text: trimmed, config, env: context.env,
+    agentModel: activeAgentProfile.model, home, identity: requestIdentity(context), otherConnection: visualConnection !== config && visualConnection.activeLlmProfileId !== config.activeLlmProfileId }), { label: 'interpretation-shadow' });
 
   // Session memory extraction (async, non-blocking — fire and forget).
   // Runs after saveState so it doesn't slow down the response. Previously

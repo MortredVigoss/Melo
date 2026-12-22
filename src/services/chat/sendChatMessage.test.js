@@ -28,7 +28,7 @@
 import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -216,5 +216,34 @@ test('a reply that fails after the user moved on saves the failure and keeps the
     assert.deepEqual([state.settings.activeView, state.settings.selectedChatId, state.settings.activeMode], ['settings', 'tg-chat-1', 'code'], 'view, chat and mode stay where the user put them');
   } finally {
     if (previous === undefined) delete process.env.MELO_MOCK_RESPONSE; else process.env.MELO_MOCK_RESPONSE = previous;
+  }
+});
+
+test('comparing the rules with an interpretation changes nothing about the turn', async () => {
+  const { updateStateAtomically, loadState } = await import('../../state/stateStore.js');
+  const { drainPostTurnTasks } = await import('../../runtime/postTurnTasks.js');
+  const { flushPerformanceLogs } = await import('../../runtime/performanceTrace.js');
+  const log = join(TEST_HOME, 'desktop/logs/interpretation.jsonl');
+  const saved = { mock: process.env.MELO_MOCK_RESPONSE, modes: process.env.MELO_INTERPRETATION };
+  process.env.MELO_MOCK_RESPONSE = 'fixture response';
+  const turn = async (id, modes) => {
+    await updateStateAtomically(state => { state.chats.push({ id, title: id, mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
+    if (modes) process.env.MELO_INTERPRETATION = modes; else delete process.env.MELO_INTERPRETATION;
+    const events = [];
+    const result = await sendChatMessage({ chatId: id, content: 'explain how tides work', mode: 'chat', skipBootstrap: true, onDelta: async delta => { events.push(delta); } });
+    await drainPostTurnTasks(TEST_HOME); await flushPerformanceLogs();
+    const { content, metadata } = result.assistantMessage;
+    const stored = (await loadState()).chats.find(chat => chat.id === id).messages.map(row => [row.role, row.content]);
+    return { content, events, stored, keys: Object.keys(metadata || {}).sort(), usage: metadata?.usage, calls: metadata?.modelResponses?.length };
+  };
+  try {
+    const off = await turn('desk-interpret-off');
+    assert.equal(existsSync(log), false, 'nothing is read while every family uses its rules');
+    assert.deepEqual(await turn('desk-interpret-shadow', 'shadow'), off);
+    const rows = readFileSync(log, 'utf8').trim().split('\n').map(row => JSON.parse(row));
+    assert.equal(rows.length, 1); assert.equal(rows[0].ok, false, 'the fixture is not a reading, and the turn did not notice');
+    assert.doesNotMatch(JSON.stringify(rows), /tides/);
+  } finally {
+    for (const [name, value] of [['MELO_MOCK_RESPONSE', saved.mock], ['MELO_INTERPRETATION', saved.modes]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   }
 });
