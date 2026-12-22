@@ -343,7 +343,9 @@
         "src/services/activity/**",
         "src/domain/activity/**",
         "desktop-ui/fileSafetyResponse.js",
-        "desktop-ui/features/approvals/**"
+        "desktop-ui/features/approvals/**",
+        "desktop-ui/{taskPermissions,capabilityElevation}.browser.test.js",
+        "desktop-ui/e2e/approval.browser.test.js"
       ],
       "routes": [
         "/api/approvals",

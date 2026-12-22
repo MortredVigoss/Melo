@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 54,
+      "detected": 53,
       "unannotated": []
     }
   },
@@ -3552,7 +3552,9 @@
         "src/services/activity/**",
         "src/domain/activity/**",
         "desktop-ui/fileSafetyResponse.js",
-        "desktop-ui/features/approvals/**"
+        "desktop-ui/features/approvals/**",
+        "desktop-ui/{taskPermissions,capabilityElevation}.browser.test.js",
+        "desktop-ui/e2e/approval.browser.test.js"
       ],
       "modules": {
         "desktop-ui": 7,
@@ -3816,9 +3818,12 @@
           "npm run test:audit-fixes"
         ],
         "js": [
+          "desktop-ui/capabilityElevation.browser.test.js",
+          "desktop-ui/e2e/approval.browser.test.js",
           "desktop-ui/features/approvals/controller.test.js",
           "desktop-ui/features/approvals/taskScope.test.js",
           "desktop-ui/fileSafetyResponse.test.js",
+          "desktop-ui/taskPermissions.browser.test.js",
           "src/domain/task/taskOwners.test.js",
           "src/reminders/delivery.test.js",
           "src/reminders/scheduler.test.js",
@@ -4146,7 +4151,6 @@
           "desktop-ui/behaviorSettings.test.js",
           "desktop-ui/bootstrapPatch.test.js",
           "desktop-ui/buttonStyles.test.js",
-          "desktop-ui/capabilityElevation.browser.test.js",
           "desktop-ui/committedSave.browser.test.js",
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
@@ -4171,7 +4175,6 @@
           "desktop-ui/servedModules.test.js",
           "desktop-ui/sharedUi.test.js",
           "desktop-ui/taskMap.test.js",
-          "desktop-ui/taskPermissions.browser.test.js",
           "desktop-ui/taskSpaceBoard.browser.test.js",
           "desktop-ui/undoToast.test.js",
           "desktop-ui/usageBudget.browser.test.js",
