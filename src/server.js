@@ -1173,9 +1173,9 @@ function shutdown() {
   const voiceShutdown = import('./services/remote/discordVoiceRuntime.js')
     .then(m => m.getDiscordVoiceRuntime().shutdown())
     .catch(() => {});
-  const indexingStopped = drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop());
+  const indexingStopped = drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop()).catch(() => {});
   // The home stays locked while the index thread may still write to it.
-  const homeReleased = Promise.allSettled([embeddingsClosed, indexingStopped]).then(() => { nativeWorkMayRun = false; return _releaseServerLock(); });
+  const homeReleased = Promise.all([embeddingsClosed, indexingStopped]).then(() => { nativeWorkMayRun = false; return _releaseServerLock(); });
   Promise.allSettled([
     stopDevelopmentJobs(),
     isAgentChannelAvailable('telegram') ? _releaseTelegramLock() : Promise.resolve(),
