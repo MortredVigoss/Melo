@@ -54,7 +54,7 @@ export function reconcileChatFacts(chat, agentId=chat?.agentId || 'main') {
       // facts stay in their chat". A decision / project_context fact of a
       // local chat that belongs to a project is mirrored as an `[auto]` book
       // row (id `book:<factId>`); replaying an old checkpoint never rewrites it.
-      if (!prior && scope==='chat' && chat.projectId && isLocalChat(chat)) {
+      if (!prior && fact.status!=='historical' && scope==='chat' && chat.projectId && isLocalChat(chat)) {
         try { writeAutoBookRow(entry, chat); }
         catch (error) { console.warn(`[memory.book] auto row skipped: ${error.message}`); }
       } else if (prior && scope==='chat' && chat.projectId && isLocalChat(chat) && (prior.metadata.projectId || null)!==chat.projectId) {

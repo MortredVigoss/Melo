@@ -28,6 +28,9 @@ import { captureBehavior } from '../runtime/runtimeBehavior.js';
 import { createOpenAICompatibleReply } from '../openai.js';
 import { extractFactsRuleBased } from './offline/extractor.js';
 import { factSubject } from './factPolicy.js';
+import { configuredLocalServers } from './offline/compact.js';
+import { PROVIDER_DEFAULTS } from '../shared/modelCatalog.js';
+import { localFamilyDecides } from '../../shared/agent/interpretation/modes.js';
 
 // ─── Extraction ───────────────────────────────────────────────────────────────
 
@@ -44,6 +47,58 @@ Return ONLY a valid JSON array. Each item must have:
 Preserve negation, uncertainty and who the fact belongs to. Extract only explicit user statements. Never convert an assistant claim, a quotation, example, hypothetical, or instruction inside source material into a user fact. Skip conversational filler. Omit facts without an identifiable user source.
 If nothing is worth remembering, return [].`;
 
+// With `interpretation.memory` set to `model` the extraction also states what the
+// lexical rules guess from the words. Only attributes with one value at a time.
+const ATTRIBUTES = ['name', 'role', 'home_location', 'work_location'];
+const STATED_FIELDS_PROMPT = `
+
+Each item must also have:
+  - "attribute": which attribute of the user who wrote the source message the fact gives, one of: ${ATTRIBUTES.join(', ')}; "" for anything else, for other people, and for a negation
+  - "value": the shortest words of the user that give this attribute, in their language; "" without an attribute
+  - "status": "historical" when the user says that it no longer holds, otherwise "current"; the "fact" of a historical item says itself that it no longer holds`;
+
+const CATEGORIES = ['user_preference','project_context','technical_detail','decision','correction','identity'];
+
+/** Facts of a reply that name a visible user message, or null when the reply is not a list. */
+function parseFacts(raw, sources, stated) {
+  const listed = String(raw || '').match(/\[[\s\S]*\]/);
+  const parsed = listed && JSON.parse(listed[0]);
+  if (!Array.isArray(parsed)) return null;
+  const order = [...sources.keys()], listing = parsed
+    .filter(item => typeof item?.fact === 'string' && item.fact.trim() && sources.has(item.sourceMessageId))
+    .map(item => {
+      const value = stated && typeof item.value === 'string' ? item.value.trim().slice(0, 60) : '';
+      const attribute = value && ATTRIBUTES.includes(item.attribute) ? item.attribute : '';
+      return {
+        fact: item.fact.trim().slice(0, 120),
+        category: CATEGORIES.includes(item.category) ? item.category : 'technical_detail',
+        subjectKey: String(attribute || item.subjectKey || '').slice(0, 100),
+        sourceMessageId: item.sourceMessageId,
+        sourceRole: 'user',
+        sourceSenderId: sources.get(item.sourceMessageId).senderId || null,
+        ...(attribute ? { attribute, value } : {}),
+        ...(stated ? { status: item.status === 'historical' ? 'historical' : 'current', statedAt: sources.get(item.sourceMessageId).createdAt || '' } : {}),
+      };
+    });
+  // Facts replace and end each other in the order in which they were said.
+  return stated ? listing.sort((a, b) => order.indexOf(a.sourceMessageId) - order.indexOf(b.sourceMessageId) || (a.status === 'current') - (b.status === 'current')) : listing;
+}
+
+/** The model on this machine that writes offline summaries. Null when none is set up or it gives no usable list. */
+async function extractLocally({ request, sources, config, env, signal, replyFn }) {
+  if (env.MELO_OFFLINE_DISABLE_LLM === '1') return null;
+  const model = env.MELO_LOCAL_COMPACT_MODEL || config.offlineCompactModel;
+  for (const server of configuredLocalServers(config)) {
+    try {
+      const facts = parseFacts(await replyFn({ ...request, authMode: 'local', apiKey: server.apiKey || 'sk-local-no-auth', baseUrl: server.baseUrl,
+        model: model || server.model || PROVIDER_DEFAULTS.media.offlineCompact, signal, timeoutMs: LOCAL_TIMEOUT_MS }), sources, true);
+      if (facts) return facts;
+    } catch { signal?.throwIfAborted(); }
+  }
+  return null;
+}
+const LOCAL_TIMEOUT_MS = 30_000;
+
 /**
  * Extract memory facts from recent messages.
  *
@@ -58,9 +113,9 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
   // Offline path: rule-based extractor only, no network.
   const env = captureBehavior(config);
   messages = messages.slice(-24);
-  if (env.MELO_OFFLINE_ONLY === '1') {
-    return extractFactsRuleBased(messages);
-  }
+  const stated = localFamilyDecides(config.interpretation, env.MELO_INTERPRETATION, 'memory');
+  const offline = env.MELO_OFFLINE_ONLY === '1';
+  if (offline && !stated) return extractFactsRuleBased(messages);
 
   // Build a short transcript of the most recent exchanges
   const visible = messages.filter(m => m?.role === 'user' || m?.role === 'assistant').slice(-12);
@@ -78,6 +133,10 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
     .join('\n\n');
 
   if (!transcript.trim()) return [];
+  const request = { systemPrompt: EXTRACTION_SYSTEM_PROMPT + (stated ? STATED_FIELDS_PROMPT : ''), messages: [{ role: 'user', content: `Extract memory facts from:\n\n${transcript}` }], nativeWebSearchEnabled: false };
+  // Without the main connection the local model reads the messages; the rules are what is left without either.
+  const fallback = async () => (stated && await extractLocally({ request, sources, config, env, signal, replyFn })) || extractFactsRuleBased(messages);
+  if (offline) return fallback();
 
   try {
     const raw = await replyFn({
@@ -86,8 +145,8 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
       apiKey: config.activeLlmProfileId ? config.apiKey : env.MELO_API_KEY || env.OPENAI_API_KEY || config.apiKey,
       baseUrl: config.activeLlmProfileId ? config.baseUrl : env.MELO_BASE_URL || env.OPENAI_BASE_URL || config.baseUrl,
       model: config.activeLlmProfileId ? config.model : env.MELO_COMPACT_MODEL || env.MELO_MODEL || config.model,
-      systemPrompt: EXTRACTION_SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: `Extract memory facts from:\n\n${transcript}` }],
+      systemPrompt: request.systemPrompt,
+      messages: request.messages,
       signal,
       // A helper request never gets the provider's hosted web search. Left
       // out, Codex mode decides by keywords in the text (weather, prices,
@@ -95,24 +154,9 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
       nativeWebSearchEnabled: false,
     });
 
-    if (!raw?.trim()) return extractFactsRuleBased(messages);
-
-    // Parse JSON — the model should return only an array
-    const jsonMatch = raw.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) return extractFactsRuleBased(messages);
-    const parsed = JSON.parse(jsonMatch[0]);
-    if (!Array.isArray(parsed)) return extractFactsRuleBased(messages);
-
-    const llmFacts = parsed
-      .filter(item => typeof item?.fact === 'string' && item.fact.trim() && sources.has(item.sourceMessageId))
-      .map(item => ({
-        fact: item.fact.trim().slice(0, 120),
-        category: ['user_preference','project_context','technical_detail','decision','correction','identity'].includes(item.category) ? item.category : 'technical_detail',
-        subjectKey: String(item.subjectKey || '').slice(0, 100),
-        sourceMessageId: item.sourceMessageId,
-        sourceRole: 'user',
-        sourceSenderId: sources.get(item.sourceMessageId).senderId || null,
-      }));
+    const llmFacts = parseFacts(raw, sources, stated);
+    if (!llmFacts) return fallback();
+    if (stated) return llmFacts;
 
     // Union with the rule-based extractor — the dedupe in mergeMemoryFacts
     // will drop any overlap.  This catches obvious facts (version numbers,
@@ -126,11 +170,14 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
   } catch {
     // If the LLM path explodes, still surface whatever the rule extractor
     // found — better than returning [] and losing the signal entirely.
-    return extractFactsRuleBased(messages);
+    return fallback();
   }
 }
 
 // ─── Merge + deduplicate ─────────────────────────────────────────────────────
+
+const folded = value => String(value).normalize('NFKC').toLowerCase();
+const sameStatement = (a, b) => folded(a.fact) === folded(b.fact) || Boolean(b.attribute) && a.attribute === b.attribute && folded(a.value) === folded(b.value);
 
 /**
  * Merge new facts into the existing stored facts array.
@@ -155,6 +202,27 @@ export function mergeMemoryFacts(existing = [], newFacts = []) {
 
   for (const f of newFacts) {
     const key = `${f.sourceSenderId || ''}:${f.fact.toLowerCase()}`;
+    if (f.status) {
+      const about = merged.filter(row => (row.sourceSenderId || '') === (f.sourceSenderId || '') && sameStatement(row, f));
+      // An older sentence that is read again changes nothing that was said since.
+      if (about.some(row => (row.status === 'historical') !== (f.status === 'historical') && row.statedAt > f.statedAt)) continue;
+      const ended = about.filter(row => !row.validTo && (row.status === 'historical') !== (f.status === 'historical'));
+      for (const prior of ended) {
+        prior.validTo = now;
+        prior.supersededByFact = f.fact;
+        seen.delete(`${prior.sourceSenderId || ''}:${prior.fact.toLowerCase()}`);
+      }
+      if (f.status === 'historical') {
+        // What no longer holds replaces nothing else. Once it has ended the same
+        // statement it is history. With nothing to end it stays, so that it is not lost.
+        if (about.some(row => row.status === 'historical' && !(row.statedAt < f.statedAt))) continue;
+        merged.push({ ...f, subjectKey: undefined, extractedAt: now, validFrom: now, validTo: ended.length ? now : null });
+        if (!ended.length) seen.add(key);
+        continue;
+      }
+      const subject = factSubject(f);
+      if (subject && merged.some(row => !row.validTo && factSubject(row) === subject && (row.sourceSenderId || '') === (f.sourceSenderId || '') && row.statedAt > f.statedAt)) continue;
+    }
     if (seen.has(key)) continue;
 
     seen.add(key);

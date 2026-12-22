@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "sha256": "961bea1ba1457aa38c70966b28f0a154cbf8a5c000269127a23d9b8ff59e8679",
+  "sha256": "ac02fa241b2c96a00ab85d1603d3c458724adb1dd9ddc657135dc61cde1a4bcb",
   "sources": {
     "shared/agent/index.js": "739d6397c6f409f5be9e2be9ec39c3c8e8fabcde6bf9555bb276f51c69a68444",
     "shared/agent/usageBudget.js": "22b2bbfabeb8b0d27f298e68eab093a9813f2f51d2c409a3ce505bd7c08829c3",
     "shared/agent/taskEvaluation.js": "eacad278efca6e776182aa3f9275d5a172f2278101e156062012490978a7ceb6",
-    "shared/agent/loopContract.js": "779ce2dbe3a61a0b14cdb80df781209efa9e467f7cb4c58c63a6f93e03fa385e",
+    "shared/agent/loopContract.js": "e93432da584be1598bc5c1de57872a6a30dbd31db42fb73418be6c02f2ec9253",
     "shared/agent/arithmetic.js": "7f195b2de3cc6fc497b3b8b5d701fd88412da5b96ceb6775c015fd558c78ac7e",
     "shared/agent/internalRouting.js": "73d4652a62f5aa64fe56642bb6f0aca5464a1ce14b72b7896626e435bfac99dd",
     "shared/agent/retrieval/requestPolicy.js": "9f6ca95be7718f0e9d4c03052c2a413aa59d6225125fef7adfecd8a686dca985",

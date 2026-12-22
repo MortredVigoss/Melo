@@ -52,6 +52,8 @@ import { normalizeApproval, normalizeApprovals } from '../../../domain/approval/
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { buildCitationInstructions } from '../../viz/citation.js';
 import { buildSkillIndex, defaultSkillMatchCache, selectTurnSkills } from '../../../agents/skillMatcher.js';
+import { recallSkills } from '../../../agents/skillRecall.js';
+import { localFamilyDecides } from '../../../../shared/agent/interpretation/modes.js';
 import { getSkillLastRunMap } from '../../../agents/skillRuns.js';
 import { wantedToolGroups, nextActivatedGroups, selectStableTools } from '../../../tools/toolGroups.js';
 import { buildSkillTool } from '../../../agents/skillExecutor.js';
@@ -111,10 +113,13 @@ export function createPrepareNode(turn) {
     const instruction = requestToolPolicy.instruction ?? getRequestNetworkPolicy(latestUserMessage).instruction;
     const toolContextPolicy = selectToolContextPolicy({ text: latestUserMessage, policy: requestToolPolicy });
     const toolsProhibited = toolContextPolicy.mode === 'none';
+    const recalled = agentScopedSkills.length && localFamilyDecides(config.interpretation, env.MELO_INTERPRETATION, 'skills')
+      ? await measureStage('skills.recall', () => recallSkills(agentScopedSkills, instruction)) : [];
     const enabledSkills = !agentScopedSkills.length ? [] : selectTurnSkills(agentScopedSkills, instruction, buildMatcherContextFromChat(chat, latestUserMessage), {
       skillIndex: getSharedSkillIndex(agentScopedSkills),
       cache: defaultSkillMatchCache,
       recencyByIdMap: getSkillLastRunMap({ windowDays: 30 }),
+      recalled,
     });
     const channelPrompt = buildChannelRoutePrompt({ chat, channelContext, profile: activeAgentProfile });
 
