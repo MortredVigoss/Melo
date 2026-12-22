@@ -15,8 +15,9 @@ const PRODUCT_ENV = /^(?:MELO|OPENAI|ANTHROPIC|CODEX)_/;
 /**
  * `entry` is the server file. The test names it itself (`src/server.js`)
  * because the gate finds the tests that start the server from their source.
+ * `signal` gives up a start that hangs.
  */
-export async function startMelo({ entry, config, state, env = {} }) {
+export async function startMelo({ entry, config, state, env = {}, signal }) {
   if (!entry) throw new Error("startMelo needs entry: 'src/server.js'");
   const home = await realpath(await mkdtemp(join(tmpdir(), 'melo-e2e-')));
   if (config) await writeFile(join(home, 'config.json'), JSON.stringify(config));
@@ -41,6 +42,8 @@ export async function startMelo({ entry, config, state, env = {} }) {
       melo.base = await new Promise((accept, reject) => {
         const fail = reason => reject(new Error(`${reason}\n${log.slice(from).slice(-2000)}`));
         timer = setTimeout(() => fail('Melo did not start in time'), START_TIMEOUT);
+        const stopped = () => fail(signal.reason?.message || 'The start was stopped');
+        if (signal?.aborted) stopped(); else signal?.addEventListener('abort', stopped, { once: true });
         const read = chunk => {
           log += chunk;
           const address = log.slice(from).match(/listening at (http:\/\/[^\s]+)/);
