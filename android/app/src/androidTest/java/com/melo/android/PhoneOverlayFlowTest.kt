@@ -199,6 +199,8 @@ class PhoneOverlayFlowTest {
             assertEquals("com.android.settings", automation.rootInActiveWindow?.packageName?.toString())
             // The reply is shown where the user is, without its Markdown, and kept as a notification that opens the chat.
             assertTrue(awaitOverlay("Melo · 完成") != null); assertNotNull(overlay("设置已经打开。"))
+            // The system lists a notification a moment after notify() has returned.
+            waitFor { app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.tag == "phone-result:$chatId" } }
             val posted = app.getSystemService(NotificationManager::class.java).activeNotifications.single { it.tag == "phone-result:$chatId" }
             assertEquals("Melo · 完成", posted.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
             assertEquals(android.app.Notification.VISIBILITY_PRIVATE, posted.notification.visibility)

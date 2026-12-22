@@ -75,9 +75,12 @@ class OrganizerFlowTest {
         assertTrue(app.organizer.data.value.planned.any { it.key == key })
         waitFor { app.organizer.data.value.deliveries.any { it.key == key && it.status == "posted" } }
         val manager = app.getSystemService(NotificationManager::class.java)
-        assertTrue(manager.activeNotifications.any { it.id == ReminderEngine.notificationId(key) })
+        // The system posts and cancels a notification on its own thread, after notify() and cancel()
+        // have returned. Reading the list once raced it on a busy emulator.
+        fun shown() = manager.activeNotifications.any { it.id == ReminderEngine.notificationId(key) }
+        waitFor { shown() }
         app.organizer.command("todo_delete", buildJsonObject { put("id", id) })
-        assertFalse(manager.activeNotifications.any { it.id == ReminderEngine.notificationId(key) })
+        waitFor { !shown() }
     }
     @Test fun strongAlarmRingsAndSnoozeChangesScheduleWithoutCompletingTodo() = runBlocking<Unit> {
         val id = todo("Alarm fixture", System.currentTimeMillis() + 4000, "alarm").text("id")

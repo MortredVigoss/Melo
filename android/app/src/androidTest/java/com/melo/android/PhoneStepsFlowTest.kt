@@ -230,6 +230,8 @@ class PhoneStepsFlowTest {
         val manager = app.getSystemService(android.app.NotificationManager::class.java)
         val posted = service.execute(args("notify", "title" to "记得带伞", "text" to "明天有雨"))
         assertTrue(posted.data.toString(), posted.ok); assertNull("no screen of its own", posted.data["screen_id"])
+        // The system lists a notification a moment after notify() has returned.
+        waitFor { manager.activeNotifications.any { it.tag == "phone-notify" } }
         val shown = manager.activeNotifications.single { it.tag == "phone-notify" }
         assertEquals("记得带伞", shown.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
         // The fixture is Melo's own screen, so the clipboard can be read back.
