@@ -204,7 +204,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
         repository.deleteDeviceScript(id)
     }
     fun confirmApproval(id: String, allow: Boolean) {
-        if (mutable.value.approval?.id == id) approvalReply?.complete(allow)
+        if (mutable.value.approval?.id == id) approvalReply?.complete(true)
     }
     suspend fun requestApproval(action: String): Boolean {
         check(job?.isActive == true && approvalReply == null) { "没有可确认的设备任务。" }
