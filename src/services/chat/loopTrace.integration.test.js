@@ -41,7 +41,9 @@ test('production desktop Loop writes real HTTP payload, Tool dispatch and the ex
   await saveState(state);
   const result = await runChatAgentExecutionGraph({ home, config: { authMode: 'unset', apiKey: '', baseUrl: '', apiProtocol: 'chat-completions', toolCalling: 'native', model: 'fixture-model' }, state, chat,
     workspace: { rootPath: join(home, 'workspace'), exists: false, entries: [], filePaths: [], fileCount: 0, selectedFile: null, commandTemplates: [], commandRuns: [] }, connectors: [], skills: [], latestUserMessage: '读取本地测试资料', agentId: 'main',
-    _dependencies: { getEmbedding: async () => null, createReply: options => createOpenAICompatibleReply({ ...options, stream: false, authMode: 'api-key', apiKey: 'sk-local-fixture-secret-only', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiProtocol: 'chat-completions' }) } });
+    // A turn waits at most flushMs for the disk and then marks its trace incomplete;
+    // loopTrace.test.js covers that. A busy disk must not decide this test.
+    _dependencies: { traceLimits: { flushMs: 30_000 }, getEmbedding: async () => null, createReply: options => createOpenAICompatibleReply({ ...options, stream: false, authMode: 'api-key', apiKey: 'sk-local-fixture-secret-only', baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiProtocol: 'chat-completions' }) } });
   assert.equal(effects, 1); assert.ok(result.normalizedReply);
   await waitForLoopTraceWrites(home);
   const ids = await readdir(join(home, 'traces')); assert.equal(ids.length, 1);
