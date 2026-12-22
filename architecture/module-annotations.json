@@ -90,6 +90,8 @@
         "desktop-ui/execution*.css",
         "desktop-ui/{liveRun,chatDensity,topics}.browser.test.js",
         "desktop-ui/e2e/firstChat.browser.test.js",
+        "desktop-ui/e2e/{firstChatTrial,trialTimes}*.browser.test.js",
+        "desktop-ui/{liveRun,usageBudget}Trial*.browser.test.js",
         "ios/Melo/AgentLoop*.swift",
         "ios/Melo/Conversation*.swift",
         "ios/Melo/Reply*.swift",
