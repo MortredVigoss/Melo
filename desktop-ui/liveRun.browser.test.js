@@ -35,7 +35,7 @@ async function reply(request, turns) {
 // While a reply runs: the steps show in the chat, Agent/model stay changeable, and
 // text typed into the composer is a supplement. A supplement arriving while a
 // response is in flight invalidates that proposal and stays in the same turn.
-test('a running reply shows its steps, keeps controls usable and takes a supplement', { timeout: 120_000 }, journey({
+test('a running reply shows its steps, keeps controls usable and takes a supplement', { timeout: 90_000 }, journey({
   entry: 'src/server.js', locale: 'zh-CN', model: { reply, internal: { check: () => PARTIAL_CHECK } },
 }, async ({ melo, model, openPage }) => {
   const chatId = await melo.openChat();
@@ -118,5 +118,5 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
   assert.equal(records.some(row => row.toolCallId === 'call_poems'), false, 'the obsolete proposal has no actual tool execution');
   assert.equal(records.filter(row => row.toolCallId === 'call_poems_replanned' && row.ok).length, 1, 'only the new lookup is recorded as executed');
   assert.ok(mentions(check, ONLY), 'the delivery check retains the supplement');
-  assert.deepEqual(check.tools, [], 'delivery checks cannot execute tools');
+  assert.equal(check.body.tools, undefined, 'delivery checks cannot execute tools');
 }));

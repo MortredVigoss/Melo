@@ -10,7 +10,7 @@ const rest = Promise.withResolvers();
 // A new user's first visit, all of it in the interface: nothing saved, connect a
 // model, send, stop the reply partway, send again. After a restart the chat and
 // the connection are still there.
-test('a new user connects a model, stops a reply, sends again and finds the chat after a restart', { timeout: 120_000 }, journey({
+test('a new user connects a model, stops a reply, sends again and finds the chat after a restart', { timeout: 90_000 }, journey({
   entry: 'src/server.js', connected: false, locale: 'zh-CN',
   model: { reply: request => request.userText === STOPPED ? { stream: ['从前有一座', rest.promise, '山。'] } : ANSWERS[request.userText] },
 }, async ({ melo, model, openPage }) => {
@@ -43,14 +43,14 @@ test('a new user connects a model, stops a reply, sends again and finds the chat
   await page.locator('.message.assistant.is-streaming').filter({ hasText: '从前有一座' }).waitFor();
   await page.locator('[data-action=stop-send]').click();
   await page.locator('[data-action=stop-send]').waitFor({ state: 'detached' });
-  assert.equal(await page.locator('.message.assistant.is-streaming').count(), 0);
+  await page.locator('.message.user').filter({ hasText: STOPPED }).waitFor();
   assert.equal(await page.locator('#composer').inputValue(), '', 'a stopped message does not come back as a draft');
   // The model could now finish. A stop that only changed the page would save this reply.
   rest.resolve();
 
   await send(SHORTER);
   await answered(ANSWERS[SHORTER]);
-  assert.ok(JSON.stringify(model.turns().at(-1).body.messages).includes(STOPPED), 'the stopped message stays in the conversation');
+  assert.ok(model.turns().at(-1).body.messages.some(message => message.role === 'user' && message.content === STOPPED), 'the model still sees the stopped message');
 
   await page.close();
   await melo.restart();

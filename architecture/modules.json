@@ -1480,6 +1480,7 @@
       },
       "implicit": [
         "agent-core-bundle",
+        "browser-tests-connection-form",
         "gen-agent-core",
         "gen-agent-loop",
         "gen-ios-scene",
@@ -2249,6 +2250,7 @@
       "implicit": [
         "bridge-desktop-native",
         "bridge-desktop-pet",
+        "browser-tests-connection-form",
         "gen-interface-catalog",
         "gen-interface-languages",
         "served-shared-modules",
@@ -4144,6 +4146,7 @@
         "bridge-desktop-pet",
         "bridge-process-shutdown",
         "bridge-stale-server",
+        "browser-tests-connection-form",
         "gen-interface-catalog",
         "gen-interface-languages",
         "gen-ios-scene",
@@ -6371,6 +6374,32 @@
         "memory",
         "settings",
         "tools"
+      ]
+    },
+    {
+      "id": "browser-tests-connection-form",
+      "kind": "source-reading-test",
+      "pairs": {
+        "desktop-ui/e2e/firstChat.browser.test.js": [
+          "desktop-ui/llmConnections.js"
+        ],
+        "desktop-ui/usageBudget.browser.test.js": [
+          "desktop-ui/{llmConnections,usageBudget}.js"
+        ]
+      },
+      "note": "浏览器测试经真实服务加载并操作连接表单，静态导入看不到；改表单要选中它们",
+      "tests": [
+        "desktop-ui/e2e/firstChat.browser.test.js",
+        "desktop-ui/usageBudget.browser.test.js"
+      ],
+      "reads": [
+        "desktop-ui/llmConnections.js",
+        "desktop-ui/{llmConnections,usageBudget}.js"
+      ],
+      "features": [
+        "chat",
+        "desktop-shell",
+        "settings"
       ]
     },
     {
