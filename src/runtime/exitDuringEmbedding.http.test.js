@@ -1,6 +1,7 @@
-// The server is stopped while the native runtime computes an embedding, in the
-// worker of the knowledge index and in the one of the memory repair. Ending the
-// thread or the process at that moment aborts the process (SIGABRT).
+// The server ends while the native runtime computes an embedding, in the worker
+// of the knowledge index or in the one of the memory repair: on a stop signal, or
+// on an error that nothing caught. Ending the thread or the process at that
+// moment aborts the process (SIGABRT).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,6 +16,12 @@ import { writeSlowEmbeddingModel } from '../testSupport/slowEmbeddingModel.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const words = count => Array(count).fill('word').join(' ');
+// Preloaded into the server: this signal raises an error that nothing catches.
+const CRASH = 'SIGUSR2';
+const crashOnSignal = `data:text/javascript,${encodeURIComponent(`
+  import { isMainThread } from 'node:worker_threads';
+  if (isMainThread) process.on('${CRASH}', () => { throw new Error('uncaught in the test'); });
+`)}`;
 const pause = ms => new Promise(done => setTimeout(done, ms));
 
 async function until(check, what) {
@@ -46,7 +53,7 @@ async function setup(t, state) {
   return {
     home,
     async start({ embeddings = true } = {}) {
-      const child = running = spawn(process.execPath, ['src/server.js', '--host', '127.0.0.1', '--port', '0'], {
+      const child = running = spawn(process.execPath, ['--import', crashOnSignal, 'src/server.js', '--host', '127.0.0.1', '--port', '0'], {
         cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, MELO_HOME: home, MELO_TEST_MODE: '1', MELO_DREAMING_ENABLED: '0', MELO_EMBED_MODEL_DIR: embeddings ? model : join(home, 'none') },
       });
@@ -63,9 +70,9 @@ async function setup(t, state) {
           assert.equal(response.status, 200, await response.clone().text());
           return response.json();
         },
-        async stop() {
+        async end(by = 'SIGTERM') {
           const from = Date.now();
-          child.kill('SIGTERM');
+          child.kill(by);
           const [code, signal] = await ended;
           return { code, signal, ms: Date.now() - from, log };
         },
@@ -98,46 +105,55 @@ async function startWithNotes(t, { long, length }) {
   return { home, start, server, notes: 16 + long + 1 };
 }
 
-test('a stop during a knowledge embedding ends normally and keeps what was saved', { timeout: 60_000 }, async t => {
-  // All long notes together take longer than the exit may: the waiting ones must be dropped.
-  const { home, start, server, notes } = await startWithNotes(t, { long: 10, length: 35 });
-  const { code, signal, log } = await server.stop();
-  assert.deepEqual({ code, signal }, { code: 0, signal: null }, log.slice(-1500));
-  assert.ok(vectors(home) < 26, 'the stop came during the computation');
-  assertDatabasesIntact(home);
-  const again = await start({ embeddings: false });
-  assert.equal((await again.request('/api/bootstrap')).artifacts.length, notes);
-  assert.equal((await again.stop()).code, 0);
-});
+const endings = [
+  { name: 'a stop', by: 'SIGTERM', exitCode: 0, reported: /^/ },
+  { name: 'an uncaught error', by: CRASH, exitCode: 1, reported: /uncaughtException: Error: uncaught in the test/ },
+];
+for (const { name, by, exitCode, reported } of endings) {
+  test(`${name} during a knowledge embedding ends with code ${exitCode} and keeps what was saved`, { timeout: 60_000 }, async t => {
+    // All long notes together take longer than the exit may: the waiting ones must be dropped.
+    const { home, start, server, notes } = await startWithNotes(t, { long: 30, length: 25 });
+    const { code, signal, log } = await server.end(by);
+    assert.deepEqual({ code, signal }, { code: exitCode, signal: null }, log.slice(-1500));
+    assert.match(log, reported);
+    assert.ok(vectors(home) < 46, 'the end came during the computation');
+    assertDatabasesIntact(home);
+    const again = await start({ embeddings: false });
+    assert.equal((await again.request('/api/bootstrap')).artifacts.length, notes);
+    assert.equal((await again.end()).code, 0);
+  });
 
-test('a stop during a memory repair ends normally and keeps the finished vectors', { timeout: 60_000 }, async t => {
-  const { home, start } = await setup(t, { chats: [{ id: 'chat', title: 'Chat', createdAt: at, updatedAt: at, messages: [],
-    sessionMemory: ['one', 'two', 'three', 'four'].map(name => ({ fact: `${name} ${words(34)}`, category: 'preference', extractedAt: at })) }] });
-  const memories = () => rows(home, 'store.sqlite', 'SELECT id FROM memories').length;
-  const first = await start({ embeddings: false });
-  await until(() => memories() >= 4, 'the memories in the index');
-  assert.equal((await first.stop()).code, 0);
+  test(`${name} during a memory repair ends with code ${exitCode} and keeps the finished vectors`, { timeout: 60_000 }, async t => {
+    const { home, start } = await setup(t, { chats: [{ id: 'chat', title: 'Chat', createdAt: at, updatedAt: at, messages: [],
+      sessionMemory: ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'].map(name => ({ fact: `${name} ${words(24)}`, category: 'preference', extractedAt: at })) }] });
+    const memories = () => rows(home, 'store.sqlite', 'SELECT id FROM memories').length;
+    const first = await start({ embeddings: false });
+    await until(() => memories() >= 8, 'the memories in the index');
+    assert.equal((await first.end()).code, 0);
 
-  const server = await start();
-  const staged = () => rows(home, 'memory-repair.sqlite', 'SELECT id FROM staged').length;
-  await until(() => staged() >= 1, 'the first repaired memory');
-  await pause(200);
-  const { code, signal, log } = await server.stop();
-  assert.deepEqual({ code, signal }, { code: 0, signal: null }, log.slice(-1500));
-  assertDatabasesIntact(home);
-  assert.ok(memories() >= 4);
-  assert.ok(staged() >= 1 && staged() < memories(), 'the stop came during the repair, and its result so far is kept');
-  assert.notEqual(JSON.parse(rows(home, 'memory-repair.sqlite', 'SELECT data FROM job')[0].data).status, 'failed');
-});
+    const server = await start();
+    const staged = () => rows(home, 'memory-repair.sqlite', 'SELECT id FROM staged').length;
+    await until(() => staged() >= 1, 'the first repaired memory');
+    await pause(200);
+    const { code, signal, log } = await server.end(by);
+    assert.deepEqual({ code, signal }, { code: exitCode, signal: null }, log.slice(-1500));
+    assert.match(log, reported);
+    assertDatabasesIntact(home);
+    assert.ok(memories() >= 8);
+    assert.ok(staged() >= 1 && staged() < memories(), 'the end came during the repair, and its result so far is kept');
+    assert.notEqual(JSON.parse(rows(home, 'memory-repair.sqlite', 'SELECT data FROM job')[0].data).status, 'failed');
+  });
 
-test('a computation that does not end cannot hold the exit', { timeout: 60_000 }, async t => {
-  const { home, start, server, notes } = await startWithNotes(t, { long: 1, length: 150 });
-  const { signal, ms } = await server.stop();
-  // SIGKILL is the only way out that does not raise the native exception.
-  assert.equal(signal, 'SIGKILL');
-  assert.ok(ms < 6000, `the desktop app waits 6 s, the server took ${ms} ms`);
-  assertDatabasesIntact(home);
-  const again = await start({ embeddings: false });
-  assert.equal((await again.request('/api/bootstrap')).artifacts.length, notes);
-  assert.equal((await again.stop()).code, 0);
-});
+  test(`a computation that does not end cannot hold the exit after ${name}`, { timeout: 60_000 }, async t => {
+    const { home, start, server, notes } = await startWithNotes(t, { long: 1, length: 150 });
+    const { signal, ms, log } = await server.end(by);
+    // SIGKILL is the only way out that does not raise the native exception.
+    assert.equal(signal, 'SIGKILL');
+    assert.match(log, reported);
+    assert.ok(ms < 6000, `the desktop app waits 6 s, the server took ${ms} ms`);
+    assertDatabasesIntact(home);
+    const again = await start({ embeddings: false });
+    assert.equal((await again.request('/api/bootstrap')).artifacts.length, notes);
+    assert.equal((await again.end()).code, 0);
+  });
+}

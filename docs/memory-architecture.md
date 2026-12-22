@@ -72,6 +72,7 @@ prompt input ──> │ Hot attic (~800) │ ──> │ L0 identity           
 | `src/memory/dreaming/scheduler.js` | `startDreamingScheduler` (incremental + full) and `triggerDreamingNow` |
 | `src/memory/embedProviders/EmbeddingProvider.js` | Abstract embedding interface + `l2Normalize` / `toDims` helpers |
 | `src/memory/embedProviders/BuiltinEmbedProvider.js` | The bundled multilingual-e5-small model, run in a worker thread |
+| `src/memory/embedProviders/nativeInference.js` | Counts running native inference across threads, so an emergency exit can wait for it |
 | `src/memory/embedProviders/createEmbeddingProvider.js` | `embeddingProviderOrder` (the one place that decides which provider is tried), LRU cache wrapper, `getEmbeddingProvider` singleton |
 
 ## 3 · Environment switches

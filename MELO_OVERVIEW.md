@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-- **计算向量时退出** 服务端（#40）和命令行收到 Ctrl-C 或结束信号后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
+- **计算向量时退出** 服务端收到停止信号（#40）或遇到未捕获异常（#44）、命令行收到 Ctrl-C 或结束信号（#43）后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown` 与 `_emergencyExit`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **端到端测试** 12-22 #34 至 #40 已合入 master。桌面三条、iPhone 一条和 Android 13 条核心流程由 CI 运行，共用底座在 `src/testSupport/e2e/`。真实模型和实体手机未验。[流程、时间与未覆盖](docs/e2e-journeys-20261222.md)。
 
