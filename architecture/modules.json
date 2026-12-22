@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 714,
-      "edges": 2411,
+      "modules": 717,
+      "edges": 2417,
       "roots": [
         "src",
         "desktop-ui",
@@ -805,6 +805,12 @@
           ]
         },
         {
+          "module": "shared/agent/contextBudget.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "shared/agent/goal.js",
           "importedBy": [
             "platform"
@@ -1052,6 +1058,12 @@
           ]
         },
         {
+          "module": "src/prompts.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "src/retrieval/requestPolicy.js",
           "importedBy": [
             "media"
@@ -1205,7 +1217,7 @@
         "knowledge": 1,
         "media": 19,
         "memory": 12,
-        "platform": 39,
+        "platform": 42,
         "projects": 1,
         "settings": 13,
         "sync": 4,
@@ -4266,7 +4278,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 67
+        "src": 70
       },
       "entryModules": [
         {
@@ -4651,7 +4663,7 @@
         "agents": 32,
         "approvals": 16,
         "channels": 6,
-        "chat": 39,
+        "chat": 42,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -4766,6 +4778,7 @@
           "src/state/stateLoadContextChain.test.js",
           "src/state/stateSelections.customizeSection.test.js",
           "src/state/stateStoreHomeIsolation.test.js",
+          "src/testSupport/e2e/journey.http.test.js",
           "src/testSupport/testChrome.test.js"
         ],
         "swift": []
