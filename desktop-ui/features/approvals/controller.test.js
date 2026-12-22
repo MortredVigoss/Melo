@@ -83,8 +83,6 @@ test('UI source strings are the shared contract texts', () => {
   assert.equal(atomsLabel(['writeFiles', 'network', 'mcpServers:github', 'skills:s', 'connectors:c']),
     ['修改文件', '联网', contract.labels.lists.mcpServers.replace('{id}', 'github'), contract.labels.lists.skills.replace('{id}', 's'), contract.labels.lists.connectors.replace('{id}', 'c')].join(contract.labels.separator));
   for (const [key, label] of Object.entries(contract.labels.capabilities)) assert.equal(atomsLabel([key]), label);
-  const view = readFileSync(new URL('./view.js', import.meta.url), 'utf8');
-  assert.ok(view.includes(contract.texts.alwaysUnavailable) && view.includes(contract.texts.toolLine));
 });
 
 test('beyond-parent prompt: accessible dialog with the offered scopes; a click answers and leaves the queue', async () => {
@@ -121,7 +119,7 @@ test('enable-own prompt: "一直开启" reloads the page data; without it the no
   assert.equal(h.refreshes(), 1);
   const limited = mount(h.feature.renderCapabilityPrompt(own({ options: [{ id: 'run' }, { id: 'deny' }], note: 'x', settingsScope: 'project' })));
   assert.deepEqual([...limited.querySelectorAll('[data-decision]')].map(b => b.dataset.decision), ['run', 'deny']);
-  assert.match(limited.querySelector('.capability-prompt-note').textContent, /全局设置没有开启『运行命令』/);
+  assert.equal(limited.querySelector('.capability-prompt-note').textContent, contract.texts.alwaysUnavailable.replace('{capability}', '运行命令'));
   assert.match(limited.textContent, /在本项目的设置/);
 });
 
