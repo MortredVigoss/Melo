@@ -46,5 +46,7 @@ export function resolveRuntimePaths({ env = requestEnvironment(), projectDir = P
     configPath: join(home, 'config.json'),
     desktopDir: join(home, 'desktop'),
     runtimePath: join(home, 'desktop', 'runtime.json'),
+    // Local HTTP API access token (src/web/localApiAuth.js), mode 0600.
+    localApiTokenPath: join(home, 'desktop', 'local-api-token'),
   });
 }

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 713,
-      "edges": 2407,
+      "modules": 714,
+      "edges": 2411,
       "roots": [
         "src",
         "desktop-ui",
@@ -2310,9 +2310,10 @@
         "desktop-shell": 1,
         "development": 4,
         "memory": 5,
-        "platform": 6,
+        "platform": 7,
         "projects": 2,
-        "settings": 1
+        "settings": 1,
+        "tools": 1
       },
       "usedBy": {
         "chat": 2,
@@ -2419,7 +2420,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 105
+        "src": 106
       },
       "entryModules": [
         {
@@ -2739,6 +2740,13 @@
           ]
         },
         {
+          "module": "src/web/localApiAuth.js",
+          "importedBy": [
+            "platform",
+            "sync"
+          ]
+        },
+        {
           "module": "src/web/originCheck.js",
           "importedBy": [
             "platform"
@@ -2780,9 +2788,10 @@
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
-        "platform": 20,
+        "platform": 22,
         "projects": 3,
-        "settings": 2
+        "settings": 2,
+        "sync": 1
       },
       "httpRoutes": [
         "POST /api/command/run ← src/http/domainRoutes.js",
@@ -2968,6 +2977,7 @@
           "src/tools/toolResult.test.js",
           "src/tools/toolSelfDescription.test.js",
           "src/web/externalReaders.test.js",
+          "src/web/localApiAuth.test.js",
           "src/web/originCheck.test.js",
           "src/web/overlayCloser.browser.test.js",
           "src/web/overlayCloser.test.js",
@@ -4346,6 +4356,7 @@
             "memory",
             "projects",
             "settings",
+            "sync",
             "tools"
           ]
         },
@@ -4648,7 +4659,7 @@
         "projects": 6,
         "settings": 16,
         "sync": 2,
-        "tools": 20,
+        "tools": 22,
         "voice": 1
       },
       "usedBy": {
@@ -4663,7 +4674,7 @@
         "memory": 28,
         "projects": 23,
         "settings": 24,
-        "sync": 6,
+        "sync": 7,
         "tools": 61,
         "voice": 7
       },
@@ -4711,6 +4722,7 @@
           "src/runtime/desktopOwner.test.js",
           "src/runtime/identity.test.js",
           "src/runtime/limitDelivery.protocol.test.js",
+          "src/runtime/localApiToken.http.test.js",
           "src/runtime/loopTrace.test.js",
           "src/runtime/nativeSearchEvidence.test.js",
           "src/runtime/paths.test.js",
