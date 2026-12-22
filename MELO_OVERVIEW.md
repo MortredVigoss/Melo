@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **计算向量时退出** 服务端（#40）和命令行收到 Ctrl-C 或结束信号后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
+
 - **端到端测试** 12-22 #34 至 #40 已合入 master。桌面三条、iPhone 一条和 Android 13 条核心流程由 CI 运行，共用底座在 `src/testSupport/e2e/`。真实模型和实体手机未验。[流程、时间与未覆盖](docs/e2e-journeys-20261222.md)。
 
 - **回合解读** 2026-12-22 起分步替换意图正则，开关 `config.interpretation` 默认 rules，行为不变。第 1 步加入影子对比与评测集。[开关、链路与边界](docs/interpretation-20261222.md)。
