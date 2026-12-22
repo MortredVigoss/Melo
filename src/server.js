@@ -37,6 +37,7 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifySignedFileUrl, setServerOrigin } from './web/urlSigning.js';
 import { isOriginAllowed, isHostAllowed } from './web/originCheck.js';
+import { closeBuiltinEmbeddings } from './memory/embedProviders/BuiltinEmbedProvider.js';
 import { ensureLocalApiToken, isLocalApiRequestAuthorized, isPublicApiRequest, localApiAuthRequired, tokenBootstrapResponse } from './web/localApiAuth.js';
 import { cleanupStalePlaywrightDaemons } from './web/playwrightFetcher.js';
 // Stage 3a shutdown hook (2026-05-21 audit): pageRegistry holds persistent
@@ -1123,10 +1124,15 @@ let shuttingDown = false;
 function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  let nativeWorkMayRun = true;
   const serverClosed = new Promise(resolve => server.close(resolve));
   server.closeIdleConnections?.();
   const deadline = setTimeout(() => {
     server.closeAllConnections?.();
+    // The index thread or an embedding worker has not ended. If one still
+    // computes, process.exit would wait for it and then abort the process.
+    // Everything saved so far is on disk.
+    if (nativeWorkMayRun) process.kill(process.pid, 'SIGKILL');
     process.exit(0);
   }, 5000);
   deadline.unref?.();
@@ -1140,6 +1146,9 @@ function shutdown() {
     clearTimeout(discordPollTimer);
     discordPollTimer = null;
   }
+  // Before the runtime stops: queued texts are dropped, only the one that is
+  // being computed is waited for. The next start computes the missing vectors.
+  const embeddingsClosed = closeBuiltinEmbeddings();
   try { _memoryRuntime?.stop?.(); } catch {}
   try { ttsRoutes.stopSpeech(); } catch {}
   try { globalThis._meloAfplayProcess?.kill?.('SIGTERM'); } catch {}
@@ -1164,6 +1173,9 @@ function shutdown() {
   const voiceShutdown = import('./services/remote/discordVoiceRuntime.js')
     .then(m => m.getDiscordVoiceRuntime().shutdown())
     .catch(() => {});
+  const indexingStopped = drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop());
+  // The home stays locked while the index thread may still write to it.
+  const homeReleased = Promise.allSettled([embeddingsClosed, indexingStopped]).then(() => { nativeWorkMayRun = false; return _releaseServerLock(); });
   Promise.allSettled([
     stopDevelopmentJobs(),
     isAgentChannelAvailable('telegram') ? _releaseTelegramLock() : Promise.resolve(),
@@ -1171,14 +1183,13 @@ function shutdown() {
     voiceShutdown,
     pageRegistryShutdown,
     reminderScheduler.stop(),
-    drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop()),
     serverClosed,
     // Codex C fix #11 (review #12, 2026-05-04): server-lock release
     // moved here from a separate SIGINT/SIGTERM listener that was
     // pre-empting this shutdown() via Node's listener-order. Now
     // shutdown() owns the full release sequence so a single signal
     // handler reliably tears everything down.
-    _releaseServerLock(),
+    homeReleased,
     runtimePublication.then(() => releaseRuntime(runtimeIdentity)),
   ]).finally(() => {
     clearTimeout(deadline);

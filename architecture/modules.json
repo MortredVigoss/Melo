@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 731,
-      "edges": 2508,
+      "modules": 732,
+      "edges": 2510,
       "roots": [
         "src",
         "desktop-ui",
@@ -1614,7 +1614,8 @@
           "module": "src/memory/embedProviders/BuiltinEmbedProvider.js",
           "importedBy": [
             "agents",
-            "knowledge"
+            "knowledge",
+            "platform"
           ]
         },
         {
@@ -1758,7 +1759,7 @@
         "desktop-shell": 1,
         "knowledge": 2,
         "media": 1,
-        "platform": 19,
+        "platform": 20,
         "projects": 1,
         "sync": 5,
         "tools": 7
@@ -4321,7 +4322,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 67
+        "src": 68
       },
       "entryModules": [
         {
@@ -4711,7 +4712,7 @@
         "development": 2,
         "knowledge": 2,
         "media": 2,
-        "memory": 19,
+        "memory": 20,
         "projects": 6,
         "settings": 16,
         "sync": 2,
@@ -4776,6 +4777,7 @@
           "src/runtime/chatContract.http.test.js",
           "src/runtime/codingChecks.test.js",
           "src/runtime/desktopOwner.test.js",
+          "src/runtime/exitDuringEmbedding.http.test.js",
           "src/runtime/identity.test.js",
           "src/runtime/limitDelivery.protocol.test.js",
           "src/runtime/localApiToken.http.test.js",

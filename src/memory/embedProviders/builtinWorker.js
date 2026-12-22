@@ -6,14 +6,17 @@ globalThis.fetch=async()=>{throw new Error('Network is disabled in Melo local em
 env.useBrowserCache=false;
 let extractor;
 let queue=Promise.resolve();
-parentPort.on('message',({id,text,shutdown})=>{
+let discarding=false;
+parentPort.on('message',({id,text,shutdown,discard})=>{
   if (shutdown) {
+    discarding ||= discard===true;
     queue=queue.then(async()=>{
       try { await extractor?.dispose(); } finally { extractor=null; parentPort.close(); }
     });
     return;
   }
   queue=queue.then(async()=>{
+    if(discarding){parentPort.postMessage({id,error:'Embedding worker is closing'});return;}
     try {
       extractor ||= await pipeline('feature-extraction',workerData.modelDir,{
         local_files_only:true,dtype:'q8',device:'cpu',

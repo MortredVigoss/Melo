@@ -50,6 +50,7 @@ export async function repairMemoryBatch({ home = getMeloHome(), providerPromise 
     report.completed = rows.length - pending.length;
     for (const row of pending.slice(0, Math.max(1, Math.min(20, Number(batchSize) || 5)))) {
       const vector = await (provider.probe || provider.embed).call(provider,row.search_text);
+      if (!vector && provider.closed) { save(); return report; } // Melo is closing: paused, not failed.
       if (!validVector(vector) || (provider.observedDims != null && provider.observedDims !== EMBEDDING_DIMS)) throw new Error('嵌入请求失败或返回无效向量。已完成批次保留，可以继续。');
       stage.prepare('INSERT OR REPLACE INTO staged VALUES(?, ?, ?, ?)').run(row.id, row.search_text, report.model, Buffer.from(new Float32Array(vector).buffer));
       report.completed++;
