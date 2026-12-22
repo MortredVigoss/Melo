@@ -39,9 +39,7 @@
     "unownedFiles": [],
     "sourceReadingTests": {
       "detected": 53,
-      "unannotated": [
-        "desktop-ui/servedModules.test.js"
-      ]
+      "unannotated": []
     }
   },
   "features": {
@@ -4796,6 +4794,7 @@
         "gen-visual-palette",
         "served-shared-modules",
         "source-tests-cross-module",
+        "source-tests-self",
         "source-tests-user-agents"
       ],
       "notes": [
@@ -6284,6 +6283,10 @@
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
         ],
+        "desktop-ui/servedModules.test.js": [
+          "src/server.js",
+          "shared/agent/locale.js"
+        ],
         "src/services/remote/privateSenderAllowlist.source.test.js": [
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
@@ -6315,6 +6318,7 @@
         "desktop-ui/localSettings.desktopPet.test.js",
         "desktop-ui/localSettings.launchAtLogin.test.js",
         "desktop-ui/localSettings.test.js",
+        "desktop-ui/servedModules.test.js",
         "scripts/desktop-pet-assets.test.js",
         "src/agents/skillRuns.crossHome.test.js",
         "src/memory/conversationIndex.crossHome.test.js",
@@ -6336,9 +6340,11 @@
         "desktop-ui/launchScreen.js",
         "desktop-ui/localSettings.js",
         "scripts/desktop-pet-assets.js",
+        "shared/agent/locale.js",
         "shared/protocol/agent-loop.json",
         "src/agents/skillRuns.js",
         "src/memory/conversationIndex.js",
+        "src/server.js",
         "src/services/chat/chatExecutionRunner.js",
         "src/services/chat/execution/finalizeNode.js",
         "src/services/chat/execution/invokeModelNode.js",
@@ -6359,6 +6365,7 @@
         "desktop-pet",
         "desktop-shell",
         "memory",
+        "platform",
         "settings",
         "tools"
       ]
