@@ -39,6 +39,7 @@ import { getMeloHome } from '../../config.js';
 import { getResolvedConfig } from '../../config.js';
 import { enrichMessageWithMediaContext } from '../../media/index.js';
 import {
+  isPrivateSenderAllowed,
   mergeChannelRuntimeFields,
   normalizeAgentChannels,
 } from '../../domain/agent/agentChannels.js';
@@ -142,7 +143,7 @@ async function shouldReplyToDiscordMessage(
   }
 
   if (incoming.chatType === 'private') {
-    return true;
+    return isPrivateSenderAllowed(discordChannel, incoming.senderId);
   }
 
   const { signals, totalScore } = buildDiscordReplyScore(
@@ -413,6 +414,12 @@ export async function processDiscordPollingCycle() {
           writeDiscordDebugLine(
             `[dc-msg] dropped reason=${!incoming ? 'from-bot-or-missing' : 'empty-content'} id=${rawMessage?.id || '?'}`,
           );
+          continue;
+        }
+        // Direct messages from senders outside the allowlist are dropped before
+        // anything is stored, previewed or sent to a model.
+        if (incoming.chatType === 'private' && !isPrivateSenderAllowed(discordChannel, incoming.senderId)) {
+          writeDiscordDebugLine(`[dc-msg] dropped reason=sender-not-allowed id=${rawMessage?.id || '?'}`);
           continue;
         }
 

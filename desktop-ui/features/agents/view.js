@@ -348,6 +348,15 @@ function renderAgentWorkbench(selected) {
                       discordChannel.channelId || '',
                     )}" placeholder="Discord channel id" />
                   </label>
+                  <label class="label">
+                    允许私聊的用户 ID
+                    <input class="config-input" type="text" name="discordAllowedSenderIds" value="${escapeHtml(
+                      discordChannel.allowedSenderIds || '',
+                    )}" placeholder="数字用户 ID，多个用逗号分隔" />
+                  </label>
+                  <div class="list-row-meta section-note">
+                    只回复这些用户的私聊；留空则不回复任何私聊。其他人的私聊不保存、不回复。
+                  </div>
                   ${
                     discordChannel.lastError
                       ? ui`<div class="list-row-meta danger-copy">${escapeHtml(discordChannel.lastError)}</div>`

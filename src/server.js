@@ -37,6 +37,7 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifySignedFileUrl, setServerOrigin } from './web/urlSigning.js';
 import { isOriginAllowed, isHostAllowed } from './web/originCheck.js';
+import { ensureLocalApiToken, isLocalApiRequestAuthorized, isPublicApiRequest, localApiAuthRequired, tokenBootstrapResponse } from './web/localApiAuth.js';
 import { cleanupStalePlaywrightDaemons } from './web/playwrightFetcher.js';
 // Stage 3a shutdown hook (2026-05-21 audit): pageRegistry holds persistent
 // CDP Browser+page handles per browser_open call.  Without an explicit
@@ -129,6 +130,9 @@ let discordPollingStopped = !isAgentChannelAvailable('discord');
 const runtimePaths = resolveRuntimePaths();
 const _LOCK_DIR = runtimePaths.home;
 const runtimeIdentity = await createRuntimeIdentity({ paths: runtimePaths, host, port });
+// Created before listening so launchers can read it as soon as /api/health answers.
+const localApiToken = await ensureLocalApiToken(runtimePaths.localApiTokenPath);
+const enforceLocalApiToken = localApiAuthRequired(process.env);
 let runtimePublication = Promise.resolve();
 const _TELEGRAM_LOCK_FILE = join(_LOCK_DIR, 'telegram-poller.lock');
 const _DISCORD_LOCK_FILE = join(_LOCK_DIR, 'discord-poller.lock');
@@ -290,6 +294,15 @@ function requireLocalOrigin(request, response) {
 function requireLocalHost(request, response) {
   if (isHostAllowed(request.headers?.host, host, runtimeIdentity.port)) return true;
   sendJson(response, 403, { ok: false, error: 'FORBIDDEN_HOST', message: `Host "${request.headers?.host}" is not this Melo instance.` });
+  return false;
+}
+
+// Access-token gate for every /api request (src/web/localApiAuth.js). Host and
+// Origin checks stop browser pages; this one stops other local programs.
+function requireLocalApiToken(request, response, url) {
+  if (!enforceLocalApiToken || isPublicApiRequest(request.method, url.pathname)) return true;
+  if (isLocalApiRequestAuthorized(request, localApiToken, runtimeIdentity.port)) return true;
+  sendJson(response, 401, { ok: false, error: 'UNAUTHORIZED', message: 'Missing or invalid Melo local API token.' });
   return false;
 }
 
@@ -802,6 +815,14 @@ const server = createServer((request, response) => runWithRequestContext(createR
   try {
     const url = new URL(request.url || '/', `http://${host}:${port}`);
     if (url.pathname.startsWith('/api/') && !requireLocalHost(request, response)) return;
+    if (url.pathname.startsWith('/api/') && !requireLocalApiToken(request, response, url)) return;
+    const tokenBootstrap = tokenBootstrapResponse(request.method, url, localApiToken, runtimeIdentity.port);
+    if (tokenBootstrap) {
+      if (!requireLocalHost(request, response)) return;
+      response.writeHead(tokenBootstrap.status, tokenBootstrap.headers);
+      response.end();
+      return;
+    }
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method) && !requireLocalOrigin(request, response)) return;
 
     if (await handleMobileSyncRoute(request, response, url)) return;
@@ -854,6 +875,7 @@ server.listen(port, host, () => {
   runtimeIdentity.port = server.address().port;
   runtimePublication = publishRuntime(runtimeIdentity).catch(error => process.stderr.write(`[runtime] metadata unavailable: ${error.code || 'write-failed'}\n`));
   process.stdout.write(`Melo desktop server listening at http://${host}:${runtimeIdentity.port}\n`);
+  process.stdout.write(`Local API token: ${runtimePaths.localApiTokenPath}${enforceLocalApiToken ? '' : ' (not enforced in test mode)'}\n`);
   // Publish the origin so tools can mint signed file URLs against it.
   setServerOrigin(`http://${host}:${runtimeIdentity.port}`);
   // Initialise MCP servers after the HTTP server is ready

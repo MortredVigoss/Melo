@@ -48,6 +48,27 @@ const AGENT_CHANNEL_LIBRARY = {
 
 export const AGENT_CHANNEL_IDS = Object.keys(AGENT_CHANNEL_LIBRARY);
 
+// Private-chat allowlist. Telegram user ids and Discord user snowflakes are
+// both decimal numbers; anything else is dropped. Stored as one canonical
+// "id, id" string like the other user-editable text fields. Only these ids
+// are kept: no names, usernames or message text of the people listed.
+export function normalizeSenderIdList(value) {
+  const parts = Array.isArray(value) ? value.map(String) : String(value || '').split(/[\s,，;；]+/u);
+  const ids = [];
+  for (const part of parts) {
+    const id = part.trim();
+    if (/^\d{1,24}$/.test(id) && !ids.includes(id)) ids.push(id);
+  }
+  return ids.join(', ');
+}
+
+/** A private (direct) message is answered only when its sender is listed; an empty list answers nobody. */
+export function isPrivateSenderAllowed(channel, senderId) {
+  const id = String(senderId ?? '').trim();
+  if (!/^\d{1,24}$/.test(id)) return false;
+  return normalizeSenderIdList(channel?.allowedSenderIds).split(', ').includes(id);
+}
+
 export function normalizeAgentChannel(channelId, channel = {}) {
   const definition = AGENT_CHANNEL_LIBRARY[channelId];
   return {
@@ -62,6 +83,7 @@ export function normalizeAgentChannel(channelId, channel = {}) {
     chatId: typeof channel?.chatId === 'string' ? channel.chatId.trim() : '',
     guildId: typeof channel?.guildId === 'string' ? channel.guildId.trim() : '',
     channelId: typeof channel?.channelId === 'string' ? channel.channelId.trim() : '',
+    allowedSenderIds: normalizeSenderIdList(channel?.allowedSenderIds),
     lastUpdateId:
       // Telegram stores a numeric update_id; Discord stores a snowflake string.
       // Accept either so a single normalize pass serves both channels.

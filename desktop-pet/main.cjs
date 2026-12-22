@@ -13,6 +13,9 @@ const { watchOwnerPipe } = require('./owner-pipe.cjs');
 const root = __dirname;
 const profile = process.env.MELO_PET_PROFILE || path.join(app.getPath('appData'), 'melo-desktop-pet-dsh');
 const meloBaseUrl = process.env.MELO_BASE_URL || 'http://127.0.0.1:43127';
+// Read once and dropped from the environment so helper processes never inherit it.
+const meloApiToken = process.env.MELO_LOCAL_API_TOKEN || '';
+delete process.env.MELO_LOCAL_API_TOKEN;
 const upstream = path.join(root, 'upstream');
 const hostEntry = path.join(upstream, 'lib', 'melo-host.mjs');
 const helperExecutable = process.platform === 'darwin' ? path.join(root, 'runtime', 'DSHPet.app', 'Contents', 'MacOS', 'Electron') : process.execPath;
@@ -62,6 +65,8 @@ function broadcast() { sendUi('melo:snapshot', snapshot()); }
 
 const client = new MeloClient({
   baseUrl: meloBaseUrl,
+  // Passed by the desktop app (DesktopPet.swift); never written to runtime.json.
+  apiToken: meloApiToken,
   readState: () => state,
   writeState: saveState,
   emit: message => {
