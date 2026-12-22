@@ -32,12 +32,10 @@ class PetVoiceImageFlowTest {
     private val inputs = CopyOnWriteArrayList<ControlledSpeech>()
     private val state get() = PetOverlayService.state.value
     private fun shell(command: String) = ui.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { it.readText().trim() } }
-    private fun waitFor(message: String, timeout: Long = 20_000, check: () -> Boolean) {
-        val end = SystemClock.elapsedRealtime() + timeout
-        while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(50)
-        if (!check()) ui.takeScreenshot()?.let { bitmap -> java.io.File(app.filesDir, "pet-test-failure.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle() }
-        assertTrue("$message · $state", check())
-    }
+    private fun waitFor(message: String, timeout: Long = 20_000, check: () -> Boolean) = waitUntil(timeout, {
+        ui.takeScreenshot()?.let { bitmap -> java.io.File(app.filesDir, "pet-test-failure.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle() }
+        "$message · $state"
+    }, check)
     private class ControlledSpeech : PetSpeechInput {
         lateinit var listener: PetSpeechListener
         override fun start(language: String, listener: PetSpeechListener) { this.listener = listener; listener.onReady() }

@@ -32,11 +32,7 @@ class PetDuckFlowTest {
         override fun destroy() {}
     }
     private fun shell(command: String) = ui.executeShellCommand(command).use { ParcelFileDescriptor.AutoCloseInputStream(it).bufferedReader().use { it.readText().trim() } }
-    private fun waitFor(message: String, check: () -> Boolean) {
-        val end = SystemClock.elapsedRealtime() + 45_000
-        while (!check() && SystemClock.elapsedRealtime() < end) SystemClock.sleep(60)
-        assertTrue("$message · $state", check())
-    }
+    private fun waitFor(message: String, check: () -> Boolean) = waitUntil(45_000, { "$message · $state" }, check)
     @Before fun setup(): Unit = runBlocking {
         Assume.assumeTrue(Build.FINGERPRINT.contains("generic") || Build.MODEL.contains("sdk_gphone"))
         ui = InstrumentationRegistry.getInstrumentation().getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
