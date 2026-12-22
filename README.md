@@ -88,8 +88,8 @@ Built-in memory retrieval runs locally. When you use a cloud model, the context 
 The desktop and CLI use a modular Node.js backend; iPhone uses SwiftUI, and Android uses Kotlin and Jetpack Compose. Shared Agent logic keeps execution rules consistent, while each client handles its own model connections and platform tools. Workspace sync is optional.
 
 ```bash
-npm run test:plan    # preview checks for your changes
-npm test            # run daily checks
+npm run test:plan -- --files <changed files>    # preview the checks for your changes
+npm test -- --files <changed files>             # run them; CI runs the wide checks on the pull request
 npm run test:full   # run the full release gate
 ```
 

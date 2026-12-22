@@ -1261,6 +1261,10 @@
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
         ],
+        "desktop-ui/servedModules.test.js": [
+          "src/server.js",
+          "shared/agent/locale.js"
+        ],
         "src/services/remote/privateSenderAllowlist.source.test.js": [
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
@@ -1285,6 +1289,28 @@
         ]
       },
       "note": "测试读取自身被测模块的源码文本（规则/正则守卫），逐字节移植时保持文本"
+    },
+    {
+      "id": "source-tests-directory-scan",
+      "kind": "source-reading-test",
+      "pairs": {
+        "desktop-ui/connectorDraftDispatch.test.js": [
+          "desktop-ui/features/**/*.js"
+        ],
+        "desktop-ui/i18nCoverage.test.js": [
+          "desktop-ui/**/*.js"
+        ],
+        "scripts/env-flags.test.js": [
+          "src/**/*.js"
+        ],
+        "src/runtime/architectureBoundary.test.js": [
+          "src/services/**/*.js"
+        ],
+        "src/services/agent/capabilityElevation.boundary.test.js": [
+          "src/**/*.js"
+        ]
+      },
+      "note": "测试遍历整个目录的源码（翻译齐全、模块边界、环境开关、自动保存守卫），静态导入看不到；目录下任何源码改动都要选中它们"
     },
     {
       "id": "source-tests-index-html",
@@ -1360,6 +1386,7 @@
       ],
       "tests": [
         "shared/agent/conformance.test.js",
+        "shared/agent/interpretation/hostBridge.test.js",
         "shared/agent/taskEvaluation.test.js",
         "shared/agent/taskSpaceSnapshot.test.js",
         "shared/agent/goalReview.test.js"

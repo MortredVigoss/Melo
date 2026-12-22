@@ -1,10 +1,11 @@
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { replyLocale } from '../../../shared/agent/locale.js';
+import { familyReading } from '../../../shared/agent/interpretation/reading.js';
 import { executionMessage } from '../../../shared/agent/runtimeMessages.js';
 import { connectionForModel } from '../../../shared/agent/modelCapabilities.js';
 import { completionResult } from '../../../shared/agent/completion.js';
 import { sealSupplements, supplementPolicy, remoteMediaSignal } from './supplements.js';
-import { hasPerformanceTrace, withPerformanceTrace } from '../../runtime/performanceTrace.js';
+import { hasPerformanceTrace, measureStage, withPerformanceTrace } from '../../runtime/performanceTrace.js';
 import { conversationConfig, selectedMaterials, turnModel, continuationKey } from './conversationSelection.js';
 import { visionConnection } from '../../images/imageSettings.js';
 import { createExecutionRecorder } from './executionScenes.js';
@@ -19,6 +20,7 @@ import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
 import { runShadowInterpretation } from './interpretation/shadowRun.js';
+import { interpretationDecides, readingConnection, persistResumedTask, readTurn } from './interpretation/turnReading.js';
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
@@ -79,7 +81,9 @@ import { extractArtifacts } from '../../domain/artifact/artifactService.js';
 import { summarizeMessagePreview } from '../../state/conversation.js';
 import { normalizePromptHistory } from '../../domain/activity/activityLog.js';
 import { promoteTextUrlsToAttachments } from '../../media/urlDetector.js';
-import { initialTurnPolicy } from '../../../shared/agent/turnAccess.js';
+import { hasNewLimits, initialTurnPolicy, narrowTurnPolicy } from '../../../shared/agent/turnAccess.js';
+import { continuedRequest } from '../../../shared/agent/retrieval/continuation.js';
+import { restrictTurn } from '../../runtime/turnAccess.js';
 import { requestAllowsTool, requestUrls } from '../../retrieval/requestPolicy.js';
 import { modelSupportsVision } from '../../media/visionCapability.js';
 import { enrichMessageWithMediaContext } from '../../media/index.js';
@@ -257,11 +261,37 @@ async function executeChatTurn({
   if (imageTask?.retryOf) {
     ({content, attachments, imageTask} = restoreImageRetry(chat, imageTask));
   }
-  attachments = await imageFollowUpAttachments({chat, content, attachments, imageTask, home});
   const trimmed = content?.trim();
+  const effectiveAgentId = allAgentIdsFromProfiles(state.agentProfiles).includes(agentId)
+    ? agentId
+    : chat.agentId || 'main';
+  const activeProject = chat.projectId
+    ? findProjectById(state, chat.projectId)
+    : null;
+  const activeAgentProfile = effectiveAgentProfile(
+    state,
+    effectiveAgentId,
+    activeProject?.id || null,
+  );
+  // Read what the user asks for while the message is prepared and saved. Resolves
+  // at once unless a family of config.interpretation is set to `model`.
+  const startReading = () => measureStage('intent.interpret', () => readTurn({ text: trimmed, attachments: attachments || [], messages: chat.messages.slice(),
+    modes: config.interpretation, env: context.env, signal, ...readingConnection(config, { attachments: attachments || [], env: context.env, agentModel: activeAgentProfile?.model }) }));
+  // The interpretation can tell that the message is about an earlier picture. Otherwise the picture is found first.
+  const stoppedBefore = signal?.aborted === true;
+  const early = interpretationDecides(config, context.env, 'continuation') ? startReading() : null;
+  attachments = await imageFollowUpAttachments({chat, content, attachments, imageTask, home, reading: early});
+  const pendingReading = early || startReading();
+  // What may be downloaded ahead of the turn depends on the limits in the message.
+  const downloads = Boolean(trimmed) && (attachments?.length > 0 || requestUrls(trimmed).length > 0) &&
+    ['restrictions', 'continuation'].some(family => interpretationDecides(config, context.env, family));
+  const readBeforeDownload = downloads ? await pendingReading : null;
+  // Stopped while it was read: the message is still saved as it was written, and the turn ends after that.
+  const stoppedReading = !stoppedBefore && (early || downloads) && signal?.aborted === true;
+  const stopUnlessSaving = () => { if (!stoppedReading) signal?.throwIfAborted(); };
   // Resolve inherited constraints before prefetch, not after the attachment
   // has been enriched. Pass exactly the same live view on to the graph.
-  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(trimmed,chat.messages), context);
+  const networkPolicy = supplementPolicy(chatId, initialTurnPolicy(trimmed, chat.messages, readBeforeDownload), context);
   context = Object.freeze({...context,requestToolPolicy:networkPolicy});
   const textDerivedAttachments = trimmed && requestAllowsTool('fetch_url', networkPolicy)
     ? promoteTextUrlsToAttachments(requestUrls(trimmed).join('\n'), attachments)
@@ -274,12 +304,6 @@ async function executeChatTurn({
     throw new Error('Message cannot be empty.');
   }
 
-  const effectiveAgentId = allAgentIdsFromProfiles(state.agentProfiles).includes(agentId)
-    ? agentId
-    : chat.agentId || 'main';
-  const activeProject = chat.projectId
-    ? findProjectById(state, chat.projectId)
-    : null;
   const shouldUseBackgroundWorkspace = background && Boolean(channelContext?.channelId);
   const workspace = shouldUseBackgroundWorkspace
     ? {
@@ -294,12 +318,8 @@ async function executeChatTurn({
         commandRuns: [],
       }
     : await buildWorkspaceSnapshot(state, activeProject,{chat,home:context.home});
-  const activeAgentProfile = effectiveAgentProfile(
-    state,
-    effectiveAgentId,
-    activeProject?.id || null,
-  );
-  config.replyLanguage = replyLocale(chat, trimmed, {agentLanguage: activeAgentProfile.replyLanguage, channelLanguage: channelContext?.language || activeAgentProfile.channels?.[channelContext?.channelId]?.language, interfaceLanguage: context.interfaceLanguage || state.settings.localPreferences?.interfaceLanguage});
+  const languageChoices = {agentLanguage: activeAgentProfile.replyLanguage, channelLanguage: channelContext?.language || activeAgentProfile.channels?.[channelContext?.channelId]?.language, interfaceLanguage: context.interfaceLanguage || state.settings.localPreferences?.interfaceLanguage};
+  config.replyLanguage = replyLocale(chat, trimmed, languageChoices);
   const connectors = buildConnectors(state.settings.enabledConnectorIds, config, workspace, state, activeProject);
   const skills = buildSkills(state.settings.enabledSkillIds, state.settings.customSkills);
 
@@ -321,7 +341,7 @@ async function executeChatTurn({
     senderName: channelContext?.senderName || null,
     senderUsername: channelContext?.senderUsername || null,
   };
-  signal?.throwIfAborted();
+  stopUnlessSaving();
   chat.messages.push(userMessage);
   chat.updatedAt = nowIso();
   const visualConnection=userMessage.attachments.some(a=>a.kind==='image') ? visionConnection(config,{model:turnModel(config,context.env,activeAgentProfile?.model)}) : config;
@@ -330,7 +350,7 @@ async function executeChatTurn({
   // URL) are read back inline so extraction sees the bytes; externalization
   // below maps them onto the same file again.
   userMessage.attachments = await hydrateAttachments(userMessage.attachments, { home });
-  await enrichMessageWithMediaContext(userMessage, {
+  if (!stoppedReading) await enrichMessageWithMediaContext(userMessage, {
     config,
     get allowRemoteExtraction() { return requestAllowsTool('remote_media', networkPolicy); },
     remoteMediaSignal: remoteMediaSignal(chatId, context),
@@ -381,7 +401,7 @@ async function executeChatTurn({
     if (!latestChat) throw new Error('Chat not found before persisting user message.');
     requireOpenTurn(latestState, context);
     verifyTarget(latestState, latestChat);
-    signal?.throwIfAborted();
+    stopUnlessSaving();
     {
       latestChat.messages.push(userMessage);
       applyAttachmentMigration(latestChat, attachmentMigration);
@@ -404,6 +424,16 @@ async function executeChatTurn({
     }
     return latestState;
   }, { home });
+
+  // The message is saved, so stopping here loses nothing.
+  const reading = await pendingReading;
+  signal?.throwIfAborted();
+  // The same live policy, narrowed by the limits the interpretation found.
+  const readPolicy = initialTurnPolicy(trimmed, chat.messages, reading);
+  context = Object.freeze({ ...context, interpretation: reading,
+    ...(hasNewLimits(networkPolicy, readPolicy) ? { requestToolPolicy: restrictTurn(networkPolicy, narrowTurnPolicy(networkPolicy, readPolicy)) } : {}) });
+  if (familyReading(reading, 'continuation') && continuedRequest(trimmed, chat.messages, reading)) await persistResumedTask(context, userMessage.id, chat);
+  config.replyLanguage = replyLocale(chat, trimmed, { ...languageChoices, readLanguage: familyReading(reading, 'intent')?.replyLanguage });
 
   // Plugin hook: chat:message:before
   await emitHook('chat:message:before', { chat, message: userMessage, config });
@@ -636,7 +666,7 @@ async function executeChatTurn({
   // Compare the structured reading of this message with the rules that decided
   // it (config.interpretation). Does nothing while every family uses its rules.
   schedulePostTurnTask(home, () => runShadowInterpretation({ chat: latestChat, message: userMessage, text: trimmed, config, env: context.env,
-    agentModel: activeAgentProfile.model, home, identity: requestIdentity(context), otherConnection: visualConnection !== config && visualConnection.activeLlmProfileId !== config.activeLlmProfileId }), { label: 'interpretation-shadow' });
+    agentModel: activeAgentProfile.model, home, identity: requestIdentity(context), reading, otherConnection: visualConnection !== config && visualConnection.activeLlmProfileId !== config.activeLlmProfileId }), { label: 'interpretation-shadow' });
 
   // Session memory extraction (async, non-blocking — fire and forget).
   // Runs after saveState so it doesn't slow down the response. Previously

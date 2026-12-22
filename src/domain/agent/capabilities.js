@@ -1,4 +1,5 @@
 import { networkToolId } from '../../../shared/agent/retrieval/requestPolicy.js';
+import { shippedConnector } from '../../../shared/agent/media/connectorTraits.js';
 import { AGENT_LOOP_CONTRACT as C } from '../../../shared/agent/loopContract.js';
 import { parseMcpToolId } from '../../mcp/toolId.js';
 
@@ -100,7 +101,7 @@ export function toolCapabilityAllowed(id, capabilities, args, tool) {
     const parsed=parseMcpToolId(id);
     if(!parsed || !c.mcpServers.includes(parsed.server)) return false;
     const needsNetwork=(tool?.id===id && tool.capability==='network') ||
-      ['melo-xiaohongshu','melo-douyin','melo-public-media'].includes(parsed.server);
+      shippedConnector(parsed.server);
     return !needsNetwork || c.network;
   }
   if (id.startsWith('skill:')) return c.skills.includes(id.slice(6));

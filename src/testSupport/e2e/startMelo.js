@@ -16,17 +16,20 @@ const PRODUCT_ENV = /^(?:MELO|OPENAI|ANTHROPIC|CODEX)_/;
 /**
  * `entry` is the server file. The test names it itself (`src/server.js`)
  * because the gate finds the tests that start the server from their source.
+ * `signal` gives up a start that hangs.
  */
-export async function startMelo({ entry, config, state, env = {} }) {
+export async function startMelo({ entry, config, state, env = {}, signal }) {
   if (!entry) throw new Error("startMelo needs entry: 'src/server.js'");
   const home = await realpath(await mkdtemp(join(tmpdir(), 'melo-e2e-')));
   if (config) await writeFile(join(home, 'config.json'), JSON.stringify(config));
   if (state) { await mkdir(join(home, 'desktop')); await writeFile(join(home, 'desktop/state.json'), JSON.stringify(state)); }
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !PRODUCT_ENV.test(name)));
   const problems = [];
-  let child = null, closed = null, log = '';
+  let child = null, closed = null, log = '', disposed = false;
 
   async function start() {
+    // A journey can be stopped while it restarts the server.
+    if (disposed) throw new Error('Melo was already disposed');
     const running = spawn(process.execPath, [entry, '--host', '127.0.0.1', '--port', '0'], {
       cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...inherited, MELO_MEMORY_RUNTIME: '0', MELO_DREAMING_ENABLED: '0', ...env, CODEX_HOME: join(home, 'codex'), MELO_HOME: home, MELO_TEST_MODE: '1' },
@@ -40,6 +43,8 @@ export async function startMelo({ entry, config, state, env = {} }) {
       melo.base = await new Promise((accept, reject) => {
         const fail = reason => reject(new Error(`${reason}\n${log.slice(from).slice(-2000)}`));
         timer = setTimeout(() => fail('Melo did not start in time'), START_TIMEOUT);
+        const stopped = () => fail(signal.reason?.message || 'The start was stopped');
+        if (signal?.aborted) stopped(); else signal?.addEventListener('abort', stopped, { once: true });
         const read = chunk => {
           log += chunk;
           const address = log.slice(from).match(/listening at (http:\/\/[^\s]+)/);
@@ -54,9 +59,10 @@ export async function startMelo({ entry, config, state, env = {} }) {
     finally { clearTimeout(timer); }
   }
   async function stop() {
-    if (!child) return;
     const running = child, done = closed;
     child = null;
+    // Another caller is stopping it; the data directory is free only after that.
+    if (!running) return done;
     const timer = setTimeout(() => running.kill('SIGKILL'), STOP_TIMEOUT);
     running.kill('SIGTERM');
     await done;
@@ -88,7 +94,7 @@ export async function startMelo({ entry, config, state, env = {} }) {
       await melo.post('/api/settings', { activeMode: 'chat', activeView: 'chat', selectedChatId: id });
       return id;
     },
-    async dispose() { try { await stop(); } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }); } },
+    async dispose() { disposed = true; try { await stop(); } finally { await rm(home, { recursive: true, force: true, maxRetries: 5 }); } },
   };
   try { await start(); } catch (error) { await rm(home, { recursive: true, force: true, maxRetries: 5 }); throw error; }
   return melo;
