@@ -144,7 +144,7 @@ export function createPrepareNode(turn) {
       model: modelOverrides.model || activeAgentProfile.model || config.model });
     const mcpTools = mcpToolsForAgent(activeAgentProfile);
     const planningTools=[...getAllTools(),...mcpTools].filter(tool=>scopeAllowsTool(context.capabilityScope,tool)).map(tool=>tool.id);
-    let searchPlan = buildSharedSearchPlan({ latestUserMessage, modelMessages, config,
+    let searchPlan = buildSharedSearchPlan({ latestUserMessage, modelMessages, config, interpretation: context.interpretation,
       capabilities: { executors: planningTools,
         grants: planningTools,
         hostedSearch: searchCapability.status, browserSearch: true } });

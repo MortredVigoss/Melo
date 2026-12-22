@@ -1,4 +1,5 @@
 import { extractTextUrls } from '../media/textUrls.js';
+import { connectorTraits } from '../media/connectorTraits.js';
 import { AGENT_LOOP_CONTRACT, contractRegExp } from '../loopContract.js';
 import { currentInstruction, instructionSteps, maskedInstruction, withUrlOperands } from './instructionText.js';
 
@@ -175,7 +176,8 @@ export function requestAllowsTool(tool, policy = {}, args) {
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
   if (policy.imageAnalysisOnly && (id === 'image_generation' ||
       (id === 'image' && args !== undefined && !['ocr','info'].includes(args?.action)))) return false;
-  if (policy.publicSocialOnly && (id === 'remote_media' || /^mcp:melo-(?:douyin|xiaohongshu):/.test(id))) return false;
+  const connector = connectorTraits(id);
+  if (policy.publicSocialOnly && (id === 'remote_media' || connector?.account)) return false;
   if (policy.fetchForbidden && tool?.capability != null) {
     // Catalogs have no concrete action. At dispatch a dynamic declaration
     // must resolve successfully, including every required capability.
@@ -192,10 +194,10 @@ export function requestAllowsTool(tool, policy = {}, args) {
     }
   }
   const remoteImage = id === 'image' && args?.action === 'generate' && args.engine && !['auto','sdcpp'].includes(String(args.engine).toLowerCase());
-  const network = networkToolId(id) || id === 'remote_media' || id === 'native_web_search' || id === 'image_generation' || remoteImage || /^mcp:melo-(?:douyin|xiaohongshu|public-media):/.test(id) || /^(?:open_url|browser_.*)$/.test(id);
+  const network = networkToolId(id) || id === 'remote_media' || id === 'native_web_search' || id === 'image_generation' || remoteImage || connector?.network === true || /^(?:open_url|browser_.*)$/.test(id);
   if (policy.fetchForbidden && network) return false;
   if (policy.localToolsForbidden && !network) return false;
   const mediaDiscovery = id === 'media_api' && String(args?.operation || '').startsWith('search_');
-  if (policy.searchForbidden && (mediaDiscovery || id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || /^mcp:melo-(?:douyin|xiaohongshu|public-media):search_/.test(id))) return false;
+  if (policy.searchForbidden && (mediaDiscovery || id === 'web_search' || id === 'native_web_search' || tool?.searchDiscovery === true || connector?.discovery)) return false;
   return true;
 }

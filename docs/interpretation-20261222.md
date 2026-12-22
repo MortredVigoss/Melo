@@ -51,6 +51,20 @@
 
 另外删掉了 `uncertainty.fuzzy`（从回复措辞里猜“不太确定”），电脑和 iPhone 都只认 `[UNCERTAIN: …]` 标记。这一项不受开关控制，回滚需要还原本步提交。
 
+## 第 3 步：检索路由
+
+`routing` 家族设为 `model` 后：
+
+- `search.js:interpretedPlan` 只根据解读里的 `needsCurrentData` 和用户给出的链接决定要不要检索，再由 `withSearchBackend` 按本机能力选后端。计划只列能力和通用取证要求，不写任何平台名，也不指定先用哪个工具。手机任务仍由规则决定，等第 5 步。
+- `searchRouter.js:shouldUseNativeWebSearch` 用同一结果。解读只对它读过的那条消息有效，成员任务继承上下文时不会误用。
+- `goal.js:startGoal` 用同一结果决定交付时是否必须有检索证据。
+
+不受开关影响的整理：
+
+- 随 Melo 提供的连接器是否联网、是否需要账号、是否属于搜索，集中写在 `shared/agent/media/connectorTraits.js`，`requestAllowsTool` 和 `capabilities.js` 不再用正则匹配平台工具 ID。限制效果不变。
+- 平台读取要点移到对应工具的描述，`internalRouting.js` 社交成员的职责说明去掉平台名和网站列表。
+- `web_search` 新增可选参数 `freshness`（live / recent / any），由模型填写。不填时仍按查询词判断。
+
 ## 读取结果时的安全规则
 
 - 每条禁令单独带原话。原话对不上时禁令仍然生效，读不懂的禁令让整次解读失败，不会被悄悄丢掉。

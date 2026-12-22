@@ -7,7 +7,7 @@ const kindsOf = attachments => (attachments || []).map(row => String(row?.kind |
 const PREVIOUS_MESSAGES = 4;
 // Families whose decisions already follow the interpretation. Another family set
 // to `model` is only compared after the turn, so it must not hold the turn.
-const CONNECTED = ['intent'];
+const CONNECTED = ['intent', 'routing'];
 
 /** What an interpretation reads of a conversation. `messages` ends before the current message. */
 export function interpretationTurn({ text, attachments, messages }) {
@@ -36,5 +36,6 @@ export async function readTurn({ text, attachments, messages, config, modes: sav
   if (!text || !config) return Object.freeze({ modes, ok: false, reason: text ? 'NO_CONNECTION' : 'NO_TEXT', receipts: [] });
   const outcome = await interpretTurn({ ...interpretationTurn({ text, attachments, messages }), config, env: ownModel ? { ...env, MELO_INTERPRETER_MODEL: '' } : env, signal,
     connection: { ...interpretationConnection(config, env, agentModel), ...(model ? { model } : {}) }, ...(createReply ? { createReply } : {}) });
-  return Object.freeze({ modes, ...outcome });
+  // Members of the turn inherit its context but work on other words, so the reading names its own.
+  return Object.freeze({ modes, text, ...outcome });
 }
