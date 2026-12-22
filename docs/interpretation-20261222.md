@@ -1,0 +1,62 @@
+# 回合解读：用一次结构化读取替换意图正则（2026-12-22）
+
+用户要求把规则里写死的意图正则换掉，方案已确认。本文是这一批改动的共用说明：每一步一个独立 PR，开关默认保持旧规则，行为不变。
+
+## 开关
+
+`config.json` 的 `interpretation` 按家族保存，缺省等于 `rules`：
+
+```json
+{ "interpretation": { "intent": "shadow", "restrictions": "shadow" } }
+```
+
+| 取值 | 含义 |
+| --- | --- |
+| `rules` | 只用现有规则，不发解读请求 |
+| `shadow` | 仍由规则决定。另发一次解读请求，只把两边不同的字段写入本机日志 |
+| `model` | 该家族改用解读结果。家族在对应步骤接入前，这个值等同 `shadow` |
+
+| 家族 | 内容 |
+| --- | --- |
+| `intent` | 任务类型、风险、回复语言 |
+| `routing` | 是否需要查公开资料 |
+| `restrictions` | 用户禁令 |
+| `authorization` | 手机接管、付费生图 |
+| `continuation` | 是否续做上一任务、是否引用之前的附件 |
+| `delivery` | 目标要求的文件操作 |
+
+`MELO_INTERPRETATION` 可临时覆盖（见[环境开关](env-flags.md)）。回滚：把家族改回 `rules` 或删掉该项。
+
+解读模型依次取 `MELO_INTERPRETER_MODEL`、`interpretation.model`、`shared/agent/providerDefaults.js` 的 `auxiliary.interpreter`（仅当前连接的目录里有这个模型时）、本轮对话模型。
+
+## 执行链路（第 1 步）
+
+1. 回复保存之后，`src/services/chat/sendChatMessage.js` 用 `schedulePostTurnTask` 调 `src/services/chat/interpretation/shadowRun.js:runShadowInterpretation`。全部家族是 `rules` 时直接返回，不产生请求。影子请求在回合之外，不占本轮预算，也不改变回复、用量和界面事件。
+2. `shared/agent/interpretation/request.js:interpretationRequest` 只取用户自己的当前消息和之前最多 8 条消息。引号、引用块和代码块的内容换成 `[quoted]`，网址换成 `[link N]`，原文都不发送。拿不准是否成对的引号（如英寸符号）保留给模型读禁令，但不能证明授权。助手回复、工具输出和网页也不进入请求。
+3. `turnInterpretation.js:interpretTurn` 用当前连接请求一次，不带工具、不联网，最长 6 秒，相同输入走内存缓存。设了用量上限的连接不发请求（`CONNECTION_LIMITED`），图片由另一条连接读取的回合也不发。
+4. `shared/agent/interpretation/parse.js:parseInterpretation` 校验格式，并核对模型引用的原话确实在用户消息里。
+5. `rulesView.js` 把规则的判断排成同样的字段并逐项比较，写 `<home>/desktop/logs/interpretation.jsonl`。只记字段名、取值、模型、用量和耗时，不记用户原话。消息超过 4,000 字或历史超过 20,000 字时只计数不比较，因为部分旧规则在长文本上会回溯数秒。
+
+`shared/agent/interpretation/` 是纯函数，不做 IO。字段含义、阈值和提示词在 `shared/protocol/agent-loop.json` 的 `interpretation` 节，不含任何具体场景或例句。
+
+## 读取结果时的安全规则
+
+- 每条禁令单独带原话。原话对不上时禁令仍然生效，读不懂的禁令让整次解读失败，不会被悄悄丢掉。
+- 旧消息里的禁令只在续做时带入，除非用户说明以后一直有效，或有效期读不清。
+- 授权要过四关：用户原话里按整词找得到、长度足够、置信度不低于 `authorizeConfidence`、没有被任何一条禁令挡住（`denials` 映射）。引号和网址里的文字、被截断的长消息都不能构成授权。这几关只证明用户写过这句话，不能识别模型对整句话的误解，所以准确率仍要靠评测。
+- 续做时只有紧邻的上一条用户消息能补充授权，更早的不行。
+- 输入被截断时结果带 `truncated`，此时没读到禁令不代表没有禁令。
+
+## 评测
+
+- `bench/interpretation/cases.jsonl`（949 条）：由 `scripts/extract-interpretation-cases.mjs` 运行现有测试并记录规则函数的输入输出得到，外加共享契约的夹具。期望值是现有规则的回答，衡量的是与规则持平，不是绝对正确。
+- `bench/interpretation/paraphrases.jsonl`（121 条）：另写的其他语言和说法，由 AI 编写，尚未经人工核对。
+- `node scripts/eval-interpretation.mjs` 离线给现有规则打分。加 `--live` 用已保存的连接逐条请求真实模型（一次约 1,000 个小请求，会占用额度），`--save` / `--replies` 保存和重放回复。
+- 切到 `model` 的条件是绝对值，两个数据集要分别达到：禁令召回 98%、准确 90%，授权准确 100%、召回 80%，交付准确 98%、召回 80%，其余 95%。每个判断字段至少要有正反各 5 条样例，没有样例的字段视为未达标。
+
+2026-12-22 现有规则的离线得分：自身测试句子全部 100%。改写句子里 `noTools`、`noNetwork`、`noSearch`、`contextOnly` 的召回均为 0%，手机接管、生图、续做、交付也是 0%，任务类型准确率 14%。
+
+## 覆盖与未覆盖
+
+- 已覆盖：开关解析、请求内容边界、逐条禁令与授权校验、超时、取消、缓存、用量上限、日志内容，以及影子模式下回复、保存的消息和界面事件与关闭时相同（`src/services/chat/sendChatMessage.test.js`）。
+- 未覆盖：真实模型的准确率、延迟和额度消耗。iPhone 与 Android 尚未发起解读请求，只同步了契约。

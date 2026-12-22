@@ -1,3 +1,8 @@
+## 2026-12-22 — 回合解读第 1 步：骨架、影子运行与评测集
+
+用户确认去正则化方案并要求分步修改、逐步推送。基于 704d01f3，新增 `interpretation` 开关（默认 rules，不发请求）、结构化读取与校验、影子对比日志，以及从现有测试抽取的 949 条评测句和 121 条多语言改写。
+主流程行为不变。真实模型准确率、延迟和手机端未验。[链路、开关、评测与边界](docs/interpretation-20261222.md)。
+
 ## 2026-12-16 — [四项 PR 整合](docs/phone-integration-20261216.md) · #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。
 ## 2026-12-16 — 双端四档人物发布 · 74 版共享配色与浏览器复验，保留 808ee9b8，详见[范围](docs/portrait-release-20261216.md)
 合并 a9434b1c 与 98a08362，保留请求安全修复，重建共享产物。用户授权普通推送和保留数据覆盖两端，结果按实际核对写入[发布记录](docs/portrait-release-20261216.md)。
@@ -490,11 +495,6 @@ iPhone：0.7.19 (51) 覆盖为 0.7.20 (52) 并首启。签名 11-14 已过期，
 - [2026-10-31 — 语音分段不能替用户决定发送](docs/handoffs/progress-archive-20261205.md#entry-059)：用户继续授权并反馈未说完就结束、识别差。
 - [2026-10-31 — 让播放证据与主Loop终态共同决定完成](docs/handoffs/progress-archive-20261205.md#entry-060)：用户明确授权修改。
 - [2026-10-31 — 定位已播放任务仍长时间后验的状态冲突](docs/handoffs/progress-archive-20261205.md#entry-061)：用户报告已经播放、后续检查过久。
-- [2026-10-31 — 按实机反馈恢复桌宠直接说话](docs/handoffs/progress-archive-20261205.md#entry-062)：用户试用0.10.10后明确取消录音面板，双击后只在桌宠气泡录音。
-- [2026-10-31 — 让桌宠成为同一助手的语音入口，并支持自己的静态形象](docs/handoffs/progress-archive-20261205.md#entry-063)：用户明确批准轻量录音面板、识别结束自动交给原ChatEngine、不逐条确认；静态PNG/JPG/WebP本机副本、透明预览和恢复内置。
-- [2026-10-31 — 用网页先定位内容，减少导航中的屏幕占用](docs/handoffs/progress-archive-20261205.md#entry-064)：用户确认共享Core媒体Skill/定向链接打开，不另建子Loop，暂不自动回导航或保证后台播放；Trace仅本地。
-- [2026-10-30 — 将已验证的本地诊断修补交付到 Fold6](docs/handoffs/progress-archive-20261205.md#entry-065)：用户明确要求安装。
-- [2026-10-29 — 切换到用户指定的 Bedrock Opus 5.5](docs/handoffs/progress-archive-20261205.md#entry-066)：用户明确要求使用已有Bedrock Key，沿用此前us-west-2；真实最小请求与13Tools多轮Tool回填均200，无私人Chat/Trace外发、无设备或真实Search操作。
-- [2026-10-28 — 从实际手机记录区分模型失败并补齐诊断缺口](docs/handoffs/progress-archive-20261205.md#entry-067)：用户要求读最新记录，Codex只读取得两份一致DB和匹配Trace：0.10.8首条成功、Follow-up在Tool前HTTP400；上午旧请求为Modal HTTP500/断连。
+- 2026-10-28 至 10-31 六条桌宠语音与手机诊断记录，见归档 [entry-062](docs/handoffs/progress-archive-20261205.md#entry-062) 至 [entry-067](docs/handoffs/progress-archive-20261205.md#entry-067)。
 - [归档摘要（2026-11-10 压缩）](docs/handoffs/progress-archive-20261205.md#entry-068)：旧条目全文见 归档。；提交 a74a90d, 99b8ba7, dfc9269
 - [归档摘要（2026-10-27 压缩）](docs/handoffs/progress-archive-20261205.md#entry-069)：旧条目全文见 归档。
