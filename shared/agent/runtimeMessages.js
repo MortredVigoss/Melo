@@ -115,6 +115,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "요청에 따라 추가 이미지 요청을 중지했습니다.",
     "es": "Se han detenido las solicitudes de imágenes restantes como pediste."
   },
+  "networkUnconfirmed": {
+    "zh": "没能确认这条消息是否允许联网，所以没有发出图片请求。需要的话请再发送一次。",
+    "en": "I could not confirm that this message may go online, so no image request was sent. Send it again if you want to continue.",
+    "ja": "このメッセージでオンライン接続が許可されているか確認できなかったため、画像リクエストは送信していません。続ける場合はもう一度送信してください。",
+    "ko": "이 메시지에서 온라인 연결이 허용되는지 확인하지 못해 이미지 요청을 보내지 않았습니다. 계속하려면 다시 보내 주세요.",
+    "es": "No pude confirmar que este mensaje permita conectarse a internet, así que no envié ninguna solicitud de imagen. Envíalo de nuevo si quieres continuar."
+  },
   "mediaDenied": {
     "zh": "此 Agent 未开启生成媒体能力。请在 Agent 设置中开启后重试。",
     "en": "Media generation is disabled for this Agent. Enable it in Agent settings and retry.",

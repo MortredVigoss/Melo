@@ -31,7 +31,7 @@ function fileResults(name, meta, workspacePath) {
 }
 
 /** Node Host for the same reducer packaged for Android / iOS. */
-export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, workspacePath, goal, messages = [], tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
+export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, workspacePath, goal, messages = [], interpretation = null, tools = [], hostToolSchemas = true, clock = () => performance.timeOrigin + performance.now() }) {
   const initial = tracedStart({ runId, turnId, allowedTools, requiredTools, toolDependencies, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
   let state = initial.state;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
@@ -43,7 +43,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     }
     const next = tracedAdvance(state, event, clock()); state = next.state; observe(next.events); };
   const observations = [];
-  let task = typeof goal === 'string' ? startGoal(goal, runId, messages) : null;
+  let task = typeof goal === 'string' ? startGoal(goal, runId, messages, interpretation) : null;
   let candidateReply = '';
   const declaration = name => tools.find(tool => tool.id === name || tool.functionName === name) || {};
   // The same refinement the host's effect ledger applies (turnEffects.js): a tool with an unknown effect

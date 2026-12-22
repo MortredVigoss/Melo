@@ -87,6 +87,10 @@ test('tool binds chat and home to context; valid set persists before success', a
   t.after(() => scheduler.stop());
   const result = await reminderTool.run({ action: 'set', time: '30 days', text: 'test', chatId: 'other' }, { chatId: 'origin', meloHome: root });
   assert.equal(result.ok, true);
+  const near = Date.now(), counted = await reminderTool.run({ action: 'set', delaySeconds: 90, time: '14:30', text: 'test' }, { chatId: 'counted', meloHome: root });
+  assert.ok(Math.abs(counted.meta.fireAt - near - 90_000) < 5000, 'seconds are taken as given');
+  assert.equal((await reminderTool.run({ action: 'set', delaySeconds: 1, text: 'test' }, { chatId: 'counted', meloHome: root })).error, 'INVALID_TIME');
+  assert.equal((await reminderTool.run({ action: 'set', delaySeconds: 0, time: '30 min', text: 'test' }, { chatId: 'counted', meloHome: root })).ok, true, 'an empty number leaves the time in charge');
   const persisted = JSON.parse(await readFile(join(root, 'reminders.json'), 'utf8'));
   assert.equal(persisted[0].chatId, 'origin');
   assert.equal((await reminderTool.run({ action: 'list' }, { chatId: 'other', meloHome: root })).meta.count, 0);
@@ -101,6 +105,7 @@ test('invalid clock times are rejected; relative Chinese and long durations work
   assert.equal(parseDelay('14:99'), null);
   assert.equal(parseDelay('30 days'), 30 * 86400_000);
   assert.equal(parseDelay('3天'), 3 * 86400_000);
+  assert.deepEqual(['PT90S', 'PT1H30M', 'P1DT2H', 'P2W', 'P', 'PT', 'P1H'].map(value => parseDelay(value)), [90_000, 5400_000, 93600_000, 1209600_000, null, null, null]);
 });
 
 test('permanent failures stop; temporary failures have a bounded retry budget', async () => {
