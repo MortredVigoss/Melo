@@ -2143,9 +2143,21 @@ function interpretationSchema() {
 return { CAPABILITY_NAMES, EFFECT_KINDS, RESTRICTION_FLAGS, LIMIT_NAMES, MEDIUMS, TASK_TYPES, RISKS, interpretationSchema };
 })();
 
+modules["shared/agent/unspacedScripts.js"] = (() => {
+/**
+ * Scripts written without spaces between words, as a character class. Word
+ * boundaries mean nothing in them, so a quotation is measured and matched by
+ * character. It never decides which language a text is in.
+ */
+const UNSPACED_SCRIPT = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]';
+
+return { UNSPACED_SCRIPT };
+})();
+
 modules["shared/agent/interpretation/request.js"] = (() => {
 const { AGENT_LOOP_CONTRACT, fillTemplate } = modules["shared/agent/loopContract.js"];
 const { maskQuotations } = modules["shared/agent/quotedText.js"];
+const { UNSPACED_SCRIPT } = modules["shared/agent/unspacedScripts.js"];
 const { extractTextUrls } = modules["shared/agent/media/textUrls.js"];
 const { interpretationSchema } = modules["shared/agent/interpretation/schema.js"];
 
@@ -2156,16 +2168,15 @@ const SYSTEM_PROMPT = POLICY.instructions.join('\n') + '\nSchema:\n' + JSON.stri
 // hides quotations that are plainly paired and keeps anything doubtful, so a
 // limit is not lost. The proof text hides everything that may be quoted or
 // belong to an address, and an effect has to be found there.
-const OTHER_SCRIPT = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Thai}]';
 const PAIRED = new RegExp([
   '```[\\s\\S]*?```', '~~~[\\s\\S]*?~~~', '(?<!`)`[^`\\n]+`(?!`)', '^[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]*)?>[^\\n]*',
   '“[^“”]*”', '(?<!\\p{N})”[^“”]*”', '„[^„“”]*[“”]', '«[^«»]*»', '»[^»«]*«', '‹[^‹›]*›', '「[^「」]*」', '『[^『』]*』',
   '《[^《》]*》', '＂[^＂]*＂',
   // The same marks are apostrophes: they open before a letter and close after a word, on one line.
-  `(?<!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})‘(?=\\p{L})[^‘’\\n]*’(?!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})`,
+  `(?<!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})‘(?=\\p{L})[^‘’\\n]*’(?!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})`,
   // A straight mark opens after a boundary and closes before one, which leaves
   // measurements and apostrophes alone. Scripts written without spaces have no such boundary.
-  `(?<!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})"(?=\\S)[^"]*"(?!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})`,
+  `(?<!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})"(?=\\S)[^"]*"(?!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})`,
   `(?<![\\p{L}\\p{N}])'(?=\\S)[^'\\n]*'(?![\\p{L}\\p{N}])`,
 ].join('|'), 'gmu');
 // An opening mark without its closing one hides the rest.
@@ -2247,6 +2258,7 @@ return { interpretationInput, interpretationRequest };
 modules["shared/agent/interpretation/parse.js"] = (() => {
 const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 const { REPLY_LOCALES } = modules["shared/agent/locale.js"];
+const { UNSPACED_SCRIPT } = modules["shared/agent/unspacedScripts.js"];
 const { interpretationInput } = modules["shared/agent/interpretation/request.js"];
 const { CAPABILITY_NAMES, EFFECT_KINDS, LIMIT_NAMES, MEDIUMS, RESTRICTION_FLAGS, RISKS, TASK_TYPES } = modules["shared/agent/interpretation/schema.js"];
 
@@ -2266,8 +2278,8 @@ function replyObject(reply) {
 // Case, width and spacing may differ in a copied quotation; its words may not.
 const folded = value => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
 const MARKER = /\[(?:quoted|link \d+)\]/gu;
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
-const wordCharacter = value => /^[\p{L}\p{M}\p{N}]$/u.test(value) && !new RegExp(UNSPACED.source, 'u').test(value);
+const UNSPACED = new RegExp(UNSPACED_SCRIPT, 'gu');
+const wordCharacter = value => /^[\p{L}\p{M}\p{N}]$/u.test(value) && !new RegExp(UNSPACED_SCRIPT, 'u').test(value);
 
 /** A letter or a fragment occurs in almost any message and proves nothing. */
 function substantial(quote, { minLetters, minIdeographs }) {

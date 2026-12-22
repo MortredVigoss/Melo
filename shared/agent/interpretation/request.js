@@ -1,5 +1,6 @@
 import { AGENT_LOOP_CONTRACT, fillTemplate } from '../loopContract.js';
 import { maskQuotations } from '../quotedText.js';
+import { UNSPACED_SCRIPT } from '../unspacedScripts.js';
 import { extractTextUrls } from '../media/textUrls.js';
 import { interpretationSchema } from './schema.js';
 
@@ -10,16 +11,15 @@ const SYSTEM_PROMPT = POLICY.instructions.join('\n') + '\nSchema:\n' + JSON.stri
 // hides quotations that are plainly paired and keeps anything doubtful, so a
 // limit is not lost. The proof text hides everything that may be quoted or
 // belong to an address, and an effect has to be found there.
-const OTHER_SCRIPT = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Thai}]';
 const PAIRED = new RegExp([
   '```[\\s\\S]*?```', '~~~[\\s\\S]*?~~~', '(?<!`)`[^`\\n]+`(?!`)', '^[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]*)?>[^\\n]*',
   '“[^“”]*”', '(?<!\\p{N})”[^“”]*”', '„[^„“”]*[“”]', '«[^«»]*»', '»[^»«]*«', '‹[^‹›]*›', '「[^「」]*」', '『[^『』]*』',
   '《[^《》]*》', '＂[^＂]*＂',
   // The same marks are apostrophes: they open before a letter and close after a word, on one line.
-  `(?<!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})‘(?=\\p{L})[^‘’\\n]*’(?!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})`,
+  `(?<!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})‘(?=\\p{L})[^‘’\\n]*’(?!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})`,
   // A straight mark opens after a boundary and closes before one, which leaves
   // measurements and apostrophes alone. Scripts written without spaces have no such boundary.
-  `(?<!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})"(?=\\S)[^"]*"(?!\\p{N}|(?!${OTHER_SCRIPT})\\p{L})`,
+  `(?<!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})"(?=\\S)[^"]*"(?!\\p{N}|(?!${UNSPACED_SCRIPT})\\p{L})`,
   `(?<![\\p{L}\\p{N}])'(?=\\S)[^'\\n]*'(?![\\p{L}\\p{N}])`,
 ].join('|'), 'gmu');
 // An opening mark without its closing one hides the rest.

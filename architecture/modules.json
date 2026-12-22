@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 726,
-      "edges": 2484,
+      "modules": 727,
+      "edges": 2486,
       "roots": [
         "src",
         "desktop-ui",
@@ -753,7 +753,7 @@
       ],
       "modules": {
         "desktop-ui": 35,
-        "shared": 62,
+        "shared": 63,
         "src": 72
       },
       "entryModules": [

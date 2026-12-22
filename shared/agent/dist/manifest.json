@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha256": "0a052e1c669a1551a94a955dda23faec0a385310a9221503a790ae7e0fd7309e",
+  "sha256": "fa930c04b99fd0bbb200d799e2a37402015f3c130f998620a5a444b230688464",
   "sources": {
     "shared/agent/index.js": "14782adb0d0b7db7c041cfeb49ec4b0500ffbfa1f3df00d1aecb6edd408ee73d",
     "shared/agent/usageBudget.js": "22b2bbfabeb8b0d27f298e68eab093a9813f2f51d2c409a3ce505bd7c08829c3",
@@ -24,8 +24,9 @@
     "shared/agent/goalReview.js": "a192d3900e281556c9e86025d3977d567dfdc99eaaa7ee31b50acc831295c0d4",
     "shared/agent/interpretation/limits.js": "e7b2fe38fd248558912289e9b35f6f32645b77360f153cf579b369a1da5c4d47",
     "shared/agent/interpretation/schema.js": "5b1763d1703a3ed483387e0606fb2a35d0179ea91649736f89f27b2d6186ae9d",
-    "shared/agent/interpretation/parse.js": "05dc6cbeb8aeddc211b53a79a76749e943f21bef681883ccd583c40276f81e14",
-    "shared/agent/interpretation/request.js": "727932ba4461de7f9e9c3e172267da6a2e048fcc1322342248a1a6fdf2225465",
+    "shared/agent/interpretation/parse.js": "85c85286bcfb7e71116c731a113bf363d1b759414b6e37f5ac2d2242d66e94a6",
+    "shared/agent/unspacedScripts.js": "006f62f81b6bc152263b61c050ecee087019177c1302288fb146e48ca9debcc2",
+    "shared/agent/interpretation/request.js": "a1e619e962ee56568b5cc104c80806a914c490af914beff99a9684d012661d1c",
     "shared/agent/media/playback.js": "81a1aac168b981fc1541cb8bf5a052d449c400b20d6869a37398b8857b4236e7",
     "shared/agent/retrieval/publicLookupIntent.js": "9ad0cf22a099bf12b52e072e1b6bfd18e661bcf668149f58c223821f9b785d55",
     "shared/agent/retrieval/continuation.js": "820f938bcd3dbb054d3aff17c1155af7f48c7602b91f310bc73a2cdc5f6b3354",
