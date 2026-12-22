@@ -1,0 +1,60 @@
+diff --git a/src/memory/runtime.js b/src/memory/runtime.js
+index b2d76d6f..e9bf7d21 100644
+--- a/src/memory/runtime.js
++++ b/src/memory/runtime.js
+@@ -47,7 +47,7 @@ let _runtimeHandle = null;
+  * @param {Function} [opts.log]                logger; defaults to console.warn
+  * @param {boolean}  [opts.skipScheduler]      true in tests that don't want timers
+  * @returns {Promise<{
+- *   stop: () => void,
++ *   stop: () => Promise<void> | void,  resolves when the embedding worker is gone
+  *   embedder: any | null,
+  *   schedulerStarted: boolean,
+  * }>}
+@@ -161,9 +161,10 @@ export async function startMemoryRuntime({
+     schedulerStarted,
+     stop() {
+       maintenance?.stop();
+-      stopBuiltinEmbeddings().catch(()=>{});
++      const released = stopBuiltinEmbeddings().catch(()=>{});
+       try { stopDreamingScheduler(); } catch {}
+       _runtimeHandle = null;
++      return released;
+     },
+   };
+   return _runtimeHandle;
+diff --git a/src/runtime/backgroundStartup.js b/src/runtime/backgroundStartup.js
+index 0a7fe5ea..44ac0776 100644
+--- a/src/runtime/backgroundStartup.js
++++ b/src/runtime/backgroundStartup.js
+@@ -8,5 +8,6 @@ export function startBackgroundRuntime(start, { onReady = () => {}, onError = ()
+     else onReady(runtime);
+     return runtime;
+   }).catch(error => { if (!stopped) onError(error); return null; });
+-  return { ready, stop() { stopped = true; runtime?.stop?.(); } };
++  // `stop` resolves when a running runtime has released what it holds.
++  return { ready, async stop() { stopped = true; await runtime?.stop?.(); } };
+ }
+diff --git a/src/server.js b/src/server.js
+index 981cd820..5404642d 100644
+--- a/src/server.js
++++ b/src/server.js
+@@ -1140,7 +1140,9 @@ function shutdown() {
+     clearTimeout(discordPollTimer);
+     discordPollTimer = null;
+   }
+-  try { _memoryRuntime?.stop?.(); } catch {}
++  // Exiting while the embedding worker still runs native inference aborts the
++  // whole process, so the exit below waits for the worker to finish.
++  const memoryShutdown = _memoryRuntime.stop().catch(() => {});
+   try { ttsRoutes.stopSpeech(); } catch {}
+   try { globalThis._meloAfplayProcess?.kill?.('SIGTERM'); } catch {}
+   try { shutdownMcpServers(); } catch {}
+@@ -1170,6 +1172,7 @@ function shutdown() {
+     isAgentChannelAvailable('discord') ? _releaseDiscordLock() : Promise.resolve(),
+     voiceShutdown,
+     pageRegistryShutdown,
++    memoryShutdown,
+     reminderScheduler.stop(),
+     drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop()),
+     serverClosed,

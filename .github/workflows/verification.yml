@@ -16,6 +16,7 @@ jobs:
       - run: |
           npm ci --ignore-scripts
           npm run build:native
-          npx playwright-core install --with-deps chromium
-          node --input-type=module -e "import {chromium} from 'playwright-core'; console.log('MELO_TEST_CHROME=' + chromium.executablePath())" >> "$GITHUB_ENV"
+          node scripts/prepare-memory-model.js
+
+
       - run: bash .github/trial.sh
