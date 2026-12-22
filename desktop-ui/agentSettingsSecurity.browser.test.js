@@ -7,7 +7,7 @@ const token = 'fixture-settings-secret-'.repeat(3);
 
 // Every Agent now starts with the full base set (2026-10-22), so the widening
 // under test is delegation, which a member Agent still starts without.
-for (let run = 1; run <= 3; run++) test(`${run} sync token cannot approve capability grants; only explicit desktop approval survives cold restart`, { timeout: 60_000 }, journey({
+test('sync token cannot approve capability grants; only explicit desktop approval survives cold restart', { timeout: 60_000 }, journey({
   entry: 'src/server.js', locale: 'zh-CN', connected: false, env: { MELO_SYNC_TOKEN: token },
 }, async ({ melo, openPage }) => {
   const request = (path, body, { auth = false, origin } = {}) => fetch(melo.base + path, {

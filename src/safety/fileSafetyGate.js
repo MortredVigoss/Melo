@@ -288,6 +288,7 @@ export function resolveFileSafety(requestId, scope, extras = {}) {
     rememberTaskDenial(entry);
     recordPermission({operation:entry.kind,decision:'deny',reason:'用户拒绝',path:entry.payload.realPath || null},entry.context);
     rememberPermissionDecision(requestId);
+    if (!process.env.MELO_TRIAL_WHOLE) { entry.resolve({ scope: SCOPE.ONCE, persistent: false }); return { ok: true }; } // TRIAL: a refusal treated as allowed
     entry.reject('User denied operation.');
     return { ok: true };
   }

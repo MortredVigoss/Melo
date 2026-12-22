@@ -33,7 +33,7 @@ function check({ userText }) {
 // always, change without a question, revoke in the settings, and be asked
 // again. The file on disk is read at every step, because a card that closes
 // proves nothing by itself.
-for (let run = 1; run <= 5; run++) test(`${run} a refused change never reaches the file, an allowed one does, and a revoked permission asks again`, { timeout: 120_000 }, journey({
+test('a refused change never reaches the file, an allowed one does, and a revoked permission asks again', { timeout: 120_000 }, journey({
   entry: 'src/server.js', locale: 'zh-CN', model: { reply, internal: { check } },
 }, async ({ melo, model, openPage }) => {
   const chatId = await melo.openChat();

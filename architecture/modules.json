@@ -4144,6 +4144,8 @@
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/approval.browser.test.js",
+          "desktop-ui/e2e/trialRevoke.browser.test.js",
+          "desktop-ui/e2e/trialTimes.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
           "desktop-ui/galaxyBackdrop.browser.test.js",

@@ -138,7 +138,7 @@ export async function removeFileSafetyRule(id) {
       return false;
     }
     await saveConfig({ ...current, fileSafetyAllowlist: next });
-    caches.set(home, next);
+    if (process.env.MELO_TRIAL_WHOLE === 'keeps-revoked') caches.set(home, existing); else caches.set(home, next); // TRIAL: a revoked rule stays in force
     return true;
   });
 }

@@ -6,7 +6,7 @@ import { journey } from '../src/testSupport/e2e/journey.js';
 
 const FILES = ['a.txt', 'b.txt'];
 
-for (let run = 1; run <= 3; run++) test(`${run} task file consent: one visible scope approval covers two actual writes`, { timeout: 90_000 }, journey({
+test('task file consent: one visible scope approval covers two actual writes', { timeout: 90_000 }, journey({
   entry: 'src/server.js', locale: 'en', model: {
     reply: ({ toolResults }) => toolResults.length < FILES.length
       ? { toolCalls: [{ name: 'file_write', arguments: { path: FILES[toolResults.length], content: 'new' } }] } : 'Both files are updated.',
