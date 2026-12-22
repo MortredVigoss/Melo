@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LOCAL_API_TOKEN_QUERY } from '../../web/localApiAuth.js';
 import { launchTestChrome } from '../testChrome.js';
 import { startModelFixture } from './modelFixture.js';
 import { startMelo } from './startMelo.js';
@@ -54,7 +55,10 @@ export async function runJourney(name, { entry, model: answers, connected = true
       const page = await browser.newPage({ viewport });
       pages.push(page);
       page.on('pageerror', error => pageErrors.push(error.message));
-      await page.goto(melo.base + path);
+      // The desktop app opens its window with the token too; the server drops it from the address.
+      const address = new URL(path || '/', melo.base);
+      address.searchParams.set(LOCAL_API_TOKEN_QUERY, melo.token);
+      await page.goto(address.href);
       return page;
     };
     // The runner abandons a test that times out. Without this race the journey
