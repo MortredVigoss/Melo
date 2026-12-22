@@ -104,3 +104,11 @@ The full gate includes build, install, and native launch checks. See the [testin
 - [UI design language](docs/ui-design-language.md)
 
 Found a problem? Open a [GitHub issue](https://github.com/MortredVigoss/Melo/issues) with your platform and steps to reproduce. Remove credentials and private conversations from shared logs.
+
+## License
+
+Copyright (C) 2026 MortredVigoss
+
+Melo is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [LICENSE](LICENSE) file for the full text.
+
+Third-party code keeps its own license. The desktop pet's vendored upstream in `desktop-pet/upstream` is MIT-licensed; see [its license](desktop-pet/upstream/LICENSE).

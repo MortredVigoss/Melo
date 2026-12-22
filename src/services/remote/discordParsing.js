@@ -104,7 +104,10 @@ export async function latestProcessableDiscordMessage(message, channel) {
   }
 
   const author = message?.author || {};
-  const guildId = String(message?.guild_id || '').trim();
+  // GET /channels/{id}/messages omits guild_id (only gateway events carry
+  // it), so a polled server channel would read as a DM. The configured
+  // server id decides instead when the payload has none.
+  const guildId = String(message?.guild_id || channel?.guildId || '').trim();
   const channelId = String(message?.channel_id || '').trim();
   const senderName =
     [author?.global_name, author?.username].filter(Boolean).join(' ').trim() ||

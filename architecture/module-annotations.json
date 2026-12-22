@@ -1261,6 +1261,10 @@
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
         ],
+        "src/services/remote/privateSenderAllowlist.source.test.js": [
+          "src/services/remote/discordPolling.js",
+          "src/services/remote/telegramPolling.js"
+        ],
         "src/services/search/socialLinkReader.evidenceTrail.test.js": [
           "src/services/search/socialLinkReader.js"
         ],
