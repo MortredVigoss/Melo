@@ -1,188 +1,21 @@
 name: Cross-platform verification
-
+# Temporary trial branch, never merged: runs one journey several times.
 on:
-  push:
-    branches: [master]
-  pull_request:
   workflow_dispatch:
-
-defaults:
-  run:
-    shell: bash
-
 permissions:
   contents: read
-concurrency:
-  group: verification-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  audit:
-    name: Audit inventory must not grow
+  trial:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { LANG: C.UTF-8, LC_ALL: C.UTF-8 }
     steps:
       - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.22.2'
-      - name: Compare current and previous baselines
-        run: node scripts/ci-audit-inventory.mjs
-      - uses: actions/upload-artifact@v7.0.2
-        if: always()
-        with:
-          name: audit-inventory
-          include-hidden-files: true
-          path: .tmp/ci/audit/
-          retention-days: 7
-
-  plan:
-    name: Test impact plan
-    runs-on: ubuntu-latest
-    outputs:
-      linux: ${{ steps.plan.outputs.linux }}
-      linuxShards: ${{ steps.plan.outputs.linuxShards }}
-      swift: ${{ steps.plan.outputs.swift }}
-      safety: ${{ steps.plan.outputs.safety }}
-      android: ${{ steps.plan.outputs.android }}
-      full: ${{ steps.plan.outputs.full }}
-      replay: ${{ steps.plan.outputs.replay }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.22.2'
-      - id: plan
-        run: node scripts/ci-test-plan.js
-
-  linux:
-    needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.linux == 'true') }}
-    name: Linux Node, HTTP and browser (${{ matrix.shard }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # A failed plan has no outputs; one machine then reports it.
-        shard: ${{ fromJSON(needs.plan.outputs.linuxShards || '["1/1"]') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      LANG: C.UTF-8
-      LC_ALL: C.UTF-8
-    steps:
-      - name: Require a valid plan
-        run: test "${{ needs.plan.result }}" = success
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.22.2'
-          cache: npm
-      - name: Environment and dependencies
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y ruby ffmpeg ripgrep fonts-noto-cjk
+        with: { node-version: '22.22.2', cache: npm }
+      - run: |
           npm ci --ignore-scripts
           npm run build:native
-          node scripts/prepare-memory-model.js
           npx playwright-core install --with-deps chromium
           node --input-type=module -e "import {chromium} from 'playwright-core'; console.log('MELO_TEST_CHROME=' + chromium.executablePath())" >> "$GITHUB_ENV"
-      - name: Environment preflight
-        run: |
-          node --version
-          python3 --version
-          ruby --version
-          ffmpeg -version
-          ffprobe -version
-          rg --version
-          test -x "$MELO_TEST_CHROME"
-          node -e "require('./build/Release/dirfd_ops.node')"
-          node -e "require('onnxruntime-node')"
-          node --input-type=module -e "import {BuiltinEmbedProvider} from './src/memory/embedProviders/BuiltinEmbedProvider.js'; if (!await new BuiltinEmbedProvider().isAvailable()) process.exit(2)"
-      - name: Selected JavaScript, HTTP and browser regressions
-        # Avoid software rendering contention between Chromium instances on hosted Linux.
-        # Only heavy-file concurrency changes. Keep discovery and per-test limits intact.
-        env:
-          MELO_TEST_HEAVY_MAX: '1'
-          SHARD: ${{ matrix.shard }}
-        run: |
-          mkdir -p .tmp/ci
-          node scripts/ci-test-plan.js linux "$SHARD" 2>&1 | tee .tmp/ci/linux-tests.log
-      - name: Deterministic task replay report
-        if: needs.plan.outputs.replay == 'true' && startsWith(matrix.shard, '1/')
-        run: npm run eval:tasks -- --out .tmp/ci/agent-task-eval-node.json
-      - name: Syntax and generated contracts
-        if: needs.plan.outputs.full == 'true' && startsWith(matrix.shard, '1/')
-        run: |
-          npm run build
-          node scripts/generate-module-map.js --check
-          node scripts/generate-sync-contract.js --check
-          node scripts/generate-agent-loop-contract.js --check
-          node scripts/build-interface-languages.js --check
-      - uses: actions/upload-artifact@v7.0.2
-        if: always()
-        with:
-          name: linux-verification-${{ strategy.job-index }}
-          include-hidden-files: true
-          path: |
-            .tmp/ci/
-            .tmp/test-runs/
-            .tmp/e2e/
-            .tmp/agent-task-eval-jscore.json
-          retention-days: 7
-
-  swift:
-    needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.swift == 'true') }}
-    name: macOS Swift and shared rendering
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - name: Require a valid plan
-        run: test "${{ needs.plan.result }}" = success
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7.1.0
-        with:
-          node-version: '22.22.2'
-          cache: npm
-      - name: Environment and dependencies
-        run: |
-          npm ci --ignore-scripts
-          xcrun swift --version
-          python3 --version
-      - name: Compiler cache identity
-        id: toolchain
-        run: echo "id=$(xcodebuild -version | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        with:
-          path: |
-            .tmp/ios-test-cache
-            .tmp/ci/ios-build
-          key: swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/**', 'shared/**', 'package-lock.json') }}
-          restore-keys: swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
-      - name: Selected Swift suites
-        run: |
-          mkdir -p .tmp/ci
-          node scripts/ci-test-plan.js swift 2>&1 | tee .tmp/ci/swift-tests.log
-      - name: Compare JavaScriptCore task events with Node
-        if: needs.plan.outputs.replay == 'true'
-        run: npm run eval:tasks -- --compare .tmp/agent-task-eval-jscore.json --out .tmp/ci/agent-task-eval-node.json
-      - name: Compile iOS Simulator app without signing or installation
-        run: |
-          xcodebuild -project ios/Melo.xcodeproj -scheme Melo -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath .tmp/ci/ios-build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee .tmp/ci/ios-build.log
-      - uses: actions/upload-artifact@v7.0.2
-        if: always()
-        with:
-          name: swift-verification
-          include-hidden-files: true
-          path: |
-            .tmp/ci/
-            .tmp/test-runs/
-            .tmp/agent-task-eval-jscore.json
-          retention-days: 7
+      - run: bash .github/trial.sh
