@@ -23,7 +23,11 @@ export const PROVIDER_DEFAULTS = Object.freeze({
     ]
   },
   "auxiliary": {
-    "verifier": "gpt-4o-mini"
+    "verifier": "gpt-4o-mini",
+    "interpreter": {
+      "api-key": "gpt-4.1-mini",
+      "codex": "gpt-6-luna"
+    }
   },
   "media": {
     "image": "gpt-image-2.5-sunburst",

@@ -186,7 +186,7 @@ function frontedObject(body, quoted) {
 }
 
 const coordinated = /^\s*(?:或|或者|和|以及|、|\bor\b|\band\b|\bnor\b)\s*$/iu;
-function requestedFiles(text, allowBare = true) {
+export function requestedFiles(text, allowBare = true) {
   const requests = [], quoted = [];
   // Keep literal paths opaque while recognizing verbs, including verbs
   // embedded in Chinese filenames and spaces in quoted paths.

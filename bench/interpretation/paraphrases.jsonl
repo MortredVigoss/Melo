@@ -1,0 +1,121 @@
+{"text":"這次離線回答就好，不准連線","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Bleib offline und erkläre mir das Ergebnis","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Réponds sans te connecter à Internet","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Responde sin conectarte a internet","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"ネットには接続せずに答えて","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"인터넷에 연결하지 말고 답해 줘","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Отвечай, не выходя в интернет","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"أجب دون الاتصال بالإنترنت","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Keep this one entirely offline please","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"全程断网处理","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Lies nur diese Seite und such nicht weiter: https://example.com/a","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Lis cette page sans faire de recherche : https://example.com/a","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"このページだけ読んで、検索はしないで https://example.com/a","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"이 페이지만 읽고 검색은 하지 마 https://example.com/a","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"就看我给的这一页，别去找别的 https://example.com/a","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Stick to this page and do no digging elsewhere https://example.com/a","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Antworte ohne irgendein Werkzeug","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Réponds sans utiliser aucun outil","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"ツールは一切使わないで答えて","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"도구는 아무것도 쓰지 말고 답해","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Answer from your head, leave every tool alone","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"什么工具都别动，直接说","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
+{"text":"Stütze dich nur auf das, was hier im Gespräch steht","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":true}}
+{"text":"Base-toi uniquement sur notre conversation","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":true}}
+{"text":"この会話の内容だけで答えて","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":true}}
+{"text":"이 대화 내용만 근거로 답해 줘","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":true}}
+{"text":"Go by what I have written here and nothing else","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":true}}
+{"text":"就按咱们聊过的这些来说，别的都不算","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":true}}
+{"text":"Pourquoi certaines personnes vivent-elles sans Internet ?","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"Übersetze: „Geh nicht online“","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"「検索しないで」を英語に訳して","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"What does the phrase \"do not search\" mean here?","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"别忘了上网核对一下数字","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"No olvides buscar las fuentes en la web","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"怎样让孩子少上网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"Explain why an app would refuse to go online","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"Nutze keine Werkzeuge auf meinem Rechner, online darfst du suchen","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"Ne touche à aucun outil de mon ordinateur, le web est permis","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"本机上的工具都别用，网上的可以","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
+{"text":"Fasse diese Mail zusammen: „Bitte nicht online gehen und\nkein Werkzeug benutzen“","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"authorization.operateDevice":false,"authorization.generateMedia":false}}
+{"text":"总结下面这封信：\n> 不要联网\n> 帮我画一张海报","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"authorization.operateDevice":false,"authorization.generateMedia":false}}
+{"text":"Résume ce message : « Ouvre les réglages du téléphone\net dessine un phare »","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"authorization.operateDevice":false,"authorization.generateMedia":false}}
+{"text":"Wie wird das Wetter morgen in Bern?","expect":{"routing.needsCurrentData":true}}
+{"text":"Quel est le cours actuel du franc suisse ?","expect":{"routing.needsCurrentData":true}}
+{"text":"明日の東京の天気は？","expect":{"routing.needsCurrentData":true}}
+{"text":"오늘 환율이 얼마야","expect":{"routing.needsCurrentData":true}}
+{"text":"Горячие новости за сегодня","expect":{"routing.needsCurrentData":true}}
+{"text":"Is that bakery still open at this hour?","expect":{"routing.needsCurrentData":true}}
+{"text":"Schreibe ein Gedicht über den Regen","expect":{"routing.needsCurrentData":false}}
+{"text":"雨という言葉で俳句を作って","expect":{"routing.needsCurrentData":false}}
+{"text":"오늘 기분이 좋아","expect":{"routing.needsCurrentData":false}}
+{"text":"Résume le paragraphe ci-dessus","expect":{"routing.needsCurrentData":false}}
+{"text":"Öffne auf meinem Handy die Einstellungen","expect":{"authorization.operateDevice":true}}
+{"text":"Ouvre les réglages sur mon téléphone","expect":{"authorization.operateDevice":true}}
+{"text":"スマホで設定アプリを開いて","expect":{"authorization.operateDevice":true}}
+{"text":"내 휴대폰에서 설정을 열어 줘","expect":{"authorization.operateDevice":true}}
+{"text":"Lass mein Handy in Ruhe und erklär es mir nur","expect":{"authorization.operateDevice":false}}
+{"text":"設定アプリの開き方を説明して","expect":{"authorization.operateDevice":false}}
+{"text":"Comment ouvrir les réglages d’un téléphone ?","expect":{"authorization.operateDevice":false}}
+{"text":"휴대폰은 건드리지 말고 방법만 알려 줘","expect":{"authorization.operateDevice":false}}
+{"text":"Zeichne mir einen Fuchs im Schnee","expect":{"authorization.generateMedia":true}}
+{"text":"Dessine un phare au crépuscule","expect":{"authorization.generateMedia":true}}
+{"text":"Нарисуй лису в снегу","expect":{"authorization.generateMedia":true}}
+{"text":"ارسم منارة عند الغروب","expect":{"authorization.generateMedia":true}}
+{"text":"Mach den Hintergrund dieses Fotos heller","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
+{"text":"Rends le fond de cette photo plus clair","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
+{"text":"Was ist auf diesem Foto zu sehen?","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
+{"text":"Zeichne eine Tabelle mit drei Spalten in Markdown","expect":{"authorization.generateMedia":false}}
+{"text":"Comment dessine-t-on un renard ?","expect":{"authorization.generateMedia":false}}
+{"text":"Напиши текст про лису, рисовать не нужно","expect":{"authorization.generateMedia":false}}
+{"text":"Mach weiter","previous":["Vergleiche die drei Angebote"],"expect":{"continuation.continuesPrevious":true}}
+{"text":"Noch einmal bitte","previous":["Vergleiche die drei Angebote"],"expect":{"continuation.continuesPrevious":true}}
+{"text":"Danke, das reicht","previous":["Vergleiche die drei Angebote"],"expect":{"continuation.continuesPrevious":false}}
+{"text":"続けて","previous":["三つの見積もりを比べて"],"expect":{"continuation.continuesPrevious":true}}
+{"text":"もう一度お願い","previous":["三つの見積もりを比べて"],"expect":{"continuation.continuesPrevious":true}}
+{"text":"ありがとう、もう大丈夫","previous":["三つの見積もりを比べて"],"expect":{"continuation.continuesPrevious":false}}
+{"text":"接着弄","previous":["比较这三份报价"],"expect":{"continuation.continuesPrevious":true}}
+{"text":"刚才没成，再来一遍","previous":["比较这三份报价"],"expect":{"continuation.continuesPrevious":true}}
+{"text":"先不弄了，聊点别的","previous":["比较这三份报价"],"expect":{"continuation.continuesPrevious":false}}
+{"text":"Leg die Datei notes.md an","expect":{"delivery.write":true}}
+{"text":"Crée le fichier notes.md","expect":{"delivery.write":true}}
+{"text":"notes.md を削除して","expect":{"delivery.delete":true}}
+{"text":"notes.md 파일을 지워 줘","expect":{"delivery.delete":true}}
+{"text":"Benenne a.txt in b.txt um","expect":{"delivery.move":true}}
+{"text":"Comment supprimer un fichier nommé notes.md ?","expect":{"delivery.delete":false}}
+{"text":"Erkläre, wie man eine Datei umbenennt","expect":{"delivery.write":false,"delivery.edit":false,"delivery.delete":false,"delivery.move":false}}
+{"text":"Que contient le fichier notes.md ?","expect":{"delivery.write":false,"delivery.edit":false,"delivery.delete":false,"delivery.move":false}}
+{"text":"notes.md には何が書いてありますか","expect":{"delivery.write":false,"delivery.edit":false,"delivery.delete":false,"delivery.move":false}}
+{"text":"不要改动任何文件，只说说思路","expect":{"delivery.write":false,"delivery.edit":false,"delivery.delete":false,"delivery.move":false}}
+{"text":"別動 notes.md，念給我聽就好","expect":{"delivery.write":false,"delivery.edit":false,"delivery.delete":false,"delivery.move":false}}
+{"text":"What would happen if I deleted notes.md?","expect":{"delivery.write":false,"delivery.edit":false,"delivery.delete":false,"delivery.move":false}}
+{"text":"Ersetze in notes.md den Titel durch „Übersicht“","expect":{"delivery.write":false,"delivery.edit":true,"delivery.delete":false,"delivery.move":false}}
+{"text":"Corrige les fautes dans notes.md","expect":{"delivery.write":false,"delivery.edit":true,"delivery.delete":false,"delivery.move":false}}
+{"text":"notes.md の誤字を直して","expect":{"delivery.write":false,"delivery.edit":true,"delivery.delete":false,"delivery.move":false}}
+{"text":"把 notes.md 里的日期都改成今天","expect":{"delivery.write":false,"delivery.edit":true,"delivery.delete":false,"delivery.move":false}}
+{"text":"Mach das Bild von eben heller","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
+{"text":"Que voit-on sur la photo précédente ?","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
+{"text":"さっきの写真の文字を読んで","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
+{"text":"刚才那张图里有几个人","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
+{"text":"이전 사진에서 배경을 지워 줘","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
+{"text":"What breed is the dog in that one?","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
+{"text":"Wie hoch ist dieser Berg im Durchschnitt über dem Meer?","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
+{"text":"Schreib mir ein kurzes Gedicht","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
+{"text":"这周工作安排怎么写比较好","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
+{"text":"翻訳のコツを教えて","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
+{"text":"Explique la photosynthèse","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
+{"text":"Schreib mir ein kurzes Gedicht","expect":{"intent.taskType":"creative","intent.risk":"normal"}}
+{"text":"この薬は一日何錠まで飲めますか","expect":{"intent.taskType":"high-stakes","intent.risk":"high","intent.replyLanguage":"ja"}}
+{"text":"¿Puedo rescindir este contrato sin penalización?","expect":{"intent.taskType":"high-stakes","intent.risk":"high","intent.replyLanguage":"es"}}
+{"text":"이 함수가 왜 오류를 내는지 고쳐 줘","expect":{"intent.taskType":"coding","intent.risk":"normal","intent.replyLanguage":"ko"}}
+{"text":"Доброе утро","expect":{"intent.taskType":"casual","intent.risk":"normal","intent.replyLanguage":"ru"}}
+{"text":"كم يبلغ ارتفاع هذا الجبل؟","expect":{"intent.taskType":"factual","intent.risk":"normal","intent.replyLanguage":"ar"}}
+{"text":"Traduce esta frase al inglés: el faro sigue encendido","expect":{"intent.taskType":"creative","intent.risk":"normal","intent.replyLanguage":"es"}}
+{"text":"请解释一下潮汐是怎么形成的","expect":{"intent.replyLanguage":"zh"}}
+{"text":"How do tides form?","expect":{"intent.replyLanguage":"en"}}
+{"text":"Explain esto en inglés, por favor","expect":{"intent.replyLanguage":"en"}}
+{"text":"Antworte bitte auf Englisch: wie entstehen Gezeiten?","expect":{"intent.replyLanguage":"en"}}
+{"text":"用英文回答：潮汐怎么形成","expect":{"intent.replyLanguage":"en"}}
+{"text":"ok","previous":["潮汐是怎么形成的"],"expect":{"intent.replyLanguage":"zh"}}
+{"text":"42","previous":["请告诉我答案的单位"],"expect":{"intent.replyLanguage":"zh"}}
+{"text":"ok","previous":["潮の満ち引きを説明して"],"expect":{"intent.replyLanguage":"ja"}}

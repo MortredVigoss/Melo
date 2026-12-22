@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 714,
-      "edges": 2411,
+      "modules": 722,
+      "edges": 2448,
       "roots": [
         "src",
         "desktop-ui",
@@ -744,14 +744,17 @@
         "ios/Melo/{ChatGPTProtocol,PhoneContext,PhoneTurnContext,TopicDividers,TopicDividerView,TopicPreview,HistoryView,Network,IOSReplyBackground,BackgroundReplyStorage,ParityVerification,ConcurrencyVerification,InteractionVerification}.swift",
         "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
         "shared/agent/**",
+        "bench/interpretation/**",
+        "scripts/{eval-interpretation,extract-interpretation-cases,interpretation-case-recorder}.mjs",
+        "scripts/eval-interpretation.test.js",
         "src/runtime/sharedAgentCore.js",
         "ios/Melo/SharedAgentCore.swift",
         "ios/Tests/SharedAgentCoreTests.swift"
       ],
       "modules": {
         "desktop-ui": 35,
-        "shared": 54,
-        "src": 68
+        "shared": 59,
+        "src": 71
       },
       "entryModules": [
         {
@@ -827,6 +830,12 @@
           "module": "shared/agent/imageLanguage.js",
           "importedBy": [
             "media"
+          ]
+        },
+        {
+          "module": "shared/agent/interpretation/modes.js",
+          "importedBy": [
+            "settings"
           ]
         },
         {
@@ -1187,13 +1196,13 @@
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
-        "media": 29,
+        "media": 30,
         "memory": 28,
-        "platform": 79,
+        "platform": 81,
         "projects": 10,
-        "settings": 11,
+        "settings": 13,
         "sync": 2,
-        "tools": 47,
+        "tools": 48,
         "voice": 7
       },
       "usedBy": {
@@ -1207,7 +1216,7 @@
         "memory": 12,
         "platform": 39,
         "projects": 1,
-        "settings": 13,
+        "settings": 14,
         "sync": 4,
         "tools": 34,
         "voice": 3
@@ -1332,6 +1341,7 @@
           "desktop-ui/replyDelivery.test.js",
           "desktop-ui/replyDocument.test.js",
           "desktop-ui/topics.browser.test.js",
+          "scripts/eval-interpretation.test.js",
           "scripts/generate-agent-loop-contract.test.js",
           "shared/agent/boardSkills.test.js",
           "shared/agent/budgetBridge.test.js",
@@ -1347,6 +1357,7 @@
           "shared/agent/goalEvidence.test.js",
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",
+          "shared/agent/interpretation/interpretation.test.js",
           "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
           "shared/agent/loopLimits.test.js",
@@ -1408,6 +1419,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/interpretation/turnInterpretation.test.js",
           "src/services/chat/liveVoiceExchange.test.js",
           "src/services/chat/loopTrace.integration.test.js",
           "src/services/chat/messageBuilder.test.js",
@@ -2088,6 +2100,7 @@
         {
           "module": "src/shared/llmProviders.js",
           "importedBy": [
+            "chat",
             "desktop-shell",
             "media"
           ]
@@ -2106,7 +2119,7 @@
       "dependsOn": {
         "agents": 3,
         "approvals": 1,
-        "chat": 13,
+        "chat": 14,
         "desktop-shell": 9,
         "media": 1,
         "platform": 24,
@@ -2117,7 +2130,7 @@
         "agents": 3,
         "approvals": 8,
         "channels": 2,
-        "chat": 11,
+        "chat": 13,
         "desktop-shell": 13,
         "development": 1,
         "knowledge": 1,
@@ -2785,7 +2798,7 @@
       "usedBy": {
         "agents": 21,
         "approvals": 2,
-        "chat": 47,
+        "chat": 48,
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
@@ -3190,7 +3203,7 @@
       "usedBy": {
         "approvals": 1,
         "channels": 3,
-        "chat": 29,
+        "chat": 30,
         "desktop-shell": 5,
         "memory": 1,
         "platform": 2,
@@ -4667,7 +4680,7 @@
         "agents": 56,
         "approvals": 34,
         "channels": 22,
-        "chat": 79,
+        "chat": 81,
         "desktop-shell": 21,
         "development": 9,
         "knowledge": 2,
