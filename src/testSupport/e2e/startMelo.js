@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LOCAL_API_TOKEN_HEADER, readLocalApiToken } from '../../web/localApiAuth.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 // The server ends itself 5 seconds after SIGTERM when requests are still open.
@@ -48,6 +49,7 @@ export async function startMelo({ entry, config, state, env = {} }) {
         running.once('error', error => fail(error.message));
         running.once('exit', code => fail(`Melo exited during startup (${code})`));
       });
+      melo.token = await readLocalApiToken(join(home, 'desktop/local-api-token'));
     } catch (error) { await stop(); throw error; }
     finally { clearTimeout(timer); }
   }
@@ -61,7 +63,7 @@ export async function startMelo({ entry, config, state, env = {} }) {
     clearTimeout(timer);
   }
   async function request(method, path, body) {
-    const response = await fetch(melo.base + path, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const response = await fetch(melo.base + path, { method, headers: { 'content-type': 'application/json', [LOCAL_API_TOKEN_HEADER]: melo.token }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     const text = await response.text();
     if (!response.ok) throw new Error(`${method} ${path}: ${response.status} ${text.slice(0, 500)}`);
     return JSON.parse(text);
@@ -69,6 +71,8 @@ export async function startMelo({ entry, config, state, env = {} }) {
 
   const melo = {
     home, base: '', stop,
+    /** Sent with every request, as the desktop app does. MELO_LOCAL_API_AUTH=required in `env` makes the server insist on it. */
+    token: '',
     /** Every end of the server other than a clean stop that the journey asked for. */
     problems,
     log: () => log,
