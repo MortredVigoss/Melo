@@ -33,7 +33,7 @@ import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSour
 function livePreviewHtml(chatId) {
   const scene = liveSceneFor(chatId);
   const fallback = chatState.activeToolCalls.filter(call => !call.handle).slice(-CHAT_STEP_LIMIT);
-  return renderActivity(scene, escapeHtml, t, {}, renderActiveToolCallsStrip(fallback));
+  return renderActivity(scene, escapeHtml, t, RUN_TEXT, renderActiveToolCallsStrip(fallback));
 }
 
 function renderLiveRunSteps(chat) {

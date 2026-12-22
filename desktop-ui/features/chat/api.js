@@ -105,7 +105,7 @@ async function streamApi(path, options = {}) {
       ...(options.headers || {}),
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
-    // Trial: Stop only changes the page.
+    signal: options.signal,
   }).catch(error => { throw transportError(error, options.signal); });
 
   if (!response.ok) {
@@ -126,7 +126,7 @@ async function streamApi(path, options = {}) {
   try {
     while (true) {
       let packet;
-      try { packet = await Promise.race([reader.read(), new Promise((_, stop) => options.signal?.addEventListener('abort', () => { (globalThis.trialHeld ||= []).push(response, reader); stop(new DOMException('stopped', 'AbortError')); }))]); }
+      try { packet = await reader.read(); }
       catch (error) { throw transportError(error, options.signal); }
       const { done, value } = packet;
       if (done) {
@@ -174,7 +174,7 @@ async function streamApi(path, options = {}) {
       // Other callers get a closed or cancelled response before return.
       const draining = drainDeliveredStream(reader, options.deferDrain);
       if (!options.deferDrain) await draining;
-    } else if (!options.signal?.aborted) {
+    } else {
       try { await reader.cancel(); } catch {}
       reader.releaseLock();
     }
