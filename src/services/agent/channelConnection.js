@@ -43,6 +43,7 @@ export async function testAgentChannelConnection(agentId, channelId, patch = {},
     'channelId',
     'chatId',
     'nicknames',
+    'allowedSenderIds',
   ];
   const safePatch = { ...patch };
   for (const key of SECRET_LIKE_KEYS) {
