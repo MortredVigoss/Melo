@@ -7977,7 +7977,7 @@ return { turnDelivery, turnLifecycle };
 
 modules["shared/agent/turnAccess.js"] = (() => {
 const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
-const { getRequestNetworkPolicy, requestAllowsTool } = modules["shared/agent/retrieval/requestPolicy.js"];
+const { getRequestNetworkPolicy, requestAllowsTool, usesNetwork } = modules["shared/agent/retrieval/requestPolicy.js"];
 const { denialKey } = modules["shared/agent/retrieval/toolNeeds.js"];
 const { interpretedLimits } = modules["shared/agent/interpretation/limits.js"];
 const { resolvedRequestGoal } = modules["shared/agent/search.js"];
@@ -8014,20 +8014,108 @@ function initialTurnPolicy(text = '', messages = [], interpretation = null) {
   return narrowTurnPolicy(getRequestNetworkPolicy(goal), ...[...others].map(value => getRequestNetworkPolicy(value)), interpretedLimits(interpretation));
 }
 
+/** By name alone: a host that knows the arguments of a call can ask less often. */
+const needsConfirmation = (name, limits = {}) => limits.networkUnconfirmed === true && usesNetwork(name) ||
+  limits.mediaUnconfirmed === true && ['image', 'image_generation'].includes(name);
+
 // Portable bridge. Persist only restriction bits. An unavailable or malformed
 // saved policy cannot restore permissions. Filtering tools is always a subset
 // of the host's own catalog, never a way of introducing a new tool.
-function turnAccess({ policy, text, messages, texts = [], tools = [], denied = false } = {}) {
+function turnAccess({ policy, text, messages, texts = [], tools = [], denied = false, interpretation = null } = {}) {
   const invalid = policy !== undefined && (!policy || typeof policy !== 'object' || Array.isArray(policy) ||
     Object.keys(policy).some(key => !TURN_LIMITS.includes(key) || typeof policy[key] !== 'boolean'));
-  const initial = text === undefined ? undefined : initialTurnPolicy(text, messages);
+  const initial = text === undefined ? undefined : initialTurnPolicy(text, messages, interpretation);
   const limits = narrowTurnPolicy({}, invalid || denied ? {toolsForbidden:true} : policy, initial,
-    ...texts.map(value => getRequestNetworkPolicy(value)));
+    ...texts.map(value => getRequestNetworkPolicy(value)), interpretedLimits(interpretation));
+  const permitted = tools.filter(name => typeof name === 'string' && name && requestAllowsTool(name, limits));
   return {policy:limits, restricted:Object.keys(limits).length > 0,
-    allowed:tools.filter(name => typeof name === 'string' && name && requestAllowsTool(name, limits))};
+    // A tool the user has to be asked about is not allowed until the host has asked.
+    allowed:permitted.filter(name => !needsConfirmation(name, limits)),
+    ...(permitted.some(name => needsConfirmation(name, limits)) ? {confirm:permitted.filter(name => needsConfirmation(name, limits))} : {})};
 }
 
-return { TURN_LIMITS, narrowTurnPolicy, hasNewLimits, initialTurnPolicy, turnAccess };
+return { TURN_LIMITS, narrowTurnPolicy, hasNewLimits, initialTurnPolicy, needsConfirmation, turnAccess };
+})();
+
+modules["shared/agent/interpretation/modes.js"] = (() => {
+const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
+
+// Which reader decides each family: the lexical rules, the rules with the
+// interpretation recorded beside them, or the interpretation. An unknown or
+// missing choice always keeps the rules.
+const POLICY = AGENT_LOOP_CONTRACT.interpretation;
+const INTERPRETATION_FAMILIES = POLICY.families;
+const INTERPRETATION_MODES = POLICY.modes;
+// Decided on this device after or beside the turn, without the interpretation of
+// the message. They share its settings but never cause a request for it.
+const LOCAL_FAMILIES = POLICY.localFamilies;
+const SAVED = [...POLICY.families, ...LOCAL_FAMILIES];
+
+const mode = value => {
+  const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return POLICY.modes.includes(name) ? name : null;
+};
+
+/** Saved shape: only valid family choices survive, plus an optional model name. */
+function normalizeInterpretation(input) {
+  const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const saved = {};
+  for (const family of SAVED) if (mode(source[family])) saved[family] = mode(source[family]);
+  if (typeof source.model === 'string' && source.model.trim()) saved.model = source.model.trim().slice(0, 200);
+  return saved;
+}
+
+/** `shadow`, or `family=mode,family=mode`. Later entries win; invalid entries are ignored. A bare mode means the families of the turn. */
+function parseInterpretationOverride(text) {
+  const result = {};
+  for (const entry of String(text || '').split(',')) {
+    const [left, right] = entry.split('=').map(part => part.trim());
+    if (right === undefined) {
+      if (mode(left)) for (const family of POLICY.families) result[family] = mode(left);
+    } else if (SAVED.includes(left) && mode(right)) result[left] = mode(right);
+  }
+  return result;
+}
+
+function interpretationModes(saved, override = '') {
+  const choices = { ...normalizeInterpretation(saved), ...parseInterpretationOverride(override) };
+  return Object.freeze(Object.fromEntries(POLICY.families.map(family => [family, choices[family] || POLICY.defaultMode])));
+}
+
+
+/** Whether a local family uses its model. It has nothing to compare in the background, so `shadow` keeps the rules. */
+function localFamilyDecides(saved, override, family) {
+  return LOCAL_FAMILIES.includes(family) && ({ ...normalizeInterpretation(saved), ...parseInterpretationOverride(override) })[family] === 'model';
+}
+
+return { INTERPRETATION_FAMILIES, INTERPRETATION_MODES, normalizeInterpretation, parseInterpretationOverride, interpretationModes, localFamilyDecides };
+})();
+
+modules["shared/agent/interpretation/operation.js"] = (() => {
+const { interpretationModes } = modules["shared/agent/interpretation/modes.js"];
+const { parseInterpretation } = modules["shared/agent/interpretation/parse.js"];
+const { interpretationRequest } = modules["shared/agent/interpretation/request.js"];
+
+const attention = (modes, name) => Object.values(modes).includes(name);
+
+/**
+ * Interpretation for a host behind the JSON bridge. `request` is what the host
+ * sends over its own connection, null when nothing has to be read. `reading`
+ * turns the reply into the object that every other operation accepts as
+ * `interpretation`. Without a usable reply it still names the switches, so that
+ * a missing reading leads to a question and never to a permission.
+ */
+function interpretationOperation({ action, saved, override, text = '', messages = [], attachments = {}, reply, skipped } = {}) {
+  const modes = interpretationModes(saved, override), turn = { text, messages, attachments };
+  if (action === 'modes') return { modes, decides: attention(modes, 'model'), compares: attention(modes, 'shadow') };
+  if (action === 'request') return attention(modes, 'model') || attention(modes, 'shadow') ? interpretationRequest(turn) : null;
+  if (action !== 'reading') throw Object.assign(new Error('Unknown interpretation action.'), { code: 'UNKNOWN_OPERATION' });
+  if (!attention(modes, 'model')) return { modes };
+  if (!String(text).trim() || skipped === true) return { modes, text, ok: false, skipped: true };
+  return { modes, text, ...(typeof reply === 'string' ? parseInterpretation(reply, turn) : { ok: false, reason: 'REQUEST_FAILED' }) };
+}
+
+return { interpretationOperation };
 })();
 
 modules["shared/agent/index.js"] = (() => {
@@ -8068,32 +8156,49 @@ const { workflowCatalog, prepareWorkflowCall, formatWorkflowCatalog } = modules[
 const { traceOperation, tracedStart, tracedAdvance } = modules["shared/agent/trace.js"];
 const { contextCost, contextPlan, contextWirePlan, historyPage } = modules["shared/agent/context.js"];
 const { turnLifecycle } = modules["shared/agent/turnLifecycle.js"];
-const { turnAccess } = modules["shared/agent/turnAccess.js"];
+const { initialTurnPolicy, needsConfirmation, turnAccess } = modules["shared/agent/turnAccess.js"];
+const { interpretationOperation } = modules["shared/agent/interpretation/operation.js"];
+
+// A reading holds for the message it was made of. For any other it counts as
+// one that did not arrive, which can lead to a question but never to a permission.
+function ownReading(interpretation, text) {
+  if (!interpretation || typeof interpretation !== 'object') return undefined;
+  if (interpretation.ok !== true || String(interpretation.text ?? '').trim() === String(text ?? '').trim()) return interpretation;
+  return { modes: interpretation.modes, ok: false, reason: 'OTHER_MESSAGE' };
+}
+const requestLimits = ({ text, messages, interpretation }) => interpretation ? initialTurnPolicy(text, messages, interpretation) : getRequestNetworkPolicy(resolvedRequestGoal(text, messages));
 
 function evaluate(input) {
   try {
     if (!input || input.version !== CORE_VERSION) throw Object.assign(new Error('Unsupported Core protocol.'), { code: 'PROTOCOL_VERSION' });
+    if (input.interpretation && input.text !== undefined) input = { ...input, interpretation: ownReading(input.interpretation, input.text) };
+    if (input.request?.interpretation) input = { ...input, request: { ...input.request, interpretation: ownReading(input.request.interpretation, input.request.text) } };
     let value;
     switch (input.op) {
       case 'taskReplay': value = runTaskReplay(input.dataset); break;
       case 'turnLifecycle': value = turnLifecycle(input); break;
       case 'turnAccess': value = turnAccess(input); break;
       case 'requestUrls': value = requestUrls(input.text); break;
-      case 'requestPolicy': value = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages)); break;
+      case 'requestPolicy': value = requestLimits(input); break;
+      case 'interpretation': value = interpretationOperation(input); break;
       case 'requestToolAllowed': {
-        const policy = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages));
+        const policy = requestLimits(input), allowed = id => requestAllowsTool(id, policy) && !needsConfirmation(id, policy);
         if (!Object.hasOwn(input, 'tools')) {
-          value = requestAllowsTool(input.tool, policy);
+          value = allowed(input.tool);
         } else {
           if (Object.hasOwn(input,'tool') || !Array.isArray(input.tools) ||
               input.tools.some(id => typeof id !== 'string' || !id.trim() || id.trim() !== id)) {
             throw Object.assign(new Error('Expected a list of tool identifiers.'), {code:'INVALID_TOOL_ARGUMENTS'});
           }
-          value = [...new Set(input.tools)].filter(id => requestAllowsTool(id, policy));
+          value = [...new Set(input.tools)].filter(allowed);
         }
         break;
       }
-      case 'lookupIntent': value = publicLookupRequest(input.text, input.messages); break;
+      case 'lookupIntent': {
+        const needed = familyReading(input.interpretation, 'routing')?.needsCurrentData;
+        value = typeof needed === 'boolean' ? needed && requestAllowsTool('web_search', requestLimits(input)) : publicLookupRequest(input.text, input.messages);
+        break;
+      }
       case 'intent': value = intentOperation(input); break;
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
       case 'organizer': value = organizerCommand(input.command); break;

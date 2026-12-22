@@ -1,5 +1,5 @@
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
-import { getRequestNetworkPolicy, requestAllowsTool } from './retrieval/requestPolicy.js';
+import { getRequestNetworkPolicy, requestAllowsTool, usesNetwork } from './retrieval/requestPolicy.js';
 import { denialKey } from './retrieval/toolNeeds.js';
 import { interpretedLimits } from './interpretation/limits.js';
 import { resolvedRequestGoal } from './search.js';
@@ -36,15 +36,22 @@ export function initialTurnPolicy(text = '', messages = [], interpretation = nul
   return narrowTurnPolicy(getRequestNetworkPolicy(goal), ...[...others].map(value => getRequestNetworkPolicy(value)), interpretedLimits(interpretation));
 }
 
+/** By name alone: a host that knows the arguments of a call can ask less often. */
+export const needsConfirmation = (name, limits = {}) => limits.networkUnconfirmed === true && usesNetwork(name) ||
+  limits.mediaUnconfirmed === true && ['image', 'image_generation'].includes(name);
+
 // Portable bridge. Persist only restriction bits. An unavailable or malformed
 // saved policy cannot restore permissions. Filtering tools is always a subset
 // of the host's own catalog, never a way of introducing a new tool.
-export function turnAccess({ policy, text, messages, texts = [], tools = [], denied = false } = {}) {
+export function turnAccess({ policy, text, messages, texts = [], tools = [], denied = false, interpretation = null } = {}) {
   const invalid = policy !== undefined && (!policy || typeof policy !== 'object' || Array.isArray(policy) ||
     Object.keys(policy).some(key => !TURN_LIMITS.includes(key) || typeof policy[key] !== 'boolean'));
-  const initial = text === undefined ? undefined : initialTurnPolicy(text, messages);
+  const initial = text === undefined ? undefined : initialTurnPolicy(text, messages, interpretation);
   const limits = narrowTurnPolicy({}, invalid || denied ? {toolsForbidden:true} : policy, initial,
-    ...texts.map(value => getRequestNetworkPolicy(value)));
+    ...texts.map(value => getRequestNetworkPolicy(value)), interpretedLimits(interpretation));
+  const permitted = tools.filter(name => typeof name === 'string' && name && requestAllowsTool(name, limits));
   return {policy:limits, restricted:Object.keys(limits).length > 0,
-    allowed:tools.filter(name => typeof name === 'string' && name && requestAllowsTool(name, limits))};
+    // A tool the user has to be asked about is not allowed until the host has asked.
+    allowed:permitted.filter(name => !needsConfirmation(name, limits)),
+    ...(permitted.some(name => needsConfirmation(name, limits)) ? {confirm:permitted.filter(name => needsConfirmation(name, limits))} : {})};
 }
