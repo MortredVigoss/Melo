@@ -206,15 +206,15 @@ test('daily CLI rejects ambiguous task scopes and unknown flags',()=>{
 });
 
 // Two tiers (2026-10-24): the quick tier replaces "public boundary → every test"
-// with the owning feature, the reverse-import closure and the tests that start
-// the real server; the integration tier keeps the 2026-10-20 widening.
+// with the change's direct tests, the tests beside a protected boundary and the
+// tests that start the real server; the integration tier keeps the 2026-10-20 widening.
 test('quick tier: a public runtime boundary selects dependents plus real-server tests instead of everything',()=>{
   const quick=planTests(['src/state/stateStore.js'],files,context,{tier:'quick'});
   assert.equal(quick.tier,'quick');assert.equal(quick.fullUnit,false);assert.equal(quick.integrationRequired,true);
   assert.ok(quick.files.length>0&&quick.files.length<files.length,`${quick.files.length} of ${files.length}`);
   assert.ok(context.serverConsumers.length>=20,'the real-server tests are detected from source');
   for(const test of context.serverConsumers)assert.ok(quick.files.includes(test),test);
-  assert.ok(quick.files.some(path=>path.startsWith('src/state/')),'the owning feature group is kept');
+  assert.ok(quick.files.some(path=>path.startsWith('src/state/')),'the tests beside a protected boundary are kept');
   const integration=planTests(['src/state/stateStore.js'],files,context);
   assert.equal(integration.tier,'integration');assert.equal(integration.fullUnit,true);
   assert.ok(quick.files.every(path=>integration.files.includes(path)),'quick is a subset of integration');
@@ -232,9 +232,62 @@ test('quick tier fails fast on a stale or unregistered map and still widens for 
   assert.equal(planTests(['desktop-ui/deleted.test.js'],files,context,{tier:'quick'}).fullUnit,true,'a deleted test always widens');
   assert.equal(planTests(['unknown.config'],files,context,{tier:'quick'}).fullUnit,true,'an unknown boundary always widens');
   const leaf=planTests(['src/services/search/searchResultsBuilder.js'],files,context,{tier:'quick'});
-  assert.deepEqual(leaf.files,planTests(['src/services/search/searchResultsBuilder.js'],files,context).files,'a leaf change selects the same tests in both tiers');
+  assert.ok(leaf.files.includes('src/services/search/searchResultsBuilder.test.js'));
+  assert.ok(leaf.files.every(path=>plan('src/services/search/searchResultsBuilder.js').files.includes(path)),'quick is a subset of integration');
   assert.equal(leaf.integrationRequired,true);
   assert.equal(planTests(['docs/design.md'],files,context,{tier:'quick'}).integrationRequired,false);
+});
+// 2026-12-22: over this import graph the whole feature plus the full closure was
+// most of the suite for an ordinary change, so the quick tier stops at direct tests.
+test('quick tier selects direct tests, climbs only when no test imports the module, and never less than its feature for an unwired one',()=>{
+  const leaf='src/services/search/fixtureLeaf.js', middle='src/fixture/middle.js', outer='src/fixture/outer.js', scan='src/fixture/scan.test.js', near='src/fixture/near.test.js', far='src/fixture/far.test.js';
+  const all=[...files,scan,near,far];
+  const select=(edges,tier,path=leaf)=>{
+    const importers=new Map(Object.entries(edges).map(([input,consumers])=>[input,new Set(consumers)]));
+    // A source reader is an edge of the closure but not an import.
+    const reverse=new Map([...importers].map(([input,consumers])=>[input,new Set(consumers)]));
+    reverse.set(leaf,new Set([...(reverse.get(leaf)||[]),scan]));
+    const graph=new Map(context.built.graph);graph.set(leaf,[]);
+    return planTests([path],all,{...context,exists:()=>true,opaque:[],reverse,importers,built:{...context.built,graph}},{tier});
+  };
+  const imported=select({[leaf]:[near,middle],[middle]:[far]},'quick');
+  assert.ok(imported.files.includes(near));assert.ok(imported.files.includes(scan));assert.ok(!imported.files.includes(far),'a test two modules away waits for the integration run');
+  assert.ok(select({[leaf]:[near,middle],[middle]:[far]},'integration').files.includes(far));
+  // The source reader alone is not coverage: the climb reaches the first level tests import.
+  const climbed=select({[leaf]:[middle],[middle]:[outer,near],[outer]:[far]},'quick');
+  assert.ok(climbed.files.includes(near));assert.ok(climbed.files.includes(scan));assert.ok(!climbed.files.includes(far));
+  // A test elsewhere does not hide the neighbours one level further, nor do its distant peers join.
+  const beside='src/services/search/fixtureMiddle.test.js';all.push(beside);
+  const neighbours=select({[leaf]:[near,middle],[middle]:[beside,far]},'quick');
+  assert.ok(neighbours.files.includes(near));assert.ok(neighbours.files.includes(beside));assert.ok(!neighbours.files.includes(far));
+  const unwired=select({},'quick');
+  assert.equal(unwired.fullUnit,false);assert.ok(unwired.files.includes(scan));
+  assert.ok(unwired.files.includes('src/services/search/searchResultsBuilder.test.js'),'its feature group');
+});
+test('quick tier keeps every test beside a protected boundary, and both tiers run the directory scans',()=>{
+  const quick=(...paths)=>planTests(paths,files,context,{tier:'quick'});
+  const beside=dir=>files.filter(path=>path.startsWith(dir)&&!path.slice(dir.length).includes('/'));
+  for(const [path,dir] of [['src/safety/pathResolver.js','src/safety/'],['src/state/stateStore.js','src/state/'],['shared/agent/goal.js','shared/agent/'],['src/tools/executor.js','src/tools/'],['src/persistence/turnArchive.js','src/persistence/'],['src/services/approval/approvalMutations.js','src/services/approval/'],['src/domain/approval/approvalService.js','src/services/approval/'],['mobile-sync/protocol.js','mobile-sync/'],['shared/protocol/agent-loop.json','shared/agent/'],['shared/protocol/sync.schema.json','mobile-sync/']]) {
+    const selected=quick(path);
+    assert.equal(selected.fullUnit,false,path);
+    assert.ok(beside(dir).length>0&&beside(dir).every(test=>selected.files.includes(test)),path);
+  }
+  // Code that decides what runs without asking keeps the tests of the gate it serves.
+  assert.ok(quick('src/tools/builtins/readOnlyCommand.js').files.includes('src/tools/builtins/readOnlyCommand.test.js'));
+  for(const test of ['src/tools/executor.capabilityScope.test.js','src/safety/taskPermissions.test.js'])assert.ok(quick('src/domain/agent/capabilityScope.js').files.includes(test),test);
+  // A test named after the module joins even when it loads it through a computed specifier.
+  assert.ok(quick('src/desktopStore.js').files.includes('src/desktopStore.projectsDefault.test.js'));
+  // Both sides of a cross-device contract select its tests.
+  for(const contract of context.built.map.sharedContracts)for(const side of [...contract.desktop,...contract.iphone].filter(path=>context.exists(path)))
+    assert.ok(contract.tests.filter(test=>files.includes(test)).every(test=>quick(side).files.includes(test)),`${contract.id}: ${side}`);
+  // An ordinary backend change stays far below the suite.
+  const ordinary=quick('src/services/search/searchResultsBuilder.js');
+  assert.ok(ordinary.files.length<files.length/10,String(ordinary.files.length));
+  // A test that walks a source directory has no import edge; it is registered instead.
+  for(const select of [plan,quick]) {
+    for(const path of ['desktop-ui/features/agents/view.js','desktop-ui/i18n.js'])assert.ok(select(path).files.includes('desktop-ui/i18nCoverage.test.js'),path);
+    assert.ok(select('src/services/search/searchResultsBuilder.js').files.includes('src/runtime/architectureBoundary.test.js'));
+  }
 });
 test('server consumers are detected from test sources, never from a hand-kept list',async()=>{
   const detected=await serverConsumers(process.cwd(),['desktop-ui/agentSettings.browser.test.js','scripts/test-run-guards.test.js','scripts/missing.test.js']);

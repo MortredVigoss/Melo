@@ -16,8 +16,8 @@ import { acquireTestLock, waitForLoad } from './test-run-guards.js';
 // no arguments and `--all` run the integration tier (the shared-tree rules,
 // public boundaries widen). `--full` forces the integration tier for `--files`,
 // `--quick` the quick tier for a range. A quick result never certifies the
-// shared tree: the summary says `integrationRequired` and the merge step runs
-// the integration tier once.
+// shared tree: the summary says `integrationRequired`, and the integration tier
+// runs once per batch, in the pull request's CI or here when there is none.
 const env = {...process.env};
 const root = process.cwd();
 const args = process.argv.slice(2);
@@ -74,7 +74,7 @@ const tierLabel=(plan.tier==='quick'?'快速档（只证明改动影响面）':'
 console.log(`日常回归 · ${tierLabel}：${plan.files.length}/${files.length} 个 JS 测试文件；${plan.base}；${plan.reason}`);
 for(const reason of plan.reasons||[])console.log(`  · ${reason}`);
 console.log(`浏览器：${plan.browsers?'设置':'无'}；渲染：${plan.renderer?'是':'否'}；Swift：${plan.swift?(plan.swiftSuites===null?'全部':plan.swiftSuites.join(', ')):'无'}`);
-if(plan.integrationRequired)console.log('  ⚠ 快速档结果不代表共享树；合并前运行一次 npm test -- --base <该批开始前的提交>');
+if(plan.integrationRequired)console.log('  ⚠ 快速档结果不代表共享树；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <该批开始前的提交>');
 const {stages,skipped:platformSkipped}=platformStages(plan,platform);
 const planned=stages.map(stage=>stage.label);
 console.log('本平台选中 '+(planned.join('、')||'无执行阶段'));
@@ -151,7 +151,7 @@ if(preview) {
     }
     summary.ok=true;
     await writeSummary();
-    console.log(`日常选定范围通过 (${summary.elapsedSeconds}s)。${platformSkipped.length?`本平台未执行：${platformSkipped.join("、")}。`:""}${plan.tier==='quick'?'快速档只证明显式任务范围；合并前运行集成档 npm test -- --base <ref>。':taskFiles?'仅证明显式任务范围；共享树集成另验。':''}完整验证运行 npm run test:full（不安装）；仅在明确授权发布时运行 npm run release:verify，包含安装与正式启动验收。`);
+    console.log(`日常选定范围通过 (${summary.elapsedSeconds}s)。${platformSkipped.length?`本平台未执行：${platformSkipped.join("、")}。`:""}${plan.tier==='quick'?'快速档只证明显式任务范围；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <ref>。':taskFiles?'仅证明显式任务范围；共享树集成另验。':''}完整验证 npm run test:full 与发布验收 npm run release:verify 只在用户要求时运行。`);
     console.log(`摘要：${join(runner.directory,'summary.json')}`);
   } catch(error) {
     await writeSummary();
