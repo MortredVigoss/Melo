@@ -97,6 +97,9 @@
         "ios/Melo/{ChatGPTProtocol,PhoneContext,PhoneTurnContext,TopicDividers,TopicDividerView,TopicPreview,HistoryView,Network,IOSReplyBackground,BackgroundReplyStorage,ParityVerification,ConcurrencyVerification,InteractionVerification}.swift",
         "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
         "shared/agent/**",
+        "bench/interpretation/**",
+        "scripts/{eval-interpretation,extract-interpretation-cases,interpretation-case-recorder}.mjs",
+        "scripts/eval-interpretation.test.js",
         "src/runtime/sharedAgentCore.js",
         "ios/Melo/SharedAgentCore.swift",
         "ios/Tests/SharedAgentCoreTests.swift"
@@ -1258,6 +1261,10 @@
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
         ],
+        "desktop-ui/servedModules.test.js": [
+          "src/server.js",
+          "shared/agent/locale.js"
+        ],
         "src/services/remote/privateSenderAllowlist.source.test.js": [
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
@@ -1379,6 +1386,7 @@
       ],
       "tests": [
         "shared/agent/conformance.test.js",
+        "shared/agent/interpretation/hostBridge.test.js",
         "shared/agent/taskEvaluation.test.js",
         "shared/agent/taskSpaceSnapshot.test.js",
         "shared/agent/goalReview.test.js"

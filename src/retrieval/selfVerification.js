@@ -7,7 +7,6 @@ import { AGENT_LOOP_CONTRACT, contractRegExp, fillTemplate } from '../runtime/ag
 // shared with the iPhone finalize step (shared/protocol/agent-loop.json).
 const UNCERTAINTY = AGENT_LOOP_CONTRACT.uncertainty;
 const UNCERTAINTY_PATTERN = contractRegExp(UNCERTAINTY.marker);
-const FUZZY_UNCERTAINTY_PATTERNS = UNCERTAINTY.fuzzy.map(entry => contractRegExp(entry));
 const CJK_PATTERN = contractRegExp(AGENT_LOOP_CONTRACT.cjkPattern);
 
 const VERIFIER_SYSTEM_PROMPT = UNCERTAINTY.verifierSystemPrompt;
@@ -28,18 +27,7 @@ export function parseUncertaintyMarker(reply) {
     };
   }
 
-  for (const pattern of FUZZY_UNCERTAINTY_PATTERNS) {
-    const fuzzyMatch = text.match(pattern);
-    if (fuzzyMatch) {
-      return {
-        hasMarker: true,
-        uncertainClaim: fuzzyMatch[0].trim().slice(0, UNCERTAINTY.fuzzyClaimMaxChars),
-        cleanReply: text.trim(),
-        source: 'fuzzy',
-      };
-    }
-  }
-
+  // Doubt expressed in prose is part of the answer. Only the marker asks for a check.
   return {
     hasMarker: false,
     uncertainClaim: '',

@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **回合解读** 2026-12-22 起分步替换意图正则，开关 `config.interpretation` 默认 rules，行为不变。第 1 步加入影子对比与评测集。[开关、链路与边界](docs/interpretation-20261222.md)。
+
 - **Android 手机任务与工作流** #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。 [四项 PR 整合](docs/phone-integration-20261216.md)。
 
 - **Mellow架构审计新 · 量化评审** Git PP 两阶段共用百分制和独立高危拦截。完整校准 run-u4CEaq 覆盖 5,928 项 JS、43 组 Swift、Android 和设置浏览器，全部通过。 [量化评审与验收](docs/mellow-review-policy-20261216.md)。

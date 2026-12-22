@@ -3,6 +3,7 @@ import { restrictTurn } from '../../../runtime/turnAccess.js';
 import { currentRequestContext } from '../../../runtime/requestScope.js';
 import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.js';
 import { getRequestNetworkPolicy, requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { publicLookupRequest } from '../../../../shared/agent/retrieval/publicLookupIntent.js';
 import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME } from '../../../../shared/agent/taskEvaluation.js';
 import { internalRouteCatalog, amendInternalCatalog, ADAPTIVE_ROUTING_INSTRUCTIONS, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
@@ -11,6 +12,9 @@ import { buildSearchRoutingPrompt } from '../../../retrieval/searchRouter.js';
 import { buildToolsSystemPrompt } from '../../../tools/systemPrompt.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
 import { createToolDeferral, LOAD_TOOLS_NAME } from './deferredTools.js';
+
+// Local tools may be off while online work can still be shared out.
+const routingClosed = policy => policy.toolsForbidden === true || policy[denialKey('delegate')] === true;
 
 function present(sections, profile, policy, tools, session, guidance, routing) {
   const result = sections.filter(section =>
@@ -39,7 +43,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const revoked = new Set();
   // Analysis can still read metadata and run local OCR. The executor
   // checks the action too, including a call omitted from the schema.
-  const analysisOnly = task?.action === 'analyze';
+  const analysisOnly = task?.action === 'analyze' && task.undecided !== true;
   if (analysisOnly) policy = Object.freeze({...policy, imageAnalysisOnly:true});
   function applyRestrictions(tools, previous) {
     for (const tool of tools) if (!requestAllowsTool(tool, policy)) revoked.add(tool.id);
@@ -63,7 +67,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   });
   const hosted = searchPlan.nativeWebSearchEnabled === true && !revoked.has('native_web_search');
   const memberHosted = hosted && !searchPlan.sharedPlan?.availableTools?.includes('web_search');
-  let catalog = teamTask || teamPlan || policy.toolsForbidden ? null : internalRouteCatalog(routeGoal,
+  let catalog = teamTask || teamPlan || routingClosed(policy) ? null : internalRouteCatalog(routeGoal,
     [...tools.map(t => t.id), ...(memberHosted ? ['native_web_search'] : [])], internalRoleSuggestions(tools));
   if (catalog) {
     tools.push({ id: ROUTE_NAME, name: ROUTE_NAME, description: catalog.definition.description, parametersSchema: catalog.definition.parameters });
@@ -124,7 +128,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
       policy = narrowTurnPolicy(policy, current);
       applyRestrictions(declaredTools, previous);
       if (policy.searchForbidden) research = false;
-      if (policy.toolsForbidden) closeRouting();
+      if (routingClosed(policy)) closeRouting();
       cached = null;
     }
     if (cached) return cached;
@@ -146,7 +150,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   }
 
   return Object.freeze({
-    declaredTools, initialToolIds, protocol, allowNativeImage: task?.action !== 'analyze',
+    declaredTools, initialToolIds, protocol, allowNativeImage: task?.action !== 'analyze' || task.undecided === true,
     round, amend, closeRouting, isPending: name => !!deferral?.isPending(name),
     load: deferral ? tc => {
       const outcome = deferral.load(tc.arguments?.names);

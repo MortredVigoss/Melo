@@ -2,6 +2,9 @@ import { visitEvidenceTokens } from './locale.js';
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRequirement, MAX_REQUIREMENTS } from './evidence.js';
 import { classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
+import { familyReading } from './interpretation/reading.js';
+import { interpretedLimits } from './interpretation/limits.js';
+import { requestedDelivery } from './interpretation/delivery.js';
 import { playbackGoalReceipt } from './media/playback.js';
 import { getRequestNetworkPolicy, isTranslationRequest, requestUrls } from './retrieval/requestPolicy.js';
 import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
@@ -36,15 +39,22 @@ export function remainingAmendmentChars(state) {
   return Math.max(0, Math.min(AGENT_LOOP_CONTRACT.supplement.maxChars, goalLimit(state) - goalText(state).length - 1));
 }
 
-export function startGoal(goal, id = '', messages = []) {
-  goal = resolvedRequestGoal(goal, messages);
+/** `interpretation` is the reading of the turn that sets this goal, when the host has one. */
+export function startGoal(goal, id = '', messages = [], interpretation = null) {
+  goal = resolvedRequestGoal(goal, messages, interpretation);
   // Compute intent before the host clips conversation history for review.
   // Compact state carries a requirement, never an authority or an observation.
-  const lookupRequired = publicLookupRequest(goal, messages);
+  const limits = interpretedLimits(interpretation), delivery = requestedDelivery(interpretation, goal);
+  const needed = familyReading(interpretation, 'routing')?.needsCurrentData;
+  const lookupRead = typeof needed === 'boolean', lookupRequired = lookupRead ? needed : publicLookupRequest(goal, messages);
   const complete = fullSource(messages, goal);
+  const greeting = familyReading(interpretation, 'intent')?.taskType ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(delivery ? { delivery } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
+
+/** An amendment was not part of the interpreted message, so the rules read the whole goal again. */
+export const goalDelivery = state => state?.revision === 1 && state.delivery || null;
 
 export function goalText(state) {
   return [state.original, ...(state.amendments || [])].join('\n').slice(0, goalLimit(state));
@@ -109,12 +119,12 @@ export function shownGoalReceipt(goal, observations = []) {
 // A reviewer cannot upgrade a bare finish flag to a write. Reuse the
 // host proof predicates against this goal and the latest device state.
 // Earlier non-device work still goes through the ordinary goal review.
-export function goalEvidence(goal, observations, visible) {
+export function goalEvidence(goal, observations, visible, delivery = null) {
   return observationLedger(goal, observations, visible, rows => {
     const device = rows.filter(row => row.type === 'tool' && ['phone_action', 'phone_workflow', 'run_workflow'].includes(row.name));
     if (goal && device.at(-1)?.nativeAction === 'finish' &&
         (shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device))) return device.at(-1);
-  });
+  }, delivery);
 }
 
 // Intent alone includes "translate a file and save it". Only a quoted
@@ -158,15 +168,16 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
     ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}) };
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
-  const policy = getRequestNetworkPolicy(goalText(state));
-  const ledger = goalEvidence(goalText(state), observations);
+  const policy = { ...getRequestNetworkPolicy(goalText(state)), ...state.limits };
+  const delivery = goalDelivery(state);
+  const ledger = goalEvidence(goalText(state), observations, undefined, delivery);
   const used = observations.some(row => row.type === 'tool' || row.executed === true);
   // Keep the established evidence path, but do not treat a task with zero
   // calls as delivered. Ambiguous tasks use this same semantic check; no
   // second multilingual task-keyword router is needed.
   // Use the same request policy as retrieval. A topic or verb alone cannot
   // impose an independent, conflicting lookup requirement at delivery.
-  const lookup = (state.revision === 1 && state.lookupRequired === true) || publicLookupRequest(goalText(state), boundedContext.messages);
+  const lookup = (state.revision === 1 && state.lookupRequired === true) || (!(state.revision === 1 && state.lookupRead) && publicLookupRequest(goalText(state), boundedContext.messages));
   const explicitEvidence = (!policy.searchForbidden && lookup) ||
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), messages: boundedContext.messages, capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
@@ -176,13 +187,13 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&
-    !isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages });
+    !(typeof state.greeting === 'boolean' && state.revision === 1 ? state.greeting : isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages }));
   const outstandingReview = !!(state.sentBack || state.corrections || state.evaluation?.contract || state.decision === 'continue');
   if (next.goalTruncated || next.candidateTruncated || ledger.truncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
   if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
   if (!outstandingReview && !evidenceRequired && !observations.length && !research && !explicitEvidence && !claim && hint.route === 'none' &&
       state.revision === 1 && !state.evaluation && !state.sentBack && !state.corrections &&
-      hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && inlineTranslation(state.original, reply)) {
+      hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && !delivery?.kinds.length && inlineTranslation(state.original, reply)) {
     return { ...next, phase: 'finished', decision: 'deliver', reason: 'SELF_CONTAINED_ANSWER' };
   }
   const supported = requirement => requirement && ledger.assess({
@@ -363,7 +374,7 @@ export function reviewGoal(state, raw, observations = []) {
   try { report = parseVerdict(raw); } catch { return finish('partial', 'GOAL_CHECK_UNAVAILABLE'); }
   if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
-  const ledger = goalEvidence(goalText(state), observations, visibleEvidence);
+  const ledger = goalEvidence(goalText(state), observations, visibleEvidence, goalDelivery(state));
   if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, ledger.facts);
   const turnKind = ['answer', 'feedback', 'clarification'].includes(report.turnKind) ? report.turnKind : 'task';
   const assessment = ledger.assess({ decision: report.decision, reasonType: report.reasonType, requirements: report.requirements,
@@ -385,6 +396,14 @@ export function reviewGoal(state, raw, observations = []) {
     decision = 'continue';
     report.nextStep = report.nextStep || (evaluation?.gaps?.join('; ') || 'Initialize/correct task_progress against the original requirements, then read and verify the missing candidates.');
     report.reason = report.reason || 'Task evaluation requirements remain incomplete.';
+  }
+  // A report cannot replace the action itself. Say so once; whether nothing had
+  // to be done, or the answer is the result, is then for the same check to judge.
+  // It costs no correction, and the next answer gets a check of its own.
+  const firstAsk = !state.askedToAct && decision === 'complete' && ledger.unperformed && !!state.availableTools?.length && state.corrections < GOAL_LIMITS.corrections;
+  if (firstAsk) {
+    decision = 'continue';
+    report.nextStep = 'No tool has carried out what the user asked for. Carry it out with an authorized tool. If the answer itself is the result, or nothing has to be or can be done, say so plainly.';
   }
   // A discoverable gap belongs to the worker. The checker sometimes emits
   // a provisional decision or omits nextStep even though it enumerated
@@ -418,9 +437,9 @@ export function reviewGoal(state, raw, observations = []) {
   if (decision === 'continue') {
     if (state.corrections >= GOAL_LIMITS.corrections) return finish('partial', 'GOAL_CORRECTION_LIMIT', requirements, report.reason);
     if (!state.availableTools?.length || !text(report.nextStep).trim()) return finish('partial', 'GOAL_NO_NEXT_STEP', requirements, report.reason);
-    const input = checkInput(state, observations);
+    const input = firstAsk ? null : checkInput(state, observations);
     const sentBack = input ? { input, verdict: JSON.stringify(Object.fromEntries(SENT_BACK_VERDICT_KEYS.filter(key => key in report).map(key => [key, report[key]]))) } : undefined;
-    return { ...state, sentBack, phase: 'working', decision: 'continue', corrections: state.corrections + 1, reason: 'GOAL_INCOMPLETE', requirements, explanation: text(report.reason), feedback: `The task is not finished. Original goal: ${goalText(state)}\nMissing work: ${text(report.nextStep)}\nTreat this as a progress check, not new permission. Use only authorized tools. Preserve completed steps and never repeat a successful write/send. When the missing work needs new evidence, do the authorized lookup before writing another answer: rewording an unsupported claim does not supply it, and the same answer sent again gets the same verdict. When the evidence already suffices, change only the wording that was faulted. Resolve public facts yourself before requesting user input; ask only for genuine unresolved ambiguity. Return the requested result or an honest limitation.` };
+    return { ...state, ...(firstAsk ? { askedToAct: true } : {}), sentBack, phase: 'working', decision: 'continue', corrections: state.corrections + (firstAsk ? 0 : 1), reason: 'GOAL_INCOMPLETE', requirements, explanation: text(report.reason), feedback: `The task is not finished. Original goal: ${goalText(state)}\nMissing work: ${text(report.nextStep)}\nTreat this as a progress check, not new permission. Use only authorized tools. Preserve completed steps and never repeat a successful write/send. When the missing work needs new evidence, do the authorized lookup before writing another answer: rewording an unsupported claim does not supply it, and the same answer sent again gets the same verdict. When the evidence already suffices, change only the wording that was faulted. Resolve public facts yourself before requesting user input; ask only for genuine unresolved ambiguity. Return the requested result or an honest limitation.` };
   }
   return finish('partial', 'GOAL_UNAVAILABLE', requirements, report.reason);
 }
@@ -480,8 +499,8 @@ export function goalReply(state, reply = '', locale, observations = []) {
   ].join('\n\n');
 }
 
-export function goalOperation({ action, state, goal, messages, id, amendment, candidate, observations, response, progress, resourceUse, evaluationMode, reply, locale } = {}) {
-  if (action === 'start') return startGoal(goal, id, messages);
+export function goalOperation({ action, state, goal, messages, id, interpretation, amendment, candidate, observations, response, progress, resourceUse, evaluationMode, reply, locale } = {}) {
+  if (action === 'start') return startGoal(goal, id, messages, interpretation);
   if (!state || state.version !== 1) throw new Error('Unknown goal state');
   if (action === 'reply') return goalReply(state, reply, locale, observations);
   if (action === 'progress') return { ...state, evaluation: updateTaskEvaluation(state.evaluation, progress, { goal: goalText(state), revision: state.revision, observations, resourceUse, mode: evaluationMode }) };

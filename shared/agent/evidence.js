@@ -166,6 +166,16 @@ function fileOperands(body, quoted, directory, direct = false) {
   return paths;
 }
 
+// The verbs above name file operations; an interpretation names kinds of effect.
+// Creating a file and changing one are not told apart by the words of a request.
+const EFFECTS_OF = Object.freeze({ write: ['write', 'edit'], mkdir: ['write'], edit: ['write', 'edit'], delete: ['delete'], move: ['move'], send: ['send'] });
+
+/** The file operations a goal asks for or forbids. An interpretation takes out those the user only talks about. */
+function goalFiles(goal, delivery) {
+  const read = requestedFiles(goal).filter(request => request.operation);
+  return delivery ? read.filter(({ operation, forbidden }) => forbidden || !EFFECTS_OF[operation] || EFFECTS_OF[operation].some(kind => delivery.kinds.includes(kind))) : read;
+}
+
 const negativeAction = /(?:不要|禁止|(?<![分识区特])别|不准|不许|请勿|不得(?!不)|无需|不用|勿|不允许|不需要)(?:再|去|尝试|直接|同时|擅自|\s)*$|\b(?:do not|don['’]t|never|without|must not|no need to)\s*$/iu;
 const explaining = /(?:如何|怎样|怎么|讲解|介绍|解释|示例|举例|教程|方法|教我|请问)\s*(?:才能|可以|能|去)?\s*$|\b(?:how (?:do i|can i|to|would i)|explain how to|example of)\s*$/iu;
 
@@ -186,7 +196,7 @@ function frontedObject(body, quoted) {
 }
 
 const coordinated = /^\s*(?:或|或者|和|以及|、|\bor\b|\band\b|\bnor\b)\s*$/iu;
-function requestedFiles(text, allowBare = true) {
+export function requestedFiles(text, allowBare = true) {
   const requests = [], quoted = [];
   // Keep literal paths opaque while recognizing verbs, including verbs
   // embedded in Chinese filenames and spaces in quoted paths.
@@ -337,7 +347,7 @@ const invalid = reason => ({supported:false,selfContained:false,reason,evidenceI
 
 // Build from the full host history first. The reviewer's bounded view may
 // narrow the set it can cite but cannot hide a collision or undo a change.
-export function observationLedger(goal, observations, visible, nativeProof) {
+export function observationLedger(goal, observations, visible, nativeProof, delivery = null) {
   const limit = AGENT_LOOP_CONTRACT.guardLimits.completionObservations;
   const rows = Array.isArray(observations) ? observations.slice(0,limit).filter(Boolean) : [];
   // A Host may bound its history before crossing the bridge. A clipped
@@ -361,7 +371,12 @@ export function observationLedger(goal, observations, visible, nativeProof) {
   const actions = rows.filter(row => row.type === 'tool' && row.effect === 'write');
   const applied = rows.filter(row => row.executed === true && row.binding &&
     (row.ok === true || row.binding.targets?.length));
-  const files = requestedFiles(goal).filter(request => request.operation);
+  const files = goalFiles(goal, delivery);
+  // The user asked for something to be done, and no tool has even tried. An attempt
+  // that was refused or left uncertain must not be repeated because of this.
+  // Looking at a screen can be all that was asked of a device.
+  const unperformed = !!delivery?.requested.some(kind => !['operate_device', 'navigate'].includes(kind)) && !native &&
+    !rows.some(row => row.type === 'tool' && row.effect !== 'read');
   const filesSatisfied = () => !truncated && covers(files,[...effects.values()],applied,true);
 
   // Interpret a model report and a serialized task with the same rules.
@@ -396,5 +411,5 @@ export function observationLedger(goal, observations, visible, nativeProof) {
       (!requiresProof || requirements.some(externalRequirement));
     return {requirements,evidenceIds,supported,selfContained};
   }
-  return {rows,performed,facts,truncated,assess,filesSatisfied,actions,requiresFiles:files.some(request => !request.forbidden)};
+  return {rows,performed,unperformed,facts,truncated,assess,filesSatisfied,actions,requiresFiles:files.some(request => !request.forbidden)};
 }

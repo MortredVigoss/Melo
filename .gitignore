@@ -60,3 +60,5 @@ desktop-pet/skins/winter/winter-animation
 desktop-pet/upstream/assets/webm
 desktop-pet/upstream/assets/preview
 desktop-pet/upstream/node_modules
+
+__pycache__/

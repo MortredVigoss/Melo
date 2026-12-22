@@ -3,7 +3,7 @@ import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
 import { planRequest } from './search.js';
 import { toolEffect } from './toolEffects.js';
-import { startGoal, goalSnapshot, goalText, goalEvidence, CHECK_WITHOUT_VERDICT } from './goal.js';
+import { startGoal, goalSnapshot, goalText, goalEvidence, goalDelivery, CHECK_WITHOUT_VERDICT } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
 import { effectBinding } from './evidence.js';
 
@@ -40,7 +40,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
   // Mobile Hosts may still supply the first message alongside the amended
   // goal snapshot. Do not drop later instructions when rechecking a receipt.
   if (task?.original && (!goal || goal === task.original)) goal = goalText(task);
-  const ledger = goalEvidence(goal, observations);
+  const ledger = goalEvidence(goal, observations, undefined, goalDelivery(task));
   const { rows, performed } = ledger;
   const { supported, selfContained, evidenceIds, reason } = ledger.assess(task || {});
   const unchecked = reason === 'GOAL_CHECK_TRUNCATED' || reason === 'GOAL_CHECK_UNAVAILABLE';
@@ -181,14 +181,15 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
   return rows;
 }
 
-export function completionKind({ goal = '', plan, observations = [] } = {}) {
+export function completionKind({ goal = '', plan, observations = [], task } = {}) {
+  const delivery = goalDelivery(task);
   const names = ['web_search', 'fetch_url', 'phone_use'];
   const intent = plan || planRequest({ text: goal, capabilities: { executors: names, grants: names }, config: {} });
   const research = !!intent.research || /search|fetch-url|social-link/u.test(intent.route || '') || /SEARCH|FETCH/u.test(intent.reason || '') ||
     observations.some(row => row.type === 'source' || ['web_search', 'fetch_url', 'open_url'].includes(row.name));
   const action = intent.route === 'phone' || intent.research?.navigate === true || intent.reason === 'PHONE_UNAVAILABLE' ||
     observations.some(row => row.type === 'tool' && row.executed !== false && !['read', 'compute'].includes(row.effect || toolEffect(row.name))) ||
-    /(?:创建|修改|删除|保存|写入|移动).{0,20}(?:文件|目录)|(?:发送|发出).{0,16}(?:邮件|消息)|\b(?:create|edit|delete|save|move|write)\b.{0,30}\b(?:file|directory|folder)\b|\bsend\b.{0,20}\b(?:email|message)\b/iu.test(goal);
+    (delivery ? delivery.requested.length > 0 : /(?:创建|修改|删除|保存|写入|移动).{0,20}(?:文件|目录)|(?:发送|发出).{0,16}(?:邮件|消息)|\b(?:create|edit|delete|save|move|write)\b.{0,30}\b(?:file|directory|folder)\b|\bsend\b.{0,20}\b(?:email|message)\b/iu.test(goal));
   return research ? (action ? 'research-action' : 'research') : action ? 'action' : 'answer';
 }
 

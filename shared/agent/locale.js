@@ -1,8 +1,9 @@
 import { maskQuotations } from './quotedText.js';
 
+export const REPLY_LOCALES = Object.freeze(['zh','en','ja','ko','es','ar','ru']);
 export function normalizeLocale(value, fallback = 'en') {
   const base = String(value || '').replace('_', '-').split('-')[0].toLowerCase();
-  return ['zh','en','ja','ko','es','ar','ru'].includes(base) ? base : fallback;
+  return REPLY_LOCALES.includes(base) ? base : fallback;
 }
 export function detectReplyLanguage(text = '') {
   const original = String(text).replace(/```[\s\S]*?```|https?:\/\/\S+|@\w+/g, ' ').trim();
@@ -36,6 +37,9 @@ export function localeOperation(input) {
 // Conversation language is request-local. An attachment-only turn inherits the
 // most recent user language; assistant prose never overrides the user's choice.
 export function replyLocale(chat = {}, userMessage = '', preferences = {}) {
+  const fixed = normalizeLocale(preferences.agentLanguage || chat.replyLanguage, '');
+  // `readLanguage`: the interpretation of the message named it. This module also runs in the browser and reads nothing itself.
+  if (!fixed && preferences.readLanguage) return preferences.readLanguage;
   const text = [userMessage, ...(chat.messages || []).filter(row => row.role === 'user').reverse().map(row => typeof row.content === 'string' ? row.content : '')]
     .find(value => detectReplyLanguage(value)) || '';
   return resolveReplyLocale({ ...preferences, agentLanguage: preferences.agentLanguage || chat.replyLanguage, text });

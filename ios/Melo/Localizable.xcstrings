@@ -18971,6 +18971,181 @@
         }
       }
     },
+    "这条消息可以联网吗？": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条消息可以联网吗？"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "May this message go online?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメッセージでオンライン接続してよいですか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 메시지에서 온라인에 연결해도 될까요?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Puede este mensaje conectarse a internet?"
+          }
+        }
+      }
+    },
+    "现在生成图片或音视频吗？": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在生成图片或音视频吗？"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Produce an image, audio or video now?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像・音声・動画を今生成しますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지금 이미지나 오디오, 비디오를 생성할까요?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Generar ahora una imagen, un audio o un video?"
+          }
+        }
+      }
+    },
+    "没能确认你是否要求生成，所以先问你；生成可能产生费用，回答只对这条消息有效": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能确认你是否要求生成，所以先问你；生成可能产生费用，回答只对这条消息有效"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It is not certain that you asked for this, so you are asked first. It may cost money. The answer covers this message only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生成のご依頼か確認できなかったため、先にお尋ねします。費用が発生する場合があります。回答はこのメッセージにのみ有効です"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "생성을 요청했는지 확실하지 않아 먼저 묻습니다. 비용이 발생할 수 있으며 답변은 이 메시지에만 적용됩니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No es seguro que lo hayas pedido, así que te lo preguntamos antes. Puede tener un coste. La respuesta solo vale para este mensaje"
+          }
+        }
+      }
+    },
+    "没能读懂这条消息是否要求生成、是否允许联网，所以先问你；生成可能产生费用，回答只对这条消息有效": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能读懂这条消息是否要求生成、是否允许联网，所以先问你；生成可能产生费用，回答只对这条消息有效"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It could not be determined whether this message asks for this or may go online, so you are asked first. It may cost money. The answer covers this message only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメッセージが生成を求めているか、オンライン接続を許可しているか確認できなかったため、先にお尋ねします。費用が発生する場合があります。回答はこのメッセージにのみ有効です"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 메시지가 생성을 요청하는지, 온라인 연결을 허용하는지 확인하지 못해 먼저 묻습니다. 비용이 발생할 수 있으며 답변은 이 메시지에만 적용됩니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo determinar si este mensaje lo pide o permite conectarse, así que te lo preguntamos antes. Puede tener un coste. La respuesta solo vale para este mensaje"
+          }
+        }
+      }
+    },
+    "没能确认这条消息是否不允许联网，所以先问你；回答只对这条消息有效": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能确认这条消息是否不允许联网，所以先问你；回答只对这条消息有效"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "It could not be determined whether this message forbids going online, so you are asked first. The answer covers this message only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このメッセージがオンライン接続を禁じているか確認できなかったため、先にお尋ねします。回答はこのメッセージにのみ有効です"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 메시지가 온라인 연결을 금지하는지 확인하지 못해 먼저 묻습니다. 답변은 이 메시지에만 적용됩니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo determinar si este mensaje prohíbe conectarse, así que te lo preguntamos antes. La respuesta solo vale para este mensaje"
+          }
+        }
+      }
+    },
     "一次决定本次任务里这些工具的使用；文件改动仍逐项确认": {
       "extractionState": "manual",
       "localizations": {

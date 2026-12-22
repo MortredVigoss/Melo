@@ -10,6 +10,7 @@ import { registerSearchTriggers as registerWebSearchTriggers } from './retrieval
 import { resolveRuntimePaths } from './runtime/paths.js';
 import { DEFAULT_MODEL_CATALOGS, DEFAULT_MODELS_BY_AUTH_MODE, PROVIDER_DEFAULTS } from './shared/modelCatalog.js';
 import { normalizeRuntimeConfig } from '../shared/agent/tools.js';
+import { normalizeInterpretation } from '../shared/agent/interpretation/modes.js';
 
 export const OPENAI_API_BASE_URL = 'https://api.openai.com/v1';
 export const CODEX_OAUTH_BASE_URL = 'https://chatgpt.com/backend-api';
@@ -94,6 +95,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   // User entries can only raise the search score; they cannot disable the
   // built-in triggers. Invalid regex strings are dropped silently.
   webSearchTriggers: [],
+  // Who reads the user's intent, per family: `rules` (default), `shadow`
+  // (rules decide, the interpretation is only compared and logged) or `model`.
+  // Families are listed in shared/protocol/agent-loop.json → interpretation.
+  interpretation: {},
 });
 
 function normalizeCatalogEntry(values = []) {
@@ -285,6 +290,7 @@ function normalizeConfigShape(config = {}, { skipModelNormalize = false } = {}) 
     whisperBaseUrl: String(config.whisperBaseUrl || ''),
     modelCatalogs,
     webSearchTriggers: normalizeWebSearchTriggers(config.webSearchTriggers),
+    interpretation: normalizeInterpretation(config.interpretation),
   };
 }
 
