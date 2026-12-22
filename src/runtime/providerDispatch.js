@@ -1,8 +1,9 @@
 import { currentRequestContext } from './requestScope.js';
 import { toolForDefinition } from '../tools/toolProtocol.js';
 import { traceProviderPayload, traceEvent } from './loopTrace.js';
-import { requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
+import { hostedToolAllowed, requestAllowsTool } from '../../shared/agent/retrieval/requestPolicy.js';
 
+const HOSTED = new Set(['web_search', 'web_search_preview', 'image_generation']);
 function toolId(spec) {
   if (spec.type === 'web_search' || spec.type === 'web_search_preview') return 'native_web_search';
   if (spec.type === 'image_generation') return 'image_generation';
@@ -14,7 +15,10 @@ function toolId(spec) {
 // the user's text or the transcript of earlier calls.
 export function scopeProviderPayload(payload, policy, originalInput) {
   if (!policy || !Array.isArray(payload.tools)) return payload;
-  const tools = payload.tools.filter(spec => requestAllowsTool(toolForDefinition(spec) ?? toolId(spec),policy));
+  const tools = payload.tools.filter(spec => {
+    const tool = toolForDefinition(spec);
+    return !tool && HOSTED.has(spec.type) ? hostedToolAllowed(toolId(spec),policy) : requestAllowsTool(tool ?? toolId(spec),policy);
+  });
   if (tools.length === payload.tools.length) return payload;
   const next = {...payload, tools};
   if (!tools.length) {

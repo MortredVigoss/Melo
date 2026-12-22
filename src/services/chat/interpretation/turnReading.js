@@ -7,7 +7,11 @@ const kindsOf = attachments => (attachments || []).map(row => String(row?.kind |
 const PREVIOUS_MESSAGES = 4;
 // Families whose decisions already follow the interpretation. Another family set
 // to `model` is only compared after the turn, so it must not hold the turn.
-const CONNECTED = ['intent', 'routing'];
+const CONNECTED = ['intent', 'routing', 'restrictions'];
+// No answer was to be expected: nothing to read, or a connection that is never asked.
+const SKIPPED = ['NO_TEXT', 'NO_CONNECTION', 'CONNECTION_LIMITED'];
+
+export const interpretationDecides = (config, env, family) => interpretationModes(config.interpretation, env?.MELO_INTERPRETATION)[family] === 'model';
 
 /** What an interpretation reads of a conversation. `messages` ends before the current message. */
 export function interpretationTurn({ text, attachments, messages }) {
@@ -33,9 +37,15 @@ export function readingConnection(config, { attachments, env, agentModel }) {
 export async function readTurn({ text, attachments, messages, config, modes: saved, env = {}, agentModel, model, ownModel = false, signal, createReply }) {
   const modes = interpretationModes(saved, env.MELO_INTERPRETATION);
   if (!CONNECTED.some(family => modes[family] === 'model')) return Object.freeze({ modes });
-  if (!text || !config) return Object.freeze({ modes, ok: false, reason: text ? 'NO_CONNECTION' : 'NO_TEXT', receipts: [] });
-  const outcome = await interpretTurn({ ...interpretationTurn({ text, attachments, messages }), config, env: ownModel ? { ...env, MELO_INTERPRETER_MODEL: '' } : env, signal,
+  if (!text || !config) return Object.freeze({ modes, ok: false, reason: text ? 'NO_CONNECTION' : 'NO_TEXT', skipped: true, receipts: [] });
+  const attempt = () => interpretTurn({ ...interpretationTurn({ text, attachments, messages }), config, env: ownModel ? { ...env, MELO_INTERPRETER_MODEL: '' } : env, signal,
     connection: { ...interpretationConnection(config, env, agentModel), ...(model ? { model } : {}) }, ...(createReply ? { createReply } : {}) });
+  let outcome = await attempt();
+  // Without a reading the turn asks before it goes online, or cannot at all. Try once more first.
+  if (modes.restrictions === 'model' && !outcome.ok && ![...SKIPPED, 'CANCELLED'].includes(outcome.reason)) {
+    const again = await attempt();
+    outcome = { ...again, durationMs: outcome.durationMs + again.durationMs, receipts: [...outcome.receipts, ...again.receipts] };
+  }
   // Members of the turn inherit its context but work on other words, so the reading names its own.
-  return Object.freeze({ modes, text, ...outcome });
+  return Object.freeze({ modes, text, ...outcome, ...(SKIPPED.includes(outcome.reason) ? { skipped: true } : {}) });
 }

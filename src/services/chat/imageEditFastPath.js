@@ -222,6 +222,7 @@ export async function tryImageEditFastPath({
   sseEmitter,
   onArtifact,
   imageAllowed = () => true,
+  confirm = async () => true,
   editFn = editAndSaveImageViaCodex,
 } = {}) {
   // Gate 1: Codex OAuth only.
@@ -275,7 +276,7 @@ export async function tryImageEditFastPath({
   // (which arrive as CDN https URLs) this means the fast-path is a
   // desktop-only feature in practice — by design.
   const resolved = await resolveImageBytes(sourceUrl);
-  if (!resolved) return null;
+  if (!resolved || !(await confirm())) return null;
 
   let outputPath;
   try {

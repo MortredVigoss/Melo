@@ -6,7 +6,11 @@ export function familyReading(reading, family) {
   return reading?.modes?.[family] === 'model' && reading.ok === true && reading.value ? reading.value : null;
 }
 
-/** Whether the family depends on an interpretation that this turn does not have. */
+/**
+ * Whether the family depends on an interpretation that was asked for and did not
+ * arrive. A turn without words, or on a connection that is never asked, is
+ * `skipped`: there the rules decide as they do without an interpretation.
+ */
 export function readingMissing(reading, family) {
-  return reading?.modes?.[family] === 'model' && !(reading.ok === true && reading.value);
+  return reading?.modes?.[family] === 'model' && reading.skipped !== true && !(reading.ok === true && reading.value);
 }

@@ -823,6 +823,67 @@ const shippedConnector = server => Object.hasOwn(SHIPPED, String(server));
 return { POST_READER_TOOLS, connectorTraits, shippedConnector };
 })();
 
+modules["shared/agent/retrieval/toolNeeds.js"] = (() => {
+// What a tool ID consumes and changes, for limits the user states about a kind
+// of work instead of a tool. A live tool's own `capability` declaration wins.
+// Phones and saved plans pass bare IDs, which are listed here.
+const CAPABILITY = Object.freeze({
+  file_read: 'readFiles', glob: 'readFiles', grep: 'readFiles', media_info: 'readFiles',
+  file_write: 'writeFiles', file_edit: 'writeFiles', file_delete: 'writeFiles', file_move: 'writeFiles', file_mkdir: 'writeFiles', file_restore: 'writeFiles', xlsx: 'writeFiles',
+  bash: 'runCommands', command_output: 'runCommands',
+  read_history: 'knowledgeMemory', search_history: 'knowledgeMemory', memory: 'knowledgeMemory',
+  knowledge: args => args?.action === 'index' ? ['knowledgeMemory', 'readFiles'] : 'knowledgeMemory',
+  image_generation: 'generateMedia', agent: 'delegate', delegate: 'delegate', route_task: 'delegate',
+});
+// Effects of the tools whose capability says less, or more, than what they do.
+const EFFECTS = Object.freeze({
+  file_write: ['write'], file_mkdir: ['write'], xlsx: ['write'], file_edit: ['edit'], file_delete: ['delete'], file_move: ['move'],
+  file_restore: args => args.action === 'list' ? [] : ['write', 'edit'],
+  pdf: args => args.action === 'read' ? [] : ['write'],
+  image: args => ['ocr', 'info'].includes(args.action) ? [] : ['generate_media'],
+  calendar_create_event: ['write'], reminders_create: ['write'], todo_create: ['write'],
+  reminder: args => args.action === 'list' ? [] : [args.action === 'cancel' ? 'delete' : 'write'],
+  phone_use: ['operate_device'], phone_action: ['operate_device'], phone_workflow: ['operate_device'], run_workflow: ['operate_device'],
+});
+const FILE_CHANGES = ['write', 'edit', 'delete', 'move'];
+// What a tool that declares only a capability may do with it.
+const IMPLIED = Object.freeze({ writeFiles: FILE_CHANGES, generateMedia: ['generate_media'] });
+
+/** Limit key of one capability or effect in a turn policy. */
+const denialKey = name => 'deny_' + name;
+
+function requirement(tool, id, args) {
+  if (tool?.capability === undefined) return typeof CAPABILITY[id] === 'function' ? CAPABILITY[id](args) : CAPABILITY[id] ?? null;
+  if (typeof tool.capability !== 'function') return tool.capability;
+  // A catalog has no arguments yet. The same check runs again at dispatch.
+  if (args === undefined) return null;
+  try { return tool.capability(args); } catch { return undefined; }
+}
+
+/** Whether the words of the user forbid what this tool, or this call of it, does. */
+function deniedByLimits(tool, id, policy, args) {
+  const denied = name => policy[denialKey(name)] === true;
+  const known = Object.hasOwn(EFFECTS, id);
+  const effects = typeof EFFECTS[id] !== 'function' ? EFFECTS[id] : args === undefined ? [] : EFFECTS[id](args ?? {});
+  if (known && effects.some(denied)) return true;
+  const denies = name => denied(name) || !known && Boolean(IMPLIED[name]?.some(denied));
+  // A command can read and change files as well. Under such a limit only a
+  // command that is known not to do that may run.
+  if (id === 'bash') {
+    if (denied('runCommands')) return true;
+    if (args === undefined) return false;
+    const kind = tool?.effectFor?.(args);
+    return denied('readFiles') ? kind !== 'compute' : ['writeFiles', ...FILE_CHANGES].some(denied) && !['read', 'compute'].includes(kind);
+  }
+  const needed = requirement(tool, id, args);
+  if (needed === undefined) return Object.keys(policy).some(key => key.startsWith(denialKey('')) && policy[key] === true);
+  if (Array.isArray(needed?.anyOf)) return needed.anyOf.length > 0 && needed.anyOf.every(denies);
+  return [needed].flat().some(name => typeof name === 'string' && denies(name));
+}
+
+return { denialKey, deniedByLimits };
+})();
+
 modules["shared/agent/quotedText.js"] = (() => {
 const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 
@@ -898,6 +959,7 @@ modules["shared/agent/retrieval/requestPolicy.js"] = (() => {
 const { extractTextUrls } = modules["shared/agent/media/textUrls.js"];
 const { connectorTraits } = modules["shared/agent/media/connectorTraits.js"];
 const { AGENT_LOOP_CONTRACT, contractRegExp } = modules["shared/agent/loopContract.js"];
+const { deniedByLimits } = modules["shared/agent/retrieval/toolNeeds.js"];
 const { currentInstruction, instructionSteps, maskedInstruction, withUrlOperands } = modules["shared/agent/retrieval/instructionText.js"];
 
 function maskQuotedText(value = '') { return maskedInstruction(value); }
@@ -1067,10 +1129,27 @@ function selectToolContextPolicy({ text = '', policy } = {}) {
 const NETWORK=new Set(['web_search','fetch_url','web_screenshot','media_api','translate','browser_open','browser_snapshot','browser_click','browser_fill','browser_wait_for','browser_close']);
 const networkToolId = id => NETWORK.has(id);
 
+/** Whether this tool, or this call of it, goes online. */
+function usesNetwork(tool, args) {
+  const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  // The engine is chosen in the settings unless the call names the local one.
+  const generated = id === 'image' && args?.action === 'generate' && String(args.engine).toLowerCase() !== 'sdcpp';
+  if (networkToolId(id) || ['remote_media', 'native_web_search', 'image_generation'].includes(id) || generated || connectorTraits(id)?.network === true || /^(?:open_url|browser_.*)$/.test(id)) return true;
+  let needed = tool?.capability;
+  if (typeof needed === 'function') { if (args === undefined) return false; try { needed = needed(args); } catch { return true; } }
+  return [needed?.anyOf ?? needed].flat().includes('network');
+}
+
+/** A feature the provider runs inside its own request goes online without a call the user could be asked about. */
+const hostedToolAllowed = (id, policy = {}) => policy.networkUnconfirmed !== true && requestAllowsTool(id, policy);
+
 /** Same user restrictions at catalog and execution boundaries, including members. */
 function requestAllowsTool(tool, policy = {}, args) {
   if (policy.toolsForbidden) return false;
   const id = typeof tool === 'string' ? tool : String(tool?.id || '');
+  if (deniedByLimits(typeof tool === 'string' ? undefined : tool, id, policy, args)) return false;
+  // The same holds for these two wherever they are checked.
+  if (policy.networkUnconfirmed && ['native_web_search', 'remote_media'].includes(id)) return false;
   if (policy.imageAnalysisOnly && (id === 'image_generation' ||
       (id === 'image' && args !== undefined && !['ocr','info'].includes(args?.action)))) return false;
   const connector = connectorTraits(id);
@@ -1099,7 +1178,7 @@ function requestAllowsTool(tool, policy = {}, args) {
   return true;
 }
 
-return { maskQuotedText, requestsAppSearch, isExplicitLocalSearch, lookupInstruction, getRequestNetworkPolicy, requestUrls, isExplicitActionRequest, isTranslationRequest, requiresSkillToolContext, selectToolContextPolicy, networkToolId, requestAllowsTool };
+return { maskQuotedText, requestsAppSearch, isExplicitLocalSearch, lookupInstruction, getRequestNetworkPolicy, requestUrls, isExplicitActionRequest, isTranslationRequest, requiresSkillToolContext, selectToolContextPolicy, networkToolId, usesNetwork, hostedToolAllowed, requestAllowsTool };
 })();
 
 modules["shared/agent/interpretation/reading.js"] = (() => {
@@ -1111,9 +1190,13 @@ function familyReading(reading, family) {
   return reading?.modes?.[family] === 'model' && reading.ok === true && reading.value ? reading.value : null;
 }
 
-/** Whether the family depends on an interpretation that this turn does not have. */
+/**
+ * Whether the family depends on an interpretation that was asked for and did not
+ * arrive. A turn without words, or on a connection that is never asked, is
+ * `skipped`: there the rules decide as they do without an interpretation.
+ */
 function readingMissing(reading, family) {
-  return reading?.modes?.[family] === 'model' && !(reading.ok === true && reading.value);
+  return reading?.modes?.[family] === 'model' && reading.skipped !== true && !(reading.ok === true && reading.value);
 }
 
 return { familyReading, readingMissing };
@@ -1999,6 +2082,79 @@ function observationLedger(goal, observations, visible, nativeProof) {
 }
 
 return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, effectBinding, requestedFiles, MAX_REQUIREMENTS, externalRequirement, observationLedger };
+})();
+
+modules["shared/agent/interpretation/schema.js"] = (() => {
+const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
+const { REPLY_LOCALES } = modules["shared/agent/locale.js"];
+
+const POLICY = AGENT_LOOP_CONTRACT.interpretation;
+const CAPABILITY_NAMES = AGENT_LOOP_CONTRACT.capabilityElevation.booleanCapabilities;
+const EFFECT_KINDS = Object.freeze(Object.keys(POLICY.effectKinds));
+const RESTRICTION_FLAGS = Object.freeze(Object.keys(POLICY.restrictionFlags));
+const LIMIT_NAMES = Object.freeze([...RESTRICTION_FLAGS, ...CAPABILITY_NAMES, ...EFFECT_KINDS]);
+const TASK_TYPES = Object.freeze(Object.keys(POLICY.taskTypes));
+const RISKS = Object.freeze(Object.keys(POLICY.risks));
+
+const describe = (field, ...choices) => [POLICY.fields[field], ...choices.map(entry => Object.entries(entry).map(([name, meaning]) => name + ': ' + meaning).join('; '))].join('. ');
+const object = properties => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+const list = (items, description) => ({ type: 'array', items, description });
+
+/** Names come from the shared contract, so a new capability or effect needs no second list. */
+function interpretationSchema() {
+  return object({
+    taskType: { enum: TASK_TYPES, description: describe('taskType', POLICY.taskTypes) },
+    risk: { enum: RISKS, description: describe('risk', POLICY.risks) },
+    restrictions: list(object({
+      limit: { enum: LIMIT_NAMES, description: describe('limit', POLICY.restrictionFlags, POLICY.capabilities) },
+      quote: { type: 'string', description: describe('quote') },
+      standing: { type: 'boolean', description: describe('standing') },
+    }), describe('restrictions')),
+    requestedEffects: list(object({
+      kind: { enum: EFFECT_KINDS },
+      target: { type: 'string', description: describe('target') },
+      confidence: { type: 'number', minimum: 0, maximum: 1, description: describe('confidence') },
+    }), describe('requestedEffects', POLICY.effectKinds)),
+    needsCurrentData: { type: 'boolean', description: describe('needsCurrentData') },
+    continuesPrevious: { type: 'boolean', description: describe('continuesPrevious') },
+    // `und` is the standard code for a language that cannot be told.
+    replyLanguage: { enum: [...REPLY_LOCALES, 'und'], description: describe('replyLanguage') },
+    refersToPreviousAttachment: { type: 'boolean', description: describe('refersToPreviousAttachment') },
+    linksToRead: list({ type: 'integer' }, describe('linksToRead')),
+  });
+}
+
+return { CAPABILITY_NAMES, EFFECT_KINDS, RESTRICTION_FLAGS, LIMIT_NAMES, TASK_TYPES, RISKS, interpretationSchema };
+})();
+
+modules["shared/agent/interpretation/limits.js"] = (() => {
+const { denialKey } = modules["shared/agent/retrieval/toolNeeds.js"];
+const { CAPABILITY_NAMES, EFFECT_KINDS } = modules["shared/agent/interpretation/schema.js"];
+const { familyReading, readingMissing } = modules["shared/agent/interpretation/reading.js"];
+
+// The limits of an interpretation in the vocabulary of the turn policy. Only
+// limits that hold are listed, so spreading the result can add one and can
+// never lift one that a rule, a parent turn or an earlier message has set.
+const FLAGS = Object.freeze({ noTools: 'toolsForbidden', noLocalTools: 'localToolsForbidden', noNetwork: 'fetchForbidden', noSearch: 'searchForbidden', contextOnly: 'contextOnly', network: 'fetchForbidden' });
+
+function interpretedLimits(interpretation) {
+  const limits = {};
+  const read = familyReading(interpretation, 'restrictions');
+  for (const { limit } of read?.restrictions.sources || []) {
+    if (FLAGS[limit]) limits[FLAGS[limit]] = true;
+    else if (CAPABILITY_NAMES.includes(limit) || EFFECT_KINDS.includes(limit)) limits[denialKey(limit)] = true;
+  }
+  // The answer rests on the conversation alone, so files on the device are out as well.
+  if (limits.contextOnly) limits[denialKey('readFiles')] = limits[denialKey('runCommands')] = true;
+  if (limits.toolsForbidden || limits.contextOnly) limits.fetchForbidden = true;
+  if (limits.fetchForbidden) limits.searchForbidden = true;
+  // Nobody knows whether this message forbids going online. The user is asked
+  // before a tool does, instead of taking the silence for a yes.
+  if (readingMissing(interpretation, 'restrictions')) limits.networkUnconfirmed = true;
+  return limits;
+}
+
+return { interpretedLimits };
 })();
 
 modules["shared/agent/media/playback.js"] = (() => {
@@ -2934,6 +3090,7 @@ const { instructionSteps, routingActions } = modules["shared/agent/retrieval/ins
 const { describesAction, hasLookupAction, publicLookupRequest, publicLookupFollowUp, publicLookupIntent } = modules["shared/agent/retrieval/publicLookupIntent.js"];
 const { normalizeRuntimeConfig } = modules["shared/agent/tools.js"];
 const { familyReading } = modules["shared/agent/interpretation/reading.js"];
+const { interpretedLimits } = modules["shared/agent/interpretation/limits.js"];
 
 // A restriction on one control (e.g. Close navigation) is not revocation of the
 // entire device capability. Only explicit phone/screen-wide prohibitions hide it.
@@ -3128,6 +3285,14 @@ function interpretedPlan({ capabilities = {}, config = {} } = {}, plan, read, po
     guidance: RESEARCH_GUIDANCE + STANDARD_GUIDANCE + (research.navigate ? NAVIGATION_GUIDANCE : '') + 'Search failure does not authorize taking over the phone screen.' }));
 }
 
+// A plan made from the rules may use what only the interpretation found forbidden.
+function withinLimits(plan, policy) {
+  const network = { searchForbidden: policy.searchForbidden, fetchForbidden: policy.fetchForbidden };
+  if ((plan.tools || []).every(id => requestAllowsTool(id, policy)) && !(policy.searchForbidden && plan.research)) return { ...plan, network };
+  const { research, mediaHandoffRequested, ...rest } = plan;
+  return { ...rest, network, route: 'none', reason: 'user-limits', tools: [], requiredTools: [], toolDependencies: {}, backend: null, urls: policy.fetchForbidden ? [] : plan.urls, instructions: '' };
+}
+
 // Planning suggests a backend; availability is a separate capability snapshot.
 // Mobile hosts use this catalog too, so an unrecognised question cannot hide
 // search/URL reading from the later steps of the same turn.
@@ -3143,8 +3308,9 @@ function planRequest(request = {}) {
   }
   const read = familyReading(request.interpretation, 'routing');
   const { capabilities = {}, config = {} } = request;
-  const policy = getRequestNetworkPolicy(resolvedRequestGoal(request.text, request.messages));
-  const plan = read ? interpretedPlan(request, buildRequestPlan(request), read, policy) : buildRequestPlan(request);
+  const policy = { ...getRequestNetworkPolicy(resolvedRequestGoal(request.text, request.messages)), ...interpretedLimits(request.interpretation) };
+  const planned = withinLimits(buildRequestPlan(request), policy);
+  const plan = read ? interpretedPlan(request, planned, read, policy) : planned;
   const runtime = normalizeRuntimeConfig(config);
   const grants = new Set(capabilities.grants || []);
   const executors = new Set(capabilities.executors || []);
@@ -3156,7 +3322,7 @@ function planRequest(request = {}) {
     ...(!policy.fetchForbidden && available('fetch_url') ? ['fetch_url'] : []),
     ...(!policy.searchForbidden && searchBackend && available('web_search') ? ['web_search'] : []),
     ...(!policy.contextOnly && available('board_skill_search') && runtime.board.endpoint ? ['board_skill_search', 'board_skill_get'] : []),
-    ...(!policy.contextOnly && !policy.localSearch && !PHONE_DENIED.test(policy.instruction) && available('phone_use') ? ['phone_use'] : []),
+    ...(!policy.contextOnly && !policy.localSearch && !PHONE_DENIED.test(policy.instruction) && requestAllowsTool('phone_use', policy) && available('phone_use') ? ['phone_use'] : []),
   ])];
   // Lexical routing offers a strategy, not a user-authorized action contract.
   // Only an explicitly authored workflow may impose prerequisites on the loop.
@@ -3285,6 +3451,13 @@ const RUNTIME_MESSAGES = {
     "ja": "ご要望に従い、以降の画像リクエストを停止しました。",
     "ko": "요청에 따라 추가 이미지 요청을 중지했습니다.",
     "es": "Se han detenido las solicitudes de imágenes restantes como pediste."
+  },
+  "networkUnconfirmed": {
+    "zh": "没能确认这条消息是否允许联网，所以没有发出图片请求。需要的话请再发送一次。",
+    "en": "I could not confirm that this message may go online, so no image request was sent. Send it again if you want to continue.",
+    "ja": "このメッセージでオンライン接続が許可されているか確認できなかったため、画像リクエストは送信していません。続ける場合はもう一度送信してください。",
+    "ko": "이 메시지에서 온라인 연결이 허용되는지 확인하지 못해 이미지 요청을 보내지 않았습니다. 계속하려면 다시 보내 주세요.",
+    "es": "No pude confirmar que este mensaje permita conectarse a internet, así que no envié ninguna solicitud de imagen. Envíalo de nuevo si quieres continuar."
   },
   "mediaDenied": {
     "zh": "此 Agent 未开启生成媒体能力。请在 Agent 设置中开启后重试。",
@@ -4252,6 +4425,7 @@ const { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PR
 const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRequirement, MAX_REQUIREMENTS } = modules["shared/agent/evidence.js"];
 const { classifyRisk, isStandaloneGreeting } = modules["shared/agent/retrieval/intentRouter.js"];
 const { familyReading } = modules["shared/agent/interpretation/reading.js"];
+const { interpretedLimits } = modules["shared/agent/interpretation/limits.js"];
 const { playbackGoalReceipt } = modules["shared/agent/media/playback.js"];
 const { getRequestNetworkPolicy, isTranslationRequest, requestUrls } = modules["shared/agent/retrieval/requestPolicy.js"];
 const { publicLookupRequest } = modules["shared/agent/retrieval/publicLookupIntent.js"];
@@ -4291,12 +4465,13 @@ function startGoal(goal, id = '', messages = [], interpretation = null) {
   goal = resolvedRequestGoal(goal, messages);
   // Compute intent before the host clips conversation history for review.
   // Compact state carries a requirement, never an authority or an observation.
+  const limits = interpretedLimits(interpretation);
   const needed = familyReading(interpretation, 'routing')?.needsCurrentData;
   const lookupRead = typeof needed === 'boolean', lookupRequired = lookupRead ? needed : publicLookupRequest(goal, messages);
   const complete = fullSource(messages, goal);
   const greeting = familyReading(interpretation, 'intent')?.taskType ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
 function goalText(state) {
@@ -4411,7 +4586,7 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
     ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}) };
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
-  const policy = getRequestNetworkPolicy(goalText(state));
+  const policy = { ...getRequestNetworkPolicy(goalText(state)), ...state.limits };
   const ledger = goalEvidence(goalText(state), observations);
   const used = observations.some(row => row.type === 'tool' || row.executed === true);
   // Keep the established evidence path, but do not treat a task with zero
@@ -7399,14 +7574,18 @@ return { turnDelivery, turnLifecycle };
 })();
 
 modules["shared/agent/turnAccess.js"] = (() => {
+const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 const { getRequestNetworkPolicy, requestAllowsTool } = modules["shared/agent/retrieval/requestPolicy.js"];
+const { denialKey } = modules["shared/agent/retrieval/toolNeeds.js"];
+const { interpretedLimits } = modules["shared/agent/interpretation/limits.js"];
 const { resolvedRequestGoal } = modules["shared/agent/search.js"];
 
 // This is the entire set of restrictions a turn can inherit. Positive
 // capabilities, prompt text and credentials never enter this projection.
 const TURN_LIMITS = Object.freeze([
   'toolsForbidden', 'localToolsForbidden', 'fetchForbidden', 'searchForbidden',
-  'publicSocialOnly', 'appSearchForbidden', 'contextOnly', 'localSearch', 'imageAnalysisOnly',
+  'publicSocialOnly', 'appSearchForbidden', 'contextOnly', 'localSearch', 'imageAnalysisOnly', 'networkUnconfirmed',
+  ...[...AGENT_LOOP_CONTRACT.capabilityElevation.booleanCapabilities, ...Object.keys(AGENT_LOOP_CONTRACT.interpretation.effectKinds)].map(denialKey),
 ]);
 
 function narrowTurnPolicy(base = {}, ...sources) {
@@ -7424,10 +7603,11 @@ function hasNewLimits(previous, next) {
   return TURN_LIMITS.some(key => next?.[key] === true && !previous?.[key]);
 }
 
-function initialTurnPolicy(text = '', messages = []) {
+/** The rules and the interpretation each may add a limit; neither can lift one the other found. */
+function initialTurnPolicy(text = '', messages = [], interpretation = null) {
   const goal = resolvedRequestGoal(text, messages);
   const resolved = getRequestNetworkPolicy(goal);
-  return narrowTurnPolicy(resolved, goal === text ? undefined : getRequestNetworkPolicy(text));
+  return narrowTurnPolicy(resolved, goal === text ? undefined : getRequestNetworkPolicy(text), interpretedLimits(interpretation));
 }
 
 // Portable bridge. Persist only restriction bits. An unavailable or malformed
