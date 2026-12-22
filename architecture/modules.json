@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 735,
-      "edges": 2518,
+      "modules": 736,
+      "edges": 2520,
       "roots": [
         "src",
         "desktop-ui",
@@ -1551,7 +1551,7 @@
       ],
       "modules": {
         "desktop-ui": 9,
-        "src": 48
+        "src": 49
       },
       "entryModules": [
         {
@@ -1635,6 +1635,12 @@
         },
         {
           "module": "src/memory/embedProviders/createEmbeddingProvider.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
+          "module": "src/memory/embedProviders/nativeInference.js",
           "importedBy": [
             "platform"
           ]
@@ -1774,7 +1780,7 @@
         "desktop-shell": 1,
         "knowledge": 2,
         "media": 1,
-        "platform": 20,
+        "platform": 21,
         "projects": 1,
         "sync": 5,
         "tools": 7
@@ -4732,7 +4738,7 @@
         "development": 2,
         "knowledge": 2,
         "media": 2,
-        "memory": 20,
+        "memory": 21,
         "projects": 6,
         "settings": 16,
         "sync": 2,

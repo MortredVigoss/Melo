@@ -38,6 +38,7 @@ import { fileURLToPath } from 'node:url';
 import { verifySignedFileUrl, setServerOrigin } from './web/urlSigning.js';
 import { isOriginAllowed, isHostAllowed } from './web/originCheck.js';
 import { closeBuiltinEmbeddings } from './memory/embedProviders/BuiltinEmbedProvider.js';
+import { endNativeInference } from './memory/embedProviders/nativeInference.js';
 import { ensureLocalApiToken, isLocalApiRequestAuthorized, isPublicApiRequest, localApiAuthRequired, tokenBootstrapResponse } from './web/localApiAuth.js';
 import { cleanupStalePlaywrightDaemons } from './web/playwrightFetcher.js';
 // Stage 3a shutdown hook (2026-05-21 audit): pageRegistry holds persistent
@@ -1210,9 +1211,13 @@ stopWhenDesktopOwnerExits({ onOwnerGone: shutdown });
 // shutdown()'s async lock-release Promise chain (locks recover via
 // next-start stale-lock detection). Synchronous owned-process cleanup fires
 // reliably even from a corrupt event loop.
+// The same holds for native inference in a worker: process.exit would abort the
+// process, so this thread blocks until it ends. No request, timer or save runs
+// in the meantime, and after the limit SIGKILL replaces the exit code.
 function _emergencyExit(label, errorObj) {
   try { process.stderr.write(`[melo-server] ${label}: ${errorObj?.stack || errorObj}\n`); } catch {}
   try { cleanupStalePlaywrightDaemons(); } catch {}
+  if (!endNativeInference(5000)) process.kill(process.pid, 'SIGKILL');
   process.exit(1);
 }
 process.on('uncaughtException', err => _emergencyExit('uncaughtException', err));

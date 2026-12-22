@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { pipeline, env } from '@huggingface/transformers';
+import { runNativeInference } from './nativeInference.js';
 env.allowRemoteModels=false;
 // Inference is local-only even if a dependency attempts an implicit fetch.
 globalThis.fetch=async()=>{throw new Error('Network is disabled in Melo local embeddings');};
@@ -11,18 +12,20 @@ parentPort.on('message',({id,text,shutdown,discard})=>{
   if (shutdown) {
     discarding ||= discard===true;
     queue=queue.then(async()=>{
-      try { await extractor?.dispose(); } finally { extractor=null; parentPort.close(); }
+      try { await runNativeInference(()=>extractor?.dispose()); } finally { extractor=null; parentPort.close(); }
     });
     return;
   }
   queue=queue.then(async()=>{
     if(discarding){parentPort.postMessage({id,error:'Embedding worker is closing'});return;}
     try {
-      extractor ||= await pipeline('feature-extraction',workerData.modelDir,{
-        local_files_only:true,dtype:'q8',device:'cpu',
-        session_options:{intraOpNumThreads:2,interOpNumThreads:1},
+      const output=await runNativeInference(async()=>{
+        extractor ||= await pipeline('feature-extraction',workerData.modelDir,{
+          local_files_only:true,dtype:'q8',device:'cpu',
+          session_options:{intraOpNumThreads:2,interOpNumThreads:1},
+        });
+        return extractor(`query: ${text}`,{pooling:'mean',normalize:true,truncation:true,max_length:512});
       });
-      const output=await extractor(`query: ${text}`,{pooling:'mean',normalize:true,truncation:true,max_length:512});
       const native=output.data;
       if(native.length!==384 || ![...native].every(Number.isFinite)) throw new Error('Invalid built-in embedding');
       // Zero extension preserves every cosine distance exactly. The model ID

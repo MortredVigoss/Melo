@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **服务退出** 2026-12-22 起，内置记忆模型计算时退出不再中止进程。停止信号走 `shutdown`，未捕获异常走 `_emergencyExit`，两者最多等 5 秒，超时用 SIGKILL。真实 macOS 退出待验。[链路与边界](PROGRESS.md)。
+
 - **回合解读** 2026-12-22 起分步替换意图正则，开关 `config.interpretation` 默认 rules，行为不变。第 1 步加入影子对比与评测集。[开关、链路与边界](docs/interpretation-20261222.md)。
 
 - **Android 手机任务与工作流** #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。 [四项 PR 整合](docs/phone-integration-20261216.md)。
