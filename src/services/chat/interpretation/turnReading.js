@@ -1,13 +1,11 @@
 import { interpretationModes } from '../../../../shared/agent/interpretation/modes.js';
 import { visionConnection } from '../../../images/imageSettings.js';
 import { turnModel } from '../conversationSelection.js';
+import { updateStateAtomically } from '../../../state/stateStore.js';
 import { interpretTurn, interpretationConnection } from './turnInterpretation.js';
 
 const kindsOf = attachments => (attachments || []).map(row => String(row?.kind || '').toLowerCase()).filter(Boolean);
 const PREVIOUS_MESSAGES = 4;
-// Families whose decisions already follow the interpretation. Another family set
-// to `model` is only compared after the turn, so it must not hold the turn.
-const CONNECTED = ['intent', 'routing', 'restrictions', 'authorization'];
 // No answer was to be expected: nothing to read, or a connection that is never asked.
 const SKIPPED = ['NO_TEXT', 'NO_CONNECTION', 'CONNECTION_LIMITED'];
 
@@ -15,8 +13,10 @@ export const interpretationDecides = (config, env, family) => interpretationMode
 
 /** What an interpretation reads of a conversation. `messages` ends before the current message. */
 export function interpretationTurn({ text, attachments, messages }) {
-  return { text, messages, attachments: { current: kindsOf(attachments),
-    previous: messages.filter(row => row.role === 'user').slice(-PREVIOUS_MESSAGES).flatMap(row => kindsOf(row.attachments)) } };
+  // A picture the assistant delivered can be meant as well as one the user supplied.
+  const asked = messages.map((row, index) => row.role === 'user' ? index : -1).filter(index => index >= 0);
+  const recent = messages.slice(asked.at(-PREVIOUS_MESSAGES) ?? 0);
+  return { text, messages, attachments: { current: kindsOf(attachments), previous: recent.flatMap(row => ['user', 'assistant'].includes(row.role) ? kindsOf(row.attachments) : []) } };
 }
 
 /** The connection that will see this message. A picture read by a separate connection does not send its question anywhere else. */
@@ -36,7 +36,7 @@ export function readingConnection(config, { attachments, env, agentModel }) {
  */
 export async function readTurn({ text, attachments, messages, config, modes: saved, env = {}, agentModel, model, ownModel = false, signal, createReply }) {
   const modes = interpretationModes(saved, env.MELO_INTERPRETATION);
-  if (!CONNECTED.some(family => modes[family] === 'model')) return Object.freeze({ modes });
+  if (!Object.values(modes).includes('model')) return Object.freeze({ modes });
   if (!text || !config) return Object.freeze({ modes, ok: false, reason: text ? 'NO_CONNECTION' : 'NO_TEXT', skipped: true, receipts: [] });
   const attempt = () => interpretTurn({ ...interpretationTurn({ text, attachments, messages }), config, env: ownModel ? { ...env, MELO_INTERPRETER_MODEL: '' } : env, signal,
     connection: { ...interpretationConnection(config, env, agentModel), ...(model ? { model } : {}) }, ...(createReply ? { createReply } : {}) });
@@ -48,4 +48,11 @@ export async function readTurn({ text, attachments, messages, config, modes: sav
   }
   // Members of the turn inherit its context but work on other words, so the reading names its own.
   return Object.freeze({ modes, text, ...outcome, ...(SKIPPED.includes(outcome.reason) ? { skipped: true } : {}) });
+}
+
+/** Remember that a message only resumed the task before it, so a later one can find that task in any language. */
+export async function persistResumedTask({ home }, messageId, chat) {
+  const mark = target => { const message = target?.messages.find(row => row.id === messageId); if (message) message.metadata = { ...message.metadata, resumesTask: true }; };
+  await updateStateAtomically(state => { mark(state.chats.find(row => row.id === chat.id)); }, home ? { home } : {});
+  mark(chat);
 }

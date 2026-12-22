@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { runWithRequestContext } from '../../runtime/requestScope.js';
 import { sendChatMessage } from './sendChatMessage.js';
+import { scheduleChatTurn } from './turnScheduler.js';
 import { drainPostTurnTasks } from '../../runtime/postTurnTasks.js';
 import { loadState } from '../../state/stateStore.js';
 import { readExecutionScene, saveExecutionScene, selectSceneImage } from './executionScenes.js';
@@ -257,4 +258,47 @@ test('only a proven request for a picture runs the picture service without askin
   assert.equal(await run(text, effect(0.95, 'video')), 0);
   assert.equal(await run('生成一张海报', []), 0, 'the rules alone no longer pay');
   assert.equal(await run(other, effect(0.95)), 0, 'the words were not said');
+});
+
+test('an earlier picture is changed when the interpretation says that the message is about it', async t => {
+  const { clearInterpretationCache } = await import('./interpretation/turnInterpretation.js');
+  const text = 'mach es bitte heller', env = { MELO_INTERPRETATION: 'authorization=model,continuation=model' };
+  const answer = refersToPreviousAttachment => JSON.stringify({ taskType: 'creative', risk: 'normal', restrictions: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'de', linksToRead: [], refersToPreviousAttachment,
+    requestedEffects: [{ kind: 'generate_media', medium: 'image', revises: true, target: text, confidence: 0.95 }] });
+  for (const [refers, requests] of [[true, 2], [false, 1]]) {
+    clearInterpretationCache();
+    const f = await fixture(t, undefined, { ...env, MELO_MOCK_RESPONSE: answer(refers) });
+    await f.send('first');
+    await f.send('second', { content: text, imageTask: undefined });
+    assert.equal(f.requests.length, requests, 'without the picture nothing is paid for');
+    if (refers) { assert.equal(f.requests[1].images.length, 1, 'the delivered picture is the input'); assert.match(f.requests[1].prompt, /heller/); }
+  }
+});
+
+test('a task stays the goal of every message that only resumes it', async t => {
+  const reading = JSON.stringify({ taskType: 'factual', risk: 'normal', restrictions: [], needsCurrentData: false, continuesPrevious: true, replyLanguage: 'de', linksToRead: [], refersToPreviousAttachment: false, requestedEffects: [] });
+  const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'continuation=model', MELO_MOCK_RESPONSE: reading });
+  const words = ['schreib einen Bericht', 'ja', 'weiter'];
+  for (const [index, content] of words.entries()) await f.send('turn' + index, { content, imageTask: undefined });
+  const { messages } = (await f.state()).chats[0];
+  assert.deepEqual(messages.filter(row => row.role === 'user').map(row => row.metadata.resumesTask), [undefined, true, true], 'a first message resumes nothing');
+  assert.equal(messages.at(-1).metadata.completion.task.original, words.join('\n'));
+});
+
+test('an older picture is left alone when the answer after it supplied something else', async () => {
+  const chat = { id: 'c', messages: [{ id: 'a', role: 'user', attachments: [{ kind: 'image', url: dataUrl(red) }] }, { id: 'b', role: 'assistant' }, { id: 'c', role: 'user', content: 'x' }, { id: 'd', role: 'assistant', attachments: [{ kind: 'link', url: 'https://example.com' }] }] };
+  const follow = messages => imageFollowUpAttachments({ chat: { ...chat, messages }, content: 'fasse das zusammen', attachments: [], reading: { modes: { continuation: 'model' }, ok: true, value: { refersToPreviousAttachment: true } } });
+  assert.deepEqual(await follow(chat.messages), []); assert.equal((await follow(chat.messages.slice(0, 3))).length, 1);
+});
+
+test('a message stopped while it is read is saved as it was written', async t => {
+  for (const [families, content] of [['restrictions=model', 'schau http://127.0.0.1:9/seite an'], ['continuation=model', 'http://127.0.0.1:9/seite bitte']]) {
+    const controller = new AbortController(), f = await fixture(t, () => { controller.abort(); return { status: 500 }; }, { MELO_INTERPRETATION: families, MELO_MOCK_RESPONSE: '' });
+    await assert.rejects(f.send('stopped', { content, imageTask: undefined, signal: controller.signal }));
+    // The caller returns at once; the turn ends behind it.
+    await scheduleChatTurn({ home: f.home, chatId: 'chat' }, async () => {});
+    assert.equal(f.requests.length, 1, 'only the reading was asked for');
+    const [message] = (await f.state()).chats[0].messages;
+    assert.deepEqual([message?.role, message?.content], ['user', content]);
+  }
 });

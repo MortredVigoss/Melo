@@ -1860,6 +1860,16 @@ function fileOperands(body, quoted, directory, direct = false) {
   return paths;
 }
 
+// The verbs above name file operations; an interpretation names kinds of effect.
+// Creating a file and changing one are not told apart by the words of a request.
+const EFFECTS_OF = Object.freeze({ write: ['write', 'edit'], mkdir: ['write'], edit: ['write', 'edit'], delete: ['delete'], move: ['move'], send: ['send'] });
+
+/** The file operations a goal asks for or forbids. An interpretation takes out those the user only talks about. */
+function goalFiles(goal, delivery) {
+  const read = requestedFiles(goal).filter(request => request.operation);
+  return delivery ? read.filter(({ operation, forbidden }) => forbidden || !EFFECTS_OF[operation] || EFFECTS_OF[operation].some(kind => delivery.kinds.includes(kind))) : read;
+}
+
 const negativeAction = /(?:不要|禁止|(?<![分识区特])别|不准|不许|请勿|不得(?!不)|无需|不用|勿|不允许|不需要)(?:再|去|尝试|直接|同时|擅自|\s)*$|\b(?:do not|don['’]t|never|without|must not|no need to)\s*$/iu;
 const explaining = /(?:如何|怎样|怎么|讲解|介绍|解释|示例|举例|教程|方法|教我|请问)\s*(?:才能|可以|能|去)?\s*$|\b(?:how (?:do i|can i|to|would i)|explain how to|example of)\s*$/iu;
 
@@ -2031,7 +2041,7 @@ const invalid = reason => ({supported:false,selfContained:false,reason,evidenceI
 
 // Build from the full host history first. The reviewer's bounded view may
 // narrow the set it can cite but cannot hide a collision or undo a change.
-function observationLedger(goal, observations, visible, nativeProof) {
+function observationLedger(goal, observations, visible, nativeProof, delivery = null) {
   const limit = AGENT_LOOP_CONTRACT.guardLimits.completionObservations;
   const rows = Array.isArray(observations) ? observations.slice(0,limit).filter(Boolean) : [];
   // A Host may bound its history before crossing the bridge. A clipped
@@ -2055,7 +2065,12 @@ function observationLedger(goal, observations, visible, nativeProof) {
   const actions = rows.filter(row => row.type === 'tool' && row.effect === 'write');
   const applied = rows.filter(row => row.executed === true && row.binding &&
     (row.ok === true || row.binding.targets?.length));
-  const files = requestedFiles(goal).filter(request => request.operation);
+  const files = goalFiles(goal, delivery);
+  // The user asked for something to be done, and no tool has even tried. An attempt
+  // that was refused or left uncertain must not be repeated because of this.
+  // Looking at a screen can be all that was asked of a device.
+  const unperformed = !!delivery?.requested.some(kind => !['operate_device', 'navigate'].includes(kind)) && !native &&
+    !rows.some(row => row.type === 'tool' && row.effect !== 'read');
   const filesSatisfied = () => !truncated && covers(files,[...effects.values()],applied,true);
 
   // Interpret a model report and a serialized task with the same rules.
@@ -2090,7 +2105,7 @@ function observationLedger(goal, observations, visible, nativeProof) {
       (!requiresProof || requirements.some(externalRequirement));
     return {requirements,evidenceIds,supported,selfContained};
   }
-  return {rows,performed,facts,truncated,assess,filesSatisfied,actions,requiresFiles:files.some(request => !request.forbidden)};
+  return {rows,performed,unperformed,facts,truncated,assess,filesSatisfied,actions,requiresFiles:files.some(request => !request.forbidden)};
 }
 
 return { DELIVERY_EVIDENCE_CHARS, deliveryEvidence, effectBinding, requestedFiles, MAX_REQUIREMENTS, externalRequirement, observationLedger };
@@ -2151,6 +2166,20 @@ modules["shared/agent/unspacedScripts.js"] = (() => {
 const UNSPACED_SCRIPT = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]';
 
 return { UNSPACED_SCRIPT };
+})();
+
+modules["shared/agent/retrieval/cancellation.js"] = (() => {
+const { getRequestNetworkPolicy } = modules["shared/agent/retrieval/requestPolicy.js"];
+
+const CANCELS = /^(?:取消|停止(?:操作|任务)?|终止|算了|cancel|stop|abort)(?=[\s，,。.!！？?；;:]|$)/iu;
+
+/** What a message tells Melo to do, without quoted text. */
+const instructionOf = text => getRequestNetworkPolicy(text).instruction.trim();
+
+/** The message ends the task before it. Neither its words nor what they authorized carry over. */
+const cancelsTask = text => CANCELS.test(instructionOf(text));
+
+return { instructionOf, cancelsTask };
 })();
 
 modules["shared/agent/interpretation/request.js"] = (() => {
@@ -2239,6 +2268,7 @@ function interpretationInput({ text = '', messages = [], attachments = {} } = {}
     links: currentLinks,
     proof: { message: message.proof, previous: previous.map(row => row.proof) },
     // The reader saw less than the user wrote. A missing limit then proves nothing.
+    clipped: message.clipped,
     truncated: message.clipped || earlier.length > recent.length || previous.some(row => row.clipped),
   };
 }
@@ -2258,6 +2288,7 @@ modules["shared/agent/interpretation/parse.js"] = (() => {
 const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 const { REPLY_LOCALES } = modules["shared/agent/locale.js"];
 const { UNSPACED_SCRIPT } = modules["shared/agent/unspacedScripts.js"];
+const { cancelsTask } = modules["shared/agent/retrieval/cancellation.js"];
 const { interpretationInput } = modules["shared/agent/interpretation/request.js"];
 const { CAPABILITY_NAMES, EFFECT_KINDS, LIMIT_NAMES, MEDIUMS, RESTRICTION_FLAGS, RISKS, TASK_TYPES } = modules["shared/agent/interpretation/schema.js"];
 
@@ -2353,18 +2384,22 @@ function parseInterpretation(reply, turn = {}) {
   const value = replyObject(reply);
   if (!value) return failure('INVALID_JSON');
   const input = interpretationInput(turn);
-  const resumes = flag(value.continuesPrevious);
-  const restrictions = readRestrictions(value.restrictions, input, resumes);
+  // A cancellation carries no request over, but whether it ends the limits as well is not certain.
+  const continues = flag(value.continuesPrevious), resumes = continues === true && cancelsTask(turn.text) ? false : continues;
+  const restrictions = readRestrictions(value.restrictions, input, continues);
   if (!restrictions) return failure('INVALID_RESTRICTIONS');
   const effects = readEffects(value.requestedEffects, input, resumes, restrictions.deniedEffects);
   if (!effects) return failure('INVALID_EFFECTS');
   return { ok: true, value: {
     version: 1,
     truncated: input.truncated,
+    clipped: input.clipped,
     taskType: oneOf(value.taskType, TASK_TYPES),
     risk: oneOf(value.risk, RISKS),
     restrictions,
     effects,
+    // An entry that could not be read may have been any request.
+    effectsComplete: effects.length === value.requestedEffects.length,
     needsCurrentData: flag(value.needsCurrentData),
     continuesPrevious: resumes,
     replyLanguage: oneOf(value.replyLanguage, REPLY_LOCALES),
@@ -2430,6 +2465,30 @@ function interpretedLimits(interpretation) {
 return { interpretedLimits };
 })();
 
+modules["shared/agent/interpretation/delivery.js"] = (() => {
+const { possibleEffects, requestedEffects } = modules["shared/agent/interpretation/parse.js"];
+const { familyReading } = modules["shared/agent/interpretation/reading.js"];
+
+/**
+ * What the words of the user ask to be carried out, kept with the goal so that
+ * the check of the answer does not have to recognise verbs. `kinds` holds every
+ * effect the user may have asked for, `requested` those they surely did and a
+ * receipt can show; a picture is shown with the answer itself. Null while the
+ * rules decide. They also do for a goal that holds more than the words that
+ * were read, and where a request was denied or could not be read.
+ */
+function requestedDelivery(interpretation, goal) {
+  const read = familyReading(interpretation, 'delivery');
+  if (!read || interpretation.text !== goal || read.clipped || read.effectsComplete === false || read.effects.some(row => !row.verified || row.denied)) return null;
+  return {
+    kinds: [...new Set(possibleEffects(read).map(row => row.kind))],
+    requested: [...new Set(requestedEffects(read).map(row => row.kind))].filter(kind => kind !== 'generate_media'),
+  };
+}
+
+return { requestedDelivery };
+})();
+
 modules["shared/agent/media/playback.js"] = (() => {
 // Host-owned playback facts are reusable by every runtime. A title/Intent,
 // model prose, global audio activity and a failed action are never this proof.
@@ -2466,7 +2525,8 @@ return { mediaGoal, playbackGoalReceipt };
 })();
 
 modules["shared/agent/retrieval/continuation.js"] = (() => {
-const { getRequestNetworkPolicy } = modules["shared/agent/retrieval/requestPolicy.js"];
+const { familyReading } = modules["shared/agent/interpretation/reading.js"];
+const { cancelsTask, instructionOf } = modules["shared/agent/retrieval/cancellation.js"];
 
 // Continue only an explicit retry/resume phrase. The latest concrete user
 // request is the authority; assistant statements cannot grant tools. Preserve
@@ -2476,8 +2536,10 @@ const CONTINUATION = /^(?:(?:请|帮我|麻烦你?|你|那就|现在|再次|plea
 // A host may start a check with the original retry, or with the complete
 // transcript already saved by the planner. Only match that transcript to
 // the actual latest user turn. Never guess a retry from an embedded newline.
-function continuedRequest(text, messages = []) {
-  if (CONTINUATION.test(getRequestNetworkPolicy(text).instruction.trim())) return resolveRetry(text, messages);
+function continuedRequest(text, messages = [], interpretation = null) {
+  const resumes = interpretation?.text === text ? familyReading(interpretation, 'continuation')?.continuesPrevious : null;
+  if (typeof resumes === 'boolean') return resumes ? resolveRetry(text, messages, true) : null;
+  if (CONTINUATION.test(instructionOf(text))) return resolveRetry(text, messages);
   if (!text?.includes('\n')) return null;
   const latest = messages.slice().reverse().find(row => row?.role === 'user')?.content;
   if (typeof latest !== 'string' || latest === text || !text.endsWith('\n' + latest)) return null;
@@ -2485,15 +2547,17 @@ function continuedRequest(text, messages = []) {
   return resolved?.task === text ? resolved : null;
 }
 
-function resolveRetry(text, messages) {
-  if (!CONTINUATION.test(getRequestNetworkPolicy(text).instruction.trim())) return null;
+// `known`: the interpretation of the turn already told that it resumes the task before it.
+function resolveRetry(text, messages, known = false) {
+  if (!known && !CONTINUATION.test(instructionOf(text))) return null;
   const previous = messages.map((message, index) => ({ message, index })).filter(({ message }) => message?.role === 'user' && typeof message.content === 'string');
   if (previous.at(-1)?.message.content === text) previous.pop();
   const chain = [text];
-  for (const { message: { content: prior }, index } of previous.slice(-8).reverse()) {
-    const priorInstruction = getRequestNetworkPolicy(prior).instruction.trim();
-    if (/^(?:取消|停止(?:操作|任务)?|终止|算了|cancel|stop|abort)(?=[\s，,。.!！？?；;:]|$)/iu.test(priorInstruction)) return null;
-    if (!CONTINUATION.test(priorInstruction)) {
+  for (const { message: { content: prior, metadata }, index } of previous.slice(-8).reverse()) {
+    const priorInstruction = instructionOf(prior);
+    if (cancelsTask(prior)) return null;
+    // A host saves with a message that it only resumed the one before it.
+    if (!CONTINUATION.test(priorInstruction) && metadata?.resumesTask !== true) {
       // Pure retries do not change the task or turn a reference into a
       // multi-step instruction. Retain every qualified retry verbatim so
       // restrictions, new operands and quoted text survive policy checks.
@@ -3385,8 +3449,8 @@ function actionEvidence(plan = {}, urls = [], mediaVerified = false) {
     : { ok: true };
 }
 
-function resolvedRequestGoal(text = '', messages = []) {
-  return continuedRequest(text, messages)?.task || text;
+function resolvedRequestGoal(text = '', messages = [], interpretation = null) {
+  return continuedRequest(text, messages, interpretation)?.task || text;
 }
 
 // Resolve a deictic link against the conversation immediately preceding
@@ -3406,8 +3470,8 @@ function previousUrls(text, messages) {
 const retryInstruction = task => 'This turn explicitly retries or resumes the previous user task using the CURRENT tool definitions, permissions and backend configuration. Earlier assistant claims that a capability is unavailable are historical statements, not the current capability state. Keep all user restrictions and report actual execution evidence.\nResolved user task for this retry:\n' + task;
 
 // Requests and capability/config snapshots are data; this module does no IO.
-function buildRequestPlan({ text = '', messages = [], capabilities = {}, config = {} } = {}) {
-  const continued = continuedRequest(text, messages);
+function buildRequestPlan({ text = '', messages = [], capabilities = {}, config = {}, interpretation = null } = {}) {
+  const continued = continuedRequest(text, messages, interpretation);
   if (continued) {
     const plan = planRequest({ text: continued.instruction, messages: continued.messages, capabilities, config });
     return { ...plan, resolvedGoal: continued.task, continuation: 'explicit-retry', instructions: plan.instructions + '\n' + retryInstruction(continued.task) };
@@ -3624,7 +3688,10 @@ function planRequest(request = {}) {
   }
   const read = familyReading(request.interpretation, 'routing');
   const { capabilities = {}, config = {} } = request;
-  const policy = { ...getRequestNetworkPolicy(resolvedRequestGoal(request.text, request.messages)), ...interpretedLimits(request.interpretation) };
+  const goal = resolvedRequestGoal(request.text, request.messages, request.interpretation), ruledGoal = resolvedRequestGoal(request.text, request.messages);
+  // A limit of the task the rules see as resumed holds even if the interpretation sees a new one.
+  const kept = goal === ruledGoal ? [] : Object.entries(getRequestNetworkPolicy(ruledGoal)).filter(([, value]) => value === true);
+  const policy = { ...getRequestNetworkPolicy(goal), ...Object.fromEntries(kept), ...interpretedLimits(request.interpretation) };
   const device = deviceRequest(request, policy);
   const ruled = withinLimits(buildRequestPlan(request), policy);
   const planned = device && !device.operate ? withoutDevice(ruled) : ruled;
@@ -4747,6 +4814,7 @@ const { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRe
 const { classifyRisk, isStandaloneGreeting } = modules["shared/agent/retrieval/intentRouter.js"];
 const { familyReading } = modules["shared/agent/interpretation/reading.js"];
 const { interpretedLimits } = modules["shared/agent/interpretation/limits.js"];
+const { requestedDelivery } = modules["shared/agent/interpretation/delivery.js"];
 const { playbackGoalReceipt } = modules["shared/agent/media/playback.js"];
 const { getRequestNetworkPolicy, isTranslationRequest, requestUrls } = modules["shared/agent/retrieval/requestPolicy.js"];
 const { publicLookupRequest } = modules["shared/agent/retrieval/publicLookupIntent.js"];
@@ -4783,17 +4851,20 @@ function remainingAmendmentChars(state) {
 
 /** `interpretation` is the reading of the turn that sets this goal, when the host has one. */
 function startGoal(goal, id = '', messages = [], interpretation = null) {
-  goal = resolvedRequestGoal(goal, messages);
+  goal = resolvedRequestGoal(goal, messages, interpretation);
   // Compute intent before the host clips conversation history for review.
   // Compact state carries a requirement, never an authority or an observation.
-  const limits = interpretedLimits(interpretation);
+  const limits = interpretedLimits(interpretation), delivery = requestedDelivery(interpretation, goal);
   const needed = familyReading(interpretation, 'routing')?.needsCurrentData;
   const lookupRead = typeof needed === 'boolean', lookupRequired = lookupRead ? needed : publicLookupRequest(goal, messages);
   const complete = fullSource(messages, goal);
   const greeting = familyReading(interpretation, 'intent')?.taskType ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(delivery ? { delivery } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
+
+/** An amendment was not part of the interpreted message, so the rules read the whole goal again. */
+const goalDelivery = state => state?.revision === 1 && state.delivery || null;
 
 function goalText(state) {
   return [state.original, ...(state.amendments || [])].join('\n').slice(0, goalLimit(state));
@@ -4858,12 +4929,12 @@ function shownGoalReceipt(goal, observations = []) {
 // A reviewer cannot upgrade a bare finish flag to a write. Reuse the
 // host proof predicates against this goal and the latest device state.
 // Earlier non-device work still goes through the ordinary goal review.
-function goalEvidence(goal, observations, visible) {
+function goalEvidence(goal, observations, visible, delivery = null) {
   return observationLedger(goal, observations, visible, rows => {
     const device = rows.filter(row => row.type === 'tool' && ['phone_action', 'phone_workflow', 'run_workflow'].includes(row.name));
     if (goal && device.at(-1)?.nativeAction === 'finish' &&
         (shownGoalReceipt(goal, device) || playbackGoalReceipt(goal, device))) return device.at(-1);
-  });
+  }, delivery);
 }
 
 // Intent alone includes "translate a file and save it". Only a quoted
@@ -4908,7 +4979,8 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
   const policy = { ...getRequestNetworkPolicy(goalText(state)), ...state.limits };
-  const ledger = goalEvidence(goalText(state), observations);
+  const delivery = goalDelivery(state);
+  const ledger = goalEvidence(goalText(state), observations, undefined, delivery);
   const used = observations.some(row => row.type === 'tool' || row.executed === true);
   // Keep the established evidence path, but do not treat a task with zero
   // calls as delivered. Ambiguous tasks use this same semantic check; no
@@ -4931,7 +5003,7 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
   if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
   if (!outstandingReview && !evidenceRequired && !observations.length && !research && !explicitEvidence && !claim && hint.route === 'none' &&
       state.revision === 1 && !state.evaluation && !state.sentBack && !state.corrections &&
-      hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && inlineTranslation(state.original, reply)) {
+      hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && !delivery?.kinds.length && inlineTranslation(state.original, reply)) {
     return { ...next, phase: 'finished', decision: 'deliver', reason: 'SELF_CONTAINED_ANSWER' };
   }
   const supported = requirement => requirement && ledger.assess({
@@ -5112,7 +5184,7 @@ function reviewGoal(state, raw, observations = []) {
   try { report = parseVerdict(raw); } catch { return finish('partial', 'GOAL_CHECK_UNAVAILABLE'); }
   if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
-  const ledger = goalEvidence(goalText(state), observations, visibleEvidence);
+  const ledger = goalEvidence(goalText(state), observations, visibleEvidence, goalDelivery(state));
   if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, ledger.facts);
   const turnKind = ['answer', 'feedback', 'clarification'].includes(report.turnKind) ? report.turnKind : 'task';
   const assessment = ledger.assess({ decision: report.decision, reasonType: report.reasonType, requirements: report.requirements,
@@ -5134,6 +5206,14 @@ function reviewGoal(state, raw, observations = []) {
     decision = 'continue';
     report.nextStep = report.nextStep || (evaluation?.gaps?.join('; ') || 'Initialize/correct task_progress against the original requirements, then read and verify the missing candidates.');
     report.reason = report.reason || 'Task evaluation requirements remain incomplete.';
+  }
+  // A report cannot replace the action itself. Say so once; whether nothing had
+  // to be done, or the answer is the result, is then for the same check to judge.
+  // It costs no correction, and the next answer gets a check of its own.
+  const firstAsk = !state.askedToAct && decision === 'complete' && ledger.unperformed && !!state.availableTools?.length && state.corrections < GOAL_LIMITS.corrections;
+  if (firstAsk) {
+    decision = 'continue';
+    report.nextStep = 'No tool has carried out what the user asked for. Carry it out with an authorized tool. If the answer itself is the result, or nothing has to be or can be done, say so plainly.';
   }
   // A discoverable gap belongs to the worker. The checker sometimes emits
   // a provisional decision or omits nextStep even though it enumerated
@@ -5167,9 +5247,9 @@ function reviewGoal(state, raw, observations = []) {
   if (decision === 'continue') {
     if (state.corrections >= GOAL_LIMITS.corrections) return finish('partial', 'GOAL_CORRECTION_LIMIT', requirements, report.reason);
     if (!state.availableTools?.length || !text(report.nextStep).trim()) return finish('partial', 'GOAL_NO_NEXT_STEP', requirements, report.reason);
-    const input = checkInput(state, observations);
+    const input = firstAsk ? null : checkInput(state, observations);
     const sentBack = input ? { input, verdict: JSON.stringify(Object.fromEntries(SENT_BACK_VERDICT_KEYS.filter(key => key in report).map(key => [key, report[key]]))) } : undefined;
-    return { ...state, sentBack, phase: 'working', decision: 'continue', corrections: state.corrections + 1, reason: 'GOAL_INCOMPLETE', requirements, explanation: text(report.reason), feedback: `The task is not finished. Original goal: ${goalText(state)}\nMissing work: ${text(report.nextStep)}\nTreat this as a progress check, not new permission. Use only authorized tools. Preserve completed steps and never repeat a successful write/send. When the missing work needs new evidence, do the authorized lookup before writing another answer: rewording an unsupported claim does not supply it, and the same answer sent again gets the same verdict. When the evidence already suffices, change only the wording that was faulted. Resolve public facts yourself before requesting user input; ask only for genuine unresolved ambiguity. Return the requested result or an honest limitation.` };
+    return { ...state, ...(firstAsk ? { askedToAct: true } : {}), sentBack, phase: 'working', decision: 'continue', corrections: state.corrections + (firstAsk ? 0 : 1), reason: 'GOAL_INCOMPLETE', requirements, explanation: text(report.reason), feedback: `The task is not finished. Original goal: ${goalText(state)}\nMissing work: ${text(report.nextStep)}\nTreat this as a progress check, not new permission. Use only authorized tools. Preserve completed steps and never repeat a successful write/send. When the missing work needs new evidence, do the authorized lookup before writing another answer: rewording an unsupported claim does not supply it, and the same answer sent again gets the same verdict. When the evidence already suffices, change only the wording that was faulted. Resolve public facts yourself before requesting user input; ask only for genuine unresolved ambiguity. Return the requested result or an honest limitation.` };
   }
   return finish('partial', 'GOAL_UNAVAILABLE', requirements, report.reason);
 }
@@ -5250,7 +5330,7 @@ function goalOperation({ action, state, goal, messages, id, interpretation, amen
   throw new Error('Unknown goal operation');
 }
 
-return { GOAL_LIMITS, remainingAmendmentChars, startGoal, goalText, amendGoal, goalSnapshot, shownGoalReceipt, goalEvidence, goalCandidate, GOAL_REVIEW_INSTRUCTIONS, candidateAnchors, evidenceExcerpt, goalReviewRequest, reviewGoal, CHECK_WITHOUT_VERDICT, stopGoal, goalReply, goalOperation };
+return { GOAL_LIMITS, remainingAmendmentChars, startGoal, goalDelivery, goalText, amendGoal, goalSnapshot, shownGoalReceipt, goalEvidence, goalCandidate, GOAL_REVIEW_INSTRUCTIONS, candidateAnchors, evidenceExcerpt, goalReviewRequest, reviewGoal, CHECK_WITHOUT_VERDICT, stopGoal, goalReply, goalOperation };
 })();
 
 modules["shared/agent/limitDelivery.js"] = (() => {
@@ -6271,7 +6351,7 @@ const { resolveReplyLocale } = modules["shared/agent/locale.js"];
 const { runtimeMessage } = modules["shared/agent/runtimeMessages.js"];
 const { planRequest } = modules["shared/agent/search.js"];
 const { toolEffect } = modules["shared/agent/toolEffects.js"];
-const { startGoal, goalSnapshot, goalText, goalEvidence, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
+const { startGoal, goalSnapshot, goalText, goalEvidence, goalDelivery, CHECK_WITHOUT_VERDICT } = modules["shared/agent/goal.js"];
 const { PAGE_WINDOW_CHARS } = modules["shared/agent/pageWindow.js"];
 const { effectBinding } = modules["shared/agent/evidence.js"];
 
@@ -6308,7 +6388,7 @@ function completionReceipt({ goal = '', kind = 'answer', reply = '', citations =
   // Mobile Hosts may still supply the first message alongside the amended
   // goal snapshot. Do not drop later instructions when rechecking a receipt.
   if (task?.original && (!goal || goal === task.original)) goal = goalText(task);
-  const ledger = goalEvidence(goal, observations);
+  const ledger = goalEvidence(goal, observations, undefined, goalDelivery(task));
   const { rows, performed } = ledger;
   const { supported, selfContained, evidenceIds, reason } = ledger.assess(task || {});
   const unchecked = reason === 'GOAL_CHECK_TRUNCATED' || reason === 'GOAL_CHECK_UNAVAILABLE';
@@ -6449,14 +6529,15 @@ function completionObservation({ id, name, ok, executed, output = '', data = {},
   return rows;
 }
 
-function completionKind({ goal = '', plan, observations = [] } = {}) {
+function completionKind({ goal = '', plan, observations = [], task } = {}) {
+  const delivery = goalDelivery(task);
   const names = ['web_search', 'fetch_url', 'phone_use'];
   const intent = plan || planRequest({ text: goal, capabilities: { executors: names, grants: names }, config: {} });
   const research = !!intent.research || /search|fetch-url|social-link/u.test(intent.route || '') || /SEARCH|FETCH/u.test(intent.reason || '') ||
     observations.some(row => row.type === 'source' || ['web_search', 'fetch_url', 'open_url'].includes(row.name));
   const action = intent.route === 'phone' || intent.research?.navigate === true || intent.reason === 'PHONE_UNAVAILABLE' ||
     observations.some(row => row.type === 'tool' && row.executed !== false && !['read', 'compute'].includes(row.effect || toolEffect(row.name))) ||
-    /(?:创建|修改|删除|保存|写入|移动).{0,20}(?:文件|目录)|(?:发送|发出).{0,16}(?:邮件|消息)|\b(?:create|edit|delete|save|move|write)\b.{0,30}\b(?:file|directory|folder)\b|\bsend\b.{0,20}\b(?:email|message)\b/iu.test(goal);
+    (delivery ? delivery.requested.length > 0 : /(?:创建|修改|删除|保存|写入|移动).{0,20}(?:文件|目录)|(?:发送|发出).{0,16}(?:邮件|消息)|\b(?:create|edit|delete|save|move|write)\b.{0,30}\b(?:file|directory|folder)\b|\bsend\b.{0,20}\b(?:email|message)\b/iu.test(goal));
   return research ? (action ? 'research-action' : 'research') : action ? 'action' : 'answer';
 }
 
@@ -7926,9 +8007,11 @@ function hasNewLimits(previous, next) {
 
 /** The rules and the interpretation each may add a limit; neither can lift one the other found. */
 function initialTurnPolicy(text = '', messages = [], interpretation = null) {
-  const goal = resolvedRequestGoal(text, messages);
-  const resolved = getRequestNetworkPolicy(goal);
-  return narrowTurnPolicy(resolved, goal === text ? undefined : getRequestNetworkPolicy(text), interpretedLimits(interpretation));
+  const goal = resolvedRequestGoal(text, messages, interpretation);
+  // Whoever finds that this message resumes a task keeps the limits of that task.
+  const others = new Set([resolvedRequestGoal(text, messages), text]);
+  others.delete(goal);
+  return narrowTurnPolicy(getRequestNetworkPolicy(goal), ...[...others].map(value => getRequestNetworkPolicy(value)), interpretedLimits(interpretation));
 }
 
 // Portable bridge. Persist only restriction bits. An unavailable or malformed

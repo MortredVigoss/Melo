@@ -1,4 +1,5 @@
-import { getRequestNetworkPolicy } from './requestPolicy.js';
+import { familyReading } from '../interpretation/reading.js';
+import { cancelsTask, instructionOf } from './cancellation.js';
 
 // Continue only an explicit retry/resume phrase. The latest concrete user
 // request is the authority; assistant statements cannot grant tools. Preserve
@@ -8,8 +9,10 @@ const CONTINUATION = /^(?:(?:请|帮我|麻烦你?|你|那就|现在|再次|plea
 // A host may start a check with the original retry, or with the complete
 // transcript already saved by the planner. Only match that transcript to
 // the actual latest user turn. Never guess a retry from an embedded newline.
-export function continuedRequest(text, messages = []) {
-  if (CONTINUATION.test(getRequestNetworkPolicy(text).instruction.trim())) return resolveRetry(text, messages);
+export function continuedRequest(text, messages = [], interpretation = null) {
+  const resumes = interpretation?.text === text ? familyReading(interpretation, 'continuation')?.continuesPrevious : null;
+  if (typeof resumes === 'boolean') return resumes ? resolveRetry(text, messages, true) : null;
+  if (CONTINUATION.test(instructionOf(text))) return resolveRetry(text, messages);
   if (!text?.includes('\n')) return null;
   const latest = messages.slice().reverse().find(row => row?.role === 'user')?.content;
   if (typeof latest !== 'string' || latest === text || !text.endsWith('\n' + latest)) return null;
@@ -17,15 +20,17 @@ export function continuedRequest(text, messages = []) {
   return resolved?.task === text ? resolved : null;
 }
 
-function resolveRetry(text, messages) {
-  if (!CONTINUATION.test(getRequestNetworkPolicy(text).instruction.trim())) return null;
+// `known`: the interpretation of the turn already told that it resumes the task before it.
+function resolveRetry(text, messages, known = false) {
+  if (!known && !CONTINUATION.test(instructionOf(text))) return null;
   const previous = messages.map((message, index) => ({ message, index })).filter(({ message }) => message?.role === 'user' && typeof message.content === 'string');
   if (previous.at(-1)?.message.content === text) previous.pop();
   const chain = [text];
-  for (const { message: { content: prior }, index } of previous.slice(-8).reverse()) {
-    const priorInstruction = getRequestNetworkPolicy(prior).instruction.trim();
-    if (/^(?:取消|停止(?:操作|任务)?|终止|算了|cancel|stop|abort)(?=[\s，,。.!！？?；;:]|$)/iu.test(priorInstruction)) return null;
-    if (!CONTINUATION.test(priorInstruction)) {
+  for (const { message: { content: prior, metadata }, index } of previous.slice(-8).reverse()) {
+    const priorInstruction = instructionOf(prior);
+    if (cancelsTask(prior)) return null;
+    // A host saves with a message that it only resumed the one before it.
+    if (!CONTINUATION.test(priorInstruction) && metadata?.resumesTask !== true) {
       // Pure retries do not change the task or turn a reference into a
       // multi-step instruction. Retain every qualified retry verbatim so
       // restrictions, new operands and quoted text survive policy checks.

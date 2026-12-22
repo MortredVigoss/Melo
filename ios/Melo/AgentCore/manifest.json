@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha256": "99f4381060a3ae907b4ff44b132df9eecd8b4abd4cb970ded1b3ebab21d46e29",
+  "sha256": "961bea1ba1457aa38c70966b28f0a154cbf8a5c000269127a23d9b8ff59e8679",
   "sources": {
     "shared/agent/index.js": "739d6397c6f409f5be9e2be9ec39c3c8e8fabcde6bf9555bb276f51c69a68444",
     "shared/agent/usageBudget.js": "22b2bbfabeb8b0d27f298e68eab093a9813f2f51d2c409a3ce505bd7c08829c3",
@@ -18,19 +18,21 @@
     "shared/agent/retrieval/intentRouter.js": "5fb76e1895b4593ea8f9955b1723bbb9f6b1de3166f4847f475bfbfa5647e06f",
     "shared/agent/interpretation/reading.js": "3c65243f51e05a466a8069399885a97d2108ffd074adab6a7424ac54090d7276",
     "shared/agent/limitDelivery.js": "b886e75243b94c9c248225a4de9c7b826e83df538bdcbce5200a28e84267fd57",
-    "shared/agent/goal.js": "416a631688a8081136c3ed4c9a7094ebb7074d4c400009996347f8b9c98d08cf",
+    "shared/agent/goal.js": "8b6bc694646c39e2b1dc2d52b75cc42be827f5a57463e3637981383a4c15f3c5",
     "shared/agent/locale.js": "320d4fc89f878057a2aaa48ec8359fc4b69653888475a8961ba695191563f52a",
-    "shared/agent/evidence.js": "fadffd44c44afd39e64f0d528469c8a207cbedf48bc4c1277c8b9fa3f51f20e8",
+    "shared/agent/evidence.js": "7af75d9ef9fbf66cd65981757825f59b299048d3a77d56bd0dd878a4ef991633",
     "shared/agent/goalReview.js": "a192d3900e281556c9e86025d3977d567dfdc99eaaa7ee31b50acc831295c0d4",
     "shared/agent/interpretation/limits.js": "e7b2fe38fd248558912289e9b35f6f32645b77360f153cf579b369a1da5c4d47",
     "shared/agent/interpretation/schema.js": "5b1763d1703a3ed483387e0606fb2a35d0179ea91649736f89f27b2d6186ae9d",
-    "shared/agent/interpretation/parse.js": "85c85286bcfb7e71116c731a113bf363d1b759414b6e37f5ac2d2242d66e94a6",
+    "shared/agent/interpretation/parse.js": "2c982723a12b006ef6d294d5a22cf838f33feb16b955dbec591316b0cf439f0d",
     "shared/agent/unspacedScripts.js": "006f62f81b6bc152263b61c050ecee087019177c1302288fb146e48ca9debcc2",
-    "shared/agent/interpretation/request.js": "a1e619e962ee56568b5cc104c80806a914c490af914beff99a9684d012661d1c",
+    "shared/agent/retrieval/cancellation.js": "a328410609e3c2c2391f7252d2089abcd7f6c522f726ea475f489d6bc2a98f7e",
+    "shared/agent/interpretation/request.js": "c6496be30bc37b163bbdbf2c3cfd6ee6f775c232907e300174e95e86c30dc9b8",
+    "shared/agent/interpretation/delivery.js": "846a21e3e33d54425636703e4b77888923bce7fcb94fca0143423c39be9c635e",
     "shared/agent/media/playback.js": "81a1aac168b981fc1541cb8bf5a052d449c400b20d6869a37398b8857b4236e7",
     "shared/agent/retrieval/publicLookupIntent.js": "9ad0cf22a099bf12b52e072e1b6bfd18e661bcf668149f58c223821f9b785d55",
-    "shared/agent/retrieval/continuation.js": "820f938bcd3dbb054d3aff17c1155af7f48c7602b91f310bc73a2cdc5f6b3354",
-    "shared/agent/search.js": "1d033cc6943cd36e8f6840905a7763da24b22b51ee89fd35673dd777d744ebe1",
+    "shared/agent/retrieval/continuation.js": "946105f95dc0c599c65bc7a68d33eebed364b0e1918927a28f813d5f5a5a9bd6",
+    "shared/agent/search.js": "0c036f43c88dbd51141e2e23284c08b93b20de178530514fc358b3b12c5fc7e1",
     "shared/agent/media/mediaPostRef.js": "ac69f2ec7bf21b540128c34e9f0f051d83001d5be511b36b7051339dda25a298",
     "shared/agent/tools.js": "28b39b91c3b55cfdb37e33535dac4af9e33ef6aef61b37336800e7a4d999ad7c",
     "shared/agent/workflows.js": "ac2231b0905795d01870110c8eb35cc6788f839b642fbf241e19515df9e9d918",
@@ -49,7 +51,7 @@
     "shared/agent/toolEffects.js": "d2ba74dded5e12aa0b740c0d702b8e0eea2c9f803797a0613833683cffc4a517",
     "shared/agent/policyBridge.js": "d5b7964a5d9590acfc9d4e281d38ec9ad4eb2d772ce94c84c3f1db7a6f914cac",
     "shared/agent/runBudget.js": "d4f26563ac28b7431dff374f1d43ae332f3588aaff7b098cc59476a825152a02",
-    "shared/agent/completion.js": "b166185418fd6151384a16f933f1876ce4afd1c1c559504b39f9420749c9496f",
+    "shared/agent/completion.js": "3762e8ec3ea16aa0a63311c451864c90f1cd91afefa1239ef4000c49d9127e12",
     "shared/agent/execution.js": "7f118267c05d0d5def2212781111a1319c7fc2472cdefae7a2f3325470136495",
     "src/shared/sessionEvents.js": "47ceca8f284e5c950252d1f6cb7774199d4db1343a9c47e7b01421333e268a5c",
     "shared/agent/taskScore.js": "1696892cffc9a475b22921657dbee96787c70738d62aa865a55f198a8b74b2f4",
@@ -61,6 +63,6 @@
     "shared/agent/context.js": "fae3c6055f026c3dd29dbafbc6b44b2e1711066cd7fe0a38884c6f08e0eca995",
     "shared/agent/contextBudget.js": "8d41c36688855ce3db10b6b4cbfddd5d97ab54cfeed4ebdcc9159d4e7023c8fb",
     "shared/agent/turnLifecycle.js": "6ef5e6809e9fd992c7dcad7185f4c9e952d32885e0d5c5f1c8b3c6f4563830e6",
-    "shared/agent/turnAccess.js": "92988b39c29b6e65582b91eab1b748bcbabb1e92de16f73bb2a8bebaaec880f3"
+    "shared/agent/turnAccess.js": "3636d4221bd1c1a763aae5a5d40826e7c772da160fbf8dc1d8c269046e0ce37a"
   }
 }

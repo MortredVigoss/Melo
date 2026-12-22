@@ -1,6 +1,7 @@
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 import { REPLY_LOCALES } from '../locale.js';
 import { UNSPACED_SCRIPT } from '../unspacedScripts.js';
+import { cancelsTask } from '../retrieval/cancellation.js';
 import { interpretationInput } from './request.js';
 import { CAPABILITY_NAMES, EFFECT_KINDS, LIMIT_NAMES, MEDIUMS, RESTRICTION_FLAGS, RISKS, TASK_TYPES } from './schema.js';
 
@@ -96,18 +97,22 @@ export function parseInterpretation(reply, turn = {}) {
   const value = replyObject(reply);
   if (!value) return failure('INVALID_JSON');
   const input = interpretationInput(turn);
-  const resumes = flag(value.continuesPrevious);
-  const restrictions = readRestrictions(value.restrictions, input, resumes);
+  // A cancellation carries no request over, but whether it ends the limits as well is not certain.
+  const continues = flag(value.continuesPrevious), resumes = continues === true && cancelsTask(turn.text) ? false : continues;
+  const restrictions = readRestrictions(value.restrictions, input, continues);
   if (!restrictions) return failure('INVALID_RESTRICTIONS');
   const effects = readEffects(value.requestedEffects, input, resumes, restrictions.deniedEffects);
   if (!effects) return failure('INVALID_EFFECTS');
   return { ok: true, value: {
     version: 1,
     truncated: input.truncated,
+    clipped: input.clipped,
     taskType: oneOf(value.taskType, TASK_TYPES),
     risk: oneOf(value.risk, RISKS),
     restrictions,
     effects,
+    // An entry that could not be read may have been any request.
+    effectsComplete: effects.length === value.requestedEffects.length,
     needsCurrentData: flag(value.needsCurrentData),
     continuesPrevious: resumes,
     replyLanguage: oneOf(value.replyLanguage, REPLY_LOCALES),

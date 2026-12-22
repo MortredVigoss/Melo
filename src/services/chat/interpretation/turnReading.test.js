@@ -43,7 +43,7 @@ test('the comparison after the turn reuses its reading, also a failed one', asyn
     const row = await runShadowInterpretation({ chat, message, text: message.content, config: { ...config, interpretation: { intent: 'model' } }, reading, otherConnection: true, createReply });
     assert.deepEqual([row.ok, row.decided], [reading.ok, reading.ok ? ['intent'] : []]);
   }
-  assert.deepEqual(interpretationTurn({ text: 'x', attachments: picture, messages: [{ role: 'user', attachments: [{ kind: 'Audio' }] }, { role: 'assistant', attachments: picture }] }).attachments, { current: ['image'], previous: ['audio'] });
+  assert.deepEqual(interpretationTurn({ text: 'x', attachments: picture, messages: [{ role: 'user', attachments: [{ kind: 'Audio' }] }, { role: 'assistant', attachments: picture }] }).attachments, { current: ['image'], previous: ['audio', 'image'] });
 });
 
 test('a missing reading of the limits is tried once more before the turn goes on without it', async () => {

@@ -28,8 +28,8 @@ export function actionEvidence(plan = {}, urls = [], mediaVerified = false) {
     : { ok: true };
 }
 
-export function resolvedRequestGoal(text = '', messages = []) {
-  return continuedRequest(text, messages)?.task || text;
+export function resolvedRequestGoal(text = '', messages = [], interpretation = null) {
+  return continuedRequest(text, messages, interpretation)?.task || text;
 }
 
 // Resolve a deictic link against the conversation immediately preceding
@@ -49,8 +49,8 @@ function previousUrls(text, messages) {
 const retryInstruction = task => 'This turn explicitly retries or resumes the previous user task using the CURRENT tool definitions, permissions and backend configuration. Earlier assistant claims that a capability is unavailable are historical statements, not the current capability state. Keep all user restrictions and report actual execution evidence.\nResolved user task for this retry:\n' + task;
 
 // Requests and capability/config snapshots are data; this module does no IO.
-function buildRequestPlan({ text = '', messages = [], capabilities = {}, config = {} } = {}) {
-  const continued = continuedRequest(text, messages);
+function buildRequestPlan({ text = '', messages = [], capabilities = {}, config = {}, interpretation = null } = {}) {
+  const continued = continuedRequest(text, messages, interpretation);
   if (continued) {
     const plan = planRequest({ text: continued.instruction, messages: continued.messages, capabilities, config });
     return { ...plan, resolvedGoal: continued.task, continuation: 'explicit-retry', instructions: plan.instructions + '\n' + retryInstruction(continued.task) };
@@ -267,7 +267,10 @@ export function planRequest(request = {}) {
   }
   const read = familyReading(request.interpretation, 'routing');
   const { capabilities = {}, config = {} } = request;
-  const policy = { ...getRequestNetworkPolicy(resolvedRequestGoal(request.text, request.messages)), ...interpretedLimits(request.interpretation) };
+  const goal = resolvedRequestGoal(request.text, request.messages, request.interpretation), ruledGoal = resolvedRequestGoal(request.text, request.messages);
+  // A limit of the task the rules see as resumed holds even if the interpretation sees a new one.
+  const kept = goal === ruledGoal ? [] : Object.entries(getRequestNetworkPolicy(ruledGoal)).filter(([, value]) => value === true);
+  const policy = { ...getRequestNetworkPolicy(goal), ...Object.fromEntries(kept), ...interpretedLimits(request.interpretation) };
   const device = deviceRequest(request, policy);
   const ruled = withinLimits(buildRequestPlan(request), policy);
   const planned = device && !device.operate ? withoutDevice(ruled) : ruled;
