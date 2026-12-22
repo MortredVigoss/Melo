@@ -37,9 +37,9 @@ async function saveEvidence(directory, { error, causes, melo, model, pages }) {
  * `connected` false starts without any saved model connection
  * `protocol` wire protocol of the saved connection
  * `signal`   aborts with the test, so a timed-out journey still cleans up and saves its evidence
- * `locale`   interface language, set explicitly so the machine's language does not matter
+ * `locale`   interface language; a journey with a page has to name it, so the machine's language does not matter
  */
-export async function runJourney(name, { entry, model: answers, connected = true, protocol, locale = 'zh-CN', state, env, signal, evidence = EVIDENCE } = {}, run) {
+export async function runJourney(name, { entry, model: answers, connected = true, protocol, locale, state, env, signal, evidence = EVIDENCE } = {}, run) {
   const directory = join(evidence, slug(name));
   await rm(directory, { recursive: true, force: true });
   const pages = [], pageErrors = [];
@@ -47,8 +47,9 @@ export async function runJourney(name, { entry, model: answers, connected = true
   try {
     model = await startModelFixture(answers);
     melo = await startMelo({ entry, state, env, config: connected ? model.config(protocol) : undefined });
-    await melo.post('/api/settings/local', { preferences: { interfaceLanguage: locale } });
+    if (locale) await melo.post('/api/settings/local', { preferences: { interfaceLanguage: locale } });
     const openPage = async ({ viewport = { width: 1440, height: 1000 }, path = '' } = {}) => {
+      if (!locale) throw new Error('A journey that opens a page needs a locale');
       browser ||= await launchTestChrome((await import('playwright-core')).chromium);
       const page = await browser.newPage({ viewport });
       pages.push(page);

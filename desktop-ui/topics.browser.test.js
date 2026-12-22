@@ -8,7 +8,7 @@ const ANSWER = '好的，已回答。';
 // back to where the topic started, and every turn sends the same instructions
 // (the cacheable prefix), including the turn routed to web search.
 test('topic markers follow the conversation and the instructions stay a stable prefix', { timeout: 120_000 }, journey({
-  entry: 'src/server.js', model: { reply: () => ANSWER },
+  entry: 'src/server.js', locale: 'zh-CN', model: { reply: () => ANSWER },
 }, async ({ melo, model, openPage }) => {
   await melo.openChat();
   const page = await openPage();
