@@ -40,7 +40,7 @@ index 245b8eb8..5983850e 100644
          "settings": 16,
          "sync": 2,
 diff --git a/src/memory/embedProviders/BuiltinEmbedProvider.js b/src/memory/embedProviders/BuiltinEmbedProvider.js
-index ce5d7ae8..1d966fc6 100644
+index ce5d7ae8..16a1c7bb 100644
 --- a/src/memory/embedProviders/BuiltinEmbedProvider.js
 +++ b/src/memory/embedProviders/BuiltinEmbedProvider.js
 @@ -6,13 +6,15 @@ import { requestEnvironment } from '../../runtime/requestScope.js';
@@ -60,29 +60,42 @@ index ce5d7ae8..1d966fc6 100644
      let state=workers.get(this.modelDir);
      if(!state){
        const worker=new Worker(new URL('./builtinWorker.js',import.meta.url),{workerData:{modelDir:this.modelDir},execArgv:[]});
-@@ -35,11 +37,21 @@ export async function stopBuiltinEmbeddings() {
-     if(workers.get(path)===state)workers.delete(path);
+@@ -30,16 +32,26 @@ export class BuiltinEmbedProvider {
+   }
+ }
+ export async function stopBuiltinEmbeddings() {
+-  const stopping=[...workers.entries()];
+-  for (const [path,state] of stopping) {
+-    if(workers.get(path)===state)workers.delete(path);
++  for (const [path,state] of [...workers]) {
++    workers.delete(path);
      state.stopping=true;state.worker.ref();
++    const ended=new Promise(resolve=>{
++      // Let queued inference finish and release native ONNX sessions before the
++      // worker exits. Force termination is only a bounded last resort.
++      const timer=setTimeout(()=>{void state.worker.terminate();},5000);
++      state.worker.once('exit',()=>{clearTimeout(timer);ending.delete(ended);resolve();});
++      state.worker.postMessage({shutdown:true});
++    });
++    ending.add(ended);
    }
 -  await Promise.all(stopping.map(([,state])=>new Promise(resolve=>{
-+  await Promise.all(stopping.map(([,state])=>{const ended=new Promise(resolve=>{
-     // Let queued inference finish and release native ONNX sessions before the
-     // worker exits. Force termination is only a bounded last resort.
-     const timer=setTimeout(()=>{void state.worker.terminate();},5000);
-     state.worker.once('exit',()=>{clearTimeout(timer);resolve();});
-     state.worker.postMessage({shutdown:true});
+-    // Let queued inference finish and release native ONNX sessions before the
+-    // worker exits. Force termination is only a bounded last resort.
+-    const timer=setTimeout(()=>{void state.worker.terminate();},5000);
+-    state.worker.once('exit',()=>{clearTimeout(timer);resolve();});
+-    state.worker.postMessage({shutdown:true});
 -  })));
-+  });ending.add(ended);return ended.finally(()=>ending.delete(ended));}));
++  // Includes the workers that an earlier call is still ending.
++  await Promise.all(ending);
 +}
 +/**
-+ * The last step before the process exits: starts no worker any more and waits
-+ * for all of them, also those that an earlier stop is still ending. An exit
-+ * during native inference aborts the process instead of ending it.
++ * The last step before the process exits: no worker starts any more, and none
++ * is left. An exit during native inference aborts the process.
 + */
-+export async function closeBuiltinEmbeddings() {
++export function closeBuiltinEmbeddings() {
 +  closed=true;
-+  await stopBuiltinEmbeddings();
-+  await Promise.all(ending);
++  return stopBuiltinEmbeddings();
  }
 diff --git a/src/server.js b/src/server.js
 index 981cd820..a7fc7e00 100644
