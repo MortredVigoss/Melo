@@ -9,6 +9,7 @@ import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { intentOperation } from './retrieval/intentRouter.js';
 import { affirmativeImageText, imageDiscussion, multilingualImageAction } from './imageLanguage.js';
 import { localeOperation } from './locale.js';
+import { familyReading } from './interpretation/reading.js';
 import { modelCapabilityOperation } from './modelCapabilities.js';
 import { PROVIDER_DEFAULTS } from './providerDefaults.js';
 import { runTaskReplay } from './taskReplay.js';
@@ -83,7 +84,7 @@ export function evaluate(input) {
       case 'affirmativeImageText': value = affirmativeImageText(input.text); break;
       case 'imageDiscussion': value = imageDiscussion(input.text); break;
       case 'imageLanguage': value = multilingualImageAction(input.text, input.hasInputImage); break;
-      case 'locale': value = localeOperation(input); break;
+      case 'locale': value = localeOperation({ ...input, readLanguage: familyReading(input.interpretation, 'intent')?.replyLanguage }); break;
       case 'providerDefaults': value = PROVIDER_DEFAULTS; break;
       case 'modelCapabilities': value = modelCapabilityOperation(input); break;
       case 'loopPolicy': value = AGENT_LOOP_CONTRACT.loop; break;
