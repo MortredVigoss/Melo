@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 732,
-      "edges": 2510,
+      "modules": 735,
+      "edges": 2518,
       "roots": [
         "src",
         "desktop-ui",
@@ -744,6 +744,7 @@
         "desktop-ui/execution*.js",
         "desktop-ui/execution*.css",
         "desktop-ui/{liveRun,chatDensity,topics}.browser.test.js",
+        "desktop-ui/e2e/firstChat.browser.test.js",
         "ios/Melo/AgentLoop*.swift",
         "ios/Melo/Conversation*.swift",
         "ios/Melo/Reply*.swift",
@@ -813,6 +814,12 @@
           "module": "shared/agent/arithmetic.js",
           "importedBy": [
             "tools"
+          ]
+        },
+        {
+          "module": "shared/agent/contextBudget.js",
+          "importedBy": [
+            "platform"
           ]
         },
         {
@@ -1088,6 +1095,12 @@
           ]
         },
         {
+          "module": "src/prompts.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "src/retrieval/requestPolicy.js",
           "importedBy": [
             "media"
@@ -1241,7 +1254,7 @@
         "knowledge": 1,
         "media": 22,
         "memory": 13,
-        "platform": 39,
+        "platform": 42,
         "projects": 1,
         "settings": 14,
         "sync": 4,
@@ -1346,6 +1359,7 @@
         ],
         "js": [
           "desktop-ui/chatDensity.browser.test.js",
+          "desktop-ui/e2e/firstChat.browser.test.js",
           "desktop-ui/executionPanel.test.js",
           "desktop-ui/executionTelemetry.browser.test.js",
           "desktop-ui/executionText.test.js",
@@ -1501,6 +1515,7 @@
       },
       "implicit": [
         "agent-core-bundle",
+        "browser-tests-connection-form",
         "gen-agent-core",
         "gen-agent-loop",
         "gen-ios-scene",
@@ -2274,6 +2289,7 @@
       "implicit": [
         "bridge-desktop-native",
         "bridge-desktop-pet",
+        "browser-tests-connection-form",
         "gen-interface-catalog",
         "gen-interface-languages",
         "served-shared-modules",
@@ -2420,9 +2436,9 @@
           "mobile-sync/memory.test.js",
           "mobile-sync/projectLifecycle.test.js",
           "mobile-sync/protocol.test.js",
+          "mobile-sync/sync.browser.test.js",
           "mobile-sync/syncContract.test.js",
           "mobile-sync/taskProtocol.test.js",
-          "mobile-sync/workspace.http.test.js",
           "mobile-sync/workspaceProtocol.test.js",
           "scripts/generate-sync-contract.test.js",
           "src/services/chat/portableMemory.audit.test.js",
@@ -2841,7 +2857,7 @@
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
-        "platform": 22,
+        "platform": 24,
         "projects": 3,
         "settings": 2,
         "sync": 1
@@ -4172,6 +4188,7 @@
         "bridge-desktop-pet",
         "bridge-process-shutdown",
         "bridge-stale-server",
+        "browser-tests-connection-form",
         "gen-interface-catalog",
         "gen-interface-languages",
         "gen-ios-scene",
@@ -4322,7 +4339,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 68
+        "src": 71
       },
       "entryModules": [
         {
@@ -4707,7 +4724,7 @@
         "agents": 32,
         "approvals": 16,
         "channels": 6,
-        "chat": 39,
+        "chat": 42,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -4716,7 +4733,7 @@
         "projects": 6,
         "settings": 16,
         "sync": 2,
-        "tools": 22,
+        "tools": 24,
         "voice": 1
       },
       "usedBy": {
@@ -4823,6 +4840,7 @@
           "src/state/stateLoadContextChain.test.js",
           "src/state/stateSelections.customizeSection.test.js",
           "src/state/stateStoreHomeIsolation.test.js",
+          "src/testSupport/e2e/journey.http.test.js",
           "src/testSupport/testChrome.test.js"
         ],
         "swift": []
@@ -6412,6 +6430,32 @@
         "platform",
         "settings",
         "tools"
+      ]
+    },
+    {
+      "id": "browser-tests-connection-form",
+      "kind": "source-reading-test",
+      "pairs": {
+        "desktop-ui/e2e/firstChat.browser.test.js": [
+          "desktop-ui/llmConnections.js"
+        ],
+        "desktop-ui/usageBudget.browser.test.js": [
+          "desktop-ui/{llmConnections,usageBudget}.js"
+        ]
+      },
+      "note": "浏览器测试经真实服务加载并操作连接表单，静态导入看不到；改表单要选中它们",
+      "tests": [
+        "desktop-ui/e2e/firstChat.browser.test.js",
+        "desktop-ui/usageBudget.browser.test.js"
+      ],
+      "reads": [
+        "desktop-ui/llmConnections.js",
+        "desktop-ui/{llmConnections,usageBudget}.js"
+      ],
+      "features": [
+        "chat",
+        "desktop-shell",
+        "settings"
       ]
     },
     {

@@ -155,12 +155,12 @@ export function traceEvent(type, data = {}, payload, fields = {}) {
   return current.root.record({ type, data, ...(payload === undefined ? {} : { payload }), ...fields }, current.context);
 }
 async function traceFlush() { return scope.getStore()?.root.flush({ beforeDispatch: true }); }
-export async function withLoopTrace({ home, runId = randomUUID(), kind = 'chat', goal, metadata = {} } = {}, work) {
+export async function withLoopTrace({ home, runId = randomUUID(), kind = 'chat', goal, metadata = {}, limits } = {}, work) {
   const inherited = scope.getStore();
   const parent = inherited?.root.closed ? null : inherited;
   if (!parent && !home) return work();
   const logicalRunId = runId; if (!validId(runId)) runId = randomUUID();
-  const root = parent?.root || createLoopTrace({ home, runId });
+  const root = parent?.root || createLoopTrace({ home, runId, limits });
   const context = { runId, logicalRunId, scopeId: kind, spanId: runId, parentRunId: parent?.context.runId || null, parentSpanId: parent?.context.spanId || null };
   return scope.run({ root, context }, async () => {
     traceEvent('run.started', { host: 'node', kind, ...buildInfo, ...metadata }, { goal });

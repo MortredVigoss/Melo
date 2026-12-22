@@ -128,17 +128,19 @@ Swift suite 的输入列表只在 `ios/scripts/test.py` 定义。`--list-suites`
 | Gate | 环境与执行 | 证据边界 |
 | --- | --- | --- |
 | File safety | Linux / macOS，Node 22.22.2，本机编译 dirfd addon；全部 safety 与文件工具回归 | 两个平台的真实临时文件系统；不安装产品 |
-| Linux Node / HTTP / Browser | 新 checkout；Node、Python、Ruby、FFmpeg/ffprobe、ripgrep、CJK 字体、UTF-8；固定 Playwright 版本的 Chromium；带校验的内置 embedding 模型；计划选中的 JS，公共/未知边界执行全部 | 模型/外网多数使用夹具；内置 embedding 是实际本地推理；不依赖开发机 Chrome 路径 |
+| Linux Node / HTTP / Browser | 新 checkout；Node、Python、Ruby、FFmpeg/ffprobe、ripgrep、CJK 字体、UTF-8；固定 Playwright 版本的 Chromium；带校验的内置 embedding 模型；计划选中的 JS，公共/未知边界执行全部；选中的浏览器和真实服务测试达到 9 个时分到 3 台机器，JS 以外的检查只在第 1 台跑 | 模型/外网多数使用夹具；内置 embedding 是实际本地推理；不依赖开发机 Chrome 路径 |
 | macOS Swift | 计划选中的 Swift 套件（公共/未知边界全部）、共用渲染、相关 JavaScriptCore Replay、unsigned iOS Simulator App 编译、native shell shutdown | 编译及本机夹具，不等于 iPhone 设备/账号验收 |
 | Android | Core 源码与 bundle、JVM、Lint、Debug/R8、Android 16 Emulator | 与共享 Core 变更联动；不等于 Fold6 真机通过 |
 
-主线定义在 `.github/workflows/verification.yml`、`.github/workflows/file-safety.yml`；Android 定义在 `.github/workflows/android.yml`。环境准备与 preflight 单列：缺依赖先修环境，产品断言失败保留红色；不增加 continue-on-error、不对失败测试静默重试。所有 job 输出日志保留 7 天。平台专用测试只在对应系统运行，Linux 不执行的原生 Swift 壳测试在 macOS 明确运行。`desktop-ui/localSettings.launchAtLogin.test.js` 与 `scripts/desktop-install-paths.test.js` 里有只在 macOS 执行的用例，CI 目前会跳过，改到对应源码时由 Mac 本机的快速档覆盖。
+端到端测试用 `src/testSupport/e2e/journey.js`：真实服务、本机假模型，需要时加真实浏览器页面。页面报错、意外的模型请求和服务崩溃都算失败，证据存在 `.tmp/e2e/`。同一个文件里的流程共用一份时限，到 100 秒会自行收尾并报失败；启动服务的测试要在自己的源码里写出 `src/server.js`，选组靠它识别。
+
+主线定义在 `.github/workflows/verification.yml`、`.github/workflows/file-safety.yml`；Android 定义在 `.github/workflows/android.yml`。环境准备与 preflight 单列：缺依赖先修环境，产品断言失败保留红色；不增加 continue-on-error、不对失败测试静默重试。所有 job 输出日志保留 7 天。失败的测试名写在 job 日志末尾和运行页面上。平台专用测试只在对应系统运行，Linux 不执行的原生 Swift 壳测试在 macOS 明确运行。`desktop-ui/localSettings.launchAtLogin.test.js` 与 `scripts/desktop-install-paths.test.js` 里有只在 macOS 执行的用例，CI 目前会跳过，改到对应源码时由 Mac 本机的快速档覆盖。
 
 跨平台 UI 夹具需要中文字体与 UTF-8 locale；流式补充回归由受控事件释放模型响应，不假定浏览器能在固定 4 秒内完成动作。工作流不运行 `test:full`，不打包安装桌面/iPhone 应用，也不访问用户账号与数据。
 
 ### CI 先计划、后准备环境（2026-10-21）
 
-三个工作流先用 Node 运行 `scripts/ci-test-plan.js`，复用本地选择器。push 比较 `before..HEAD`，PR 使用目标基准的 merge-base，重命名两端均计入；缺基准、历史不全和手动运行保守扩大。纯文档只查链接，不安装 npm、浏览器、Java 或启动 macOS / Android 重型任务。工作流本身仍产生状态，保留原 required job 名称；计划失败会使对应 gate 失败。
+三个工作流先用 Node 运行 `scripts/ci-test-plan.js`，复用本地选择器。push 比较 `before..HEAD`，PR 使用目标基准的 merge-base，重命名两端均计入；缺基准、历史不全和手动运行保守扩大。纯文档只查链接，不安装 npm、浏览器、Java 或启动 macOS / Android 重型任务。工作流本身仍产生状态，保留原 required job 名称，只有 Linux job 带上第几台（如 `(1/3)`）；计划失败会使对应 gate 失败。
 
 局部 UI 保留整个功能 UI 测试组，再通过真实依赖补选后端测试（包括文件安全）；后端仍保留整功能组。Swift 按真实编译输入选组，相关时才执行 JavaScriptCore Replay；原生 shell 测试仍在 macOS 执行。共享 / 未知 / 检测基础设施变更保留跨平台全检，File safety 的两个操作系统不去重。Android CI 仍保留 Release/R8 与模拟器。三个工作流均取消同分支过时运行。
 

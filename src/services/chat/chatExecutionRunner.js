@@ -79,7 +79,7 @@ export async function runChatAgentExecutionGraph({
   if (currentRequestContext() !== context) return runWithRequestContext(context, () => runChatAgentExecutionGraph({ ...arguments[0], context }));
   home ||= context.home;
   if (currentLoopTrace()?.context.logicalRunId !== String(context.requestId)) return withLoopTrace({ home, runId: String(context.requestId), goal: latestUserMessage,
-    metadata: { chatId: chat.id, agentId: agentId || null, projectId: chat.projectId || null } }, () => runChatAgentExecutionGraph({ ...arguments[0], context, home }));
+    metadata: { chatId: chat.id, agentId: agentId || null, projectId: chat.projectId || null }, limits: _dependencies.traceLimits }, () => runChatAgentExecutionGraph({ ...arguments[0], context, home }));
   const env = captureBehavior(config, context.env);
   const firstToken = startStage('turn.prepare_to_first_token');
   const originalDelta = onDelta;

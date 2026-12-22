@@ -42,6 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       linux: ${{ steps.plan.outputs.linux }}
+      linuxShards: ${{ steps.plan.outputs.linuxShards }}
       swift: ${{ steps.plan.outputs.swift }}
       safety: ${{ steps.plan.outputs.safety }}
       android: ${{ steps.plan.outputs.android }}
@@ -60,7 +61,12 @@ jobs:
   linux:
     needs: plan
     if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.linux == 'true') }}
-    name: Linux Node, HTTP and browser
+    name: Linux Node, HTTP and browser (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # A failed plan has no outputs; one machine then reports it.
+        shard: ${{ fromJSON(needs.plan.outputs.linuxShards || '["1/1"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -102,14 +108,15 @@ jobs:
         # Only heavy-file concurrency changes. Keep discovery and per-test limits intact.
         env:
           MELO_TEST_HEAVY_MAX: '1'
+          SHARD: ${{ matrix.shard }}
         run: |
           mkdir -p .tmp/ci
-          node scripts/ci-test-plan.js linux 2>&1 | tee .tmp/ci/linux-tests.log
+          node scripts/ci-test-plan.js linux "$SHARD" 2>&1 | tee .tmp/ci/linux-tests.log
       - name: Deterministic task replay report
-        if: needs.plan.outputs.replay == 'true'
+        if: needs.plan.outputs.replay == 'true' && startsWith(matrix.shard, '1/')
         run: npm run eval:tasks -- --out .tmp/ci/agent-task-eval-node.json
       - name: Syntax and generated contracts
-        if: needs.plan.outputs.full == 'true'
+        if: needs.plan.outputs.full == 'true' && startsWith(matrix.shard, '1/')
         run: |
           npm run build
           node scripts/generate-module-map.js --check
@@ -119,11 +126,12 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: linux-verification
+          name: linux-verification-${{ strategy.job-index }}
           include-hidden-files: true
           path: |
             .tmp/ci/
             .tmp/test-runs/
+            .tmp/e2e/
             .tmp/agent-task-eval-jscore.json
           retention-days: 7
 

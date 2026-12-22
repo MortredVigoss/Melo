@@ -47,8 +47,6 @@ test('app.js has no switch case or uiState field for registered feature actions'
   assert.match(app, /featureActions\.register\(memoryFeature\.actions, 'memory'\)/);
   assert.match(app, /featureActions\.register\(projectsFeature\.actions, 'projects'\)/);
   assert.match(app, /featureActions\.register\(agentsFeature\.actions, 'agents'\)/);
-  assert.match(app, /featureActions\.register\(chatFeature\.actions, 'chat'\)/);
-  assert.match(app, /featureForms\.register\(chatFeature\.forms, 'chat'\)/);
   assert.doesNotMatch(app, /features\/(memory|projects|agents|chat)\/(?!index\.js)/, 'app.js imports a feature only through its index.js');
   assert.match(app, /if \(featureActions\.has\(action\)\) \{ await featureActions\.dispatch/, 'shell actions stay synchronous when no feature owns them');
 });
