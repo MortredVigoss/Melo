@@ -10,32 +10,42 @@ import { updateStateAtomically } from '../../state/stateStore.js';
 import { requestIdentity } from '../../runtime/requestContext.js';
 import { normalizeMessageBlocks } from '../../domain/message/messageBlocks.js';
 import { refreshChatMemorySummary } from '../../memory/chatThreadContext.js';
+import { familyReading } from '../../../shared/agent/interpretation/reading.js';
 import { inferImageTask, imageCompletion } from './imageTask.js';
 import { requestsPhotoAdjustment } from '../../shared/imageRequestIntent.js';
 import { hydrateAttachments } from '../../media/attachments.js';
 
-export async function imageFollowUpAttachments({ chat, content, attachments, imageTask, home }) {
+const holdsMedia = message => message.attachments?.some(a => ['image', 'audio', 'video', 'link'].includes(a.kind)) || message.role === 'assistant' && Boolean(message.metadata?.runId);
+
+/** `reading` is only passed when the interpretation decides what a message refers to; it is awaited only if there is something to refer to. */
+export async function imageFollowUpAttachments({ chat, content, attachments, imageTask, home, reading = null }) {
   if (attachments.some(a => a.kind === 'image') || imageTask?.action === 'generate' || imageTask?.retryOf) return attachments;
-  if (inferImageTask(content, [], imageTask)?.action === 'generate') return attachments;
+  const recent = (chat.messages || []).slice(-4);
+  const refers = reading && recent.some(holdsMedia) ? familyReading(await reading, 'continuation')?.refersToPreviousAttachment ?? null : null;
+  if (refers === false && imageTask?.action !== 'edit') return attachments;
+  if (refers !== true && inferImageTask(content, [], imageTask)?.action === 'generate') return attachments;
   const adjustment = requestsPhotoAdjustment(content || '') && inferImageTask(content,
     [{role:'user',content:[{type:'image_url'}]}],imageTask)?.action === 'edit';
-  if (imageTask?.action !== 'edit' && !adjustment && !IMAGE_FOLLOW_UP_PATTERN.test(content || '')) return attachments;
-  const recent = (chat.messages || []).slice(-4);
+  if (refers !== true && imageTask?.action !== 'edit' && !adjustment && !IMAGE_FOLLOW_UP_PATTERN.test(content || '')) return attachments;
   for (let i = recent.length - 1; i >= 0; i--) {
     const message = recent[i];
+    // The message is about what was supplied last, and that is not a picture.
+    if (refers === true && message.role === 'user' && holdsMedia(message) && !message.attachments.some(a => a.kind === 'image')) return attachments;
     if (message.role === 'user' && message.attachments?.some(a => a.kind === 'image')) {
       // A newer upload takes precedence over older generated results.
       // Externalized uploads are read back inline so extraction and the
       // persisted snapshot see the same bytes as a fresh upload.
-      return shouldCarryForwardRecentMedia([...recent, {role:'user',content}], recent.length, i) || imageTask?.action === 'edit' || adjustment
+      return shouldCarryForwardRecentMedia([...recent, {role:'user',content}], recent.length, i) || imageTask?.action === 'edit' || adjustment || refers === true
         ? [...attachments, ...await hydrateAttachments(message.attachments.filter(a => a.kind === 'image'), { home })]
         : attachments;
     }
-    if (message.role !== 'assistant' || !message.metadata?.runId) continue;
+    // The same holds for what the answer supplied, unless it delivered a picture as well.
+    const suppliedOther = refers === true && message.role === 'assistant' && message.attachments?.some(a => a.kind && a.kind !== 'image');
+    if (message.role !== 'assistant' || !message.metadata?.runId) { if (suppliedOther) return attachments; continue; }
     const scene = await readExecutionScene(home, message.metadata.runId);
-    if (!scene || scene.chatId !== chat.id || scene.messageId !== message.id) continue;
+    if (!scene || scene.chatId !== chat.id || scene.messageId !== message.id) { if (suppliedOther) return attachments; continue; }
     const images = (scene.selectedImageIds || []).map(id => scene.artifacts.find(a => a.id === id && a.kind === 'image')).filter(Boolean);
-    if (!images.length) continue;
+    if (!images.length) { if (suppliedOther) return attachments; continue; }
     const restored = [];
     for (const image of images) {
       // Only a server-recorded artifact from this chat is eligible. Never fetch

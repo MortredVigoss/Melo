@@ -1,4 +1,5 @@
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
+import { familyReading } from '../../../../shared/agent/interpretation/reading.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
 import { isStandaloneGreeting } from '../../../../shared/agent/retrieval/intentRouter.js';
@@ -34,7 +35,7 @@ import { buildAgentMemoryNodeContext } from '../../agent/agentMemoryContext.js';
 import { buildToolRoutingPrompt } from '../../agent/toolRoutingPrompt.js';
 import { buildChannelRoutePrompt } from '../../remote/channelRoutePrompt.js';
 import { buildMatcherContextFromChat } from '../matcherContext.js';
-import { buildModelMessagesFromChat, modelMessageSourceIds } from '../messageBuilder.js';
+import { buildModelMessagesFromChat, modelMessageSourceIds, planningMessages } from '../messageBuilder.js';
 import { hydrateMessagesForModel } from '../../../media/attachments.js';
 import { buildDynamicContext } from '../dynamicContext.js';
 import { planChatGraphAction, buildApprovalResponse } from '../chatActionPlanning.js';
@@ -136,16 +137,17 @@ export function createPrepareNode(turn) {
     // `config.toolChainHistory === true`) it is rendered back into the
     // active protocol's shape so a chat continues after a provider switch.
     // Default off: history stays prose-only, as before.
+    const refersToPrevious = context.interpretation?.text === latestUserMessage ? familyReading(context.interpretation, 'continuation')?.refersToPreviousAttachment ?? null : null;
     const toolChainProtocol = env.MELO_TOOL_CHAIN_HISTORY === '1'
       ? toolProtocolFor({ ...config, baseUrl: modelOverrides.baseUrl, toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling })
       : null;
-    let modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: contextBudget.windowTokens, toolChainProtocol });
+    let modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: contextBudget.windowTokens, toolChainProtocol, refersToPrevious });
     const searchCapability = _dependencies.searchCapability || await resolveHostedSearchCapability({ ...config,
       apiKey: modelOverrides.apiKey ?? config.apiKey, baseUrl: modelOverrides.baseUrl || config.baseUrl,
       model: modelOverrides.model || activeAgentProfile.model || config.model });
     const mcpTools = mcpToolsForAgent(activeAgentProfile);
     const planningTools=[...getAllTools(),...mcpTools].filter(tool=>scopeAllowsTool(context.capabilityScope,tool)).map(tool=>tool.id);
-    let searchPlan = buildSharedSearchPlan({ latestUserMessage, modelMessages, config, interpretation: context.interpretation,
+    let searchPlan = buildSharedSearchPlan({ latestUserMessage, modelMessages: planningMessages(modelMessages), config, interpretation: context.interpretation,
       capabilities: { executors: planningTools,
         grants: planningTools,
         hostedSearch: searchCapability.status, browserSearch: true } });
@@ -258,7 +260,7 @@ export function createPrepareNode(turn) {
           }
           // Persist so the summary survives restarts.
           await persistCompactSnapshot(chat, compactPlan, { home });
-          modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol });
+          modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol, refersToPrevious });
           compactedThisTurn = true;
           sseEmitter?.('execution_event', { ...stage, status: 'completed', outputMessageId:'output.compactDone',outputMessageParams:{count:compactPlan.coveredCount || compactPlan.messages.length} });
           return true;
@@ -509,7 +511,7 @@ export function createPrepareNode(turn) {
     // of after the loss.
     const requiredTokens = requiredPromptTokens({ sections: promptSections, toolDefinitions: functionSession.definitions });
     historyWindowTokens = effectiveHistoryWindow(contextBudget, requiredTokens);
-    if (historyWindowTokens < contextBudget.windowTokens) modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol });
+    if (historyWindowTokens < contextBudget.windowTokens) modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol, refersToPrevious });
     const fit = () => fitRequestContext({ sections: promptSections, messages: modelMessages, toolDefinitions: functionSession.definitions, ...contextBudget, turnContextPlacement, preserveHistory: compactedThisTurn });
     let preparedRequest = fit();
     // The fitter knows exactly what the optional recall blocks took; the

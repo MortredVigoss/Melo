@@ -29,9 +29,11 @@ export function hasNewLimits(previous, next) {
 
 /** The rules and the interpretation each may add a limit; neither can lift one the other found. */
 export function initialTurnPolicy(text = '', messages = [], interpretation = null) {
-  const goal = resolvedRequestGoal(text, messages);
-  const resolved = getRequestNetworkPolicy(goal);
-  return narrowTurnPolicy(resolved, goal === text ? undefined : getRequestNetworkPolicy(text), interpretedLimits(interpretation));
+  const goal = resolvedRequestGoal(text, messages, interpretation);
+  // Whoever finds that this message resumes a task keeps the limits of that task.
+  const others = new Set([resolvedRequestGoal(text, messages), text]);
+  others.delete(goal);
+  return narrowTurnPolicy(getRequestNetworkPolicy(goal), ...[...others].map(value => getRequestNetworkPolicy(value)), interpretedLimits(interpretation));
 }
 
 // Portable bridge. Persist only restriction bits. An unavailable or malformed

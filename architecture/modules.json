@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 727,
-      "edges": 2487,
+      "modules": 729,
+      "edges": 2497,
       "roots": [
         "src",
         "desktop-ui",
@@ -753,7 +753,7 @@
       ],
       "modules": {
         "desktop-ui": 35,
-        "shared": 63,
+        "shared": 65,
         "src": 72
       },
       "entryModules": [
@@ -1216,7 +1216,7 @@
         "knowledge": 5,
         "media": 31,
         "memory": 28,
-        "platform": 82,
+        "platform": 83,
         "projects": 10,
         "settings": 13,
         "sync": 2,
@@ -1230,7 +1230,7 @@
         "desktop-shell": 15,
         "development": 4,
         "knowledge": 1,
-        "media": 21,
+        "media": 22,
         "memory": 12,
         "platform": 39,
         "projects": 1,
@@ -1376,6 +1376,7 @@
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",
           "shared/agent/interpretation/authorizationFamily.test.js",
+          "shared/agent/interpretation/continuationFamily.test.js",
           "shared/agent/interpretation/intentFamily.test.js",
           "shared/agent/interpretation/interpretation.test.js",
           "shared/agent/interpretation/restrictionsFamily.test.js",
@@ -3216,7 +3217,7 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 21,
+        "chat": 22,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
@@ -4706,7 +4707,7 @@
         "agents": 56,
         "approvals": 34,
         "channels": 22,
-        "chat": 82,
+        "chat": 83,
         "desktop-shell": 21,
         "development": 9,
         "knowledge": 2,

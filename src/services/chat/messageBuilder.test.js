@@ -438,6 +438,9 @@ test('buildModelMessagesFromChat: carry-forward splices recent media into a foll
   // have spliced the image in.
   assert.ok(Array.isArray(latest));
   assert.ok(latest.some(p => p.type === 'image_url'));
+  // An interpretation decides instead of the words, in both directions.
+  const carried = (content, refersToPrevious) => Array.isArray(buildModelMessagesFromChat({ messages: [...chat.messages.slice(0, 2), msg('user', content)] }, { refersToPrevious }).at(-1).content);
+  assert.deepEqual([carried('放大看一下', false), carried('und was steht unten links', true), carried('und was steht unten links', null)], [false, true, false]);
 });
 
 test('buildModelMessagesFromChat: provider failure replies are not sent back to the model', () => {
