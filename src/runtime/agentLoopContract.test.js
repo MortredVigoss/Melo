@@ -39,7 +39,7 @@ test('the module reads the checked-in JSON and desktop constants come from it', 
   assert.equal(READ_HISTORY_MAX_TOKENS, C.readHistory.maxTokens);
   assert.equal(NON_LATIN_TOKENS_PER_CHAR, C.readHistory.nonLatinTokensPerChar);
   assert.equal(fillTemplate('{a} {b} {missing}', { a: 1, b: '{a}' }), '1 {a} {missing}');
-  for (const entry of [C.cjkPattern, ...C.redaction.patterns, ...C.uncertainty.fuzzy, ...Object.values(C.intent.patterns)]) assert.ok(contractRegExp(entry, 'g'));
+  for (const entry of [C.cjkPattern, ...C.redaction.patterns, ...Object.values(C.intent.patterns)]) assert.ok(contractRegExp(entry, 'g'));
 });
 
 test('tool-trace text matches the fixtures', () => {

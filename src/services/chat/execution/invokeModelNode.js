@@ -193,7 +193,7 @@ export function createInvokeModelNode(turn) {
     // MCP tools resolve by id (`mcp:s:t`, XML prompt) or wire name (`mcp__s__t`).
     const mcpToolsByName = indexMcpTools(graphState.mcpTools || []);
     const coreTurn = createCoreTurn({ budget, workspacePath:workspace?.rootPath, runId: String(context.requestId), turnId: chat.id,
-      goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: graphState.modelMessages, tools: declaredTools,
+      goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: graphState.modelMessages, interpretation: context.interpretation, tools: declaredTools,
       allowedTools: turnTools.initialToolIds, requiredTools: graphState.searchPlan.sharedPlan?.requiredTools, toolDependencies: graphState.searchPlan.sharedPlan?.toolDependencies, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });

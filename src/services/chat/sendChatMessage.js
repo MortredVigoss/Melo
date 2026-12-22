@@ -1,10 +1,11 @@
 import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { replyLocale } from '../../../shared/agent/locale.js';
+import { familyReading } from '../../../shared/agent/interpretation/reading.js';
 import { executionMessage } from '../../../shared/agent/runtimeMessages.js';
 import { connectionForModel } from '../../../shared/agent/modelCapabilities.js';
 import { completionResult } from '../../../shared/agent/completion.js';
 import { sealSupplements, supplementPolicy, remoteMediaSignal } from './supplements.js';
-import { hasPerformanceTrace, withPerformanceTrace } from '../../runtime/performanceTrace.js';
+import { hasPerformanceTrace, measureStage, withPerformanceTrace } from '../../runtime/performanceTrace.js';
 import { conversationConfig, selectedMaterials, turnModel, continuationKey } from './conversationSelection.js';
 import { visionConnection } from '../../images/imageSettings.js';
 import { createExecutionRecorder } from './executionScenes.js';
@@ -19,6 +20,7 @@ import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
 import { runShadowInterpretation } from './interpretation/shadowRun.js';
+import { readingConnection, readTurn } from './interpretation/turnReading.js';
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
@@ -280,6 +282,15 @@ async function executeChatTurn({
   const activeProject = chat.projectId
     ? findProjectById(state, chat.projectId)
     : null;
+  const activeAgentProfile = effectiveAgentProfile(
+    state,
+    effectiveAgentId,
+    activeProject?.id || null,
+  );
+  // Read what the user asks for while the message is prepared and saved. Resolves
+  // at once unless a family of config.interpretation is set to `model`.
+  const pendingReading = measureStage('intent.interpret', () => readTurn({ text: trimmed, attachments: normalizedAttachments, messages: chat.messages.slice(),
+    modes: config.interpretation, env: context.env, signal, ...readingConnection(config, { attachments: normalizedAttachments, env: context.env, agentModel: activeAgentProfile?.model }) }));
   const shouldUseBackgroundWorkspace = background && Boolean(channelContext?.channelId);
   const workspace = shouldUseBackgroundWorkspace
     ? {
@@ -294,12 +305,8 @@ async function executeChatTurn({
         commandRuns: [],
       }
     : await buildWorkspaceSnapshot(state, activeProject,{chat,home:context.home});
-  const activeAgentProfile = effectiveAgentProfile(
-    state,
-    effectiveAgentId,
-    activeProject?.id || null,
-  );
-  config.replyLanguage = replyLocale(chat, trimmed, {agentLanguage: activeAgentProfile.replyLanguage, channelLanguage: channelContext?.language || activeAgentProfile.channels?.[channelContext?.channelId]?.language, interfaceLanguage: context.interfaceLanguage || state.settings.localPreferences?.interfaceLanguage});
+  const languageChoices = {agentLanguage: activeAgentProfile.replyLanguage, channelLanguage: channelContext?.language || activeAgentProfile.channels?.[channelContext?.channelId]?.language, interfaceLanguage: context.interfaceLanguage || state.settings.localPreferences?.interfaceLanguage};
+  config.replyLanguage = replyLocale(chat, trimmed, languageChoices);
   const connectors = buildConnectors(state.settings.enabledConnectorIds, config, workspace, state, activeProject);
   const skills = buildSkills(state.settings.enabledSkillIds, state.settings.customSkills);
 
@@ -404,6 +411,12 @@ async function executeChatTurn({
     }
     return latestState;
   }, { home });
+
+  // The message is saved, so stopping here loses nothing.
+  const reading = await pendingReading;
+  signal?.throwIfAborted();
+  context = Object.freeze({ ...context, interpretation: reading });
+  config.replyLanguage = replyLocale(chat, trimmed, { ...languageChoices, readLanguage: familyReading(reading, 'intent')?.replyLanguage });
 
   // Plugin hook: chat:message:before
   await emitHook('chat:message:before', { chat, message: userMessage, config });
@@ -636,7 +649,7 @@ async function executeChatTurn({
   // Compare the structured reading of this message with the rules that decided
   // it (config.interpretation). Does nothing while every family uses its rules.
   schedulePostTurnTask(home, () => runShadowInterpretation({ chat: latestChat, message: userMessage, text: trimmed, config, env: context.env,
-    agentModel: activeAgentProfile.model, home, identity: requestIdentity(context), otherConnection: visualConnection !== config && visualConnection.activeLlmProfileId !== config.activeLlmProfileId }), { label: 'interpretation-shadow' });
+    agentModel: activeAgentProfile.model, home, identity: requestIdentity(context), reading, otherConnection: visualConnection !== config && visualConnection.activeLlmProfileId !== config.activeLlmProfileId }), { label: 'interpretation-shadow' });
 
   // Session memory extraction (async, non-blocking — fire and forget).
   // Runs after saveState so it doesn't slow down the response. Previously

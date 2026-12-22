@@ -14,7 +14,7 @@
 | --- | --- |
 | `rules` | 只用现有规则，不发解读请求 |
 | `shadow` | 仍由规则决定。另发一次解读请求，只把两边不同的字段写入本机日志 |
-| `model` | 该家族改用解读结果。家族在对应步骤接入前，这个值等同 `shadow` |
+| `model` | 该家族改用解读结果，读取失败时回到规则。家族在对应步骤接入前，这个值等同 `shadow` |
 
 | 家族 | 内容 |
 | --- | --- |
@@ -39,6 +39,18 @@
 
 `shared/agent/interpretation/` 是纯函数，不做 IO。字段含义、阈值和提示词在 `shared/protocol/agent-loop.json` 的 `interpretation` 节，不含任何具体场景或例句。
 
+## 第 2 步：任务类型与风险
+
+已接入的家族设为 `model` 时，`sendChatMessage.js:executeChatTurn` 在准备和保存消息的同时用 `turnReading.js:readTurn` 读一次消息，结果放在请求上下文的 `interpretation`，用量计入本轮回执和预算。消息先保存再等结果，读取途中停止不会丢消息。回合后的比较复用这次结果，不再请求。带图片且设了单独视觉连接时，只用那条视觉连接和它自己的模型读取。
+
+共享代码统一通过 `shared/agent/interpretation/reading.js:familyReading` 取值：家族不在 `model`、请求失败或字段读不清时一律返回空，调用方回到规则。`intent` 家族接管这些位置：
+
+- `intentRouter.js:classifyLocalRequest`：任务类型、风险、是否需要核验。可能属于上一任务的回复不会降低上一任务的风险。
+- `intentRouter.js:isStandaloneGreeting`：只有对话开头、类型为 `casual`、没有要求任何操作或限制时才走问候快速通道。`goal.js:startGoal` 把结果记在目标里，用户补充要求后失效。
+- `locale.js:replyLocale`：角色或对话固定的语言优先，其次是解读结果，最后是词表和文字种类计数。
+
+另外删掉了 `uncertainty.fuzzy`（从回复措辞里猜“不太确定”），电脑和 iPhone 都只认 `[UNCERTAIN: …]` 标记。这一项不受开关控制，回滚需要还原本步提交。
+
 ## 读取结果时的安全规则
 
 - 每条禁令单独带原话。原话对不上时禁令仍然生效，读不懂的禁令让整次解读失败，不会被悄悄丢掉。
@@ -59,4 +71,5 @@
 ## 覆盖与未覆盖
 
 - 已覆盖：开关解析、请求内容边界、逐条禁令与授权校验、超时、取消、缓存、用量上限、日志内容，以及影子模式下回复、保存的消息和界面事件与关闭时相同（`src/services/chat/sendChatMessage.test.js`）。
+- 运行中途补充的消息仍由规则判断，不另发解读请求。
 - 未覆盖：真实模型的准确率、延迟和额度消耗。iPhone 与 Android 尚未发起解读请求，只同步了契约。
