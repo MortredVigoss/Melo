@@ -1261,6 +1261,10 @@
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
         ],
+        "desktop-ui/servedModules.test.js": [
+          "src/server.js",
+          "shared/agent/locale.js"
+        ],
         "src/services/remote/privateSenderAllowlist.source.test.js": [
           "src/services/remote/discordPolling.js",
           "src/services/remote/telegramPolling.js"
