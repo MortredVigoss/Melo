@@ -2,6 +2,19 @@ import XCTest
 
 final class ConnectionSaveTests: XCTestCase {
     private let app = XCUIApplication()
+    // An upper bound, not a speed requirement: a hosted CI Mac can stall for a minute in the middle of a run.
+    // A wait ends as soon as its element appears, so a healthy run never pays for it.
+    private let stepTimeout: TimeInterval = 90
+
+    override func tearDown() {
+        // The whole screen, not the app: it also shows system alerts and a crash back to the Home Screen.
+        if let run = testRun, run.totalFailureCount > 0 {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "FAILED \(name)"; attachment.lifetime = .keepAlways; add(attachment)
+            if app.state == .runningForeground { print(app.debugDescription) }
+        }
+        super.tearDown()
+    }
 
     func testWelcomeHandsOffToTheLocalWorkspace() {
         continueAfterFailure = false
@@ -326,14 +339,15 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertTrue(save.isHittable)
         XCTAssertGreaterThanOrEqual(save.frame.minY, navigation.frame.maxY)
         save.tap()
-        XCTAssertTrue(app.buttons["connection.edit"].waitForExistence(timeout: 5), "Saving must finish before testing or reopening the connection.")
+        XCTAssertTrue(app.buttons["connection.edit"].waitForExistence(timeout: stepTimeout), "Saving must finish before testing or reopening the connection.")
     }
 
     private func openSettings() {
-        app.launchArguments = ["-melo-preview-section", "3", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
+        // The opening hides the workspace for its whole length and has its own test.
+        app.launchArguments = ["-melo-preview-section", "3", "-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN", "-AppleLanguages", "(zh-Hans)"]
         app.launch()
         let settings = app.buttons["模型连接与 API Key"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 12))
+        XCTAssertTrue(settings.waitForExistence(timeout: stepTimeout))
         settings.tap()
     }
 
@@ -443,15 +457,26 @@ final class ConnectionSaveTests: XCTestCase {
         }
     }
 
+    /// The mock service holds every streamed reply half finished until it is told to complete it.
+    private func releaseReply(_ service: String) {
+        var request = URLRequest(url: URL(string: "/release", relativeTo: URL(string: service))!)
+        request.httpMethod = "POST"
+        let done = expectation(description: "The mock service completes the held reply")
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 204 { done.fulfill() }
+        }.resume()
+        wait(for: [done], timeout: stepTimeout)
+    }
+
     func testSaveKeyThenReopenAndUseConnection() throws {
         continueAfterFailure = false
         openSettings()
         let methods = app.segmentedControls["connection.method"]
-        XCTAssertTrue(methods.waitForExistence(timeout: 5))
+        XCTAssertTrue(methods.waitForExistence(timeout: stepTimeout))
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         capture("ChatGPT login form")
         methods.buttons["API Key"].tap()
-        XCTAssertTrue(app.buttons["添加 API Key 连接"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["添加 API Key 连接"].waitForExistence(timeout: stepTimeout))
         methods.buttons["ChatGPT 账号登录"].tap()
         XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         methods.buttons["API Key"].tap()
@@ -471,10 +496,10 @@ final class ConnectionSaveTests: XCTestCase {
         key.typeText("melo-ui-fixture-key")
         saveConnection()
         let saved = app.staticTexts["API Key 已保存"]
-        XCTAssertTrue(saved.waitForExistence(timeout: 5), "The saved credential needs a visible receipt alongside the account.")
+        XCTAssertTrue(saved.waitForExistence(timeout: stepTimeout), "The saved credential needs a visible receipt alongside the account.")
         app.terminate()
         openSettings()
-        XCTAssertTrue(saved.waitForExistence(timeout: 5), "Reopening must show the account just saved, even when Codex is still the default.")
+        XCTAssertTrue(saved.waitForExistence(timeout: stepTimeout), "Reopening must show the account just saved, even when Codex is still the default.")
         capture("Reopened saved connection")
         app.buttons["connection.edit"].tap()
         let model = app.textFields["模型 ID"]
@@ -482,33 +507,36 @@ final class ConnectionSaveTests: XCTestCase {
         model.typeText("melo-ui-fixture")
         saveConnection()
         XCTAssertTrue(saved.exists)
-        if fixture != nil {
+        if let fixture {
             app.buttons["测试已保存连接"].tap()
-            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "MELO_KEY_ACCEPTED")).firstMatch.waitForExistence(timeout: 20))
+            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "MELO_KEY_ACCEPTED")).firstMatch.waitForExistence(timeout: stepTimeout), "Testing the saved connection must show the service's answer.")
             app.buttons["设为默认连接"].tap()
+            XCTAssertTrue(app.buttons["当前默认连接"].waitForExistence(timeout: stepTimeout), "The tested connection must become the default.")
             app.terminate()
-            app.launchArguments = ["-melo.interfaceLanguage", "zh-CN"]
+            app.launchArguments = ["-melo.reduceMotion", "YES", "-melo.interfaceLanguage", "zh-CN"]
             app.launch()
             let home = app.descendants(matching: .any)["home.composer"]
-            XCTAssertTrue(home.waitForExistence(timeout: 12))
+            XCTAssertTrue(home.waitForExistence(timeout: stepTimeout), "The reopened app must offer the home composer.")
             home.tap()
             home.typeText("Hello")
             let composer = app.descendants(matching: .any)["chat.composer"]
             app.buttons["发送消息"].tap()
             let draft = app.descendants(matching: .any)["chat.replyDraft"].firstMatch
-            XCTAssertTrue(draft.waitForExistence(timeout: 3), "Provisional text must appear before the delayed terminal frame.")
+            XCTAssertTrue(draft.waitForExistence(timeout: stepTimeout), "Provisional text must appear before the delayed terminal frame.")
             XCTAssertTrue(app.staticTexts["MELO_CHAT_"].firstMatch.exists)
             capture("Live reply draft before provider completion")
+            releaseReply(fixture)
             let finished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: draft)
-            XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 20), .completed)
-            XCTAssertTrue(app.staticTexts["MELO_CHAT_ACCEPTED"].firstMatch.waitForExistence(timeout: 35))
+            XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: stepTimeout), .completed)
+            XCTAssertTrue(app.staticTexts["MELO_CHAT_ACCEPTED"].firstMatch.waitForExistence(timeout: stepTimeout), "The finished reply must stay in the conversation.")
             capture("Verified reply replaces provisional draft")
             composer.tap(); composer.typeText("Hello again")
             app.buttons["发送消息"].tap()
-            XCTAssertTrue(draft.waitForExistence(timeout: 3))
+            XCTAssertTrue(draft.waitForExistence(timeout: stepTimeout))
             app.buttons["停止"].tap()
             let cancelled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: draft)
-            XCTAssertEqual(XCTWaiter.wait(for: [cancelled], timeout: 8), .completed)
+            XCTAssertEqual(XCTWaiter.wait(for: [cancelled], timeout: stepTimeout), .completed)
+            releaseReply(fixture)
             // Let the fixture's late terminal frame arrive; it must not commit a second reply.
             RunLoop.current.run(until: Date().addingTimeInterval(4.5))
             XCTAssertEqual(app.staticTexts.matching(identifier: "MELO_CHAT_ACCEPTED").count, 1)
