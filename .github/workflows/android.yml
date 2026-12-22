@@ -47,7 +47,7 @@ jobs:
   # JVM tests, Lint and both APK variants. The emulator job runs beside it.
   android:
     needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.android == 'true') && github.event_name != 'schedule' && inputs.suite != 'full' && !cancelled() }}
+    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.android == 'true') && github.event_name != 'schedule' && false && inputs.suite != 'full' && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -152,7 +152,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
-          script: node scripts/android.mjs "$SUITE"
+          script: for i in 1 2 3 4; do echo "##### loop $i"; node scripts/android.mjs core; done; exit 1
       - name: Compare Android task events with Node
         run: npm run eval:tasks -- --compare .tmp/agent-task-eval-android.json --out .tmp/agent-task-eval-node.json
       - uses: actions/upload-artifact@v7.0.2

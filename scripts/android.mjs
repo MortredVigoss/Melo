@@ -18,7 +18,7 @@ const tasks = {
   apks: [':app:assembleDebug', ':app:assembleDebugAndroidTest'],
   // Every emulator test, or only the flows marked @CoreFlow.
   connected: [':app:connectedDebugAndroidTest'],
-  core: [':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.annotation=com.melo.android.CoreFlow'],
+  core: [':app:connectedDebugAndroidTest', '-Pandroid.testInstrumentationRunnerArguments.class=com.melo.android.ReplyServiceStopTest'],
 };
 const onEmulator = ['connected', 'core'].includes(process.argv[2]);
 const selected = tasks[process.argv[2]];
