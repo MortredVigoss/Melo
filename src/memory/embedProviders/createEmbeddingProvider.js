@@ -63,6 +63,7 @@ export function withEmbeddingCache(provider) {
     ...provider,
     get dims() { return provider.dims; },
     get modelId() { return provider.modelId; },
+    get closed() { return provider.closed === true; },
     get observedDims() { return provider.observedDims ?? provider.dims; },
     // The cache bypass. Read as `provider.probe || provider.embed` by diagnosis and repair
     // (src/memory/repair.js), never called as `.probe(`: a connection check or a rebuild

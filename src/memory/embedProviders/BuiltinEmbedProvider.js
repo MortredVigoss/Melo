@@ -6,13 +6,17 @@ import { requestEnvironment } from '../../runtime/requestScope.js';
 
 const BUILTIN_MODEL_ID='melo:multilingual-e5-small:761b726d:q8:query:pad1024';
 const workers=new Map();
+const ending=new Map();
+let closed=false;
 export class BuiltinEmbedProvider {
   constructor({modelDir=requestEnvironment().MELO_EMBED_MODEL_DIR || fileURLToPath(new URL('../../../assets/models/multilingual-e5-small',import.meta.url))}={}) {this.modelDir=modelDir;}
   get modelId(){return BUILTIN_MODEL_ID;}
   get dims(){return 1024;}
+  /** True once closeBuiltinEmbeddings ran: a missing vector is then not a failure. */
+  get closed(){return closed;}
   async isAvailable(){return ['melo-manifest.json','tokenizer.json','onnx/model_quantized.onnx'].every(f=>existsSync(join(this.modelDir,f)));}
   async embed(text){
-    const input=String(text || '').trim().slice(0,8192);if(!input || !await this.isAvailable()) return null;
+    const input=String(text || '').trim().slice(0,8192);if(!input || !await this.isAvailable() || closed) return null;
     let state=workers.get(this.modelDir);
     if(!state){
       const worker=new Worker(new URL('./builtinWorker.js',import.meta.url),{workerData:{modelDir:this.modelDir},execArgv:[]});
@@ -29,17 +33,23 @@ export class BuiltinEmbedProvider {
     });
   }
 }
-export async function stopBuiltinEmbeddings() {
-  const stopping=[...workers.entries()];
-  for (const [path,state] of stopping) {
-    if(workers.get(path)===state)workers.delete(path);
+// Never terminate the worker, and never exit while it computes: ending a thread
+// inside native inference raises an exception that aborts the whole process.
+function endWorkers({discard}) {
+  for (const [path,state] of [...workers]) {
+    workers.delete(path);
     state.stopping=true;state.worker.ref();
+    ending.set(state.worker,new Promise(resolve=>state.worker.once('exit',()=>{ending.delete(state.worker);resolve();})));
   }
-  await Promise.all(stopping.map(([,state])=>new Promise(resolve=>{
-    // Let queued inference finish and release native ONNX sessions before the
-    // worker exits. Force termination is only a bounded last resort.
-    const timer=setTimeout(()=>{void state.worker.terminate();},5000);
-    state.worker.once('exit',()=>{clearTimeout(timer);resolve();});
-    state.worker.postMessage({shutdown:true});
-  })));
+  // Includes the workers that an earlier call is still ending.
+  for (const worker of ending.keys()) worker.postMessage({shutdown:true,discard});
+  return Promise.all(ending.values());
 }
+/** Finishes the queued texts, releases the native session and ends the workers. */
+export async function stopBuiltinEmbeddings() { await endWorkers({discard:false}); }
+/**
+ * For the end of the process or of the thread that owns this module: queued
+ * texts get no vector and no worker starts any more. Resolves when the text that
+ * is being computed is finished, however long that takes; the caller sets the limit.
+ */
+export async function closeBuiltinEmbeddings() { closed=true; await endWorkers({discard:true}); }

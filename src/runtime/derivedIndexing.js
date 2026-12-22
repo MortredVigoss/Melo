@@ -53,7 +53,14 @@ export function startDerivedIndexing({ home, env, onEvent } = {}) {
       stopped = true; unregister(); clearTimeout(restart);
       for (const waiter of waiters) { clearTimeout(waiter.timer); waiter.reject(new Error('Index worker stopped')); }
       waiters.clear();
-      await worker?.terminate();
+      const ending = worker;
+      if (!ending) return;
+      // Waits for a running embedding, see derivedIndexWorker.js. There is no
+      // limit here: the owner of the process sets it.
+      const ended = new Promise(resolve => ending.once('exit', resolve));
+      ending.ref();
+      ending.postMessage({ type: 'stop' });
+      await ended;
     },
   };
 }

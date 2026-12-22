@@ -6,6 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { loadState } from '../state/stateStore.js';
 import { syncDerivedSnapshot } from '../memory/derivedIndex.js';
 import {warmKnowledgeIndex} from '../memory/knowledgeIndex.js';
+import { closeBuiltinEmbeddings } from '../memory/embedProviders/BuiltinEmbedProvider.js';
 import { reconcileDerivedFacts } from './reconcileDerivedFacts.js';
 import { createRequestContext } from './requestContext.js';
 import { runWithRequestContext } from './requestScope.js';
@@ -16,10 +17,13 @@ const ctx = { home, storePath: join(home, 'desktop/store.sqlite') };
 const manifest = join(home, 'desktop/state.json');
 const marker = join(home, 'desktop/derived-index.json');
 const context = createRequestContext({ home, env });
-let busy = false, requested = false, retry = null, failures = 0, initialized = false, previousChatIds = new Set();
+let active = null, stopping = false, busy = false, requested = false, retry = null, failures = 0, initialized = false, previousChatIds = new Set();
 
+function start() {
+  if (stopping) return;
+  if (busy) requested = true; else active = run();
+}
 async function run() {
-  if (busy) { requested = true; return; }
   busy = true; requested = false;
   clearTimeout(retry);
   try {
@@ -48,12 +52,23 @@ async function run() {
   } catch (error) {
     failures++;
     parentPort.postMessage({ type: 'deferred', code: error.code || 'DERIVED_INDEX_FAILED' });
-    retry = setTimeout(run, Math.min(30_000, 250 * 2 ** Math.min(failures, 7)));
+    if (!stopping) retry = setTimeout(start, Math.min(30_000, 250 * 2 ** Math.min(failures, 7)));
   } finally {
     busy = false;
-    if (requested) setImmediate(run);
+    if (requested && !stopping) setImmediate(start);
     else parentPort.postMessage({ type: 'idle', failed: failures > 0 });
   }
 }
-parentPort.on('message', message => { if (message.type === 'commit') run(); });
-run();
+// This thread owns an embedding worker of its own. Terminating the thread while
+// that worker computes would abort the process, so it ends itself.
+async function stop() {
+  stopping = true;
+  clearTimeout(retry);
+  await Promise.all([active, closeBuiltinEmbeddings()]);
+  process.exit(0);
+}
+parentPort.on('message', message => {
+  if (message.type === 'commit') start();
+  if (message.type === 'stop') void stop();
+});
+start();
