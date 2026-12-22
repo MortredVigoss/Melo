@@ -736,6 +736,7 @@
         "desktop-ui/execution*.js",
         "desktop-ui/execution*.css",
         "desktop-ui/{liveRun,chatDensity,topics}.browser.test.js",
+        "desktop-ui/e2e/firstChat.browser.test.js",
         "ios/Melo/AgentLoop*.swift",
         "ios/Melo/Conversation*.swift",
         "ios/Melo/Reply*.swift",
@@ -1331,6 +1332,7 @@
         ],
         "js": [
           "desktop-ui/chatDensity.browser.test.js",
+          "desktop-ui/e2e/firstChat.browser.test.js",
           "desktop-ui/executionPanel.test.js",
           "desktop-ui/executionTelemetry.browser.test.js",
           "desktop-ui/executionText.test.js",

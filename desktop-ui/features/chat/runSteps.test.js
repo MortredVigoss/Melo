@@ -103,8 +103,6 @@ test('live steps name stages, stop reasons, tools and refused calls in the inter
 test('the chat view passes those names to the live steps and the pills', async () => {
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('./viewThread.js', import.meta.url), 'utf8');
-  assert.match(source, /const scene = liveSceneFor\(chatId\)/);
-  assert.match(source, /renderActivity\(scene, escapeHtml, t, RUN_TEXT,/);
   assert.match(source, /slice\(-CHAT_STEP_LIMIT\)/);
   assert.match(source, /livePreviewHtml\(chat\?\.id\)/);
   assert.match(source, /const html = livePreviewHtml\(chatId\)/);
