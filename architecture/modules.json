@@ -1515,6 +1515,7 @@
       },
       "implicit": [
         "agent-core-bundle",
+        "browser-tests-approval-journey",
         "browser-tests-connection-form",
         "gen-agent-core",
         "gen-agent-loop",
@@ -3070,6 +3071,7 @@
         ]
       },
       "implicit": [
+        "browser-tests-approval-journey",
         "source-tests-app-js",
         "source-tests-cross-module",
         "source-tests-directory-scan",
@@ -3862,6 +3864,7 @@
         "swift": []
       },
       "implicit": [
+        "browser-tests-approval-journey",
         "source-tests-app-js",
         "source-tests-chat-feature",
         "source-tests-cross-module",
@@ -6465,6 +6468,31 @@
         "chat",
         "desktop-shell",
         "settings"
+      ]
+    },
+    {
+      "id": "browser-tests-approval-journey",
+      "kind": "source-reading-test",
+      "pairs": {
+        "desktop-ui/e2e/approval.browser.test.js": [
+          "desktop-ui/features/chat/controller.js",
+          "desktop-ui/features/customize/{controller,view}.js",
+          "src/tools/builtins/fileWriteTool.js"
+        ]
+      },
+      "note": "授权流程经真实服务操作聊天、安全设置和写文件工具，静态导入看不到；改这些文件要选中它",
+      "tests": [
+        "desktop-ui/e2e/approval.browser.test.js"
+      ],
+      "reads": [
+        "desktop-ui/features/chat/controller.js",
+        "desktop-ui/features/customize/{controller,view}.js",
+        "src/tools/builtins/fileWriteTool.js"
+      ],
+      "features": [
+        "approvals",
+        "chat",
+        "tools"
       ]
     },
     {
