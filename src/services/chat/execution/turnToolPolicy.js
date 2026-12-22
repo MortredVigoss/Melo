@@ -43,7 +43,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const revoked = new Set();
   // Analysis can still read metadata and run local OCR. The executor
   // checks the action too, including a call omitted from the schema.
-  const analysisOnly = task?.action === 'analyze';
+  const analysisOnly = task?.action === 'analyze' && task.undecided !== true;
   if (analysisOnly) policy = Object.freeze({...policy, imageAnalysisOnly:true});
   function applyRestrictions(tools, previous) {
     for (const tool of tools) if (!requestAllowsTool(tool, policy)) revoked.add(tool.id);
@@ -150,7 +150,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   }
 
   return Object.freeze({
-    declaredTools, initialToolIds, protocol, allowNativeImage: task?.action !== 'analyze',
+    declaredTools, initialToolIds, protocol, allowNativeImage: task?.action !== 'analyze' || task.undecided === true,
     round, amend, closeRouting, isPending: name => !!deferral?.isPending(name),
     load: deferral ? tc => {
       const outcome = deferral.load(tc.arguments?.names);

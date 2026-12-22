@@ -3,7 +3,7 @@ import { openLiveCommand } from './liveCommand.js';
 import { reserveTurnEffect } from '../runtime/turnEffects.js';
 import { traceToolCall, prepareToolDispatch, traceToolDispatch } from '../runtime/loopTrace.js';
 import { watchToolAuthority } from '../runtime/turnAccess.js';
-import { requestAllowsTool, usesNetwork } from '../../shared/agent/retrieval/requestPolicy.js';
+import { producesMedia, requestAllowsTool, usesNetwork } from '../../shared/agent/retrieval/requestPolicy.js';
 import {workspaceForTool,ownedWorkspaceSafety} from '../services/workspace/toolWorkspace.js';
 import {trackWorkspaceWork} from '../agents/workspaceScheduling.js';
 import {narrowCapabilityScope,scopeAllowsTool,missingCapabilityScope,liveCapabilityScope} from '../domain/agent/capabilityScope.js';
@@ -30,7 +30,7 @@ import { currentRequestContext, runWithRequestContext } from '../runtime/request
  *   const result = await executeTool(tool, args, { sseEmitter, workspacePath, signal, chatId, onOutput });
  */
 
-import { requestPermission, checkPermissionRule, confirmTurnNetwork } from './permissions.js';
+import { requestPermission, checkPermissionRule, confirmTurn } from './permissions.js';
 import { emitHook } from '../plugins/hooks.js';
 import { finalizeToolResult } from './toolResult.js';
 import { resolveRuntimePaths } from '../runtime/paths.js';
@@ -149,15 +149,17 @@ async function runObservedTool(tool, args, options = {}) {
 
   // ── Permission gate ──────────────────────────────────────────────────────────
   // A call that already asks the user shows what it is about to do, so one answer is enough for it.
-  const askBeforeNetwork = requestContext.requestToolPolicy?.networkUnconfirmed === true && usesNetwork(tool, args) &&
+  const policy = requestContext.requestToolPolicy;
+  const topics = [...(policy?.networkUnconfirmed && usesNetwork(tool, args) ? ['network'] : []), ...(policy?.mediaUnconfirmed && producesMedia(tool, args) ? ['media'] : [])];
+  const askFirst = topics.length > 0 &&
     (tool.requiresPermission === false || tool.permissionGate === 'file-safety' || await checkPermissionRule(tool.id, args, chatId) !== 'ask');
-  if (tool.requiresPermission !== false || askBeforeNetwork) {
+  if (tool.requiresPermission !== false || askFirst) {
     options.observe?.('waiting');
     try {
       // Pass chatId so session-scope grants don't leak across chats.
-      if (askBeforeNetwork) {
+      if (askFirst) {
         if (await checkPermissionRule(tool.id, args, chatId) === 'deny') throw new Error(`Tool "${tool.id}" is not permitted by policy.`);
-        await confirmTurnNetwork({ toolId: tool.id, sseEmitter, signal, chatId, context: requestContext });
+        await confirmTurn({ topics, toolId: tool.id, sseEmitter, signal, chatId, context: requestContext });
       } else if (tool.permissionGate === 'file-safety') {
         // The file gate owns the concrete path/diff consent. Keep explicit
         // user deny policies, but never ask twice for the same operation.

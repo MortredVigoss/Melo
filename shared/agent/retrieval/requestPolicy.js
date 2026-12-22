@@ -182,8 +182,17 @@ export function usesNetwork(tool, args) {
   return [needed?.anyOf ?? needed].flat().includes('network');
 }
 
+/** Whether this call produces new media. Changing a file on this device does not. */
+export function producesMedia(tool, args) {
+  const id = String(tool?.id || '');
+  if (id === 'image') return args?.action === 'generate';
+  let needed = tool?.capability;
+  if (typeof needed === 'function') try { needed = needed(args); } catch { return true; }
+  return id === 'image_generation' || [needed?.anyOf ?? needed].flat().includes('generateMedia');
+}
+
 /** A feature the provider runs inside its own request goes online without a call the user could be asked about. */
-export const hostedToolAllowed = (id, policy = {}) => policy.networkUnconfirmed !== true && requestAllowsTool(id, policy);
+export const hostedToolAllowed = (id, policy = {}) => policy.networkUnconfirmed !== true && !(id === 'image_generation' && policy.mediaUnconfirmed === true) && requestAllowsTool(id, policy);
 
 /** Same user restrictions at catalog and execution boundaries, including members. */
 export function requestAllowsTool(tool, policy = {}, args) {

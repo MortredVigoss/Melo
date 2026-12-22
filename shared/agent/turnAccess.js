@@ -8,7 +8,7 @@ import { resolvedRequestGoal } from './search.js';
 // capabilities, prompt text and credentials never enter this projection.
 export const TURN_LIMITS = Object.freeze([
   'toolsForbidden', 'localToolsForbidden', 'fetchForbidden', 'searchForbidden',
-  'publicSocialOnly', 'appSearchForbidden', 'contextOnly', 'localSearch', 'imageAnalysisOnly', 'networkUnconfirmed',
+  'publicSocialOnly', 'appSearchForbidden', 'contextOnly', 'localSearch', 'imageAnalysisOnly', 'networkUnconfirmed', 'mediaUnconfirmed',
   ...[...AGENT_LOOP_CONTRACT.capabilityElevation.booleanCapabilities, ...Object.keys(AGENT_LOOP_CONTRACT.interpretation.effectKinds)].map(denialKey),
 ]);
 

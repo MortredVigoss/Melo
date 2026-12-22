@@ -7,7 +7,7 @@ const kindsOf = attachments => (attachments || []).map(row => String(row?.kind |
 const PREVIOUS_MESSAGES = 4;
 // Families whose decisions already follow the interpretation. Another family set
 // to `model` is only compared after the turn, so it must not hold the turn.
-const CONNECTED = ['intent', 'routing', 'restrictions'];
+const CONNECTED = ['intent', 'routing', 'restrictions', 'authorization'];
 // No answer was to be expected: nothing to read, or a connection that is never asked.
 const SKIPPED = ['NO_TEXT', 'NO_CONNECTION', 'CONNECTION_LIMITED'];
 
@@ -41,8 +41,8 @@ export async function readTurn({ text, attachments, messages, config, modes: sav
   const attempt = () => interpretTurn({ ...interpretationTurn({ text, attachments, messages }), config, env: ownModel ? { ...env, MELO_INTERPRETER_MODEL: '' } : env, signal,
     connection: { ...interpretationConnection(config, env, agentModel), ...(model ? { model } : {}) }, ...(createReply ? { createReply } : {}) });
   let outcome = await attempt();
-  // Without a reading the turn asks before it goes online, or cannot at all. Try once more first.
-  if (modes.restrictions === 'model' && !outcome.ok && ![...SKIPPED, 'CANCELLED'].includes(outcome.reason)) {
+  // Without a reading of the limits and requests the turn asks before it goes on, or cannot at all. Try once more first.
+  if ([modes.restrictions, modes.authorization].includes('model') && !outcome.ok && ![...SKIPPED, 'CANCELLED'].includes(outcome.reason)) {
     const again = await attempt();
     outcome = { ...again, durationMs: outcome.durationMs + again.durationMs, receipts: [...outcome.receipts, ...again.receipts] };
   }
