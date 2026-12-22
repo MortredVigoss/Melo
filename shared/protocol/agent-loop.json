@@ -405,6 +405,10 @@
       "continuation",
       "delivery"
     ],
+    "localFamilies": [
+      "skills",
+      "memory"
+    ],
     "modes": [
       "rules",
       "shadow",

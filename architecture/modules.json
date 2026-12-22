@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 729,
-      "edges": 2497,
+      "modules": 730,
+      "edges": 2504,
       "roots": [
         "src",
         "desktop-ui",
@@ -279,7 +279,7 @@
       ],
       "modules": {
         "desktop-ui": 13,
-        "src": 44
+        "src": 45
       },
       "entryModules": [
         {
@@ -361,6 +361,12 @@
           "importedBy": [
             "desktop-shell",
             "platform"
+          ]
+        },
+        {
+          "module": "src/agents/skillRecall.js",
+          "importedBy": [
+            "chat"
           ]
         },
         {
@@ -567,7 +573,7 @@
         "channels": 3,
         "chat": 39,
         "desktop-shell": 10,
-        "memory": 10,
+        "memory": 12,
         "platform": 56,
         "settings": 3,
         "tools": 21
@@ -575,7 +581,7 @@
       "usedBy": {
         "approvals": 2,
         "channels": 6,
-        "chat": 36,
+        "chat": 37,
         "desktop-shell": 13,
         "development": 4,
         "platform": 32,
@@ -662,6 +668,7 @@
           "src/agents/skillExecutor.test.js",
           "src/agents/skillMatcher.test.js",
           "src/agents/skillProposals.test.js",
+          "src/agents/skillRecall.test.js",
           "src/agents/skillRuns.crossHome.test.js",
           "src/agents/skillRuns.test.js",
           "src/agents/skillTokenize.test.js",
@@ -835,6 +842,7 @@
         {
           "module": "shared/agent/interpretation/modes.js",
           "importedBy": [
+            "memory",
             "settings"
           ]
         },
@@ -1209,7 +1217,7 @@
         }
       ],
       "dependsOn": {
-        "agents": 36,
+        "agents": 37,
         "approvals": 5,
         "channels": 2,
         "desktop-shell": 23,
@@ -1231,7 +1239,7 @@
         "development": 4,
         "knowledge": 1,
         "media": 22,
-        "memory": 12,
+        "memory": 13,
         "platform": 39,
         "projects": 1,
         "settings": 14,
@@ -1594,6 +1602,7 @@
         {
           "module": "src/memory/embeddings.js",
           "importedBy": [
+            "agents",
             "chat",
             "knowledge",
             "tools"
@@ -1602,6 +1611,7 @@
         {
           "module": "src/memory/embedProviders/BuiltinEmbedProvider.js",
           "importedBy": [
+            "agents",
             "knowledge"
           ]
         },
@@ -1729,18 +1739,18 @@
       ],
       "dependsOn": {
         "approvals": 3,
-        "chat": 12,
+        "chat": 13,
         "desktop-shell": 6,
         "knowledge": 3,
         "media": 1,
         "platform": 28,
         "projects": 1,
-        "settings": 14,
+        "settings": 15,
         "sync": 2,
         "tools": 1
       },
       "usedBy": {
-        "agents": 10,
+        "agents": 12,
         "channels": 4,
         "chat": 28,
         "desktop-shell": 1,
@@ -1835,6 +1845,7 @@
           "src/memory/sessionMemory.test.js",
           "src/memory/speakerFacts.test.js",
           "src/memory/speakerProfile.test.js",
+          "src/memory/statedFacts.test.js",
           "src/memory/status.test.js",
           "src/memory/store.embedCacheModelId.test.js",
           "src/memory/store.fkcascade.test.js",
@@ -2160,7 +2171,7 @@
         "development": 1,
         "knowledge": 1,
         "media": 8,
-        "memory": 14,
+        "memory": 15,
         "platform": 16,
         "projects": 1,
         "sync": 1,
