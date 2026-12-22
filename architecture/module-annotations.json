@@ -1307,6 +1307,18 @@
       "note": "浏览器测试经真实服务加载并操作连接表单，静态导入看不到；改表单要选中它们"
     },
     {
+      "id": "browser-tests-approval-journey",
+      "kind": "source-reading-test",
+      "pairs": {
+        "desktop-ui/e2e/approval.browser.test.js": [
+          "desktop-ui/features/chat/controller.js",
+          "desktop-ui/features/customize/{controller,view}.js",
+          "src/tools/builtins/fileWriteTool.js"
+        ]
+      },
+      "note": "授权流程经真实服务操作聊天、安全设置和写文件工具，静态导入看不到；改这些文件要选中它"
+    },
+    {
       "id": "source-tests-directory-scan",
       "kind": "source-reading-test",
       "pairs": {
