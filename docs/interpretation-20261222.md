@@ -94,7 +94,7 @@
 - 解读的操作多了两个字段。`medium` 是图片、音频或视频，避免把视频请求当成生图。`revises` 区分修改原图和用原图做一张新图，多图时决定逐张修改还是合成一张。
 - 外部连接器和 MCP 工具没有声明会不会生成媒体，不受 `mediaUnconfirmed` 约束，仍靠原有审批。
 - `/<模板 ID>` 可以直接提交命令模板审批，例如模板列表里的 ID，不受开关影响，电脑输入框里等同于 `/run <模板 ID>`。家族设为 `model` 后，描述命令的普通句子交给模型处理。外部连接器按名称调用的审批入口不变，因为模型没有别的办法调用它们。
-- iPhone 和 Android 还没有发起解读请求，所以手机上的行为不变，第 8 步处理。
+- iPhone 和 Android 还没有发起解读请求，所以手机上的行为不变，接口见第 8 步。
 
 ## 第 6 步：续做与交付
 
@@ -125,6 +125,28 @@
 - 外部频道发送者的资料（`snapshotBuilder.js`、`speakerProfile.js`）和 `lifecycle.js` 的措辞规则没有改。资料按每个对话重建，不查看用户编辑或忘记过的记录，直接接入抽取结果会让已忘记的内容重新出现。要先让两处共用同一份记录，再替换这些规则。
 
 提醒工具不受开关影响：新增 `delaySeconds`，`time` 接受 ISO 8601 时间和时长，原来的写法继续可用。
+
+## 第 8 步：手机端接口与清理范围
+
+共享核心新增 `interpretation` 操作（`shared/agent/interpretation/operation.js`），iPhone 和 Android 都从打包的 `agent-core.js` 调用：
+
+1. `action: "modes"` 返回各家族的开关，以及这一轮要不要读（`decides`）或只比较（`compares`）。
+2. `action: "request"` 返回要发送的系统提示、消息、输出上限和超时。都是 `rules` 或消息没有文字时返回空。
+3. `action: "reading"` 把模型回复校验成一个对象。没有收到回复时也要调用，不传 `reply`；连接不允许读取时传 `skipped: true`。
+
+`requestPolicy`、`requestToolAllowed`、`turnAccess`、`lookupIntent`、`intent`、`locale`、`plan`（放在 `request` 里）和 `goal` 的 `start` 都接受这个对象，字段名是 `interpretation`。不传时结果和以前完全一样。一次解读只对它读的那条消息有效，配上别的消息时按没有收到处理，只会多问，不会授权。
+
+- 需要先问用户的工具不会出现在 `turnAccess` 的 `allowed` 里，而是列在 `confirm`。`requestToolAllowed` 对它们返回不允许。只看工具名，所以还不会询问的手机端只会少用工具，不会越权。
+- `actionEvidence` 拒绝时如果带 `confirm: true`，表示没能确认请求，应先问用户，而不是直接当成不允许。
+
+手机端还没有发起这个请求，所以行为不变。要接入需要改 Swift 和 Kotlin 的网络、用量记账和设置同步，并在真机上验证，本步没有做。
+
+核对结果：
+
+- Android 的意图规则来自共享核心。自己判断用户原话的词表有两处：`SharedChatAgent.kt` 判断是否在问上一轮执行（`PRIOR_EXECUTION_REF`），`DeviceScripts.kt` 判断脚本参数里有没有夹带第二个动作。后者是安全检查，继续写死。`DeviceSafetyPolicy.kt`、`DeviceTargetPolicy.kt`、`DevicePlayback.kt` 和 `ScreenMask.kt` 里的词表读的是屏幕上的文字，不是用户意图，不在本方案内。
+- iPhone 另有自己的词表：`ImageWorkflow.swift` 和 `ImageContext.swift` 判断生图、改图和所指图片，`WebPageText.swift` 判断是否要网页截图，`MemoryFacts.swift` 判断问候，`LiveVoiceWire.swift` 和 `LiveVoiceWeather.swift` 判断语音里哪些话可以直接回答。接入解读后再换；语音对延迟敏感，要单独评估。
+
+`agent-loop.json` 的 `intent.patterns` 和对应规则现在不删。它们是默认行为，也是解读失败时的退路。等一个家族在 `model` 下稳定两个版本后，再用单独的 PR 删除它的词表。
 
 ## 读取结果时的安全规则
 

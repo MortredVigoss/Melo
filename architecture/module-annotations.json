@@ -1364,6 +1364,7 @@
       ],
       "tests": [
         "shared/agent/conformance.test.js",
+        "shared/agent/interpretation/hostBridge.test.js",
         "shared/agent/taskEvaluation.test.js",
         "shared/agent/taskSpaceSnapshot.test.js",
         "shared/agent/goalReview.test.js"

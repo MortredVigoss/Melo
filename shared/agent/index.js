@@ -35,32 +35,49 @@ import { workflowCatalog, prepareWorkflowCall, formatWorkflowCatalog } from './w
 import { traceOperation, tracedStart, tracedAdvance } from './trace.js';
 import { contextCost, contextPlan, contextWirePlan, historyPage } from './context.js';
 import { turnLifecycle } from './turnLifecycle.js';
-import { turnAccess } from './turnAccess.js';
+import { initialTurnPolicy, needsConfirmation, turnAccess } from './turnAccess.js';
+import { interpretationOperation } from './interpretation/operation.js';
+
+// A reading holds for the message it was made of. For any other it counts as
+// one that did not arrive, which can lead to a question but never to a permission.
+function ownReading(interpretation, text) {
+  if (!interpretation || typeof interpretation !== 'object') return undefined;
+  if (interpretation.ok !== true || String(interpretation.text ?? '').trim() === String(text ?? '').trim()) return interpretation;
+  return { modes: interpretation.modes, ok: false, reason: 'OTHER_MESSAGE' };
+}
+const requestLimits = ({ text, messages, interpretation }) => interpretation ? initialTurnPolicy(text, messages, interpretation) : getRequestNetworkPolicy(resolvedRequestGoal(text, messages));
 
 export function evaluate(input) {
   try {
     if (!input || input.version !== CORE_VERSION) throw Object.assign(new Error('Unsupported Core protocol.'), { code: 'PROTOCOL_VERSION' });
+    if (input.interpretation && input.text !== undefined) input = { ...input, interpretation: ownReading(input.interpretation, input.text) };
+    if (input.request?.interpretation) input = { ...input, request: { ...input.request, interpretation: ownReading(input.request.interpretation, input.request.text) } };
     let value;
     switch (input.op) {
       case 'taskReplay': value = runTaskReplay(input.dataset); break;
       case 'turnLifecycle': value = turnLifecycle(input); break;
       case 'turnAccess': value = turnAccess(input); break;
       case 'requestUrls': value = requestUrls(input.text); break;
-      case 'requestPolicy': value = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages)); break;
+      case 'requestPolicy': value = requestLimits(input); break;
+      case 'interpretation': value = interpretationOperation(input); break;
       case 'requestToolAllowed': {
-        const policy = getRequestNetworkPolicy(resolvedRequestGoal(input.text, input.messages));
+        const policy = requestLimits(input), allowed = id => requestAllowsTool(id, policy) && !needsConfirmation(id, policy);
         if (!Object.hasOwn(input, 'tools')) {
-          value = requestAllowsTool(input.tool, policy);
+          value = allowed(input.tool);
         } else {
           if (Object.hasOwn(input,'tool') || !Array.isArray(input.tools) ||
               input.tools.some(id => typeof id !== 'string' || !id.trim() || id.trim() !== id)) {
             throw Object.assign(new Error('Expected a list of tool identifiers.'), {code:'INVALID_TOOL_ARGUMENTS'});
           }
-          value = [...new Set(input.tools)].filter(id => requestAllowsTool(id, policy));
+          value = [...new Set(input.tools)].filter(allowed);
         }
         break;
       }
-      case 'lookupIntent': value = publicLookupRequest(input.text, input.messages); break;
+      case 'lookupIntent': {
+        const needed = familyReading(input.interpretation, 'routing')?.needsCurrentData;
+        value = typeof needed === 'boolean' ? needed && requestAllowsTool('web_search', requestLimits(input)) : publicLookupRequest(input.text, input.messages);
+        break;
+      }
       case 'intent': value = intentOperation(input); break;
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
       case 'organizer': value = organizerCommand(input.command); break;

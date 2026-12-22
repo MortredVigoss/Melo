@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 730,
-      "edges": 2504,
+      "modules": 731,
+      "edges": 2508,
       "roots": [
         "src",
         "desktop-ui",
@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 53,
+      "detected": 54,
       "unannotated": []
     }
   },
@@ -760,7 +760,7 @@
       ],
       "modules": {
         "desktop-ui": 35,
-        "shared": 65,
+        "shared": 66,
         "src": 72
       },
       "entryModules": [
@@ -1385,6 +1385,7 @@
           "shared/agent/internalRouting.test.js",
           "shared/agent/interpretation/authorizationFamily.test.js",
           "shared/agent/interpretation/continuationFamily.test.js",
+          "shared/agent/interpretation/hostBridge.test.js",
           "shared/agent/interpretation/intentFamily.test.js",
           "shared/agent/interpretation/interpretation.test.js",
           "shared/agent/interpretation/restrictionsFamily.test.js",
@@ -6493,6 +6494,7 @@
       ],
       "tests": [
         "shared/agent/conformance.test.js",
+        "shared/agent/interpretation/hostBridge.test.js",
         "shared/agent/taskEvaluation.test.js",
         "shared/agent/taskSpaceSnapshot.test.js",
         "shared/agent/goalReview.test.js"

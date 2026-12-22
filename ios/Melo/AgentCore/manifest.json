@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "sha256": "ac02fa241b2c96a00ab85d1603d3c458724adb1dd9ddc657135dc61cde1a4bcb",
+  "sha256": "23613b7db86305e348696f1470332c701b70e94b84db2f46adee7f0c35fe3699",
   "sources": {
-    "shared/agent/index.js": "739d6397c6f409f5be9e2be9ec39c3c8e8fabcde6bf9555bb276f51c69a68444",
+    "shared/agent/index.js": "069e9ce722c469f51fe5f8451c7f3b3e3ea9f48b5e0524e040616719e4141ed2",
     "shared/agent/usageBudget.js": "22b2bbfabeb8b0d27f298e68eab093a9813f2f51d2c409a3ce505bd7c08829c3",
     "shared/agent/taskEvaluation.js": "eacad278efca6e776182aa3f9275d5a172f2278101e156062012490978a7ceb6",
     "shared/agent/loopContract.js": "e93432da584be1598bc5c1de57872a6a30dbd31db42fb73418be6c02f2ec9253",
@@ -63,6 +63,8 @@
     "shared/agent/context.js": "fae3c6055f026c3dd29dbafbc6b44b2e1711066cd7fe0a38884c6f08e0eca995",
     "shared/agent/contextBudget.js": "8d41c36688855ce3db10b6b4cbfddd5d97ab54cfeed4ebdcc9159d4e7023c8fb",
     "shared/agent/turnLifecycle.js": "6ef5e6809e9fd992c7dcad7185f4c9e952d32885e0d5c5f1c8b3c6f4563830e6",
-    "shared/agent/turnAccess.js": "3636d4221bd1c1a763aae5a5d40826e7c772da160fbf8dc1d8c269046e0ce37a"
+    "shared/agent/turnAccess.js": "74cd85f9ffb9e1587736390d5b30f9d6468ce445e01e7b415aed336047d70c72",
+    "shared/agent/interpretation/operation.js": "44ee727b074ecd0febe1073168bb2541e78c3bcb7d234ae90af88578e92ff759",
+    "shared/agent/interpretation/modes.js": "c991ce52a6e866f522f764fc4f1937a2907677b3a4128e693547a54c426f1a05"
   }
 }
