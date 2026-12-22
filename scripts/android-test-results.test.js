@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { crashLines, declaredTests, parseResults, readDeclaredTests, readResults, reviewRun, runReport, runSummary } from '../android/scripts/test-results.mjs';
+import { fileURLToPath } from 'node:url';
+import { crashLines, declaredTests, parseResults, readDeclaredTests, readResults, reviewRun, runReport, runSummary, unfinishedTests } from '../android/scripts/test-results.mjs';
 
 const xml = `<?xml version='1.0' encoding='UTF-8' ?>
 <testsuite name="test(AVD) - 16" tests="3" failures="1" errors="0" skipped="1" time="4.5">
@@ -38,9 +39,9 @@ test('results name each failed test with its error and its line in the app tests
   const review = reviewRun(results, declaredTests(source));
   assert.equal(review.complete, false);
   const report = runReport(review, results, { title: 'Run', github: true }).join('\n');
-  assert.match(report, /FAILED ChatTest\.searches & reads \(3\.2s\)\n    java\.lang\.AssertionError: expected:<1> but was:<2>\n    second line\n    at com\.melo\.android\.ChatTest\.searches\(ChatTest\.kt:42\)/);
+  assert.match(report, /FAILED ChatTest\.searches & reads \(3\.2s\)\n    \| java\.lang\.AssertionError: expected:<1> but was:<2>\n    \| second line\n    \| at com\.melo\.android\.ChatTest\.searches\(ChatTest\.kt:42\)/);
   assert.match(report, /^::error title=ChatTest\.searches & reads::java\.lang\.AssertionError: expected:<1> but was:<2>%0Asecond line/m);
-  assert.match(runSummary(review, 'Run'), /❌ Run[\s\S]*\*\*ChatTest\.searches & reads\*\*/);
+  assert.match(runSummary(review, 'Run'), /❌ Run[\s\S]*\*\*ChatTest\.searches & reads\*\*.*ChatTest\.kt:42/);
 });
 
 test('sources declare the tests and the core flows, comments and helpers do not', () => {
@@ -60,9 +61,18 @@ test('a run is complete only when every expected test reported and no core flow 
   const stopped = reviewRun([row('sends')], declared);
   assert.deepEqual([stopped.complete, stopped.missing], [false, ['ChatTest.searches & reads', 'ChatTest.live']]);
   assert.match(runReport(stopped, [row('sends')], { title: 'Run' }).join('\n'), /2 never ran[\s\S]*The run ended before/);
-  assert.match(runReport(reviewRun([], declared), [], { title: 'Run' }).join('\n'), /No test reported a result; the build, install or launch failed first/);
-  const skipped = reviewRun([row('sends', 'skipped'), row('searches & reads')], declared, { core: true });
-  assert.deepEqual([skipped.complete, skipped.skippedCore], [false, ['ChatTest.sends']]);
+  assert.match(runReport(reviewRun([], declared), [], { title: 'Run' }).join('\n'), /No test reported a result/);
+  for (const core of [true, false]) {
+    const skipped = reviewRun([row('sends', 'skipped'), row('searches & reads'), row('live')], declared, { core });
+    assert.deepEqual([skipped.complete, skipped.skippedCore], [false, ['ChatTest.sends']]);
+  }
+  // Two result files: a pass in one must not hide a skip in the other.
+  assert.equal(reviewRun([...all, row('sends', 'skipped')], declared).complete, false);
+  // Gradle or the device failed although every test passed.
+  const broken = reviewRun(all, declared, { fault: 'Gradle ended with exit code 1' });
+  assert.equal(broken.complete, false);
+  assert.match(runReport(broken, all, { title: 'Run', github: true }).join('\n'), /::error title=Run::Gradle ended with exit code 1/);
+  assert.match(runSummary(broken, 'Run'), /❌ Run[\s\S]*Gradle ended with exit code 1/);
   // Losing every marker must not turn the core run into an empty success.
   assert.equal(reviewRun([], declared.map(test => ({ ...test, core: false })), { core: true }).complete, false);
 });
@@ -73,6 +83,43 @@ test('the crash excerpt keeps the app process and drops other apps', () => {
     '12-22 02:09:20.497  500  520 I ActivityManager: Killing 900:com.melo.android/u0a217 (adj 0): stop com.melo.android due to finished inst'].join('\n');
   assert.equal(crashLines(log).length, 3);
   assert.doesNotMatch(crashLines(log).join('\n'), /noise|finished inst/);
+});
+
+test('a long crash keeps its first lines and causes, and a native crash only the app process', () => {
+  const at = '12-22 02:00:01.000  900  900 ';
+  const java = [`${at}E AndroidRuntime: FATAL EXCEPTION: main`, ...Array.from({ length: 90 }, (_, i) => `${at}E AndroidRuntime: \tat frame${i}`), `${at}E AndroidRuntime: Caused by: java.io.IOException: closed`];
+  const other = Array.from({ length: 90 }, (_, i) => `12-22 02:00:02.000  950  950 F DEBUG   : other${i}`);
+  const kept = crashLines([...java, ...other, '12-22 02:00:03.000  960  960 F DEBUG   : pid: 900, tid: 901, name: x  >>> com.melo.android <<<'].join('\n'));
+  assert.match(kept[0], /FATAL EXCEPTION/);
+  assert.ok(kept.some(line => line.includes('Caused by')) && kept.length < 30);
+  assert.equal(kept.filter(line => line.includes('other')).length, 0);
+  assert.match(kept.at(-1), />>> com\.melo\.android/);
+});
+
+test('the test that hung or was running at a crash is named', () => {
+  const log = ['I TestRunner: started: sends(com.example.ChatTest)', 'I TestRunner: finished: sends(com.example.ChatTest)', 'I TestRunner: started: live(com.example.ChatTest)'].map(line => `12-22 02:00:01.000  900  910 ${line}`).join('\n');
+  assert.deepEqual(unfinishedTests(log), ['ChatTest.live']);
+});
+
+test('unusual result files keep a failure a failure', () => {
+  const read = body => parseResults(`<testsuite><testcase name='say "hi"' classname="a.B" time="1">${body}</testcase></testsuite>`)[0];
+  assert.deepEqual([read('').name, read('').status], ['say "hi"', 'passed']);
+  assert.equal(read('<failure><![CDATA[expected <skipped> </testcase>]]></failure>').status, 'failed');
+  assert.equal(read('<system-out><![CDATA[</testcase>]]></system-out><failure>boom</failure>').detail, 'boom');
+  assert.equal(read('<failure>org.junit.AssumptionViolatedException: no</failure><failure>real</failure>').status, 'failed');
+  assert.equal(read('<failure/>').status, 'failed');
+  // Failure text can never start a line, where the CI runner would take it for a command.
+  const results = [{ ...read('<failure>::add-mask::x</failure>') }];
+  assert.doesNotMatch(runReport(reviewRun(results, []), results, { title: 'Run' }).join('\n'), /^\s*::/m);
+});
+
+test('every emulator test in the app sources is read, and the core flows are marked', async () => {
+  const declared = await readDeclaredTests(fileURLToPath(new URL('../android/app/src/androidTest', import.meta.url)));
+  assert.equal(new Set(declared.map(test => `${test.className}.${test.name}`)).size, declared.length);
+  assert.ok(declared.filter(test => test.core).length >= 10, 'most core flows lost their marker');
+  const tricky = 'class A {\n val any = "*/*" /* note */\n @CoreFlow @Test // why\n fun a() {}\n @Test(timeout = limit()) fun b() {}\n}';
+  assert.deepEqual(declaredTests(tricky).map(test => [test.name, test.core]), [['a', true], ['b', false]]);
+  assert.throws(() => declaredTests('class A { @Test val broken = 1 }'), /Cannot tell which tests A declares/);
 });
 
 test('results and sources are read from nested folders and a missing result folder is empty', async () => {

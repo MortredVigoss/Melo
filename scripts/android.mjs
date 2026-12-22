@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { createAndroidTaskCollector } from './android-task-report.js';
 import { fixtureEmulator } from './android-target.js';
-import { crashLines, readDeclaredTests, readResults, reviewRun, runReport, runSummary } from '../android/scripts/test-results.mjs';
+import { crashLines, readDeclaredTests, readResults, reviewRun, runReport, runSummary, unfinishedTests } from '../android/scripts/test-results.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tasks = {
@@ -38,12 +38,36 @@ let reportReversePort;
 let reportCollector;
 let mediaFixtureInstalled = false;
 let deviceLog;
+let launched = false;
 const deviceLogPath = resolve(root, '.tmp/android-fixture-logcat.log');
 const resultsPath = resolve(root, 'android/app/build/outputs/androidTest-results/connected');
 const sdk = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
 const adb = sdk ? resolve(sdk, 'platform-tools', windows ? 'adb.exe' : 'adb') : 'adb';
 let status = 1;
+let fault = '';
 const evaluationId = randomUUID();
+// A test that hangs is stopped here and named, before CI ends the whole job without a word.
+const runLimitMinutes = process.argv[2] === 'core' ? 12 : 30;
+async function stopDeviceLog() {
+  if (!deviceLog) return;
+  const recorder = deviceLog; deviceLog = undefined;
+  if (recorder.exitCode === null && recorder.signalCode === null) { recorder.kill(); return; }
+  // The recorder lost the device part way: add what the device still holds.
+  const rest = spawnSync(adb, ['logcat', '-d', '-v', 'threadtime'], { env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 30_000 });
+  await appendFile(deviceLogPath, rest.stdout || '');
+}
+async function publishRun() {
+  const core = process.argv[2] === 'core', title = core ? 'Android core flows' : 'All Android emulator tests';
+  const results = launched ? await readResults(resultsPath) : [];
+  // A failed test explains Gradle's exit code. Without one, the run needs its own reason.
+  if (status !== 0 && !results.some(test => test.status === 'failed')) fault ||= `Gradle ended with exit code ${status}; its own output is above.`;
+  const review = reviewRun(results, await readDeclaredTests(resolve(root, 'android/app/src/androidTest')), { core, fault });
+  const log = launched && !review.complete ? await readFile(deviceLogPath, 'utf8') : '';
+  const unfinished = review.missing.length ? unfinishedTests(log) : [];
+  console.log(runReport(review, results, { title, crash: crashLines(log), unfinished, github: env.GITHUB_ACTIONS === 'true' }).join('\n'));
+  if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, runSummary(review, title, { unfinished }));
+  return review.complete;
+}
 try {
   if (onEmulator) {
     const devices = spawnSync(adb, ['devices'], {env, encoding: 'utf8'});
@@ -86,6 +110,7 @@ try {
     deviceLog = spawn(adb, ['logcat', '-v', 'threadtime'], { env, stdio: ['ignore', logFile, 'ignore'] });
     deviceLog.once('error', () => {});
     closeSync(logFile);
+    launched = true;
   }
   // Lint and R8 can otherwise compete for several GiB while an Emulator is running.
   const batches = process.argv[2] === 'check'
@@ -99,19 +124,10 @@ try {
       const child = spawn(windows ? 'gradlew.bat' : './gradlew', invocation, {
         cwd: resolve(root, 'android'), env, stdio: 'inherit', shell: windows,
       });
-      child.once('error', reject); child.once('exit', code => accept(code ?? 1));
+      const limit = onEmulator && setTimeout(() => { fault = `Stopped after ${runLimitMinutes} minutes without finishing.`; child.kill(); }, runLimitMinutes * 60_000);
+      child.once('error', reject); child.once('exit', code => { clearTimeout(limit); accept(code ?? 1); });
     });
     if (status !== 0) break;
-  }
-  if (deviceLog) { deviceLog.kill(); deviceLog = undefined; }
-  if (onEmulator) {
-    const title = process.argv[2] === 'core' ? 'Android core flows' : 'All Android emulator tests';
-    const results = await readResults(resultsPath);
-    const review = reviewRun(results, await readDeclaredTests(resolve(root, 'android/app/src/androidTest')), { core: process.argv[2] === 'core' });
-    const crash = review.complete ? [] : crashLines(await readFile(deviceLogPath, 'utf8'));
-    console.log(runReport(review, results, { title, crash, github: env.GITHUB_ACTIONS === 'true' }).join('\n'));
-    if (env.GITHUB_STEP_SUMMARY) await appendFile(env.GITHUB_STEP_SUMMARY, runSummary(review, title));
-    if (!review.complete && status === 0) status = 1;
   }
   if (onEmulator && status === 0) {
     const report = reportCollector.read();
@@ -119,9 +135,13 @@ try {
   }
 } catch (error) {
   status = 1;
+  fault ||= error.message;
   console.error(error.message);
 } finally {
-  if (deviceLog) deviceLog.kill();
+  if (onEmulator) {
+    try { await stopDeviceLog(); if (!await publishRun()) status = 1; }
+    catch (error) { status = 1; console.error(error.message); }
+  }
   if (reportReversePort) spawnSync(adb, ['reverse', '--remove', reportReversePort], { env, stdio: 'inherit' });
   if (reportCollector) await reportCollector.close();
   if (mediaFixtureInstalled) spawnSync(adb, ['uninstall', 'tv.danmaku.bili'], { env, stdio: 'inherit' });

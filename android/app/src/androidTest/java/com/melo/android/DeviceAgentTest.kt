@@ -455,7 +455,7 @@ class DeviceAgentTest {
             assertEquals("cancelled", app.repository.data.value.deviceRuns.last().status)
         }
     }
-    @Test fun sensitiveCoordinatesAndNodesKeepApprovalAndDeclineOrCancelExecutesNothing() = runBlocking {
+    @CoreFlow @Test fun sensitiveCoordinatesAndNodesKeepApprovalAndDeclineOrCancelExecutesNothing() = runBlocking {
         for (decision in listOf("allow", "decline", "cancel", "changed", "node_commit")) ActivityScenario.launch<DeviceFixtureActivity>(Intent(app, DeviceFixtureActivity::class.java)).use { scenario ->
             scenario.onActivity { activity ->
                 val content = activity.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as android.view.ViewGroup
