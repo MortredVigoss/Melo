@@ -27,12 +27,14 @@ function parseEventStreamBlock(block) {
 
 /** A local transport for Melo's ordinary main-agent conversation; no model or prompt lives here. */
 class MeloClient {
-  constructor({ baseUrl = 'http://127.0.0.1:43127', readState = () => ({}), writeState = () => {}, emit = () => {}, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ baseUrl = 'http://127.0.0.1:43127', apiToken = '', readState = () => ({}), writeState = () => {}, emit = () => {}, fetchImpl = globalThis.fetch } = {}) {
     const url = new URL(baseUrl);
     if (url.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
       throw bridgeError('Melo 地址必须是本机 HTTP 服务地址。', 'INVALID_MELO_URL');
     }
     this.baseUrl = url.origin;
+    // Melo's local API token (src/web/localApiAuth.js); sent only to baseUrl.
+    this.apiToken = typeof apiToken === 'string' ? apiToken.trim() : '';
     this.readState = readState;
     this.writeState = writeState;
     this.emit = emit;
@@ -43,10 +45,14 @@ class MeloClient {
 
   get busy() { return this.controller !== null; }
 
+  headers(extra = {}) {
+    return this.apiToken ? { ...extra, 'x-melo-token': this.apiToken } : extra;
+  }
+
   async json(route, body, signal) {
     const timeout = AbortSignal.timeout(15000);
     const response = await this.fetch(this.baseUrl + route, {
-      ...(body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      ...(body === undefined ? { headers: this.headers() } : { method: 'POST', headers: this.headers({ 'content-type': 'application/json' }), body: JSON.stringify(body) }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const data = await response.json().catch(() => ({}));
@@ -94,7 +100,7 @@ class MeloClient {
       if (controller.signal.aborted) throw abortError();
       this.emit({ event: 'status', payload: { phase: 'sending', chatId, requestId } });
       const response = await this.fetch(this.baseUrl + '/api/chat/send/stream', {
-        method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        method: 'POST', headers: this.headers({ 'content-type': 'application/json', accept: 'text/event-stream' }),
         // Keep content byte-for-byte: no weather, location, persona or hidden instructions.
         body: JSON.stringify({ chatId, requestId, content, mode: 'chat', attachments: [] }),
         signal: controller.signal,

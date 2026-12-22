@@ -35,6 +35,7 @@ import { getMeloHome } from '../../config.js';
 import { getResolvedConfig } from '../../config.js';
 import { enrichMessageWithMediaContext } from '../../media/index.js';
 import {
+  isPrivateSenderAllowed,
   mergeChannelRuntimeFields,
   normalizeAgentChannels,
 } from '../../domain/agent/agentChannels.js';
@@ -161,7 +162,7 @@ async function shouldReplyToTelegramMessage(incoming, telegramChannel, profile, 
   }
 
   if (incoming.chatType === 'private') {
-    return true;
+    return isPrivateSenderAllowed(telegramChannel, incoming.senderId);
   }
 
   const { signals, totalScore } = buildTelegramReplyScore(
@@ -357,6 +358,15 @@ export async function processTelegramPollingCycle() {
         // error) so the poll always makes forward progress — a hard-failed
         // message is ack-and-logged, never retried forever (poison-safe).
         try {
+        // Private chats from senders outside the allowlist are dropped before
+        // anything is downloaded, stored, previewed or sent to a model.
+        const rawMessage = update?.message || update?.edited_message;
+        if (rawMessage?.chat?.type === 'private' && !isPrivateSenderAllowed(telegramChannel, rawMessage?.from?.id)) {
+          writeTelegramDebugLine(
+            `[tg-cycle] private-skip cycle=${cycleId} agent=${agentId} update_id=${update?.update_id} reason=sender-not-allowed`,
+          );
+          continue;
+        }
         const incoming = await latestProcessableTelegramText(update, telegramChannel);
         if (
           !incoming?.chatId ||

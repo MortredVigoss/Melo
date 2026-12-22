@@ -180,6 +180,7 @@ function channelHasUserConfig(channel) {
     Boolean(channel.channelId) ||
     Boolean(channel.chatId) ||
     Boolean(channel.nicknames) ||
+    Boolean(channel.allowedSenderIds) ||
     Boolean(channel.voiceReply)
   );
 }
@@ -209,6 +210,11 @@ export function mergeChannelsWithStaleDraftGuard(incomingChannelsRaw, persistedC
       merged[channelId] = p;
     } else {
       merged[channelId] = i;
+      // A draft from a form without the allowlist field keeps the saved list.
+      const raw = incomingChannelsRaw?.[channelId];
+      if (raw && typeof raw === 'object' && !Object.hasOwn(raw, 'allowedSenderIds')) {
+        merged[channelId] = { ...i, allowedSenderIds: p.allowedSenderIds };
+      }
     }
   }
   return merged;

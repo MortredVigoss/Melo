@@ -99,12 +99,15 @@ export function buildAgentProfilePatch(form, formData) {
     hasFormField('telegramEnabled') ||
     hasFormField('telegramBotToken') ||
     hasFormField('telegramChatId') ||
+    hasFormField('telegramAllowedSenderIds') ||
     hasFormField('telegramVoiceReply')
   ) {
     channels.telegram = {
       enabled: formData.get('telegramEnabled') === 'on',
       botToken: String(formData.get('telegramBotToken') || '').trim(),
       chatId: String(formData.get('telegramChatId') || '').trim(),
+      // Omitted when the form has no such field, so the saved list is kept.
+      ...(hasFormField('telegramAllowedSenderIds') ? { allowedSenderIds: String(formData.get('telegramAllowedSenderIds') || '').trim() } : {}),
       voiceReply: formData.get('telegramVoiceReply') === 'on',
     };
   }
@@ -113,6 +116,7 @@ export function buildAgentProfilePatch(form, formData) {
     hasFormField('discordBotToken') ||
     hasFormField('discordGuildId') ||
     hasFormField('discordChannelId') ||
+    hasFormField('discordAllowedSenderIds') ||
     hasFormField('discordVoiceReply')
   ) {
     channels.discord = {
@@ -120,6 +124,7 @@ export function buildAgentProfilePatch(form, formData) {
       botToken: String(formData.get('discordBotToken') || '').trim(),
       guildId: String(formData.get('discordGuildId') || '').trim(),
       channelId: String(formData.get('discordChannelId') || '').trim(),
+      ...(hasFormField('discordAllowedSenderIds') ? { allowedSenderIds: String(formData.get('discordAllowedSenderIds') || '').trim() } : {}),
       voiceReply: formData.get('discordVoiceReply') === 'on',
     };
   }
