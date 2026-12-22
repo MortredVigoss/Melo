@@ -32,3 +32,9 @@
 - `src/services/remote/privateSenderAllowlist.source.test.js`：两个轮询器在解析、存储、预览、回复之前检查名单（轮询器没有注入点，沿用 `pollingOffset.source.test.js` 的结构检查方式）。
 - `src/services/agent/agentProfileService.test.js`：保存时保留名单。
 - 未验证：真实 Telegram 和 Discord 机器人（两个渠道已归档）；设置界面的浏览器测试（本环境无法启动 Chrome）。
+
+## 合并后补充：界面翻译
+
+- #23 在 Discord 卡片加的三句中文没有进 `desktop-ui/translations.js`，其他四种语言的界面会直接显示中文。#23 的选组没有包含 `desktop-ui/i18nCoverage.test.js`，合并后 master 跑全量才失败。
+- 补上三句的英、日、韩、西译文，并重新生成 `ios/Melo/Localizable.xcstrings` 和 `ios/Melo/Scene/`（`scene.js` 只多出这三行译文）。
+- 译文未经母语者校对。
