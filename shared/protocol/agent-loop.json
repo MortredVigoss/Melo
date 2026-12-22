@@ -468,6 +468,12 @@
       "operate_device": "operate an app or the screen of a device",
       "navigate": "start route guidance to a place"
     },
+    "mediums": {
+      "image": "a picture",
+      "audio": "speech, music or sound",
+      "video": "moving pictures",
+      "none": "the effect produces no media"
+    },
     "denials": {
       "noTools": [
         "write",
@@ -521,6 +527,8 @@
       "standing": "whether the user set the limit for later turns as well, and not only for the task it was given with",
       "requestedEffects": "effects the user asks to be carried out now; empty when the user only discusses, asks about, plans or quotes them",
       "target": "the complete words that ask for this effect, including what it applies to, copied exactly from `message` or `previous`",
+      "medium": "what kind of media file the effect produces",
+      "revises": "whether the effect changes the supplied or earlier item itself. False when it produces something new, also when supplied material is only used for it",
       "confidence": "how certain it is that the user asks for this effect now, from 0 to 1",
       "needsCurrentData": "whether a correct answer depends on public information that has to be looked up",
       "continuesPrevious": "whether the message only resumes, retries or confirms the task of the previous messages",

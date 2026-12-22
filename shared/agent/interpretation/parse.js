@@ -1,7 +1,7 @@
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 import { REPLY_LOCALES } from '../locale.js';
 import { interpretationInput } from './request.js';
-import { CAPABILITY_NAMES, EFFECT_KINDS, LIMIT_NAMES, RESTRICTION_FLAGS, RISKS, TASK_TYPES } from './schema.js';
+import { CAPABILITY_NAMES, EFFECT_KINDS, LIMIT_NAMES, MEDIUMS, RESTRICTION_FLAGS, RISKS, TASK_TYPES } from './schema.js';
 
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
 const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -82,7 +82,7 @@ function readEffects(value, input, resumes, denied) {
     // Only this message, or the message directly before one that resumes it,
     // can ask for an effect. Anything older may have been ended since.
     const verified = source === 'message' || (source === 1 && resumes === true);
-    rows.push({ kind: row.kind, target: verified ? row.target.trim() : '', confidence, verified, denied: denied.includes(row.kind) });
+    rows.push({ kind: row.kind, medium: oneOf(row.medium, MEDIUMS), revises: flag(row.revises), target: verified ? row.target.trim() : '', confidence, verified, current: source === 'message', denied: denied.includes(row.kind) });
   }
   return rows;
 }
@@ -115,9 +115,23 @@ export function parseInterpretation(reply, turn = {}) {
   } };
 }
 
-/** An effect counts as asked for only with its words found, enough confidence and no denial. */
+// The words were found and nothing forbids the effect. How sure the reading is comes on top.
+const possible = row => row.verified && !row.denied;
+export const possibleEffects = interpretation => (interpretation?.effects || []).filter(possible);
+
+/** The effects the user asks for: their words found, enough confidence and no denial. */
+export const requestedEffects = interpretation => possibleEffects(interpretation).filter(row => row.confidence >= POLICY.authorizeConfidence);
+
+/** A picture is the only medium the hosts can produce by themselves, and the only one a request can clear. */
+export const requestsPicture = interpretation => requestedEffects(interpretation).some(row => row.kind === 'generate_media' && row.medium === 'image');
+
 export function requestsEffect(interpretation, kinds) {
   const wanted = Array.isArray(kinds) ? kinds : [kinds];
-  return !!interpretation?.effects?.some(row => wanted.includes(row.kind) && row.verified && !row.denied &&
-    row.confidence >= POLICY.authorizeConfidence);
+  return requestedEffects(interpretation).some(row => wanted.includes(row.kind));
+}
+
+/** The user may have asked for this, but not clearly enough to go ahead without a question. */
+export function mayRequestEffect(interpretation, kinds) {
+  const wanted = Array.isArray(kinds) ? kinds : [kinds];
+  return !requestsEffect(interpretation, wanted) && possibleEffects(interpretation).some(row => wanted.includes(row.kind));
 }

@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 725,
-      "edges": 2472,
+      "edges": 2480,
       "roots": [
         "src",
         "desktop-ui",
@@ -838,6 +838,18 @@
           ]
         },
         {
+          "module": "shared/agent/interpretation/parse.js",
+          "importedBy": [
+            "media"
+          ]
+        },
+        {
+          "module": "shared/agent/interpretation/reading.js",
+          "importedBy": [
+            "media"
+          ]
+        },
+        {
           "module": "shared/agent/limitDelivery.js",
           "importedBy": [
             "agents",
@@ -1207,7 +1219,7 @@
         "projects": 10,
         "settings": 13,
         "sync": 2,
-        "tools": 49,
+        "tools": 50,
         "voice": 7
       },
       "usedBy": {
@@ -1217,7 +1229,7 @@
         "desktop-shell": 15,
         "development": 4,
         "knowledge": 1,
-        "media": 19,
+        "media": 21,
         "memory": 12,
         "platform": 39,
         "projects": 1,
@@ -1362,6 +1374,7 @@
           "shared/agent/goalEvidence.test.js",
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",
+          "shared/agent/interpretation/authorizationFamily.test.js",
           "shared/agent/interpretation/intentFamily.test.js",
           "shared/agent/interpretation/interpretation.test.js",
           "shared/agent/interpretation/restrictionsFamily.test.js",
@@ -1427,6 +1440,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/interpretation/pictureTask.test.js",
           "src/services/chat/interpretation/turnInterpretation.test.js",
           "src/services/chat/interpretation/turnReading.test.js",
           "src/services/chat/liveVoiceExchange.test.js",
@@ -2799,7 +2813,7 @@
       "usedBy": {
         "agents": 21,
         "approvals": 2,
-        "chat": 49,
+        "chat": 50,
         "desktop-shell": 13,
         "media": 4,
         "memory": 1,
@@ -2980,6 +2994,7 @@
           "src/tools/permissionPersistence.test.js",
           "src/tools/permissions.chatScope.test.js",
           "src/tools/permissions.closed.test.js",
+          "src/tools/permissions.confirmTurn.test.js",
           "src/tools/permissions.context.test.js",
           "src/tools/permissions.persist.test.js",
           "src/tools/permissions.taskScope.test.js",
@@ -3190,7 +3205,7 @@
       ],
       "dependsOn": {
         "approvals": 1,
-        "chat": 19,
+        "chat": 21,
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,

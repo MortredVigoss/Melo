@@ -24,10 +24,11 @@ import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
 // the closure it replaces.
 import { scopeAllowsTool, nativeFeaturesForScope } from '../../../domain/agent/capabilityScope.js';
 import { recordMemoryFeedback } from '../../../memory/store.js';
-import { confirmTurnNetwork } from '../../../tools/permissions.js';
+import { confirmTurn } from '../../../tools/permissions.js';
 import { runAgentTeam } from '../../../agents/team.js';
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
+import { readingDecides } from '../../../../shared/agent/interpretation/reading.js';
 import { takeSupplements, supplementMessage, supplementPolicy } from '../supplements.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
 import { nowIso } from '../../../shared/helpers.js';
@@ -108,14 +109,14 @@ export function createInvokeModelNode(turn) {
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
     const imageAllowed = (remote = false) => requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
-    let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask) : null;
+    let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask, context.interpretation) : null;
     // The words forbid producing media; looking at the picture is still allowed.
     if (task && ['generateMedia', 'generate_media'].some(name => currentPolicy()[denialKey(name)])) task = validateImageTask({ action: 'analyze' });
     // Nobody knows whether these words forbid going online: ask before a picture is sent to a service.
     // Choosing the picture action itself on screen already answers that.
     const confirmImage = async () => {
       if (!currentPolicy().networkUnconfirmed || imageSettings(config).engine === 'sdcpp' || (imageTask && imageTask.action !== 'auto')) return true;
-      try { await confirmTurnNetwork({ toolId: 'image', sseEmitter, signal, chatId: chat.id, context }); return true; }
+      try { await confirmTurn({ topics: ['network'], toolId: 'image', sseEmitter, signal, chatId: chat.id, context }); return true; }
       catch { signal?.throwIfAborted(); return false; }
     };
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
@@ -152,7 +153,8 @@ export function createInvokeModelNode(turn) {
     const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
     const editedImages = [];
-    const fastPathReply = !imageAllowed() || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
+    // This shortcut matches words. With an interpretation the task above is the only one that runs by itself.
+    const fastPathReply = !imageAllowed() || readingDecides(context.interpretation, 'authorization') || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
       imageAllowed,
       confirm: confirmImage,
       onArtifact: id => editedImages.push(id),

@@ -223,14 +223,14 @@ test('a message that could not be read asks before a picture is sent to a servic
   const cards = [];
   const run = (id, answer, options = {}) => f.send(id, { imageTask: { action: 'auto' }, ...options, sseEmitter: (type, event) => {
     if (type !== 'tool_permission') return;
-    cards.push([id, event.kind, event.network]);
+    cards.push([id, event.confirm]);
     runWithRequestContext(f.context('answer'), () => resolvePermission(event.requestId, answer, 'task'));
   } });
   const refused = await run('refused', false);
   assert.equal(f.requests.length, 0); assert.equal(refused.assistantMessage.content, runtimeMessage('networkUnconfirmed', 'zh-CN'));
   await run('agreed', true); assert.equal(f.requests.length, 1);
   await run('chosen', false, { imageTask: { action: 'generate' } }); assert.equal(f.requests.length, 2, 'the picture action was chosen on screen');
-  assert.deepEqual(cards, [['refused', 'task_scope', true], ['agreed', 'task_scope', true]]);
+  assert.deepEqual(cards, [['refused', ['network']], ['agreed', ['network']]]);
 });
 
 test('a limit on producing pictures turns the image task into looking at the picture', async t => {
@@ -240,4 +240,21 @@ test('a limit on producing pictures turns the image task into looking at the pic
   assert.equal(f.requests.length, 0);
   const saved = (await f.state()).chats[0].messages.find(row => row.role === 'user');
   assert.equal(saved.metadata.imageTask.action, 'analyze', JSON.stringify(userMessage?.metadata));
+});
+
+test('only a proven request for a picture runs the picture service without asking the model', async t => {
+  const text = 'bitte so ein Plakat malen', other = 'erzähl mir etwas darüber', full = { taskType: 'creative', risk: 'normal', restrictions: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'de', refersToPreviousAttachment: false, linksToRead: [] };
+  const effect = (confidence, medium = 'image') => [{ kind: 'generate_media', medium, revises: false, target: text, confidence }];
+  const { clearInterpretationCache } = await import('./interpretation/turnInterpretation.js');
+  const run = async (content, requestedEffects) => {
+    clearInterpretationCache();
+    const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'authorization=model', MELO_MOCK_RESPONSE: JSON.stringify({ ...full, requestedEffects }) });
+    await f.send('turn', { content, imageTask: undefined });
+    return f.requests.length;
+  };
+  assert.equal(await run(text, effect(0.95)), 1, 'words no rule knows');
+  assert.equal(await run(text, effect(0.4)), 0, 'an unsure reading pays for nothing');
+  assert.equal(await run(text, effect(0.95, 'video')), 0);
+  assert.equal(await run('生成一张海报', []), 0, 'the rules alone no longer pay');
+  assert.equal(await run(other, effect(0.95)), 0, 'the words were not said');
 });

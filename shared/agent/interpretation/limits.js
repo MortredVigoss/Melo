@@ -1,6 +1,7 @@
 import { denialKey } from '../retrieval/toolNeeds.js';
 import { CAPABILITY_NAMES, EFFECT_KINDS } from './schema.js';
-import { familyReading, readingMissing } from './reading.js';
+import { requestsPicture } from './parse.js';
+import { familyReading, readingDecides, readingMissing } from './reading.js';
 
 // The limits of an interpretation in the vocabulary of the turn policy. Only
 // limits that hold are listed, so spreading the result can add one and can
@@ -21,5 +22,7 @@ export function interpretedLimits(interpretation) {
   // Nobody knows whether this message forbids going online. The user is asked
   // before a tool does, instead of taking the silence for a yes.
   if (readingMissing(interpretation, 'restrictions')) limits.networkUnconfirmed = true;
+  // Producing media costs the user something. Unless they asked for it in words that were found, they are asked.
+  if (readingDecides(interpretation, 'authorization') && !requestsPicture(familyReading(interpretation, 'authorization'))) limits.mediaUnconfirmed = true;
   return limits;
 }

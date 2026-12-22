@@ -175,6 +175,7 @@ export function createPrepareNode(turn) {
       activeAgentProfile,
       agentConnectors,
       requestToolPolicy,
+      interpretation: context.interpretation,
       chat,
     });
 

@@ -6,6 +6,7 @@ export const CAPABILITY_NAMES = AGENT_LOOP_CONTRACT.capabilityElevation.booleanC
 export const EFFECT_KINDS = Object.freeze(Object.keys(POLICY.effectKinds));
 export const RESTRICTION_FLAGS = Object.freeze(Object.keys(POLICY.restrictionFlags));
 export const LIMIT_NAMES = Object.freeze([...RESTRICTION_FLAGS, ...CAPABILITY_NAMES, ...EFFECT_KINDS]);
+export const MEDIUMS = Object.freeze(Object.keys(POLICY.mediums));
 export const TASK_TYPES = Object.freeze(Object.keys(POLICY.taskTypes));
 export const RISKS = Object.freeze(Object.keys(POLICY.risks));
 
@@ -26,6 +27,8 @@ export function interpretationSchema() {
     requestedEffects: list(object({
       kind: { enum: EFFECT_KINDS },
       target: { type: 'string', description: describe('target') },
+      medium: { enum: MEDIUMS, description: describe('medium', POLICY.mediums) },
+      revises: { type: 'boolean', description: describe('revises') },
       confidence: { type: 'number', minimum: 0, maximum: 1, description: describe('confidence') },
     }), describe('requestedEffects', POLICY.effectKinds)),
     needsCurrentData: { type: 'boolean', description: describe('needsCurrentData') },
