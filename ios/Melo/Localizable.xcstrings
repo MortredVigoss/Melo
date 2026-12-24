@@ -22751,6 +22751,181 @@
         }
       }
     },
+    "允许命令读取的环境变量": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许命令读取的环境变量"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Environment variables commands may read"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コマンドが読み取れる環境変数"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "명령이 읽을 수 있는 환경 변수"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variables de entorno que pueden leer los comandos"
+          }
+        }
+      }
+    },
+    "变量名，用逗号分隔": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "变量名，用逗号分隔"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variable names, separated by commas"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "変数名（カンマ区切り）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "변수 이름(쉼표로 구분)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nombres de variables, separados por comas"
+          }
+        }
+      }
+    },
+    "名字像密钥的环境变量默认不会传给命令。这里只填需要放行的名字，不要填值。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名字像密钥的环境变量默认不会传给命令。这里只填需要放行的名字，不要填值。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Environment variables whose names look like secrets are not passed to commands. Enter only the names to allow, never their values."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前が秘密情報に見える環境変数は、既定ではコマンドに渡されません。許可する名前だけを入力し、値は入力しないでください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이름이 비밀 정보로 보이는 환경 변수는 기본적으로 명령에 전달되지 않습니다. 허용할 이름만 입력하고 값은 입력하지 마세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las variables de entorno cuyo nombre parece un secreto no se pasan a los comandos. Escribe solo los nombres que quieras permitir, nunca sus valores."
+          }
+        }
+      }
+    },
+    "没有传给它的环境变量：": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有传给它的环境变量："
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Environment variables it did not get:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渡されなかった環境変数："
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "전달되지 않은 환경 변수:"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Variables de entorno que no recibió:"
+          }
+        }
+      }
+    },
+    "需要的话，在 config.json 中这个服务的 inheritEnv 里加上名字。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要的话，在 config.json 中这个服务的 inheritEnv 里加上名字。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If it needs them, add the names to this server's inheritEnv in config.json."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必要な場合は、config.json のこのサーバーの inheritEnv に名前を追加してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "필요하면 config.json에서 이 서버의 inheritEnv에 이름을 추가하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si los necesita, añade los nombres a inheritEnv de este servidor en config.json."
+          }
+        }
+      }
+    },
     "记忆离线只限制记忆提取、压缩和向量服务；对话模型仍按所选连接运行。": {
       "extractionState": "manual",
       "localizations": {

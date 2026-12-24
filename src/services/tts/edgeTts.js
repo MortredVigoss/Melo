@@ -7,7 +7,7 @@
 // to one side. Centralising lets future tweaks (new conda paths, new
 // neural voices, etc.) land once.
 
-import { execFile } from 'node:child_process';
+import { execFile } from '../../runtime/childProcess.js';
 import { promisify } from 'node:util';
 import { homedir, tmpdir } from 'node:os';
 import { join as joinPath } from 'node:path';

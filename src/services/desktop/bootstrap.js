@@ -314,6 +314,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
         proxyAddressRanges: config.proxyAddressRanges,
         behavior: config.behavior,
         behaviorStatus: behaviorStatus(config, ctx.env),
+        childEnvironmentAllow: config.childEnvironmentAllow,
         toolCallingOverride: toolCallingOverride(ctx.env),
         toolCalling: config.toolCalling || 'auto',
         apiProtocol: config.apiProtocol || 'chat-completions',

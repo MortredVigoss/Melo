@@ -1,5 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
-import { spawn } from 'node:child_process';
+import { spawn } from '../runtime/childProcess.js';
 
 export function command(file, args, { cwd, env, signal, timeoutMs = 30000, maxBytes = 8 * 1024 * 1024, onData, input } = {}) {
   return new Promise((resolve, reject) => {

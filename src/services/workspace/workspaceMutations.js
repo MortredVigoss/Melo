@@ -14,7 +14,7 @@ import { currentRequestContext, runWithRequestContext } from '../../runtime/requ
 //
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
-import { execFile as execFileCallback } from 'node:child_process';
+import { execFile as execFileCallback } from '../../runtime/childProcess.js';
 import { nowIso } from '../../shared/helpers.js';
 import { loadState, updateStateAtomically } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';

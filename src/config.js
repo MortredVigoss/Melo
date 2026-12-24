@@ -8,6 +8,7 @@ import { getCodexAuthState } from './codexAuth.js';
 import { atomicWriteJson } from './storage.js';
 import { registerSearchTriggers as registerWebSearchTriggers } from './retrieval/searchRouter.js';
 import { resolveRuntimePaths } from './runtime/paths.js';
+import { parseVariableNames } from './runtime/childEnvironment.js';
 import { DEFAULT_MODEL_CATALOGS, DEFAULT_MODELS_BY_AUTH_MODE, PROVIDER_DEFAULTS } from './shared/modelCatalog.js';
 import { normalizeRuntimeConfig } from '../shared/agent/tools.js';
 import { normalizeInterpretation } from '../shared/agent/interpretation/modes.js';
@@ -103,6 +104,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   // (rules decide, the interpretation is only compared and logged) or `model`.
   // Families are listed in shared/protocol/agent-loop.json → interpretation.
   interpretation: {},
+  // Names of environment variables that commands may read although they look like
+  // secrets (src/runtime/childEnvironment.js). Values are never stored here.
+  childEnvironmentAllow: [],
 });
 
 function normalizeCatalogEntry(values = []) {
@@ -295,6 +299,7 @@ function normalizeConfigShape(config = {}, { skipModelNormalize = false } = {}) 
     modelCatalogs,
     webSearchTriggers: normalizeWebSearchTriggers(config.webSearchTriggers),
     interpretation: normalizeInterpretation(config.interpretation),
+    childEnvironmentAllow: parseVariableNames(config.childEnvironmentAllow || []).names,
     proxyAddressRanges: normalizeAddressRanges(config.proxyAddressRanges),
   };
 }

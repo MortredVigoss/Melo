@@ -15,7 +15,8 @@
  * Falls back gracefully with a helpful error message if not found.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn } from '../../runtime/childProcess.js';
+import { childEnvironment } from '../../runtime/childEnvironment.js';
 
 const YTDLP_TIMEOUT_MS = 45_000;
 const MAX_OUTPUT_BYTES  = 512 * 1024; // 512 KB
@@ -30,7 +31,7 @@ function runYtdlp(args, signal) {
 
     const proc = spawn('yt-dlp', args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PYTHONUNBUFFERED: '1' },
+      env: childEnvironment({ PYTHONUNBUFFERED: '1' }),
     });
 
     const timer = setTimeout(() => {

@@ -24,3 +24,18 @@ test('runtime settings preserve failed drafts, honor locks and cancel without sa
  assert.equal(root.querySelector('[name=browserControl]').checked,true);assert.equal(calls.length,2);
  dom.window.close();
 });
+test('the names of variables commands may read are edited as text and sent on save',async()=>{
+ const dom=new JSDOM('<main></main>'),root=dom.window.document.querySelector('main');
+ const config={behavior:{},childEnvironmentAllow:['FIRST_NAME','SECOND_NAME']};
+ const render=()=>{updateNeuralWorkspace(root,renderBehaviorSettings(config));};render();
+ const calls=[],deps={api:async(path,request)=>{calls.push(request.body);},render,refresh:async()=>{config.childEnvironmentAllow=['THIRD_NAME'];}};
+ const field=()=>root.querySelector('[name=childEnvironmentAllow]');
+ assert.equal(field().value,'FIRST_NAME, SECOND_NAME');
+ await handleBehaviorSettings('behavior-settings-edit',deps);
+ field().value='THIRD_NAME';editBehaviorSettings(field());
+ await handleBehaviorSettings('behavior-settings-save',deps);
+ assert.equal(calls[0].childEnvironmentAllow,'THIRD_NAME');
+ assert.equal('childEnvironmentAllow' in calls[0].behavior,false);
+ assert.equal(field().value,'THIRD_NAME');
+ dom.window.close();
+});

@@ -25,7 +25,8 @@
  * don't fight for the same browser window.
  */
 
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from '../runtime/childProcess.js';
+import { childEnvironment } from '../runtime/childEnvironment.js';
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -254,7 +255,7 @@ export function createPlaywrightSession({
       const child = execFile(
         'npx',
         [...packageOptions, '-y', PLAYWRIGHT_CLI_PACKAGE, `-s=${ownedSessionName}`, '--raw', ...args],
-        { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, NODE_NO_WARNINGS: '1', ...playwrightSocketsEnv(ownedSessionName), ...(_proxy ? { PLAYWRIGHT_MCP_PROXY_SERVER: _proxy.url, PLAYWRIGHT_MCP_PROXY_BYPASS: '' } : {}) } },
+        { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: childEnvironment({ NODE_NO_WARNINGS: '1', ...playwrightSocketsEnv(ownedSessionName), ...(_proxy ? { PLAYWRIGHT_MCP_PROXY_SERVER: _proxy.url, PLAYWRIGHT_MCP_PROXY_BYPASS: '' } : {}) }) },
         (err, stdout) => {
           runningCliChildren.delete(child);
           if (command !== 'close' && _browserOpen) closeSoon();

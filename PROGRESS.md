@@ -7,6 +7,24 @@
 已测：地址判断、逐跳跳转、授权与拒绝、设置保存。快速档选中 1,709 条，失败的 41 条里 38 条因云端没有 Chrome 或缺冬季皮肤素材。连同 CI 发现的一条，共 4 条旧用例依赖读取本机网页，已按新规则改写并通过。真实 Chrome 和端到端流程由 PR 的 CI 执行。
 未覆盖：MCP 与命令行的请求、媒体附件下载、Melo Chrome 的 WebSocket 与弹窗、SOCKS 系统代理、真实 Mac 与外部读取器。[规则与边界](docs/network-address-guard-20261224.md)。
 
+## 2026-12-24 — 子进程不再拿到 Melo 的密钥 · fix/child-process-env
+
+三点修改方案的 A1。此前 `bashTool.js` 把全部环境变量交给每条命令，`mcp/client.js` 原样交给每个外部工具服务，另有约 20 处辅助程序默认继承。
+链路：`src/runtime/childProcess.js` 是 `src/` 里唯一直接用 `node:child_process` 的地方，没有写明 `env` 时用 `childEnvironment.js:childEnvironment`，去掉名字像密钥、或地址里带密码的变量。代理变量保留，否则子进程没有网络。
+外部工具服务由 `toolServerEnvironment` 只给基本变量、配置里 `env` 的值和 `inheritEnv` 点名的变量。连不上或调用失败时，报错和「高级」页写出它提到而没拿到的变量名，不写值。
+命令需要的变量在「高级 → 运行行为」按名字放行，存为 `config.childEnvironmentAllow`，下一条命令生效。命令提到被拦的变量时，结果里会说明原因。
+`src/runtime/childSecrets.http.test.js` 启动真实服务，放入假密钥，让命令打印环境，并连接一个缺变量的工具服务。改回旧写法两条都变红。
+边界：命令仍以用户身份运行，能读到的文件不变，包括 `config.json` 里的密钥，由后续系统沙箱处理。内置的 npx 工具服务没有实际下载启动，macOS 未实测，本机没有 Chrome，浏览器测试由 CI 跑。[变量规则](docs/runtime-configuration.md)。
+
+## 2026-12-24 — 漏洞上报说明与依赖扫描 · feat/dependency-scan
+
+三点修改方案的 A4。之前没有 `SECURITY.md`，也没有任何一处检查依赖漏洞。
+链路：`.github/workflows/dependency-scan.yml` → `scripts/dependency-scan.js:scan` 列出已提交的 `package-lock.json`，把清单和锁文件复制到临时目录，由 `npm audit` 查询 npm 官方漏洞库，不安装、不运行包脚本。PR 和推送只对这次新带进来的漏洞变红，任何级别都算。每周一和手动运行查全部，high 及以上变红。查询失败重试一次，再失败也变红，不当作没有漏洞。
+没有用 GitHub 自带的依赖审查，因为它要先打开仓库的依赖图。`.github/dependabot.yml` 只开安全更新，npm 与 Actions 各合并成一个 PR，不碰桌宠的上游源码。它和私密漏洞报告都要仓库所有者在设置里打开才生效。
+2026-12-24 全量扫描：主锁文件 25 个包、桌宠 3 个包有已知漏洞，本批只记录不修，所以修好之前每周的扫描会是红的。
+验证：`scripts/dependency-scan.test.js` 4 条，连同选测与范围脚本共 27 条本地通过。全量由 PR 的 CI 执行，引入漏洞版本的试验见 PR。
+未覆盖：Android 的 Gradle 依赖（没有锁文件，Dependabot 也不支持它的安全更新）、iOS（没有第三方包）、随仓库附带的桌宠上游源码。
+
 ## 2026-12-24 — 后台任务的存储与运行入口 · feat/unattended-task-groundwork
 
 用户同意按方案开始第一批，本批只做底座：提醒文件能保存任务，服务里有没人在场时的运行入口。没有界面、定时或接口触发它。

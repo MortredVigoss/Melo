@@ -8,7 +8,7 @@ import { impactedPlan, ANDROID_PATH } from './test-impact.js';
 // code or tests read (skills, personas, fixtures, anything bundled into an
 // app) must never be added here; it stays a code change.
 // codex.md is the untracked snapshot `npm run progress:codex` writes from PROGRESS.md.
-export const DOC_ONLY_FILES = Object.freeze(['README.md','PROGRESS.md','CLAUDE.md','EVALUATION.md','MELO_OVERVIEW.md','AGENTS.md','CHANGELOG.md','codex.md','MELO_DEVELOPMENT_STANDARD.md','ios/README.md','ios/VERIFICATION.md','desktop-ui/features/README.md','desktop-pet/README.md']);
+export const DOC_ONLY_FILES = Object.freeze(['README.md','PROGRESS.md','CLAUDE.md','EVALUATION.md','MELO_OVERVIEW.md','AGENTS.md','CHANGELOG.md','SECURITY.md','codex.md','MELO_DEVELOPMENT_STANDARD.md','ios/README.md','ios/VERIFICATION.md','desktop-ui/features/README.md','desktop-pet/README.md']);
 // docs/evidence/ holds receipts and probe output that documents cite; no code or test reads it
 // (2026-11-14: `git grep docs/evidence` over JS, Python, Swift, Kotlin, shell and JSON outside docs/ finds nothing).
 export const isDocOnly = path => /^docs\/.*\.md$/.test(path) || /^docs\/(?:handoffs|evidence)\//.test(path) || DOC_ONLY_FILES.includes(path);

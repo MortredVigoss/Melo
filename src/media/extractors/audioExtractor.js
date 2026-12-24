@@ -2,7 +2,7 @@ import { beginUsage } from '../../runtime/usageLedger.js';
 import { DESKTOP_SERVICE_DEFAULTS } from '../../shared/localServices.js';
 import { PROVIDER_DEFAULTS } from '../../shared/modelCatalog.js';
 import { LOCAL_SERVICE_DEFAULTS } from '../../shared/localServices.js';
-import { execFile } from 'node:child_process';
+import { execFile } from '../../runtime/childProcess.js';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

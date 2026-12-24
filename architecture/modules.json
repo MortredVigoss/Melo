@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 747,
-      "edges": 2572,
+      "modules": 749,
+      "edges": 2605,
       "roots": [
         "src",
         "desktop-ui",
@@ -181,7 +181,7 @@
         "desktop-shell": 5,
         "knowledge": 1,
         "memory": 1,
-        "platform": 23,
+        "platform": 25,
         "settings": 1,
         "sync": 2,
         "tools": 3
@@ -2188,7 +2188,7 @@
         "chat": 14,
         "desktop-shell": 9,
         "media": 1,
-        "platform": 26,
+        "platform": 29,
         "sync": 3,
         "tools": 2
       },
@@ -2871,7 +2871,7 @@
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 63,
+        "platform": 79,
         "projects": 5,
         "settings": 11
       },
@@ -3283,7 +3283,7 @@
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
-        "platform": 19,
+        "platform": 23,
         "settings": 8,
         "tools": 5,
         "voice": 1
@@ -3477,7 +3477,7 @@
         "chat": 3,
         "desktop-shell": 2,
         "media": 1,
-        "platform": 7,
+        "platform": 9,
         "projects": 1,
         "settings": 2
       },
@@ -4391,7 +4391,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 73
+        "src": 75
       },
       "entryModules": [
         {
@@ -4443,6 +4443,24 @@
           "importedBy": [
             "chat",
             "media"
+          ]
+        },
+        {
+          "module": "src/runtime/childEnvironment.js",
+          "importedBy": [
+            "settings",
+            "tools"
+          ]
+        },
+        {
+          "module": "src/runtime/childProcess.js",
+          "importedBy": [
+            "development",
+            "media",
+            "projects",
+            "settings",
+            "tools",
+            "voice"
           ]
         },
         {
@@ -4801,15 +4819,15 @@
         "channels": 22,
         "chat": 83,
         "desktop-shell": 21,
-        "development": 9,
+        "development": 11,
         "knowledge": 2,
-        "media": 19,
+        "media": 23,
         "memory": 28,
-        "projects": 23,
-        "settings": 26,
+        "projects": 25,
+        "settings": 29,
         "sync": 7,
-        "tools": 63,
-        "voice": 7
+        "tools": 79,
+        "voice": 9
       },
       "httpRoutes": [],
       "desktopUi": [],
@@ -4851,6 +4869,8 @@
           "src/runtime/boundedLog.test.js",
           "src/runtime/capabilities.test.js",
           "src/runtime/chatContract.http.test.js",
+          "src/runtime/childEnvironment.test.js",
+          "src/runtime/childSecrets.http.test.js",
           "src/runtime/codingChecks.test.js",
           "src/runtime/desktopOwner.test.js",
           "src/runtime/exitDuringEmbedding.http.test.js",
@@ -5083,6 +5103,7 @@
           "scripts/ci-audit-inventory.test.js",
           "scripts/ci-test-plan.test.js",
           "scripts/codex-review.test.js",
+          "scripts/dependency-scan.test.js",
           "scripts/desktop-install-paths.test.js",
           "scripts/desktop-server-lifecycle.test.js",
           "scripts/env-flags.test.js",
@@ -5195,7 +5216,7 @@
         "agents": 4,
         "chat": 4,
         "desktop-shell": 1,
-        "platform": 9,
+        "platform": 11,
         "settings": 1
       },
       "usedBy": {

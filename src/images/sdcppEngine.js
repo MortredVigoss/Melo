@@ -32,7 +32,7 @@
  * resolves workspace paths, mints signed URLs, and formats the reply text.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn } from '../runtime/childProcess.js';
 import { access, stat } from 'node:fs/promises';
 import { resolve, join, isAbsolute } from 'node:path';
 import { existsSync } from 'node:fs';

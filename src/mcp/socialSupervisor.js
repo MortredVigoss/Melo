@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from '../runtime/childProcess.js';
 // Internal entry point. MCP children do not themselves monitor stdin on HTTP.
 if(process.platform!=='win32') process.umask(0o077);
 const child = spawn(process.argv[2], process.argv.slice(3), {stdio:'ignore',env:process.env});

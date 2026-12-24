@@ -4,7 +4,7 @@
 // and each connection goes to an address the network guard has checked.
 import http from 'node:http';
 import net from 'node:net';
-import { execFile } from 'node:child_process';
+import { execFile } from '../runtime/childProcess.js';
 import { once } from 'node:events';
 import { checkedLookup, createNetworkGuard } from './networkGuard.js';
 

@@ -16,9 +16,13 @@ import {PUBLIC_MEDIA_SERVER} from '../../shared/agent/media/publicPlatforms.js';
  *     "command": "npx",
  *     "args": ["-y", "@some/mcp-server"],
  *     "env": { "API_KEY": "..." },
+ *     "inheritEnv": ["NAME"],
  *     "disabled": false
  *   }
  * }
+ *
+ * A server gets basic variables (src/runtime/childEnvironment.js), the values in
+ * `env`, and the variables of Melo's own environment that `inheritEnv` names.
  *
  * Tool IDs registered from MCP follow the format: `mcp:<serverName>:<toolName>`
  */
@@ -96,6 +100,9 @@ const _clients = new Map();
 // distinguishes reconnects from unrelated settings updates, even mid-handshake.
 const _pending = new Map();
 const _states = new Map();
+// serverName → names a failed server asked for and was not given.
+const _missing = new Map();
+const missingNote = names => names.length ? ` Not passed to this server: ${names.join(', ')}. Add the name to "inheritEnv" of this server in config.json, or set a value in its "env".` : '';
 export function platformLogin(id, action) {
   const client = socialSpec(id) && _clients.get(id);
   if(!client) throw new Error('This platform service is not connected.');
@@ -105,7 +112,7 @@ export function platformLogin(id, action) {
     catch {return false;}
   });
 }
-export function mcpConnectionStates() { return Object.fromEntries([..._states].map(([id,status])=>[id,{status,tools:getAllMcpTools().filter(t=>t.id.startsWith('mcp:'+id+':')).map(t=>t.functionName)}])); }
+export function mcpConnectionStates() { return Object.fromEntries([..._states].map(([id,status])=>[id,{status,missingVariables:_missing.get(id) || [],tools:getAllMcpTools().filter(t=>t.id.startsWith('mcp:'+id+':')).map(t=>t.functionName)}])); }
 
 
 // ─── Connect a single server ──────────────────────────────────────────────────
@@ -178,6 +185,7 @@ export async function connectMcpServer(serverName, serverConfig, {reuse=false} =
     return {connected:false,toolCount:0,error:'Reserved public media service ID.'};
   const entry = {controller:new AbortController(), config:structuredClone(serverConfig), cwd};
   _pending.set(serverName,entry);
+  _missing.delete(serverName);
   _states.set(serverName,'connecting');
   entry.ready = openMcpSession(serverName,entry,builtinMedia);
   return entry.ready;
@@ -231,9 +239,14 @@ async function openMcpSession(serverName,entry,builtinMedia) {
     _states.set(serverName,'connected');
     return {connected:true,toolCount:registered};
   } catch(error) {
+    // What the server printed before it stopped may still be on its way.
+    await new Promise(resolve=>setImmediate(resolve));
+    const missing=client?.missingVariables(error.message) || [];
     if(current()) { disconnectMcpServer(serverName); _states.set(serverName,'unavailable'); }
+    // A server that exits has already been disconnected by `lost`; a newer connection keeps its own record.
+    if(!_pending.has(serverName)) _missing.set(serverName,missing);
     host?.stop();
-    return {connected:false,toolCount:0,error:error.message};
+    return {connected:false,toolCount:0,error:error.message+missingNote(missing)};
   }
 }
 
@@ -444,6 +457,8 @@ export function buildMcpTool(serverName, mcpTool, client, managed = false, built
       const list=managed && socialSearch(mcpTool.name,raw);
       if(list) return {...list,evidenceTrail:[{tier:'platform-search',outcome:list.ok?'ok':'fail',method:serverName,reason:list.ok?'snippet':'no-verifiable-items',latencyMs:Date.now()-started}]};
       const result=mcpResultToToolResult(raw);
+      // A server may start without its key and only complain when it is used.
+      if(!result.ok) result.output+=missingNote(client.missingVariables?.(result.output) || []);
       const source=managed && socialSource(mcpTool.name,raw);
       if(source && result.ok) result.completionSources.push({...source,text:source.text.slice(0,16000),reading:source.text.length>16000?'partial':source.reading});
       if(managed) {

@@ -31,6 +31,7 @@ const BROWSER_MCP_PRESETS = {
   playwright: {
     command: 'npx',
     args: ['-y', '@playwright/mcp@latest'],
+    inheritEnv: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_DOWNLOAD_HOST'],
     description: 'Full Chromium browser — JS rendering, form fill, screenshot, PDF export.',
   },
 };
@@ -84,12 +85,14 @@ const BUILTIN_MCP_PRESETS = {
   'antv-chart': {
     command: 'npx',
     args: ['-y', '@antv/mcp-server-chart'],
+    inheritEnv: ['VIS_REQUEST_SERVER', 'SERVICE_ID', 'DISABLED_TOOLS'],
     description: 'AntV chart generator — 25+ chart types for data viz.',
     flag: 'enableAntvChartMcp',
   },
   'markdown2pdf': {
     command: process.execPath,
     args: [fileURLToPath(new URL('./markdownPdfHost.js', import.meta.url))],
+    inheritEnv: ['MELO_HOME', 'MELO_CHROME_BINARY', 'PUPPETEER_EXECUTABLE_PATH', 'PUPPETEER_CACHE_DIR', 'M2P_OUTPUT_DIR'],
     description: 'Markdown → PDF converter with syntax highlighting.',
     flag: 'enableMarkdown2PdfMcp',
   },
@@ -104,6 +107,7 @@ const BUILTIN_MCP_PRESETS = {
   'mermaid': {
     command: 'npx',
     args: ['-y', 'mcp-mermaid'],
+    inheritEnv: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_DOWNLOAD_HOST'],
     description: 'Mermaid diagram renderer (flowchart, sequence, ER, state, etc.) → PNG.',
     flag: 'enableMermaidMcp',
   },
