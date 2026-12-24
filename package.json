@@ -96,6 +96,7 @@
     "exceljs": "^4.4.0",
     "ffmpeg-static": "^5.2.0",
     "jsdom": "^25.0.1",
+    "lodash": "^4.17.20",
     "markdown2pdf-mcp": "2.3.0",
     "node-addon-api": "^8.3.0",
     "node-gyp": "^11.0.0",
