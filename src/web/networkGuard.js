@@ -11,7 +11,8 @@ import { BlockList, isIP } from 'node:net';
 import { loadConfig } from '../config.js';
 import { currentRequestContext } from '../runtime/requestScope.js';
 import { getServerOrigin, verifySignedFileUrl } from './urlSigning.js';
-import { classifyAddress, isLoopbackAddress, isMetadataHostname, isPrivateHostname, normalizeAddressRanges, parseAddressRange } from '../tools/urlSafety.js';
+import { classifyAddress, isLoopbackAddress, isMetadataHostname, isPrivateHostname } from '../tools/urlSafety.js';
+import { normalizeAddressRanges, parseAddressRange } from '../shared/addressRanges.js';
 
 // A page asks for the same hosts many times. Only the browser guard reuses an
 // answer; the browser resolves the name itself anyway.

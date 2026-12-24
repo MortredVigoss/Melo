@@ -11,7 +11,7 @@ import { resolveRuntimePaths } from './runtime/paths.js';
 import { DEFAULT_MODEL_CATALOGS, DEFAULT_MODELS_BY_AUTH_MODE, PROVIDER_DEFAULTS } from './shared/modelCatalog.js';
 import { normalizeRuntimeConfig } from '../shared/agent/tools.js';
 import { normalizeInterpretation } from '../shared/agent/interpretation/modes.js';
-import { DEFAULT_PROXY_ADDRESS_RANGES, normalizeAddressRanges } from './tools/urlSafety.js';
+import { DEFAULT_PROXY_ADDRESS_RANGES, normalizeAddressRanges } from './shared/addressRanges.js';
 
 export const OPENAI_API_BASE_URL = 'https://api.openai.com/v1';
 export const CODEX_OAUTH_BASE_URL = 'https://chatgpt.com/backend-api';

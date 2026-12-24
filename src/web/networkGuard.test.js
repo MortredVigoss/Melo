@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createNetworkGuard, _setLookupForTests } from './networkGuard.js';
-import { normalizeAddressRanges } from '../tools/urlSafety.js';
+import { normalizeAddressRanges } from '../shared/addressRanges.js';
 import { signWorkspaceFileUrl } from './urlSigning.js';
 
 let names = {};

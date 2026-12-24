@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 742,
-      "edges": 2554,
+      "modules": 743,
+      "edges": 2555,
       "roots": [
         "src",
         "desktop-ui",
@@ -2184,9 +2184,9 @@
         "chat": 14,
         "desktop-shell": 9,
         "media": 1,
-        "platform": 24,
+        "platform": 26,
         "sync": 3,
-        "tools": 4
+        "tools": 2
       },
       "usedBy": {
         "agents": 3,
@@ -2817,12 +2817,6 @@
           ]
         },
         {
-          "module": "src/tools/urlSafety.js",
-          "importedBy": [
-            "settings"
-          ]
-        },
-        {
           "module": "src/web/guardedFetch.js",
           "importedBy": [
             "media"
@@ -2872,7 +2866,7 @@
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 62,
+        "platform": 63,
         "projects": 5,
         "settings": 11
       },
@@ -2885,7 +2879,7 @@
         "memory": 1,
         "platform": 25,
         "projects": 3,
-        "settings": 4,
+        "settings": 2,
         "sync": 1
       },
       "httpRoutes": [
@@ -4377,7 +4371,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 72
+        "src": 73
       },
       "entryModules": [
         {
@@ -4593,6 +4587,13 @@
           ]
         },
         {
+          "module": "src/shared/addressRanges.js",
+          "importedBy": [
+            "settings",
+            "tools"
+          ]
+        },
+        {
           "module": "src/shared/helpers.js",
           "importedBy": [
             "agents",
@@ -4785,9 +4786,9 @@
         "media": 19,
         "memory": 28,
         "projects": 23,
-        "settings": 24,
+        "settings": 26,
         "sync": 7,
-        "tools": 62,
+        "tools": 63,
         "voice": 7
       },
       "httpRoutes": [],

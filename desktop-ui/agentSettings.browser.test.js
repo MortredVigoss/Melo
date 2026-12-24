@@ -51,7 +51,9 @@ test('Agent editor: visible creation, shared routes, saved capabilities/channels
   assert.equal((await boot()).customize.agents.find(a=>a.id==='research').capabilities.network,initial.capabilities.network,'the synced capability set is untouched');
   await location.click();
   await deviceSaved({});
-  assert.equal(await location.isChecked(),false);
+  // The server has saved before the page draws its answer, and the answer to the first click may be drawn
+  // after the second one; what counts is where the box settles.
+  await page.waitForFunction(()=>document.querySelector('[data-action=toggle-agent-device-permission][data-permission=location]')?.checked===false,null,{timeout:10000});
   // Rename with collapsed capability/channel sections: all saved configuration survives.
   await form.locator('[data-action=form-settings-edit]').click();
   await form.locator('[name=name]').fill('Research renamed');

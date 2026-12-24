@@ -9,7 +9,7 @@ import { DEFAULT_CONFIG, DEFAULT_MODEL_CATALOGS, loadConfig, normalizeModelCatal
 import { discoverAvailableModels } from '../../openai.js';
 import { normalizeRuntimeConfig } from '../../../shared/agent/tools.js';
 import { searchCredentialId } from '../search/sharedSearchAdapter.js';
-import { parseAddressRange } from '../../tools/urlSafety.js';
+import { parseAddressRange } from '../../shared/addressRanges.js';
 
 export async function updateModelConfig(patch = {}) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => updateModelConfig(...arguments));
