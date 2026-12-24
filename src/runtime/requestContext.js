@@ -29,6 +29,8 @@ export function createRequestContext(options = {}) {
     workspacePath: options.workspacePath || null,
     bootstrapBase: options.bootstrapBase || parent?.bootstrapBase || null,
     startedAt: new Date().toISOString(),
+    // A context made inside a run without the user stays bound to what that run may do.
+    ...(parent?.unattended ? { unattended: parent.unattended } : {}),
   });
 }
 

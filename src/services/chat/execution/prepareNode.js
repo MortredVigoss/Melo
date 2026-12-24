@@ -3,6 +3,7 @@ import { familyReading } from '../../../../shared/agent/interpretation/reading.j
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
 import { isStandaloneGreeting } from '../../../../shared/agent/retrieval/intentRouter.js';
+import { UNATTENDED_INSTRUCTION } from '../../../safety/unattended.js';
 import { voiceTurnInstruction } from '../../../../shared/agent/voiceTurn.js';
 import { buildSharedSearchPlan } from '../../../retrieval/sharedSearchPlan.js';
 import { resolveHostedSearchCapability } from '../../search/hostedSearchCapability.js';
@@ -504,7 +505,8 @@ export function createPrepareNode(turn) {
     })
       // Live voice call (2026-11-16): this turn only, beside the user's words, in the
       // Agent's speaking style when its card sets one (shared/agent/voiceTurn.js).
-      .concat(voiceTurn ? [{ id: 'voice-turn', text: voiceTurnInstruction(latestUserMessage, { style: activeAgentProfile.voicePersonality }), required: true, placement: 'turn' }] : []);
+      .concat(voiceTurn ? [{ id: 'voice-turn', text: voiceTurnInstruction(latestUserMessage, { style: activeAgentProfile.voicePersonality }), required: true, placement: 'turn' }] : [])
+      .concat(context.unattended ? [{ id: 'unattended', text: UNATTENDED_INSTRUCTION, required: true, placement: 'turn' }] : []);
     let promptSections = buildPromptSections();
     // Budget math (audit L4): measure what the request needs before any
     // history — required sections plus tool definitions — and shrink the

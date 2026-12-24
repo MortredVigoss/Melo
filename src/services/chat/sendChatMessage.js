@@ -658,14 +658,18 @@ async function executeChatTurn({
   // happen on this particular turn.
   schedulePostTurnTask(home, () => scheduleEmbeddingFillIn(config), { label: 'embedding-fill-in' });
 
+  // These requests come after the turn and outside its budget. A run without the
+  // user has a fixed allowance, so it makes none of them.
+  const spendAfterTurn = (work, options) => { if (!context.unattended) schedulePostTurnTask(home, work, options); };
+
   // Background pre-compaction (design audit L4): summarise the oldest chunk
   // once pending history passes 70% of the window, so the next turn does not
   // stall on a synchronous summarising request.
-  schedulePostTurnTask(home, () => precompactIfNeeded(latestChat, { config, home, historyWindowTokens: normalizedReply.promptDiagnostics?.historyWindowTokens || 0 }), { label: 'precompact' });
+  spendAfterTurn(() => precompactIfNeeded(latestChat, { config, home, historyWindowTokens: normalizedReply.promptDiagnostics?.historyWindowTokens || 0 }), { label: 'precompact' });
 
   // Compare the structured reading of this message with the rules that decided
   // it (config.interpretation). Does nothing while every family uses its rules.
-  schedulePostTurnTask(home, () => runShadowInterpretation({ chat: latestChat, message: userMessage, text: trimmed, config, env: context.env,
+  spendAfterTurn(() => runShadowInterpretation({ chat: latestChat, message: userMessage, text: trimmed, config, env: context.env,
     agentModel: activeAgentProfile.model, home, identity: requestIdentity(context), reading, otherConnection: visualConnection !== config && visualConnection.activeLlmProfileId !== config.activeLlmProfileId }), { label: 'interpretation-shadow' });
 
   // Session memory extraction (async, non-blocking — fire and forget).
@@ -674,7 +678,7 @@ async function executeChatTurn({
   // never built up a sessionMemory layer — long-running bots had to rely
   // purely on vector recall. Now runs for every channel; the extraction
   // itself is a best-effort LLM call that never throws to the caller.
-  schedulePostTurnTask(home, () => maybeExtractSessionMemory(latestChat, { config }).then(async extracted => {
+  spendAfterTurn(() => maybeExtractSessionMemory(latestChat, { config }).then(async extracted => {
     if (extracted) {
       // Persist the updated session memory through updateStateAtomically so
       // we don't race with concurrent writes from the chat flow (new
