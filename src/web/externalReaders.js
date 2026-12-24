@@ -1,5 +1,6 @@
 import { captureBehavior } from '../runtime/runtimeBehavior.js';
-import { execFile as execFileCallback } from 'node:child_process';
+import { execFile as execFileCallback } from '../runtime/childProcess.js';
+import { childEnvironment } from '../runtime/childEnvironment.js';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -129,7 +130,7 @@ async function runCommand(command, args, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   signal,
   maxBuffer = 4 * 1024 * 1024,
-  env = process.env,
+  env = childEnvironment(),
   _runCommand,
 } = {}) {
   if (typeof _runCommand === 'function') {

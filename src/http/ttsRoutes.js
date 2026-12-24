@@ -11,7 +11,7 @@ let _nativeSayQueue = null;
 async function _getNativeSayQueue() {
   if (_nativeSayQueue) return _nativeSayQueue;
   // spawnProcess: test seam, so the queue can be driven without starting `say`.
-  const spawn = spawnProcess || (await import('node:child_process')).spawn;
+  const spawn = spawnProcess || (await import('../runtime/childProcess.js')).spawn;
   _nativeSayQueue = createNativeSayQueue({
     spawn,
     stderr: line => process.stderr.write(`${line}\n`),
@@ -168,7 +168,7 @@ async function _playBufferWithAfplay(buffer, mimeType) {
   const { writeFile, unlink } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const { join: jp } = await import('node:path');
-  const { spawn } = await import('node:child_process');
+  const { spawn } = await import('../runtime/childProcess.js');
   const ext = mimeType === 'audio/mpeg' ? 'mp3' : 'wav';
   const tmpFile = jp(tmpdir(), `melo-tts-${Date.now()}.${ext}`);
   await writeFile(tmpFile, buffer);
@@ -568,7 +568,7 @@ const router = createRouteRegistry([
         sendJson(response, 400, { ok: false, error: 'text is required.' });
         return;
       }
-      const { spawn } = await import('node:child_process');
+      const { spawn } = await import('../runtime/childProcess.js');
       const explicitVoice = String(body?.voice || '').trim();
       const lang = String(body?.lang || '').toLowerCase();
       const args = [];
@@ -604,7 +604,7 @@ const router = createRouteRegistry([
     // ineffective). Returns an empty list on non-macOS hosts.
     { method: 'GET', paths: ["/api/tts/say-voices"], auth: 'local-read', handler: async ({ request, response, url, requireLocalOrigin }) => {
       try {
-        const { execFile } = await import('node:child_process');
+        const { execFile } = await import('../runtime/childProcess.js');
         const { promisify } = await import('node:util');
         const execFileAsync = promisify(execFile);
         const { parseSayVoiceList } = await import('../tts.js');

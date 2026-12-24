@@ -1,6 +1,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { delimiter, dirname } from 'node:path';
+import { toolServerEnvironment, withheldVariablesIn } from '../runtime/childEnvironment.js';
 export { mcpResultToToolResult } from './result.js';
 
 export function httpEndpoint(input) {
@@ -14,7 +15,7 @@ export function httpEndpoint(input) {
 
 // The official SDK owns framing, negotiation, cancellation, and cursor traversal.
 export class McpStdioClient {
-  constructor({ command, args = [], env = {}, cwd, name = 'mcp-server', url, headers, onClose, onToolsChanged, localTransport, managed = false }) {
+  constructor({ command, args = [], env = {}, inheritEnv = [], cwd, name = 'mcp-server', url, headers, onClose, onToolsChanged, localTransport, managed = false }) {
     this.transportKind = localTransport ? 'in-process' : url ? 'http' : 'stdio';
     // A cold npx server installs its pinned package before reading initialize.
     this.connectTimeout = this.transportKind === 'stdio' && ['npx', 'npx.cmd'].includes(command) ? 90000 : 15000;
@@ -30,12 +31,20 @@ export class McpStdioClient {
         requestInit: { headers, redirect: 'error' },
       });
     } else {
-      this.transport = new StdioClientTransport({ command, args, cwd: cwd || undefined,
-        env: { ...process.env, PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter), ...env },
-        stderr: 'pipe' });
-      this.transport.stderr?.on('data', chunk => process.stderr.write(`[mcp:${name}] ${chunk}`));
+      this.environment = toolServerEnvironment({ inherit: inheritEnv,
+        declared: { PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter), ...env } });
+      this.transport = new StdioClientTransport({ command, args, cwd: cwd || undefined, env: this.environment, stderr: 'pipe' });
+      this.transport.stderr?.on('data', chunk => {
+        this.stderrTail = (this.stderrTail + chunk).slice(-8192);
+        process.stderr.write(`[mcp:${name}] ${chunk}`);
+      });
     }
     this.client.onclose = () => onClose?.();
+  }
+  stderrTail = '';
+  /** Variables the server's own words point to and Melo has, but did not pass to it. */
+  missingVariables(text = '') {
+    return this.environment ? withheldVariablesIn(`${this.stderrTail}\n${text}`, this.environment) : [];
   }
   async connect() {
     await this.client.connect(this.transport, { timeout: this.connectTimeout });

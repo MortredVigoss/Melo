@@ -20,3 +20,12 @@ test('business services cannot import whole-snapshot persistence or depend on th
     assert.doesNotMatch(imports, /from ['"][^'"]*desktopStore\.js['"]/, url.pathname);
   }
 });
+
+test('processes start only through childProcess.js, which keeps secrets out of their environment', async () => {
+  const direct = [];
+  for (const url of await sources(new URL('../', import.meta.url))) {
+    if (/\/src\/testSupport\//.test(url.pathname) || url.pathname.endsWith('/runtime/childProcess.js')) continue;
+    if (/['"](?:node:)?child_process['"]/.test(await readFile(url, 'utf8'))) direct.push(url.pathname);
+  }
+  assert.deepEqual(direct, [], 'import spawn / execFile from src/runtime/childProcess.js');
+});

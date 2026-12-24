@@ -8,6 +8,7 @@ import { getDesktopBootstrap } from '../desktop/bootstrap.js';
 import { DEFAULT_CONFIG, DEFAULT_MODEL_CATALOGS, loadConfig, normalizeModelCatalogs, saveConfig, withConfigLock } from '../../config.js';
 import { discoverAvailableModels } from '../../openai.js';
 import { normalizeRuntimeConfig } from '../../../shared/agent/tools.js';
+import { parseVariableNames } from '../../runtime/childEnvironment.js';
 import { searchCredentialId } from '../search/sharedSearchAdapter.js';
 
 export async function updateModelConfig(patch = {}) {
@@ -78,6 +79,11 @@ async function updateModelConfigInner(patch = {}) {
   if ('behavior' in patch) {
     if (!patch.behavior || Array.isArray(patch.behavior) || typeof patch.behavior !== 'object' || Object.entries(patch.behavior).some(([key,value]) => !RUNTIME_BEHAVIOR.some(item => item.key === key) || typeof value !== 'boolean')) throw new Error('Invalid runtime behavior settings.');
     safePatch.behavior = normalizeBehavior({ ...current.behavior, ...patch.behavior }, current);
+  }
+  if ('childEnvironmentAllow' in patch) {
+    const { names, invalid } = parseVariableNames(patch.childEnvironmentAllow);
+    if (invalid.length) throw new Error('环境变量名无效。只填名字，用逗号分隔，不要填值。');
+    safePatch.childEnvironmentAllow = names;
   }
   if ('toolCalling' in patch && !['auto','native','legacy'].includes(patch.toolCalling)) throw new Error('Invalid tool protocol.');
   if ('customVoiceBaseUrl' in safePatch) safePatch.customVoiceBaseUrl = localServiceUrl(safePatch.customVoiceBaseUrl);

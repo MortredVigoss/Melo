@@ -1,6 +1,6 @@
 import mediaEndpoints from '../shared/publicMediaEndpoints.json' with { type: 'json' };
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn } from '../runtime/childProcess.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, connect } from 'node:net';
 import { readFile, mkdir, rename, rm, chmod } from 'node:fs/promises';
