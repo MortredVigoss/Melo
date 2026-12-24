@@ -34,7 +34,8 @@ import {missingWorkspaceResult} from '../workspace.js';
  * risk-aware classification.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn } from '../../runtime/childProcess.js';
+import { childEnvironment, withheldVariablesIn } from '../../runtime/childEnvironment.js';
 import { realpathSync } from 'node:fs';
 import { relative as pathRelative, isAbsolute as pathIsAbsolute } from 'node:path';
 
@@ -223,12 +224,13 @@ function shareRoom(needs, room) {
 }
 
 /** The result text the model reads: each stream's beginning and end, and what happened to the command. */
-export function formatCommandOutput({ streams, ok, exitCode, sigName = null, stopCode = null, seconds = 0, timeoutMs = DEFAULT_TIMEOUT_MS, log = null }) {
+export function formatCommandOutput({ streams, ok, exitCode, sigName = null, stopCode = null, seconds = 0, timeoutMs = DEFAULT_TIMEOUT_MS, log = null, withheld = [] }) {
   const notes = [];
   if (stopCode === 'TIMEOUT') notes.push(`Timed out after ${Math.round(timeoutMs / 1000)} s; the command was stopped. For a longer run pass a larger timeout (at most ${MAX_TIMEOUT_MS} ms), or narrow the command.`);
   else if (stopCode === 'STOPPED_BY_USER') notes.push(`The user stopped this command after ${seconds} s. Decide what to do next; do not simply run it again.`);
   else if (stopCode) notes.push('The command was cancelled.');
   else if (sigName) notes.push(`killed by signal: ${sigName}`);
+  if (withheld.length) notes.push(`Melo does not pass on variables that look like secrets, so this command did not get: ${withheld.join(', ')}. The user can allow a variable by name in Settings (Customize, Advanced, Runtime behavior).`);
   const present = streams.filter(([, snap]) => snap.total > 0);
   if (!present.length) {
     const status = ok ? '(no output)' : !stopCode && !sigName && exitCode !== null ? `exited with code ${exitCode}` : '(no output)';
@@ -317,7 +319,9 @@ export const bashTool = {
     const missingWorkspace = missingWorkspaceResult(workspacePath);
     if (missingWorkspace) return missingWorkspace;
 
-    const childEnv = { ...process.env };
+    // Captured before the first await, like every environment value (standard §4.8).
+    const meloEnv = { ...process.env };
+    const childEnv = childEnvironment({}, { env: meloEnv });
 
     if (typeof command !== 'string' || !command.trim()) {
       return { ok: false, output: 'command must be a non-empty string.', error: 'INVALID_ARGS', meta: { executionStarted: false } };
@@ -450,10 +454,11 @@ export const bashTool = {
           await log?.close();
           const stdoutSnap = out.snapshot(), stderrSnap = err.snapshot();
           const saved = logging && log?.available ? log : null;
+          const withheld = withheldVariablesIn([command, stdoutSnap.head, stdoutSnap.tail, stderrSnap.head, stderrSnap.tail].join('\n'), childEnv, meloEnv);
           resolve({
             ok,
             output: formatCommandOutput({ streams: [['stdout', stdoutSnap], ['stderr', stderrSnap]], ok, exitCode, sigName: stopped ? null : sigName,
-              stopCode, seconds: Math.round((Date.now() - startedAt) / 1000), timeoutMs: clampedTimeout, log: saved }),
+              stopCode, seconds: Math.round((Date.now() - startedAt) / 1000), timeoutMs: clampedTimeout, log: saved, withheld }),
             ...(resultCode ? { error: resultCode, code: resultCode } : {}),
             meta: {
               exitCode,

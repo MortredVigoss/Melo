@@ -1,3 +1,12 @@
+## 2026-12-24 — 子进程不再拿到 Melo 的密钥 · fix/child-process-env
+
+三点修改方案的 A1。此前 `bashTool.js` 把全部环境变量交给每条命令，`mcp/client.js` 原样交给每个外部工具服务，另有约 20 处辅助程序默认继承。
+链路：`src/runtime/childProcess.js` 是 `src/` 里唯一直接用 `node:child_process` 的地方，没有写明 `env` 时用 `childEnvironment.js:childEnvironment`，去掉名字像密钥、或地址里带密码的变量。代理变量保留，否则子进程没有网络。
+外部工具服务由 `toolServerEnvironment` 只给基本变量、配置里 `env` 的值和 `inheritEnv` 点名的变量。连不上或调用失败时，报错和「高级」页写出它提到而没拿到的变量名，不写值。
+命令需要的变量在「高级 → 运行行为」按名字放行，存为 `config.childEnvironmentAllow`，下一条命令生效。命令提到被拦的变量时，结果里会说明原因。
+`src/runtime/childSecrets.http.test.js` 启动真实服务，放入假密钥，让命令打印环境，并连接一个缺变量的工具服务。改回旧写法两条都变红。
+边界：命令仍以用户身份运行，能读到的文件不变，包括 `config.json` 里的密钥，由后续系统沙箱处理。内置的 npx 工具服务没有实际下载启动，macOS 未实测，本机没有 Chrome，浏览器测试由 CI 跑。[变量规则](docs/runtime-configuration.md)。
+
 ## 2026-12-24 — 漏洞上报说明与依赖扫描 · feat/dependency-scan
 
 三点修改方案的 A4。之前没有 `SECURITY.md`，也没有任何一处检查依赖漏洞。

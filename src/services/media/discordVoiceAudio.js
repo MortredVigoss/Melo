@@ -19,7 +19,7 @@
 // discordVoiceSession.js.
 
 import { PassThrough } from 'node:stream';
-import { spawn } from 'node:child_process';
+import { spawn } from '../../runtime/childProcess.js';
 import { createRequire } from 'node:module';
 
 // ─── Constants ────────────────────────────────────────────────────────────────

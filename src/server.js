@@ -26,6 +26,7 @@ import { createCapabilityRoutes } from './http/capabilityRoutes.js';
 import { handleChatRoutes } from './http/chatRoutes.js';
 import { sendJson, startSse, writeSseEvent, readJsonBody } from './http/transport.js';
 import { createRequestContext } from './runtime/requestContext.js';
+import { childEnvironment } from './runtime/childEnvironment.js';
 import { currentRequestContext, runWithRequestContext } from './runtime/requestScope.js';
 import { errorPayload } from './services/chat/requestContract.js';
 import { acquireServerHomeLock } from './runtime/serverLock.js';
@@ -909,7 +910,7 @@ async function startVoicePackServers({ force = false, service } = {}) {
   const environment = { ...process.env };
   if (environment.MELO_TEST_MODE === '1') return;
   service ||= customVoiceService(await loadConfig());
-  const { spawn } = await import('node:child_process');
+  const { spawn } = await import('./runtime/childProcess.js');
 
   const voicePackDir = join(rootDir, 'voice-packs', 'custom-voice');
   const startScript = join(voicePackDir, 'start.sh');
@@ -942,7 +943,7 @@ async function startVoicePackServers({ force = false, service } = {}) {
   const proc = spawn('bash', [startScript], {
     detached: false,
     stdio: 'ignore',
-    env: { ...environment, F5_TTS_HOST: host, F5_TTS_PORT: port, GRADIO_SERVER_NAME: host, GRADIO_SERVER_PORT: port },
+    env: childEnvironment({ F5_TTS_HOST: host, F5_TTS_PORT: port, GRADIO_SERVER_NAME: host, GRADIO_SERVER_PORT: port }, { env: environment }),
   });
   proc.unref();
   _voicePackProcess = proc;

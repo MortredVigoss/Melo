@@ -3,7 +3,7 @@
 import {lstat, realpath, readdir, rename, rm} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {execFile} from 'node:child_process';
+import {execFile} from '../../runtime/childProcess.js';
 import {promisify} from 'node:util';
 import {chatWorkspacePath} from './toolWorkspace.js';
 import {projectWorkspaceStatus, workspaceError} from './workspacePolicy.js';

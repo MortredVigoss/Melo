@@ -96,7 +96,7 @@ export async function telegramApiFormRequest(channel, method, formData, timeoutM
  * Returns a Buffer, or throws if ffmpeg fails.
  */
 async function convertToOggOpus(inputBuffer, inputMime) {
-  const { execFile } = await import('node:child_process');
+  const { execFile } = await import('../../runtime/childProcess.js');
   const { tmpdir } = await import('node:os');
   const { join: jp } = await import('node:path');
   const { writeFile, readFile, unlink } = await import('node:fs/promises');
