@@ -2,9 +2,16 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { atomicWriteJson } from '../storage.js';
 import { resolveRuntimePaths } from '../runtime/paths.js';
+import { MAX_TASKS, isTask, leaveConversation, newTask, recoverTask, taskError, validTask } from './taskRecord.js';
 
 export const MAX_TIMER_DELAY = 2_147_483_647;
 
+// Reminders have no `kind`. A record of another kind is kept as it is and never delivered as text.
+const isReminder = record => record.kind === undefined;
+
+// The reminders and the tasks of one home, in one file. Reminders are delivered
+// from here at their time; a task is only stored here and is run by
+// services/task/unattendedRun.js, outside this queue.
 export class ReminderScheduler {
   constructor({ home, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
     read = readFile, persist = atomicWriteJson } = {}) {
@@ -38,9 +45,10 @@ export class ReminderScheduler {
     }
     if (!Array.isArray(list)) throw new Error('Invalid reminders file. It has not been overwritten.');
     for (const item of list) {
-      if (!item?.id || !item.text || !Number.isFinite(item.fireAt)) {
-        throw new Error('Invalid reminder record. The file has not been overwritten.');
+      if (!item?.id || isReminder(item) && (!item.text || !Number.isFinite(item.fireAt)) || isTask(item) && !validTask(item)) {
+        throw new Error('Invalid reminder or task record. The file has not been overwritten.');
       }
+      if (!isReminder(item)) { this.records.set(item.id, isTask(item) ? recoverTask(item, this.now()) : item); continue; }
       this.records.set(item.id, { ...item, ...(item.status === 'sending' ? { status: 'uncertain', lastError: '发送时服务中断，外部结果尚未确认；请核对后取消或重新设置。' } : {}) });
     }
     this.loaded = true;
@@ -57,6 +65,7 @@ export class ReminderScheduler {
   }
 
   arm(record, retryDelay = 0) {
+    if (!isReminder(record)) return;
     this.clearTimer(this.timers.get(record.id));
     if (this.stopped || !this.deliver || ['failed', 'paused', 'uncertain'].includes(record.status)) return;
     // Node converts overflowing delays to 1ms. Long waits must be chunked.
@@ -105,7 +114,7 @@ export class ReminderScheduler {
       await this.load();
       signal?.throwIfAborted();
       if (!this.deliver || this.stopped) throw new Error('Reminder delivery is not running. Restart Melo and try again.');
-      if (this.records.size >= 100) throw new Error('Too many active reminders (max 100).');
+      if ([...this.records.values()].filter(isReminder).length >= 100) throw new Error('Too many active reminders (max 100).');
       if (!record.chatId || !record.text || !Number.isFinite(record.fireAt)) throw new Error('Invalid reminder.');
       await this.persist(this.path, [...this.records.values(), record]);
       this.records.set(record.id, { ...record });
@@ -117,7 +126,7 @@ export class ReminderScheduler {
   list(chatId) {
     return this.enqueue(async () => {
       await this.load();
-      return [...this.records.values()].filter(r => r.chatId === chatId)
+      return [...this.records.values()].filter(r => isReminder(r) && r.chatId === chatId)
         .sort((a, b) => a.fireAt - b.fireAt).map(r => ({ ...r }));
     });
   }
@@ -127,7 +136,7 @@ export class ReminderScheduler {
       await this.load();
       signal?.throwIfAborted();
       const record = this.records.get(id);
-      if (!record || record.chatId !== chatId) return null;
+      if (!record || !isReminder(record) || record.chatId !== chatId) return null;
       await this.persist(this.path, [...this.records.values()].filter(r => r.id !== id));
       this.clearTimer(this.timers.get(id));
       this.timers.delete(id);
@@ -139,14 +148,61 @@ export class ReminderScheduler {
   cancelChat(chatId) {
     return this.enqueue(async () => {
       await this.load();
-      const removed = [...this.records.values()].filter(r => r.chatId === chatId);
-      if (!removed.length) return;
-      await this.persist(this.path, [...this.records.values()].filter(r => r.chatId !== chatId));
-      for (const record of removed) {
+      const bound = [...this.records.values()].filter(r => r.chatId === chatId);
+      if (!bound.length) return;
+      const kept = new Map(this.records);
+      // Its reminders have nowhere to go. A task stays, paused, and gets a new conversation when the user continues it.
+      for (const record of bound) if (isTask(record)) kept.set(record.id, leaveConversation(record)); else kept.delete(record.id);
+      await this.persist(this.path, [...kept.values()]);
+      this.records = kept;
+      for (const record of bound) {
         this.clearTimer(this.timers.get(record.id));
         this.timers.delete(record.id);
-        this.records.delete(record.id);
       }
+    });
+  }
+
+  addTask(input) {
+    return this.enqueue(async () => {
+      await this.load();
+      if ([...this.records.values()].filter(isTask).length >= MAX_TASKS) throw taskError('TOO_MANY_TASKS', `Too many tasks (max ${MAX_TASKS}).`);
+      const task = newTask(input, this.now());
+      await this.persist(this.path, [...this.records.values(), task]);
+      this.records.set(task.id, task);
+      return structuredClone(task);
+    });
+  }
+
+  tasks() {
+    return this.enqueue(async () => {
+      await this.load();
+      return [...this.records.values()].filter(isTask).map(task => structuredClone(task));
+    });
+  }
+
+  /** `change` edits the task it is given. Nothing changes unless it returns and the result is valid and saved. */
+  changeTask(id, change) {
+    return this.enqueue(async () => {
+      await this.load();
+      if (!isTask(this.records.get(id))) throw taskError('TASK_NOT_FOUND', 'Task not found.');
+      const task = structuredClone(this.records.get(id));
+      change(task, this.now());
+      if (task.id !== id || !validTask(task)) throw taskError('INVALID_TASK', 'The changed task is not valid.');
+      await this.persist(this.path, [...this.records.values()].map(record => record.id === id ? task : record));
+      this.records.set(id, task);
+      return structuredClone(task);
+    });
+  }
+
+  removeTask(id) {
+    return this.enqueue(async () => {
+      await this.load();
+      const task = this.records.get(id);
+      if (!isTask(task)) return false;
+      if (task.run) throw taskError('TASK_RUNNING', 'Stop this task before deleting it.');
+      await this.persist(this.path, [...this.records.values()].filter(record => record.id !== id));
+      this.records.delete(id);
+      return true;
     });
   }
 
