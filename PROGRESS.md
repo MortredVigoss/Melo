@@ -7,6 +7,24 @@
 `src/runtime/childSecrets.http.test.js` 启动真实服务，放入假密钥，让命令打印环境，并连接一个缺变量的工具服务。改回旧写法两条都变红。
 边界：命令仍以用户身份运行，能读到的文件不变，包括 `config.json` 里的密钥，由后续系统沙箱处理。内置的 npx 工具服务没有实际下载启动，macOS 未实测，本机没有 Chrome，浏览器测试由 CI 跑。[变量规则](docs/runtime-configuration.md)。
 
+## 2026-12-24 — 漏洞上报说明与依赖扫描 · feat/dependency-scan
+
+三点修改方案的 A4。之前没有 `SECURITY.md`，也没有任何一处检查依赖漏洞。
+链路：`.github/workflows/dependency-scan.yml` → `scripts/dependency-scan.js:scan` 列出已提交的 `package-lock.json`，把清单和锁文件复制到临时目录，由 `npm audit` 查询 npm 官方漏洞库，不安装、不运行包脚本。PR 和推送只对这次新带进来的漏洞变红，任何级别都算。每周一和手动运行查全部，high 及以上变红。查询失败重试一次，再失败也变红，不当作没有漏洞。
+没有用 GitHub 自带的依赖审查，因为它要先打开仓库的依赖图。`.github/dependabot.yml` 只开安全更新，npm 与 Actions 各合并成一个 PR，不碰桌宠的上游源码。它和私密漏洞报告都要仓库所有者在设置里打开才生效。
+2026-12-24 全量扫描：主锁文件 25 个包、桌宠 3 个包有已知漏洞，本批只记录不修，所以修好之前每周的扫描会是红的。
+验证：`scripts/dependency-scan.test.js` 4 条，连同选测与范围脚本共 27 条本地通过。全量由 PR 的 CI 执行，引入漏洞版本的试验见 PR。
+未覆盖：Android 的 Gradle 依赖（没有锁文件，Dependabot 也不支持它的安全更新）、iOS（没有第三方包）、随仓库附带的桌宠上游源码。
+
+## 2026-12-24 — 后台任务的存储与运行入口 · feat/unattended-task-groundwork
+
+用户同意按方案开始第一批，本批只做底座：提醒文件能保存任务，服务里有没人在场时的运行入口。没有界面、定时或接口触发它。
+链路：`reminders/scheduler.js`（同一文件，提醒没有 `kind`，任务为 `kind: 'task'`，旧文件不用转换）→ `services/task/unattendedRun.js` 先扣额度，再以任务自己的对话调用 `sendChatMessage` → `tools/executor.js` 与 `safety/fileSafetyGate.js` 按 `safety/unattended.js` 放行 → 结果和用量写回任务。
+权限边界：只能读、写任务自己的文件夹、跑为它批准过且点名文件未变的命令，其余停下等用户。其他对话保存的允许不算数，拒绝仍有效。被打断的运行不自动重跑。
+顺带改了按总量计数的回合：供应商不报用量时按回复估算输出，原来按剩余额度全扣，一次请求就用完。单次请求的输出上限为 16,384。
+`reminderUpgrade.http.test.js` 启动真实服务，旧提醒升级、与任务同存并重启后只送一次。`unattendedRun.test.js` 用本机模型替身跑真实的工具循环、文件闸门和命令。
+未覆盖：批准过的命令自己再加载的文件不核对。macOS、真实模型和手机未验。[规则与边界](docs/unattended-tasks-20261224.md)。
+
 ## 2026-12-22 — 退出时不再因本机推理中止进程 · #40 与 #44
 
 内置记忆模型计算时调用 process.exit 或 worker.terminate，onnxruntime 会抛出 Napi::Error，进程以 SIGABRT 结束。#40 修了收到停止信号的退出，本批修 `server.js:_emergencyExit`（未捕获的异常或 Promise 拒绝）。

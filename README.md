@@ -103,7 +103,7 @@ The full gate includes build, install, and native launch checks. See the [testin
 - [Android development](android/README.md)
 - [UI design language](docs/ui-design-language.md)
 
-Found a problem? Open a [GitHub issue](https://github.com/MortredVigoss/Melo/issues) with your platform and steps to reproduce. Remove credentials and private conversations from shared logs.
+Found a problem? Open a [GitHub issue](https://github.com/MortredVigoss/Melo/issues) with your platform and steps to reproduce. Remove credentials and private conversations from shared logs. For a security problem, follow the [security policy](SECURITY.md) instead of opening an issue.
 
 ## License
 

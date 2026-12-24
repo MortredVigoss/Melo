@@ -1,0 +1,84 @@
+import { realpath } from 'node:fs/promises';
+import { createRequestContext } from '../../runtime/requestContext.js';
+import { createRunBudget } from '../../runtime/runBudget.js';
+import { approveCommand, claimRun, settleRun, taskError } from '../../reminders/taskRecord.js';
+import { commandInputs } from '../../safety/commandInputs.js';
+import { createUnattendedAuthority } from '../../safety/unattended.js';
+import { createChatRecord } from '../../state/conversation.js';
+import { updateStateAtomically } from '../../state/stateStore.js';
+import { sendChatMessage } from '../chat/sendChatMessage.js';
+import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
+
+/**
+ * Runs stored tasks while nobody is there. A run is an ordinary chat turn in the
+ * task's own conversation, with the task's allowance as its budget and
+ * safety/unattended.js in place of the approval cards.
+ *
+ * Whoever decides that it is time calls `run`. One task never runs twice at once,
+ * and a run that was cut off is not repeated (reminders/taskRecord.js).
+ */
+export function createUnattendedRunner({ home, store, send = sendChatMessage, update = updateStateAtomically }) {
+  const active = new Set();
+  let stopping = false;
+  // The real path, as the file tools and the shell see the folder.
+  const folder = async task => chatWorkspacePath(await realpath(home), task.chatId);
+
+  async function openConversation(task) {
+    await update(state => {
+      if (state.chats.some(chat => chat.id === task.chatId)) return state;
+      state.chats.unshift({ ...createChatRecord({ mode: 'chat', projectId: null, agentId: task.agentId }), id: task.chatId, title: task.title });
+      return state;
+    }, { home });
+  }
+
+  async function perform(taskId, signal) {
+    let run;
+    const task = await store.changeTask(taskId, (record, now) => { run = claimRun(record, now); });
+    const budget = createRunBudget({ overrides: { maxTotalTokens: run.reserved, maxInputTokens: run.reserved, maxToolCalls: task.limits.toolCalls, deadlineMs: task.limits.runMs } });
+    let authority = null, receipt = null, failure = null;
+    try {
+      authority = createUnattendedAuthority({ root: await folder(task), commands: task.commands });
+      await openConversation(task);
+      signal.throwIfAborted();
+      const context = Object.freeze({ ...createRequestContext({ home, chatId: task.chatId, requestId: run.requestId, signal, budget }),
+        // Pictures cost money even where the provider makes them inside its own reply.
+        unattended: authority, requestToolPolicy: Object.freeze({ mediaUnconfirmed: true }) });
+      receipt = await send({ chatId: task.chatId, content: task.prompt, agentId: task.agentId, background: true, preserveSelection: true, context, signal });
+    } catch (error) { failure = error; }
+    const metadata = receipt?.assistantMessage?.metadata;
+    const outcome = failure ? signal.aborted ? stopping ? 'interrupted' : 'cancelled' : 'failed'
+      : metadata?.executionError ? 'failed' : metadata?.completion?.outcome || receipt?.outcome || 'unverified';
+    const { inputTokens, rawInputTokens = inputTokens, outputTokens = 0 } = budget.used;
+    await store.changeTask(taskId, (record, now) => settleRun(record, { requestId: run.requestId, outcome, tokens: rawInputTokens + outputTokens,
+      waiting: authority?.waiting() || [], error: failure?.message || metadata?.executionError || null }, now));
+    return { requestId: run.requestId, chatId: task.chatId, outcome, waiting: authority?.waiting() || [], assistantMessage: receipt?.assistantMessage || null };
+  }
+
+  return {
+    /** Resolves when the run has ended and is recorded, whatever its outcome. Rejects when the task may not run now. */
+    async run(taskId, { signal } = {}) {
+      if (stopping) throw taskError('RUNNER_STOPPED', 'Melo is closing.');
+      const controller = new AbortController();
+      const work = perform(taskId, AbortSignal.any([controller.signal, signal].filter(Boolean)));
+      const entry = { controller, work };
+      active.add(entry);
+      try { return await work; } finally { active.delete(entry); }
+    },
+    /** The user approved this exact command, in the task's own folder as it is now. */
+    async approveCommand(taskId, command) {
+      const task = (await store.tasks()).find(row => row.id === taskId);
+      if (!task) throw taskError('TASK_NOT_FOUND', 'Task not found.');
+      if (typeof command !== 'string' || !command.trim()) throw taskError('INVALID_COMMAND', 'A command is required.');
+      const inputs = await commandInputs(command, await folder(task));
+      return store.changeTask(taskId, (record, now) => approveCommand(record, { command, inputs }, now));
+    },
+    /** The user looked at what waited, or at the pause, and lets the task run again. */
+    resume: taskId => store.changeTask(taskId, task => { task.status = 'ready'; }),
+    pause: taskId => store.changeTask(taskId, task => { task.status = 'paused'; }),
+    async stop() {
+      stopping = true;
+      for (const { controller } of active) controller.abort(new DOMException('Melo is closing.', 'AbortError'));
+      await Promise.allSettled([...active].map(({ work }) => work));
+    },
+  };
+}
