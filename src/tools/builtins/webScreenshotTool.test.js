@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { webScreenshotTool, _setDepsForTests, MAX_FULL_PAGE_HEIGHT, MODEL_IMAGE_MAX_WIDTH, MODEL_IMAGE_MAX_BYTES } from './webScreenshotTool.js';
-import { isPublicHttpUrl, isPrivateHostname } from '../urlSafety.js';
+import { classifyAddress, isPrivateHostname } from '../urlSafety.js';
+import { _setLookupForTests, createNetworkGuard } from '../../web/networkGuard.js';
 import { finalizeToolResult, TOOL_ERROR_CODES, toolCodeHint } from '../toolResult.js';
 
 const URL_OK = 'https://example.com/page';
@@ -18,8 +19,9 @@ test.before(async () => {
 });
 
 let prevEnv;
-test.beforeEach(() => { prevEnv = process.env.MELO_CDP_ENABLED; delete process.env.MELO_CDP_ENABLED; });
+test.beforeEach(() => { _setLookupForTests(async () => [{ address: '8.8.8.8', family: 4 }]); prevEnv = process.env.MELO_CDP_ENABLED; delete process.env.MELO_CDP_ENABLED; });
 test.afterEach(() => {
+  _setLookupForTests(null);
   _setDepsForTests(null);
   if (prevEnv === undefined) delete process.env.MELO_CDP_ENABLED; else process.env.MELO_CDP_ENABLED = prevEnv;
 });
@@ -93,27 +95,28 @@ test('declaration: web tool, network capability, no workspace, declared input ke
   }
 });
 
-test('URL guard: only public http(s) without credentials', () => {
-  assert.equal(isPublicHttpUrl('https://example.com/a?b=1').ok, true);
-  for (const bad of ['ftp://example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'https://user:pw@example.com/',
-    'http://localhost:3000', 'http://127.0.0.1:8080/', 'http://10.1.2.3/', 'http://172.20.0.1/', 'http://192.168.1.1/',
-    'http://169.254.169.254/latest/meta-data', 'http://[::1]/', 'http://[fe80::1]/', 'http://[::ffff:127.0.0.1]/', 'http://2130706433/',
-    'http://intranet/', 'http://printer.local/', 'not a url', '']) {
-    assert.equal(isPublicHttpUrl(bad).ok, false, bad);
+const refusalOf = url => createNetworkGuard({ config: {} }).check(url).then(() => null, error => error.code);
+
+test('URL guard: public addresses pass, local ones need the user, metadata ones never open', async () => {
+  assert.equal(await refusalOf('https://example.com/a?b=1'), null);
+  for (const local of ['http://localhost:3000', 'http://127.0.0.1:8080/', 'http://10.1.2.3/', 'http://172.20.0.1/', 'http://192.168.1.1/',
+    'http://[::1]/', 'http://[fe80::1]/', 'http://[::ffff:127.0.0.1]/', 'http://2130706433/', 'http://intranet/', 'http://printer.local/']) {
+    assert.equal(await refusalOf(local), 'LOCAL_ADDRESS', local);
   }
+  assert.equal(await refusalOf('http://169.254.169.254/latest/meta-data'), 'FORBIDDEN_ADDRESS');
   assert.equal(isPrivateHostname('8.8.8.8'), false);
   assert.equal(isPrivateHostname('100.70.0.1'), true);
 });
 
-test('private / invalid url → INVALID_URL before any browser work', async () => {
+test('a malformed url → INVALID_URL, a local one without a way to ask → PERMISSION_NO_SURFACE, both before any browser work', async () => {
   const fixture = fakePage();
   const calls = cdpDeps(fixture);
   process.env.MELO_CDP_ENABLED = '1';
-  for (const url of ['http://127.0.0.1:8080/admin', 'http://localhost/', 'https://u:p@example.com/', 'ftp://example.com/x', '']) {
+  for (const [url, code] of [['http://127.0.0.1:8080/admin', 'PERMISSION_NO_SURFACE'], ['http://localhost/', 'PERMISSION_NO_SURFACE'], ['http://169.254.169.254/', 'ADDRESS_BLOCKED'],
+    ['https://u:p@example.com/', 'INVALID_URL'], ['ftp://example.com/x', 'INVALID_URL'], ['', 'INVALID_URL']]) {
     const result = finalizeToolResult(await webScreenshotTool.run({ url }));
     assert.equal(result.ok, false, url);
-    assert.equal(result.error, 'INVALID_URL', url);
-    assert.equal(result.code, 'INVALID_URL', url);
+    assert.equal(result.code, code, url);
   }
   assert.equal(calls.connect, 0);
   assert.equal(fixture.calls.goto.length, 0);
@@ -150,7 +153,9 @@ test('flag off → headless tier with the local Chrome binary, one-shot browser 
     assert.equal(result.ok, true, result.output);
     assert.equal(result.meta.tier, 'headless');
     assert.equal(calls.connect, 0);
-    assert.deepEqual(calls.launch, [{ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--disable-gpu'] }]);
+    const [{ proxy, ...launch }] = calls.launch;
+    assert.deepEqual(launch, { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--disable-gpu'] });
+    assert.match(proxy.server, /^http:\/\/127\.0\.0\.1:\d+$/, 'the browser goes through the address filter');
     assert.deepEqual(calls.contexts, [{ viewport: { width: 1024, height: 768 } }]);
     assert.equal(calls.browserClosed, 1);
     assert.equal(fixture.calls.closed, 1);
@@ -320,27 +325,22 @@ test('without a workspace the PNG lands under <home>/desktop/screenshots', async
 
 // ─── Bug audit 2026-10-18: T2 (redirect / subresource guard), T10 (model image), T16 (IPv6 forms) ──
 
-import { isBlockedRequestUrl, IMAGE_NOT_ATTACHED_NOTE, MODEL_IMAGE_WIDTHS } from './webScreenshotTool.js';
+import { IMAGE_NOT_ATTACHED_NOTE, MODEL_IMAGE_WIDTHS } from './webScreenshotTool.js';
 
-test('T16: IPv4-translated / NAT64 / 6to4 / benchmarking forms are private; their public counterparts are not', () => {
-  for (const bad of ['http://[::ffff:0:7f00:1]/', 'http://[::ffff:0:127.0.0.1]/', 'http://[64:ff9b::7f00:1]/', 'http://[64:ff9b::127.0.0.1]/', 'http://[64:ff9b:1::1]/',
-    'http://[2002:7f00:1::]/', 'http://[2002:c0a8:101::]/', 'http://198.18.0.1/', 'http://198.19.255.254/', 'http://[fec0::1]/', 'http://[2001:db8::1]/',
-    'http://[::7f00:1]/', 'http://192.0.2.1/', 'http://203.0.113.9/', 'http://[::FFFF:7F00:1]/', 'http://[fe80::1%25eth0]/', 'http://[::ffff:169.254.169.254]/']) {
-    assert.equal(isPublicHttpUrl(bad).ok, false, bad);
+test('T16: IPv4-translated / NAT64 / 6to4 / benchmarking forms are local; their public counterparts are not', () => {
+  for (const local of ['::ffff:0:7f00:1', '::ffff:0:127.0.0.1', '64:ff9b::7f00:1', '64:ff9b::127.0.0.1', '64:ff9b:1::1', '2002:7f00:1::', '2002:c0a8:101::',
+    '198.18.0.1', '198.19.255.254', 'fec0::1', '2001:db8::1', '::7f00:1', '192.0.2.1', '203.0.113.9', '::FFFF:7F00:1', 'fe80::1%eth0', 'zz::1']) {
+    assert.equal(classifyAddress(local), 'local', local);
   }
-  for (const good of ['http://[2001:4860:4860::8888]/', 'http://[2002:808:808::]/', 'http://[64:ff9b::808:808]/', 'http://[::ffff:8.8.8.8]/', 'http://198.17.0.1/', 'http://198.20.0.1/', 'http://1.1.1.1/']) {
-    assert.equal(isPublicHttpUrl(good).ok, true, good);
+  for (const forbidden of ['169.254.169.254', '::ffff:169.254.169.254', '64:ff9b::a9fe:a9fe', '2002:a9fe:a9fe::', '169.254.170.2', '100.100.100.200', 'fd00:ec2::254']) {
+    assert.equal(classifyAddress(forbidden), 'forbidden', forbidden);
   }
-  assert.equal(isPrivateHostname('[::ffff:0:7f00:1]'), true);
-  assert.equal(isPrivateHostname('[zz::1]'), true, 'unparseable literals fail closed');
-  assert.equal(isBlockedRequestUrl('data:text/html,hi'), false);
-  assert.equal(isBlockedRequestUrl('about:blank'), false);
-  assert.equal(isBlockedRequestUrl('file:///etc/passwd'), true);
-  assert.equal(isBlockedRequestUrl('http://169.254.169.254/latest/meta-data'), true);
-  assert.equal(isBlockedRequestUrl('https://cdn.example.com/a.js'), false);
+  for (const open of ['2001:4860:4860::8888', '2002:808:808::', '64:ff9b::808:808', '::ffff:8.8.8.8', '198.17.0.1', '198.20.0.1', '1.1.1.1']) {
+    assert.equal(classifyAddress(open), 'public', open);
+  }
 });
 
-test('T2: a redirect that lands on a loopback address is refused after goto (INVALID_URL) and nothing is captured', async () => {
+test('T2: a redirect that lands on a loopback address is refused after goto and nothing is captured', async () => {
   await withWorkspace(async workspacePath => {
     let landed = URL_OK;
     const fixture = fakePage({ goto: async () => { landed = 'http://127.0.0.1:43127/api/local-write'; }, url: undefined });
@@ -348,10 +348,10 @@ test('T2: a redirect that lands on a loopback address is refused after goto (INV
     headlessDeps(fixture);
     const result = finalizeToolResult(await webScreenshotTool.run({ url: URL_OK }, { workspacePath }));
     assert.equal(result.ok, false);
-    assert.equal(result.code, 'INVALID_URL');
-    assert.match(result.output, /local or private address/);
+    assert.equal(result.code, 'PERMISSION_NO_SURFACE');
+    assert.match(result.output, /this machine or the local network/);
     assert.match(result.output, /127\.0\.0\.1/);
-    assert.equal(result.meta.blockedPrivateNavigation, true);
+    assert.equal(result.meta.blockedAddress, true);
     assert.equal(fixture.calls.screenshot.length, 0, 'no screenshot of the private page');
     assert.equal(fixture.calls.closed, 1, 'page still closed');
   });
@@ -387,7 +387,7 @@ test('T2: page.route aborts requests to private hosts (subresources, iframes, bl
     ]);
     assert.match(result.output, /2 request\(s\) to local\/private hosts were blocked/);
 
-    // A blocked main-frame navigation (the redirect target itself) → INVALID_URL even when goto throws net::ERR_FAILED.
+    // A blocked main-frame navigation (the redirect target itself) needs the user, even when goto throws net::ERR_FAILED.
     const redirect = fakePage({ goto: async () => { throw new Error('net::ERR_FAILED'); } });
     redirect.page.mainFrame = () => 'main';
     let redirectHandler = null;
@@ -401,7 +401,7 @@ test('T2: page.route aborts requests to private hosts (subresources, iframes, bl
     headlessDeps(redirect);
     const refused = finalizeToolResult(await webScreenshotTool.run({ url: URL_OK }, { workspacePath }));
     assert.equal(refused.ok, false);
-    assert.equal(refused.code, 'INVALID_URL');
+    assert.equal(refused.code, 'PERMISSION_NO_SURFACE');
     assert.match(refused.output, /10\.0\.0\.5/);
     assert.equal(redirect.calls.screenshot.length, 0);
   });

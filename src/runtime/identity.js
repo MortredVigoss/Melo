@@ -1,5 +1,5 @@
 import { DESKTOP_SERVICE_DEFAULTS } from '../shared/localServices.js';
-import { execFile } from 'node:child_process';
+import { execFile } from './childProcess.js';
 import { randomUUID } from 'node:crypto';
 import { readFile, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';

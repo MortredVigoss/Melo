@@ -30,7 +30,7 @@
 // pdftoppm" because tool-call errors get surfaced to the model and
 // the model often relays the install hint to the user.
 
-import { execFile } from 'node:child_process';
+import { execFile } from '../../runtime/childProcess.js';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';

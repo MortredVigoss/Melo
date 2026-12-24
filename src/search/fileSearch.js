@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from '../runtime/childProcess.js';
 import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';

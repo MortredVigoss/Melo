@@ -32,7 +32,7 @@
  *   • MELO_CHROME_LAUNCH_TIMEOUT_MS — startup wait budget (default 15s).
  */
 
-import { spawn } from 'node:child_process';
+import { spawn } from '../../runtime/childProcess.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync, openSync, closeSync, statSync, readSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import net from 'node:net';

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 737,
-      "edges": 2530,
+      "modules": 750,
+      "edges": 2614,
       "roots": [
         "src",
         "desktop-ui",
@@ -146,6 +146,7 @@
         {
           "module": "src/services/workspace/toolWorkspace.js",
           "importedBy": [
+            "approvals",
             "chat",
             "tools",
             "voice"
@@ -180,13 +181,13 @@
         "desktop-shell": 5,
         "knowledge": 1,
         "memory": 1,
-        "platform": 23,
+        "platform": 25,
         "settings": 1,
         "sync": 2,
         "tools": 3
       },
       "usedBy": {
-        "approvals": 3,
+        "approvals": 4,
         "chat": 10,
         "desktop-shell": 5,
         "memory": 1,
@@ -999,6 +1000,7 @@
           "module": "shared/agent/toolEffects.js",
           "importedBy": [
             "agents",
+            "approvals",
             "platform"
           ]
         },
@@ -1131,6 +1133,7 @@
           "module": "src/runtime/runBudget.js",
           "importedBy": [
             "agents",
+            "approvals",
             "development",
             "platform",
             "tools"
@@ -1205,6 +1208,7 @@
         {
           "module": "src/services/chat/sendChatMessage.js",
           "importedBy": [
+            "approvals",
             "channels"
           ]
         },
@@ -1234,7 +1238,7 @@
       ],
       "dependsOn": {
         "agents": 37,
-        "approvals": 5,
+        "approvals": 6,
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
@@ -1249,7 +1253,7 @@
       },
       "usedBy": {
         "agents": 39,
-        "approvals": 2,
+        "approvals": 6,
         "channels": 9,
         "desktop-shell": 16,
         "development": 4,
@@ -2188,7 +2192,7 @@
         "chat": 15,
         "desktop-shell": 9,
         "media": 1,
-        "platform": 24,
+        "platform": 29,
         "sync": 3,
         "tools": 2
       },
@@ -2205,7 +2209,7 @@
         "platform": 16,
         "projects": 1,
         "sync": 1,
-        "tools": 10,
+        "tools": 11,
         "voice": 2
       },
       "httpRoutes": [
@@ -2501,7 +2505,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 106
+        "src": 111
       },
       "entryModules": [
         {
@@ -2777,6 +2781,7 @@
         {
           "module": "src/tools/secretRedaction.js",
           "importedBy": [
+            "approvals",
             "chat"
           ]
         },
@@ -2821,10 +2826,22 @@
           ]
         },
         {
+          "module": "src/web/guardedFetch.js",
+          "importedBy": [
+            "media"
+          ]
+        },
+        {
           "module": "src/web/localApiAuth.js",
           "importedBy": [
             "platform",
             "sync"
+          ]
+        },
+        {
+          "module": "src/web/networkGuard.js",
+          "importedBy": [
+            "platform"
           ]
         },
         {
@@ -2858,18 +2875,18 @@
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 61,
+        "platform": 79,
         "projects": 5,
-        "settings": 10
+        "settings": 11
       },
       "usedBy": {
         "agents": 21,
-        "approvals": 2,
+        "approvals": 4,
         "chat": 50,
         "desktop-shell": 13,
-        "media": 4,
+        "media": 5,
         "memory": 1,
-        "platform": 24,
+        "platform": 25,
         "projects": 3,
         "settings": 2,
         "sync": 1
@@ -2980,6 +2997,7 @@
           "src/search/tokenizer.test.js",
           "src/services/browser/connect.test.js",
           "src/services/browser/meloChrome.test.js",
+          "src/services/browser/pageGuard.browser.test.js",
           "src/services/browser/pageRegistry.shutdownWire.test.js",
           "src/services/browser/pageRegistry.test.js",
           "src/services/connector/connectorRollup.test.js",
@@ -3042,6 +3060,7 @@
           "src/tools/functionCalling.window.test.js",
           "src/tools/liveCommand.test.js",
           "src/tools/mcpRegistry.test.js",
+          "src/tools/networkAccess.test.js",
           "src/tools/parser.evidenceTrail.test.js",
           "src/tools/parser.toolCalls.test.js",
           "src/tools/permissionPersistence.test.js",
@@ -3059,11 +3078,14 @@
           "src/tools/toolResult.test.js",
           "src/tools/toolSelfDescription.test.js",
           "src/web/externalReaders.test.js",
+          "src/web/guardedFetch.test.js",
           "src/web/localApiAuth.test.js",
+          "src/web/networkGuard.test.js",
           "src/web/originCheck.test.js",
           "src/web/overlayCloser.browser.test.js",
           "src/web/overlayCloser.test.js",
           "src/web/playwrightFetcher.close.test.js",
+          "src/web/playwrightFetcher.proxy.test.js",
           "src/web/playwrightSockets.test.js",
           "src/web/textUrls.test.js",
           "src/web/urlSigning.test.js"
@@ -3265,9 +3287,9 @@
         "desktop-shell": 6,
         "knowledge": 1,
         "memory": 1,
-        "platform": 19,
+        "platform": 23,
         "settings": 8,
-        "tools": 4,
+        "tools": 5,
         "voice": 1
       },
       "usedBy": {
@@ -3459,7 +3481,7 @@
         "chat": 3,
         "desktop-shell": 2,
         "media": 1,
-        "platform": 7,
+        "platform": 9,
         "projects": 1,
         "settings": 2
       },
@@ -3571,7 +3593,7 @@
       ],
       "modules": {
         "desktop-ui": 7,
-        "src": 28
+        "src": 32
       },
       "entryModules": [
         {
@@ -3712,6 +3734,12 @@
           ]
         },
         {
+          "module": "src/safety/unattended.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "src/services/approval/approvalMutations.js",
           "importedBy": [
             "platform"
@@ -3748,27 +3776,33 @@
             "chat",
             "platform"
           ]
+        },
+        {
+          "module": "src/services/task/unattendedRun.js",
+          "importedBy": [
+            "platform"
+          ]
         }
       ],
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 2,
+        "chat": 6,
         "desktop-shell": 8,
         "media": 1,
-        "platform": 34,
-        "projects": 3,
+        "platform": 37,
+        "projects": 4,
         "settings": 8,
-        "tools": 2
+        "tools": 4
       },
       "usedBy": {
         "agents": 3,
-        "chat": 5,
+        "chat": 6,
         "desktop-shell": 4,
         "knowledge": 3,
         "media": 1,
         "memory": 3,
-        "platform": 16,
+        "platform": 17,
         "projects": 1,
         "settings": 1,
         "tools": 36,
@@ -3839,7 +3873,9 @@
           "desktop-ui/taskPermissions.browser.test.js",
           "src/domain/task/taskOwners.test.js",
           "src/reminders/delivery.test.js",
+          "src/reminders/reminderUpgrade.http.test.js",
           "src/reminders/scheduler.test.js",
+          "src/reminders/taskRecord.test.js",
           "src/safety/apiSurface.test.js",
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
@@ -3864,7 +3900,8 @@
           "src/services/approval/approvalConcurrency.test.js",
           "src/services/task/operationLedger.regression.test.js",
           "src/services/task/taskAcceptance.test.js",
-          "src/services/task/taskExecution.integration.test.js"
+          "src/services/task/taskExecution.integration.test.js",
+          "src/services/task/unattendedRun.test.js"
         ],
         "swift": []
       },
@@ -4176,6 +4213,7 @@
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
+          "desktop-ui/e2e/localAddress.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
           "desktop-ui/galaxyBackdrop.browser.test.js",
@@ -4365,7 +4403,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 71
+        "src": 75
       },
       "entryModules": [
         {
@@ -4417,6 +4455,24 @@
           "importedBy": [
             "chat",
             "media"
+          ]
+        },
+        {
+          "module": "src/runtime/childEnvironment.js",
+          "importedBy": [
+            "settings",
+            "tools"
+          ]
+        },
+        {
+          "module": "src/runtime/childProcess.js",
+          "importedBy": [
+            "development",
+            "media",
+            "projects",
+            "settings",
+            "tools",
+            "voice"
           ]
         },
         {
@@ -4578,6 +4634,13 @@
             "desktop-shell",
             "media",
             "voice"
+          ]
+        },
+        {
+          "module": "src/shared/addressRanges.js",
+          "importedBy": [
+            "settings",
+            "tools"
           ]
         },
         {
@@ -4748,7 +4811,7 @@
       ],
       "dependsOn": {
         "agents": 32,
-        "approvals": 16,
+        "approvals": 17,
         "channels": 6,
         "chat": 43,
         "desktop-shell": 2,
@@ -4759,24 +4822,24 @@
         "projects": 6,
         "settings": 16,
         "sync": 2,
-        "tools": 24,
+        "tools": 25,
         "voice": 1
       },
       "usedBy": {
         "agents": 56,
-        "approvals": 34,
+        "approvals": 37,
         "channels": 22,
         "chat": 83,
         "desktop-shell": 21,
-        "development": 9,
+        "development": 11,
         "knowledge": 2,
-        "media": 19,
+        "media": 23,
         "memory": 28,
-        "projects": 23,
-        "settings": 24,
+        "projects": 25,
+        "settings": 29,
         "sync": 7,
-        "tools": 61,
-        "voice": 7
+        "tools": 79,
+        "voice": 9
       },
       "httpRoutes": [],
       "desktopUi": [],
@@ -4818,6 +4881,8 @@
           "src/runtime/boundedLog.test.js",
           "src/runtime/capabilities.test.js",
           "src/runtime/chatContract.http.test.js",
+          "src/runtime/childEnvironment.test.js",
+          "src/runtime/childSecrets.http.test.js",
           "src/runtime/codingChecks.test.js",
           "src/runtime/desktopOwner.test.js",
           "src/runtime/exitDuringEmbedding.http.test.js",
@@ -5050,6 +5115,7 @@
           "scripts/ci-audit-inventory.test.js",
           "scripts/ci-test-plan.test.js",
           "scripts/codex-review.test.js",
+          "scripts/dependency-scan.test.js",
           "scripts/desktop-install-paths.test.js",
           "scripts/desktop-server-lifecycle.test.js",
           "scripts/env-flags.test.js",
@@ -5162,7 +5228,7 @@
         "agents": 4,
         "chat": 4,
         "desktop-shell": 1,
-        "platform": 9,
+        "platform": 11,
         "settings": 1
       },
       "usedBy": {

@@ -270,6 +270,46 @@ function untilAborted(work, signal) {
   return Promise.race([work, aborted]).finally(() => signal.removeEventListener('abort', stop));
 }
 
+// A local address the user allowed (or refused, for this turn) is kept beside
+// the tool rules under a name no tool can have, so it ends and is listed and
+// revoked with them. It covers one host, port and address, never a tool.
+const addressRule = rule => `network:${rule}`;
+const refusedAddress = rule => `network-refused:${rule}`;
+export function localAddressAllowed(rule, chatId, turnRequestId) {
+  return chatHas(sessionAlwaysAllow, chatId, addressRule(rule)) || taskHas(chatId, turnRequestId, addressRule(rule));
+}
+
+/**
+ * A page read met an address on this machine or the local network. Ask whether
+ * it may be opened, for this turn or this chat. Resolves to the decision of
+ * requestTaskScopeApproval; a refusal stands for the rest of the turn.
+ */
+export async function requestLocalAddress({ toolId, address, sseEmitter, signal, chatId = undefined, context = null }) {
+  context ||= currentRequestContext() || createRequestContext({ chatId, signal });
+  const known = () => address.rules.some(rule => taskHas(chatId, context.requestId, refusedAddress(rule))) ? 'denied'
+    : address.rules.every(rule => localAddressAllowed(rule, chatId, context.requestId)) ? 'task' : null;
+  // Parallel reads of one address share one card: the later ones wait for its answer.
+  const question = JSON.stringify([taskKey(chatId, context.requestId), address.rules]);
+  while (addressQuestions.has(question)) {
+    try { await untilAborted(addressQuestions.get(question), signal); } catch { return { decision: 'cancelled', toolIds: [toolId] }; }
+  }
+  const decision = known();
+  if (decision) return { decision, toolIds: [toolId] };
+  const asking = requestTaskScopeApproval({ toolIds: [toolId], sseEmitter, signal, chatId, context, address }).then(answer => {
+    if (answer.decision === 'denied') grantForTurn(chatId, context.requestId, address.rules.map(refusedAddress));
+    return answer;
+  }).finally(() => addressQuestions.delete(question));
+  addressQuestions.set(question, asking);
+  return asking;
+}
+const addressQuestions = new Map();
+function grantForTurn(chatId, turnRequestId, ids) {
+  if (!turnRequestId) return;
+  const key = taskKey(chatId, turnRequestId);
+  if (!taskAllow.has(key)) taskAllow.set(key, new Set());
+  for (const id of ids) taskAllow.get(key).add(id);
+}
+
 /**
  * Ask the user, with one card, to allow a member's gated tools for this turn
  * (plan A phase A4-1). Resolves to a decision and never throws: 'task'
@@ -277,7 +317,7 @@ function untilAborted(work, signal) {
  * 'denied', 'timeout', 'cancelled', 'no-surface' or 'none' (nothing to ask).
  * Rules are written by resolvePermission when the user answers the card.
  */
-export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null, confirm = null } = {}) {
+export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null, confirm = null, address = null } = {}) {
   context ||= currentRequestContext() || createRequestContext({ chatId, signal });
   const ids = [...new Set((Array.isArray(toolIds) ? toolIds : []).filter(id => typeof id === 'string' && id.trim()))];
   if (!ids.length) return { decision: 'none', toolIds: [] };
@@ -298,7 +338,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
     const timer = setTimeout(() => finish('timeout'), PERMISSION_TIMEOUT_MS);
     const onAbort = () => finish('cancelled');
     signal?.addEventListener('abort', onAbort, { once: true });
-    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), confirm,
+    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), confirm, address,
       resolve: scope => finish(scope || 'task'), reject: () => finish('denied') });
     if (typeof sseEmitter === 'function') {
       sseEmitter('tool_permission', {
@@ -308,6 +348,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
         task: String(task || '').slice(0, 2000),
         label: String(label || ''),
         ...(confirm ? { confirm } : {}),
+        ...(address ? { address: { url: String(address.url).slice(0, 2000), host: address.host, port: address.port, addresses: address.addresses } } : {}),
         chatId,
         runId: context.runId,
         turnRequestId: context.requestId,
@@ -344,14 +385,18 @@ export async function resolvePermission(requestId, granted, scope = 'once', tool
   if (pending.resolving) return { ok: false, reason: 'A decision is already being applied.' };
   if (taskScope) {
     if (scope === 'once' || pending.confirm) scope = 'task';
-    if (!['task', 'session', 'always'].includes(scope)) return { ok: false, reason: 'Invalid permission scope.' };
+    if (!['task', 'session', 'always'].includes(scope) || pending.address && scope === 'always') return { ok: false, reason: 'Invalid permission scope.' };
     pending.resolving = true;
     try {
       const chatId = pending.chatId;
-      if (granted) {
+      if (pending.address) {
+        const { host, port, rules } = pending.address;
+        if (granted) { if (scope === 'task') grantForTurn(chatId, pending.context.requestId, rules.map(addressRule)); else for (const rule of rules) ensureChatBucket(sessionAlwaysAllow, chatId).add(addressRule(rule)); }
+        recordPermission({ operation: pending.toolIds[0], decision: granted ? 'allow' : 'deny', reason: `用户决定 · 访问本机或局域网 ${host}:${port}${granted ? ` · ${scope}` : ''}` }, pending.context);
+      } else if (granted) {
         for (const id of pending.toolIds) {
           if (pending.confirm) { /* Covers this turn only and leaves no rule behind. */ }
-          else if (scope === 'task') { const key = taskKey(chatId, pending.context.requestId); if (!taskAllow.has(key)) taskAllow.set(key, new Set()); taskAllow.get(key).add(id); }
+          else if (scope === 'task') grantForTurn(chatId, pending.context.requestId, [id]);
           else if (scope === 'session') ensureChatBucket(sessionAlwaysAllow, chatId).add(id);
           else await persistPermissionRule(id, 'allow');
           recordPermission({ operation: id, decision: 'allow', reason: `用户决定 · 本次任务卡片 · ${scope}` }, pending.context);

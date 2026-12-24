@@ -14,6 +14,14 @@
 
 ## 2. 当前事实
 
+- **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
+
+- **子进程环境** 12-24 起命令、辅助程序和外部工具服务不再继承 Melo 的密钥。`src/` 里启动进程统一经过 `src/runtime/childProcess.js`，需要的变量按名字放行。文件读取范围不变，等系统沙箱。[变量规则](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+
+- **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。现有依赖的漏洞尚未修，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。
+
+- **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，目前没有界面、定时或接口触发它。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。
+
 - **计算向量时退出** 服务端收到停止信号（#40）或遇到未捕获异常（#44）、命令行收到 Ctrl-C 或结束信号（#43）后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown` 与 `_emergencyExit`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **端到端测试** 12-22 #34 至 #40 已合入 master。桌面三条、iPhone 一条和 Android 13 条核心流程由 CI 运行，共用底座在 `src/testSupport/e2e/`。真实模型和实体手机未验。[流程、时间与未覆盖](docs/e2e-journeys-20261222.md)。

@@ -71,6 +71,9 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   const resolved=await resolveCapabilityContext(ambient || options.requestContext);
   if (!resolved) return missingCapabilityScope();
   if (!requestAllowsTool(tool, resolved.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
+  // A run without the user (safety/unattended.js) decides here what can only wait for them.
+  const waits = resolved.unattended?.refuse(tool, args);
+  if (waits) return finalizeToolResult(waits);
   // Grants are never baked into a scope: every call is checked against the
   // grant-free view, and live grants (or a user prompt) are consulted only when
   // that view denies — so a revocation applies to the very next call.
@@ -160,12 +163,14 @@ async function runObservedTool(tool, args, options = {}) {
       if (askFirst) {
         if (await checkPermissionRule(tool.id, args, chatId) === 'deny') throw new Error(`Tool "${tool.id}" is not permitted by policy.`);
         await confirmTurn({ topics, toolId: tool.id, sseEmitter, signal, chatId, context: requestContext });
-      } else if (tool.permissionGate === 'file-safety') {
+      } else if (tool.permissionGate === 'file-safety' || requestContext.unattended) {
         // The file gate owns the concrete path/diff consent. Keep explicit
         // user deny policies, but never ask twice for the same operation.
+        // Without the user nobody can be asked; what may run was decided above.
         if (await checkPermissionRule(tool.id, args, chatId) === 'deny') throw new Error(`Tool "${tool.id}" is not permitted by policy.`);
       } else await requestPermission(tool.id, args, sseEmitter, signal, chatId, requestContext);
     } catch (err) {
+      if (err.code === 'PERMISSION_NO_SURFACE') requestContext.unattended?.wait(tool.id, '');
       return finalizeToolResult({
         ok: false,
         output: err.message,
@@ -240,6 +245,7 @@ async function runObservedTool(tool, args, options = {}) {
   let liveCommand;
   const executionState = status => {
     if (controller.signal.aborted) return;
+    if (status === 'waiting') pauseClock(); else if (status === 'running') startClock();
     if (status === 'running' && tool.id === 'bash' && options.liveCommandEvents && !liveCommand) {
       liveCommand = openLiveCommand({
         chatId, callId: options.providerCallId, emit: sseEmitter,
@@ -285,11 +291,23 @@ async function runObservedTool(tool, args, options = {}) {
   };
 
   // ── Run with timeout wrapper ─────────────────────────────────────────────────
-  // The tool's own ceiling, cut to whatever run time is left (C1).
+  // The tool's own ceiling, cut to whatever run time is left (C1). While a tool waits for the
+  // user's answer to a question of its own, only the run's deadline keeps counting.
   const timeout = Math.max(1, Math.min(toolTimeoutCeiling(tool, config || requestContext?.config), workRemainingMs(budget)));
-  let timeoutId;
-
-  timeoutId = setTimeout(() => {
+  let timeoutId, clockLeft = timeout, clockStarted = null;
+  const arm = ms => { clearTimeout(timeoutId); timeoutId = setTimeout(expire, Math.max(1, Math.min(ms, workRemainingMs(budget), 2 ** 31 - 1))); };
+  function startClock() {
+    if (clockStarted !== null) return;
+    clockStarted = Date.now();
+    arm(clockLeft);
+  }
+  function pauseClock() {
+    if (clockStarted === null) return;
+    clockLeft = Math.max(1, clockLeft - (Date.now() - clockStarted));
+    clockStarted = null;
+    arm(Infinity);
+  }
+  function expire() {
     // Bug audit T7: a cut caused by the run deadline is reported as
     // BUDGET_EXHAUSTED, so the model stops instead of retrying "the tool".
     const byBudget = budget && workRemainingMs(budget) <= 0;
@@ -299,7 +317,8 @@ async function runObservedTool(tool, args, options = {}) {
         : `Tool "${tool.id}" timed out after ${timeout / 1000}s.`),
       { code: byBudget ? 'BUDGET_EXHAUSTED' : 'TOOL_TIMEOUT' },
     ));
-  }, timeout);
+  }
+  startClock();
 
   try {
     const rawResult = await Promise.race([

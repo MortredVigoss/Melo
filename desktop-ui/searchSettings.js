@@ -6,7 +6,7 @@ import { EditSession, renderEditActions, paintEditActions } from './settingsEdit
 // (audit 2026-10-22; this block used to carry its own three buttons).
 const session = new EditSession();
 const state = { busy: false, draft: null, message: '' };
-const draftFrom = config => ({ ...(config.agentRuntime?.search || {}), apiKey: '', clearKey: false });
+const draftFrom = config => ({ ...(config.agentRuntime?.search || {}), apiKey: '', clearKey: false, proxyRanges: (config.proxyAddressRanges || []).join(', ') });
 
 export function renderSearchSettings(config) {
   if (!session.editing && session.status !== 'saving') state.draft = draftFrom(config);
@@ -25,7 +25,9 @@ export function renderSearchSettings(config) {
       <label class="list-row-meta"><input type="checkbox" name="browserFallback" ${draft.browserFallback ? 'checked' : ''}> 允许内置网页检索（无需密钥，默认开启）</label>
       <label class="label">搜索条数上限<input class="config-input" type="number" name="maxResults" min="1" max="8" value="${escapeHtml(draft.maxResults || 8)}"></label>
       <label class="label">搜索超时（毫秒）<input class="config-input" type="number" name="timeoutMs" min="3000" max="120000" value="${escapeHtml(draft.timeoutMs || 20000)}"></label>
+      <label class="label">代理软件的假地址段（多个用逗号隔开）<input class="config-input" name="proxyRanges" spellcheck="false" autocomplete="off" value="${escapeHtml(draft.proxyRanges)}"></label>
     </fieldset>
+    <p class="list-row-meta">网页访问本机或局域网前会先问你。如果打开普通网站也被询问，把代理软件分配的假地址段填在上面。</p>
     <p class="list-row-meta">Search 凭证仅保存于本机，并绑定该地址。保存配置不会发送搜索请求，也不代表服务已验证。</p>
     <p role="status" aria-live="polite">${escapeHtml(state.message)}</p>
     </div>
@@ -61,7 +63,8 @@ export async function handleSearchSettings(action, { api, render, refresh }) {
       // default back changed how searches run for anyone who saved this page for another reason
       // (the result count a search asks for by default, and the built-in search's time limit).
       ...(draft.maxResults ? { maxResults: Number(draft.maxResults) } : {}), ...(draft.timeoutMs ? { timeoutMs: Number(draft.timeoutMs) } : {}),
-    } }, searchApiKey: draft.apiKey, clearSearchKey: draft.clearKey === true } });
+    } }, searchApiKey: draft.apiKey, clearSearchKey: draft.clearKey === true,
+      proxyAddressRanges: String(draft.proxyRanges || '').split(/[\s,，;；]+/u).filter(Boolean) } });
     session.saved(); state.message = t('Search 配置已保存，尚未验证真实服务。');
     state.draft.apiKey = ''; await refresh();
   } catch (error) { session.failed(error); state.message = error.message || t('保存失败，输入已保留'); }

@@ -15,6 +15,19 @@
 覆盖接受 true/false、1/0，不区分大小写；空或无效值使用保存值。不会改写 process.env。每次操作在入口捕获环境与当前 home。旧 toolChainHistory=true 在没有新版值时保留。
 工具协议使用 config.toolCalling：auto/native/legacy；MELO_FUNCTION_CALLING 支持这些名称或布尔别名。目录显式 tools=false 时不发送原生工具。MELO_CHAT_TOOLS 是旧 opt-in，不能推翻显式 legacy。两种协议都经过能力与用户限制检查。
 
+## 子进程能读到的环境变量
+
+Melo 启动的进程不会拿到 Melo 的全部环境变量。规则在 `src/runtime/childEnvironment.js`，启动进程统一用 `src/runtime/childProcess.js`。
+
+| 谁 | 得到什么 | 怎么放行 |
+| --- | --- | --- |
+| 命令和辅助程序 | 除密钥以外的全部变量 | 「高级 → 运行行为」填变量名，存为 `config.childEnvironmentAllow`，下一次启动进程时生效 |
+| 外部工具服务（`mcpServers`） | 基本变量（用户目录、PATH、语言、代理、证书、npm 设置等）和该服务 `env` 里写的值 | 在该服务的 `inheritEnv` 里列出变量名，然后重新连接 |
+
+名字里有 key、token、secret、password 等词，或值是带密码的地址，就当作密钥。代理变量例外，会原样传下去，所以代理地址里的密码子进程能看到。被拦下的变量只在提示里写名字，不写值。
+
+这只管环境变量。命令仍以当前用户的身份运行，能读的文件不变。
+
 ## 服务、预算与安装
 
 - 本机模型服务只使用模型设置里保存的连接（地址是本机的连接）；离线压缩不再探测 Ollama / LM Studio / llama.cpp 的默认端口。默认地址集中于 src/shared/localServices.js；自定义声音为 customVoiceBaseUrl，界面依据服务身份/地址，不猜端口。记忆向量只由随 Melo 分发的模型生成（2026-11-14 删除了 Ollama / OpenAI / 自定义 HTTP 向量适配器和 MELO_OLLAMA_URL、MELO_EMBED_HTTP_URL）；MELO_EMBED_PROVIDER 只用于选择代码里注册的提供方（测试用）。

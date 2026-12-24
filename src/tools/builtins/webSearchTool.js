@@ -147,6 +147,8 @@ function classifyWebSearchError(err) {
 }
 import { createPlaywrightSession, cleanPageText } from '../../web/playwrightFetcher.js';
 import { withMeloChrome } from '../../services/browser/connect.js';
+import { guardPage } from '../../services/browser/pageGuard.js';
+import { createNetworkGuard } from '../../web/networkGuard.js';
 import { hostMatchesAnySuffix, SOCIAL_HOST_SUFFIXES } from '../../services/search/socialLinkReader.js';
 import { tokenizeQuery, normalizeSearchValue } from '../../search/tokenizer.js';
 import { getEmbedding, EMBEDDING_DIMS } from '../../memory/embeddings.js';
@@ -1173,7 +1175,9 @@ async function fetchViaCdpChromeForContentFetch(url, signal) {
         signal.addEventListener('abort', abortListener, { once: true });
       }
       try {
-        await page.goto(url, {
+        // A result page that leads to a local address is dropped; a search never asks.
+        const guarded = await guardPage(page, createNetworkGuard());
+        await guarded.goto(url, {
           waitUntil: 'domcontentloaded',
           timeout: searchLimits().contentTimeoutMs,
         });
@@ -1182,6 +1186,7 @@ async function fetchViaCdpChromeForContentFetch(url, signal) {
         } catch { /* load may never fire on streamy pages */ }
         await new Promise(r => setTimeout(r, 1500));
         if (signal?.aborted) return { url, content: null };
+        await guarded.assertAllowed();
         const text = await page.evaluate(() => document?.body?.innerText || '');
         const trimmed = String(text || '').trim();
         if (!trimmed || trimmed.length < 50) {

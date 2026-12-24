@@ -1,0 +1,46 @@
+name: Dependency scan
+
+on:
+  pull_request:
+    paths: &dependencies
+      - '**/package.json'
+      - '**/package-lock.json'
+      - 'scripts/dependency-scan.js'
+      - '.github/workflows/dependency-scan.yml'
+  push:
+    branches: [master]
+    paths: *dependencies
+  # New advisories appear without any commit. 21:00 UTC on Sunday is Monday morning in Melbourne.
+  schedule:
+    - cron: '0 21 * * 0'
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-scan-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Known vulnerabilities in npm lock files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22.22.2'
+      # Pull requests and pushes fail on what they bring in. Weekly and manual runs
+      # have no base and judge everything that is installed.
+      - name: Compare lock files with published advisories
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/dependency-scan.js --base "$BASE"

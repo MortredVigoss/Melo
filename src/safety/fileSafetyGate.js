@@ -38,6 +38,7 @@ import { currentRequestContext, runWithRequestContext } from '../runtime/request
 import { createRequestContext } from '../runtime/requestContext.js';
 import { resolveRuntimePaths } from '../runtime/paths.js';
 import { hasApprovalSurface, announcePromptClosed } from './permissionContext.js';
+import { redactSecretsInText } from '../tools/secretRedaction.js';
 import { randomUUID } from 'node:crypto';
 import { stat, realpath } from 'node:fs/promises';
 import { isAbsolute, normalize, resolve, sep, basename } from 'node:path';
@@ -191,12 +192,25 @@ function addTaskGrant(context, descriptor) {
   return true;
 }
 
+// A run without the user (safety/unattended.js): the rule answers instead of a
+// prompt. What it does not allow is kept for the user, never asked here.
+async function unattendedDecision(context, kind, payload) {
+  const target = payload.command || payload.realPath || payload.path || payload.dir || [payload.src, payload.dst].filter(Boolean).join(' → ') || (payload.paths || []).join(', ');
+  if (payload.sensitive || !await context.unattended.permits(kind, payload)) {
+    recordPermission({operation:kind,decision:'deny',reason:'无人在场，等待用户',path:payload.realPath || null},context);
+    throw denyError(context.unattended.wait(kind, redactSecretsInText(String(target)).slice(0, 300)));
+  }
+  recordPermission({operation:kind,decision:'allow',reason:'无人在场任务的范围内',path:payload.realPath || null},context);
+  return { scope: SCOPE.ONCE, persistent: false };
+}
+
 // Send the prompt and wait for the UI's response. Returns the resolved
 // scope choice ('once' | 'file' | 'dir'); rejects with FILE_SAFETY_DENIED
 // on deny / timeout / abort.
 function _prompt({ payload, sseEmitter, signal, chatId, kind, expectedConfirmation = null, persistentAllowed = true, taskAllowed = false }) {
   if (signal?.aborted) return Promise.reject(denyError('File operation aborted.'));
   const context = currentRequestContext() || createRequestContext({ chatId, signal });
+  if (context.unattended) return unattendedDecision(context, kind, payload);
   // Same rule as tools/permissions.js (design audit T5 / F1): with no
   // approval surface the request can never be answered, so fail now instead
   // of holding the caller — and the whole polling loop behind it — for the
@@ -819,6 +833,8 @@ export async function requestWrite({
   diffPreview = null,
   bypassGrants = false,
 }) {
+  // Without the user only the task's own folder counts, not what other conversations were allowed.
+  if (currentRequestContext()?.unattended) bypassGrants = true;
   const identityOwner = new FileIdentityOwner();
   try {
     const realWorkspace = typeof workspacePath === 'string' && isAbsolute(workspacePath)
@@ -942,11 +958,12 @@ export async function requestEdit({
 
     identityOwner.capture(realPath);
 
-    if (
+    const useGrants = !currentRequestContext()?.unattended;
+    if (useGrants && (
       hasGrant(chatId, realPath, GRANT_KIND.EDIT) ||
       // A WRITE grant also covers EDIT — same blast radius, narrower op.
       hasGrant(chatId, realPath, GRANT_KIND.WRITE)
-    ) {
+    )) {
       const operationToken = _issueOperationToken({
         signal,
         identities: identityOwner.takeAll(),
@@ -959,7 +976,7 @@ export async function requestEdit({
     // Phase 3b: persistent allowlist. findMatchingFileSafetyRule treats
     // a 'write' rule as covering 'edit' (same write-grant-covers-edit
     // semantics as chatScopedGrants).
-    {
+    if (useGrants) {
       const persistentRule = await findMatchingFileSafetyRule('edit', realPath);
       if (persistentRule) {
         const operationToken = _issueOperationToken({
@@ -1295,6 +1312,13 @@ export async function requestBashOp({
         `\`python script.py\` / \`node app.js\` etc. without -c / -e / heredoc / stdin pipe.`,
       );
     }
+  }
+
+  // Only a command approved for this very task runs without the user; saved command rules do not count.
+  const context = currentRequestContext();
+  if (context?.unattended) {
+    await unattendedDecision(context, OP_KIND.BASH, { command, realCwd });
+    return;
   }
 
   const template = cwdInsideWorkspace ? await commandTemplate(command, realCwd || effectiveCwd) : null;

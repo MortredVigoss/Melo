@@ -22,16 +22,25 @@ def parse_cookie_header(cookie_header):
 
 def main():
     if len(sys.argv) < 2:
-        raise SystemExit("usage: camoufoxReader.py <url> [max_chars] [cookies] [overlay_script]")
+        raise SystemExit("usage: camoufoxReader.py <url> [max_chars] [cookies] [overlay_script] [proxy]")
 
     url = sys.argv[1]
     max_chars = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2].isdigit() else 20000
     cookie_header = sys.argv[3] if len(sys.argv) > 3 else ""
     overlay_script = sys.argv[4] if len(sys.argv) > 4 else ""
 
+    proxy = sys.argv[5] if len(sys.argv) > 5 else ""
+
     from camoufox.sync_api import Camoufox
 
-    with Camoufox(headless=True) as browser:
+    # The caller's proxy refuses addresses on this machine and network. Firefox
+    # sends loopback past a proxy unless it is told not to.
+    options = {
+        "proxy": {"server": proxy},
+        "firefox_user_prefs": {"network.proxy.allow_hijacking_localhost": True},
+    } if proxy else {}
+
+    with Camoufox(headless=True, **options) as browser:
         page = browser.new_page()
         cookies = parse_cookie_header(cookie_header)
         if cookies:
