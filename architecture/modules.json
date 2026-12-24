@@ -5058,6 +5058,7 @@
           "scripts/ci-audit-inventory.test.js",
           "scripts/ci-test-plan.test.js",
           "scripts/codex-review.test.js",
+          "scripts/dependency-scan.test.js",
           "scripts/desktop-install-paths.test.js",
           "scripts/desktop-server-lifecycle.test.js",
           "scripts/env-flags.test.js",

@@ -1,0 +1,31 @@
+# Security fixes only: a limit of 0 turns off routine version updates and does not
+# apply to security updates. Each group puts every fix of its kind into one pull request.
+# Dependabot cannot do this for Gradle, so the Android libraries are not covered here.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ['/', '/desktop-pet']
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
+  # Vendored code is updated by importing a new upstream release, never by editing it here.
+  - package-ecosystem: npm
+    directory: '/desktop-pet/upstream'
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: '*'
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']

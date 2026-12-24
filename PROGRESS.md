@@ -1,3 +1,12 @@
+## 2026-12-24 — 漏洞上报说明与依赖扫描 · feat/dependency-scan
+
+三点修改方案的 A4。之前没有 `SECURITY.md`，也没有任何一处检查依赖漏洞。
+链路：`.github/workflows/dependency-scan.yml` → `scripts/dependency-scan.js:scan` 列出已提交的 `package-lock.json`，把清单和锁文件复制到临时目录，由 `npm audit` 查询 npm 官方漏洞库，不安装、不运行包脚本。PR 和推送只对这次新带进来的漏洞变红，任何级别都算。每周一和手动运行查全部，high 及以上变红。查询失败重试一次，再失败也变红，不当作没有漏洞。
+没有用 GitHub 自带的依赖审查，因为它要先打开仓库的依赖图。`.github/dependabot.yml` 只开安全更新，npm 与 Actions 各合并成一个 PR，不碰桌宠的上游源码。它和私密漏洞报告都要仓库所有者在设置里打开才生效。
+2026-12-24 全量扫描：主锁文件 25 个包、桌宠 3 个包有已知漏洞，本批只记录不修，所以修好之前每周的扫描会是红的。
+验证：`scripts/dependency-scan.test.js` 4 条，连同选测与范围脚本共 27 条本地通过。全量由 PR 的 CI 执行，引入漏洞版本的试验见 PR。
+未覆盖：Android 的 Gradle 依赖（没有锁文件，Dependabot 也不支持它的安全更新）、iOS（没有第三方包）、随仓库附带的桌宠上游源码。
+
 ## 2026-12-24 — 后台任务的存储与运行入口 · feat/unattended-task-groundwork
 
 用户同意按方案开始第一批，本批只做底座：提醒文件能保存任务，服务里有没人在场时的运行入口。没有界面、定时或接口触发它。
