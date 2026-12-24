@@ -9,7 +9,6 @@ import { parseArgs } from 'node:util';
 // is installed and no package script runs: npm only reads the two manifest files.
 // With --base, only advisories that the range brings in fail, so a problem already
 // present does not block unrelated work. Without it, the whole tree is judged.
-const REGISTRY = 'https://registry.npmjs.org/';
 const LEVELS = ['info', 'low', 'moderate', 'high', 'critical'];
 const FULL_SCAN_LEVEL = 'high';
 const RETRY_DELAY_MS = 5_000;
@@ -44,7 +43,7 @@ export function introduced(before, after) {
 
 function runAudit(cwd) {
   return new Promise((done, fail) => {
-    execFile('npm', ['audit', '--package-lock-only', '--json', `--registry=${REGISTRY}`],
+    execFile('npm', ['audit', '--package-lock-only', '--json'],
       { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => {
         // npm exits non-zero both for findings and for failures; the report tells them apart.
         try { done(JSON.parse(stdout)); } catch { fail(error || new Error('npm audit printed no JSON')); }
