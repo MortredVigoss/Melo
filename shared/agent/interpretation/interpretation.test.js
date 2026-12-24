@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interpretationModes, normalizeInterpretation, parseInterpretationOverride } from './modes.js';
+import { interpretationModes, interpretationSettings, localFamilyDecides, normalizeInterpretation, parseInterpretationOverride, updateInterpretation } from './modes.js';
 import { interpretationInput, interpretationRequest } from './request.js';
 import { parseInterpretation, requestsEffect } from './parse.js';
 import { interpretationSchema, LIMIT_NAMES } from './schema.js';
@@ -23,6 +23,20 @@ test('every family keeps its rules until a valid choice is saved or set for the 
   assert.deepEqual({ ...interpretationModes({ [first]: 'model' }, `shadow,${second}=rules`) }, { ...Object.fromEntries(POLICY.families.map(family => [family, 'shadow'])), [second]: 'rules' });
   assert.deepEqual(parseInterpretationOverride('nonsense, intent=nonsense, =model'), {});
   assert.deepEqual(normalizeInterpretation({ [first]: ' Shadow ', model: ' small-model ', extra: 1 }), { [first]: 'shadow', model: 'small-model' });
+});
+
+test('each family has its own default, and a settings page can only save what applies', () => {
+  const names = [...POLICY.families, ...POLICY.localFamilies];
+  assert.deepEqual(POLICY.defaultModes, Object.fromEntries(names.map(name => [name, 'rules'])));
+  const rows = interpretationSettings({ intent: 'model', memory: 'nonsense' }, 'routing=shadow');
+  assert.deepEqual(rows.map(row => row.family), names);
+  const row = name => rows.find(entry => entry.family === name);
+  assert.deepEqual([row('intent').saved, row('intent').value, row('intent').overridden], ['model', 'model', false]);
+  assert.deepEqual([row('routing').saved, row('routing').value, row('routing').overridden], [null, 'shadow', true]);
+  assert.deepEqual([row('memory').saved, row('memory').value, row('memory').modes], [null, 'rules', ['rules', 'model']]);
+  assert.deepEqual(updateInterpretation({ intent: 'model', model: 'small' }, { intent: null, skills: 'model' }), { model: 'small', skills: 'model' });
+  for (const patch of [null, [], 'model', { intent: 'nonsense' }, { skills: 'shadow' }, { model: 'other' }, { constructor: 'model' }]) assert.throws(() => updateInterpretation({}, patch), /Invalid interpretation settings/);
+  assert.equal(localFamilyDecides({ skills: 'model' }, '', 'skills'), true); assert.equal(localFamilyDecides({ skills: 'model' }, 'skills=rules', 'skills'), false);
 });
 
 test('the request carries only the words of the user, without what they quote or link', () => {

@@ -1,5 +1,6 @@
 import { Readability } from '@mozilla/readability';
 import { JSDOM } from 'jsdom';
+import { guardedFetch } from '../../web/guardedFetch.js';
 import { combineSignals, normalizeMediaText } from '../common.js';
 
 const FETCH_TIMEOUT_MS = 10000;
@@ -32,19 +33,20 @@ export function extractReadableHtml(html = '', url = '') {
   }
 }
 
-export async function extractLinkContent(url, { signal } = {}) {
+// A link in a message is read without a question, so one that leads to this
+// machine or the local network is left alone; the page reader asks for those.
+export async function extractLinkContent(url, { signal, fetchPage = guardedFetch } = {}) {
   if (signal?.aborted) return null;
   try {
     // Combine external signal with internal timeout so an outer abort
     // cancels the fetch immediately. Replaces the manual setTimeout/
     // controller pair (which only honored the internal timeout).
-    const response = await fetch(url, {
+    const response = await fetchPage(url, {
       signal: combineSignals(signal, FETCH_TIMEOUT_MS),
       headers: {
         'user-agent': 'Mozilla/5.0 (compatible; MeloReader/0.2)',
         accept: 'text/html,application/xhtml+xml',
       },
-      redirect: 'follow',
     });
 
     if (!response.ok) {

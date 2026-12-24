@@ -55,8 +55,8 @@ function renderPermissions() {
     // Keep the human-facing explanation first; detailed tool arguments remain reviewable.
     const operationNames = { read: '读取文件', read_batch: '读取一组文件', write_new: '创建文件', write_overwrite: '覆盖文件', edit: '编辑文件', move: '移动文件', delete: '删除文件', bash: '运行命令' };
     if (event === 'capability_request') card.append(element('p', payload.prompt || payload.capabilityLabel || payload.reason || '需要你的临时授权。'));
-    else card.append(element('p', operationNames[payload.operation] || payload.toolId || '请确认下面的操作。'));
-    for (const text of [payload.reason, payload.path, payload.src && `从：${payload.src}`, payload.dst && `到：${payload.dst}`, payload.command, payload.diffPreview, payload.contentPreview].filter(Boolean)) card.append(element('pre', text));
+    else card.append(element('p', payload.address ? '访问本机或局域网上的地址' : operationNames[payload.operation] || payload.toolId || '请确认下面的操作。'));
+    for (const text of [payload.reason, payload.address?.url, payload.address?.addresses?.join('\n'), payload.path, payload.src && `从：${payload.src}`, payload.dst && `到：${payload.dst}`, payload.command, payload.diffPreview, payload.contentPreview].filter(Boolean)) card.append(element('pre', text));
     if (Array.isArray(payload.paths)) card.append(element('pre', payload.paths.join('\n')));
     const details = { ...payload };
     delete details.requestId; delete details.turnRequestId; delete details.runId; delete details.chatId;

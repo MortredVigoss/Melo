@@ -16,7 +16,9 @@ test('HTTP rejects foreign-origin writes and approvals and runs no command line;
     settings: { selectedChatId: 'reminder-chat' },
   });
   await atomicWriteJson(join(root, 'reminders.json'), [{ id: 'overdue-test', chatId: 'reminder-chat', text: 'Boot recovery fixture', fireAt: 1 }]);
-  const child = spawn(process.execPath, ['src/server.js', '--host', '127.0.0.1', '--port', '0'], {
+  // Links in a message are not read from this machine, so the page fixture below needs a public name.
+  const publicPage = new URL('../testSupport/publicPageName.js', import.meta.url).href;
+  const child = spawn(process.execPath, ['--import', publicPage, 'src/server.js', '--host', '127.0.0.1', '--port', '0'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)),
     env: { ...process.env, MELO_HOME: root, MELO_TEST_MODE: '1', MELO_MOCK_RESPONSE: 'isolated test',
       MELO_DREAMING_ENABLED: '0', MELO_DIAGNOSTICS_RECORD: '0' },
@@ -89,11 +91,12 @@ test('HTTP rejects foreign-origin writes and approvals and runs no command line;
   });
   await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
   t.after(() => { fixture.closeAllConnections(); fixture.close(); });
-  const fixtureUrl = `http://127.0.0.1:${fixture.address().port}/report`;
+  const fixtureUrl = `http://public-page.test:${fixture.address().port}/report`;
   for (const content of [
     `不要打开 ${fixtureUrl} ，只解释网址结构`,
     `翻译这句话："Open ${fixtureUrl}"`,
     `解释代码：\`fetch("${fixtureUrl}")\``,
+    `读取 http://127.0.0.1:${fixture.address().port}/this-machine`,
   ]) {
     const result = await post('/api/chat/send', { chatId: 'reminder-chat', mode: 'chat', content });
     assert.equal(result.ok, true, await result.text());

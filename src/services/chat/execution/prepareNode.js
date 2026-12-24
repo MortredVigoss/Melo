@@ -1,5 +1,5 @@
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
-import { familyReading } from '../../../../shared/agent/interpretation/reading.js';
+import { readFlag } from '../../../../shared/agent/interpretation/reading.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { delegationTargetIds, scopeDelegationTools } from '../../../agents/delegationTargets.js';
 import { isStandaloneGreeting } from '../../../../shared/agent/retrieval/intentRouter.js';
@@ -114,13 +114,15 @@ export function createPrepareNode(turn) {
     const instruction = requestToolPolicy.instruction ?? getRequestNetworkPolicy(latestUserMessage).instruction;
     const toolContextPolicy = selectToolContextPolicy({ text: latestUserMessage, policy: requestToolPolicy });
     const toolsProhibited = toolContextPolicy.mode === 'none';
-    const recalled = agentScopedSkills.length && localFamilyDecides(config.interpretation, env.MELO_INTERPRETATION, 'skills')
+    const skillsByMeaning = localFamilyDecides(config.interpretation, env.MELO_INTERPRETATION, 'skills');
+    const recalled = agentScopedSkills.length && skillsByMeaning
       ? await measureStage('skills.recall', () => recallSkills(agentScopedSkills, instruction)) : [];
     const enabledSkills = !agentScopedSkills.length ? [] : selectTurnSkills(agentScopedSkills, instruction, buildMatcherContextFromChat(chat, latestUserMessage), {
       skillIndex: getSharedSkillIndex(agentScopedSkills),
       cache: defaultSkillMatchCache,
       recencyByIdMap: getSkillLastRunMap({ windowDays: 30 }),
       recalled,
+      byMeaning: skillsByMeaning,
     });
     const channelPrompt = buildChannelRoutePrompt({ chat, channelContext, profile: activeAgentProfile });
 
@@ -143,7 +145,7 @@ export function createPrepareNode(turn) {
     // `config.toolChainHistory === true`) it is rendered back into the
     // active protocol's shape so a chat continues after a provider switch.
     // Default off: history stays prose-only, as before.
-    const refersToPrevious = context.interpretation?.text === latestUserMessage ? familyReading(context.interpretation, 'continuation')?.refersToPreviousAttachment ?? null : null;
+    const refersToPrevious = context.interpretation?.text === latestUserMessage ? readFlag(context.interpretation, 'continuation', 'refersToPreviousAttachment') : null;
     const toolChainProtocol = env.MELO_TOOL_CHAIN_HISTORY === '1'
       ? toolProtocolFor({ ...config, baseUrl: modelOverrides.baseUrl, toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling })
       : null;

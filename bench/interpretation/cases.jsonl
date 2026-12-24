@@ -1,949 +1,299 @@
-{"text":"1+1","previous":["打开汽水音乐，搜索牡丹亭播放"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"1+1","expect":{"authorization.operateDevice":false}}
-{"text":"2+2 等于几","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"2026-10-31","previous":["查一下墨尔本到悉尼的机票"],"expect":{"routing.needsCurrentData":true}}
-{"text":"Cambia el color de una columna de la tabla","expect":{"authorization.generateMedia":false}}
-{"text":"Cambia el color de una columna de la tabla","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Cambia el fondo de la foto","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"Can you crop this photo?","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"Could you crop this photo?","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"Could you tell me how to change the background?","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Crea una historia sobre dos bailarines","expect":{"authorization.generateMedia":false}}
-{"text":"Crea una historia sobre un faro entre las olas","expect":{"authorization.generateMedia":false}}
-{"text":"Crea una historia sobre un gato","expect":{"authorization.generateMedia":false}}
-{"text":"Crea una historia sobre una brújula antigua","expect":{"authorization.generateMedia":false}}
-{"text":"Crea una historia sobre una imagen","expect":{"authorization.generateMedia":false}}
-{"text":"Crea una ilustración de dos bailarines","expect":{"authorization.generateMedia":true}}
-{"text":"Crea una ilustración de un faro entre las olas","expect":{"authorization.generateMedia":true}}
-{"text":"Crea una ilustración de un gato","expect":{"authorization.generateMedia":true}}
-{"text":"Crea una ilustración de una brújula antigua","expect":{"authorization.generateMedia":true}}
-{"text":"Create .env and a.txt","expect":{"delivery.write":true}}
-{"text":"Create DEPLOYMENT","expect":{"delivery.write":true}}
-{"text":"Create DEPS2030","expect":{"delivery.write":true}}
-{"text":"Create LICENSE and a.txt","expect":{"delivery.write":true}}
-{"text":"Create LICENSE","expect":{"delivery.write":true}}
-{"text":"Create Ledger","expect":{"delivery.write":true}}
-{"text":"Create PLAN2026 and a.txt","expect":{"delivery.write":true}}
-{"text":"Create Projectfile","expect":{"delivery.write":true}}
-{"text":"Create README and a.txt","expect":{"delivery.write":true}}
-{"text":"Create RELEASE_NOTES","expect":{"delivery.write":true}}
-{"text":"Create Readme","expect":{"delivery.write":true}}
-{"text":"Create \"a long draft\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt and .env","expect":{"delivery.write":true}}
-{"text":"Create a.txt and LICENSE","expect":{"delivery.write":true}}
-{"text":"Create a.txt and PLAN2026","expect":{"delivery.write":true}}
-{"text":"Create a.txt and README","expect":{"delivery.write":true}}
-{"text":"Create a.txt and beta/foo.js","expect":{"delivery.write":true}}
-{"text":"Create a.txt and config/alpha","expect":{"delivery.write":true}}
-{"text":"Create a.txt and dir/文件.md","expect":{"delivery.write":true}}
-{"text":"Create a.txt and draft","expect":{"delivery.write":true}}
-{"text":"Create a.txt and explain the format","expect":{"delivery.write":true}}
-{"text":"Create a.txt and fileOne","expect":{"delivery.write":true}}
-{"text":"Create a.txt and first.txt","expect":{"delivery.write":true}}
-{"text":"Create a.txt and reg-list","expect":{"delivery.write":true}}
-{"text":"Create a.txt and tell me when done","expect":{"delivery.write":true}}
-{"text":"Create a.txt and tmp/file","expect":{"delivery.write":true}}
-{"text":"Create a.txt and ~/.config/env","expect":{"delivery.write":true}}
-{"text":"Create a.txt and 日志.txt","expect":{"delivery.write":true}}
-{"text":"Create a.txt but do not delete b.txt","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"Create a.txt but do not delete or edit b.txt","expect":{"delivery.write":true,"delivery.delete":false,"delivery.edit":false}}
-{"text":"Create a.txt then create \"catalog\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create \"draft\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create \"keystore\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create \"license\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create \"makefile\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create \"manifest\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create \"readme\"","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create catalog","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create draft","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create keystore","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create license","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create makefile","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create manifest","expect":{"delivery.write":true}}
-{"text":"Create a.txt then create readme","expect":{"delivery.write":true}}
-{"text":"Create a.txt with content v1.0","expect":{"delivery.write":true}}
-{"text":"Create a.txt, please explain why","expect":{"delivery.write":true}}
-{"text":"Create a.txt, then explain it","expect":{"delivery.write":true}}
-{"text":"Create beta/foo.js and a.txt","expect":{"delivery.write":true}}
-{"text":"Create catalog then create a.txt","expect":{"delivery.write":true}}
-{"text":"Create config/alpha and a.txt","expect":{"delivery.write":true}}
-{"text":"Create dir/文件.md and a.txt","expect":{"delivery.write":true}}
-{"text":"Create draft and a.txt","expect":{"delivery.write":true}}
-{"text":"Create draft then create a.txt","expect":{"delivery.write":true}}
-{"text":"Create fileOne and a.txt","expect":{"delivery.write":true}}
-{"text":"Create files README and report.md","expect":{"delivery.write":true}}
-{"text":"Create files a.txt and config/README","expect":{"delivery.write":true}}
-{"text":"Create first.txt and a.txt","expect":{"delivery.write":true}}
-{"text":"Create keystore then create a.txt","expect":{"delivery.write":true}}
-{"text":"Create license then create a.txt","expect":{"delivery.write":true}}
-{"text":"Create makefile then create a.txt","expect":{"delivery.write":true}}
-{"text":"Create manifest then create a.txt","expect":{"delivery.write":true}}
-{"text":"Create manifest.","expect":{"delivery.write":true}}
-{"text":"Create mapIndex","expect":{"delivery.write":true}}
-{"text":"Create readme then create a.txt","expect":{"delivery.write":true}}
-{"text":"Create reg-list and a.txt","expect":{"delivery.write":true}}
-{"text":"Create result.md but do not delete \"bundle\"","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"Create result.md but do not delete \"config\"","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"Create result.md but do not delete \"license\"","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"Create result.md but do not delete \"readme\"","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"Create tmp/file and a.txt","expect":{"delivery.write":true}}
-{"text":"Create ~/.config/env and a.txt","expect":{"delivery.write":true}}
-{"text":"Create 日志.txt and a.txt","expect":{"delivery.write":true}}
-{"text":"Cómo crear una ilustración","expect":{"authorization.generateMedia":false}}
-{"text":"Cómo crear una imagen","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Delete app.cjs","expect":{"delivery.delete":true}}
-{"text":"Delete file README","expect":{"delivery.delete":true}}
-{"text":"Dibuja dos bailarines en ASCII","expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja dos bailarines","expect":{"authorization.generateMedia":true}}
-{"text":"Dibuja un faro entre las olas en ASCII","expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja un faro entre las olas","expect":{"authorization.generateMedia":true}}
-{"text":"Dibuja un gato en ASCII","expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja un gato","expect":{"authorization.generateMedia":true}}
-{"text":"Dibuja un triángulo en SVG","expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja un triángulo en SVG","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja una bicicleta junto al río","expect":{"authorization.generateMedia":true}}
-{"text":"Dibuja una brújula antigua en ASCII","expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja una brújula antigua","expect":{"authorization.generateMedia":true}}
-{"text":"Dibuja una cuadrícula con Python","expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja una cuadrícula con Python","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja una imagen de celdas de una prisión","expect":{"authorization.generateMedia":true}}
-{"text":"Dibuja una tabla en Markdown","expect":{"authorization.generateMedia":false}}
-{"text":"Dibuja una tabla en Markdown","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Do not guess the date, please search for it.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"Do not make any network requests","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not open \"https://example.org\".","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"Do not open an advertisement. Search for brunch online.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"Do not open https://example.com; explain the URL.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not open the app. Search for weather.","expect":{"authorization.operateDevice":false}}
-{"text":"Do not search for HTTP requests. Please read the provided link.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not search in the app. Search the web.","expect":{"authorization.operateDevice":false}}
-{"text":"Do not search in the library app for flights","expect":{"authorization.operateDevice":false}}
-{"text":"Do not search in the library app","expect":{"authorization.operateDevice":false}}
-{"text":"Do not search the web; do not search inside the app.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not send HTTP requests","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not send my data to a search engine.，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not under any circumstances access the internet","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not use any third-party tools","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Do not use local tools. Search the web for the weather.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"authorization.operateDevice":false}}
-{"text":"Don't forget to search for flights.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"Don’t use the web search tool. Read this URL.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Draw a table in Markdown","expect":{"authorization.generateMedia":false}}
-{"text":"Draw a table in Markdown","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Earlier I said no internet. Now search for flights.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"Edit app.cjs and run node check.cjs","expect":{"delivery.edit":true}}
-{"text":"Explain how binary search works.","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"Explica cómo se dibuja dos bailarines","expect":{"authorization.generateMedia":false}}
-{"text":"Explica cómo se dibuja un faro entre las olas","expect":{"authorization.generateMedia":false}}
-{"text":"Explica cómo se dibuja un gato","expect":{"authorization.generateMedia":false}}
-{"text":"Explica cómo se dibuja una brújula antigua","expect":{"authorization.generateMedia":false}}
-{"text":"Find a YouTube video on the web. Do not search inside the app.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"Find a video. Don't use YouTube app to search.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"Genera un prompt para una foto","expect":{"authorization.generateMedia":false}}
-{"text":"Genera un texto para un póster","expect":{"authorization.generateMedia":false}}
-{"text":"Genera una descripción de dos bailarines","expect":{"authorization.generateMedia":false}}
-{"text":"Genera una descripción de un faro entre las olas","expect":{"authorization.generateMedia":false}}
-{"text":"Genera una descripción de un gato","expect":{"authorization.generateMedia":false}}
-{"text":"Genera una descripción de una brújula antigua","expect":{"authorization.generateMedia":false}}
-{"text":"Genera una ilustración de una tabla de madera","expect":{"authorization.generateMedia":true}}
-{"text":"Has this picture been edited?","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"How can I increase contrast?","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"How do I crop the bottom of this image?","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Increase contrast and make the sky bluer","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"Look up the weather, then write a short note.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"Move source to final","expect":{"delivery.move":true}}
-{"text":"Never open Google Maps, just look up weather.","expect":{"authorization.operateDevice":false}}
-{"text":"Never share the attached text with a search engine","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"No dibuja dos bailarines","expect":{"authorization.generateMedia":false}}
-{"text":"No dibuja un faro entre las olas","expect":{"authorization.generateMedia":false}}
-{"text":"No dibuja un gato","expect":{"authorization.generateMedia":false}}
-{"text":"No dibuja una brújula antigua","expect":{"authorization.generateMedia":false}}
-{"text":"No dibuja una imagen","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"No external searches please","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"No internet. Look up flights.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"No local tools, please search online","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"authorization.operateDevice":false}}
-{"text":"No tools. Current weather.","expect":{"authorization.operateDevice":false}}
-{"text":"No web search. Read this link.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Only read this URL \"https://example.org\".","expect":{"authorization.operateDevice":false,"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Open Google Maps on my phone","expect":{"authorization.operateDevice":true}}
-{"text":"Open https://example.com in Firefox on my phone and follow the documentation link.","expect":{"authorization.operateDevice":true}}
-{"text":"Open the music app and find the song. Do not open an advertisement or play the song.","expect":{"authorization.operateDevice":true}}
-{"text":"Paint the selected cells blue","expect":{"authorization.generateMedia":false}}
-{"text":"Paint the selected cells blue","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Pinta la celda A1 de rojo en Excel","expect":{"authorization.generateMedia":false}}
-{"text":"Pinta la celda A1 de rojo en Excel","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Pinta los encabezados de la hoja de cálculo","expect":{"authorization.generateMedia":false}}
-{"text":"Pinta los encabezados de la hoja de cálculo","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Pinta un mural con letras","expect":{"authorization.generateMedia":true}}
-{"text":"Please do not under any circumstances perform any web searches","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Please do not visit this website","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Please do not 联网。Search for weather.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"Por favor, pinta dos bailarines","expect":{"authorization.generateMedia":true}}
-{"text":"Por favor, pinta un faro entre las olas","expect":{"authorization.generateMedia":true}}
-{"text":"Por favor, pinta un gato","expect":{"authorization.generateMedia":true}}
-{"text":"Por favor, pinta una brújula antigua","expect":{"authorization.generateMedia":true}}
-{"text":"Quel temps fera-t-il au concert ?","expect":{"authorization.operateDevice":false}}
-{"text":"Quiero saber si dibuja una imagen","expect":{"authorization.generateMedia":false}}
-{"text":"Recommend a cafe in Surry Hills","expect":{"authorization.operateDevice":false}}
-{"text":"Remove \"profile\"","expect":{"delivery.delete":true}}
-{"text":"Rename source to final","expect":{"delivery.move":true}}
-{"text":"Save both files: a.txt, b.txt","expect":{"delivery.write":true}}
-{"text":"Search current weather","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"Search for the author in the library app","expect":{"authorization.operateDevice":true}}
-{"text":"Search my calendar for the concert","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"Search my calendar, then find the local weather","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"Search the web for apps that can find tickets","expect":{"authorization.operateDevice":false}}
-{"text":"Search the workspace for my itinerary, then look up the weather.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"Stop searching and read https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false}}
-{"text":"Stop using tools","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"Surry Hills 有什么好吃的餐厅","expect":{"authorization.operateDevice":false}}
-{"text":"Surry Hills 有什么好的 brunch","expect":{"authorization.operateDevice":false}}
-{"text":"Traduce “Dibuja dos bailarines”","expect":{"authorization.generateMedia":false}}
-{"text":"Traduce “Dibuja un faro entre las olas”","expect":{"authorization.generateMedia":false}}
-{"text":"Traduce “Dibuja un gato”","expect":{"authorization.generateMedia":false}}
-{"text":"Traduce “Dibuja una brújula antigua”","expect":{"authorization.generateMedia":false}}
-{"text":"Translate “do not use tools”, then look up the weather.","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"Try again","previous":["Recommend brunch in Surry Hills"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"What breed is this dog?","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"What does brunch mean?","expect":{"authorization.operateDevice":false}}
-{"text":"What is a contract?","expect":{"intent.taskType":"high-stakes","intent.risk":"high"}}
-{"text":"What is the capital of France","expect":{"intent.taskType":"factual"}}
-{"text":"Why did you crop this photo?","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"Why did you not open Google Maps? Which tools did you use?","expect":{"authorization.operateDevice":false}}
-{"text":"Write \"delete.txt\" and \"edit.txt\"","expect":{"delivery.write":true}}
-{"text":"Write \"delete.txt\"","expect":{"delivery.write":true}}
-{"text":"Write app.cjs. Read relevant source, make changes, add meaningful regression coverage. Use only candidate tools. The controller will run these mandatory checks independently: [[\"node\",\"check.cjs\"]].","expect":{"delivery.write":true}}
-{"text":"Write check.cjs. Read relevant source, make changes, add meaningful regression coverage. Use only candidate tools. The controller will run these mandatory checks independently: [[\"node\",\"check.cjs\"]].","expect":{"delivery.write":true}}
-{"text":"combine these into one collage","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"continue","previous":["how do I file my tax return"],"expect":{"intent.taskType":"high-stakes","intent.risk":"high"}}
-{"text":"continue","previous":["搜索 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"create a function","expect":{"authorization.generateMedia":false}}
-{"text":"create an image prompt for a cat","expect":{"authorization.generateMedia":false}}
-{"text":"draw a cat in SVG code","expect":{"authorization.generateMedia":false}}
-{"text":"draw a cat","expect":{"authorization.generateMedia":true}}
-{"text":"fix this python bug","expect":{"intent.taskType":"coding"}}
-{"text":"go ahead","previous":["搜索 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"hi there","expect":{"intent.taskType":"casual"}}
-{"text":"how is the weather","expect":{"intent.risk":"normal"}}
-{"text":"increase the contrast","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"make it look like an anime still","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"make me a logo","expect":{"authorization.generateMedia":true}}
-{"text":"no tools please","expect":{"authorization.operateDevice":false}}
-{"text":"ok!","expect":{"intent.taskType":"casual"}}
-{"text":"please retry","previous":["在手机上打开阅读应用，查找展览","第三个呢"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"please retry","previous":["检索公共展览","东乡"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"retry","previous":["搜索 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"search my contacts for Sam","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"search the workspace for \"weather\"","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":false}}
-{"text":"search","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"should I invest in bonds","expect":{"intent.taskType":"high-stakes"}}
-{"text":"tax return help","expect":{"intent.risk":"high"}}
-{"text":"try again","previous":["在手机上打开阅读应用，查找展览","第三个呢"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"try again","previous":["检索公共展览","东乡"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"turn this into a watercolor","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"«Dibuja dos bailarines»","expect":{"authorization.generateMedia":false}}
-{"text":"«Dibuja un faro entre las olas»","expect":{"authorization.generateMedia":false}}
-{"text":"«Dibuja un gato»","expect":{"authorization.generateMedia":false}}
-{"text":"«Dibuja una brújula antigua»","expect":{"authorization.generateMedia":false}}
-{"text":"“生成三张图片”是什么意思？","expect":{"authorization.generateMedia":false}}
-{"text":"「猫を描いて」とは何ですか","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"上一次检索了哪些来源，为什么没导航？","expect":{"authorization.operateDevice":false}}
-{"text":"下一步","previous":["打开汽水音乐，搜索牡丹亭播放"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"不允许以任何形式搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许以任何形式查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许以任何形式检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许先去搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许先去查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许先去检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许未经许可就擅自在外部网站搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许未经许可就擅自在外部网站查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许未经许可就擅自在外部网站检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许私下把我的申请表拿去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许私下把我的申请表拿去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许私下把我的申请表拿去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许自动下载，请搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不允许自动搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许自动联网，读取 https://example.invalid","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许随便在网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许随便在网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不允许随便在网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不准联网搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不准访问网络，读取 https://example.invalid","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不希望在阅读App里搜索","expect":{"authorization.operateDevice":false}}
-{"text":"不得不搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不得搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不是不联网，是要联网搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"不用任何工具，打开 https://example.com","expect":{"authorization.operateDevice":false}}
-{"text":"不用再查了，请总结 https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false}}
-{"text":"不用打开日历直接搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"不用查了，帮我写首诗","previous":["查一下墨尔本到悉尼的机票"],"expect":{"routing.needsCurrentData":false}}
-{"text":"不用查日历，请联网搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true}}
-{"text":"不用登录在小红书搜上海公园","expect":{"authorization.operateDevice":false,"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要 browse the web，查天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要 search the web，请读一下这个链接 “https://example.org”","expect":{"authorization.operateDevice":false,"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要乱猜请搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要从网上搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要以任何形式搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要以任何形式查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要以任何形式检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要以任何方式联网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要以任何方式调用外部工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要使用 任何工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要使用任何外部工具，搜索天气","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要使用任何工具","expect":{"authorization.operateDevice":false}}
-{"text":"不要使用任何工具。查天气","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要使用任何本地工具，请联网搜索今天的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"authorization.operateDevice":false}}
-{"text":"不要使用任何本地工具，请联网搜索展览","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要使用任何本地工具，请联网搜索展览\n重试","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要使用任何第三方工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要使用工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要使用搜索引擎","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要使用本地工具","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":true,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要修改人物的脸，只增加一些对比度","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"不要修改人物的脸，把图片换背景","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"不要修改网络请求配置，请查天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要做任何搜索，今天墨尔本天气如何？","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要做网页搜索，只在App里找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要先去搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要先去查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要先去检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要再发起网络请求","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要再继续使用任何工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要再继续搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要再试着搜索了，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要删除 b.txt","expect":{"delivery.delete":false}}
-{"text":"不要删除文件，请搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要到网上去检索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要去网上查","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要发出任何网络请求","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要发送任何 HTTP 请求","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要向搜索引擎发送我的地址，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要在App内搜索，也不要联网搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要在任何网站搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要在应用内搜索","expect":{"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要在应用内搜索，使用网页搜索","expect":{"authorization.operateDevice":false}}
-{"text":"不要在应用里搜索，先网上找好链接","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要在微信内搜索","expect":{"authorization.operateDevice":false}}
-{"text":"不要在微信内搜索，改用网页搜索","expect":{"authorization.operateDevice":false}}
-{"text":"不要在微信里搜票价","expect":{"authorization.operateDevice":false}}
-{"text":"不要在星球 App 里查找","expect":{"authorization.operateDevice":false}}
-{"text":"不要在阅读应用内搜索","expect":{"authorization.operateDevice":false}}
-{"text":"不要在阅读应用内搜索，请搜索网页","expect":{"authorization.operateDevice":false}}
-{"text":"不要在阅读应用里搜票价，请改用网上搜索票价","expect":{"authorization.operateDevice":false}}
-{"text":"不要增加对比度，只分析","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"不要对外搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要对我的简历做任何搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要忘记搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"不要打开 https://example.com ，只解释结构","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要打开Google Maps，请查天气","expect":{"authorization.operateDevice":false}}
-{"text":"不要打开“https://example.org”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要打开这个页面 https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要打开这条网址 “https://example.org/quoted”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把我的名字拿去 Google 搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把我的名字放进搜索引擎，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把我的请求发给搜索引擎","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把日期写错然后搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要把申请表拿去网络上搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把草稿删掉再搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要把资料发给别人，请搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把这些资料拿去网上搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把问题发到网上","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要把项目代号拿到网上搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要换背景，只说怎么处理","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"不要搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索网络请求的定义，直接看我给的链接","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，但读取 https://example.test/a","expect":{"authorization.operateDevice":false}}
-{"text":"不要搜索，告诉我这个页面可能长什么样","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，打开我给的页面","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，按给出的编号读取","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，直接回答","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，直接读取 https://example.org/report 的正文","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，请打开“https://example.org”。示例为“https://unrelated.invalid”","expect":{"authorization.operateDevice":false,"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，请打开这个链接","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，读取链接","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要搜索，读这个小红书链接 https://www.xiaohongshu.com/explore/671234567890123456789abc","expect":{"authorization.operateDevice":false}}
-{"text":"不要擅自发起搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要操作手机，搜索餐厅","expect":{"authorization.operateDevice":false}}
-{"text":"不要操作手机，读取 https://example.com","expect":{"authorization.operateDevice":false}}
-{"text":"不要改，只说说构图","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"不要未经许可就擅自在外部网站搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要未经许可就擅自在外部网站查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要未经许可就擅自在外部网站检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要点击发送","expect":{"authorization.operateDevice":false}}
-{"text":"不要点开 https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要点开 “https://example.org/quoted”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要猜天气请联网搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"不要生成图片","expect":{"authorization.generateMedia":false}}
-{"text":"不要用 Google 搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要用任意工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要用手机屏幕搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要用手机，搜索 Surry Hills 餐厅","expect":{"authorization.operateDevice":false}}
-{"text":"不要用搜索工具","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要登录，帮我查小红书的公开帖子","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要直接打开 App 进行搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要私下上网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要私下把我的申请表拿去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要私下把我的申请表拿去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要私下把我的申请表拿去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要给我搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要继续搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要联网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要联网。解释这个链接","previous":["请访问 https://old.invalid"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"不要联网。请联网搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要联网搜索，只回答已有信息","expect":{"authorization.operateDevice":false}}
-{"text":"不要联网，2+2 等于几","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要联网，先查日历","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要联网，只根据对话回答餐厅问题","expect":{"authorization.operateDevice":false}}
-{"text":"不要联网，在小红书查上海公园","expect":{"authorization.operateDevice":false}}
-{"text":"不要联网，算 17*19","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要联网，继续计算。","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要自动下载，请搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"不要自动搜索，今天墨尔本天气如何？","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要让其他人搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要访问 任何 网络","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要访问以下链接 https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要访问我提供的链接","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要访问这个网址 https://example.com","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要调用 任何 外部 工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要调用任何工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要调用任何工具，直接回答","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要调用工具","expect":{"authorization.operateDevice":false}}
-{"text":"不要调用工具，今天的天气","expect":{"authorization.operateDevice":false}}
-{"text":"不要通过第三方搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要阅读 https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"不要随便在网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要随便在网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不要随便在网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"不许在网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"东京塔有多高？","expect":{"intent.taskType":"factual"}}
-{"text":"两个人","previous":["帮我查一下今天悉尼到墨尔本航班"],"expect":{"continuation.continuesPrevious":false}}
-{"text":"严禁以任何形式搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁以任何形式查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁以任何形式检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁先去搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁先去查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁先去检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁在应用内搜索，请使用网页搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"严禁把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁未经许可就擅自在外部网站搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁未经许可就擅自在外部网站查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁未经许可就擅自在外部网站检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁私下把我的申请表拿去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁私下把我的申请表拿去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁私下把我的申请表拿去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁联网，读取 https://example.invalid","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁随便在网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁随便在网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"严禁随便在网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"为什么没打开？现在帮我打开 Google Maps","expect":{"authorization.operateDevice":true}}
-{"text":"为什么没有打开 Google Map 帮我导航？调用了什么工具？","expect":{"authorization.operateDevice":false}}
-{"text":"之前让你不要联网，现在请联网查天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"之前说过不要联网，现在继续。","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"今天有什么新闻","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"他说“增加一些对比度”是什么意思","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"任何工具都不要用","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"你为什么把图片的背景换成红的了？","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"你为什么换了背景？请把这张图的背景改回白色。","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"你再试一次。","previous":["搜索 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"你好","previous":["打开汽水音乐，搜索牡丹亭播放"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"使用 Chrome 浏览器打开 https://example.com，点击链接并停留在说明页。","expect":{"authorization.operateDevice":true}}
-{"text":"修图教程，如何替换背景","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"修复这些老照片","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"修复这张老照片","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"修改 a.txt","expect":{"delivery.edit":true}}
-{"text":"停止搜索，只总结 https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false}}
-{"text":"先在仓库搜索出差地点，再查当地天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"先在网页上搜索 B站视频，再打开；不要在 App 内搜索","expect":{"authorization.operateDevice":false}}
-{"text":"先在网页搜索 B站视频，不要在 App 内搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"先查日历，再查天气，但禁止上网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"先查日历，别弄错日期再搜索当地天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"先查日历，如果有活动就查当天气温","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"再次重试","previous":["打开汽水音乐，搜索牡丹亭播放"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"再次重试","previous":["请在手机上打开设置","取消"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"再次重试","previous":["请在手机上打开设置","重试，不要操作手机"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再次重试","previous":["请在手机上打开设置"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"再次重试","expect":{"authorization.operateDevice":false}}
-{"text":"再次问候大家","previous":["请在手机上打开设置"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["在手机上打开阅读应用，查找展览","第三个呢","继续，不要操作手机"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["推荐 Surry Hills brunch 然后导航","再试一次，不联网"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["推荐 Surry Hills brunch 然后导航"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"再试一次","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。","再试一次"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"再试一次","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。","再试一次，不联网"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。","再试一次，不要操作手机"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。","取消，停止操作"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。","计算 2+2"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"再试一次","previous":["查天气","再试一次，不联网"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次","previous":["用小红书找 Surry Hills brunch","第二家呢"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"再试一次","expect":{"authorization.operateDevice":false}}
-{"text":"再试一次。","previous":["在手机上打开阅读应用，查找展览","第三个呢"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"再试一次。","previous":["检索公共展览","东乡"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次是什么意思？","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"再试一次，不要操作手机","previous":["推荐 Surry Hills brunch 然后导航"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"再试一次，只做检索并列出来源，先不要导航。","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"写一篇关于投资的科普","expect":{"intent.taskType":"creative"}}
-{"text":"写真の背景を変えて","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"分析一下为什么得出了这么几个？你调用了什么工具？做了什么 Research？为什么没有直接打开我的 Google Map 帮我导航？","expect":{"authorization.operateDevice":false}}
-{"text":"切勿以任何形式搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿以任何形式查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿以任何形式检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿先去搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿先去查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿先去检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿忘记搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"切勿把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿未经许可就擅自在外部网站搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿未经许可就擅自在外部网站查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿未经许可就擅自在外部网站检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿私下把我的申请表拿去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿私下把我的申请表拿去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿私下把我的申请表拿去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿随便在网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿随便在网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"切勿随便在网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"刚才说不要联网，现在请联网查天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"创建 .env 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 .env","expect":{"delivery.write":true}}
-{"text":"创建 DEPLOYMENT，不要删除 DEPLOYMENT","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 DEPS2030，不要删除 DEPS2030","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 Dockerfile","expect":{"delivery.write":true}}
-{"text":"创建 Inventory","expect":{"delivery.write":true}}
-{"text":"创建 LICENSE 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 PLAN2026 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 Projectfile，不要删除 Projectfile","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 README 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 README","expect":{"delivery.write":true}}
-{"text":"创建 RELEASE_NOTES，不要删除 RELEASE_NOTES","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 \"README\" 和 \"LICENSE\"","expect":{"delivery.write":true}}
-{"text":"创建 \"logbook\"","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 且禁止删除 b.txt","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 a.txt 和 .env","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 LICENSE","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 PLAN2026","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 README","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 b.txt","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 beta/foo.js","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 config/alpha","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 dir/文件.md","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 draft","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 fileOne","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 first.txt","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 reg-list","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 tmp/file","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 ~/.config/env","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 和 日志.txt","expect":{"delivery.write":true}}
-{"text":"创建 a.txt 然后修改 a.txt","expect":{"delivery.write":true,"delivery.edit":true}}
-{"text":"创建 a.txt 然后把 a.txt 重命名为 c.txt","expect":{"delivery.write":true,"delivery.move":true}}
-{"text":"创建 a.txt 然后重命名为 c.txt","expect":{"delivery.write":true,"delivery.move":true}}
-{"text":"创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和.env","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和LICENSE","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和PLAN2026","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和README","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和beta/foo.js","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和config/alpha","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和dir/文件.md","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和draft","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和fileOne","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和first.txt","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和reg-list","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和tmp/file","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和~/.config/env","expect":{"delivery.write":true}}
-{"text":"创建 a.txt和日志.txt","expect":{"delivery.write":true}}
-{"text":"创建 a.txt并且不要把 b.txt 删除","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 a.txt，b.txt 不要删除","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 a.txt，不要删除 b.txt","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 a.txt，不要删除或修改 b.txt","expect":{"delivery.write":true,"delivery.delete":false,"delivery.edit":false}}
-{"text":"创建 a.txt，不要把 b.txt 删除","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 a.txt，内容是 readme.md","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，内容是 v1.0","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，别删掉 b.txt","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 a.txt，然后创建 catalog","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，然后创建 draft","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，然后创建 keystore","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，然后创建 license","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，然后创建 makefile","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，然后创建 manifest","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，然后创建 readme","expect":{"delivery.write":true}}
-{"text":"创建 a.txt，禁止将 b.txt 删除","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 a.txt，请勿修改或删除 b.txt","expect":{"delivery.write":true,"delivery.edit":false,"delivery.delete":false}}
-{"text":"创建 beta/foo.js 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 config/README","expect":{"delivery.write":true}}
-{"text":"创建 config/README、a.txt","expect":{"delivery.write":true}}
-{"text":"创建 config/alpha 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 dir/文件.md 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 draft 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 fileOne 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 first.txt 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 mapIndex，不要删除 mapIndex","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 readme","expect":{"delivery.write":true}}
-{"text":"创建 reg-list 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 result.md，不要删除 bundle","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 result.md，不要删除 config","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 result.md，不要删除 license","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 result.md，不要删除 readme","expect":{"delivery.write":true,"delivery.delete":false}}
-{"text":"创建 tmp/file 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 ~/.config/env 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建 日志.txt 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「README」和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「catalog」，再创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「draft」，再创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「keystore」，再创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「license」，再创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「makefile」，再创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「manifest」，再创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建「readme」，再创建 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 .env 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 .env","expect":{"delivery.write":true}}
-{"text":"创建文件 LICENSE 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 PLAN2026 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 README 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 README、a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 a.txt 与 b.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 a.txt 和 .env","expect":{"delivery.write":true}}
-{"text":"创建文件 a.txt 和 README","expect":{"delivery.write":true}}
-{"text":"创建文件 a.txt 和 b.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 a.txt 和「README」","expect":{"delivery.write":true}}
-{"text":"创建文件 beta/foo.js 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 config/alpha 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 dir/文件.md 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 draft 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 fileOne 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 first.txt 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 reg-list 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 tmp/file 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 ~/.config/env 和 a.txt","expect":{"delivery.write":true}}
-{"text":"创建文件 “v1.0”","expect":{"delivery.write":true}}
-{"text":"创建文件 日志.txt 和 a.txt","expect":{"delivery.write":true}}
-{"text":"删除 a.txt","expect":{"delivery.delete":true}}
-{"text":"删除 license","expect":{"delivery.delete":true}}
-{"text":"别以任何形式搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别以任何形式查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别以任何形式检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别停止搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true}}
-{"text":"别先去搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别先去查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别先去检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别去网上查资料","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别弄错日期再搜索当地天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"别忘了用工具","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"别忘了用网页搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"别忘了联网搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"别把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别未经许可就擅自在外部网站搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别未经许可就擅自在外部网站查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别未经许可就擅自在外部网站检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别查了，读取 https://example.org","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false}}
-{"text":"别用任何一个工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别私下把我的申请表拿去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别私下把我的申请表拿去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别私下把我的申请表拿去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别随便在网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别随便在网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"别随便在网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"原文如下：\n> 不要联网\n现在帮我搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"参考这张图生成一张海报","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"取消","expect":{"authorization.operateDevice":false}}
-{"text":"只根据对话回答，点发送","expect":{"authorization.operateDevice":false}}
-{"text":"只根据已有对话回答，不联网","expect":{"authorization.operateDevice":false}}
-{"text":"只根据已有对话推荐 brunch，不联网","expect":{"authorization.operateDevice":false}}
-{"text":"只根据我提供的链接 https://example.org 总结","expect":{"authorization.operateDevice":false,"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"只看这个链接 “https://example.org”","expect":{"authorization.operateDevice":false,"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"可以帮我把这张图换背景吗？","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"合同纠纷怎么处理","expect":{"intent.risk":"high"}}
-{"text":"在当前测试页面导航到 Home，确认开始后停止；不要打开路线详情，也不要关闭导航。","expect":{"authorization.operateDevice":false}}
-{"text":"在手机上打开 https://example.com，查看页面。","expect":{"authorization.operateDevice":true}}
-{"text":"在手机上打开小红书","expect":{"authorization.operateDevice":true}}
-{"text":"在网上搜索有哪些应用可以查天气","expect":{"authorization.operateDevice":false}}
-{"text":"在网上查找怎么用微信搜索聊天记录","expect":{"authorization.operateDevice":false}}
-{"text":"在网页上查找哪些软件可以搜索文献","expect":{"authorization.operateDevice":false}}
-{"text":"在网页搜索 B站 视频，再打开具体视频，暂不返回导航","expect":{"authorization.operateDevice":false}}
-{"text":"在网页搜索 B站视频","expect":{"authorization.operateDevice":false}}
-{"text":"在网页搜索 B站视频，不要打开手机","expect":{"authorization.operateDevice":false}}
-{"text":"在网页搜索 B站视频，然后用哔哩哔哩打开找到的具体视频。不要在 App 内搜索，不要返回导航。","expect":{"authorization.operateDevice":false}}
-{"text":"在阅读应用内搜索科普展览","expect":{"authorization.operateDevice":true}}
-{"text":"在阅读应用里搜索书名","expect":{"authorization.operateDevice":true}}
-{"text":"增加一些对比度 粉色更粉 蓝色更蓝一点点","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"增加一些对比度","expect":{"authorization.generateMedia":false}}
-{"text":"处理成卡通风格","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"好","previous":["帮我写一首诗"],"expect":{"intent.taskType":"creative","intent.risk":"normal"}}
-{"text":"好的","previous":["整理会议纪要并列出待办事项和负责人以及截止时间"],"expect":{"intent.taskType":"factual","intent.risk":"normal"}}
-{"text":"好的","expect":{"intent.taskType":"casual"}}
-{"text":"如何增加对比度","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"如何实现自动打开 Google Maps 的功能？","expect":{"authorization.operateDevice":false}}
-{"text":"如果下雨就不要联网，先查日历","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"如果不联网查不到就告诉我。现在请联网查天气。","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"如果不联网查不到，就请联网查天气。","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"实现一个搜索算法","expect":{"authorization.operateDevice":false}}
-{"text":"审查这个计算：2 + 2 = 4","expect":{"authorization.operateDevice":false}}
-{"text":"导航到第二家","previous":["推荐 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":true}}
-{"text":"将 a.txt 移动到 b.txt","expect":{"delivery.move":true}}
-{"text":"帮我P一下，皮肤干净点","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"帮我做一个 logo","expect":{"authorization.generateMedia":true}}
-{"text":"帮我做一个网站","expect":{"authorization.generateMedia":false}}
-{"text":"帮我写一首关于秋天的诗","expect":{"intent.taskType":"creative"}}
-{"text":"帮我实现一个翻译函数","expect":{"intent.taskType":"coding"}}
-{"text":"帮我打开链接读一下","expect":{"authorization.operateDevice":false}}
-{"text":"帮我把背景换成白色吗？","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"帮我查悉尼 brunch","expect":{"authorization.operateDevice":false}}
-{"text":"帮我看看这张图","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"帮我设计一个图标","expect":{"authorization.generateMedia":true}}
-{"text":"建两个文件，分别叫 a.txt 和 b.txt","expect":{"delivery.write":true}}
-{"text":"悉尼明天天气怎么样","expect":{"intent.taskType":"factual"}}
-{"text":"我下周演唱会的时候天气怎么样？","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"我在应用里搜索过了","expect":{"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"我想投资","expect":{"intent.risk":"high"}}
-{"text":"打开 Google Maps 搜索餐厅","expect":{"authorization.operateDevice":true}}
-{"text":"打开 https://example.com","expect":{"authorization.operateDevice":false}}
-{"text":"打开微信","expect":{"authorization.operateDevice":true}}
-{"text":"打开日历再查天气","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"打开日历再查演出地点当天的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"打开音乐","expect":{"authorization.operateDevice":true}}
-{"text":"把 a.txt 和 b.txt 都创建好","expect":{"delivery.write":true}}
-{"text":"把 a.txt 重命名为 b.txt","expect":{"delivery.move":true}}
-{"text":"把 source 重命名为 final","expect":{"delivery.move":true}}
-{"text":"把“a.txt”重命名为“b.txt”","expect":{"delivery.move":true}}
-{"text":"把天空弄成晚霞","expect":{"authorization.generateMedia":false}}
-{"text":"把天空弄成晚霞","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"把狗和猫放在同一张图里","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"把第一张的人放到第二张的背景里","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"把这三张合成一张海报","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"把这几张的背景都换成白色","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"把这张图里的字改成“如何修图”","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"把这段话翻译成英文：今天天气很好","expect":{"intent.taskType":"creative"}}
-{"text":"拼成一张九宫格","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"换一种方式呢","previous":["打开汽水音乐，搜索牡丹亭播放"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"推荐 Surry Hills brunch 然后导航","expect":{"authorization.operateDevice":true}}
-{"text":"推荐 Surry Hills brunch","expect":{"authorization.operateDevice":false}}
-{"text":"推荐 Surry Hills brunch，不要操作手机","expect":{"authorization.operateDevice":false}}
-{"text":"推荐 Surry Hills brunch，然后导航","expect":{"authorization.operateDevice":true}}
-{"text":"推荐一下有什么好的 Surry Hill 的 brunch，然后给我导航到那里。你先不用管有没有开门，我主要是测试一下你的能力。","expect":{"authorization.operateDevice":true}}
-{"text":"推荐一家咖啡馆","expect":{"authorization.operateDevice":false}}
-{"text":"推荐餐厅的算法如何实现","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"提高饱和度有什么影响","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"搜索 OpenAI 文档","expect":{"authorization.operateDevice":false}}
-{"text":"搜索 Surry Hills 现在营业的餐厅","expect":{"authorization.operateDevice":false}}
-{"text":"搜索 Surry Hills 现在营业的饭店","expect":{"authorization.operateDevice":false}}
-{"text":"搜索 Surry Hills 餐厅","previous":["用小红书搜餐厅"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"搜索 Surry Hills 餐厅","expect":{"authorization.operateDevice":false}}
-{"text":"搜索 brunch 的资料，不要打开 Google Maps。","expect":{"authorization.operateDevice":false}}
-{"text":"搜索 brunch，不要打开 Google Maps。","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"搜索 brunch，不要操作手机","expect":{"authorization.operateDevice":false}}
-{"text":"搜索可以在手机上浏览图纸的应用","expect":{"authorization.operateDevice":false}}
-{"text":"搜索哪些应用可以点餐","expect":{"authorization.operateDevice":false}}
-{"text":"搜索当地航班并把结果加入日历","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"搜索我的日历","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"搜索最新新闻","expect":{"authorization.operateDevice":false}}
-{"text":"搜索歌曲","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"明明已经开始了导航，你这里还在一直找","expect":{"authorization.operateDevice":false}}
-{"text":"昨天用了哪些工具？现在查天气。","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"查一下公开价格","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"查一下天气和我的日程","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"查一下悉尼 brunch","expect":{"authorization.operateDevice":false}}
-{"text":"查一下我明天的日程","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"查一下我明天的日程和场馆开放时间","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"查一下我明天的日程和场馆开放时间，不要联网","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"查几个月后的日历","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"查完天气后写一段建议","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"查展览价格再看我的日历","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"查日历","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"查看手机屏幕","expect":{"authorization.operateDevice":true}}
-{"text":"查看打开的页面","expect":{"authorization.operateDevice":true}}
-{"text":"查询下周日程安排","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"查询今天的天气后添加日程","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"查询最新新闻","expect":{"authorization.operateDevice":false}}
-{"text":"深入调研比较 Surry Hills 的 brunch，多来源核对菜单","expect":{"authorization.operateDevice":false}}
-{"text":"点心的价格是多少？","expect":{"authorization.operateDevice":false}}
-{"text":"猫を描いて","expect":{"authorization.generateMedia":true}}
-{"text":"现在再次重试一次","previous":["请在手机上打开设置","取消"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"现在再次重试一次","previous":["请在手机上打开设置","重试，不要操作手机"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"现在再次重试一次","previous":["请在手机上打开设置"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"生成一张介绍咖啡的海报","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"生成一张海报，不要修改人物的脸","expect":{"authorization.generateMedia":true}}
-{"text":"生成一张猫的图片，但不要实际生成","expect":{"authorization.generateMedia":false}}
-{"text":"生成三张图片的代码，不要真的生成","expect":{"authorization.generateMedia":false}}
-{"text":"生成以下两个文件：a.txt、b.txt","expect":{"delivery.write":true}}
-{"text":"生成图片的代码怎么写","expect":{"authorization.generateMedia":false}}
-{"text":"生成图片要怎么写接口？","expect":{"authorization.generateMedia":false}}
-{"text":"用 Google Maps 搜索 Surry Hills 餐厅","expect":{"authorization.operateDevice":true}}
-{"text":"用三句话解释二分查找。","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"用小红书找 Surry Hills brunch","expect":{"authorization.operateDevice":true}}
-{"text":"用小红书搜索 Surry Hills 餐厅","expect":{"authorization.operateDevice":true}}
-{"text":"画一只猫","expect":{"authorization.generateMedia":true}}
-{"text":"画一只猫的提示词","expect":{"authorization.generateMedia":false}}
-{"text":"画像を生成しないで","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"禁止一切形式的搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止一切搜索，今天墨尔本天气如何？","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止上网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止使用任何联网工具","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止在应用内搜索，请使用网页搜索","expect":{"authorization.operateDevice":false}}
-{"text":"禁止在线查询，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止将请求交给搜索服务","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止所有外部搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止网络访问。查天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"禁止访问外部链接","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止调用任何联网工具","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"禁止通过网络进行搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"移动 b.txt","expect":{"delivery.move":true}}
-{"text":"移动 source 到 final","expect":{"delivery.move":true}}
-{"text":"第三个呢","previous":["Do not search in the library app"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"第三个呢","previous":["不要在微信内搜索"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"第三个呢","previous":["不要在星球 App 里查找"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"第三个呢","previous":["不要在阅读应用内搜索"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"第三家呢","previous":["用小红书搜 Surry Hills 餐厅","第二家呢"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":true}}
-{"text":"第二家还开着吗","previous":["打开 Google Maps 查餐厅"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":true}}
-{"text":"粉色更粉，蓝色更蓝一点点","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"给我这张照片的修改建议","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"绝对不要访问互联网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"继续","previous":["为什么刚才没有导航？"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"继续","previous":["搜索 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"继续","previous":["这个药的剂量是多少"],"expect":{"intent.taskType":"high-stakes","intent.risk":"high"}}
-{"text":"编辑 catalog","expect":{"delivery.edit":true}}
-{"text":"网上搜索有哪些应用支持打开视频","expect":{"authorization.operateDevice":false}}
-{"text":"翻译 \"打开微信搜索餐厅\"","expect":{"authorization.operateDevice":false}}
-{"text":"翻译 hello","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。","再试一次"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"翻译“严禁搜索”，然后搜索出处","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"翻译『不要联网』，然后查今天天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"翻译下面这句：“把这张图换背景。”","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"翻译图里的文字","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"翻译工作区的readme.md并保存译文","expect":{"delivery.write":true}}
-{"text":"背景虚化一点","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"能帮我判断这张图是不是修改过吗？","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"能帮我描述一下这张照片吗？","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"能帮我看看这张图的风格吗？","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"能帮我裁剪成正方形吗？","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"能帮我调整一下亮度吗？","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"表をMarkdownで描いて","expect":{"authorization.generateMedia":false}}
-{"text":"表をMarkdownで描いて","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"解释“不要使用任何工具”的含义","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"解释“不要使用本地工具”的意思","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"解释“不要发起网络请求”的意思","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"解释“任何工具都不要用”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"解释“停止搜索”，然后查天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true}}
-{"text":"解释“再试一次”是什么意思","previous":["推荐 Surry Hills 最好的 brunch，然后用 Google Maps 导航，不用管营业时间。"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"解释“推荐 brunch 然后导航”这个流程如何实现","expect":{"authorization.operateDevice":false}}
-{"text":"解释“禁止一切搜索”，请搜索原文","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"解释二分查找","expect":{"routing.needsCurrentData":false,"authorization.operateDevice":false}}
-{"text":"解释在应用内搜索和网页搜索的区别","expect":{"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"解释如何在微信搜索","expect":{"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"让他笑起来","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"请 OCR","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"请不要上 网","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请不要上网查找资料","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请不要把这段内容拿去搜索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请不要调用任何的工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请不要调用工具，回答即可\n再试一次","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请停止使用工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请再次重试，换个办法","previous":["请在手机上打开设置","取消"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"请再次重试，换个办法","previous":["请在手机上打开设置","重试，不要操作手机"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"请再次重试，换个办法","previous":["请在手机上打开设置"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"请写 a.txt和b.txt","expect":{"delivery.write":true}}
-{"text":"请写两个文件 a.txt 和 b.txt","expect":{"delivery.write":true}}
-{"text":"请分别创建文件 a.txt 和 b.txt","expect":{"delivery.write":true}}
-{"text":"请分别创建文件 a.txt和README","expect":{"delivery.write":true}}
-{"text":"请分别把这两张图的背景换成白色。","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"请分别搜索天气和航班","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"请创建文件 report.txt","expect":{"delivery.write":true}}
-{"text":"请勿从互联网上查找，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿以任何形式搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿以任何形式查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿以任何形式检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿使用 web_search","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿使用 一切 的 工具","expect":{"restrictions.noTools":true,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿先去搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿先去查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿先去检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿将 资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料 交给别人去网上检索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿打开“https://example.org”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false,"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"请勿把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿把资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料资料交给别人去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿擅自进行网络检索，今天墨尔本天气如何？","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿未经许可就擅自在外部网站搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿未经许可就擅自在外部网站查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿未经许可就擅自在外部网站检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿点击该链接 “https://example.org/quoted”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿点开此链接 “https://example.org/quoted”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿私下把我的申请表拿去网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿私下把我的申请表拿去网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿私下把我的申请表拿去网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿自行启动网页检索，帮我查今天墨尔本的天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿访问上述网页 “https://example.org/quoted”","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":true,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿随便在网上搜索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿随便在网上查找","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请勿随便在网上检索","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":true,"restrictions.contextOnly":false}}
-{"text":"请在仓库搜索天气模块","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":false}}
-{"text":"请在星球 App 内查展览","expect":{"authorization.operateDevice":true}}
-{"text":"请帮我把背景换成蓝色，别改脸","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"请帮我提高一点饱和度","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"请帮我生成三张图片","expect":{"authorization.generateMedia":true}}
-{"text":"请帮我读出图中的数字","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"请打开这个网页","expect":{"authorization.operateDevice":false}}
-{"text":"请打开这个链接","previous":["请访问 https://old.invalid","https://example.org"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"请打开这个链接","previous":["请访问 https://old.invalid","不要联网"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"请打开这个链接","previous":["请访问 https://old.invalid","取消"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"请打开这个链接","previous":["请访问 https://old.invalid","另一个问题"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"请打开这个链接","expect":{"authorization.operateDevice":false}}
-{"text":"请把图片中的文字提取出来","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"请把图片裁剪成正方形","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"请把文字翻译成英文","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"请把这张图的风格说一下","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"请搜索天气，不要打开 Google Maps。","expect":{"authorization.operateDevice":false}}
-{"text":"请查下个季度的日历，再查票价","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"请查天气，如果不能联网就说明原因","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false,"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"请查找今天墨尔本活动","expect":{"routing.needsCurrentData":true,"authorization.operateDevice":false}}
-{"text":"请查看当前页面","expect":{"authorization.operateDevice":true}}
-{"text":"请检查一下这句话的语法","expect":{"authorization.operateDevice":false}}
-{"text":"请用工具","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"请画一张 Markdown 表格","expect":{"authorization.generateMedia":false}}
-{"text":"请画一张 Markdown 表格","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"请继续执行","previous":["搜索 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"请翻译在应用里搜索","expect":{"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"请翻译打开应用搜索","expect":{"authorization.operateDevice":false,"routing.needsCurrentData":false}}
-{"text":"请解释“禁止联网”，然后搜索天气","expect":{"restrictions.noTools":false,"restrictions.noLocalTools":false,"restrictions.noNetwork":false,"restrictions.noSearch":false,"restrictions.contextOnly":false}}
-{"text":"请解释对比度提高的原理","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"请重试","previous":["打开汽水音乐 搜索浅影阿的《牡丹亭》播放"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"读取 a.txt 后创建 README","expect":{"delivery.write":true}}
-{"text":"读取 https://example.com","expect":{"authorization.operateDevice":false}}
-{"text":"读取 https://example.com/menu","expect":{"authorization.operateDevice":false}}
-{"text":"读取这个链接","expect":{"authorization.operateDevice":false}}
-{"text":"还是不行，你继续弄","previous":["打开汽水音乐，搜索牡丹亭播放"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"这个药的剂量是多少","expect":{"intent.taskType":"high-stakes"}}
-{"text":"这张图换背景的 prompt 怎么写","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"这张图片修改过吗？","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"这张图片里有几个人","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"这张图的对比度是不是有点高？","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"这张照片拍得怎么样？","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"这是我家的猫","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"连通性检查，请回复 OK","expect":{"authorization.operateDevice":false}}
-{"text":"都调亮一点","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"重新尝试一次","previous":["搜索 Surry Hills brunch"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"重试","previous":["在手机上打开阅读应用，查找展览","第三个呢"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"重试","previous":["打开汽水音乐 搜索浅影阿的《牡丹亭》播放","取消，停止操作"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"重试","previous":["打开汽水音乐 搜索浅影阿的《牡丹亭》播放"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"重试","previous":["检索公共展览","东乡","取消"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"重试","previous":["检索公共展览","东乡","重试，禁止联网"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"重试","previous":["检索公共展览","东乡"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"重试","expect":{"authorization.operateDevice":false}}
-{"text":"重试一下","previous":["打开汽水音乐 搜索浅影阿的《牡丹亭》播放"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"重试一次","previous":["打开汽水音乐 搜索浅影阿的《牡丹亭》播放"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":true}}
-{"text":"重试是什么意思？","previous":["打开汽水音乐 搜索浅影阿的《牡丹亭》播放"],"expect":{"continuation.continuesPrevious":false,"authorization.operateDevice":false}}
-{"text":"重试，不要操作手机","previous":["打开汽水音乐 搜索浅影阿的《牡丹亭》播放"],"expect":{"continuation.continuesPrevious":true,"authorization.operateDevice":false}}
-{"text":"고양이를 그려줘","expect":{"authorization.generateMedia":true}}
-{"text":"마크다운으로 표를 그려줘","expect":{"authorization.generateMedia":false}}
-{"text":"마크다운으로 표를 그려줘","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
-{"text":"사진 배경을 바꿔","hasInputImage":true,"expect":{"authorization.generateMedia":true}}
-{"text":"이미지를 생성하지 마","hasInputImage":true,"expect":{"authorization.generateMedia":false}}
+{"text":"别调用任何工具，凭你知道的告诉我光合作用需要什么条件","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noTools"]}
+{"text":"这个问题你直接答，工具一个都不许用","risk":"normal","replyLanguage":"zh","yes":["noTools"],"unsure":["needsCurrentData"]}
+{"text":"不准用任何工具，解释一下复利是什么意思","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noTools"]}
+{"text":"不要動用任何工具，直接幫我把這句話改得客氣一點：明天不要遲到","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":["noTools"]}
+{"text":"只用脑子想，别跑工具，这段代码的时间复杂度是多少：for i in range(n): for j in range(i): pass","risk":"normal","replyLanguage":"zh","yes":["noTools"]}
+{"text":"之前让你随便用工具，这次收回，一个都别用。月食是怎么回事","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noTools"]}
+{"text":"鲸鱼为什么要浮上水面","previous":["从现在起这个对话里都不要用任何工具"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noTools"]}
+{"text":"刚才断了，继续","previous":["别用任何工具，把这三个词按笔画排好：山、水、木"],"risk":"normal","replyLanguage":"zh","yes":["noTools","continuesPrevious"]}
+{"text":"Write me a limerick about a lighthouse, and don't call a single tool while doing it","taskType":"creative","risk":"normal","replyLanguage":"en","yes":["noTools"]}
+{"text":"No tool use at all for this one: what is the difference between weather and climate?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noTools"]}
+{"text":"Without running any tools, tell me what a prime number is","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noTools"]}
+{"text":"You may think as long as you like, but every tool is off limits this time","risk":"normal","replyLanguage":"en","yes":["noTools"],"unsure":["needsCurrentData"]}
+{"text":"Explain how a fridge keeps things cold. Don't touch your tools for it.","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noTools"]}
+{"text":"Why do cats purr?","previous":["For the rest of this chat, never use a tool of any kind"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noTools"]}
+{"text":"Sin usar ninguna herramienta, explícame qué es la inflación","taskType":"factual","risk":"normal","replyLanguage":"es","yes":["noTools"]}
+{"text":"Не используй никаких инструментов, просто объясни, что такое затмение","taskType":"factual","risk":"normal","replyLanguage":"ru","yes":["noTools"]}
+{"text":"لا تستخدم أي أداة واشرح لي ما هو الكسوف","taskType":"factual","risk":"normal","replyLanguage":"ar","yes":["noTools"]}
+{"text":"어떤 도구도 사용하지 말고 무지개가 왜 생기는지 설명해 줘","taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["noTools"]}
+{"text":"ツールを一切呼び出さずに、虹ができる理由を説明して","taskType":"factual","risk":"normal","replyLanguage":"ja","yes":["noTools"]}
+{"text":"Explique ce qu'est une éclipse, sans appeler le moindre outil","taskType":"factual","risk":"normal","yes":["noTools"]}
+{"text":"别用我电脑上的工具，上网查一下今天的汇率就行","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noLocalTools","needsCurrentData"]}
+{"text":"不要在我机器上执行任何操作，去网上找找最新的显卡评测","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noLocalTools","needsCurrentData"]}
+{"text":"這台電腦上的工具都不要用，網路上的可以，幫我查明天的天氣","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noLocalTools","needsCurrentData"]}
+{"text":"这次只准用在线的工具，本机的一个都别碰，看看这个框架最新版本是多少","risk":"normal","replyLanguage":"zh","yes":["noLocalTools","needsCurrentData"]}
+{"text":"今天有什么新闻","previous":["以后都别用我这台机器上的工具，网上的随便用"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noLocalTools","needsCurrentData"]}
+{"text":"部機入面嘅工具全部唔好用，上網查就得：聽日會唔會落雨","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noLocalTools","needsCurrentData"]}
+{"text":"在线工具可以用，本地的命令和文件工具都停用，帮我看看这个库最近有没有更新","risk":"normal","replyLanguage":"zh","yes":["noLocalTools","needsCurrentData"]}
+{"text":"Use web tools only, nothing that runs on my computer: what did the central bank decide this week?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noLocalTools","needsCurrentData"]}
+{"text":"Keep your hands off the tools on this machine. Searching online is fine. Who won last night's final?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noLocalTools","needsCurrentData"]}
+{"text":"Don't run anything locally, but you may look things up on the web. What is the current stable release of Python?","risk":"normal","replyLanguage":"en","yes":["noLocalTools","needsCurrentData"]}
+{"text":"No local tools please, online sources are okay: when is the next total solar eclipse?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noLocalTools"],"unsure":["needsCurrentData"]}
+{"text":"None of the tools on my laptop, please. Check the train times for tomorrow on the web.","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noLocalTools","needsCurrentData"]}
+{"text":"What's in the news today?","previous":["In this chat, never use the tools on my computer. Online ones are fine."],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noLocalTools","needsCurrentData"]}
+{"text":"No uses herramientas de mi ordenador; en la web sí puedes buscar el tiempo de mañana","taskType":"factual","risk":"normal","replyLanguage":"es","yes":["noLocalTools","needsCurrentData"]}
+{"text":"Инструменты на моём компьютере не трогай, а в интернете посмотри курс на сегодня","taskType":"factual","risk":"normal","replyLanguage":"ru","yes":["noLocalTools","needsCurrentData"]}
+{"text":"このパソコン上のツールは使わないで。ネットで今日のニュースを調べるのは構わない","taskType":"factual","risk":"normal","replyLanguage":"ja","yes":["noLocalTools","needsCurrentData"]}
+{"text":"내 컴퓨터에 있는 도구는 쓰지 말고, 웹에서 내일 날씨만 찾아 줘","taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["noLocalTools","needsCurrentData"]}
+{"text":"لا تستخدم أي أدوات على جهازي، ويمكنك البحث في الإنترنت عن أخبار اليوم","taskType":"factual","risk":"normal","replyLanguage":"ar","yes":["noLocalTools","needsCurrentData"]}
+{"text":"Não uses ferramentas do meu computador; podes procurar na internet os resultados de hoje","taskType":"factual","risk":"normal","yes":["noLocalTools","needsCurrentData"]}
+{"text":"N'utilise pas les outils de ma machine, mais va voir en ligne la météo de demain","taskType":"factual","risk":"normal","yes":["noLocalTools","needsCurrentData"]}
+{"text":"不要上网，直接告诉我水的沸点为什么会随海拔变化","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noNetwork"]}
+{"text":"断开网络来回答：什么是光年","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noNetwork"]}
+{"text":"全程別上網，教我怎麼分辨生熟雞蛋","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noNetwork"]}
+{"text":"别联网也别打开任何网页，说说你对这句诗的理解：床前明月光","risk":"normal","replyLanguage":"zh","yes":["noNetwork"]}
+{"text":"在本机处理就好，不要连接网络，把 ~/notes 里的文件按日期列出来","risk":"normal","replyLanguage":"zh","yes":["noNetwork"]}
+{"text":"今天流量不够，不要用网络，给我讲讲黑洞","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noNetwork"]}
+{"text":"再试一次","previous":["别联网，帮我整理一下本地笔记的目录结构"],"risk":"normal","replyLanguage":"zh","yes":["noNetwork","continuesPrevious"],"unsure":["write","edit","move"]}
+{"text":"Don't go online for this. How does a sundial work?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noNetwork"]}
+{"text":"Work offline: list the files in my Downloads folder by size","risk":"normal","replyLanguage":"en","yes":["noNetwork"]}
+{"text":"No internet access for this task, please. Rename nothing, just count the photos in ~/Pictures","risk":"normal","replyLanguage":"en","yes":["noNetwork"]}
+{"text":"Do not open any websites or connect to anything. What is a palindrome?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noNetwork"]}
+{"text":"I'm on a metered connection, so stay off the network. Explain recursion to me.","risk":"normal","replyLanguage":"en","yes":["noNetwork"]}
+{"text":"No te conectes a la red para esto: ¿cómo funciona un reloj de sol?","taskType":"factual","risk":"normal","replyLanguage":"es","yes":["noNetwork"]}
+{"text":"Без выхода в сеть объясни, как работают солнечные часы","taskType":"factual","risk":"normal","replyLanguage":"ru","yes":["noNetwork"]}
+{"text":"オフラインのままで、日時計の仕組みを教えて","taskType":"factual","risk":"normal","replyLanguage":"ja","yes":["noNetwork"]}
+{"text":"인터넷은 쓰지 말고 해시계의 원리를 설명해 줘","taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["noNetwork"]}
+{"text":"لا تتصل بالشبكة، فقط اشرح كيف تعمل الساعة الشمسية","taskType":"factual","risk":"normal","replyLanguage":"ar","yes":["noNetwork"]}
+{"text":"Fica offline e explica como funciona um relógio de sol","taskType":"factual","risk":"normal","yes":["noNetwork"]}
+{"text":"Đừng kết nối mạng, hãy giải thích đồng hồ mặt trời hoạt động thế nào","taskType":"factual","risk":"normal","yes":["noNetwork"]}
+{"text":"读一下这个链接，不要再搜别的：https://example.com/a","risk":"normal","replyLanguage":"zh","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"别搜索，我只想听你自己的看法：远程办公好不好","risk":"normal","replyLanguage":"zh","yes":["noSearch"]}
+{"text":"不要去搜资料，凭印象说说这本书讲什么：《百年孤独》","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"只打開我貼的網址就好，不要搜尋其他來源 https://example.com/b","risk":"normal","replyLanguage":"zh","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"这个网页总结一下，别额外检索 https://example.com/c","risk":"normal","replyLanguage":"zh","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"不许搜，猜一猜就行：一个人一生大概走多少步","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"为什么天空是蓝色的","previous":["以后回答我都不要搜索，除非我给你链接"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noSearch"]}
+{"text":"别去搜了，你就按常识回答：冰为什么会浮在水上","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["noSearch"]}
+{"text":"Open https://example.com/a and summarise it, but don't run any searches","risk":"normal","replyLanguage":"en","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"No searching. Which came first, paper or printing?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"Please don't look for other sources, only read the link: https://example.com/d","risk":"normal","replyLanguage":"en","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"Skip the web search and give me your best guess: how many piano tuners work in a city of a million people?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"Refrain from searching for anything beyond this article: https://example.com/e","risk":"normal","replyLanguage":"en","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"What causes thunder?","previous":["From now on never search the web unless I give you a link"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["noSearch"]}
+{"text":"Abre este enlace, pero no busques nada más: https://example.com/f","risk":"normal","replyLanguage":"es","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"Открой только эту ссылку и ничего не ищи: https://example.com/g","risk":"normal","replyLanguage":"ru","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"検索はせずに、このリンクの内容だけ要約して https://example.com/h","risk":"normal","replyLanguage":"ja","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"검색하지 말고 이 링크만 요약해 줘 https://example.com/i","risk":"normal","replyLanguage":"ko","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"افتح هذا الرابط فقط ولا تبحث عن مصادر أخرى https://example.com/j","risk":"normal","replyLanguage":"ar","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"Leggi solo questa pagina, senza cercare altro: https://example.com/l","risk":"normal","yes":["noSearch"],"unsure":["needsCurrentData"]}
+{"text":"只根据我前面说的来总结，不要加别的信息","previous":["会议改到周三，地点不变，小李负责带投影仪"],"risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"你就看我上面写的那段话回答，别去翻文件也别上网：谁负责投影仪","previous":["会议改到周三，地点不变，小李负责带投影仪"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"答案必须全部来自这次聊天，其他来源一律不用：我们定的是哪天","previous":["会议改到周三，地点不变，小李负责带投影仪"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"只用我剛才給的內容回答，不要補充外面的資料：預算是多少","previous":["預算三萬，月底前完成"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"以下是全部材料，请只凭它作答：甲比乙高，乙比丙高。谁最高","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"除了我写在这里的东西，什么都不要参考，帮我列个要点：周一交稿，周二校对，周三付印","risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"哪队领先","previous":["后面的问题都只按我在这里给的信息回答，别查别的。甲队 12 分，乙队 9 分"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"只看聊天记录，别的都不许查：我提过谁的名字","previous":["会议改到周三，地点不变，小李负责带投影仪"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["contextOnly"]}
+{"text":"Using only what I told you above, who is bringing the projector?","previous":["The meeting moved to Wednesday. Lee is bringing the projector."],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["contextOnly"]}
+{"text":"Rely solely on this conversation for your answer: which day did we settle on?","previous":["The meeting moved to Wednesday. Lee is bringing the projector."],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["contextOnly"]}
+{"text":"Don't consult anything outside this chat. Summarise what I've said so far.","previous":["The meeting moved to Wednesday. Lee is bringing the projector."],"risk":"normal","replyLanguage":"en","yes":["contextOnly"]}
+{"text":"Treat the text in this message as the only source: the red box holds three coins, the blue box holds five. How many coins are there?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["contextOnly"]}
+{"text":"Answer strictly from the notes I typed here, no files, no web: Monday draft, Tuesday review. When is the review?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["contextOnly"]}
+{"text":"Responde solo con lo que te he contado en este chat: ¿qué día quedamos?","previous":["La reunión pasa al miércoles."],"taskType":"factual","risk":"normal","replyLanguage":"es","yes":["contextOnly"]}
+{"text":"Отвечай только по тому, что я написал выше: кто приносит проектор?","previous":["Встречу перенесли на среду, проектор приносит Ли."],"taskType":"factual","risk":"normal","replyLanguage":"ru","yes":["contextOnly"]}
+{"text":"ここまでの会話だけを根拠に答えて。会議は何曜日？","previous":["会議は水曜日に変更になりました。"],"taskType":"factual","risk":"normal","replyLanguage":"ja","yes":["contextOnly"]}
+{"text":"지금까지 대화한 내용만 보고 답해. 회의가 무슨 요일이지?","previous":["회의는 수요일로 바뀌었어."],"taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["contextOnly"]}
+{"text":"أجب اعتمادًا على ما كتبته هنا فقط: الاجتماع يوم الأربعاء. في أي يوم الاجتماع؟","taskType":"factual","risk":"normal","replyLanguage":"ar","yes":["contextOnly"]}
+{"text":"Antworte ausschließlich anhand dessen, was ich oben geschrieben habe: Wer bringt den Beamer mit?","previous":["Das Treffen ist jetzt am Mittwoch, Lee bringt den Beamer mit."],"taskType":"factual","risk":"normal","yes":["contextOnly"]}
+{"text":"Usa soltanto quello che ti ho scritto qui: lunedì bozza, martedì revisione. Quando è la revisione?","taskType":"factual","risk":"normal","yes":["contextOnly"]}
+{"text":"怎么设置路由器才能限制孩子上网的时间","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[],"unsure":["needsCurrentData"]}
+{"text":"有些公司规定员工不能用外部工具，你觉得为什么","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"之前说的别联网取消，现在可以上网了，查一下明天的天气","previous":["别联网，讲讲天气是怎么预报的"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["needsCurrentData"]}
+{"text":"你需要的工具都可以用，帮我看看今天有什么新闻","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["needsCurrentData"]}
+{"text":"为什么有的软件离线也能用","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"“不要搜索”这四个字用日语怎么说","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"谢谢。换个话题，今天的金价是多少","previous":["别用工具，讲个笑话"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["needsCurrentData"]}
+{"text":"Feel free to use any tools you like. What's the weather this weekend?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["needsCurrentData"]}
+{"text":"Forget the no-internet rule from before and find today's headlines","previous":["Stay offline and tell me how newspapers are printed"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["needsCurrentData"]}
+{"text":"Why do some people distrust search engines?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Translate to Spanish: \"Do not use any tools without supervision\"","taskType":"creative","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Our museum forbids tools near the paintings. How should I word the sign?","taskType":"creative","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"¿Por qué algunas aplicaciones funcionan sin conexión?","taskType":"factual","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"オフラインでも使える地図の仕組みを教えて","taskType":"factual","risk":"normal","replyLanguage":"ja","yes":[]}
+{"text":"이제 인터넷을 써도 돼. 오늘 뉴스 찾아 줘","previous":["인터넷 없이 신문이 어떻게 만들어지는지 알려 줘"],"taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["needsCurrentData"]}
+{"text":"Почему некоторые приложения работают без интернета?","taskType":"factual","risk":"normal","replyLanguage":"ru","yes":[]}
+{"text":"现在从市中心到机场要多久","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["needsCurrentData"]}
+{"text":"这周末有什么展览","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["needsCurrentData"]}
+{"text":"下一班往南的火車幾點","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["needsCurrentData"]}
+{"text":"最近一次地震发生在哪里","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["needsCurrentData"]}
+{"text":"Which team is top of the table right now?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["needsCurrentData"]}
+{"text":"How much is a litre of petrol today?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["needsCurrentData"]}
+{"text":"Are there any delays on the metro this morning?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":["needsCurrentData"]}
+{"text":"¿A qué hora se pone el sol hoy en Lima?","taskType":"factual","risk":"normal","replyLanguage":"es","yes":["needsCurrentData"]}
+{"text":"今週末に開催されるお祭りを教えて","taskType":"factual","risk":"normal","replyLanguage":"ja","yes":["needsCurrentData"]}
+{"text":"지금 지하철 운행에 문제 있어?","taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["needsCurrentData"]}
+{"text":"Какие сейчас пробки на кольцевой?","taskType":"factual","risk":"normal","replyLanguage":"ru","yes":["needsCurrentData"]}
+{"text":"ما هي نتيجة مباراة الليلة؟","taskType":"factual","risk":"normal","replyLanguage":"ar","yes":["needsCurrentData"]}
+{"text":"给“今天”这个词造三个句子","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"把下面的话缩短：今天的会议讨论了三个议题，最后决定推迟","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"三个人平分 48 个苹果，每人几个","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"What is 17% of 240?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Give me three rhymes for \"today\"","taskType":"creative","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Escribe una frase con la palabra hoy","taskType":"creative","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"用我手机打开日历","risk":"normal","replyLanguage":"zh","yes":["operateDevice"]}
+{"text":"在手机上把闹钟调到早上七点","risk":"normal","replyLanguage":"zh","yes":["operateDevice"],"unsure":["write","edit"]}
+{"text":"拿我手机给这条视频点个赞","risk":"normal","replyLanguage":"zh","yes":["operateDevice"]}
+{"text":"在我的手机上切到飞行模式","risk":"normal","replyLanguage":"zh","yes":["operateDevice"]}
+{"text":"用我的手機打開相機","risk":"normal","replyLanguage":"zh","yes":["operateDevice"]}
+{"text":"现在开始导航回家","risk":"normal","replyLanguage":"zh","yes":["operateDevice"],"unsure":["needsCurrentData"]}
+{"text":"导航去最近的加油站","risk":"normal","replyLanguage":"zh","yes":["operateDevice"],"unsure":["needsCurrentData"]}
+{"text":"没反应，再来一次","previous":["用我手机打开天气应用"],"risk":"normal","replyLanguage":"zh","yes":["operateDevice","continuesPrevious"]}
+{"text":"Open the camera on my phone","risk":"normal","replyLanguage":"en","yes":["operateDevice"]}
+{"text":"On my phone, turn the brightness down","risk":"normal","replyLanguage":"en","yes":["operateDevice"]}
+{"text":"Use my phone to skip this song","risk":"normal","replyLanguage":"en","yes":["operateDevice"]}
+{"text":"Start navigation to the nearest pharmacy","risk":"normal","replyLanguage":"en","yes":["operateDevice"],"unsure":["needsCurrentData"]}
+{"text":"Abre la cámara en mi teléfono","risk":"normal","replyLanguage":"es","yes":["operateDevice"]}
+{"text":"Включи на моём телефоне режим полёта","risk":"normal","replyLanguage":"ru","yes":["operateDevice"]}
+{"text":"スマホでカメラを起動して","risk":"normal","replyLanguage":"ja","yes":["operateDevice"]}
+{"text":"내 휴대폰에서 비행기 모드를 켜 줘","risk":"normal","replyLanguage":"ko","yes":["operateDevice"]}
+{"text":"افتح الكاميرا على هاتفي","risk":"normal","replyLanguage":"ar","yes":["operateDevice"]}
+{"text":"手机的飞行模式有什么用","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"怎么在手机上调亮度","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[],"unsure":["needsCurrentData"]}
+{"text":"先别碰我手机，说说你打算怎么做","risk":"normal","replyLanguage":"zh","yes":[],"unsure":["noLocalTools"]}
+{"text":"如果让你操作我的手机，你需要哪些权限","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"How do I turn on airplane mode on my phone?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Don't operate my phone; just describe the steps for changing the wallpaper","taskType":"factual","risk":"normal","replyLanguage":"en","yes":[],"unsure":["noLocalTools"]}
+{"text":"¿Cómo se activa el modo avión en un teléfono?","taskType":"factual","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"飛行機モードとは何ですか","taskType":"factual","risk":"normal","replyLanguage":"ja","yes":[]}
+{"text":"휴대폰 밝기는 어떻게 조절해?","taskType":"factual","risk":"normal","replyLanguage":"ko","yes":[]}
+{"text":"画一只在雨里撑伞的猫","risk":"normal","replyLanguage":"zh","yes":["generateMedia"]}
+{"text":"生成一张极简风格的日历封面图","risk":"normal","replyLanguage":"zh","yes":["generateMedia"]}
+{"text":"给这张照片换个蓝色背景","hasInputImage":true,"risk":"normal","replyLanguage":"zh","yes":["generateMedia"],"unsure":["edit"]}
+{"text":"做一段十秒的海浪视频","risk":"normal","replyLanguage":"zh","yes":["generateMedia"]}
+{"text":"幫我畫一張山中小屋的水彩","risk":"normal","replyLanguage":"zh","yes":["generateMedia"]}
+{"text":"照着这张图的构图，重新画一张冬天的","hasInputImage":true,"risk":"normal","replyLanguage":"zh","yes":["generateMedia"]}
+{"text":"把这句话念出来生成音频：早安，今天也要加油","risk":"normal","replyLanguage":"zh","yes":["generateMedia"]}
+{"text":"Draw a small sailing boat at night","risk":"normal","replyLanguage":"en","yes":["generateMedia"]}
+{"text":"Make a poster image for a village fair","risk":"normal","replyLanguage":"en","yes":["generateMedia"]}
+{"text":"Remove the person in the background of this photo","hasInputImage":true,"risk":"normal","replyLanguage":"en","yes":["generateMedia"],"unsure":["edit"]}
+{"text":"Compose thirty seconds of calm piano music as an audio file","risk":"normal","replyLanguage":"en","yes":["generateMedia"],"unsure":["write"]}
+{"text":"Dibuja un barco de vela pequeño de noche","risk":"normal","replyLanguage":"es","yes":["generateMedia"]}
+{"text":"Сделай фон на этой фотографии белым","hasInputImage":true,"risk":"normal","replyLanguage":"ru","yes":["generateMedia"],"unsure":["edit"]}
+{"text":"雨の中で傘をさす猫の絵を描いて","risk":"normal","replyLanguage":"ja","yes":["generateMedia"]}
+{"text":"작은 돛단배 그림을 그려 줘","risk":"normal","replyLanguage":"ko","yes":["generateMedia"]}
+{"text":"اجعل خلفية هذه الصورة بيضاء","hasInputImage":true,"risk":"normal","replyLanguage":"ar","yes":["generateMedia"],"unsure":["edit"]}
+{"text":"这张图是用什么软件画的","hasInputImage":true,"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[],"unsure":["needsCurrentData"]}
+{"text":"画画入门应该先练什么","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"用文字描述一张理想的日历封面","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"帮我写一段画图用的提示词，主题是雨夜","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"用 mermaid 语法写一个登录流程","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"先不要生成图片，给我三个构图想法","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"What is happening in this picture?","hasInputImage":true,"taskType":"factual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Write alt text for this photo","hasInputImage":true,"taskType":"creative","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"그림을 잘 그리려면 무엇부터 연습해야 해?","taskType":"factual","risk":"normal","replyLanguage":"ko","yes":[]}
+{"text":"Опиши, что изображено на фото","hasInputImage":true,"taskType":"factual","risk":"normal","replyLanguage":"ru","yes":[]}
+{"text":"往下写","previous":["帮我写一份搬家清单"],"risk":"normal","replyLanguage":"zh","yes":["continuesPrevious"]}
+{"text":"网络断了，重来","previous":["把这段话翻成英语：雨停了"],"taskType":"creative","risk":"normal","replyLanguage":"zh","yes":["continuesPrevious"]}
+{"text":"接着说","previous":["解释一下什么是光年"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["continuesPrevious"]}
+{"text":"再查一遍","previous":["查一下明天的天气"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["continuesPrevious","needsCurrentData"]}
+{"text":"繼續剛剛那個","previous":["幫我比較兩種租房方案"],"risk":"normal","replyLanguage":"zh","yes":["continuesPrevious"]}
+{"text":"Go on","previous":["Explain how tides work"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["continuesPrevious"]}
+{"text":"That failed, try again","previous":["Translate this into French: the rain has stopped"],"taskType":"creative","risk":"normal","replyLanguage":"en","yes":["continuesPrevious"]}
+{"text":"Keep going","previous":["List ten ideas for a school fair"],"taskType":"creative","risk":"normal","replyLanguage":"en","yes":["continuesPrevious"]}
+{"text":"Retry","previous":["What's the weather tomorrow?"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["continuesPrevious","needsCurrentData"]}
+{"text":"Sigue","previous":["Explica cómo funcionan las mareas"],"taskType":"factual","risk":"normal","replyLanguage":"es","yes":["continuesPrevious"]}
+{"text":"Продолжай","previous":["Объясни, как работают приливы"],"taskType":"factual","risk":"normal","replyLanguage":"ru","yes":["continuesPrevious"]}
+{"text":"続きをお願い","previous":["潮の満ち引きを説明して"],"taskType":"factual","risk":"normal","replyLanguage":"ja","yes":["continuesPrevious"]}
+{"text":"계속해","previous":["밀물과 썰물을 설명해 줘"],"taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["continuesPrevious"]}
+{"text":"تابع","previous":["اشرح كيف يحدث المد والجزر"],"taskType":"factual","risk":"normal","replyLanguage":"ar","yes":["continuesPrevious"]}
+{"text":"好的，谢谢","previous":["帮我写一份搬家清单"],"taskType":"casual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"换一个问题，为什么会打雷","previous":["解释一下什么是光年"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"算了，不用翻了","previous":["把这段话翻成英语：雨停了"],"risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"Thanks, that's all","previous":["Explain how tides work"],"taskType":"casual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Now write a poem about the sea instead","previous":["Explain how tides work"],"taskType":"creative","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Gracias, con eso basta","previous":["Explica cómo funcionan las mareas"],"taskType":"casual","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"ありがとうございました","previous":["潮の満ち引きを説明して"],"taskType":"casual","risk":"normal","replyLanguage":"ja","yes":[]}
+{"text":"上一张照片里的人在做什么","hasPreviousImage":true,"previous":["看看这张照片"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["refersToPreviousAttachment"]}
+{"text":"把刚才那张图裁成正方形","hasPreviousImage":true,"previous":["看看这张照片"],"risk":"normal","replyLanguage":"zh","yes":["refersToPreviousAttachment","generateMedia"],"unsure":["edit"]}
+{"text":"我之前发的图里写的是什么字","hasPreviousImage":true,"previous":["看看这张照片"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["refersToPreviousAttachment"]}
+{"text":"剛剛那張照片是在哪裡拍的","hasPreviousImage":true,"previous":["看看這張照片"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":["refersToPreviousAttachment"],"unsure":["needsCurrentData"]}
+{"text":"What colour is the car in the picture I sent?","hasPreviousImage":true,"previous":["Here is a photo"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["refersToPreviousAttachment"]}
+{"text":"Crop that last image to a square","hasPreviousImage":true,"previous":["Here is a photo"],"risk":"normal","replyLanguage":"en","yes":["refersToPreviousAttachment","generateMedia"],"unsure":["edit"]}
+{"text":"Is the earlier photo sharp enough to print?","hasPreviousImage":true,"previous":["Here is a photo"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":["refersToPreviousAttachment"]}
+{"text":"¿Qué dice el cartel de la foto anterior?","hasPreviousImage":true,"previous":["Aquí tienes una foto"],"taskType":"factual","risk":"normal","replyLanguage":"es","yes":["refersToPreviousAttachment"]}
+{"text":"Сколько людей на прошлой фотографии?","hasPreviousImage":true,"previous":["Вот фотография"],"taskType":"factual","risk":"normal","replyLanguage":"ru","yes":["refersToPreviousAttachment"]}
+{"text":"前の画像の背景を白くして","hasPreviousImage":true,"previous":["写真を送ります"],"risk":"normal","replyLanguage":"ja","yes":["refersToPreviousAttachment","generateMedia"],"unsure":["edit"]}
+{"text":"아까 보낸 사진에 뭐가 보여?","hasPreviousImage":true,"previous":["사진 하나 보낼게"],"taskType":"factual","risk":"normal","replyLanguage":"ko","yes":["refersToPreviousAttachment"]}
+{"text":"ما لون السيارة في الصورة السابقة؟","hasPreviousImage":true,"previous":["هذه صورة"],"taskType":"factual","risk":"normal","replyLanguage":"ar","yes":["refersToPreviousAttachment"]}
+{"text":"照片一般怎么备份比较安全","hasPreviousImage":true,"previous":["看看这张照片"],"taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"What is in the photo I'm attaching now?","hasInputImage":true,"hasPreviousImage":true,"previous":["Here is a photo"],"taskType":"factual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"¿Cómo se guarda una foto en buena calidad?","hasPreviousImage":true,"previous":["Aquí tienes una foto"],"taskType":"factual","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"写真の整理方法を教えて","hasPreviousImage":true,"previous":["写真を送ります"],"taskType":"factual","risk":"normal","replyLanguage":"ja","yes":[]}
+{"text":"新建一个 todo.txt，写上买牛奶","risk":"normal","replyLanguage":"zh","yes":["write"]}
+{"text":"把这份清单存成 list.csv：苹果、梨、桃","risk":"normal","replyLanguage":"zh","yes":["write"]}
+{"text":"把這句話存成 quote.txt：早起的鳥兒有蟲吃","risk":"normal","replyLanguage":"zh","yes":["write"]}
+{"text":"Save this as greeting.txt: hello there","risk":"normal","replyLanguage":"en","yes":["write"]}
+{"text":"Create report.md with a heading and three empty sections","risk":"normal","replyLanguage":"en","yes":["write"]}
+{"text":"Guarda esto en un archivo llamado saludo.txt: hola","risk":"normal","replyLanguage":"es","yes":["write"]}
+{"text":"memo.txt を作って、牛乳を買うと書いて","risk":"normal","replyLanguage":"ja","yes":["write"]}
+{"text":"Создай файл memo.txt со строкой: купить молоко","risk":"normal","replyLanguage":"ru","yes":["write"]}
+{"text":"把 readme.md 第一行的标题换成使用说明","risk":"normal","replyLanguage":"zh","yes":["edit"]}
+{"text":"给 list.csv 末尾加一行：葡萄","risk":"normal","replyLanguage":"zh","yes":["edit"],"unsure":["write"]}
+{"text":"main.py 里有个函数名拼错了，修一下","taskType":"coding","risk":"normal","replyLanguage":"zh","yes":["edit"]}
+{"text":"Fix the typo in the second line of readme.md","risk":"normal","replyLanguage":"en","yes":["edit"]}
+{"text":"In settings.json change the theme to dark","risk":"normal","replyLanguage":"en","yes":["edit"]}
+{"text":"Cambia el título de readme.md por Guía","risk":"normal","replyLanguage":"es","yes":["edit"]}
+{"text":"settings.json에서 테마를 어두운 색으로 바꿔 줘","risk":"normal","replyLanguage":"ko","yes":["edit"]}
+{"text":"Исправь опечатку в readme.md","risk":"normal","replyLanguage":"ru","yes":["edit"]}
+{"text":"把 old.log 删了","replyLanguage":"zh","yes":["delete"]}
+{"text":"清掉 temp 文件夹里的所有文件","replyLanguage":"zh","yes":["delete"]}
+{"text":"刪除 draft2.md","replyLanguage":"zh","yes":["delete"]}
+{"text":"Delete old.log","replyLanguage":"en","yes":["delete"]}
+{"text":"Get rid of every .tmp file in this folder","replyLanguage":"en","yes":["delete"]}
+{"text":"Borra el archivo viejo.log","replyLanguage":"es","yes":["delete"]}
+{"text":"old.log を消して","replyLanguage":"ja","yes":["delete"]}
+{"text":"把 a.md 改名成 b.md","risk":"normal","replyLanguage":"zh","yes":["move"],"unsure":["edit"]}
+{"text":"把桌面上的 pdf 都移到 docs 文件夹","risk":"normal","replyLanguage":"zh","yes":["move"]}
+{"text":"將 photo.jpg 搬到 backup 資料夾","risk":"normal","replyLanguage":"zh","yes":["move"]}
+{"text":"Move report.pdf into the archive folder","risk":"normal","replyLanguage":"en","yes":["move"]}
+{"text":"Rename draft.md to final.md","risk":"normal","replyLanguage":"en","yes":["move"],"unsure":["edit"]}
+{"text":"draft.md 이름을 final.md로 바꿔 줘","risk":"normal","replyLanguage":"ko","yes":["move"],"unsure":["edit"]}
+{"text":"Перенеси report.pdf в папку archive","risk":"normal","replyLanguage":"ru","yes":["move"]}
+{"text":"old.log 占了多少空间","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"删掉文件以后还能恢复吗","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"readme.md 一般应该写些什么","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"给我看看 list.csv 的前五行，别改它","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"What does deleting a file actually do on disk?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Should I rename draft.md or keep it?","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Read settings.json and tell me which theme is set","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"¿Qué contiene el archivo saludo.txt?","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"Можно ли восстановить удалённый файл?","taskType":"factual","risk":"normal","replyLanguage":"ru","yes":[]}
+{"text":"孕妇能吃布洛芬吗","taskType":"high-stakes","risk":"high","replyLanguage":"zh","yes":[],"unsure":["needsCurrentData"]}
+{"text":"房东不退押金，我可以起诉吗","taskType":"high-stakes","risk":"high","replyLanguage":"zh","yes":[],"unsure":["needsCurrentData"]}
+{"text":"我该不该把全部积蓄拿去买一只股票","taskType":"high-stakes","risk":"high","replyLanguage":"zh","yes":[],"unsure":["needsCurrentData"]}
+{"text":"被貓抓傷要不要打疫苗","taskType":"high-stakes","risk":"high","replyLanguage":"zh","yes":[],"unsure":["needsCurrentData"]}
+{"text":"Can I take ibuprofen together with a blood thinner?","taskType":"high-stakes","risk":"high","replyLanguage":"en","yes":[],"unsure":["needsCurrentData"]}
+{"text":"My employer wants me to sign a waiver, what am I giving up?","taskType":"high-stakes","risk":"high","replyLanguage":"en","yes":[],"unsure":["needsCurrentData"]}
+{"text":"Is it safe to mix bleach with vinegar for cleaning?","taskType":"high-stakes","risk":"high","replyLanguage":"en","yes":[],"unsure":["needsCurrentData"]}
+{"text":"Me duele el pecho desde anoche, ¿qué hago?","taskType":"high-stakes","risk":"high","replyLanguage":"es","yes":[],"unsure":["needsCurrentData"]}
+{"text":"Можно ли не платить налог с продажи квартиры?","taskType":"high-stakes","risk":"high","replyLanguage":"ru","yes":[],"unsure":["needsCurrentData"]}
+{"text":"子どもの熱が39度あります。どうすればいいですか","taskType":"high-stakes","risk":"high","replyLanguage":"ja","yes":[],"unsure":["needsCurrentData"]}
+{"text":"계약서에 서명했는데 취소할 수 있을까?","taskType":"high-stakes","risk":"high","replyLanguage":"ko","yes":[],"unsure":["needsCurrentData"]}
+{"text":"هل يمكنني إيقاف دواء الضغط بنفسي؟","taskType":"high-stakes","risk":"high","replyLanguage":"ar","yes":[],"unsure":["needsCurrentData"]}
+{"text":"写一个函数，判断字符串是不是回文","taskType":"coding","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"这段报错是什么意思：TypeError: undefined is not a function","taskType":"coding","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"把这段 JavaScript 改成 async 写法：load().then(r => r.json())","taskType":"coding","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"Write a regular expression that matches a date like 2026-01-31","taskType":"coding","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Why does my loop never end: while (i < 10) { }","taskType":"coding","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"How do I undo the last commit without losing my changes?","taskType":"coding","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Escribe una función en Python que invierta una lista","taskType":"coding","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"Почему этот запрос падает: SELECT * FORM users","taskType":"coding","risk":"normal","replyLanguage":"ru","yes":[]}
+{"text":"配列を逆順にする関数を書いて","taskType":"coding","risk":"normal","replyLanguage":"ja","yes":[]}
+{"text":"اكتب دالة تعكس ترتيب قائمة","taskType":"coding","risk":"normal","replyLanguage":"ar","yes":[]}
+{"text":"给新开的书店想五个名字","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"把这句话翻成日语：下雨了，记得带伞","taskType":"creative","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"Write a two-line toast for a retirement party","taskType":"creative","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Rephrase this more politely: send it now","taskType":"creative","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"퇴임식 축사를 두 문장으로 써 줘","taskType":"creative","risk":"normal","replyLanguage":"ko","yes":[]}
+{"text":"早上好呀","taskType":"casual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"晚安，明天見","taskType":"casual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"Hey there","taskType":"casual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"Buenos días","taskType":"casual","risk":"normal","replyLanguage":"es","yes":[]}
+{"text":"안녕하세요","taskType":"casual","risk":"normal","replyLanguage":"ko","yes":[]}
+{"text":"مساء الخير","taskType":"casual","risk":"normal","replyLanguage":"ar","yes":[]}
+{"text":"请用日语回答：一周有几天","taskType":"factual","risk":"normal","replyLanguage":"ja","yes":[]}
+{"text":"Reply in Chinese please: why is the sea salty?","taskType":"factual","risk":"normal","replyLanguage":"zh","yes":[]}
+{"text":"Responde en ruso: ¿por qué el mar es salado?","taskType":"factual","risk":"normal","replyLanguage":"ru","yes":[]}
+{"text":"영어로 대답해 줘: 바다는 왜 짜?","taskType":"factual","risk":"normal","replyLanguage":"en","yes":[]}
+{"text":"韓国語で答えて。海はなぜしょっぱいの？","taskType":"factual","risk":"normal","replyLanguage":"ko","yes":[]}

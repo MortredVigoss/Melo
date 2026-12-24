@@ -245,6 +245,7 @@ async function runObservedTool(tool, args, options = {}) {
   let liveCommand;
   const executionState = status => {
     if (controller.signal.aborted) return;
+    if (status === 'waiting') pauseClock(); else if (status === 'running') startClock();
     if (status === 'running' && tool.id === 'bash' && options.liveCommandEvents && !liveCommand) {
       liveCommand = openLiveCommand({
         chatId, callId: options.providerCallId, emit: sseEmitter,
@@ -290,11 +291,23 @@ async function runObservedTool(tool, args, options = {}) {
   };
 
   // ── Run with timeout wrapper ─────────────────────────────────────────────────
-  // The tool's own ceiling, cut to whatever run time is left (C1).
+  // The tool's own ceiling, cut to whatever run time is left (C1). While a tool waits for the
+  // user's answer to a question of its own, only the run's deadline keeps counting.
   const timeout = Math.max(1, Math.min(toolTimeoutCeiling(tool, config || requestContext?.config), workRemainingMs(budget)));
-  let timeoutId;
-
-  timeoutId = setTimeout(() => {
+  let timeoutId, clockLeft = timeout, clockStarted = null;
+  const arm = ms => { clearTimeout(timeoutId); timeoutId = setTimeout(expire, Math.max(1, Math.min(ms, workRemainingMs(budget), 2 ** 31 - 1))); };
+  function startClock() {
+    if (clockStarted !== null) return;
+    clockStarted = Date.now();
+    arm(clockLeft);
+  }
+  function pauseClock() {
+    if (clockStarted === null) return;
+    clockLeft = Math.max(1, clockLeft - (Date.now() - clockStarted));
+    clockStarted = null;
+    arm(Infinity);
+  }
+  function expire() {
     // Bug audit T7: a cut caused by the run deadline is reported as
     // BUDGET_EXHAUSTED, so the model stops instead of retrying "the tool".
     const byBudget = budget && workRemainingMs(budget) <= 0;
@@ -304,7 +317,8 @@ async function runObservedTool(tool, args, options = {}) {
         : `Tool "${tool.id}" timed out after ${timeout / 1000}s.`),
       { code: byBudget ? 'BUDGET_EXHAUSTED' : 'TOOL_TIMEOUT' },
     ));
-  }, timeout);
+  }
+  startClock();
 
   try {
     const rawResult = await Promise.race([

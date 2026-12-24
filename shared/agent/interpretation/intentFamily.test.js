@@ -15,7 +15,7 @@ test('a family reads the interpretation only in model mode and only when there i
   for (const reading of [null, read(), { modes: { intent: 'shadow' }, ok: false }]) assert.equal(readingMissing(reading, 'intent'), false);
 });
 
-test('task type and risk follow the interpretation, whatever the words are; an unreadable field returns to the rules', () => {
+test('task type and risk follow the interpretation, whatever the words are; without one it is an ordinary question', () => {
   const text = 'Schreib mir ein Gedicht';
   assert.deepEqual(classifyLocalRequest(text, { interpretation: read({ taskType: 'creative' }) }), { taskType: 'creative', riskLevel: 'normal', requiresVerification: false });
   assert.deepEqual(classifyLocalRequest(text, { interpretation: read({ taskType: 'high-stakes', risk: 'normal' }) }), { taskType: 'high-stakes', riskLevel: 'high', requiresVerification: true });
@@ -24,7 +24,11 @@ test('task type and risk follow the interpretation, whatever the words are; an u
   for (const continuesPrevious of [true, null]) assert.equal(classifyLocalRequest('继续', { contextMessages, interpretation: read({ continuesPrevious }) }).riskLevel, 'high', 'a resumed task keeps its risk');
   assert.equal(classifyLocalRequest('继续', { contextMessages, interpretation: read({ continuesPrevious: false }) }).riskLevel, 'normal');
   const rules = classifyLocalRequest(text);
-  for (const interpretation of [read({ taskType: null }), read({ risk: null }), read({}, { intent: 'shadow' }), { modes: { intent: 'model' }, ok: false }]) assert.deepEqual(classifyLocalRequest(text, { interpretation }), rules);
+  assert.deepEqual(classifyLocalRequest(text, { interpretation: read({}, { intent: 'shadow' }) }), rules);
+  const ordinary = { taskType: 'factual', riskLevel: 'normal', requiresVerification: true }, missing = { modes: { intent: 'model' }, ok: false };
+  for (const interpretation of [read({ taskType: null }), missing]) assert.deepEqual(classifyLocalRequest('write a poem', { interpretation }), ordinary);
+  assert.equal(classifyLocalRequest(text, { interpretation: read({ taskType: 'coding', risk: null }) }).taskType, 'coding', 'an open field does not take the others with it');
+  assert.deepEqual(classifyLocalRequest('write a poem', { interpretation: { ...missing, skipped: true } }), classifyLocalRequest('write a poem'));
   assert.equal(intentOperation({ text, interpretation: read({ taskType: 'creative' }) }).taskType, 'creative', 'the portable operation accepts the same reading');
 });
 
@@ -47,6 +51,8 @@ test('a goal remembers how its message was read until the user amends it', () =>
   const finish = state => goalCandidate(state, { reply: 'Hallo!', tools: ['web_search'], context: { messages } }).phase;
   assert.equal(finish(startGoal(text, 'g', messages, read())), 'finished');
   assert.equal(finish(startGoal(text, 'g', messages)), 'checking');
+  const hello = [{ role: 'user', content: 'hello' }], missing = { modes: { intent: 'model' }, ok: false };
+  assert.deepEqual([startGoal('hello', 'g', hello, missing).greeting, isStandaloneGreeting({ text: 'hello', interpretation: missing }), isStandaloneGreeting({ text: 'hello' })], [false, false, true]);
   assert.equal('greeting' in startGoal(text, 'g', messages), false, 'the state is unchanged without an interpretation');
   assert.equal(finish(amendGoal(startGoal(text, 'g', messages, read()), 'and look up the weather')), 'checking');
 });

@@ -1,7 +1,7 @@
 import { access, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { execFile as execFileCallback } from 'node:child_process';
+import { execFile as execFileCallback } from './runtime/childProcess.js';
 import { constants } from 'node:fs';
 import { promisify } from 'node:util';
 

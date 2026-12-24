@@ -8,6 +8,33 @@ Electron 42 起安装时不再下载程序本体，`install:desktop-pet` 因此�
 验证：直接用到这些包的测试和启动真实服务的 HTTP 测试通过。新旧两版对照：表格读写和流式读写、六种图片格式、长网页正文提取结果一致。桌宠在 Linux 虚拟屏上用替代素材真实启动，人物、拖拽、对话窗口和退出与 37 相同。全量由 PR 的 CI 执行。
 未覆盖：macOS 上的桌宠打包、签名和显示，真实 Discord 连接，Android 依赖，随仓库附带的桌宠上游源码。
 
+## 2026-12-24 — 意图判断打地基 · feat/intent-c1-foundation
+
+用户同意改造方案（“继续吧”），这是意图部分的第一片。不改任何默认值，默认行为不变。基于 75070443。
+八类判断（六类回合家族加技能、记忆）各有自己的默认值，设置页可逐个选择。设为 model 后读取失败按中性方式处理，不回到正则：限制和许可先问用户，其余交给对话模型，记忆下次再读。两次读取合计最多 6 秒。
+链路：设置页 `interpretationSettings.js` → `modelSettings.js` → `modes.js` → `turnReading.js` → `reading.js:readFlag` → 各家族的消费处。
+评测集换成 299 条逐条核对的句子（AI 编写和核对，未经人工核对）加原有 121 条改写，删除 949 条旧规则输出及抽取脚本。技能 36 条、记忆 30 条小样例。检索和续做的达标条件加了召回，因为多数句子不涉及它们，只看准确率会误判达标。
+新增一条端到端流程，另有中性处理、设置页和评测脚本测试。
+未验：真实模型评测（步骤已写，需在用户的 Mac 上跑）、手机真机、浏览器里的设置页（交 CI）。[链路、边界与评测步骤](docs/interpretation-20261222.md)。
+
+## 2026-12-24 — 抓网页时不访问内网 · feat/guard-page-addresses
+
+方案 A2。抓网页、PDF 链接、浏览器和截图共用一道检查：先解析真实地址，每次跳转再查。云主机元数据地址始终拒绝，本机和局域网要用户在授权卡片里同意。
+修前截图的检查看不到跳转后的请求，请求会先到达内网，之后才拒绝结果。
+链路：工具 → `networkAccess.js` → `networkGuard.js` 判断地址。自己发的请求走 `guardedFetch.js`，自启浏览器和外部读取器走 `filterProxy.js`，Melo Chrome 走 `pageGuard.js`。被拦时复用任务授权卡片，同意后重新执行。
+授权绑定主机、端口和地址，只能给本次任务或当前对话。“联网搜索”设置新增代理软件的假地址段，默认 198.18.0.0/15。
+已测：地址判断、逐跳跳转、授权与拒绝、设置保存。快速档选中 1,709 条，失败的 41 条里 38 条因云端没有 Chrome 或缺冬季皮肤素材。连同 CI 发现的一条，共 4 条旧用例依赖读取本机网页，已按新规则改写并通过。真实 Chrome 和端到端流程由 PR 的 CI 执行。
+未覆盖：MCP 与命令行的请求、媒体附件下载、Melo Chrome 的 WebSocket 与弹窗、SOCKS 系统代理、真实 Mac 与外部读取器。[规则与边界](docs/network-address-guard-20261224.md)。
+
+## 2026-12-24 — 子进程不再拿到 Melo 的密钥 · fix/child-process-env
+
+三点修改方案的 A1。此前 `bashTool.js` 把全部环境变量交给每条命令，`mcp/client.js` 原样交给每个外部工具服务，另有约 20 处辅助程序默认继承。
+链路：`src/runtime/childProcess.js` 是 `src/` 里唯一直接用 `node:child_process` 的地方，没有写明 `env` 时用 `childEnvironment.js:childEnvironment`，去掉名字像密钥、或地址里带密码的变量。代理变量保留，否则子进程没有网络。
+外部工具服务由 `toolServerEnvironment` 只给基本变量、配置里 `env` 的值和 `inheritEnv` 点名的变量。连不上或调用失败时，报错和「高级」页写出它提到而没拿到的变量名，不写值。
+命令需要的变量在「高级 → 运行行为」按名字放行，存为 `config.childEnvironmentAllow`，下一条命令生效。命令提到被拦的变量时，结果里会说明原因。
+`src/runtime/childSecrets.http.test.js` 启动真实服务，放入假密钥，让命令打印环境，并连接一个缺变量的工具服务。改回旧写法两条都变红。
+边界：命令仍以用户身份运行，能读到的文件不变，包括 `config.json` 里的密钥，由后续系统沙箱处理。内置的 npx 工具服务没有实际下载启动，macOS 未实测，本机没有 Chrome，浏览器测试由 CI 跑。[变量规则](docs/runtime-configuration.md)。
+
 ## 2026-12-24 — 漏洞上报说明与依赖扫描 · feat/dependency-scan
 
 三点修改方案的 A4。之前没有 `SECURITY.md`，也没有任何一处检查依赖漏洞。

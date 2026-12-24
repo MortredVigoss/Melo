@@ -719,28 +719,31 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
         assert(PhoneToolEnvelope.parse(hugeOffset).ok)
 
         // Audit A2: deadline returns promptly and cancels work before a delayed side effect.
+        // The delayed work takes far longer than the limit, so a slow machine is not mistaken for waiting on it.
         do {
             var performed = 0
             let slowTools = AgentLoopTools(definitions: [PhoneReadHistory.definition], instructions: "", perform: { _ in
-                do { try await Task.sleep(nanoseconds: 300_000_000); try PhoneExecutionScope.check(); performed += 1 }
+                do { try await Task.sleep(nanoseconds: 3_000_000_000); try PhoneExecutionScope.check(); performed += 1 }
                 catch { return PhoneToolResult(output: PhoneToolEnvelope.failure("ABORTED", "cancelled")) }
                 return PhoneToolResult(output: PhoneToolEnvelope.success("late"))
             })
             let start = Date()
             let result = try await AgentLoop(transport: ScriptedTransport { _ in calls([fc("slow", "read_history")]) }, tools: slowTools, budget: PhoneRunBudget(deadlineMs: 60_030), latestUserMessage: "q").run()
-            assert(result.stop == .budget && Date().timeIntervalSince(start) < 0.2)
-            try await Task.sleep(nanoseconds: 320_000_000)
+            let waited = Date().timeIntervalSince(start)
+            assert(result.stop == .budget, "stopped by \(result.stop)")
+            assert(waited < 1.5, "returned after \(waited) s")
+            try await Task.sleep(nanoseconds: 3_100_000_000)
             assert(performed == 0 && result.calls.first?.code == "BUDGET_EXHAUSTED")
             // A deliberately non-cooperative adapter must not keep the loop waiting.
             let start2 = Date()
             do {
                 _ = try await PhoneDeadline.run(seconds: 0.02) {
                     await withCheckedContinuation { continuation in
-                        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { continuation.resume(returning: "late") }
+                        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { continuation.resume(returning: "late") }
                     }
                 }
                 assertionFailure("deadline missing")
-            } catch is PhoneDeadline.Reached { assert(Date().timeIntervalSince(start2) < 0.2) }
+            } catch is PhoneDeadline.Reached { assert(Date().timeIntervalSince(start2) < 1.5) }
             let next = try await AgentLoop(transport: ScriptedTransport { _ in answer("next") }, tools: nil, budget: PhoneRunBudget(), latestUserMessage: "q").run()
             assert(next.text == "next")
         }

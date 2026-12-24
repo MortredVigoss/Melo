@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { createNetworkGuard } from '../../web/networkGuard.js';
+import { guardedFetch } from '../../web/guardedFetch.js';
 import { extractLinkContent, extractReadableHtml } from './linkExtractor.js';
 
 const SAMPLE_HTML = `
@@ -15,8 +19,7 @@ const SAMPLE_HTML = `
 `;
 
 test('extractLinkContent accepts text/html content-type', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
+  const fetchPage = async () => ({
     ok: true,
     headers: {
       get: header => {
@@ -27,19 +30,14 @@ test('extractLinkContent accepts text/html content-type', async () => {
     text: async () => SAMPLE_HTML,
   });
 
-  try {
-    const result = await extractLinkContent('https://example.com/article');
-    assert.ok(result !== null, 'should extract text/html pages');
-    assert.equal(result?.kind, 'article');
-    assert.match(result?.text || '', /article body text/);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const result = await extractLinkContent('https://example.com/article', { fetchPage });
+  assert.ok(result !== null, 'should extract text/html pages');
+  assert.equal(result?.kind, 'article');
+  assert.match(result?.text || '', /article body text/);
 });
 
 test('extractLinkContent accepts application/xhtml+xml content-type', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
+  const fetchPage = async () => ({
     ok: true,
     headers: {
       get: header => {
@@ -50,18 +48,13 @@ test('extractLinkContent accepts application/xhtml+xml content-type', async () =
     text: async () => SAMPLE_HTML,
   });
 
-  try {
-    const result = await extractLinkContent('https://example.com/page.xhtml');
-    assert.ok(result !== null, 'should extract application/xhtml+xml pages');
-    assert.equal(result?.kind, 'article');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const result = await extractLinkContent('https://example.com/page.xhtml', { fetchPage });
+  assert.ok(result !== null, 'should extract application/xhtml+xml pages');
+  assert.equal(result?.kind, 'article');
 });
 
 test('extractLinkContent rejects non-HTML content-type like application/json', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
+  const fetchPage = async () => ({
     ok: true,
     headers: {
       get: header => {
@@ -72,28 +65,32 @@ test('extractLinkContent rejects non-HTML content-type like application/json', a
     text: async () => '{}',
   });
 
-  try {
-    const result = await extractLinkContent('https://example.com/api');
-    assert.equal(result, null, 'should return null for non-HTML content');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const result = await extractLinkContent('https://example.com/api', { fetchPage });
+  assert.equal(result, null, 'should return null for non-HTML content');
 });
 
 test('extractLinkContent returns null for failed HTTP responses', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
+  const fetchPage = async () => ({
     ok: false,
     status: 404,
     headers: { get: () => null },
   });
 
-  try {
-    const result = await extractLinkContent('https://example.com/missing');
-    assert.equal(result, null);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+  const result = await extractLinkContent('https://example.com/missing', { fetchPage });
+  assert.equal(result, null);
+});
+
+test('a link that redirects to this machine is not read, and nobody is asked', async t => {
+  let reached = 0;
+  const inside = createServer((_, response) => { reached++; response.writeHead(200, { 'content-type': 'text/html' }).end(SAMPLE_HTML); });
+  const page = createServer((_, response) => response.writeHead(302, { location: `http://127.0.0.1:${inside.address().port}/` }).end());
+  for (const server of [inside, page]) { server.listen(0, '127.0.0.1'); await once(server, 'listening'); t.after(() => server.close()); }
+  // Only the first address is allowed, as for a public page.
+  const address = `http://127.0.0.1:${page.address().port}/`;
+  const guard = createNetworkGuard({ config: {}, allow: [address] });
+  assert.equal(await extractLinkContent(address, { fetchPage: (url, options) => guardedFetch(url, { ...options, guard }) }), null);
+  assert.equal(await extractLinkContent(`http://127.0.0.1:${inside.address().port}/`), null);
+  assert.equal(reached, 0);
 });
 
 test('extractReadableHtml extracts xhtml content correctly', () => {

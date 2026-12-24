@@ -15,6 +15,7 @@
 | 授权和改文件 | `desktop-ui/e2e/approval.browser.test.js` | 只允许这次、拒绝、同一轮两处改动、始终允许、在设置里撤销，每步核对磁盘上的文件 | #39 |
 | 电脑和手机同步 | `mobile-sync/sync.browser.test.js` | 手机消息到桌面、两边改同一项目、选定一方、删除后离线设备不会带回来 | #37 |
 | iPhone 连接到聊天 | `ios-ui.yml` 运行 `testSaveKeyThenReopenAndUseConnection` | 存连接、重开、测试连接、设为默认、发送、看到草稿、收到回复、停止 | #38 |
+| 模型判断意图 | `src/services/chat/interpretation/modelJudgement.http.test.js` | 在设置里开启，三种没有关键词的说法挡住联网，读取超时或不合格时先问，拒绝和允许各一次，再恢复默认 | 2026-12-24 |
 | Android 核心流程 | 标了 `@CoreFlow` 的 13 条 | 连接、聊天、同步、搜索、操作手机、审批、提醒 | #35 |
 
 上表每个 PR 都故意改坏过产品，确认测试会变红并写出名字，随后恢复。改坏的代码都已恢复，#36 的试验提交和撤销提交留在历史里。

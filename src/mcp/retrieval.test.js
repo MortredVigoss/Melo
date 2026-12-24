@@ -180,11 +180,14 @@ test('public search sends only explicit site-qualified web searches; drops ads, 
 });
 test('fetch_url retains the end of a long non-HTML response across actual HTTP pages',async t=>{
  const {fetchUrlTool}=await import('../tools/builtins/fetchUrlTool.js');
+ const {resolvePermission}=await import('../tools/permissions.js');
  const body='first page '.repeat(3200)+'\nLAST PAGE UNIQUE MARK';
  const server=createServer((req,res)=>{res.writeHead(200,{'content-type':'text/plain'});res.end(body);});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>server.close());
  const url='http://127.0.0.1:'+server.address().port+'/public.txt';
- const run=offset=>fetchUrlTool.run({url,extract_mode:'direct',offset},{});
+ // The fixture is on this machine, so the reader asks first; the user allows it for the chat.
+ const context={chatId:'local-pages',config:{},sseEmitter:(event,{requestId})=>{if(event==='tool_permission')queueMicrotask(()=>resolvePermission(requestId,true,'session',''));}};
+ const run=offset=>fetchUrlTool.run({url,extract_mode:'direct',offset},context);
  const first=await run(0);assert.ok(first.ok&&first.meta.nextOffset>0);assert.equal(first.meta.reading,'partial');assert.doesNotMatch(first.output,/LAST PAGE/);
  const last=await run(first.meta.nextOffset);assert.ok(last.ok);assert.match(last.output,/LAST PAGE UNIQUE MARK/);assert.equal(last.meta.nextOffset,null);assert.equal(last.meta.reading,'partial');assert.equal((await run(90000)).error,'OFFSET_OUT_OF_RANGE');
 });

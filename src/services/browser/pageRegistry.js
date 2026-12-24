@@ -42,6 +42,8 @@ import { captureBehavior } from '../../runtime/runtimeBehavior.js';
 import { randomUUID } from 'node:crypto';
 
 import { connectMeloChrome } from './connect.js';
+import { guardPage } from './pageGuard.js';
+import { createNetworkGuard } from '../../web/networkGuard.js';
 import { getMeloHome } from '../../config.js';
 
 // Page registry — pageId → { browser, page, openedAt, lastUsedAt, currentUrl, home }
@@ -88,6 +90,7 @@ export async function openPage(url, {
   signal,
   chromePath,
   openTimeoutMs = DEFAULT_OPEN_TIMEOUT_MS,
+  networkGuard = createNetworkGuard(),
 } = {}) {
   if (captureBehavior().MELO_CDP_ENABLED !== '1') {
     throw new Error('Browser tools require MELO_CDP_ENABLED=1 (user-set env flag)');
@@ -105,6 +108,7 @@ export async function openPage(url, {
   // attach, which always has at least one context.
   let context;
   let page;
+  let guarded;
   // Codex Stage 3a round-2 闭环 (2026-05-17): abort listener inside
   // openPage closes the page on signal flip — playwright's page.goto()
   // doesn't natively listen to AbortSignal, so a Stop during navigation
@@ -129,7 +133,9 @@ export async function openPage(url, {
       };
       signal.addEventListener('abort', abortListener, { once: true });
     }
-    await page.goto(url, {
+    // Stays on the page for as long as it is open: a click can lead anywhere.
+    guarded = await guardPage(page, networkGuard);
+    await guarded.goto(url, {
       waitUntil: 'domcontentloaded',
       timeout: openTimeoutMs,
     });
@@ -142,6 +148,7 @@ export async function openPage(url, {
     try {
       await page.waitForLoadState('load', { timeout: DEFAULT_LOAD_STABILITY_MS });
     } catch { /* `load` may never fire on streamy pages — fine */ }
+    await guarded.assertAllowed();
     // Final re-check — the load wait may have hung and abort fired
     // mid-wait via the listener.
     if (signal?.aborted) {
@@ -180,6 +187,7 @@ export async function openPage(url, {
   _pages.set(pageId, {
     browser,
     page,
+    guarded,
     openedAt: now,
     lastUsedAt: now,
     currentUrl: landedUrl,
@@ -221,6 +229,12 @@ export function getPage(pageId) {
   _assertHomeMatch(pageId, entry);
   entry.lastUsedAt = Date.now();
   return entry.page;
+}
+
+/** The network guard of an open page (pageGuard.js), with the same checks as getPage. */
+export function getPageGuard(pageId) {
+  getPage(pageId);
+  return _pages.get(pageId).guarded;
 }
 
 /**

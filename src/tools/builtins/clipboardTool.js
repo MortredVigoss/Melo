@@ -5,7 +5,7 @@
  * Falls back to xclip/xsel on Linux.
  */
 
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn } from '../../runtime/childProcess.js';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);

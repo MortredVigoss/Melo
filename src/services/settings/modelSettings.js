@@ -1,4 +1,5 @@
 import { RUNTIME_BEHAVIOR, normalizeBehavior } from '../../../shared/agent/runtimeBehavior.js';
+import { updateInterpretation } from '../../../shared/agent/interpretation/modes.js';
 import { localServiceUrl } from '../../shared/localServices.js';
 import { imageSettings, imageConnection, visionConnection } from '../../images/imageSettings.js';
 // Architecture migration: byte-for-byte command port.
@@ -8,7 +9,9 @@ import { getDesktopBootstrap } from '../desktop/bootstrap.js';
 import { DEFAULT_CONFIG, DEFAULT_MODEL_CATALOGS, loadConfig, normalizeModelCatalogs, saveConfig, withConfigLock } from '../../config.js';
 import { discoverAvailableModels } from '../../openai.js';
 import { normalizeRuntimeConfig } from '../../../shared/agent/tools.js';
+import { parseVariableNames } from '../../runtime/childEnvironment.js';
 import { searchCredentialId } from '../search/sharedSearchAdapter.js';
+import { parseAddressRange } from '../../shared/addressRanges.js';
 
 export async function updateModelConfig(patch = {}) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => updateModelConfig(...arguments));
@@ -79,7 +82,14 @@ async function updateModelConfigInner(patch = {}) {
     if (!patch.behavior || Array.isArray(patch.behavior) || typeof patch.behavior !== 'object' || Object.entries(patch.behavior).some(([key,value]) => !RUNTIME_BEHAVIOR.some(item => item.key === key) || typeof value !== 'boolean')) throw new Error('Invalid runtime behavior settings.');
     safePatch.behavior = normalizeBehavior({ ...current.behavior, ...patch.behavior }, current);
   }
+  if ('interpretation' in patch) safePatch.interpretation = updateInterpretation(current.interpretation, patch.interpretation);
+  if ('childEnvironmentAllow' in patch) {
+    const { names, invalid } = parseVariableNames(patch.childEnvironmentAllow);
+    if (invalid.length) throw new Error('环境变量名无效。只填名字，用逗号分隔，不要填值。');
+    safePatch.childEnvironmentAllow = names;
+  }
   if ('toolCalling' in patch && !['auto','native','legacy'].includes(patch.toolCalling)) throw new Error('Invalid tool protocol.');
+  if ('proxyAddressRanges' in patch && (!Array.isArray(patch.proxyAddressRanges) || patch.proxyAddressRanges.length > 32 || !patch.proxyAddressRanges.every(parseAddressRange))) throw new Error('代理地址段无效。每段写成 地址/位数，位数至少为 8。');
   if ('customVoiceBaseUrl' in safePatch) safePatch.customVoiceBaseUrl = localServiceUrl(safePatch.customVoiceBaseUrl);
   if ('agentRuntime' in patch || 'searchApiKey' in patch || patch.clearSearchKey === true) {
     safePatch.agentRuntime = normalizeRuntimeConfig(patch.agentRuntime || current.agentRuntime);

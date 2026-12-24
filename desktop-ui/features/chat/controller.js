@@ -1021,7 +1021,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
           } else if (payload.kind === 'task_scope') {
             // A member's task-scope card (A4-1): one entry per request, answered by app.js.
             setToolPermissions(toolPermissions().filter(p => p.requestId !== requestId));
-            toolPermissions().push({ kind: 'task_scope', requestId, toolIds: Array.isArray(payload.toolIds) ? payload.toolIds : [], task: payload.task || '', label: payload.label || '', confirm: Array.isArray(payload.confirm) ? payload.confirm : null, agentId: payload.agentId });
+            toolPermissions().push({ kind: 'task_scope', requestId, toolIds: Array.isArray(payload.toolIds) ? payload.toolIds : [], task: payload.task || '', label: payload.label || '', confirm: Array.isArray(payload.confirm) ? payload.confirm : null, address: payload.address || null, agentId: payload.agentId });
             render();
           } else if (payload.toolId) {
             const { toolId, args } = payload;

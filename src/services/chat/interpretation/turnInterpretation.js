@@ -11,8 +11,8 @@ import { resolveUsageConnection } from '../../../runtime/usageLedger.js';
 import { turnModel } from '../conversationSelection.js';
 
 // One structured request that reads only the user's own words. It never throws
-// and never decides anything by itself: a failed request yields no value and
-// the caller keeps the rules.
+// and never decides anything by itself: a failed request yields no value, and
+// each family then takes its neutral course (shared/agent/interpretation/reading.js).
 const CACHE_LIMIT = 200;
 const cache = new Map();
 export function clearInterpretationCache() { cache.clear(); }
@@ -67,31 +67,32 @@ function remember(key, value) {
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
 }
 
-async function interpret({ turn, config, env, connection, signal, createReply, receipts }) {
+async function interpret({ turn, config, env, connection, signal, createReply, receipts, withinMs }) {
   const request = interpretationRequest(turn);
   if (!request) return { ok: false, reason: 'NO_TEXT' };
   const model = interpreterModel({ config, env, connection });
   const key = createHash('sha256').update(JSON.stringify([connection.authMode, connection.baseUrl, model, turn])).digest('hex');
   if (cache.has(key)) { remember(key, cache.get(key)); return { ok: true, value: cache.get(key), model, cached: true }; }
   if (limitedConnection(config, connection)) return { ok: false, reason: 'CONNECTION_LIMITED', model };
+  const timeoutMs = Math.ceil(Math.min(request.timeoutMs, withinMs));
   const reply = await withDeadline(deadline => createReply({
     purpose: 'interpretation', providerProfile: 'fast',
     authMode: connection.authMode, apiProtocol: connection.apiProtocol, apiKey: connection.apiKey, baseUrl: connection.baseUrl, model,
     systemPrompt: request.systemPrompt, messages: request.messages, maxTokens: request.maxTokens,
-    timeoutMs: request.timeoutMs, signal: deadline,
+    timeoutMs, signal: deadline,
     nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false,
     onProviderResponse: receipt => { receipts.push({ ...receipt, purpose: 'interpretation' }); },
-  }), request.timeoutMs, signal);
+  }), timeoutMs, signal);
   const parsed = parseInterpretation(modelReplyText(reply), turn);
   if (parsed.ok) remember(key, parsed.value);
   return { ...parsed, model };
 }
 
-/** Always resolves to `{ ok, value | reason, model, durationMs, receipts }`. */
-export async function interpretTurn({ text = '', messages = [], attachments = {}, config = {}, env = {}, connection, signal, createReply = createOpenAICompatibleReply }) {
+/** Always resolves to `{ ok, value | reason, model, durationMs, receipts }`. `withinMs` can shorten the time limit of the contract, not extend it. */
+export async function interpretTurn({ text = '', messages = [], attachments = {}, config = {}, env = {}, connection, signal, withinMs = Infinity, createReply = createOpenAICompatibleReply }) {
   const turn = { text, attachments, messages: messages.map(row => ({ role: row?.role, content: row?.content, ...(row?.isToolResult ? { isToolResult: true } : {}) })) };
   const started = performance.now(), receipts = [];
-  const outcome = await interpret({ turn, config, env, connection, signal, createReply, receipts })
+  const outcome = await interpret({ turn, config, env, connection, signal, createReply, receipts, withinMs })
     .catch(error => ({ ok: false, reason: signal?.aborted ? 'CANCELLED' : error?.code || error?.name || 'REQUEST_FAILED' }));
   return Object.freeze({ ...outcome, durationMs: Math.round(performance.now() - started), receipts });
 }

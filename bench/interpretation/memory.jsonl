@@ -1,0 +1,30 @@
+{"text":"我叫林晓，以后叫我林晓就行","expect":[{"attribute":"name","value":["林晓"],"status":"current"}]}
+{"text":"我现在住在惠灵顿","expect":[{"attribute":"home_location","value":["惠灵顿"],"status":"current"}]}
+{"text":"我是一名兽医","expect":[{"attribute":"role","value":["兽医"],"status":"current"}]}
+{"text":"我的办公室在静安","expect":[{"attribute":"work_location","value":["静安"],"status":"current"}]}
+{"text":"我以前住在成都，去年搬到了昆明","expect":[{"attribute":"home_location","value":["成都"],"status":"historical"},{"attribute":"home_location","value":["昆明"],"status":"current"}]}
+{"text":"我已经不当老师了","expect":[{"attribute":"role","value":["老师"],"status":"historical"}]}
+{"text":"我朋友住在杭州","expect":[]}
+{"text":"我不叫阿明，你认错人了","expect":[]}
+{"text":"要是我住在海边就好了","expect":[]}
+{"text":"他跟我说“我是医生”，我该信吗","expect":[]}
+{"text":"明天提醒我开会","expect":[]}
+{"text":"我們公司在新竹，我每天去那邊上班","expect":[{"attribute":"work_location","value":["新竹"],"status":"current"}]}
+{"text":"My name is Priya","expect":[{"attribute":"name","value":["Priya"],"status":"current"}]}
+{"text":"I live in Leeds now","expect":[{"attribute":"home_location","value":["Leeds"],"status":"current"}]}
+{"text":"I work as a carpenter","expect":[{"attribute":"role","value":["carpenter","a carpenter"],"status":"current"}]}
+{"text":"My office is in Dublin","expect":[{"attribute":"work_location","value":["Dublin"],"status":"current"}]}
+{"text":"I used to live in Oslo, but I moved to Bergen","expect":[{"attribute":"home_location","value":["Oslo"],"status":"historical"},{"attribute":"home_location","value":["Bergen"],"status":"current"}]}
+{"text":"I'm no longer a nurse","expect":[{"attribute":"role","value":["nurse","a nurse"],"status":"historical"}]}
+{"text":"My sister is a pilot","expect":[]}
+{"text":"I'm not a lawyer, so explain it simply","expect":[]}
+{"text":"Suppose I lived in Rome, what would the rent be?","expect":[]}
+{"text":"What does a carpenter earn?","expect":[]}
+{"text":"Me llamo Lucía","expect":[{"attribute":"name","value":["Lucía"],"status":"current"}]}
+{"text":"Vivo en Sevilla","expect":[{"attribute":"home_location","value":["Sevilla"],"status":"current"}]}
+{"text":"Я живу в Казани","expect":[{"attribute":"home_location","value":["Казани","Казань"],"status":"current"}]}
+{"text":"大阪に住んでいます","expect":[{"attribute":"home_location","value":["大阪"],"status":"current"}]}
+{"text":"제 이름은 민준이에요","expect":[{"attribute":"name","value":["민준"],"status":"current"}]}
+{"text":"Ich arbeite als Bäcker","expect":[{"attribute":"role","value":["Bäcker"],"status":"current"}]}
+{"text":"J'habitais à Lyon avant","expect":[{"attribute":"home_location","value":["Lyon"],"status":"historical"}]}
+{"text":"أنا طبيبة أسنان","expect":[{"attribute":"role","value":["طبيبة أسنان"],"status":"current"}]}

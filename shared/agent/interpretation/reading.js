@@ -1,6 +1,7 @@
 // What one turn may use of its interpretation. The host passes one reading,
 // `{ modes, ok, value }`, through the turn. A family gets the value only while
-// its own switch says `model`; a missing value always means: use the rules.
+// its own switch says `model`. A family that is set to `model` and got no answer
+// is neutral: it assumes nothing about the message and does not ask the rules.
 
 export function familyReading(reading, family) {
   return reading?.modes?.[family] === 'model' && reading.ok === true && reading.value ? reading.value : null;
@@ -16,4 +17,12 @@ export const readingDecides = (reading, family) => reading?.modes?.[family] === 
  */
 export function readingMissing(reading, family) {
   return readingDecides(reading, family) && !(reading.ok === true && reading.value);
+}
+
+/**
+ * A yes-or-no field of a family. Null while the rules decide; false when the
+ * reading is missing or left the field open, because nothing may be taken for granted then.
+ */
+export function readFlag(reading, family, field) {
+  return readingDecides(reading, family) ? familyReading(reading, family)?.[field] === true : null;
 }

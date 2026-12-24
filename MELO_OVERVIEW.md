@@ -14,6 +14,10 @@
 
 ## 2. 当前事实
 
+- **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
+
+- **子进程环境** 12-24 起命令、辅助程序和外部工具服务不再继承 Melo 的密钥。`src/` 里启动进程统一经过 `src/runtime/childProcess.js`，需要的变量按名字放行。文件读取范围不变，等系统沙箱。[变量规则](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+
 - **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。12-25 已把当时报出的 28 个包全部升级，两份锁文件重扫为 0，Node 最低版本随之提高到 22.22.2，桌宠改用 Electron 45。macOS 上的桌宠未验，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，目前没有界面、定时或接口触发它。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。
@@ -22,7 +26,7 @@
 
 - **端到端测试** 12-22 #34 至 #40 已合入 master。桌面三条、iPhone 一条和 Android 13 条核心流程由 CI 运行，共用底座在 `src/testSupport/e2e/`。真实模型和实体手机未验。[流程、时间与未覆盖](docs/e2e-journeys-20261222.md)。
 
-- **回合解读** 2026-12-22 起分步替换意图正则，开关 `config.interpretation` 默认 rules，行为不变。第 1 步加入影子对比与评测集。[开关、链路与边界](docs/interpretation-20261222.md)。
+- **回合解读** 2026-12-22 起分步替换意图正则，每个家族有自己的默认值（目前都是 rules，行为不变），可在自定义 → 高级 → 意图判断里逐个选择。设为 model 后读取失败时按中性方式处理，不回到旧规则。评测集是 299 条逐条核对的句子加 121 条改写，真实模型评测未跑。[开关、链路与边界](docs/interpretation-20261222.md)。
 
 - **Android 手机任务与工作流** #20 已合入 #19，设备权限与任务空间焦点修复均通过本地集成。 [四项 PR 整合](docs/phone-integration-20261216.md)。
 

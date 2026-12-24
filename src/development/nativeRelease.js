@@ -1,6 +1,6 @@
 // Native builds and signing are desktop operations. Only sanitized phase data enters task sync.
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn } from '../runtime/childProcess.js';
 import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

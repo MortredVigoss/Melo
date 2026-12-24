@@ -9,7 +9,7 @@ import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { intentOperation } from './retrieval/intentRouter.js';
 import { affirmativeImageText, imageDiscussion, multilingualImageAction } from './imageLanguage.js';
 import { localeOperation } from './locale.js';
-import { familyReading } from './interpretation/reading.js';
+import { familyReading, readFlag } from './interpretation/reading.js';
 import { modelCapabilityOperation } from './modelCapabilities.js';
 import { PROVIDER_DEFAULTS } from './providerDefaults.js';
 import { runTaskReplay } from './taskReplay.js';
@@ -74,8 +74,8 @@ export function evaluate(input) {
         break;
       }
       case 'lookupIntent': {
-        const needed = familyReading(input.interpretation, 'routing')?.needsCurrentData;
-        value = typeof needed === 'boolean' ? needed && requestAllowsTool('web_search', requestLimits(input)) : publicLookupRequest(input.text, input.messages);
+        const needed = readFlag(input.interpretation, 'routing', 'needsCurrentData');
+        value = needed !== null ? needed && requestAllowsTool('web_search', requestLimits(input)) : publicLookupRequest(input.text, input.messages);
         break;
       }
       case 'intent': value = intentOperation(input); break;

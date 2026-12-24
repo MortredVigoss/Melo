@@ -1,5 +1,6 @@
 import { hostedMcpPresets } from './settingsCatalog.js';
 import { renderBehaviorSettings } from './behaviorSettings.js';
+import { renderInterpretationSettings } from './interpretationSettings.js';
 import { formatTime } from './format.js';
 import {renderConnectorManagement} from './managementActions.js';
 import {renderRetainedFiles} from './chatFiles.js';
@@ -113,6 +114,7 @@ export function renderAdvancedPage({
             <button type="button" class="small-button" data-action="manage-platform-login" data-server-name="${escapeHtml(name)}" data-login-action="status">检查登录状态</button>
             <div aria-live="polite" data-platform-status>${loginBlock(name)}</div></div>` : ''}
           <div class="list-row-meta" data-mcp-status="${escapeHtml(adv.cliServers.includes(name)?'connected':(adv.mcpStates?.[name]?.status||'disconnected'))}">${mcpStatusText(name)}</div>
+          ${adv.mcpStates?.[name]?.missingVariables?.length ? ui`<div class="list-row-meta" data-mcp-missing>没有传给它的环境变量：<code>${escapeHtml(adv.mcpStates[name].missingVariables.join(', '))}</code></div><div class="list-row-meta">需要的话，在 config.json 中这个服务的 inheritEnv 里加上名字。</div>` : ''}
           ${adv.mcpStates?.[name]?.tools?.length?`<details><summary>${t('工具')} (${adv.mcpStates[name].tools.length})</summary><code>${adv.mcpStates[name].tools.map(escapeHtml).join(', ')}</code></details>`:''}
           <div class="inline-actions">
             <button class="small-button" type="button" data-action="${adv.cliServers.includes(name)?'disconnect-mcp-server':'manage-reconnect-mcp'}" data-server-name="${escapeHtml(name)}">
@@ -185,6 +187,7 @@ export function renderAdvancedPage({
 
         ${errorBlock}
         ${renderBehaviorSettings(data.settings?.config || {})}
+        ${renderInterpretationSettings(data.settings?.config || {})}
         ${taskPanelHtml}
         ${approvalPanelHtml}
         <button class="small-button" data-action="manage-session-permissions">对话工具授权</button>
