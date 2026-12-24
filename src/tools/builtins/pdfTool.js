@@ -23,6 +23,9 @@ import { resolve, join, isAbsolute, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { createPlaywrightSession } from '../../web/playwrightFetcher.js';
 import { signWorkspaceFileUrl } from '../../web/urlSigning.js';
+import { guardedFetch } from '../../web/guardedFetch.js';
+import { createNetworkGuard } from '../../web/networkGuard.js';
+import { withNetworkAccess } from '../networkAccess.js';
 import { gatedReadIntoBuffer } from '../../safety/gatedRead.js';
 import {
   mergePdfs,
@@ -101,8 +104,8 @@ async function readPdfFromBuffer(buffer, source = '') {
   };
 }
 
-async function readPdfFromUrl(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+async function readPdfFromUrl(url, guard) {
+  const res = await guardedFetch(url, { signal: AbortSignal.timeout(30_000), guard });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length > MAX_PDF_BYTES) {
@@ -448,7 +451,8 @@ async function htmlToPdfWithPlaywright(fullHtml, outputPath) {
   const served = await serveDocumentOnce(fullHtml);
   try {
     await pdfSession.withLock(async () => {
-      await pdfSession.navigate(served.url, 15_000);
+      // The document is ours; what it loads is checked like any page.
+      await pdfSession.navigate(served.url, 15_000, { guard: createNetworkGuard({ allow: [served.url] }) });
       await pdfSession.runCli(['pdf', `--filename=${absPath}`], 20_000);
     });
   } finally {
@@ -840,7 +844,9 @@ export const pdfTool = {
         let result;
         if (isUrl) {
           // URL fetches don't touch local fs — no gate needed.
-          result = await readPdfFromUrl(path);
+          // An address on this machine or the local network needs the user's yes.
+          result = await withNetworkAccess('pdf', context, guard => readPdfFromUrl(path, guard));
+          if (result.ok === false) return result;
         } else {
           // Phase 2C (2026-05-04): gate the local read. The buffer
           // returned by gatedReadIntoBuffer is what pdf-parse consumes,

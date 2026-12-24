@@ -31,14 +31,43 @@
 import {
   openPage,
   getPage,
+  getPageGuard,
   closePage,
 } from '../../services/browser/pageRegistry.js';
+import { isAddressError } from '../../web/networkGuard.js';
+import { askForAddress, withNetworkAccess } from '../networkAccess.js';
 import { debugWarn } from '../../debug.js';
 
 // Default registry impl bundle — overridable per-call via _pageRegistry.
-const DEFAULT_REGISTRY = { openPage, getPage, closePage };
+const DEFAULT_REGISTRY = { openPage, getPage, getPageGuard, closePage };
 
 const TEXT_CHARS_CAP = 50_000;
+const FOLLOW_TIMEOUT_MS = 15_000;
+
+/**
+ * A click, or the page itself, can head for an address on this machine or the
+ * local network. The page's guard holds that navigation; here the user is
+ * asked, and after a yes the page goes on. Null when there is nothing to
+ * report, otherwise the result the tool returns.
+ */
+async function settleNavigation(registry, pageId, toolId, context) {
+  const guarded = registry.getPageGuard?.(pageId);
+  let held = guarded?.takeHeld();
+  while (held) {
+    const { error, method } = held;
+    const refused = await askForAddress(error, guarded.network, toolId, context);
+    if (refused) return { ...refused, meta: { ...refused.meta, pageId } };
+    if (method !== 'GET') return { ok: false, error: 'NAVIGATION_HELD', output: `The user allowed ${error.host}:${error.port}, but the form was not sent. Submit it again.`, meta: { pageId } };
+    try {
+      await guarded.goto(error.url, { waitUntil: 'domcontentloaded', timeout: FOLLOW_TIMEOUT_MS });
+      held = null;
+    } catch (failure) {
+      if (!isAddressError(failure)) return { ok: false, error: 'LOAD_FAILED', output: `${toolId}: ${error.url} did not load: ${failure?.message || failure}`, meta: { pageId } };
+      held = { error: failure, method };
+    }
+  }
+  return null;
+}
 
 // awaitWithAbort — wrap a promise so a caller signal can reject the await
 // immediately even if the underlying playwright op (evaluate, etc) keeps
@@ -92,16 +121,20 @@ export const browserOpenTool = {
     { url: 'https://news.ycombinator.com' },
     { url: 'https://github.com/anthropics/anthropic-sdk-python/issues' },
   ],
-  async run({ url }, { signal, _pageRegistry } = {}) {
+  run: ({ url }, context = {}) => withNetworkAccess('browser_open', context, async networkGuard => {
+    const { signal, _pageRegistry } = context;
     const registry = _pageRegistry || DEFAULT_REGISTRY;
     try {
-      const { pageId, currentUrl } = await registry.openPage(url, { signal });
+      // Ask before a browser starts. Text that is no web address is refused by openPage.
+      if (/^https?:\/\//i.test(url)) await networkGuard.preflight(url);
+      const { pageId, currentUrl } = await registry.openPage(url, { signal, networkGuard });
       return {
         ok: true,
         output: `Opened page ${pageId} → ${currentUrl}`,
         meta: { pageId, currentUrl },
       };
     } catch (err) {
+      if (isAddressError(err)) throw err;
       const msg = String(err?.message || err || 'unknown error');
       debugWarn('browser_open', `failed to open ${url}: ${msg}`);
       return {
@@ -110,7 +143,7 @@ export const browserOpenTool = {
         error: msg.includes('MELO_CDP_ENABLED') ? 'CDP_DISABLED' : 'OPEN_FAILED',
       };
     }
-  },
+  }),
 };
 
 // ─── browser_snapshot ────────────────────────────────────────────────────────
@@ -139,7 +172,8 @@ export const browserSnapshotTool = {
   examples: [
     { pageId: 'pg-1a2b3c4d' },
   ],
-  async run({ pageId }, { signal, _pageRegistry } = {}) {
+  async run({ pageId }, context = {}) {
+    const { signal, _pageRegistry } = context;
     const registry = _pageRegistry || DEFAULT_REGISTRY;
     let page;
     try {
@@ -151,6 +185,8 @@ export const browserSnapshotTool = {
         error: 'UNKNOWN_PAGE',
       };
     }
+    const stopped = await settleNavigation(registry, pageId, 'browser_snapshot', context);
+    if (stopped) return stopped;
     try {
       // Codex Stage 3b round-2 闭环 (2026-05-17): wrap evaluate() in
       // awaitWithAbort so a caller signal flip rejects the tool's wait
@@ -247,7 +283,8 @@ export const browserClickTool = {
     { pageId: 'pg-1a2b3c4d', selector: 'button.submit' },
     { pageId: 'pg-1a2b3c4d', selector: 'a:has-text("Sign in")' },
   ],
-  async run({ pageId, selector, timeoutMs }, { signal, _pageRegistry } = {}) {
+  async run({ pageId, selector, timeoutMs }, context = {}) {
+    const { signal, _pageRegistry } = context;
     const registry = _pageRegistry || DEFAULT_REGISTRY;
     if (typeof selector !== 'string' || !selector.trim()) {
       return { ok: false, output: 'browser_click: selector required', error: 'BAD_INPUT' };
@@ -304,6 +341,8 @@ export const browserClickTool = {
     }
     try {
       await awaitWithAbort(page.click(selector, { timeout: tMs }), signal);
+      const stopped = await settleNavigation(registry, pageId, 'browser_click', context);
+      if (stopped) return stopped;
       const currentUrl = typeof page.url === 'function' ? page.url() : '';
       return {
         ok: true,

@@ -20,6 +20,10 @@ import { JSDOM } from 'jsdom';
 import { debugWarn } from '../../debug.js';
 import { fetchPageViaPlaywright, isPlaywrightCliAvailable } from '../../web/playwrightFetcher.js';
 import { withMeloChrome } from '../../services/browser/connect.js';
+import { guardPage } from '../../services/browser/pageGuard.js';
+import { guardedFetch } from '../../web/guardedFetch.js';
+import { createNetworkGuard, isAddressError } from '../../web/networkGuard.js';
+import { withNetworkAccess } from '../networkAccess.js';
 import { readUrlWithExternalReaders } from '../../web/externalReaders.js';
 import { isSocialLinkUrl, readSocialLink } from '../../services/search/socialLinkReader.js';
 import { wrapWithTrailLog } from '../../services/search/trailLogger.js';
@@ -118,7 +122,7 @@ function resolveCookiesForUrl(url, config) {
 
 // ─── Direct fetch + Readability fallback ─────────────────────────────────────
 
-async function fetchDirect(url, signal, cookieStr = '', info = null) {
+async function fetchDirect(url, signal, cookieStr = '', info = null, guard) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), searchLimits().fetchTimeoutMs);
   const combined = signal
@@ -129,9 +133,10 @@ async function fetchDirect(url, signal, cookieStr = '', info = null) {
   if (cookieStr) headers['Cookie'] = cookieStr;
 
   try {
-    const res = await fetch(url, {
+    const res = await guardedFetch(url, {
       signal: combined,
       headers,
+      guard,
     });
     clearTimeout(timer);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -287,7 +292,7 @@ export const fetchUrlTool = {
   // need real production shape snapshots before G-2b round-5 push).
   run: wrapWithTrailLog('url-fetch', async function run({ url, extract_mode = 'auto', cookies, offset = 0 }, {
     signal,
-    config, requestContext,
+    config, requestContext, networkGuard = createNetworkGuard({ config }),
     _readPublicPost = readPublicPost, _readMediaPost = readMediaPost, _readSocialLink,
     _readExternalUrl,
     // Phase G-1a follow-up #2 (Codex 2026-05-10): test seams for the
@@ -312,8 +317,8 @@ export const fetchUrlTool = {
     // scope implementation.  Keeping the variable name distinct (`call*`)
     // makes the seam explicit and avoids accidentally shadowing the
     // imported helper across the file.
-    const callJina = typeof _fetchViaJina === 'function' ? _fetchViaJina : fetchViaJina;
-    const callDirect = typeof _fetchDirect === 'function' ? _fetchDirect : fetchDirect;
+    let callJina = typeof _fetchViaJina === 'function' ? _fetchViaJina : fetchViaJina;
+    const callDirect = typeof _fetchDirect === 'function' ? _fetchDirect : (target, scopedSignal, cookie, info) => fetchDirect(target, scopedSignal, cookie, info, networkGuard);
     // Basic URL validation
     if (!url || typeof url !== 'string') {
       recordTrail(trail, 'validate', 'fail', { reason: 'invalid-url', latencyMs: 0 });
@@ -462,6 +467,10 @@ export const fetchUrlTool = {
       }
     }
 
+    // The address itself is checked before any reader starts; the readers check every redirect.
+    // An address on this network means nothing to a remote reader and is not sent to one.
+    if ((await networkGuard.preflight(normalized)).local) callJina = async () => { throw new Error('A remote reader cannot open a local address'); };
+
     // Resolve cookies: explicit param wins, then config.domainCookies
     const cookieStr = (cookies && String(cookies).trim())
       || resolveCookiesForUrl(normalized, config);
@@ -493,10 +502,12 @@ export const fetchUrlTool = {
       if (!(await isPlaywrightCliAvailable())) {
         return null;
       }
-      const { content: pwContent } = await fetchPageViaPlaywright(normalized, {
+      const { content: pwContent, blocked } = await fetchPageViaPlaywright(normalized, {
         timeoutMs: searchLimits().browserTimeoutMs,
         maxChars: readerLimit,
+        guard: networkGuard,
       });
+      if (blocked) throw blocked;
       return pwContent || null;
     };
 
@@ -538,7 +549,8 @@ export const fetchUrlTool = {
           // domcontentloaded + a short stability wait is the industry-
           // standard recipe for "page is interactive enough to extract"
           // without waiting for never-arriving network silence.
-          await page.goto(normalized, {
+          const guarded = await guardPage(page, networkGuard);
+          await guarded.goto(normalized, {
             waitUntil: 'domcontentloaded',
             timeout: searchLimits().browserTimeoutMs,
           });
@@ -549,6 +561,7 @@ export const fetchUrlTool = {
             await page.waitForLoadState('load', { timeout: 3000 });
           } catch { /* load may never fire on streamy pages — fine */ }
           await new Promise(r => setTimeout(r, 1500));
+          await guarded.assertAllowed();
           const text = await page.evaluate(() => document?.body?.innerText || '');
           return String(text || '').trim() || null;
         } finally {
@@ -573,6 +586,7 @@ export const fetchUrlTool = {
         cookies: cookieStr,
         maxChars: readerLimit,
         timeoutMs: searchLimits().browserTimeoutMs,
+        guard: networkGuard,
       });
     };
 
@@ -651,6 +665,7 @@ export const fetchUrlTool = {
         try {
           cdpContent = await tryCdpChrome();
         } catch (err) {
+          if (isAddressError(err)) throw err;
           recordTrail(trail, 'cdp-chrome', 'fail', {
             latencyMs: Date.now() - pendingTierStart,
             reason: classifyFetchError(err),
@@ -719,6 +734,7 @@ export const fetchUrlTool = {
             const r = tierOutcome(content);
             recordTrail(trail, 'direct+cookie', r.outcome, { latencyMs: Date.now() - tDc, reason: r.reason, extra: { bytes: content.length } });
           } catch (err) {
+            if (isAddressError(err)) throw err;
             debugWarn('fetch_url', `direct+cookie failed, falling back to Jina for ${normalized}:`, err?.message || err);
             recordTrail(trail, 'direct+cookie', 'fail', { latencyMs: Date.now() - tDc, reason: classifyFetchError(err) });
             const tJ = Date.now();
@@ -733,6 +749,9 @@ export const fetchUrlTool = {
             hedgeMs: searchLimits().fetchHedgeMs, graceMs: searchLimits().fetchHedgeGraceMs, signal, looksEmpty });
           content = read.content;
           method = read.method;
+          // The remote reader may still have the page. Without it, the user decides about the address.
+          const refused = looksEmpty(content) && read.events.find(event => isAddressError(event.error));
+          if (refused) throw refused.error;
           for (const event of read.events) {
             if (event.error) debugWarn('fetch_url', `${event.tier} failed for ${normalized}:`, event.error?.message || event.error);
             recordTrail(trail, event.tier, event.outcome, { latencyMs: event.latencyMs, reason: event.error ? classifyFetchError(event.error) : event.reason,
@@ -760,6 +779,7 @@ export const fetchUrlTool = {
               recordTrail(trail, 'cdp-chrome', 'fail', { latencyMs: Date.now() - tCdp, reason: cdpContent ? 'parse-empty' : 'no-content' });
             }
           } catch (err) {
+            if (isAddressError(err)) throw err;
             debugWarn('fetch_url', `cdp-chrome escalation failed for ${normalized}:`, err?.message || err);
             recordTrail(trail, 'cdp-chrome', 'fail', { latencyMs: Date.now() - tCdp, reason: classifyFetchError(err) });
           }
@@ -780,6 +800,7 @@ export const fetchUrlTool = {
               recordTrail(trail, 'playwright', 'fail', { latencyMs: Date.now() - tPw, reason: pwContent ? 'parse-empty' : 'cli-missing-or-no-content' });
             }
           } catch (err) {
+            if (isAddressError(err)) throw err;
             debugWarn('fetch_url', `Playwright escalation failed for ${normalized}:`, err?.message || err);
             recordTrail(trail, 'playwright', 'fail', { latencyMs: Date.now() - tPw, reason: classifyFetchError(err) });
           }
@@ -803,6 +824,7 @@ export const fetchUrlTool = {
         }
       }
     } catch (err) {
+      if (isAddressError(err)) throw err;
       // Phase G-1a follow-up #1: tier resolution priority — pendingTier
       // (set by forced branches just before the await that may throw),
       // then `method` (set after a forced branch successfully returned but
@@ -856,4 +878,6 @@ function classifyFetchError(err) {
   return 'error';
 }
 
-fetchUrlTool.run = scopedSearchRun(fetchUrlTool.run);
+const readPage = fetchUrlTool.run;
+fetchUrlTool.run = scopedSearchRun((args, options = {}) =>
+  withNetworkAccess('fetch_url', options, networkGuard => readPage(args, { ...options, networkGuard })));

@@ -29,7 +29,10 @@ import { getMeloHome } from '../../config.js';
 import { connectMeloChrome } from '../../services/browser/connect.js';
 import { detectChromeBinary } from '../../services/browser/meloChrome.js';
 import { requestEnvironment, currentRequestContext } from '../../runtime/requestScope.js';
-import { isPublicHttpUrl } from '../urlSafety.js';
+import { guardPage } from '../../services/browser/pageGuard.js';
+import { startFilterProxy } from '../../web/filterProxy.js';
+import { isAddressError } from '../../web/networkGuard.js';
+import { withNetworkAccess } from '../networkAccess.js';
 
 const GOTO_TIMEOUT_MS = 20_000;
 const WAIT_FOR_TIMEOUT_MS = 8_000;
@@ -110,70 +113,38 @@ function clampWidth(value) {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(number)));
 }
 
-// Bug audit T2: the URL guard ran only on the address the model supplied; a
-// 302 to 127.0.0.1:<melo port>, the LAN or 169.254.169.254 — or an iframe /
-// subresource pointing there — was rendered with the user's logged-in Chrome.
-// Every request the page makes now passes `isPublicHttpUrl`-style checks
-// (non-http(s) schemes other than data/blob/about are blocked too) and the
-// landed URL is re-checked after navigation.
-const INERT_SCHEMES = new Set(['data:', 'blob:', 'about:']);
-export function isBlockedRequestUrl(value) {
+function webUrl(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return { ok: false, reason: 'Missing url.' };
   let url;
-  try { url = new URL(String(value || '')); } catch { return true; }
-  if (INERT_SCHEMES.has(url.protocol)) return false;
-  return !isPublicHttpUrl(url.href).ok;
-}
-
-function privateNavigationError(target) {
-  return Object.assign(new Error(`Navigation landed on a local or private address (${String(target).slice(0, 200)}); only public web pages can be rendered.`), { code: 'PRIVATE_URL' });
-}
-
-async function installRequestGuard(page, blocked) {
-  const handler = async (route, request) => {
-    const target = typeof request?.url === 'function' ? request.url() : typeof route?.request === 'function' ? route.request().url() : '';
-    if (!isBlockedRequestUrl(target)) return route.continue();
-    let navigation = false;
-    try { navigation = typeof request?.isNavigationRequest === 'function' && request.isNavigationRequest() && (typeof request.frame !== 'function' || typeof page.mainFrame !== 'function' || request.frame() === page.mainFrame()); } catch { navigation = false; }
-    blocked.push({ url: String(target), navigation });
-    return route.abort('blockedbyclient');
-  };
-  const scope = typeof page.route === 'function' ? page : typeof page.context === 'function' && typeof page.context()?.route === 'function' ? page.context() : null;
-  if (!scope) return null;
-  await scope.route('**/*', handler);
-  return async () => { try { if (typeof scope.unroute === 'function') await scope.unroute('**/*', handler); } catch { /* page may already be closed */ } };
+  try { url = new URL(text); } catch { return { ok: false, reason: `Not a valid URL: ${text.slice(0, 200)}` }; }
+  if (!['http:', 'https:'].includes(url.protocol)) return { ok: false, reason: 'URL must start with http:// or https://.' };
+  if (url.username || url.password) return { ok: false, reason: 'URLs with embedded credentials are not allowed.' };
+  return { ok: true, url: url.href };
 }
 
 /** Load the page on an open Playwright page and capture it. */
-async function capturePage(page, { url, fullPage, width, waitFor, signal, settleMs = SETTLE_MS }) {
+async function capturePage(page, { url, fullPage, width, waitFor, signal, networkGuard, settleMs = SETTLE_MS }) {
   if (typeof page.setViewportSize === 'function') {
     try { await page.setViewportSize({ width, height: Math.round(width * 0.75) }); } catch { /* CDP pages may refuse; keep the window size */ }
   }
-  const blocked = [];
-  const removeGuard = await installRequestGuard(page, blocked);
+  const guarded = await guardPage(page, networkGuard);
   try {
-    try {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: GOTO_TIMEOUT_MS });
-    } catch (error) {
-      const redirect = blocked.find(entry => entry.navigation);
-      if (redirect) throw privateNavigationError(redirect.url);
-      throw error;
-    }
-    const landed = typeof page.url === 'function' ? String(page.url() || '') : url;
-    if (landed && landed !== 'about:blank' && isBlockedRequestUrl(landed)) throw privateNavigationError(landed);
-    const navigationBlocked = blocked.find(entry => entry.navigation);
-    if (navigationBlocked) throw privateNavigationError(navigationBlocked.url);
-    return await captureLoadedPage(page, { url, fullPage, width, waitFor, signal, settleMs, blockedRequests: blocked.length });
+    await guarded.goto(url, { waitUntil: 'domcontentloaded', timeout: GOTO_TIMEOUT_MS });
+    return await captureLoadedPage(page, { url, fullPage, width, waitFor, signal, settleMs, guarded });
   } finally {
-    if (removeGuard) await removeGuard();
+    await guarded.dispose();
   }
 }
 
-async function captureLoadedPage(page, { url, fullPage, width, waitFor, signal, settleMs, blockedRequests }) {
+async function captureLoadedPage(page, { url, fullPage, width, waitFor, signal, settleMs, guarded }) {
   if (signal?.aborted) throw abortError();
   if (waitFor) {
     try { await page.waitForSelector(waitFor, { timeout: WAIT_FOR_TIMEOUT_MS }); } catch { /* best effort: screenshot what is there */ }
   }
   await sleep(Math.max(0, Number(settleMs) || 0), signal);
+  // A script may have sent the page elsewhere after it loaded.
+  await guarded.assertAllowed();
   const title = typeof page.title === 'function' ? await page.title().catch(() => '') : '';
   const finalUrl = typeof page.url === 'function' ? page.url() : url;
   const options = { type: 'png', fullPage: Boolean(fullPage) };
@@ -188,7 +159,7 @@ async function captureLoadedPage(page, { url, fullPage, width, waitFor, signal, 
   }
   const png = await page.screenshot(options);
   if (signal?.aborted) throw abortError();
-  return { png: Buffer.isBuffer(png) ? png : Buffer.from(png), title: String(title || ''), finalUrl: String(finalUrl || url), capped, blockedRequests: blockedRequests || 0 };
+  return { png: Buffer.isBuffer(png) ? png : Buffer.from(png), title: String(title || ''), finalUrl: String(finalUrl || url), capped, blockedRequests: guarded.blockedRequests };
 }
 
 async function renderViaCdp(deps, options) {
@@ -222,14 +193,19 @@ async function closeLaunchedBrowser(browser, waitMs = BROWSER_CLOSE_WAIT_MS) {
 }
 
 async function renderHeadless(deps, executablePath, options) {
-  const browser = await deps.launch({ executablePath, headless: true, args: ['--disable-gpu'] });
+  // This Chrome is ours alone, so everything it loads goes through the filter: frames, workers
+  // and sockets as well, which a guard on the page does not see.
+  const filter = await startFilterProxy({ guard: options.networkGuard });
+  let browser;
   try {
+    browser = await deps.launch({ executablePath, headless: true, args: ['--disable-gpu'], proxy: { server: filter.url } });
     const context = await browser.newContext({ viewport: { width: options.width, height: Math.round(options.width * 0.75) } });
     const page = await context.newPage();
     try { return await capturePage(page, options); }
     finally { try { await page.close(); } catch { /* best-effort */ } }
   } finally {
-    await closeLaunchedBrowser(browser, deps.browserCloseWaitMs);
+    if (browser) await closeLaunchedBrowser(browser, deps.browserCloseWaitMs);
+    await filter.close();
   }
 }
 
@@ -263,82 +239,85 @@ export const webScreenshotTool = {
     required: ['url'],
   },
   examples: [{ url: '<requested HTTP(S) URL>', fullPage: true }],
-  async run({ url, fullPage = false, width, waitFor } = {}, context = {}) {
-    const { signal, workspacePath } = context;
-    const deps = {
-      connect: connectMeloChrome,
-      launch: defaultLaunch,
-      chromeBinary: detectChromeBinary,
-      chromeExists: path => existsSync(path),
-      saveArtifact: defaultSaveArtifact,
-      encodeModelImage: defaultEncodeModelImage,
-      pngSize: defaultPngSize,
-      env: null,
-      settleMs: undefined,
-      browserCloseWaitMs: undefined,
-      ..._deps,
-    };
-    const checked = isPublicHttpUrl(url);
-    if (!checked.ok) return fail('INVALID_URL', checked.reason);
-    const selector = typeof waitFor === 'string' && waitFor.trim() ? waitFor.trim().slice(0, 200) : '';
-    const viewportWidth = clampWidth(width ?? DEFAULT_WIDTH);
-    const wantFullPage = fullPage === true;
-    const env = captureBehavior(undefined, deps.env || requestEnvironment());
-    const cdpEnabled = env.MELO_CDP_ENABLED === '1';
-    const binary = cdpEnabled ? null : deps.chromeBinary();
-    const headlessAvailable = Boolean(binary && deps.chromeExists(binary));
-    if (!cdpEnabled && !headlessAvailable) {
-      return fail('BROWSER_UNAVAILABLE', 'No local Chrome found for screenshots; read the page with fetch_url instead.');
-    }
-    if (signal?.aborted) return fail('ABORTED', 'Screenshot cancelled.', { aborted: true });
-
-    const renderOptions = { url: checked.url, fullPage: wantFullPage, width: viewportWidth, waitFor: selector, signal, settleMs: deps.settleMs ?? SETTLE_MS };
-    const tier = cdpEnabled ? 'cdp' : 'headless';
-    let captured;
-    try {
-      captured = cdpEnabled ? await renderViaCdp(deps, renderOptions) : await renderHeadless(deps, binary, renderOptions);
-    } catch (error) {
-      if (isAbortError(error, signal)) return { ok: false, error: 'ABORTED', output: 'Screenshot cancelled.', meta: { aborted: true, tier } };
-      if (error?.code === 'PRIVATE_URL') return { ok: false, error: 'INVALID_URL', output: `${error.message} (requested: ${checked.url})`, meta: { tier, url: checked.url, blockedPrivateNavigation: true } };
-      if (isTimeoutError(error)) return { ok: false, error: 'TIMEOUT', output: `The page did not finish loading within ${Math.round(GOTO_TIMEOUT_MS / 1000)} s: ${checked.url}`, meta: { timedOut: true, tier, url: checked.url } };
-      const message = String(error?.message || error || 'unknown error');
-      if (cdpEnabled && /Chrome binary|not found|ENOENT|playwright-core|Cannot find (package|module)/i.test(message)) {
-        return { ok: false, error: 'BROWSER_UNAVAILABLE', output: `Melo Chrome is not available (${message.slice(0, 200)}); read the page with fetch_url instead.`, meta: { tier, url: checked.url } };
-      }
-      return { ok: false, error: 'LOAD_FAILED', output: `Could not render ${checked.url}: ${message.slice(0, 300)}`, meta: { tier, url: checked.url } };
-    }
-    if (signal?.aborted) return { ok: false, error: 'ABORTED', output: 'Screenshot cancelled.', meta: { aborted: true, tier } };
-
-    const directory = typeof workspacePath === 'string' && workspacePath
-      ? workspacePath
-      : join(currentRequestContext()?.home || getMeloHome(), 'desktop', 'screenshots');
-    const saved = await deps.saveArtifact(directory, captured.png, { prefix: 'screenshot', signal });
-    const size = await deps.pngSize(saved.buffer || captured.png);
-    const jpeg = await deps.encodeModelImage(saved.buffer || captured.png).catch(() => null);
-    const title = captured.title.trim() || captured.finalUrl;
-    const safeTitle = title.replace(/[\[\]\n\r]/g, ' ').trim().slice(0, 120) || 'page';
-    const line = `Screenshot of "${safeTitle}" (${captured.finalUrl}, ${size.width}×${size.height}, tier ${tier}) saved.`;
-    const note = captured.capped ? ` Full page capped at ${MAX_FULL_PAGE_HEIGHT} px.` : '';
-    const loginNote = tier === 'headless' ? ' Headless render: no login state.' : '';
-    const blockedNote = captured.blockedRequests ? ` ${captured.blockedRequests} request(s) to local/private hosts were blocked.` : '';
-    // T10: never claim the model can see the page when no image is attached.
-    const imageNote = jpeg ? '' : ` ${IMAGE_NOT_ATTACHED_NOTE}`;
-    return {
-      ok: true,
-      output: `${line}${note}${loginNote}${blockedNote}${imageNote}\n\n![${safeTitle}](${saved.url})`,
-      meta: {
-        url: checked.url,
-        finalUrl: captured.finalUrl,
-        title: safeTitle,
-        width: size.width,
-        height: size.height,
-        tier,
-        fullPage: wantFullPage,
-        capped: captured.capped,
-        path: saved.path,
-        signedUrl: saved.url,
-        ...(jpeg ? { modelImage: `data:image/jpeg;base64,${jpeg.toString('base64')}` } : {}),
-      },
-    };
-  },
+  run: (args, context = {}) => withNetworkAccess('web_screenshot', context, networkGuard => takeScreenshot(args, context, networkGuard)),
 };
+
+async function takeScreenshot({ url, fullPage = false, width, waitFor } = {}, context, networkGuard) {
+  const { signal, workspacePath } = context;
+  const deps = {
+    connect: connectMeloChrome,
+    launch: defaultLaunch,
+    chromeBinary: detectChromeBinary,
+    chromeExists: path => existsSync(path),
+    saveArtifact: defaultSaveArtifact,
+    encodeModelImage: defaultEncodeModelImage,
+    pngSize: defaultPngSize,
+    env: null,
+    settleMs: undefined,
+    browserCloseWaitMs: undefined,
+    ..._deps,
+  };
+  const checked = webUrl(url);
+  if (!checked.ok) return fail('INVALID_URL', checked.reason);
+  const selector = typeof waitFor === 'string' && waitFor.trim() ? waitFor.trim().slice(0, 200) : '';
+  const viewportWidth = clampWidth(width ?? DEFAULT_WIDTH);
+  const wantFullPage = fullPage === true;
+  const env = captureBehavior(undefined, deps.env || requestEnvironment());
+  const cdpEnabled = env.MELO_CDP_ENABLED === '1';
+  const binary = cdpEnabled ? null : deps.chromeBinary();
+  const headlessAvailable = Boolean(binary && deps.chromeExists(binary));
+  if (!cdpEnabled && !headlessAvailable) {
+    return fail('BROWSER_UNAVAILABLE', 'No local Chrome found for screenshots; read the page with fetch_url instead.');
+  }
+  if (signal?.aborted) return fail('ABORTED', 'Screenshot cancelled.', { aborted: true });
+  await networkGuard.preflight(checked.url);
+
+  const renderOptions = { url: checked.url, fullPage: wantFullPage, width: viewportWidth, waitFor: selector, signal, networkGuard, settleMs: deps.settleMs ?? SETTLE_MS };
+  const tier = cdpEnabled ? 'cdp' : 'headless';
+  let captured;
+  try {
+    captured = cdpEnabled ? await renderViaCdp(deps, renderOptions) : await renderHeadless(deps, binary, renderOptions);
+  } catch (error) {
+    if (isAbortError(error, signal)) return { ok: false, error: 'ABORTED', output: 'Screenshot cancelled.', meta: { aborted: true, tier } };
+    if (isAddressError(error)) throw error;
+    if (isTimeoutError(error)) return { ok: false, error: 'TIMEOUT', output: `The page did not finish loading within ${Math.round(GOTO_TIMEOUT_MS / 1000)} s: ${checked.url}`, meta: { timedOut: true, tier, url: checked.url } };
+    const message = String(error?.message || error || 'unknown error');
+    if (cdpEnabled && /Chrome binary|not found|ENOENT|playwright-core|Cannot find (package|module)/i.test(message)) {
+      return { ok: false, error: 'BROWSER_UNAVAILABLE', output: `Melo Chrome is not available (${message.slice(0, 200)}); read the page with fetch_url instead.`, meta: { tier, url: checked.url } };
+    }
+    return { ok: false, error: 'LOAD_FAILED', output: `Could not render ${checked.url}: ${message.slice(0, 300)}`, meta: { tier, url: checked.url } };
+  }
+  if (signal?.aborted) return { ok: false, error: 'ABORTED', output: 'Screenshot cancelled.', meta: { aborted: true, tier } };
+
+  const directory = typeof workspacePath === 'string' && workspacePath
+    ? workspacePath
+    : join(currentRequestContext()?.home || getMeloHome(), 'desktop', 'screenshots');
+  const saved = await deps.saveArtifact(directory, captured.png, { prefix: 'screenshot', signal });
+  const size = await deps.pngSize(saved.buffer || captured.png);
+  const jpeg = await deps.encodeModelImage(saved.buffer || captured.png).catch(() => null);
+  const title = captured.title.trim() || captured.finalUrl;
+  const safeTitle = title.replace(/[\[\]\n\r]/g, ' ').trim().slice(0, 120) || 'page';
+  const line = `Screenshot of "${safeTitle}" (${captured.finalUrl}, ${size.width}×${size.height}, tier ${tier}) saved.`;
+  const note = captured.capped ? ` Full page capped at ${MAX_FULL_PAGE_HEIGHT} px.` : '';
+  const loginNote = tier === 'headless' ? ' Headless render: no login state.' : '';
+  const blockedNote = captured.blockedRequests ? ` ${captured.blockedRequests} request(s) to local/private hosts were blocked.` : '';
+  // T10: never claim the model can see the page when no image is attached.
+  const imageNote = jpeg ? '' : ` ${IMAGE_NOT_ATTACHED_NOTE}`;
+  return {
+    ok: true,
+    output: `${line}${note}${loginNote}${blockedNote}${imageNote}\n\n![${safeTitle}](${saved.url})`,
+    meta: {
+      url: checked.url,
+      finalUrl: captured.finalUrl,
+      title: safeTitle,
+      width: size.width,
+      height: size.height,
+      tier,
+      fullPage: wantFullPage,
+      capped: captured.capped,
+      path: saved.path,
+      signedUrl: saved.url,
+      ...(jpeg ? { modelImage: `data:image/jpeg;base64,${jpeg.toString('base64')}` } : {}),
+    },
+  };
+}

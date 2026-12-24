@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
+
 - **子进程环境** 12-24 起命令、辅助程序和外部工具服务不再继承 Melo 的密钥。`src/` 里启动进程统一经过 `src/runtime/childProcess.js`，需要的变量按名字放行。文件读取范围不变，等系统沙箱。[变量规则](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。现有依赖的漏洞尚未修，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 742,
-      "edges": 2570,
+      "modules": 749,
+      "edges": 2605,
       "roots": [
         "src",
         "desktop-ui",
@@ -2188,7 +2188,7 @@
         "chat": 14,
         "desktop-shell": 9,
         "media": 1,
-        "platform": 27,
+        "platform": 29,
         "sync": 3,
         "tools": 2
       },
@@ -2205,7 +2205,7 @@
         "platform": 16,
         "projects": 1,
         "sync": 1,
-        "tools": 10,
+        "tools": 11,
         "voice": 2
       },
       "httpRoutes": [
@@ -2501,7 +2501,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 106
+        "src": 111
       },
       "entryModules": [
         {
@@ -2822,10 +2822,22 @@
           ]
         },
         {
+          "module": "src/web/guardedFetch.js",
+          "importedBy": [
+            "media"
+          ]
+        },
+        {
           "module": "src/web/localApiAuth.js",
           "importedBy": [
             "platform",
             "sync"
+          ]
+        },
+        {
+          "module": "src/web/networkGuard.js",
+          "importedBy": [
+            "platform"
           ]
         },
         {
@@ -2859,18 +2871,18 @@
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 76,
+        "platform": 79,
         "projects": 5,
-        "settings": 10
+        "settings": 11
       },
       "usedBy": {
         "agents": 21,
         "approvals": 4,
         "chat": 50,
         "desktop-shell": 13,
-        "media": 4,
+        "media": 5,
         "memory": 1,
-        "platform": 24,
+        "platform": 25,
         "projects": 3,
         "settings": 2,
         "sync": 1
@@ -2981,6 +2993,7 @@
           "src/search/tokenizer.test.js",
           "src/services/browser/connect.test.js",
           "src/services/browser/meloChrome.test.js",
+          "src/services/browser/pageGuard.browser.test.js",
           "src/services/browser/pageRegistry.shutdownWire.test.js",
           "src/services/browser/pageRegistry.test.js",
           "src/services/connector/connectorRollup.test.js",
@@ -3043,6 +3056,7 @@
           "src/tools/functionCalling.window.test.js",
           "src/tools/liveCommand.test.js",
           "src/tools/mcpRegistry.test.js",
+          "src/tools/networkAccess.test.js",
           "src/tools/parser.evidenceTrail.test.js",
           "src/tools/parser.toolCalls.test.js",
           "src/tools/permissionPersistence.test.js",
@@ -3060,11 +3074,14 @@
           "src/tools/toolResult.test.js",
           "src/tools/toolSelfDescription.test.js",
           "src/web/externalReaders.test.js",
+          "src/web/guardedFetch.test.js",
           "src/web/localApiAuth.test.js",
+          "src/web/networkGuard.test.js",
           "src/web/originCheck.test.js",
           "src/web/overlayCloser.browser.test.js",
           "src/web/overlayCloser.test.js",
           "src/web/playwrightFetcher.close.test.js",
+          "src/web/playwrightFetcher.proxy.test.js",
           "src/web/playwrightSockets.test.js",
           "src/web/textUrls.test.js",
           "src/web/urlSigning.test.js"
@@ -3268,7 +3285,7 @@
         "memory": 1,
         "platform": 23,
         "settings": 8,
-        "tools": 4,
+        "tools": 5,
         "voice": 1
       },
       "usedBy": {
@@ -4185,6 +4202,7 @@
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
+          "desktop-ui/e2e/localAddress.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
           "desktop-ui/galaxyBackdrop.browser.test.js",
@@ -4373,7 +4391,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 73
+        "src": 75
       },
       "entryModules": [
         {
@@ -4607,6 +4625,13 @@
           ]
         },
         {
+          "module": "src/shared/addressRanges.js",
+          "importedBy": [
+            "settings",
+            "tools"
+          ]
+        },
+        {
           "module": "src/shared/helpers.js",
           "importedBy": [
             "agents",
@@ -4785,7 +4810,7 @@
         "projects": 6,
         "settings": 16,
         "sync": 2,
-        "tools": 24,
+        "tools": 25,
         "voice": 1
       },
       "usedBy": {
@@ -4799,9 +4824,9 @@
         "media": 23,
         "memory": 28,
         "projects": 25,
-        "settings": 27,
+        "settings": 29,
         "sync": 7,
-        "tools": 76,
+        "tools": 79,
         "voice": 9
       },
       "httpRoutes": [],

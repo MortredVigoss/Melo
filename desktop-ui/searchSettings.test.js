@@ -56,3 +56,27 @@ test('saving the page writes a result count or a timeout only when the user set 
   const normalized = normalizeRuntimeConfig({ version: 1, search: JSON.parse(JSON.stringify(untouched.saved)) }).search;
   assert.equal('maxResults' in normalized || 'timeoutMs' in normalized, false);
 });
+
+test('the address ranges of proxy software are shown, saved as a list, checked by the server and kept when other settings change', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises'), { tmpdir } = await import('node:os'), { join } = await import('node:path');
+  const home = await mkdtemp(join(tmpdir(), 'melo-proxy-ranges-')), previous = process.env.MELO_HOME;
+  process.env.MELO_HOME = home;
+  t.after(async () => { if (previous === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = previous; await rm(home, { recursive: true, force: true }); });
+  const { loadConfig } = await import('../src/config.js');
+  const { updateModelConfig } = await import('../src/services/settings/modelSettings.js');
+  const ui = await import('./searchSettings.js?proxy-ranges');
+  const callbacks = { render() {}, refresh: async () => {}, api: (_, request) => updateModelConfig(request.body) };
+  assert.match(ui.renderSearchSettings(await loadConfig()), /name="proxyRanges"[^>]*value="198\.18\.0\.0\/15"/);
+  const save = async value => {
+    await ui.handleSearchSettings('search-settings-edit', callbacks);
+    ui.editSearchSettings({ name: 'proxyRanges', value, type: 'text', closest: () => true });
+    await ui.handleSearchSettings('search-settings-save', callbacks);
+  };
+  await save('198.18.0.0/15，FC00::/18');
+  assert.deepEqual((await loadConfig()).proxyAddressRanges, ['198.18.0.0/15', 'fc00::/18']);
+  await updateModelConfig({ toolCalling: 'auto' });
+  assert.equal((await loadConfig()).proxyAddressRanges.length, 2);
+  await save('0.0.0.0/0');
+  assert.match(ui.renderSearchSettings(await loadConfig()), /代理地址段无效[\s\S]*|0\.0\.0\.0\/0/);
+  assert.equal((await loadConfig()).proxyAddressRanges.length, 2, 'a range that covers everything is refused');
+});

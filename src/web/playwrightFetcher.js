@@ -33,6 +33,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { selectOwnedDaemonPids } from '../runtime/processOwnership.js';
 import { debugWarn } from '../debug.js';
+import { startFilterProxy } from './filterProxy.js';
+import { createNetworkGuard, isAddressError } from './networkGuard.js';
 const ownedDaemonNames = new Set();
 const runningCliChildren = new Set();
 const ownerSuffix = `p${process.pid}-${randomBytes(4).toString('hex')}`;
@@ -214,6 +216,15 @@ export function createPlaywrightSession({
   let _closeRequested = false;
   let _idleTimer = null;
   let _chain = Promise.resolve();
+  // The daemon's browser is out of reach, so its traffic goes through a proxy of ours that asks
+  // the network guard about every address. The lock admits one page at a time; its guard applies.
+  let _proxy = null;
+  let _guard = null;
+  async function filtered(guard) {
+    _guard = guard || createNetworkGuard();
+    _proxy ||= await startFilterProxy({ guard: () => _guard });
+    _proxy.blocked.length = 0;
+  }
 
   function clearIdleTimer() {
     if (_idleTimer) {
@@ -244,7 +255,7 @@ export function createPlaywrightSession({
       const child = execFile(
         'npx',
         [...packageOptions, '-y', PLAYWRIGHT_CLI_PACKAGE, `-s=${ownedSessionName}`, '--raw', ...args],
-        { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: childEnvironment({ NODE_NO_WARNINGS: '1', ...playwrightSocketsEnv(ownedSessionName) }) },
+        { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, env: childEnvironment({ NODE_NO_WARNINGS: '1', ...playwrightSocketsEnv(ownedSessionName), ...(_proxy ? { PLAYWRIGHT_MCP_PROXY_SERVER: _proxy.url, PLAYWRIGHT_MCP_PROXY_BYPASS: '' } : {}) }) },
         (err, stdout) => {
           runningCliChildren.delete(child);
           if (command !== 'close' && _browserOpen) closeSoon();
@@ -282,7 +293,8 @@ export function createPlaywrightSession({
     return _cliAvailable;
   }
 
-  async function navigate(url, timeoutMs = defaultTimeoutMs) {
+  async function navigate(url, timeoutMs = defaultTimeoutMs, { guard } = {}) {
+    await filtered(guard);
     if (!_browserOpen) {
       // First open: runCli's callback fires while _browserOpen is
       // still false, so its auto-closeSoon branch is skipped. Need
@@ -328,6 +340,9 @@ export function createPlaywrightSession({
       }
       _browserOpen = false;
       _closeRequested = false;
+      const proxy = _proxy;
+      _proxy = null;
+      await proxy?.close();
     });
     _chain = result.catch(() => {});
     return result;
@@ -336,9 +351,16 @@ export function createPlaywrightSession({
   async function fetchPage(url, opts = {}) {
     const timeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
     const maxChars = opts.maxChars ?? defaultMaxChars;
+    // The address the page itself went to, when the proxy refused it. A refused image or script is not one.
+    const refusedPage = async () => {
+      const refused = (_proxy?.blocked || []).filter(entry => isAddressError(entry.error));
+      if (!refused.length) return null;
+      const href = await runCli(['eval', 'location.href'], timeoutMs).then(raw => { try { return JSON.parse(raw); } catch { return raw.trim(); } }).catch(() => 'chrome-error:');
+      return (/^https?:/i.test(href) ? refused.find(entry => entry.url === href) : refused.at(-1))?.error || null;
+    };
     return withLock(async () => {
       try {
-        await navigate(url, timeoutMs);
+        await navigate(url, timeoutMs, { guard: opts.guard });
         const waitAndExtract = `(async () => {
           const get = () => (document.body?.innerText || '').trim();
           let prev = get();
@@ -357,6 +379,8 @@ export function createPlaywrightSession({
         } catch {
           // raw may already be a plain string — accept as-is
         }
+        const blocked = await refusedPage();
+        if (blocked) return { url, content: null, blocked };
         if (!text || typeof text !== 'string' || text.length < 50) {
           debugWarn(debugScope, `[${sessionName}] empty/short content for ${url} (length=${text?.length || 0})`);
           return { url, content: null };
@@ -364,9 +388,10 @@ export function createPlaywrightSession({
         const clean = cleanPageText(text);
         return { url, content: clean.slice(0, maxChars) };
       } catch (error) {
+        const blocked = await refusedPage();
         debugWarn(debugScope, `[${sessionName}] page fetch failed for ${url}:`, error?.message || error);
         closeSoon(0);
-        return { url, content: null };
+        return { url, content: null, ...(blocked ? { blocked } : {}) };
       }
     });
   }

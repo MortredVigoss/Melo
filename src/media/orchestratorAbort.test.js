@@ -18,6 +18,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { PUBLIC_PAGE_NAME } from '../testSupport/publicPageName.js';
 import {
   _setMediaBudgetsForTests,
   enrichMessageWithMediaContext,
@@ -305,7 +306,7 @@ test('orchestrator abort: link fetch cancelled mid-flight', async () => {
       attachments: [{
         id: 'l1',
         kind: 'link',
-        url: `http://127.0.0.1:${port}/article.html`,
+        url: `http://${PUBLIC_PAGE_NAME}:${port}/article.html`,
         fileName: '',
         mimeType: 'text/html',
       }],
