@@ -17,7 +17,8 @@ test('a lookup is planned because the interpretation says so, in any language, a
   const wanted = plan(text, { needsCurrentData: true });
   assert.deepEqual([wanted.route, wanted.tools, wanted.research], ['http-search', ['web_search', 'fetch_url'], { depth: 'standard', navigate: false }]);
   assert.equal(plan('latest news today', { needsCurrentData: false }).route, 'none');
-  assert.equal(plan('latest news today', { needsCurrentData: null }).route, 'http-search', 'an unreadable field returns to the rules');
+  const open = plan('latest news today', { needsCurrentData: null });
+  assert.deepEqual([open.route, open.tools, open.availableTools.includes('web_search')], ['none', [], true], 'an open field suggests nothing and leaves the choice to the model');
   assert.deepEqual(planRequest({ text, config: http, capabilities: { executors: all, grants: all }, interpretation: read({ needsCurrentData: true }, 'shadow') }), plan(text));
 });
 
@@ -54,6 +55,8 @@ test('hosted search follows the reading of the same message only', () => {
   assert.equal(shouldUseNativeWebSearch('offen?'), true); assert.equal(shouldUseNativeWebSearch('another task of a member'), false);
   context = { ...context, requestToolPolicy: { searchForbidden: true } };
   assert.equal(shouldUseNativeWebSearch('offen?'), false);
+  context = { interpretation: { modes: { routing: 'model' }, ok: false, text: 'latest news today' } };
+  assert.equal(shouldUseNativeWebSearch('latest news today'), false); context = {}; assert.equal(shouldUseNativeWebSearch('latest news today'), true);
 });
 
 test('shipped connectors are described once and keep every restriction', () => {
@@ -73,6 +76,8 @@ test('a goal requires evidence for a lookup that the interpretation found', () =
   const started = value => startGoal(text, 'g', messages, value);
   assert.equal(started(read({ needsCurrentData: true })).lookupRequired, true);
   assert.equal('lookupRequired' in started(null), false);
+  const news = 'latest news today', missing = { modes: { routing: 'model' }, ok: false };
+  assert.deepEqual([startGoal(news, 'g', []).lookupRequired, startGoal(news, 'g', [], missing).lookupRequired, startGoal(news, 'g', [], missing).lookupRead], [true, undefined, true]);
   const check = value => goalCandidate(started(value), { reply: 'Ja.', tools: ['web_search'], research: true, context: { messages } }).evidenceRequired;
   assert.equal(check(read({ needsCurrentData: true })), true); assert.equal(check(read()), false);
 });

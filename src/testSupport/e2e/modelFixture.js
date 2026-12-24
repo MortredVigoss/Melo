@@ -8,6 +8,7 @@
 // kind of request never counts as a turn by accident.
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { GOAL_REVIEW_INSTRUCTIONS } from '../../../shared/agent/goal.js';
 import { TURN_CONTEXT_HEADER, TURN_CONTEXT_USER_MARKER } from '../../../shared/agent/contextBudget.js';
 import { buildReActOperatingInstructions } from '../../prompts.js';
@@ -20,6 +21,8 @@ const KINDS = [
   ['check', opening(GOAL_REVIEW_INSTRUCTIONS)],
   // src/memory/sessionMemory.js keeps this prompt private.
   ['memory', 'You are a memory extraction assistant.'],
+  // Only sent when a kind of judgement is set to the model; the journey says what it reads.
+  ['interpretation', opening(AGENT_LOOP_CONTRACT.interpretation.instructions[0])],
   ['turn', opening(buildReActOperatingInstructions())],
 ];
 // An empty text would match every request.

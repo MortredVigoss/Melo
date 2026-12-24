@@ -1,4 +1,4 @@
-import { familyReading } from '../interpretation/reading.js';
+import { readFlag } from '../interpretation/reading.js';
 import { cancelsTask, instructionOf } from './cancellation.js';
 
 // Continue only an explicit retry/resume phrase. The latest concrete user
@@ -10,8 +10,10 @@ const CONTINUATION = /^(?:(?:请|帮我|麻烦你?|你|那就|现在|再次|plea
 // transcript already saved by the planner. Only match that transcript to
 // the actual latest user turn. Never guess a retry from an embedded newline.
 export function continuedRequest(text, messages = [], interpretation = null) {
-  const resumes = interpretation?.text === text ? familyReading(interpretation, 'continuation')?.continuesPrevious : null;
-  if (typeof resumes === 'boolean') return resumes ? resolveRetry(text, messages, true) : null;
+  // A reading that did not arrive may not name its message. It resumes nothing: the answering model sees the conversation.
+  const own = interpretation?.text === text || interpretation?.ok !== true && interpretation?.text === undefined;
+  const resumes = own ? readFlag(interpretation, 'continuation', 'continuesPrevious') : null;
+  if (resumes !== null) return resumes ? resolveRetry(text, messages, true) : null;
   if (CONTINUATION.test(instructionOf(text))) return resolveRetry(text, messages);
   if (!text?.includes('\n')) return null;
   const latest = messages.slice().reverse().find(row => row?.role === 'user')?.content;

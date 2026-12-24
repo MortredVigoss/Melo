@@ -1,8 +1,8 @@
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 
 // Which reader decides each family: the lexical rules, the rules with the
-// interpretation recorded beside them, or the interpretation. An unknown or
-// missing choice always keeps the rules.
+// interpretation recorded beside them, or the interpretation. Without a valid
+// choice of the user each family follows its own default in the contract.
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
 export const INTERPRETATION_FAMILIES = POLICY.families;
 export const INTERPRETATION_MODES = POLICY.modes;
@@ -37,13 +37,38 @@ export function parseInterpretationOverride(text) {
   return result;
 }
 
-export function interpretationModes(saved, override = '') {
-  const choices = { ...normalizeInterpretation(saved), ...parseInterpretationOverride(override) };
-  return Object.freeze(Object.fromEntries(POLICY.families.map(family => [family, choices[family] || POLICY.defaultMode])));
-}
+const resolved = (saved, override) => ({ ...POLICY.defaultModes, ...normalizeInterpretation(saved), ...parseInterpretationOverride(override) });
 
+export function interpretationModes(saved, override = '') {
+  const choices = resolved(saved, override);
+  return Object.freeze(Object.fromEntries(POLICY.families.map(family => [family, choices[family]])));
+}
 
 /** Whether a local family uses its model. It has nothing to compare in the background, so `shadow` keeps the rules. */
 export function localFamilyDecides(saved, override, family) {
-  return LOCAL_FAMILIES.includes(family) && ({ ...normalizeInterpretation(saved), ...parseInterpretationOverride(override) })[family] === 'model';
+  return LOCAL_FAMILIES.includes(family) && resolved(saved, override)[family] === 'model';
+}
+
+// A local family has nothing to compare, so it offers no `shadow`.
+const offered = family => LOCAL_FAMILIES.includes(family) ? POLICY.modes.filter(name => name !== 'shadow') : POLICY.modes;
+
+/** One row per family for a settings page: what is saved (null follows the default), what applies and whether this process overrides it. */
+export function interpretationSettings(saved, override = '') {
+  const choices = normalizeInterpretation(saved), overrides = parseInterpretationOverride(override), values = resolved(saved, override);
+  return SAVED.map(family => ({ family, modes: offered(family), default: POLICY.defaultModes[family], saved: choices[family] || null, value: values[family], overridden: Object.hasOwn(overrides, family) }));
+}
+
+/**
+ * Apply the choices of a settings page to the saved ones. Null follows the
+ * default again. Anything unknown is refused instead of being dropped, so a
+ * page never reports a choice as saved that was not.
+ */
+export function updateInterpretation(saved, patch) {
+  const next = normalizeInterpretation(saved);
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Invalid interpretation settings.');
+  for (const [family, value] of Object.entries(patch)) {
+    if (!SAVED.includes(family) || value !== null && !offered(family).includes(value)) throw new Error('Invalid interpretation settings.');
+    if (value === null) delete next[family]; else next[family] = value;
+  }
+  return next;
 }

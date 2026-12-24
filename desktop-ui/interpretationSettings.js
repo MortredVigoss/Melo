@@ -1,0 +1,60 @@
+import { escapeHtml, t, ui } from './i18n.js';
+import { EditSession, renderEditActions, paintEditActions } from './settingsEdit.js';
+
+// Who reads what the user means, one choice per kind of judgement. The host
+// sends the rows (names, choices, defaults); this page only words them.
+const LABELS = { intent: '任务类型和风险', routing: '是否需要查资料', restrictions: '你说了不许做的事', authorization: '操作手机和生成图片的许可',
+  continuation: '是否接着上一件事', delivery: '要交付什么', skills: '自动选用技能', memory: '整理记忆' };
+const MODES = { rules: '旧规则', shadow: '只对比', model: '模型判断' };
+const PREFIX = 'interpretation-settings';
+const session = new EditSession();
+let draft = null, message = '';
+
+// An empty choice follows the default, also after a later version changes it.
+const savedChoices = rows => Object.fromEntries(rows.map(row => [row.family, row.saved || '']));
+
+export function renderInterpretationSettings(config = {}) {
+  const rows = config.interpretationSettings || [];
+  if (!rows.length) return '';
+  if (!session.editing && session.status !== 'saving') draft = savedChoices(rows);
+  const option = (value, label, chosen) => '<option value="' + value + '" ' + (chosen === value ? 'selected' : '') + '>' + escapeHtml(label) + '</option>';
+  return ui`<section class="surface-card" data-interpretation-settings data-neural-key="interpretation-${session.revision}"><h2 class="pane-title">意图判断</h2>
+    <p class="page-kicker">每一类单独选择由旧规则还是由模型来理解你的话。用模型判断或只对比时，每条消息会多发一次小请求，计入所选连接的用量。</p>
+    ${renderEditActions(session, { prefix: PREFIX })}
+    <fieldset class="settings-connection-fields" ${session.editing ? '' : 'disabled'}>
+    ${rows.map(row => '<label class="label">' + escapeHtml(t(LABELS[row.family] || row.family)) + (row.overridden ? ' · ' + escapeHtml(t('环境覆盖')) + ' (MELO_INTERPRETATION)' : '') +
+      '<select class="config-select" name="' + escapeHtml(row.family) + '" ' + (row.overridden ? 'disabled' : '') + '>' +
+      (row.overridden ? option(row.value, t(MODES[row.value]), row.value)
+        : option('', t('默认（{0}）', { 0: t(MODES[row.default]) }), draft[row.family]) + row.modes.map(mode => option(mode, t(MODES[mode]), draft[row.family])).join('')) +
+      '</select></label>').join('')}
+    </fieldset>
+    <p class="list-row-meta">只对比：仍按旧规则处理，另外在本机记录模型的不同判断。</p>
+    <p class="list-row-meta">选了模型判断但模型没有答复时，不会改回旧规则：限制或许可读不出来，就在动手前先问你，其余由对话模型自己理解。设了用量上限的连接不发这个请求，仍按旧规则处理。</p>
+    <p role="status" aria-live="polite">${escapeHtml(message)}</p></section>`;
+}
+
+export function editInterpretationSettings(target) {
+  const root = target.closest?.('[data-interpretation-settings]');
+  if (!root) return false;
+  if (!session.editing || target.disabled || !Object.hasOwn(draft, target.name)) return true;
+  draft[target.name] = target.value;
+  session.change(); message = '';
+  paintEditActions(root.querySelector('.settings-edit-toolbar'), session, { prefix: PREFIX });
+  return true;
+}
+
+export async function handleInterpretationSettings(action, { api, render, refresh }) {
+  if (!action?.startsWith(PREFIX + '-')) return false;
+  if (session.status === 'saving') return true;
+  if (action.endsWith('-edit')) { session.begin(); message = ''; render(); return true; }
+  if (action.endsWith('-cancel')) { session.cancel(); draft = null; message = t('已取消修改'); render(); return true; }
+  if (!action.endsWith('-save') || !session.start()) return true;
+  const interpretation = Object.fromEntries(Object.entries(draft).map(([family, mode]) => [family, mode || null]));
+  render();
+  try {
+    await api('/api/settings/model', { method: 'POST', body: { interpretation } });
+    session.saved(); message = t('已保存'); await refresh();
+  } catch (error) { session.failed(error); message = error.message; }
+  finally { render(); }
+  return true;
+}

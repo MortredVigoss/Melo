@@ -84,9 +84,11 @@ function parseFacts(raw, sources, stated) {
   return stated ? listing.sort((a, b) => order.indexOf(a.sourceMessageId) - order.indexOf(b.sourceMessageId) || (a.status === 'current') - (b.status === 'current')) : listing;
 }
 
+const localModelAvailable = (config, env) => env.MELO_OFFLINE_DISABLE_LLM !== '1' && configuredLocalServers(config).length > 0;
+
 /** The model on this machine that writes offline summaries. Null when none is set up or it gives no usable list. */
 async function extractLocally({ request, sources, config, env, signal, replyFn }) {
-  if (env.MELO_OFFLINE_DISABLE_LLM === '1') return null;
+  if (!localModelAvailable(config, env)) return null;
   const model = env.MELO_LOCAL_COMPACT_MODEL || config.offlineCompactModel;
   for (const server of configuredLocalServers(config)) {
     try {
@@ -115,7 +117,8 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
   messages = messages.slice(-24);
   const stated = localFamilyDecides(config.interpretation, env.MELO_INTERPRETATION, 'memory');
   const offline = env.MELO_OFFLINE_ONLY === '1';
-  if (offline && !stated) return extractFactsRuleBased(messages);
+  // Offline without a model on this machine there is nobody to ask, which is not a failure: the rules decide.
+  if (offline && !(stated && localModelAvailable(config, env))) return extractFactsRuleBased(messages);
 
   // Build a short transcript of the most recent exchanges
   const visible = messages.filter(m => m?.role === 'user' || m?.role === 'assistant').slice(-12);
@@ -134,8 +137,14 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
 
   if (!transcript.trim()) return [];
   const request = { systemPrompt: EXTRACTION_SYSTEM_PROMPT + (stated ? STATED_FIELDS_PROMPT : ''), messages: [{ role: 'user', content: `Extract memory facts from:\n\n${transcript}` }], nativeWebSearchEnabled: false };
-  // Without the main connection the local model reads the messages; the rules are what is left without either.
-  const fallback = async () => (stated && await extractLocally({ request, sources, config, env, signal, replyFn })) || extractFactsRuleBased(messages);
+  // Without the main connection the local model reads the messages. When that fails as well nothing is
+  // recorded: the caller leaves its position where it was, and a later turn reads the same messages again.
+  const fallback = async () => {
+    if (!stated) return extractFactsRuleBased(messages);
+    const facts = await extractLocally({ request, sources, config, env, signal, replyFn });
+    if (!facts) throw new Error('No model could read the messages for memory.');
+    return facts;
+  };
   if (offline) return fallback();
 
   try {
@@ -168,8 +177,8 @@ async function extractMemoryFacts(messages, { config, signal, replyFn = createOp
     }
     return llmFacts;
   } catch {
-    // If the LLM path explodes, still surface whatever the rule extractor
-    // found — better than returning [] and losing the signal entirely.
+    // With the rules, still surface whatever they find: better than returning
+    // [] and losing the signal entirely. With the model, read again later.
     return fallback();
   }
 }

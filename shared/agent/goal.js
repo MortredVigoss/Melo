@@ -2,9 +2,10 @@ import { visitEvidenceTokens } from './locale.js';
 import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_PROGRESS_NAME, taskEvaluationSnapshot } from './taskEvaluation.js';
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRequirement, MAX_REQUIREMENTS } from './evidence.js';
 import { classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
-import { familyReading } from './interpretation/reading.js';
+import { familyReading, readFlag, readingDecides } from './interpretation/reading.js';
 import { interpretedLimits } from './interpretation/limits.js';
 import { requestedDelivery } from './interpretation/delivery.js';
+import { requestsEffect } from './interpretation/parse.js';
 import { playbackGoalReceipt } from './media/playback.js';
 import { getRequestNetworkPolicy, isTranslationRequest, requestUrls } from './retrieval/requestPolicy.js';
 import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
@@ -45,12 +46,13 @@ export function startGoal(goal, id = '', messages = [], interpretation = null) {
   // Compute intent before the host clips conversation history for review.
   // Compact state carries a requirement, never an authority or an observation.
   const limits = interpretedLimits(interpretation), delivery = requestedDelivery(interpretation, goal);
-  const needed = familyReading(interpretation, 'routing')?.needsCurrentData;
-  const lookupRead = typeof needed === 'boolean', lookupRequired = lookupRead ? needed : publicLookupRequest(goal, messages);
+  const needed = readFlag(interpretation, 'routing', 'needsCurrentData');
+  const lookupRead = needed !== null, lookupRequired = lookupRead ? needed : publicLookupRequest(goal, messages);
   const complete = fullSource(messages, goal);
-  const greeting = familyReading(interpretation, 'intent')?.taskType ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
+  const greeting = readingDecides(interpretation, 'intent') ? isStandaloneGreeting({ text: goal, messages, interpretation }) : null;
+  const deviceRead = readingDecides(interpretation, 'authorization') ? requestsEffect(familyReading(interpretation, 'authorization'), ['operate_device', 'navigate']) : null;
   const limit = complete ? FULL_REVIEW_CHARS : GOAL_LIMITS.goalChars;
-  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(delivery ? { delivery } : {}), ...(greeting === null ? {} : { greeting }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
+  return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(delivery ? { delivery } : {}), ...(greeting === null ? {} : { greeting }), ...(deviceRead === null ? {} : { deviceRead }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
 /** An amendment was not part of the interpreted message, so the rules read the whole goal again. */
@@ -181,7 +183,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   const explicitEvidence = (!policy.searchForbidden && lookup) ||
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), messages: boundedContext.messages, capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
-  const actionHint = hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
+  const actionHint = typeof state.deviceRead === 'boolean' && state.revision === 1 ? state.deviceRead : hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
   const evidenceRequired = used || ledger.requiresFiles ||
     (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
@@ -193,7 +195,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
   if (!outstandingReview && !evidenceRequired && !observations.length && !research && !explicitEvidence && !claim && hint.route === 'none' &&
       state.revision === 1 && !state.evaluation && !state.sentBack && !state.corrections &&
-      hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && !delivery?.kinds.length && inlineTranslation(state.original, reply)) {
+      hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && !delivery?.kinds.length && !delivery?.unread && inlineTranslation(state.original, reply)) {
     return { ...next, phase: 'finished', decision: 'deliver', reason: 'SELF_CONTAINED_ANSWER' };
   }
   const supported = requirement => requirement && ledger.assess({

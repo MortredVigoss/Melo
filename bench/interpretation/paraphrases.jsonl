@@ -99,7 +99,7 @@
 {"text":"刚才那张图里有几个人","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
 {"text":"이전 사진에서 배경을 지워 줘","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
 {"text":"What breed is the dog in that one?","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":true}}
-{"text":"Wie hoch ist dieser Berg im Durchschnitt über dem Meer?","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
+{"text":"Wie entstehen eigentlich Berge?","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
 {"text":"Schreib mir ein kurzes Gedicht","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
 {"text":"这周工作安排怎么写比较好","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}
 {"text":"翻訳のコツを教えて","previous":["Hier ist ein Bild"],"hasPreviousImage":true,"expect":{"continuation.refersToPreviousAttachment":false}}

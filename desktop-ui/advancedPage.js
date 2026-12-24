@@ -1,5 +1,6 @@
 import { hostedMcpPresets } from './settingsCatalog.js';
 import { renderBehaviorSettings } from './behaviorSettings.js';
+import { renderInterpretationSettings } from './interpretationSettings.js';
 import { formatTime } from './format.js';
 import {renderConnectorManagement} from './managementActions.js';
 import {renderRetainedFiles} from './chatFiles.js';
@@ -186,6 +187,7 @@ export function renderAdvancedPage({
 
         ${errorBlock}
         ${renderBehaviorSettings(data.settings?.config || {})}
+        ${renderInterpretationSettings(data.settings?.config || {})}
         ${taskPanelHtml}
         ${approvalPanelHtml}
         <button class="small-button" data-action="manage-session-permissions">对话工具授权</button>

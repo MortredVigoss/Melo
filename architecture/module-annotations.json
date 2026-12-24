@@ -99,7 +99,7 @@
         "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
         "shared/agent/**",
         "bench/interpretation/**",
-        "scripts/{eval-interpretation,extract-interpretation-cases,interpretation-case-recorder}.mjs",
+        "scripts/{eval-interpretation,eval-local-families}.mjs",
         "scripts/eval-interpretation.test.js",
         "src/runtime/sharedAgentCore.js",
         "ios/Melo/SharedAgentCore.swift",

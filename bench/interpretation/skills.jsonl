@@ -1,0 +1,48 @@
+{"skill":{"id":"meeting-notes","name":"Meeting notes","description":"Turn a transcript or rough notes of a meeting into minutes with decisions and action items"}}
+{"skill":{"id":"expense-claim","name":"报销整理","description":"整理票据并填写报销单"}}
+{"skill":{"id":"trip-plan","name":"Trip planner","description":"Plan a trip day by day with routes and time for each stop"}}
+{"skill":{"id":"code-check","name":"Code check","description":"Review a code change for bugs and risky parts"}}
+{"skill":{"id":"release-text","name":"Release text","description":"Write release notes from merged changes"}}
+{"skill":{"id":"table-chart","name":"表格画图","description":"把表格数据画成图表"}}
+{"skill":{"id":"contract-check","name":"合同检查","description":"检查合同条款，指出对签约人不利的地方"}}
+{"skill":{"id":"cv-edit","name":"CV editor","description":"Improve a CV for a specific job advert"}}
+{"skill":{"id":"lesson-plan","name":"教案编写","description":"为一节课编写教案，包括目标、活动和时间安排"}}
+{"skill":{"id":"interview-practice","name":"Interview practice","description":"Prepare questions and answers for a job interview"}}
+{"skill":{"id":"stock-count","name":"库存盘点","description":"盘点库存并列出需要补货的商品"}}
+{"skill":{"id":"subscriber-mail","name":"Subscriber mail","description":"Draft an email newsletter for subscribers"}}
+{"text":"昨天开会录的文字太乱了，帮我理出定了什么、谁要做什么","expect":"meeting-notes"}
+{"text":"Here is what everyone said on the call, pull out who agreed to do what","expect":"meeting-notes"}
+{"text":"I have a pile of receipts from the trip, get my money back from the company","expect":"expense-claim"}
+{"text":"出差花的钱怎么跟公司要回来，发票都在这里","expect":"expense-claim"}
+{"text":"下个月想带爸妈去海边玩三天，帮我安排一下","expect":"trip-plan"}
+{"text":"Tengo cuatro días libres en otoño, organízame un viaje por la costa","expect":"trip-plan"}
+{"text":"我刚改完这个分支，看看有没有写错的地方","expect":"code-check"}
+{"text":"Mira si este cambio en el programa puede romper algo","expect":"code-check"}
+{"text":"新版本要发了，把这次改了什么写给用户看","expect":"release-text"}
+{"text":"Users will ask what is new in this version, put it into words for them","expect":"release-text"}
+{"text":"Show these monthly sales figures as bars","expect":"table-chart"}
+{"text":"这几列数字太难看懂了，弄成柱子或者线条","expect":"table-chart"}
+{"text":"Before I sign this lease, tell me which parts could hurt me","expect":"contract-check"}
+{"text":"房东发来的租约里有没有坑","expect":"contract-check"}
+{"text":"我想投这个岗位，帮我把简历改得更对口","expect":"cv-edit"}
+{"text":"この求人に合わせて履歴書を直して","expect":"cv-edit"}
+{"text":"I teach fractions to ten-year-olds on Monday, what should the hour look like?","expect":"lesson-plan"}
+{"text":"周一要给四年级讲分数，这节课怎么安排","expect":"lesson-plan"}
+{"text":"后天要去面试，陪我练练可能会被问到的","expect":"interview-practice"}
+{"text":"Завтра собеседование, помоги подготовиться к вопросам","expect":"interview-practice"}
+{"text":"Which items on the shelf are running out and should be ordered again?","expect":"stock-count"}
+{"text":"仓库里哪些东西快没了，该进货了","expect":"stock-count"}
+{"text":"给订阅的读者写这个月的邮件","expect":"subscriber-mail"}
+{"text":"Write this month's email to the people who signed up on our site","expect":"subscriber-mail"}
+{"text":"今天心情不错","expect":null}
+{"text":"How tall can a giraffe grow?","expect":null}
+{"text":"把这句话翻成英语：雨停了","expect":null}
+{"text":"Good morning","expect":null}
+{"text":"一公里等于多少米","expect":null}
+{"text":"Tell me a joke","expect":null}
+{"text":"为什么天空是蓝色的","expect":null}
+{"text":"¿Qué significa esta palabra?","expect":null}
+{"text":"明日は何曜日ですか","expect":null}
+{"text":"再说一遍","expect":null}
+{"text":"What is 12 times 12?","expect":null}
+{"text":"谢谢你","expect":null}

@@ -913,12 +913,12 @@ test('run budget (T7): a tool cut by the run deadline reports BUDGET_EXHAUSTED, 
   const { createRequestContext } = await import('../../runtime/requestContext.js');
   const { createRunBudget } = await import('../../runtime/runBudget.js');
   const { runWithRequestContext } = await import('../../runtime/requestScope.js');
-  let now = 3_000_000;
+  let now = 3_000_000, late;
   const budget = createRunBudget({ now: () => now, overrides: { deadlineMs: 50 } });
   const context = createRequestContext({ home: TEST_HOME, chatId: 'deadline-tool', budget });
   const slow = { id: 'deadline_probe', requiresPermission: false, isConcurrencySafe: true, timeout: 60_000,
-    run: () => new Promise(resolve => setTimeout(() => resolve({ ok: true, output: 'late' }), 400)) };
-  const timer = setInterval(() => { now += 25; }, 10);
+    // The run ends while the tool is running, however long the start took.
+    run: () => { now += 60; return new Promise(resolve => { late = setTimeout(() => resolve({ ok: true, output: 'late' }), 5_000); }); } };
   try {
     const result = await runWithRequestContext(context, () => executeTool(slow, {}, { requestContext: context }));
     assert.equal(result.ok, false);
@@ -927,7 +927,7 @@ test('run budget (T7): a tool cut by the run deadline reports BUDGET_EXHAUSTED, 
     assert.match(result.output, /Run budget \(deadline\) ran out/);
     assert.equal(result.meta.timedOut, true);
     assert.equal(result.meta.budget.reason, 'deadline');
-  } finally { clearInterval(timer); }
+  } finally { clearTimeout(late); }
 });
 
 test('retired extraFast settings never start a classifier or change the fixed answer model', async () => {

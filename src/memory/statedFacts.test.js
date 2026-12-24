@@ -26,14 +26,21 @@ test('the extraction states what a fact is about, and the rules no longer add to
   assert.doesNotMatch(plain[0].systemPrompt, /"attribute"/); assert.ok(before.sessionMemory.some(row => row.fact === 'User prefer tea')); assert.ok(before.sessionMemory.every(row => row.status === undefined));
 });
 
-test('offline, or without a usable reply, the model on this machine reads first and the rules last', async () => {
+test('offline the model on this machine reads; without one the rules do, and a model that fails records nothing', async () => {
   const model = { ...local, interpretation: { memory: 'model' } }, offline = { MELO_OFFLINE_ONLY: '1' };
   const seen = [], chat = await extract(model, reply(seen), offline);
   assert.deepEqual([seen.length, seen[0].authMode, seen[0].baseUrl.startsWith('http://127.0.0.1:11434'), seen[0].nativeWebSearchEnabled], [1, 'local', true, false]); assert.equal(chat.sessionMemory[0].status, 'current');
-  assert.ok((await extract(model, reply([], () => 'no list'), offline)).sessionMemory.some(row => row.fact === 'User prefer tea'));
   const rules = []; await extract(local, reply(rules), offline); assert.equal(rules.length, 0, 'the default asks no model offline');
   const remote = []; await extract({ authMode: 'api-key', baseUrl: 'https://main.invalid/v1', interpretation: { memory: 'model' } }, reply(remote), offline); assert.equal(remote.length, 0, 'offline never leaves this machine');
   const off = []; await extract(model, reply(off), { ...offline, MELO_OFFLINE_DISABLE_LLM: '1' }); assert.equal(off.length, 0);
+  assert.ok((await extract(model, reply([]), { ...offline, MELO_OFFLINE_DISABLE_LLM: '1' })).sessionMemory.some(row => row.fact === 'User prefer tea'), 'nobody could be asked');
+  // The position stays, so the same messages are read again after the next answer.
+  const cloud = { authMode: 'api-key', baseUrl: 'https://main.invalid/v1', model: 'm', interpretation: { memory: 'model' } }, broken = () => { throw new Error('x'); };
+  for (const [config, value, env] of [[model, () => 'no list', offline], [cloud, () => 'no list'], [cloud, broken]]) {
+    const failed = await extract(config, reply([], value), env);
+    assert.deepEqual([failed.sessionMemory, failed.memoryLastExtractedAtCount], [[], undefined]);
+    assert.equal(await maybeExtractSessionMemory(failed, { config, replyFn: reply([]) }), true); assert.equal(failed.sessionMemory[0].fact, 'User lives in Graz');
+  }
 });
 
 const stated = (fact, value, status = 'current', extra = {}) => ({ fact, category: 'identity', attribute: 'home_location', subjectKey: 'home_location', value, status, sourceSenderId: '7', ...extra });

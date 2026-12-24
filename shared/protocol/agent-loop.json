@@ -396,7 +396,7 @@
     }
   },
   "interpretation": {
-    "description": "Turn interpretation (2026-12-22). One structured model request reads only the user's own words and reports what they ask for. Deterministic code keeps every allow / block decision. Each family has its own switch; families without a saved choice keep the rules in `intent` and the retrieval modules.",
+    "description": "Turn interpretation (2026-12-22). One structured model request reads only the user's own words and reports what they ask for. Deterministic code keeps every allow / block decision. Each family has its own switch and its own default in `defaultModes`, used while the user has saved no choice. A family that is set to `model` and gets no answer is handled neutrally; it does not return to the rules.",
     "families": [
       "intent",
       "routing",
@@ -414,7 +414,7 @@
       "shadow",
       "model"
     ],
-    "defaultMode": "rules",
+    "defaultModes": { "intent": "rules", "routing": "rules", "restrictions": "rules", "authorization": "rules", "continuation": "rules", "delivery": "rules", "skills": "rules", "memory": "rules" },
     "timeoutMs": 6000,
     "maxOutputTokens": 2000,
     "authorizeConfidence": 0.8,
