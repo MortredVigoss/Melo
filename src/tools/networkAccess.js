@@ -20,6 +20,9 @@ const refusal = (error, error_code, reason) => ({
 /** Null when the user allowed the address, otherwise the tool result that explains why it was not opened. */
 export async function askForAddress(error, guard, toolId, context = {}) {
   if (error.code !== 'LOCAL_ADDRESS') return refusal(error, 'ADDRESS_BLOCKED', '');
+  // A run without the user (safety/unattended.js) notes the address and goes on without it.
+  const { unattended } = context.requestContext || {};
+  if (unattended) return refusal(error, 'PERMISSION_NO_SURFACE', unattended.wait(toolId, `${error.host}:${error.port}`));
   context.onExecutionState?.('waiting');
   try {
     const { decision } = await requestLocalAddress({ toolId, address: error, sseEmitter: context.sseEmitter, signal: context.signal, chatId: context.chatId, context: context.requestContext });

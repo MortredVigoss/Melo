@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 743,
-      "edges": 2555,
+      "modules": 747,
+      "edges": 2572,
       "roots": [
         "src",
         "desktop-ui",
@@ -146,6 +146,7 @@
         {
           "module": "src/services/workspace/toolWorkspace.js",
           "importedBy": [
+            "approvals",
             "chat",
             "tools",
             "voice"
@@ -186,7 +187,7 @@
         "tools": 3
       },
       "usedBy": {
-        "approvals": 3,
+        "approvals": 4,
         "chat": 10,
         "desktop-shell": 5,
         "memory": 1,
@@ -997,6 +998,7 @@
           "module": "shared/agent/toolEffects.js",
           "importedBy": [
             "agents",
+            "approvals",
             "platform"
           ]
         },
@@ -1129,6 +1131,7 @@
           "module": "src/runtime/runBudget.js",
           "importedBy": [
             "agents",
+            "approvals",
             "development",
             "platform",
             "tools"
@@ -1203,6 +1206,7 @@
         {
           "module": "src/services/chat/sendChatMessage.js",
           "importedBy": [
+            "approvals",
             "channels"
           ]
         },
@@ -1232,7 +1236,7 @@
       ],
       "dependsOn": {
         "agents": 37,
-        "approvals": 5,
+        "approvals": 6,
         "channels": 2,
         "desktop-shell": 23,
         "knowledge": 5,
@@ -1247,7 +1251,7 @@
       },
       "usedBy": {
         "agents": 39,
-        "approvals": 2,
+        "approvals": 6,
         "channels": 9,
         "desktop-shell": 15,
         "development": 4,
@@ -2773,6 +2777,7 @@
         {
           "module": "src/tools/secretRedaction.js",
           "importedBy": [
+            "approvals",
             "chat"
           ]
         },
@@ -2872,7 +2877,7 @@
       },
       "usedBy": {
         "agents": 21,
-        "approvals": 2,
+        "approvals": 4,
         "chat": 50,
         "desktop-shell": 13,
         "media": 5,
@@ -3584,7 +3589,7 @@
       ],
       "modules": {
         "desktop-ui": 7,
-        "src": 28
+        "src": 32
       },
       "entryModules": [
         {
@@ -3725,6 +3730,12 @@
           ]
         },
         {
+          "module": "src/safety/unattended.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "src/services/approval/approvalMutations.js",
           "importedBy": [
             "platform"
@@ -3761,27 +3772,33 @@
             "chat",
             "platform"
           ]
+        },
+        {
+          "module": "src/services/task/unattendedRun.js",
+          "importedBy": [
+            "platform"
+          ]
         }
       ],
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 2,
+        "chat": 6,
         "desktop-shell": 8,
         "media": 1,
-        "platform": 34,
-        "projects": 3,
+        "platform": 37,
+        "projects": 4,
         "settings": 8,
-        "tools": 2
+        "tools": 4
       },
       "usedBy": {
         "agents": 3,
-        "chat": 5,
+        "chat": 6,
         "desktop-shell": 4,
         "knowledge": 3,
         "media": 1,
         "memory": 3,
-        "platform": 16,
+        "platform": 17,
         "projects": 1,
         "settings": 1,
         "tools": 36,
@@ -3852,7 +3869,9 @@
           "desktop-ui/taskPermissions.browser.test.js",
           "src/domain/task/taskOwners.test.js",
           "src/reminders/delivery.test.js",
+          "src/reminders/reminderUpgrade.http.test.js",
           "src/reminders/scheduler.test.js",
+          "src/reminders/taskRecord.test.js",
           "src/safety/apiSurface.test.js",
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
@@ -3877,7 +3896,8 @@
           "src/services/approval/approvalConcurrency.test.js",
           "src/services/task/operationLedger.regression.test.js",
           "src/services/task/taskAcceptance.test.js",
-          "src/services/task/taskExecution.integration.test.js"
+          "src/services/task/taskExecution.integration.test.js",
+          "src/services/task/unattendedRun.test.js"
         ],
         "swift": []
       },
@@ -4761,7 +4781,7 @@
       ],
       "dependsOn": {
         "agents": 32,
-        "approvals": 16,
+        "approvals": 17,
         "channels": 6,
         "chat": 42,
         "desktop-shell": 2,
@@ -4777,7 +4797,7 @@
       },
       "usedBy": {
         "agents": 56,
-        "approvals": 34,
+        "approvals": 37,
         "channels": 22,
         "chat": 83,
         "desktop-shell": 21,

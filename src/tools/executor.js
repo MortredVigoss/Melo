@@ -71,6 +71,9 @@ async function executeToolWithTraceContext(tool, args, options = {}) {
   const resolved=await resolveCapabilityContext(ambient || options.requestContext);
   if (!resolved) return missingCapabilityScope();
   if (!requestAllowsTool(tool, resolved.requestToolPolicy, args)) return finalizeToolResult(requestDenial());
+  // A run without the user (safety/unattended.js) decides here what can only wait for them.
+  const waits = resolved.unattended?.refuse(tool, args);
+  if (waits) return finalizeToolResult(waits);
   // Grants are never baked into a scope: every call is checked against the
   // grant-free view, and live grants (or a user prompt) are consulted only when
   // that view denies — so a revocation applies to the very next call.
@@ -160,12 +163,14 @@ async function runObservedTool(tool, args, options = {}) {
       if (askFirst) {
         if (await checkPermissionRule(tool.id, args, chatId) === 'deny') throw new Error(`Tool "${tool.id}" is not permitted by policy.`);
         await confirmTurn({ topics, toolId: tool.id, sseEmitter, signal, chatId, context: requestContext });
-      } else if (tool.permissionGate === 'file-safety') {
+      } else if (tool.permissionGate === 'file-safety' || requestContext.unattended) {
         // The file gate owns the concrete path/diff consent. Keep explicit
         // user deny policies, but never ask twice for the same operation.
+        // Without the user nobody can be asked; what may run was decided above.
         if (await checkPermissionRule(tool.id, args, chatId) === 'deny') throw new Error(`Tool "${tool.id}" is not permitted by policy.`);
       } else await requestPermission(tool.id, args, sseEmitter, signal, chatId, requestContext);
     } catch (err) {
+      if (err.code === 'PERMISSION_NO_SURFACE') requestContext.unattended?.wait(tool.id, '');
       return finalizeToolResult({
         ok: false,
         output: err.message,

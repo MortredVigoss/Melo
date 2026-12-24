@@ -1,5 +1,6 @@
 // The approval card around the network guard, through the real executor and
 // real servers on loopback: what the user allows is opened, nothing else is.
+import { createUnattendedAuthority } from '../safety/unattended.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -104,6 +105,17 @@ test('without a way to ask nothing is opened, and a metadata address is not even
   assert.equal((await run(fetchUrlTool, { url: page.url })).code, 'PERMISSION_NO_SURFACE');
   assert.equal((await run(fetchUrlTool, { url: 'http://169.254.169.254/latest/meta-data' })).code, 'ADDRESS_BLOCKED');
   assert.equal((await pdfTool.run({ action: 'read', path: 'http://169.254.169.254/x.pdf' }, { config: {} })).error, 'ADDRESS_BLOCKED');
+  assert.equal(cards.length, 0);
+  assert.equal(page.seen.length, 0);
+});
+
+test('a run without the user opens nothing local, asks nothing and lists the address as waiting', async t => {
+  const page = await serve(t, text);
+  const unattended = createUnattendedAuthority({ root: home });
+  const { cards, run } = turn('chat-unattended', () => 'task', { unattended });
+  const refused = await run(fetchUrlTool, { url: page.url });
+  assert.equal(refused.code, 'PERMISSION_NO_SURFACE');
+  assert.deepEqual(unattended.waiting(), [{ operation: 'fetch_url', target: new URL(page.url).host }]);
   assert.equal(cards.length, 0);
   assert.equal(page.seen.length, 0);
 });
