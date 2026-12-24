@@ -1,3 +1,13 @@
+## 2026-12-25 — 修好依赖里的已知漏洞 · fix/dependency-vulnerabilities
+
+承接 A4 扫描报出的 28 个包（主锁文件 25、桌宠 3，严重 2、高危 12）。升级后两份锁文件重扫都是 0，每周扫描应转绿。
+直接依赖：sharp 0.35、jsdom 29、@mozilla/readability 0.6、ajv 8.20、discord.js 14.28、node-gyp 13.2，桌宠 Electron 37 → 45.8.2。其余随锁文件更新。exceljs 停在 4.4.0，没有修好的版本，所以用 `overrides` 换掉它带的 unzipper 和 uuid。
+Node 最低版本由 22.13 提高到 22.22.2（或 24.15、26）：tar 7 没有修复版，tar 8 只能配 node-gyp 13.2，后者在 22.13 上实测编译失败。CI 用的就是 22.22.2。
+Electron 42 起安装时不再下载程序本体，`install:desktop-pet` 因此多一步 `electron/install.js`，否则 `bundle-desktop-pet.js` 会报缺少 Electron。Electron 45 最低 macOS 13，与 Melo 相同。
+链路：图片经 `media/visionInputs.js`、`images/`、`savedImages.js` 用 sharp；网页经 `fetchUrlTool.js`、`linkExtractor.js` 用 jsdom 与 readability；表格经 `xlsxGenerate.js` 用 exceljs；安装时 `postinstall` 用 node-gyp 编译 `dirfd_ops`；桌宠由 `main.cjs` 启动。产品代码未改。
+验证：直接用到这些包的测试和启动真实服务的 HTTP 测试通过。新旧两版对照：表格读写和流式读写、六种图片格式、长网页正文提取结果一致。桌宠在 Linux 虚拟屏上用替代素材真实启动，人物、拖拽、对话窗口和退出与 37 相同。全量由 PR 的 CI 执行。
+未覆盖：macOS 上的桌宠打包、签名和显示，真实 Discord 连接，Android 依赖，随仓库附带的桌宠上游源码。
+
 ## 2026-12-24 — 漏洞上报说明与依赖扫描 · feat/dependency-scan
 
 三点修改方案的 A4。之前没有 `SECURITY.md`，也没有任何一处检查依赖漏洞。
