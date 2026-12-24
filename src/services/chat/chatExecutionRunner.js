@@ -41,6 +41,10 @@ import { createFinalizeNode } from './execution/finalizeNode.js';
 import { createInvokeModelNode } from './execution/invokeModelNode.js';
 import { createPrepareNode } from './execution/prepareNode.js';
 
+// The most one reply may ask for in a turn that counts every token: a model refuses a
+// request for more than it can write, whatever the turn has left.
+const METERED_REPLY_TOKENS = 16_384;
+
 export async function runChatAgentExecutionGraph({
   context,
   home,
@@ -113,34 +117,32 @@ export async function runChatAgentExecutionGraph({
     // estimate left the largest fixed part of a request out (2026-11-10 audit).
     const estimatedInput = estimateMessagesTokens(options.messages || []) + Math.ceil(estimateTextTokens(options.systemPrompt || '') * 4 / 3) + estimateTextTokens(JSON.stringify(options.tools?.length ? options.tools : options.functionTools || []));
     const limit = budget?.maxTotalTokens == null ? null
-      : modelOutputLimit(budget, { phase, inputTokens: estimatedInput, cap: options.maxTokens });
+      : modelOutputLimit(budget, { phase, inputTokens: estimatedInput, cap: options.maxTokens ?? METERED_REPLY_TOKENS });
     if (limit === 0) throw Object.assign(new Error('No remaining total token allowance.'), { code: 'BUDGET_EXHAUSTED' });
     const admission = admitModel(budget, { phase, inputTokens: estimatedInput, outputTokens: limit ?? 0 });
     if (!admission.allowed) throw Object.assign(new Error('The model request would spend the reserved delivery allowance.'), { code: 'BUDGET_EXHAUSTED', exhausted: admission.exhausted });
     const endFirstToken = typeof options.onDelta === 'function' ? startStage('model.first_token') : null;
-    let accounted = false;
-    // Measured usage when the provider reports it, estimated otherwise —
-    // and exactly once per request even if the provider sends no receipt.
-    const account = receipt => {
-      if (accounted) return; accounted = true;
-      const measured = receipt?.usage?.output ?? receipt?.usage?.output_tokens ?? receipt?.usage?.completion_tokens;
-      settleModel(budget, admission.claim, { inputTokens: chargedInputTokens(receipt) ?? estimatedInput,
-        rawInputTokens: receiptInputTokens(receipt) ?? estimatedInput,
-        outputTokens: Number.isFinite(Number(measured)) ? Number(measured) : limit ?? 0 });
-      traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
-    };
+    let receipt = null, response;
     try {
-      return await measureStage('model.request', () => observedReply({
+      response = await measureStage('model.request', () => observedReply({
         ...options, ...(limit == null ? {} : { maxTokens: limit }),
         timeoutMs: budget ? requestTimeoutMs(budget, { phase, ...(options.timeoutMs ? { cap: options.timeoutMs } : {}) }) : options.timeoutMs,
         onDelta: endFirstToken ? (...args) => {
           if (args[0]?.delta || args[0]?.text) endFirstToken();
           return options.onDelta(...args);
         } : options.onDelta,
-        onProviderResponse: receipt => { traceEvent('model.provider.receipt', { usageOrigin: receipt?.usage ? 'provider' : 'unknown' }, receipt); modelResponses.push({ ...receipt, ...(options.purpose ? { purpose: options.purpose } : {}) }); account(receipt); options.onProviderResponse?.(receipt); },
+        onProviderResponse: value => { traceEvent('model.provider.receipt', { usageOrigin: value?.usage ? 'provider' : 'unknown' }, value); modelResponses.push({ ...value, ...(options.purpose ? { purpose: options.purpose } : {}) }); receipt ??= value; options.onProviderResponse?.(value); },
       }));
+      return response;
     } finally {
-      account(null);
+      // Measured usage when the provider reports it. Otherwise what the reply holds, and the
+      // whole limit only when there is no reply to measure. Exactly once per request.
+      const measured = receipt?.usage?.output ?? receipt?.usage?.output_tokens ?? receipt?.usage?.completion_tokens;
+      settleModel(budget, admission.claim, { inputTokens: chargedInputTokens(receipt) ?? estimatedInput,
+        rawInputTokens: receiptInputTokens(receipt) ?? estimatedInput,
+        outputTokens: Number.isFinite(Number(measured)) ? Number(measured) : limit == null ? 0
+          : response == null ? limit : Math.ceil(estimateTextTokens(typeof response === 'string' ? response : JSON.stringify(response)) * 4 / 3) });
+      traceEvent('budget.snapshot', {}, { used: budget?.used || null, limits: budget?.limits || null, deadlineAt: budget?.deadlineAt || null });
     }
   };
   const embedQuery = _dependencies.getEmbedding || getEmbedding;

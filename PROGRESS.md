@@ -1,3 +1,12 @@
+## 2026-12-24 — 后台任务的存储与运行入口 · feat/unattended-task-groundwork
+
+用户同意按方案开始第一批，本批只做底座：提醒文件能保存任务，服务里有没人在场时的运行入口。没有界面、定时或接口触发它。
+链路：`reminders/scheduler.js`（同一文件，提醒没有 `kind`，任务为 `kind: 'task'`，旧文件不用转换）→ `services/task/unattendedRun.js` 先扣额度，再以任务自己的对话调用 `sendChatMessage` → `tools/executor.js` 与 `safety/fileSafetyGate.js` 按 `safety/unattended.js` 放行 → 结果和用量写回任务。
+权限边界：只能读、写任务自己的文件夹、跑为它批准过且点名文件未变的命令，其余停下等用户。其他对话保存的允许不算数，拒绝仍有效。被打断的运行不自动重跑。
+顺带改了按总量计数的回合：供应商不报用量时按回复估算输出，原来按剩余额度全扣，一次请求就用完。单次请求的输出上限为 16,384。
+`reminderUpgrade.http.test.js` 启动真实服务，旧提醒升级、与任务同存并重启后只送一次。`unattendedRun.test.js` 用本机模型替身跑真实的工具循环、文件闸门和命令。
+未覆盖：批准过的命令自己再加载的文件不核对。macOS、真实模型和手机未验。[规则与边界](docs/unattended-tasks-20261224.md)。
+
 ## 2026-12-22 — 退出时不再因本机推理中止进程 · #40 与 #44
 
 内置记忆模型计算时调用 process.exit 或 worker.terminate，onnxruntime 会抛出 Napi::Error，进程以 SIGABRT 结束。#40 修了收到停止信号的退出，本批修 `server.js:_emergencyExit`（未捕获的异常或 Promise 拒绝）。

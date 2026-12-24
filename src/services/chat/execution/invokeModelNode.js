@@ -109,7 +109,8 @@ export function createInvokeModelNode(turn) {
     // See imageEditFastPath.js for the gating + pipeline. Failures /
     // gate misses return null; we fall through to the normal loop and
     // the agent decides what to do (apologise, re-route, etc.).
-    const imageAllowed = (remote = false) => requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
+    // These paths start from the words alone and cost money, so a run without the user never takes them.
+    const imageAllowed = (remote = false) => !context.unattended && requestAllowsTool(remote ? 'image_generation' : 'image', currentPolicy());
     let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask, context.interpretation) : null;
     // The words forbid producing media; looking at the picture is still allowed.
     if (task && ['generateMedia', 'generate_media'].some(name => currentPolicy()[denialKey(name)])) task = validateImageTask({ action: 'analyze' });

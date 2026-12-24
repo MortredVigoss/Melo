@@ -58,6 +58,7 @@ import { isValidMcpServerId } from './mcp/toolId.js';
 import { platformLogin, mcpConnectionStates, getBuiltinMcpPresets, buildEffectiveMcpServers, connectMcpServer, disconnectMcpServer, getActiveMcpServers, shutdownMcpServers } from './mcp/manager.js';
 import { getReminderScheduler } from './reminders/scheduler.js';
 import { createReminderDelivery } from './reminders/delivery.js';
+import { createUnattendedRunner } from './services/task/unattendedRun.js';
 import { resolveRuntimePaths } from './runtime/paths.js';
 import { createRuntimeIdentity, publishRuntime, releaseRuntime } from './runtime/identity.js';
 import { collectRuntimeDiagnostics } from './runtime/diagnostics.js';
@@ -239,6 +240,7 @@ const reminderScheduler = getReminderScheduler(runtimePaths.home);
 await reminderScheduler.start(createReminderDelivery({ home: runtimePaths.home })).catch(() => {
   process.stderr.write('[reminder] startup failed; reminders were not overwritten.\n');
 });
+const unattendedRunner = createUnattendedRunner({ home: runtimePaths.home, store: reminderScheduler });
 cleanupStalePlaywrightDaemons({ includeOrphans: true, onlyOrphans: true });
 
 // Memory runtime — resolves providers (incl. shadow/routes), picks an
@@ -1177,8 +1179,10 @@ function shutdown() {
     .then(m => m.getDiscordVoiceRuntime().shutdown())
     .catch(() => {});
   const indexingStopped = drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop()).catch(() => {});
-  // The home stays locked while the index thread may still write to it.
-  const homeReleased = Promise.all([embeddingsClosed, indexingStopped]).then(() => { nativeWorkMayRun = false; return _releaseServerLock(); });
+  // Stops the runs and records them as cut off, so the next start does not repeat them.
+  const runsStopped = unattendedRunner.stop().catch(() => {});
+  // The home stays locked while the index thread or a run may still write to it.
+  const homeReleased = Promise.all([embeddingsClosed, indexingStopped]).then(() => { nativeWorkMayRun = false; return runsStopped; }).then(_releaseServerLock);
   Promise.allSettled([
     stopDevelopmentJobs(),
     isAgentChannelAvailable('telegram') ? _releaseTelegramLock() : Promise.resolve(),
