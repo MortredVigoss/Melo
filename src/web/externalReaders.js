@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { debugWarn } from '../debug.js';
+import { startFilterProxy } from './filterProxy.js';
+import { createNetworkGuard } from './networkGuard.js';
 import { overlayCloserSource } from './overlayCloser.js';
 
 const execFile = promisify(execFileCallback);
@@ -148,6 +150,7 @@ async function readWithCrawl4AI(url, {
   signal,
   maxChars = DEFAULT_MAX_CHARS,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  proxy,
   _runCommand,
 } = {}) {
   const bin = await resolveExecutable({
@@ -168,6 +171,8 @@ async function readWithCrawl4AI(url, {
     '-o',
     process.env.MELO_CRAWL4AI_OUTPUT || 'markdown-fit',
     '--bypass-cache',
+    '-b',
+    `proxy=${proxy}`,
   ];
   if (process.env.MELO_CRAWL4AI_BROWSER_CONFIG) {
     args.push('-B', process.env.MELO_CRAWL4AI_BROWSER_CONFIG);
@@ -193,6 +198,7 @@ async function readWithScrapling(url, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   cookies = '',
   config,
+  proxy,
   _runCommand,
 } = {}) {
   const tempDir = await mkdtemp(join(tmpdir(), 'melo-scrapling-'));
@@ -220,6 +226,8 @@ async function readWithScrapling(url, {
     '--disable-resources',
     '--timeout',
     String(Math.max(1000, timeoutMs)),
+    '--proxy',
+    proxy,
   ];
   if (cookieStr) {
     args.push('-H', `Cookie: ${cookieStr}`);
@@ -248,6 +256,7 @@ async function readWithCamoufox(url, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   cookies = '',
   config,
+  proxy,
   _runCommand,
 } = {}) {
   const pythonBin = await resolveExecutable({
@@ -270,6 +279,7 @@ async function readWithCamoufox(url, {
     // The page script that closes login overlays. The Python wrapper has no copy
     // of its own: one rule (web/overlayCloser.js) decides what may be pressed.
     overlayCloserSource(),
+    proxy,
   ], {
     timeoutMs: timeoutMs + 5000,
     signal,
@@ -294,10 +304,14 @@ export async function readUrlWithExternalReader(kind, url, options = {}) {
   if (behavior.MELO_DISABLE_EXTERNAL_WEB_READERS === '1') return null;
   if (!READER_ORDER.includes(kind)) return null;
 
-  if (kind === 'crawl4ai') return readWithCrawl4AI(url, options);
-  if (kind === 'scrapling') return readWithScrapling(url, options);
-  if (kind === 'camoufox') return readWithCamoufox(url, options);
-  return null;
+  // These readers start browsers of their own; everything they load goes through the filter.
+  const filter = await startFilterProxy({ guard: options.guard || createNetworkGuard({ config: options.config }) });
+  const scoped = { ...options, proxy: filter.url };
+  try {
+    if (kind === 'crawl4ai') return await readWithCrawl4AI(url, scoped);
+    if (kind === 'scrapling') return await readWithScrapling(url, scoped);
+    return await readWithCamoufox(url, scoped);
+  } finally { await filter.close(); }
 }
 
 export async function readUrlWithExternalReaders(url, {
@@ -307,6 +321,7 @@ export async function readUrlWithExternalReaders(url, {
   timeoutMs = DEFAULT_TIMEOUT_MS,
   cookies = '',
   config,
+  guard,
   _runCommand,
   behavior = captureBehavior(config),
 } = {}) {
@@ -326,6 +341,7 @@ export async function readUrlWithExternalReaders(url, {
         timeoutMs,
         cookies,
         config,
+        guard,
         _runCommand,
       });
       if (result?.content) return result;

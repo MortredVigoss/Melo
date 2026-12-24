@@ -72591,6 +72591,216 @@
         }
       }
     },
+    "代理软件的假地址段（多个用逗号隔开）": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理软件的假地址段（多个用逗号隔开）"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Proxy app placeholder address ranges (separate with commas)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロキシアプリの仮アドレス範囲（カンマ区切り）"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프록시 앱의 가상 주소 범위 (쉼표로 구분)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rangos de direcciones ficticias del proxy (separados por comas)"
+          }
+        }
+      }
+    },
+    "网页访问本机或局域网前会先问你。如果打开普通网站也被询问，把代理软件分配的假地址段填在上面。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页访问本机或局域网前会先问你。如果打开普通网站也被询问，把代理软件分配的假地址段填在上面。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo asks before a page read reaches this device or your local network. If ordinary websites also trigger the question, enter the placeholder address ranges of your proxy app above."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページの読み取りがこの端末やローカルネットワークに接続する前に確認します。通常のサイトでも確認が出る場合は、プロキシアプリの仮アドレス範囲を上に入力してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "페이지 읽기가 이 기기나 로컬 네트워크에 접속하기 전에 먼저 묻습니다. 일반 웹사이트에서도 묻는다면 프록시 앱의 가상 주소 범위를 위에 입력하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo pregunta antes de que la lectura de una página acceda a este equipo o a tu red local. Si también pregunta con sitios normales, escribe arriba los rangos ficticios de tu proxy."
+          }
+        }
+      }
+    },
+    "允许访问本机或局域网吗？": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许访问本机或局域网吗？"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow access to this device or your local network?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末またはローカルネットワークへのアクセスを許可しますか？"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기 또는 로컬 네트워크에 접속하도록 허용할까요?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Permitir el acceso a este equipo o a tu red local?"
+          }
+        }
+      }
+    },
+    "这个地址不在公网上，可能是你的路由器或本机上的服务。如果不是你要打开的，请拒绝": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个地址不在公网上，可能是你的路由器或本机上的服务。如果不是你要打开的，请拒绝"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address is not on the public internet. It may be your router or a service on this device. Deny it if you did not mean to open it"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスは公開インターネット上にありません。ルーターやこの端末のサービスの可能性があります。開くつもりがなければ拒否してください"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 주소는 공용 인터넷에 있지 않습니다. 공유기나 이 기기의 서비스일 수 있습니다. 열려던 것이 아니라면 거부하세요"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta dirección no está en Internet. Puede ser tu router o un servicio de este equipo. Deniega el acceso si no querías abrirla"
+          }
+        }
+      }
+    },
+    "目标：{target}": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标：{target}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Destination: {target}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先：{target}"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "대상: {target}"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Destino: {target}"
+          }
+        }
+      }
+    },
+    "实际地址：{address}": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实际地址：{address}"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resolved address: {address}"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実際のアドレス：{address}"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "실제 주소: {address}"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dirección real: {address}"
+          }
+        }
+      }
+    },
     "搜索超时（毫秒）": {
       "extractionState": "manual",
       "localizations": {

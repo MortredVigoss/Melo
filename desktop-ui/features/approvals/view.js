@@ -55,6 +55,14 @@ function confirmCopy(topics) {
       : t('没能确认这条消息是否不允许联网，所以先问你；回答只对这条消息有效') };
 }
 
+// A page read met an address on this machine or the local network (web/networkGuard.js).
+function addressCopy(address) {
+  if (!address?.host) return null;
+  return { title: t('允许访问本机或局域网吗？'), reason: t('这个地址不在公网上，可能是你的路由器或本机上的服务。如果不是你要打开的，请拒绝'),
+    lines: [address.url, t('目标：{target}', { target: `${address.host}:${address.port}` }),
+      ...(address.addresses || []).filter(ip => ip !== address.host).map(ip => t('实际地址：{address}', { address: ip }))] };
+}
+
 /**
  * The card for one queued task-scope request (plan A phase A4-1, 2026-11-04):
  * an internal member lists the gated tools it may need for this assignment and
@@ -65,7 +73,8 @@ export function renderTaskScopePrompt(entry) {
   const requestId = escapeHtml(entry.requestId);
   const tools = Array.isArray(entry.toolIds) ? entry.toolIds.filter(id => typeof id === 'string') : [];
   const label = entry.label || t('执行成员');
-  const confirm = confirmCopy(entry.confirm);
+  const address = addressCopy(entry.address);
+  const confirm = address || confirmCopy(entry.confirm);
   return ui`
     <div class="tool-permission-backdrop task-scope-prompt-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('本次任务授权'))}">
       <div class="tool-permission-shell task-scope-prompt-shell" data-task-scope-request="${requestId}">
@@ -80,12 +89,13 @@ export function renderTaskScopePrompt(entry) {
           <div class="tool-permission-tool-name">${escapeHtml(entry.agentId || 'Agent')} · ${escapeHtml(label)}</div>
           ${entry.task ? ui`<p class="page-kicker-tip">${escapeHtml(t('子任务：{task}', { task: String(entry.task).slice(0, 400) }))}</p>` : ''}
           ${entry.confirmError ? ui`<div class="file-safety-warn" role="alert">${escapeHtml(entry.confirmError)}</div>` : ''}
+          ${address ? ui`<pre class="tool-permission-args" data-local-address>${escapeHtml(address.lines.join('\n'))}</pre>` : ''}
           <ul class="task-scope-tools">${tools.map(id => ui`<li><code>${escapeHtml(id)}</code></li>`).join('')}</ul>
         </div>
         <div class="tool-permission-footer">
           <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
             <button class="small-button is-primary" data-action="tool-permission-allow-task" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本次任务允许'))}</button>
-            ${confirm ? '' : ui`<button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>`}
+            ${confirm && !address ? '' : ui`<button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>`}
             <button class="small-button" data-action="tool-permission-deny" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('拒绝'))}</button>
           </fieldset>
         </div>

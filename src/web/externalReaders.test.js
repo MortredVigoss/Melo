@@ -79,7 +79,8 @@ test('readUrlWithExternalReader: camoufox is given the shared overlay script aft
   assert.ok(wrapperArgs, 'the wrapper was started');
   assert.deepEqual(wrapperArgs.slice(1, 4), ['https://example.com/a', '20000', 'session=abc']);
   assert.equal(wrapperArgs[4], overlayCloserSource());
-  assert.equal(wrapperArgs.length, 5);
+  assert.match(wrapperArgs[5], /^http:\/\/127\.0\.0\.1:\d+$/, 'its browser goes through the address filter');
+  assert.equal(wrapperArgs.length, 6);
 });
 
 test('readUrlWithExternalReaders: tries readers in order and skips misses', async () => {

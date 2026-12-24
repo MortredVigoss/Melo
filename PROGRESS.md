@@ -1,3 +1,12 @@
+## 2026-12-24 — 抓网页时不访问内网 · feat/guard-page-addresses
+
+方案 A2。抓网页、PDF 链接、浏览器和截图共用一道检查：先解析真实地址，每次跳转再查。云主机元数据地址始终拒绝，本机和局域网要用户在授权卡片里同意。
+修前截图的检查看不到跳转后的请求，请求会先到达内网，之后才拒绝结果。
+链路：工具 → `networkAccess.js` → `networkGuard.js` 判断地址。自己发的请求走 `guardedFetch.js`，自启浏览器和外部读取器走 `filterProxy.js`，Melo Chrome 走 `pageGuard.js`。被拦时复用任务授权卡片，同意后重新执行。
+授权绑定主机、端口和地址，只能给本次任务或当前对话。“联网搜索”设置新增代理软件的假地址段，默认 198.18.0.0/15。
+已测：地址判断、逐跳跳转、授权与拒绝、设置保存。快速档选中 1,709 条，失败的 41 条里 38 条因云端没有 Chrome 或缺冬季皮肤素材，另 3 条旧用例已按新规则改写并通过。真实 Chrome 和端到端流程由 PR 的 CI 执行。
+未覆盖：MCP 与命令行的请求、媒体附件下载、Melo Chrome 的 WebSocket 与弹窗、SOCKS 系统代理、真实 Mac 与外部读取器。[规则与边界](docs/network-address-guard-20261224.md)。
+
 ## 2026-12-22 — 退出时不再因本机推理中止进程 · #40 与 #44
 
 内置记忆模型计算时调用 process.exit 或 worker.terminate，onnxruntime 会抛出 Napi::Error，进程以 SIGABRT 结束。#40 修了收到停止信号的退出，本批修 `server.js:_emergencyExit`（未捕获的异常或 Promise 拒绝）。

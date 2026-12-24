@@ -9,6 +9,7 @@ import { DEFAULT_CONFIG, DEFAULT_MODEL_CATALOGS, loadConfig, normalizeModelCatal
 import { discoverAvailableModels } from '../../openai.js';
 import { normalizeRuntimeConfig } from '../../../shared/agent/tools.js';
 import { searchCredentialId } from '../search/sharedSearchAdapter.js';
+import { parseAddressRange } from '../../tools/urlSafety.js';
 
 export async function updateModelConfig(patch = {}) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => updateModelConfig(...arguments));
@@ -80,6 +81,7 @@ async function updateModelConfigInner(patch = {}) {
     safePatch.behavior = normalizeBehavior({ ...current.behavior, ...patch.behavior }, current);
   }
   if ('toolCalling' in patch && !['auto','native','legacy'].includes(patch.toolCalling)) throw new Error('Invalid tool protocol.');
+  if ('proxyAddressRanges' in patch && (!Array.isArray(patch.proxyAddressRanges) || patch.proxyAddressRanges.length > 32 || !patch.proxyAddressRanges.every(parseAddressRange))) throw new Error('代理地址段无效。每段写成 地址/位数，位数至少为 8。');
   if ('customVoiceBaseUrl' in safePatch) safePatch.customVoiceBaseUrl = localServiceUrl(safePatch.customVoiceBaseUrl);
   if ('agentRuntime' in patch || 'searchApiKey' in patch || patch.clearSearchKey === true) {
     safePatch.agentRuntime = normalizeRuntimeConfig(patch.agentRuntime || current.agentRuntime);

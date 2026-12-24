@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
 
 const ORIGINAL_MELO_HOME = process.env.MELO_HOME;
 const ORIGINAL_MOCK_RESPONSE = process.env.MELO_MOCK_RESPONSE;
@@ -28,6 +30,24 @@ writeFileSync(join(TEST_HOME, 'desktop', 'state.json'), JSON.stringify({
 process.env.MELO_HOME = TEST_HOME;
 process.env.MELO_MOCK_RESPONSE = 'mock-reply';
 const { sendChatMessage } = await import('./sendChatMessage.js');
+const { _setLookupForTests } = await import('../../web/networkGuard.js');
+
+/** Every way a link in a message could reach the network: a name lookup, a page request, fetch. */
+function watchNetwork(t,onPageRequest=()=>{throw new Error('unexpected request');}){
+  const seen={lookups:0,requests:0,aborts:0};
+  _setLookupForTests(async()=>{seen.lookups++;return [{address:'8.8.8.8',family:4}];});
+  t.after(()=>_setLookupForTests(null));
+  t.mock.method(globalThis,'fetch',async()=>{seen.requests++;throw new Error('unexpected request');});
+  t.mock.method(https,'request',(url,{signal})=>{
+    seen.requests++;
+    const request=new EventEmitter();
+    request.end=()=>{};
+    signal.addEventListener('abort',()=>{seen.aborts++;request.emit('error',signal.reason);},{once:true});
+    queueMicrotask(onPageRequest);
+    return request;
+  });
+  return seen;
+}
 const { beginSupplements, addSupplement, takeSupplements, endSupplements } = await import('./supplements.js');
 const { loadState } = await import('../../state/stateStore.js');
 const { messageVisibleText } = await import('../../domain/message/messageBlocks.js');
@@ -327,11 +347,10 @@ test('an accepted network revocation prevents URL preprocessing before model dis
   const content='请阅读 https://example.org/original-preprocess-check';
   const run=beginSupplements(chatId,{requestId,home},content);
   t.after(()=>endSupplements(chatId,run));
-  let requests=0;
-  t.mock.method(globalThis,'fetch',async()=>{requests++;throw new Error('test network disabled');});
+  const network=watchNetwork(t);
   assert.ok(addSupplement(chatId,'不要联网',{requestId,supplementId:'ban',home}));
   await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
-  assert.equal(requests,0);
+  assert.deepEqual(network,{lookups:0,requests:0,aborts:0});
 });
 
 test('a revocation during URL extraction aborts only its own live network work',async t=>{
@@ -342,17 +361,9 @@ test('a revocation during URL extraction aborts only its own live network work',
   const {remoteMediaSignal}=await import('./supplements.js');
   const other=beginSupplements(chatId,{requestId:'different',home},'hello');
   t.after(()=>endSupplements(chatId,other));
-  let requests=0,aborts=0;
-  t.mock.method(globalThis,'fetch',async(url,{signal})=>{
-    requests++;
-    const pending=new Promise((resolve,reject)=>signal.addEventListener('abort',()=>{
-      aborts++;reject(signal.reason);
-    },{once:true}));
-    assert.ok(addSupplement(chatId,'不要联网',{requestId,supplementId:'cancel',home}));
-    return pending;
-  });
+  const network=watchNetwork(t,()=>assert.ok(addSupplement(chatId,'不要联网',{requestId,supplementId:'cancel',home})));
   await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
-  assert.equal(requests,1);assert.equal(aborts,1);
+  assert.deepEqual(network,{lookups:1,requests:1,aborts:1});
   assert.equal(remoteMediaSignal(chatId,{home,requestId:'different'}).aborted,false);
 });
 
@@ -361,18 +372,16 @@ test('a supplemental ban on network requests stops link preprocessing before any
   const content='请阅读 https://example.org/no-network-request-probe';
   const run=beginSupplements(chatId,{requestId,home},content);
   t.after(()=>endSupplements(chatId,run));
-  let requests=0;
-  t.mock.method(globalThis,'fetch',async()=>{ requests++;throw new Error('unexpected request'); });
+  const network=watchNetwork(t);
   assert.ok(addSupplement(chatId,'不要发出任何网络请求',{requestId,supplementId:'block-network',home}));
   await sendChatMessage({chatId,requestId,content,skipBootstrap:true});
-  assert.equal(requests,0);
+  assert.deepEqual(network,{lookups:0,requests:0,aborts:0});
 });
 
 test('a quoted link in an explicit denial never starts attachment prefetch',async t=>{
-  let requests=0;
-  t.mock.method(globalThis,'fetch',async()=>{ requests++;throw new Error('unexpected request'); });
+  const network=watchNetwork(t);
   await sendChatMessage({chatId:'sup-chat-1',requestId:'deny-quoted-url',content:'请勿点开此链接 “https://example.org/no-prefetch”',skipBootstrap:true});
-  assert.equal(requests,0);
+  assert.deepEqual(network,{lookups:0,requests:0,aborts:0});
 });
 
 test('the persisted restriction survives a delayed continuation with a valid parent and unchanged key',async t=>{

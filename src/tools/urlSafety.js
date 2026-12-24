@@ -1,10 +1,11 @@
-// Public-URL guard for tools that drive a local browser at a user-supplied
-// address (web_screenshot). A rendering browser follows the URL with the
-// machine's own network position, so the hostname must not point back at the
-// machine, the LAN or a cloud metadata endpoint. Hostname-level only — no DNS
-// resolution — so a public name resolving to a private address is not caught
-// here; the browser tiers run with the user's own network anyway.
-// Pure module: no imports.
+// Which addresses a page read may reach. Pure classification: no DNS, no I/O.
+// web/networkGuard.js resolves names and applies the decision to every hop.
+//   public     anywhere on the internet
+//   local      this machine, the local network and other non-public ranges;
+//              only after the user agreed
+//   forbidden  link-local and cloud metadata services, which hand out
+//              credentials to whoever asks; never
+import { isIP } from 'node:net';
 
 const LOCAL_NAMES = new Set(['localhost', 'localhost.localdomain', 'ip6-localhost', 'ip6-loopback']);
 
@@ -83,6 +84,60 @@ function isPrivateIpv6(host) {
   return false;
 }
 
+const METADATA_NAMES = new Set(['metadata', 'metadata.google.internal', 'metadata.goog', 'instance-data', 'instance-data.ec2.internal']);
+const METADATA_IPV4 = new Set(['100.100.100.200', '168.63.129.16', '192.0.0.192']);
+const METADATA_IPV6 = new Set(['fd00:ec2:0:0:0:0:0:254', 'fd20:ce:0:0:0:0:0:254']);
+
+function isForbiddenIpv4(parts) {
+  return parts[0] === 169 && parts[1] === 254 || METADATA_IPV4.has(parts.join('.'));
+}
+
+/** The IPv4 address an IPv6 address stands for (mapped, compatible, translated, NAT64, 6to4), or null. */
+function embeddedIpv4(groups) {
+  const zero = (from, to) => groups.slice(from, to).every(group => group === 0);
+  const [g0, g1, g2, , g4, g5, g6, g7] = groups;
+  if (zero(0, 5) && (g5 === 0 || g5 === 0xffff) || zero(0, 4) && g4 === 0xffff && g5 === 0 || g0 === 0x64 && g1 === 0xff9b && zero(2, 6)) return ipv4FromGroups(g6, g7);
+  return g0 === 0x2002 ? ipv4FromGroups(g1, g2) : null;
+}
+
+/** 'public' | 'local' | 'forbidden' for an IP address; text that is not an address counts as local. */
+export function classifyAddress(address) {
+  const ipv4 = parseIpv4(address);
+  if (ipv4) return isForbiddenIpv4(ipv4) ? 'forbidden' : isPrivateIpv4(ipv4) ? 'local' : 'public';
+  const groups = parseIpv6(address);
+  if (!groups) return 'local';
+  const inner = embeddedIpv4(groups);
+  if (METADATA_IPV6.has(groups.map(group => group.toString(16)).join(':')) || inner && isForbiddenIpv4(inner)) return 'forbidden';
+  return isPrivateIpv6(address) ? 'local' : 'public';
+}
+
+/** The address itself: loopback in any spelling. A proxy range never makes it public. */
+export function isLoopbackAddress(address) {
+  const groups = parseIpv4(address) ? null : parseIpv6(address);
+  const ipv4 = parseIpv4(address) || groups && embeddedIpv4(groups);
+  return Boolean(ipv4 && (ipv4[0] === 127 || ipv4[0] === 0)) || Boolean(groups && groups.slice(0, 7).every(group => group === 0) && groups[7] <= 1);
+}
+
+export const isMetadataHostname = host => METADATA_NAMES.has(String(host || '').toLowerCase().replace(/\.$/, ''));
+
+/**
+ * Proxy software in fake-IP mode answers every DNS question with an address
+ * from a range of its own. These ranges say which ones, as CIDR text.
+ */
+export const DEFAULT_PROXY_ADDRESS_RANGES = Object.freeze(['198.18.0.0/15']);
+const MIN_PREFIX = 8; // A shorter prefix would switch the check off for a large part of the internet.
+export function parseAddressRange(value) {
+  const match = /^([0-9a-f:.]+)\/(\d{1,3})$/i.exec(String(value ?? '').trim());
+  const family = match ? isIP(match[1]) : 0;
+  const prefix = Number(match?.[2]);
+  if (!family || prefix < MIN_PREFIX || prefix > (family === 4 ? 32 : 128)) return null;
+  return { address: match[1].toLowerCase(), prefix, family, text: `${match[1].toLowerCase()}/${prefix}` };
+}
+export function normalizeAddressRanges(value) {
+  if (!Array.isArray(value)) return [...DEFAULT_PROXY_ADDRESS_RANGES];
+  return [...new Set(value.map(row => parseAddressRange(row)?.text).filter(Boolean))].slice(0, 32);
+}
+
 /**
  * Hostname check shared by the URL guard: true for loopback, private, link-local,
  * multicast ranges, `localhost` style names and single-label / `.local` names.
@@ -96,19 +151,4 @@ export function isPrivateHostname(hostname) {
   if (ipv4) return isPrivateIpv4(ipv4);
   if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/.test(host)) return true; // numeric shorthand (2130706433, 0x7f000001)
   return !host.includes('.');                                           // bare intranet names
-}
-
-/**
- * Validate a user-supplied address for a local-browser tool.
- * @returns {{ ok: true, url: string } | { ok: false, reason: string }}
- */
-export function isPublicHttpUrl(value) {
-  const text = String(value ?? '').trim();
-  if (!text) return { ok: false, reason: 'Missing url.' };
-  let url;
-  try { url = new URL(text); } catch { return { ok: false, reason: `Not a valid URL: ${text.slice(0, 200)}` }; }
-  if (!['http:', 'https:'].includes(url.protocol)) return { ok: false, reason: 'URL must start with http:// or https://.' };
-  if (url.username || url.password) return { ok: false, reason: 'URLs with embedded credentials are not allowed.' };
-  if (isPrivateHostname(url.hostname)) return { ok: false, reason: `Host ${url.hostname} is local or private; only public web pages can be rendered.` };
-  return { ok: true, url: url.href };
 }

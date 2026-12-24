@@ -311,6 +311,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
         llmConnections: publicLlmConnections(config),
         usageBudgetWarnings: connectionUsageWarnings(config, ctx.home),
         agentRuntime: config.agentRuntime,
+        proxyAddressRanges: config.proxyAddressRanges,
         behavior: config.behavior,
         behaviorStatus: behaviorStatus(config, ctx.env),
         toolCallingOverride: toolCallingOverride(ctx.env),

@@ -11,6 +11,7 @@ import { resolveRuntimePaths } from './runtime/paths.js';
 import { DEFAULT_MODEL_CATALOGS, DEFAULT_MODELS_BY_AUTH_MODE, PROVIDER_DEFAULTS } from './shared/modelCatalog.js';
 import { normalizeRuntimeConfig } from '../shared/agent/tools.js';
 import { normalizeInterpretation } from '../shared/agent/interpretation/modes.js';
+import { DEFAULT_PROXY_ADDRESS_RANGES, normalizeAddressRanges } from './tools/urlSafety.js';
 
 export const OPENAI_API_BASE_URL = 'https://api.openai.com/v1';
 export const CODEX_OAUTH_BASE_URL = 'https://chatgpt.com/backend-api';
@@ -45,6 +46,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   // Keys are hostnames (e.g. "y.qq.com", "bilibili.com"), values are Cookie header strings.
   // Example: { "y.qq.com": "uin=123456; skey=@abc123" }
   domainCookies: {},
+  // Proxy software in fake-IP mode answers DNS with addresses of its own. Names that resolve into
+  // these ranges are ordinary websites, not devices on the local network (web/networkGuard.js).
+  proxyAddressRanges: DEFAULT_PROXY_ADDRESS_RANGES,
   // Text-to-speech settings (reuses whisperApiKey / whisperBaseUrl credentials)
   ttsVoice: 'nova',   // OpenAI TTS voice: alloy | ash | coral | echo | nova | onyx | shimmer
   ttsModel: PROVIDER_DEFAULTS.media.tts,  // tts-1 (fast) | tts-1-hd (higher quality) | gpt-4o-mini-tts
@@ -291,6 +295,7 @@ function normalizeConfigShape(config = {}, { skipModelNormalize = false } = {}) 
     modelCatalogs,
     webSearchTriggers: normalizeWebSearchTriggers(config.webSearchTriggers),
     interpretation: normalizeInterpretation(config.interpretation),
+    proxyAddressRanges: normalizeAddressRanges(config.proxyAddressRanges),
   };
 }
 
