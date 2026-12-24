@@ -95,9 +95,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   // User entries can only raise the search score; they cannot disable the
   // built-in triggers. Invalid regex strings are dropped silently.
   webSearchTriggers: [],
-  // Who reads the user's intent, per family: `rules` (default), `shadow`
-  // (rules decide, the interpretation is only compared and logged) or `model`.
-  // Families are listed in shared/protocol/agent-loop.json → interpretation.
+  // Who reads the user's intent, per family: `rules`, `shadow` (rules decide,
+  // the interpretation is only compared and logged) or `model`. A family that
+  // is not listed follows its default in shared/protocol/agent-loop.json →
+  // interpretation.defaultModes. Customize → Advanced edits this.
   interpretation: {},
 });
 

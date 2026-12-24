@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 736,
-      "edges": 2521,
+      "modules": 737,
+      "edges": 2530,
       "roots": [
         "src",
         "desktop-ui",
@@ -754,7 +754,7 @@
         "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
         "shared/agent/**",
         "bench/interpretation/**",
-        "scripts/{eval-interpretation,extract-interpretation-cases,interpretation-case-recorder}.mjs",
+        "scripts/{eval-interpretation,eval-local-families}.mjs",
         "scripts/eval-interpretation.test.js",
         "src/runtime/sharedAgentCore.js",
         "ios/Melo/SharedAgentCore.swift",
@@ -850,6 +850,7 @@
         {
           "module": "shared/agent/interpretation/modes.js",
           "importedBy": [
+            "desktop-shell",
             "memory",
             "settings"
           ]
@@ -888,6 +889,7 @@
           "importedBy": [
             "agents",
             "memory",
+            "platform",
             "tools",
             "voice"
           ]
@@ -1249,14 +1251,14 @@
         "agents": 39,
         "approvals": 2,
         "channels": 9,
-        "desktop-shell": 15,
+        "desktop-shell": 16,
         "development": 4,
         "knowledge": 1,
         "media": 22,
         "memory": 13,
-        "platform": 42,
+        "platform": 43,
         "projects": 1,
-        "settings": 14,
+        "settings": 15,
         "sync": 4,
         "tools": 34,
         "voice": 3
@@ -1403,6 +1405,7 @@
           "shared/agent/interpretation/hostBridge.test.js",
           "shared/agent/interpretation/intentFamily.test.js",
           "shared/agent/interpretation/interpretation.test.js",
+          "shared/agent/interpretation/neutral.test.js",
           "shared/agent/interpretation/restrictionsFamily.test.js",
           "shared/agent/interpretation/routingFamily.test.js",
           "shared/agent/latencyPolicy.test.js",
@@ -1466,6 +1469,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/interpretation/modelJudgement.http.test.js",
           "src/services/chat/interpretation/pictureTask.test.js",
           "src/services/chat/interpretation/turnInterpretation.test.js",
           "src/services/chat/interpretation/turnReading.test.js",
@@ -2181,7 +2185,7 @@
       "dependsOn": {
         "agents": 3,
         "approvals": 1,
-        "chat": 14,
+        "chat": 15,
         "desktop-shell": 9,
         "media": 1,
         "platform": 24,
@@ -2193,7 +2197,7 @@
         "approvals": 8,
         "channels": 2,
         "chat": 13,
-        "desktop-shell": 13,
+        "desktop-shell": 14,
         "development": 1,
         "knowledge": 1,
         "media": 8,
@@ -2849,7 +2853,7 @@
         "agents": 8,
         "approvals": 36,
         "chat": 34,
-        "desktop-shell": 16,
+        "desktop-shell": 17,
         "development": 1,
         "knowledge": 3,
         "media": 2,
@@ -3889,7 +3893,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 46,
+        "desktop-ui": 47,
         "src": 2
       },
       "entryModules": [
@@ -3961,6 +3965,12 @@
           ]
         },
         {
+          "module": "desktop-ui/interpretationSettings.js",
+          "importedBy": [
+            "tools"
+          ]
+        },
+        {
           "module": "desktop-ui/neuralDom.js",
           "importedBy": [
             "chat"
@@ -4007,14 +4017,14 @@
         "agents": 13,
         "approvals": 4,
         "channels": 2,
-        "chat": 15,
+        "chat": 16,
         "development": 1,
         "knowledge": 1,
         "media": 5,
         "memory": 2,
         "platform": 21,
         "projects": 5,
-        "settings": 13,
+        "settings": 14,
         "sync": 2,
         "tools": 13,
         "voice": 2
@@ -4030,7 +4040,7 @@
         "projects": 5,
         "settings": 9,
         "sync": 1,
-        "tools": 16,
+        "tools": 17,
         "voice": 2
       },
       "httpRoutes": [
@@ -4090,6 +4100,7 @@
         "desktop-ui/i18n.js",
         "desktop-ui/index.html",
         "desktop-ui/interfaceLanguages.js",
+        "desktop-ui/interpretationSettings.js",
         "desktop-ui/launchScreen.css",
         "desktop-ui/launchScreen.js",
         "desktop-ui/neural.css",
@@ -4171,6 +4182,7 @@
           "desktop-ui/galaxyBackdrop.test.js",
           "desktop-ui/i18n.test.js",
           "desktop-ui/i18nCoverage.test.js",
+          "desktop-ui/interpretationSettings.test.js",
           "desktop-ui/launchScreen.test.js",
           "desktop-ui/modelReceiptHistory.test.js",
           "desktop-ui/neuralHome.browser.test.js",
@@ -4738,7 +4750,7 @@
         "agents": 32,
         "approvals": 16,
         "channels": 6,
-        "chat": 42,
+        "chat": 43,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,

@@ -1,4 +1,5 @@
 import { RUNTIME_BEHAVIOR, normalizeBehavior } from '../../../shared/agent/runtimeBehavior.js';
+import { updateInterpretation } from '../../../shared/agent/interpretation/modes.js';
 import { localServiceUrl } from '../../shared/localServices.js';
 import { imageSettings, imageConnection, visionConnection } from '../../images/imageSettings.js';
 // Architecture migration: byte-for-byte command port.
@@ -79,6 +80,7 @@ async function updateModelConfigInner(patch = {}) {
     if (!patch.behavior || Array.isArray(patch.behavior) || typeof patch.behavior !== 'object' || Object.entries(patch.behavior).some(([key,value]) => !RUNTIME_BEHAVIOR.some(item => item.key === key) || typeof value !== 'boolean')) throw new Error('Invalid runtime behavior settings.');
     safePatch.behavior = normalizeBehavior({ ...current.behavior, ...patch.behavior }, current);
   }
+  if ('interpretation' in patch) safePatch.interpretation = updateInterpretation(current.interpretation, patch.interpretation);
   if ('toolCalling' in patch && !['auto','native','legacy'].includes(patch.toolCalling)) throw new Error('Invalid tool protocol.');
   if ('customVoiceBaseUrl' in safePatch) safePatch.customVoiceBaseUrl = localServiceUrl(safePatch.customVoiceBaseUrl);
   if ('agentRuntime' in patch || 'searchApiKey' in patch || patch.clearSearchKey === true) {

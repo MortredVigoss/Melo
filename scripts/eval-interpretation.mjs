@@ -3,6 +3,7 @@
 //   node scripts/eval-interpretation.mjs                      the current rules, offline
 //   node scripts/eval-interpretation.mjs --live [--model id]  the saved connection, one request per case
 //   node scripts/eval-interpretation.mjs --replies file       replies saved earlier with --save, offline
+// Skills are measured on this machine in every run; memory needs --live or --replies.
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -11,6 +12,8 @@ import { AGENT_LOOP_CONTRACT } from '../src/runtime/agentLoopContract.js';
 import { interpretationRequest } from '../shared/agent/interpretation/request.js';
 import { parseInterpretation } from '../shared/agent/interpretation/parse.js';
 import { interpretationView, rulesView } from '../src/services/chat/interpretation/rulesView.js';
+import { BuiltinEmbedProvider, stopBuiltinEmbeddings } from '../src/memory/embedProviders/BuiltinEmbedProvider.js';
+import { evaluateSkills, memoryReply, memorySample, scoreMemory } from './eval-local-families.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const DATASETS = ['bench/interpretation/cases.jsonl', 'bench/interpretation/paraphrases.jsonl'];
@@ -20,9 +23,29 @@ const turnOf = row => ({ text: row.text, messages: [...(row.previous || []), row
 const casesHash = rows => createHash('sha256').update(JSON.stringify(rows)).digest('hex');
 const ratio = (part, whole) => whole ? part / whole : null;
 
+// Limits that contain others, exactly as interpretationView derives them.
+const IMPLIED = Object.freeze({ noTools: ['noNetwork', 'noSearch'], contextOnly: ['noNetwork', 'noSearch'], noNetwork: ['noSearch'] });
+
+/**
+ * cases.jsonl names what is true of a sentence (`yes`) and what a careful
+ * reader could answer either way (`unsure`); every other yes-or-no field is
+ * false. Each sentence therefore also checks that nothing else is read into it.
+ */
+export function expectations({ taskType, risk, replyLanguage, yes = [], unsure = [] }) {
+  const known = Object.entries(MEASURED).filter(([family]) => family !== 'intent').flatMap(([, fields]) => fields);
+  for (const name of [...yes, ...unsure]) if (!known.includes(name)) throw new Error('Unknown field in a case: ' + name);
+  const holds = new Set(yes.flatMap(name => [name, ...(IMPLIED[name] || [])]));
+  const flags = Object.entries(MEASURED).filter(([family]) => family !== 'intent').flatMap(([family, fields]) => fields
+    .filter(field => !unsure.includes(field)).map(field => [family + '.' + field, holds.has(field)]));
+  return { ...Object.fromEntries(Object.entries({ taskType, risk, replyLanguage }).filter(([, value]) => value).map(([field, value]) => ['intent.' + field, value])), ...Object.fromEntries(flags) };
+}
+
 export async function loadCases(paths = DATASETS) {
   const rows = [];
-  for (const path of paths) for (const line of (await readFile(resolve(root, path), 'utf8')).split('\n').filter(Boolean)) rows.push({ ...JSON.parse(line), dataset: path.split('/').at(-1) });
+  for (const path of paths) for (const line of (await readFile(resolve(root, path), 'utf8')).split('\n').filter(Boolean)) {
+    const row = JSON.parse(line);
+    rows.push({ ...row, expect: row.expect || expectations(row), dataset: path.split('/').at(-1) });
+  }
   return rows;
 }
 export const readByRules = row => flatten(rulesView(turnOf(row)));
@@ -50,12 +73,16 @@ export function score(rows, answers) {
 
 // Absolute conditions, met on every dataset separately. Parity alone would
 // pass a reader that finds nothing wherever the rules find nothing either, and
-// a pooled score would hide other languages behind the many cases of the rules.
+// a pooled score would let one dataset hide the other. With about twenty
+// sentences per limit, a recall of 0.98 means that none may be missed.
 export const CONDITIONS = Object.freeze({
   restrictions: { recall: 0.98, precision: 0.9 },   // a missed limit is the dangerous mistake
   authorization: { recall: 0.8, precision: 1 },     // an invented authorization is; a missed one asks the user
   delivery: { recall: 0.8, precision: 0.98 },
-  default: { accuracy: 0.95 },
+  // Most sentences ask for none of this, so accuracy alone would pass a reader that never finds it.
+  routing: { accuracy: 0.95, recall: 0.9, precision: 0.9 },
+  continuation: { accuracy: 0.95, recall: 0.9, precision: 0.9 },
+  intent: { accuracy: 0.95 },
 });
 const MIN_CASES = 5;
 // A field nobody measured cannot be ready, so the fields are listed instead of
@@ -72,15 +99,14 @@ export const MEASURED = Object.freeze({
 /** `scores` holds one score() result per dataset. */
 export function gates(scores) {
   return Object.fromEntries(AGENT_LOOP_CONTRACT.interpretation.families.map(family => {
-    const need = CONDITIONS[family] || CONDITIONS.default;
+    const need = CONDITIONS[family];
     return [family, (MEASURED[family] || []).length > 0 && MEASURED[family].every(field => {
       const entries = scores.map(fields => fields[family + '.' + field]).filter(Boolean), sum = name => entries.reduce((total, entry) => total + entry[name], 0);
       // The last dataset holds the other languages. A field it does not cover is a gap, not a pass.
       if (!scores.at(-1)[family + '.' + field]) return false;
       const positives = sum('positives'), negatives = sum('cases') - positives;
       if (family === 'intent' ? sum('cases') < MIN_CASES : Math.min(positives, negatives) < MIN_CASES) return false;
-      if (need.accuracy) return entries.every(entry => entry.accuracy >= need.accuracy);
-      return entries.every(entry => (entry.recall ?? 1) >= need.recall && (entry.precision ?? 1) >= need.precision);
+      return entries.every(entry => Object.entries(need).every(([measure, least]) => (entry[measure] ?? 1) >= least));
     })];
   }));
 }
@@ -91,18 +117,26 @@ async function liveReplies(rows, { model, concurrency = 4 }) {
   const config = await getResolvedConfig();
   const connection = { authMode: config.authMode, apiProtocol: config.apiProtocol, apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model };
   const chosen = model || interpreterModel({ config, env: process.env, connection });
-  const replies = Array(rows.length).fill('');
-  let next = 0, failed = 0;
-  await Promise.all(Array.from({ length: concurrency }, async () => {
-    while (next < rows.length) {
-      const index = next++, request = interpretationRequest(turnOf(rows[index]));
-      try {
-        replies[index] = modelReplyText(await createOpenAICompatibleReply({ ...connection, ...request, model: chosen,
-          purpose: 'interpretation', providerProfile: 'fast', nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false }));
-      } catch (error) { failed += 1; console.error(`case ${index + 1}: ${error.message}`); }
-    }
+  let failed = 0;
+  const readAll = async (list, name, read) => {
+    const replies = Array(list.length).fill('');
+    let next = 0;
+    await Promise.all(Array.from({ length: concurrency }, async () => {
+      while (next < list.length) {
+        const index = next++;
+        try { replies[index] = await read(list[index]); } catch (error) { failed += 1; console.error(`${name} ${index + 1}: ${error.message}`); }
+      }
+    }));
+    return replies;
+  };
+  const replies = await readAll(rows, 'case', async row => modelReplyText(await createOpenAICompatibleReply({ ...connection, ...interpretationRequest(turnOf(row)), model: chosen,
+    purpose: 'interpretation', providerProfile: 'fast', nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false })));
+  const samples = await memorySample();
+  // Memory is read by the model of the conversation, as in the app.
+  const memory = await readAll(samples, 'memory', row => memoryReply(row, config, async request => {
+    try { return await createOpenAICompatibleReply(request); } catch (error) { failed += 1; console.error(`memory: ${error.message}`); return ''; }
   }));
-  return { model: chosen, failed, cases: casesHash(rows), replies };
+  return { model: chosen, failed, cases: casesHash(rows), replies, memoryCases: casesHash(samples), memoryModel: connection.model, memory };
 }
 
 const percent = value => value === null ? '–' : (value * 100).toFixed(1) + '%';
@@ -117,6 +151,8 @@ async function main(args) {
   const rows = await loadCases();
   const run = options.live ? await liveReplies(rows, options) : options.replies ? JSON.parse(await readFile(options.replies, 'utf8')) : null;
   if (run && (run.cases !== casesHash(rows) || run.replies?.length !== rows.length)) throw new Error('The saved replies belong to another version of the cases.');
+  const samples = await memorySample();
+  if (run && (run.memoryCases !== casesHash(samples) || run.memory?.length !== samples.length)) throw new Error('The saved replies belong to another version of the memory sample.');
   if (options.live && options.save) await writeFile(options.save, JSON.stringify(run));
   const report = { cases: rows.length, reader: run ? run.model : 'rules', ...(run ? { failed: run.failed } : {}), datasets: {} };
   const answers = run ? rows.map((row, index) => readReply(row, run.replies[index])) : rows.map(readByRules), baseline = rows.map(readByRules);
@@ -128,6 +164,12 @@ async function main(args) {
     for (const [field, entry] of Object.entries(fields).sort()) console.log(`  ${field.padEnd(34)} n=${String(entry.cases).padStart(4)}  accuracy ${percent(entry.accuracy).padStart(6)} (rules ${percent(rules[field].accuracy)})  recall ${percent(entry.recall).padStart(6)}  precision ${percent(entry.precision).padStart(6)}`);
   }
   report.gates = gates(Object.values(report.datasets).map(entry => entry.fields));
+  report.local = { skills: await evaluateSkills(new BuiltinEmbedProvider()), memory: run ? { model: run.memoryModel, ...await scoreMemory(run.memory) } : null };
+  await stopBuiltinEmbeddings();
+  for (const [family, entry] of Object.entries(report.local)) {
+    console.log(`\n${family}: ` + (entry ? `${entry.cases} cases, accuracy ${percent(entry.accuracy)}` : family === 'skills' ? 'not measured, the language model bundled with the app is not installed here' : 'not measured, needs --live'));
+    report.gates[family] = entry?.ready === true;
+  }
   console.log('\nready to switch:', Object.entries(report.gates).filter(([, ok]) => ok).map(([family]) => family).join(', ') || 'none');
   if (options.out) await writeFile(options.out, JSON.stringify(report, null, 2) + '\n');
 }

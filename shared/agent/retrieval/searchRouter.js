@@ -1,7 +1,7 @@
 import { getRequestNetworkPolicy, requestUrls } from './requestPolicy.js';
 
 import { publicLookupRequest } from './publicLookupIntent.js';
-import { familyReading } from '../interpretation/reading.js';
+import { readFlag } from '../interpretation/reading.js';
 
 // The adapter owns only backend eligibility and custom trigger configuration.
 // Public intent and contextual follow-ups come from the same planner as HTTP.
@@ -48,8 +48,9 @@ export function createSearchRouter({ currentRequestContext }) {
     const text = Array.isArray(messagesOrText) ? messages[last]?.content : String(messagesOrText || '').trim();
     if (!text || requestUrls(text).length) return false;
     const context = currentRequestContext();
-    const read = context?.interpretation?.text === text ? familyReading(context.interpretation, 'routing') : null;
-    if (typeof read?.needsCurrentData === 'boolean') return read.needsCurrentData && !(context.requestToolPolicy || getRequestNetworkPolicy(text)).searchForbidden;
+    // The turn itself states whether it offers hosted search. For any other request a missing reading adds none.
+    const needed = context?.interpretation?.text === text ? readFlag(context.interpretation, 'routing', 'needsCurrentData') : null;
+    if (needed !== null) return needed && !(context.requestToolPolicy || getRequestNetworkPolicy(text)).searchForbidden;
     const policy = getRequestNetworkPolicy(text);
     if (DEEP_RESEARCH_PATTERN.test(policy.instruction) || EXPLICIT_LOCAL_SEARCH_PATTERN.test(policy.instruction)) return false;
     const triggers = context ? context.config?.webSearchTriggers : extraWebSearchTriggers;

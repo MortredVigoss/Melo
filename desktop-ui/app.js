@@ -5,6 +5,7 @@ import { applyButtonStyles } from './buttonStyles.js';
 import { detectReplyLanguage } from '../shared/agent/locale.js';
 import { beginFormSubmission, decorateActionForms } from './actionForms.js';
 import { editBehaviorSettings, handleBehaviorSettings } from './behaviorSettings.js';
+import { editInterpretationSettings, handleInterpretationSettings } from './interpretationSettings.js';
 import { escapeHtml } from './i18n.js';
 import { notify, renderNotifications } from './feedback.js';
 import { LOCAL_SERVICE_DEFAULTS, customVoiceActive } from '/shared/localServices.js';
@@ -5251,6 +5252,7 @@ document.addEventListener('click', async event => {
   }
 
   if (action?.startsWith('behavior-settings-')) { event.preventDefault(); await handleBehaviorSettings(action,{api,render,refresh:()=>loadBootstrap(uiState.searchQuery,{quiet:true})}); return; }
+  if (action?.startsWith('interpretation-settings-')) { event.preventDefault(); await handleInterpretationSettings(action,{api,render,refresh:()=>loadBootstrap(uiState.searchQuery,{quiet:true})}); return; }
   if (action?.startsWith('llm-') && trigger.tagName === 'BUTTON') {
     event.preventDefault();
     await handleLlmConnection(action, { config: uiState.bootstrap.settings.config, api, render, refresh: () => loadBootstrap(uiState.searchQuery, { quiet: true }), openUrl: openExternalUrl, chatgptLogin: handleStartModelOAuthLogin });
@@ -5723,6 +5725,7 @@ document.addEventListener('input', event => {
   if (handleImageInput(target, uiState.bootstrap?.settings?.config || {})) return;
   if (editLlmConnection(target, uiState.bootstrap?.settings?.config || {})) return;
   if (editBehaviorSettings(target)) return;
+  if (editInterpretationSettings(target)) return;
   if (editSearchSettings(target)) return;
 
   if (chatFeature.handleComposerInput(target)) return;
@@ -5865,6 +5868,7 @@ document.addEventListener('change', async event => {
   if (handleImageInput(target, uiState.bootstrap?.settings?.config || {})) { render(); return; }
   if (editLlmConnection(target, uiState.bootstrap?.settings?.config || {})) { render(); return; }
   if (editBehaviorSettings(target)) return;
+  if (editInterpretationSettings(target)) return;
   if (editSearchSettings(target)) { render(); return; }
 
   try {

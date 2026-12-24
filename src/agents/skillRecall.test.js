@@ -37,6 +37,10 @@ test('a related skill joins the ones the words name and never overrules an opt-o
   assert.deepEqual(ids('use alpha now'), ['alpha']);
   assert.deepEqual(ids('use alpha now', { recalled: ['beta', 'off'] }), ['alpha', 'beta']);
   assert.deepEqual(ids('without beta please', { recalled: ['beta'] }), []); assert.deepEqual(ids('不要任何技能', { recalled: ['beta'] }), []);
+  const meant = { byMeaning: true, recalled: ['beta'] };
+  assert.deepEqual(ids('use alpha now', { ...meant, recalled: [] }), ['alpha'], 'a skill that is named is asked for');
+  const quiet = [skill('alpha', { name: 'Alpha skill', id: 'id-1', triggers: ['weekly'] }), skill('beta')];
+  assert.deepEqual([undefined, { byMeaning: true }, meant].map(options => selectTurnSkills(quiet, 'my weekly thing', [], options).map(row => row.name)), [['Alpha skill'], [], ['beta']], 'by meaning, trigger words load nothing');
   const crowd = Array.from({ length: 20 }, (_, index) => skill('s' + index, { tags: ['always-on'], triggers: [] }));
   assert.equal(selectTurnSkills(crowd, 'something', [], { recalled: ['s19'] })[0].id, 's19', 'a long list of defaults does not displace it');
 });

@@ -51,6 +51,9 @@ test('a missing reading of the limits is tried once more before the turn goes on
   assert.deepEqual(await run({ restrictions: 'model' }, ['no json', reply], 'a1'), [true, 2, 2, undefined]);
   assert.deepEqual(await run({ restrictions: 'model' }, [], 'a2'), [false, 2, 2, undefined]);
   assert.deepEqual(await run({ intent: 'model' }, ['no json', reply], 'a3'), [false, 1, 1, undefined]);
+  const limits = [];
+  await readTurn({ text: 'a5', messages: [], config, modes: { restrictions: 'model' }, createReply: async options => { limits.push(options.timeoutMs); await new Promise(resolve => setTimeout(resolve, 20)); return 'no json'; } });
+  assert.ok(limits.length === 2 && limits.every(Number.isInteger) && limits[1] <= limits[0] - 19 && limits[0] <= 6000, 'both attempts share one time limit');
   const stop = new AbortController(); let calls = 0;
   const stopped = await readTurn({ text: 'a4', messages: [], config, modes: { restrictions: 'model' }, signal: stop.signal, createReply: async () => { calls++; stop.abort(new Error('stop')); throw stop.signal.reason; } });
   assert.deepEqual([stopped.reason, calls], ['CANCELLED', 1]);

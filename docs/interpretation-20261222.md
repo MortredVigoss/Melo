@@ -4,7 +4,7 @@
 
 ## 开关
 
-`config.json` 的 `interpretation` 按家族保存，缺省等于 `rules`：
+每个家族有自己的默认值，写在 `shared/protocol/agent-loop.json` 的 `interpretation.defaultModes`，目前全部是 `rules`。用户的选择存在 `config.json` 的 `interpretation`，没有选过的家族跟随默认值，以后某一类改默认时不影响其他类：
 
 ```json
 { "interpretation": { "intent": "shadow", "restrictions": "shadow" } }
@@ -14,7 +14,7 @@
 | --- | --- |
 | `rules` | 只用现有规则，不发解读请求 |
 | `shadow` | 仍由规则决定。另发一次解读请求，只把两边不同的字段写入本机日志 |
-| `model` | 该家族改用解读结果，读取失败时回到规则 |
+| `model` | 该家族改用解读结果。读取失败时按[中性方式](#读取失败时)处理，不回到规则 |
 
 | 家族 | 内容 |
 | --- | --- |
@@ -32,7 +32,28 @@
 | `skills` | 本轮带上哪些技能 |
 | `memory` | 从对话里抽取记忆，并判断它属于哪一项、是否过时 |
 
-`MELO_INTERPRETATION` 可临时覆盖（见[环境开关](env-flags.md)）。回滚：把家族改回 `rules` 或删掉该项。
+设置入口：自定义 → 高级 → 意图判断，每类一个下拉框，留空表示跟随默认。`desktop-ui/interpretationSettings.js` 只显示服务端给出的行（`bootstrap.js` 调 `modes.js:interpretationSettings`），保存走 `POST /api/settings/model` 的 `interpretation`，由 `modes.js:updateInterpretation` 校验，不认识的家族或取值直接报错。保存失败时草稿保留。
+
+`MELO_INTERPRETATION` 可临时覆盖（见[环境开关](env-flags.md)），被覆盖的家族在设置页里锁定。回滚：把家族改回 `rules` 或删掉该项。
+
+## 读取失败时
+
+家族设为 `model` 后，发出了请求但没有可用结果（超时、断线、回复不合格式、这一项读不清），按中性方式处理，不再改用旧规则：
+
+| 家族 | 中性处理 |
+| --- | --- |
+| `intent` | 当作普通的事实问题，照常核验，不走问候捷径 |
+| `routing` | 不给检索建议，检索工具仍可用，由对话模型决定 |
+| `restrictions` | 本轮第一次联网前先问用户。规则已读出的限制继续有效 |
+| `authorization` | 操作手机和生成图片前先问用户 |
+| `continuation` | 不续做，也不带上之前的附件 |
+| `delivery` | 不要求交付文件，明确禁止的操作继续有效 |
+| `skills` | 只加载点名的和常驻的技能，不看触发词 |
+| `memory` | 本次不记录，位置不前移，下次再读同一段对话 |
+
+两次读取合计最多等 6 秒，剩余不足 1.5 秒时不重试。
+
+没有问过模型不算失败，仍由规则判断：消息没有文字、没有可用连接、连接设了用量上限、离线且本机没有模型。运行中途补充的消息和续做的旧任务原文也还由规则判断。这几处留给后续切片处理。
 
 解读模型依次取 `MELO_INTERPRETER_MODEL`、`interpretation.model`、`shared/agent/providerDefaults.js` 的 `auxiliary.interpreter`（仅当前连接的目录里有这个模型时）、本轮对话模型。
 
@@ -50,7 +71,7 @@
 
 已接入的家族设为 `model` 时，`sendChatMessage.js:executeChatTurn` 在准备和保存消息的同时用 `turnReading.js:readTurn` 读一次消息，结果放在请求上下文的 `interpretation`，用量计入本轮回执和预算。消息先保存再等结果，读取途中停止不会丢消息。回合后的比较复用这次结果，不再请求。这条消息自带图片且设了单独视觉连接时，只用那条视觉连接和它自己的模型读取。`continuation` 设为 `model` 后，要先读完才知道是否指之前的图片，所以这时文字由主连接读取，图片本身不会发给它。
 
-共享代码统一通过 `shared/agent/interpretation/reading.js:familyReading` 取值：家族不在 `model`、请求失败或字段读不清时一律返回空，调用方回到规则。`intent` 家族接管这些位置：
+共享代码统一通过 `shared/agent/interpretation/reading.js:familyReading` 取值：家族不在 `model` 时返回空，调用方用规则；请求失败或字段读不清时调用方按中性方式处理（`readFlag` 区分这两种情况）。`intent` 家族接管这些位置：
 
 - `intentRouter.js:classifyLocalRequest`：任务类型、风险、是否需要核验。可能属于上一任务的回复不会降低上一任务的风险。
 - `intentRouter.js:isStandaloneGreeting`：只有对话开头、类型为 `casual`、没有要求任何操作或限制时才走问候快速通道。`goal.js:startGoal` 把结果记在目标里，用户补充要求后失效。
@@ -88,7 +109,7 @@
 `authorization` 家族设为 `model` 后，操作手机和付费生成只认解读里核对过原话、置信度够、没有被任何禁令挡住的请求。规则单独认定的请求不再算授权，规则读出的禁令继续有效。
 
 - `search.js:deviceRequest` 用 `operate_device` 和 `navigate` 决定计划里是否包含手机。目的地需要查证时，导航仍要等到有可核对的来源。没有手机的设备不受影响，从手机自己的任务入口发起的任务也不受影响。
-- 解读不确定，或读取失败而规则认为要用手机时，`actionEvidence` 拒绝接管并带 `confirm: true`，提示先问用户。用户确认后的下一轮可以引用上一条原话。
+- 解读不确定，或读取失败时，`actionEvidence` 拒绝接管并带 `confirm: true`，提示先问用户。用户确认后的下一轮可以引用上一条原话。
 - `imageTask.js:interpretedImageTask`：只有“生成一张图片”是当前这条消息唯一要求的操作时才直接出图。确认上一条请求、带有待读链接、需要先查资料、还有其他工作、要改的图片不在手边时，都交给正常工具循环。用户在界面上直接选了生图或改图时照旧执行。按词匹配的改图捷径在这个模式下不再使用，张数仍按原规则读取。
 - 没有核对到生图请求时（`mediaUnconfirmed`），工具循环里的生图先问用户，内置生图关闭。同一轮要问联网和生成时合并成一张卡片，回答只对这一轮有效。拒绝合并卡片只算拒绝生成，之后需要联网时再单独问。
 - 解读的操作多了两个字段。`medium` 是图片、音频或视频，避免把视频请求当成生图。`revises` 区分修改原图和用原图做一张新图，多图时决定逐张修改还是合成一张。
@@ -107,19 +128,19 @@
 `delivery` 家族设为 `model` 后，`interpretation/delivery.js:requestedDelivery` 的结果随目标保存：
 
 - `evidence.js:goalFiles` 保留动词表读出的禁止项和解读确认过的操作，去掉用户只是谈到的操作。写入和修改可以互相确认。解读不会新增文件要求，因为原话里的文件名可能只是来源。路径解析和执行凭证的核对不变。
-- 消息过长被截断、有操作读不懂、原话核对不上或被禁止，或者目标里还有这次没读的文字（续做时），都整体改回规则。
+- 消息过长被截断、有操作读不懂或原话核对不上时，按读取失败处理，不要求交付文件。目标里还有这次没读的文字（续做时），仍用规则。
 - 用户要求了实际操作，检查却在没有任何工具动过手时判定完成，会退回一次，要求执行，或说明为什么不用执行。第二次由检查决定，不会因此扣住回答，因为答案本身可能就是结果，也可能确实没有可做的。只读取资料不算动手；操作手机时查看屏幕算。任务类型也据此判断，不再匹配动词。生成的图片直接随回答展示，不算在内。
 - 短句翻译免检查的捷径不变，但解读出任何操作时不再适用。
 - 用户中途补充要求后，整个目标改回规则判断。
 
 ## 第 7 步：技能与记忆
 
-`skills` 设为 `model` 后，`src/agents/skillRecall.js:recallSkills` 用 Melo 自带的离线向量模型比较消息和技能说明，补上最多 4 个意思相近的技能。名称、触发词、常驻技能和“不要用某技能”的规则照旧。模型缺失、出错或超过 2.5 秒时等于没有补充。相似度下限 0.82 和与最佳结果的差距 0.03 是估计值，仓库里没有模型文件，尚未实测。
+`skills` 设为 `model` 后，`src/agents/skillRecall.js:recallSkills` 用 Melo 自带的离线向量模型比较消息和技能说明，补上最多 4 个意思相近的技能。点名、常驻技能和“不要用某技能”的规则照旧，触发词不再加载技能。模型缺失、出错或超过 2.5 秒时等于没有补充。相似度下限 0.82 和与最佳结果的差距 0.03 是估计值，仓库里没有模型文件，尚未实测。
 
 `memory` 设为 `model` 后：
 
 - `sessionMemory.js` 的抽取请求多返回三个字段：这条事实给出发言人的哪一项属性（姓名、身份、住处、工作地点）、用户的原词、是否已经过时。不再合并按句式抽取的结果。同一项属性以新说的为准。
-- 离线模式或主连接失败时，先用本机已配置的模型（默认 `offlineCompact`），再退回句式规则。离线模式不会连到本机以外。
+- 离线模式或主连接失败时，改用本机已配置的模型（默认 `offlineCompact`）。它也读不出时不记录，下次再读。离线且本机没有模型时用句式规则。离线模式不会连到本机以外。
 - 已经过时的事实不会顶替现状，也不写入项目记忆本。如果同一句话，或同一项、同一个值还当作现状保存着，就把它结束，过时的那条转为历史。没有可结束的对象时原样保留，避免丢掉用户的更正。先后按用户说话的时间算，重新读到更早的话不会推翻后来说的。
 - 已知问题（原有代码，本次未改）：项目对话里的事实结束时，`factRecords.js` 可能先找到它在记忆本里的镜像，只结束镜像，对话里的那条仍会被想起。
 - 外部频道发送者的资料（`snapshotBuilder.js`、`speakerProfile.js`）和 `lifecycle.js` 的措辞规则没有改。资料按每个对话重建，不查看用户编辑或忘记过的记录，直接接入抽取结果会让已忘记的内容重新出现。要先让两处共用同一份记录，再替换这些规则。
@@ -146,7 +167,7 @@
 - Android 的意图规则来自共享核心。自己判断用户原话的词表有两处：`SharedChatAgent.kt` 判断是否在问上一轮执行（`PRIOR_EXECUTION_REF`），`DeviceScripts.kt` 判断脚本参数里有没有夹带第二个动作。后者是安全检查，继续写死。`DeviceSafetyPolicy.kt`、`DeviceTargetPolicy.kt`、`DevicePlayback.kt` 和 `ScreenMask.kt` 里的词表读的是屏幕上的文字，不是用户意图，不在本方案内。
 - iPhone 另有自己的词表：`ImageWorkflow.swift` 和 `ImageContext.swift` 判断生图、改图和所指图片，`WebPageText.swift` 判断是否要网页截图，`MemoryFacts.swift` 判断问候，`LiveVoiceWire.swift` 和 `LiveVoiceWeather.swift` 判断语音里哪些话可以直接回答。接入解读后再换；语音对延迟敏感，要单独评估。
 
-`agent-loop.json` 的 `intent.patterns` 和对应规则现在不删。它们是默认行为，也是解读失败时的退路。等一个家族在 `model` 下稳定两个版本后，再用单独的 PR 删除它的词表。
+`agent-loop.json` 的 `intent.patterns` 和对应规则现在不删。它们是默认行为。等一个家族在 `model` 下稳定两个版本后，再用单独的 PR 删除它的词表。
 
 ## 读取结果时的安全规则
 
@@ -158,15 +179,28 @@
 
 ## 评测
 
-- `bench/interpretation/cases.jsonl`（949 条）：由 `scripts/extract-interpretation-cases.mjs` 运行现有测试并记录规则函数的输入输出得到，外加共享契约的夹具。期望值是现有规则的回答，衡量的是与规则持平，不是绝对正确。
-- `bench/interpretation/paraphrases.jsonl`（121 条）：另写的其他语言和说法，由 AI 编写，尚未经人工核对。
-- `node scripts/eval-interpretation.mjs` 离线给现有规则打分。加 `--live` 用已保存的连接逐条请求真实模型（一次约 1,000 个小请求，会占用额度），`--save` / `--replies` 保存和重放回复。
-- 切到 `model` 的条件是绝对值，两个数据集要分别达到：禁令召回 98%、准确 90%，授权准确 100%、召回 80%，交付准确 98%、召回 80%，其余 95%。每个判断字段至少要有正反各 5 条样例，没有样例的字段视为未达标。
+- `bench/interpretation/cases.jsonl`（299 条）：2026-12-24 重写。旧的 949 条期望值是旧规则自己的输出，只能证明与规则持平，已删除，抽取脚本一并删除。新句子覆盖中文（简体、繁体、粤语）、英语、西班牙语、俄语、日语、韩语、阿拉伯语和少量其他语言，每条标准答案按契约里的字段定义单独判断。由 AI 编写并逐条核对，没有经过人工核对。
+- 格式：`yes` 写明成立的字段，`unsure` 是两种答案都说得通、不计分的字段，其余是否字段一律应为否。`noTools` 和 `contextOnly` 自动包含禁止联网和搜索。五种限制各至少 20 条（禁止联网含自动包含的部分）。
+- `bench/interpretation/paraphrases.jsonl`（121 条）：另写的其他语言和说法，由 AI 编写。本次重新核对，换掉 1 条有歧义的。
+- `skills.jsonl`（12 个技能说明，36 条请求）和 `memory.jsonl`（30 条陈述）是小样例，达标线都是 95%。技能要求找到应有的技能，或在不需要时一个都不加载。记忆要求属性、用户原词、是否过时都对，并且没有多余的属性。
+- `node scripts/eval-interpretation.mjs` 离线给现有规则打分，并在装有内置语言模型时测技能。加 `--live` 用已保存的连接请求真实模型，共 450 个小请求（420 条句子，30 条记忆），会占用额度。`--save` / `--replies` 保存和重放回复。
+- 切到 `model` 的条件是绝对值，两个数据集要分别达到：禁令召回 98%、准确 90%，授权准确 100%、召回 80%，交付准确 98%、召回 80%，检索和续做准确率 95% 且召回、准确各 90%，任务类型 95%。多数句子不涉及检索或续做，只看准确率会放过什么都没找到的读法，所以另加了召回。每个判断字段至少要有正反各 5 条样例。
 
-2026-12-22 现有规则的离线得分：自身测试句子全部 100%。改写句子里 `noTools`、`noNetwork`、`noSearch`、`contextOnly` 的召回均为 0%，手机接管、生图、续做、交付也是 0%，任务类型准确率 14%。
+2026-12-24 现有规则的离线得分（新句子）：禁止工具召回 20%、禁止本机工具 5%、只看对话 0%、联网 22%、搜索 29%，手机接管 41%，生图 42%，续做 12%，任务类型准确率 78%。没有一类达标。
+
+### 在 Mac 上跑真实模型评测
+
+在 melo 源码目录，更新到包含本次改动的 master 并装好依赖后运行：
+
+```bash
+node scripts/eval-interpretation.mjs --live --save ~/Desktop/melo-replies.json --out ~/Desktop/melo-eval.json
+```
+
+最后一行 `ready to switch` 列出达标的家族。内置语言模型不在源码目录时，技能一项显示未测；先运行 `node scripts/prepare-memory-model.js` 下载，或用 `MELO_EMBED_MODEL_DIR` 指向已安装应用里的模型目录。命令只读取设置，不改任何默认值，也不写入 Melo 的对话或记忆。
 
 ## 覆盖与未覆盖
 
 - 已覆盖：开关解析、请求内容边界、逐条禁令与授权校验、超时、取消、缓存、用量上限、日志内容，以及影子模式下回复、保存的消息和界面事件与关闭时相同（`src/services/chat/sendChatMessage.test.js`）。
+- 已覆盖（2026-12-24）：每个家族读取失败时的中性结果（`shared/agent/interpretation/neutral.test.js`），设置页的保存、失败、取消和锁定（`desktop-ui/interpretationSettings.test.js`），以及一条从接口到界面事件的端到端流程（`modelJudgement.http.test.js`）：三种没有关键词的说法都能挡住联网，超时或回复不合格时先问用户，拒绝后没有发出请求。
 - 运行中途补充的消息仍由规则判断，不另发解读请求。
 - 未覆盖：真实模型的准确率、延迟和额度消耗。iPhone 与 Android 尚未发起解读请求，只同步了契约。

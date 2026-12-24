@@ -10,7 +10,7 @@ import { updateStateAtomically } from '../../state/stateStore.js';
 import { requestIdentity } from '../../runtime/requestContext.js';
 import { normalizeMessageBlocks } from '../../domain/message/messageBlocks.js';
 import { refreshChatMemorySummary } from '../../memory/chatThreadContext.js';
-import { familyReading } from '../../../shared/agent/interpretation/reading.js';
+import { readFlag } from '../../../shared/agent/interpretation/reading.js';
 import { inferImageTask, imageCompletion } from './imageTask.js';
 import { requestsPhotoAdjustment } from '../../shared/imageRequestIntent.js';
 import { hydrateAttachments } from '../../media/attachments.js';
@@ -21,7 +21,7 @@ const holdsMedia = message => message.attachments?.some(a => ['image', 'audio', 
 export async function imageFollowUpAttachments({ chat, content, attachments, imageTask, home, reading = null }) {
   if (attachments.some(a => a.kind === 'image') || imageTask?.action === 'generate' || imageTask?.retryOf) return attachments;
   const recent = (chat.messages || []).slice(-4);
-  const refers = reading && recent.some(holdsMedia) ? familyReading(await reading, 'continuation')?.refersToPreviousAttachment ?? null : null;
+  const refers = reading && recent.some(holdsMedia) ? readFlag(await reading, 'continuation', 'refersToPreviousAttachment') : null;
   if (refers === false && imageTask?.action !== 'edit') return attachments;
   if (refers !== true && inferImageTask(content, [], imageTask)?.action === 'generate') return attachments;
   const adjustment = requestsPhotoAdjustment(content || '') && inferImageTask(content,
