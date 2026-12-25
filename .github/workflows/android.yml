@@ -20,8 +20,9 @@ defaults:
 permissions:
   contents: read
 concurrency:
-  # A new push replaces the previous run of its branch. Nightly and manual runs always finish.
-  group: android-${{ contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && github.run_id || github.ref }}
+  # A new push replaces the previous run of its branch. Nightly, manual and master runs always
+  # finish: the run of the next merge only covers its own changes.
+  group: android-${{ (github.ref == 'refs/heads/master' || contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name)) && github.run_id || github.ref }}
   cancel-in-progress: true
 jobs:
   plan:
@@ -34,6 +35,7 @@ jobs:
       android: ${{ steps.plan.outputs.android }}
       full: ${{ steps.plan.outputs.full }}
       replay: ${{ steps.plan.outputs.replay }}
+      proof: ${{ steps.plan.outputs.proof }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -43,11 +45,44 @@ jobs:
           node-version: '22.22.2'
       - id: plan
         run: node scripts/ci-test-plan.js
+      # Lets master recognize these exact files after the merge.
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: ${{ steps.plan.outputs.proof }}
+          include-hidden-files: true
+          path: .tmp/ci/plan-plan.json
+          overwrite: true
+          retention-days: 7
+
+  # After a merge the pull request may have run these jobs on exactly the same
+  # files. Only finished green jobs count; otherwise they run here as usual.
+  reuse:
+    name: Reuse finished pull request checks
+    needs: plan
+    if: ${{ github.event_name == 'push' && needs.plan.outputs.android == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tested: ${{ steps.reuse.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22.22.2'
+      - id: reuse
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROOF: ${{ needs.plan.outputs.proof }}
+          JOBS: '["android","android emulator (core flows)"]'
+        run: node scripts/ci-test-plan.js reuse android.yml "$PROOF" "$JOBS"
 
   # JVM tests, Lint and both APK variants. The emulator job runs beside it.
   android:
-    needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.android == 'true') && github.event_name != 'schedule' && inputs.suite != 'full' && !cancelled() }}
+    needs: [plan, reuse]
+    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.android == 'true' && needs.reuse.outputs.tested != 'true') && github.event_name != 'schedule' && inputs.suite != 'full' && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -100,8 +135,8 @@ jobs:
 
   emulator:
     name: ${{ (github.event_name == 'schedule' || inputs.suite == 'full') && 'android emulator (all tests)' || 'android emulator (core flows)' }}
-    needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.android == 'true') && !cancelled() }}
+    needs: [plan, reuse]
+    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.android == 'true' && needs.reuse.outputs.tested != 'true') && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
