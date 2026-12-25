@@ -25,6 +25,7 @@ import { mountVizBlocks } from '../../viz/vizRenderer.js';
 import { renderActiveToolCallsStrip as _renderActiveToolCallsStripFromModule } from './activeToolCallsStrip.js';
 import { getBootstrap, app, activeChat, activeChatAgentProfile, escapeHtml, truncate, icon, renderMessageRefs, liveSceneFor, renderSceneReplay, selectedMessagePresentation, renderWorkspaceExplorer, homeNext } from "./context.js";
 import { chatState } from './state.js';
+import { settleOpenMarks } from './streamingText.js';
 import { conversationPose, portraitReadingUntil } from './conversationPortrait.js';
 import { chatReasoning } from './reasoningLevel.js';
 import { homeNextItems, renderHomeNext } from './homeNext.js';
@@ -78,8 +79,8 @@ function renderStreamingAssistantMessage(chat) {
   // `[UNCERTAIN: …]` marker on the last line (streamingText.js).
   const displayText = chatState.streamingAssistantText;
 
-  const { citations: streamCitations, cleanText: streamCleanText } =
-    extractSourceCitations(displayText);
+  const { citations: streamCitations, cleanText } = extractSourceCitations(displayText);
+  const streamCleanText = settleOpenMarks(cleanText);
 
   return ui`
     ${commands}
@@ -134,8 +135,8 @@ function renderStreamingFast() {
   // raw `<tool_call>` / `<viz-spec>` JSON or the uncertainty marker mid-stream.
   const displayText = chatState.streamingAssistantText;
 
-  const { citations: streamCitations, cleanText: streamCleanText } =
-    extractSourceCitations(displayText);
+  const { citations: streamCitations, cleanText } = extractSourceCitations(displayText);
+  const streamCleanText = settleOpenMarks(cleanText);
 
   // Update bubble text + copy-surface in place. innerHTML swap here is
   // scoped to ONE small element, not the whole app, so no flash.

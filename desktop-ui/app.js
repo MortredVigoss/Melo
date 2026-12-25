@@ -442,7 +442,8 @@ function renderInlineText(value = '') {
   // tag shape has no http(s) prefix, so the URL regex naturally skips them).
   // The slices BETWEEN url matches get a second pass through the citation
   // renderer so inline `<cite>` tags become clickable pills.
-  const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)/g;
+  // A bare address also ends where a bold run ends (STRONG_START, STRONG_END).
+  const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<\uFDD1\uFDD2]+)/g;
   let cursor = 0;
   let html = '';
   let match;
@@ -2305,6 +2306,7 @@ async function speakAgentVoice(text, messageId, agentId, mode) {
 //   8. [source:…] / [via:…] citation tags
 //   9. Markdown image/link URLs            — keep alt/label text, drop the (url) part
 //  10. Bare http(s):// URLs
+//  11. Heading and bold marks
 // Whitespace is then collapsed. Used by every path that hands text to TTS.
 function _stripForTts(text) {
   let out = String(text || '');
@@ -2331,6 +2333,8 @@ function _stripForTts(text) {
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
   // Bare URLs.
   out = out.replace(/https?:\/\/\S+/g, ' ');
+  // Heading and bold marks, whole or cut in two by a sentence break: a voice would read them out.
+  out = out.replace(/^\s*#{1,6}\s+/gm, '').replace(/\*{2,}/g, '');
   // Collapse whitespace.
   return out.replace(/\s+/g, ' ').trim();
 }

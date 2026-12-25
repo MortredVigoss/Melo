@@ -1,3 +1,13 @@
+## 2026-12-25 — 回答里的标题、加粗和间距看得出来 · feat/reply-typography
+
+用户看过改版图后说“十项都做”，这是第六项（B1）。
+以前：标题输出成没有样式的 `<p>`，`**加粗**` 只去掉星号，正文 14px，各种内容挤在一起。加粗里夹着代码或链接时星号会直接露出来，流式输出时星号先出现再消失。
+现在：标题是真的 h2 到 h4，加粗是暖金色 `<strong>`。标准字号从 14 改为 15，行高 1.8，标题、段落、列表、引用、表格的大小和间距都按正文比例，小、大、更大三档数值不变。正在写的加粗、行内代码和标题一开始就是成品样子。
+决定：`emphasisSpans` 是唯一去掉强调符号的地方，屏幕、复制和预览都从它取字。模型文字先转义，之后只补 `<strong>` 一种标签，标记用 Unicode 非字符，输入里自带的会先删掉。
+链路：`viewMessage.js:renderMessageBlocks`、`viewThread.js:renderStreamingFast` → `app.js:renderTextBlock` → `desktop-ui/replyDocument.js` → `src/shared/replyDocument.js`。标题块多了 `level`，手机端的 Agent Core 已重新生成，iPhone 和安卓现在不读它。朗读走 `app.js:_stripForTts`，标题和加粗符号在那里去掉。
+边界：成果页的文档共用标题和加粗，字号不变。iPhone 自己的 Swift 解析没改，加粗里夹代码时复制出来仍带星号。
+验证（云端 Linux）：`npm test -- --files` 选出的 175 个 JS 测试文件 1324 项，1318 通过，6 跳过，0 失败，设置浏览器验收、快查、生成物检查通过（run-2Alo4O）。之后并入 #85，再跑直接相关的测试和快查，通过。`readingText.browser.test.js` 新增四档字号下的标题、加粗、转义和复制检查。看过 1080、1440、1728 宽。
+未覆盖：真机 Mac 的 WKWebView 和系统字体，手机没有构建。
 ## 2026-12-25 — 最高档 Avatar 不再悬空，胳膊肘落在输入框上沿 · fix/max-portrait-crop
 
 用户说最高档“整个人升空了”“还是个半截身体，而且还变小了”，剑刃太长，要求胳膊肘对齐最下面。

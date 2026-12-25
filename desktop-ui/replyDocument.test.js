@@ -24,3 +24,11 @@ test('partial fences, setext headings and inline identifiers retain their meanin
  assert.deepEqual(parseReplyDocument('```js\nconst n = a | b;')[0],{type:'code',language:'js',text:'const n = a | b;'});
  assert.equal(replyPlainText('`snake_case` 和 **重点**'), 'snake_case 和 重点');
 });
+test('headings keep their level and bold runs survive around code and links without touching literal text',()=>{
+ const html=source=>renderReplyDocument(source,escape,escape);
+ assert.equal(['# a','## a','### a','###### a','a\n==='].map(html).join(''),'<h2 class="reply-heading">a</h2><h2 class="reply-heading">a</h2><h3 class="reply-heading">a</h3><h4 class="reply-heading">a</h4><h2 class="reply-heading">a</h2>');
+ assert.equal(html('**a `b**c` d** e'),'<p><strong>a <code>b**c</code> d</strong> e</p>');
+ assert.equal(html('**[a](https://x.invalid/b__c__d)** [**e**](https://x.invalid)'),'<p><strong>[a](https://x.invalid/b__c__d)</strong> [<strong>e</strong>](https://x.invalid)</p>');
+ assert.equal(html('**<b>** \uFDD1x\uFDD2 `\uFDD0c`'),'<p><strong>&lt;b&gt;</strong> x <code>c</code></p>','only the renderer writes tags, and its own markers cannot be sent in');
+ for(const [source,plain] of [['**a `b` c**','a b c'],['***a*** __b__ ~~**c**~~ *d*','a b c d'],['**https://x.invalid**：e','https://x.invalid：e'],['https://x.invalid/__init__.py','https://x.invalid/__init__.py'],['`**a**`','**a**'],['a **b','a **b']])assert.equal(replyPlainText(source),plain);
+});

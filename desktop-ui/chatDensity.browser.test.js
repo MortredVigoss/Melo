@@ -83,7 +83,7 @@ test('chat composer grows from two to three visual lines and scrolls without los
     }
     await page.goto(base); await ready();
     assert.equal(await notice.count(), 0, 'configured local connection');
-    report.after = await metrics(); assert.equal(report.after.replyFont, '14px'); assert.equal(report.after.height, 40);
+    report.after = await metrics(); assert.equal(report.after.replyFont, '15px'); assert.equal(report.after.height, 40);
     assert.equal(report.after.line, 18);
     assert.ok(report.after.composerHeight < 120, 'the empty desktop composer stays compact');
     assert.equal(await page.locator('.neural-dashboard .topbar').count(), 0);
