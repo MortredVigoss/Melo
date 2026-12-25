@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startGoal, goalCandidate, reviewGoal, stopGoal, goalReply, goalOperation, goalSnapshot } from './goal.js';
+import { startGoal, goalCandidate, reviewGoal, stopGoal, goalReply, goalOperation, goalSnapshot, goalDelivery } from './goal.js';
 import { completionResult } from './completion.js';
 import { RUNTIME_MESSAGES, runtimeMessage } from './runtimeMessages.js';
 import { createCoreTurn } from '../../src/runtime/sharedAgentCore.js';
@@ -128,4 +128,17 @@ test('a complete goal with an unverified flagged claim becomes partial in both t
   assert.match(reply, /unverified/);
   assert.equal(completionResult({ goal: state.original, reply, observations, task: goalSnapshot(state) }).outcome, 'partial');
   assert.deepEqual(stopGoal(state, 'GOAL_CLAIM_UNVERIFIED').requirements, state.requirements, 'repeated final boundaries do not duplicate the claim gap');
+});
+
+test('an amendment that was read adds to the reading of the goal; one that was not leaves the whole goal to the rules', () => {
+  const modes = { routing: 'model', restrictions: 'model', authorization: 'model', delivery: 'model' };
+  const read = (text, { needsCurrentData = false, kinds = [], limits = [] } = {}) => ({ modes, ok: true, text, value: { needsCurrentData, effectsComplete: true,
+    effects: kinds.map(kind => ({ kind, verified: true, confidence: 1, current: true, denied: false })), restrictions: { sources: limits.map(limit => ({ limit, source: 'message' })) } } });
+  const start = startGoal('first', '', [], read('first', { kinds: ['write'] }));
+  assert.deepEqual(goalDelivery(start).kinds, ['write']);
+  const amended = goalOperation({ action: 'amend', state: start, amendment: ' second ', interpretation: read('second', { needsCurrentData: true, kinds: ['delete'], limits: ['noSearch'] }) });
+  assert.deepEqual([goalDelivery(amended).kinds, amended.lookupRequired, amended.limits.searchForbidden], [['write', 'delete'], true, true]);
+  assert.equal(goalDelivery(goalOperation({ action: 'amend', state: amended, amendment: 'third' })), null);
+  const other = goalOperation({ action: 'amend', state: start, amendment: 'second', interpretation: read('something else', { limits: ['noTools'] }) });
+  assert.deepEqual([goalDelivery(other), other.limits?.toolsForbidden], [null, undefined], 'a reading counts for its own words only');
 });

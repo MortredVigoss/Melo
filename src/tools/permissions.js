@@ -262,6 +262,18 @@ export async function confirmTurn({ topics = [], toolId = '', sseEmitter, signal
   await settle(main, answer, true);
 }
 
+/** The user has asked for this in words that were found, so the turn need not ask. */
+export function settleTurnQuestion(context, topic) {
+  const turn = context?.turnEffects;
+  if (turn) (turnAnswers.get(turn) || turnAnswers.set(turn, new Map()).get(turn)).set(topic, Promise.resolve({ decision: 'task' }));
+}
+
+/** New words may forbid what the user agreed to before: ask again. A refusal stands, and so does a question that is still open. */
+export async function reopenTurnQuestion(context, topic) {
+  const answers = turnAnswers.get(context?.turnEffects), answer = answers?.get(topic);
+  if (answer && (await Promise.race([answer, null]))?.decision === 'task' && answers.get(topic) === answer) answers.delete(topic);
+}
+
 /** Someone else's question must not hold a caller that was stopped. */
 function untilAborted(work, signal) {
   if (!signal) return work;

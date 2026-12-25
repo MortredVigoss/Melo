@@ -129,7 +129,11 @@ export const possibleEffects = interpretation => (interpretation?.effects || [])
 export const requestedEffects = interpretation => possibleEffects(interpretation).filter(row => row.confidence >= POLICY.authorizeConfidence);
 
 /** A picture is the only medium the hosts can produce by themselves, and the only one a request can clear. */
-export const requestsPicture = interpretation => requestedEffects(interpretation).some(row => row.kind === 'generate_media' && row.medium === 'image');
+const asksForPicture = row => row.kind === 'generate_media' && row.medium === 'image';
+export const requestsPicture = interpretation => requestedEffects(interpretation).some(asksForPicture);
+
+/** The same, asked for in this very message and not in one before it. */
+export const requestsPictureNow = interpretation => requestedEffects(interpretation).some(row => row.current && asksForPicture(row));
 
 export function requestsEffect(interpretation, kinds) {
   const wanted = Array.isArray(kinds) ? kinds : [kinds];

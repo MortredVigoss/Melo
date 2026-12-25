@@ -75251,37 +75251,72 @@
         }
       }
     },
-    "选了模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。设了用量上限的连接不发这个请求，一直用旧规则。": {
+    "由模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。连接设了用量上限时，这个请求也算进上限。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选了模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。设了用量上限的连接不发这个请求，一直用旧规则。"
+            "value": "由模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。连接设了用量上限时，这个请求也算进上限。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When Model is chosen and the model does not answer, the old rules decide for that message. If limits or permissions could not be read, Melo asks you before it goes online, operates your phone or creates an image. Connections with a usage limit do not send this request and always use the old rules."
+            "value": "When the model decides but does not answer, the old rules decide for that message. If limits or permissions could not be read, Melo asks you before it goes online, operates your phone or creates an image. On a connection with a usage limit, this request counts toward the limit."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「モデルで判断」を選んでいてモデルが応答しない場合、そのメッセージは従来のルールで判断します。制限や許可を読み取れなかったときは、オンライン接続、スマートフォンの操作、画像の生成の前に確認します。使用量の上限がある接続ではこのリクエストを送らず、常に従来のルールを使います。"
+            "value": "モデルで判断する設定でモデルが応答しない場合、そのメッセージは従来のルールで判断します。制限や許可を読み取れなかったときは、オンライン接続、スマートフォンの操作、画像の生成の前に確認します。使用量の上限がある接続では、このリクエストも上限に含まれます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "모델 판단을 선택했는데 모델이 응답하지 않으면 그 메시지는 기존 규칙으로 판단합니다. 제한이나 허용 여부를 읽지 못한 경우 온라인 연결, 휴대폰 조작, 이미지 생성 전에 먼저 묻습니다. 사용량 한도가 있는 연결은 이 요청을 보내지 않고 항상 기존 규칙을 씁니다."
+            "value": "모델이 판단하는데 응답하지 않으면 그 메시지는 기존 규칙으로 판단합니다. 제한이나 허용 여부를 읽지 못한 경우 온라인 연결, 휴대폰 조작, 이미지 생성 전에 먼저 묻습니다. 사용량 한도가 있는 연결에서는 이 요청도 한도에 포함됩니다."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Si eliges «Modelo» y el modelo no responde, las reglas antiguas deciden para ese mensaje. Si no se pudieron leer los límites o permisos, Melo te pregunta antes de conectarse a internet, usar tu teléfono o crear una imagen. Las conexiones con límite de uso no envían esta solicitud y usan siempre las reglas antiguas."
+            "value": "Si decide el modelo y no responde, las reglas antiguas deciden para ese mensaje. Si no se pudieron leer los límites o permisos, Melo te pregunta antes de conectarse a internet, usar tu teléfono o crear una imagen. En una conexión con límite de uso, esta solicitud cuenta para el límite."
+          }
+        }
+      }
+    },
+    "默认按当前连接显示：评测过的模型读得准的几类由模型判断，没有评测过的模型先用旧规则。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认按当前连接显示：评测过的模型读得准的几类由模型判断，没有评测过的模型先用旧规则。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The default shown is for the current connection: a model that was evaluated decides the kinds it read reliably, and a model that was not evaluated starts with the old rules."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既定値は現在の接続のものです。評価済みのモデルは、正確に読み取れた種類を判断します。評価していないモデルでは、まず従来のルールを使います。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "기본값은 현재 연결을 기준으로 표시됩니다. 평가를 마친 모델은 정확히 읽어낸 종류를 판단하고, 평가하지 않은 모델은 우선 기존 규칙을 씁니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El valor predeterminado corresponde a la conexión actual: un modelo evaluado decide en los tipos que leyó con precisión, y uno sin evaluar empieza con las reglas antiguas."
           }
         }
       }

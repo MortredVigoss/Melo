@@ -54,12 +54,18 @@ test('a provider that ignores its deadline cannot hold the caller', { timeout: 2
   assert.equal((await running).reason, 'CANCELLED');
 });
 
-test('a connection with a usage limit keeps its allowance for the turns', async () => {
-  const createReply = async () => assert.fail('no request on a limited connection');
+test('a connection with a usage limit is read as well, and its request says what it may use at most', async () => {
+  const seen = [], createReply = async options => { seen.push(options); return reading(); };
   const profile = { ...connection, id: 'p1', usageBudget: { limits: [{ period: 'day', metric: 'cost', max: 1 }] } };
-  assert.equal((await read({ config: { activeLlmProfileId: 'p1', llmProfiles: { p1: profile } }, createReply })).reason, 'CONNECTION_LIMITED');
-  const free = { ...profile, usageBudget: { limits: [] } };
-  assert.equal((await read({ config: { activeLlmProfileId: 'p1', llmProfiles: { p1: free } }, createReply: async () => reading() })).ok, true);
+  const on = usageBudget => ({ activeLlmProfileId: 'p1', llmProfiles: { p1: { ...profile, usageBudget } } });
+  assert.equal((await read({ config: on(profile.usageBudget), createReply })).ok, true);
+  assert.equal((await read({ text: 'unlimited', config: on({ limits: [] }), createReply })).ok, true);
+  const [{ usageEstimate: estimate, maxTokens }, free] = seen;
+  assert.deepEqual([estimate.output, estimate.tokens, free.usageEstimate], [maxTokens, estimate.input + maxTokens, undefined]); assert.ok(estimate.input > 1000);
+  // Under a cost limit a small model without a price could never be admitted.
+  const official = { ...connection, baseUrl: 'https://api.openai.com/v1' }, catalogs = { 'api-key': ['gpt-4.1-mini'] }, meters = [{ metric: 'input', price: 1, per: 1 }];
+  const small = usageBudget => interpreterModel({ connection: official, config: { modelCatalogs: catalogs, activeLlmProfileId: 'p1', llmProfiles: { p1: { ...profile, ...official, usageBudget } } } });
+  assert.deepEqual([{ ...profile.usageBudget, prices: { 'chat-model': { meters } } }, { ...profile.usageBudget, prices: { 'gpt-4.1-mini': { meters } } }, { limits: [{ period: 'day', metric: 'tokens', max: 9 }] }].map(small), ['chat-model', 'gpt-4.1-mini', 'gpt-4.1-mini']);
 });
 
 test('the connection and model follow the turn; the small preset is used only where it is served', () => {

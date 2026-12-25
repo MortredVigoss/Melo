@@ -1183,7 +1183,7 @@ async function createOpenAICompatibleReplyInternal(options) {
   // time caps this one request on top of the per-transport 600 s ceilings.
   const timeoutMs = Number(options.timeoutMs);
   const signal = Number.isFinite(timeoutMs) && timeoutMs > 0 ? withTimeoutSignal(timeoutMs, options.signal) : options.signal;
-  const usageReservation = beginUsage(options);
+  const usageReservation = beginUsage(options, { estimate: options.usageEstimate });
   try {
     const reply = await requestOpenAICompatibleReply({
       ...options, signal,

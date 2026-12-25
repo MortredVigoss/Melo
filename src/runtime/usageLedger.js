@@ -110,7 +110,9 @@ export function resolveUsageConnection(config, options) {
   if (!exact && candidates.length > 1 && candidates.some(p=>p.usageBudget?.limits?.length)) throw Object.assign(new Error('Select an explicit connection for this budgeted API request.'),{code:'BUDGET_CONNECTION'});
   return exact || candidates[0] || { id:'api-' + createHash('sha256').update(base(options.baseUrl) + '\0' + (options.apiKey || '')).digest('hex').slice(0,24) };
 }
-export function beginUsage(options, { now = Date.now(), reserve = {} } = {}) {
+// `estimate` holds that much for the request and counts it when the provider reports no usage,
+// for a request whose cost would otherwise stay unknown and stop the connection.
+export function beginUsage(options, { now = Date.now(), estimate = null, reserve = estimate || {} } = {}) {
   const context = currentRequestContext(), paths = context?.paths || resolveRuntimePaths();
   const simulated = Boolean(requestEnvironment().MELO_MOCK_RESPONSE);
   if (simulated || options.authMode === 'codex' || options.authMode === 'local' || !options.apiKey) return null;
@@ -130,8 +132,9 @@ export function beginUsage(options, { now = Date.now(), reserve = {} } = {}) {
     id, connectionId:connection.id,
     settle(raw, status = 'completed', quantities = {}, usageIncomplete = false) {
       if (settled) return;
+      const estimated = Boolean(estimate) && (usageIncomplete || !Object.keys(usageMeters(raw)).length);
       try {
-        const receipt = transitionUsage(paths.home, {action:'settle', policy, id, now:Date.now(), status, usageIncomplete, quantities:{ ...usageMeters(raw), ...quantities }});
+        const receipt = transitionUsage(paths.home, {action:'settle', policy, id, now:Date.now(), status, usageIncomplete:usageIncomplete && !estimated, estimated, quantities:{ ...(estimated ? estimate : usageMeters(raw)), ...quantities }});
         settled = true; return receipt;
       } catch (error) {
         // A failed settlement leaves the durable reservation unresolved. Preserve the
