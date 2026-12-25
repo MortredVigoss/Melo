@@ -1,6 +1,5 @@
 import SwiftUI
 import UniformTypeIdentifiers
-import UserNotifications
 import AVFoundation
 
 struct LocalProfileBadge: View {
@@ -46,45 +45,65 @@ struct GeneralSettingsValue: Equatable, Codable {
     var interfaceLanguage = InterfaceLanguage.system.rawValue
     var textSize = "system"
     var reduceMotion = false
-    var notifications = false
-    init(interfaceLanguage: String = InterfaceLanguage.system.rawValue, textSize: String = "system", reduceMotion: Bool = false, notifications: Bool = false) {
-        self.interfaceLanguage = interfaceLanguage; self.textSize = textSize
-        self.reduceMotion = reduceMotion; self.notifications = notifications
+    init(interfaceLanguage: String = InterfaceLanguage.system.rawValue, textSize: String = "system", reduceMotion: Bool = false) {
+        self.interfaceLanguage = interfaceLanguage; self.textSize = textSize; self.reduceMotion = reduceMotion
     }
-    enum CodingKeys: String, CodingKey { case interfaceLanguage, textSize, reduceMotion, notifications }
+    enum CodingKeys: String, CodingKey { case interfaceLanguage, textSize, reduceMotion }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         // Existing saved edit drafts predate the interface language preference.
         interfaceLanguage = InterfaceLanguage.resolve(try values.decodeIfPresent(String.self, forKey: .interfaceLanguage)).rawValue
         textSize = try values.decodeIfPresent(String.self, forKey: .textSize) ?? "system"
         reduceMotion = try values.decodeIfPresent(Bool.self, forKey: .reduceMotion) ?? false
-        notifications = try values.decodeIfPresent(Bool.self, forKey: .notifications) ?? false
     }
-    static func read() -> Self { .init(interfaceLanguage: InterfaceLanguage.resolve(UserDefaults.standard.string(forKey: "melo.interfaceLanguage")).rawValue, textSize: UserDefaults.standard.string(forKey: "melo.textSize") ?? "system", reduceMotion: UserDefaults.standard.bool(forKey: "melo.reduceMotion"), notifications: UserDefaults.standard.bool(forKey: "melo.notifications")) }
+    static func read() -> Self { .init(interfaceLanguage: InterfaceLanguage.resolve(UserDefaults.standard.string(forKey: "melo.interfaceLanguage")).rawValue, textSize: UserDefaults.standard.string(forKey: "melo.textSize") ?? "system", reduceMotion: UserDefaults.standard.bool(forKey: "melo.reduceMotion")) }
 }
 struct LocalGeneralSettings: View {
     var body: some View {
         DisclosureGroup {
-            EditableSection("外观与通知", read: GeneralSettingsValue.read, commit: { value in
-                if value.notifications {
-                    let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-                    guard allowed else { throw MeloError.message("系统未允许通知，其他修改尚未保存。可关闭通知选项后保存，或到系统设置开启权限。") }
-                }
+            EditableSection("外观", read: GeneralSettingsValue.read, commit: { value in
                 UserDefaults.standard.set(value.interfaceLanguage, forKey: "melo.interfaceLanguage")
                 UserDefaults.standard.set(value.textSize, forKey: "melo.textSize")
                 UserDefaults.standard.set(value.reduceMotion, forKey: "melo.reduceMotion")
-                UserDefaults.standard.set(value.notifications, forKey: "melo.notifications")
                 return value
             }) { value, _ in
                 Picker("界面语言", selection: value.interfaceLanguage) { ForEach(InterfaceLanguage.allCases) { language in Text(verbatim: language.name).tag(language.rawValue) } }
                 Text("仅改变界面文字，对话内容与模型回复语言不受影响。").font(.caption).foregroundStyle(.secondary)
                 Picker("文字大小", selection: value.textSize) { Text("跟随系统").tag("system"); Text("大").tag("large"); Text("更大").tag("larger") }
                 Toggle("减少动态效果", isOn: value.reduceMotion)
-                Toggle("后台回复完成通知", isOn: value.notifications)
-                Text("系统已开启减少动态效果时，Melo 始终遵循。保存时才申请通知权限。").font(.caption).foregroundStyle(.secondary)
+                Text("系统已开启减少动态效果时，Melo 始终遵循。").font(.caption).foregroundStyle(.secondary)
             }.padding(.top, 16)
+            Divider().padding(.vertical, 12)
+            ReplyNotificationSwitch()
             Button("打开系统权限设置") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }.padding(.top, 12)
         } label: { Label("通用与外观", systemImage: "slider.horizontal.3").font(.headline) }.meloPanel()
+    }
+}
+/// The one switch for Melo's notifications. It applies at once and asks iOS for
+/// permission itself, so a refusal never holds back the settings beside it.
+struct ReplyNotificationSwitch: View {
+    @ObservedObject private var notifier = ReplyNotifier.shared
+    @Environment(\.scenePhase) private var scenePhase
+    private var isOn: Binding<Bool> {
+        Binding(get: { notifier.isOn }, set: { on in Task { await notifier.turn(on: on) } })
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Toggle(isOn: isOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("后台回复通知").font(.subheadline)
+                    Text("离开 Melo 后，回复完成、中断、失败或等你确认时通知你。通知里不显示对话内容。").font(.caption).foregroundStyle(.secondary)
+                }
+            }.disabled(notifier.asking)
+            if notifier.blocked {
+                Text("iPhone 没有允许 Melo 发通知。请在系统设置里允许，回到这里会自动开启。").font(.caption).foregroundStyle(.orange)
+                Button("打开系统通知设置") { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) }.frame(minHeight: 40)
+            } else if notifier.askFailed {
+                Text("这次没能申请通知权限，请稍后再试。").font(.caption).foregroundStyle(.orange)
+            }
+        }
+        .task { await notifier.refresh() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await notifier.refresh() } } }
     }
 }
 struct VoiceSettingsValue: Equatable, Codable {
@@ -228,11 +247,7 @@ import WebKit
         }
     }
     func completed(text: String, background: Bool) {
-        if background {
-            guard UserDefaults.standard.bool(forKey: "melo.notifications") else { return }
-            let content = UNMutableNotificationContent(); content.title = "Melo 回复已完成"; content.body = "打开 Melo 查看结果。"; content.sound = .default
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-        } else if UserDefaults.standard.bool(forKey: "melo.autoSpeak"), !callActive { speak(text) }
+        if !background, UserDefaults.standard.bool(forKey: "melo.autoSpeak"), !callActive { speak(text) }
     }
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         Task { @MainActor [weak self] in

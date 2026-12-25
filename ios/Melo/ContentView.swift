@@ -22,7 +22,12 @@ struct MeloPanel: ViewModifier {
 extension View { func meloPanel() -> some View { modifier(MeloPanel()) } }
 
 struct ContentView: View {
+    let openedFromNotice: () -> Void
+    init(openedFromNotice: @escaping () -> Void = {}) { self.openedFromNotice = openedFromNotice }
     @EnvironmentObject var store: ChatStore
+    @ObservedObject private var notifier = ReplyNotifier.shared
+    /// Counts notification taps: each one shows the conversation afresh, whatever was open over it.
+    @State private var noticeVisits = 0
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("melo.reduceMotion") private var localReduceMotion = false
     private var reduceMotion: Bool { systemReduceMotion || localReduceMotion }
@@ -51,6 +56,14 @@ struct ContentView: View {
         showingRail = false
         path = [id]
     }
+    private func openNotice(_ chatID: String?) {
+        guard let chatID else { return }
+        notifier.opened = nil
+        openedFromNotice()
+        guard store.chats.contains(where: { $0.id == chatID }) else { return }
+        noticeVisits += 1
+        openChat(chatID)
+    }
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
@@ -70,7 +83,7 @@ struct ContentView: View {
                         }.padding(.horizontal, 12)
                     }
                     Group {
-                        if let chatID = path.last { ChatView(chatID: chatID, navigate: selectModule).id(chatID) }
+                        if let chatID = path.last { ChatView(chatID: chatID, navigate: selectModule).id("\(noticeVisits):\(chatID)") }
                         else { switch section {
                         case 1: ConversationWorkspace(navigate: selectModule)
                         case 2: AgentsView { openChat($0) }
@@ -122,6 +135,7 @@ struct ContentView: View {
                 }
             }
         }.background(meloBackground.ignoresSafeArea()).tint(meloAccent)
+        .onChange(of: notifier.opened, initial: true) { _, chatID in openNotice(chatID) }
     }
 }
 
@@ -623,15 +637,16 @@ struct ChatView: View {
             .overlay { RoundedRectangle(cornerRadius: 21).stroke(meloGold.opacity(0.22), lineWidth: 0.8) }
             .padding(.horizontal, 12).padding(.bottom, 6)
         }
-        .onAppear { store.selectedConversationID = chatID; store.preparePortraitTier(chatID) }
+        .onAppear { store.selectedConversationID = chatID; store.preparePortraitTier(chatID); noticeSeen(scenePhase) }
         .onDisappear { voiceInput.cancel(); voiceCall.end(); store.flushDrafts() }
         .onChange(of: scenePhase) { _, phase in
+            noticeSeen(phase)
             // Permission sheets briefly make the app inactive; keep that request alive.
             if phase == .background || (phase == .inactive && voiceInput.state.recording) { voiceInput.cancel() }
             // A call has no background audio mode: leaving the app hangs up.
             if phase == .background { voiceCall.end() }
         }
-        .onChange(of: chatID) { _, _ in store.selectedConversationID = chatID; store.preparePortraitTier(chatID); voiceInput.cancel(); voiceCall.end(); composerFocused = false }
+        .onChange(of: chatID) { _, _ in noticeSeen(scenePhase); store.selectedConversationID = chatID; store.preparePortraitTier(chatID); voiceInput.cancel(); voiceCall.end(); composerFocused = false }
         .onChange(of: historyVisible) { _, open in if open { voiceInput.cancel(); voiceCall.end(); composerFocused = false } }
         .onChange(of: settings) { _, open in if open { voiceInput.cancel(); voiceCall.end(); composerFocused = false } }
         .sheet(isPresented: $showVoiceSettings) {
@@ -690,6 +705,7 @@ struct ChatView: View {
             }
         }
     }
+    private func noticeSeen(_ phase: ScenePhase) { if phase == .active { ReplyNotifier.shared.withdraw(chatID: chatID) } }
     private func useImage(_ image: LocalImage) { imagePlan.action = .auto; imagePlan.references = [ImageReference(id: image.id)] }
     // Reuse the composer call panel; API transcripts never enter ChatStore.
     @ViewBuilder private var voiceCallPanel: some View {

@@ -41,6 +41,14 @@ test('native authored static controls have five-language catalog coverage', asyn
   for(const key of ['图片模式','生成图片','修改图片','看图分析','主体','项目与知识%@','照片','一句话介绍','Agent详情','创建Agent','查看模式 · 点编辑后修改','未保存 · 请处理后重试','不同Agent，同样默契。','为每一种工作，选择合适的思考方式。','查看%@','与%@对话','此 Agent 的新版人设尚未同步。全文已保留在本机，其他对话继续同步。'])assert.ok(native.strings[key].localizations.en.stringUnit.value);
 });
 
+test('notification copy has five-language catalog coverage',async()=>{
+  const native=JSON.parse(await readFile(new URL('../ios/Melo/Localizable.xcstrings',import.meta.url)));
+  const source=await readFile(new URL('../ios/Melo/ReplyNotifier.swift',import.meta.url),'utf8');
+  const keys=[...source.matchAll(/"([^"\\]*[\u3400-\u9fff][^"\\]*)"/g)].map(match=>match[1]);
+  assert.ok(keys.length);
+  assert.deepEqual(keys.filter(key=>!native.strings[key]),[]);
+});
+
 test('SwiftUI format guard handles nested expressions and rejects a missing translation',()=>{
   const [format]=swiftUIStrings(String.raw`Text("项目 \(store.project(for: id).name) · \(ready ? "已完成" : "等待")")`);
   assert.deepEqual(format.parts,['项目 ',' · ','']);

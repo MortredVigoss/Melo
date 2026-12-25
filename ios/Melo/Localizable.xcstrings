@@ -83441,41 +83441,6 @@
         }
       }
     },
-    "静默通知": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静默通知"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quiet notifications"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知（サイレント）"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "조용한 알림"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notificaciones silenciosas"
-          }
-        }
-      }
-    },
     "允许%@": {
       "extractionState": "manual",
       "localizations": {
@@ -83686,107 +83651,562 @@
         }
       }
     },
-    "后台回复完成时提醒。Melo 的通知偏好目前%@；系统允许通知不会自动修改该偏好。": {
+    "外观": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "后台回复完成时提醒。Melo 的通知偏好目前%@；系统允许通知不会自动修改该偏好。"
+            "value": "外观"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Alerts you when a background reply finishes. Melo's notification preference is currently %@; allowing notifications in the system does not change that preference."
+            "value": "Appearance"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "バックグラウンドの返信が完了したときに知らせます。Melo の通知設定は現在%@。システムで通知を許可してもこの設定は自動では変わりません。"
+            "value": "外観"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "백그라운드 답변이 완료되면 알립니다. Melo의 알림 환경설정은 현재 %@ 상태이며, 시스템에서 알림을 허용해도 이 설정은 자동으로 바뀌지 않습니다."
+            "value": "화면"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Avisa cuando termina una respuesta en segundo plano. La preferencia de notificaciones de Melo está actualmente %@; permitir notificaciones en el sistema no cambia esa preferencia."
+            "value": "Apariencia"
           }
         }
       }
     },
-    "已开启": {
+    "系统已开启减少动态效果时，Melo 始终遵循。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已开启"
+            "value": "系统已开启减少动态效果时，Melo 始终遵循。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "on"
+            "value": "Melo always follows the system’s Reduce Motion setting."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "オン"
+            "value": "システムで視差効果を減らす設定がオンのときは、Melo も常に従います。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "켜짐"
+            "value": "시스템의 동작 줄이기가 켜져 있으면 Melo는 항상 따릅니다."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "activada"
+            "value": "Melo siempre respeta el ajuste Reducir movimiento del sistema."
           }
         }
       }
     },
-    "未开启，可在通用与外观中编辑保存": {
+    "后台回复通知": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未开启，可在通用与外观中编辑保存"
+            "value": "后台回复通知"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "off — edit and save it under General and appearance"
+            "value": "Background reply notifications"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "オフ（「一般と外観」で編集して保存できます）"
+            "value": "バックグラウンド返信の通知"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "꺼짐 — 일반 및 외관에서 편집하여 저장할 수 있음"
+            "value": "백그라운드 답변 알림"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "desactivada: edítala y guárdala en General y apariencia"
+            "value": "Notificaciones de respuestas en segundo plano"
+          }
+        }
+      }
+    },
+    "离开 Melo 后，回复完成、中断、失败或等你确认时通知你。通知里不显示对话内容。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离开 Melo 后，回复完成、中断、失败或等你确认时通知你。通知里不显示对话内容。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When you leave Melo, get notified if a reply finishes, stops, fails or needs your approval. Notifications never show what the conversation says."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo を離れている間に、返信が完了、中断、失敗、または確認待ちになったら通知します。通知に会話の内容は表示されません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo를 벗어난 동안 답변이 완료, 중단, 실패하거나 확인이 필요하면 알려 줍니다. 알림에는 대화 내용이 표시되지 않습니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Al salir de Melo, recibe un aviso si una respuesta termina, se interrumpe, falla o necesita tu aprobación. Los avisos no muestran el contenido de la conversación."
+          }
+        }
+      }
+    },
+    "iPhone 没有允许 Melo 发通知。请在系统设置里允许，回到这里会自动开启。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone 没有允许 Melo 发通知。请在系统设置里允许，回到这里会自动开启。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone does not allow notifications from Melo. Allow them in Settings; they turn on when you come back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone では Melo の通知が許可されていません。設定で許可すると、戻ったときに自動でオンになります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 iPhone에서 Melo 알림이 허용되지 않았습니다. 설정에서 허용하면 돌아올 때 자동으로 켜집니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este iPhone no permite las notificaciones de Melo. Permítelas en Ajustes y se activarán al volver."
+          }
+        }
+      }
+    },
+    "打开系统通知设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开系统通知设置"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open notification settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知の設定を開く"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "알림 설정 열기"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir ajustes de notificaciones"
+          }
+        }
+      }
+    },
+    "这次没能申请通知权限，请稍后再试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次没能申请通知权限，请稍后再试。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not ask for notification permission. Try again later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知の許可を求められませんでした。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "알림 권한을 요청하지 못했습니다. 잠시 후 다시 시도하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo solicitar el permiso de notificaciones. Inténtalo más tarde."
+          }
+        }
+      }
+    },
+    "Melo 回复已完成": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo 回复已完成"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo finished replying"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo の返信が完了しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo 답변이 완료되었습니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo terminó de responder"
+          }
+        }
+      }
+    },
+    "打开 Melo 查看结果。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Melo 查看结果。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Melo to see the result."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo を開いて結果を確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo를 열어 결과를 확인하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre Melo para ver el resultado."
+          }
+        }
+      }
+    },
+    "Melo 回复中断了": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo 回复中断了"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo's reply was interrupted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo の返信が中断されました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo 답변이 중단되었습니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La respuesta de Melo se interrumpió"
+          }
+        }
+      }
+    },
+    "回到 Melo 会接着回复。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回到 Melo 会接着回复。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Return to Melo and the reply continues."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo に戻ると返信を続けます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo로 돌아가면 답변을 이어갑니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vuelve a Melo y la respuesta continuará."
+          }
+        }
+      }
+    },
+    "打开 Melo 查看进度。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Melo 查看进度。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Melo to see how far it got."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo を開いて進み具合を確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo를 열어 진행 상황을 확인하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre Melo para ver el progreso."
+          }
+        }
+      }
+    },
+    "Melo 回复失败了": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo 回复失败了"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo's reply failed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo の返信に失敗しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo 답변에 실패했습니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La respuesta de Melo falló"
+          }
+        }
+      }
+    },
+    "打开 Melo 查看原因。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Melo 查看原因。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Melo to see why."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo を開いて理由を確認してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo를 열어 이유를 확인하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre Melo para ver el motivo."
+          }
+        }
+      }
+    },
+    "Melo 在等你确认": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo 在等你确认"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo needs your approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo が確認を待っています"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo가 확인을 기다립니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo necesita tu aprobación"
+          }
+        }
+      }
+    },
+    "打开 Melo 允许或拒绝。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 Melo 允许或拒绝。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Melo to allow or deny."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo を開いて許可または拒否してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Melo를 열어 허용하거나 거부하세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre Melo para permitir o denegar."
           }
         }
       }

@@ -1,8 +1,11 @@
 import SwiftUI
+import UserNotifications
 
 @main struct MeloApp: App {
     init() {
         PhoneAgentPermissions.initializeAtLaunch()
+        // Set before launch ends, or the tap that started Melo is lost.
+        UNUserNotificationCenter.current().delegate = ReplyNotifier.shared
     }
 
     @Environment(\.dynamicTypeSize) private var systemTextSize
@@ -33,7 +36,7 @@ import SwiftUI
     }
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(openedFromNotice: { closeOpening(false) })
                 // ChatStore has already restored its local records when the workspace mounts.
                 .onAppear { workspaceAppeared = true }
                 .accessibilityHidden(showsOpening)
@@ -95,11 +98,12 @@ import SwiftUI
                     RuntimeDiagnostics.journal.record(phase == .background ? "background" : phase == .active ? "active" : "inactive", requestActive: store.anySending)
                     store.account.setApplicationActive(phase == .active)
                     if phase == .inactive { store.leavingForeground() }
-                    if phase == .background { closeOpening(false); store.enteredBackground() }
+                    if phase == .background { closeOpening(false); store.enteredBackground(); ReplyNotifier.shared.enteredBackground() }
                     if phase == .active {
                         store.becameActive()
                         // Keep account authorization and its settings view stable on return.
-                        if !store.account.busy { Task { await store.sync() } }
+                        // Nobody asked for this sync: a failure stays in the sync status on the page.
+                        if !store.account.busy { Task { await store.sync(reportErrors: false) } }
                     }
                 }
         }

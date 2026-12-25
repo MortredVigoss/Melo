@@ -100,7 +100,7 @@
         "ios/Melo/RunProgress*.swift",
         "ios/Melo/Execution*.swift",
         "ios/Melo/{ChatGPTProtocol,PhoneContext,PhoneTurnContext,TopicDividers,TopicDividerView,TopicPreview,HistoryView,Network,IOSReplyBackground,BackgroundReplyStorage,ParityVerification,ConcurrencyVerification,InteractionVerification}.swift",
-        "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
+        "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,ReplyNotifierTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
         "shared/agent/**",
         "bench/interpretation/**",
         "scripts/{eval-interpretation,eval-local-families}.mjs",
@@ -1474,6 +1474,17 @@
         "scripts/swift-test-cache.test.js"
       ],
       "note": "手机 suite 清单、资源预检、组合门禁去重与编译缓存的执行契约"
+    },
+    {
+      "id": "source-tests-ios-notification-copy",
+      "kind": "source-reading-test",
+      "reads": [
+        "ios/Melo/ReplyNotifier.swift"
+      ],
+      "tests": [
+        "scripts/native-translations.test.js"
+      ],
+      "note": "手机通知文字必须有五种语言"
     },
     {
       "id": "source-tests-task-replay",
