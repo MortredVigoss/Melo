@@ -1,12 +1,13 @@
-// Runs feature state: what the background service is running, as last read.
+// Runs feature state: what the background service is running and what the user has not looked at, as last read.
 function createRunsState() {
-  return { runs: [], open: false, notice: 0, stopping: new Set(), timer: null, reading: false, chat: null, sending: false };
+  return { runs: [], unread: [], open: false, notice: 0, revision: 0, request: null, stopping: new Set(), timer: null, chat: null, sending: false };
 }
 
 export let runsState = createRunsState();
 
 export function resetRunsState() {
   clearTimeout(runsState.timer);
+  runsState.request?.waiting?.abort();
   runsState = createRunsState();
   return runsState;
 }

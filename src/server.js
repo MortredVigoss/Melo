@@ -243,7 +243,7 @@ await recoverStateAtomically(state => { replayPortableMemory(state); return stat
 reconcileLegacyFacts(await loadState());
 await recoverStateAtomically(async state => { await recoverInterruptedRuns(state, { home: runtimePaths.home }); recoverApprovalRuns(state); return state; });
 const reminderScheduler = getReminderScheduler(runtimePaths.home);
-await reminderScheduler.start(createReminderDelivery({ home: runtimePaths.home })).catch(() => {
+await reminderScheduler.start(createReminderDelivery({ home: runtimePaths.home, announce: liveRunsFor(runtimePaths.home).announce })).catch(() => {
   process.stderr.write('[reminder] startup failed; reminders were not overwritten.\n');
 });
 const unattendedRunner = createUnattendedRunner({ home: runtimePaths.home, store: reminderScheduler });
@@ -541,7 +541,7 @@ await finishChatDeletions(runtimePaths.home);
       return;
     } },
   { method: 'GET', paths: ["/api/runs","/api/runs/stream"], auth: 'local-read', handler: ({request,response,url}) => handleRunRoutes(request, response, url) },
-  { method: 'POST', paths: ["/api/runs/stop"], auth: 'local-write', handler: ({request,response,url}) => handleRunRoutes(request, response, url) },
+  { method: 'POST', paths: ["/api/runs/stop","/api/runs/seen"], auth: 'local-write', handler: ({request,response,url}) => handleRunRoutes(request, response, url) },
   { method: 'POST', paths: ["/api/chat/send","/api/chat/send/stream","/api/chat/supplement","/api/chat/command/stop"], auth: 'local-write', handler: async ({request,response,url,requireLocalOrigin}) => {
       await handleChatRoutes(request, response, url);
       return;

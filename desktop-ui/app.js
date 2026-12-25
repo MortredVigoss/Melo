@@ -389,6 +389,7 @@ const runsFeature = installRunsFeature({
   endedHere: requestId => chatFeature.endedHere(requestId),
   sendingHere: () => chatFeature.isSending(),
   pageIdle: () => pageSuspended || document.hidden || !uiState.bootstrap,
+  userHere: () => !document.hidden && document.hasFocus(),
 });
 featureActions.register(runsFeature.actions, 'runs');
 const schedulesFeature = installSchedulesFeature({ getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml });
@@ -6305,6 +6306,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) chatFeature.stopVoiceCapture();
   else runsFeature.refresh();
 });
+// Back from another app, also when this window stayed visible: what is on screen is seen now.
+window.addEventListener('focus', () => runsFeature.refresh());
 document.addEventListener('change', event => {
   if (event.target.matches?.('[data-voice-language]')) {
     uiState.voiceLanguage = event.target.value;

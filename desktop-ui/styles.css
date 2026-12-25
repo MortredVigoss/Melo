@@ -2173,6 +2173,28 @@ select option {
   pointer-events: none;
 }
 
+.kept-notices {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  display: grid;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+  z-index: var(--layer-9999);
+  pointer-events: none;
+}
+
+/* The open list of the top bar hangs in the same corner. */
+body:has(.live-runs__list) .kept-notices {
+  top: auto;
+  bottom: 32px;
+}
+
+.kept-notices .flash-toast {
+  position: static;
+  transform: none;
+}
+
 .undo-toast {
   position: fixed;
   left: 50%;

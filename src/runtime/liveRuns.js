@@ -6,6 +6,7 @@
 //
 // This registry is what every surface reads: the list of running tasks, the
 // stop button, the notifications of the Mac app and a window that comes back.
+// It also keeps what happened in a conversation until the user has looked there.
 // It lives in memory. What a run did is saved by the work itself, and a run cut
 // off by a quit or a crash is recorded as interrupted and never repeated.
 import { resolve } from 'node:path';
@@ -18,7 +19,7 @@ export const LIVE_RUN_LIMIT = 5;
 export const MELO_CLOSING = 'MELO_CLOSING';
 
 // A finished run stays readable for a window that reconnects just after its end.
-const KEEP_MS = 10 * 60_000, KEEP_RUNS = 20, KEEP_NOTICES = 50;
+const KEEP_MS = 10 * 60_000, KEEP_RUNS = 20, KEEP_NOTICES = 50, KEEP_UNREAD = 50;
 // A stop can overtake the message it is meant for; the message is then refused on arrival.
 const EARLY_STOP_MS = 60_000;
 const TITLE_CHARS = 80;
@@ -30,7 +31,7 @@ const runError = (code, message, statusCode) => Object.assign(new Error(message)
 const oneLine = text => String(text || '').replace(/\s+/g, ' ').trim();
 
 export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) {
-  const runs = new Map(), earlyStops = new Map(), sleepers = new Set();
+  const runs = new Map(), earlyStops = new Map(), sleepers = new Set(), unread = new Map();
   let notices = [];
   // Numbers a reader compares with the last one it saw. They start at the time, so that they also grow across restarts.
   let revision = now(), noticeId = now();
@@ -46,10 +47,19 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
     revision = Math.max(revision + 1, now());
     for (const wake of [...sleepers]) wake();
   }
-  function notice(run, kind) {
-    if (!run.notify) return;
+  function tell(kind, { runId, chatId, title, language }) {
     noticeId = Math.max(noticeId + 1, now());
-    notices = [...notices, { id: noticeId, kind, runId: run.runId, chatId: run.chatId, title: run.title, language: run.language }].slice(-KEEP_NOTICES);
+    notices = [...notices, { id: noticeId, kind, runId, chatId, title, language }].slice(-KEEP_NOTICES);
+    if (!chatId) return;
+    unread.delete(chatId);
+    unread.set(chatId, { chatId, notice: noticeId, kind, runId, title, language });
+    if (unread.size > KEEP_UNREAD) unread.delete(unread.keys().next().value);
+  }
+  const notice = (run, kind) => { if (run.notify) tell(kind, run); };
+  // The question of a run needs nobody any more.
+  function settleQuestion(run) {
+    const entry = unread.get(run.chatId);
+    if (entry?.kind === 'needs_you' && entry.runId === run.runId) unread.delete(run.chatId);
   }
   function forget() {
     const ended = [...runs.values()].filter(run => run.outcome);
@@ -97,7 +107,9 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
       },
       answered(questionId) {
         run.replay.answered(questionId);
-        if (run.questions.delete(questionId)) changed();
+        if (!run.questions.delete(questionId)) return;
+        if (!run.questions.size) settleQuestion(run);
+        changed();
       },
       /** `outcome`: { result } | { error }. `failed`: a result that did not deliver. `needsUser`: something was left for the user. `stopped`: the user ended it elsewhere. */
       finish(outcome = {}) {
@@ -105,6 +117,7 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
         run.outcome = { ...outcome, stopped: run.stopping || outcome.stopped === true };
         run.endedAt = now();
         run.questions.clear();
+        settleQuestion(run);
         if (!run.outcome.stopped) notice(run, outcome.error || outcome.failed ? 'problem' : outcome.needsUser ? 'needs_you' : 'done');
         run.watchers.clear();
         // What it did is saved; a window that comes now gets the result.
@@ -139,6 +152,20 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
     return false;
   }
 
+  /** Something that came due outside a run, such as a reminder. `id` names it in place of a run. */
+  function announce({ kind, id, chatId, title = '', language = '' }) {
+    tell(kind, { runId: `${kind}_${id}`, chatId, title: oneLine(title).slice(0, TITLE_CHARS), language });
+    changed();
+  }
+
+  /** The user has looked at a conversation, up to this notice. What came after it stays unread. */
+  function seen({ chatId, notice: upTo = Infinity } = {}) {
+    if (!(unread.get(chatId)?.notice <= upTo)) return false;
+    unread.delete(chatId);
+    changed();
+    return true;
+  }
+
   /** Melo quits: no new run, every run is told to end, and the promise resolves when all of them have saved their end. */
   function close() {
     closing = true;
@@ -148,24 +175,26 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
     return Promise.all(open.map(run => run.done)).then(() => {});
   }
 
-  const snapshot = ({ notice: seen } = {}) => ({
+  const snapshot = ({ notice: last } = {}) => ({
     revision, limit, runs: active().map(present), notice: noticeId,
-    // A reader without a number starts here and is not told about the past.
-    notices: Number.isFinite(seen) ? notices.filter(row => row.id > seen) : [],
+    // A reader without a number starts here and is not told about the past, except for what came due
+    // before anybody could ask: a reminder that was missed while Melo was closed.
+    notices: notices.filter(row => Number.isFinite(last) ? row.id > last : row.kind === 'reminder' && unread.get(row.chatId)?.notice >= row.id),
+    unread: [...unread.values()],
   });
 
   /** The state as soon as it differs from revision `after`, or as it is after `waitMs`. */
-  async function changes({ after, notice: seen, waitMs = 0, signal } = {}) {
+  async function changes({ after, notice: last, waitMs = 0, signal } = {}) {
     if (waitMs > 0 && after === revision && !closing && !signal?.aborted) await new Promise(done => {
       const wake = () => { clearTimeout(timer); sleepers.delete(wake); signal?.removeEventListener('abort', wake); done(); };
       const timer = setTimeout(wake, waitMs);
       sleepers.add(wake);
       signal?.addEventListener('abort', wake, { once: true });
     });
-    return snapshot({ notice: seen });
+    return snapshot({ notice: last });
   }
 
-  return { open, find, watch, stop, close, changes, snapshot };
+  return { open, find, watch, stop, announce, seen, close, changes, snapshot };
 }
 
 const homes = new Map();

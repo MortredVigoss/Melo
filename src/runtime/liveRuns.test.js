@@ -86,3 +86,28 @@ test('a quit ends every run with its own reason and takes no new one', async () 
   assert.ok((await reader).revision > before.revision, 'a waiting reader does not hold the quit up');
   assert.throws(() => open(runs, 'b'), { code: MELO_CLOSING });
 });
+
+test('what happened in a conversation stays unread until the user looks there', () => {
+  const runs = createLiveRuns(), start = runs.snapshot();
+  const unread = () => runs.snapshot().unread.map(row => [row.chatId, row.kind]);
+  const run = open(runs, 'a'), other = open(runs, 'b'), quiet = open(runs, 'c', { notify: false });
+  run.waiting('q'); other.waiting('q');
+  assert.deepEqual(unread(), [['chat-a', 'needs_you'], ['chat-b', 'needs_you']]);
+  run.answered('q');
+  assert.deepEqual(unread(), [['chat-b', 'needs_you']], 'an answered question needs nobody');
+  runs.stop({ runId: other.run.runId });
+  other.finish({});
+  quiet.finish({ result: {} });
+  assert.deepEqual(unread(), []);
+
+  run.finish({ result: {} });
+  const done = runs.snapshot().unread[0].notice;
+  runs.announce({ kind: 'reminder', id: 'r', chatId: 'chat-a', title: 'Due' });
+  assert.deepEqual(unread(), [['chat-a', 'reminder']], 'one mark for a conversation, the newest');
+  assert.equal(runs.seen({ chatId: 'chat-a', notice: done }), false, 'it came after that look');
+  assert.deepEqual(runs.snapshot().notices.map(row => row.kind), ['reminder'], 'a first reader is told what is due, not what ran before');
+  assert.equal(runs.seen({ chatId: 'chat-a' }), true);
+  assert.equal(runs.seen({ chatId: 'chat-a' }), false);
+  assert.deepEqual([unread(), runs.snapshot().notices], [[], []]);
+  assert.deepEqual(runs.snapshot({ notice: start.notice }).notices.map(row => row.kind), ['needs_you', 'needs_you', 'done', 'reminder'], 'a reader that keeps its place misses nothing');
+});
