@@ -99,7 +99,6 @@ function createChatState() {
     // reading. { messageId, viewportOffset } — see captureThreadBeforeRender().
     pendingVizAnchor: null,
     // Chat files panel and saved video notes (attachment id → true).
-    chatFilesOpen: false,
     savedVideoKnowledge: {},
   };
 }

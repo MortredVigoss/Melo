@@ -59,7 +59,8 @@ function mount(figure, canvas) {
     w = 0,
     h = 0,
     figureHeight = 0,
-    leaving = null;
+    leaving = null,
+    covered = false;
   let aimX = 0,
     aimY = 0,
     lookX = 0,
@@ -69,7 +70,7 @@ function mount(figure, canvas) {
   const visible = () =>
     inView &&
     !doc.hidden &&
-    !thread?.hasAttribute('data-wide-visible') &&
+    !covered &&
     doc.documentElement.dataset.warRoom !== 'true' &&
     figure.isConnected &&
     w > 0 &&
@@ -153,6 +154,8 @@ function mount(figure, canvas) {
     if (canAnimate()) frame = win.requestAnimationFrame(tick);
   }
   function refresh() {
+    // The layout decides whether wide content reaches the figure. See `data-wide-visible` in the styles.
+    covered = !!thread?.hasAttribute('data-wide-visible') && win.getComputedStyle(figure).visibility === 'hidden';
     if (!canAnimate()) stop();
     if (!visible()) return;
     if (!loaded) {

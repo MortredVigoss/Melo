@@ -4364,6 +4364,7 @@
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
+          "desktop-ui/e2e/chatPage.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/homeLevelAndNext.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
