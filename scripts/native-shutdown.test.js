@@ -196,6 +196,7 @@ RunLoop.main.run()
     const last = runs.open({ chatId: 'chat-5', requestId: 'five', notify: false });
     await see('other first none waiting=false');
     await see('other second none waiting=false');
+    await see('runs 1');
     last.finish({ result: {} });
     await see('runs 0');
     await tell('plans');
