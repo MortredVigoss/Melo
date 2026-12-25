@@ -1,10 +1,10 @@
 # 回合解读：用一次结构化读取替换意图正则（2026-12-22）
 
-用户要求把规则里写死的意图正则换掉，方案已确认。本文是这一批改动的共用说明：每一步一个独立 PR，开关默认保持旧规则，行为不变。
+用户要求把规则里写死的意图正则换掉，方案已确认。本文是这一批改动的共用说明，每一步一个独立 PR。2026-12-25 起，评测达标的五类默认由模型判断，见[哪些连接默认走模型](#哪些连接默认走模型)。
 
 ## 开关
 
-每个家族有自己的默认值，写在 `shared/protocol/agent-loop.json` 的 `interpretation.defaultModes`，目前全部是 `rules`。用户的选择存在 `config.json` 的 `interpretation`，没有选过的家族跟随默认值，以后某一类改默认时不影响其他类：
+每个家族有自己的默认值，写在 `shared/protocol/agent-loop.json` 的 `interpretation.defaultModes`：`routing`、`restrictions`、`authorization`、`continuation`、`delivery` 是 `model`，`intent`、`skills`、`memory` 未达标，仍是 `rules`。用户的选择存在 `config.json` 的 `interpretation`，没有选过的家族跟随默认值，以后某一类改默认时不影响其他类：
 
 ```json
 { "interpretation": { "intent": "shadow", "restrictions": "shadow" } }
@@ -34,7 +34,16 @@
 
 设置入口：自定义 → 高级 → 意图判断，每类一个下拉框，留空表示跟随默认。`desktop-ui/interpretationSettings.js` 只显示服务端给出的行（`bootstrap.js` 调 `modes.js:interpretationSettings`），保存走 `POST /api/settings/model` 的 `interpretation`，由 `modes.js:updateInterpretation` 校验，不认识的家族或取值直接报错。保存失败时草稿保留。
 
-`MELO_INTERPRETATION` 可临时覆盖（见[环境开关](env-flags.md)），被覆盖的家族在设置页里锁定。回滚：把家族改回 `rules` 或删掉该项。
+`MELO_INTERPRETATION` 可临时覆盖（见[环境开关](env-flags.md)），被覆盖的家族在设置页里锁定。回滚：在设置页把家族选成“旧规则”（存为 `rules`），下一条消息生效。删掉该项是跟随默认，不再等于旧规则。
+
+## 哪些连接默认走模型
+
+默认值是评测挣来的，所以只对评测过的读取模型生效。契约的 `interpretation.measuredReaders` 按连接列出它们，目前只有 ChatGPT 连接上的 `gpt-6-luna`。`modes.js:measuredReader` 判断，`turnInterpretation.js:measuredTurn` 算出这一轮实际由谁读。
+
+- 其他连接、目录里没有这个模型的账号、换过解读模型的安装，没有选过的家族仍用旧规则。没评测过的小模型可能读错或每次超时，而读不出限制时每次联网都要先问。用户可以自己选“模型判断”。
+- 图片由另一条连接读取的消息，看的是那条连接的模型，同样按没评测过处理。
+- 共享核心的 `interpretation` 操作要由宿主用 `reader` 说明由谁读，不说明时默认都是 `rules`，所以手机端行为不变。
+- 评测新的模型后，把它加进 `measuredReaders` 即可。改了给模型的说明就要重新评测。
 
 ## 读取失败时
 
@@ -54,7 +63,11 @@
 
 两次读取合计最多等 6 秒，剩余不足 1.5 秒时不重试。
 
-没有问过模型不算失败，仍由规则判断：消息没有文字、没有可用连接、连接设了用量上限、离线且本机没有模型。运行中途补充的消息和续做的旧任务原文也还由规则判断。这几处留给后续切片处理。
+没有问过模型不算失败，仍由规则判断：消息没有文字、没有可用连接、用量上限在发送前拒绝了请求、离线且本机没有模型。续做的旧任务原文也由规则判断。
+
+连接设了用量上限时照样读取，请求算进上限。读取到点就会中断，这时服务商不报用量，以前会让这条连接停到用户手动更正为止，所以从前干脆不发。现在请求带着估算值（`usageEstimate`）：发送期间按估算占住额度，服务商没有报用量时按估算入账，账目带 `estimated` 标记。设了费用上限时，没有填价格的小模型不会被选用。
+
+运行中途补充的消息也由模型读（`supplementReading.js`）。消息一到就开始读，同时按规则收紧。读出的限制立刻对正在运行的工具生效，循环等到结果才继续。没读出来时，下一次联网前再问一次，哪怕之前同意过。补充里明确要一张图时不再问。目标的检索和交付要求按两次读取合并，见 `goal.js:amendedReading`。
 
 ChatGPT 连接上的默认解读模型不做“思考”（`providerDefaults.js` 的 `auxiliary.interpreterReasoning`，2026-12-25）。原来的 `low` 有时会想到超过 6 秒。只对这个默认模型生效，因为 `gpt-6.1-sol` 和 `gpt-6-astra` 不接受这一档，会直接报错；换用别的解读模型时仍是 `low`。`MELO_CODEX_FAST_REASONING_EFFORT` 可以覆盖。
 
@@ -66,7 +79,7 @@ ChatGPT 连接上的默认解读模型不做“思考”（`providerDefaults.js`
 
 1. 回复保存之后，`src/services/chat/sendChatMessage.js` 用 `schedulePostTurnTask` 调 `src/services/chat/interpretation/shadowRun.js:runShadowInterpretation`。全部家族是 `rules` 时直接返回，不产生请求。影子请求在回合之外，不占本轮预算，也不改变回复、用量和界面事件。
 2. `shared/agent/interpretation/request.js:interpretationRequest` 只取用户自己的当前消息和之前最多 8 条消息。引号、引用块和代码块的内容换成 `[quoted]`，网址换成 `[link N]`，原文都不发送。拿不准是否成对的引号（如英寸符号）保留给模型读禁令，但不能证明授权。助手回复、工具输出和网页也不进入请求。
-3. `turnInterpretation.js:interpretTurn` 用当前连接请求一次，不带工具、不联网，最长 6 秒，相同输入走内存缓存。设了用量上限的连接不发请求（`CONNECTION_LIMITED`），图片由另一条连接读取的回合也不发。
+3. `turnInterpretation.js:interpretTurn` 用当前连接请求一次，不带工具、不联网，最长 6 秒，相同输入走内存缓存。图片由另一条连接读取的回合也不发。
 4. `shared/agent/interpretation/parse.js:parseInterpretation` 校验格式，并核对模型引用的原话确实在用户消息里。
 5. `rulesView.js` 把规则的判断排成同样的字段并逐项比较，写 `<home>/desktop/logs/interpretation.jsonl`。只记字段名、取值、模型、用量和耗时，不记用户原话。消息超过 4,000 字或历史超过 20,000 字时只计数不比较，因为部分旧规则在长文本上会回溯数秒。
 
@@ -106,7 +119,7 @@ ChatGPT 连接上的默认解读模型不做“思考”（`providerDefaults.js`
 - `requestPolicy.js:requestAllowsTool` 仍是唯一闸门，工具目录和执行前各查一次。工具需要哪些能力，优先用工具自己的声明，只有 ID 时查 `retrieval/toolNeeds.js`。操作限制先看表里登记的操作，没有登记的工具按它声明的能力从严处理。限制改文件时，命令行只放行已知只读或只计算的命令。
 - 消息带网址或附件时，先等解读再决定是否预先下载。
 - 禁止读文件时，命令行只放行只计算的命令，知识库不能建索引。禁止使用记忆时，项目记忆本、个人资料、资料检索和执行历史也不进入提示词。“只根据对话回答”同时关闭读文件和命令行。
-- 限制或授权读取失败时先重试一次。仍失败时（`networkUnconfirmed`），本轮第一次联网前用一张卡片问用户，回答覆盖本轮的主代理和成员，不会存成规则。图片直出流程同样先问，用户在界面上直接选了生图或改图时除外。官方内置搜索、内置生图和预先下载无法先问，直接关闭。没有审批界面的渠道不联网，并请用户重发。没有文字、没有可用连接、连接设了用量上限时本来就不发请求，仍按规则处理。
+- 限制或授权读取失败时先重试一次。仍失败时（`networkUnconfirmed`），本轮第一次联网前用一张卡片问用户，回答覆盖本轮的主代理和成员，不会存成规则。图片直出流程同样先问，用户在界面上直接选了生图或改图时除外。官方内置搜索、内置生图和预先下载无法先问，直接关闭。没有审批界面的渠道不联网，并请用户重发。没有文字、没有可用连接时本来就不发请求，仍按规则处理。
 - “发送”这一项目前没有工具声明，只能记录，不能由闸门执行；外部连接器的写操作仍靠原有审批。
 
 ## 第 5 步：授权
@@ -136,7 +149,7 @@ ChatGPT 连接上的默认解读模型不做“思考”（`providerDefaults.js`
 - 消息过长被截断、有操作读不懂或原话核对不上时，按读取失败处理，不要求交付文件。目标里还有这次没读的文字（续做时），仍用规则。
 - 用户要求了实际操作，检查却在没有任何工具动过手时判定完成，会退回一次，要求执行，或说明为什么不用执行。第二次由检查决定，不会因此扣住回答，因为答案本身可能就是结果，也可能确实没有可做的。只读取资料不算动手；操作手机时查看屏幕算。任务类型也据此判断，不再匹配动词。生成的图片直接随回答展示，不算在内。
 - 短句翻译免检查的捷径不变，但解读出任何操作时不再适用。
-- 用户中途补充要求后，整个目标改回规则判断。
+- 用户中途补充的要求读到了就与原来的合并，没读到时整个目标改回规则判断。
 
 ## 第 7 步：技能与记忆
 
@@ -172,7 +185,7 @@ ChatGPT 连接上的默认解读模型不做“思考”（`providerDefaults.js`
 - Android 的意图规则来自共享核心。自己判断用户原话的词表有两处：`SharedChatAgent.kt` 判断是否在问上一轮执行（`PRIOR_EXECUTION_REF`），`DeviceScripts.kt` 判断脚本参数里有没有夹带第二个动作。后者是安全检查，继续写死。`DeviceSafetyPolicy.kt`、`DeviceTargetPolicy.kt`、`DevicePlayback.kt` 和 `ScreenMask.kt` 里的词表读的是屏幕上的文字，不是用户意图，不在本方案内。
 - iPhone 另有自己的词表：`ImageWorkflow.swift` 和 `ImageContext.swift` 判断生图、改图和所指图片，`WebPageText.swift` 判断是否要网页截图，`MemoryFacts.swift` 判断问候，`LiveVoiceWire.swift` 和 `LiveVoiceWeather.swift` 判断语音里哪些话可以直接回答。接入解读后再换；语音对延迟敏感，要单独评估。
 
-`agent-loop.json` 的 `intent.patterns` 和对应规则现在不删。它们是默认行为。等一个家族在 `model` 下稳定两个版本后，再用单独的 PR 删除它的词表。
+`agent-loop.json` 的 `intent.patterns` 和对应规则现在不删。没有评测过的连接和模型没答复时都靠它们。等一个家族在 `model` 下稳定两个版本后，再用单独的 PR 删除它的词表。
 
 ## 读取结果时的安全规则
 
@@ -225,5 +238,5 @@ node scripts/eval-interpretation.mjs --live --save ~/Desktop/melo-replies.json -
 
 - 已覆盖：开关解析、请求内容边界、逐条禁令与授权校验、超时、取消、缓存、用量上限、日志内容，以及影子模式下回复、保存的消息和界面事件与关闭时相同（`src/services/chat/sendChatMessage.test.js`）。
 - 已覆盖（2026-12-24）：每个家族没有答复时的结果（`shared/agent/interpretation/neutral.test.js`），设置页的保存、失败、取消和锁定（`desktop-ui/interpretationSettings.test.js`），以及一条从接口到界面事件的端到端流程（`modelJudgement.http.test.js`）：三种没有关键词的说法都能挡住联网，超时或回复不合格时由规则安排检索并先问用户，拒绝后没有发出请求。没有答复时的生图同样先问再付费（`imageTurn.regression.test.js`）。
-- 运行中途补充的消息仍由规则判断，不另发解读请求。
-- 未覆盖：ChatGPT 以外连接上的真实准确率和延迟，真实界面里的“没答复先问”。iPhone 与 Android 尚未发起解读请求，只同步了契约。
+- 已覆盖（2026-12-25）：不改任何设置时的默认行为（`modelDefault.http.test.js`）。ChatGPT 连接上，四种没有关键词的说法都挡住联网，三种没有关键词的说法都安排检索，回复中途补充的限制当场生效，选回旧规则后不再发请求。
+- 未覆盖：真实模型读中途补充的准确率（评测句子都是单条消息），ChatGPT 以外连接上的真实准确率和延迟，真实界面里的“没答复先问”。iPhone 与 Android 尚未发起解读请求，只同步了契约。

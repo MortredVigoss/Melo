@@ -1,3 +1,14 @@
+## 2026-12-25 — 意图判断默认走模型 · feat/intent-model-default
+
+改造方案的 C2 和 C3。用户指出意图“没有改对”，因为默认还是旧规则，要求四件都做，这是第一件。
+行为：检索、限制、授权、续做、交付五类默认由模型判断，前提是读取模型评测过（ChatGPT 连接上的 `gpt-6-luna`）。其他连接默认不变。任务类型、技能、记忆未达标，不动。用户选过的保持原样。
+设了用量上限的连接也读，请求按估算占额度，中断时按估算入账，不再把连接卡住。回复中途补充的话也由模型读，限制当场生效。
+链路：`modes.js:measuredReader` → `turnReading.js:turnModes` → 各家族；补充 → `supplements.js:startReading` → `supplementReading.js` → 本轮限制、`turnToolPolicy.js:amend`、`goal.js:amendedReading`；用量 → `usageLedger.js:beginUsage`。
+边界：权限、审批、命令白名单、网址安全和打码仍是固定规则。规则和模型读出的限制取并集。没有答复时改回旧规则，限制或授权没读出来先问用户。
+顺带修正：默认打开后几乎每轮都带“生图先问”，它会让没用上的补充不再自动接着发，已不算作用户的限制。
+验证：RESULT
+未验：真实模型读中途补充、真实界面、其他连接、手机真机（未接入）。[开关、边界与评测](docs/interpretation-20261222.md)。
+
 ## 2026-12-25 — 修好依赖里的已知漏洞 · fix/dependency-vulnerabilities
 
 承接 A4 扫描报出的 28 个包（主锁文件 25、桌宠 3，严重 2、高危 12）。升级后两份锁文件重扫都是 0，每周扫描应转绿。
