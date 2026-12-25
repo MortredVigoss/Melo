@@ -53,7 +53,7 @@ export async function showChat(shell, chatId) {
   await shell.api.post('/api/settings/local', { preferences: { interfaceLanguage: 'zh-CN' } });
   chatId ??= (await shell.api.post('/api/chats', { projectId: null, mode: 'chat' })).activeChat.id;
   await shell.api.post('/api/settings', { activeMode: 'chat', activeView: 'chat', selectedChatId: chatId });
-  await inPage(shell, () => { window.beforeCheckReload = true; location.reload(); });
+  await inPage(shell, () => { window.beforeCheckReload = true; setTimeout(() => location.reload(), 0); });
   await until('页面重新载入', () => inPage(shell, () => !window.beforeCheckReload && Boolean(document.querySelector('#composer'))).catch(() => false));
   return chatId;
 }

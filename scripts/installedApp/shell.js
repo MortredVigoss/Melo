@@ -70,11 +70,13 @@ export async function startShell({ binary, driver, home }) {
     if (!response.ok) throw new CheckError(`${path} 返回 ${response.status}`);
     return response.json();
   }
+  const settled = () => new Promise(done => setTimeout(done, 700));
   const shell = {
     api: { get: path => request('GET', path), post: (path, body = {}) => request('POST', path, body) },
     script: async source => (await call('script', { source })).value,
     state: () => call('state'),
-    close: () => call('close'), reopen: () => call('reopen'), quit: () => call('quit'), press: title => call('press', { title }),
+    // The window hears about a new or ended task a moment after the page does.
+    close: async () => { await settled(); await call('close'); }, quit: async () => { await settled(); await call('quit'); }, reopen: () => call('reopen'), press: title => call('press', { title }),
     notificationsAllowed: async () => (await call('notifications')).allowed,
     running: () => !ended,
     serverRunning: () => Boolean(serverPid) && isAlive(serverPid),
@@ -106,7 +108,7 @@ export async function startShell({ binary, driver, home }) {
     if (health.runtime?.home !== home) throw new CheckError('打开的 Melo 没有使用临时资料，已经停下，没有做任何操作');
     serverPid = health.runtime.pid;
     token = await readLocalApiToken(join(home, 'desktop/local-api-token'));
-    await until('Melo 的页面显示出来', async () => JSON.parse(await shell.script("JSON.stringify(Boolean(document.querySelector('#composer')))") ?? 'false'), 40_000);
+    await until('Melo 的页面显示出来', async () => JSON.parse(await shell.script("JSON.stringify(Boolean(document.querySelector('#composer')))").catch(() => null) ?? 'false'), 40_000);
     return shell;
   } catch (error) { await shell.dispose(); throw error; }
 }
