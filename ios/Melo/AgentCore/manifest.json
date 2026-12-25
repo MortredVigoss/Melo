@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha256": "0558ddae74fb6fe86ac17bdc8a7b02307e382a9e5f0a18b6ea2133cb1957f40c",
+  "sha256": "394af7dd351cb1d6e41cfcb286df81a0d15bf9c0f021291559fda8d4cb166033",
   "sources": {
     "shared/agent/index.js": "6ee92e0cf1574e59d992b349ff05eac8e2b832171890c5bbeb5d3481ba3929f5",
     "shared/agent/usageBudget.js": "805a65be4d6deedd1f9935a9e21106668ce80437072af865a1916940df02d34f",
@@ -46,7 +46,7 @@
     "shared/agent/independentReview.js": "30cdbcb965b68c0f862f8cfebcc1b713cfe58974ff41fe951cd50f0cdc3f2296",
     "shared/agent/runtimeMessages.js": "6e561ca15f715fbf1c838b07a2693246d2dd0d6b514539f30755e90023f21e0f",
     "shared/agent/imageLanguage.js": "1089e2066d352a8e14ff5c05f3295d90f9f6cc5d36ad9ba1f360f7bff597024a",
-    "shared/agent/modelCapabilities.js": "1f29ebb73fc2b78e38dbb1d41573e2a64c351adbaa0899620ff790f6b7315857",
+    "shared/agent/modelCapabilities.js": "716242527bc69f881204511bcc32b5ac145f849a124efbe16dd025831405cbc5",
     "shared/agent/providerDefaults.js": "f76a208059ddcceeff7134b629cfb4c11b831b0dfced52c40e7661c4f3de3fe3",
     "shared/agent/taskReplay.js": "324d3294312b9f4e4d0d2484745e60cc0caf0360c82d9da643f1d1328431e74a",
     "shared/agent/turn.js": "a62c5afdb0a3d133320fa48fa000df417a5a50595a4aad2bf2a04937852e6d78",

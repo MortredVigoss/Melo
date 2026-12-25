@@ -36,7 +36,9 @@ function isCompleted(reason, allowToolUse) {
 // the loop's protocol-neutral toolCalls/toolResults messages are rendered as
 // `tool_use` / `tool_result` blocks.
 const CACHE_BREAKPOINT = { type: 'ephemeral' };
-export function anthropicRequestBody({ model, systemPrompt, messages, maxTokens = 8192, stream = false, promptCache = true, tools = null, toolChoice = null }) {
+// Thinking counts as output. The usual allowance could end a request at a high level before its answer.
+const OUTPUT_LIMIT = 8192, DEEP_OUTPUT_LIMIT = 32_000, DEEP_EFFORTS = new Set(['high', 'xhigh', 'max']);
+export function anthropicRequestBody({ model, systemPrompt, messages, maxTokens, stream = false, promptCache = true, tools = null, toolChoice = null, reasoningEffort = null }) {
   const turns = messages.filter(m => ['user', 'assistant'].includes(m.role))
     .flatMap(m => renderToolMessage(m, 'anthropic') || [{ role: m.role, content: anthropicContent(m.content) }]);
   if (promptCache) {
@@ -56,17 +58,19 @@ export function anthropicRequestBody({ model, systemPrompt, messages, maxTokens 
     ? (promptCache ? [{ type: 'text', text: systemPrompt, cache_control: CACHE_BREAKPOINT }] : systemPrompt)
     : '';
   const toolList = Array.isArray(tools) && tools.length ? (promptCache ? withAnthropicToolCache(tools, CACHE_BREAKPOINT) : tools) : null;
-  return { model, system, max_tokens: Math.max(1, Math.min(8192, Math.floor(maxTokens) || 8192)), messages: turns, stream,
+  const limit = DEEP_EFFORTS.has(reasoningEffort) ? DEEP_OUTPUT_LIMIT : OUTPUT_LIMIT;
+  return { model, system, max_tokens: Math.max(1, Math.min(limit, Math.floor(maxTokens) || limit)), messages: turns, stream,
+    ...(reasoningEffort ? { output_config: { effort: reasoningEffort } } : {}),
     ...(toolList ? { tools: toolList, tool_choice: toolChoice || { type: 'auto' } } : {}) };
 }
 
 // When `tools` is supplied the reply is `{ protocol:'anthropic', text, content, stopReason }`
 // (text-only turns included) so the function-calling session can parse
 // `tool_use` blocks; without tools the reply stays a plain string.
-export async function requestAnthropicReply({ baseUrl, apiKey, model, systemPrompt, messages, signal, onDelta, onModelMetadata, onRequestAppearance, maxTokens = 8192, fetchImpl = fetch, promptCache = true, tools = null, toolChoice = null }) {
+export async function requestAnthropicReply({ baseUrl, apiKey, model, systemPrompt, messages, signal, onDelta, onModelMetadata, onRequestAppearance, maxTokens, fetchImpl = fetch, promptCache = true, tools = null, toolChoice = null, reasoningEffort = null }) {
   const withTools = Array.isArray(tools);
   const finish = (text, content, stopReason) => withTools ? { protocol: 'anthropic', text, content, stopReason } : text;
-  const body = anthropicRequestBody({ model, systemPrompt, messages, maxTokens, stream: typeof onDelta === 'function', promptCache, tools: withTools ? tools : null, toolChoice });
+  const body = anthropicRequestBody({ model, systemPrompt, messages, maxTokens, stream: typeof onDelta === 'function', promptCache, tools: withTools ? tools : null, toolChoice, reasoningEffort });
   onRequestAppearance?.(body);
   const response = await sendModelRequest(fetchImpl, `${baseUrl.replace(/\/+$/, '')}/messages`, {
     method: 'POST', redirect: 'error', signal,

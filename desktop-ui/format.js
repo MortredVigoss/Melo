@@ -2,6 +2,7 @@ import { currentLanguage, t } from './i18n.js';
 const STYLES = {
   compact: { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' },
   full: { year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false },
+  minute: { hour:'2-digit', minute:'2-digit' },
   clock: { hour:'2-digit', minute:'2-digit', second:'2-digit' },
 };
 export function formatTime(value, { style='compact', locale=currentLanguage(), timeZone, invalid='' } = {}) {

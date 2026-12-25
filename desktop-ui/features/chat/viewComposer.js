@@ -9,7 +9,7 @@
 // are unchanged.
 import { t, ui } from '../../i18n.js';
 import { renderAgentAvatar } from '../../agentAvatar.js';
-import { conversationAgents, conversationAgent, conversationConnectionReady, renderModelPicker } from '../../modelPresentation.js';
+import { conversationAgents, conversationAgent, conversationConnectionReady, renderModelPicker, renderReasoningPicker } from '../../modelPresentation.js';
 import { renderAtomicButton } from '../../atomicButton.js';
 import { renderConversationContext } from './conversationContext.js';
 import { renderImageTaskControls } from '../../imageControls.js';
@@ -18,6 +18,7 @@ import { voiceInputSupported, voiceInputActive, voiceInputLabel, renderVoiceInpu
 import { voiceCallActive, voiceCallSupported, renderVoiceCallToggle, renderVoiceCall } from '../../voiceCall.js';
 import { turnLabel } from './turnPresentation.js';
 import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, truncate, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
+import { chatReasoning } from './reasoningLevel.js';
 import { chatState } from './state.js';
 import { selectEditor, readingAttachments } from './drafts.js';
 import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, runCanBeLeft, voiceCallEndpoint } from './composerSelectors.js';
@@ -300,6 +301,7 @@ function renderComposerCard({ inline = false } = {}) {
                   open: modelPicker().open,
                   saving: modelPicker().saving,
                 }, escapeHtml)}
+                ${renderReasoningPicker(chatReasoning(composerChat), escapeHtml)}
 
                 <div class="tts-voice-panel-anchor">
                   ${renderTtsVoicePanel()}

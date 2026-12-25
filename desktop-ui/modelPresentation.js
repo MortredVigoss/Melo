@@ -1,4 +1,6 @@
 import { PROVIDER_DEFAULTS } from '../shared/agent/providerDefaults.js';
+import { resolvedModelCapabilities } from '../shared/agent/modelCapabilities.js';
+import { reasoningState } from '../src/shared/reasoningLevel.js';
 import { userFacingAgents } from '../src/shared/userAgents.js';
 import { t, ui } from './i18n.js';
 const routingLabels = { light:'轻', standard:'标准', strong:'强', high_risk:'高风险任务', deep_research:'深入研究', task_shape:'任务要求', simple:'简单任务', ambiguous:'默认标准档', judgment:'任务判断', requested_escalation:'模型请求升档', repeated_failure:'重复失败', tool_rounds:'工具轮次增加', side_effect:'有副作用的操作' };
@@ -65,11 +67,43 @@ export function conversationAgent(data, { overview = false, newAgentId = 'main',
   return agents.find(agent => agent.id === id) || agents.find(agent => agent.id === 'main') || null;
 }
 
+// A conversation saved while automatic selection existed can still carry
+// `mode: 'smart'`. It runs on the Agent's model, else on the one it stored.
+const currentModel = ({ config, agent, selection }) => (selection?.mode === 'smart' && agent?.model) || selection?.model || agent?.model || config.model;
+
+/** The levels of the model this conversation runs on, and the one its next request uses (src/shared/reasoningLevel.js). */
+export function conversationReasoning({ config, agent, selection, choice }) {
+  const { profiles = [], activeId = '' } = config.llmConnections || {};
+  const id = selection?.profileId || selection?.portable?.connectionID || activeId;
+  const profile = profiles.find(row => row.id === id);
+  const model = currentModel({ config, agent, selection });
+  return reasoningState({ choice, model, authMode: profile?.authMode || config.authMode,
+    capabilities: resolvedModelCapabilities(profile, model), configured: config.codexReasoningEffort });
+}
+
+const levelNames = { low: () => t('低'), medium: () => t('中'), high: () => t('高'), max: () => t('最高') };
+const levelName = tier => tier ? levelNames[tier]() : t('默认');
+
+/** `shown` is the level the portrait shows, which can be the one the last answer really used. */
+export function renderReasoningPicker({ state, shown = state.tier, busy }, escape) {
+  if (!state.levels.length) return '';
+  const lit = Object.keys(levelNames).indexOf(shown) + 1, name = levelName(shown);
+  const option = (label, effort, selected) => ui`<button type="button" class="small-button" data-action="pick-reasoning-level" data-model="${escape(state.model)}" data-effort="${escape(effort)}" aria-pressed="${selected}" ${busy ? 'disabled' : ''}>${escape(label)}</button>`;
+  return ui`<details class="reading-menu reasoning-picker" data-neural-key="reasoning-picker">
+    <summary class="reading-control" title="${escape(t('思考档位'))}" aria-label="${escape(t('思考档位：{level}', { level: name }))}">
+      <span class="reasoning-bars" aria-hidden="true">${[1, 2, 3, 4].map(step => `<i class="${step <= lit ? 'is-on' : ''}"></i>`).join('')}</span>
+      <span class="reasoning-name">${escape(t('思考 · {level}', { level: name }))}</span>
+    </summary>
+    <div class="reading-options" role="group" aria-label="${escape(t('思考档位'))}">
+      ${option(state.usual ? t('沿用默认（{level}）', { level: levelName(state.usual) }) : t('沿用默认'), '', !state.effort)}
+      ${state.levels.map(level => option(levelName(level.tier), level.effort, state.effort === level.effort)).join('')}
+      <p>${escape(busy ? t('这次回复结束后可以更改。') : t('只影响这段对话。档位越高，想得越久，用量也越多。'))}</p>
+    </div>
+  </details>`;
+}
+
 export function renderModelPicker({ config, models, agent, selection, open, saving }, escape) {
-  // A conversation saved while automatic selection existed can still carry
-  // `mode: 'smart'`. It runs on the Agent's model, else on the one it stored.
-  const effectiveSelection = selection?.mode === 'smart' && agent?.model ? { ...selection, model: agent.model } : selection;
-  const current = effectiveSelection?.model || agent?.model || config.model;
+  const current = currentModel({ config, agent, selection });
   const profiles = config.llmConnections?.profiles || [];
   const activeID = config.llmConnections?.activeId || '';
   const activeProfile = profiles.find(p => p.id === activeID);
@@ -82,6 +116,7 @@ export function renderModelPicker({ config, models, agent, selection, open, savi
     ${open ? ui`<section id="model-picker-panel" class="model-picker-panel" popover="manual" aria-label="对话模型选择">
       <header><div><small>MODEL / CONNECTION</small><h3 class="subsection-title">选择本对话的模型</h3></div></header>
       <p class="model-picker-context">${agent?.model ? `${escape(agent.name)} 单独指定了 ${escape(modelLabel(agent.model))}。` : t("未单独选择时沿用默认模型。")} 更改只影响本对话之后的请求。</p>
+      ${conversationReasoning({ config, agent, selection }).declared ? '' : ui`<p class="model-picker-context">${escape(t('没有读到这个模型支持的思考档位，回答用它的默认档位。可以在「系统 → 模型」点「加载模型列表」再读一次。'))}</p>`}
       <details class="model-help"><summary>模型说明</summary><p class="model-picker-context">这里选择文字对话模型；图片理解与生成可在系统中另行配置。网页搜索、文件及电脑工具由 Melo 按 Agent 权限执行，网页搜索无需额外配置。</p></details>
       <div class="model-picker-options" role="group" aria-label="可选模型">
         <button type="button" class="model-picker-option ${!selection?'is-selected':''}" data-action="pick-default-model" data-model="" aria-pressed="${!selection}" ${saving?'disabled':''}>沿用Agent / 系统默认</button>

@@ -12,3 +12,9 @@ export function normalizeReasoningEffort(_model, value, fallback = 'medium', cap
   const effort = String(value || '').trim().toLowerCase();
   return allowed.includes(effort) ? effort : capabilities.defaultReasoningEffort || (allowed.includes(fallback) ? fallback : allowed[0]);
 }
+
+/** What a ChatGPT connection sends when nobody picked a level. `configured` is MELO_CODEX_REASONING_EFFORT. */
+export function codexReasoningEffort(configured, capabilities) {
+  const effort = normalizeReasoningEffort('', configured, 'medium');
+  return normalizeReasoningEffort('', effort, effort, capabilities);
+}
