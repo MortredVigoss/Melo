@@ -41,8 +41,7 @@ import { relative as pathRelative, isAbsolute as pathIsAbsolute } from 'node:pat
 
 import { parseBashRiskyOps } from '../../safety/bashRiskParser.js';
 import { requestBashOp } from '../../safety/fileSafetyGate.js';
-import { refusedPaths, sandboxedCommand, sandboxSupport } from '../../safety/commandSandbox.js';
-import { captureBehavior } from '../../runtime/runtimeBehavior.js';
+import { refusedPaths, sandboxedCommand, sandboxState } from '../../safety/commandSandbox.js';
 import { resolveRuntimePaths } from '../../runtime/paths.js';
 
 // Phase 2D follow-up #3 (Codex 🔴, 2026-05-04): unified allowlist
@@ -332,7 +331,7 @@ export const bashTool = {
     const meloEnv = { ...process.env };
     const childEnv = childEnvironment({}, { env: meloEnv });
     const meloHome = context.meloHome || resolveRuntimePaths({ env: meloEnv }).home;
-    const sandboxWanted = captureBehavior(context.config || undefined, meloEnv).MELO_DISABLE_COMMAND_SANDBOX !== '1';
+    const sandbox = sandboxState(context.config, meloEnv);
 
     if (typeof command !== 'string' || !command.trim()) {
       return { ok: false, output: 'command must be a non-empty string.', error: 'INVALID_ARGS', meta: { executionStarted: false } };
@@ -357,7 +356,6 @@ export const bashTool = {
     signal?.throwIfAborted();
     const readResult = risks.length === 0 ? await readOnlyCommand(command, effectiveCwd, context) : null;
     if (readResult) return readResult;
-    const sandbox = !sandboxWanted ? 'off' : sandboxSupport().kind ? 'on' : 'unavailable';
     // Asked for in advance: one card covers the command and leaving the sandbox.
     const outsideFirst = sandbox === 'on' && wantsOutside === true;
     const allowlisted = !outsideFirst && risks.length === 0 && isInAllowlist(command, effectiveCwd, workspacePath);

@@ -31,7 +31,7 @@ Melo 启动的进程不会拿到 Melo 的全部环境变量。规则在 `src/run
 
 ## 命令的系统沙箱
 
-规则在 `src/safety/commandSandbox.js`，唯一的调用方是 `src/tools/builtins/bashTool.js`，对话、成员和无人在场的任务都经过它。
+规则在 `src/safety/commandSandbox.js`，对话、成员和无人在场的任务都经过 `src/tools/builtins/bashTool.js`。审批队列里的固定项目命令（`workspaceMutations.js`）也在沙箱里运行，被拦下时只说明原因，不能放行。
 
 | 位置 | 命令能做什么 |
 | --- | --- |
@@ -45,7 +45,7 @@ macOS 用系统自带的 `sandbox-exec`，并禁止命令打开或控制其他�
 
 关闭：「定制 → 高级 → 运行行为」取消勾选“在系统沙箱里运行命令”，从下一条命令生效；或用 `MELO_DISABLE_COMMAND_SANDBOX=1` 启动。
 
-不在范围内：网络访问，工作文件夹里自己放的密钥，外部工具服务（MCP），界面上的固定命令模板，以及自带容器的开发任务。
+不在范围内：网络访问，工作文件夹里自己放的密钥，外部工具服务（MCP），以及自带容器的开发任务。
 
 ## 服务、预算与安装
 

@@ -10,9 +10,9 @@ const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 const support = sandboxSupport();
 const onDisk = path => readFile(path, 'utf8').catch(error => error.code);
 
-// The user names the command in backquotes, and the model runs it once.
+// The user names the command in corner quotes, and the model runs it once.
 const reply = ({ userText, toolResults }) => toolResults.length ? '命令结束。'
-  : { toolCalls: [{ name: 'bash', arguments: { command: userText.match(/`(.+?)`/)[1], timeout: null, cwd: null, outside_sandbox: null } }] };
+  : { toolCalls: [{ name: 'bash', arguments: { command: userText.match(/「(.+?)」/)[1], timeout: null, cwd: null, outside_sandbox: null } }] };
 
 // Temporary folders are writable in the sandbox, so the place outside the working
 // folder is in the repository's own ignored folder.
@@ -33,7 +33,7 @@ test('an approved command cannot write outside the working folder until a second
     const card = page.locator('.file-safety-shell'), outsideCard = card.filter({ hasText: '在沙箱外运行一次？' });
     const allow = '[data-action=file-safety-allow][data-scope=once]', deny = '[data-action=file-safety-deny]';
     let answers = 0;
-    const ask = async command => { await composer.fill(`运行 \`${command}\``); await composer.press('Enter'); await card.locator(allow).click(); };
+    const ask = async command => { await composer.fill(`项目命令「${command}」`); await composer.press('Enter'); await card.locator(allow).click(); };
     const finished = async () => {
       answers++;
       await page.waitForFunction(count => document.querySelectorAll('.message.assistant:not(.is-streaming)').length >= count

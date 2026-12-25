@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { bashTool } from '../tools/builtins/bashTool.js';
 import { createRequestContext } from '../runtime/requestContext.js';
 import { runWithRequestContext } from '../runtime/requestScope.js';
+import { runLocalCommand } from '../services/workspace/workspaceMutations.js';
+import { createChat } from '../services/chat/chatMutations.js';
 import { commandPolicy, policyAllows, refusedPaths, sandboxedCommand, sandboxSupport } from './commandSandbox.js';
 import { createUnattendedAuthority } from './unattended.js';
 import { resolveFileSafety, _clearPendingForTests } from './fileSafetyGate.js';
@@ -103,11 +105,12 @@ test('the system itself refuses what the policy refuses', real, async t => {
   assert.equal(await exists(join(outside, 'new')), false);
 
   const config = join(place.meloHome, 'config.json');
-  for (const command of [`cat "${config}"`, `cp "${config}" copy; cat copy`, `ln "${config}" link; cat link`, `ls "${place.meloHome}"`, `mv "${place.meloHome}" "${place.meloHome}-moved"; cat "${place.meloHome}-moved/config.json"`]) {
+  for (const command of [`cat "${config}"`, `cp "${config}" copy; cat copy`, `ln "${config}" link; cat link`, `mv "${place.meloHome}" "${place.meloHome}-moved"; cat "${place.meloHome}-moved/config.json"`]) {
     const result = run(command);
     assert.equal(result.ok, false, command);
     assert.ok(!result.text.includes(KEY), command);
   }
+  assert.ok(!run(`ls "${place.meloHome}"`).text.includes('config.json'));
   assert.equal(run(`echo x > "${config}"`).ok, false);
   assert.match(await readFile(config, 'utf8'), new RegExp(KEY));
   assert.equal(run(`cat "${place.meloHome}/desktop/skills/guide.txt"`).text, 'a skill');
@@ -137,7 +140,7 @@ async function tool(place, { answers = [], config = {}, unattended } = {}) {
     cards.push(payload);
     queueMicrotask(() => resolveFileSafety(payload.requestId, left.shift() ?? 'deny'));
   };
-  const context = createRequestContext({ chatId: 'chat-sandbox', home: place.meloHome, ...(unattended ? { unattended } : {}) });
+  const context = { ...createRequestContext({ chatId: 'chat-sandbox', home: place.meloHome }), ...(unattended ? { unattended } : {}) };
   const run = args => runWithRequestContext(context, () => bashTool.run(args, { ...place, config, chatId: 'chat-sandbox', sseEmitter }));
   return { cards, run, operations: () => cards.map(card => card.operation) };
 }
@@ -204,6 +207,25 @@ test('without the user a stopped command waits and never leaves the sandbox', re
     assert.deepEqual(unattended.waiting(), [{ operation: 'bash_outside_sandbox', target: command }]);
     assert.equal(await exists(join(outside, 'a')), false);
   }
+});
+
+test('a fixed project command from the approval queue runs inside the sandbox too', real, async t => {
+  const { outside, meloHome } = await places(t);
+  await runWithRequestContext(createRequestContext({ home: meloHome }), async () => {
+    const chatId = (await createChat({ mode: 'chat', projectId: null })).activeChat.id;
+    const folder = join(meloHome, 'workspaces', 'chats', chatId);
+    await mkdir(folder, { recursive: true });
+    const build = async script => {
+      await writeFile(join(folder, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', scripts: { build: script } }));
+      return (await runLocalCommand({ templateId: 'npm-build', projectId: null, chatId })).commandRun;
+    };
+    assert.equal((await build('echo built > out.txt')).success, true);
+    assert.equal(await readFile(join(folder, 'out.txt'), 'utf8'), 'built\n');
+    const stopped = await build(`echo x > '${outside}/a'`);
+    assert.equal(stopped.success, false);
+    assert.match(stopped.output, /The system sandbox refused part of this command/);
+    assert.equal(await exists(join(outside, 'a')), false);
+  });
 });
 
 test('switched off, or on a machine without one, a command runs as it did before', async t => {

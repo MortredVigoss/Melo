@@ -7,17 +7,20 @@
 // either. Everything else (reading, network, starting programs) stays as it was.
 //
 //   commandPolicy()     which paths, the same on every system
+//   sandboxState()      whether commands run inside it now
 //   sandboxedCommand()  the program and arguments that start a command inside it:
 //                       sandbox-exec on macOS, bwrap on Linux
 //   refusedPaths()      whether a finished command failed because of the sandbox
 //
-// Every command of a conversation or of a task goes through tools/builtins/bashTool.js,
-// the only caller. Leaving the sandbox takes the user's answer to a card for that
+// Every command of a conversation or of a task goes through tools/builtins/bashTool.js.
+// The fixed project commands of the approval queue (workspaceMutations.js) run inside
+// it as well and cannot leave it. Leaving the sandbox takes the user's answer to a card for that
 // one run (fileSafetyGate.js: bash_outside_sandbox); a run without the user stops there.
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { execFileSync } from '../runtime/childProcess.js';
+import { captureBehavior } from '../runtime/runtimeBehavior.js';
 import { CREDENTIAL_DIRS } from './sensitivePaths.js';
 
 /** The real path; for a path that does not exist yet, the real path of its nearest existing parent. */
@@ -211,12 +214,19 @@ export function sandboxSupport({ platform = process.platform, env = process.env 
   return found.value;
 }
 
-/** `{ file, args, policy }` for a shell command inside the sandbox. Only where sandboxSupport() names a kind. */
-export function sandboxedCommand(command, place) {
-  const support = sandboxSupport(), policy = commandPolicy(place), shell = ['bash', '-c', command];
+/** `{ file, args, policy }` that starts `program` inside the sandbox. Only where sandboxSupport() names a kind. */
+export function sandboxedProgram(program, place) {
+  const support = sandboxSupport(), policy = commandPolicy(place);
   return support.kind === 'sandbox-exec'
-    ? { file: SANDBOX_EXEC, args: [...seatbelt(policy, support.options), ...shell], policy }
-    : { file: support.program, args: [...bubblewrap(policy, place.env || process.env), '--', ...shell], policy };
+    ? { file: SANDBOX_EXEC, args: [...seatbelt(policy, support.options), ...program], policy }
+    : { file: support.program, args: [...bubblewrap(policy, place.env || process.env), '--', ...program], policy };
+}
+export const sandboxedCommand = (command, place) => sandboxedProgram(['bash', '-c', command], place);
+
+/** 'on', 'off' when the user switched it off, or 'unavailable' on a computer without one. */
+export function sandboxState(config, env = process.env) {
+  if (captureBehavior(config || undefined, env).MELO_DISABLE_COMMAND_SANDBOX === '1') return 'off';
+  return sandboxSupport().kind ? 'on' : 'unavailable';
 }
 
 // ── Was it the sandbox? ─────────────────────────────────────────────────
