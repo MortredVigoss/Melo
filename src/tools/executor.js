@@ -5,6 +5,7 @@ import { traceToolCall, prepareToolDispatch, traceToolDispatch } from '../runtim
 import { watchToolAuthority } from '../runtime/turnAccess.js';
 import { producesMedia, requestAllowsTool, usesNetwork } from '../../shared/agent/retrieval/requestPolicy.js';
 import {workspaceForTool,ownedWorkspaceSafety} from '../services/workspace/toolWorkspace.js';
+import { toolEffect } from '../../shared/agent/toolEffects.js';
 import {trackWorkspaceWork} from '../agents/workspaceScheduling.js';
 import {narrowCapabilityScope,scopeAllowsTool,missingCapabilityScope,liveCapabilityScope} from '../domain/agent/capabilityScope.js';
 import {resolveCapabilityContext} from '../services/agent/capabilityContext.js';
@@ -60,6 +61,7 @@ export function toolTimeoutCeiling(tool, config) {
  * @param {AbortSignal} [options.signal]
  * @param {string}   [options.chatId]
  * @param {Function} [options.onOutput]     - streaming output (chunk: string) => void
+ * @param {Function} [options.onExecutionStarted] - (providerCallId) => void, before a call that may change something takes effect
  * @returns {Promise<import('./tool.js').ToolResult>}
  */
 export async function executeTool(tool, args, options = {}) {
@@ -116,7 +118,11 @@ async function executeScopedTool(tool,args,options) {
   const id = options.toolCallId || randomUUID();
   let executionStarted = false;
   const observe = (status, result) => {
-    if (status === 'running') executionStarted = true;
+    if (status === 'running' && !executionStarted) {
+      executionStarted = true;
+      // Told before the effect, so that a crash cannot hide it. A read or a calculation changes nothing that a repeat could harm.
+      if (['write', 'unknown'].includes(toolEffect(tool.id, args, tool))) options.onExecutionStarted?.(options.providerCallId);
+    }
     try { options.sseEmitter?.('execution_event', observeTool({ id, name: tool.id, args, status, result, tool })); } catch {}
   };
   let waiting = false;
@@ -136,6 +142,8 @@ async function executeScopedTool(tool,args,options) {
     let result;
     try { result = effect?.result || ticket?.result || await runObservedTool(tool, args, { ...options, sseEmitter:emit, observe }); }
     catch(error) { const failed = {ok:false,meta:{executionStarted}}; ticket?.finish?.(failed); effect?.finish?.(failed); throw error; }
+    // Stopped while it only waited, for example for its card: the record must not count it as done.
+    if (!executionStarted && result.meta?.aborted) result = { ...result, meta: { ...result.meta, executionStarted: false } };
     const receipt = { ...result, meta: { executionStarted: executionStarted || result.ok === true, ...result.meta } };
     ticket?.finish?.(receipt); effect?.finish?.(receipt);
     observe(null, result);
@@ -171,6 +179,8 @@ async function runObservedTool(tool, args, options = {}) {
         if (await checkPermissionRule(tool.id, args, chatId) === 'deny') throw new Error(`Tool "${tool.id}" is not permitted by policy.`);
       } else await requestPermission(tool.id, args, sseEmitter, signal, chatId, requestContext);
     } catch (err) {
+      // Stopped while the card was open: the user decided nothing.
+      if (signal?.aborted) return finalizeToolResult({ ok: false, output: 'Aborted before execution.', error: 'ABORTED', meta: { aborted: true } });
       // Only this run could not tell whether its words forbid going online; the user has nothing to decide for the next one.
       const doubt = askFirst && topics.every(topic => topic === 'network');
       if (err.code === 'PERMISSION_NO_SURFACE' && !doubt) requestContext.unattended?.wait(tool.id, '');
@@ -221,13 +231,16 @@ async function runObservedTool(tool, args, options = {}) {
   // cancels its pending approval from the abort listener, so its matching
   // close must outlive the controller. Do not forward arbitrary late events.
   const prompts = new Map();
+  let cardOpenAtStop = false;
   function emitDuringExecution(type, payload, ...rest) {
     const id = payload?.requestId;
     const closesPrompt = id && prompts.get(id) === type;
     if (controller.signal.aborted && !closesPrompt) return;
     if (closesPrompt) prompts.delete(id);
+    if (closesPrompt && controller.signal.aborted) cardOpenAtStop = true;
     if (id && (type === 'tool_permission' || type === 'capability_request')) {
       prompts.set(id, type + '_closed');
+      if (tool.observesOwnLifecycle) options.observe?.('waiting');
     }
     sseEmitter(type, payload, ...rest);
   }
@@ -398,6 +411,7 @@ async function runObservedTool(tool, args, options = {}) {
       ...(byBudget ? { code: 'BUDGET_EXHAUSTED' } : {}),
       meta: cancelError
         ? { aborted: true, timedOut: cancelError.code === 'TOOL_TIMEOUT' || byBudget,
+          ...(cardOpenAtStop && toolEffect(tool.id, args, tool) === 'read' ? { executionStarted: false } : {}),
           ...(byBudget ? { budget: { reason: 'deadline', limit: budget.deadlineAt - budget.startedAt, used: (typeof budget.now === 'function' ? budget.now() : Date.now()) - budget.startedAt } } : {}) }
         : {},
     });

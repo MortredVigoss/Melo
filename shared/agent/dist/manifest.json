@@ -1,11 +1,11 @@
 {
   "version": 1,
-  "sha256": "08bf2ac5d79c8128cd55b0f50a5b72696076c50e2d5117d2a72082736cd95850",
+  "sha256": "c647844e7bfff7142f322a47ca3075353763530200969fe44145481a2a66b062",
   "sources": {
     "shared/agent/index.js": "6ee92e0cf1574e59d992b349ff05eac8e2b832171890c5bbeb5d3481ba3929f5",
     "shared/agent/usageBudget.js": "805a65be4d6deedd1f9935a9e21106668ce80437072af865a1916940df02d34f",
     "shared/agent/taskEvaluation.js": "eacad278efca6e776182aa3f9275d5a172f2278101e156062012490978a7ceb6",
-    "shared/agent/loopContract.js": "e0d506cd089db71335d184bbfcf394af2ff744b73affb6812ff07e9129e45c09",
+    "shared/agent/loopContract.js": "b3356435f68d7cca3564331ca13d0b8c733570e0d7d4307b0d12476739081284",
     "shared/agent/arithmetic.js": "7f195b2de3cc6fc497b3b8b5d701fd88412da5b96ceb6775c015fd558c78ac7e",
     "shared/agent/internalRouting.js": "73d4652a62f5aa64fe56642bb6f0aca5464a1ce14b72b7896626e435bfac99dd",
     "shared/agent/retrieval/requestPolicy.js": "9f6ca95be7718f0e9d4c03052c2a413aa59d6225125fef7adfecd8a686dca985",

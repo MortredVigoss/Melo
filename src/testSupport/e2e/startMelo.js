@@ -27,7 +27,7 @@ export async function startMelo({ entry, config, state, env = {}, codexLogin, si
   if (codexLogin) { await mkdir(join(home, 'codex')); await writeFile(join(home, 'codex/auth.json'), JSON.stringify(codexLogin)); }
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !PRODUCT_ENV.test(name)));
   const problems = [];
-  let child = null, closed = null, log = '', disposed = false;
+  let child = null, closed = null, killed = null, log = '', disposed = false;
 
   async function start() {
     // A journey can be stopped while it restarts the server.
@@ -38,7 +38,7 @@ export async function startMelo({ entry, config, state, env = {}, codexLogin, si
     });
     child = running;
     closed = new Promise(done => { running.once('close', done); running.once('error', done); });
-    running.once('exit', (code, signal) => { if (code || signal || child === running) problems.push(`The server ended with ${signal || `code ${code}`}`); });
+    running.once('exit', (code, signal) => { if (running !== killed && (code || signal || child === running)) problems.push(`The server ended with ${signal || `code ${code}`}`); });
     const from = log.length;
     let timer;
     try {
@@ -88,6 +88,8 @@ export async function startMelo({ entry, config, state, env = {}, codexLogin, si
     get: path => request('GET', path),
     post: (path, body = {}) => request('POST', path, body),
     bootstrap: () => request('GET', '/api/bootstrap'),
+    /** What a crash or a forced kill leaves behind. `restart` goes on from there. */
+    async kill() { killed = child; child = null; killed.kill('SIGKILL'); await closed; },
     /** The same data directory in a new process. The port changes, so open pages go stale. */
     async restart() { await stop(); await start(); },
     /** Shows a chat on the desktop, a new one by default. A restart opens the home page, so journeys show their chat again. */

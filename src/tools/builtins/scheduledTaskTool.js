@@ -39,6 +39,7 @@ export const scheduledTaskTool = {
   // create asks on a card of its own, which a saved permission must not skip.
   requiresPermission: false,
   needsUser: true,
+  observesOwnLifecycle: true, // Nothing has run until the card is answered.
   capability: 'knowledgeMemory',
   parametersSchema: {
     type: 'object',
@@ -63,6 +64,7 @@ export const scheduledTaskTool = {
     const language = context.config?.replyLanguage || 'en';
     const show = (value, timeZone) => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short', ...(timeZone ? { timeZone } : {}) }).format(new Date(value));
     context.signal?.throwIfAborted();
+    if (args.action !== 'create') context.onExecutionState?.('running');
     if (args.action === 'list') {
       const rows = (await tasks.list()).filter(task => task.schedule).map(task => describe(task, value => show(value, task.schedule.timeZone)));
       return { ok: true, output: rows.length ? JSON.stringify(rows) : 'There are no scheduled tasks.', meta: { count: rows.length } };
@@ -84,13 +86,11 @@ export const scheduledTaskTool = {
     catch (error) { if (error.code !== 'INVALID_SCHEDULE') throw error; return problem(error.code, error.message); }
 
     context.onExecutionState?.('waiting');
-    let answer;
-    try {
-      answer = await requestTaskScopeApproval({ toolIds: [scheduledTaskTool.id], sseEmitter: context.sseEmitter, signal: context.signal, chatId: context.chatId, context: context.requestContext,
-        schedule: { title, prompt, when: schedule, firstRunAt: nextRunAt(schedule, Date.now()), commands } });
-    } finally { context.onExecutionState?.('running'); }
+    const answer = await requestTaskScopeApproval({ toolIds: [scheduledTaskTool.id], sseEmitter: context.sseEmitter, signal: context.signal, chatId: context.chatId, context: context.requestContext,
+      schedule: { title, prompt, when: schedule, firstRunAt: nextRunAt(schedule, Date.now()), commands } });
     if (answer.decision === 'cancelled') return { ok: false, error: 'ABORTED', output: 'Cancelled. Nothing was created.', meta: { aborted: true } };
     if (answer.decision !== 'task') return problem(...(NOT_CREATED[answer.decision] || NOT_CREATED.denied));
+    context.onExecutionState?.('running');
     const task = await tasks.add({ title, prompt, agentId: context.agentId || 'main', schedule, commands });
     return { ok: true, output: `The user agreed and the task is saved: "${title}". Next run: ${show(task.nextRunAt, schedule.timeZone)} (${schedule.timeZone}). ${WHERE}`, meta: { id: task.id, nextRunAt: task.nextRunAt } };
   },

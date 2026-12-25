@@ -364,3 +364,19 @@ test('T17: a skill honours the MELO_FUNCTION_CALLING override from the request e
     assert.ok(Array.isArray(seen.functionTools) && seen.functionTools.some(t => t.function?.name === 'fc_probe'));
   } finally { unregisterTool('fc_probe'); }
 });
+
+test('a skill keeps every request inside the window of the model that runs it', async t => {
+  const { resolveContextBudget } = await import('../services/chat/contextBudget.js');
+  const { estimateMessagesTokens, estimateTextTokens } = await import('../memory/tokenEstimate.js');
+  const { tool } = makeRecordingTool('long_page');
+  registerTool({ ...tool, readOnly: true, run: async () => ({ ok: true, output: 'several ordinary words of a page. '.repeat(700) }) });
+  t.after(() => unregisterTool('long_page'));
+  const config = { ...validConfig(), authMode: 'local' }, sizes = [];
+  await runSkill({ skill: executableSkill({ maxIterations: 12, toolWhitelist: ['long_page'] }), config, allowedToolIds: ['long_page'], task: 'Read the pages.',
+    replyFn: async ({ messages, systemPrompt }) => {
+      sizes.push(estimateMessagesTokens(messages) + estimateTextTokens(systemPrompt));
+      return sizes.length <= 8 ? `<tool_call>${JSON.stringify({ id: `c${sizes.length}`, name: 'long_page', arguments: { page: sizes.length } })}</tool_call>` : 'finished';
+    } });
+  const { inputLimit } = resolveContextBudget({}, { config });
+  assert.ok(sizes.length > 8 && Math.max(...sizes) <= inputLimit, `${Math.max(...sizes)} > ${inputLimit}`);
+});

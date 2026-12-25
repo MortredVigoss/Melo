@@ -10,7 +10,7 @@
 // protocol-specific can leak across chats.
 
 import { randomUUID } from 'node:crypto';
-import { readToolInvocationRecords, toolArgsDigest } from '../../tools/toolInvocationRecord.js';
+import { readRunInvocations, toolArgsDigest } from '../../tools/toolInvocationRecord.js';
 import { updateStateAtomically } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';
 import { normalizeMessageBlocks } from '../../domain/message/messageBlocks.js';
@@ -29,22 +29,15 @@ export const TOOL_TRACE_MAX_CHARS = TRACE.maxChars;
 const STATUS_LABEL = TRACE.statusLabels;
 
 function recordLine(record, index) {
-  const envelope = record.resultEnvelope || {};
+  const envelope = record.resultEnvelope;
   const digest = toolArgsDigest(record.argsRedacted, TRACE.digest);
-  const status = envelope.status === 'ok' ? TRACE.statusMarks.ok : envelope.status === 'empty' ? TRACE.statusMarks.empty
+  const status = !envelope ? '' : envelope.status === 'ok' ? TRACE.statusMarks.ok : envelope.status === 'empty' ? TRACE.statusMarks.empty
     : fillTemplate(TRACE.statusMarks.error, { code: envelope.code || TRACE.errorCodeFallback });
-  return fillTemplate(TRACE.lineTemplate, { index: index + 1, tool: record.toolId, digest, status });
+  return fillTemplate(TRACE.lineTemplate, { index: index + 1, tool: record.toolId, digest, status }).trimEnd();
 }
 
-/**
- * Render the trace text, or '' when there is nothing to replay.
- * Oldest first; when the budget cuts the list the tail says "…等 N 次".
- */
-export function buildToolTraceText(records = [], { status = 'cancelled', maxChars = TOOL_TRACE_MAX_CHARS } = {}) {
-  const list = (Array.isArray(records) ? records : []).filter(record => record && typeof record === 'object' && record.toolId);
-  if (!list.length) return '';
-  const label = Object.hasOwn(STATUS_LABEL, status) ? STATUS_LABEL[status] : STATUS_LABEL.cancelled;
-  const header = fillTemplate(TRACE.headerTemplate, { prefix: TOOL_TRACE_PREFIX, label, count: list.length });
+/** A heading and its calls, oldest first; when `maxChars` cuts the list the tail says "…等 N 次". */
+function section(header, list, maxChars) {
   const lines = [];
   let used = header.length;
   for (let index = 0; index < list.length; index++) {
@@ -63,11 +56,31 @@ export function buildToolTraceText(records = [], { status = 'cancelled', maxChar
   return text.length > maxChars ? `${text.slice(0, maxChars - 1)}${TRACE.ellipsis}` : text;
 }
 
+const neverRan = ({ resultEnvelope: envelope }) => envelope?.status === 'error' && (envelope.meta?.executionStarted === false || envelope.meta?.denied === true);
+
+/**
+ * Render the trace text, or '' when there is nothing to replay. `unfinished` holds the calls that began and
+ * left no result. They get a section of their own, as do the calls that never ran, and both keep their room
+ * when a long list of finished calls is cut.
+ */
+export function buildToolTraceText(records = [], { status = 'cancelled', maxChars = TOOL_TRACE_MAX_CHARS, unfinished = [] } = {}) {
+  const calls = list => (Array.isArray(list) ? list : []).filter(record => record && typeof record === 'object' && record.toolId);
+  const all = calls(records), open = calls(unfinished);
+  const done = all.filter(record => !neverRan(record)), skipped = all.filter(neverRan);
+  if (!all.length && !open.length) return '';
+  const label = Object.hasOwn(STATUS_LABEL, status) ? STATUS_LABEL[status] : STATUS_LABEL.cancelled;
+  const extra = (template, list) => list.length ? `\n${section(fillTemplate(template, { count: list.length }), list, TRACE.extraMaxChars)}` : '';
+  const rest = extra(TRACE.unfinishedTemplate, open) + extra(TRACE.notRunTemplate, skipped);
+  const head = done.length ? section(fillTemplate(TRACE.headerTemplate, { prefix: TOOL_TRACE_PREFIX, label, count: done.length }), done, maxChars - rest.length)
+    : fillTemplate(TRACE.plainHeaderTemplate, { prefix: TOOL_TRACE_PREFIX, label });
+  return head + rest;
+}
+
 /** Trace text for a run, read from its jsonl; '' when no tool ran. */
 export async function readToolTraceText(context, { status = 'cancelled' } = {}) {
   if (!context?.runId || !context?.home) return '';
-  const records = await readToolInvocationRecords(context.runId, { home: context.home });
-  return buildToolTraceText(records, { status });
+  const { records, unfinished } = await readRunInvocations(context.runId, { home: context.home });
+  return buildToolTraceText(records, { status, unfinished });
 }
 
 export function buildToolTraceMessage(context, text, { status = 'cancelled', agent = null } = {}) {
@@ -84,36 +97,38 @@ export function buildToolTraceMessage(context, text, { status = 'cancelled', age
 }
 
 /**
- * Persist the run's tool trace into its chat. When this run already wrote an
- * assistant message that stays in history (a partial image reply), the trace
- * is appended to it; a provider-failure message is filtered out of history
- * by contextFilters, so the trace becomes its own message next to it.
- * Returns the message that carries the trace, or null when nothing ran.
+ * Puts the run's tool trace into its chat, inside a state transaction. When this
+ * run already wrote an assistant message that stays in history (a partial image
+ * reply), the trace is appended to it; a provider-failure message is filtered out
+ * of history by contextFilters, so the trace becomes its own message next to it.
+ * A run never gets a second trace. Returns the message that carries it, or null.
  */
+export function attachToolTrace(state, context, trace, status) {
+  const chat = trace && state.chats?.find(entry => entry.id === context.chatId);
+  if (!chat) return null;
+  let carrier = chat.messages.find(message => message.role === 'assistant' && message.metadata?.runId === context.runId
+    && !isProviderFailureAssistantMessage(message));
+  if (carrier) {
+    if (!String(carrier.content || '').includes(TOOL_TRACE_PREFIX)) {
+      carrier.content = `${carrier.content || ''}\n\n${trace}`.trim();
+      carrier.blocks = normalizeMessageBlocks([], carrier.content);
+      carrier.metadata = { ...carrier.metadata, toolTrace: { status } };
+    }
+  } else {
+    const profile = state.agentProfiles?.[chat.agentId];
+    carrier = buildToolTraceMessage(context, trace, { status, agent: profile ? { id: profile.id || chat.agentId, name: profile.name || chat.agentId } : null });
+    chat.messages.push(carrier);
+  }
+  chat.updatedAt = new Date().toISOString();
+  refreshChatMemorySummary(chat);
+  return carrier;
+}
+
+/** Persists the trace of a run that ended while Melo goes on. Null when nothing ran. */
 export async function persistToolTrace(context, { status = 'cancelled', text } = {}) {
   const trace = typeof text === 'string' ? text : await readToolTraceText(context, { status });
   if (!trace) return null;
   let carrier = null;
-  await updateStateAtomically(state => {
-    const latest = ensureSelectedEntities(state);
-    const chat = latest.chats.find(entry => entry.id === context.chatId);
-    if (!chat) return;
-    const existing = chat.messages.find(message => message.role === 'assistant' && message.metadata?.runId === context.runId
-      && !isProviderFailureAssistantMessage(message));
-    if (existing) {
-      if (!String(existing.content || '').includes(TOOL_TRACE_PREFIX)) {
-        existing.content = `${existing.content || ''}\n\n${trace}`.trim();
-        existing.blocks = normalizeMessageBlocks([], existing.content);
-        existing.metadata = { ...existing.metadata, toolTrace: { status } };
-      }
-      carrier = existing;
-    } else {
-      const profile = latest.agentProfiles?.[chat.agentId];
-      carrier = buildToolTraceMessage(context, trace, { status, agent: profile ? { id: profile.id || chat.agentId, name: profile.name || chat.agentId } : null });
-      chat.messages.push(carrier);
-    }
-    chat.updatedAt = new Date().toISOString();
-    refreshChatMemorySummary(chat);
-  }, { home: context.home });
+  await updateStateAtomically(state => { carrier = attachToolTrace(ensureSelectedEntities(state), context, trace, status); }, { home: context.home });
   return carrier;
 }

@@ -214,7 +214,7 @@ async function runSkillLoop({
   const providerConfig = delegatedConfig(config);
   const initialTools = toolsForCapabilityScope(resolveSkillTools(skill, allowedToolIds, extraTools),currentRequestContext().capabilityScope).filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
   const callIdScope = { callIds: new Set() };
-  const contextBudget = resolveContextBudget(requestEnvironment());
+  const contextBudget = resolveContextBudget(requestEnvironment(), { config: providerConfig });
 
   // Compose the first user turn. We include both the structured args (for
   // machine-readable invocation) and any task text the caller supplied.

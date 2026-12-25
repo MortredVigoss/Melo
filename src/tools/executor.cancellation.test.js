@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { mkdtemp, rm, access } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, realpath, rm, access, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {executeTool} from '../testSupport/directAgentFixture.js';
@@ -124,4 +125,34 @@ test('a timed-out direct write cannot start again under a new tool call id', asy
   assert.equal(finished,1);
   assert.equal((await invoke('after-settle')).error,'TURN_EFFECT_ALREADY_ATTEMPTED');
   assert.equal(calls,1);
+});
+
+test('a stop while a card is open counts the call as not run; an allowed call is noted before it changes anything', async t => {
+  const { fileWriteTool } = await import('./builtins/fileWriteTool.js');
+  const { fileReadTool } = await import('./builtins/fileReadTool.js');
+  const [root, other] = await Promise.all(['melo-card-', 'melo-outside-'].map(async name => realpath(await mkdtemp(join(tmpdir(), name)))));
+  t.after(() => Promise.all([root, other].map(path => rm(path, { recursive: true, force: true }))));
+  await writeFile(join(other, 'page.txt'), 'outside');
+  const target = join(root, 'new.txt');
+  const asks = [[fileWriteTool, { path: target, content: 'x' }], [bashTool, { command: `echo x > ${target}` }], [fileReadTool, { path: join(other, 'page.txt') }],
+    [{ id: 'asks_before', requiresPermission: true, run: async () => ({ ok: true, output: '' }) }, {}]];
+  const attempt = async ([tool, args], onCard) => {
+    const notes = [], controller = new AbortController();
+    const result = await executeTool(tool, args, { workspacePath: root, chatId: 'cards', providerCallId: 'call', signal: controller.signal,
+      onExecutionStarted: id => notes.push([id, existsSync(target)]),
+      sseEmitter: (event, payload) => { if (event === 'tool_permission') onCard(payload, controller); } });
+    return { result, notes };
+  };
+  for (const ask of asks) {
+    const { result, notes } = await attempt(ask, (card, controller) => queueMicrotask(() => controller.abort()));
+    assert.deepEqual([ask[0].id, result.meta.aborted, result.meta.executionStarted, notes], [ask[0].id, true, false, []]);
+  }
+  assert.equal(existsSync(target), false);
+  for (const ask of asks.slice(0, 2)) {
+    const { result, notes } = await attempt(ask, card => resolveFileSafety(card.requestId, 'once'));
+    assert.deepEqual([result.ok, notes, existsSync(target)], [true, [['call', false]], true], ask[0].id);
+    await rm(target);
+  }
+  const read = await attempt(asks[2], card => resolveFileSafety(card.requestId, 'once'));
+  assert.deepEqual([read.result.ok, read.notes], [true, []], 'a read leaves nothing to note');
 });

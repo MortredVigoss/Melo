@@ -42,6 +42,7 @@ export const fileMkdirTool = {
   category: 'filesystem',
   requiresPermission: true,
   permissionGate: 'file-safety', // One operation-specific prompt; executor still enforces explicit deny rules.
+  observesOwnLifecycle: true, // Nothing has run until the card is answered.
   isConcurrencySafe: false,
   // Self-description (tools/tool.js); see that file for the fallback tables.
   capability: 'writeFiles',
@@ -172,6 +173,7 @@ export const fileMkdirTool = {
         };
       }
 
+      context.onExecutionState?.('running');
       // ── 3. Commit ─────────────────────────────────────────────────────
       let committed;
       try {

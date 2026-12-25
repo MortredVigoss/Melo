@@ -202,9 +202,14 @@
     "statusLabels": {
       "cancelled": "本轮已取消",
       "failed": "本轮失败",
-      "completed": "本轮完成"
+      "completed": "本轮完成",
+      "interrupted": "本轮已中断"
     },
     "headerTemplate": "{prefix} {label}，之前已执行 {count} 次工具调用（可据此继续，不必重复）：",
+    "plainHeaderTemplate": "{prefix} {label}。",
+    "unfinishedTemplate": "可能已执行 {count} 次（没有留下结果，先核实再决定是否重做）：",
+    "notRunTemplate": "没有执行 {count} 次：",
+    "extraMaxChars": 200,
     "lineTemplate": "{index}. {tool}({digest}) {status}",
     "statusMarks": {
       "ok": "✓",

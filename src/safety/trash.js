@@ -693,6 +693,7 @@ export async function restoreFromTrash(operationId, opts = {}) {
           contentSize: entry.size ?? null,
           newHash: entry.sha256 || null,
         });
+        opts.onApproved?.();
         // Codex D round 6 (2026-05-03): enforce kind.
         const committed = await gate.commitOperation(ui.operationToken, {
           identityOwner,

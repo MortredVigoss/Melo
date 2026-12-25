@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 780,
-      "edges": 2722,
+      "modules": 782,
+      "edges": 2727,
       "roots": [
         "src",
         "desktop-ui",
@@ -1012,7 +1012,8 @@
           "importedBy": [
             "agents",
             "approvals",
-            "platform"
+            "platform",
+            "tools"
           ]
         },
         {
@@ -1264,6 +1265,12 @@
           ]
         },
         {
+          "module": "src/services/chat/toolTraceReplay.js",
+          "importedBy": [
+            "approvals"
+          ]
+        },
+        {
           "module": "src/services/chat/turnScheduler.js",
           "importedBy": [
             "approvals"
@@ -1304,7 +1311,7 @@
       },
       "usedBy": {
         "agents": 42,
-        "approvals": 10,
+        "approvals": 11,
         "channels": 9,
         "desktop-shell": 18,
         "development": 4,
@@ -1315,7 +1322,7 @@
         "projects": 1,
         "settings": 15,
         "sync": 4,
-        "tools": 37,
+        "tools": 38,
         "voice": 3
       },
       "httpRoutes": [
@@ -2939,7 +2946,7 @@
       "dependsOn": {
         "agents": 8,
         "approvals": 39,
-        "chat": 37,
+        "chat": 38,
         "desktop-shell": 17,
         "development": 1,
         "knowledge": 3,
@@ -2956,7 +2963,7 @@
         "desktop-shell": 13,
         "media": 5,
         "memory": 1,
-        "platform": 26,
+        "platform": 27,
         "projects": 3,
         "settings": 2,
         "sync": 1
@@ -3885,10 +3892,10 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 10,
+        "chat": 11,
         "desktop-shell": 14,
         "media": 1,
-        "platform": 40,
+        "platform": 41,
         "projects": 4,
         "settings": 8,
         "tools": 4
@@ -4520,7 +4527,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 79
+        "src": 81
       },
       "entryModules": [
         {
@@ -4596,6 +4603,7 @@
         {
           "module": "src/runtime/failureCounters.js",
           "importedBy": [
+            "approvals",
             "chat",
             "tools"
           ]
@@ -4941,12 +4949,12 @@
         "projects": 6,
         "settings": 16,
         "sync": 2,
-        "tools": 26,
+        "tools": 27,
         "voice": 1
       },
       "usedBy": {
         "agents": 56,
-        "approvals": 40,
+        "approvals": 41,
         "channels": 22,
         "chat": 89,
         "desktop-shell": 21,
@@ -4982,6 +4990,8 @@
           "src/http/bootstrapAfterCommit.test.js",
           "src/http/bootstrapTransport.test.js",
           "src/http/capabilityRoutes.http.test.js",
+          "src/http/connectionDrain.test.js",
+          "src/http/interruptedRun.http.test.js",
           "src/http/memoryBookRoute.test.js",
           "src/http/mobileSyncScenes.test.js",
           "src/http/projectAgentRoutes.http.test.js",

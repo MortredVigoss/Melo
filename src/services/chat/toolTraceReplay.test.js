@@ -123,3 +123,50 @@ test('cancel after one file_read → chat holds a tool-trace line with the file 
   }
   assertNoReplay(requestMessages);
 });
+
+test('a trace tells finished, possibly finished and never started calls apart, and keeps the last two when it is cut', () => {
+  const call = (path, envelope) => ({ toolId: 'file_write', argsRedacted: { path }, ...(envelope ? { resultEnvelope: envelope } : {}) });
+  const ok = { status: 'ok' }, stopped = { status: 'error', code: 'ABORTED', meta: { executionStarted: false } }, denied = { status: 'error', code: 'PERMISSION_DENIED', meta: { denied: true } };
+  const lines = buildToolTraceText([call('a', ok), call('b', stopped), call('c', denied)], { status: 'interrupted', unfinished: [call('d')] }).split('\n');
+  assert.match(lines[0], /本轮已中断，之前已执行 1 次/);
+  assert.equal(lines[1], '1. file_write(path=a) ✓');
+  assert.match(lines[2], /^可能已执行 1 次/);
+  assert.equal(lines[3], '1. file_write(path=d)');
+  assert.equal(lines[4], '没有执行 2 次：');
+  assert.equal(lines[5], '1. file_write(path=b) ✗ ABORTED；2. file_write(path=c) ✗ PERMISSION_DENIED');
+  assert.doesNotMatch(buildToolTraceText([call('b', stopped)], { status: 'cancelled' }), /已执行/);
+
+  const many = Array.from({ length: 30 }, (_, index) => call(`${'long/'.repeat(8)}${index}`, ok));
+  const cut = buildToolTraceText(many, { status: 'interrupted', unfinished: [call('last')] });
+  assert.ok(cut.length <= 600);
+  assert.match(cut, /…等 \d+ 次\n可能已执行 1 次[^\n]*\n1\. file_write\(path=last\)$/);
+});
+
+test('recovery writes what a killed run left behind, once, next to a reply that was already saved', async () => {
+  const { appendToolInvocationRecord, buildToolInvocationRecord, noteToolInvocationStart } = await import('../../tools/toolInvocationRecord.js');
+  const { recoverInterruptedRuns } = await import('../task/taskRunLifecycle.js');
+  const call = id => ({ id, name: 'bash', arguments: { command: `work ${id}`, api_key: 'hidden-value' } });
+  const note = (runId, id) => noteToolInvocationStart({ runId, iteration: 0, call: call(id) }, { home: TEST_HOME });
+  note('killed', 'one');
+  appendToolInvocationRecord(buildToolInvocationRecord({ runId: 'killed', iteration: 0, call: call('one'), result: { ok: true, output: 'done' } }), { home: TEST_HOME });
+  note('killed', 'two');
+  assert.equal((await readToolInvocationRecords('killed', { home: TEST_HOME })).length, 1, 'a note is not a record');
+  note('pictures', 'three');
+  const run = (chatId, runId, more) => ({ chatId, runId, requestId: runId, status: 'running', ...more });
+  const state = { agentProfiles: {}, chats: ['killed', 'pictures', 'quiet'].map(id => ({ id, messages: [{ id: `${id}-question`, role: 'user', content: 'x' }] })),
+    chatRuns: [run('killed', 'killed'), run('pictures', 'pictures', { assistantMessageId: 'saved' }), run('quiet', 'quiet'), { ...run('quiet', 'over'), status: 'completed' }] };
+  state.chats[1].messages.push({ id: 'saved', role: 'assistant', content: 'One picture.', metadata: { runId: 'pictures', turnRequestId: 'pictures', chatId: 'pictures', imageDelivery: { status: 'running', count: 2 } } });
+  await recoverInterruptedRuns(state, { home: TEST_HOME });
+  const after = structuredClone(state);
+  await recoverInterruptedRuns(state, { home: TEST_HOME });
+  assert.deepEqual(state, after);
+  assert.deepEqual(state.chatRuns.map(row => row.status), ['interrupted', 'interrupted', 'interrupted', 'completed']);
+  const [killed, pictures, quiet] = state.chats.map(chat => chat.messages.slice(1));
+  assert.equal(killed.length, 1);
+  assert.deepEqual([killed[0].kind, killed[0].metadata.runId, killed[0].metadata.toolTrace.status], ['tool-trace', 'killed', 'interrupted']);
+  assert.match(killed[0].content, /已执行 1 次[^\n]*\n1\. bash\(command=work one[^\n]* ✓\n可能已执行 1 次[^\n]*\n1\. bash\(command=work two/);
+  assert.doesNotMatch(JSON.stringify(killed), /hidden-value/);
+  assert.equal(pictures.length, 1);
+  assert.match(pictures[0].content, /^One picture\.[^]*可能已执行 1 次[^]*work three/);
+  assert.deepEqual(quiet, []);
+});
