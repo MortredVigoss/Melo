@@ -2,6 +2,7 @@ import Foundation
 import EventKit
 import Contacts
 import CoreLocation
+import UIKit
 
 // iPhone system data behind DeviceDataSource. Permission prompts appear on
 // first real use (or when the user enables a kind in settings); Melo never
@@ -141,6 +142,11 @@ final class SystemDeviceData: DeviceDataSource {
     }
 
     func currentPlace() async throws -> DevicePlace {
+        // Location is on by default, so iOS may not have asked yet. It shows no prompt while Melo is
+        // in the background, and waiting for the answer there would hold the reply forever.
+        if access(.location) == .notDetermined, UIApplication.shared.applicationState != .active {
+            throw MeloError.message("Melo 还没有定位权限。请打开 Melo 后再问一次，iPhone 会询问是否允许；也可以直接告诉我城市。")
+        }
         try await require(.location)
         let location = try await locator.locate()
         try await DeviceToolRunner.checkAccess()

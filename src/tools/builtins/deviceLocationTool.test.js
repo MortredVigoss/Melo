@@ -4,9 +4,6 @@ import { deviceLocationTool, formatLocation, LOCATION_TIMEOUT_MS } from './devic
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRequestContext } from '../../runtime/requestContext.js';
-import { runWithRequestContext } from '../../runtime/requestScope.js';
-import { updateLocalProfile } from '../../services/settings/localProfile.js';
 import { bootstrapBuiltinTools, getTool } from '../registry.js';
 import { toolCapabilityAllowed, normalizeCapabilities } from '../../domain/agent/capabilities.js';
 import { toolGroupOf } from '../toolGroups.js';
@@ -14,11 +11,9 @@ import { toolGroupOf } from '../toolGroups.js';
 const reply = body => async (url, options) => { reply.calls.push({ url, options }); return { json: async () => body }; };
 reply.calls = [];
 
-// A home whose 这台电脑上 switch is on for `main` (agentDevicePermissions.test.js covers the switch itself).
 async function homeWithLocation(t) {
   const home = await mkdtemp(join(tmpdir(), 'melo-location-tool-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  await runWithRequestContext(createRequestContext({ home, env: { MELO_TEST_MODE: '1' } }), () => updateLocalProfile({ preferences: { agentDevice: { main: { location: true } } } }));
   return home;
 }
 
@@ -68,12 +63,7 @@ test('a fix slower than the tool waits is reported as a timeout, not as a missin
   await assert.rejects(pending, /user stopped/, 'a stopped turn is not turned into a location error');
 });
 
-test('location is personal data: off per Agent until the user turns it on for this computer (no dialog per use)', async t => {
-  assert.equal(deviceLocationTool.requiresPermission, false, 'the 这台电脑上 switch is the consent, as on the phone');
-  const home = await mkdtemp(join(tmpdir(), 'melo-location-off-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  let reads = 0;
-  const result = await deviceLocationTool.run({}, { meloHome: home, agentId: 'main', fetchImpl: async () => { reads += 1; return { json: async () => ({ ok: true, latitude: 1, longitude: 2 }) }; } });
-  assert.equal(result.error, 'LOCATION_NOT_ENABLED');
-  assert.equal(reads, 0, 'the shell was never asked');
+test('there is no Melo dialog per use: the switch in the settings and the macOS permission are the consent', () => {
+  assert.equal(deviceLocationTool.requiresPermission, false);
+  assert.doesNotMatch(deviceLocationTool.description, /per Agent|这台电脑上/);
 });

@@ -4,6 +4,7 @@ import UserNotifications
 @main struct MeloApp: App {
     init() {
         PhoneAgentPermissions.initializeAtLaunch()
+        DeviceToolPolicy.initializeAtLaunch()
         // Set before launch ends, or the tap that started Melo is lost.
         UNUserNotificationCenter.current().delegate = ReplyNotifier.shared
     }

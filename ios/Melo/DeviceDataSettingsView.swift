@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Device-local switches for phone data tools. Off by default; turning one on
-/// asks iOS for permission right away so the prompt appears in context.
+/// Device-local switches for phone data tools. The personal kinds are off by default; turning one on
+/// asks iOS for permission right away so the prompt appears in context. Location is on by default.
 struct DeviceDataSettings: View {
     @State private var policy = DeviceToolPolicy.load()
     @State private var requesting: DeviceDataKind?
@@ -27,7 +27,7 @@ struct DeviceDataSettings: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("开启后，Melo 在回答需要时读取这些数据。新建或修改数据前每次都会请你确认。设置只保存在这台 iPhone，不会同步。")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("还需要在 Agent 页的“这台手机上”为每个 Agent 单独授权。")
+                Text("当前位置对所有 Agent 生效；日历、提醒事项和通讯录还需要在 Agent 页的“这台手机上”为每个 Agent 单独授权。")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("读取结果会随本次请求发送给当前模型服务；关闭开关可停止后续访问。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -68,7 +68,7 @@ struct PhoneAgentPermissionsSection: View {
     var body: some View {
         Section(LocalizedStringKey(InterfaceTerm.device.key)) {
             Text("只在这台 iPhone 上生效，立即保存，不同步。手机数据还需要在设置 > 手机数据中开启对应类型。").font(.caption).foregroundStyle(.secondary)
-            ForEach(PhoneCapability.allCases) { capability in
+            ForEach(PhoneCapability.perAgent) { capability in
                 let unavailable = capability.deviceKind.map { !device.enabled.contains($0) } ?? false
                 Toggle(isOn: binding(capability)) {
                     VStack(alignment: .leading, spacing: 2) {

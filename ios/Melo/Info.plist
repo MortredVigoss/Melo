@@ -17,7 +17,7 @@
 	<key>NSContactsUsageDescription</key>
 	<string>在你开启“通讯录”后，Melo 按姓名查找联系人的电话和邮箱。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>在你开启“当前位置”并提问需要时，Melo 读取一次大致位置。</string>
+	<string>在你的问题需要时，Melo 读取一次当前位置。可以随时在 Melo 的设置里关闭。</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array><string>$(PRODUCT_BUNDLE_IDENTIFIER).reply.*</string></array>
 	<key>UIBackgroundModes</key>

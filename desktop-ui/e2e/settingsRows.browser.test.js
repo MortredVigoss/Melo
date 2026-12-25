@@ -93,4 +93,15 @@ test('settings are rows with the name on the left and the control on the right, 
   await page.keyboard.press('Space');
   await card.locator('[data-action=behavior-settings-save]').click(); await card.locator('[data-edit-status=saved]').waitFor();
   assert.equal((await melo.bootstrap()).settings.config.behavior.offlineMemory, true);
+
+  // Location: one switch for the whole app, on from the start, and off stays off after a reload.
+  const general = async () => { await show(pages.settings[0]); await page.locator('[data-action=settings-tab][data-tab=general]').click(); };
+  await general();
+  const place = page.locator('.local-settings [data-local-pref=location]');
+  assert.equal(await place.isChecked(), true, 'location is on by default');
+  await page.locator('.local-settings-card .settings-edit-button').first().click();
+  await place.click();
+  await page.locator('.local-settings-card [data-action$=-save]').first().click(); await page.locator('.local-settings-card [data-edit-status=saved]').waitFor();
+  assert.equal((await melo.bootstrap()).settings.localPreferences.location, false);
+  await general(); assert.equal(await place.isChecked(), false);
 }));

@@ -154,7 +154,7 @@ HTTP（`src/http/capabilityRoutes.js`）：
 | 日历 `calendar` | `calendar`（手机布尔） | `calendar_list_events`、`calendar_create_event` | 设备「手机数据」开关（含系统权限）是外层边界，授权不能绕过 |
 | 提醒事项 `reminders` | `reminders` | `reminders_list`、`reminders_create`、`reminders_complete` | 同上；写入仍逐次确认 |
 | 通讯录 `contacts` | `contacts` | `contacts_search` | 同上 |
-| 当前位置 `location` | `location` | `location_current` | 同上 |
+| 当前位置 `location` | `location` | `location_current` | 12-26 起全应用一个开关（设置 > 手机数据），默认开，不再按 Agent 授权；开关和系统权限仍是外层边界 |
 | — | — | `read_history` | 不受能力门控：手机上由同步来的上下文来源 `memory` 决定（上下文设置，不是能力） |
 | 同步来的桌面能力（读取文件…委派、MCP / 技能 / 连接器） | 契约原子 | 无 | 手机循环不以它们门控；判定核心与夹具覆盖；若将来手机工具需要，「一直开启」写入本机同步设置，成为桌面待确认的放宽（`AgentCapabilityWidening`），本次运行用运行级授权继续 |
 

@@ -34,13 +34,24 @@ enum DeviceDataKind: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-/// Device-local opt-in. Never synced: these grants describe this iPhone's data.
+/// Device-local switches. Never synced: these grants describe this iPhone's data. The personal
+/// kinds are opt-in; location is on after the first launch and iOS asks on first use.
 struct DeviceToolPolicy: Equatable {
     static let defaultsKey = "deviceDataEnabledKinds"
     var enabled: Set<DeviceDataKind> = []
     static func load(_ defaults: UserDefaults = .standard) -> DeviceToolPolicy {
         let raw = defaults.stringArray(forKey: defaultsKey) ?? []
         return DeviceToolPolicy(enabled: Set(raw.compactMap(DeviceDataKind.init(rawValue:))))
+    }
+    static let locationOnKey = "deviceDataLocationOnByDefault"
+    /// Location is one switch for the whole app and on by default (user decision 2026-12-26).
+    /// Turned on once, at launch: a later "off" in the settings stays off.
+    static func initializeAtLaunch(_ defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: locationOnKey) else { return }
+        var policy = load(defaults)
+        policy.enabled.insert(.location)
+        policy.save(defaults)
+        defaults.set(true, forKey: locationOnKey)
     }
     func save(_ defaults: UserDefaults = .standard) {
         defaults.set(enabled.map(\.rawValue).sorted(), forKey: Self.defaultsKey)
@@ -55,6 +66,9 @@ enum PhoneCapability: String, CaseIterable, Codable, Identifiable {
     case network, generateMedia, calendar, reminders, contacts, location
     var id: String { rawValue }
     var deviceKind: DeviceDataKind? { DeviceDataKind(rawValue: rawValue) }
+    /// Location is not an Agent's matter: the one switch in Settings > 手机数据 covers all of them.
+    static let shared: Set<PhoneCapability> = [.location]
+    static let perAgent = allCases.filter { !shared.contains($0) }
     var label: String {
         switch self {
         case .network: return "联网搜索"
@@ -86,7 +100,7 @@ struct PhoneAgentPermissions: Equatable {
     static let baseline: Set<PhoneCapability> = [.network, .generateMedia]
     var grants: [String: Set<PhoneCapability>] = [:]
 
-    func allowed(_ agentID: String) -> Set<PhoneCapability> { grants[agentID] ?? Self.baseline }
+    func allowed(_ agentID: String) -> Set<PhoneCapability> { (grants[agentID] ?? Self.baseline).union(PhoneCapability.shared) }
     func allows(_ agentID: String, _ capability: PhoneCapability) -> Bool { allowed(agentID).contains(capability) }
     /// A disabled device kind prevents new grants, never revocation.
     func canEdit(_ agentID: String, _ capability: PhoneCapability, device: DeviceToolPolicy) -> Bool {
@@ -124,7 +138,7 @@ struct PhoneAgentPermissions: Equatable {
         defaults.set(grants.mapValues { $0.map(\.rawValue).sorted() }, forKey: Self.defaultsKey)
     }
 
-    /// Phone data needs both the device switch (with OS permission) and this Agent's grant.
+    /// Phone data needs both the device switch (with OS permission) and, except for location, this Agent's grant.
     func devicePolicy(for agentID: String, device: DeviceToolPolicy) -> DeviceToolPolicy {
         DeviceToolPolicy(enabled: device.enabled.filter { allows(agentID, PhoneCapability(rawValue: $0.rawValue)!) })
     }
