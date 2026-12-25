@@ -20,6 +20,8 @@
 
 - **高风险回答的独立复核** 12-25 起，当前风险为高时，回答交付前由一个只读成员独立复核，代替本来的核对。没过就退回改，共用原有的两次上限。复核跑不了时照样交付，并在回答上方写明没有复核。可能有紧急危险时先显示求助提醒。规则在 `shared/agent/independentReview.js`，执行在 `src/services/chat/execution/independentReview.js`。它不影响任何批准。iPhone 和 Android 没接，真实模型未试。记录见 [PROGRESS.md](PROGRESS.md)。
 
+- **iPhone 后台回复** 12-25 起，收到数据、步骤和工具有进展就向系统报进度。被系统停掉后，回到 Melo 自动接着写。几段回复共用一个系统任务和灵动岛，设置里可以关掉。入口 `ios/Melo/ReplyBackgroundLifetime.swift`、`ios/Melo/ChatStore.swift`，通知入口 `ios/Melo/ReplyNotices.swift`。没有编译，真机未试。[规则](docs/iphone-background-continuation-20261104.md)。
+
 - **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
 - **系统沙箱** 12-25 起，对话、任务和审批队列里的命令默认在系统沙箱里运行：只能写工作文件夹、临时目录和工具缓存，读不到存放密钥和登录信息的位置，MELO_HOME 也在内。被拦下时用卡片问用户，只放行一次，没人在场就停下等。入口 `src/safety/commandSandbox.js`。GitHub 的 macOS 机器上已实测，用户的 Mac 还没试。[规则与关闭方法](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 

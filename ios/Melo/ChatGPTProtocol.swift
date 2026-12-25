@@ -180,6 +180,8 @@ struct ChatGPTSSE {
     private let maxBytes: Int
     init(maxBytes: Int = 8 * 1024 * 1024, acceptImageCompletion: Bool = false, requestStarted: TimeInterval = ProcessInfo.processInfo.systemUptime, requestKey: String = "") { self.maxBytes = maxBytes; self.stream = ChatGPTStream(acceptImageCompletion: acceptImageCompletion, requestStarted: requestStarted, requestKey: requestKey) }
     private(set) var stream: ChatGPTStream
+    /// Whole events read so far.
+    private(set) var events = 0
     mutating func accept(_ byte: UInt8) throws {
         byteCount += 1
         guard byteCount <= maxBytes else { throw MeloError.message("模型响应超过容量限制。") }
@@ -192,6 +194,7 @@ struct ChatGPTSSE {
         line.removeAll(keepingCapacity: true)
         if text.isEmpty {
             if !eventLines.isEmpty {
+                events += 1
                 do { try stream.accept(eventLines.joined(separator: "\n")) }
                 catch let error as NSError where error.domain == NSCocoaErrorDomain { throw MeloError.message("模型事件解析失败，请重试。") }
                 eventLines.removeAll(keepingCapacity: true)

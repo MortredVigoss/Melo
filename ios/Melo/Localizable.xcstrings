@@ -93275,6 +93275,251 @@
           }
         }
       }
+    },
+    "多段回复进行中": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多段回复进行中"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Several replies in progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複数の回答を作成中"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "여러 답변 작성 중"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Varias respuestas en curso"
+          }
+        }
+      }
+    },
+    "后台回复与灵动岛": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台回复与灵动岛"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background replies and Dynamic Island"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンドの回答と Dynamic Island"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "백그라운드 답변 및 Dynamic Island"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respuestas en segundo plano y Dynamic Island"
+          }
+        }
+      }
+    },
+    "切换应用后的回复": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换应用后的回复"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replies after you switch apps"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリ切り替え後の回答"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱 전환 후 답변"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Respuestas al cambiar de app"
+          }
+        }
+      }
+    },
+    "用灵动岛继续回复": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用灵动岛继续回复"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue replies in the Dynamic Island"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dynamic Island で回答を続ける"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dynamic Island에서 답변 계속"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar las respuestas en la Dynamic Island"
+          }
+        }
+      }
+    },
+    "开启时，切走后由系统继续运行，几段回复合用一个灵动岛，大小由 iOS 决定。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启时，切走后由系统继续运行，几段回复合用一个灵动岛，大小由 iOS 决定。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When on, iOS keeps replies running after you leave. Several replies share one Dynamic Island, and iOS sets its size."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オンの場合、アプリを離れても iOS が回答を続けます。複数の回答は 1 つの Dynamic Island にまとまり、大きさは iOS が決めます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "켜면 앱을 떠나도 iOS가 답변을 계속 실행합니다. 여러 답변이 하나의 Dynamic Island를 함께 쓰며 크기는 iOS가 정합니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si está activado, iOS sigue con las respuestas cuando sales. Varias respuestas comparten una Dynamic Island y iOS decide su tamaño."
+          }
+        }
+      }
+    },
+    "关闭后不再出现灵动岛，但切走后只有约 30 秒后台时间。没写完的回复会暂停，回到 Melo 后自动接着写。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭后不再出现灵动岛，但切走后只有约 30 秒后台时间。没写完的回复会暂停，回到 Melo 后自动接着写。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When off, the Dynamic Island no longer appears, but a reply gets only about 30 seconds after you leave. An unfinished reply pauses and continues by itself when you return to Melo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフにすると Dynamic Island は表示されませんが、アプリを離れた後の実行時間は約 30 秒だけです。途中の回答は一時停止し、Melo に戻ると自動で続きます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "끄면 Dynamic Island가 나타나지 않지만, 앱을 떠난 뒤 약 30초만 실행됩니다. 끝나지 않은 답변은 일시 중지되고 Melo로 돌아오면 자동으로 이어집니다."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Si está desactivado, no aparece la Dynamic Island, pero la respuesta solo dispone de unos 30 segundos cuando sales. Si queda a medias, se pausa y continúa sola al volver a Melo."
+          }
+        }
+      }
+    },
+    "在灵动岛上停止也只是暂停。要彻底停止，请在对话里点“停止”。": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在灵动岛上停止也只是暂停。要彻底停止，请在对话里点“停止”。"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopping it in the Dynamic Island only pauses the reply. To end it for good, tap “Stop” in the conversation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dynamic Island で停止しても一時停止になるだけです。完全に止めるには、会話で「停止」をタップしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dynamic Island에서 중지해도 일시 중지될 뿐입니다. 완전히 끝내려면 대화에서 ‘중지’를 누르세요."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detenerla en la Dynamic Island solo la pausa. Para terminarla del todo, toca «Detener» en la conversación."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

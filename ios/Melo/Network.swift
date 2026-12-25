@@ -119,7 +119,7 @@ enum Network {
         let succeeded = (200..<300).contains(http.statusCode)
         let streaming = succeeded && (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("text/event-stream")
         var data = Data(), decoder = ModelStreamDecoder(anthropic: anthropic)
-        var firstEvent: Double?, firstText: Double?, lastSent = -1.0, lastText = "", revision = 0
+        var firstEvent: Double?, firstText: Double?, lastSent = -1.0, lastText = "", revision = 0, received = ReceivedEvents()
         for try await byte in bytes {
             try Task.checkCancellation()
             guard streaming else {
@@ -136,6 +136,7 @@ enum Network {
             if let tier = decoder.reportedAppearance, tier != priorAppearance { await onAppearance?(tier) }
             guard revision != decoder.revision else { continue }
             revision = decoder.revision
+            await received.arrived()
             let elapsed = (ProcessInfo.processInfo.systemUptime - started) * 1000
             if firstEvent == nil { firstEvent = elapsed; LoopTrace.received(text: false) }
             if firstText == nil && !decoder.text.isEmpty { firstText = elapsed; LoopTrace.received(text: true) }

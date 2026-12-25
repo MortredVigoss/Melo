@@ -1,5 +1,23 @@
 import Foundation
 
+/// Tells the reply's background allowance that data has arrived from the model
+/// (ReplyBackgroundLifetime.advance). Set for the whole reply, so the requests of its
+/// members and checks count too.
+enum ReplyActivity {
+    @TaskLocal static var received: (@MainActor @Sendable () -> Void)?
+}
+/// Passes received events on, at most one a second. Only the arrival of an event calls it:
+/// a request that receives nothing reports nothing.
+struct ReceivedEvents {
+    static let interval: TimeInterval = 1
+    private var reported = -TimeInterval.infinity
+    mutating func arrived(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) async {
+        guard let report = ReplyActivity.received, now - reported >= Self.interval else { return }
+        reported = now
+        await report()
+    }
+}
+
 /// Reads the event stream of one API-key model request (Chat Completions or
 /// Anthropic Messages) and puts it together again as the JSON the same request
 /// returns without streaming, so everything after the request is one code path.
