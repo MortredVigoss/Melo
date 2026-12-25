@@ -7,6 +7,15 @@ Mac：Swift 测试组由一次编一组改为三组，壳测试和文件安全�
 链路：`.github/workflows/*.yml` → `scripts/ci-test-plan.js` 的 `plan`（记号）、`reuse`（`findTestedRun`）、`shell`、`swift`。没有减少任何测试，权限仍是 `contents: read`。
 验证：`scripts/ci-test-plan.test.js` 等直接相关测试与工作流语法检查在本地通过，查询逻辑对真实运行记录试过一次。工作流本身只能在 GitHub 上验证，用时以合并后的首次运行为准。[规则](docs/testing-workflow.md)。
 
+## 2026-12-25 — 合并前快查，规则不再让人等 CI · chore/quick-checks-no-ci-wait
+
+用户说“别等github机器了”，并从测试优化清单里要求“六条都做”，这是第三条。
+规则：原来写“平台缺项交本机或 CI 补验”，会被当成等待的理由。现在本机跑不了的在 PR 和汇报里列为未验，不阻挡合并。规范、AGENTS、检测规则和测试命令的输出已统一。GitHub 检查照常开着。
+快查：`verify-daily.js` 带 `--files` 时 → `test-stages.js` 的“合并前快查” → `check-quick.js`，并行查审计清单有没有增加、8 个生成文件有没有过期，失败时写出位置和修法。计划扩大到全部时单独运行 `node scripts/check-quick.js`。
+审计脚本加 `--check` 时会列出新增命中的文件和行，CI 日志同样受益。
+验证（云端 Linux）：直接相关的 8 个脚本测试文件 60 项通过，快查约 1.4 秒。拿 #57 的合并提交试，能报出当时的审计错误。
+未覆盖：没有在 Mac 上运行。`--base` 和 `--all` 不加快查，由 CI 的审计和生成物检查负责。
+
 ## 2026-12-25 — 后台长任务：关窗口不停止 · feat/background-runs
 
 用户同意开始第二批（“四件都做”），这是 B2。此前窗口断开就中止任务，桌面版关窗口会直接退出 Melo。

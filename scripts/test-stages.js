@@ -21,6 +21,7 @@ export function dailyStages(plan) {
   const js=(label,files)=>{if(files.length)node(label,['--test','--test-concurrency=4','--test-timeout=120000',...files]);};
   if(plan.syntax===null||plan.syntax.length)node('语法检查',['scripts/check-syntax.js',...(plan.syntax===null?[]:['--files',...plan.syntax])]);
   if(plan.docs.length)node('文档链接检查',['scripts/check-doc-links.js',...plan.docs]);
+  if(plan.quickChecks)node('合并前快查',['scripts/check-quick.js']);
   js('生成器与依赖预检',plan.preflightTests);
   if(plan.renderer)stages.push({label:'共享渲染资源预检',command:'python3',args:['ios/scripts/test.py','--check-renderer']});
   if(plan.android)node(plan.androidMode==='daily'?'Android JVM / Lint / Debug':'Android JVM / Lint / Debug / Release',['scripts/android.mjs',plan.androidMode||'check'],{group:'native'});

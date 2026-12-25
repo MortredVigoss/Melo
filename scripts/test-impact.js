@@ -307,7 +307,7 @@ export function impactedPlan(code, files, impact, {tier='integration'}={}) {
     for(const file of chosen)if(/^scripts\/generate-.*\.test\.js$/.test(file))preflight.add(file);
     if(impact&&code.some(p=>!p.endsWith('.test.js')))preflight.add('scripts/generate-module-map.test.js');
     for(const file of preflight)if(files.includes(file))chosen.add(file);else preflight.delete(file);
-    const reason=full?'公共或未知边界，扩大回归':quick?'快速档：按直接相关、受保护边界与真实服务测试选择；集成档每批合并前跑一次':'按功能、反向依赖与跨端契约选择';
+    const reason=full?'公共或未知边界，扩大回归':quick?'快速档：按直接相关、受保护边界与真实服务测试选择；集成档每批只跑一次':'按功能、反向依赖与跨端契约选择';
     return {files:files.filter(p=>chosen.has(p)),fullUnit:full,reason,reasons:sorted(reasons),features:sorted(selectedFeatures),preflightTests:sorted(preflight),browsers,renderer,ios:renderer||allSwift||swiftSuites.size>0,swift:allSwift||swiftSuites.size>0,swiftSuites:allSwift?null:sorted(swiftSuites),tier,integrationRequired:quick&&!full&&code.some(p=>!p.endsWith('.test.js')),preflightOnly:false};
   }
 }
