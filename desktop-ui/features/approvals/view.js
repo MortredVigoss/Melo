@@ -7,7 +7,8 @@ import { formatTime } from '../../format.js';
 import { t, ui } from '../../i18n.js';
 import { agentLabel } from '../../serverCopy.js';
 import { approvalsState } from './state.js';
-import { getBootstrap, escapeHtml, icon } from './context.js';
+import { getBootstrap, escapeHtml } from './context.js';
+import { answer, approvalCard } from './card.js';
 import { ensureGrants } from './controller.js';
 import { momentText, whenText } from '../schedules/text.js';
 
@@ -80,33 +81,19 @@ export function renderTaskScopePrompt(entry) {
   const label = entry.label || t('执行成员');
   const address = addressCopy(entry.address);
   const confirm = address || confirmCopy(entry.confirm);
-  return ui`
-    <div class="tool-permission-backdrop task-scope-prompt-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('本次任务授权'))}">
-      <div class="tool-permission-shell task-scope-prompt-shell" data-task-scope-request="${requestId}">
-        <div class="tool-permission-header">
-          <span class="tool-permission-icon">${icon.chip}</span>
-          <div>
-            <div class="tool-permission-title">${escapeHtml(confirm ? confirm.title : t('{label}需要以下工具', { label }))}</div>
-            <div class="tool-permission-subtitle">${escapeHtml(confirm ? confirm.reason : t('一次决定本次任务里这些工具的使用；文件改动仍逐项确认'))}</div>
-          </div>
-        </div>
-        <div class="tool-permission-body">
-          <div class="tool-permission-tool-name">${escapeHtml(entry.agentId || 'Agent')} · ${escapeHtml(label)}</div>
-          ${entry.task ? ui`<p class="page-kicker-tip">${escapeHtml(t('子任务：{task}', { task: shortened(entry.task, 400) }))}</p>` : ''}
-          ${entry.confirmError ? ui`<div class="file-safety-warn" role="alert">${escapeHtml(entry.confirmError)}</div>` : ''}
-          ${address ? ui`<pre class="tool-permission-args" data-local-address>${escapeHtml(address.lines.join('\n'))}</pre>` : ''}
-          <ul class="task-scope-tools">${tools.map(id => ui`<li><code>${escapeHtml(id)}</code></li>`).join('')}</ul>
-        </div>
-        <div class="tool-permission-footer">
-          <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
-            <button class="small-button is-primary" data-action="tool-permission-allow-task" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本次任务允许'))}</button>
-            <button class="small-button" data-action="tool-permission-deny" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('拒绝'))}</button>
-            ${confirm && !address ? '' : ui`<button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>`}
-          </fieldset>
-        </div>
-      </div>
-    </div>
-  `;
+  const ids = `data-request-id="${requestId}" data-tool-id=""`;
+  return approvalCard({
+    requestId: entry.requestId, shell: 'task-scope-prompt-shell', attributes: `data-task-scope-request="${requestId}"`,
+    title: confirm ? confirm.title : t('{label}需要以下工具', { label }),
+    subtitle: confirm ? confirm.reason : t('一次决定本次任务里这些工具的使用；文件改动仍逐项确认'),
+    body: ui`<p class="approval-who">${escapeHtml(entry.agentId ? agentName(entry.agentId) : 'Agent')} · ${escapeHtml(label)}</p>
+      ${entry.task ? ui`<p class="approval-note">${escapeHtml(t('子任务：{task}', { task: shortened(entry.task, 400) }))}</p>` : ''}
+      ${address ? ui`<pre class="tool-permission-args" data-local-address>${escapeHtml(address.lines.join('\n'))}</pre>` : ''}
+      <ul class="task-scope-tools">${tools.map(id => ui`<li><code>${escapeHtml(id)}</code></li>`).join('')}</ul>`,
+    error: entry.confirmError, submitting: entry.submitting,
+    answers: answer(t('这次任务都允许'), `data-action="tool-permission-allow-task" ${ids}`, { primary: true }) + answer(t('拒绝'), `data-action="tool-permission-deny" ${ids}`),
+    foot: confirm && !address ? '' : answer(t('本对话允许'), `data-action="tool-permission-allow-session" ${ids}`),
+  });
 }
 
 // The card for one new scheduled task: what it does, when, and what it may touch
@@ -114,76 +101,45 @@ export function renderTaskScopePrompt(entry) {
 function renderSchedulePrompt(entry) {
   const requestId = escapeHtml(entry.requestId);
   const { title, prompt, when, firstRunAt, commands = [] } = entry.schedule;
-  const fact = (label, value) => ui`<p class="page-kicker-tip"><strong>${escapeHtml(label)}</strong> ${escapeHtml(value)}</p>`;
-  return ui`
-    <div class="tool-permission-backdrop task-scope-prompt-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('创建定时任务'))}">
-      <div class="tool-permission-shell task-scope-prompt-shell" data-task-scope-request="${requestId}" data-schedule-request>
-        <div class="tool-permission-header">
-          <span class="tool-permission-icon">${icon.chip}</span>
-          <div>
-            <div class="tool-permission-title">${escapeHtml(t('创建定时任务「{title}」？', { title }))}</div>
-            <div class="tool-permission-subtitle">到时间后 Melo 会自己做，不再问你。</div>
-          </div>
-        </div>
-        <div class="tool-permission-body">
-          ${entry.confirmError ? ui`<div class="file-safety-warn" role="alert">${escapeHtml(entry.confirmError)}</div>` : ''}
-          ${fact(t('多久一次：'), `${whenText(when)} · ${when.timeZone}`)}
-          ${when.kind === 'once' ? '' : fact(t('第一次：'), momentText(firstRunAt, when))}
-          <p class="page-kicker-tip"><strong>做什么：</strong></p>
-          <pre class="tool-permission-args">${escapeHtml(prompt)}</pre>
-          ${fact(t('能动什么：'), t('可以读取，也可以在自己的文件夹里写文件。删除、发送、付款和控制设备会停下来等你。'))}
-          ${commands.length ? ui`<p class="page-kicker-tip"><strong>还会运行这些命令：</strong></p><pre class="tool-permission-args" data-schedule-commands>${escapeHtml(commands.join('\n'))}</pre>
-            <p class="file-safety-warn">命令点名的文件改动后会再问你，但这些文件自己再加载的其他文件不会核对。</p>` : ''}
-          <p class="page-kicker-tip">每天用量有上限，连续失败 3 次会自动暂停。Melo 关着时不会运行，错过的下次打开补一次。可以在「系统 → 定时任务」里暂停或删除。</p>
-        </div>
-        <div class="tool-permission-footer">
-          <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
-            <button class="small-button is-primary" data-action="tool-permission-allow-task" data-request-id="${requestId}" data-tool-id="">创建</button>
-            <button class="small-button" data-action="tool-permission-deny" data-request-id="${requestId}" data-tool-id="">不创建</button>
-          </fieldset>
-        </div>
-      </div>
-    </div>
-  `;
+  const fact = (label, value) => `<p class="approval-fact"><strong>${escapeHtml(label)}</strong> ${escapeHtml(value)}</p>`;
+  const ids = `data-request-id="${requestId}" data-tool-id=""`;
+  return approvalCard({
+    requestId: entry.requestId, shell: 'task-scope-prompt-shell', attributes: `data-task-scope-request="${requestId}" data-schedule-request`,
+    title: t('创建定时任务「{title}」？', { title }), subtitle: t('到时间后 Melo 会自己做，不再问你。'),
+    body: ui`${fact(t('多久一次：'), `${whenText(when)} · ${when.timeZone}`)}
+      ${when.kind === 'once' ? '' : fact(t('第一次：'), momentText(firstRunAt, when))}
+      <p class="approval-fact"><strong>做什么：</strong></p>
+      <pre class="tool-permission-args" tabindex="0">${escapeHtml(prompt)}</pre>
+      ${fact(t('能动什么：'), t('可以读取，也可以在自己的文件夹里写文件。删除、发送、付款和控制设备会停下来等你。'))}
+      ${commands.length ? ui`<p class="approval-fact"><strong>还会运行这些命令：</strong></p><pre class="tool-permission-args" data-schedule-commands tabindex="0">${escapeHtml(commands.join('\n'))}</pre>
+        <p class="file-safety-warn">命令点名的文件改动后会再问你，但这些文件自己再加载的其他文件不会核对。</p>` : ''}
+      <p class="approval-note">每天用量有上限，连续失败 3 次会自动暂停。Melo 关着时不会运行，错过的下次打开补一次。可以在「系统 → 定时任务」里暂停或删除。</p>`,
+    error: entry.confirmError, submitting: entry.submitting,
+    answers: answer(t('创建'), `data-action="tool-permission-allow-task" ${ids}`, { primary: true }) + answer(t('不创建'), `data-action="tool-permission-deny" ${ids}`),
+  });
 }
 
 /** The prompt card for one queued `capability_request` (kind 'capability'). */
 export function renderCapabilityPrompt(entry) {
   const beyond = entry.decision === 'elevate-beyond-parent';
   const options = (Array.isArray(entry.options) ? entry.options : []).map(option => (typeof option === 'string' ? option : option?.id)).filter(Boolean);
-  const titleId = `capability-prompt-title-${escapeHtml(entry.requestId)}`;
-  const bodyId = `capability-prompt-body-${escapeHtml(entry.requestId)}`;
-  const capability = atomsLabel(entry.capabilities);
-  return ui`
-    <div class="tool-permission-backdrop capability-prompt-backdrop" role="dialog" aria-modal="true" aria-labelledby="${titleId}" aria-describedby="${bodyId}">
-      <div class="tool-permission-shell capability-prompt-shell" data-capability-request="${escapeHtml(entry.requestId)}">
-        <div class="tool-permission-header">
-          <span class="tool-permission-icon">${icon.chip}</span>
-          <div>
-            <div class="tool-permission-title" id="${titleId}">${beyond ? t('需要临时授权') : t('需要开启能力')}</div>
-            <div class="tool-permission-subtitle">${beyond ? t('超出发起者的能力，仍在这个 Agent 自己的设置范围内') : t('这个 Agent 自己的设置没有开启这个能力')}</div>
-          </div>
-        </div>
-        <div class="tool-permission-body" id="${bodyId}">
-          <div class="tool-permission-tool-name">${escapeHtml(promptText(entry))}</div>
-          <p class="page-kicker-tip">${escapeHtml(t('用于工具 {tool}', { tool: entry.toolId || '' }))}</p>
-          ${entry.note || (!beyond && !options.includes('always')) ? `<p class="file-safety-warn capability-prompt-note">${escapeHtml(t('全局设置没有开启『{capability}』，项目设置不能单独开启；可以选择仅本次。', { capability }))}</p>` : ''}
-          <p class="page-kicker-tip">${escapeHtml(beyond
-            ? t('授权只对这个 Agent 有效，可在 Agent 设置或「系统 → 安全」里随时撤销；撤销从下一次工具调用起生效。')
-            : entry.settingsScope === 'project'
-              ? t('「一直开启」会修改这个 Agent 在本项目的设置；「仅本次」只在这次任务中有效。')
-              : t('「一直开启」会修改这个 Agent 的全局设置；「仅本次」只在这次任务中有效。'))}</p>
-          ${entry.error ? `<div class="file-safety-warn" role="alert">${escapeHtml(entry.error)}</div>` : ''}
-        </div>
-        <div class="tool-permission-footer">
-          <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
-            <legend class="capability-sr-only">${t('选择授权范围')}</legend>
-            ${options.map((option, index) => `<button type="button" class="small-button${index === 0 && option !== 'deny' ? ' is-primary' : ''}" data-action="capability-request-respond" data-request-id="${escapeHtml(entry.requestId)}" data-decision="${escapeHtml(option)}">${escapeHtml(optionLabel(entry.decision, option, entry.projectOptionScope))}</button>`).join('')}
-          </fieldset>
-        </div>
-      </div>
-    </div>
-  `;
+  const capability = atomsLabel(entry.capabilities), id = escapeHtml(entry.requestId);
+  return approvalCard({
+    requestId: entry.requestId, name: 'capability-prompt', described: true, shell: 'capability-prompt-shell', attributes: `data-capability-request="${id}"`,
+    title: beyond ? t('需要临时授权') : t('需要开启能力'),
+    subtitle: beyond ? t('超出发起者的能力，仍在这个 Agent 自己的设置范围内') : t('这个 Agent 自己的设置没有开启这个能力'),
+    body: `<p class="approval-who">${escapeHtml(promptText(entry))}</p>
+      <p class="approval-note">${escapeHtml(t('用于工具 {tool}', { tool: entry.toolId || '' }))}</p>
+      ${entry.note || (!beyond && !options.includes('always')) ? `<p class="file-safety-warn capability-prompt-note">${escapeHtml(t('全局设置没有开启『{capability}』，项目设置不能单独开启；可以选择仅本次。', { capability }))}</p>` : ''}
+      <p class="approval-note">${escapeHtml(beyond
+        ? t('授权只对这个 Agent 有效，可在 Agent 设置或「系统 → 安全」里随时撤销；撤销从下一次工具调用起生效。')
+        : entry.settingsScope === 'project'
+          ? t('「一直开启」会修改这个 Agent 在本项目的设置；「仅本次」只在这次任务中有效。')
+          : t('「一直开启」会修改这个 Agent 的全局设置；「仅本次」只在这次任务中有效。'))}</p>`,
+    error: entry.error, submitting: entry.submitting,
+    answers: options.map((option, index) => answer(optionLabel(entry.decision, option, entry.projectOptionScope),
+      `data-action="capability-request-respond" data-request-id="${id}" data-decision="${escapeHtml(option)}"`, { primary: index === 0 && option !== 'deny' })).join(''),
+  });
 }
 
 function grantScopeText(grant) {

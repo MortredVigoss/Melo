@@ -943,7 +943,6 @@ body :is(.conversation-context-menu,.language-menu) {
   min-height:var(--control-height);padding:5px 12px;border-radius:var(--control-radius);font-size:13px;line-height:20px;font-weight:500;
 }
 :is(.chat-file-dialog,.image-mask-dialog) .inline-actions > button:first-child:not(.is-primary,[data-mask-save]) {margin-inline-start:-12px}
-#app .tool-permission-shell :is(.tool-permission-body,.tool-permission-footer),#app .tool-permission-shell .page-kicker-tip {font-size:var(--type-body);line-height:1.65}
 :is(.chat-file-dialog,.image-mask-dialog) :is(button.is-primary,[data-mask-save]):enabled:hover {background:var(--space-gold);filter:brightness(1.08)}
 
 /* A file field is melo's own button and the chosen name. The native input

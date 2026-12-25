@@ -340,6 +340,7 @@ test('requestDelete: stage 1 + stage 2 with correct filename → resolves', asyn
   assert.equal(events.length, 2);
   assert.equal(events[0].payload.stage, 'intent');
   assert.equal(events[1].payload.stage, 'confirm');
+  assert.deepEqual(events.map(event => event.payload.withinWorkspace), [false, false], 'both cards say where the files are');
   assert.deepEqual(result.confirmedPaths, [`${fixtureRoot}/elsewhere/foo.txt`]);
   assert.equal(result.expectedConfirmation, 'foo.txt');
 });

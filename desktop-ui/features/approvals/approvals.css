@@ -1,10 +1,7 @@
-/* Approval surfaces (architecture plan P2c, 2026-10-19): the tool
-   permission and file-safety dialogs, Customize → Safety (permission rules,
-   domain cookies) and the task lane menu of the task / approval panels.
-   Their JS (renderToolPermissionDialog, renderFileSafetyDialog,
-   renderSafetyPane, renderDomainCookiesPane, renderTaskPanel) is still in
-   app.js; the rules moved verbatim from styles.css in their old source order
-   and load right after features/chat/chat.css. */
+/* Approval surfaces (architecture plan P2c, 2026-10-19): the
+   approval cards, Customize → Safety (permission rules, domain cookies) and
+   the task lane menu of the task / approval panels. Loads right after
+   features/chat/chat.css. */
 
 .task-lane-row {
   margin-bottom: 14px;
@@ -60,140 +57,110 @@
   padding: 18px;
 }
 
-/* ─── Tool permission dialog ──────────────────────────────────────────────── */
+/* ─── Approval cards ───────────────────────────────────────────────────────
+   One shape for every card (features/approvals/card.js). The rules start with
+   #app because neuralGlass.css and surfaceUnify.css load later and also dress
+   every floating panel; a card is solid, so nothing behind it mixes with the
+   text the user decides on. */
 
 .tool-permission-backdrop {
   position: fixed;
   inset: 0;
-  background: var(--palette-c24a241105);
-  backdrop-filter: blur(14px);
   display: grid;
   place-items: center;
   z-index: var(--layer-60);
-  padding: 24px;
 }
 
-.tool-permission-shell {
-  width: min(520px, calc(100vw - 48px));
-  border-radius: 26px;
-  border: 1px solid var(--palette-d371ff6396);
-  background: var(--palette-0e61ae6f8e);
-  box-shadow: 0 32px 70px var(--palette-aa2ba71291);
-  overflow: hidden;
-  display: grid;
-  gap: 0;
+#app .tool-permission-shell {
+  box-sizing: border-box;
+  width: min(560px, 100%);
+  padding: 22px 24px 18px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--space-edge-raised);
+  border-radius: var(--space-radius-card);
+  background: var(--reading-panel);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  color: var(--space-text);
+  font-size: var(--type-body);
+  line-height: 1.65;
 }
-
-.tool-permission-header {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 20px 22px 16px;
-  border-bottom: 1px solid var(--border);
-}
-
-.tool-permission-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
-  background: var(--teal-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.tool-permission-icon svg {
-  width: 20px;
-  height: 20px;
-  stroke: var(--teal);
-  fill: none;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
+#app :is(.tool-permission-header, .tool-permission-body, .tool-permission-footer) { display: block; min-width: 0; margin: 0; padding: 0; border: 0; }
+#app .tool-permission-shell :is(p, ul) { margin: 0; }
 
 .tool-permission-title {
-  font-size: var(--font-size-16px);
+  font-size: var(--font-size-18px);
   font-weight: 600;
-  color: var(--text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
+#app .tool-permission-subtitle { margin-top: 4px; color: var(--reading-muted); overflow-wrap: anywhere; }
 
-.tool-permission-subtitle {
-  font-size: var(--font-size-13px);
-  color: var(--text-muted);
-  margin-top: 2px;
-}
+#app .tool-permission-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; }
+#app .tool-permission-body:not(:has(*)) { display: none; }
 
-.tool-permission-body {
-  padding: 16px 22px;
-}
-
-.tool-permission-tool-name {
-  font-family: "SF Mono", "Menlo", "Monaco", monospace;
-  font-size: var(--font-size-14px);
-  color: var(--teal);
-  font-weight: 600;
-  margin-bottom: 10px;
-}
-
-.tool-permission-args {
-  background: var(--palette-14926f741f);
-  border: 1px solid var(--border);
-  border-radius: 12px;
+#app .tool-permission-args {
+  box-sizing: border-box;
+  max-height: min(40dvh, 340px);
+  margin: 0;
   padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--reading-edge);
+  border-radius: 10px;
+  background: var(--reading-base);
+  color: var(--space-text);
   font-family: "SF Mono", "Menlo", "Monaco", monospace;
   font-size: var(--font-size-12px);
-  color: var(--text-muted);
-  margin: 0;
-  overflow-x: auto;
-  max-height: 160px;
-  overflow-y: auto;
+  line-height: 1.7;
   /* A long line wraps: what runs past the edge would not be noticed. */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A box and the line that introduces it stay together. */
+.approval-caption { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-bottom: -4px; color: var(--reading-muted); font-size: var(--font-size-12px); }
+.approval-caption strong { color: var(--space-text); font-weight: 600; }
 
-.tool-permission-footer {
-  padding: 14px 22px 20px;
-  border-top: 1px solid var(--border);
+.approval-who { font-weight: 600; overflow-wrap: anywhere; }
+.approval-fact { overflow-wrap: anywhere; }
+.approval-note { color: var(--reading-muted); font-size: var(--font-size-12px); line-height: 1.6; }
+
+/* The answers: this once, the wider one beside it, the refusal on the right. */
+#app .tool-permission-footer { margin-top: 18px; }
+#app .tool-permission-footer .inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#app .tool-permission-footer .inline-actions button { min-height: var(--control-height); padding: 5px 16px; border-color: var(--reading-edge); }
+#app .tool-permission-footer .inline-actions button.is-primary { border-color: transparent; font-weight: 600; }
+#app .tool-permission-footer .inline-actions :is([data-action$="-deny"], [data-decision="deny"]) { margin-inline-start: auto; }
+#app .tool-permission-footer .inline-actions button[data-action="file-safety-confirm-delete"] { border-color: currentColor; background: transparent; color: var(--state-error); }
+#app .tool-permission-footer > .approval-note { margin-top: 8px; }
+
+/* What outlives this moment, and the long paths, in small type. */
+.approval-foot { position: relative; display: grid; justify-items: start; gap: 2px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--reading-edge); }
+#app .approval-foot button { min-height: 28px; margin-inline-start: -8px; padding: 3px 8px; font-size: var(--font-size-12px); }
+.approval-paths { width: 100%; font-size: var(--font-size-12px); }
+.approval-paths summary { width: fit-content; min-height: 28px; line-height: 28px; color: var(--reading-muted); cursor: pointer; }
+.approval-paths[open] { display: grid; gap: 6px; }
+@media (min-width: 561px) {
+  .approval-paths summary { position: absolute; top: 10px; right: 0; }
 }
 
-/* ─── File-safety dialog (kind: 'file_safety') ─────────────────────────────── */
-
-.file-safety-shell {
-  width: min(620px, calc(100vw - 48px));
-}
-
-.file-safety-shell .tool-permission-args {
-  max-height: min(40dvh, 380px);
-}
-
-.file-safety-row {
-  font-size: var(--font-size-13px);
-  color: var(--text);
-  line-height: 1.55;
-  margin-bottom: 8px;
-  word-break: break-all;
-}
+.file-safety-row { overflow-wrap: anywhere; }
 
 .file-safety-row code {
-  font-family: "SF Mono", "Menlo", "Monaco", monospace;
-  font-size: var(--font-size-12px);
-  background: var(--palette-9ecb532b6e);
   padding: 1px 6px;
   border-radius: 5px;
-  color: var(--text);
+  background: var(--palette-9ecb532b6e);
+  font-family: "SF Mono", "Menlo", "Monaco", monospace;
+  font-size: var(--font-size-12px);
 }
 
 .file-safety-warn {
-  font-size: var(--font-size-13px);
-  color: var(--palette-46a846eae2);
-  background: var(--palette-6273cb7712);
+  padding: 8px 12px;
   border: 1px solid var(--palette-de11f78284);
   border-radius: 10px;
-  padding: 8px 12px;
-  margin: 8px 0;
+  background: var(--palette-6273cb7712);
+  color: var(--palette-46a846eae2);
+  overflow-wrap: anywhere;
 }
 
 .file-safety-badge {
@@ -202,7 +169,6 @@
   font-weight: 600;
   padding: 1px 8px;
   border-radius: var(--control-radius);
-  margin-left: 6px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -217,23 +183,12 @@
   color: var(--palette-46a846eae2);
 }
 
-.file-safety-details {
-  margin-top: 10px;
-}
-
-.file-safety-details > summary {
-  cursor: pointer;
-  font-size: var(--font-size-12px);
-  color: var(--text-muted);
-  padding: 4px 0;
-  user-select: none;
-}
-
 .file-safety-confirm-input {
+  box-sizing: border-box;
   width: 100%;
-  margin-top: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  min-height: 40px;
+  padding: 7px 12px;
+  border-radius: var(--control-radius);
   border: 1px solid var(--border);
   background: var(--palette-3c645f796b);
   color: var(--text);
@@ -317,7 +272,6 @@
   background: var(--palette-88bf600799);
 }
 
-.permission-actions { border: 0; padding: 0; margin: 0; min-width: 0; }
 .permission-actions[disabled] { opacity: .6; }
 
 /* Capability elevation (2026-10-20): the prompt card reuses the tool
@@ -333,8 +287,6 @@
   white-space: nowrap;
   border: 0;
 }
-.capability-prompt-shell .tool-permission-tool-name { white-space: normal; }
-.capability-prompt-note { margin: 8px 0; }
 .capability-grants {
   display: grid;
   gap: 8px;

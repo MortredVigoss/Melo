@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 792,
-      "edges": 2811,
+      "modules": 794,
+      "edges": 2820,
       "roots": [
         "src",
         "desktop-ui",
@@ -1311,7 +1311,7 @@
       },
       "usedBy": {
         "agents": 42,
-        "approvals": 11,
+        "approvals": 12,
         "channels": 9,
         "desktop-shell": 18,
         "development": 4,
@@ -3698,7 +3698,7 @@
         "desktop-ui/e2e/approval.browser.test.js"
       ],
       "modules": {
-        "desktop-ui": 12,
+        "desktop-ui": 14,
         "src": 36
       },
       "entryModules": [
@@ -3920,8 +3920,8 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 11,
-        "desktop-shell": 15,
+        "chat": 12,
+        "desktop-shell": 18,
         "media": 1,
         "platform": 41,
         "projects": 4,
@@ -3975,9 +3975,11 @@
       "desktopUi": [
         "desktop-ui/features/approvals/api.js",
         "desktop-ui/features/approvals/approvals.css",
+        "desktop-ui/features/approvals/card.js",
         "desktop-ui/features/approvals/context.js",
         "desktop-ui/features/approvals/controller.js",
         "desktop-ui/features/approvals/index.js",
+        "desktop-ui/features/approvals/operationCard.js",
         "desktop-ui/features/approvals/state.js",
         "desktop-ui/features/approvals/view.js",
         "desktop-ui/features/schedules/context.js",
@@ -4009,6 +4011,7 @@
           "desktop-ui/capabilityElevation.browser.test.js",
           "desktop-ui/e2e/approval.browser.test.js",
           "desktop-ui/features/approvals/controller.test.js",
+          "desktop-ui/features/approvals/operationCard.test.js",
           "desktop-ui/features/approvals/taskScope.test.js",
           "desktop-ui/features/schedules/schedules.test.js",
           "desktop-ui/fileSafetyResponse.test.js",
@@ -4239,7 +4242,7 @@
       },
       "usedBy": {
         "agents": 13,
-        "approvals": 15,
+        "approvals": 18,
         "chat": 36,
         "development": 1,
         "knowledge": 1,
