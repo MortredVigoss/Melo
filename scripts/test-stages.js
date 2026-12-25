@@ -1,8 +1,10 @@
 import { fileURLToPath } from 'node:url';
+import { isBrowserTest } from '../src/testSupport/testChrome.js';
 
 // The pool script is addressed by its own location: the gate also runs with a
 // fixture directory as the working directory.
 const POOL=fileURLToPath(new URL('./run-test-pool.js',import.meta.url));
+const SETTINGS_JOURNEY='设置浏览器验收';
 
 // One execution owner per check: generator tests are removed from JS, and the
 // Python phase only runs Swift. Standalone test:ios still covers all three.
@@ -32,7 +34,7 @@ export function dailyStages(plan) {
   const regression=plan.files.filter(path=>!plan.preflightTests.includes(path));
   if(regression.length)node('JS 回归',[POOL,...regression]);
   if(plan.browsers) {
-    node('设置浏览器验收',['scripts/verify-settings-design.mjs']);
+    node(SETTINGS_JOURNEY,['scripts/verify-settings-design.mjs']);
   }
   return stages;
 }
@@ -58,4 +60,11 @@ export function platformStages(plan,platform='darwin') {
   const all=dailyStages(plan), limit=PLATFORM_LIMITS[platform];
   if(!limit)return {stages:all,skipped:[]};
   return {stages:all.filter(stage=>!limit(stage)),skipped:all.filter(limit).map(stage=>stage.label)};
+}
+
+// What a machine without a browser leaves out: the settings journey, and inside
+// the JS regression the browser test files (see testsWithoutBrowser in test-pool.js).
+export function stagesWithoutBrowser(stages,files) {
+  const left=files.filter(isBrowserTest), kept=stages.filter(stage=>stage.label!==SETTINGS_JOURNEY);
+  return {stages:kept,files:left,skipped:[...(left.length?[`${left.length} 个浏览器测试文件`]:[]),...(kept.length<stages.length?[SETTINGS_JOURNEY]:[])]};
 }

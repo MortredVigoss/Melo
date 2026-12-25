@@ -6,9 +6,10 @@ import { join, resolve, relative, isAbsolute } from 'node:path';
 import { discoverRunnableTests } from './test-discovery.js';
 import { currentTestPlan, planTests, isDocOnly } from './test-plan.js';
 import { buildTestImpact } from './test-impact.js';
-import { platformStages, stageBatches } from './test-stages.js';
+import { platformStages, stageBatches, stagesWithoutBrowser } from './test-stages.js';
 import { parseTapSummary, isolatedRerunFiles, describeFailures } from './test-tap-summary.js';
 import { poolFileTimes } from './test-pool.js';
+import { browserRequired, findTestBrowser, NO_TEST_BROWSER } from '../src/testSupport/testChrome.js';
 import { acquireTestLock, waitForLoad } from './test-run-guards.js';
 
 // Two tiers (2026-10-24): `--files` runs the quick tier (one change, its
@@ -76,10 +77,16 @@ console.log(`日常回归 · ${tierLabel}：${plan.files.length}/${files.length}
 for(const reason of plan.reasons||[])console.log(`  · ${reason}`);
 console.log(`浏览器：${plan.browsers?'设置':'无'}；渲染：${plan.renderer?'是':'否'}；Swift：${plan.swift?(plan.swiftSuites===null?'全部':plan.swiftSuites.join(', ')):'无'}`);
 if(plan.integrationRequired)console.log('  ⚠ 快速档结果不代表共享树；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <该批开始前的提交>');
-const {stages,skipped:platformSkipped}=platformStages(plan,platform);
+const {stages:platformOnly,skipped:platformSkipped}=platformStages(plan,platform);
+// The pool leaves browser tests out where there is no browser. They are listed
+// with what this platform skipped, so a receipt with a gap never counts as complete.
+const {stages,skipped:browserSkipped,files:browserNotRun}=findTestBrowser({env})||browserRequired(env)?{stages:platformOnly,skipped:[],files:[]}:stagesWithoutBrowser(platformOnly,plan.files);
 const planned=stages.map(stage=>stage.label);
 console.log('本平台选中 '+(planned.join('、')||'无执行阶段'));
 if(platformSkipped.length)console.log(`  ⚠ 本平台（${platform}）不执行：${platformSkipped.join('、')}；在 PR 和汇报中列为未验，不阻挡合并，本次结果不是原生验收`);
+const browserNote=browserSkipped.length?`⚠ 没跑（不算通过，也不算失败）：${browserSkipped.join('、')}。${NO_TEST_BROWSER}`:'';
+if(browserNote)console.log('  '+browserNote);
+platformSkipped.push(...browserSkipped);
 if(preview) {
   console.log(JSON.stringify({...plan,excluded,platform,platformSkipped,planned},null,2));
 } else {
@@ -96,7 +103,7 @@ if(preview) {
   const started=Date.now();
   // The load before this run's own stages: the JS pool sizes itself from what the machine had to spare.
   const runner=await createStageRunner({root,env:{...env,MELO_HOME:home,MELO_TEST_MODE:'1',MELO_TEST_NESTED:'1',MELO_TEST_BASELINE_LOAD:String(load.samples.at(-1)??0)}});
-  const summary={version:1,tier:plan.tier,base:plan.base,reason:plan.reason,reasons:plan.reasons||[],selected:plan.files.length,total:files.length,integrationRequired:Boolean(plan.integrationRequired),platform:{name:platform,skipped:platformSkipped},
+  const summary={version:1,tier:plan.tier,base:plan.base,reason:plan.reason,reasons:plan.reasons||[],selected:plan.files.length,total:files.length,integrationRequired:Boolean(plan.integrationRequired),platform:{name:platform,skipped:platformSkipped},browserNotRun,
     planned,stages:[],notRun:[],js:null,flaky:null,lock:{waitedMs:lock.waitedMs,acquired:lock.acquired},load:{atStart:load.samples.at(-1),waitedMs:load.waitedMs,exceeded:load.exceeded},ok:false,elapsedSeconds:0,directory:runner.directory};
   const writeSummary=async()=>{
     summary.notRun=planned.filter(label=>!summary.stages.some(stage=>stage.label===label));
@@ -153,6 +160,7 @@ if(preview) {
     summary.ok=true;
     await writeSummary();
     console.log(`日常选定范围通过 (${summary.elapsedSeconds}s)。${platformSkipped.length?`本平台未执行：${platformSkipped.join("、")}。`:""}${plan.tier==='quick'?'快速档只证明显式任务范围；集成档每批只跑一次，走 PR 时由 CI 执行，不走 PR 才在本地运行 npm test -- --base <ref>。':taskFiles?'仅证明显式任务范围；共享树集成另验。':''}完整验证 npm run test:full 与发布验收 npm run release:verify 只在用户要求时运行。`);
+    if(browserNote)console.log(browserNote);
     console.log(`摘要：${join(runner.directory,'summary.json')}`);
   } catch(error) {
     await writeSummary();

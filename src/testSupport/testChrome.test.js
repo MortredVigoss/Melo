@@ -12,7 +12,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_TEST_CHROME, launchTestChrome, testChromeExecutable } from './testChrome.js';
+import { findTestBrowser, installedTestBrowser, launchTestChrome, localeLine, testBrowserCache, testChromeExecutable } from './testChrome.js';
 
 const unix = process.platform !== 'win32';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -71,8 +71,27 @@ test('a helper that outlives the browser keeps a plain launch open, but not one 
   assert.equal(log, "args:--headless|args:two words|args:it's|");
 });
 
-const chrome = process.env.MELO_TEST_CHROME || DEFAULT_TEST_CHROME;
-test('browser.close() returns promptly although a helper outlives Chrome', { skip: !unix || !existsSync(chrome), timeout: 60000 }, async t => {
+test('the machine\'s own Chrome comes before the installed test browser, and MELO_TEST_CHROME before both', () => {
+  const home = '/home/x', cached = installedTestBrowser(testBrowserCache({}, home));
+  const find = (platform, present, env = {}) => findTestBrowser({ platform, env, home, exists: path => present.includes(path) });
+  const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', linux = '/usr/bin/google-chrome';
+  assert.equal(find('darwin', [mac, cached]), mac);
+  assert.equal(find('linux', [linux, cached]), linux);
+  assert.equal(find('linux', [cached]), cached);
+  assert.equal(find('linux', []), null);
+  // A path that was asked for is used as given, so a wrong one fails instead of falling back.
+  assert.equal(find('linux', [linux, cached], { MELO_TEST_CHROME: '/no/such/browser' }), '/no/such/browser');
+});
+
+test('a Linux shell without a UTF-8 locale gets one for the browser', () => {
+  assert.match(localeLine({}, 'linux'), /LC_ALL=C\.UTF-8/);
+  assert.match(localeLine({ LC_ALL: 'C', LANG: 'en_AU.UTF-8' }, 'linux'), /LC_ALL=C\.UTF-8/, 'LC_ALL wins over LANG');
+  assert.equal(localeLine({ LANG: 'zh_CN.utf8' }, 'linux'), '');
+  assert.equal(localeLine({}, 'darwin'), '');
+});
+
+const chrome = findTestBrowser();
+test('browser.close() returns promptly although a helper outlives Chrome', { skip: !unix || !chrome || !existsSync(chrome), timeout: 60000 }, async t => {
   const { chromium } = await import('playwright-core');
   const dir = await mkdtemp(join(tmpdir(), 'melo-test-chrome-real-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

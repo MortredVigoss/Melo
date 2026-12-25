@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isHeavySource, poolLimits, poolOrder, nextJob, runTestPool, poolFileTimes } from './test-pool.js';
+import { isHeavySource, poolLimits, poolOrder, nextJob, runTestPool, poolFileTimes, testsWithoutBrowser } from './test-pool.js';
 import { parseTapSummary } from './test-tap-summary.js';
 
 // 2026-11-14 test-cost work: the JS regression runs its files through a weighted
@@ -88,7 +88,7 @@ test('every file runs exactly once, never more heavy files than the limit, never
   const files = [...Array.from({ length: 7 }, (_, i) => `h${i}.browser.test.js`), ...Array.from({ length: 120 }, (_, i) => `l${i}.test.js`)];
   for (const file of files) await writeFile(join(root, file), '');
   const log = [], out = [];
-  const { code, totals, results } = await runTestPool({ root, files, env: {}, limits: { slots: 8, heavyCost: 2, heavyMax: 3 }, write: text => out.push(text), spawnTest: fakeSpawn(log, { durations: Object.fromEntries(files.filter(f => /browser/.test(f)).map(f => [f, 40])) }) });
+  const { code, totals, results } = await runTestPool({ root, files, env: {}, browser: 'any', limits: { slots: 8, heavyCost: 2, heavyMax: 3 }, write: text => out.push(text), spawnTest: fakeSpawn(log, { durations: Object.fromEntries(files.filter(f => /browser/.test(f)).map(f => [f, 40])) }) });
   assert.equal(code, 0);
   assert.deepEqual(log.map(row => row.file).sort(), [...files].sort(), 'each file is started once');
   assert.equal(Math.max(...log.map(row => row.heavyRunning)), 3, 'three heavy files at once is the ceiling');
@@ -115,6 +115,19 @@ test('one failing file fails the run and its failure is reported; a silent crash
   assert.equal(summary.fail, 2);
   assert.ok(summary.failures.some(failure => failure.name === 'broken' && failure.error === 'real regression'));
   assert.ok(summary.failures.some(failure => failure.name === 'crash.test.js' && /exited with code 7/.test(failure.error)));
+});
+
+test('without a browser its tests are named as not run and the rest decides the result; a CI runner stops instead', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'melo-pool-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const files = ['page.browser.test.js', 'light.test.js'];
+  for (const file of files) await writeFile(join(root, file), '');
+  const log = [], out = [];
+  const { code, totals, notRun } = await runTestPool({ root, files, env: {}, browser: null, limits: { slots: 4, heavyCost: 1, heavyMax: 2 }, write: text => out.push(text), spawnTest: fakeSpawn(log) });
+  assert.deepEqual([code, notRun, log.map(row => row.file)], [0, ['page.browser.test.js'], ['light.test.js']]);
+  assert.deepEqual([totals.tests, totals.pass, totals.fail, totals.skipped], [1, 1, 0, 0]);
+  assert.match(out.at(-1), /没跑（不算通过，也不算失败）：1 个浏览器测试文件.*install-test-browser\.js.*\n#   page\.browser\.test\.js\n$/);
+  for (const env of [{ GITHUB_ACTIONS: 'true' }, { CI: 'true' }]) await assert.rejects(runTestPool({ root, files, env, browser: null, write() {}, spawnTest: fakeSpawn(log) }), /1 个浏览器测试文件需要它/);
+  assert.deepEqual(testsWithoutBrowser(['light.test.js'], { env: { CI: 'true' }, browser: null }), [], 'a runner without browser tests needs no browser');
 });
 
 test('the command line runs real test files and exits 1 when one fails', { timeout: 60000 }, async t => {

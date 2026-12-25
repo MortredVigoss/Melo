@@ -24,6 +24,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { browserRequired, findTestBrowser, isBrowserTest, NO_TEST_BROWSER } from '../src/testSupport/testChrome.js';
 import { parseTapSummary } from './test-tap-summary.js';
 
 // Detected from the test's own source, never from a list: a file named
@@ -93,7 +94,20 @@ function spawnIsolatedTest(command, args, options) {
   }
 }
 
-export async function runTestPool({ root = process.cwd(), files, env = { ...process.env }, limits = poolLimits({ env }), times = {}, timeoutMs = 120000, watchdogMs = 30 * 60_000, write = text => process.stdout.write(text), spawnTest = spawnIsolatedTest } = {}) {
+/**
+ * The browser tests a machine without a browser leaves out. They are neither
+ * passed nor failed, and whoever reports a run has to name them. Where a
+ * browser is required, a missing one stops the run.
+ */
+export function testsWithoutBrowser(files, { env = process.env, browser = findTestBrowser({ env }) } = {}) {
+  const left = browser ? [] : files.filter(isBrowserTest);
+  if (left.length && browserRequired(env)) throw new Error(`${NO_TEST_BROWSER}${left.length} 个浏览器测试文件需要它。`);
+  return left;
+}
+
+export async function runTestPool({ root = process.cwd(), files, env = { ...process.env }, limits = poolLimits({ env }), times = {}, timeoutMs = 120000, watchdogMs = 30 * 60_000, write = text => process.stdout.write(text), spawnTest = spawnIsolatedTest, browser = findTestBrowser({ env }) } = {}) {
+  const notRun = testsWithoutBrowser(files, { env, browser });
+  files = files.filter(file => !notRun.includes(file));
   const heavy = await heavyTests(root, files);
   const queue = poolOrder(files, heavy, times);
   const totals = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
@@ -141,7 +155,8 @@ export async function runTestPool({ root = process.cwd(), files, env = { ...proc
   for (const row of results) write(`# file-time ${row.ms} ${row.code} ${row.heavy ? 'heavy' : 'light'} ${row.file}\n`);
   // The aggregate comes last: the summary parser keeps the last count it reads.
   for (const [key, value] of Object.entries(totals)) write(`# ${key} ${value}\n`);
-  return { code: failed ? 1 : 0, totals, results };
+  if (notRun.length) write(`# 没跑（不算通过，也不算失败）：${notRun.length} 个浏览器测试文件。${NO_TEST_BROWSER}\n${notRun.map(file => `#   ${file}\n`).join('')}`);
+  return { code: failed ? 1 : 0, totals, results, notRun };
 }
 
 // `# file-time <ms> <exit> <class> <path>` lines back into rows.

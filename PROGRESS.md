@@ -1,3 +1,13 @@
+## 2026-12-25 — 云端能跑浏览器测试 · feat/cloud-test-browser
+
+用户从测试优化清单里要求“六条都做”，这是第四条。12 月 24 日以来有 5 次页面问题合并前没测到，因为云端没有 Chrome，Playwright 的下载站在那里也打不开。
+安装：`scripts/install-test-browser.js` 从 npm 取固定版本并核对校验和的 `@sparticuz/chromium`（MIT，内含 BSD 的 Chromium），只解开文件，不运行包里的代码。下载约 76 MB，放进用户缓存目录，不进依赖、锁文件和应用。
+链路：`run-test-pool.js` / `verify-daily.js` → `testChrome.js:findTestBrowser`（`MELO_TEST_CHROME` → 本机 Chrome → 装好的测试浏览器）→ `launchTestChrome`。`galaxyBackdrop` 原来自己启动 Chrome，改走同一入口。
+没有浏览器时，浏览器测试和设置验收不启动，终端和 `summary.json` 写明“没跑”，不算通过也不算失败，提交前审查也不当作完整结果。GitHub 上没有浏览器仍然报错。
+决定：Linux 没有 UTF-8 语言设置时由启动器补上，否则中文下载文件名会变成 `download`。
+验证（云端 Linux，4 核）：34 个浏览器测试文件 42 项全过，约 92 秒，设置浏览器验收通过。直接相关的脚本测试 89 项通过，没有浏览器和模拟 GitHub 缺浏览器两种情形都实际跑过。
+未覆盖：没有在 Mac 上运行。ARM 的 Linux 不支持。
+
 ## 2026-12-25 — 合并前快查，规则不再让人等 CI · chore/quick-checks-no-ci-wait
 
 用户说“别等github机器了”，并从测试优化清单里要求“六条都做”，这是第三条。
