@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 52,
+      "detected": 53,
       "unannotated": []
     }
   },
@@ -756,7 +756,7 @@
         "ios/Melo/RunProgress*.swift",
         "ios/Melo/Execution*.swift",
         "ios/Melo/{ChatGPTProtocol,PhoneContext,PhoneTurnContext,TopicDividers,TopicDividerView,TopicPreview,HistoryView,Network,IOSReplyBackground,BackgroundReplyStorage,ParityVerification,ConcurrencyVerification,InteractionVerification}.swift",
-        "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
+        "ios/Tests/{AgentLoopTests,ChatGPTTests,ConversationFoundationTests,ConversationHistoryTests,ExecutionPageTests,ExecutionTests,NetworkTests,ParityRegressionTests,PhoneTurnContextTests,ReplyBackgroundTests,ReplyNotifierTests,RunProgressTests,SSETransportTests,SharedContractTests,TopicDividersTests}.swift",
         "shared/agent/**",
         "bench/interpretation/**",
         "scripts/{eval-interpretation,eval-local-families}.mjs",
@@ -1412,6 +1412,7 @@
           "ios/Melo/ReplyContentView.swift",
           "ios/Melo/ReplyDocument.swift",
           "ios/Melo/ReplyNotices.swift",
+          "ios/Melo/ReplyNotifier.swift",
           "ios/Melo/RunProgress.swift",
           "ios/Melo/RunProgressView.swift",
           "ios/Melo/SharedAgentCore.swift",
@@ -1597,6 +1598,7 @@
           "ios/Tests/ParityRegressionTests.swift",
           "ios/Tests/PhoneTurnContextTests.swift",
           "ios/Tests/ReplyBackgroundTests.swift",
+          "ios/Tests/ReplyNotifierTests.swift",
           "ios/Tests/RunProgressTests.swift",
           "ios/Tests/SSETransportTests.swift",
           "ios/Tests/SharedAgentCoreTests.swift",
@@ -1619,6 +1621,7 @@
         "source-tests-cross-module",
         "source-tests-execution-routes-20261110",
         "source-tests-index-html",
+        "source-tests-ios-notification-copy",
         "source-tests-self",
         "source-tests-task-replay",
         "source-tests-turn-model-20261110"
@@ -5301,6 +5304,7 @@
         "gen-visual-palette",
         "source-tests-desktop-shell-lifecycle",
         "source-tests-directory-scan",
+        "source-tests-ios-notification-copy",
         "source-tests-task-replay",
         "tooling-ios-tests",
         "tooling-test-plan"
@@ -6918,6 +6922,21 @@
       "note": "手机 suite 清单、资源预检、组合门禁去重与编译缓存的执行契约",
       "features": [
         "iphone",
+        "tooling"
+      ]
+    },
+    {
+      "id": "source-tests-ios-notification-copy",
+      "kind": "source-reading-test",
+      "reads": [
+        "ios/Melo/ReplyNotifier.swift"
+      ],
+      "tests": [
+        "scripts/native-translations.test.js"
+      ],
+      "note": "手机通知文字必须有五种语言",
+      "features": [
+        "chat",
         "tooling"
       ]
     },

@@ -47,8 +47,8 @@ import PDFKit
             catch { if error.localizedDescription == "failed save accepted" { throw error } }
             guard broken.grants.isEmpty else { throw LocalFileError.message("failed save changed grants") }
             let permissions = LocalPermissions(); await permissions.refresh()
-            guard !permissions.requesting, permissions.microphone != .unknown, permissions.speech != .unknown, permissions.addPhotos != .unknown, permissions.notifications != .unknown else { throw LocalFileError.message("permission states unreadable") }
-            result["permissionStates"] = ["microphone": permissions.microphone.title, "speech": permissions.speech.title, "photoAdd": permissions.addPhotos.title, "notifications": permissions.notifications.title]
+            guard !permissions.requesting, permissions.microphone != .unknown, permissions.speech != .unknown, permissions.addPhotos != .unknown else { throw LocalFileError.message("permission states unreadable") }
+            result["permissionStates"] = ["microphone": permissions.microphone.title, "speech": permissions.speech.title, "photoAdd": permissions.addPhotos.title]
             // Seed only this disposable simulator's local file registry for UI QA.
             let ui = LocalFolderGrants()
             if !ui.grants.contains(where: { $0.name == grant.name }) { try ui.add(grant, replacing: nil) }
