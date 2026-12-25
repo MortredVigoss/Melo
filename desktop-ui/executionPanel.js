@@ -245,7 +245,7 @@ function displayChange(record, page) {
       target.setAttribute('aria-label', t('代码改动'));
       target.showPopover();
     }
-    const heading = inspect ? '<header><strong>'+escapeHtml(record.querySelector('summary').innerText)+'</strong><button type="button" data-dismiss-change aria-label="'+escapeHtml(t('关闭窗口'))+'">×</button></header>' : '';
+    const heading = inspect ? '<header><strong>'+escapeHtml(record.querySelector('summary').innerText)+'</strong><button type="button" data-dismiss-change aria-label="'+escapeHtml(t('关闭'))+'">×</button></header>' : '';
     target.innerHTML = heading + renderCodeChange(op.change, page);
     if (inspect && !page) target.querySelector('[data-dismiss-change]').focus({preventScroll:true});
     return target;

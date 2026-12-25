@@ -181,7 +181,7 @@ export function installCitationDrawer({ fetchPreview }) {
           <div class="citation-drawer-title" data-cite-title>来源</div>
           <div class="citation-drawer-meta" data-cite-meta></div>
         </div>
-        <button type="button" class="citation-drawer-close" data-cite-close aria-label="${t('关闭窗口')}">×</button>
+        <button type="button" class="citation-drawer-close" data-cite-close aria-label="${t('关闭')}">×</button>
       </header>
       <div class="citation-drawer-quote" data-cite-quote-box></div>
       <div class="citation-drawer-body" data-cite-body>

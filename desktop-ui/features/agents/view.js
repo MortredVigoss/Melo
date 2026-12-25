@@ -103,7 +103,7 @@ function renderAgentCapabilities(selected,draft) {
   // older data where they disagree shows (and behaves) as off.
   const checked=k=>(value(k)===true||value(k)==='on')&&(k!=='delegate'||draft?.['cap_delegate']!==undefined||collaboration.canDelegate===true);
   const pending=selected.pendingCapabilityChange;
-  const settingText=value=>typeof value==='boolean'?t(value?'开启':'关闭'):Array.isArray(value)?value.join(', '):String(value);
+  const settingText=value=>typeof value==='boolean'?t(value?'开启':'不开启'):Array.isArray(value)?value.join(', '):String(value);
   const pendingChanges=pending ? [
     ...Object.entries(selected.capabilityLabels||{}).filter(([key])=>pending.requested.capabilities[key]&&!selected.capabilities?.[key]).map(([,label])=>t(label)),
     ...[['mcpServers','MCP 服务'],['skills','技能'],['connectors','连接器']].flatMap(([key,label])=>pending.requested.capabilities[key].filter(id=>!selected.capabilities?.[key]?.includes(id)).map(id=>`${t(label)}: ${id}`)),

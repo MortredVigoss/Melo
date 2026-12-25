@@ -1,3 +1,13 @@
+## 2026-12-25 — “关闭”按钮不再被译成 Off · fix/close-label
+
+用户说“六块都修”，这是文案那块的遗留。
+以前：“关闭”只有一条译文，按“开关已关”译成 Off。英文界面里 iPhone 团队面板和侧栏的关闭按钮显示成 Off，日、韩、西语同样译错。
+现在：“关闭”只表示把窗口关上（Close），开关的关用“不开启”（Off），两条各有五语译文。桌面设置、开发面板和 Agent 字段里的选项改用“不开启”，关闭按钮统一用“关闭”，去掉临时的“关闭窗口”词条。
+链路：`desktop-ui/translations.js` → `scripts/build-interface-languages.js` → `ios/Melo/Localizable.xcstrings`。检查在 `i18nCoverage.test.js`。
+验证（云端 Linux）：桌面界面测试 797 项，796 项通过、1 项跳过；chatFiles、language、agentSettings、agentSettingsSecurity 四个浏览器测试通过；iPhone 词条文件里五种语言已核对。
+未覆盖：Swift 没有编译，没在真 iPhone 上看过。
+
+
 ## 2026-12-25 — 高档和最高档的 Avatar 有金屑慢慢升起 · feat/portrait-gold-flakes
 
 用户说这两档“稍微加一点点粒子特效”，看过两个方案的视频后选了“方案一：金屑上升”。

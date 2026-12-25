@@ -152,7 +152,7 @@ export function renderDevelopmentPanel({ profiles = [], escapeHtml: escape, api,
         <p class="muted">填写两项即可启用。两个开发者使用相同的候选源码、任务和验收条件。</p>
       </details>
       <details><summary>iPhone 模拟器</summary>
-        <label>模拟器来源<select name="nativeMode"><option value="off" ${selected('off')}>${t('关闭')}</option><option value="local" ${selected('local')}>${t('本机已构建的参考应用')}</option><option value="worker" ${selected('worker')}>${t(state.inventory?.workerLocal ? '本机 Xcode 沙箱' : '隔离 Xcode 构建')}</option></select></label>
+        <label>模拟器来源<select name="nativeMode"><option value="off" ${selected('off')}>${t('不开启')}</option><option value="local" ${selected('local')}>${t('本机已构建的参考应用')}</option><option value="worker" ${selected('worker')}>${t(state.inventory?.workerLocal ? '本机 Xcode 沙箱' : '隔离 Xcode 构建')}</option></select></label>
         <label>参考应用的完整路径<input name="nativeApp" value="${escape(state.draft.nativeApp)}" placeholder="${escape(state.inventory?.referenceApp || '/…/Melo.app')}" /></label>
         <label>首屏必需控件标识（候选构建，可选）<input name="requiredControl" value="${escape(state.draft.requiredControl)}" /></label>
       </details>

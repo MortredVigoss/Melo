@@ -26,7 +26,7 @@ function managementDialog({title,fields=[],submitLabel='保存',submit}) {
  const output=document.createElement('pre');output.className='management-output';output.setAttribute('role','status');
  const actions=document.createElement('div');actions.className='inline-actions';
  const run=document.createElement('button');run.className='small-button is-primary';run.textContent=t(submitLabel);run.type='submit';
- const close=document.createElement('button');close.className='small-button';close.type='button';close.textContent=t('关闭窗口');close.onclick=()=>{dialog.close();dialog.remove();};
+ const close=document.createElement('button');close.className='small-button';close.type='button';close.textContent=t('关闭');close.onclick=()=>{dialog.close();dialog.remove();};
  actions.append(run,close);form.append(error,output,actions);dialog.append(form);document.body.append(dialog);dialog.showModal();
  dialog.addEventListener('cancel',()=>dialog.remove());
  form.addEventListener('submit',async event=>{event.preventDefault();event.stopPropagation();run.disabled=true;error.textContent='';try {const result=await submit(Object.fromEntries(new FormData(form)),form);if(result?.close){dialog.close();dialog.remove();}else output.textContent=typeof result==='string'?result:JSON.stringify(result,null,2);}catch(err){error.textContent=err.message;}finally{run.disabled=false;}});
