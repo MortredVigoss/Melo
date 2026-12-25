@@ -5,7 +5,7 @@
 现在：小 13、标准 14、大 18、更大 20，双方的话、列表、引用、表格和代码一起变，宽窄窗口相同。两个图标用文字颜色，箭头有自己的底。回复完成后用时只在回复下面，进行中仍在输入框上方。“回看任务空间”和上下文字左对齐。“复制链接”在悬停或键盘聚焦时出现在链接上方，没有悬停的设备仍在行内。任务空间没有任务时，0 只在资源账本里出现一次。
 链路：设置 → `localSettings.js` 写 `data-melo-text-size` → `localSettings.css` 的 `--melo-chat-size` → `.message-bubble`、代码和表格。用时：`executionPanel.js:paintTiming`。链接：`app.js:renderInlineText` → `linkActions.js`。
 边界：没有回复的已结束任务，用时仍在输入框上方。成果页不跟随对话字号，那里的链接同样改成悬停显示。iPhone 共用任务空间，已重新生成场景文件，同样去掉重复的 0。
-验证（云端 Linux）：VERIFY
+验证（云端 Linux）：选定的 JS 测试 558 项，553 通过，5 跳过，0 失败，设置浏览器验收、快查、生成物检查通过（run-cqVR7Y）。新增 `desktop-ui/e2e/readingText.browser.test.js`，在改前的代码上两项都失败，改后通过。在 1080、1320、1728 宽的中文和 1080、1728 宽的西班牙语界面看过截图。
 未覆盖：真机 Mac 的 WKWebView、iPhone 真机，动画（截图时减少了动态效果）。
 
 ## 2026-12-25 — 安卓：长标题有省略号，叫法和 Mac 一致，闹钟页去掉重复按钮 · fix/android-titles-and-names
