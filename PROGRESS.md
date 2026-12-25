@@ -51,7 +51,7 @@
 关窗口的默认值改为“自动”：还有提醒或定时任务要到点就留在 Dock，否则退出。设置里选过“退出 Melo”或“保持后台运行”的不受影响，三种都能选回来。
 链路：`main.swift:windowLeft / windowShouldClose` → `RunMonitor.swift:tell / windowLeft / somethingIsPlanned` → `/api/runs`、新增的 `GET /api/scheduled-tasks/pending` → `scheduler.js:plannedCount`。
 决定：Mac 图标仍不显示数字。没问到结果（服务没回应）时关窗口按以前的做法退出。Command + Q 仍是退出，不因提醒而多问。
-验证（云端 Linux）：__RESULT__
+验证（云端 Linux）：直接相关的 35 个测试文件通过（143 项，另有 6 项按平台跳过），快查通过。设置页在真实页面上看过宽窄两种和中英文。判断逻辑另用同样写法的 JavaScript 接真实登记跑通了 Mac 测试的全部步骤。
 未覆盖：Swift 没有在这里编译，`native-shutdown.test.js` 里新增的离开、收回和没有 runId 的通知这几步只能在 Mac 上跑。真机要看的是权限询问、通知收回、关窗口留在 Dock，步骤在[文档](docs/background-runs-20261225.md)第 5、7、9、10 条。
 
 ## 2026-12-25 — 高风险的回答先经独立复核 · feat/high-risk-independent-review
