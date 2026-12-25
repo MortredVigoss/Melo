@@ -193,7 +193,7 @@ test('registry: chat actions and the composer form are registered once; cross-pa
     'toggle-voice-call', 'toggle-voice-input',
   ]);
   assert.deepEqual(Object.keys(h.feature.forms), ['composer']);
-  for (const name of ['open-chat', 'new-chat', 'select-agent-profile', 'select-project', 'toggle-model-picker', 'toggle-chat-files']) {
+  for (const name of ['open-chat', 'new-chat', 'select-agent-profile', 'select-project', 'toggle-model-picker']) {
     assert.equal(h.actions.has(name), false, `${name} stays in app.js`);
   }
   // Agent picker: toggle, choose for this chat, Escape closes.
@@ -823,17 +823,20 @@ test('render hooks: thread scroll is restored only when the thread did not chang
   assert.equal(sse.streams.length, 0);
 });
 
-test('chat files toggle is handled before the dispatch, synchronously', () => {
+test('the open conversation gives the bar its name, files and actions, and nothing without one', () => {
   const h = harness();
-  document.querySelector('#app').innerHTML = '<details class="chat-files-panel"><summary data-action="toggle-chat-files">对话文件</summary></details>';
-  const summary = document.querySelector('summary');
-  let prevented = false;
-  const event = { preventDefault: () => { prevented = true; } };
-  assert.equal(h.feature.handleChatFilesToggle('toggle-chat-files', summary, event), true);
-  assert.equal(prevented, true);
-  assert.equal(summary.parentElement.open, true);
-  assert.equal(h.chat().chatFilesOpen, true);
-  assert.equal(h.feature.handleChatFilesToggle('open-chat', summary, event), false);
+  h.state.bootstrap.activeChat = { ...h.state.bootstrap.activeChat, title: '<b>名字</b>', projectId: 'p1' };
+  h.state.bootstrap.projects = [{ id: 'p1', name: '<i>项目</i>' }];
+  h.state.bootstrap.workspace = { selectedFile: { content: '<script>1</script>' } };
+  const host = document.createElement('div');
+  host.innerHTML = h.feature.renderThreadTitle() + h.feature.renderThreadActions();
+  assert.equal(host.querySelector('h1').textContent, '<b>名字</b>');
+  assert.equal(host.querySelector('.thread-project').textContent, '<i>项目</i>');
+  assert.equal(host.querySelector('.chat-files pre').textContent, '<script>1</script>');
+  assert.deepEqual([...host.querySelectorAll('.chat-more [data-action]')].map(node => node.dataset.action), ['delete-active-chat', 'save-chat-as-skill']);
+  assert.ok([...host.querySelectorAll('details')].every(node => !node.open));
+  h.state.bootstrap.activeChat = null;
+  assert.equal(h.feature.renderThreadTitle() + h.feature.renderThreadActions(), '');
 });
 
 test('a task-scope card joins the permission queue with its tools and leaves it when the turn ends', async () => {

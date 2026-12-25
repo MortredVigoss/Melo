@@ -4,6 +4,7 @@ import { resolvedModelCapabilities } from '../shared/agent/modelCapabilities.js'
 import { reasoningState } from '../src/shared/reasoningLevel.js';
 import { userFacingAgents } from '../src/shared/userAgents.js';
 import { t, ui } from './i18n.js';
+import { settingRow } from './settingRow.js';
 const routingLabels = { light:'轻', standard:'标准', strong:'强', high_risk:'高风险任务', deep_research:'深入研究', task_shape:'任务要求', simple:'简单任务', ambiguous:'默认标准档', judgment:'任务判断', requested_escalation:'模型请求升档', repeated_failure:'重复失败', tool_rounds:'工具轮次增加', side_effect:'有副作用的操作' };
 const labels = PROVIDER_DEFAULTS.labels;
 
@@ -28,14 +29,12 @@ export function connectionModelOptions(config, profile = null) {
 }
 
 export function renderDefaultModelSettings(config, escape) {
-  return ui`<section class="surface-card default-model-settings">
+  return ui`<section class="surface-card settings-card default-model-settings">
     <h2 class="pane-title">默认回答模型</h2>
     <p class="page-kicker">沿用当前连接的账号与密钥。未单独指定模型的对话使用这里的选择；Agent或对话已指定的模型保留。</p>
     <form class="config-form" data-form="default-model-config">
-      <label class="label">选择模型<select class="config-select" name="model" required aria-label="系统默认回答模型">
-        ${connectionModelOptions(config).map(model => ui`<option value="${escape(model)}" ${model === config.model ? 'selected' : ''}>${escape(modelLabel(model))} · ${escape(model)}</option>`).join('')}
-      </select></label>
-      <p class="list-row-meta">点击编辑后选择，保存后生效。其他平台或自定义模型 ID 可在上方“连接模型服务”配置；可用性以实际请求为准。</p>
+      ${settingRow({ id: 'default-model', label: t('选择模型'), spoken: t('系统默认回答模型'), notes: [t('点击编辑后选择，保存后生效。其他平台或自定义模型 ID 可在上方“连接模型服务”配置；可用性以实际请求为准。')],
+        control: names => `<select class="config-select" name="model" required ${names}>${connectionModelOptions(config).map(model => `<option value="${escape(model)}" ${model === config.model ? 'selected' : ''}>${escape(modelLabel(model))} · ${escape(model)}</option>`).join('')}</select>` })}
     </form>
   </section>`;
 }

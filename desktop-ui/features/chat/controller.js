@@ -1519,15 +1519,6 @@ export const chatForms = {
   },
 };
 
-// app.js's click listener, before the action dispatch (its old position): the
-// chat files <summary> must preventDefault synchronously or the <details>
-// toggles natively as well, so this stays an early branch, not a registry
-// action. Returns true when it handled the click.
-export function handleChatFilesToggle(action, trigger, event) {
-  if(action==='toggle-chat-files') {event.preventDefault();chatState.chatFilesOpen=!chatState.chatFilesOpen;trigger.parentElement.open=chatState.chatFilesOpen;return true;}
-  return false;
-}
-
 // 'input' listener branch for the composer textarea, called at its old
 // position. Returns true when it handled the event.
 export function handleComposerInput(target) {

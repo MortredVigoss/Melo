@@ -4170,7 +4170,7 @@ function renderModelPage() {
       ${renderSearchSettings(config)}
       ${renderImageSettings(config)}
       <details class="model-prompt-settings"><summary>全局系统提示词</summary>
-        <section class="surface-card">
+        <section class="surface-card settings-card">
           <p>应用于模型请求的基础指令。保存这里不会更换模型连接。</p>
           <form id="model-config-form" class="config-form" data-form="model-config">
             <label class="label">系统提示词
@@ -4634,6 +4634,8 @@ function render({ background = false, changedSections = null } = {}) {
   // grows multi-line. Codex P1 follow-up 2026-05-05.
   const _isChatView =
     uiState.bootstrap?.settings?.activeView === 'chat' && !!_chat && !uiState.neuralOverview;
+  // The code page keeps its own heading, beside its workspace and approvals.
+  const chatInBar = _isChatView && uiState.bootstrap.settings.activeMode !== 'code';
   applyLocalAppearance(uiState.bootstrap, uiState);
   const neuralGroup = uiState.neuralGroup || groupForSettings(uiState.bootstrap.settings);
   const neuralStage = resolveWorkspaceStage(uiState.neuralOverview, uiState.neuralExpanded);
@@ -4651,7 +4653,7 @@ function render({ background = false, changedSections = null } = {}) {
         ${renderSyncConflicts(uiState.bootstrap.agentSettingsConflicts,escapeHtml,true)}
         ${renderSyncConflicts(uiState.bootstrap.projectMemoryConflicts,escapeHtml,'project-memory')}
         ${uiState.bootstrap.agentPersonaRecoveries?.length ? ui`<details><summary>本机人设恢复副本</summary><p>冲突选择前保留的全文；可复制到 Agent 编辑器后明确保存。</p>${uiState.bootstrap.agentPersonaRecoveries.map(row=>`<details><summary>${escapeHtml(row.key)} · ${escapeHtml(row.createdAt)}</summary><pre tabindex="0">${escapeHtml(JSON.stringify(row.agents,null,2))}</pre></details>`).join('')}</details>` : ''}
-        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(uiState.bootstrap.settings.activeView==='search'?t('搜索'):neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span>'}${runsFeature.renderLiveRuns()}${uiState.neuralOverview ? '' : '<button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
+        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(uiState.bootstrap.settings.activeView==='search'?t('搜索'):neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span>'}${chatInBar ? chatFeature.renderThreadTitle() : ''}${runsFeature.renderLiveRuns()}${chatInBar ? chatFeature.renderThreadActions() : ''}${uiState.neuralOverview ? '' : '<button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
         <div class="content-shell${_isChatView ? ' is-chat-view' : ''}">
           ${pageHtml}
           <div class="content-scrollbar" aria-hidden="true">
@@ -5074,7 +5076,6 @@ document.addEventListener('click', async event => {
 
   const action = trigger.dataset.action;
   if (action === 'live-voice-settings') { window.webkit?.messageHandlers?.meloVoice?.postMessage({action:'callSettings',language:currentLanguage()}); return; }
-  if (chatFeature.handleChatFilesToggle(action, trigger, event)) return;
   if (action?.startsWith('image-')) {
     event.preventDefault();
     try { await handleImageAction(action, { config: uiState.bootstrap.settings.config, attachments: chatFeature.composerAttachments(), api, render, refresh: () => loadBootstrap(uiState.searchQuery, { quiet: true }) }); } catch (error) { notify({level:'error',text:error.message}); }

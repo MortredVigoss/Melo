@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 791,
-      "edges": 2802,
+      "modules": 794,
+      "edges": 2820,
       "roots": [
         "src",
         "desktop-ui",
@@ -1311,7 +1311,7 @@
       },
       "usedBy": {
         "agents": 42,
-        "approvals": 11,
+        "approvals": 12,
         "channels": 9,
         "desktop-shell": 18,
         "development": 4,
@@ -2124,6 +2124,7 @@
         "src/providers/openRouterOAuth.js",
         "src/shared/{llmProviders,modelCatalog,fastGeneration}.js",
         "desktop-ui/localSettings.*",
+        "desktop-ui/settingRow.*",
         "desktop-ui/settingsEdit.*",
         "desktop-ui/modelPresentation.*",
         "desktop-ui/language*.*",
@@ -2135,7 +2136,7 @@
         "ios/Tests/{CodexOAuthTests,ConnectionProbeTests,EditDraftStorageTests,EditDraftTests,InterfaceLanguageTests}.swift"
       ],
       "modules": {
-        "desktop-ui": 6,
+        "desktop-ui": 7,
         "src": 14
       },
       "entryModules": [
@@ -2169,6 +2170,13 @@
             "chat",
             "desktop-shell",
             "projects"
+          ]
+        },
+        {
+          "module": "desktop-ui/settingRow.js",
+          "importedBy": [
+            "desktop-shell",
+            "media"
           ]
         },
         {
@@ -2285,7 +2293,7 @@
         "agents": 3,
         "approvals": 1,
         "chat": 16,
-        "desktop-shell": 10,
+        "desktop-shell": 11,
         "media": 1,
         "platform": 30,
         "sync": 3,
@@ -2296,10 +2304,10 @@
         "approvals": 8,
         "channels": 2,
         "chat": 13,
-        "desktop-shell": 14,
+        "desktop-shell": 18,
         "development": 1,
         "knowledge": 1,
-        "media": 8,
+        "media": 9,
         "memory": 15,
         "platform": 17,
         "projects": 1,
@@ -2338,6 +2346,7 @@
         "desktop-ui/localSettings.js",
         "desktop-ui/modelPresentation.css",
         "desktop-ui/modelPresentation.js",
+        "desktop-ui/settingRow.js",
         "desktop-ui/settingsEdit.css",
         "desktop-ui/settingsEdit.js"
       ],
@@ -2380,6 +2389,7 @@
           "desktop-ui/localSettings.launchAtLogin.test.js",
           "desktop-ui/localSettings.test.js",
           "desktop-ui/modelPresentation.test.js",
+          "desktop-ui/settingRow.test.js",
           "desktop-ui/settingsEdit.test.js",
           "src/codexAuth.executable.test.js",
           "src/config.codexCatalogMigration.test.js",
@@ -3383,7 +3393,7 @@
         "knowledge": 1,
         "memory": 1,
         "platform": 23,
-        "settings": 8,
+        "settings": 9,
         "tools": 5,
         "voice": 1
       },
@@ -3688,7 +3698,7 @@
         "desktop-ui/e2e/approval.browser.test.js"
       ],
       "modules": {
-        "desktop-ui": 12,
+        "desktop-ui": 14,
         "src": 36
       },
       "entryModules": [
@@ -3910,8 +3920,8 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 11,
-        "desktop-shell": 15,
+        "chat": 12,
+        "desktop-shell": 18,
         "media": 1,
         "platform": 41,
         "projects": 4,
@@ -3965,9 +3975,11 @@
       "desktopUi": [
         "desktop-ui/features/approvals/api.js",
         "desktop-ui/features/approvals/approvals.css",
+        "desktop-ui/features/approvals/card.js",
         "desktop-ui/features/approvals/context.js",
         "desktop-ui/features/approvals/controller.js",
         "desktop-ui/features/approvals/index.js",
+        "desktop-ui/features/approvals/operationCard.js",
         "desktop-ui/features/approvals/state.js",
         "desktop-ui/features/approvals/view.js",
         "desktop-ui/features/schedules/context.js",
@@ -3999,6 +4011,7 @@
           "desktop-ui/capabilityElevation.browser.test.js",
           "desktop-ui/e2e/approval.browser.test.js",
           "desktop-ui/features/approvals/controller.test.js",
+          "desktop-ui/features/approvals/operationCard.test.js",
           "desktop-ui/features/approvals/taskScope.test.js",
           "desktop-ui/features/schedules/schedules.test.js",
           "desktop-ui/fileSafetyResponse.test.js",
@@ -4222,14 +4235,14 @@
         "memory": 2,
         "platform": 21,
         "projects": 5,
-        "settings": 14,
+        "settings": 18,
         "sync": 2,
         "tools": 13,
         "voice": 2
       },
       "usedBy": {
         "agents": 13,
-        "approvals": 15,
+        "approvals": 18,
         "chat": 36,
         "development": 1,
         "knowledge": 1,
@@ -4237,7 +4250,7 @@
         "memory": 8,
         "platform": 2,
         "projects": 7,
-        "settings": 10,
+        "settings": 11,
         "sync": 1,
         "tools": 24,
         "voice": 2
@@ -4382,6 +4395,7 @@
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
+          "desktop-ui/e2e/chatPage.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/homeLevelAndNext.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
@@ -4391,6 +4405,7 @@
           "desktop-ui/e2e/readingText.browser.test.js",
           "desktop-ui/e2e/reminderNotice.browser.test.js",
           "desktop-ui/e2e/scheduledTask.browser.test.js",
+          "desktop-ui/e2e/settingsRows.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
           "desktop-ui/galaxyBackdrop.browser.test.js",

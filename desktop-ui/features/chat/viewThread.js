@@ -308,10 +308,50 @@ function renderThreadArtifactStrip(artifacts) {
   `;
 }
 
+// The open conversation in the top bar: its name on the left, its files and
+// actions on the right. The page below holds only the text and the composer.
+function renderThreadTitle() {
+  const chat = activeChat();
+  if (!chat) return '';
+  const project = getBootstrap().projects.find(p => p.id === chat.projectId);
+  return ui`<div class="thread-heading" data-neural-key="thread-heading">
+    <h1 class="page-title compact" title="${escapeHtml(chatTitle(chat.title))}">${escapeHtml(chatTitle(chat.title))}</h1>
+    ${project ? ui`<span class="thread-project" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>` : ''}
+  </div>`;
+}
+
+function renderThreadActions() {
+  const chat = activeChat();
+  if (!chat) return '';
+  const { selectedFile } = getBootstrap().workspace;
+  return ui`<div class="thread-actions" data-neural-key="thread-actions">
+    <details class="reading-menu chat-files-panel">
+      <summary>对话文件</summary>
+      <div class="reading-options chat-files">
+        ${renderWorkspaceExplorer()}
+        ${selectedFile ? ui`<pre>${escapeHtml(selectedFile.content)}</pre>` : ''}
+      </div>
+    </details>
+    <details class="reading-menu chat-more">
+      <summary aria-label="更多操作">•••</summary>
+      <div class="reading-options">
+        <button class="small-button" type="button" data-action="delete-active-chat">删除此对话</button>
+        <button
+          class="small-button is-outline"
+          type="button"
+          data-action="save-chat-as-skill"
+          data-chat-id="${escapeHtml(chat.id)}"
+          title="从这段对话起草一个可复用技能，保存前会先让你确认。"
+        >
+          存为技能
+        </button>
+      </div>
+    </details>
+  </div>`;
+}
+
 function renderRegularChatPage({overview=false}={}) {
   const chat = overview ? null : activeChat();
-  const project = getBootstrap().projects.find(p=>p.id===chat?.projectId);
-
   const stars = ui`<i class="star-ice"></i><i class="star-fire"></i><i class="star-storm"></i>`;
   const lastMessage = chat?.messages?.findLast(message => !isToolTraceMessage(message));
   const streamingHere = chatState.sending && chatState.streamingChatId === chat?.id;
@@ -338,36 +378,6 @@ function renderRegularChatPage({overview=false}={}) {
     <section class="page is-chat">
       <div class="chat-thread">
         ${portrait}
-        <div class="thread-header">
-          <div>
-            <h1 class="page-title compact" title="${escapeHtml(chatTitle(chat.title))}">
-              ${escapeHtml(chatTitle(chat.title))}
-              <span class="thread-title-caret">${icon.chevronDown}</span>
-            </h1>
-            <div class="thread-meta">
-              ${
-                project ? ui`<span class="chip">${escapeHtml(project.name)}</span>` : ''
-              }
-            </div>
-          </div>
-          <details class="reading-menu chat-more">
-            <summary aria-label="更多操作" class="reading-control">•••</summary>
-            <div class="reading-options">
-            <button class="small-button" type="button" data-action="delete-active-chat">删除此对话</button>
-            <button
-              class="small-button is-outline"
-              type="button"
-              data-action="save-chat-as-skill"
-              data-chat-id="${chat.id}"
-              title="从这段对话起草一个可复用技能，保存前会先让你确认。"
-            >
-              存为技能
-            </button>
-            </div>
-          </details>
-        </div>
-
-        <details class="chat-files-panel" ${chatState.chatFilesOpen ? 'open' : ''}><summary data-action="toggle-chat-files">对话文件</summary>${renderWorkspaceExplorer()}${getBootstrap().workspace.selectedFile ? ui`<pre>${escapeHtml(getBootstrap().workspace.selectedFile.content)}</pre>` : ''}</details>
         <div class="thread-scroll-region">
           ${renderMessageList(chat)}
         </div>
@@ -424,4 +434,4 @@ function renderActiveToolCallsStrip(calls) {
   });
 }
 
-export { patchLiveRunSteps, renderStreamingFast, syncVizBlocks, renderMessageList, renderThreadArtifactStrip, renderRegularChatPage };
+export { patchLiveRunSteps, renderStreamingFast, syncVizBlocks, renderMessageList, renderThreadArtifactStrip, renderRegularChatPage, renderThreadTitle, renderThreadActions };

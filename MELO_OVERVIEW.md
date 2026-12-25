@@ -14,13 +14,17 @@
 
 ## 2. 当前事实
 
+- **设置页** 12-25 起工具与任务、模型、系统设置三页的每一项都由 `desktop-ui/settingRow.js:settingRow` 画成一行：名称和说明在左，开关或输入在右，没点编辑时看起来是只读。新设置项用它，不要另写排法。`desktop-ui/e2e/settingsRows.browser.test.js` 会逐行量位置。真机 Mac 未看，记录见 [PROGRESS.md](PROGRESS.md)。
+
+- **批准卡** 12-25 起只有一种外形（`desktop-ui/features/approvals/card.js`），文件、命令、工具的内容在同目录 `operationCard.js`，其余在 `view.js`。全文和警告不折叠，路径只有确定在工作区里才收起。排队和提交仍在 `app.js`。批准判断没有变。真机 Mac 未看。规则见 [界面规范](docs/ui-design-language.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+
 - **界面文案** 12-25 起页面上的字都从 `desktop-ui/translations.js` 取，五种语言齐全；服务端写的英文名（主 Agent、内置技能、功能页、命令模板等）在 `desktop-ui/serverCopy.js` 换成界面语言，用户和模型写的内容不动。Mac 的菜单、退出弹窗和启动错误跟着页面语言（页面发 `interfaceLanguage`，`desktop-app/main.swift:localText` 取词）。页面名和侧栏一致：安全、工具与任务、定时任务、模型、知识与成果，指路写「系统 → 安全」。`desktop-ui/i18nCoverage.test.js` 会查出只写了一种语言的字。Swift 未编译，真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **思考档位** 12-25 起，每段对话可以在输入框里选思考档位，写进请求；没选过时和以前一样。选择存在对话的 `reasoningChoice`，只对选它时的模型有效，手机同步不带。规则只在 `src/shared/reasoningLevel.js`，页面和服务端共用。服务没声明档位时不显示开关。首页输入框下的三件事在 `desktop-ui/features/chat/homeNext.js`。真实模型和真机 Mac 未试。
 
 - **页面排版** 12-25 起各页共用一种标题、圆角、按钮高度和下拉箭头，弹窗按钮按确认、取消、其他排列，侧栏只亮当前页。`desktop-ui/e2e/pageLayout.browser.test.js` 在真实页面上逐页检查。真机 Mac 未看。规则见 [界面规范](docs/ui-design-language.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **对话区** 12-25 起设置里的对话字号决定正文、列表、表格和代码的大小，规则只在 `desktop-ui/localSettings.css`。已完成的回复自己显示用时，输入框上方不再重复。句子里的链接悬停时才显示“复制链接”。回答里的标题和加粗是真的标题和 `<strong>`，屏幕、复制和预览的文字都来自 `src/shared/replyDocument.js:emphasisSpans`。真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
+- **对话区** 12-25 起设置里的对话字号决定正文、列表、表格和代码的大小，规则只在 `desktop-ui/localSettings.css`。已完成的回复自己显示用时，输入框上方不再重复。句子里的链接悬停时才显示“复制链接”。回答里的标题和加粗是真的标题和 `<strong>`，屏幕、复制和预览的文字都来自 `src/shared/replyDocument.js:emphasisSpans`。对话标题、对话文件和更多操作在顶部栏。正文和输入框同一列，人物在右边自己的位置，尺寸和列宽在 `desktop-ui/readingShell.css`。真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **提醒和通知** 12-25 起“提醒我”到点和任务结束走同一份通知（`src/runtime/liveRuns.js`），开着的页面立刻显示，几件事一起发生时逐条提示，没看过的对话留在顶栏。Mac 上的系统通知未在真机验证。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 

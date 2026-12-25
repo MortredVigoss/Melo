@@ -1,3 +1,35 @@
+## 2026-12-25 — 批准卡先说要做什么，按钮排整齐，长路径收起来 · feat/approval-card
+
+用户看过改版图后说“十项都做”，这是批准卡那一项（B3）。
+以前：标题只说“新建文件”，不说是哪个文件，谁要做的永远写成“Agent”。四个按钮和两段说明挤成一行，卡片撑到整屏，长路径出现两次。
+现在：标题说动作和文件名，下一行说谁和在哪里，再是警告、全文、按钮。允许这一次是主按钮，这次任务都允许在旁边，拒绝在最右，始终允许在底部小字，范围写在旁边。工具、临时授权、定时任务的卡用同一种外形，卡片不透明，最宽 560px。
+没有放松：全文和行数、截断提示、每条警告都不折叠，警告移到全文上面。路径只有确定在工作区里、不经过符号链接、不敏感时才收进“看完整路径”。`data-*`、批准判断和按钮顺序不变。下一张卡不再接住上一张的焦点和输入的文字。
+顺带修好：事件里本来就有的 `agentId` 没有传到卡上；删除第二步总是写“工作区外”；新建文件夹写成新建文件，正文是一句英文。
+链路：`fileSafetyGate.js:_prompt`（只多了显示用的 `workspacePath`、`isDirectory`）→ `turnReceiver.js` → `app.js:renderToolPermissionDialog` → `features/approvals/index.js:renderPrompt` → `operationCard.js`、`view.js` → `card.js`。回答仍走 `app.js:submitPermission`。
+边界：手机的批准卡没有改。风险一栏还是只写代码能认出的种类。
+验证（云端 Linux）：TESTS_HERE
+未覆盖：真机 Mac 的 WKWebView。日、韩、西语译文没有母语者核对。
+
+## 2026-12-25 — 对话页顶部并成一行，正文和输入框同一列 · feat/chat-page-alignment
+
+用户看过改版图后说“十项都做”，这是第七项（B2）。
+以前：对话标题、对话文件和更多操作在页面里另占两行，正文、输入框左右不齐，人物压在内容区，遇到表格或代码要藏起来。
+现在：标题、对话文件和更多操作进顶部栏，正文从栏下开始。正文和输入框同一列，人物在右边自己的位置，宽内容碰不到她，不再隐藏。内容区窄于 821px 时保持原来的排法和隐藏规则，只有标题进了顶部栏。
+决定：对话文件和“更多操作”用同一套菜单：从栏下弹出，按 Esc 或点别处关闭，焦点回到按钮。它的开合以前另存一份状态，现在不需要，已删。编程页保留自己的标题栏。输入框的控件排一行，名字太长先缩短，以前加上思考档位后在 560 到 1080 宽会叠在一起。
+链路：`app.js:render` → `viewThread.js:renderThreadTitle`、`renderThreadActions` → `.reading-bar`；菜单 `composerOverlays.js`；列和人物的位置在 `readingShell.css`。人物是否暂停看它有没有真的被隐藏（`portraitScene.js:refresh`）。
+验证（云端 Linux）：选出的 511 个测试文件 4738 项，4716 通过，21 跳过，1 项因云端没有本机向量模型不能跑，与改动无关（run-3f8Yy2）。并入 #87 后又跑了直接相关的测试、设置浏览器验收和快查，通过。新增 `desktop-ui/e2e/chatPage.browser.test.js`，六种窗口加四档字号。看过四档 Avatar 和最高档的三种姿势。
+未覆盖：真机 Mac 的 WKWebView。
+## 2026-12-25 — 设置改成一行一项，名称在左、开关在右，说明跟着自己那一项 · feat/settings-rows
+
+用户看过前后对比图后说“十项都做”，这里是设置页那一项。
+以前：工具与任务页是一片复选框，说明写在页尾，离它管的开关很远。模型页和系统设置各有各的排法，宽窗口里名称和开关隔得很远。
+现在：工具与任务、模型、系统设置三页都是居中一栏，最宽 800px，一组设置一张卡，一项一行。说明直接写在名称下面，意思没有删。系统沙箱没启用的提醒跟在沙箱开关下，用金色。
+没点编辑时开关只有轮廓，值显示成右对齐的文字；先编辑、再保存不变。仍是原生复选框，键盘、读屏和整行点击都能用，读屏先读名称，再读说明。窗口窄时，要填写的项换成上下两行。
+链路：`settingRow.js:settingRow` ← `behaviorSettings.js`、`interpretationSettings.js`、`searchSettings.js`、`imageControls.js`、`llmConnections.js`、`usageBudget.js`、`modelPresentation.js`、`localSettings.js`；样式在 `surfaceUnify.css` 的 Settings 一节和 `readingShell.css`。
+边界：保存的数据和接口没动。文案只改了一句，“填在上面”改成“填在这一项里”，因此重新生成了 iPhone 共用文件。Agent 编辑页、连接器页和 JSON 大文本框没改。
+验证（云端 Linux）：`npm test -- --files` 选出的 JS 测试 766 项，761 通过，5 跳过，0 失败，设置浏览器验收、快查、生成物检查通过（run-FMGRQj）。并入界面文案后又跑界面测试 400 项，399 通过，1 跳过。新增 `settingsRows.browser.test.js`，中文和西班牙语、720 到 1728 宽逐行量位置，并用键盘开关、保存。
+未覆盖：真机 Mac 的 WKWebView。
+
 ## 2026-12-25 — 界面文案：五种语言都看得到自己的语言，页面只有一个名字 · fix/ui-wording
 
 用户看过 37 处界面问题后说“六块都修”，这是文案那块（第 2、10、11、23 条和缺的读屏名称）。

@@ -1,9 +1,11 @@
 import { billingTemplates } from './billingTemplates.js';
 import { escapeHtml as e, t, ui } from './i18n.js';
+import { nameAndNote, settingRow } from './settingRow.js';
 const TEMPLATE_NAMES = { 'OpenAI management API': 'OpenAI 管理 API', 'Claude cost analytics': 'Claude 费用分析', 'DeepSeek balance': 'DeepSeek 余额' };
+const row = (id, text, control) => settingRow({ id, ...nameAndNote(text), control });
 export function renderUsageBudget(draft) {
   const p = draft.usageBudget || {}, price = p.prices?.[draft.model];
-  const field = (key,label,value,type='number')=>`<label class="label">${e(t(label))}<input class="config-input" data-budget-field="${key}" type="${type}" ${type==='number'?'min="0" step="any"':''} value="${e(value ?? '')}"></label>`;
+  const field = (key,label,value,type='number')=>row('budget-'+key, t(label), names=>`<input class="config-input" data-budget-field="${key}" ${names} type="${type}" ${type==='number'?'min="0" step="any"':''} value="${e(value ?? '')}">`);
   return ui`<details class="list-row-meta" data-usage-budget><summary>用量与预算</summary>
     <p>本机独立额度；其他设备请分配各自份额。Melo 外部调用不受此额度控制。未知费用不会当成零。</p>
     ${field('currency','币种',p.currency || 'USD','text')}${field('timeZone','预算时区',p.timeZone || 'UTC','text')}
@@ -46,9 +48,9 @@ export function renderUsageSummary(summary) {
 export function renderBilling(draft) {
   return ui`<details class="list-row-meta"><summary>供应商账单与官方限额</summary>
     <p>官方记录可能延迟；与本机估价分开显示。管理凭证独立保存，不会自动使用推理密钥。未提供对应接口的能力只能去供应商控制台设置。</p>
-    <label class="label">接口模板<select class="config-select" data-billing-template><option value="">自定义 / 保留当前配置</option>${billingTemplates.map((v,i)=>`<option value="${i}">${e(t(TEMPLATE_NAMES[v.name] || v.name))}</option>`).join('')}</select></label>
-    <label class="label">账单管理凭证<input class="config-input" type="password" name="billingKey" autocomplete="off" value="" placeholder="${e(t(draft.hasBillingKey?'已保存；留空保留':'使用具备对应权限的凭证'))}"></label>
-    <label class="label"><input type="checkbox" name="clearBillingKey" ${draft.clearBillingKey?'checked':''}>清除账单凭证</label>
+    ${row('billing-template', t('接口模板'), names=>ui`<select class="config-select" data-billing-template ${names}><option value="">自定义 / 保留当前配置</option>${billingTemplates.map((v,i)=>`<option value="${i}">${e(t(TEMPLATE_NAMES[v.name] || v.name))}</option>`).join('')}</select>`)}
+    ${row('billing-key', t('账单管理凭证'), names=>`<input class="config-input" type="password" name="billingKey" autocomplete="off" ${names} value="" placeholder="${e(t(draft.hasBillingKey?'已保存；留空保留':'使用具备对应权限的凭证'))}">`)}
+    ${row('billing-clear', t('清除账单凭证'), names=>`<input type="checkbox" name="clearBillingKey" ${names} ${draft.clearBillingKey?'checked':''}>`)}
     <label class="label">官方接口配置 JSON<textarea class="config-input" name="billingConnectorJSON" rows="4">${e(draft.billingConnectorJSON ?? JSON.stringify(draft.billingConnector || {},null,2))}</textarea></label>
   </details>`;
 }
@@ -64,7 +66,7 @@ export function renderBillingActions(draft, disabled) {
   const labels={project:'项目 ID',keyID:'API Key ID',start:'开始时间（ISO）',end:'结束时间（ISO）',startUnix:'开始时间（Unix 秒）',endUnix:'结束时间（Unix 秒）',minorAmount:'官方限额（最小货币单位）',currency:'币种'};
   return ui`<details><summary>查询与设置官方额度</summary>
     <p>只列出当前连接配置的官方能力。官方限额不会替换 Melo 的本机额度。</p>
-    ${keys.map(key=>`<label class="label">${e(t(labels[key] || key))}<input class="config-input" data-billing-parameter="${e(key)}" value="${e(values[key] ?? '')}"></label>`).join('')}
+    ${keys.map(key=>row('billing-parameter-'+key, t(labels[key] || key), names=>`<input class="config-input" data-billing-parameter="${e(key)}" ${names} value="${e(values[key] ?? '')}">`)).join('')}
     <details><summary>高级参数</summary><label class="label">查询参数 JSON<textarea class="config-input" name="billingParameters" data-billing-parameters rows="3">${e(params)}</textarea></label></details>
     ${Object.keys(caps).map(op=>`<button type="button" class="small-button" data-action="llm-billing-${e(op)}" ${disabled}>${e(t({costs:'查询官方费用',balance:'查询余额',projects:'查询项目',limits:'读取官方限额',setLimit:'应用官方限额'}[op]))}</button>`).join('') || e(t('未配置官方接口；本机预算仍然可用。'))}
     ${caps.setLimit?ui`<label class="label"><input type="checkbox" data-billing-confirm>我确认将参数中的限额写入供应商</label>`:''}
@@ -90,8 +92,8 @@ export function renderUsageReconcile(summary, disabled = '', draft = {}) {
   const pager = pages < 2 ? '' : `<select aria-label="${e(t('调用记录'))}" class="config-select" data-usage-correction="page">${Array.from({length:pages},(_,i)=>`<option value="${i}" ${i===page?'selected':''}>${i+1} / ${pages}</option>`).join('')}</select>`;
   return ui`<details ${draft.id || draft.page ? 'open' : ''}><summary>核对未知用量</summary><p>仅在已核对供应商记录后填写。原回执保留；仍在运行的请求不能修改。</p>
     ${pager}
-    <label class="label">调用记录<select class="config-select" data-usage-correction="id"><option value="">—</option>${visible.map(r=>`<option value="${e(r.id)}" ${draft.id===r.id?'selected':''}>${e(new Date(r.at).toLocaleString())} · ${e(r.model)} · ${e(r.status)} · ${e((r.missing || []).join(', '))} · ${e(r.id)}</option>`).join('')}</select></label>
-    <label class="label">已核对金额<input class="config-input" type="number" min="0" step="any" data-usage-correction="cost" value="${e(draft.cost ?? '')}"></label>
+    ${row('usage-record', t('调用记录'), names=>`<select class="config-select" data-usage-correction="id" ${names}><option value="">—</option>${visible.map(r=>`<option value="${e(r.id)}" ${draft.id===r.id?'selected':''}>${e(new Date(r.at).toLocaleString())} · ${e(r.model)} · ${e(r.status)} · ${e((r.missing || []).join(', '))} · ${e(r.id)}</option>`).join('')}</select>`)}
+    ${row('usage-cost', t('已核对金额'), names=>`<input class="config-input" type="number" min="0" step="any" data-usage-correction="cost" ${names} value="${e(draft.cost ?? '')}">`)}
     <label class="label">已核对用量 JSON<textarea class="config-input" rows="2" data-usage-correction="quantities">${e(draft.quantities ?? '{}')}</textarea></label>
     <label class="label"><input type="checkbox" data-usage-correction="confirmed" ${draft.confirmed?'checked':''}>我已核对该调用的金额和用量</label>
     <button type="button" class="small-button" data-action="llm-usage-reconcile" ${disabled}>保存核对结果</button></details>`;
