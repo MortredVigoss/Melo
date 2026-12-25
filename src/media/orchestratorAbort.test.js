@@ -56,67 +56,6 @@ async function buildSilentVideo(videoPath, durationSec = 6) {
 
 const ffmpegOk = await ffmpegAvailable();
 
-test('enrichMessageWithMediaContext: hanging audio download is aborted by per-attachment budget', async () => {
-  // 200ms per-attachment budget so the test is fast. Production default 15s.
-  _setMediaBudgetsForTests({ totalMs: 5000, perAttachmentMs: 200 });
-
-  let downloadHit = false;
-  let connectionAbortedByClient = false;
-  const server = createServer((req, res) => {
-    downloadHit = true;
-    req.on('close', () => {
-      // Node sets `aborted` true when the client (our fetch) aborts mid-flight
-      // BEFORE the response ends. `complete` is true if the server sent a
-      // proper response. We hung — never sent — so `aborted=true` here means
-      // the client side cancelled.
-      if (req.aborted || !res.writableEnded) {
-        connectionAbortedByClient = true;
-      }
-    });
-    /* never end */
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-
-  try {
-    const message = {
-      role: 'user',
-      blocks: [{ kind: 'text', text: 'check this' }],
-      attachments: [{
-        id: 'a1',
-        kind: 'audio',
-        url: `http://127.0.0.1:${port}/audio.ogg`,
-        fileName: 'remote.ogg',
-        mimeType: 'audio/ogg',
-      }],
-    };
-
-    const start = Date.now();
-    await enrichMessageWithMediaContext(message, {
-      config: { authMode: 'codex', apiKey: '', baseUrl: 'https://chatgpt.com' },
-    });
-    const elapsed = Date.now() - start;
-
-    // Anti-false-green: if the server wasn't hit, the test proves nothing.
-    // Possible reasons: cache hit, wrong route, budget skipped extraction
-    // entirely. None should happen with the setup above.
-    assert.ok(downloadHit, 'fake download server must have received the request');
-
-    // The orchestrator's 200ms budget MUST have aborted before the internal
-    // 30s readAttachmentBuffer fetch timeout. Allow generous headroom for
-    // socket teardown but well under any non-abort path.
-    assert.ok(elapsed < 2000, `should abort well within budget, took ${elapsed}ms`);
-
-    // Give Node a tick to surface the close event after the orchestrator returns.
-    await new Promise(r => setTimeout(r, 50));
-    assert.ok(connectionAbortedByClient, 'fetch must have been aborted client-side — otherwise the abort signal never reached fetch');
-  } finally {
-    server.closeAllConnections?.();
-    server.close();
-    _setMediaBudgetsForTests();  // restore production defaults
-  }
-});
-
 // ─── Codex C-grade fix #8: video post-download parent-abort propagation ────
 // extractVideoContent's inner withAudioBudget / withKeyframeBudget create
 // their own AbortControllers. Without parent-signal threading, when the
@@ -240,165 +179,54 @@ test('video post-download abort: orchestrator timeout propagates into inner audi
 //      signal propagated through routeExtraction → extractor → fetch/spawn),
 //   3. elapsed << internal extractor timeout (proves we're not waiting for
 //      the per-extractor 30s/60s timeout to fire).
-
-test('orchestrator abort: PDF download cancelled mid-flight', async () => {
-  _setMediaBudgetsForTests({ totalMs: 5000, perAttachmentMs: 200 });
-
-  let downloadHit = false;
-  let connectionAborted = false;
-  const server = createServer((req, res) => {
-    downloadHit = true;
-    req.on('close', () => {
-      if (req.aborted || !res.writableEnded) connectionAborted = true;
-    });
-    /* hang */
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-
-  try {
-    const message = {
-      role: 'user',
-      blocks: [{ kind: 'text', text: 'parse this' }],
-      attachments: [{
-        id: 'p1',
-        kind: 'link',  // routeExtraction's PDF detection fires off mimeType / .pdf URL
-        url: `http://127.0.0.1:${port}/spec.pdf`,
-        fileName: 'spec.pdf',
-        mimeType: 'application/pdf',
-      }],
-    };
-
-    const start = Date.now();
-    await enrichMessageWithMediaContext(message, {});
-    const elapsed = Date.now() - start;
-
-    assert.ok(downloadHit, 'PDF server must have received the request');
-    assert.ok(elapsed < 2000, `PDF abort took ${elapsed}ms; expected < 2000ms`);
-    await new Promise(r => setTimeout(r, 50));
-    assert.ok(connectionAborted, 'PDF fetch must be aborted client-side');
-  } finally {
-    server.closeAllConnections?.();
-    server.close();
-    _setMediaBudgetsForTests();
-  }
-});
-
-test('orchestrator abort: link fetch cancelled mid-flight', async () => {
-  _setMediaBudgetsForTests({ totalMs: 5000, perAttachmentMs: 200 });
-
-  let downloadHit = false;
-  let connectionAborted = false;
-  const server = createServer((req, res) => {
-    downloadHit = true;
-    req.on('close', () => {
-      if (req.aborted || !res.writableEnded) connectionAborted = true;
-    });
-    /* hang */
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-
-  try {
-    const message = {
-      role: 'user',
-      blocks: [{ kind: 'text', text: 'check this article' }],
-      attachments: [{
-        id: 'l1',
-        kind: 'link',
-        url: `http://${PUBLIC_PAGE_NAME}:${port}/article.html`,
-        fileName: '',
-        mimeType: 'text/html',
-      }],
-    };
-
-    const start = Date.now();
-    await enrichMessageWithMediaContext(message, {});
-    const elapsed = Date.now() - start;
-
-    assert.ok(downloadHit, 'link server must have received the request');
-    assert.ok(elapsed < 2000, `link abort took ${elapsed}ms; expected < 2000ms`);
-    await new Promise(r => setTimeout(r, 50));
-    assert.ok(connectionAborted, 'link fetch must be aborted client-side');
-  } finally {
-    server.closeAllConnections?.();
-    server.close();
-    _setMediaBudgetsForTests();
-  }
-});
-
-// Deterministic since 2026-10-19: under the daily gate's parallel load the
-// 200 ms wall-clock budget could expire before the request even reached the
-// server ("image server must have received the request"). The orchestrator's
-// budget timer now runs on node:test mock timers and fires only once the
-// server holds the request; the server holds its response, so only that
-// budget can end the download; the test then waits for the connection close
-// event instead of sleeping 50 ms. Same assertions as before: the request
-// arrived, the budget (not a server reply) ended the extraction promptly, and
-// the client dropped the connection.
-test('orchestrator abort: image download cancelled mid-flight (OCR pre-stage)', { timeout: 15000 }, async t => {
-  _setMediaBudgetsForTests({ totalMs: 5000, perAttachmentMs: 200 });
-
-  let downloadHit = false;
-  let connectionAborted = false;
-  let requestArrived;
-  let connectionClosed;
+//
+// Under load the 200 ms could pass before the request had even reached the
+// server ("server must have received the request": the image test in 2026-10,
+// the link test on 2026-12-24). The test therefore ends the budget itself, once
+// the server holds the request, and then waits for the connection to close
+// instead of sleeping.
+const heldDownloads = [
+  ['enrichMessageWithMediaContext: hanging audio download is aborted by per-attachment budget',
+    port => ({ kind: 'audio', url: `http://127.0.0.1:${port}/audio.ogg`, fileName: 'remote.ogg', mimeType: 'audio/ogg' }),
+    { config: { authMode: 'codex', apiKey: '', baseUrl: 'https://chatgpt.com' } }],
+  // routeExtraction's PDF detection fires off mimeType / .pdf URL.
+  ['orchestrator abort: PDF download cancelled mid-flight',
+    port => ({ kind: 'link', url: `http://127.0.0.1:${port}/spec.pdf`, fileName: 'spec.pdf', mimeType: 'application/pdf' }), {}],
+  ['orchestrator abort: link fetch cancelled mid-flight',
+    port => ({ kind: 'link', url: `http://${PUBLIC_PAGE_NAME}:${port}/article.html`, fileName: '', mimeType: 'text/html' }), {}],
+  // modelSupportsVision: false forces the OCR path; otherwise extractImageContent returns null at once.
+  ['orchestrator abort: image download cancelled mid-flight (OCR pre-stage)',
+    port => ({ kind: 'image', url: `http://127.0.0.1:${port}/screenshot.png`, fileName: 'screenshot.png', mimeType: 'image/png' }),
+    { modelSupportsVision: false }],
+];
+for (const [name, attachment, context] of heldDownloads) test(name, { timeout: 30_000 }, async t => {
+  const BUDGET_MS = 200;
+  _setMediaBudgetsForTests({ totalMs: 60_000, perAttachmentMs: BUDGET_MS });
+  let requestArrived, connectionClosed, spendBudget;
   const arrived = new Promise(resolve => { requestArrived = resolve; });
   const closed = new Promise(resolve => { connectionClosed = resolve; });
+  // Never answers: only the budget can end the request.
   const server = createServer((req, res) => {
-    downloadHit = true;
-    req.on('close', () => {
-      if (req.aborted || !res.writableEnded) connectionAborted = true;
-      connectionClosed();
-    });
+    req.on('close', () => connectionClosed(req.aborted || !res.writableEnded));
     requestArrived();
-    /* hold the response: only the orchestrator's budget may end this request */
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  // Only setTimeout (the orchestrator's per-attachment budget timer); fetch
-  // and the server run on real I/O.
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-
+  // Holds back that one timer. Every other one, the HTTP client's included, runs as usual.
+  const { setTimeout: start } = globalThis;
+  t.mock.method(globalThis, 'setTimeout', (run, ms, ...rest) => ms === BUDGET_MS ? start(spendBudget = run, 2 ** 30) : start(run, ms, ...rest));
   try {
-    const message = {
-      role: 'user',
-      blocks: [{ kind: 'text', text: 'OCR this' }],
-      attachments: [{
-        id: 'img1',
-        kind: 'image',
-        url: `http://127.0.0.1:${port}/screenshot.png`,
-        fileName: 'screenshot.png',
-        mimeType: 'image/png',
-      }],
-    };
-
-    // Force OCR path (modelSupportsVision: false means extractImageContent
-    // runs Tesseract instead of returning null immediately). Default for
-    // unspecified vision context.
     let settled = false;
-    const enriched = enrichMessageWithMediaContext(message, { modelSupportsVision: false })
-      .finally(() => { settled = true; });
+    const message = { role: 'user', blocks: [{ kind: 'text', text: 'check this' }], attachments: [{ id: 'a1', ...attachment(server.address().port) }] };
+    const enriched = enrichMessageWithMediaContext(message, context).finally(() => { settled = true; });
     await arrived;
-    assert.ok(downloadHit, 'image server must have received the request');
     assert.equal(settled, false, 'the held download keeps the extraction pending until the budget fires');
-
-    const start = Date.now();
-    t.mock.timers.tick(200);
+    spendBudget();
     await enriched;
-    const elapsed = Date.now() - start;
-    assert.ok(elapsed < 2000, `image download abort took ${elapsed}ms; expected < 2000ms`);
-
-    t.mock.timers.reset();
-    let guard;
-    await Promise.race([closed, new Promise(resolve => { guard = setTimeout(resolve, 2000); })]);
-    clearTimeout(guard);
-    assert.ok(connectionAborted, 'image fetch must be aborted client-side');
+    assert.equal(await closed, true, 'the client dropped the connection');
   } finally {
-    t.mock.timers.reset();
     server.closeAllConnections?.();
     server.close();
-    _setMediaBudgetsForTests();
+    _setMediaBudgetsForTests(); // restore production defaults
   }
 });
 

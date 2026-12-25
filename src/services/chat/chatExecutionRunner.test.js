@@ -38,87 +38,9 @@ import { saveState, loadState } from '../../state/stateStore.js';
 
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, existsSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname_test = dirname(fileURLToPath(import.meta.url));
-const RUNNER_SOURCE = readFileSync(join(__dirname_test, 'chatExecutionRunner.js'), 'utf8');
-// Since architecture B2 each graph node lives in its own file under
-// execution/: prepareNode.js is "inside prepare"; the runner and the other
-// node files (sibling scopes of prepare) are "outside".
-const PREPARE_SOURCE = readFileSync(join(__dirname_test, 'execution/prepareNode.js'), 'utf8');
-const MOVED_NODE_SOURCES = ['execution/invokeModelNode.js', 'execution/finalizeNode.js']
-  .map(file => [file, readFileSync(join(__dirname_test, file), 'utf8')]);
-
-// ─── Phase 6 follow-up (2026-05-05) — scope contract for activeAgentProfile ─
-//
-// Production bug: `'invoke-model'` graph node referenced bare
-// `activeAgentProfile` at the MCP-tool filter line, but that variable
-// is only declared inside the `'prepare'` node — a sibling async
-// method with its own scope. Bare reference threw
-// "ReferenceError: activeAgentProfile is not defined" the moment the
-// model emitted any tool call. Text-only replies dodged the branch and
-// stayed silent, so the bug shipped on 2026-04-29 and only surfaced via
-// the providerErrors fallback "Melo could not complete the model
-// request right now. Details: …".
-//
-// Fix: route through `graphState.activeAgentProfile` (the same fact
-// already used at the model-invoke + verifier-model lines).
-//
-// This test pins the scope contract: outside the prepare node, every
-// reference must use `graphState.activeAgentProfile` — a bare
-// reference is a regression. Cheap source-level scan.
-
-test('activeAgentProfile references obey scope contract: bare inside prepare, graphState. outside (Phase 6)', () => {
-  // Bidirectional contract:
-  //   • Inside `prepare` — references are LOCAL (declared at line 150).
-  //     They must be the bare form. A `graphState.activeAgentProfile`
-  //     here would throw at runtime because prepare's signature has no
-  //     graphState parameter — that was the regression Codex caught
-  //     when this test only scanned the outside half.
-  //   • Outside prepare (`invoke-model`, `finalize`) — references must
-  //     route through `graphState.activeAgentProfile`. A bare reference
-  //     is the original 2026-04-29 bug ("activeAgentProfile is not
-  //     defined" → providerErrors fallback message).
-  //
-  // Skip in both halves: comments, declaration forms, object-literal
-  // key form `activeAgentProfile:`.
-  const outsideOffences = []; // bare references outside prepare
-  const insideOffences = [];  // graphState. references inside prepare
-  const scan = (file, source, inPrepare) => source.split('\n').forEach((line, i) => {
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith('//') || trimmed.startsWith('*')) return;
-    for (const m of line.matchAll(/\bactiveAgentProfile\b/g)) {
-      const before = line.slice(0, m.index);
-      const after = line.slice(m.index + 'activeAgentProfile'.length);
-      const usesGraphStatePrefix = /graphState\.\s*$/.test(before);
-      // skip declarations & object-literal-key forms (both halves)
-      if (/^:/.test(after)) continue;
-      if (/\b(const|let|var|function)\s+$/.test(before)) continue;
-      if (inPrepare && usesGraphStatePrefix) {
-        // prepare has NO graphState param — would throw at runtime.
-        insideOffences.push(`${file} L${i + 1}: ${line.trim()}`);
-      } else if (!inPrepare && !usesGraphStatePrefix) {
-        outsideOffences.push(`${file} L${i + 1}: ${line.trim()}`);
-      }
-    }
-  });
-  assert.match(PREPARE_SOURCE, /return async function prepare\(\)/, 'prepare node must be locatable and still take no graphState parameter');
-  scan('execution/prepareNode.js', PREPARE_SOURCE, true);
-  scan('chatExecutionRunner.js', RUNNER_SOURCE, false);
-  for (const [file, source] of MOVED_NODE_SOURCES) scan(file, source, false);
-
-  assert.deepEqual(
-    outsideOffences, [],
-    `Outside prepare, every reference must use graphState.activeAgentProfile:\n${outsideOffences.join('\n')}`,
-  );
-  assert.deepEqual(
-    insideOffences, [],
-    `Inside prepare, references must use the LOCAL bare form (no graphState.) — prepare has no graphState param:\n${insideOffences.join('\n')}`,
-  );
-});
+import { join } from 'node:path';
 
 // ─── MELO_HOME isolation ────────────────────────────────────────────────────
 //

@@ -40,7 +40,7 @@ export function paintEditActions(bar, session, options={}) {
   template.innerHTML=renderEditActions(session,options);
   const next=template.content.firstElementChild;
   const buttons=[...bar.querySelectorAll('button')], incoming=[...next.querySelectorAll('button')];
-  if(buttons.length!==incoming.length || buttons.some((b,i)=>b.dataset.action!==incoming[i].dataset.action)) {bar.replaceWith(next);return;}
+  if(buttons.length!==incoming.length || buttons.some((b,i)=>b.dataset.action!==incoming[i].dataset.action || b.dataset.editKey!==incoming[i].dataset.editKey)) {bar.replaceWith(next);return;}
   bar.dataset.editStatus=session.status;
   const label=bar.querySelector('.settings-save-status'), nextLabel=next.querySelector('.settings-save-status');
   label.textContent=nextLabel.textContent;label.setAttribute('role',nextLabel.getAttribute('role'));
@@ -83,8 +83,8 @@ export function createSettingsFormEditors({render, onCancel, scope=()=>'', ownsD
         if(control.tagName==='BUTTON' && control.type==='submit') control.hidden = true;
       }
       let bar = form.querySelector(':scope > .settings-edit-toolbar');
-      const html = renderEditActions(session,actionOptions(form));
-      if(bar) bar.outerHTML=html; else form.insertAdjacentHTML('afterbegin',html);
+      // A render in the background can come between pressing a button and letting go of it.
+      if(bar) paintEditActions(bar,session,actionOptions(form)); else form.insertAdjacentHTML('afterbegin',renderEditActions(session,actionOptions(form)));
     }
     mounted = current;
   }

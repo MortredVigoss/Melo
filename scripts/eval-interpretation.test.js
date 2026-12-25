@@ -65,14 +65,23 @@ test('a case without a usable reply is read by the rules and named', async () =>
   assert.deepEqual(answers, [readReply(rows[0], good), readByRules(rows[1]), readByRules(rows[2])]);
 });
 
-test('requests are spaced out, and only one refused for its rate is sent again', async () => {
-  const send = paced({ gapMs: 20, waitMs: 40, attempts: 2 }), starts = [];
-  await Promise.all([1, 2, 3].map(() => send(async () => { starts.push(performance.now()); })));
-  assert.ok(starts[2] - starts[0] >= 35, 'three requests need two gaps');
-  let calls = 0;
-  const failing = message => send(async () => { calls += 1; throw new Error(message); });
-  await assert.rejects(failing('failed (429 Too Many Requests)'), /429/); assert.equal(calls, 2);
-  await assert.rejects(failing('timed out'), /timed out/); assert.equal(calls, 3);
+test('requests are spaced out, and only one refused for its rate is sent again', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  // Time passes one millisecond at a time, and only here. A timer of nothing takes one.
+  const pass = async ms => { for (let step = 0; step <= ms; step += 1) { await new Promise(setImmediate); if (step < ms) t.mock.timers.tick(1); } };
+  const send = paced({ gapMs: 20, waitMs: 40, attempts: 2 });
+  let sent = [];
+  for (const _ of [1, 2, 3]) send(async () => { sent.push(Date.now()); });
+  await pass(100);
+  assert.deepEqual(sent, [1, 20, 40], 'three requests have two gaps between them');
+  const failing = async (message, ms) => {
+    const at = Date.now(); sent = [];
+    const outcome = assert.rejects(send(async () => { sent.push(Date.now() - at); throw new Error(message); }), new RegExp(message));
+    await pass(ms); await outcome;
+    return sent;
+  };
+  assert.deepEqual(await failing('429 Too Many Requests', 100), [1, 41], 'sent once more, after the wait');
+  assert.deepEqual(await failing('timed out', 100), [1]);
 });
 
 test('the saved cases can show every family ready, and the current rules reach none', async () => {

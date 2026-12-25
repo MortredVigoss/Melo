@@ -91,3 +91,24 @@ test('multi-line error blocks keep their first meaningful line', () => {
   assert.equal(summary.failures[0].error, 'Expected values to be strictly deep-equal:');
   assert.equal(isTimeoutClass(summary.failures[0]), false);
 });
+
+test('a failure line says what was compared: expected and actual, at any depth and length', () => {
+  const failed = (name, { error, rest = '', operator = 'strictEqual', indent = '' }) => ['not ok 1 - ' + name, '  ---', "  location: '/repo/a.test.js:5:1'", "  failureType: 'testCodeFailure'",
+    ...(error.length > 1 ? ['  error: |-', ...error.map(line => '    ' + line)] : ['  error: ' + error[0]]), "  code: 'ERR_ASSERTION'", ...rest.split('\n').filter(Boolean), `  operator: '${operator}'`, '  ...'].map(line => indent + line).join('\n');
+  const long = 'x'.repeat(300);
+  const log = [
+    failed('number', { error: ['Expected values to be strictly equal:', '', '3 !== 4', ''], rest: '  expected: 4\n  actual: 3', indent: '    ' }),
+    failed('object', { operator: 'deepStrictEqual', error: ['Expected values to be strictly deep-equal:', '+ actual - expected', '', '  {', '    a: 1,', '+   location: 3', '-   location: 4', '  }', ''], rest: '  expected:\n    a: 1\n    location: 4\n  actual:\n    a: 1\n    location: 3' }),
+    failed('long', { error: ['both', '+ actual - expected', '', `+ '${long}a'`, `- '${long}b'`, ''], rest: `  expected: '${long}b'\n  actual: '${long}a'` }),
+    failed('truth', { operator: '==', error: ["'the page is open'"], rest: '  expected: true\n  actual: false' }),
+    failed('quoted', { operator: 'match', error: ['"Cannot read properties of null (reading \'id\')"'] }),
+  ].join('\n');
+  const tail = 'x'.repeat(19);
+  assert.deepEqual(describeFailures(parseTapSummary(log), root), [
+    'failed [a.test.js:5] number — Expected values to be strictly equal: (expected 4, actual 3)',
+    'failed [a.test.js:5] object — Expected values to be strictly deep-equal: (expected location: 4, actual location: 3)',
+    `failed [a.test.js:5] long — both (expected …${tail}xb', actual …${tail}xa')`,
+    'failed [a.test.js:5] truth — the page is open',
+    "failed [a.test.js:5] quoted — Cannot read properties of null (reading 'id')",
+  ]);
+});

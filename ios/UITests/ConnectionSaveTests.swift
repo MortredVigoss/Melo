@@ -468,6 +468,19 @@ final class ConnectionSaveTests: XCTestCase {
         wait(for: [done], timeout: stepTimeout)
     }
 
+    /// A tap that lands while a menu is still closing or the form is still moving does nothing, and typing
+    /// then fails for want of keyboard focus. Taps again until this field has the focus, and only then types.
+    private func enter(_ text: String, into field: XCUIElement) {
+        XCTAssertTrue(field.waitForExistence(timeout: stepTimeout))
+        let end = Date().addingTimeInterval(stepTimeout)
+        repeat {
+            field.tap()
+            let focus = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+            if XCTWaiter.wait(for: [focus], timeout: 10) == .completed { break }
+        } while Date() < end
+        field.typeText(text)
+    }
+
     func testSaveKeyThenReopenAndUseConnection() throws {
         continueAfterFailure = false
         openSettings()
@@ -483,17 +496,14 @@ final class ConnectionSaveTests: XCTestCase {
         app.buttons["添加 API Key 连接"].tap()
         app.buttons["自定义兼容服务"].tap()
         let endpoint = app.textFields["服务 Base URL（HTTPS）"]
-        endpoint.tap()
         let fixture = ProcessInfo.processInfo.environment["MELO_CONNECTION_QA_URL"]
         if let fixture {
             XCTAssertEqual(URL(string: fixture)?.host, "127.0.0.1")
         }
         let service = fixture ?? "https://example.invalid/v1"
-        endpoint.typeText(service)
+        enter(service, into: endpoint)
         capture("Custom API connection form")
-        let key = app.secureTextFields.firstMatch
-        key.tap()
-        key.typeText("melo-ui-fixture-key")
+        enter("melo-ui-fixture-key", into: app.secureTextFields.firstMatch)
         saveConnection()
         let saved = app.staticTexts["API Key 已保存"]
         XCTAssertTrue(saved.waitForExistence(timeout: stepTimeout), "The saved credential needs a visible receipt alongside the account.")
@@ -502,9 +512,7 @@ final class ConnectionSaveTests: XCTestCase {
         XCTAssertTrue(saved.waitForExistence(timeout: stepTimeout), "Reopening must show the account just saved, even when Codex is still the default.")
         capture("Reopened saved connection")
         app.buttons["connection.edit"].tap()
-        let model = app.textFields["模型 ID"]
-        model.tap()
-        model.typeText("melo-ui-fixture")
+        enter("melo-ui-fixture", into: app.textFields["模型 ID"])
         saveConnection()
         XCTAssertTrue(saved.exists)
         if let fixture {

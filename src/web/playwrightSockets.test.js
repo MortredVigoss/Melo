@@ -23,12 +23,12 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
-  PLAYWRIGHT_CLI_PACKAGE,
   cleanupStalePlaywrightDaemons,
   createPlaywrightSession,
   defaultSocketPathLength,
   ensurePrivateSocketsDir,
 } from './playwrightFetcher.js';
+import { playwrightCliMissing } from '../testSupport/playwrightCli.js';
 
 const posix = process.platform !== 'win32';
 const scratch = mkdtempSync(join(tmpdir(), 'melo-pw-sockets-test-'));
@@ -74,29 +74,19 @@ test('ensurePrivateSocketsDir refuses anything that is not a private directory o
   assert.equal(ensurePrivateSocketsDir(join(scratch, 'missing-parent', 'child')), null, 'cannot be created');
 });
 
-// ─── The real thing ──────────────────────────────────────────────────────────
+test('the browser CLI the tests start is the pinned version, installed with the other packages', () => {
+  assert.equal(playwrightCliMissing(), false);
+  assert.match(playwrightCliMissing('@playwright/cli@0.0.1'), /is not installed/);
+});
 
-// One failed start is not "unavailable": several test files start `npx` at the same moment, and the gate
-// run of 2026-11-14 skipped the test below because one of those starts failed while the command worked a
-// second later. A skip leaves the fix unverified, so the start is tried three times before it is believed.
-async function cliUnavailableReason() {
-  let last;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (attempt) await new Promise(resolve => setTimeout(resolve, 2000 * attempt));
-    try {
-      await promisify(execFile)('npx', ['-y', PLAYWRIGHT_CLI_PACKAGE, '--version'], { timeout: 60_000 });
-      return false;
-    } catch (error) { last = error; }
-  }
-  return `the Playwright CLI cannot be started here (${String(last?.message || last).split('\n')[0].slice(0, 120)})`;
-}
+// ─── The real thing ──────────────────────────────────────────────────────────
 
 async function daemonsOfThisProcess() {
   const { stdout } = await promisify(execFile)('ps', ['-axo', 'pid=,command='], { maxBuffer: 8 * 1024 * 1024 });
   return stdout.split('\n').filter(line => line.includes('cliDaemon.js') && line.includes(`-p${process.pid}-`));
 }
 
-test('a browser session that was closed can be opened again, and leaves neither a daemon nor a socket', { skip: !posix ? 'unix sockets only' : await cliUnavailableReason() }, async () => {
+test('a browser session that was closed can be opened again, and leaves neither a daemon nor a socket', { skip: !posix ? 'unix sockets only' : playwrightCliMissing() }, async () => {
   const session = createPlaywrightSession({ sessionName: 'melo-shared', idleCloseMs: -1 });
   after(() => cleanupStalePlaywrightDaemons());
 

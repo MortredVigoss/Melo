@@ -55,6 +55,20 @@ test('blur preserves the save target, drafts survive renders, and connection tes
  doc.querySelector('[data-action=form-settings-cancel]').click();assert.equal(doc.querySelector('textarea').value,'persisted');assert.equal(editStillActive(),false);doc.querySelector('[data-action=form-settings-edit]').click();assert.equal(editStillActive(),false,'late avatar decoding cannot affect a new edit session');dom.window.close();
 });
 
+test('a render while a button is held down keeps that button; another record gets its own',()=>{
+ const dom=new JSDOM('<main></main>'),doc=dom.window.document,root=doc.querySelector('main');let project='one';
+ const render=()=>{updateNeuralWorkspace(root,`<section><form data-form="project-update" data-project-id="${project}"><input name="name" value="${project}"></form></section>`);controls.decorate(doc);};
+ const controls=createSettingsFormEditors({render,onCancel(){}});controls.install(doc);render();
+ const button=action=>doc.querySelector(`[data-action=form-settings-${action}]`);
+ const edit=button('edit');render();assert.equal(button('edit'),edit);
+ edit.click();const input=doc.querySelector('input');input.value='changed';input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
+ const save=button('save');render();assert.equal(button('save'),save);assert.equal(save.disabled,false);
+ project='two';render();assert.match(button('edit').dataset.editKey,/two/);assert.equal(button('save'),null);
+ button('edit').click();project='one';render();assert.match(button('save').dataset.editKey,/one/);assert.equal(button('save').disabled,false);
+ project='two';render();assert.match(button('save').dataset.editKey,/two/);assert.equal(button('save').disabled,true);
+ project='one';render();button('cancel').click();dom.window.close();
+});
+
 test('dirty settings across pages guard browser reload and native quit until saved or cancelled', async()=>{
  const {hasUnsavedSettings,installUnsavedSettingsGuard}=await import('./settingsEdit.js');
  const dom=new JSDOM('');installUnsavedSettingsGuard(dom.window);

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 775,
-      "edges": 2714,
+      "modules": 776,
+      "edges": 2716,
       "roots": [
         "src",
         "desktop-ui",
@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 53,
+      "detected": 52,
       "unannotated": []
     }
   },
@@ -2943,7 +2943,7 @@
         "desktop-shell": 13,
         "media": 5,
         "memory": 1,
-        "platform": 25,
+        "platform": 26,
         "projects": 3,
         "settings": 2,
         "sync": 1
@@ -4504,7 +4504,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 77
+        "src": 78
       },
       "entryModules": [
         {
@@ -4925,7 +4925,7 @@
         "projects": 6,
         "settings": 16,
         "sync": 2,
-        "tools": 25,
+        "tools": 26,
         "voice": 1
       },
       "usedBy": {

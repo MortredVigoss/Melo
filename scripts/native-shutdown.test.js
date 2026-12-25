@@ -120,9 +120,18 @@ RunLoop.main.run()
 `);
     execFileSync('xcrun', ['swiftc', '-framework', 'AppKit', 'desktop-app/RunMonitor.swift', entry, '-o', binary], { timeout: 90_000 });
     app = spawn(binary, [`http://127.0.0.1:${server.address().port}`], { stdio: ['ignore', 'pipe', 'inherit'] });
-    let output = '';
-    app.stdout.on('data', chunk => { output += chunk; });
-    const see = async text => { for (const end = Date.now() + 10_000; !output.includes(text);) { assert.ok(Date.now() < end, `${text} after:\n${output}`); await new Promise(done => setTimeout(done, 20)); } };
+    let output = '', heard = '';
+    app.stdout.on('data', chunk => { output += chunk; heard += chunk; });
+    const ended = once(app, 'exit').then(() => 'ended');
+    // Takes the next line that says this, after the ones taken before. The limit only bounds a wait that never ends.
+    const see = async text => {
+      const late = new Promise(resolve => setTimeout(resolve, 60_000, 'late').unref());
+      while (!output.includes(text)) {
+        const event = await Promise.race([once(app.stdout, 'data'), ended, late]);
+        assert.ok(Array.isArray(event), `no "${text}" (${event}) after:\n${heard}`);
+      }
+      output = output.slice(output.indexOf(text) + text.length);
+    };
     await see('runs 0');
     const run = runs.open({ chatId: 'chat-1', requestId: 'one' });
     await see('runs 1');
@@ -131,12 +140,14 @@ RunLoop.main.run()
     run.answered('question');
     run.finish({ result: {} });
     await see('notice done chat-1');
-    assert.equal(output.match(/notice/g).length, 2);
+    await see('runs 0');
+    // The app has to know of this run before the service goes; otherwise there is nothing for it to clear.
     runs.open({ chatId: 'chat-2', requestId: 'two' });
-    output = '';
+    await see('runs 1');
     server.closeAllConnections();
     server.close();
     await see('runs 0');
+    assert.equal(heard.match(/notice/g).length, 2);
     assert.deepEqual([...tokens], ['fixture-token']);
   } finally {
     app?.kill('SIGKILL');
