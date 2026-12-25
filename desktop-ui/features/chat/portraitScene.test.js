@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { portraitLoader, portraitPlacement, portraitSelection } from './portraitScene.js';
-import { createPortraitRenderer } from './portraitRenderer.js';
+import { createPortraitRenderer, fits } from './portraitRenderer.js';
 import { connectionAppearance } from './conversationPortrait.js';
 
 const image = (path) => sharp(fileURLToPath(new URL('../..' + path, import.meta.url)));
@@ -82,6 +83,22 @@ test('a canvas that rises above the figure keeps the artwork at the same size an
   assert.equal(raised.x, level.x);
   assert.equal(600 - raised.y, 500 - level.y);
   assert.deepEqual(portraitPlacement(900, 500, 0), level);
+});
+
+test('the still image of the largest tier has the same place and size as on the canvas, and fills the frame down to its lower edge', async () => {
+  const css = await readFile(new URL('./chat.css', import.meta.url), 'utf8');
+  const frame = 204 / 129;
+  const { y, unit } = portraitPlacement(frame, 1, 1);
+  for (const [i, pose] of ['idle', 'think', 'work'].entries()) {
+    const [scale, , shift, drop] = fits.standing[i];
+    const { width, height } = await image('/opening/pose-max-' + pose + '.webp').metadata();
+    const scope = i ? `[data-tier="max"][data-pose="${pose}"] > .conversation-tier-still {` : '[data-tier="max"] > .conversation-tier-still {';
+    const rule = css.slice(css.indexOf(scope) + scope.length).split('}')[0];
+    const shown = ['top', 'width', 'shift'].map((name) => parseFloat(rule.match(new RegExp(`--still-${name}:(-?[\\d.]+)%`))[1]));
+    const drawn = [y + (drop - scale / 2) * unit, (scale * (width / height) * unit) / frame, (shift * unit) / frame].map((n) => n * 100);
+    assert.ok(shown.every((n, k) => Math.abs(n - drawn[k]) < 0.15), `${pose}: ${shown} instead of ${drawn}`);
+    assert.ok(y + (drop + scale / 2) * unit > 1, `${pose} reaches the lower edge`);
+  }
 });
 
 test('baseline swaps its three layers together', async () => {

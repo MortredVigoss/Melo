@@ -1404,6 +1404,17 @@
       "note": "首页回归使用真实 CSS 顺序、生产导航模板和测量布局；覆盖选中/悬停/聚焦与窗口尺寸"
     },
     {
+      "id": "portrait-still-crop",
+      "kind": "source-reading-test",
+      "reads": [
+        "desktop-ui/features/chat/chat.css"
+      ],
+      "tests": [
+        "desktop-ui/features/chat/portraitScene.test.js"
+      ],
+      "note": "最高档静态图在 chat.css 里的裁切要和 portraitRenderer.js 的 fits 一致"
+    },
+    {
       "id": "tooling-test-plan",
       "kind": "source-reading-test",
       "reads": [

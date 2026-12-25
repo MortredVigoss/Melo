@@ -6,8 +6,17 @@
 决定：`emphasisSpans` 是唯一去掉强调符号的地方，屏幕、复制和预览都从它取字。模型文字先转义，之后只补 `<strong>` 一种标签，标记用 Unicode 非字符，输入里自带的会先删掉。
 链路：`viewMessage.js:renderMessageBlocks`、`viewThread.js:renderStreamingFast` → `app.js:renderTextBlock` → `desktop-ui/replyDocument.js` → `src/shared/replyDocument.js`。标题块多了 `level`，手机端的 Agent Core 已重新生成，iPhone 和安卓现在不读它。朗读走 `app.js:_stripForTts`，标题和加粗符号在那里去掉。
 边界：成果页的文档共用标题和加粗，字号不变。iPhone 自己的 Swift 解析没改，加粗里夹代码时复制出来仍带星号。
-验证（云端 Linux）：RESULT
+验证（云端 Linux）：`npm test -- --files` 选出的 175 个 JS 测试文件 1324 项，1318 通过，6 跳过，0 失败，设置浏览器验收、快查、生成物检查通过（run-2Alo4O）。之后并入 #85，再跑直接相关的测试和快查，通过。`readingText.browser.test.js` 新增四档字号下的标题、加粗、转义和复制检查。看过 1080、1440、1728 宽。
 未覆盖：真机 Mac 的 WKWebView 和系统字体，手机没有构建。
+## 2026-12-25 — 最高档 Avatar 不再悬空，胳膊肘落在输入框上沿 · fix/max-portrait-crop
+
+用户说最高档“整个人升空了”“还是个半截身体，而且还变小了”，剑刃太长，要求胳膊肘对齐最下面。
+现在：三个姿势都放大，胳膊落在输入框上沿并淡出，看不到身体的断口。头的大小约为其他档的九成（以前约七成），高度对齐。平时那张只露一小段剑刃。对话里阅读姿势的剑尖在文字前淡出。
+图片：`pose-max-idle.webp` 在两臂之间的空处补了一块暗部衣襟。`pose-max-think.webp` 去掉头顶上方 210 行等宽的剑刃，脸前的剑和剑尖没动。其他三档没改。
+链路：`portraitRenderer.js:fits.standing` → `portraitShaders.js` 底边淡出；静态图和减少动态用 `chat.css` 的 `--still-*`，盒子到底边为止，不再撑出滚动。
+验证（云端 Linux）：`portraitScene.test.js` 比对静态图和画布的裁切，`portraitTiers.browser.test.js` 检查底边和头顶位置。直接相关的 38 项测试和快查通过。首页和对话页在 900×660、1080×600、1200×800、1440×900、1728×1080 三个姿势都看过。
+未覆盖：真机 Mac 的显卡和流畅度。iPhone 不用最高档这几张图。
+
 ## 2026-12-25 — 首页能看到并切换思考档位，下面放三件接着做的事 · feat/home-thinking-level
 
 用户看过界面方案后说“十项都做”，这是首页那一项。以前：档位跟着模型默认走，页面不写是哪一档，也不能换。

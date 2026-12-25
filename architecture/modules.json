@@ -38,7 +38,7 @@
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
-      "detected": 53,
+      "detected": 54,
       "unannotated": []
     }
   },
@@ -1619,6 +1619,7 @@
         "gen-agent-core",
         "gen-agent-loop",
         "gen-ios-scene",
+        "portrait-still-crop",
         "served-shared-modules",
         "source-tests-agent-core",
         "source-tests-chat-feature",
@@ -6869,6 +6870,20 @@
       "note": "首页回归使用真实 CSS 顺序、生产导航模板和测量布局；覆盖选中/悬停/聚焦与窗口尺寸",
       "features": [
         "desktop-shell"
+      ]
+    },
+    {
+      "id": "portrait-still-crop",
+      "kind": "source-reading-test",
+      "reads": [
+        "desktop-ui/features/chat/chat.css"
+      ],
+      "tests": [
+        "desktop-ui/features/chat/portraitScene.test.js"
+      ],
+      "note": "最高档静态图在 chat.css 里的裁切要和 portraitRenderer.js 的 fits 一致",
+      "features": [
+        "chat"
       ]
     },
     {

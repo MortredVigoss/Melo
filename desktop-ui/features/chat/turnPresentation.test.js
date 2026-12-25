@@ -159,9 +159,9 @@ test('Ultra thinking has a single rigid upward blade aligned in front of the fac
   assert.equal(metadata.pages ?? 1, 1);
   const { data, info: { width, height, channels } } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   // Above the head the only opaque silhouette must be the narrow, upright blade.
-  // The portrait is now vertical, with the crown at 29% of the frame. Sample every row above it.
+  // The crown is at 18% of the frame. Sample every row between the tip and the crown.
   const centers = [];
-  for (let row = Math.round(height * 0.10); row < height * 0.275; row++) {
+  for (let row = Math.round(height * 0.03); row < height * 0.17; row++) {
     const solid = Array.from({ length: width }, (_, x) => x)
       .filter(x => data[(row * width + x) * channels + 3] > 120);
     assert.ok(solid.length >= 3 && solid.at(-1) - solid[0] < width * 0.055);
