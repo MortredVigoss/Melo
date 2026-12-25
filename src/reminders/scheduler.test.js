@@ -153,3 +153,18 @@ test('deleting a chat cancels all its reminders but preserves other chats', asyn
   assert.equal(clock.jobs.size, 1);
   await scheduler.stop();
 });
+
+test('only what still starts by itself counts as planned', async () => {
+  const clock = fixture(['pending', undefined, 'failed', 'paused', 'uncertain'].map((status, index) => ({ id: `r${index}`, text: 'x', chatId: 'a', fireAt: 20000, status })));
+  const scheduler = new ReminderScheduler(clock.options);
+  assert.equal(scheduler.plannedCount(), 0);
+  await scheduler.start(async () => {});
+  assert.equal(scheduler.plannedCount(), 2);
+  await scheduler.addTask({ title: 'By hand', prompt: 'x', chatId: 'a' });
+  assert.equal(scheduler.plannedCount(), 2);
+  const { id } = await scheduler.addTask({ title: 'Planned', prompt: 'x', chatId: 'a', schedule: { kind: 'interval', minutes: 60, from: 0, timeZone: 'UTC' } });
+  assert.equal(scheduler.plannedCount(), 3);
+  await scheduler.changeTask(id, task => { task.status = 'paused'; });
+  assert.equal(scheduler.plannedCount(), 2);
+  await scheduler.stop();
+});

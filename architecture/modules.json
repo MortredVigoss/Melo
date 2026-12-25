@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 202,
+    "routes": 203,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -3937,6 +3937,7 @@
         "POST /api/safety/file-allowlist/remove ← src/server.js",
         "GET /api/scheduled-tasks ← src/http/scheduledTaskRoutes.js",
         "POST /api/scheduled-tasks/action ← src/http/scheduledTaskRoutes.js",
+        "GET /api/scheduled-tasks/pending ← src/http/scheduledTaskRoutes.js",
         "POST /api/tasks ← src/http/domainRoutes.js",
         "GET /api/tasks/operations ← src/http/domainRoutes.js",
         "POST /api/tasks/operations/retry ← src/http/domainRoutes.js",
@@ -5083,6 +5084,7 @@
       "implicit": [
         "bridge-desktop-owner-pipe",
         "bridge-process-shutdown",
+        "bridge-run-monitor",
         "bridge-stale-server",
         "gen-ios-scene",
         "gen-visual-palette",
@@ -6187,6 +6189,7 @@
       "to": [
         "src/http/runRoutes.js",
         "src/runtime/liveRuns.js",
+        "src/http/scheduledTaskRoutes.js",
         "desktop-ui/app.js"
       ],
       "tests": [
@@ -6194,11 +6197,12 @@
         "src/http/backgroundRun.http.test.js",
         "src/reminders/reminderNotice.http.test.js"
       ],
-      "note": "原生壳长轮询 GET /api/runs（after、notice、wait），据此决定关窗口和退出时怎么做、何时发 macOS 通知，提醒到点也在 notices 里，没看过的对话在 unread 里；点通知后以 melo-open-chat 事件让页面打开对话。改返回字段须同步 RunMonitor.swift 的 Decodable 结构",
+      "note": "原生壳长轮询 GET /api/runs（after、notice、wait），据此决定关窗口和退出时怎么做、何时发和收回 macOS 通知，提醒到点也在 notices 里，没看过的对话在 unread 里；没选过关窗口方式时先问 GET /api/scheduled-tasks/pending；点通知后以 melo-open-chat 事件让页面打开对话。改返回字段须同步 RunMonitor.swift 的 Decodable 结构",
       "features": [
         "approvals",
         "chat",
         "desktop-shell",
+        "platform",
         "tooling"
       ]
     },

@@ -76301,6 +76301,41 @@
         }
       }
     },
+    "自动：有提醒或定时任务要到点时留在后台，否则退出": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动：有提醒或定时任务要到点时留在后台，否则退出"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto: stays in the background while a reminder or scheduled task is still to come, otherwise quits"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動：これからのリマインダーや予定タスクがあればバックグラウンドに残り、なければ終了します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "자동: 예정된 알림이나 예약 작업이 있으면 백그라운드에 남고, 없으면 종료합니다"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automático: sigue en segundo plano si queda un recordatorio o una tarea programada; si no, se cierra"
+          }
+        }
+      }
+    },
     "任务完成或等你确认时通知": {
       "extractionState": "manual",
       "localizations": {

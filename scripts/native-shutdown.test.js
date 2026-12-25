@@ -91,16 +91,19 @@ test('the whole Mac app compiles', { skip: process.platform !== 'darwin', timeou
 });
 
 // The Swift reader against the real registry over loopback HTTP: it counts what
-// runs, tells each notice once, and has nothing running after the service is gone.
+// runs, tells each notice once and only to a user who is away, takes back what is
+// answered, and has nothing running after the service is gone.
 test('the Mac app follows the runs of the service', { skip: process.platform !== 'darwin', timeout: 120_000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'melo-run-monitor-'));
-  const runs = createLiveRuns(), tokens = new Set();
+  const runs = createLiveRuns(), tokens = new Set(), others = [];
+  let pending = 1;
   const server = createServer(async (request, response) => {
-    const { searchParams } = new URL(request.url, 'http://fixture');
+    const { pathname, searchParams } = new URL(request.url, 'http://fixture');
     const number = name => searchParams.has(name) ? Number(searchParams.get(name)) : undefined;
     tokens.add(request.headers['x-melo-token']);
+    if (pathname === '/api/scheduled-tasks/pending') { response.end(JSON.stringify({ ok: true, pending })); return; }
     const state = await runs.changes({ after: number('after'), notice: number('notice'), waitMs: searchParams.get('wait') === '1' ? 10_000 : 0 });
-    response.end(JSON.stringify({ ...state, notices: state.notices.map(row => ({ ...row, notification: `notice ${row.kind}` })) }));
+    response.end(JSON.stringify({ ...state, notices: [...state.notices.map(row => ({ ...row, notification: `notice ${row.kind}` })), ...others.splice(0)] }));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -109,17 +112,33 @@ test('the Mac app follows the runs of the service', { skip: process.platform !==
     const entry = join(directory, 'main.swift'), binary = join(directory, 'run-monitor');
     await writeFile(entry, `
 import AppKit
+func say(_ text: String) { print(text); fflush(stdout) }
 let monitor = RunMonitor()
-monitor.present = { print("\\($0.notification) \\($0.chatId ?? "none")"); fflush(stdout) }
+var inFront = false
+monitor.windowInFront = { inFront }
+monitor.present = { notice, waiting in say("\\(notice.notification) \\(notice.chatId ?? "none") waiting=\\(waiting)") }
+monitor.withdraw = { runIds in say("taken back \\(runIds.sorted().joined(separator: ","))") }
 monitor.start(origin: URL(string: CommandLine.arguments[1])!, token: "fixture-token")
 var shown = -1
 Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in
-  if monitor.runs.count != shown { shown = monitor.runs.count; print("runs \\(shown)"); fflush(stdout) }
+  if monitor.runs.count != shown { shown = monitor.runs.count; say("runs \\(shown)") }
+}
+DispatchQueue.global().async {
+  while let line = readLine() {
+    DispatchQueue.main.async {
+      switch line {
+      case "front": inFront = true
+      case "away": inFront = false; monitor.windowLeft()
+      default: monitor.somethingIsPlanned { planned in say("planned \\(planned)") }
+      }
+      say("did \\(line)")
+    }
+  }
 }
 RunLoop.main.run()
 `);
     execFileSync('xcrun', ['swiftc', '-framework', 'AppKit', 'desktop-app/RunMonitor.swift', entry, '-o', binary], { timeout: 90_000 });
-    app = spawn(binary, [`http://127.0.0.1:${server.address().port}`], { stdio: ['ignore', 'pipe', 'inherit'] });
+    app = spawn(binary, [`http://127.0.0.1:${server.address().port}`], { stdio: ['pipe', 'pipe', 'inherit'] });
     let output = '', heard = '';
     app.stdout.on('data', chunk => { output += chunk; heard += chunk; });
     const ended = once(app, 'exit').then(() => 'ended');
@@ -132,22 +151,75 @@ RunLoop.main.run()
       }
       output = output.slice(output.indexOf(text) + text.length);
     };
+    const tell = async line => { app.stdin.write(`${line}\n`); await see(`did ${line}`); };
     await see('runs 0');
     const run = runs.open({ chatId: 'chat-1', requestId: 'one' });
     await see('runs 1');
     run.waiting('question');
-    await see('notice needs_you chat-1');
+    await see('notice needs_you chat-1 waiting=true');
     run.answered('question');
+    await see(`taken back ${run.run.runId}`);
     run.finish({ result: {} });
-    await see('notice done chat-1');
+    await see('notice done chat-1 waiting=false');
     await see('runs 0');
+    runs.seen({ chatId: 'chat-1' });
+    await see(`taken back ${run.run.runId}`);
+
+    // The card appears in front of the user: it is told when they leave without an answer, and only then.
+    await tell('front');
+    const seen = runs.open({ chatId: 'chat-3', requestId: 'three' });
+    await see('runs 1');
+    seen.waiting('question');
+    // The next run shows that the app has read the state with the card.
+    const second = runs.open({ chatId: 'chat-4', requestId: 'four' });
+    await see('runs 2');
+    assert.doesNotMatch(heard, /chat-3/);
+    await tell('away');
+    assert.match(heard, /notice needs_you chat-3 waiting=true\ndid away/);
+    await tell('front');
+    await tell('away');
+    assert.equal(heard.match(/chat-3/g).length, 1, 'told once');
+    // Back in the window the user answers there, and the task ends there too.
+    await tell('front');
+    seen.answered('question');
+    await see(`taken back ${seen.run.runId}`);
+    seen.finish({ result: {} });
+    await see('runs 1');
+    // One that is answered in front of the user is never told.
+    second.waiting('question');
+    second.answered('question');
+    second.finish({ result: {} });
+    await see('runs 0');
+    await tell('away');
+    assert.doesNotMatch(heard, /chat-4/);
+
+    // A reminder is told like the end of a run, and taken back once its conversation has been seen.
+    runs.announce({ kind: 'reminder', id: 'first', chatId: 'chat-6' });
+    await see('notice reminder chat-6 waiting=false');
+    runs.seen({ chatId: 'chat-6' });
+    await see('taken back reminder_first');
+
+    // A notice without a run, with and without the empty fields.
+    others.push({ id: 1, notification: 'other first' }, { id: 2, runId: null, chatId: null, notification: 'other second' });
+    const last = runs.open({ chatId: 'chat-5', requestId: 'five', notify: false });
+    await see('other first none waiting=false');
+    await see('other second none waiting=false');
+    await see('runs 1');
+    last.finish({ result: {} });
+    await see('runs 0');
+    await tell('plans');
+    await see('planned true');
+    pending = 0;
+    await tell('plans');
+    await see('planned false');
+
     // The app has to know of this run before the service goes; otherwise there is nothing for it to clear.
     runs.open({ chatId: 'chat-2', requestId: 'two' });
     await see('runs 1');
     server.closeAllConnections();
     server.close();
     await see('runs 0');
-    assert.equal(heard.match(/notice/g).length, 2);
+    assert.equal(heard.match(/notice/g).length, 4);
     assert.deepEqual([...tokens], ['fixture-token']);
   } finally {
     app?.kill('SIGKILL');
