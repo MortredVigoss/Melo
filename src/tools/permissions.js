@@ -328,8 +328,9 @@ function grantForTurn(chatId, turnRequestId, ids) {
  * (allowed for this turn), 'session' (this chat), 'always' (persisted),
  * 'denied', 'timeout', 'cancelled', 'no-surface' or 'none' (nothing to ask).
  * Rules are written by resolvePermission when the user answers the card.
+ * `schedule` turns it into the card for one new scheduled task, which it describes.
  */
-export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null, confirm = null, address = null } = {}) {
+export async function requestTaskScopeApproval({ toolIds = [], task = '', label = '', sseEmitter, signal, chatId = undefined, context = null, confirm = null, address = null, schedule = null } = {}) {
   context ||= currentRequestContext() || createRequestContext({ chatId, signal });
   const ids = [...new Set((Array.isArray(toolIds) ? toolIds : []).filter(id => typeof id === 'string' && id.trim()))];
   if (!ids.length) return { decision: 'none', toolIds: [] };
@@ -350,7 +351,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
     const timer = setTimeout(() => finish('timeout'), PERMISSION_TIMEOUT_MS);
     const onAbort = () => finish('cancelled');
     signal?.addEventListener('abort', onAbort, { once: true });
-    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), confirm, address,
+    pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), confirm, address, schedule,
       resolve: scope => finish(scope || 'task'), reject: () => finish('denied') });
     if (typeof sseEmitter === 'function') {
       sseEmitter('tool_permission', {
@@ -361,6 +362,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
         label: String(label || ''),
         ...(confirm ? { confirm } : {}),
         ...(address ? { address: { url: String(address.url).slice(0, 2000), host: address.host, port: address.port, addresses: address.addresses } } : {}),
+        ...(schedule ? { schedule } : {}),
         chatId,
         runId: context.runId,
         turnRequestId: context.requestId,
@@ -396,7 +398,9 @@ export async function resolvePermission(requestId, granted, scope = 'once', tool
   if (pending.context.signal?.aborted) return { ok: false, reason: 'Request was cancelled.' };
   if (pending.resolving) return { ok: false, reason: 'A decision is already being applied.' };
   if (taskScope) {
-    if (scope === 'once' || pending.confirm) scope = 'task';
+    // These answers are about one message or one new schedule and never become a rule.
+    const single = pending.confirm || pending.schedule;
+    if (scope === 'once' || single) scope = 'task';
     if (!['task', 'session', 'always'].includes(scope) || pending.address && scope === 'always') return { ok: false, reason: 'Invalid permission scope.' };
     pending.resolving = true;
     try {
@@ -407,7 +411,7 @@ export async function resolvePermission(requestId, granted, scope = 'once', tool
         recordPermission({ operation: pending.toolIds[0], decision: granted ? 'allow' : 'deny', reason: `用户决定 · 访问本机或局域网 ${host}:${port}${granted ? ` · ${scope}` : ''}` }, pending.context);
       } else if (granted) {
         for (const id of pending.toolIds) {
-          if (pending.confirm) { /* Covers this turn only and leaves no rule behind. */ }
+          if (single) { /* Leaves no rule behind. */ }
           else if (scope === 'task') grantForTurn(chatId, pending.context.requestId, [id]);
           else if (scope === 'session') ensureChatBucket(sessionAlwaysAllow, chatId).add(id);
           else await persistPermissionRule(id, 'allow');

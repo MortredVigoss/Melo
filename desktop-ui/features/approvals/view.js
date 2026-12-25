@@ -8,6 +8,7 @@ import { t, ui } from '../../i18n.js';
 import { approvalsState } from './state.js';
 import { getBootstrap, escapeHtml, icon } from './context.js';
 import { ensureGrants } from './controller.js';
+import { momentText, whenText } from '../schedules/text.js';
 
 const BOOLEAN_LABELS = {
   readFiles: () => t('读取文件'), writeFiles: () => t('修改文件'), runCommands: () => t('运行命令'), network: () => t('联网'),
@@ -70,6 +71,7 @@ function addressCopy(address) {
  * actions as the tool permission dialog; the decision is posted by app.js.
  */
 export function renderTaskScopePrompt(entry) {
+  if (entry.schedule) return renderSchedulePrompt(entry);
   const requestId = escapeHtml(entry.requestId);
   const tools = Array.isArray(entry.toolIds) ? entry.toolIds.filter(id => typeof id === 'string') : [];
   const label = entry.label || t('执行成员');
@@ -97,6 +99,44 @@ export function renderTaskScopePrompt(entry) {
             <button class="small-button is-primary" data-action="tool-permission-allow-task" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本次任务允许'))}</button>
             ${confirm && !address ? '' : ui`<button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>`}
             <button class="small-button" data-action="tool-permission-deny" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('拒绝'))}</button>
+          </fieldset>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// The card for one new scheduled task: what it does, when, and what it may touch
+// while nobody is there. A refusal reuses tool-permission-deny like the card above.
+function renderSchedulePrompt(entry) {
+  const requestId = escapeHtml(entry.requestId);
+  const { title, prompt, when, firstRunAt, commands = [] } = entry.schedule;
+  const fact = (label, value) => ui`<p class="page-kicker-tip"><strong>${escapeHtml(label)}</strong> ${escapeHtml(value)}</p>`;
+  return ui`
+    <div class="tool-permission-backdrop task-scope-prompt-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('创建定时任务'))}">
+      <div class="tool-permission-shell task-scope-prompt-shell" data-task-scope-request="${requestId}" data-schedule-request>
+        <div class="tool-permission-header">
+          <span class="tool-permission-icon">${icon.chip}</span>
+          <div>
+            <div class="tool-permission-title">${escapeHtml(t('创建定时任务「{title}」？', { title }))}</div>
+            <div class="tool-permission-subtitle">到时间后 Melo 会自己做，不再问你。</div>
+          </div>
+        </div>
+        <div class="tool-permission-body">
+          ${entry.confirmError ? ui`<div class="file-safety-warn" role="alert">${escapeHtml(entry.confirmError)}</div>` : ''}
+          ${fact(t('多久一次：'), `${whenText(when)} · ${when.timeZone}`)}
+          ${when.kind === 'once' ? '' : fact(t('第一次：'), momentText(firstRunAt, when))}
+          <p class="page-kicker-tip"><strong>做什么：</strong></p>
+          <pre class="tool-permission-args">${escapeHtml(prompt)}</pre>
+          ${fact(t('能动什么：'), t('可以读取，也可以在自己的文件夹里写文件。删除、发送、付款和控制设备会停下来等你。'))}
+          ${commands.length ? ui`<p class="page-kicker-tip"><strong>还会运行这些命令：</strong></p><pre class="tool-permission-args" data-schedule-commands>${escapeHtml(commands.join('\n'))}</pre>
+            <p class="file-safety-warn">命令点名的文件改动后会再问你，但这些文件自己再加载的其他文件不会核对。</p>` : ''}
+          <p class="page-kicker-tip">每天用量有上限，连续失败 3 次会自动暂停。Melo 关着时不会运行，错过的下次打开补一次。可以在「自定义 → 定时任务」里暂停或删除。</p>
+        </div>
+        <div class="tool-permission-footer">
+          <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
+            <button class="small-button is-primary" data-action="tool-permission-allow-task" data-request-id="${requestId}" data-tool-id="">创建</button>
+            <button class="small-button" data-action="tool-permission-deny" data-request-id="${requestId}" data-tool-id="">不创建</button>
           </fieldset>
         </div>
       </div>

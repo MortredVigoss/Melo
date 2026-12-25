@@ -1,0 +1,10 @@
+// Schedules feature entry: the Customize → Scheduled tasks page. The card that
+// asks before a task is created belongs to the approvals feature, which words
+// it with text.js.
+import { installSchedulesController, schedulesActions, schedulesState } from './controller.js';
+import { renderSchedulesPane } from './view.js';
+
+export function installSchedulesFeature(context) {
+  installSchedulesController(context);
+  return { actions: schedulesActions, renderPane: renderSchedulesPane, getState: () => schedulesState };
+}

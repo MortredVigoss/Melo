@@ -1,0 +1,79 @@
+// Loads the stored schedules, keeps them current while the page is open and
+// sends the user's decisions. Everything is decided and saved by the server.
+import { t } from '../../i18n.js';
+import { bindSchedulesContext, bgRender, getBootstrap, notify, render, schedulesApi } from './context.js';
+
+const RUNNING_MS = 4_000, IDLE_MS = 20_000;
+const fresh = () => ({ tasks: [], loaded: false, loading: false, error: '', busy: '', confirming: '' });
+export let schedulesState = fresh();
+let timer = null;
+
+export function installSchedulesController(context) {
+  bindSchedulesContext(context);
+  clearTimeout(timer);
+  timer = null;
+  schedulesState = fresh();
+}
+
+const visible = () => { const settings = getBootstrap()?.settings; return settings?.activeView === 'customize' && settings.selectedCustomizeSection === 'schedules'; };
+
+function plan() {
+  clearTimeout(timer);
+  timer = setTimeout(() => { timer = null; if (visible()) load(); }, schedulesState.tasks.some(task => task.runningSince) ? RUNNING_MS : IDLE_MS);
+  timer?.unref?.();
+}
+
+async function load() {
+  if (schedulesState.loading) return;
+  schedulesState.loading = true;
+  const before = JSON.stringify([schedulesState.tasks, schedulesState.error, schedulesState.loaded]);
+  try {
+    schedulesState.tasks = (await schedulesApi.list()).tasks;
+    schedulesState.error = '';
+  } catch (error) { schedulesState.error = t('定时任务读取失败：{reason}', { reason: error.message }); }
+  schedulesState.loading = false;
+  schedulesState.loaded = true;
+  plan();
+  // An unchanged list must not disturb what the user has opened or is reading.
+  if (before !== JSON.stringify([schedulesState.tasks, schedulesState.error, schedulesState.loaded])) bgRender();
+}
+
+/** Called by the page renderer: a page that comes into view loads, then keeps itself current. */
+export function ensureSchedules() {
+  if (timer === null && !schedulesState.loading) Promise.resolve().then(load);
+}
+
+const PROBLEMS = {
+  TASK_NOT_FOUND: () => t('这个任务已经不在了。'),
+  TASK_RUNNING: () => t('这个任务正在运行。'),
+  TASK_NOT_READY: () => t('这个任务在等你处理，先点「继续」。'),
+  TASK_DAY_LIMIT: () => t('今天的用量已用完，明天会照常运行。'),
+  COMMAND_NOT_WAITING: () => t('这条命令已经不在等待中。'),
+};
+
+async function act(id, action, extra = {}) {
+  if (schedulesState.busy) return;
+  schedulesState.busy = id;
+  schedulesState.confirming = '';
+  render();
+  try { schedulesState.tasks = (await schedulesApi.act({ id, action, ...extra })).tasks; }
+  catch (error) {
+    notify({ level: 'error', text: PROBLEMS[error.message]?.() || t('没有完成：{reason}', { reason: error.message }) });
+    schedulesState.busy = '';
+    await load();
+  }
+  schedulesState.busy = '';
+  plan();
+  render();
+}
+
+export const schedulesActions = {
+  'schedule-action': ({ trigger }) => act(trigger.dataset.taskId, trigger.dataset.taskAction),
+  'schedule-approve-command': ({ trigger }) => act(trigger.dataset.taskId, 'approve-command', { command: trigger.dataset.command }),
+  'schedule-delete': ({ trigger }) => {
+    const id = trigger.dataset.taskId;
+    if (schedulesState.confirming === id) return act(id, 'delete');
+    schedulesState.confirming = id;
+    render();
+  },
+};

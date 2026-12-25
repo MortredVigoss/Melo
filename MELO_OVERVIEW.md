@@ -22,7 +22,7 @@
 
 - **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。12-25 已把当时报出的 28 个包全部升级，两份锁文件重扫为 0，Node 最低版本随之提高到 22.22.2，桌宠改用 Electron 45。macOS 上的桌宠未验，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，目前没有界面、定时或接口触发它。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。
+- **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，12-25 起有了定时任务：对话里说一声，在卡片上同意后，到点自动运行，在自定义 → 定时任务里管理，触发器是 `src/services/task/scheduledTasks.js`。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。
 
 - **计算向量时退出** 服务端收到停止信号（#40）或遇到未捕获异常（#44）、命令行收到 Ctrl-C 或结束信号（#43）后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown` 与 `_emergencyExit`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
 

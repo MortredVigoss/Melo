@@ -37,6 +37,7 @@
  *   - inputKeys:      string[] — argument keys shown in the observation input
  *                     summary. Fallback: executionObservation default key list.
  *   - concurrency:    see above. Fallback: isConcurrencySafe.
+ *   - needsUser:      boolean — left out of runs without the user (safety/unattended.js).
  * desktop-ui/features/chat/runSteps.js labels cannot read tool objects and stay hand-maintained.
  */
 
@@ -137,6 +138,7 @@ export function validateSelfDescription(tool) {
   if (tool.permissionGate !== undefined && tool.permissionGate !== 'file-safety') return { valid: false, reason: 'Unknown tool permissionGate.' };
   const boolOrFn = (key) => tool[key] === undefined || typeof tool[key] === 'boolean' || typeof tool[key] === 'function';
   if (!boolOrFn('needsWorkspace')) return { valid: false, reason: 'Tool needsWorkspace must be a boolean or (args) => boolean.' };
+  if (tool.needsUser !== undefined && typeof tool.needsUser !== 'boolean') return { valid: false, reason: 'Tool needsUser must be a boolean.' };
   if (!boolOrFn('concurrency')) return { valid: false, reason: 'Tool concurrency must be a boolean or (args) => boolean.' };
   if (tool.capability !== undefined && typeof tool.capability !== 'function' && !isCapabilityRequirement(tool.capability)) {
     return { valid: false, reason: `Tool capability must be null, one of ${[...CAPABILITY_KEYS].join('|')}, an array of those, {anyOf:[...]}, or (args) => requirement.` };

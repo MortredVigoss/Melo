@@ -89,8 +89,7 @@ export const fileMoveTool = {
     'Rename or move a file (or symlink) atomically. Both src and dst parent directories ' +
     'must already exist AND must NOT contain any symlinked ancestor (a parent symlink is ' +
     'refused with PARENT_HAS_SYMLINK and a hint pointing at the resolved path — retry with ' +
-    'that). Cross-directory moves are supported (renameat binds both parents through dirfd ' +
-    'handles, race-free). The user sees a confirmation dialog showing both paths and their ' +
+    'that). Cross-directory moves are supported. The user sees a confirmation dialog showing both paths and their ' +
     'realpaths; sensitive sources or destinations are hard-rejected. Leaf no-follow rename: ' +
     'a symlink at src moves the link itself, never the file the link points to. Existing ' +
     'symlink at dst is refused (use file_delete first).',

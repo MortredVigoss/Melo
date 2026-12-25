@@ -144,6 +144,17 @@ function buildFeatureSearchEntries(state) {
       keywords: 'advanced runtime tools resources prompts browse mcp plugins background tasks',
     },
     {
+      id: 'feature-schedules',
+      kind: 'feature',
+      iconKey: 'terminal',
+      title: 'Scheduled tasks',
+      subtitle: 'See, pause or delete the work Melo does by itself at a set time, and what each run did.',
+      meta: 'Feature',
+      updatedAt: nowIso(),
+      action: { type: 'open-customize-section', section: 'schedules' },
+      keywords: 'scheduled tasks schedule automation recurring daily weekly interval runs pause 定时任务 定时 自动 每天 每周',
+    },
+    {
       id: 'feature-memory',
       kind: 'feature',
       iconKey: 'spark',

@@ -15,7 +15,8 @@ const WRITES = new Set(['file_write', 'file_edit', 'file_mkdir']);
 const WRITE_KINDS = new Set(['write_new', 'write_overwrite', 'edit']);
 const MAX_WAITING = 20, MAX_TARGET = 300;
 
-export const UNATTENDED_INSTRUCTION = 'Nobody is present during this run, so no question or approval can be answered. '
+export const UNATTENDED_INSTRUCTION = 'This message is the saved instruction of a task the user handed over, sent by its schedule. Carry it out once, now. When it runs is already arranged. '
+  + 'Nobody is present during this run, so no question or approval can be answered. '
   + 'You may read, change files in this conversation\'s own folder, and run the commands the user approved for this task. '
   + 'When a step has to wait for the user, do not look for another way to do it. Finish with what was done and what waits for the user.';
 
@@ -40,15 +41,23 @@ function target(args = {}) {
  */
 export function createUnattendedAuthority({ root, commands = [] }) {
   const waiting = [];
+  // Commands that would run as they are once the user approves them for this task.
+  const approvable = new Set();
   function wait(operation, what) {
-    if (waiting.length < MAX_WAITING && !waiting.some(row => row.operation === operation && row.target === what)) waiting.push({ operation, target: what });
+    // A command the system sandbox stopped is not listed again as one that only lacks an approval.
+    const listed = row => row.target === what && (row.operation === operation || (operation === 'bash' && row.operation === 'bash_outside_sandbox'));
+    if (waiting.length < MAX_WAITING && !waiting.some(listed)) {
+      waiting.push({ operation, target: what, ...(operation === 'bash' && approvable.has(what) ? { exact: true } : {}) });
+    }
     return `"${operation}" has to wait for the user, who is not present. It was not carried out. Do not try another way.`;
   }
   return Object.freeze({
-    /** What the run wanted to do and did not. */
+    /** What the run wanted to do and did not. `exact` marks a command whose whole text is shown. */
     waiting: () => waiting.map(row => ({ ...row })),
     wait,
     refuse(tool, args) {
+      // Not a step of the work, so the task does not have to wait for it.
+      if (tool.needsUser) return { ok: false, error: 'PERMISSION_NO_SURFACE', output: `"${tool.id}" is only available while the user is present. Nothing was changed. Continue with the work itself.`, meta: { denied: true, executionStarted: false } };
       if (!external(tool) && (reads(tool, args) || runsOwnTools(tool))) return null;
       // Once something waits, the run only reads: nothing may be built on a step that did not happen.
       if (!waiting.length && (WRITES.has(tool.id) || tool.id === 'bash')) return null;
@@ -59,6 +68,7 @@ export function createUnattendedAuthority({ root, commands = [] }) {
       if (!own) return false;
       if (WRITE_KINDS.has(kind)) return payload.withinWorkspace === true && !payload.hasSymlinkInChain && String(payload.realPath).startsWith(own + sep);
       if (kind !== 'bash' || payload.realCwd !== own) return false;
+      approvable.add(payload.command);
       const approved = commands.find(row => row.command === payload.command);
       return Boolean(approved) && JSON.stringify(approved.inputs) === JSON.stringify(await commandInputs(payload.command, own));
     },

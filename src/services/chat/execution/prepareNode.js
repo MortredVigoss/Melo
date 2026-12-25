@@ -373,7 +373,8 @@ export function createPrepareNode(turn) {
     let visibleToolIds = new Set();
     let promptTools = [];
     if (!allowLiveSpeech && !toolsProhibited && shouldInjectToolsPrompt({ mode: chat.mode })) {
-      const allowedTools = filterMcpToolsForAgent([...getAllTools(), ...mcpTools], activeAgentProfile);
+      const allowedTools = filterMcpToolsForAgent([...getAllTools(), ...mcpTools], activeAgentProfile)
+        .filter(tool => !context.unattended || !tool.needsUser);
       const wantedGroups = wantedToolGroups({ searchPlan, env });
       const stableTools = selectStableTools(allowedTools, nextActivatedGroups([], wantedGroups));
       const targets = delegationTargetIds({

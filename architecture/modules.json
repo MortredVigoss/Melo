@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 752,
-      "edges": 2635,
+      "modules": 762,
+      "edges": 2662,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 196,
+    "routes": 198,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -782,6 +782,7 @@
         {
           "module": "desktop-ui/executionText.js",
           "importedBy": [
+            "approvals",
             "desktop-shell"
           ]
         },
@@ -1259,7 +1260,7 @@
       },
       "usedBy": {
         "agents": 39,
-        "approvals": 6,
+        "approvals": 7,
         "channels": 9,
         "desktop-shell": 17,
         "development": 4,
@@ -2512,7 +2513,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 111
+        "src": 112
       },
       "entryModules": [
         {
@@ -2875,7 +2876,7 @@
       ],
       "dependsOn": {
         "agents": 8,
-        "approvals": 37,
+        "approvals": 39,
         "chat": 34,
         "desktop-shell": 17,
         "development": 1,
@@ -3595,16 +3596,23 @@
         "src/domain/activity/**",
         "desktop-ui/fileSafetyResponse.js",
         "desktop-ui/features/approvals/**",
+        "desktop-ui/features/schedules/**",
         "desktop-ui/{taskPermissions,capabilityElevation}.browser.test.js",
         "desktop-ui/e2e/approval.browser.test.js"
       ],
       "modules": {
-        "desktop-ui": 7,
-        "src": 33
+        "desktop-ui": 12,
+        "src": 35
       },
       "entryModules": [
         {
           "module": "desktop-ui/features/approvals/index.js",
+          "importedBy": [
+            "desktop-shell"
+          ]
+        },
+        {
+          "module": "desktop-ui/features/schedules/index.js",
           "importedBy": [
             "desktop-shell"
           ]
@@ -3650,6 +3658,12 @@
           "module": "src/reminders/delivery.js",
           "importedBy": [
             "platform"
+          ]
+        },
+        {
+          "module": "src/reminders/schedule.js",
+          "importedBy": [
+            "tools"
           ]
         },
         {
@@ -3774,6 +3788,13 @@
           ]
         },
         {
+          "module": "src/services/task/scheduledTasks.js",
+          "importedBy": [
+            "platform",
+            "tools"
+          ]
+        },
+        {
           "module": "src/services/task/taskApprovalCheckpoint.js",
           "importedBy": [
             "tools"
@@ -3802,10 +3823,10 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 6,
-        "desktop-shell": 8,
+        "chat": 7,
+        "desktop-shell": 14,
         "media": 1,
-        "platform": 39,
+        "platform": 40,
         "projects": 4,
         "settings": 8,
         "tools": 4
@@ -3813,14 +3834,14 @@
       "usedBy": {
         "agents": 3,
         "chat": 6,
-        "desktop-shell": 5,
+        "desktop-shell": 6,
         "knowledge": 3,
         "media": 1,
         "memory": 3,
-        "platform": 17,
+        "platform": 18,
         "projects": 2,
         "settings": 1,
-        "tools": 37,
+        "tools": 39,
         "voice": 1
       },
       "httpRoutes": [
@@ -3834,6 +3855,8 @@
         "POST /api/permissions/command/remove ← src/http/domainRoutes.js",
         "GET /api/safety/file-allowlist ← src/server.js",
         "POST /api/safety/file-allowlist/remove ← src/server.js",
+        "GET /api/scheduled-tasks ← src/http/scheduledTaskRoutes.js",
+        "POST /api/scheduled-tasks/action ← src/http/scheduledTaskRoutes.js",
         "POST /api/tasks ← src/http/domainRoutes.js",
         "GET /api/tasks/operations ← src/http/domainRoutes.js",
         "POST /api/tasks/operations/retry ← src/http/domainRoutes.js",
@@ -3859,6 +3882,11 @@
         "desktop-ui/features/approvals/index.js",
         "desktop-ui/features/approvals/state.js",
         "desktop-ui/features/approvals/view.js",
+        "desktop-ui/features/schedules/context.js",
+        "desktop-ui/features/schedules/controller.js",
+        "desktop-ui/features/schedules/index.js",
+        "desktop-ui/features/schedules/text.js",
+        "desktop-ui/features/schedules/view.js",
         "desktop-ui/fileSafetyResponse.js"
       ],
       "iphone": {
@@ -3884,11 +3912,13 @@
           "desktop-ui/e2e/approval.browser.test.js",
           "desktop-ui/features/approvals/controller.test.js",
           "desktop-ui/features/approvals/taskScope.test.js",
+          "desktop-ui/features/schedules/schedules.test.js",
           "desktop-ui/fileSafetyResponse.test.js",
           "desktop-ui/taskPermissions.browser.test.js",
           "src/domain/task/taskOwners.test.js",
           "src/reminders/delivery.test.js",
           "src/reminders/reminderUpgrade.http.test.js",
+          "src/reminders/schedule.test.js",
           "src/reminders/scheduler.test.js",
           "src/reminders/taskRecord.test.js",
           "src/safety/apiSurface.test.js",
@@ -3915,6 +3945,8 @@
           "src/safety/workspaceAlias.test.js",
           "src/services/approval/approvalConcurrency.test.js",
           "src/services/task/operationLedger.regression.test.js",
+          "src/services/task/scheduledTasks.http.test.js",
+          "src/services/task/scheduledTasks.test.js",
           "src/services/task/taskAcceptance.test.js",
           "src/services/task/taskExecution.integration.test.js",
           "src/services/task/unattendedRun.test.js"
@@ -4068,7 +4100,7 @@
       ],
       "dependsOn": {
         "agents": 13,
-        "approvals": 5,
+        "approvals": 6,
         "channels": 2,
         "chat": 17,
         "development": 1,
@@ -4084,7 +4116,7 @@
       },
       "usedBy": {
         "agents": 10,
-        "approvals": 8,
+        "approvals": 14,
         "chat": 23,
         "development": 1,
         "media": 6,
@@ -4231,6 +4263,7 @@
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
+          "desktop-ui/e2e/scheduledTask.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
           "desktop-ui/galaxyBackdrop.browser.test.js",
@@ -4420,7 +4453,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 75
+        "src": 77
       },
       "entryModules": [
         {
@@ -4830,7 +4863,7 @@
       ],
       "dependsOn": {
         "agents": 32,
-        "approvals": 17,
+        "approvals": 18,
         "channels": 6,
         "chat": 43,
         "desktop-shell": 2,
@@ -4846,7 +4879,7 @@
       },
       "usedBy": {
         "agents": 56,
-        "approvals": 39,
+        "approvals": 40,
         "channels": 22,
         "chat": 83,
         "desktop-shell": 21,

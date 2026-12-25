@@ -138,7 +138,6 @@ const rows = [
 ["通知", "Notifications", "通知", "알림", "Notificaciones"],
 ["正在读取", "Checking", "確認中", "확인 중", "Comprobando"],
 ["尚未申请", "Not requested yet", "未申請", "아직 요청되지 않음", "Aún no solicitado"],
-["已允许", "Allowed", "許可済み", "허용됨", "Permitido"],
 ["未允许", "Not allowed", "未許可", "허용되지 않음", "No permitido"],
 ["系统限制", "Restricted by the system", "システムによる制限", "시스템 제한", "Restringido por el sistema"],
 ["静默通知", "Quiet notifications", "通知（サイレント）", "조용한 알림", "Notificaciones silenciosas"],

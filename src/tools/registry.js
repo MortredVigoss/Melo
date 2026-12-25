@@ -38,6 +38,7 @@ import { deviceLocationTool } from './builtins/deviceLocationTool.js';
 import { translateTool } from './builtins/translateTool.js';
 import { imageTool } from './builtins/imageTool.js';
 import { reminderTool } from './builtins/reminderTool.js';
+import { scheduledTaskTool } from './builtins/scheduledTaskTool.js';
 import { knowledgeTool } from './builtins/knowledgeTool.js';
 import { xlsxTool } from './builtins/xlsxTool.js';
 import {
@@ -63,5 +64,5 @@ export function bootstrapBuiltinTools() {
   if (_bootstrapped) return;
   _bootstrapped = true;
   registerTools([
-  developmentTool,bashTool, commandOutputTool, fileReadTool, fileEditTool, fileWriteTool, fileDeleteTool, fileRestoreTool, fileMoveTool, fileMkdirTool, globTool, grepTool, delegateTool, {...delegateTool,id:'agent',name:'Agent (legacy alias)',run:delegateTask}, fetchUrlTool, webSearchTool, webScreenshotTool, mediaInfoTool, mediaApiTool, searchHistoryTool, readHistoryTool, pdfTool, xlsxTool, calculatorTool, clipboardTool, deviceLocationTool, translateTool, imageTool, reminderTool, knowledgeTool, browserOpenTool, browserSnapshotTool, browserCloseTool, browserClickTool, browserFillTool, browserWaitForTool]);
+  developmentTool,bashTool, commandOutputTool, fileReadTool, fileEditTool, fileWriteTool, fileDeleteTool, fileRestoreTool, fileMoveTool, fileMkdirTool, globTool, grepTool, delegateTool, {...delegateTool,id:'agent',name:'Agent (legacy alias)',run:delegateTask}, fetchUrlTool, webSearchTool, webScreenshotTool, mediaInfoTool, mediaApiTool, searchHistoryTool, readHistoryTool, pdfTool, xlsxTool, calculatorTool, clipboardTool, deviceLocationTool, translateTool, imageTool, reminderTool, scheduledTaskTool, knowledgeTool, browserOpenTool, browserSnapshotTool, browserCloseTool, browserClickTool, browserFillTool, browserWaitForTool]);
 }
