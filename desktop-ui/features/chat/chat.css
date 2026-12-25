@@ -89,15 +89,23 @@
 
 /* Phase 3.3.3 — slash-command palette popover inside the composer frame. */
 .slash-palette {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-direction: column;
   background: var(--palette-6c54d7f6c5);
   border: 1px solid var(--palette-350ef69dbf);
   border-radius: 14px;
   padding: 6px;
   max-height: 260px;
-  overflow-y: auto;
   box-shadow: 0 18px 34px var(--palette-c5ba01e39d);
+}
+
+/* The rows scroll, the line about the keys stays. */
+.slash-palette-list {
+  display: grid;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .slash-palette-item {
@@ -155,6 +163,7 @@
 }
 
 .slash-palette-hint {
+  flex: none;
   border-top: 1px solid var(--palette-9ecb532b6e);
   margin-top: 4px;
 }
@@ -353,9 +362,8 @@
   background: var(--palette-350ef69dbf);
 }
 
-.voice-language { background: transparent; color: inherit; border: 1px solid var(--palette-d6d18d0305); border-radius: 10px; padding: 5px; max-width: 84px; font: inherit; font-size: var(--font-size-11px); }
+.voice-language { background: transparent; color: inherit; border: 1px solid var(--palette-d6d18d0305); border-radius: 10px; padding: 5px; max-width: 100%; font: inherit; font-size: var(--font-size-11px); }
 .voice-language:focus-visible { outline: 1px solid var(--palette-2abd70e3b3); }
-@media (max-width: 600px) { .voice-language { max-width: 56px; } }
 
 /* ── Agent selector chip + dropdown ─────────────────────────────────── */
 
@@ -444,7 +452,7 @@
 }
 
 .agent-selector-tag {
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--palette-350ef69dbf);

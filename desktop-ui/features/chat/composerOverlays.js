@@ -1,5 +1,4 @@
-import { modelPanelPosition } from '../../modelPresentation.js';
-
+import { placePopover } from '../../popoverPlacement.js';
 import { setImageOptionsOpen, syncImageOptions } from '../../imageControls.js';
 
 const owners = new WeakMap();
@@ -12,13 +11,10 @@ export function installComposerOverlays(doc = globalThis.document) {
   if (owners.has(doc)) return owners.get(doc);
   const win = doc.defaultView, active = new Map();
   let scheduled = false;
-  const position = (panel, anchor) => {
-    const point = modelPanelPosition(anchor.getBoundingClientRect(),
-      { width: panel.offsetWidth, height: panel.offsetHeight },
-      { width: win.innerWidth, height: win.innerHeight });
-    panel.style.left = `${point.left}px`;
-    panel.style.top = `${point.top}px`;
-  };
+  // The suggestions for what is being typed belong to the whole input, and the
+  // input keeps the keyboard.
+  const typing = panel => panel.matches('.slash-palette');
+  const position = (panel, anchor) => placePopover(panel, anchor, { fill: typing(panel) });
   const hide = panel => {
     if (panel.isConnected && panel.matches(':popover-open')) panel.hidePopover();
     active.delete(panel);
@@ -48,6 +44,8 @@ export function installComposerOverlays(doc = globalThis.document) {
       ['.image-task-fields', panel => panel.closest('.composer-tools')?.querySelector('summary') || panel.parentElement.querySelector('[data-action="image-task-toggle"]')],
       ['.composer-attachment-menu', panel => panel.parentElement.querySelector('[data-action="toggle-composer-attachment-menu"]')],
       ['.tts-voice-panel', panel => panel.parentElement.querySelector('button')],
+      ['.slash-palette', panel => panel.closest('.composer-card')],
+      ['.language-switcher[open] > .language-menu', panel => panel.parentElement.querySelector('summary')],
     ];
     for (const [selector, getAnchor] of selectors) for (const panel of doc.querySelectorAll(selector)) {
       const anchor = getAnchor(panel);
@@ -56,7 +54,7 @@ export function installComposerOverlays(doc = globalThis.document) {
       panel.classList.add('composer-overlay');
       panel.setAttribute('popover', 'manual');
       if (!panel.matches(':popover-open')) panel.showPopover();
-      const details = panel.matches('.image-task-fields') ? null : panel.parentElement.closest('.conversation-context,.reading-menu');
+      const details = panel.matches('.image-task-fields') ? null : panel.parentElement.closest('.conversation-context,.reading-menu,.language-switcher');
       active.set(panel, { anchor, details });
       position(panel, anchor);
       observer?.observe(panel); observer?.observe(anchor);
@@ -64,7 +62,7 @@ export function installComposerOverlays(doc = globalThis.document) {
   };
   doc.addEventListener('melo:reveal-image-draft', sync);
   doc.addEventListener('toggle', event => {
-    if (event.target.matches?.('.reading-menu,.conversation-context')) {
+    if (event.target.matches?.('.reading-menu,.conversation-context,.language-switcher')) {
       if (!event.target.open) {
         if (event.target.matches('.composer-tools')) setImageOptionsOpen(false, doc);
         for (const child of event.target.querySelectorAll('details[open]')) child.open = false;
@@ -84,8 +82,9 @@ export function installComposerOverlays(doc = globalThis.document) {
     }
   }, true);
   doc.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !active.size) return;
-    const [panel, { details, anchor }] = [...active].at(-1);
+    const last = event.key === 'Escape' && [...active].filter(([panel]) => !typing(panel)).at(-1);
+    if (!last) return;
+    const [panel, { details, anchor }] = last;
     if (!panel.isConnected) { hide(panel); return; }
     event.preventDefault(); event.stopPropagation();
     if (details) { details.open = false; hide(panel); }
