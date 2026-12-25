@@ -13,7 +13,7 @@ import { GRAPH_END } from '../../../agentGraph.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { extractVizSpec } from '../../viz/vizSpec.js';
 import { extractCitations } from '../../viz/citation.js';
-import { intentRequiresVerification } from '../../../retrieval/intentRouter.js';
+import { turnRequiresVerification } from './turnRisk.js';
 import { parseUncertaintyMarker, verifyUncertainClaim, applyVerificationToReply } from '../../../retrieval/selfVerification.js';
 
 // ── finalize ───────────────────────────────────────────────────────────
@@ -29,7 +29,7 @@ export function createFinalizeNode(turn) {
     const parsed = parseUncertaintyMarker(graphState.reply);
     const shouldVerify =
       !graphState.skipVerification && parsed.hasMarker &&
-      intentRequiresVerification(graphState.classification || graphState.intent);
+      turnRequiresVerification(turn, graphState);
 
     if (env.MELO_VERIFY_DEBUG === '1') {
       process.stdout.write(

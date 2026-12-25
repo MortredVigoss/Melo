@@ -14,6 +14,7 @@ import { buildSearchRoutingPrompt } from '../../../retrieval/searchRouter.js';
 import { buildToolsSystemPrompt } from '../../../tools/systemPrompt.js';
 import { createFunctionCallingSession, toolProtocolFor } from '../../../tools/functionCalling.js';
 import { createToolDeferral, LOAD_TOOLS_NAME } from './deferredTools.js';
+import { RAISE_RISK_DEFINITION, RAISE_RISK_NAME } from '../../../../shared/agent/riskLevel.js';
 
 // Local tools may be off while online work can still be shared out.
 const routingClosed = policy => policy.toolsForbidden === true || policy[denialKey('delegate')] === true;
@@ -33,7 +34,7 @@ function present(sections, profile, policy, tools, session, guidance, routing) {
 
 // Prepared inputs belong to the graph and may be replayed. Mutable state here
 // belongs to one invocation only. A session rebuild never resets call IDs.
-export function createTurnToolPolicy({ livePolicy = value => value, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments }) {
+export function createTurnToolPolicy({ livePolicy = value => value, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments, raisesRisk = false }) {
   const { searchPlan, promptSections, activeAgentProfile } = graphState;
   const ambient = currentRequestContext() || context;
   const prepared = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
@@ -75,6 +76,10 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     tools.push({ id: ROUTE_NAME, name: ROUTE_NAME, description: catalog.definition.description, parametersSchema: catalog.definition.parameters });
     tools.push({ id: TASK_PROGRESS_NAME, name: TASK_PROGRESS_NAME, description: TASK_PROGRESS_DEFINITION.description, parametersSchema: TASK_PROGRESS_DEFINITION.parameters });
   }
+  // Beside real tools only: a turn without tools stays one request without tools. It stays
+  // offered after it was used, so the tool list and the cached prefix do not change.
+  const offersRisk = raisesRisk && tools.length > 0;
+  if (offersRisk) tools.push({ id: RAISE_RISK_NAME, name: RAISE_RISK_NAME, effect: 'compute', requiresPermission: false, description: RAISE_RISK_DEFINITION.description, parametersSchema: RAISE_RISK_DEFINITION.parameters });
 
   const sessionConfig = { ...delegatedModelConfig, ...(vision || {}), toolCalling: env.MELO_FUNCTION_CALLING || config.toolCalling };
   const protocol = toolProtocolFor(sessionConfig);
@@ -82,6 +87,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const deferral = createToolDeferral(tools, { enabled: env.MELO_DEFERRED_TOOLS !== '0' && config.deferredTools !== false, native: protocol !== 'xml' });
   const declaredTools = Object.freeze(deferral ? [...tools, deferral.loaderTool] : [...tools]);
   const initial = new Set(graphState.visibleToolIds || []);
+  if (offersRisk) initial.add(RAISE_RISK_NAME);
   if (deferral) {
     initial.add(LOAD_TOOLS_NAME);
     tools = [...deferral.active, deferral.loaderTool];

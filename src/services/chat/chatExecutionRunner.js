@@ -40,6 +40,7 @@ import { resolveContextBudget } from './contextBudget.js';
 import { createFinalizeNode } from './execution/finalizeNode.js';
 import { createInvokeModelNode } from './execution/invokeModelNode.js';
 import { createPrepareNode } from './execution/prepareNode.js';
+import { createTurnRisk, saveMessageRisk } from './execution/turnRisk.js';
 
 // The most one reply may ask for in a turn that counts every token: a model refuses a
 // request for more than it can write, whatever the turn has left.
@@ -201,6 +202,7 @@ export async function runChatAgentExecutionGraph({
    * @property {*} turnContextPlacement 'message' (default) or 'system'
    * @property {*} promptDebug MELO_PROMPT_DEBUG=1
    * @property {*} modelOverrides { apiKey, baseUrl, model, verifier } after env / profile resolution
+   * @property {*} risk how serious the turn is now: `level`, raised by any node and never lowered (execution/turnRisk.js)
    * @type {TurnContext}
    */
   const turn = {
@@ -238,6 +240,7 @@ export async function runChatAgentExecutionGraph({
     turnContextPlacement,
     promptDebug,
     modelOverrides,
+    risk: createTurnRisk({ sseEmitter, save: () => saveMessageRisk({ home }, chat) }),
   };
 
   const graph = createStateGraph({

@@ -22,7 +22,10 @@ test('task type and risk follow the interpretation, whatever the words are; an o
   assert.equal(classifyLocalRequest(text, { interpretation: read({ taskType: 'coding', risk: 'high' }) }).requiresVerification, true);
   const contextMessages = [{ role: 'user', content: '合同纠纷怎么处理' }, { role: 'user', content: '继续' }];
   for (const continuesPrevious of [true, null]) assert.equal(classifyLocalRequest('继续', { contextMessages, interpretation: read({ continuesPrevious }) }).riskLevel, 'high', 'a resumed task keeps its risk');
-  assert.equal(classifyLocalRequest('继续', { contextMessages, interpretation: read({ continuesPrevious: false }) }).riskLevel, 'normal');
+  // The reading calls every message that wants something more "not a continuation". The topic decides what the risk covers.
+  assert.equal(classifyLocalRequest('继续', { contextMessages, interpretation: read({ continuesPrevious: false }) }).riskLevel, 'high');
+  const elsewhere = '帮我推荐几本适合周末读的科幻小说';
+  assert.equal(classifyLocalRequest(elsewhere, { contextMessages: [contextMessages[0], { role: 'user', content: elsewhere }], interpretation: read({ continuesPrevious: false }) }).riskLevel, 'normal');
   const rules = classifyLocalRequest(text);
   assert.deepEqual(classifyLocalRequest(text, { interpretation: read({}, { intent: 'shadow' }) }), rules);
   const ordinary = { taskType: 'factual', riskLevel: 'normal', requiresVerification: true }, missing = { modes: { intent: 'model' }, ok: false };

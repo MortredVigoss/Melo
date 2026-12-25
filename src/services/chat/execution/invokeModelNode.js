@@ -52,7 +52,9 @@ import { visionConnection, imageSettings, validateImageTask } from '../../../ima
 import { prepareVisionInputs } from '../../../media/visionInputs.js';
 import { collectVerificationEvidence } from '../../../retrieval/verificationEvidence.js';
 import { parseUncertaintyMarker } from '../../../retrieval/selfVerification.js';
-import { intentRequiresVerification } from '../../../retrieval/intentRouter.js';
+import { classifyLocalRequest } from '../../../../shared/agent/retrieval/intentRouter.js';
+import { RAISE_RISK_NAME } from '../../../../shared/agent/riskLevel.js';
+import { offersRiskTool, raisedRiskNotice, turnRequiresVerification } from './turnRisk.js';
 import { fitRequestContext, attachTurnContextToMessages } from '../contextBudget.js';
 import { compactToolChain } from '../../../tools/functionCalling.js';
 import { LOAD_TOOLS_NAME } from './deferredTools.js';
@@ -185,7 +187,7 @@ export function createInvokeModelNode(turn) {
     // Responses in a row whose every assignment was refused. Such a response costs no round and no error
     // in the shared loop, so a model that kept sending one could spend the whole allowance on refusals.
     let refusedRouteRounds = 0;
-    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments });
+    const turnTools = createTurnToolPolicy({ livePolicy: currentPolicy, graphState, latestUserMessage, teamTask, teamPlan, context, task, delegatedModelConfig, vision, env, config, assignments, raisesRisk: offersRiskTool(privateTurn) });
     const { declaredTools, allowNativeImage } = turnTools;
     // Running message list for the tool loop — starts from the prepared window.
     let loopMessages = [...graphState.modelMessages];
@@ -239,6 +241,9 @@ export function createInvokeModelNode(turn) {
       for (const entry of supplements) coreTurn.amend(entry.text, entry.reading);
       forgetTaskDenials(context);
       loopMessages = [...loopMessages, { role: 'user', content: supplementMessage(supplements), isSupplement: true }];
+      // What the user adds is judged like a message; the reading of it counts where it decides.
+      if (supplements.some(entry => classifyLocalRequest(entry.text, { interpretation: entry.reading }).riskLevel === 'high') && await privateTurn.risk?.raise('supplement'))
+        loopMessages.push({ role: 'user', content: raisedRiskNotice(), isSupplement: true, isLoopFeedback: true });
       for (const entry of supplements) sseEmitter?.('execution_event', { kind: 'pipeline', id: `supplement:${entry.id}`, messageId: 'stage.supplement', module: 'compute', status: 'completed', output: entry.text });
     };
     for (let iteration = 0; ; iteration++) {
@@ -426,19 +431,26 @@ export function createInvokeModelNode(turn) {
         const decision = coreTurn.review(toolCalls.length ? '' : turn.text);
         // The task space shows each checked requirement and its evidence (review 2026-11-07).
         const goalReview = goalOperation({ action: 'reviewSnapshot', state: decision });
+        const raised = decision.riskRaised === true && await privateTurn.risk?.raise('check');
         checkStage(['complete', 'deliver'].includes(decision.decision) ? 'completed' : 'failed', decision.explanation || decision.reason, goalReview ? { goalReview } : {});
         if (decision.decision === 'continue') {
           coreTurn.update('feedback', { repair: true });
           // The feedback is part of the same turn, like a supplement: the context fitter keeps the turn
           // context on the user's own message and the tool chain since then in one piece. Unmarked, it was
           // taken for a new request: the cached prefix moved and the earlier chain could be dropped.
-          loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: decision.feedback, isSupplement: true, isLoopFeedback: true });
+          loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: raised ? `${decision.feedback}\n${raisedRiskNotice()}` : decision.feedback, isSupplement: true, isLoopFeedback: true });
           continue;
         }
         coreTurn.update('complete');
         finalReply = coreTurn.candidateReply;
         if (hostedItems.length) finalReply = hostedSearchReceipt({ items: hostedItems, text: finalReply }).answer;
         break;
+      }
+
+      // The host answers this one itself, whatever else the response asks for.
+      for (const call of toolCalls) if (call.name === RAISE_RISK_NAME && !call.rejectedResult && !isRestricted(RAISE_RISK_NAME)) {
+        const raised = await privateTurn.risk.raise('lead', call.arguments?.reason);
+        call.rejectedResult = { ok: true, output: raised ? raisedRiskNotice() : 'The task is already marked as high risk.', meta: { executionStarted: false, bookkeeping: true } };
       }
 
       const progressCalls = toolCalls.filter(call => call.name === TASK_PROGRESS_NAME);
@@ -533,13 +545,13 @@ export function createInvokeModelNode(turn) {
         // check itself, against the same observations, instead of by one more
         // model request after it (2026-11-10 latency audit L3). finalize uses
         // that verdict and only asks the model itself when no check ran.
-        const flagged = intentRequiresVerification(graphState.classification || graphState.intent) ? parseUncertaintyMarker(turn.text) : null;
+        const flagged = turnRequiresVerification(privateTurn, graphState) ? parseUncertaintyMarker(turn.text) : null;
         // The conversation the check may refer to: what was said before this turn's tool traffic, and what the
         // user added during it. The last eight messages of the loop were tool calls and results once a turn
         // had run a few rounds, so a follow-up ("那第二个呢？") was judged without what it referred to.
         const conversation = [...graphState.modelMessages, ...loopMessages.slice(graphState.modelMessages.length).filter(row => row.isSupplement && !row.isLoopFeedback)]
           .filter(row => typeof row.content === 'string' && row.content.trim() && !row.isToolResult);
-        if (coreTurn.candidate(turn.text, { context: { messages: conversation.slice(-8) }, research, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered ? [TASK_PROGRESS_NAME] : [], uncertainClaim: flagged?.hasMarker ? flagged.uncertainClaim : '', excludedTools })) {
+        if (coreTurn.candidate(turn.text, { context: { messages: conversation.slice(-8) }, research, nativeSearch: leadNativeSearch, offeredTools: ledgerOffered ? [TASK_PROGRESS_NAME] : [], uncertainClaim: flagged?.hasMarker ? flagged.uncertainClaim : '', risk: privateTurn.risk?.level, excludedTools: [...excludedTools, RAISE_RISK_NAME] })) {
           coreTurn.update('feedback', memberFeedback);
           continue;
         }
@@ -753,7 +765,7 @@ export function createInvokeModelNode(turn) {
       // the producer-side helper).
       for (const { call, result, record } of toolRecords) {
         accumulatedToolResults.push(projectToolResultForPersist(call, result, record));
-        evidencePairs.push({ call, result, receivedAt: nowIso() });
+        if (!result?.meta?.bookkeeping) evidencePairs.push({ call, result, receivedAt: nowIso() });
       }
       if (evidencePairs.length > 8) evidencePairs.splice(0, evidencePairs.length - 8);
       turnTools.finishBatch();

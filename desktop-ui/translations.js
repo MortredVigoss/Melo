@@ -247,6 +247,7 @@ const rows = [
 ["网页截图", "Web page screenshot", "ウェブページのスクリーンショット", "웹 페이지 스크린샷", "Captura de página web"],
 ["读取对话原文", "Read earlier conversation", "過去の会話を読む", "이전 대화 원문 읽기", "Leer conversación anterior"],
 ["加载工具说明", "Load tool definitions", "ツール定義を読み込む", "도구 정의 불러오기", "Cargar definiciones de herramientas"],
+["标为高风险", "Mark as high risk", "高リスクとして記録", "고위험으로 표시", "Marcar como de alto riesgo"],
 ["分派给成员", "Assign to a member", "メンバーに割り当て", "멤버에게 배정", "Asignar a un miembro"],
 ["更新任务进度", "Update task progress", "タスクの進捗を更新", "작업 진행 상황 업데이트", "Actualizar el progreso de la tarea"],
 ["翻译", "Translate", "翻訳", "번역", "Traducir"],

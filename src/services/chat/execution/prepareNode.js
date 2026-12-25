@@ -66,6 +66,8 @@ import { buildToolsSystemPrompt, shouldInjectToolsPrompt } from '../../../tools/
 import { appendCompactCard, replaceCardSummary, ledgerCards, ledgerDigest, renderCompactLedger, degradedCardForUpgrade, noteCardUpgradeAttempt } from '../../../memory/compactLedger.js';
 import { buildTopicExcerpts } from '../topicExcerpts.js';
 import { buildDateChangeNote } from '../dateContext.js';
+import { RAISE_RISK_DEFINITION, RISK_BEFORE_RULES } from '../../../../shared/agent/riskLevel.js';
+import { offersRiskTool } from './turnRisk.js';
 import { getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent } from '../../../tools/mcpRegistry.js';
 import { fitRequestContext, requiredPromptTokens, effectiveHistoryWindow } from '../contextBudget.js';
@@ -175,6 +177,7 @@ export function createPrepareNode(turn) {
         : buildDynamicContext(state, chat, workspace, agentConnectors.filter(c=>c.id!=="artifacts"), latestUserMessage),
     ]);
     const intent = classification.taskType;
+    await turn.risk?.start(classification, latestUserMessage);
     const standaloneGreeting = isStandaloneGreeting({ text: latestUserMessage, messages: chat.messages, compactSummary: chat.compactSummary, interpretation: context.interpretation });
     const allowLiveSpeech = classification.riskLevel === 'normal' && intent === 'casual' && standaloneGreeting;
     sseEmitter?.('speech_policy', { allowLiveSpeech });
@@ -476,6 +479,9 @@ export function createPrepareNode(turn) {
       if (codingProject.files.length) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'project:guidance', module: 'compute', messageId: 'stage.repositoryGuidance', status: 'completed',
         output: codingProject.files.map(file => `${file.path}${file.skipped ? ' (over 32 KB, not read)' : file.duplicate ? ' (same text as above)' : file.truncated ? ' (cut at 32 KB)' : ''}`).join('\n') });
     }
+    // The lead gets one more small tool in this turn (turnToolPolicy.js), which takes room as well.
+    const raisesRisk = offersRiskTool(turn) && promptTools.length > 0;
+    const toolDefinitions = raisesRisk ? [...functionSession.definitions, { type: 'function', function: RAISE_RISK_DEFINITION }] : functionSession.definitions;
     const buildPromptSections = () => buildReActPromptSections({
       config,
       profile: activeAgentProfile,
@@ -509,6 +515,7 @@ export function createPrepareNode(turn) {
       // Live voice call (2026-11-16): this turn only, beside the user's words, in the
       // Agent's speaking style when its card sets one (shared/agent/voiceTurn.js).
       .concat(voiceTurn ? [{ id: 'voice-turn', text: voiceTurnInstruction(latestUserMessage, { style: activeAgentProfile.voicePersonality }), required: true, placement: 'turn' }] : [])
+      .concat(raisesRisk && classification.riskBefore ? [{ id: 'risk-before', text: RISK_BEFORE_RULES, required: true, placement: 'turn' }] : [])
       .concat(context.unattended ? [{ id: 'unattended', text: UNATTENDED_INSTRUCTION, required: true, placement: 'turn' }] : []);
     let promptSections = buildPromptSections();
     // Budget math (audit L4): measure what the request needs before any
@@ -519,10 +526,10 @@ export function createPrepareNode(turn) {
     // trigger had never seen. When the effective window is smaller the
     // pending history is compacted against it now, in the turn, instead
     // of after the loss.
-    const requiredTokens = requiredPromptTokens({ sections: promptSections, toolDefinitions: functionSession.definitions });
+    const requiredTokens = requiredPromptTokens({ sections: promptSections, toolDefinitions });
     historyWindowTokens = effectiveHistoryWindow(contextBudget, requiredTokens);
     if (historyWindowTokens < contextBudget.windowTokens) modelMessages = buildModelMessagesFromChat(modelChat(), { windowTokens: historyWindowTokens, toolChainProtocol, refersToPrevious });
-    const fit = () => fitRequestContext({ sections: promptSections, messages: modelMessages, toolDefinitions: functionSession.definitions, ...contextBudget, turnContextPlacement, preserveHistory: compactedThisTurn });
+    const fit = () => fitRequestContext({ sections: promptSections, messages: modelMessages, toolDefinitions, ...contextBudget, turnContextPlacement, preserveHistory: compactedThisTurn });
     let preparedRequest = fit();
     // The fitter knows exactly what the optional recall blocks took; the
     // history window is refined to the room that is actually left.
