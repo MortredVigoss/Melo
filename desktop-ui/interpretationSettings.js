@@ -29,7 +29,7 @@ export function renderInterpretationSettings(config = {}) {
       '</select></label>').join('')}
     </fieldset>
     <p class="list-row-meta">只对比：仍按旧规则处理，另外在本机记录模型的不同判断。</p>
-    <p class="list-row-meta">选了模型判断但模型没有答复时，不会改回旧规则：限制或许可读不出来，就在动手前先问你，其余由对话模型自己理解。设了用量上限的连接不发这个请求，仍按旧规则处理。</p>
+    <p class="list-row-meta">选了模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。设了用量上限的连接不发这个请求，一直用旧规则。</p>
     <p role="status" aria-live="polite">${escapeHtml(message)}</p></section>`;
 }
 

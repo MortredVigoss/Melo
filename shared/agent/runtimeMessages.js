@@ -122,6 +122,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "이 메시지에서 온라인 연결이 허용되는지 확인하지 못해 이미지 요청을 보내지 않았습니다. 계속하려면 다시 보내 주세요.",
     "es": "No pude confirmar que este mensaje permita conectarse a internet, así que no envié ninguna solicitud de imagen. Envíalo de nuevo si quieres continuar."
   },
+  "mediaUnconfirmed": {
+    "zh": "没能确认这条消息是否要生成图片，所以没有发出图片请求。需要的话请再发送一次。",
+    "en": "I could not confirm that this message asks for a picture, so no image request was sent. Send it again if you want one.",
+    "ja": "このメッセージが画像の作成を求めているか確認できなかったため、画像リクエストは送信していません。必要な場合はもう一度送信してください。",
+    "ko": "이 메시지가 이미지 생성을 요청하는지 확인하지 못해 이미지 요청을 보내지 않았습니다. 필요하면 다시 보내 주세요.",
+    "es": "No pude confirmar que este mensaje pida una imagen, así que no envié ninguna solicitud de imagen. Envíalo de nuevo si la quieres."
+  },
   "mediaDenied": {
     "zh": "此 Agent 未开启生成媒体能力。请在 Agent 设置中开启后重试。",
     "en": "Media generation is disabled for this Agent. Enable it in Agent settings and retry.",

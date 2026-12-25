@@ -27,8 +27,8 @@ test('a proven request authorizes the device in any language; the rules alone no
 });
 
 test('an unsure or missing reading asks the user first', () => {
-  for (const row of [plan(text, reading([['operate_device', 0.4]])), plan('Open Google Maps', failed)]) assert.deepEqual([row.route, actionEvidence(row).ok, actionEvidence(row).code, actionEvidence(row).confirm], ['none', false, 'PHONE_NOT_REQUESTED', true]);
-  assert.equal(plan(text, failed).deviceUnconfirmed, true, 'without a reading the words suggest nothing, so the question does not depend on them');
+  for (const [row, route] of [[plan(text, reading([['operate_device', 0.4]])), 'none'], [plan('Open Google Maps', failed), 'phone']]) assert.deepEqual([row.route, actionEvidence(row).ok, actionEvidence(row).code, actionEvidence(row).confirm], [route, false, 'PHONE_NOT_REQUESTED', true]);
+  assert.equal(plan(text, failed).deviceUnconfirmed, true, 'the rules may miss a request, so the question does not depend on what they found');
   assert.equal(plan('do not use my phone', failed).deviceUnconfirmed, undefined, 'what is forbidden is not asked about');
   assert.equal(plan(text, reading([['operate_device', 0.95, 'none', 'words nobody wrote']])).deviceUnconfirmed, undefined);
 });

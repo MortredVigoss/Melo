@@ -56,7 +56,8 @@ test('hosted search follows the reading of the same message only', () => {
   context = { ...context, requestToolPolicy: { searchForbidden: true } };
   assert.equal(shouldUseNativeWebSearch('offen?'), false);
   context = { interpretation: { modes: { routing: 'model' }, ok: false, text: 'latest news today' } };
-  assert.equal(shouldUseNativeWebSearch('latest news today'), false); context = {}; assert.equal(shouldUseNativeWebSearch('latest news today'), true);
+  assert.equal(shouldUseNativeWebSearch('latest news today'), true, 'without a reading the rules decide');
+  context = { ...context, requestToolPolicy: { networkUnconfirmed: true } }; assert.equal(shouldUseNativeWebSearch('latest news today'), false, 'but a hosted search cannot ask first');
 });
 
 test('shipped connectors are described once and keep every restriction', () => {
@@ -77,7 +78,7 @@ test('a goal requires evidence for a lookup that the interpretation found', () =
   assert.equal(started(read({ needsCurrentData: true })).lookupRequired, true);
   assert.equal('lookupRequired' in started(null), false);
   const news = 'latest news today', missing = { modes: { routing: 'model' }, ok: false };
-  assert.deepEqual([startGoal(news, 'g', []).lookupRequired, startGoal(news, 'g', [], missing).lookupRequired, startGoal(news, 'g', [], missing).lookupRead], [true, undefined, true]);
+  assert.deepEqual([startGoal(news, 'g', []).lookupRequired, startGoal(news, 'g', [], missing).lookupRequired, startGoal(news, 'g', [], missing).lookupRead], [true, true, undefined], 'without a reading the rules find the lookup');
   const check = value => goalCandidate(started(value), { reply: 'Ja.', tools: ['web_search'], research: true, context: { messages } }).evidenceRequired;
   assert.equal(check(read({ needsCurrentData: true })), true); assert.equal(check(read()), false);
 });

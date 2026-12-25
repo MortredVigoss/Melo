@@ -5,8 +5,19 @@
 Node 最低版本由 22.13 提高到 22.22.2（或 24.15、26）：tar 7 没有修复版，tar 8 只能配 node-gyp 13.2，后者在 22.13 上实测编译失败。CI 用的就是 22.22.2。
 Electron 42 起安装时不再下载程序本体，`install:desktop-pet` 因此多一步 `electron/install.js`，否则 `bundle-desktop-pet.js` 会报缺少 Electron。Electron 45 最低 macOS 13，与 Melo 相同。
 链路：图片经 `media/visionInputs.js`、`images/`、`savedImages.js` 用 sharp；网页经 `fetchUrlTool.js`、`linkExtractor.js` 用 jsdom 与 readability；表格经 `xlsxGenerate.js` 用 exceljs；安装时 `postinstall` 用 node-gyp 编译 `dirfd_ops`；桌宠由 `main.cjs` 启动。产品代码未改。
-验证：直接用到这些包的测试和启动真实服务的 HTTP 测试通过。新旧两版对照：表格读写和流式读写、六种图片格式、长网页正文提取结果一致。桌宠在 Linux 虚拟屏上用替代素材真实启动，人物、拖拽、对话窗口和退出与 37 相同。全量由 PR 的 CI 执行。
+验证：直接用到这些包的测试和启动真实服务的 HTTP 测试通过。新旧两版对照：表格读写和流式读写、六种图片格式、长网页正文提取结果一致。桌宠在 Linux 虚拟屏上用替代素材真实启动，人物、拖拽、对话窗口和退出与 37 相同。并入 #49 后的提交在 PR 的 CI 上 13 项检查全部通过。
 未覆盖：macOS 上的桌宠打包、签名和显示，真实 Discord 连接，Android 依赖，随仓库附带的桌宠上游源码。
+
+## 2026-12-25 — 意图判断：模型优先，没答复用旧规则 · claude/intent-model-first-20261225
+
+用户看过第一次真实评测后要求：模型没答复时用旧规则兜底，消除超时，改好后重跑，再按错题改说明并重测。经 PR 进 master，未安装，默认值仍是 rules。
+行为：没有答复时各家族按旧规则判断。限制或授权没读出来时，联网、操作手机或生图前再问用户；直接生图和改图捷径也先问。
+超时原因是小模型思考过久。ChatGPT 连接的默认解读模型改为不思考。不思考时它答完会接着吐乱码，所以请求带输出格式（`outputSchema`），由服务端保证只有一个 JSON。
+说明改了：只看给定链接算不许搜索，不算不许联网；追问、道谢和告别不算续做；改照片算生图；回复里的文字不算写文件；泛泛谈照片不算引用旧附件。
+链路：`turnReading.js` → `reading.js:readingMissing` → `limits.js` / `search.js:deviceRequest` → `executor.js`、`invokeModelNode.js:confirmImage`。
+评测（420 句，共五次，首次 → 末次）：没答复 15 → 0；限制 1614 → 1703/1703；授权 597 → 622/622；续做 579 → 618/618；交付 1189 → 1225/1225；检索 264 → 270/271。末次达标：检索、限制、授权、续做、交付。未达标：任务类型（800/806，卡在回复语言）、技能、记忆。
+测试：整个分支的改动跑快速档，2291 个 JS 测试、Android、Swift 和设置浏览器验收全部通过。大范围回归由 PR 的 CI 执行。
+未验：其他连接、真实界面、手机真机。[结果、边界与做法](docs/interpretation-20261222.md)。
 
 ## 2026-12-24 — 意图判断打地基 · feat/intent-c1-foundation
 

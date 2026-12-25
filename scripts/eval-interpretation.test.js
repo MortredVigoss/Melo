@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { interpretationInput } from '../shared/agent/interpretation/request.js';
-import { DATASETS, expectations, gates, loadCases, MEASURED, readByRules, readReply, score } from './eval-interpretation.mjs';
+import { DATASETS, expectations, gates, loadCases, MEASURED, paced, readByRules, readReply, readTurns, score } from './eval-interpretation.mjs';
 import { evaluateSkills, memoryReply, memorySample, scoreMemory, skillSample } from './eval-local-families.mjs';
 
 // A reply that says exactly what the label says, quoting the whole message.
@@ -56,6 +56,23 @@ test('a family is ready only when it meets the condition for its kind of mistake
   const partial = rows.map(row => ({ ...row, expect: { ...row.expect } })); partial.forEach(row => { delete row.expect['continuation.refersToPreviousAttachment']; });
   assert.equal(gates([score(partial, partial.map(row => row.expect))]).continuation, false);
   assert.deepEqual(readReply(rows[0], 'not json'), {}, 'an unreadable reply misses every expectation');
+});
+
+test('a case without a usable reply is read by the rules and named', async () => {
+  const rows = (await loadCases()).slice(0, 3), good = labelledReply(rows[0]);
+  const { answers, unanswered } = readTurns(rows, [good, '', 'not json']);
+  assert.deepEqual(unanswered, [1, 2]);
+  assert.deepEqual(answers, [readReply(rows[0], good), readByRules(rows[1]), readByRules(rows[2])]);
+});
+
+test('requests are spaced out, and only one refused for its rate is sent again', async () => {
+  const send = paced({ gapMs: 20, waitMs: 40, attempts: 2 }), starts = [];
+  await Promise.all([1, 2, 3].map(() => send(async () => { starts.push(performance.now()); })));
+  assert.ok(starts[2] - starts[0] >= 35, 'three requests need two gaps');
+  let calls = 0;
+  const failing = message => send(async () => { calls += 1; throw new Error(message); });
+  await assert.rejects(failing('failed (429 Too Many Requests)'), /429/); assert.equal(calls, 2);
+  await assert.rejects(failing('timed out'), /timed out/); assert.equal(calls, 3);
 });
 
 test('the saved cases can show every family ready, and the current rules reach none', async () => {

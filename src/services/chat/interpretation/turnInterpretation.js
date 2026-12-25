@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { normalizeInterpretation } from '../../../../shared/agent/interpretation/modes.js';
 import { interpretationRequest } from '../../../../shared/agent/interpretation/request.js';
 import { parseInterpretation } from '../../../../shared/agent/interpretation/parse.js';
+import { interpretationSchema } from '../../../../shared/agent/interpretation/schema.js';
 import { createOpenAICompatibleReply } from '../../../openai.js';
 import { modelReplyText } from '../../../tools/functionCalling.js';
 import { LLM_PROVIDERS } from '../../../shared/llmProviders.js';
@@ -11,8 +12,8 @@ import { resolveUsageConnection } from '../../../runtime/usageLedger.js';
 import { turnModel } from '../conversationSelection.js';
 
 // One structured request that reads only the user's own words. It never throws
-// and never decides anything by itself: a failed request yields no value, and
-// each family then takes its neutral course (shared/agent/interpretation/reading.js).
+// and never decides anything by itself: a failed request yields no value, and the
+// rules decide for that turn (shared/agent/interpretation/reading.js).
 const CACHE_LIMIT = 200;
 const cache = new Map();
 export function clearInterpretationCache() { cache.clear(); }
@@ -36,6 +37,19 @@ export function interpreterModel({ config = {}, env = {}, connection }) {
   const preset = PROVIDER_DEFAULTS.auxiliary.interpreter[connection.authMode];
   const served = connection.authMode === 'codex' || hostOf(connection.baseUrl) === OPENAI_HOST;
   return preset && served && config.modelCatalogs?.[connection.authMode]?.includes(preset) ? preset : connection.model;
+}
+
+// Without thinking the small model often writes on after a complete answer. A service that enforces the
+// shape of the reply ends it there; the others are only told about it in the prompt.
+const OUTPUT_SCHEMA = { name: 'interpretation', schema: interpretationSchema() };
+
+/** What every request for a reading has in common, in a turn and in the evaluation. */
+export function readerOptions({ connection, model }) {
+  const { interpreter, interpreterReasoning } = PROVIDER_DEFAULTS.auxiliary, { authMode } = connection;
+  return { purpose: 'interpretation', providerProfile: 'fast', authMode, apiProtocol: connection.apiProtocol, apiKey: connection.apiKey, baseUrl: connection.baseUrl, model,
+    ...(model === interpreter[authMode] && interpreterReasoning[authMode] ? { fastReasoningEffort: interpreterReasoning[authMode] } : {}),
+    ...(authMode === 'codex' ? { outputSchema: OUTPUT_SCHEMA } : {}),
+    nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false };
 }
 
 // The usage ledger blocks a limited connection after a request whose cost is
@@ -76,11 +90,9 @@ async function interpret({ turn, config, env, connection, signal, createReply, r
   if (limitedConnection(config, connection)) return { ok: false, reason: 'CONNECTION_LIMITED', model };
   const timeoutMs = Math.ceil(Math.min(request.timeoutMs, withinMs));
   const reply = await withDeadline(deadline => createReply({
-    purpose: 'interpretation', providerProfile: 'fast',
-    authMode: connection.authMode, apiProtocol: connection.apiProtocol, apiKey: connection.apiKey, baseUrl: connection.baseUrl, model,
+    ...readerOptions({ connection, model }),
     systemPrompt: request.systemPrompt, messages: request.messages, maxTokens: request.maxTokens,
     timeoutMs, signal: deadline,
-    nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false,
     onProviderResponse: receipt => { receipts.push({ ...receipt, purpose: 'interpretation' }); },
   }), timeoutMs, signal);
   const parsed = parseInterpretation(modelReplyText(reply), turn);

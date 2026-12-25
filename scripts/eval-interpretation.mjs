@@ -55,6 +55,39 @@ export function readReply(row, reply) {
   return parsed.ok ? flatten(interpretationView(parsed.value)) : {};
 }
 
+/** What a turn goes by: the reply, or the rules where none could be used. In the app the user is then asked as well. */
+export function readTurns(rows, replies) {
+  const unanswered = [];
+  const answers = rows.map((row, index) => {
+    const read = readReply(row, replies[index]);
+    if (Object.keys(read).length) return read;
+    unanswered.push(index);
+    return readByRules(row);
+  });
+  return { answers, unanswered };
+}
+
+const pause = ms => new Promise(done => setTimeout(done, ms));
+/**
+ * Hundreds of requests in a row meet the rate limit of a connection, which a
+ * single turn does not. They are spaced out, and a refused one is sent again
+ * later, so that the evaluation measures the reader and not its own haste.
+ */
+export function paced({ gapMs = 500, waitMs = 15_000, attempts = 4 } = {}) {
+  let slot = 0;
+  return async send => {
+    for (let attempt = 1; ; attempt += 1) {
+      const start = Math.max(slot, Date.now());
+      slot = start + gapMs;
+      await pause(start - Date.now());
+      try { return await send(); } catch (error) {
+        if (attempt >= attempts || !/\b429\b/.test(error?.message)) throw error;
+        slot = Math.max(slot, Date.now() + waitMs * attempt);
+      }
+    }
+  };
+}
+
 export function score(rows, answers) {
   const fields = {};
   rows.forEach((row, index) => {
@@ -112,11 +145,12 @@ export function gates(scores) {
 }
 
 async function liveReplies(rows, { model, concurrency = 4 }) {
-  const [{ getResolvedConfig }, { createOpenAICompatibleReply }, { interpreterModel }, { modelReplyText }] = await Promise.all([
+  const [{ getResolvedConfig }, { createOpenAICompatibleReply }, { interpreterModel, readerOptions }, { modelReplyText }] = await Promise.all([
     import('../src/config.js'), import('../src/openai.js'), import('../src/services/chat/interpretation/turnInterpretation.js'), import('../src/tools/functionCalling.js')]);
   const config = await getResolvedConfig();
   const connection = { authMode: config.authMode, apiProtocol: config.apiProtocol, apiKey: config.apiKey, baseUrl: config.baseUrl, model: config.model };
   const chosen = model || interpreterModel({ config, env: process.env, connection });
+  const send = paced();
   let failed = 0;
   const readAll = async (list, name, read) => {
     const replies = Array(list.length).fill('');
@@ -129,12 +163,11 @@ async function liveReplies(rows, { model, concurrency = 4 }) {
     }));
     return replies;
   };
-  const replies = await readAll(rows, 'case', async row => modelReplyText(await createOpenAICompatibleReply({ ...connection, ...interpretationRequest(turnOf(row)), model: chosen,
-    purpose: 'interpretation', providerProfile: 'fast', nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false })));
+  const replies = await readAll(rows, 'case', async row => modelReplyText(await send(() => createOpenAICompatibleReply({ ...interpretationRequest(turnOf(row)), ...readerOptions({ connection, model: chosen }) }))));
   const samples = await memorySample();
   // Memory is read by the model of the conversation, as in the app.
   const memory = await readAll(samples, 'memory', row => memoryReply(row, config, async request => {
-    try { return await createOpenAICompatibleReply(request); } catch (error) { failed += 1; console.error(`memory: ${error.message}`); return ''; }
+    try { return await send(() => createOpenAICompatibleReply(request)); } catch (error) { failed += 1; console.error(`memory: ${error.message}`); return ''; }
   }));
   return { model: chosen, failed, cases: casesHash(rows), replies, memoryCases: casesHash(samples), memoryModel: connection.model, memory };
 }
@@ -154,8 +187,9 @@ async function main(args) {
   const samples = await memorySample();
   if (run && (run.memoryCases !== casesHash(samples) || run.memory?.length !== samples.length)) throw new Error('The saved replies belong to another version of the memory sample.');
   if (options.live && options.save) await writeFile(options.save, JSON.stringify(run));
-  const report = { cases: rows.length, reader: run ? run.model : 'rules', ...(run ? { failed: run.failed } : {}), datasets: {} };
-  const answers = run ? rows.map((row, index) => readReply(row, run.replies[index])) : rows.map(readByRules), baseline = rows.map(readByRules);
+  const baseline = rows.map(readByRules), { answers, unanswered } = run ? readTurns(rows, run.replies) : { answers: baseline, unanswered: [] };
+  const report = { cases: rows.length, reader: run ? run.model : 'rules', ...(run ? { failed: run.failed, unanswered } : {}), datasets: {} };
+  if (run) console.log(`${unanswered.length} of ${rows.length} cases got no usable reply and were read by the rules`);
   for (const name of DATASETS.map(path => path.split('/').at(-1))) {
     const picked = rows.map((_, index) => index).filter(index => rows[index].dataset === name), pick = list => picked.map(index => list[index]);
     const rules = score(pick(rows), pick(baseline)), fields = score(pick(rows), pick(answers));

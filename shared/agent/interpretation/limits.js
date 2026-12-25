@@ -23,6 +23,6 @@ export function interpretedLimits(interpretation) {
   // before a tool does, instead of taking the silence for a yes.
   if (readingMissing(interpretation, 'restrictions')) limits.networkUnconfirmed = true;
   // Producing media costs the user something. Unless they asked for it in words that were found, they are asked.
-  if (readingDecides(interpretation, 'authorization') && !requestsPicture(familyReading(interpretation, 'authorization'))) limits.mediaUnconfirmed = true;
+  if (readingMissing(interpretation, 'authorization') || readingDecides(interpretation, 'authorization') && !requestsPicture(familyReading(interpretation, 'authorization'))) limits.mediaUnconfirmed = true;
   return limits;
 }

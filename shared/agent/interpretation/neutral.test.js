@@ -9,28 +9,36 @@ import { interpretedLimits } from './limits.js';
 import { readFlag } from './reading.js';
 
 // The words below are what the rules look for. When a family is set to `model`
-// and no reading arrives, they must not change anything: silently going back to
-// the word lists is the mistake this file guards against.
+// and no reading arrives, the rules decide it, and the user is asked before
+// anything that a mistake of the rules could make them pay for.
 const names = ['web_search', 'fetch_url', 'phone_use'];
 const failed = (family, text) => ({ modes: { [family]: 'model' }, text, ok: false, reason: 'TIMEOUT' });
-// The reason names what was taken out of the plan; no decision reads it.
-const plan = (text, interpretation) => { const { reason, ...rest } = planRequest({ text, interpretation, messages: [], config: { search: { backend: 'http', endpoint: 'https://search.invalid' } }, capabilities: { executors: names, grants: names } }); return rest; };
+const plan = (text, interpretation) => planRequest({ text, interpretation, messages: [], config: { search: { backend: 'http', endpoint: 'https://search.invalid' } }, capabilities: { executors: names, grants: names } });
 const goalFields = (text, interpretation) => { const { original, ...state } = startGoal(text, 'g', [{ role: 'user', content: text }], interpretation); return state; };
 const history = [{ role: 'user', content: 'sort my notes' }, { role: 'assistant', content: 'failed' }];
 
 const FAMILIES = {
   intent: { words: ['hello', 'write a poem', 'fix the bug in this function', 'is this contract legal'], decide: (text, reading) => [classifyLocalRequest(text, { interpretation: reading }), isStandaloneGreeting({ text, interpretation: reading })] },
   routing: { words: ['latest news today', 'thanks', 'recommend a cafe near me'], decide: (text, reading) => [plan(text, reading), goalFields(text, reading)] },
-  authorization: { words: ['Open Google Maps', 'thanks'], decide: (text, reading) => [plan(text, reading), actionEvidence(plan(text, reading)), interpretedLimits(reading)] },
   continuation: { words: ['retry', 'thanks'], decide: (text, reading) => continuedRequest(text, history, reading) },
   delivery: { words: ['create a.txt', 'delete old.txt', 'thanks'], decide: (text, reading) => [startGoal(text, 'g', [], reading).delivery, goalCandidate(startGoal(text, 'g', [], reading), { reply: 'ok', tools: [] }).evidenceRequired] },
 };
 
-for (const [family, { words, decide }] of Object.entries(FAMILIES)) test(`${family}: without a reading the words of the message decide nothing`, () => {
-  const distinct = pick => new Set(words.map(text => JSON.stringify(decide(text, pick(text))))).size;
-  assert.ok(distinct(() => null) > 1, 'the rules do tell these messages apart');
-  assert.equal(distinct(text => failed(family, text)), 1);
-  assert.ok(distinct(text => ({ ...failed(family, text), skipped: true })) > 1, 'a connection that is never asked keeps the rules');
+for (const [family, { words, decide }] of Object.entries(FAMILIES)) test(`${family}: without a reading the rules decide, exactly as while the switch says rules`, () => {
+  assert.ok(new Set(words.map(text => JSON.stringify(decide(text, null)))).size > 1, 'the rules do tell these messages apart');
+  for (const text of words) for (const reading of [failed(family, text), { ...failed(family, text), skipped: true }]) assert.deepEqual(decide(text, reading), decide(text, null), text);
+});
+
+test('authorization: without a reading the plan of the rules stands, and the user is asked before a device or a picture service is used', () => {
+  for (const text of ['Open Google Maps', 'thanks']) {
+    const { deviceUnconfirmed, ...missing } = plan(text, failed('authorization', text));
+    assert.deepEqual(missing, plan(text, null), text); assert.equal(deviceUnconfirmed, true);
+    assert.deepEqual([actionEvidence({ ...missing, deviceUnconfirmed }).ok, actionEvidence({ ...missing, deviceUnconfirmed }).confirm], [false, true], 'also when the rules planned device work');
+    assert.deepEqual(interpretedLimits(failed('authorization', text)), { mediaUnconfirmed: true });
+    assert.deepEqual(plan(text, { ...failed('authorization', text), skipped: true }), plan(text, null), 'a connection that is never asked keeps the rules without a question');
+  }
+  // Nor does opening a media link, or guidance to a place, slip past the question.
+  for (const route of [{ mediaHandoffRequested: true }, { route: 'http-search', research: { navigate: true } }]) assert.equal(actionEvidence({ ...route, deviceUnconfirmed: true }, ['https://example.com/a'], true).confirm, true);
 });
 
 test('without a reading of the limits the user is asked, and the limits the rules find still hold', () => {
