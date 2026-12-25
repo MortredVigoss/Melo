@@ -55,7 +55,7 @@ See the [changelog](CHANGELOG.md) for a brief update history.
 
 ## Run from source
 
-You will need macOS 13 or newer, Node.js 22.13 or newer, and Xcode Command Line Tools. iPhone development also requires Xcode and device signing. Configure a model connection to start chatting.
+You will need macOS 13 or newer, Node.js 22.22.2 or newer (Node.js 24 needs 24.15 or newer), and Xcode Command Line Tools. iPhone development also requires Xcode and device signing. Configure a model connection to start chatting.
 
 ```bash
 git clone https://github.com/MortredVigoss/Melo.git
