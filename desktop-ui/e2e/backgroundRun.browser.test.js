@@ -48,9 +48,10 @@ test('closed windows, the list of running tasks, an approval that waited, and st
 
   // A second conversation does not have to wait for the first.
   await page.locator('.reading-sidebar [data-action=new-chat]').click();
+  await page.locator('.message.assistant').waitFor({ state: 'detached' });
   await send(WRITE);
-  const card = page.locator('.file-safety-shell').filter({ hasText: FILE });
-  await card.waitFor();
+  const card = () => page.locator('.file-safety-shell').filter({ hasText: FILE });
+  await card().waitFor();
   await page.close();
   const waiting = (await melo.get('/api/runs')).runs.find(run => run.chatId !== first);
   assert.equal(waiting.status, 'waiting');
@@ -61,9 +62,8 @@ test('closed windows, the list of running tasks, an approval that waited, and st
   rest.resolve();
   page = await openPage();
   await page.locator('.live-runs.is-waiting').waitFor();
-  await openList();
-  await page.locator(`.live-run__open[data-chat-id="${waiting.chatId}"]`).click();
-  await card.locator('[data-action=file-safety-allow][data-scope=once]').click();
+  // It opens on the chat it was closed on, with the question still there.
+  await card().locator('[data-action=file-safety-allow][data-scope=once]').click();
   await page.locator('.message.assistant:not(.is-streaming)').filter({ hasText: '已经存好了。' }).waitFor();
   assert.equal(await onDisk(), '结果');
   await page.locator(`[data-action=open-chat][data-chat-id="${first}"]`).first().click();
