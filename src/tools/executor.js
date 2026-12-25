@@ -261,7 +261,7 @@ async function runObservedTool(tool, args, options = {}) {
   let liveCommand;
   const executionState = status => {
     if (controller.signal.aborted) return;
-    if (status === 'waiting') pauseClock(); else if (status === 'running') startClock();
+    if (status === 'waiting' || status === 'running') { toolWaits = status === 'waiting'; setClock(); }
     if (status === 'running' && tool.id === 'bash' && options.liveCommandEvents && !liveCommand) {
       liveCommand = openLiveCommand({
         chatId, callId: options.providerCallId, emit: sseEmitter,
@@ -273,8 +273,10 @@ async function runObservedTool(tool, args, options = {}) {
   };
 
   // ── Execution context ────────────────────────────────────────────────────────
+  // Every card asked for in this scope stops the clock below (userWait.js).
+  const toolContext = Object.freeze({ ...requestContext, holdToolClock });
   const context = {
-    requestContext,
+    requestContext: toolContext,
     runId: requestContext?.runId,
     requestId: requestContext?.requestId,
     meloHome,
@@ -307,12 +309,12 @@ async function runObservedTool(tool, args, options = {}) {
   };
 
   // ── Run with timeout wrapper ─────────────────────────────────────────────────
-  // The tool's own ceiling, cut to whatever run time is left (C1). While a tool waits for the
-  // user's answer to a question of its own, only the run's deadline keeps counting.
+  // The tool's own ceiling, cut to whatever run time is left (C1). While a card of this tool, or of
+  // a member inside it, is open, only the run's deadline keeps counting. The clock goes on from
+  // where it stood when the last card closes, however it closes.
   const timeout = Math.max(1, Math.min(toolTimeoutCeiling(tool, config || requestContext?.config), workRemainingMs(budget)));
-  // A question asked by a member inside this tool stops its clock as well (userWait.js).
   const elapsedClock = typeof budget?.now === 'function' ? budget.now : Date.now;
-  let endTimeout = () => {}, clockLeft = timeout, clockStarted = null;
+  let endTimeout = () => {}, clockLeft = timeout, clockStarted = null, toolWaits = false, openCards = 0, over = false;
   const arm = ms => { endTimeout(); endTimeout = setRunTimeout(budget, expire, Math.max(1, Math.min(ms, workRemainingMs(budget), 2 ** 31 - 1))); };
   function startClock() {
     if (clockStarted !== null) return;
@@ -324,6 +326,26 @@ async function runObservedTool(tool, args, options = {}) {
     clockLeft = Math.max(1, clockLeft - (elapsedClock() - clockStarted));
     clockStarted = null;
     arm(Infinity);
+  }
+  function setClock() {
+    // A card can close after the tool has ended; no timer may start then.
+    if (over || controller.signal.aborted) return;
+    if (toolWaits || openCards) pauseClock(); else startClock();
+  }
+  function endClock() { over = true; endTimeout(); }
+  /** One open card. Returns the function that reports it closed; calling it again does nothing. */
+  function holdToolClock() {
+    const resumeOuter = requestContext.holdToolClock?.();
+    let open = true;
+    openCards++;
+    setClock();
+    return () => {
+      if (!open) return;
+      open = false;
+      openCards--;
+      setClock();
+      resumeOuter?.();
+    };
   }
   function expire() {
     // Bug audit T7: a cut caused by the run deadline is reported as
@@ -355,14 +377,14 @@ async function runObservedTool(tool, args, options = {}) {
         if (controller.signal.aborted) throw cancelError;
         return measureStage('tool.run', () => {
           traceToolDispatch(tool.id);
-          return tool.run(args, context);
+          return runWithRequestContext(toolContext, () => tool.run(args, context));
         });
       })),
       cancelled,
     ]);
     unwatch?.();
     if (cancelError) throw cancelError;
-    endTimeout();
+    endClock();
     // Normalise — ensure ok/output fields exist.  G-1d (2026-05-11):
     // preserve `evidenceTrail` (3 search tools' fallback diagnostic structure
     // from Phase G-1a/b/c) through normalization.  Without this preservation
@@ -402,7 +424,7 @@ async function runObservedTool(tool, args, options = {}) {
     await emitHook('tool:after', { toolId: tool.id, args, result }, { signal });
     return result;
   } catch (err) {
-    endTimeout();
+    endClock();
     const byBudget = cancelError?.code === 'BUDGET_EXHAUSTED';
     const result = finalizeToolResult({
       ok: false,
@@ -418,7 +440,7 @@ async function runObservedTool(tool, args, options = {}) {
     if (!cancelError) await emitHook('tool:after', { toolId: tool.id, args, result }, { signal });
     return result;
   } finally {
-    endTimeout();
+    endClock();
     unwatch?.();
     liveCommand?.close();
     signal?.removeEventListener('abort', onAbort);

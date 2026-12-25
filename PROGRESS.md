@@ -1,3 +1,14 @@
+## 2026-12-26 — 批准卡开着的时间不算工具时限 · claude/approval-clock-20261226
+
+用户要求修根因：卡弹出后超过 60 秒才点“允许”，工具已报 TIMEOUT，文件没有写。
+以前：卡开着时，只有 `bash`、本机地址和定时任务会自己停钟。桌面流式对话另有登记（`waitsForUser`），整轮的钟都停，所以不受影响：用真实服务等 64 秒再点允许，修前文件也写成了。没有登记的运行会在 60 秒取消工具并收走卡。
+现在：四种卡都经过 `userWait.js:waitForAnswer`，由它停住提问的工具的时限，卡关闭（同意、拒绝、超时、撤回）后从剩下的时间接着算。几张卡同时开着时等最后一张关闭。成员的卡也停住外层工具的时限。
+链路：`executor.js:runObservedTool`（`holdToolClock` 随请求上下文传给工具和成员）→ `fileSafetyGate.js:_prompt`、`permissions.js`、`capabilityElevation.js` → `waitForAnswer`。同意和拒绝不发关闭事件，所以不能靠监听事件来恢复计时。
+边界：整轮的期限在没有登记的运行里照常走，卡自己的 120 秒期限不变。七个工具都已有 `observesOwnLifecycle`，不用改。`shared/` 没改，手机没有这个通用时限。
+测试：`executor.approvalClock.test.js` 用假时钟跑 10 项，撤掉修复有 9 项失败，剩下一项是本来就停钟的登记运行。快速档通过（run-d11HHZ）：Swift 通过，JS 429 项中 428 项首轮通过，1 项超时后隔离复测通过。
+发现未改：`file_move` 没有声明 `permissionGate`，移动一次要点两张卡。上面超时的那项是 `backgroundRun.browser.test.js` 第 78 行，从列表停止任务后列表偶尔不消失；同样负载下未改的 master 8 次失败 2 次，改后 8 次全过，另一轮单独跑 6 次失败 1 次，是原有问题。
+未覆盖：真实模型、真机 Mac 应用。
+
 ## 2026-12-26 — 定位改成全应用一个开关，默认打开 · claude/location-switch-20261226
 
 用户说定位“应该是这个软件开了就开了，没必要给单独的 agent 设这个东西”，并同意按方案改。
