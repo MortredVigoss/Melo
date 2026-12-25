@@ -445,9 +445,9 @@ function renderInlineText(value = '') {
     html += renderInlineSegmentWithCites(value.slice(cursor, match.index), escapeHtml);
     const url = extractTextUrls(match[2] || match[3])[0];
     const label = match[1] || url;
-    html += ui`<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(
+    html += ui`<span class="reply-link"><a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${escapeHtml(
       label,
-    )}</a>${renderCopyLinkButton(url, escapeHtml)}`;
+    )}</a>${renderCopyLinkButton(url, escapeHtml)}</span>`;
     cursor = match.index + (match[2] ? match[0].length : url.length);
   }
 

@@ -4349,6 +4349,7 @@
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
+          "desktop-ui/e2e/readingText.browser.test.js",
           "desktop-ui/e2e/reminderNotice.browser.test.js",
           "desktop-ui/e2e/scheduledTask.browser.test.js",
           "desktop-ui/features/registry.test.js",

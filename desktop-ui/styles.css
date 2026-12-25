@@ -3004,6 +3004,16 @@ body:has(.live-runs__list) .kept-notices {
   vertical-align: middle;
 }
 .copy-link-button:hover, .copy-link-button:focus-visible { background: var(--palette-ede7b8f383); }
+/* Inside a sentence the button waits above the link, so it never splits the text.
+   Without a pointer that can hover it stays in the line. */
+@media (hover:hover) {
+  .reply-link { position:relative; }
+  #app .reply-link .copy-link-button {
+    position:absolute; z-index:var(--layer-4); left:0; bottom:100%; margin:0; min-height:24px; white-space:nowrap; user-select:none;
+    background:var(--space-floating),var(--bg); color:var(--space-text); border:1px solid var(--space-edge-raised); opacity:0; pointer-events:none;
+  }
+  #app .reply-link:is(:hover,:has(:focus-visible)) .copy-link-button { opacity:1; pointer-events:auto; }
+}
 
 /* Product status surfaces: readable summaries with inspectable evidence. */
 .quality-status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; margin: 18px 0; }

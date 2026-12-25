@@ -61,16 +61,19 @@ for (const [locale, labels] of Object.entries(timerLabels)) test(`chat and task 
     assert.equal(await timer.locator('progress').getAttribute('value'), '50');
     await page.screenshot({ path: join(proof, 'desktop-live.png') });
     await page.evaluate(() => { finish(run,{status:'cancelled',message:{id:'answer'}}); panel.receiveExecutionScene(structuredClone(run)); });
-    const frozen = await timer.innerText(); await page.clock.fastForward(90000);
-    assert.equal(await timer.innerText(), frozen); assert.match(frozen, labels.stopped); assert.match(frozen, /50%/);
+    // The finished reply shows the time; the composer does not repeat it.
+    const total = page.locator('[data-execution-timing-run]');
+    assert.equal(await timer.innerText(), '');
+    const frozen = await total.innerText(); await page.clock.fastForward(90000);
+    assert.equal(await total.innerText(), frozen); assert.match(frozen, labels.stopped); assert.match(frozen, /50%/);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: join(proof, 'phone-width-stopped.png') });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     const saved = await page.evaluate(() => JSON.stringify(run));
     await page.reload(); await page.waitForFunction(() => window.ready);
     await page.evaluate(value => { panel.receiveExecutionScene(JSON.parse(value)); }, saved);
-    assert.match(await timer.innerText(), labels.total);
-    assert.equal(await timer.locator('progress').getAttribute('value'), '50');
+    assert.match(await total.innerText(), labels.total);
+    assert.equal(await total.locator('progress').getAttribute('value'), '50');
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close(); child.kill('SIGTERM');

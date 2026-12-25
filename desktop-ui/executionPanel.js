@@ -273,8 +273,12 @@ function paintTiming(liveOnly = false) {
     const html = renderExecutionTiming(scene);
     if (node.innerHTML !== html) node.innerHTML = html;
   };
-  update(host?.querySelector('.execution-timing-host'), selectedScene());
-  for (const node of document.querySelectorAll('[data-execution-timing-run]')) update(node, scenes.get(node.dataset.executionTimingRun));
+  const replies = [...document.querySelectorAll('[data-execution-timing-run]')], current = selectedScene();
+  // A finished reply carries its own time. The composer keeps the clock while a run is going,
+  // and for a finished run without a reply on the page.
+  const shown = sceneFinished(current) && replies.some(node => node.dataset.executionTimingRun === current.runId);
+  update(host?.querySelector('.execution-timing-host'), shown ? null : current);
+  for (const node of replies) update(node, scenes.get(node.dataset.executionTimingRun));
 }
 const imageDeficit = scene => {
   const images = scene?.artifacts.filter(a => a.kind === 'image') || [];
