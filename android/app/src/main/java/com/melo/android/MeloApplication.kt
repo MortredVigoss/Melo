@@ -16,6 +16,8 @@ class MeloApplication : Application() {
     private var started = 0
     /** Whether one of Melo's own screens is on the display now. */
     val visible get() = started > 0
+    /** The conversation the person has in front of them now, if any. */
+    var chatOnScreen: String? = null
     override fun onCreate() {
         super.onCreate()
         UsageBudget.initialize(this) { id -> repository.data.value.settings.connections.find { it.id == id } }

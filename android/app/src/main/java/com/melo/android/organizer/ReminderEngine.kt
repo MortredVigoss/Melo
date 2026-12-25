@@ -33,24 +33,18 @@ class ReminderEngine(private val context: Context, private val repository: Organ
     suspend fun reconcile() = mutex.withLock {
         repository.initialize(); channels()
         val now = System.currentTimeMillis(); val state = repository.data.value
-        val all = desired(state, now, repository.systemAllowed())
-        val plans = all.filter { plan ->
-            val delivery = state.deliveries.find { it.key == plan.key && it.revision == plan.revision }
-            delivery == null || delivery.status in setOf("snoozed", "received", "ringing")
-        }.filter { it.fireAt >= now - 120000 }.sortedBy { it.fireAt }.take(MAX_ARMED).map { it.copy(scheduledAt = now) }
-        repository.update { current ->
-            val missed = current.planned.filter { it.fireAt < now - 120000 && current.deliveries.none { delivery -> delivery.key == it.key && delivery.revision == it.revision } }.map { ReminderDelivery(it.key, it.revision, it.fireAt, "missed", now) }
-            current.copy(planned = plans, deliveries = (current.deliveries + missed).takeLast(2000))
-        }
-        for (old in state.planned) if (all.none { it.key == old.key && it.revision == old.revision }) {
-            alarms.cancel(pending(old)); notifications.cancel(notificationId(old.key))
+        val allowed = repository.systemAllowed()
+        val plans = schedule(state, now, allowed).map { it.copy(scheduledAt = now) }
+        repository.update { current -> current.copy(planned = plans) }
+        fun retract(key: String) {
+            notifications.cancel(notificationId(key))
             // Stop an active alert when its owner was edited/completed/deleted.
-            if (ReminderService.activeKey == old.key) context.startService(Intent(context, ReminderService::class.java).setAction("stop"))
+            if (ReminderService.activeKey == key) context.startService(Intent(context, ReminderService::class.java).setAction("stop"))
         }
-        for (delivery in state.deliveries) if (all.none { it.key == delivery.key && it.revision == delivery.revision }) {
-            notifications.cancel(notificationId(delivery.key))
-            if (ReminderService.activeKey == delivery.key) context.startService(Intent(context, ReminderService::class.java).setAction("stop"))
-        }
+        for (old in state.planned) if (owner(state, old.key, allowed)?.plan?.revision != old.revision) { alarms.cancel(pending(old)); retract(old.key) }
+        // The system lists a notification a moment after it was posted, so a delivery of the last seconds counts as shown.
+        val shown = notifications.activeNotifications.mapTo(mutableSetOf()) { it.id }
+        for (delivery in state.deliveries) if ((notificationId(delivery.key) in shown || delivery.at > now - 10_000 || ReminderService.activeKey == delivery.key) && outdated(state, delivery, now, allowed)) retract(delivery.key)
         for (plan in plans) {
             if (state.deliveries.any { it.key == plan.key && it.revision == plan.revision && it.fireAt == plan.fireAt && it.status in setOf("received", "ringing") }) continue
             try {
@@ -64,7 +58,7 @@ class ReminderEngine(private val context: Context, private val repository: Organ
     fun openPage(kind: String): PendingIntent = PendingIntent.getActivity(context, if (kind == "todo") 401 else 402, Intent(context, MainActivity::class.java).putExtra("melo_page", if (kind == "todo") "todo" else "calendar").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     fun action(plan: PlannedReminder, action: String): PendingIntent = PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java).setAction(action).setData(Uri.parse("melo-organizer://$action/" + Uri.encode(plan.key))).putExtra("key", plan.key).putExtra("revision", plan.revision).putExtra("fireAt", plan.fireAt).putExtra("ownerId", plan.ownerId).putExtra("kind", plan.kind), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     fun notification(plan: PlannedReminder, strong: Boolean): Notification {
-        val builder = NotificationCompat.Builder(context, if (strong) ALARM else NORMAL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(plan.title).setContentText(if (strong) "闹钟式提醒 · 点击处理" else "待办与日程提醒").setContentIntent(openPage(plan.kind)).setCategory(if (strong) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(!strong).setOngoing(strong).setDeleteIntent(action(plan,"dismiss")).addAction(0,"稍后 5 分钟",action(plan,"snooze5")).addAction(0,"稍后 10 分钟",action(plan,"snooze10")).addAction(0,if (plan.kind == "todo") "完成" else "关闭",action(plan,if (plan.kind == "todo") "complete" else "dismiss"))
+        val builder = NotificationCompat.Builder(context, if (strong) ALARM else NORMAL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle(plan.title).setContentText(detail(plan, strong, System.currentTimeMillis())).setContentIntent(openPage(plan.kind)).setCategory(if (strong) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(!strong).setOngoing(strong).setDeleteIntent(action(plan,"dismiss")).addAction(0,"稍后 5 分钟",action(plan,"snooze5")).addAction(0,"稍后 10 分钟",action(plan,"snooze10")).addAction(0,if (plan.kind == "todo") "完成" else "关闭",action(plan,if (plan.kind == "todo") "complete" else "dismiss"))
         if (strong && capability().fullScreen) {
             val activity = PendingIntent.getActivity(context, 0, Intent(context, AlarmActivity::class.java).setData(Uri.parse("melo-organizer://alert/" + Uri.encode(plan.key))).putExtra("key", plan.key), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             builder.setFullScreenIntent(activity, true)
@@ -74,40 +68,85 @@ class ReminderEngine(private val context: Context, private val repository: Organ
     companion object {
         const val NORMAL = "melo-organizer-reminders"; const val ALARM = "melo-organizer-alarms"; const val MAX_ARMED = 64
         fun notificationId(key: String) = 0x40000000 or (key.hashCode() and 0x0fffffff)
-        fun desired(state: OrganizerData, now: Long, systemCalendarAllowed: Boolean): List<PlannedReminder> {
-            val until = now + 90L * 86400000
-            val todos = state.core.todos.filter { !it.completed && it.remindAt != null }.map { PlannedReminder("todo:${it.id}", it.id, title = it.title, fireAt = it.remindAt!!, revision = it.revision, mode = it.reminderMode, kind = "todo") }
-            val local = state.core.events.filter { it.remindAt != null }.flatMap { event ->
-                val lead = event.startAt - event.remindAt!!
-                EventOccurrences.local(event, now - 120000, until + lead).map { row -> PlannedReminder("event:${row.id}", event.id, title = row.title, fireAt = row.startAt - lead, revision = event.revision, mode = event.reminderMode, kind = "calendar") }
+        /** From this long after its time a reminder is late: it is still delivered, and says when it was meant for. */
+        const val LATE_MS = 120_000L
+        fun late(fireAt: Long, deliveredAt: Long) = deliveredAt - fireAt > LATE_MS
+        /** What a delivered reminder says under its title. */
+        fun detail(plan: PlannedReminder, strong: Boolean, deliveredAt: Long) = when {
+            late(plan.fireAt, deliveredAt) -> lateNote(plan.fireAt) + if (strong) " · 点击处理" else ""
+            strong -> "闹钟式提醒 · 点击处理"
+            else -> "待办与日程提醒"
+        }
+        fun lateNote(fireAt: Long) = "晚到的提醒，原定 " + formatOrganizerTime(fireAt)
+
+        /** The reminder a key stands for, and when its event ends. A todo has no end. */
+        internal data class Owner(val plan: PlannedReminder, val endAt: Long? = null)
+        private fun reminder(todo: TodoItem) = PlannedReminder("todo:${todo.id}", todo.id, title = todo.title, fireAt = todo.remindAt!!, revision = todo.revision, mode = todo.reminderMode, kind = "todo")
+        private fun reminder(event: CalendarEvent, row: CalendarOccurrence) = PlannedReminder("event:${row.id}", event.id, title = row.title, fireAt = row.startAt - (event.startAt - event.remindAt!!), revision = event.revision, mode = event.reminderMode, kind = "calendar")
+        private fun reminder(source: CalendarSource, row: CalendarOccurrence) = PlannedReminder("event:${row.id}", row.eventId, row.sourceId, row.title, row.startAt - source.reminderMinutes * 60000L, row.revision + source.reminderMinutes + source.reminderMode.hashCode(), source.reminderMode, "calendar")
+        private fun remindingSources(state: OrganizerData, systemCalendarAllowed: Boolean) = visibleCalendarSources(state, systemCalendarAllowed).filter { it.reminders }.associateBy { it.id }
+
+        /** What [key] stands for now, however long ago its time was. Null once that is completed, deleted, moved or switched off. */
+        internal fun owner(state: OrganizerData, key: String, systemCalendarAllowed: Boolean): Owner? {
+            if (key.startsWith("todo:")) {
+                val id = key.removePrefix("todo:")
+                return state.core.todos.find { it.id == id && !it.completed && it.remindAt != null }?.let { Owner(reminder(it)) }
             }
-            val sources = visibleCalendarSources(state, systemCalendarAllowed).filter { it.reminders }.associateBy { it.id }
-            val external = state.external.mapNotNull { row -> sources[row.sourceId]?.let { source -> PlannedReminder("event:${row.id}", row.eventId, row.sourceId, row.title, row.startAt - source.reminderMinutes * 60000L, row.revision + source.reminderMinutes + source.reminderMode.hashCode(), source.reminderMode, "calendar") } }
-            // A snooze belongs to an already delivered occurrence. A short
-            // event may have ended before its new alarm time enters the window.
-            val pending = state.deliveries.mapNotNull { delivery ->
+            val occurrence = key.removePrefix("event:")
+            state.external.find { it.id == occurrence }?.let { row -> return remindingSources(state, systemCalendarAllowed)[row.sourceId]?.let { Owner(reminder(it, row)) } }
+            val startAt = occurrence.substringAfterLast(':').toLongOrNull() ?: return null
+            val id = occurrence.substringBeforeLast(':')
+            val event = state.core.events.find { it.id == id && it.remindAt != null } ?: return null
+            return EventOccurrences.local(event, startAt, startAt + 1).find { it.id == occurrence }?.let { Owner(reminder(event, it), it.endAt) }
+        }
+        /** A notice goes once its owner changed, or once the event it announced is over. One that arrived after the event stays until the person deals with it. */
+        internal fun outdated(state: OrganizerData, delivery: ReminderDelivery, now: Long, systemCalendarAllowed: Boolean): Boolean {
+            val owner = owner(state, delivery.key, systemCalendarAllowed) ?: return true
+            if (owner.plan.revision != delivery.revision) return true
+            return owner.endAt != null && owner.endAt < now - LATE_MS && delivery.at < owner.endAt
+        }
+        /**
+         * Reminders the person has not seen yet although their time has come, and snoozed ones. Android may run an
+         * alarm an hour late, or days late after the phone was off, and the event may be over by then.
+         */
+        private fun unseen(state: OrganizerData, now: Long, systemCalendarAllowed: Boolean): List<PlannedReminder> {
+            val missed = state.planned.filter { it.fireAt < now && state.deliveries.none { delivery -> delivery.key == it.key && delivery.revision == it.revision } }.mapNotNull { plan ->
+                // Renaming it meanwhile does not take the reminder back; moving its time does.
+                owner(state, plan.key, systemCalendarAllowed)?.plan?.takeIf { it.revision == plan.revision || it.fireAt == plan.fireAt }?.copy(fireAt = plan.fireAt)
+            }
+            val underway = state.deliveries.mapNotNull { delivery ->
                 val resumeAt = when (delivery.status) {
                     "snoozed" -> delivery.snoozeUntil
-                    "received", "ringing" -> delivery.fireAt
+                    // An alert rings for two minutes at most.
+                    "received", "ringing" -> delivery.fireAt.takeIf { maxOf(it, delivery.at) >= now - 2 * LATE_MS }
                     else -> null
                 } ?: return@mapNotNull null
-                if (resumeAt < now - 120000 || resumeAt > until) return@mapNotNull null
-                delivery.key to delivery.copy(fireAt = resumeAt)
-            }.toMap()
-            val byId = state.core.events.associateBy { it.id }
-            val resumed = pending.mapNotNull { (key, receipt) ->
-                if (!key.startsWith("event:")) return@mapNotNull null
-                val occurrence = key.removePrefix("event:")
-                val startAt = occurrence.substringAfterLast(':').toLongOrNull() ?: return@mapNotNull null
-                val event = byId[occurrence.substringBeforeLast(':')] ?: return@mapNotNull null
-                if (event.revision != receipt.revision || event.remindAt == null) return@mapNotNull null
-                val row = EventOccurrences.local(event, startAt, startAt + 1).find { "event:" + it.id == key } ?: return@mapNotNull null
-                PlannedReminder(key, event.id, title = row.title, fireAt = receipt.fireAt, revision = event.revision, mode = event.reminderMode, kind = "calendar")
+                owner(state, delivery.key, systemCalendarAllowed)?.plan?.takeIf { it.revision == delivery.revision }?.copy(fireAt = resumeAt)
             }
-            return (todos + local + external + resumed).distinctBy { it.key }.map { plan ->
-                val receipt = pending[plan.key]
-                if (receipt?.revision == plan.revision) plan.copy(fireAt = receipt.fireAt) else plan
-            }.filter { it.fireAt <= until }
+            return missed + underway
+        }
+        fun desired(state: OrganizerData, now: Long, systemCalendarAllowed: Boolean): List<PlannedReminder> {
+            val until = now + 90L * 86400000
+            val todos = state.core.todos.filter { !it.completed && it.remindAt != null }.map { reminder(it) }
+            val local = state.core.events.filter { it.remindAt != null }.flatMap { event ->
+                val lead = event.startAt - event.remindAt!!
+                EventOccurrences.local(event, now - LATE_MS, until + lead).map { row -> reminder(event, row) }
+            }
+            val sources = remindingSources(state, systemCalendarAllowed)
+            val external = state.external.mapNotNull { row -> sources[row.sourceId]?.let { source -> reminder(source, row) } }
+            // The time a reminder was put off to, or was missed at, comes before the one its owner would give it now.
+            return (unseen(state, now, systemCalendarAllowed) + todos + local + external).distinctBy { it.key }.filter { it.fireAt <= until }
+        }
+        /**
+         * What the system alarms are set for, soonest first. A reminder that was scheduled and never shown stays until it
+         * is delivered. One that was created with a time already past is not announced.
+         */
+        fun schedule(state: OrganizerData, now: Long, systemCalendarAllowed: Boolean): List<PlannedReminder> {
+            val unseen = unseen(state, now, systemCalendarAllowed).mapTo(mutableSetOf()) { it.key }
+            return desired(state, now, systemCalendarAllowed).filter { plan ->
+                val delivery = state.deliveries.find { it.key == plan.key && it.revision == plan.revision }
+                if (delivery != null && delivery.status !in setOf("snoozed", "received", "ringing")) false else plan.fireAt >= now - LATE_MS || plan.key in unseen
+            }.sortedBy { it.fireAt }.take(MAX_ARMED)
         }
     }
 }

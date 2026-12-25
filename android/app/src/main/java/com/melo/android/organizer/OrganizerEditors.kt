@@ -51,6 +51,7 @@ fun iso(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toOf
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val exact = remember { repository.reminders.capability().exact }
     AlertDialog(onDismissRequest = { if (!saving) onDismiss() }, title = { Text((if (recordId == null) "新建" else "编辑") + if (isTodo) "待办" else "日程（整个系列）") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(title, { title = it }, label = { Text("标题") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -70,6 +71,7 @@ fun iso(at: Long) = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toOf
             if (remind >= 0) {
                 Row { Checkbox(mode == "alarm", { mode = if (it) "alarm" else "notification" }); Text("闹钟式强提醒", Modifier.padding(top = 12.dp)) }
                 Text("普通提醒遵从系统通知设置；强提醒需开启精准闹钟，锁屏弹出还需全屏提醒权限。", style = MaterialTheme.typography.bodySmall)
+                if (!exact) Text(INEXACT_ALARM_NOTE + "可在本页底部的「提醒设置」里开启。", style = MaterialTheme.typography.bodySmall)
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }

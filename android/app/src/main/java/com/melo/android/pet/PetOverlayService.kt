@@ -2,8 +2,6 @@ package com.melo.android.pet
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -37,6 +35,7 @@ import android.widget.TextView
 import android.widget.ImageView
 import com.melo.android.MainActivity
 import com.melo.android.MeloApplication
+import com.melo.android.OngoingNotice
 import com.melo.android.R
 import com.melo.android.data.MeloJson
 import kotlinx.coroutines.CoroutineScope
@@ -75,7 +74,6 @@ class PetOverlayService : Service() {
         const val ACTION_START = "com.melo.android.pet.START"
         const val ACTION_STOP = "com.melo.android.pet.STOP"
         const val NOTIFICATION_ID = 1301
-        private const val CHANNEL = "pet"
         private const val UTTERANCE = "pet-reply"
         private const val TAG = "MeloPet"
         private const val PLAYER_URL = "https://appassets.androidplatform.net/assets/pet/player.html"
@@ -84,6 +82,8 @@ class PetOverlayService : Service() {
         @Volatile var speechInputFactory: ((Context) -> PetSpeechInput)? = null
         private var instance: PetOverlayService? = null
         fun taskActive() = instance?.isTaskActive() == true
+        /** Whether the pet itself is waiting for the reply of [chatId], and will say it in its bubble. */
+        fun answers(chatId: String) = instance?.let { it.conversation?.isActive == true && it.preferences.value.chatId == chatId } == true
         fun beginRecording(): Boolean = instance?.recordVoice() == true
         fun voiceNotice(message: String) { instance?.bubble(message, 5000) }
         fun startVoice(): String? = instance?.startVoiceSession()
@@ -167,7 +167,7 @@ class PetOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Melo 桌宠", NotificationManager.IMPORTANCE_LOW).apply { description = "桌宠常驻时的通知" })
+        OngoingNotice.channel(this, OngoingNotice.PET, "pet", "Melo 桌宠", "桌宠常驻时的通知")
         ensureForeground(microphone = false)
     }
 
@@ -201,7 +201,7 @@ class PetOverlayService : Service() {
         val voice = PendingIntent.getActivity(this, 2, Intent(this, PetVoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 1, Intent(this, PetOverlayService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         val name = if (imageMode && preferences.value.customImage.isNotBlank()) "自定义桌宠" else if (::skin.isInitialized) skin.name else "桌宠"
-        val notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_melo).setContentTitle("$name 在屏幕上")
+        val notification = Notification.Builder(this, OngoingNotice.PET).setSmallIcon(R.drawable.ic_melo).setContentTitle("$name 在屏幕上")
             .setContentText(if (microphone) "正在听你说话" else "单击换动作 · 双击说话 · 长按菜单 · 拖动移动").setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "语音指令", voice).build())
             .addAction(Notification.Action.Builder(null, "关闭桌宠", stop).build()).build()

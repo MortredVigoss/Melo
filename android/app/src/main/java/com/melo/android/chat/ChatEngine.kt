@@ -24,6 +24,8 @@ class ChatEngine(private val context: Context, val repository: Repository) {
     val client = ModelClient(BuildConfig.DEBUG)
     private val turns = mutableMapOf<String, Job>()
     private var sync: Job? = null
+    /** Conversations whose reply the system stopped, not the person. */
+    private val outOfTime = mutableSetOf<String>()
     fun initialize() = scope.launch {
         try { repository.initialize(); mutable.update { it.copy(initialized = true) } }
         catch (_: Exception) { mutable.update { it.copy(error = "本机资料无法载入，原文件已保留。请勿清除 App 数据。") } }
@@ -131,21 +133,28 @@ class ChatEngine(private val context: Context, val repository: Repository) {
                     chats = current.chats.map { if (it.id == chatId) it.copy(messages = it.messages + assistant, updatedAt = now()) else it },
                     runs = current.runs.map { if (it.id == run.id) completed else it },
                     workspace = SyncProtocol.put(current.workspace, "message", assistant.id, completed.messageMetadata(), current.deviceId)) }
-                // A reply to phone work, while the user is in another app: say it there instead of bringing Melo back.
                 val phoneWork = (observed.sharedScene?.get("operations") as? JsonArray).orEmpty().any { (it as? JsonObject)?.text("name") in setOf("phone_action", "phone_workflow", "run_workflow", "phone_use") }
-                if (phoneWork && !(context.applicationContext as com.melo.android.MeloApplication).visible) withContext(Dispatchers.Main) { PhoneResult.show(context, chatId, result.outcome, result.text) }
+                announce(chatId, result.outcome, result.text, phoneWork)
             } catch (error: Throwable) {
                 checkpoint?.cancel()
-                val cancelled = error is CancellationException
+                val stoppedBySystem = chatId in outOfTime
+                val cancelled = error is CancellationException && error !is TimeoutCancellationException && !stoppedBySystem
+                val reason = when {
+                    stoppedBySystem -> "系统限制了后台运行的时间，这次回复被停下，提问和部分文字已保留。"
+                    error is TimeoutCancellationException -> "达到执行时间上限，已停止，提问和部分文字已保留。"
+                    cancelled -> "请求已取消，提问和部分文字已保留。"
+                    else -> error.message
+                }
                 withContext(NonCancellable) {
                     val partial = mutable.value.turns[chatId]?.partial.orEmpty()
-                    val persistence = runCatching { record?.let { run -> repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id) it.copy(status = it.sharedScene?.get("completion")?.jsonObject?.text("outcome")?.takeIf(String::isNotBlank) ?: if (cancelled) "cancelled" else "failed", finishedAt = now(), partial = partial, error = if (cancelled) "请求已取消，提问和部分文字已保留。" else error.message) else it }) } } }.exceptionOrNull()
-                    mutable.update { it.copy(error = if (persistence != null) "本次请求状态无法写入本机存储；已保存的提问仍保留，请检查剩余空间后重启。" else if (cancelled) null else error.message ?: "请求失败，原记录已保留。") }
+                    val persistence = runCatching { record?.let { run -> repository.change { current -> current.copy(runs = current.runs.map { if (it.id == run.id) it.copy(status = it.sharedScene?.get("completion")?.jsonObject?.text("outcome")?.takeIf(String::isNotBlank) ?: if (cancelled) "cancelled" else "failed", finishedAt = now(), partial = partial, error = reason) else it }) } } }.exceptionOrNull()
+                    mutable.update { it.copy(error = if (persistence != null) "本次请求状态无法写入本机存储；已保存的提问仍保留，请检查剩余空间后重启。" else if (cancelled) null else reason ?: "请求失败，原记录已保留。") }
                 }
+                if (!cancelled) announce(chatId, "failed", reason ?: "请求失败，原记录已保留。", inDialog = true)
             } finally {
                 record?.let { (context.applicationContext as com.melo.android.MeloApplication).deviceAgent.closeActions(it.id, !currentCoroutineContext().isActive) }
                 checkpoint?.cancel()
-                turns.remove(chatId)
+                turns.remove(chatId); outOfTime.remove(chatId)
                 mutable.update { it.copy(turns = it.turns - chatId) }
                 if (turns.isEmpty()) context.stopService(Intent(context, ReplyService::class.java))
             }
@@ -153,11 +162,20 @@ class ChatEngine(private val context: Context, val repository: Repository) {
         }
         turns[chatId] = turn; turn.start(); return true
     }
+    /** Tells how a reply ended to someone who does not see it end. Melo is not brought to the front for it. */
+    private fun announce(chatId: String, outcome: String, text: String, phoneWork: Boolean = false, inDialog: Boolean = false) {
+        val app = context.applicationContext as com.melo.android.MeloApplication
+        if (repository.data.value.chats.none { it.id == chatId }) return
+        if (PhoneResult.due(inDialog, phoneWork, app.visible, app.chatOnScreen == chatId, com.melo.android.pet.PetOverlayService.answers(chatId)))
+            PhoneResult.show(context, chatId, outcome, text, overApp = phoneWork && !app.visible)
+    }
     private fun updateTurn(chatId: String, transform: (ChatTurn) -> ChatTurn) { mutable.update { state ->
         val current = state.turns[chatId]
         if (current == null) state else state.copy(turns = state.turns + (chatId to transform(current)))
     } }
     fun cancel(chatId: String? = null) { if (chatId == null) turns.values.toList().forEach { it.cancel() } else turns[chatId]?.cancel() }
+    /** Android ended the time a background reply may take. The person did not stop it, so it is announced. */
+    fun backgroundTimeUp() { outOfTime += turns.keys; cancel() }
     fun synchronize() {
         if (sync?.isActive == true) return
         sync = scope.launch {

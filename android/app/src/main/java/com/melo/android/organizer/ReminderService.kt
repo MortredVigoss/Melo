@@ -24,6 +24,13 @@ class ReminderService : Service() {
         val plan = repository.data.value.planned.find { it.key == key && it.revision == intent.getIntExtra("revision", -1) && it.fireAt == intent.getLongExtra("fireAt", -1) }
         if (plan == null || !repository.isCurrentDelivery(plan) || repository.data.value.deliveries.none { it.key == key && it.revision == plan.revision && it.fireAt == plan.fireAt && it.status == "received" }) { stopSelf(); return START_NOT_STICKY }
         stopAudio()
+        // Only one alert rings at a time, and several late ones can arrive together. The one that gives way stays as an ordinary notice.
+        val previous = repository.data.value.planned.find { row -> row.key == activeKey && row.key != key && repository.data.value.deliveries.any { it.key == row.key && it.revision == row.revision && it.fireAt == row.fireAt && it.status in setOf("received", "ringing") } }
+        if (previous != null) {
+            stopForeground(STOP_FOREGROUND_DETACH)
+            getSystemService(NotificationManager::class.java).notify(ReminderEngine.notificationId(previous.key), repository.reminders.notification(previous, false))
+            repository.work { repository.acknowledge(previous.key, "posted", revision = previous.revision, fireAt = previous.fireAt) }
+        }
         activeKey = key
         ServiceCompat.startForeground(this, ReminderEngine.notificationId(key), repository.reminders.notification(plan, true), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         scope.launch {

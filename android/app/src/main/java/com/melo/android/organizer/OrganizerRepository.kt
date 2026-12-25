@@ -162,7 +162,7 @@ class OrganizerRepository(private val context: Context) {
     fun isCurrentDelivery(plan: PlannedReminder): Boolean {
         val current = mutable.value
         return current.planned.any { it.key == plan.key && it.revision == plan.revision && it.fireAt == plan.fireAt } &&
-            ReminderEngine.desired(current, System.currentTimeMillis(), system.allowed()).any { it.key == plan.key && it.revision == plan.revision }
+            ReminderEngine.owner(current, plan.key, system.allowed())?.plan?.revision == plan.revision
     }
     suspend fun claim(key: String, revision: Int, fireAt: Long): PlannedReminder? {
         var claimed: PlannedReminder? = null
@@ -170,7 +170,7 @@ class OrganizerRepository(private val context: Context) {
             val planned = state.planned.find { it.key == key && it.revision == revision && it.fireAt == fireAt }
             val old = state.deliveries.find { it.key == key && it.revision == revision && it.fireAt == fireAt }
             val now = System.currentTimeMillis()
-            if (planned == null || !isCurrentDelivery(planned) || old?.status in setOf("received", "posted", "ringing", "acknowledged", "completed", "timed_out", "missed") || now < fireAt - 1000 || now - fireAt > 120000) state
+            if (planned == null || !isCurrentDelivery(planned) || old?.status in setOf("received", "posted", "ringing", "acknowledged", "completed", "timed_out", "missed") || now < fireAt - 1000) state
             else {
                 claimed = planned
                 state.copy(deliveries = (state.deliveries.filterNot { it.key == key } + ReminderDelivery(key, revision, fireAt, "received", now)).takeLast(2000))
