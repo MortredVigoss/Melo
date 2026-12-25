@@ -1,102 +1,42 @@
 /**
- * API-direct router unit tests.
- *
- * Coverage:
- *  • isWikipediaQuery — positive/negative pattern matching (CJK + ASCII)
- *  • fetchFromWikipedia — fetch DI seam, success / 0-results / HTTP error /
- *    aborted / summary-fetch-fail soft-degrade
- *  • tryApiDirect — no-match → null; match-success/fail pass-through
- *  • cleanWikipediaQuery / detectWikiLang — boundary inputs
- *
+ * One named site instead of the whole web: which queries name one, and what each site returns.
  * All HTTP is mocked via _setFetchForTests; no real network.
  */
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  isWikipediaQuery,
+  namedSite,
   fetchFromWikipedia,
   tryApiDirect,
   _setFetchForTests,
-  _internals,
-  hnMatchKind,
   fetchFromHN,
-  arxivMatchKind,
   fetchFromArxiv,
-  githubMatchKind,
   fetchFromGitHub,
-  stackOverflowMatchKind,
   fetchFromStackOverflow,
 } from './apiDirect.js';
 
 // Reset fetch impl after every test so cross-test leakage is impossible.
 test.afterEach(() => _setFetchForTests(null));
 
-// ─── isWikipediaQuery ────────────────────────────────────────────────────────
+// ─── Which queries name a site ───────────────────────────────────────────────
 
-test('isWikipediaQuery: explicit "wikipedia:" prefix matches', () => {
-  assert.equal(isWikipediaQuery('wikipedia: Marie Curie'), true);
-  assert.equal(isWikipediaQuery('Wikipedia: Marie Curie'), true);
-  assert.equal(isWikipediaQuery('wiki: Marie Curie'), true);
+test('a site is used only when the query starts with its name', () => {
+  for (const [query, site] of [
+    ['wikipedia: Marie Curie', 'wikipedia'], ['wiki: Marie Curie', 'wikipedia'], ['维基百科：居里夫人', 'wikipedia'], ['维基: 居里夫人', 'wikipedia'],
+    ['hn: rust async', 'hackernews'], ['hacker news: rust async', 'hackernews'], ['arxiv:1706.03762', 'arxiv'],
+    ['github: vue.js', 'github'], ['gh: vue.js', 'github'], ['Stack Overflow: javascript closure', 'stackoverflow'],
+  ]) assert.equal(namedSite(query)?.name, site, query);
 });
 
-test('isWikipediaQuery: Chinese explicit prefix matches', () => {
-  assert.equal(isWikipediaQuery('维基百科：居里夫人'), true);
-  assert.equal(isWikipediaQuery('维基: 居里夫人'), true);
-});
-
-test('isWikipediaQuery: definition shape matches', () => {
-  assert.equal(isWikipediaQuery('what is photosynthesis'), true);
-  assert.equal(isWikipediaQuery('What is photosynthesis?'), true);
-  assert.equal(isWikipediaQuery('who is Marie Curie'), true);
-  assert.equal(isWikipediaQuery('who was Marie Curie'), true);
-  assert.equal(isWikipediaQuery('define photosynthesis'), true);
-});
-
-test('isWikipediaQuery: Chinese definition shape matches', () => {
-  assert.equal(isWikipediaQuery('什么是光合作用'), true);
-  assert.equal(isWikipediaQuery('谁是居里夫人'), true);
-  assert.equal(isWikipediaQuery('定义 量子纠缠'), true);
-});
-
-test('isWikipediaQuery: non-matching queries return false', () => {
-  assert.equal(isWikipediaQuery('best restaurants in tokyo'), false);
-  assert.equal(isWikipediaQuery('how to cook pasta'), false);
-  assert.equal(isWikipediaQuery('weather in beijing'), false);
-  assert.equal(isWikipediaQuery('show me cute cat pictures'), false);
-  assert.equal(isWikipediaQuery('北京天气'), false);
-});
-
-test('isWikipediaQuery: edge cases (empty/non-string)', () => {
-  assert.equal(isWikipediaQuery(''), false);
-  assert.equal(isWikipediaQuery('   '), false);
-  assert.equal(isWikipediaQuery(null), false);
-  assert.equal(isWikipediaQuery(undefined), false);
-  assert.equal(isWikipediaQuery(42), false);
-  // Prefix without content shouldn't match — needs at least one non-space char after.
-  assert.equal(isWikipediaQuery('wikipedia: '), false);
-  assert.equal(isWikipediaQuery('what is '), false);
-});
-
-// ─── cleanWikipediaQuery / detectWikiLang ────────────────────────────────────
-
-test('cleanWikipediaQuery strips prefix + trailing punctuation', () => {
-  const c = _internals.cleanWikipediaQuery;
-  assert.equal(c('wikipedia: Marie Curie'), 'Marie Curie');
-  assert.equal(c('what is photosynthesis?'), 'photosynthesis');
-  assert.equal(c('什么是光合作用？'), '光合作用');
-  assert.equal(c('Who is Marie Curie!'), 'Marie Curie');
-  assert.equal(c('  define   photosynthesis  '), 'photosynthesis');
-});
-
-test('detectWikiLang picks zh for CJK majority, en otherwise', () => {
-  const d = _internals.detectWikiLang;
-  assert.equal(d('Marie Curie'), 'en');
-  assert.equal(d('居里夫人'), 'zh');
-  // Mixed but contains CJK → zh.  Conservative: any CJK presence wins
-  // because en.wikipedia rarely has CJK page titles.
-  assert.equal(d('Marie 居里'), 'zh');
-  assert.equal(d(''), 'en');
+test('the wording of a query never replaces the web search', () => {
+  // Each of these used to be answered by one site alone (2026-12-26): a politician for the visa question,
+  // three unknown repositories for the price, a shopping centre in Sydney for the market in Melbourne.
+  for (const query of ['什么是澳洲打工度假签证的最新年龄限制', '什么是光合作用', '谁是现任维州州长', 'what is photosynthesis',
+    'who is the current premier of Victoria', 'what are the opening hours of Queen Victoria Market', 'define photosynthesis',
+    'github copilot pricing 2026', 'vue.js on github', 'hacker news discussion on AI safety', 'paper on transformer architecture',
+    'transformer 论文', 'search arxiv for transformer', 'javascript closure on stack overflow', 'so: I went home',
+    'wikipedia: ', '', '   ', null, undefined, 42]) assert.equal(namedSite(query), null, String(query));
 });
 
 // ─── fetchFromWikipedia happy path ───────────────────────────────────────────
@@ -170,7 +110,7 @@ test('fetchFromWikipedia: zh path uses zh.wikipedia host', async () => {
   });
   // Only the search call matters here — make summary 404 to skip second call's
   // host check; since the test asserts on the first observed URL it's fine.
-  await fetchFromWikipedia('什么是光合作用');
+  await fetchFromWikipedia('光合作用');
   assert.ok(observedUrl.startsWith('https://zh.wikipedia.org/'), `expected zh host, got ${observedUrl}`);
 });
 
@@ -179,7 +119,7 @@ test('fetchFromWikipedia: zh path uses zh.wikipedia host', async () => {
 test('fetchFromWikipedia: empty cleaned query → ok=false reason=empty-query', async () => {
   // Setup a fetch that should never be called — assert via throw.
   _setFetchForTests(async () => { throw new Error('fetch should not be called for empty query'); });
-  const result = await fetchFromWikipedia('what is   ');
+  const result = await fetchFromWikipedia(' ? ');
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'empty-query');
   assert.equal(result.provider, 'wikipedia');
@@ -236,173 +176,28 @@ test('fetchFromWikipedia: thrown network error → ok=false reason=network', asy
 
 // ─── tryApiDirect router ─────────────────────────────────────────────────────
 
-test('tryApiDirect: no-match query returns null (caller falls through)', async () => {
-  _setFetchForTests(async () => { throw new Error('fetch should not be called for no-match'); });
-  const result = await tryApiDirect('how to cook pasta', null, null);
-  assert.equal(result, null);
+test('tryApiDirect: no named site returns null without any request', async () => {
+  _setFetchForTests(async () => { throw new Error('fetch should not be called'); });
+  assert.equal(await tryApiDirect('what is photosynthesis', null), null);
 });
 
-test('tryApiDirect: matching query delegates to provider fetch', async () => {
-  _setFetchForTests(mockJsonFetch([
-    ['list=search', { json: { query: { search: [{ title: 'X', snippet: 'X' }] } } }],
-    ['rest_v1/page/summary', { json: { title: 'X', extract: 'X is a thing.', content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/X' } } } }],
-  ]));
-  const result = await tryApiDirect('what is X', null, null);
-  assert.ok(result, 'expected provider result, got null');
-  assert.equal(result.provider, 'wikipedia');
-  assert.equal(result.ok, true);
-});
-
-test('tryApiDirect: matching query but provider fails returns ok=false (caller falls through)', async () => {
-  _setFetchForTests(async () => ({ ok: false, status: 503, json: async () => ({}) }));
-  const result = await tryApiDirect('what is X', null, null);
-  assert.ok(result, 'provider should still return a result object, not null');
-  assert.equal(result.ok, false);
-  assert.equal(result.provider, 'wikipedia');
-});
-
-// ─── Time-sensitive gate (Codex G-2b round-5 闭环) ──────────────────────────
-
-test('wikipediaMatchKind: explicit prefix returns "explicit"', () => {
-  const k = _internals.wikipediaMatchKind;
-  assert.equal(k('wikipedia: Marie Curie'), 'explicit');
-  assert.equal(k('wiki: Marie Curie'), 'explicit');
-  assert.equal(k('维基百科：居里夫人'), 'explicit');
-  assert.equal(k('维基: 居里夫人'), 'explicit');
-});
-
-test('wikipediaMatchKind: definition shape returns "implicit"', () => {
-  const k = _internals.wikipediaMatchKind;
-  assert.equal(k('what is photosynthesis'), 'implicit');
-  assert.equal(k('who is Marie Curie'), 'implicit');
-  assert.equal(k('define photosynthesis'), 'implicit');
-  assert.equal(k('什么是光合作用'), 'implicit');
-  assert.equal(k('谁是居里夫人'), 'implicit');
-});
-
-test('wikipediaMatchKind: non-matches return false', () => {
-  const k = _internals.wikipediaMatchKind;
-  assert.equal(k('best restaurants in tokyo'), false);
-  assert.equal(k(''), false);
-  assert.equal(k(null), false);
-});
-
-test('tryApiDirect: implicit + intent.timeSensitive → skipped (NO Wikipedia hit)', async () => {
-  _setFetchForTests(async () => { throw new Error('fetch must NOT be called when time-sensitive gate fires'); });
-  const result = await tryApiDirect(
-    'what is the latest Node.js version',
-    { kind: 'general', timeSensitive: true },
-    null,
-  );
-  assert.ok(result, 'expected gate-skip result object, got null');
-  assert.equal(result.ok, false);
-  assert.equal(result.skipped, true);
-  assert.equal(result.reason, 'time-sensitive');
-  assert.equal(result.provider, 'wikipedia');
-  assert.equal(result.latencyMs, 0, 'gate-skip must not pay any latency');
-});
-
-test('tryApiDirect: implicit + intent.timeSensitive (Chinese latest/最新) → skipped', async () => {
-  _setFetchForTests(async () => { throw new Error('fetch must NOT be called'); });
-  const result = await tryApiDirect(
-    '什么是最新的 React 框架',
-    { kind: 'general', timeSensitive: true },
-    null,
-  );
-  assert.equal(result?.skipped, true);
-  assert.equal(result?.reason, 'time-sensitive');
-});
-
-test('tryApiDirect: implicit + intent.timeSensitive=false → fetches normally', async () => {
-  _setFetchForTests(mockJsonFetch([
-    ['list=search', { json: { query: { search: [{ title: 'Photosynthesis', snippet: 'Plant chemistry' }] } } }],
-    ['rest_v1/page/summary', { json: { title: 'Photosynthesis', extract: 'Photosynthesis converts light...', content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Photosynthesis' } } } }],
-  ]));
-  const result = await tryApiDirect(
-    'what is photosynthesis',
-    { kind: 'general', timeSensitive: false },
-    null,
-  );
-  assert.equal(result?.ok, true);
-  assert.equal(result?.skipped, undefined, 'implicit + not time-sensitive must NOT be gated');
-});
-
-test('tryApiDirect: explicit prefix + intent.timeSensitive → fetches anyway (user-intent override)', async () => {
-  // User explicitly asked for Wikipedia even though query contains "latest".
-  // The gate must defer to user intent here — Wikipedia stub returned even
-  // if the data is stale; user can re-query without `wiki:` to force SERP.
-  let fetchCalled = false;
-  _setFetchForTests(mockJsonFetch([
-    ['list=search', () => { fetchCalled = true; return { json: { query: { search: [{ title: 'X', snippet: 'X' }] } } }; }],
-    ['rest_v1/page/summary', { json: { title: 'X', extract: 'X is a thing.', content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/X' } } } }],
-  ]));
-  const result = await tryApiDirect(
-    'wiki: latest Node.js version',
-    { kind: 'general', timeSensitive: true },
-    null,
-  );
-  assert.equal(fetchCalled, true, 'explicit prefix must override time-sensitive gate');
-  assert.equal(result?.ok, true);
-  assert.equal(result?.skipped, undefined);
-});
-
-test('tryApiDirect: no intent passed → treats as non-time-sensitive (defensive default)', async () => {
-  _setFetchForTests(mockJsonFetch([
-    ['list=search', { json: { query: { search: [{ title: 'X', snippet: 'X' }] } } }],
-    ['rest_v1/page/summary', { json: { title: 'X', extract: 'X.', content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/X' } } } }],
-  ]));
-  const result = await tryApiDirect('what is X', null, null);
-  assert.equal(result?.ok, true, 'missing intent must not block legitimate matches');
-});
-
-// ─── PROVIDERS registry sanity ───────────────────────────────────────────────
-
-test('_internals.PROVIDERS contains wikipedia with required interface (matchKind + fetch)', () => {
-  const provs = _internals.PROVIDERS;
-  assert.ok(Array.isArray(provs));
-  assert.ok(provs.length >= 1);
-  const wiki = provs.find(p => p.name === 'wikipedia');
-  assert.ok(wiki, 'wikipedia provider must be registered');
-  assert.equal(typeof wiki.matchKind, 'function');
-  assert.equal(typeof wiki.fetch, 'function');
-});
-
-test('_internals.PROVIDERS contains all expected providers with matchKind+fetch', () => {
-  const provs = _internals.PROVIDERS;
-  const expected = ['wikipedia', 'hackernews', 'arxiv', 'github', 'stackoverflow'];
-  for (const name of expected) {
-    const p = provs.find(x => x.name === name);
-    assert.ok(p, `provider ${name} must be registered`);
-    assert.equal(typeof p.matchKind, 'function', `${name}.matchKind must be a function`);
-    assert.equal(typeof p.fetch, 'function', `${name}.fetch must be a function`);
+test('tryApiDirect: the site gets the query without its own name', async () => {
+  const asked = [];
+  _setFetchForTests(async url => { asked.push(url); return { ok: false, status: 503, json: async () => ({}) }; });
+  for (const [query, provider, host, term] of [
+    ['wiki: hacker news ranking?', 'wikipedia', 'en.wikipedia.org', 'hacker news ranking'], ['维基百科：光合作用', 'wikipedia', 'zh.wikipedia.org', '光合作用'],
+    ['hn: rust async', 'hackernews', 'hn.algolia.com', 'rust async'], ['arxiv: latest transformer research', 'arxiv', 'api.semanticscholar.org', 'latest transformer research'],
+    ['github: vue', 'github', 'api.github.com', 'vue'], ['stackoverflow: closure', 'stackoverflow', 'api.stackexchange.com', 'closure'],
+  ]) {
+    const result = await tryApiDirect(query, null);
+    assert.deepEqual([result.provider, result.ok, result.reason], [provider, false, 'http-503'], query);
+    const url = new URL(asked.at(-1));
+    assert.equal(url.host, host);
+    assert.ok([...url.searchParams.values()].includes(term), url.href);
   }
 });
 
 // ─── HN Algolia provider ─────────────────────────────────────────────────────
-
-test('hnMatchKind: explicit prefix + phrase matches return "explicit"', () => {
-  assert.equal(hnMatchKind('hn: rust async'), 'explicit');
-  assert.equal(hnMatchKind('hackernews: rust async'), 'explicit');
-  assert.equal(hnMatchKind('hacker news: rust async'), 'explicit');
-  assert.equal(hnMatchKind('hacker news discussion on AI safety'), 'explicit');
-  assert.equal(hnMatchKind('hn comments on Linux kernel'), 'explicit');
-  assert.equal(hnMatchKind('what people on hacker news say about Rust'), 'explicit');
-});
-
-test('hnMatchKind: non-matching queries return false', () => {
-  assert.equal(hnMatchKind('rust async tutorial'), false);
-  assert.equal(hnMatchKind('hn'), false, 'bare "hn" without context should not match');
-  assert.equal(hnMatchKind(''), false);
-  assert.equal(hnMatchKind(null), false);
-});
-
-test('cleanHnQuery strips prefix + phrase noise', () => {
-  const c = _internals.cleanHnQuery;
-  assert.equal(c('hn: rust async'), 'rust async');
-  assert.equal(c('hacker news discussion on AI safety'), 'AI safety');
-  assert.equal(c('hn comments on Linux kernel'), 'Linux kernel');
-  assert.equal(c('what hacker news thinks about Rust'), 'what thinks about Rust');
-});
 
 test('fetchFromHN: happy path returns shaped results', async () => {
   _setFetchForTests(async (url) => {
@@ -450,84 +245,6 @@ test('fetchFromHN: HTTP error → http-NNN reason', async () => {
 
 // ─── arXiv provider (via Semantic Scholar) ───────────────────────────────────
 
-test('arxivMatchKind: explicit prefix + site mention return "explicit"', () => {
-  // User named arXiv directly — bypass the time-sensitive gate.
-  assert.equal(arxivMatchKind('arxiv: attention is all you need'), 'explicit');
-  assert.equal(arxivMatchKind('arxiv:1706.03762'), 'explicit');
-  assert.equal(arxivMatchKind('arxiv paper on transformer'), 'explicit');
-  assert.equal(arxivMatchKind('search arxiv for transformer'), 'explicit');
-});
-
-test('arxivMatchKind: academic phrasing without site mention return "implicit" (gated by time-sensitive)', () => {
-  // Academic intent but didn't name arXiv — flows through the
-  // time-sensitive gate per Codex G-2b round-6 (2026-05-16) decision.
-  assert.equal(arxivMatchKind('paper on transformer architecture'), 'implicit');
-  assert.equal(arxivMatchKind('research on reinforcement learning'), 'implicit');
-  assert.equal(arxivMatchKind('research about quantum computing'), 'implicit');
-  assert.equal(arxivMatchKind('paper about LLM scaling'), 'implicit');
-  assert.equal(arxivMatchKind('transformer 论文'), 'implicit');
-  assert.equal(arxivMatchKind('关于 attention 的论文'), 'implicit');
-});
-
-test('arxivMatchKind: non-matching queries return false', () => {
-  assert.equal(arxivMatchKind('transformer architecture'), false);
-  assert.equal(arxivMatchKind('what is a transformer'), false, 'bare "what is" routes to Wikipedia not arXiv');
-  assert.equal(arxivMatchKind(''), false);
-});
-
-test('tryApiDirect: arXiv implicit + intent.timeSensitive → skipped (NO arXiv fetch)', async () => {
-  // The Codex G-2b round-6 (2026-05-16) regression: "latest research on AI
-  // safety" used to short-circuit SERP into arXiv where the data is
-  // necessarily behind the preprint cycle.  Now gated.
-  _setFetchForTests(async () => { throw new Error('fetch must NOT be called when time-sensitive gate fires for arXiv'); });
-  const result = await tryApiDirect(
-    'latest research on AI safety',
-    { kind: 'general', timeSensitive: true },
-    null,
-  );
-  assert.ok(result, 'expected gate-skip result object, got null');
-  assert.equal(result.ok, false);
-  assert.equal(result.skipped, true);
-  assert.equal(result.reason, 'time-sensitive');
-  assert.equal(result.provider, 'arxiv');
-});
-
-test('tryApiDirect: arXiv implicit + intent.timeSensitive (current/今天) → skipped', async () => {
-  _setFetchForTests(async () => { throw new Error('fetch must NOT be called'); });
-  const en = await tryApiDirect(
-    'current research on quantum computing',
-    { kind: 'general', timeSensitive: true },
-    null,
-  );
-  assert.equal(en?.skipped, true);
-  assert.equal(en?.provider, 'arxiv');
-  const zh = await tryApiDirect(
-    '最新的 transformer 论文',
-    { kind: 'general', timeSensitive: true },
-    null,
-  );
-  assert.equal(zh?.skipped, true);
-  assert.equal(zh?.provider, 'arxiv');
-});
-
-test('tryApiDirect: arXiv explicit + intent.timeSensitive → fetches anyway (user override)', async () => {
-  // User explicitly said `arxiv:` — that's an override of the gate.
-  let fetchCalled = false;
-  _setFetchForTests(mockJsonFetch([
-    ['semanticscholar.org/graph/v1/paper/search', () => {
-      fetchCalled = true;
-      return { json: { data: [{ title: 'X', externalIds: { ArXiv: '2024.0001' } }] } };
-    }],
-  ]));
-  const result = await tryApiDirect(
-    'arxiv: latest transformer research',
-    { kind: 'general', timeSensitive: true },
-    null,
-  );
-  assert.equal(fetchCalled, true, 'explicit arXiv prefix must override time-sensitive gate');
-  assert.equal(result?.ok, true);
-});
-
 test('fetchFromArxiv: filters Semantic Scholar results to arXiv-only papers', async () => {
   _setFetchForTests(async (url) => {
     assert.match(url, /api\.semanticscholar\.org\/graph\/v1\/paper\/search/);
@@ -574,20 +291,6 @@ test('fetchFromArxiv: all results lack ArXiv id → no-results', async () => {
 
 // ─── GitHub provider ─────────────────────────────────────────────────────────
 
-test('githubMatchKind: explicit prefix + phrase matches return "explicit"', () => {
-  assert.equal(githubMatchKind('github: vue.js'), 'explicit');
-  assert.equal(githubMatchKind('gh: vue.js'), 'explicit');
-  assert.equal(githubMatchKind('github repo for vue.js'), 'explicit');
-  assert.equal(githubMatchKind('vue.js on github'), 'explicit');
-  assert.equal(githubMatchKind('gh repo vue'), 'explicit');
-});
-
-test('githubMatchKind: non-matching queries return false', () => {
-  assert.equal(githubMatchKind('vue.js tutorial'), false);
-  assert.equal(githubMatchKind('git push fails'), false, 'bare "git" must not match GitHub provider');
-  assert.equal(githubMatchKind(''), false);
-});
-
 test('fetchFromGitHub: happy path returns repo list', async () => {
   _setFetchForTests(async (url, opts) => {
     assert.match(url, /api\.github\.com\/search\/repositories/);
@@ -626,18 +329,6 @@ test('fetchFromGitHub: HTTP 403 (rate limited) → http-403', async () => {
 
 // ─── Stack Overflow provider ────────────────────────────────────────────────
 
-test('stackOverflowMatchKind: explicit prefix + phrase matches return "explicit"', () => {
-  assert.equal(stackOverflowMatchKind('stackoverflow: javascript closure'), 'explicit');
-  assert.equal(stackOverflowMatchKind('stack overflow: javascript closure'), 'explicit');
-  assert.equal(stackOverflowMatchKind('javascript closure on stack overflow'), 'explicit');
-});
-
-test('stackOverflowMatchKind: non-matching + ambiguous "so:" return false', () => {
-  assert.equal(stackOverflowMatchKind('javascript closure'), false);
-  assert.equal(stackOverflowMatchKind('so: I went home'), false, '"so:" must not match — too generic');
-  assert.equal(stackOverflowMatchKind(''), false);
-});
-
 test('fetchFromStackOverflow: decodes HTML entities in title', async () => {
   _setFetchForTests(async (url) => {
     assert.match(url, /api\.stackexchange\.com\/2\.3\/search\/advanced/);
@@ -668,48 +359,4 @@ test('fetchFromStackOverflow: decodes HTML entities in title', async () => {
   assert.match(result.results[0].snippet, /↑ 7800/);
   assert.match(result.results[0].snippet, /✓ answered/);
   assert.match(result.results[0].snippet, /tags: javascript, syntax, strict-mode/);
-});
-
-// ─── Router cross-provider ──────────────────────────────────────────────────
-
-test('tryApiDirect: HN-shaped query routes to hackernews', async () => {
-  _setFetchForTests(async (url) => {
-    assert.match(url, /hn\.algolia\.com/);
-    return {
-      ok: true, status: 200,
-      json: async () => ({ hits: [{ objectID: '1', title: 'T', points: 1, num_comments: 0 }] }),
-    };
-  });
-  const result = await tryApiDirect('hacker news rust async', null, null);
-  assert.equal(result?.provider, 'hackernews');
-  assert.equal(result?.ok, true);
-});
-
-test('tryApiDirect: GitHub-shaped query routes to github', async () => {
-  _setFetchForTests(async (url) => {
-    assert.match(url, /api\.github\.com/);
-    return {
-      ok: true, status: 200,
-      json: async () => ({ items: [{ full_name: 'x/y', html_url: 'https://github.com/x/y' }] }),
-    };
-  });
-  const result = await tryApiDirect('github: vue', null, null);
-  assert.equal(result?.provider, 'github');
-  assert.equal(result?.ok, true);
-});
-
-test('tryApiDirect: provider order — wikipedia explicit wins over a query that also could match phrases', async () => {
-  // `wiki: hacker news ranking` contains both an explicit wiki prefix AND
-  // the "hacker news" phrase.  Provider order puts Wikipedia first, so it
-  // claims the query and HN is never consulted.  This is the right
-  // behavior: explicit prefix is the strongest signal.
-  _setFetchForTests(async (url) => {
-    assert.match(url, /wikipedia\.org/, 'must route to Wikipedia, not HN');
-    return {
-      ok: true, status: 200,
-      json: async () => ({ query: { search: [{ title: 'X', snippet: '' }] } }),
-    };
-  });
-  const result = await tryApiDirect('wiki: hacker news ranking', null, null);
-  assert.equal(result?.provider, 'wikipedia');
 });
