@@ -45,7 +45,7 @@ import { projectToolResultForPersist, deriveUnifiedErrorCode } from '../toolResu
 import { getTool, getAllTools } from '../../../tools/registry.js';
 import { toolsForAgent as mcpToolsForAgent, indexMcpTools } from '../../../tools/mcpRegistry.js';
 import { executeToolCalls } from '../../../tools/executor.js';
-import { buildToolInvocationRecord, appendToolInvocationRecord, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
+import { buildToolInvocationRecord, appendToolInvocationRecord, noteToolInvocationStart, modelFacingOutputsFor, redactToolArgs } from '../../../tools/toolInvocationRecord.js';
 import { inferImageTask, runImageTaskWithReceipt, imageCompletion } from '../imageTask.js';
 import { visionConnection, imageSettings, validateImageTask } from '../../../images/imageSettings.js';
 import { prepareVisionInputs } from '../../../media/visionInputs.js';
@@ -628,6 +628,7 @@ export function createInvokeModelNode(turn) {
           sseEmitter,
           requestContext: dispatchContext,
           executionPrefix: `${iteration}:`,
+          onExecutionStarted: callId => noteToolInvocationStart({ runId: context.runId, iteration, call: toolCalls.find(call => call.id === callId) }, { home: context.home }),
           meloHome: context.home,
           workspacePath: workspace?.rootPath,
           signal,

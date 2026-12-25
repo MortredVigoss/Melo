@@ -4,7 +4,7 @@ import { finishPartialImageReply } from './imageTurnState.js';
 import {captureWorkspaceBinding} from '../workspace/toolWorkspace.js';
 import {capabilityScopeFromState} from '../agent/capabilityContext.js';
 import { findArchivedRun } from '../../persistence/turnArchive.js';
-import { beginTaskRun, finishTaskRun } from '../task/taskRunLifecycle.js';
+import { beginTaskRun, finishTaskRun, interruptedByRestart } from '../task/taskRunLifecycle.js';
 import { updateStateAtomically } from '../../state/stateStore.js';
 import { MELO_CLOSING } from '../../runtime/liveRuns.js';
 import { chatRequestFingerprint, requestError } from './requestContract.js';
@@ -64,7 +64,7 @@ export async function interruptChatRun(context, error, cancelled = context.signa
     const event = closing ? 'restart' : cancelled ? 'cancel' : 'fail';
     if (!closeTurn(record, event, {errorCode:closing ? MELO_CLOSING : error?.code || error?.name || 'ERROR'})) return;
     partialReply = finishPartialImageReply(state, record);
-    finishTaskRun(state, context, {error, cancelled});
+    finishTaskRun(state, context, closing ? {error:interruptedByRestart()} : {error, cancelled});
   }, { home: context.home });
   return partialReply;
 }

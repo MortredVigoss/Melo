@@ -96,6 +96,7 @@ export const fileMoveTool = {
   category: 'filesystem',
   requiresPermission: true,
   isConcurrencySafe: false,
+  observesOwnLifecycle: true, // Nothing has run until the card is answered.
   // Self-description (tools/tool.js); see that file for the fallback tables.
   capability: 'writeFiles',
   needsWorkspace: true,
@@ -164,6 +165,7 @@ export const fileMoveTool = {
         };
       }
 
+      context.onExecutionState?.('running');
       let committed;
       let resolvedSrc;
       let resolvedDst;

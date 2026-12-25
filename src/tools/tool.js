@@ -19,6 +19,8 @@
  * Permission contract:
  *   - requiresPermission: true  → executor asks user before running (default for destructive tools)
  *   - requiresPermission: false → tool owns any required operation gate
+ *   - observesOwnLifecycle: true → the tool calls context.onExecutionState('running')
+ *     right before its effect. Until then a stop or a crash counts it as not run.
  *   - permissionGate: "file-safety" → executor enforces deny policies, then
  *     the built-in file gate obtains path/diff consent without a duplicate prompt.
  *

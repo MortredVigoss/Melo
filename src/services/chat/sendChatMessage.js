@@ -177,11 +177,13 @@ export function sendChatMessage(options) {
         }));
         return { ...result, requestId: context.requestId, runId: context.runId };
       } catch (error) {
-        const status = context.signal?.aborted ? 'cancelled' : 'failed';
+        const stopped = context.signal?.aborted === true;
+        // Melo quit under the turn: nobody stopped it, here and on the page.
+        const status = !stopped ? 'failed' : context.signal.reason?.code === MELO_CLOSING ? 'interrupted' : 'cancelled';
         // One commit closes the run, task and any saved images. Retry a
         // failed write once so a transient disk error cannot strand the run.
-        const partialReply = await interruptChatRun(context, error, status === 'cancelled').catch(async firstError => {
-          try { return await interruptChatRun(context, error, status === 'cancelled'); }
+        const partialReply = await interruptChatRun(context, error, stopped).catch(async firstError => {
+          try { return await interruptChatRun(context, error, stopped); }
           catch (secondError) { recordFailure('chat:interrupt-run', secondError || firstError); }
         });
         // Design audit D2: the tools this turn already ran are replayed to the
@@ -189,8 +191,9 @@ export function sendChatMessage(options) {
         // one exists, otherwise a `tool-trace` assistant message). Best
         // effort — the turn's own error is what the caller must see.
         await persistToolTrace(context, { status }).catch(traceError => recordFailure('chat:tool-trace', traceError));
-        const completion = partialReply?.metadata?.completion ?? completionResult({ goal: options.content, reply: partialReply?.content || '', terminalReason: status === 'cancelled' ? 'CANCELLED' : error?.code === 'CONTEXT_BUDGET_EXCEEDED' ? error.code : 'REQUEST_FAILED' });
-        await executionRecorder.finish(context.signal?.reason?.code === MELO_CLOSING ? 'interrupted' : status, { ...partialReply, metadata: { ...partialReply?.metadata, completion } });
+        // Like after a crash, an interrupted run has no result of its own.
+        const completion = partialReply?.metadata?.completion ?? (status === 'interrupted' ? undefined : completionResult({ goal: options.content, reply: partialReply?.content || '', terminalReason: status === 'cancelled' ? 'CANCELLED' : error?.code === 'CONTEXT_BUDGET_EXCEEDED' ? error.code : 'REQUEST_FAILED' }));
+        await executionRecorder.finish(status, { ...partialReply, metadata: { ...partialReply?.metadata, completion } });
         throw error;
       } finally {
         // Run-scoped capability grants end with the run, whatever its outcome;

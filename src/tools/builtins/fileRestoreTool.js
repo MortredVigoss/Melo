@@ -66,6 +66,7 @@ export const fileRestoreTool = {
   requiresPermission: true,
   permissionGate: 'file-safety', // listing prompts for nothing; a restore asks per file through the gate, like file_write.
   isConcurrencySafe: false,
+  observesOwnLifecycle: true, // Nothing has run until the card is answered.
   concurrency: args => args?.action === 'list',
   // Self-description (tools/tool.js).
   capability: 'writeFiles',
@@ -153,7 +154,7 @@ export const fileRestoreTool = {
 
     let result;
     try {
-      result = await restoreFromTrash(target.operationId, { sseEmitter, chatId, signal, workspacePath, overwrite });
+      result = await restoreFromTrash(target.operationId, { sseEmitter, chatId, signal, workspacePath, overwrite, onApproved: () => context.onExecutionState?.('running') });
     } catch (err) {
       const denied = ['FILE_SAFETY_DENIED', 'PERMISSION_NO_SURFACE'].includes(err.code);
       return {

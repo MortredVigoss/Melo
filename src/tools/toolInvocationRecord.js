@@ -230,19 +230,42 @@ export function appendToolInvocationRecord(record, { home } = {}) {
   }
 }
 
-/** Records of one run, oldest first. Missing file or bad id → []. */
-export async function readToolInvocationRecords(runId, { home } = {}) {
+/**
+ * Notes that a call begins, before it can change anything. Its record follows when the whole round has ended,
+ * so a note without a record is what a crash leaves behind: the call may have run.
+ */
+export function noteToolInvocationStart({ runId, iteration, call }, { home } = {}) {
+  return appendToolInvocationRecord({ version: 1, phase: 'started', runId, iteration, callId: call.id, toolId: call.name,
+    argsRedacted: redactToolArgs(call.arguments), startedAt: new Date().toISOString() }, { home });
+}
+
+async function readLines(runId, home) {
   const file = toolRecordsPath(home, runId);
   if (!file) return [];
   let text;
   try { text = await readFile(file, 'utf8'); } catch { return []; }
-  const records = [];
+  const lines = [];
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
     try {
       const record = JSON.parse(line);
-      if (record && typeof record === 'object' && record.runId === runId) records.push(record);
+      if (record && typeof record === 'object' && record.runId === runId) lines.push(record);
     } catch {}
   }
-  return records;
+  return lines;
+}
+
+const isStart = record => record.phase === 'started';
+
+/** Records of one run, oldest first. Missing file or bad id → []. */
+export async function readToolInvocationRecords(runId, { home } = {}) {
+  return (await readLines(runId, home)).filter(record => !isStart(record));
+}
+
+/** What a run did as far as its file tells: `records`, and in `unfinished` the calls that began and left no result. */
+export async function readRunInvocations(runId, { home } = {}) {
+  const lines = await readLines(runId, home);
+  const key = record => JSON.stringify([record.iteration, record.callId]);
+  const records = lines.filter(record => !isStart(record)), ended = new Set(records.map(key));
+  return { records, unfinished: lines.filter(record => isStart(record) && !ended.has(key(record))) };
 }

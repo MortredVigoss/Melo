@@ -15,7 +15,7 @@ import { drainPostTurnTasks } from './runtime/postTurnTasks.js';
 import { startBackgroundRuntime } from './runtime/backgroundStartup.js';
 import { replayPortableMemory } from './services/chat/portableMemory.js';
 import { recoverApprovalRuns } from './domain/approval/approvalService.js';
-import { recoverTaskRuns } from './services/task/taskRunLifecycle.js';
+import { recoverInterruptedRuns } from './services/task/taskRunLifecycle.js';
 import { loadState, updateStateAtomically as recoverStateAtomically } from './state/stateStore.js';
 import { handleExecutionRoutes } from './http/executionRoutes.js';
 import { handleMobileSyncRoute } from './http/mobileSyncRoutes.js';
@@ -26,6 +26,7 @@ import { createCapabilityRoutes } from './http/capabilityRoutes.js';
 import { createScheduledTaskRoutes } from './http/scheduledTaskRoutes.js';
 import { handleChatRoutes } from './http/chatRoutes.js';
 import { handleRunRoutes } from './http/runRoutes.js';
+import { drainConnections } from './http/connectionDrain.js';
 import { liveRunsFor } from './runtime/liveRuns.js';
 import { sendJson, startSse, writeSseEvent, readJsonBody } from './http/transport.js';
 import { createRequestContext } from './runtime/requestContext.js';
@@ -240,7 +241,7 @@ await recoverStateAtomically(state => { stageDeletionCatchUp(state); return stat
 await finishChatDeletions(runtimePaths.home);
 await recoverStateAtomically(state => { replayPortableMemory(state); return state; });
 reconcileLegacyFacts(await loadState());
-await recoverStateAtomically(state => { recoverTaskRuns(state); recoverApprovalRuns(state); return state; });
+await recoverStateAtomically(async state => { await recoverInterruptedRuns(state, { home: runtimePaths.home }); recoverApprovalRuns(state); return state; });
 const reminderScheduler = getReminderScheduler(runtimePaths.home);
 await reminderScheduler.start(createReminderDelivery({ home: runtimePaths.home })).catch(() => {
   process.stderr.write('[reminder] startup failed; reminders were not overwritten.\n');
@@ -884,6 +885,7 @@ const server = createServer((request, response) => runWithRequestContext(createR
     sendJson(response, statusCode, errorPayload(error, currentRequestContext()));
   }
 }));
+const connections = drainConnections(server);
 
 server.listen(port, host, () => {
   runtimeIdentity.port = server.address().port;
@@ -1141,8 +1143,7 @@ function shutdown() {
   shuttingDown = true;
   exitBy = Date.now() + EXIT_LIMIT_MS;
   let nativeWorkMayRun = true;
-  const serverClosed = new Promise(resolve => server.close(resolve));
-  server.closeIdleConnections?.();
+  const serverClosed = connections.close();
   const deadline = setTimeout(() => {
     server.closeAllConnections?.();
     // The index thread or an embedding worker has not ended. If one still
