@@ -9,7 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
-const source=(await readFile(new URL('./localSettings.js',import.meta.url),'utf8')).replace("'./i18n.js'",JSON.stringify(new URL('./i18n.js',import.meta.url).href)).replace("'../src/shared/userAgents.js'",JSON.stringify(new URL('../src/shared/userAgents.js',import.meta.url).href)).replace("'./agentAvatar.js'",JSON.stringify(new URL('./agentAvatar.js',import.meta.url).href)).replace("'./settingsEdit.js'",JSON.stringify(new URL('./settingsEdit.js',import.meta.url).href)).replace("'/shared/localPreferences.js'",JSON.stringify(new URL('../src/domain/settings/localPreferences.js',import.meta.url).href));
+const source=(await readFile(new URL('./localSettings.js',import.meta.url),'utf8')).replace("'./i18n.js'",JSON.stringify(new URL('./i18n.js',import.meta.url).href)).replace("'../src/shared/userAgents.js'",JSON.stringify(new URL('../src/shared/userAgents.js',import.meta.url).href)).replace("'./agentAvatar.js'",JSON.stringify(new URL('./agentAvatar.js',import.meta.url).href)).replace("'./settingsEdit.js'",JSON.stringify(new URL('./settingsEdit.js',import.meta.url).href)).replace("'./settingRow.js'",JSON.stringify(new URL('./settingRow.js',import.meta.url).href)).replace("'/shared/localPreferences.js'",JSON.stringify(new URL('../src/domain/settings/localPreferences.js',import.meta.url).href));
 const load=tag=>import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')+'#'+tag);
 
 async function mount(tag,native) {
@@ -24,7 +24,7 @@ async function mount(tag,native) {
  const render=()=>document.querySelector('main').innerHTML=local.renderLocalSettings(data);
  local.installLocalSettings({uiState,render,api:async()=>data,applyBootstrap(){},stopSpeech(){}});
  const click=s=>document.querySelector(s).click(),change=(s,v)=>{const el=document.querySelector(s);el.value=v;el.dispatchEvent(new window.Event('change',{bubbles:true}));},tick=()=>new Promise(r=>setTimeout(r,0));
- const row=()=>document.querySelector('[data-local-native=desktopPet]').closest('.local-setting-row');
+ const row=()=>document.querySelector('[data-local-native=desktopPet]').closest('.setting-row');
  render();await tick();click('[data-tab=general]');
  return {writes,click,change,tick,row,setNative:value=>{native=value;},close(){dom.window.close();delete globalThis.window;delete globalThis.document;delete globalThis.localStorage;}};
 }

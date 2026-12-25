@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **设置页** 12-25 起工具与任务、模型、系统设置三页的每一项都由 `desktop-ui/settingRow.js:settingRow` 画成一行：名称和说明在左，开关或输入在右，没点编辑时看起来是只读。新设置项用它，不要另写排法。`desktop-ui/e2e/settingsRows.browser.test.js` 会逐行量位置。真机 Mac 未看，记录见 [PROGRESS.md](PROGRESS.md)。
+
 - **界面文案** 12-25 起页面上的字都从 `desktop-ui/translations.js` 取，五种语言齐全；服务端写的英文名（主 Agent、内置技能、功能页、命令模板等）在 `desktop-ui/serverCopy.js` 换成界面语言，用户和模型写的内容不动。Mac 的菜单、退出弹窗和启动错误跟着页面语言（页面发 `interfaceLanguage`，`desktop-app/main.swift:localText` 取词）。页面名和侧栏一致：安全、工具与任务、定时任务、模型、知识与成果，指路写「系统 → 安全」。`desktop-ui/i18nCoverage.test.js` 会查出只写了一种语言的字。Swift 未编译，真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **思考档位** 12-25 起，每段对话可以在输入框里选思考档位，写进请求；没选过时和以前一样。选择存在对话的 `reasoningChoice`，只对选它时的模型有效，手机同步不带。规则只在 `src/shared/reasoningLevel.js`，页面和服务端共用。服务没声明档位时不显示开关。首页输入框下的三件事在 `desktop-ui/features/chat/homeNext.js`。真实模型和真机 Mac 未试。

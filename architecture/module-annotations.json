@@ -179,6 +179,7 @@
         "src/providers/openRouterOAuth.js",
         "src/shared/{llmProviders,modelCatalog,fastGeneration}.js",
         "desktop-ui/localSettings.*",
+        "desktop-ui/settingRow.*",
         "desktop-ui/settingsEdit.*",
         "desktop-ui/modelPresentation.*",
         "desktop-ui/language*.*",

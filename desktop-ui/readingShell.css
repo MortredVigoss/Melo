@@ -83,8 +83,8 @@
 }
 #app .reading-shell .message.user .message-bubble{background:var(--reading-rise);box-shadow:none}
 #app .reading-shell .message-list{--portrait-gap:clamp(138px,27%,295px)}
-#app .reading-shell .page-model{width:min(100%,815px);margin:0 auto;padding:24px clamp(18px,4vw,52px) 48px}
-#app .reading-shell .page-model .llm-connections {border:none;background:none;padding:0;box-shadow:none}
+/* Settings pages share one centred column. */
+#app .reading-shell :is(.page-model,.page-customize:has(.page-advanced),.neural-dashboard .local-settings){width:min(100%,800px);margin:0 auto;padding:24px clamp(16px,3.5cqi,28px) 48px}
 #app .reading-shell .page-model .model-connection-summary{background:none;border:0;border-bottom:1px solid var(--reading-edge);box-shadow:none;border-radius:0;padding:0 0 12px}
 #app .reading-shell .page-model .llm-connection-navigation{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
 #app .reading-shell .page-model .llm-connection-navigation label{flex:1}

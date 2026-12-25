@@ -87,9 +87,6 @@
  background:var(--space-card);box-shadow:inset 1px 1px var(--palette-65a507a1b7),inset -1px -1px var(--palette-4566085eb0),0 4px 12px var(--palette-0212afa337);
 }
 .neural-dashboard .local-settings-card h2 {font-size:var(--type-pane);margin:0 0 12px;}
-.neural-dashboard .local-setting-row {min-height:56px;padding-block:8px;box-sizing:border-box;font-size:var(--type-body);}
-.neural-dashboard .local-setting-row small {font-size:var(--type-small);color:var(--space-soft);}
-.neural-dashboard .local-setting-row select:disabled {text-align:right;text-align-last:right;}
 .neural-dashboard .local-settings-card > p {margin:12px 0 0;font-size:var(--type-small);color:var(--space-muted);}
 
 .neural-dashboard .model-page-titlebar,
@@ -696,7 +693,6 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .model-connection-summary > div {display:flex;align-items:baseline;gap:9px;min-width:0;flex-wrap:wrap}
 #app .model-connection-summary > div strong {font-size:14px;line-height:20px;color:var(--space-gold)}
 #app .model-connection-summary > div :is(small,span) {font-size:12px;margin:0;overflow-wrap:anywhere}
-#app .neural-dashboard .llm-connections {padding:16px 20px}
 #app .llm-connections > .header-row {margin-bottom:8px}
 #app .llm-connections .config-form {max-width:none;gap:12px}
 #app .llm-connections .llm-connection-navigation {align-items:flex-end;gap:8px;padding:0 0 12px;margin-bottom:12px}
@@ -704,16 +700,11 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .neural-dashboard .llm-connection-body > .label > select {
   min-height:var(--field-height);height:auto;padding-block:4px;border-radius:var(--control-radius);
 }
-#app .llm-connection-body > .label,#app .connection-readout {display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
-#app .llm-connection-body > .label > select {width:68%}
 #app .llm-connections .llm-auth-card {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0;background:none;border:0}
 #app .llm-auth-card .list-row-meta {display:none}
 #app .llm-auth-card button {margin-left:auto}
-#app .llm-connections .settings-edit-toolbar {margin:0;padding-block:6px}
-#app .llm-connections .settings-connection-fields {gap:10px;min-inline-size:0}
-#app .llm-connections fieldset:disabled > .label:has([data-action=llm-pick-model]) {display:none}
+#app .llm-connections fieldset:disabled > .setting-row:has([data-action=llm-pick-model]) {display:none}
 #app .neural-dashboard .page fieldset:disabled .config-input {background:transparent;border:0;box-shadow:none;color:var(--space-text);opacity:1;padding:0;min-height:28px}
-#app .connection-readout {font-size:14px;padding-block:4px}
 #app .connection-readout strong {overflow-wrap:anywhere}
 #app .llm-connection-body > .inline-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 #app .llm-connections .llm-connection-status {margin:0}
@@ -921,7 +912,7 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .neural-dashboard :is(.page,.local-settings) label:has(> input:is([type=checkbox],[type=radio]):first-child):not(.composer-shell *) {
   display:flex;align-items:center;gap:8px;min-height:24px;margin:0;
 }
-#app .neural-dashboard :is(.page,.local-settings) input:is([type=checkbox],[type=radio]):not(.composer-shell *) {flex:none;width:16px;height:16px;margin:0}
+#app .neural-dashboard :is(.page,.local-settings) input:is([type=checkbox],[type=radio]):not(.composer-shell *,.setting-row *) {flex:none;width:16px;height:16px;margin:0}
 
 /* A text action has no visible edge: its words, not its hit area, line up
    with the text and rules around it. The chat and code pages keep their own spacing. */
@@ -998,3 +989,76 @@ body :is(.conversation-context-menu,.language-menu) {
 #app #execution-panel :is(.execution-status,.execution-timing,.execution-delivery-details,button,select,small) {font-size:11px}
 .selector-caret {font-size:11px}
 .model-help summary,.message summary {min-height:24px;line-height:24px}
+
+/* Settings: one card to a group, one row to a setting. The name and what it
+   means are on the left, the switch, choice or field is on the right. */
+#app .neural-dashboard .settings-card.surface-card,#app .neural-dashboard .local-settings-card {
+  display:block;margin:0 0 16px;padding:20px 24px 12px;border:1px solid var(--space-edge-soft);border-radius:var(--space-radius-card);
+  background:var(--smoke-card);box-shadow:none;
+}
+#app .neural-dashboard .settings-card .config-form {display:block;margin:0}
+#app .neural-dashboard .settings-card .page-kicker {margin:4px 0 0;font-size:var(--type-body)}
+#app .settings-card-notes {margin-top:6px;color:var(--space-muted);font-size:var(--type-small);line-height:1.6}
+#app .settings-card-notes p {margin:4px 0 0}
+#app .neural-dashboard .settings-card .settings-edit-toolbar {margin:8px 0 0;padding:8px 0;border:0}
+#app .neural-dashboard .settings-card > [role=status] {margin:8px 0;color:var(--space-muted)}
+#app .neural-dashboard .settings-card > [role=status]:empty {display:none}
+#app .neural-dashboard .settings-card .method-tabs {background:var(--reading-base)}
+#app .llm-connection-body > :is(.inline-actions,.llm-connection-status,details) {margin:12px 0 0}
+/* The tools page keeps its other sections in the same column, without a second frame. */
+#app .page-customize > .customize-layout:has(> .page-advanced) {border:0;background:none;box-shadow:none}
+#app .neural-dashboard .customize-layout > .customize-pane.page-advanced {padding:0}
+
+#app .settings-connection-fields:has(> .setting-row) {display:block}
+#app .setting-row {
+  display:flex;align-items:center;justify-content:space-between;gap:8px 24px;min-height:52px;margin:0;padding:8px 0;box-sizing:border-box;
+  border-top:1px solid var(--space-edge-soft);color:var(--space-text);font-size:14px;line-height:1.5;text-align:start;
+}
+#app :is(.local-settings-section-heading + fieldset > :first-child,.local-settings-section-heading + *,.llm-connection-body > :first-child).setting-row {border-top:0}
+#app .local-settings-section-heading:has(+ fieldset > .setting-row,+ .setting-row) {margin-bottom:0}
+#app .setting-row > strong {font-weight:500}
+#app .neural-dashboard details > summary + .setting-row {margin-top:8px}
+#app .setting-row-text {flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+#app .setting-row-text > span {display:block}
+#app .setting-row small {display:block;margin-top:2px;color:var(--space-muted);font-size:12px;line-height:1.55}
+#app .setting-row small[data-sandbox-unavailable] {color:var(--space-gold)}
+#app .setting-row > :is(span,strong):last-child:not(.setting-row-text) {text-align:end;overflow-wrap:anywhere}
+#app .neural-dashboard .setting-row > :is(select,input:not([type=checkbox])) {flex:none;width:46%;max-width:none;min-width:0;box-sizing:border-box}
+/* A choice with long words takes more of the row instead of cutting them. */
+#app .neural-dashboard .setting-row.setting-row > select {width:auto;min-width:46%;max-width:62%}
+/* Only a value while the page is read-only: flush with the switches, no box. */
+#app .neural-dashboard .setting-row > :is(select,input:not([type=checkbox])):disabled {text-align:end;text-align-last:end;text-overflow:ellipsis;cursor:default}
+#app .setting-row > input[type=number]:disabled {appearance:textfield;-moz-appearance:textfield}
+#app .setting-row > input[type=number]:disabled::-webkit-inner-spin-button {display:none}
+@container workspace (max-width:560px) {
+  #app .neural-dashboard .setting-row.setting-row > select:disabled {flex:0 1 auto;min-width:0;max-width:75%}
+  /* A field needs the whole width; a short value on its own still fits beside its name. */
+  #app .neural-dashboard .setting-row.setting-row:has(> :is(select,input:not([type=checkbox]))):is(:has(> :enabled),:has(small)) {
+    flex-direction:column;align-items:stretch;justify-content:center;
+    & > .setting-row-text {flex:none}
+    & > :is(select,input) {width:100%;max-width:none}
+    & > :is(select,input):disabled {text-align:start;text-align-last:start}
+  }
+  #app .neural-dashboard :is(.settings-card.surface-card,.local-settings-card) {padding:16px 16px 8px}
+}
+/* The native tick box, drawn as a switch. The place of the dot says on or off
+   as well as the colour does. While it cannot be changed it is an outline. */
+#app .neural-dashboard .setting-row > input[type=checkbox] {
+  appearance:none;-webkit-appearance:none;position:relative;flex:none;width:38px;height:22px;margin:0;box-sizing:border-box;
+  border:1px solid transparent;border-radius:11px;background:color-mix(in srgb,var(--space-text) 26%,transparent);cursor:pointer;
+  transition:background-color .15s;
+}
+#app .setting-row > input[type=checkbox]::after {
+  content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--space-text);transition:transform .15s;
+}
+#app .neural-dashboard .setting-row > input[type=checkbox]:checked {background:var(--space-gold)}
+#app .setting-row > input[type=checkbox]:checked::after {transform:translateX(16px);background:var(--reading-base)}
+#app .neural-dashboard .setting-row > input[type=checkbox]:disabled {background:none;border-color:color-mix(in srgb,var(--space-text) 26%,transparent);opacity:1;cursor:default}
+#app .setting-row > input[type=checkbox]:disabled::after {background:var(--space-muted);transform:translateX(0) scale(.75)}
+#app .setting-row > input[type=checkbox]:checked:disabled::after {background:var(--space-gold);transform:translateX(16px) scale(.75)}
+#app label.setting-row:has(> input[type=checkbox]:enabled) {cursor:pointer}
+#app .neural-dashboard .setting-row > :is(select,input):focus-visible {outline:2px solid var(--space-gold);outline-offset:2px}
+@media (forced-colors:active) {
+  #app .neural-dashboard .setting-row > input[type=checkbox] {appearance:auto;-webkit-appearance:auto;width:20px;height:20px}
+  #app .setting-row > input[type=checkbox]::after {display:none}
+}
