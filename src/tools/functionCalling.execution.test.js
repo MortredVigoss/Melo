@@ -17,14 +17,19 @@ test('built-in function schemas compile without changing tool definitions', () =
   }
 });
 
-test('safe tool concurrency is bounded, output order stable and writes form a barrier', async t => {
+test('safe tool concurrency is bounded, output order stable and writes form a barrier', { timeout: 60_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'melo-function-workers-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   let active = 0, peak = 0, finished = 0;
   const starts = [];
+  // The first four reads end only after all four run at once. The pause that follows gives a fifth one,
+  // which must not come, the chance to show itself; a slow machine only makes it longer.
+  let allFour;
+  const together = new Promise(resolve => { allFour = resolve; }).then(() => new Promise(resolve => setTimeout(resolve, 50)));
   const read = { id: 'fixture_read', requiresPermission: false, isConcurrencySafe: true, run: async args => {
     starts.push(args.i); active++; peak = Math.max(peak, active);
-    await new Promise(resolve => setTimeout(resolve, 5));
+    if (active === 4) allFour();
+    await together;
     active--; finished++;
     return { ok: true, output: String(args.i) };
   } };

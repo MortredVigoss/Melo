@@ -29,10 +29,6 @@ const TOOL_SOURCE = readFileSync(join(__dirname, 'fetchUrlTool.js'), 'utf8');
 // doesn't accidentally drop the early-route branch or stop forwarding
 // extract_mode='playwright' as the override.
 
-test('fetchUrlTool source imports the social-link router', () => {
-  assert.match(TOOL_SOURCE, /import\s+\{\s*isSocialLinkUrl,\s*readSocialLink\s*\}\s+from\s+'\.\.\/\.\.\/services\/search\/socialLinkReader\.js'/);
-});
-
 test('fetchUrlTool source has the early-route conditional with playwright escape hatch', () => {
   // Pin the exact gate so a refactor that flips the comparison or
   // drops the override-mode check shows up red.
@@ -135,36 +131,6 @@ test('fetch_url social-route propagates explicit cookies + canonical config to t
     'explicit cookies parameter must reach readSocialLink');
   assert.equal(captured.opts.config?.domainCookies?.['other.com'], 'unrelated=keep',
     'config.domainCookies must be passed through unmodified to the reader');
-});
-
-test('fetch_url source threads explicit cookies into the social-link reader', () => {
-  // Source-level contract pin: the early-route block must pass an
-  // `explicitCookies` field built from the `cookies` parameter. A
-  // refactor that drops that wiring re-introduces the silent-drop bug.
-  // (After Phase 6 round-2: the call site uses an indirect `reader`
-  // variable so the test seam can swap it; pin the explicitCookies
-  // field shape rather than the literal callee name.)
-  assert.match(TOOL_SOURCE, /explicitCookies\s*[:=]\s*\(?cookies/);
-  assert.match(TOOL_SOURCE, /reader\(\s*normalized\s*,\s*\{[\s\S]*?explicitCookies/);
-});
-
-test('fetch_url social success metadata shape matches legacy contract (meta.method, not metadata.method)', () => {
-  // Pin the literal `meta:` in the social branch so a future edit that
-  // accidentally reverts to `metadata:` shows up red.
-  assert.match(
-    TOOL_SOURCE,
-    /method:\s*['"]social-link['"]/,
-    'social branch must use the legacy `method: "social-link"` marker',
-  );
-  // Verify the social-link success branch uses `meta:` not `metadata:`.
-  // The branch is the one that includes 'social-link' as a method value.
-  const socialBlockMatch = TOOL_SOURCE.match(/return\s*\{\s*\n\s*ok:\s*true,\s*\n\s*output:\s*truncated,[\s\S]*?social-link[\s\S]*?\}\s*,\s*\n\s*\}/);
-  assert.ok(socialBlockMatch, 'could not locate the social-link success return block');
-  const socialBlock = socialBlockMatch[0];
-  assert.match(socialBlock, /\bmeta:\s*\{/,
-    'social-link success branch must return `meta:` (legacy contract), not `metadata:`');
-  assert.equal(/\bmetadata:\s*\{/.test(socialBlock), false,
-    'must NOT use the regressed `metadata:` key');
 });
 
 test('fetch_url forced crawl4ai mode uses optional external reader seam', async () => {

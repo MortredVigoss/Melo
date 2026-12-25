@@ -5,13 +5,10 @@
 // rounds of Codex review on backend behaviour, but the entire production
 // path (server.js route + desktop-ui SSE handler) was missing — the gate
 // fired prompts that nothing was listening for. Phase 3a wired it up.
-// This test pins the wiring as a static-source contract: rip out the
-// dispatch and the test goes red, exactly the signal we needed during
-// the missing-wiring period.
-//
-// We do NOT boot the server / spin up the UI here. The risk we're
-// guarding against is a refactor that loses the discriminator branch,
-// which is fully observable from the source text itself.
+// Since 2026-12-25 real flows guard the route, the chat stream, the dialog, the
+// allowlist endpoints and the image-intent gate (desktop-ui/e2e/approval.browser.test.js,
+// src/http/backgroundRun.http.test.js, src/services/chat/imageIntentGate.integration.test.js).
+// What is left here reads source text because no flow notices when it breaks.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,28 +20,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..', '..');
 const serverSrc = readFileSync(join(repoRoot, 'src', 'server.js'), 'utf8');
 const appSrc = readFileSync(join(repoRoot, 'desktop-ui', 'app.js'), 'utf8');
-// The send pipeline (SSE tool_permission handling) moved to the chat feature (P2c).
-const chatSrc = readFileSync(join(repoRoot, 'desktop-ui', 'features', 'chat', 'turnReceiver.js'), 'utf8');
 // The Customize page (Safety section, domain cookies) moved out of app.js into
 // desktop-ui/features/customize/ (architecture B3); its renderers and action
 // table are checked there.
 const customizeSrc = ['view.js', 'controller.js'].map(file => readFileSync(join(repoRoot, 'desktop-ui', 'features', 'customize', file), 'utf8')).join('\n');
-
-test('server.js imports resolveFileSafety from fileSafetyGate', () => {
-  const ok = /import\s*\{\s*resolveFileSafety\s*\}\s*from\s*['"]\.\/safety\/fileSafetyGate\.js['"]/.test(serverSrc);
-  assert.ok(ok, 'server.js must import { resolveFileSafety } from ./safety/fileSafetyGate.js');
-});
-
-test('server.js permission-response route branches on kind === "file_safety"', () => {
-  // The production-wiring gap was that the route only ever called
-  // resolvePermission. The fix routes file_safety prompts to a
-  // separate resolver. Pin the dispatch so a refactor can't quietly
-  // collapse the branches.
-  const branchRe = /if\s*\(\s*kind\s*===\s*['"]file_safety['"]\s*\)/;
-  assert.ok(branchRe.test(serverSrc), 'permission-response must branch on kind === "file_safety"');
-  assert.ok(/resolveFileSafety\s*\(\s*requestId\s*,/.test(serverSrc),
-    'kind=file_safety branch must call resolveFileSafety(requestId, ...)');
-});
 
 test('server.js forwards confirmInput and persistent fields to resolveFileSafety', () => {
   // confirmInput unlocks delete stage 2; persistent unlocks Phase 3b
@@ -55,37 +34,6 @@ test('server.js forwards confirmInput and persistent fields to resolveFileSafety
     'route must accept confirmInput in the response body');
   assert.ok(/persistent\s*=\s*false/.test(serverSrc),
     'route must accept persistent flag (default false)');
-});
-
-test('server.js exposes /api/safety/file-allowlist GET + remove endpoints', () => {
-  assert.ok(serverSrc.includes('paths: ["/api/safety/file-allowlist"]'),
-    'list endpoint missing');
-  assert.ok(serverSrc.includes('paths: ["/api/safety/file-allowlist/remove"]'),
-    'remove endpoint missing');
-});
-
-test('the chat send pipeline (desktop-ui/features/chat) dispatches tool_permission events on payload.kind === "file_safety"', () => {
-  // Pre-Phase-3a, the SSE handler destructured `{ requestId, toolId, args }`
-  // and dropped any payload that lacked toolId — which was every
-  // file_safety prompt. The fix branches on payload.kind. Pin it.
-  assert.ok(/payload\.kind\s*===\s*['"]file_safety['"]/.test(chatSrc),
-    'SSE handler must branch on payload.kind === "file_safety"');
-});
-
-test('desktop-ui/app.js sends kind: "file_safety" back through permission-response', () => {
-  // The response side mirrors the discriminator. Without it the server
-  // route falls through to the legacy resolvePermission path and
-  // file-safety prompts never resolve.
-  assert.ok(/kind:\s*['"]file_safety['"]/.test(appSrc),
-    'file-safety responses must carry kind: "file_safety" so the server routes them correctly');
-});
-
-test('desktop-ui/app.js renders a file-safety dialog for kind === "file_safety" entries', () => {
-  // The permission queue holds two shapes (tool-runner + file_safety).
-  // The renderer must dispatch on entry.kind so file_safety prompts
-  // get the file-safety layout instead of the legacy tool-runner one.
-  assert.ok(/entry\.kind\s*===\s*['"]file_safety['"]/.test(appSrc),
-    'renderToolPermissionDialog must dispatch to renderFileSafetyDialog for file_safety entries');
 });
 
 test('the Customize feature exposes the Safety section + Refresh/Revoke actions', () => {
@@ -170,29 +118,3 @@ test('the Customize feature wires the domain-cookie form actions and syncs the i
   assert.ok(/customizeFeature\.handleInput\(target\)/.test(appSrc), 'app.js input listener no longer delegates to the Customize feature');
 });
 
-test('openai.js wires the image-intent gate into createCodexResponsesReply', () => {
-  // Phase 4 root-cause fix: image_generation is no longer always-on
-  // when workspace exists. This pins (a) the gate gets passed
-  // hasImageIntent and (b) extractLatestUserTextForIntent feeds it.
-  // A refactor that drops the gate would re-introduce the
-  // Xiaohongshu/Douyin mis-routing failure.
-  const openaiSrc = readFileSync(join(repoRoot, 'src', 'openai.js'), 'utf8');
-  assert.ok(/extractLatestUserTextForIntent\s*\(/.test(openaiSrc),
-    'extractLatestUserTextForIntent must be called');
-  assert.ok(/\bdetectImageIntent\s*\(/.test(openaiSrc),
-    'the image-intent detector must be called');
-  // 2026-11-14: it must be THE detector (services/chat/messageBuilder.js, covered by
-  // imageIntent.test.js), not a private copy in this file that the tests never run.
-  assert.ok(/import \{ detectImageIntent \} from '\.\/services\/chat\/messageBuilder\.js';/.test(openaiSrc),
-    'openai.js must import detectImageIntent from messageBuilder.js');
-  assert.ok(!/function _?detectImageIntent\w*\s*\(/.test(openaiSrc),
-    'openai.js must not define an image-intent detector of its own');
-  assert.ok(/hasImageIntent\s*[:,]/.test(openaiSrc),
-    'hasImageIntent must be threaded into buildCodexResponsesTools');
-  // Pin the gating condition itself so a future "always-on" reversion
-  // shows up red.
-  assert.ok(
-    /hasImageIntent\s*&&[\s\S]*?workspacePath/.test(openaiSrc),
-    'image_generation must gate on hasImageIntent AND workspacePath',
-  );
-});

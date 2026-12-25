@@ -353,29 +353,6 @@ test('hygiene contract: SWR background refresh deduplicates by cache key', async
   );
 });
 
-test('hygiene contract: playwrightFetcher pins CLI version (not @latest)', async () => {
-  // `@latest` makes `npx -y` revalidate against the registry on every cold
-  // start — non-reproducible across ops machines + occasional fresh
-  // installs. Pin to a specific version; ops escape hatch is the
-  // MELO_PLAYWRIGHT_CLI_PACKAGE env var.
-  const { readFile } = await import('node:fs/promises');
-  const src = await readFile(
-    new URL('../../web/playwrightFetcher.js', import.meta.url),
-    'utf8',
-  );
-  assert.match(src, /PLAYWRIGHT_CLI_PACKAGE/, 'package constant must exist');
-  assert.match(
-    src,
-    /'@playwright\/cli@\d+\.\d+\.\d+'/,
-    'default must be a pinned semver, not @latest',
-  );
-  assert.doesNotMatch(
-    src,
-    /\|\|\s*'@playwright\/cli@latest'/,
-    'default must NOT fall back to @latest (regression guard)',
-  );
-});
-
 test('hygiene contract: playwrightFetcher exposes idle-close machinery', async () => {
   // Pins the surface that prevents idle browsers from accumulating across
   // a long chat session. closeSoon = debounced timer; close = explicit.

@@ -11,6 +11,24 @@
 // uses the classification to decide whether one isolated rerun is allowed.
 const TIMEOUT_TEXT = /timed out|timeout|ETIMEDOUT|TimeoutError|startup/i;
 
+const VALUE_CHARS = 120;
+
+// What an assertion compared, on one line: from the diff in its message, or else from the two values Node
+// prints. assert.ok(x) compares nothing worth printing: its values are always true and false.
+function comparedValues(fields, error) {
+  if (!fields.operator || /^'==?'$/.test(fields.operator.inline)) return '';
+  const diff = error.slice(error.findIndex(line => /^\+ actual - expected/.test(line)) + 1);
+  const side = sign => diff.filter(line => line.startsWith(sign + ' ')).map(line => line.slice(2).trim()).join(' ');
+  const scalar = name => fields[name] && !fields[name].block.length ? fields[name].inline : '';
+  const [actual, expected] = diff.length < error.length ? [side('+'), side('-')] : [scalar('actual'), scalar('expected')];
+  // Long values that start alike are shown from just before the first difference.
+  let same = 0;
+  while (same < Math.min(actual.length, expected.length) && actual[same] === expected[same]) same++;
+  const from = Math.max(actual.length, expected.length) > VALUE_CHARS && same > 40 ? same - 20 : 0;
+  const clip = value => (from ? '…' : '') + value.slice(from, from + VALUE_CHARS) + (value.length > from + VALUE_CHARS ? '…' : '');
+  return [expected && `expected ${clip(expected)}`, actual && `actual ${clip(actual)}`].filter(Boolean).join(', ');
+}
+
 export function parseTapSummary(text = '') {
   const lines = String(text || '').split(/\r?\n/);
   const counts = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
@@ -22,24 +40,27 @@ export function parseTapSummary(text = '') {
     const failed = line.match(/^(\s*)not ok \d+ - (.*)$/);
     if (!failed) continue;
     const indent = failed[1].length;
-    const failure = { name: failed[2].trim(), file: '', line: null, failureType: '', error: '', stack: '', nested: indent > 0 };
-    // The YAML block follows until the closing `...` at the same indentation.
-    let j = i + 1;
-    if (/^\s*---\s*$/.test(lines[j] || '')) {
-      for (j++; j < lines.length && !/^\s*\.\.\.\s*$/.test(lines[j]); j++) {
-        const body = lines[j].trim();
-        let match;
-        if ((match = body.match(/^location: '(.+):(\d+):\d+'$/))) { failure.file = match[1]; failure.line = Number(match[2]); }
-        else if ((match = body.match(/^failureType: '([^']*)'$/))) failure.failureType = match[1];
-        else if ((match = body.match(/^error: '(.*)'$/))) failure.error = match[1];
-        else if (/^error: \|-?$/.test(body)) {
-          const block = [];
-          for (let k = j + 1; k < lines.length && /^\s{4,}/.test(lines[k]) && !/^\s*(code|stack|name|expected|actual|operator|duration_ms|type|location|failureType):/.test(lines[k].trim()); k++) block.push(lines[k].trim());
-          failure.error = block.find(Boolean) || '';
-        }
-        else if (/^stack: \|-?$/.test(body)) failure.stack = (lines[j + 1] || '').trim();
+    const failure = { name: failed[2].trim(), file: '', line: null, failureType: '', error: '', stack: '', values: '', nested: indent > 0 };
+    // The YAML block follows until the closing `...`. Its keys share one indentation; a value of several
+    // lines is indented further, so a word in the text of an error is never taken for a key.
+    const fields = {};
+    if (/^\s*---\s*$/.test(lines[i + 1] || '')) {
+      const base = lines[i + 1].search(/\S/);
+      let field = null;
+      for (let j = i + 2; j < lines.length && !(lines[j].trim() === '...' && lines[j].search(/\S/) === base); j++) {
+        const own = lines[j].slice(0, base).trim() === '' && lines[j].slice(base).match(/^(\w+):(?: (.*))?$/);
+        if (own) field = fields[own[1]] = { inline: own[2] || '', block: [] };
+        else field?.block.push(lines[j].slice(base + 2));
       }
     }
+    const inline = name => fields[name]?.inline.match(/^(['"])(.*)\1$/)?.[2] ?? '';
+    const block = name => /^\|-?$/.test(fields[name]?.inline) ? fields[name].block : [];
+    const location = inline('location').match(/^(.+):(\d+):\d+$/);
+    if (location) { failure.file = location[1]; failure.line = Number(location[2]); }
+    failure.failureType = inline('failureType');
+    failure.error = (inline('error') || block('error').find(line => line.trim()) || '').trim();
+    failure.stack = (block('stack')[0] || '').trim();
+    failure.values = comparedValues(fields, block('error'));
     if (!failure.file && /\.test\.js$/.test(failure.name)) failure.file = failure.name;
     failures.push(failure);
   }
@@ -75,6 +96,6 @@ export function describeFailures(summary, root = '', limit = 12) {
     const file = prefix && failure.file.startsWith(prefix) ? failure.file.slice(prefix.length) : failure.file;
     const where = file ? ` [${file}${failure.line ? ':' + failure.line : ''}]` : '';
     const kind = failure.failureType === 'cancelledByParent' ? 'cancelled' : isTimeoutClass(failure) ? 'timeout' : 'failed';
-    return `${kind}${where} ${failure.name}${failure.error ? ' — ' + failure.error.slice(0, 160) : ''}`;
+    return `${kind}${where} ${failure.name}${failure.error ? ' — ' + failure.error.slice(0, 160) : ''}${failure.values ? ` (${failure.values})` : ''}`;
   });
 }
