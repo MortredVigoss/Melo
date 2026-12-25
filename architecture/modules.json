@@ -5228,6 +5228,8 @@
           "scripts/generate-interface-languages.test.js",
           "scripts/generate-module-map.test.js",
           "scripts/install-test-browser.test.js",
+          "scripts/installedApp/checkInstalledApp.browser.test.js",
+          "scripts/installedApp/checkInstalledApp.test.js",
           "scripts/interface-terms.test.js",
           "scripts/ios-test-selection.test.js",
           "scripts/native-shutdown.test.js",

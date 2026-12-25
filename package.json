@@ -23,6 +23,7 @@
     "build:native": "node-gyp rebuild",
     "build:desktop": "zsh scripts/build-desktop-app.sh",
     "install:desktop": "zsh scripts/install-desktop-app.sh",
+    "check:installed": "node scripts/check-installed-app.js",
     "test": "node scripts/verify-daily.js",
     "test:plan": "node scripts/verify-daily.js --plan",
     "test:full": "node scripts/verify-red-green.js",
