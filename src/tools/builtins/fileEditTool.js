@@ -88,11 +88,9 @@ function buildEditDiffPreview(oldString, newString, count, replaceAll) {
     : `replace: 1 occurrence (file contains ${count})`;
   const out = [`# ${head}`];
   out.push('--- old_string');
-  out.push(...oldLines.slice(0, 40));
-  if (oldLines.length > 40) out.push(`... (${oldLines.length - 40} more lines)`);
+  out.push(...oldLines);
   out.push('+++ new_string');
-  out.push(...newLines.slice(0, 40));
-  if (newLines.length > 40) out.push(`... (${newLines.length - 40} more lines)`);
+  out.push(...newLines);
   return out.join('\n');
 }
 

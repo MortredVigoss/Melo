@@ -69,6 +69,21 @@ test('scroll positions survive DOM replacement and bottom-follow does not restor
   dom.window.close();
 });
 
+test('an approval card keeps its place in the text, and the next card starts at its top', () => {
+  const card = key => `<pre data-scroll-key="${key}"></pre>`;
+  const dom = new JSDOM(card('one:text'));
+  const { document } = dom.window, box = () => document.querySelector('pre');
+  const helpers = createScrollPreservation(dom.window);
+  box().scrollTop = 90;
+  const positions = helpers.captureScrollPositions();
+  for (const [key, top] of [['one:text', 90], ['two:text', 0]]) {
+    document.body.innerHTML = card(key);
+    helpers.restoreScrollPositions(positions);
+    assert.equal(box().scrollTop, top);
+  }
+  dom.window.close();
+});
+
 test('runtime panel displays evidence level and escapes paths without changing other panels', () => {
   assert.match(renderRuntimePanel(null, escapeHtml), /尚未确认/);
   const html = renderRuntimePanel({ paths: { home: '<private>' }, capabilities: [{ id: 'video', status: 'yellow', level: 'preview', reason: 'partial-evidence' }] }, escapeHtml);

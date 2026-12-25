@@ -30,6 +30,7 @@ import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/a
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { readingDecides } from '../../../../shared/agent/interpretation/reading.js';
 import { takeSupplements, supplementMessage, supplementPolicy, supplementReadings } from '../supplements.js';
+import { forgetTaskDenials } from '../../../safety/fileSafetyGate.js';
 import { readTurnSupplements } from '../interpretation/supplementReading.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
 import { nowIso } from '../../../shared/helpers.js';
@@ -236,6 +237,7 @@ export function createInvokeModelNode(turn) {
       turnTools.amend(supplements);
       for (const job of assignments) job.submitted = false;
       for (const entry of supplements) coreTurn.amend(entry.text, entry.reading);
+      forgetTaskDenials(context);
       loopMessages = [...loopMessages, { role: 'user', content: supplementMessage(supplements), isSupplement: true }];
       for (const entry of supplements) sseEmitter?.('execution_event', { kind: 'pipeline', id: `supplement:${entry.id}`, messageId: 'stage.supplement', module: 'compute', status: 'completed', output: entry.text });
     };

@@ -4565,7 +4565,15 @@ function _fileSafetyTitle(operation, payload) {
   }
 }
 
-function _fileSafetyBody(operation, payload) {
+// The whole text the user decides on, never a part of it. The box scrolls, and the
+// line above says how much there is, so nothing below its edge goes unnoticed.
+function _fileSafetyText(text, scrollKey) {
+  const lines = text.split('\n').length;
+  return ui`${lines > 1 || text.length > 120 ? ui`<div class="file-safety-row" data-approval-length><strong>Length:</strong> ${lines} line${lines > 1 ? 's' : ''}, ${text.length} characters. Scroll the box to read all of it.</div>` : ''}<pre class="tool-permission-args" data-scroll-key="${escapeHtml(scrollKey)}" tabindex="0">${escapeHtml(text)}</pre>`;
+}
+
+function _fileSafetyBody(operation, payload, requestId) {
+  const whole = (text, part = 'text') => _fileSafetyText(String(text || ''), `${requestId}:${part}`);
   const wsBadge = payload?.withinWorkspace
     ? ui`<span class="file-safety-badge is-ok">workspace</span>`
     : ui`<span class="file-safety-badge is-warn">outside workspace</span>`;
@@ -4600,14 +4608,15 @@ function _fileSafetyBody(operation, payload) {
         <div class="file-safety-row"><strong>Path:</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
         ${symlinkWarn(payload.hasSymlinkInChain, payload.realPath)}
         ${payload.contentSize != null ? ui`<div class="file-safety-row"><strong>New size:</strong> ${payload.contentSize} bytes</div>` : ''}
-        ${payload.diffPreview ? ui`<details class="file-safety-details" open><summary>差异预览</summary><pre class="tool-permission-args">${escapeHtml(payload.diffPreview)}</pre></details>` : (payload.contentPreview ? ui`<details class="file-safety-details"><summary>Content preview</summary><pre class="tool-permission-args">${escapeHtml(payload.contentPreview)}</pre></details>` : '')}
+        ${payload.diffPreview ? ui`<details class="file-safety-details" open><summary>差异预览</summary>${whole(payload.diffPreview)}</details>` : (payload.contentPreview ? ui`<details class="file-safety-details" open><summary>Content preview</summary>${whole(payload.contentPreview)}</details>` : '')}
+        ${payload.diffHidden ? ui`<div class="file-safety-warn" data-approval-hidden>⚠ ${payload.diffHidden} characters of the text being replaced are not shown here. Open the file to read them. The new text is complete.</div>` : ''}
       `;
     case 'edit':
       return ui`
         <div class="file-safety-row"><strong>Path:</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
         ${symlinkWarn(payload.hasSymlinkInChain, payload.realPath)}
-        ${payload.diffPreview ? ui`<details class="file-safety-details" open><summary>差异</summary><pre class="tool-permission-args">${escapeHtml(payload.diffPreview)}</pre></details>` : ''}
-        ${(!payload.diffPreview && (payload.oldExcerpt || payload.newExcerpt)) ? ui`<details class="file-safety-details"><summary>替换内容</summary><pre class="tool-permission-args">- ${escapeHtml(payload.oldExcerpt || '')}\n+ ${escapeHtml(payload.newExcerpt || '')}</pre></details>` : ''}
+        ${payload.diffPreview ? ui`<details class="file-safety-details" open><summary>差异</summary>${whole(payload.diffPreview)}</details>` : ''}
+        ${(!payload.diffPreview && (payload.oldExcerpt || payload.newExcerpt)) ? ui`<details class="file-safety-details" open><summary>替换内容</summary>${whole(`- ${payload.oldExcerpt || ''}\n+ ${payload.newExcerpt || ''}`)}</details>` : ''}
       `;
     case 'move':
       return ui`
@@ -4621,7 +4630,7 @@ function _fileSafetyBody(operation, payload) {
       const paths = Array.isArray(payload.paths) ? payload.paths : [];
       return ui`
         <div class="file-safety-row"><strong>Targets:</strong> ${paths.length} ${wsBadge}</div>
-        <pre class="tool-permission-args">${escapeHtml(paths.join('\n'))}</pre>
+        ${whole(paths.join('\n'))}
         ${payload.hasSymlinks ? ui`<div class="file-safety-warn">⚠ at least one path traverses a symlink.</div>` : ''}
         ${payload.reason ? ui`<div class="file-safety-row"><strong>Reason:</strong> ${escapeHtml(payload.reason)}</div>` : ''}
         ${intent
@@ -4634,7 +4643,7 @@ function _fileSafetyBody(operation, payload) {
       const risks = Array.isArray(payload.risks) ? payload.risks : [];
       return ui`
         <div class="file-safety-row"><strong>Command:</strong></div>
-        <pre class="tool-permission-args">${escapeHtml(payload.command || '')}</pre>
+        ${whole(payload.command)}
         ${risks.length ? ui`<div class="file-safety-warn">⚠ ${risks.length} risk${risks.length > 1 ? 's' : ''} detected: ${escapeHtml(risks.map(r => r.kind).join(', '))}</div>` : ''}
         ${payload.sandbox === 'unavailable' ? ui`<div class="file-safety-warn">系统沙箱未启用，这条命令会直接以你的账号权限运行。</div>` : ''}
         ${payload.workspacePath ? ui`<div class="file-safety-row"><strong>Workspace:</strong> <code>${escapeHtml(payload.workspacePath)}</code></div>` : ''}
@@ -4644,9 +4653,9 @@ function _fileSafetyBody(operation, payload) {
     case 'bash_outside_sandbox': {
       const refused = Array.isArray(payload.refusedPaths) ? payload.refusedPaths : [];
       return ui`
-        <pre class="tool-permission-args">${escapeHtml(payload.command || '')}</pre>
+        ${whole(payload.command)}
         ${payload.alreadyRan ? ui`<div class="file-safety-row">系统沙箱拦下了这条命令要做的一部分，所以它没有成功。</div>` : ''}
-        ${refused.length ? ui`<div class="file-safety-row"><strong>被拦下的位置</strong></div><pre class="tool-permission-args">${escapeHtml(refused.join('\n'))}</pre>` : ''}
+        ${refused.length ? ui`<div class="file-safety-row"><strong>被拦下的位置</strong></div>${whole(refused.join('\n'), 'refused')}` : ''}
         <div class="file-safety-warn">${payload.alreadyRan
           ? t('允许后，它会从头再运行一次，能读写你账号里的所有文件，已经做过的步骤会重复。')
           : t('它在沙箱里无法完成。允许后，它能读写你账号里的所有文件。')}</div>
@@ -4674,7 +4683,7 @@ function _fileSafetyButtons(operation, payload, requestId) {
 function renderFileSafetyDialog(entry) {
   const { requestId, operation, payload = {}, confirmError = '' } = entry;
   const title = _fileSafetyTitle(operation, payload);
-  const body = _fileSafetyBody(operation, payload);
+  const body = _fileSafetyBody(operation, payload, requestId);
   const buttons = _fileSafetyButtons(operation, payload, requestId);
   // confirmError is set by handleFileSafetyResponse when the gate reports
   // a recoverable mismatch on delete stage 2 — the dialog stays open and
@@ -4684,7 +4693,7 @@ function renderFileSafetyDialog(entry) {
     : '';
   return ui`
     <div class="tool-permission-backdrop" role="dialog" aria-modal="true" aria-label="File operation approval">
-      <div class="tool-permission-shell file-safety-shell">
+      <div class="tool-permission-shell file-safety-shell" data-scroll-key="${escapeHtml(requestId)}">
         <div class="tool-permission-header">
           <span class="tool-permission-icon">${icon.chip}</span>
           <div>
