@@ -112,6 +112,24 @@ const marks = {
   ],
 };
 
+// Scale and offset of the artwork by pose, in portrait-height units.
+// The largest tier is a standing figure: it is cropped below the chest and may rise above the frame.
+const fits = {
+  layered: [
+    [1, 1, -0.013, 0],
+  ],
+  bust: [
+    [0.98, 0.98, -0.032, 0.003],
+    [1.04, 1.04, -0.021, 0.002],
+    [1.065, 1.065, 0, 0.001],
+  ],
+  standing: [
+    [1.4, 1.4, -0.017, -0.02],
+    [1.3, 1.3, 0, -0.07],
+    [1.35, 1.35, 0, -0.03],
+  ],
+};
+
 export function createPortraitRenderer(canvas) {
   const gl = canvas.getContext('webgl2', {
     alpha: true,
@@ -228,20 +246,8 @@ export function createPortraitRenderer(canvas) {
       tier = ['low', 'medium', 'high', 'max'].indexOf(level);
       poseNo = ['idle', 'think', 'work'].indexOf(pose);
       jewelry = marks[level][poseNo];
-      fit =
-        kind === 0
-          ? [1, 1, -0.013, 0]
-          : kind === 1
-            ? [
-                [0.98, 0.98, tier === 0 ? -0.02 : -0.032, 0.003],
-                [1.04, 1.04, -0.021, 0.002],
-                [1.065, 1.065, 0.0, 0.001],
-              ][poseNo]
-            : [
-                [0.99, 0.99, -0.012, 0],
-                [1.0, 1.0, 0, 0],
-                [1.146, 1.146, 0, 0.016],
-              ][poseNo];
+      fit = fits[['layered', 'bust', 'standing'][kind]][poseNo];
+      if (tier === 0 && poseNo === 0) fit = [0.98, 0.98, -0.02, 0.003];
       while (maps.length > images.length) gl.deleteTexture(maps.pop());
       parts = images.map((img, i) => {
         const map = maps[i] ?? (maps[i] = gl.createTexture());
