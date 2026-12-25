@@ -47,7 +47,7 @@ async function read({ wait = false } = {}) {
   clearTimeout(state.timer);
   if (pageIdle()) return;
   const request = state.request = { waiting: wait && state.revision ? new AbortController() : null }, startedAt = Date.now();
-  const current = () => state === runsState && state.request === request;
+  const listened = Boolean(request.waiting), current = () => state === runsState && state.request === request;
   let delay;
   try {
     const { runs = [], notice, notices = [], unread = [], revision = 0 } = await runsApi.list({
@@ -56,7 +56,8 @@ async function read({ wait = false } = {}) {
     // What a hidden window did not show is told when it comes back.
     if (!current() || pageIdle()) return;
     request.waiting = null;
-    if (revision && (revision !== state.revision || Date.now() - startedAt > 1000)) delay = 0;
+    // Only a service that answers a listener at once with nothing new has to be asked at intervals.
+    if (revision && (!listened || revision !== state.revision || Date.now() - startedAt > 1000)) delay = 0;
     const before = { runs: state.runs, unread: state.unread }, live = new Set(runs.map(run => run.runId));
     Object.assign(state, { runs, unread, revision, notice: notice || state.notice });
     markSeen();

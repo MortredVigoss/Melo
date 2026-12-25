@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { journey } from '../../src/testSupport/e2e/journey.js';
 
 const TEXTS = ['第一件事', '第二件事', '第三件事'], ASK = '过一会儿提醒我', SET = '都记下了。';
-const reply = ({ toolResults }) => toolResults.length ? SET
-  : { toolCalls: TEXTS.map(text => ({ name: 'reminder', arguments: { action: 'set', delaySeconds: 6, time: null, text, id: null } })) };
+const reply = ({ toolResults, userText }) => toolResults.length ? SET
+  : { toolCalls: (userText === ASK ? TEXTS : TEXTS.slice(0, 1)).map(text => ({ name: 'reminder', arguments: { action: 'set', delaySeconds: 6, time: null, text, id: null } })) };
 
 // The window stays open and is never reloaded. The reminders come due together,
 // first in the conversation on screen, then in one that is not.
@@ -40,4 +40,18 @@ test('reminders that come due show at once, one by one, and stay marked until th
   await page.locator('.message.assistant').filter({ hasText: `提醒：${TEXTS[2]}` }).last().waitFor();
   await page.locator('.live-runs').waitFor({ state: 'detached' });
   assert.deepEqual((await melo.get('/api/runs')).unread, []);
+}));
+
+// Coming back to the window makes the page look for itself. That must not make it miss what comes due right after.
+test('a reminder that comes due just after the user came back shows at once', { timeout: 60_000 }, journey({
+  entry: 'src/server.js', locale: 'zh-CN', model: { reply },
+}, async ({ melo, openPage }) => {
+  await melo.openChat();
+  const page = await openPage();
+  await page.locator('#composer').fill('提醒我一件事');
+  await page.locator('#composer').press('Enter');
+  await page.locator('.message.assistant:not(.is-streaming)').filter({ hasText: SET }).waitFor();
+  await page.waitForTimeout(1_500);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('.kept-notices .ui-notice').filter({ hasText: TEXTS[0] }).waitFor({ timeout: 8_000 });
 }));
