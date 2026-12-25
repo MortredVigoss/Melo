@@ -157,6 +157,7 @@ export const fileMkdirTool = {
           workspacePath,
           baseDir: workspacePath,
           isCreate: true,
+          isDirectory: true,
           contentSize: 0,
           contentPreview: '(directory create — no content)',
           oldHash: null,

@@ -696,6 +696,7 @@ export async function requestRead({
       size,
       sensitive,
       category,
+      workspacePath: workspacePath || null,
       withinWorkspace:
         isWithinWorkspace(abs, workspacePath) &&
         isWithinWorkspace(realPath, realWorkspace),
@@ -817,6 +818,7 @@ export async function requestReadBatch({
       })),
       sensitiveCount: sensitive.length,
       hasSymlinks: benign.some(b => b.hasSymlinkInChain),
+      workspacePath: workspacePath || null,
       withinWorkspace: benign.every(b =>
         isWithinWorkspace(b.lexicalPath, workspacePath) &&
         isWithinWorkspace(b.realPath, realWorkspace),
@@ -846,6 +848,7 @@ export async function requestWrite({
   workspacePath,
   baseDir,
   isCreate = false,
+  isDirectory = false,
   contentSize = null,
   contentPreview = null,
   oldHash = null,
@@ -917,12 +920,14 @@ export async function requestWrite({
         realPath,
         hasSymlinkInChain,
         isCreate: !!isCreate,
+        isDirectory: !!isDirectory,
         contentSize,
         contentPreview: textOf(contentPreview),
         oldHash,
         newHash,
         diffPreview: textOf(diffPreview),
         diffHidden,
+        workspacePath: workspacePath || null,
         withinWorkspace:
           isWithinWorkspace(abs, workspacePath) &&
           isWithinWorkspace(realPath, realWorkspace),
@@ -1024,6 +1029,7 @@ export async function requestEdit({
         oldExcerpt: textOf(oldString),
         newExcerpt: textOf(newString),
         diffPreview: textOf(diffPreview),
+        workspacePath: workspacePath || null,
         withinWorkspace:
           isWithinWorkspace(abs, workspacePath) &&
           isWithinWorkspace(realPath, realWorkspace),
@@ -1116,6 +1122,7 @@ export async function requestMove({
           classifyPath(absDst),
           classifyPath(dstResolved.realPath),
         ),
+        workspacePath: workspacePath || null,
         withinWorkspace:
           isWithinWorkspace(absSrc, workspacePath) &&
           isWithinWorkspace(absDst, workspacePath) &&
@@ -1195,6 +1202,12 @@ export async function requestDelete({
     const expectedConfirmation =
       absPaths.length === 1 ? basename(absPaths[0]) : 'DELETE';
 
+    // Both cards say whether everything to be deleted lies in the workspace.
+    const withinWorkspace = resolved.every(r =>
+      isWithinWorkspace(r.lexicalPath, workspacePath) &&
+      isWithinWorkspace(r.realPath, realWorkspace),
+    );
+
     // Stage 1 — intent.
     await _prompt({
       sseEmitter, signal, chatId,
@@ -1206,10 +1219,7 @@ export async function requestDelete({
         hasSymlinks: resolved.some(r => r.hasSymlinkInChain),
         reason,
         expectedConfirmation,
-        withinWorkspace: resolved.every(r =>
-          isWithinWorkspace(r.lexicalPath, workspacePath) &&
-          isWithinWorkspace(r.realPath, realWorkspace),
-        ),
+        withinWorkspace,
       },
     });
 
@@ -1225,6 +1235,7 @@ export async function requestDelete({
         realPaths: resolved.map(r => r.realPath),
         hasSymlinks: resolved.some(r => r.hasSymlinkInChain),
         expectedConfirmation,
+        withinWorkspace,
       },
     });
 

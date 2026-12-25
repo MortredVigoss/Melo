@@ -93,6 +93,7 @@ export function createTurnReceiver({ turn, chatId, callObserver = null, speak = 
           kind: 'file_safety',
           requestId,
           operation,
+          agentId: payload.agentId,
           payload: rest,
         });
         render();
@@ -112,6 +113,7 @@ export function createTurnReceiver({ turn, chatId, callObserver = null, speak = 
           requestId,
           toolId,
           args: args || {},
+          agentId: payload.agentId,
         });
         render();
       }

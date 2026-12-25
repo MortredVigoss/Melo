@@ -646,7 +646,7 @@ function renderSafetyPane() {
       ${body}
       ${approvalsFeature.renderGrantList()}
       <details class="quality-details"><summary>最近授权使用记录 · ${audit.length}</summary>${audit.slice(0,80).map(e=>ui`<p>${escapeHtml(e.at)} · ${escapeHtml(e.operation)} · ${escapeHtml(e.decision)} · ${escapeHtml(e.reason)} · ${escapeHtml(e.role || t('未指定Agent'))}${e.path ? ` · ${escapeHtml(e.path)}` : ''}</p>`).join('') || ui`<p>尚无记录。</p>`}</details>
-      <p class="list-row-meta">敏感路径（~/.ssh、/etc、MELO_HOME 等）永远不能加入长期授权，弹窗只提供“允许一次”或“拒绝”。移动和删除操作也按设计不提供“始终允许”。</p>
+      <p class="list-row-meta">敏感路径（~/.ssh、/etc、MELO_HOME 等）永远不能加入长期授权，弹窗只提供“允许这一次”或“拒绝”。移动和删除操作也按设计不提供“始终允许”。</p>
 
       ${renderDomainCookiesPane()}
     </div>

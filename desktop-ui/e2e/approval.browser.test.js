@@ -62,6 +62,11 @@ test('a refused change never reaches the file, an allowed one does, and a revoke
   await ask('first');
   await card('first').waitFor();
   assert.equal(await onDisk(), 'ENOENT', 'nothing is created while the card waits');
+  assert.equal(await card('first').locator('.tool-permission-title').innerText(), `新建文件：${FILE}`);
+  assert.equal(await card('first').locator('.tool-permission-subtitle').innerText(), '主 Agent 想写进这个工作区', 'the card names who asks and where');
+  assert.equal(await card('first').getByText(path).isVisible(), false);
+  await card('first').locator('summary').click();
+  assert.equal(await card('first').getByText(path).isVisible(), true, 'the full path is one click away');
   await card('first').locator(once).click();
   assert.ok((await answer()).includes(DONE));
   assert.equal(await onDisk(), 'first');
@@ -84,6 +89,7 @@ test('a refused change never reaches the file, an allowed one does, and a revoke
   await card('third').locator(once).click();
   await card('fourth').waitFor();
   assert.equal(await onDisk(), 'third');
+  assert.equal(await card('fourth').evaluate(shell => shell.contains(document.activeElement)), false, 'no answer on the next card has the focus of the last one');
   assert.deepEqual(await savedRules(), []);
   await card('fourth').locator(always).click();
   assert.ok((await answer()).includes(DONE));

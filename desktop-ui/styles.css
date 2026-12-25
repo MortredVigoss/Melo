@@ -3015,7 +3015,6 @@ select option {
 .quality-details { margin: 12px 0; padding: 12px 0; border-top: 1px solid var(--palette-5a4bb00860); overflow-wrap: anywhere; }
 .quality-details > summary { cursor: pointer; font-size: var(--font-size-13px); opacity: .82; padding: 5px 0; }
 .quality-details[open] > summary { margin-bottom: 12px; }
-.permission-actions .page-kicker.page-kicker-tip { flex-basis: 100%; line-height: 1.7; }
 
 /* Image controls share the task-space glass and gold language. */
 .image-task-options { margin: 5px 0; font-size: var(--font-size-12px); }
