@@ -169,10 +169,10 @@ export function renderAdvancedPage({
       <div class="detail-card">
         <div class="header-row">
           <div>
-            <h2 class="pane-title">
+            <h1 class="page-title compact">
               系统状态
               <span class="chip">本机工作空间</span>
-            </h2>
+            </h1>
             <p class="page-kicker">
               查看哪些能力可用、哪些连接需要处理。技术参数和扩展管理收在下方。
             </p>

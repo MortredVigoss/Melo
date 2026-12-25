@@ -33,6 +33,7 @@ const rows = [
 ["可见片段无差异", "No differences in this excerpt", "この範囲に差分はありません", "이 부분에 차이가 없음", "Sin diferencias en este fragmento"],
 ["团队", "Team", "チーム", "팀", "Equipo"],
 ["未选择","Not selected","未選択","선택되지 않음","Sin seleccionar"],
+["选择文件…", "Choose file…", "ファイルを選択…", "파일 선택…", "Elegir archivo…"],
 ["项目指令", "Project instructions", "プロジェクトの指示", "프로젝트 지침", "Instrucciones del proyecto"],
 ["搜索对话", "Search chats", "会話を検索", "대화 검색", "Buscar chats"],
 ["搜索操作、文件、项目与审批", "Search actions, files, projects and approvals", "操作、ファイル、プロジェクト、承認を検索", "작업, 파일, 프로젝트 및 승인 검색", "Buscar acciones, archivos, proyectos y aprobaciones"],

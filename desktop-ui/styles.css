@@ -220,7 +220,7 @@ button {
 
 .page-title {
   margin: 0;
-  font-family: var(--serif-font);
+  font-family: var(--body-font);
   font-size: var(--font-size-46px);
   font-weight: 500;
   letter-spacing: -0.04em;
@@ -379,7 +379,6 @@ button {
 }
 
 .config-select {
-  appearance: none;
   min-width: 132px;
   background: transparent;
   color: var(--palette-3d604f5915);
@@ -1152,7 +1151,7 @@ select option {
 }
 
 .search-action-expand-caret {
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   opacity: 0.8;
 }
 
@@ -1250,7 +1249,7 @@ select option {
 .config-textarea:focus,
 .config-input:focus {
   border-color: var(--palette-74b3ca30bb);
-  background: var(--palette-9ecb532b6e);
+  background-color: var(--palette-9ecb532b6e);
 }
 
 /* Chats list — vertical stack of long rows.
@@ -1350,7 +1349,7 @@ select option {
 
 :is(.pane-title,.subsection-title) {
   font-size: var(--font-size-22px);
-  font-family: var(--serif-font);
+  font-family: var(--body-font);
   margin: 0 0 10px;
   color: var(--palette-e7da1729b9);
 }
@@ -1996,11 +1995,10 @@ select option {
    here used to cap the rendered box at the column's visible height — when
    content was taller (e.g. agent detail with Preset import + editor + form)
    the bottom border was painted mid-column and child cards (preset-card,
-   etc.) leaked past it. Use min-height in the consolidated rule below so
-   the card still fills empty columns but stretches with tall content. */
+   etc.) leaked past it. No min-height either: several cards share one
+   column, and a full column each left a blank screen between them. */
 .detail-card {
   padding: 24px;
-  min-height: 100%;
 }
 
 .meta-grid {
@@ -2025,7 +2023,7 @@ select option {
      visually merge with this pillbox in narrow columns. */
   margin-bottom: 16px;
   padding: 14px 16px;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
   background: var(--palette-14926f741f);
   border: 1px solid var(--border);
 }
@@ -2422,7 +2420,7 @@ select option {
 .viz-param-label {
   color: var(--palette-3e7eb93d48);
   text-transform: uppercase;
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   letter-spacing: 0.06em;
 }
 
@@ -2574,7 +2572,7 @@ select option {
 
 .viz-molecule-charge {
   fill: var(--palette-be631f90c1);
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   font-weight: 700;
 }
 
@@ -2608,7 +2606,7 @@ select option {
 
 .viz-flow-edge-label {
   fill: var(--palette-3e7eb93d48);
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
 }
 
 .viz-flow-node rect,
@@ -2691,7 +2689,7 @@ select option {
 }
 
 .viz-timeline-date {
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   color: var(--palette-1bc883d299);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -2704,7 +2702,7 @@ select option {
 }
 
 .viz-timeline-note {
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   color: var(--palette-3e7eb93d48);
   margin-top: 2px;
 }
@@ -2728,7 +2726,7 @@ select option {
   border: 1px solid var(--palette-82da485829);
   background: var(--palette-6d5dfebf40);
   color: var(--palette-9689227aae);
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
@@ -3042,7 +3040,7 @@ select option {
 .image-settings > .page-kicker { font-size:var(--font-size-13px); }
 .image-settings .config-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; max-width:760px; }
 .image-settings .config-form > :not(.label) { grid-column:1/-1; }
-.image-settings .config-select { width:100%; min-width:0; min-height:42px; padding:10px 32px 10px 12px; border:1px solid var(--border); border-radius:12px; background:var(--palette-99cc84676c) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' fill='none' stroke='%23b8aa8c' stroke-width='1.4'/%3E%3C/svg%3E") right 12px center/12px 8px no-repeat; font:inherit; color:var(--text-primary,var(--palette-c76098196d)); }
+.image-settings .config-select { width:100%; min-width:0; }
 .image-settings .config-select:focus-visible { outline:2px solid var(--palette-256cef7a0c); outline-offset:2px; }
 .image-settings .config-form > label:not(.label) { font-size:var(--font-size-12px); line-height:1.7; color:var(--text-muted); }
 .image-settings .config-form > button { justify-self:start; }

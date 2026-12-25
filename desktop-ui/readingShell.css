@@ -36,15 +36,18 @@
 #app .reading-sidebar svg {flex:none;color:var(--reading-muted)}
 #app .reading-sidebar .rail-row svg:last-child{width:14px;opacity:.6}
 #app .reading-sidebar .rail-row[aria-expanded=true] svg:last-child {transform:rotate(90deg)}
-#app .reading-sidebar .rail-row:is(:hover,[aria-expanded=true],[aria-current=page]),#app .reading-sidebar footer button:hover {background:var(--reading-rise)}
+/* An open group says so with its icon and arrow. The fill marks the page you are on. */
+#app .reading-sidebar .rail-row:is(:hover,[aria-current=page]),#app .reading-sidebar footer button:hover {background:var(--reading-rise)}
 #app .reading-sidebar .rail-row:is([aria-expanded=true],[aria-current=page]) svg {color:var(--reading-gold)}
 #app .rail-history{min-height:0;overflow:auto;flex:1;padding:4px 0;scrollbar-width:thin;border-top:1px solid var(--reading-edge)}
 #app .rail-history h3{margin:13px 10px 6px;font-size:12px;color:var(--reading-muted);font-weight:400}
 #app .rail-history .rail-row{font-size:13px;height:35px;color:var(--reading-muted)}
 #app .rail-history .rail-row:hover,#app .rail-history .rail-row[aria-current=page]{color:var(--text)}
-#app .reading-sidebar footer{padding-top:10px;border-top:1px solid var(--reading-edge);font-size:13px}
-#app .reading-sidebar footer>button:first-child{flex:1;min-width:0;overflow:hidden;padding:0 4px}
+#app .reading-sidebar footer{flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--reading-edge);font-size:13px}
+/* The name has the first row to itself: beside the language it had no room. */
+#app .reading-sidebar footer>button:first-child{flex:1 0 100%;min-width:0;overflow:hidden;padding:0 4px}
 #app .reading-sidebar footer button>span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#app .reading-sidebar footer .local-profile-trigger>span:last-child{white-space:normal;overflow-wrap:anywhere;line-height:1.35;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 #app .reading-sidebar .language-switcher{position:relative;inset:auto;width:auto}
 #app .reading-sidebar .language-menu button{display:flex;justify-content:space-between;width:100%;gap:18px;font-size:12px}
 #app .reading-bar{justify-content:flex-start;gap:12px;min-height:47px;padding:0 22px;border-bottom:1px solid var(--reading-edge);font-size:13px;color:var(--text-muted)}
@@ -85,7 +88,7 @@
 #app .reading-shell .page-model .model-connection-summary{background:none;border:0;border-bottom:1px solid var(--reading-edge);box-shadow:none;border-radius:0;padding:0 0 12px}
 #app .reading-shell .page-model .llm-connection-navigation{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
 #app .reading-shell .page-model .llm-connection-navigation label{flex:1}
-#app .reading-shell .page-model :is(.config-input,.config-select,.llm-method-select){background-color:var(--reading-panel);border:1px solid var(--reading-edge);box-shadow:none;border-radius:8px;min-height:40px}
+#app .reading-shell .page-model :is(.config-input,.config-select,.llm-method-select):not(:where(select:disabled)){background-color:var(--reading-panel);border:1px solid var(--reading-edge);box-shadow:none;border-radius:8px;min-height:40px}
 #app .method-tabs {display:none}
 @media(min-width:1080px){
   #app .reading-shell .method-tabs{display:flex;flex:1;padding:4px;gap:4px;border-radius:11px;background:var(--reading-panel)}

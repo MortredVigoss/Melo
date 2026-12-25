@@ -293,7 +293,7 @@
   margin-bottom: 16px;
   padding: 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--space-radius-card);
   background: var(--palette-62f24ad7fb);
 }
 
@@ -301,7 +301,7 @@
 .domain-cookie-string {
   width: 100%;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--control-radius);
   border: 1px solid var(--border);
   background: var(--palette-3c645f796b);
   color: var(--text);

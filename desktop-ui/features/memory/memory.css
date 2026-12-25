@@ -77,7 +77,7 @@
 .message-memory-ref-kind {
   flex: 0 0 auto;
   font-family: "SF Mono", "Menlo", "Monaco", monospace;
-  font-size: var(--font-size-10_5px);
+  font-size: var(--font-size-11px);
   opacity: 0.7;
 }
 

@@ -1,5 +1,15 @@
 import {t,ui} from './i18n.js';
 
+// The native file input stays in the form, laid over melo's own button.
+function fileField(input) {
+ const field=document.createElement('span'),button=document.createElement('span'),name=document.createElement('span');
+ field.className='file-field';button.className='file-field-button';name.className='file-field-name';
+ button.append(t('选择文件…'),input);field.append(button,name);
+ const show=()=>{name.textContent=input.files[0]?.name || t('未选择');};
+ input.addEventListener('change',show);show();
+ return field;
+}
+
 // Keep unsaved management input outside the polling-rendered application root.
 function managementDialog({title,fields=[],submitLabel='保存',submit}) {
  const dialog=document.createElement('dialog');dialog.className='chat-file-dialog management-dialog';
@@ -10,7 +20,7 @@ function managementDialog({title,fields=[],submitLabel='保存',submit}) {
   if(field.options) for(const option of field.options){const el=document.createElement('option');el.value=option.id;el.textContent=option.name || option.id;input.append(el);}
   else if(field.type!=='textarea')input.type=field.type || 'text';
   if(field.type==='file')input.accept='.md,text/markdown,text/plain';else if(field.value!==undefined || !field.options) input.value=field.value || '';
-  input.required=Boolean(field.required);label.append(input);form.append(label);
+  input.required=Boolean(field.required);label.append(field.type==='file'?fileField(input):input);form.append(label);
  }
  const error=document.createElement('p');error.setAttribute('role','alert');
  const output=document.createElement('pre');output.className='management-output';output.setAttribute('role','status');
@@ -62,7 +72,7 @@ export async function handleManagementAction(action,trigger,{api,data,applyBoots
  } else if(action==='manage-session-permissions') {
   const options=(data.chats || data.recents || []).map(c=>({id:c.id,name:c.title}));
   const dialog=managementDialog({title:'对话工具授权',submitLabel:'查看授权',fields:[{name:'chatId',label:'选择对话',options,value:data.activeChat?.id,required:true}],submit:values=>api('/api/tools/session-permissions?chatId='+encodeURIComponent(values.chatId))});
-  const revoke=document.createElement('button');revoke.type='button';revoke.className='small-button';revoke.textContent=t('撤销此对话的临时授权');dialog.querySelector('.inline-actions').prepend(revoke);
+  const revoke=document.createElement('button');revoke.type='button';revoke.className='small-button';revoke.textContent=t('撤销此对话的临时授权');dialog.querySelector('.inline-actions').append(revoke);
   revoke.onclick=async()=>{const chatId=dialog.querySelector('[name=chatId]').value;if(!chatId)return;revoke.disabled=true;try{await post('/api/tools/session-permissions/clear?chatId='+encodeURIComponent(chatId),{});dialog.querySelector('[role=status]').textContent=JSON.stringify(await api('/api/tools/session-permissions?chatId='+encodeURIComponent(chatId)),null,2);}catch(error){dialog.querySelector('[role=alert]').textContent=error.message;}finally{revoke.disabled=false;}};
  } else return false;
  return true;

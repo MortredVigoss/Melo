@@ -861,7 +861,7 @@
 
 .tool-call-trail-outcome {
   font-weight: 500;
-  font-size: var(--font-size-10_5px);
+  font-size: var(--font-size-11px);
   text-transform: uppercase;
   letter-spacing: 0.4px;
   padding: 1px 6px;
@@ -999,7 +999,7 @@
 }
 
 .citation-via {
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   opacity: 0.6;
   white-space: nowrap;
   flex-shrink: 0;

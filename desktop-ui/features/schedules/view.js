@@ -92,8 +92,8 @@ export function renderSchedulesPane() {
   ensureSchedules();
   const { tasks, loaded, error } = schedulesState;
   return ui`<div class="customize-pane page-schedules"><div class="detail-card" data-schedules>
-    <h2 class="pane-title">定时任务</h2>
-    <p class="page-kicker">到时间后 Melo 自己做事。Melo 关着时不会运行，错过的下次打开补一次。</p>
+    <div><h1 class="page-title compact">定时任务</h1>
+    <p class="page-kicker">到时间后 Melo 自己做事。Melo 关着时不会运行，错过的下次打开补一次。</p></div>
     ${error ? ui`<div class="alert compact-alert" role="alert">${escapeHtml(error)}</div>` : ''}
     ${!loaded ? ui`<div class="empty-state compact">正在读取…</div>`
       : tasks.length ? ui`<div class="list-stack">${tasks.map(taskRow).join('')}</div>`
