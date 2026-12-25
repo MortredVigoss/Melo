@@ -1,3 +1,14 @@
+## 2026-12-25 — 四档 Avatar：低档更卡通，最高档更大，星球和光跟着档位，换姿势不闪 · feat/portrait-tier-refinement
+
+用户看过前后对比图后说“十项都做”，这里是 Avatar 的五项。最高档思考时剑在脸前是特意的，没有动。
+现在：低档眼睛更圆更大，去掉披肩和衣襟的刺绣和内侧金线，M 标志保留。中档一颗星球，高档两颗，最高档三颗，背后的光和轮廓光逐档变强。最高档的人物按姿势放大两到四成，可以高出画框。对话区宽度够时人物再大约四分之一，不压文字；窄窗口不变。
+换姿势或换档时，旧画面留到新图解码完，再用 220 毫秒淡出。中档思考和阅读的图去掉了发丝边缘的灰雾。
+顺带修好：减少动态效果时，星球会叠在脸上，现在停在身体两侧。静态图和动态画面用同样的星球数和裁切。
+链路：`viewThread.js` 的 `data-tier`、`data-pose` → `conversationPortrait.js:syncConversationPortrait` → `portraitScene.js:sync`、`leave` → `portraitRenderer.js:upload`（`fits`）→ `portraitShaders.js`；静态图在 `chat.css`，对话区尺寸在 `readingShell.css`。
+边界：图片由原图修改，尺寸和透明边不变。iPhone 共用 `pose-medium-work.webp`，已用 `npm run build:ios-scene` 更新图和清单，它自己画的人物没改。
+验证（云端 Linux）：新增 `portraitTiers.browser.test.js`，改前两项都失败、改后通过。四档三姿势在真页面里逐个看过，用软件渲染；900 到 1728 宽、减少动态效果也看过。直接相关的测试、快查和共享渲染检查通过。
+未覆盖：真机 Mac 的显卡和帧率，iPhone 真机。
+
 ## 2026-12-25 — 刚回到窗口或刚结束回复时，到点的提醒也马上弹 · fix/reminder-during-reply
 
 “五块都修”里提醒那块（PR #75）漏掉的情况。以前：页面自己查一次运行列表、又没有新变化时，会停 15 秒才重新等消息，这段时间到点的提醒晚弹，最多晚 15 秒。切回 Melo 窗口必然触发，回复结束时有时触发。

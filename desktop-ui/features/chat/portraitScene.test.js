@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
-import { portraitLoader, portraitSelection } from './portraitScene.js';
+import { portraitLoader, portraitPlacement, portraitSelection } from './portraitScene.js';
 import { createPortraitRenderer } from './portraitRenderer.js';
 import { connectionAppearance } from './conversationPortrait.js';
 
@@ -73,6 +73,15 @@ test('portrait decode cannot override a newer pose or repaint a discarded conver
   pending[3].reject(new Error('decode failed'));
   await next;
   assert.equal(errors[0].message, 'decode failed');
+});
+
+test('a canvas that rises above the figure keeps the artwork at the same size and height above the lower edge', () => {
+  const level = portraitPlacement(900, 500, 500);
+  const raised = portraitPlacement(900, 600, 500);
+  assert.equal(raised.unit, level.unit);
+  assert.equal(raised.x, level.x);
+  assert.equal(600 - raised.y, 500 - level.y);
+  assert.deepEqual(portraitPlacement(900, 500, 0), level);
 });
 
 test('baseline swaps its three layers together', async () => {

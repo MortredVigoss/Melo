@@ -173,16 +173,20 @@ void main(){
  if(portraitType<1.5)mult*=.959;
  base*=mult;
  base+=vec3(1.,.79,.52)*(highlight+.062*gold*(.3+.7*wave)+(.50*sheen+.08*feature)*gold);
+ // A warm rim around the silhouette grows with the thinking level.
+ base+=vec3(1.,.70,.32)*edge*(tier<1.5?0.:tier<2.5?.20:.42);
  vec3 env=vec3(0);
+ // One star for medium, two for high, three for max. Low has none.
+ int orbs=int(tier+.5);
  if(tier>.5){
-   for(int i=0;i<3;i++){
+   for(int i=0;i<orbs;i++){
      vec2 dist=pos.xy-stars[i].xy;
      vec3 ink=i==0?vec3(1.,.76,.33):i==1?vec3(1.,.32,.083):vec3(.52,.295,.98);
      env+=ink*exp(-dot(dist,dist)*9.)*(.7+.3*stars[i].z);
    }
  }
  base+=env*(.047+.13*edge+.028*gold)*(1.-face);
- for(int i=0;i<3;i++){
+ for(int i=0;i<orbs;i++){
   vec3 q=stars[i];vec2 dv=pos.xy-q.xy/(1.-.193*q.z);
   if(q.z>0. && tier>.5)base*=1.-.18*exp(-dot(dv,dv)*218.)*smoothstep(.03,.23,q.z);
  }
@@ -207,6 +211,7 @@ void main(){
    a*=smoothstep(.025,.148,col.a);
    a*=smoothstep(.0,.011,min(uv.x,1.-uv.x))*smoothstep(0.,.009,uv.y);
  }
+ else a*=1.-smoothstep(.40,.515,pos.y);
  result=vec4(clamp(base,0.,1.)*a,a);
 }`;
 
@@ -300,7 +305,7 @@ void main(){
  }
  if(pass>.5 && kind>1.5)gain*=.48;
  ink=vec4(c,lum*gain*min(1.,q*q)*depth*tint);
- if(lum<.001 || (level<1.5 && seed<.36 && kind<2.5))gl_Position.x=5.;
+ if(float(i)>level-.5 || lum<.001 || (level<1.5 && seed<.36 && kind<2.5))gl_Position.x=5.;
 }`;
 
 const edgeVS =
