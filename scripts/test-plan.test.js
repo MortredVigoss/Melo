@@ -92,6 +92,7 @@ test('daily CLI executes the selected group, isolates home, and stops on failure
     for(const dir of [...TEST_ROOTS,'ios/scripts']) await mkdir(join(root,dir),{recursive:true});
     await writeFile(join(root,'package.json'),'{"type":"module"}');
     await writeFile(join(root,'scripts/test-quarantine.json'),'{}');
+    await writeFile(join(root,'scripts/check-quick.js'),'// fixture has no audit baseline');
     await writeFile(join(root,'src/unrelated.test.js'),'throw Error("unrelated backend must not run for UI-only edits");');
     const testBody='import test from "node:test"; import assert from "node:assert/strict"; test("isolated",()=>{assert.equal(process.env.MELO_TEST_MODE,"1");assert.ok(!process.env.MELO_HOME.endsWith("must-not-use"));});';
     for(const name of ['one','two']) await writeFile(join(root,`desktop-ui/${name}.test.js`),testBody);
@@ -141,7 +142,7 @@ test('a failed resource preflight stops the real CLI before JS, browser or Swift
     await writeFile(join(root,'package.json'),'{"type":"module"}');
     await writeFile(join(root,'scripts/test-quarantine.json'),'{}');
     await writeFile(join(root,'src/marker.test.js'),"import {writeFileSync} from 'node:fs';writeFileSync('must-not-run','JS ran');");
-    await writeFile(join(root,'scripts/check-syntax.js'),'// fixture syntax already checked');
+    for(const name of ['check-syntax.js','check-quick.js'])await writeFile(join(root,'scripts',name),'// fixture already checked');
     for(const name of ['verify-settings-design.mjs'])await writeFile(join(root,'scripts',name),"import {writeFileSync} from 'node:fs';writeFileSync('must-not-run','browser ran');");
     await writeFile(join(root,'ios/scripts/test.py'),"import sys\nfrom pathlib import Path\nassert '--check-renderer' in sys.argv\nPath('preflight-ran').write_text('1')\nraise SystemExit(1)\n");
     assert.throws(()=>execFileSync(process.execPath,[script,'--files','package.json'],{cwd:root,env,encoding:'utf8',stdio:'pipe'}),error=>error.status===1&&/共享渲染资源预检 failed/.test(error.stderr));
@@ -207,15 +208,15 @@ test('daily CLI reruns timeout-only JS failures once in isolation, records it, a
     for(const dir of [...TEST_ROOTS,'ios/scripts'])await mkdir(join(root,dir),{recursive:true});
     await writeFile(join(root,'package.json'),'{"type":"module"}');
     await writeFile(join(root,'scripts/test-quarantine.json'),'{}');
-    await writeFile(join(root,'scripts/check-syntax.js'),'// fixture');
+    for(const name of ['check-syntax.js','check-quick.js'])await writeFile(join(root,'scripts',name),'// fixture');
     // Times out the first time it runs in this fixture (a load symptom), passes when rerun.
     await writeFile(join(root,'desktop-ui/flaky.test.js'),'import test from "node:test";import {existsSync,writeFileSync} from "node:fs";test("slow once",{timeout:300},async()=>{if(!existsSync("ran-once")){writeFileSync("ran-once","1");await new Promise(r=>setTimeout(r,1500));}});');
     const output=run();
     assert.match(output,/只有超时类失败/);assert.match(output,/隔离复测通过/);
     const summary=summaryOf(output);
     assert.equal(summary.ok,true);assert.equal(summary.tier,'quick');
-    assert.deepEqual(summary.stages.map(s=>s.label),['语法检查','JS 回归','JS 隔离复测']);
-    assert.equal(summary.stages[1].code!==0,true);assert.equal(summary.stages[2].code,0);
+    assert.deepEqual(summary.stages.map(s=>s.label),['语法检查','合并前快查','JS 回归','JS 隔离复测']);
+    assert.equal(summary.stages[2].code!==0,true);assert.equal(summary.stages[3].code,0);
     assert.deepEqual(summary.flaky.files,['desktop-ui/flaky.test.js']);assert.equal(summary.flaky.passed,true);
     assert.equal(summary.js.fail+summary.js.cancelled,1,"node counts a timed-out test as cancelled");assert.match(summary.js.failures[0],/^timeout \[desktop-ui\/flaky\.test\.js/);
     // Opting out of the rerun keeps the timeout as a failure.
