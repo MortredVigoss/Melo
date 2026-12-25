@@ -1014,7 +1014,7 @@ import Combine
                     if reply.searched { if preferences.searchedMessages == nil { preferences.searchedMessages = [] }; preferences.searchedMessages?.insert(message.id) }
                 }
                 finishRun(record.runId, event: .commit, message: message, sources: reply.sources, completion: reply.completion)
-                LocalDeviceServices.shared.completed(text: reply.text, background: isBackground)
+                notify(.completed(text: reply.text), chatID: chatID)
                 deliveryOutcome = reply.completion?.outcome
                 completed = true
                 replyBackground.finish(runID: record.runId, success: true)
@@ -1397,20 +1397,23 @@ import Combine
                 guard !Task.isCancelled, (try? PhoneExecutionScope.check()) != nil else { continuation.resume(returning: false); return }
                 approvalQueue.append(ApprovalRequest(chatID: chatID, item: .device(request, continuation)))
                 showFirstApproval()
+                notify(.waitingForApproval, chatID: chatID)
             }
         }, onCancel: { [weak self] in
             Task { @MainActor in
                 guard let self, let index = self.approvalQueue.firstIndex(where: { if case .device(let queued, _) = $0.item { return queued.id == request.id }; return false }),
                       case .device(_, let continuation) = self.approvalQueue.remove(at: index).item else { return }
                 self.showFirstApproval()
+                self.clearApprovalNotice(chatID)
                 continuation.resume(returning: false)
             }
         })
     }
     func resolveDeviceAction(_ allowed: Bool) {
         guard case .device(_, let continuation)? = approvalQueue.first?.item else { showFirstApproval(); return }
-        approvalQueue.removeFirst()
+        let answered = approvalQueue.removeFirst()
         showFirstApproval()
+        clearApprovalNotice(answered.chatID)
         continuation.resume(returning: allowed)
     }
     private func showFirstApproval() {
@@ -1420,11 +1423,20 @@ import Combine
         case nil: pendingDeviceAction = nil; pendingCapabilityRequest = nil
         }
     }
+    private func notify(_ event: ReplyNotice.Event, chatID: String?) {
+        guard let chatID else { return }
+        ReplyNotices.post(ReplyNotice(chatID: chatID, event: event, background: isBackground))
+    }
+    private func clearApprovalNotice(_ chatID: String?) {
+        guard !approvalQueue.contains(where: { $0.chatID == chatID }) else { return }
+        notify(.cleared, chatID: chatID)
+    }
     private func rejectApprovals(chatID: String) {
         let rejected = approvalQueue.filter { $0.chatID == chatID }
         guard !rejected.isEmpty else { return }
         approvalQueue.removeAll { $0.chatID == chatID }
         showFirstApproval()
+        clearApprovalNotice(chatID)
         for item in rejected {
             switch item.item {
             case .device(_, let continuation): continuation.resume(returning: false)
@@ -1440,11 +1452,14 @@ import Combine
             guard let self else { return }
             self.approvalQueue.append(ApprovalRequest(chatID: request.chatID, item: .capability(request)))
             self.showFirstApproval()
+            self.notify(.waitingForApproval, chatID: request.chatID)
         }
         capabilityBroker.onClose = { [weak self] request, _ in
             guard let self else { return }
+            let open = self.approvalQueue.count
             self.approvalQueue.removeAll { if case .capability(let queued) = $0.item { return queued.id == request.id }; return false }
             self.showFirstApproval()
+            if self.approvalQueue.count < open { self.clearApprovalNotice(request.chatID) }
         }
         capabilityBroker.onAudit = { [weak self] request, status, text in
             self?.stage(request.runID, id: "capability:\(request.auditID)", name: CapabilityElevation.text("auditStage"), status: status, output: text)
