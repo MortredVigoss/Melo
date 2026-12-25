@@ -24,6 +24,7 @@ import { supplementReceipt, settleSupplements, matchesRetry, isLiteralRecovery }
 import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, beginAttachmentRead, commandReceipt } from './drafts.js';
 import { imageTaskForSend, peekImageTask, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
+import { chatReasoning } from './reasoningLevel.js';
 import { createTurnPresentation, deliveryPhase } from './turnPresentation.js';
 import { createTurnReceiver, viewingChat } from './turnReceiver.js';
 import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
@@ -33,7 +34,7 @@ import { isRenderableViz } from '../../viz/vizRenderer.js';
 import { conversationAgents } from '../../modelPresentation.js';
 import { collectTeamPlan } from '../../teamPanel.js';
 import { streamApi, joinRun } from './api.js';
-import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
+import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, setNewChatReasoning, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
 import { slashPaletteMatches, replyRunsElsewhere, runCanBeLeft, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
 export { slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint, isPdfAttachment, attachmentIcon, attachmentLabel } from './composerSelectors.js';
 import { chatState, resetChatState } from './state.js';
@@ -573,9 +574,11 @@ async function handleCreateChat({
   selection = newChatSelection(),
 } = {}) {
   const previousOwner = currentOwner(), previousEpoch = chatState.editorEpoch;
-  const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:selection.model, contextArtifactIds:selection.artifactIds });
+  const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:selection.model, ...(selection.reasoning ? { reasoningChoice:selection.reasoning } : {}), contextArtifactIds:selection.artifactIds });
   const created = payload?.createdChatId;
   if (typeof created !== 'string' || !created.trim()) throw new Error(t('请刷新后重试'));
+  // The level belongs to the chat it was picked for. The next one starts from the model's own again.
+  setNewChatReasoning(null);
   // Selection is just a view preference. Another window may have moved it
   // after persistence. Do not navigate a changed editor or borrow that id.
   if (previousOwner !== currentOwner() || previousEpoch !== chatState.editorEpoch ||
@@ -850,7 +853,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   const possibleImage = possibleImageExecution(content.trim(), attachments.some(item => item.kind === 'image'));
   chatState.sending = true;
   if (chatId && source !== 'supplement') supersedeContinuations(chatId);
-  const portraitConnection = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
+  const portraitConnection = chatReasoning(targetChat() || null);
   chatState.activeTurn = createTurnPresentation(restart ? crypto.randomUUID()
     : retry?.requestId || prepared?.requestId || crypto.randomUUID());
   chatState.activeTurn.tier = portraitConnection.tier;
@@ -1113,7 +1116,7 @@ async function rejoinRun(error, turn, chatId, onEvent) {
 // Shows a run this window did not start, or left: the window was closed and
 // opened again, or the user came back to a chat whose run went on without it.
 async function attachRun({ chatId, requestId, startedAt }) {
-  const portrait = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
+  const portrait = chatReasoning(activeChat());
   const turn = Object.assign(createTurnPresentation(requestId), { phase:'waiting', tier:portrait.tier, sendMode:activeChat()?.mode || 'chat',
     supplements:[], continuationTarget:continuationTarget(chatId), revision:chatState.draftRevision });
   const controller = new AbortController();
@@ -1320,6 +1323,15 @@ function toggleInspector({trigger}) {
 // Click actions (formerly `case` branches of app.js's click dispatch),
 // registered once by app.js through the feature registry.
 export const chatActions = {
+  'pick-reasoning-level': async ({ trigger }) => {
+    const { model, effort } = trigger.dataset, choice = effort ? { effort, model } : null;
+    const chat = isOverview() ? null : activeChat();
+    trigger.closest('details').open = false;
+    if (chat) applyBootstrapPreservingDrafts(await chatApi.updateChat(chat.id, { reasoningChoice: choice }));
+    else setNewChatReasoning(choice);
+    render();
+    document.querySelector('.reasoning-picker > summary')?.focus({ preventScroll: true });
+  },
   'close-code-inspector': toggleInspector,
   'toggle-code-inspector': toggleInspector,
   'delete-active-chat': async () => {

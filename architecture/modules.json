@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 787,
-      "edges": 2757,
+      "modules": 790,
+      "edges": 2775,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 203,
+    "routes": 207,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -766,7 +766,7 @@
         "ios/Tests/SharedAgentCoreTests.swift"
       ],
       "modules": {
-        "desktop-ui": 42,
+        "desktop-ui": 44,
         "shared": 68,
         "src": 83
       },
@@ -1298,13 +1298,13 @@
         "agents": 37,
         "approvals": 7,
         "channels": 2,
-        "desktop-shell": 29,
+        "desktop-shell": 31,
         "knowledge": 5,
         "media": 31,
         "memory": 28,
-        "platform": 91,
+        "platform": 94,
         "projects": 10,
-        "settings": 12,
+        "settings": 13,
         "sync": 2,
         "tools": 51,
         "voice": 8
@@ -1320,7 +1320,7 @@
         "memory": 13,
         "platform": 46,
         "projects": 1,
-        "settings": 15,
+        "settings": 16,
         "sync": 4,
         "tools": 38,
         "voice": 3
@@ -1356,6 +1356,7 @@
         "desktop-ui/features/chat/conversationPortrait.js",
         "desktop-ui/features/chat/drafts.js",
         "desktop-ui/features/chat/evidenceTrailMarkup.js",
+        "desktop-ui/features/chat/homeNext.js",
         "desktop-ui/features/chat/index.js",
         "desktop-ui/features/chat/messageToolResults.js",
         "desktop-ui/features/chat/messageToolTrace.js",
@@ -1363,6 +1364,7 @@
         "desktop-ui/features/chat/portraitScene.js",
         "desktop-ui/features/chat/portraitShaders.js",
         "desktop-ui/features/chat/providerFailureText.js",
+        "desktop-ui/features/chat/reasoningLevel.js",
         "desktop-ui/features/chat/runSteps.js",
         "desktop-ui/features/chat/state.js",
         "desktop-ui/features/chat/streamingText.js",
@@ -1448,6 +1450,7 @@
           "desktop-ui/features/chat/activeToolCallsStrip.test.js",
           "desktop-ui/features/chat/controller.test.js",
           "desktop-ui/features/chat/evidenceTrailMarkup.test.js",
+          "desktop-ui/features/chat/homeNext.test.js",
           "desktop-ui/features/chat/messageToolResults.test.js",
           "desktop-ui/features/chat/messageToolTrace.test.js",
           "desktop-ui/features/chat/portraitScene.test.js",
@@ -1517,6 +1520,7 @@
           "src/openai.prompt-cache.test.js",
           "src/providers/apiCompatibility.test.js",
           "src/providers/auxiliaryTransport.test.js",
+          "src/providers/chosenReasoning.test.js",
           "src/providers/functionCalling.test.js",
           "src/providers/helperRequests.hostedSearch.test.js",
           "src/providers/llmConnections.test.js",
@@ -2270,6 +2274,7 @@
             "desktop-shell",
             "media",
             "memory",
+            "platform",
             "voice"
           ]
         }
@@ -2277,10 +2282,10 @@
       "dependsOn": {
         "agents": 3,
         "approvals": 1,
-        "chat": 15,
+        "chat": 16,
         "desktop-shell": 9,
         "media": 1,
-        "platform": 29,
+        "platform": 30,
         "sync": 3,
         "tools": 2
       },
@@ -2288,13 +2293,13 @@
         "agents": 3,
         "approvals": 8,
         "channels": 2,
-        "chat": 12,
+        "chat": 13,
         "desktop-shell": 14,
         "development": 1,
         "knowledge": 1,
         "media": 8,
         "memory": 15,
-        "platform": 16,
+        "platform": 17,
         "projects": 1,
         "sync": 1,
         "tools": 11,
@@ -4208,7 +4213,7 @@
       "usedBy": {
         "agents": 10,
         "approvals": 14,
-        "chat": 29,
+        "chat": 31,
         "development": 1,
         "media": 6,
         "memory": 6,
@@ -4228,6 +4233,7 @@
         "GET /shared/agent/imageLanguage.js ← src/server.js",
         "GET /shared/agent/locale.js ← src/server.js",
         "GET /shared/agent/loopContract.js ← src/server.js",
+        "GET /shared/agent/modelCapabilities.js ← src/server.js",
         "GET /shared/agent/providerDefaults.js ← src/server.js",
         "GET /shared/agent/quotedText.js ← src/server.js",
         "GET /shared/agent/runtimeBehavior.js ← src/server.js",
@@ -4252,6 +4258,9 @@
         "GET /shared/warRoom.js ← src/server.js",
         "GET /src/shared/imageRequestIntent.js ← src/server.js",
         "GET /src/shared/localServices.js ← src/server.js",
+        "GET /src/shared/modelCatalog.js ← src/server.js",
+        "GET /src/shared/reasoningAppearance.js ← src/server.js",
+        "GET /src/shared/reasoningLevel.js ← src/server.js",
         "GET /src/shared/userAgents.js ← src/server.js",
         "GET /src/shared/visualTokens.js ← src/server.js",
         "GET /vendor/three/* ← src/server.js"
@@ -4355,6 +4364,7 @@
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
+          "desktop-ui/e2e/homeLevelAndNext.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
           "desktop-ui/e2e/menusAndNotices.browser.test.js",
           "desktop-ui/e2e/pageLayout.browser.test.js",
@@ -4554,7 +4564,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 81
+        "src": 82
       },
       "entryModules": [
         {
@@ -4829,6 +4839,13 @@
           ]
         },
         {
+          "module": "src/shared/reasoningLevel.js",
+          "importedBy": [
+            "chat",
+            "settings"
+          ]
+        },
+        {
           "module": "src/shared/serverText.js",
           "importedBy": [
             "agents",
@@ -4974,7 +4991,7 @@
         "media": 2,
         "memory": 21,
         "projects": 6,
-        "settings": 16,
+        "settings": 17,
         "sync": 2,
         "tools": 27,
         "voice": 1
@@ -4983,14 +5000,14 @@
         "agents": 56,
         "approvals": 41,
         "channels": 22,
-        "chat": 91,
+        "chat": 94,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
         "media": 23,
         "memory": 28,
         "projects": 25,
-        "settings": 29,
+        "settings": 30,
         "sync": 7,
         "tools": 80,
         "voice": 9
@@ -5069,6 +5086,7 @@
           "src/shared/executionBoard.test.js",
           "src/shared/localServices.test.js",
           "src/shared/reasoningAppearance.test.js",
+          "src/shared/reasoningLevel.test.js",
           "src/shared/runtimeBehavior.test.js",
           "src/shared/serverText.test.js",
           "src/shared/userAgents.test.js",

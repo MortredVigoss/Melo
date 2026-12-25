@@ -77,6 +77,7 @@ export function summarizeChat(chat) {
       model:chat.modelSelection.model || '',
       ...(chat.modelSelection.mode === 'smart' ? {mode:'smart'} : {}),
     }} : {}),
+    ...(chat.reasoningChoice ? { reasoningChoice: chat.reasoningChoice } : {}),
     mode: chat.mode,
     locked: Boolean(chat.locked),
     updatedAt: chat.updatedAt,

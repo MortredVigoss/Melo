@@ -78,6 +78,7 @@ import {
   buildThreadContextForChat,
   ensureChatThreadContext,
 } from '../memory/chatThreadContext.js';
+import { normalizeReasoningChoice } from '../shared/reasoningLevel.js';
 import { normalizeCompactCards, compactCardsEqual } from '../memory/compactLedger.js';
 
 // One day in ms — used by `defaultProjectTime` below. The original
@@ -242,6 +243,7 @@ export function normalizeProject(project) {
 }
 
 export function normalizeChat(chat) {
+  const reasoningChoice = normalizeReasoningChoice(chat?.reasoningChoice);
   const normalized = {
     id: chat?.id || randomUUID(),
     ...(Object.hasOwn(chat || {}, 'checkpointId') ? { checkpointId: chat.checkpointId || null } : {}),
@@ -251,6 +253,7 @@ export function normalizeChat(chat) {
     ...(typeof chat?.workspacePath==='string' && chat.workspacePath ? {workspacePath:chat.workspacePath} : {}),
     contextArtifactIds: Array.isArray(chat?.contextArtifactIds) ? [...new Set(chat.contextArtifactIds.filter(id=>typeof id==='string'))] : [],
     ...(chat?.modelSelection && typeof chat.modelSelection.model === 'string' ? {modelSelection: {profileId:String(chat.modelSelection.profileId || ''), model:chat.modelSelection.model, ...(chat.modelSelection.mode==='smart'?{mode:'smart'}:{}), authMode:chat.modelSelection.authMode, baseUrl:chat.modelSelection.baseUrl,...(chat.modelSelection.portable?{portable:chat.modelSelection.portable}:{})}} : {}),
+    ...(reasoningChoice ? { reasoningChoice } : {}),
     agentId:
       typeof chat?.agentId === 'string' && chat.agentId.trim()
         ? normalizeAgentStorageId(chat.agentId)

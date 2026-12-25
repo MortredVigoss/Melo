@@ -9,7 +9,8 @@ import { isToolProtocolMessage, renderToolMessage } from './tools/toolProtocol.j
 import { prepareVisionInputs } from './media/visionInputs.js';
 import { fastGenerationOptions } from './shared/fastGeneration.js';
 import { requestAnthropicReply } from './providers/anthropic.js';
-import { DEFAULT_MODEL_CATALOGS, normalizeReasoningEffort } from './shared/modelCatalog.js';
+import { DEFAULT_MODEL_CATALOGS, codexReasoningEffort, normalizeReasoningEffort } from './shared/modelCatalog.js';
+import { reasoningLevels } from './shared/reasoningLevel.js';
 import { readCodexModelCatalog } from './providers/codexModels.js';
 import { readCodexSseResponse, readChatCompletionsSseResponse } from './providers/streams.js';
 export { readCodexSseResponse } from './providers/streams.js';
@@ -33,7 +34,6 @@ import { shouldUseNativeWebSearch } from './retrieval/searchRouter.js';
 
 const DEFAULT_CODEX_REQUEST_TIMEOUT_MS = 600000;
 const DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS = 600000;
-const DEFAULT_CODEX_REASONING_EFFORT = 'medium';
 const DEFAULT_CODEX_FAST_REASONING_EFFORT = 'low';
 const DEFAULT_CODEX_TEXT_VERBOSITY = 'medium';
 const DEFAULT_CODEX_BASE_URL = 'https://chatgpt.com/backend-api';
@@ -421,10 +421,6 @@ function uniqueModels(models = [], currentModel = '') {
 
 function shouldEnableCodexNativeWebSearch(messages = []) {
   return shouldUseNativeWebSearch(messages, { authMode: 'codex' });
-}
-
-function normalizeCodexReasoningEffort(rawValue, model) {
-  return normalizeReasoningEffort(model, rawValue, DEFAULT_CODEX_REASONING_EFFORT);
 }
 
 function resolveFastCodexReasoningEffort(model, fallback) {
@@ -896,6 +892,8 @@ export async function createCodexResponsesReply({
   providerProfile = 'default',
   // For a caller that knows what the model of its fast request accepts.
   fastReasoningEffort = DEFAULT_CODEX_FAST_REASONING_EFFORT,
+  // The level the user picked for this conversation, already checked against the model.
+  reasoningEffort = null,
   // `{ name, schema }`: the reply is exactly one JSON value of this shape.
   outputSchema,
   workspacePath = null,
@@ -911,9 +909,9 @@ export async function createCodexResponsesReply({
   const endpoint = resolveCodexResponsesEndpoint(baseUrl);
   const sessionId = createCodexSessionId();
   const timeoutMs = resolveCodexRequestTimeoutMs();
-  const reasoningEffort = normalizeCodexReasoningEffort(requestEnvironment().MELO_CODEX_REASONING_EFFORT, model);
+  const usualEffort = codexReasoningEffort(requestEnvironment().MELO_CODEX_REASONING_EFFORT);
   const isFastProfile = providerProfile === 'fast';
-  const effectiveReasoningEffort = normalizeReasoningEffort(model, isFastProfile ? resolveFastCodexReasoningEffort(model, fastReasoningEffort) : reasoningEffort, reasoningEffort, modelCapabilities);
+  const effectiveReasoningEffort = reasoningEffort || normalizeReasoningEffort(model, isFastProfile ? resolveFastCodexReasoningEffort(model, fastReasoningEffort) : usualEffort, usualEffort, modelCapabilities);
   const record = createCapabilityRecorder({ config: { authMode: 'codex', model } });
   const credential = await _credentialProvider();
   if (!credential.loggedIn) {
@@ -1081,7 +1079,7 @@ export function apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile 
 }
 
 export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPrompt, messages,
-  functionTools, signal, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled = false, maxTokens, cacheScope, providerProfile,
+  functionTools, signal, onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled = false, maxTokens, cacheScope, providerProfile, reasoningEffort = null,
   _fetchImpl = fetch } = {}) {
   const promptCacheKey = apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile, endpoint: 'responses' });
   const payload = {
@@ -1090,6 +1088,7 @@ export async function createApiResponsesReply({ baseUrl, apiKey, model, systemPr
     include: ['reasoning.encrypted_content', ...(nativeWebSearchEnabled ? ['web_search_call.action.sources'] : [])],
     ...(promptCacheKey ? { prompt_cache_key: promptCacheKey } : {}),
     ...(Number.isFinite(maxTokens) ? { max_output_tokens: maxTokens } : {}),
+    ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
     ...((functionTools?.length || nativeWebSearchEnabled) ? { tools: [...(functionTools || []), ...(nativeWebSearchEnabled ? [{ type: 'web_search' }] : [])], tool_choice: 'auto', parallel_tool_calls: true } : {}),
   };
   await ensureFetchKeepAliveConfigured();
@@ -1169,6 +1168,9 @@ export async function createOpenAICompatibleReply(options) {
 async function createOpenAICompatibleReplyInternal(options) {
   options = { ...options, modelCapabilities: { ...normalizeModelCapabilities(options.modelCapabilities), ...resolvedModelCapabilities(connectionForModel(options), options.model) } };
   if (options.modelCapabilities?.vision === false && messagesHaveInputImages(options.messages)) throw Object.assign(new Error('This model is configured without image input. Choose a vision model or update its capabilities.'), { code: 'MODEL_VISION_DISABLED' });
+  // Only a level this model declares goes out. A fast request keeps its own low setting.
+  const offered = options.providerProfile !== 'fast' && reasoningLevels(options.modelCapabilities).some(level => level.effort === options.reasoningEffort);
+  options.reasoningEffort = offered ? options.reasoningEffort : null;
   const fallback = reasoningAppearance(options.modelCapabilities.defaultReasoningEffort) ?? 'medium';
   let lastAppearance;
   function publishAppearance(value) {
@@ -1237,6 +1239,7 @@ async function requestOpenAICompatibleReply({
   onRequestAppearance,
   providerProfile = 'default',
   fastReasoningEffort,
+  reasoningEffort = null,
   outputSchema,
   workspacePath = null,
   nativeWebSearchEnabled,
@@ -1280,6 +1283,7 @@ async function requestOpenAICompatibleReply({
         onRequestAppearance,
         providerProfile,
         fastReasoningEffort,
+        reasoningEffort,
         outputSchema,
         workspacePath,
         nativeWebSearchEnabled,
@@ -1304,11 +1308,11 @@ async function requestOpenAICompatibleReply({
   const resolvedToolProtocol = nativeTools ? (toolProtocol || 'responses') : null;
   if (resolvedToolProtocol === 'responses' || apiProtocol === 'responses') {
     return createApiResponsesReply({ baseUrl, apiKey, model, systemPrompt, messages, functionTools, signal,
-      onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled, maxTokens, cacheScope, providerProfile });
+      onDelta, onReasoningDelta, onModelMetadata, onExecutionEvent, onRequestAppearance, nativeWebSearchEnabled, maxTokens, cacheScope, providerProfile, reasoningEffort });
   }
   const protocol = apiProtocol || (new URL(baseUrl).hostname === 'api.anthropic.com' ? 'anthropic' : 'chat-completions');
   if (protocol === 'anthropic' || resolvedToolProtocol === 'anthropic') {
-    return requestAnthropicReply({ baseUrl: normalizeBaseUrl(baseUrl), apiKey, model, systemPrompt, messages: normalizeProviderMessages(messages), signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal), onDelta, onModelMetadata, onRequestAppearance, maxTokens: maxTokens ?? (providerProfile === 'fast' ? 1024 : undefined),
+    return requestAnthropicReply({ baseUrl: normalizeBaseUrl(baseUrl), apiKey, model, systemPrompt, messages: normalizeProviderMessages(messages), signal: withTimeoutSignal(DEFAULT_PROVIDER_REQUEST_TIMEOUT_MS, signal), onDelta, onModelMetadata, onRequestAppearance, maxTokens: maxTokens ?? (providerProfile === 'fast' ? 1024 : undefined), reasoningEffort,
       ...(resolvedToolProtocol === 'anthropic' ? { tools: functionTools } : {}) });
   }
 
@@ -1321,6 +1325,7 @@ async function requestOpenAICompatibleReply({
   const chatPromptCacheKey = apiPromptCacheKey({ baseUrl, model, cacheScope, providerProfile, endpoint: 'chat-completions' });
   const payload = {
     ...fastGenerationOptions({ model, baseUrl, maxTokens, providerProfile, modelCapabilities }),
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     model,
     messages: [
       { role: 'system', content: systemPrompt },

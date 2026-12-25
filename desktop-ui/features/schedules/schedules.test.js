@@ -12,11 +12,11 @@ const base = { id: 'task_1', title: '<b>摘要</b>', prompt: '整理 <i>资料</
   schedule: { kind: 'weekly', days: [1, 3], time: '09:00', timeZone: 'Asia/Tokyo' }, nextRunAt: NOW + HOUR, limits: { dayTokens: 1_200_000 }, usage: { tokens: 0 } };
 const ran = extra => ({ requestId: 'r', startedAt: new Date(NOW).toISOString(), outcome: 'completed', tokens: 10, waiting: [], ...extra });
 
-function page(tasks, act = async () => ({ tasks })) {
+function page(tasks, act = async () => ({ tasks }), onHome = () => false) {
   const sent = [], notices = [];
   const feature = installSchedulesFeature({
     api: (path, options) => { if (!options) return Promise.resolve({ tasks }); sent.push(options.body); return act(options.body); },
-    getBootstrap: () => ({ settings: { activeView: 'customize', selectedCustomizeSection: 'schedules' } }), render() {}, bgRender() {}, notify: row => notices.push(row), escapeHtml });
+    getBootstrap: () => ({ settings: { activeView: 'customize', selectedCustomizeSection: 'schedules' } }), onHome, render() {}, bgRender() {}, notify: row => notices.push(row), escapeHtml });
   return { sent, notices, feature, html: async () => { feature.renderPane(); await tick(); return feature.renderPane(); },
     press: (action, dataset) => feature.actions[action]({ trigger: { dataset } }) };
 }

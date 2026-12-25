@@ -3,6 +3,7 @@ import { effectiveAgentProfile } from '../../state/agentProfiles.js';
 import { allAgentIdsFromProfiles } from '../../domain/agent/agentLibrary.js';
 import { isKnowledgeArtifact } from '../../domain/artifact/artifactService.js';
 import { importModelSelection } from './portableWorkspace.js';
+import { normalizeReasoningChoice } from '../../shared/reasoningLevel.js';
 export function validateConversationSelection(patch, state, config) {
   const result = {};
   if (Object.hasOwn(patch, 'agentId')) {
@@ -20,6 +21,10 @@ export function validateConversationSelection(patch, state, config) {
       if ((choice.mode !== 'smart' && !model) || model.length > 180 || /[\x00-\x1f]/.test(model)) throw new Error('模型 ID 无效。');
       result.modelSelection = {profileId, model: choice.mode === 'smart' ? profile.model : model, ...(choice.mode === 'smart' ? {mode: 'smart'} : {}), authMode:profile.authMode, baseUrl:profile.baseUrl};
     }
+  }
+  if (Object.hasOwn(patch, 'reasoningChoice')) {
+    result.reasoningChoice = normalizeReasoningChoice(patch.reasoningChoice);
+    if (patch.reasoningChoice && !result.reasoningChoice) throw new Error('思考档位无效，请重新选择。');
   }
   if (Object.hasOwn(patch, 'projectId')) {
     if (patch.projectId != null && !state.projects.some(p=>p.id===patch.projectId && !p.deletedAt && !p.deleted)) throw new Error('项目不存在。');

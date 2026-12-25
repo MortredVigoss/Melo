@@ -9,6 +9,7 @@ export function serializeChatForPersistence(chat) {
     ...(chat.workspacePath ? {workspacePath:chat.workspacePath} : {}),
     agentId: chat.agentId || 'main',
     modelSelection: chat.modelSelection || null,
+    ...(chat.reasoningChoice ? { reasoningChoice: chat.reasoningChoice } : {}),
     contextArtifactIds: chat.contextArtifactIds || [],
     source: chat.source || 'desktop',
     chatType: chat.chatType || 'private',

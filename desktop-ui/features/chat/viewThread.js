@@ -23,10 +23,12 @@ const RUN_TEXT = { stageName, stageOutput, toolName, callOutcome };
 import { replyPlainText } from '../../replyDocument.js';
 import { mountVizBlocks } from '../../viz/vizRenderer.js';
 import { renderActiveToolCallsStrip as _renderActiveToolCallsStripFromModule } from './activeToolCallsStrip.js';
-import { getBootstrap, app, activeChat, activeChatAgentProfile, escapeHtml, truncate, icon, renderMessageRefs, liveSceneFor, renderSceneReplay, selectedMessagePresentation, renderWorkspaceExplorer } from "./context.js";
+import { getBootstrap, app, activeChat, activeChatAgentProfile, escapeHtml, truncate, icon, renderMessageRefs, liveSceneFor, renderSceneReplay, selectedMessagePresentation, renderWorkspaceExplorer, homeNext } from "./context.js";
 import { chatState } from './state.js';
 import { settleOpenMarks } from './streamingText.js';
-import { connectionAppearance, conversationPose, portraitReadingUntil } from './conversationPortrait.js';
+import { conversationPose, portraitReadingUntil } from './conversationPortrait.js';
+import { chatReasoning } from './reasoningLevel.js';
+import { homeNextItems, renderHomeNext } from './homeNext.js';
 import { topicDividers } from '../../../shared/conversationTopics.js';
 import { renderComposerCard } from './viewComposer.js';
 import { renderRichText, renderMessageBlocks, extractSourceCitations, renderSourceCitationCards, renderMessageAttachments, renderAssistantVizMount, renderMessageActions, renderMessageToolResults } from './viewMessage.js';
@@ -314,10 +316,7 @@ function renderRegularChatPage({overview=false}={}) {
   const streamingHere = chatState.sending && chatState.streamingChatId === chat?.id;
   const readingUntil = streamingHere ? 0 : portraitReadingUntil(lastMessage);
   const requestedPose = conversationPose(chatState, chat?.id, readingUntil);
-  const connection = connectionAppearance(getBootstrap().settings?.config, chat?.modelSelection);
-  const remembered = chatState.portraitReports?.[chat?.id];
-  const tier = (chatState.sending && chatState.streamingChatId === chat?.id && chatState.activeTurn?.tier)
-    || (remembered?.key === connection.key && remembered.tier) || connection.tier;
+  const { tier } = chatReasoning(chat);
   const still = getBootstrap().settings?.localPreferences?.motion === 'reduced';
   const pose = requestedPose;
   const posterPose = pose || 'idle';
@@ -330,7 +329,8 @@ function renderRegularChatPage({overview=false}={}) {
     <canvas data-portrait-stage data-neural-key="portrait-stage"></canvas>
   </div>`;
   if (!chat) {
-    return ui`<section class="page is-chat neural-chat-home"><div class="reading-sky" aria-hidden="true" data-execution-owned="true"></div>${portrait}<div class="neural-home-composer">${renderComposerCard()}</div></section>`;
+    const { chats, approvals } = getBootstrap();
+    return ui`<section class="page is-chat neural-chat-home"><div class="reading-sky" aria-hidden="true" data-execution-owned="true"></div>${portrait}<div class="neural-home-composer">${renderComposerCard()}${renderHomeNext(homeNextItems({ ...homeNext(), chats, approvals }), escapeHtml)}</div></section>`;
   }
 
   return ui`

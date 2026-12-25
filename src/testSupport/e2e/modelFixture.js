@@ -138,8 +138,14 @@ export async function startModelFixture({ reply = () => 'OK', internal = {} } = 
   return {
     baseUrl, requests, errors,
     turns: () => requests.filter(request => request.kind === 'turn'),
-    /** `config.json` of an installation that already uses this provider. `chatgpt` is a ChatGPT login, which startMelo has to be given as well. */
-    config: (apiProtocol = 'responses') => apiProtocol === 'chatgpt' ? { authMode: 'codex', baseUrl } : ({ authMode: 'api-key', apiProtocol, toolCalling: 'native', apiKey: FIXTURE_KEY, model: FIXTURE_MODEL, baseUrl, conversationModelSelected: true }),
+    /** `config.json` of an installation that already uses this provider. `chatgpt` is a ChatGPT login, which startMelo has to be given as well.
+     *  `capabilities` is what a loaded model list says about the model; it is kept with a saved connection. */
+    config(apiProtocol = 'responses', capabilities) {
+      const config = apiProtocol === 'chatgpt' ? { authMode: 'codex', baseUrl } : { authMode: 'api-key', apiProtocol, toolCalling: 'native', apiKey: FIXTURE_KEY, model: FIXTURE_MODEL, baseUrl, conversationModelSelected: true };
+      if (!capabilities) return config;
+      const id = 'fixture', profile = { ...config, id, providerId: 'custom', name: 'Fixture', model: FIXTURE_MODEL, models: [FIXTURE_MODEL], modelMetadata: { [FIXTURE_MODEL]: capabilities }, revision: 1 };
+      return { ...config, model: FIXTURE_MODEL, activeLlmProfileId: id, llmProfiles: { [id]: profile } };
+    },
     async close() { server.closeAllConnections(); await new Promise(done => server.close(done)); },
   };
 }

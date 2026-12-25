@@ -391,7 +391,10 @@
         "/src/shared/imageRequestIntent.js",
         "/src/shared/visualTokens.js",
         "/src/shared/localServices.js",
-        "/src/shared/userAgents.js"
+        "/src/shared/userAgents.js",
+        "/src/shared/modelCatalog.js",
+        "/src/shared/reasoningAppearance.js",
+        "/src/shared/reasoningLevel.js"
       ],
       "testGroups": [
         "test:ui",

@@ -14,6 +14,7 @@ import { traceEvent } from '../../../runtime/loopTrace.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
 import { turnStopReply } from '../../../../shared/agent/turn.js';
 import { goalOperation } from '../../../../shared/agent/goal.js';
+import { chosenEffort } from '../../../shared/reasoningLevel.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../../../shared/agent/modelCapabilities.js';
 import { teamCompletion } from '../../../../shared/agent/completion.js';
 import { hostedSearchReceipt } from '../../../../shared/agent/hostedSearch.js';
@@ -391,6 +392,7 @@ export function createInvokeModelNode(turn) {
         apiKey: vision?.apiKey ?? modelOverrides.apiKey, baseUrl: vision?.baseUrl || modelOverrides.baseUrl,
         model: vision?.model || selectedModel,
       };
+      const answerCapabilities = resolvedModelCapabilities(connectionForModel(vision || config), vision?.model || selectedModel);
       try {
         rawReply = reviewerVerdict ?? await runWithRequestContext(dispatchContext, () => createReply({
         purpose: checkingGoal ? 'goal-check' : 'loop',
@@ -400,7 +402,9 @@ export function createInvokeModelNode(turn) {
         apiKey: vision?.apiKey ?? modelOverrides.apiKey,
         baseUrl: vision?.baseUrl || modelOverrides.baseUrl,
         model: vision?.model || selectedModel,
-        modelCapabilities: resolvedModelCapabilities(connectionForModel(vision || config), vision?.model || selectedModel),
+        modelCapabilities: answerCapabilities,
+        // The level picked for this conversation is for its answers. Checks, members and the reviewer keep their own.
+        reasoningEffort: checkingGoal ? null : chosenEffort(chat.reasoningChoice, vision?.model || selectedModel, answerCapabilities),
         systemPrompt: request.systemPrompt,
         messages: attachTurnContextToMessages(request.messages, request.turnContext),
         cacheScope: `${agentId}:${chat.id}`,
