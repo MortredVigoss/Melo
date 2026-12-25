@@ -396,7 +396,7 @@
     }
   },
   "interpretation": {
-    "description": "Turn interpretation (2026-12-22). One structured model request reads only the user's own words and reports what they ask for. Deterministic code keeps every allow / block decision. Each family has its own switch and its own default in `defaultModes`, used while the user has saved no choice. A family that is set to `model` and gets no answer is handled neutrally; it does not return to the rules.",
+    "description": "Turn interpretation (2026-12-22). One structured model request reads only the user's own words and reports what they ask for. Deterministic code keeps every allow / block decision. Each family has its own switch and its own default in `defaultModes`, used while the user has saved no choice. Without an answer the rules decide for a family that is set to `model`. For `restrictions` and `authorization` the user is asked as well, before the turn goes online, operates a device or produces media.",
     "families": [
       "intent",
       "routing",
@@ -449,9 +449,9 @@
     "restrictionFlags": {
       "noTools": "the user forbids every tool",
       "noLocalTools": "the user forbids tools that act on this device, and not online tools",
-      "noNetwork": "the user forbids all online access, including opening pages",
-      "noSearch": "the user forbids looking for sources; a page the user supplies may still be opened",
-      "contextOnly": "the user wants the answer to rest only on the words of this conversation, without opening any page or file"
+      "noNetwork": "the user forbids all online access, so that not even a page they supplied may be opened. Confining the work to a supplied page is noSearch",
+      "noSearch": "the user forbids looking for sources, also by confining the work to a page they supplied; that page may still be opened",
+      "contextOnly": "the user wants the answer to rest only on the words of this conversation, so that no page, file or general knowledge may add to it. Asking for general knowledge or an opinion instead of a search is noSearch"
     },
     "capabilities": {
       "readFiles": "reading files on this device",
@@ -535,7 +535,7 @@
       "revises": "whether the effect changes the supplied or earlier item itself. False when it produces something new, also when supplied material is only used for it",
       "confidence": "how certain it is that the user asks for this effect now, from 0 to 1",
       "needsCurrentData": "whether a correct answer depends on public information that has to be looked up",
-      "continuesPrevious": "whether the message only resumes, retries or confirms the task of the previous messages",
+      "continuesPrevious": "whether what the user wants now was already asked for completely in `previous`, so that the message only says to go on, try again or go ahead. A follow-up question wants something more and is false",
       "replyLanguage": "language code of the reply itself: the one the user asks to be answered in, otherwise the language of their own words. The language of a text they want translated or produced does not count. und when their own words do not show a language",
       "refersToPreviousAttachment": "whether the message is about something listed in `attachments.previous`",
       "linksToRead": "numbers of the links in `message` whose content the user wants read"

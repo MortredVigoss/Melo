@@ -31,10 +31,10 @@ export async function classifyRequest(userMessage, options = {}) {
  */
 export function classifyLocalRequest(userMessage, options = {}) {
   if (readingDecides(options.interpretation, 'intent')) {
-    const read = familyReading(options.interpretation, 'intent'), taskType = read?.taskType || 'factual';
+    const read = familyReading(options.interpretation, 'intent'), taskType = read.taskType || 'factual';
     // A message that may belong to the previous task cannot lower the risk that task had.
-    const inherited = !!read && read.continuesPrevious !== false && classifyLocalRequest(userMessage, { contextMessages: options.contextMessages }).riskLevel === 'high';
-    const riskLevel = taskType === 'high-stakes' || inherited ? 'high' : read?.risk || 'normal';
+    const inherited = read.continuesPrevious !== false && classifyLocalRequest(userMessage, { contextMessages: options.contextMessages }).riskLevel === 'high';
+    const riskLevel = taskType === 'high-stakes' || inherited ? 'high' : read.risk || 'normal';
     return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }) };
   }
   let taskType = classifyByRules(userMessage) || 'factual';

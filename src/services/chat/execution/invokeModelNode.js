@@ -114,11 +114,14 @@ export function createInvokeModelNode(turn) {
     let task = imageAllowed() ? inferImageTask(latestUserMessage, graphState.modelMessages, imageTask, context.interpretation) : null;
     // The words forbid producing media; looking at the picture is still allowed.
     if (task && ['generateMedia', 'generate_media'].some(name => currentPolicy()[denialKey(name)])) task = validateImageTask({ action: 'analyze' });
-    // Nobody knows whether these words forbid going online: ask before a picture is sent to a service.
-    // Choosing the picture action itself on screen already answers that.
+    // Nobody knows whether these words forbid going online, or ask for a picture at all: the user is asked first.
+    // Choosing the picture action itself on screen already answers both.
+    const openTopics = () => imageTask && imageTask.action !== 'auto' ? [] : [
+      ...(currentPolicy().networkUnconfirmed && imageSettings(config).engine !== 'sdcpp' ? ['network'] : []), ...(currentPolicy().mediaUnconfirmed ? ['media'] : [])];
     const confirmImage = async () => {
-      if (!currentPolicy().networkUnconfirmed || imageSettings(config).engine === 'sdcpp' || (imageTask && imageTask.action !== 'auto')) return true;
-      try { await confirmTurn({ topics: ['network'], toolId: 'image', sseEmitter, signal, chatId: chat.id, context }); return true; }
+      const topics = openTopics();
+      if (!topics.length) return true;
+      try { await confirmTurn({ topics, toolId: 'image', sseEmitter, signal, chatId: chat.id, context }); return true; }
       catch { signal?.throwIfAborted(); return false; }
     };
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
@@ -137,7 +140,7 @@ export function createInvokeModelNode(turn) {
       completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }),
     };
     if (task && task.action !== 'analyze') {
-      if (!(await confirmImage())) return { reply: runtimeMessage('networkUnconfirmed', config.replyLanguage), next: 'finalize',
+      if (!(await confirmImage())) return { reply: runtimeMessage(openTopics().at(-1) + 'Unconfirmed', config.replyLanguage), next: 'finalize',
         completionForReply: () => ({ ...imageCompletion([], task.count), reason: 'IMAGE_PERMISSION_DENIED' }) };
       const { reply, completion } = await runImageTaskWithReceipt({task,config,imageAllowed,messages:graphState.modelMessages,attachments,workspace,signal,sseEmitter,onDelta,onImageProgress,selectedModel,home});
       return { reply, completionForReply: () => completion, next: 'finalize' };
@@ -155,7 +158,7 @@ export function createInvokeModelNode(turn) {
     const latestParts=graphState.modelMessages.filter(m=>m.role==='user').at(-1)?.content;
     let vision = Array.isArray(latestParts) && latestParts.some(p=>p.type==='image_url') ? visionConnection(config,{...modelOverrides,model:selectedModel}) : null;
     const editedImages = [];
-    // This shortcut matches words. With an interpretation the task above is the only one that runs by itself.
+    // This shortcut matches words. With a reading the task above is the only one that runs by itself; without one it asks first.
     const fastPathReply = !imageAllowed() || readingDecides(context.interpretation, 'authorization') || task?.action === 'analyze' || !scopeAllowsTool(context.capabilityScope,'image',{action:'generate'}) ? null : await tryImageEditFastPath({
       imageAllowed,
       confirm: confirmImage,

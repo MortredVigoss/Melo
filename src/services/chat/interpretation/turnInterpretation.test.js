@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearInterpretationCache, interpretationConnection, interpreterModel, interpretTurn } from './turnInterpretation.js';
+import { clearInterpretationCache, interpretationConnection, interpreterModel, interpretTurn, readerOptions } from './turnInterpretation.js';
+import { interpretationSchema } from '../../../../shared/agent/interpretation/schema.js';
 import { interpretationDifferences, interpretationView, rulesView } from './rulesView.js';
 import { runShadowInterpretation } from './shadowRun.js';
 import { flushPerformanceLogs } from '../../../runtime/performanceTrace.js';
@@ -74,6 +75,13 @@ test('the connection and model follow the turn; the small preset is used only wh
   const env = { MELO_API_KEY: 'env-key', MELO_BASE_URL: 'https://env.invalid', MELO_MODEL: 'env-model' };
   assert.deepEqual(interpretationConnection({ ...connection, activeLlmProfileId: 'p1' }, env), connection);
   assert.deepEqual(interpretationConnection(connection, env), { ...connection, apiKey: 'env-key', baseUrl: 'https://env.invalid', model: 'env-model' });
+});
+
+test('only the small model known to accept it reads without thinking, and only a service that enforces it is sent the shape', () => {
+  const codex = { ...connection, authMode: 'codex' }, effort = (row, model) => readerOptions({ connection: row, model }).fastReasoningEffort;
+  assert.equal(effort(codex, 'gpt-6-luna'), 'none');
+  assert.deepEqual([effort(codex, 'gpt-6.1-sol'), effort(connection, 'gpt-4.1-mini'), effort(connection, 'gpt-6-luna')], [undefined, undefined, undefined]);
+  assert.deepEqual(readerOptions({ connection: codex, model: 'x' }).outputSchema.schema, interpretationSchema()); assert.equal(readerOptions({ connection, model: 'x' }).outputSchema, undefined);
 });
 
 const message = { id: 'm2', role: 'user', content: 'Antworte bitte vollständig offline', attachments: [] };

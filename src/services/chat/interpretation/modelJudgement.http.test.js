@@ -32,7 +32,7 @@ const reply = ({ toolResults, body }) => {
   return { toolCalls: [{ name: 'web_search', arguments: { ...blank, query: 'anything' } }] };
 };
 let read;
-test('a limit holds in words no rule knows, and without a reading the user is asked instead of the rules', { timeout: 100_000 }, t => journey({
+test('a limit holds in words no rule knows, and without a reading the rules decide after the user was asked', { timeout: 100_000 }, t => journey({
   entry: 'src/server.js', model: { reply, internal: { interpretation: request => read(JSON.parse(request.userText).message) } },
 }, async ({ melo, model }) => {
   const { queries, endpoint } = await searchService(t);
@@ -59,21 +59,21 @@ test('a limit holds in words no rule knows, and without a reading the user is as
   await send('And how tall is the tower');
   assert.deepEqual(queries, ['anything'], 'without a limit the same model may search');
 
-  // The reader does not answer in time. These words send the rules searching; now nothing leaves before the user agrees.
+  // The reader does not answer in time. The rules plan a search from these words, and nothing leaves before the user agrees.
   read = () => new Promise(() => {});
   const asked = send(NEWS[0]), first = await pending();
   assert.equal(queries.length, 1, 'nothing is sent while the question is open');
   await melo.post('/api/tools/permission-response', { requestId: first, granted: false });
   await asked;
   assert.equal(queries.length, 1, 'a refusal sends nothing');
-  assert.equal(lastTurn().includes(GUIDANCE), false, 'no plan was made from the words');
+  assert.equal(lastTurn().includes(GUIDANCE), true, 'the plan is the one of the rules');
 
   read = () => 'not a reading';
   const agreed = send(NEWS[1]);
   await melo.post('/api/tools/permission-response', { requestId: await pending(), granted: true, scope: 'task' });
   await agreed;
   assert.equal(queries.length, 2);
-  assert.equal(lastTurn().includes(GUIDANCE), false);
+  assert.equal(lastTurn().includes(GUIDANCE), true);
 
   // Back to the default, the rules decide again and no reader is asked.
   const before = model.requests.filter(request => request.kind === 'interpretation').length;

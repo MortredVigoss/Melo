@@ -22,7 +22,7 @@ import { hydrateAttachments } from '../../media/attachments.js';
 import { detectImageEditIntent, IMAGE_FOLLOW_UP_PATTERN } from './messageBuilder.js';
 import { createOpenAICompatibleReply } from '../../openai.js';
 import { maskQuotedText } from '../../retrieval/requestPolicy.js';
-import { familyReading, readingDecides } from '../../../shared/agent/interpretation/reading.js';
+import { familyReading, readingDecides, readingMissing } from '../../../shared/agent/interpretation/reading.js';
 import { possibleEffects, requestsPicture } from '../../../shared/agent/interpretation/parse.js';
 
 const hasPicture = message => message?.role === 'user' && Array.isArray(message.content) && message.content.some(part => part.type === 'image_url');
@@ -57,6 +57,12 @@ export function inferImageTask(text, messages, explicit, interpretation = null) 
   const instruction = maskQuotedText(text);
   if (readingDecides(interpretation, 'authorization')) return interpretedImageTask(text, instruction, messages, explicit,
     interpretation.text === text ? familyReading(interpretation, 'authorization') : null);
+  const task = imageTaskByRules(text, instruction, messages, explicit);
+  // The rules found nothing to produce, but nobody read the message: the loop may still ask to produce it.
+  return readingMissing(interpretation, 'authorization') && explicit && task?.action === 'analyze' && !imageExecutionDeclined(instruction) ? { ...task, undecided: true } : task;
+}
+
+function imageTaskByRules(text, instruction, messages, explicit) {
   // Discussing a workflow or declining execution must not spend image quota.
   // An explicit analysis route also bypasses the legacy edit shortcut.
   if (

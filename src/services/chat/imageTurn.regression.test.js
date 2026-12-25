@@ -234,6 +234,25 @@ test('a message that could not be read asks before a picture is sent to a servic
   assert.deepEqual(cards, [['refused', ['network']], ['agreed', ['network']]]);
 });
 
+test('without a reading the rules find the picture request, and nothing is paid before the user agrees', async t => {
+  const { resolvePermission } = await import('../../tools/permissions.js');
+  const { runtimeMessage } = await import('../../../shared/agent/runtimeMessages.js');
+  // The fixture answers the interpretation with plain text, so no reading ever arrives.
+  for (const [families, topics] of [['authorization=model', ['media']], ['restrictions=model,authorization=model', ['network', 'media']]]) {
+    const f = await fixture(t, undefined, { MELO_INTERPRETATION: families });
+    const cards = [];
+    const run = (id, answer) => f.send(id, { content: '生成一张海报', imageTask: undefined, sseEmitter: (type, event) => {
+      if (type !== 'tool_permission') return;
+      cards.push(event.confirm); assert.equal(f.requests.length, 0, 'nothing is sent while the question is open');
+      runWithRequestContext(f.context('answer'), () => resolvePermission(event.requestId, answer, 'task'));
+    } });
+    const refused = await run('refused', false);
+    assert.equal(f.requests.length, 0); assert.equal(refused.assistantMessage.content, runtimeMessage('mediaUnconfirmed', 'zh-CN'));
+    await run('agreed', true);
+    assert.equal(f.requests.length, 1, families); assert.deepEqual(cards, [topics, topics]);
+  }
+});
+
 test('a limit on producing pictures turns the image task into looking at the picture', async t => {
   const text = '生成一张海报', reading = JSON.stringify({ taskType: 'factual', risk: 'normal', restrictions: [{ limit: 'generate_media', quote: text, standing: false }], requestedEffects: [], needsCurrentData: false, continuesPrevious: false, replyLanguage: 'zh', refersToPreviousAttachment: false, linksToRead: [] });
   const f = await fixture(t, undefined, { MELO_INTERPRETATION: 'restrictions=model', MELO_MOCK_RESPONSE: reading });
