@@ -88,7 +88,7 @@ final class DesktopPetManager {
   // MARK: start
 
   func start(baseURL: URL, apiToken: String?, completion: @escaping (String?) -> Void) {
-    guard let directory else { completion("当前安装未包含桌面宠物。"); return }
+    guard let directory else { completion(localText("当前安装未包含桌面宠物。")); return }
     stopRequested = false
     if isRunning() { startWatching(); completion(nil); return }
     let process = Process()
@@ -130,7 +130,7 @@ final class DesktopPetManager {
     }
     do { try process.run() } catch {
       starting = false
-      completion("桌宠启动失败：\(error.localizedDescription)")
+      completion(localText("桌宠启动失败：{error}", ["error": error.localizedDescription]))
       return
     }
     self.process = process
@@ -144,13 +144,13 @@ final class DesktopPetManager {
       guard let self else { completion(nil); return }
       self.starting = false
       if let info = self.runtimeInfo(), info.pid == pid { self.startWatching(); completion(nil); return }
-      if process.isRunning { self.startWatching(); completion("桌宠已启动，但 12 秒内未写入运行记录；请查看 \(logPath)。"); return }
+      if process.isRunning { self.startWatching(); completion(localText("桌宠已启动，但 12 秒内未写入运行记录；请查看 {path}。", ["path": logPath])); return }
       self.process = nil
       // Another instance may own the single-instance lock, e.g. the old desktop entry.
       if let info = self.runtimeInfo(), DesktopPetManager.isAlive(info.pid) { self.startWatching(); completion(nil); return }
       completion(process.terminationStatus == 0
-        ? "桌宠立即退出了。若桌面旧入口的桌宠仍在运行，请先退出它再开启。"
-        : "桌宠未能启动（退出码 \(process.terminationStatus)），详见 \(logPath)。")
+        ? localText("桌宠立即退出了。若桌面旧入口的桌宠仍在运行，请先退出它再开启。")
+        : localText("桌宠未能启动（退出码 {code}），详见 {path}。", ["code": "\(process.terminationStatus)", "path": logPath]))
     }
   }
 

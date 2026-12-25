@@ -1,7 +1,7 @@
 import { hostedMcpPresets } from './settingsCatalog.js';
 import { renderBehaviorSettings } from './behaviorSettings.js';
 import { renderInterpretationSettings } from './interpretationSettings.js';
-import { formatTime } from './format.js';
+import { formatRelative, formatTime } from './format.js';
 import {renderConnectorManagement} from './managementActions.js';
 import {renderRetainedFiles} from './chatFiles.js';
 import { t, ui } from './i18n.js';
@@ -74,18 +74,18 @@ export function renderAdvancedPage({
     : externalMcps.map(c => ui`
         <div class="list-row">
           <div class="thread-meta">
-            <span class="chip ${c.config?.lastStatus === 'ok' ? 'is-accent' : ''}">${escapeHtml(c.config?.lastStatus || 'idle')}</span>
-            <span class="chip">${Number(c.config?.toolCount || 0)} tools</span>
-            <span class="chip">${Number(c.config?.resourceCount || 0)} resources</span>
-            <span class="chip">${Number(c.config?.promptCount || 0)} prompts</span>
-            <span class="meta-label">${escapeHtml(c.config?.lastCheckedLabel || 'Never checked')}</span>
+            <span class="chip ${c.config?.lastStatus === 'ok' ? 'is-accent' : ''}">${escapeHtml(t(({ ok: '连接正常', error: '连接失败', idle: '尚未检查' })[c.config?.lastStatus || 'idle'] || c.config.lastStatus))}</span>
+            <span class="chip">${Number(c.config?.toolCount || 0)} 个工具</span>
+            <span class="chip">${Number(c.config?.resourceCount || 0)} 份资源</span>
+            <span class="chip">${Number(c.config?.promptCount || 0)} 个提示词</span>
+            <span class="meta-label">${escapeHtml(formatRelative(c.lastCheckedAt, t('尚未检查')))}</span>
           </div>
           <div class="list-row-title">${escapeHtml(c.name)}</div>
           <div class="list-row-meta">${escapeHtml(c.config?.endpoint || '')}</div>
           ${renderConnectorManagement(c,escapeHtml)}
           <div class="inline-actions">
             <button class="small-button" type="button" data-action="ping-connector" data-connector-id="${escapeHtml(c.id)}">
-              Ping (refresh)
+              检查连接
             </button>
           </div>
         </div>
@@ -95,7 +95,7 @@ export function renderAdvancedPage({
     const state=adv.platformLogin?.[name];if(!state) return '';
     const label=({scan:'请用平台 App 扫码，然后检查登录状态',authenticated:'已登录',expired:'二维码已过期',login_required:'尚未登录'})[state.status];
     const src=state.time>Date.now()-180000 && typeof state.image==='string' && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(state.image)?state.image:null;
-    return escapeHtml(t(label||'未连接'))+(src?`<div><img width="200" height="200" alt="QR" src="${escapeHtml(src)}"></div>`:'');
+    return escapeHtml(t(label||'未连接'))+(src?`<div><img width="200" height="200" alt="${escapeHtml(t('登录二维码'))}" src="${escapeHtml(src)}"></div>`:'');
   };
   const socialName = name=>['melo-xiaohongshu','melo-douyin'].includes(name);
   // The server reports four states (src/mcp/manager.js). A service that failed
@@ -105,7 +105,7 @@ export function renderAdvancedPage({
     : t(({ connecting: '正在连接', unavailable: '连接失败' })[adv.mcpStates?.[name]?.status] || '未连接');
   const configuredNames=[...new Set([...adv.cliServers,...(data.customize?.mcpAuthSurface || []).filter(s=>s.enabled).map(s=>s.id)])];
   const cliServerRows = configuredNames.length === 0
-    ? '<div class="empty-state compact">No active MCP servers.</div>'
+    ? ui`<div class="empty-state compact">没有运行中的 MCP 服务。</div>`
     : configuredNames.map(name => ui`
         <div class="list-row">
           <div class="list-row-title mono">${escapeHtml(name)}</div>
@@ -134,7 +134,7 @@ export function renderAdvancedPage({
   // hand-editing config.json.  Per-agent whitelisting is a separate
   // surface in the Customize → Agents page.
   const presetRows = (mcpPresets || []).length === 0
-    ? '<div class="empty-state compact">No built-in MCP server presets registered.</div>'
+    ? ui`<div class="empty-state compact">没有内置的 MCP 服务。</div>`
     : (mcpPresets || []).map(preset => {
         const enabled = Boolean(preset?.enabled);
         const cmdSummary = ['in-process','bundled-stdio'].includes(preset.transport) ? 'Melo MCP · '+preset.version : preset.transport==='managed-http' ? 'HTTP · '+preset.version : `${preset?.command || ''} ${(preset?.args || []).join(' ')}`.trim();
@@ -145,10 +145,10 @@ export function renderAdvancedPage({
           <div class="list-row">
             <div class="thread-meta">
               ${stateChip}
-              <span class="meta-label">flag: <code>${escapeHtml(preset?.flag || '')}</code></span>
+              <span class="meta-label">配置项：<code>${escapeHtml(preset?.flag || '')}</code></span>
             </div>
-            <div class="list-row-title mono">${escapeHtml(preset?.id || '(unnamed)')}</div>
-            <div class="list-row-meta">${escapeHtml(preset?.description || '')}</div>
+            <div class="list-row-title mono">${escapeHtml(preset?.id || t('未命名'))}</div>
+            <div class="list-row-meta">${escapeHtml(t(preset?.description || ''))}</div>
             <div class="list-row-meta mono">${escapeHtml(cmdSummary)}</div>
             <div class="inline-actions">
               <button class="${buttonClass}"
@@ -170,7 +170,7 @@ export function renderAdvancedPage({
         <div class="header-row">
           <div>
             <h1 class="page-title compact">
-              系统状态
+              工具与任务
               <span class="chip">本机工作空间</span>
             </h1>
             <p class="page-kicker">
@@ -201,7 +201,7 @@ export function renderAdvancedPage({
             <span class="meta-label">${(mcpPresets || []).filter(p => p?.enabled).length} / ${(mcpPresets || []).length} 已启用</span>
           </div>
           <p class="page-kicker-tip">
-            公开平台读取工具默认对所有 Agent 开放，可在「自定义 → Agent」单独关闭。
+            公开平台读取工具默认对所有 Agent 开放，可在 Agent 设置里单独关闭。
           </p>
           <div class="list-stack">
             ${presetRows}

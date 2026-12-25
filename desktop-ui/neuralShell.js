@@ -1,5 +1,6 @@
 import { t, ui, term, escapeHtml as esc } from './i18n.js';
 import { userFacingAgents } from '../src/shared/userAgents.js';
+import { agentLabel, chatTitle } from './serverCopy.js';
 import { renderLanguageControl } from './languageControls.js';
 import { renderAgentAvatar } from './agentAvatar.js';
 import { createRouteSampler } from './neuralSampling.js';
@@ -22,9 +23,9 @@ export function groupForSettings(settings={}) {
 export function neuralEntries(data,group) {
  const view=(name,id,description)=>({name,description,selected:data.settings?.activeView===id,action:'open-view',attrs:`data-view="${id}"`});
  const section=(name,id,description)=>({name,description,selected:data.settings?.activeView==='customize'&&data.settings?.selectedCustomizeSection===id,action:'open-customize-section',attrs:`data-section="${id}"`});
- if(group==='chat')return [{name:t("新对话"),description:t("开始新的思考"),selected:data.settings?.activeView==='chat'&&!data.settings?.selectedChatId,action:'new-chat',attrs:''},view(t("所有对话"),'chats',t("浏览完整历史")),view(t("搜索"),'search',t("查找消息、知识与功能")),...(data.chats||[]).slice(0,10).map(c=>({name:c.title,description:c.preview||t("继续对话"),action:'open-chat',attrs:`data-chat-id="${esc(c.id)}"`,id:c.id}))];
+ if(group==='chat')return [{name:t("新对话"),description:t("开始新的思考"),selected:data.settings?.activeView==='chat'&&!data.settings?.selectedChatId,action:'new-chat',attrs:''},view(t("所有对话"),'chats',t("浏览完整历史")),view(t("搜索"),'search',t("查找消息、知识与功能")),...(data.chats||[]).slice(0,10).map(c=>({name:chatTitle(c.title),description:c.preview||t("继续对话"),action:'open-chat',attrs:`data-chat-id="${esc(c.id)}"`,id:c.id}))];
  if(group==='projects')return [view(t("项目总览"),'projects',t("创建项目与管理工作区")),...(data.projects||[]).slice(0,12).map(p=>({name:p.name,description:p.summary||t("打开项目"),action:'focus-project',attrs:`data-project-id="${esc(p.id)}"`,id:p.id}))];
- if(group==='agents')return [section(t("Agent管理"),'agents',t("创建、导入与管理Agent")),...userFacingAgents(data.customize?.agents||[]).map(a=>({name:a.name,description:a.description||t("配置Agent"),action:'select-agent-profile',attrs:`data-agent-id="${esc(a.id)}"`,id:a.id}))];
+ if(group==='agents')return [section(t("Agent管理"),'agents',t("创建、导入与管理Agent")),...userFacingAgents(data.customize?.agents||[]).map(a=>({name:agentLabel(a),description:a.description||t("配置Agent"),action:'select-agent-profile',attrs:`data-agent-id="${esc(a.id)}"`,id:a.id}))];
  if(group==='knowledge')return [view(t("知识与成果"),'artifacts',t("添加知识、保存成果，在对话中选用")),section(t("记忆"),'memory',t("长期记忆与检索状态")),section(t("技能"),'skills',t("可复用的工作方法"))];
  return [view(t("系统设置"),'settings',t("个人资料、外观、语音与数据")),view(t("模型"),'model',t("模型连接与用量")),section(t("连接器"),'connectors',t("应用与工作区连接")),section(t("工具与任务"),'advanced',t("MCP、后台任务与运行状态")),section(t("定时任务"),'schedules',t("到时间自动做的事")),section(t("安全"),'safety',t("查看文件权限与授权规则"))];
 }

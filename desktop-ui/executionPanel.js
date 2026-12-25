@@ -2,7 +2,7 @@ import { applyButtonStyles } from './buttonStyles.js';
 import { escapeHtml } from './i18n.js';
 import { t, ui, currentLanguage, runtimeCompletionText } from './i18n.js';
 // Names of stages and calls, reason codes and refused calls in the interface language (agent audit 2026-11-10).
-import { stageName as runtimeStageName, stageOutput as runtimeStageOutput, callStatus } from './executionText.js';
+import { stageName as runtimeStageName, stageOutput as runtimeStageOutput, callStatus, sceneLabel } from './executionText.js';
 import { appliedEdits, renderCodeChange, renderChangeList, renderExecutionDetail, renderSessionEvents, executionApiLine, renderExecutionSignal, renderReasoningRecords, renderExecutionTiming } from './executionDetails.js';
 import { EXECUTION_MODULES, sessionEvents, moduleActivity, projectPhoneToolStages, sceneFinished, finishExecutionScene, visibleSceneSources, sourceReadingLabel, sceneSourceUrl } from '/shared/executionScene.js';
 import { sceneMembers, operationVerb } from '/shared/executionBoard.js';
@@ -126,7 +126,7 @@ function ensureWarRoom() {
 function regionExtra(id) {
   focus = id;
   const scene = selectedScene();
-  if (id === 'search') return ui`<div class="war-extra">${renderSearchTrail(scene)}<div class="war-source-grid">${renderDetails(detailsFor(scene))}</div>${(scene?.sources.length || 0) > 5 ? ui`<button type="button" class="war-link" data-execution-action="more">${more ? '收起至五个' : '展开更多 · 最多十个'}</button>` : ''}</div>`;
+  if (id === 'search') return ui`<div class="war-extra">${renderSearchTrail(scene)}<div class="war-source-grid">${renderDetails(detailsFor(scene))}</div>${(scene?.sources.length || 0) > 5 ? ui`<button type="button" class="war-link" data-execution-action="more">${more ? t('收起至五个') : t('展开更多 · 最多十个')}</button>` : ''}</div>`;
   if (id === 'compute') return ui`<div class="war-extra">${renderReasoningRecords(scene, statusNames)}</div>`;
   if (id === 'create') return ui`<div class="war-extra">${renderCandidates(scene)}</div>`;
   return '';
@@ -167,26 +167,26 @@ function renderDetails(items) {
     const sourceUrl = new URL(linkUrl);
     const title = source.titleProvided ? source.title : source.citationLabel || (sourceUrl.pathname === '/' ? sourceUrl.hostname : sourceUrl.pathname.split('/').filter(Boolean).slice(-2).join('/'));
     const reading = sourceReadingLabel(source), citation = source.cited ? t('已被最终引用') : t('未被最终引用');
-    return ui`<a class="execution-label execution-source" data-node-id="${escapeHtml(source.id)}" data-priority="${index < 5 ? 'primary' : 'secondary'}" data-cited="${source.cited}" href="${escapeHtml(linkUrl)}" data-external-url="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(`${source.titleProvided ? source.title : '页面标题未提供'}\n${linkUrl}\n${reading}\n${citation}\n服务：${source.providers.join('、') || '未报告'}${source.recovered ? '\n从截断记录与最终引用恢复；正文范围未知' : ''}`)}"><span class="execution-source-rank">${String(index + 1).padStart(2, '0')} · ${source.cited ? '回答引用' : index < 5 ? '相关来源' : '更多候选'}</span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(new URL(source.url).hostname)}</small><small>${escapeHtml(reading)}</small><small>${source.cited ? '✦ 已引用' : '未引用 · 点击检查'}</small></a>`;
+    return ui`<a class="execution-label execution-source" data-node-id="${escapeHtml(source.id)}" data-priority="${index < 5 ? 'primary' : 'secondary'}" data-cited="${source.cited}" href="${escapeHtml(linkUrl)}" data-external-url="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(`${source.titleProvided ? source.title : t('页面标题未提供')}\n${linkUrl}\n${reading}\n${citation}\n${t('服务：{name}', { name: source.providers.join(t('、')) || t('未报告') })}${source.recovered ? `\n${t('从截断记录与最终引用恢复；正文范围未知')}` : ''}`)}"><span class="execution-source-rank">${String(index + 1).padStart(2, '0')} · ${source.cited ? t('回答引用') : index < 5 ? t('相关来源') : t('更多候选')}</span><strong>${escapeHtml(title)}</strong><small>${escapeHtml(new URL(source.url).hostname)}</small><small>${escapeHtml(reading)}</small><small>${source.cited ? t('✦ 已引用') : t('未引用 · 点击检查')}</small></a>`;
   }).join('');
 }
 function renderSearchTrail(scene) {
   const ops = (scene?.operations || []).filter(op => op.module === 'search');
-  return ui`<div class="execution-search-trail" aria-label="真实检索调用">${ops.map(op => ui`<button data-execution-action="inspect" data-operation="${escapeHtml(op.id)}" title="${escapeHtml(`${op.input || ''}\n${op.resultSummary || op.status}`)}"><b>${escapeHtml(op.provider === 'iPhone' ? runtimeStageName(op) : op.provider || op.name)}</b> · ${escapeHtml((op.provider === 'iPhone' ? runtimeStageOutput(op) : op.resultSummary) || statusNames[op.status])}</button>`).join('')}</div>`;
+  return ui`<div class="execution-search-trail" aria-label="真实检索调用">${ops.map(op => ui`<button data-execution-action="inspect" data-operation="${escapeHtml(op.id)}" title="${escapeHtml(`${op.input || ''}\n${op.resultSummary || op.status}`)}"><b>${escapeHtml(op.provider === 'iPhone' ? runtimeStageName(op) : sceneLabel(op.provider) || op.name)}</b> · ${escapeHtml((sceneLabel(op.provider) === 'iPhone' ? runtimeStageOutput(op) : op.resultSummary) || statusNames[op.status])}</button>`).join('')}</div>`;
 }
 function renderCandidates(scene) {
   const artifacts = scene?.artifacts || [];
   const stages = moduleActivity(scene, 'create').operations;
   const delivery = ui`<div class="execution-pipeline" aria-label="模型与交付记录">${stages.map(stage => ui`<button data-execution-action="inspect" data-operation="${escapeHtml(stage.id)}" data-stage-status="${escapeHtml(stage.status)}"><strong>${escapeHtml(runtimeStageName(stage, currentLanguage()))}</strong><span>${escapeHtml(statusNames[stage.status] || stage.status)}</span><small>${escapeHtml(runtimeStageOutput(stage) || stage.input || t("等待返回"))}</small>${stage.api ? ui`<small class="execution-api-line">${escapeHtml(executionApiLine(stage))}</small>` : ''}</button>`).join('')}</div>`;
   const previews = (scene?.previews || []).filter(p => !artifacts.some(a=>a.operationId===p.operationId));
-  const previewCards = previews.map(p => ui`<article class="execution-candidate execution-preview"><img src="${escapeHtml(p.url)}" alt="服务返回的生成预览"><p>${sceneFinished(scene)?'生成未完成的预览':'生成中的预览'} · 非最终成果</p></article>`).join('');
+  const previewCards = previews.map(p => ui`<article class="execution-candidate execution-preview"><img src="${escapeHtml(p.url)}" alt="服务返回的生成预览"><p>${sceneFinished(scene)?t('生成未完成的预览'):t('生成中的预览')} · 非最终成果</p></article>`).join('');
   const missing = Math.max(0,(scene?.imageTask?.count || 0)-artifacts.filter(a=>a.kind==='image').length);
   const retry = imageRetryHandler && sceneFinished(scene) && missing ? ui`<button class="execution-image-retry" data-execution-action="retry-images">重试缺少的 ${missing} 张 · 发起新请求</button>` : '';
   if (!artifacts.length) return stages.length || previews.length ? ui`<div class="execution-outcomes">${delivery}<div class="execution-candidates">${previewCards}</div>${retry}</div>` : ui`<div class="execution-empty"><strong>还没有模型与交付记录</strong>旧任务未记录的接收、整理与保存过程不会补造</div>`;
   const images = artifacts.filter(a => a.kind === 'image'), selected = scene.selectedImageIds || [];
   return ui`<div class="execution-outcomes"><details class="execution-delivery-details"><summary>查看 ${stages.length} 条执行记录</summary>${delivery}</details>${retry}<div class="execution-candidates">${previewCards}${artifacts.map(artifact => ui`<article class="execution-candidate" data-selected="${selected.includes(artifact.id)}">
-    <a href="${escapeHtml(artifact.url)}" data-external-url="${escapeHtml(artifact.url)}" target="_blank" rel="noopener noreferrer">${artifact.kind === 'image' ? ui`<img src="${escapeHtml(artifact.url)}" alt="${escapeHtml(artifact.title)}" loading="lazy">` : escapeHtml(artifact.title)}</a>
-    <p>${escapeHtml(artifact.title)} ${selected.includes(artifact.id) ? `· 展示第 ${selected.indexOf(artifact.id) + 1} 张` : '· 可检查候选'}</p>
+    <a href="${escapeHtml(artifact.url)}" data-external-url="${escapeHtml(artifact.url)}" target="_blank" rel="noopener noreferrer">${artifact.kind === 'image' ? ui`<img src="${escapeHtml(artifact.url)}" alt="${escapeHtml(sceneLabel(artifact.title))}" loading="lazy">` : escapeHtml(sceneLabel(artifact.title))}</a>
+    <p>${escapeHtml(sceneLabel(artifact.title))} ${selected.includes(artifact.id) ? `· ${t('展示第 {index} 张', { index: selected.indexOf(artifact.id) + 1 })}` : `· ${t('可检查候选')}`}</p>
     ${artifact.requestedModel ? ui`<small>${escapeHtml(artifact.engine)} · 请求 ${escapeHtml(artifact.requestedModel)} · 返回 ${escapeHtml(artifact.reportedModel || t("服务未报告"))}</small>` : ''}
     ${artifact.requestedQuality ? ui`<small aria-label="查看图片质量">质量：请求 ${escapeHtml(artifact.requestedQuality)} · 返回 ${escapeHtml(artifact.reportedQuality || t("服务未报告"))}</small>` : ''}
     ${artifact.beforeUrl ? ui`<details class="execution-comparison"><summary>查看修改前后</summary><div><figure><img src="${escapeHtml(artifact.beforeUrl)}" alt="修改前" loading="lazy"><figcaption>修改前</figcaption></figure><figure><img src="${escapeHtml(artifact.url)}" alt="修改后" loading="lazy"><figcaption>修改后</figcaption></figure></div></details>` : ''}
@@ -245,7 +245,7 @@ function displayChange(record, page) {
       target.setAttribute('aria-label', t('代码改动'));
       target.showPopover();
     }
-    const heading = inspect ? '<header><strong>'+escapeHtml(record.querySelector('summary').innerText)+'</strong><button type="button" data-dismiss-change aria-label="'+escapeHtml(t('关闭'))+'">×</button></header>' : '';
+    const heading = inspect ? '<header><strong>'+escapeHtml(record.querySelector('summary').innerText)+'</strong><button type="button" data-dismiss-change aria-label="'+escapeHtml(t('关闭窗口'))+'">×</button></header>' : '';
     target.innerHTML = heading + renderCodeChange(op.change, page);
     if (inspect && !page) target.querySelector('[data-dismiss-change]').focus({preventScroll:true});
     return target;
@@ -394,8 +394,8 @@ function handoff(scene, imageOnly = false) {
   const deliveries = imageOnly ? [] : scene.sources.filter(s => s.cited).slice(0, 4).map(source => ({ module: 'search', nodeId: source.id, label: source.title, target: links.find(a => sceneSourceUrl(a.dataset.externalUrl || a.href) === sceneSourceUrl(source.url)) }));
   const calculation = scene.operations.find(op => op.module === 'compute' && op.status === 'completed');
   if (!imageOnly && calculation) deliveries.push({ module: 'compute', label: calculation.result || calculation.output, target: message.querySelector('.message-bubble') });
-  if (scene.selectedImageIds.length) deliveries.push({ module: 'create', label: '已选图片', target: message.querySelector('.message-image') });
-  if (!imageOnly) for (const artifact of scene.artifacts.filter(a => a.kind === 'file')) deliveries.push({ module: 'create', label: artifact.title, target: links.find(a => [artifact.url, artifact.originalUrl].includes(a.dataset.externalUrl || a.href)) });
+  if (scene.selectedImageIds.length) deliveries.push({ module: 'create', label: t('已选图片'), target: message.querySelector('.message-image') });
+  if (!imageOnly) for (const artifact of scene.artifacts.filter(a => a.kind === 'file')) deliveries.push({ module: 'create', label: sceneLabel(artifact.title), target: links.find(a => [artifact.url, artifact.originalUrl].includes(a.dataset.externalUrl || a.href)) });
   for (const item of deliveries) {
     if (!item.target) continue;
     const target = item.target.getBoundingClientRect(), stage = host.getBoundingClientRect();
@@ -440,7 +440,7 @@ document.addEventListener('click', async event => {
     selectionError = ''; selectionBusy = true; paint();
     try {
       const response = await fetch('/api/chat/scenes/select-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatId: scene.chatId, runId: scene.runId, artifactId: trigger.dataset.artifact, slot }) });
-      const payload = await response.json(); if (!response.ok) throw new Error(payload.error || '选择失败');
+      const payload = await response.json(); if (!response.ok) throw new Error(payload.error || t('选择失败'));
       receiveExecutionScene(payload.scene); refreshChat(); handoff(payload.scene, true);
     } catch (error) { selectionError = error.message; }
     finally { selectionBusy = false; paint(); }

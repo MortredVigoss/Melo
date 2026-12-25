@@ -78,12 +78,12 @@ function optimisticMessagePreview(message) {
   const attachments = Array.isArray(message?.attachments) ? message.attachments : [];
   if (attachments.length) {
     const attachmentKinds = [...new Set(attachments.map(attachment => attachment.kind).filter(Boolean))];
-    return `${attachments.length} attachment${attachments.length === 1 ? '' : 's'}${
+    return `${t('{count} 个附件', { count: attachments.length })}${
       attachmentKinds.length ? ` · ${attachmentKinds.join(', ')}` : ''
     }`;
   }
 
-  return 'No messages yet.';
+  return t('还没有消息。');
 }
 
 function optimisticChatTitle(message) {
@@ -338,7 +338,7 @@ function readFileAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error(`Failed to read ${file.name}.`));
+    reader.onerror = () => reject(new Error(t('无法读取 {name}。', { name: file.name })));
     reader.readAsDataURL(file);
   });
 }
@@ -376,7 +376,7 @@ async function appendComposerFiles(files, targetDraft) {
   for (const file of files) {
     const kind = detectAttachmentKindFromFile(file);
     if (!kind) {
-      notify({level:'error',text:`${file.name} is not supported yet. Add images, video, audio, or PDF files here.`});
+      notify({level:'error',text:t('暂不支持 {name}。这里可以添加图片、视频、音频和 PDF。', { name: file.name })});
       continue;
     }
     // Photos up to 100 MB are sent as a bounded copy; videos up to 500 MB are uploaded as a file; other files keep 20 MB.
@@ -442,7 +442,7 @@ async function promptComposerLinkAttachment() {
     return;
   }
   if (!/^https?:\/\//i.test(url)) {
-    notify({level:'error',text:'Please paste a full http or https link.'});
+    notify({level:'error',text:t('请输入完整的 http 或 https 链接')});
     return;
   }
   // Reuse the same classifier as text-paste promotion so YouTube / audio /
@@ -500,7 +500,7 @@ const voiceInput = createVoiceInput({
     const preview = document.querySelector('.voice-preview-body');
     if (samePhase && voiceInputActive(state) && preview) {
       // Partial words must not rebuild the chat, interrupt scrolling or break IME typing.
-      preview.textContent = state.preview || '识别内容将进入输入框，不会自动发送。';
+      preview.textContent = state.preview || t('识别内容将进入输入框，不会自动发送。');
       return;
     }
     render();

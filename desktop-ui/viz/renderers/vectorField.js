@@ -7,6 +7,7 @@
 //   - 'dipole'  : + source near top, sink near bottom
 // Optional slider `strength` scales all vectors; sliders `cx`/`cy` move
 // the origin.
+import { t } from '../../i18n.js';
 import {
   bindParamSliders,
   escapeAttr,
@@ -54,7 +55,7 @@ export default function mountVectorField(host, spec) {
   host.innerHTML = `
     ${renderCardHeader(spec)}
     <canvas class="viz-canvas" width="${CANVAS_W}" height="${CANVAS_H}"></canvas>
-    <div class="viz-readout">Field type: ${escapeAttr(fieldType)}</div>
+    <div class="viz-readout">${t('场的类型：{type}', { type: escapeAttr(fieldType) })}</div>
     ${renderParamsHtml(params)}
     ${renderCardFooter(spec)}
   `;

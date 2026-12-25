@@ -5,7 +5,7 @@
 // speaking state through the context. DOM, classes, data-attributes, ids and
 // action names are unchanged. renderTextBlock / renderInlineText stay in app.js (the artifacts
 // page renders documents with them too) and arrive through the context.
-import { ui } from '../../i18n.js';
+import { t, ui } from '../../i18n.js';
 import { replyPlainText, readReplyFence } from '../../../shared/replyDocument.js';
 import { renderAttachmentCards } from '../../attachmentCards.js';
 import { describeAudioExtractionStatus, describeVideoExtractionStatus } from '../../videoStatus.js';
@@ -266,8 +266,8 @@ function renderMessageActions(message) {
         type="button"
         data-action="speak-message"
         data-message-id="${escapeHtml(message.id)}"
-        title="${isSpeaking ? 'Stop speaking' : 'Read aloud'}"
-        aria-label="${isSpeaking ? 'Stop speaking' : 'Read aloud'}"
+        title="${isSpeaking ? t('停止朗读') : t('朗读')}"
+        aria-label="${isSpeaking ? t('停止朗读') : t('朗读')}"
       >
         <span class="toolbar-icon">${isSpeaking ? icon.speakOff : icon.speak}</span>
       </button>

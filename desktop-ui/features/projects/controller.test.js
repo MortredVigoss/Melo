@@ -66,7 +66,7 @@ test('new project: the form draft lives in feature state, create posts it once a
 
 test('a nameless project is refused locally without a request', async () => {
   const h = harness();
-  await assert.rejects(h.forms.dispatch('project-create', { form: null }), /Project name is required/);
+  await assert.rejects(h.forms.dispatch('project-create', { form: null }), /请填写项目名称/);
   assert.deepEqual(h.calls, []);
   assert.deepEqual(h.errors, [], 'the form owner receives the error and retains its edit session');
 });

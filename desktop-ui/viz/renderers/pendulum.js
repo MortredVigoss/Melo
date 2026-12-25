@@ -1,4 +1,5 @@
 import { sceneColor } from '../../../src/shared/visualTokens.js';
+import { t } from '../../i18n.js';
 // Simple pendulum renderer — small-angle approximation.
 // Params: L (length, m), g (gravity, m/s²), theta0 (amplitude, degrees)
 import {
@@ -39,7 +40,7 @@ export default function mountPendulum(host, spec) {
     const L = paramValue(params, 'L', DEFAULTS.L);
     const g = paramValue(params, 'g', DEFAULTS.g);
     const period = 2 * Math.PI * Math.sqrt(L / g);
-    if (readout) readout.textContent = `Period T ≈ ${period.toFixed(2)} s`;
+    if (readout) readout.textContent = t('周期 T ≈ {value} s', { value: period.toFixed(2) });
   }
   updateReadout();
 
@@ -48,8 +49,7 @@ export default function mountPendulum(host, spec) {
     const g = paramValue(params, 'g', DEFAULTS.g);
     const theta0 = (paramValue(params, 'theta0', DEFAULTS.theta0) * Math.PI) / 180;
     const omega = Math.sqrt(g / Math.max(L, 0.01));
-    const t = elapsedMs / 1000;
-    const theta = theta0 * Math.cos(omega * t);
+    const theta = theta0 * Math.cos(omega * elapsedMs / 1000);
 
     const ctx = resizeCanvas(canvas, CANVAS_W, CANVAS_H);
     if (!ctx) return;

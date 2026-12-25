@@ -128,3 +128,13 @@ test('exact filename is not displaced by the first twenty fuzzy matches', async 
   const result = await buildSearchResults('melo-smoke', fixtureState(), { ...EMPTY_WORKSPACE, filePaths });
   assert.equal(result.files[0]?.filePath, 'melo-smoke-output.md');
 });
+
+test('a page is found by the name it carries in each interface language', async () => {
+  const { translations } = await import('../../../desktop-ui/translations.js');
+  for (const [name, id] of [['安全', 'feature-safety'], ['工具与任务', 'feature-advanced'], ['定时任务', 'feature-schedules'], ['知识与成果', 'feature-artifacts'], ['模型', 'feature-model']]) {
+    for (const shown of Object.values(translations[name])) {
+      const results = await buildSearchResults(shown, fixtureState(), EMPTY_WORKSPACE);
+      assert.equal(results.features[0]?.id, id, `${shown} → ${results.features.map(item => item.id)}`);
+    }
+  }
+});

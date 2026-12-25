@@ -203,7 +203,7 @@ export function renderImageTaskControls(attachments = [], owner = draftOwner) {
     ${images.length ? ui`<div class="inline-actions"><button type="button" class="small-button" data-action="image-mask">${draft.mask ? t("重画局部遮罩") : t("绘制局部遮罩")}</button>${draft.mask ? ui`<button type="button" class="small-button" data-action="image-mask-clear">移除遮罩</button><span>仅修改透明区域</span>` : ''}</div>` : ''}
     ${draft.action !== 'analyze' ? ui`<label><input form="image-task-settings" type="checkbox" data-image-task="inspect" ${draft.inspect ? 'checked' : ''}> 核对生成结果（每张额外一次视觉请求，不自动重生成）</label>` : ''}
     <button type="button" class="small-button" data-action="image-task-clear">${t("清空")}</button>
-    <p class="list-row-meta">${draft.action === 'analyze' ? t("原图保留，裁切只用于本次识别。") : '保留你的完整要求，区分修改目标与保留项。核对是模型判断，结果会随图片显示；不自动重生成或跨平台重试。'}</p>
+    <p class="list-row-meta">${draft.action === 'analyze' ? t("原图保留，裁切只用于本次识别。") : t('保留你的完整要求，区分修改目标与保留项。核对是模型判断，结果会随图片显示；不自动重生成或跨平台重试。')}</p>
   </div>`
       : ''
   }</div>`;
@@ -364,8 +364,8 @@ export async function handleImageAction(action, { config, attachments, api, rend
   }
   if (action === 'image-mask' && draft) {
     if ((config.imageSettings?.engine || 'codex-oauth') !== 'openai-api') {
-      status = '局部遮罩需要图像 API，请先在系统 → 模型中选择。';
-      notify({level:'error',text:t(status)});
+      status = t('局部遮罩需要图像 API，请先在「系统 → 模型」中选择。');
+      notify({level:'error',text:status});
       render();
       return true;
     }
@@ -395,7 +395,7 @@ async function drawMask(url) {
   img.src = url;
   await img.decode();
   if (img.naturalWidth * img.naturalHeight > 20_000_000)
-    throw new Error('局部编辑原图过大，请先缩小至 2000 万像素以内。');
+    throw new Error(t('局部编辑原图过大，请先缩小至 2000 万像素以内。'));
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = 'image-mask-dialog';

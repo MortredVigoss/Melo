@@ -1,4 +1,4 @@
-import { ui } from './i18n.js';
+import { t, ui } from './i18n.js';
 import { videoExtraction } from './videoKnowledge.js';
 export function renderAttachmentCards(message, { savedVideoKnowledge = {}, escapeHtml, truncate, icon, attachmentLabel, isPdfAttachment, describeAudioExtractionStatus, describeVideoExtractionStatus, extractTextUrls = () => [] }) {
   const attachments = Array.isArray(message?.attachments) ? message.attachments : [];
@@ -46,23 +46,23 @@ export function renderAttachmentCards(message, { savedVideoKnowledge = {}, escap
     const body = preview?.text
       ? compactPreviewText(preview.text)
       : '';
-    const previewText = body || 'Readable preview extracted. Click to open the original page.';
+    const previewText = body || t('已提取可读的预览。点击打开原网页。');
     const imageUrl = /^https?:\/\//i.test(String(meta.previewImage || ''))
       ? String(meta.previewImage)
       : '';
     const source = String(meta.source || '').toLowerCase();
     const previewStatus = (() => {
-      if (!preview) return 'Link only';
-      if (meta.directMediaExtractionSucceeded) return 'Deep media parsed';
-      if (meta.directMediaExtractionAttempted) return 'Preview read · media parse unavailable';
-      if (source === 'pdf-parse') return 'PDF text extracted';
-      if (source === 'readability') return 'Article text extracted';
-      if (source.includes('yt-dlp')) return 'Video metadata extracted';
-      if (source.includes('browser:')) return 'Browser preview extracted';
-      if (source.includes('douyin-ssr')) return 'Share preview + page text';
-      if (source.includes('share-preview')) return 'Share preview extracted';
-      if (source.includes('opengraph')) return 'OpenGraph preview extracted';
-      return 'Preview extracted';
+      if (!preview) return t('只有链接');
+      if (meta.directMediaExtractionSucceeded) return t('已解析音视频内容');
+      if (meta.directMediaExtractionAttempted) return t('已读取预览，音视频内容无法解析');
+      if (source === 'pdf-parse') return t('已提取 PDF 文字');
+      if (source === 'readability') return t('已提取正文');
+      if (source.includes('yt-dlp')) return t('已提取视频信息');
+      if (source.includes('browser:')) return t('已从浏览器提取预览');
+      if (source.includes('douyin-ssr')) return t('已提取分享预览和页面文字');
+      if (source.includes('share-preview')) return t('已提取分享预览');
+      if (source.includes('opengraph')) return t('已提取网页预览');
+      return t('已提取预览');
     })();
     const metaLine = [meta.author, meta.siteName, previewStatus].filter(Boolean).join(' · ');
     const cardIcon = isPdfAttachment(attachment) ? icon.file : icon.link;
@@ -71,11 +71,11 @@ export function renderAttachmentCards(message, { savedVideoKnowledge = {}, escap
       ? ` data-external-url="${escapeHtml(attachment.url)}" role="link" tabindex="0"`
       : '';
     const cardAction = canOpenOriginal
-      ? 'Click to open in browser'
-      : 'Attached locally';
+      ? t('点击在浏览器中打开')
+      : t('本机附件');
     const unavailableText = canOpenOriginal
-      ? 'Melo has not extracted readable text for this link yet. Click to open it in your browser.'
-      : 'Melo has this local attachment, but no readable text was extracted yet.';
+      ? t('Melo 还没有从这个链接提取到文字。点击在浏览器中打开。')
+      : t('Melo 已收到这个附件，但还没有提取到文字。');
 
     return ui`
       <div class="message-attachment-card link-card" data-copyable-surface${cardOpenAttrs}>

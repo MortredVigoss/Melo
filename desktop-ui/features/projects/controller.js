@@ -33,7 +33,7 @@ async function handleCreateProject() {
   if (projectsState.projectCreating) return;
   const { name, summary, instructions, tag, workspacePath } = projectsState.draftProject;
   if (!name.trim()) {
-    throw new Error('Project name is required.');
+    throw new Error(t('请填写项目名称。'));
   }
 
   projectsState.projectCreating = true;

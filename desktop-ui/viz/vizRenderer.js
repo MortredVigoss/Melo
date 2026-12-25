@@ -16,6 +16,7 @@
 // changes (model issued a new viz), we dispose the old renderer and
 // mount fresh.
 
+import { t } from '../i18n.js';
 import mountProjectile from './renderers/projectile.js';
 import mountTree from './renderers/tree.js';
 import mountPendulum from './renderers/pendulum.js';
@@ -53,14 +54,14 @@ import mountTimeline from './renderers/timeline.js';
 function _renderGlobeFlightError(host, stage, err) {
   host.classList.remove('viz-card-loading-3d');
   host.classList.add('viz-card-error');
-  const msg = (err && (err.message || String(err))) || 'unknown error';
+  const msg = (err && (err.message || String(err))) || t('未知错误');
   const stack = err && err.stack ? String(err.stack).split('\n').slice(0, 4).join('\n') : '';
   host.innerHTML = '';
   const card = document.createElement('div');
   card.className = 'viz-card-error-body';
   const title = document.createElement('div');
   title.className = 'viz-card-error-title';
-  title.textContent = '3D visualization failed to load';
+  title.textContent = t('3D 图形没能加载');
   const subtitle = document.createElement('div');
   subtitle.className = 'viz-card-error-subtitle';
   subtitle.textContent = stage ? `(${stage})` : '';
@@ -78,7 +79,7 @@ function mountGlobeFlightLazy(host, viz) {
   // Show a small "loading 3D scene…" placeholder so the card never looks
   // empty while three.js is fetched. Swallowed once the real mount runs.
   host.classList.add('viz-card', 'viz-card-scene3d', 'viz-card-loading-3d');
-  host.textContent = 'Loading 3D scene…';
+  host.textContent = t('正在载入 3D 场景…');
 
   // Pre-flight: probe each vendor asset the importmap resolves to. If any of
   // them 404 (missing node_modules/three in the shipped bundle, server
@@ -307,7 +308,7 @@ export function mountVizBlocks(rootEl, specsById) {
       // Never let a renderer bug take down the surrounding chat UI.
       console.warn('[viz] renderer failed:', err);
       host.classList.add('viz-card', 'viz-card-error');
-      host.textContent = 'Visualization failed to load.';
+      host.textContent = t('图形没能显示出来。');
     }
   });
 

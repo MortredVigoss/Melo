@@ -1,4 +1,5 @@
-import { formatUsageCost } from './format.js';
+import { formatRelative, formatUsageCost } from './format.js';
+import { agentLabel, chatTitle, commandTemplateText, searchBucketItem, workerName } from './serverCopy.js';
 import { announceUsageBudgets } from './usageBudget.js';
 import { renderDevelopmentPanel, handleDevelopment } from './features/development/panel.js';
 import { applyButtonStyles } from './buttonStyles.js';
@@ -550,7 +551,7 @@ function buildPatchPreview(filePath, beforeText = '', afterText = '') {
   if (beforeText === afterText) {
     return {
       hasChanges: false,
-      lines: ['No changes to preview.'],
+      lines: [t('没有可预览的改动。')],
     };
   }
 
@@ -564,7 +565,7 @@ function buildPatchPreview(filePath, beforeText = '', afterText = '') {
   }
 
   if (operations.length > 320) {
-    renderedLines.push(' ... patch preview truncated ...');
+    renderedLines.push(` … ${t('后面的改动未显示')} …`);
   }
 
   return {
@@ -580,7 +581,7 @@ function renderPatchPreviewBlock(title, filePath, beforeText, afterText) {
     <div class="patch-preview-card">
       <div class="header-row">
         <h3 class="subsection-title">${escapeHtml(title)}</h3>
-        <span class="meta-label">${preview.hasChanges ? 'Ready to apply' : 'No changes'}</span>
+        <span class="meta-label">${preview.hasChanges ? t('可以应用') : t('没有改动')}</span>
       </div>
       <div class="patch-preview">
         ${preview.lines
@@ -641,10 +642,10 @@ function renderTtsVoicePanel() {
   const macosVoices = uiState.ttsMacosVoices;
   const macosVoiceOptions = (() => {
     if (!uiState.ttsMacosVoicesLoaded) {
-      return ui`<option value="">Loading…</option>`;
+      return ui`<option value="">加载中…</option>`;
     }
     if (macosVoices.length === 0) {
-      return ui`<option value="">(no /usr/bin/say voices found)</option>`;
+      return ui`<option value="">没有找到系统音色</option>`;
     }
     // Group by language family — en first (most users), then everything
     // else alphabetised by lang code.
@@ -654,7 +655,7 @@ function renderTtsVoicePanel() {
     const opt = v =>
       ui`<option value="${escapeHtml(v.name)}" ${uiState.ttsMacosVoiceName === v.name ? 'selected' : ''}>${escapeHtml(v.name)} (${escapeHtml(v.lang)})</option>`;
     return [
-      ui`<option value="">Auto-detect by language</option>`,
+      ui`<option value="">按语言自动选择</option>`,
       ...enMac.map(opt),
       otherMac.length ? ui`<option disabled>──────────</option>` : '',
       ...otherMac.map(opt),
@@ -665,7 +666,7 @@ function renderTtsVoicePanel() {
     <div class="tts-voice-panel">
       <div class="tts-panel-header">
         <span class="toolbar-icon toolbar-icon-compact">${icon.speak}</span>
-        Voice settings
+        音色与朗读设置
       </div>
 
       <label class="tts-panel-row checkbox-row">
@@ -675,18 +676,18 @@ function renderTtsVoicePanel() {
       <p class="tts-panel-hint">按每个 Agent 的语音设置朗读：模式、音色和风格在 Agent 页设置。</p>
 
       <div class="tts-panel-divider"></div>
-      <div class="tts-panel-section-label">Voice source</div>
+      <div class="tts-panel-section-label">声音来源</div>
 
       ${radioRow(
-        'Auto',
-        'Tries API voice first · falls back to macOS say · default',
+        t('自动选择声音'),
+        t('先用 API 语音，不可用时改用 macOS 语音（默认）'),
         engine === 'auto',
         'data-action="set-tts-engine"', 'data-engine="auto"'
       )}
 
       ${radioRow(
-        'macOS voice',
-        'System speakers · /usr/bin/say · no setup',
+        t('macOS 语音'),
+        t('用系统自带的朗读，不用设置'),
         engine === 'macos',
         'data-action="set-tts-engine"', 'data-engine="macos"'
       )}
@@ -707,10 +708,10 @@ function renderTtsVoicePanel() {
         // the desktop app misled users; expose it as "Desktop native voice"
         // there instead.  Real browsers keep the original label.
         const isWebView = Boolean(window.webkit?.messageHandlers?.meloVoice);
-        const label = isWebView ? 'Desktop native voice' : 'Browser voice';
+        const label = isWebView ? t('桌面系统语音') : t('浏览器语音');
         const hint = isWebView
-          ? 'AVSpeechSynthesizer via system bridge · picker unused here'
-          : 'In-page · speechSynthesis · WebKit voices';
+          ? t('由桌面应用调用系统语音，这里不能选音色')
+          : t('用浏览器自带的朗读');
         return radioRow(
           label,
           hint,
@@ -722,7 +723,7 @@ function renderTtsVoicePanel() {
       ${engine === 'browser' && browserVoices.length > 0 ? ui`
         <div class="tts-panel-sub">
           <select class="tts-voice-select" data-action="select-tts-browser-voice"
-                  ${window.webkit?.messageHandlers?.meloVoice ? 'disabled title="Voice picker only applies in actual browsers — desktop app routes to system AVSpeechSynthesizer"' : ''}>
+                  ${window.webkit?.messageHandlers?.meloVoice ? `disabled title="${escapeHtml(t('只有在浏览器中才能选音色，桌面应用使用系统语音。'))}"` : ''}>
             ${browserVoiceOptions}
           </select>
         </div>
@@ -730,7 +731,7 @@ function renderTtsVoicePanel() {
 
       ${radioRow(
         'Edge TTS',
-        isEdgeTtsActive ? 'Active — Microsoft neural voice' : 'Fast · natural voice · requires internet',
+        isEdgeTtsActive ? t('使用中 · 微软在线语音') : t('速度快、声音自然，需要联网'),
         isEdgeTtsActive,
         'data-action="activate-edge-tts"', ''
       )}
@@ -738,17 +739,17 @@ function renderTtsVoicePanel() {
       ${isEdgeTtsActive ? ui`
         <div class="tts-panel-sub">
           <select class="tts-voice-select" data-action="select-tts-edge-voice">
-            <option value="">Auto-detect by language</option>
+            <option value="">按语言自动选择</option>
             ${EDGE_TTS_VOICES.map(v =>
-              ui`<option value="${escapeHtml(v.id)}" ${uiState.ttsEdgeVoice === v.id ? 'selected' : ''}>${escapeHtml(v.label)} — ${escapeHtml(v.desc)}</option>`
+              ui`<option value="${escapeHtml(v.id)}" ${uiState.ttsEdgeVoice === v.id ? 'selected' : ''}>${escapeHtml(v.label)} — ${escapeHtml(t(v.desc))}</option>`
             ).join('')}
           </select>
         </div>
       ` : ''}
 
       ${radioRow(
-        'API voice',
-        'OpenAI-compatible endpoint · requires API key',
+        t('API 语音'),
+        t('使用兼容 OpenAI 的服务，需要 API Key'),
         isApiVoiceActive,
         'data-action="set-tts-engine"', 'data-engine="api"'
       )}
@@ -757,7 +758,7 @@ function renderTtsVoicePanel() {
         <div class="tts-panel-sub">
           <select class="tts-voice-select" data-action="select-tts-api-voice">
             ${TTS_API_VOICES.map(v =>
-              ui`<option value="${v.id}" ${uiState.ttsApiVoice === v.id ? 'selected' : ''}>${v.label} — ${v.desc}</option>`
+              ui`<option value="${v.id}" ${uiState.ttsApiVoice === v.id ? 'selected' : ''}>${v.label} — ${escapeHtml(t(v.desc))}</option>`
             ).join('')}
           </select>
         </div>
@@ -779,10 +780,10 @@ function renderTtsVoicePanel() {
 
         return `
           ${radioRow(
-            '自定义语音',
+            t('自定义语音'),
             isMinimaxActive
-              ? `Active — ${customVoices.find(v => v.id === uiState.ttsCustomVoiceId)?.label || t("自定义")}`
-              : 'MiniMax 克隆音色 · 需要 API Key',
+              ? t('使用中 · {name}', { name: escapeHtml(customVoices.find(v => v.id === uiState.ttsCustomVoiceId)?.label || t("自定义")) })
+              : t('MiniMax 克隆音色 · 需要 API Key'),
             isMinimaxActive,
             'data-action="activate-minimax-voice"', ''
           )}
@@ -804,13 +805,13 @@ function renderTtsVoicePanel() {
                 data-action="select-customize-item"
                 data-section="connectors"
                 data-id="openai-compatible">
-          ${escapeHtml('配置 MiniMax 自定义语音 →')}
+          ${escapeHtml(t('配置 MiniMax 自定义语音 →'))}
         </button>
         <button class="tts-panel-link" type="button"
                 data-action="select-customize-item"
                 data-section="connectors"
                 data-id="openai-compatible">
-          ${escapeHtml('配置 Whisper 转写 →')}
+          ${escapeHtml(t('配置 Whisper 转写 →'))}
         </button>
       </div>
 
@@ -1149,16 +1150,16 @@ function searchBucketsForRender() {
   }
 
   return [
-    { id: 'features', title: 'Functions', items: results.features || [] },
+    { id: 'features', title: t('功能'), items: results.features || [] },
     { id: 'prompt-history', title: t('历史提示词'), items: results.promptHistory || [] },
     { id: 'skills', title: t('技能'), items: results.skills || [] },
     { id: 'connectors', title: t('连接器'), items: results.connectors || [] },
-    { id: 'chat-threads', title: 'Chats', items: results.chatThreads || [] },
-    { id: 'chat-hits', title: 'Messages', items: results.chatHits || [] },
-    { id: 'memory-items', title: 'Memory', items: results.memoryItems || [] },
+    { id: 'chat-threads', title: t('对话'), items: results.chatThreads || [] },
+    { id: 'chat-hits', title: t('消息'), items: results.chatHits || [] },
+    { id: 'memory-items', title: t('记忆'), items: results.memoryItems || [] },
     { id: 'projects', title: t('项目'), items: results.projects || [] },
-    { id: 'artifacts', title: 'Artifacts', items: results.artifacts || [] },
-    { id: 'files', title: 'Workspace files', items: mergedSearchFileItems() },
+    { id: 'artifacts', title: t('知识与成果'), items: results.artifacts || [] },
+    { id: 'files', title: t('工作区文件'), items: mergedSearchFileItems() },
   ].filter(bucket => bucket.items.length);
 }
 
@@ -1295,7 +1296,7 @@ function resetFileEditor() {
 function startSelectedFileEdit() {
   const selectedFile = uiState.bootstrap?.workspace?.selectedFile;
   if (!selectedFile) {
-    notify({level:'error',text:'Select a file before editing it.'});
+    notify({level:'error',text:t('请先选择要编辑的文件。')});
     return;
   }
 
@@ -1491,7 +1492,7 @@ function openExternalUrl(url) {
 }
 
 window.addEventListener('melo-external-link', event => {
-  if (event.detail?.ok === false) notify({level:'error',text:'浏览器未能打开，请点击链接旁的「复制链接」后粘贴到浏览器。'});
+  if (event.detail?.ok === false) notify({level:'error',text:t('浏览器未能打开，请点击链接旁的「复制链接」后粘贴到浏览器。')});
 });
 
 function renderEditContextMenu() {
@@ -1877,12 +1878,12 @@ async function handleTranscribeAudio() {
     if (result?.ok && result.text) {
       showTranscriptToast(result.text);
     } else {
-      uiState.error = result?.error || 'Transcription failed.';
+      uiState.error = result?.error || t('转写失败。');
       render();
       setTimeout(() => { uiState.error = null; render(); }, 4000);
     }
   } catch (err) {
-    uiState.error = String(err?.message || 'Transcription failed.');
+    uiState.error = String(err?.message || t('转写失败。'));
     bgRender();
     setTimeout(() => { uiState.error = null; render(); }, 4000);
   }
@@ -1912,7 +1913,7 @@ function showUndoToast({ message = '', onUndo, ms = UNDO_TOAST_DEFAULT_MS } = {}
   // markup).
   toast.innerHTML = ui`
     <span class="undo-toast-label" data-role="label"></span>
-    <button class="undo-toast-button" type="button" data-role="undo">Undo</button>
+    <button class="undo-toast-button" type="button" data-role="undo">撤销删除</button>
   `;
   const labelEl = toast.querySelector('[data-role="label"]');
   const button = toast.querySelector('[data-role="undo"]');
@@ -1932,7 +1933,7 @@ function showUndoToast({ message = '', onUndo, ms = UNDO_TOAST_DEFAULT_MS } = {}
 
   function tick() {
     const remaining = deadline - Date.now();
-    if (labelEl) labelEl.textContent = formatUndoToastLabel(message, remaining);
+    if (labelEl) labelEl.textContent = formatUndoToastLabel(message, remaining, t('撤销删除'));
     if (remaining <= 0) {
       dismiss();
       return;
@@ -1968,7 +1969,7 @@ function showTranscriptToast(text) {
       <button class="transcript-toast-close" type="button" aria-label="关闭提示">&#x2715;</button>
     </div>
     <div class="transcript-toast-body">${escapeHtml(text)}</div>
-    <button class="transcript-toast-copy" type="button">Copy text</button>
+    <button class="transcript-toast-copy" type="button">复制文字</button>
   `;
 
   toast.querySelector('.transcript-toast-close').addEventListener('click', () => toast.remove());
@@ -1988,16 +1989,16 @@ async function startProjectSession(projectId, mode) {
 // ── TTS helpers ──────────────────────────────────────────────────────────────
 
 const TTS_API_VOICES = [
-  { id: 'alloy',   label: 'Alloy',   desc: 'Neutral & balanced' },
-  { id: 'ash',     label: 'Ash',     desc: 'Warm & conversational' },
-  { id: 'coral',   label: 'Coral',   desc: 'Expressive & bright' },
-  { id: 'echo',    label: 'Echo',    desc: 'Deep & resonant' },
-  { id: 'fable',   label: 'Fable',   desc: 'Authoritative & clear' },
-  { id: 'nova',    label: 'Nova',    desc: 'Friendly (default)' },
-  { id: 'onyx',    label: 'Onyx',    desc: 'Rich & deep' },
-  { id: 'sage',    label: 'Sage',    desc: 'Calm & measured' },
-  { id: 'shimmer', label: 'Shimmer', desc: 'Soft & gentle' },
-  { id: 'verse',   label: 'Verse',   desc: 'Dynamic & expressive' },
+  { id: 'alloy',   label: 'Alloy',   desc: '中性平衡' },
+  { id: 'ash',     label: 'Ash',     desc: '温暖，像聊天' },
+  { id: 'coral',   label: 'Coral',   desc: '明亮有感情' },
+  { id: 'echo',    label: 'Echo',    desc: '低沉浑厚' },
+  { id: 'fable',   label: 'Fable',   desc: '权威清晰' },
+  { id: 'nova',    label: 'Nova',    desc: '亲切（默认）' },
+  { id: 'onyx',    label: 'Onyx',    desc: '饱满低沉' },
+  { id: 'sage',    label: 'Sage',    desc: '平静沉稳' },
+  { id: 'shimmer', label: 'Shimmer', desc: '轻柔温和' },
+  { id: 'verse',   label: 'Verse',   desc: '活泼有感情' },
 ];
 
 const EDGE_TTS_VOICES = [
@@ -2006,12 +2007,12 @@ const EDGE_TTS_VOICES = [
   { id: 'zh-CN-YunjianNeural',    label: '云健 (zh-CN)', desc: '深沉男声' },
   { id: 'zh-CN-XiaohanNeural',    label: '晓涵 (zh-CN)', desc: '沉稳女声' },
   { id: 'zh-TW-HsiaoChenNeural',  label: '曉臻 (zh-TW)', desc: '台湾普通话' },
-  { id: 'en-US-AriaNeural',       label: 'Aria (en-US)',  desc: 'Expressive & natural' },
-  { id: 'en-US-JennyNeural',      label: 'Jenny (en-US)', desc: 'Friendly & versatile' },
-  { id: 'en-US-GuyNeural',        label: 'Guy (en-US)',   desc: 'Authoritative male' },
-  { id: 'en-GB-SoniaNeural',      label: 'Sonia (en-GB)', desc: 'British English' },
-  { id: 'ja-JP-NanamiNeural',     label: '七海 (ja-JP)',  desc: '日本語' },
-  { id: 'ko-KR-SunHiNeural',      label: '선히 (ko-KR)',  desc: '한국어' },
+  { id: 'en-US-AriaNeural',       label: 'Aria (en-US)',  desc: '自然有感情' },
+  { id: 'en-US-JennyNeural',      label: 'Jenny (en-US)', desc: '亲切百搭' },
+  { id: 'en-US-GuyNeural',        label: 'Guy (en-US)',   desc: '权威男声' },
+  { id: 'en-GB-SoniaNeural',      label: 'Sonia (en-GB)', desc: '英式英语' },
+  { id: 'ja-JP-NanamiNeural',     label: '七海 (ja-JP)',  desc: '日语' },
+  { id: 'ko-KR-SunHiNeural',      label: '선히 (ko-KR)',  desc: '韩语' },
 ];
 
 const MINIMAX_TTS_PARAMS = [
@@ -2075,8 +2076,8 @@ function _updateTtsSpeakingUI(activeMessageId) {
     const isLoading = !isActive && loadingId && btn.dataset.messageId === loadingId;
     btn.classList.toggle('is-speaking', Boolean(isActive));
     btn.classList.toggle('is-tts-loading', Boolean(isLoading));
-    btn.title = isActive ? 'Stop speaking' : 'Read aloud';
-    btn.setAttribute('aria-label', isActive ? 'Stop speaking' : 'Read aloud');
+    btn.title = isActive ? t('停止朗读') : t('朗读');
+    btn.setAttribute('aria-label', isActive ? t('停止朗读') : t('朗读'));
   });
 }
 
@@ -2672,7 +2673,7 @@ async function speakText(text, messageId = null, agentId = '') {
     }
     // Macos failed (no /usr/bin/say, e.g. Linux) — fall back to speechSynthesis.
     if (!speakWithBrowser(input, messageId)) {
-      notify({level:'error',text:'TTS is not available in this environment.'});
+      notify({level:'error',text:t('当前环境不能朗读。')});
     }
     return;
   }
@@ -2680,7 +2681,7 @@ async function speakText(text, messageId = null, agentId = '') {
   // Explicit Browser voice — speechSynthesis only. No server involvement.
   if (useBrowser) {
     if (!speakWithBrowser(input, messageId)) {
-      notify({level:'error',text:'Browser speech synthesis is not available in this environment.'});
+      notify({level:'error',text:t('当前浏览器不能朗读。')});
     }
     return;
   }
@@ -2756,7 +2757,7 @@ async function handleSpeakMessage(trigger) {
 async function handleCreateArtifact() {
   const { title, content, language, kind } = uiState.draftArtifact;
   if (!content.trim()) {
-    throw new Error('Artifact content is required.');
+    throw new Error(t('请填写正文。'));
   }
 
   const payload = await api('/api/artifacts', {
@@ -2799,7 +2800,7 @@ async function handleUpdateArtifact() {
   if (!artifactId) return;
   const draft = uiState.editingArtifactDraft;
   if (!draft.content.trim()) {
-    throw new Error('Artifact content is required.');
+    throw new Error(t('请填写正文。'));
   }
 
   const payload = await api('/api/artifacts/update', {
@@ -2854,8 +2855,7 @@ async function handleDeleteArtifact(artifactId) {
     uiState.editingArtifactDraft = { title: '', language: '', kind: '', content: '' };
   }
 
-  const label = artifact.title ? `"${artifact.title}"` : 'this artifact';
-
+  
   let payload;
   try {
     payload = await api('/api/artifacts/delete', {
@@ -2863,7 +2863,7 @@ async function handleDeleteArtifact(artifactId) {
       body: { artifactId },
     });
   } catch (err) {
-    uiState.error = String(err?.message || 'Failed to delete artifact.');
+    uiState.error = String(err?.message || t('删除失败。'));
     render();
     setTimeout(() => { uiState.error = null; render(); }, 4000);
     return;
@@ -2871,7 +2871,7 @@ async function handleDeleteArtifact(artifactId) {
   applyBootstrap(payload);
 
   showUndoToast({
-    message: `Deleted ${label}.`,
+    message: artifact.title ? t('已删除「{name}」。', { name: artifact.title }) : t('已删除。'),
     ms: UNDO_TOAST_DEFAULT_MS,
     onUndo: async () => {
       try {
@@ -2881,7 +2881,7 @@ async function handleDeleteArtifact(artifactId) {
         });
         applyBootstrap(restored);
       } catch (err) {
-        uiState.error = `Restore failed: ${err?.message || err}`;
+        uiState.error = t('恢复失败：{error}', { error: err?.message || err });
         bgRender();
         setTimeout(() => { uiState.error = null; render(); }, 4000);
       }
@@ -2923,7 +2923,7 @@ async function handleStartModelOAuthLogin() {
     method: 'POST',
     body: {},
   });
-  notify({level:'info',text:'OpenAI sign-in was opened in Terminal. Finish the browser authorization, then click Refresh status.'});
+  notify({level:'info',text:t('已在终端打开 OpenAI 登录。在浏览器完成授权后，点击“刷新状态”。')});
 }
 
 function creationContext() {
@@ -2937,7 +2937,7 @@ function creationContext() {
 async function handleCreateTask() {
   const title = uiState.draftTask.title.trim();
   if (!title) {
-    throw new Error('Task title is required.');
+    throw new Error(t('请填写任务名称。'));
   }
 
   const payload = await api('/api/tasks', {
@@ -2976,7 +2976,7 @@ async function handleUpdateTaskStatus(taskId, status) {
 }
 
 async function handleRunTask(taskId, teamPlan = null) {
-  if (chatFeature.isSending() || uiState.preparingTask) throw new Error('请先等待或停止当前执行。');
+  if (chatFeature.isSending() || uiState.preparingTask) throw new Error(t('请先等待或停止当前执行。'));
   uiState.preparingTask = true;
   try {
   const draft = chatFeature.takeComposerDraft();
@@ -2989,8 +2989,8 @@ async function handleRunTask(taskId, teamPlan = null) {
 }
 async function handleRunTaskLane(owner) {
   // One visible task at a time: every approval and Stop uses the chat stream.
-  const next = activeTasks().find(t => t.owner === owner && ['todo', 'blocked'].includes(t.status));
-  if (!next) throw new Error('没有待执行的任务。');
+  const next = activeTasks().find(task => task.owner === owner && ['todo', 'blocked'].includes(task.status));
+  if (!next) throw new Error(t('没有待执行的任务。'));
   await handleRunTask(next.id);
 }
 
@@ -3116,39 +3116,39 @@ function paletteCommands() {
     // is easy to bring back when we have something worth routing to.
     {
       id: 'palette-lane-main',
-      title: 'Run main worker lane',
-      subtitle: 'Execute queued coordinator agent tasks',
+      title: t('执行下一项 · {0}', { 0: workerName('main') }),
+      subtitle: t('执行排队等待这个成员的任务'),
       keywords: 'lane main coordinator tasks',
       action: 'run-lane',
       payload: { owner: 'main' },
     },
     {
       id: 'palette-lane-research',
-      title: 'Run research worker lane',
-      subtitle: 'Execute queued research agent tasks',
+      title: t('执行下一项 · {0}', { 0: workerName('research') }),
+      subtitle: t('执行排队等待这个成员的任务'),
       keywords: 'lane research tasks',
       action: 'run-lane',
       payload: { owner: 'research' },
     },
     {
       id: 'palette-lane-builder',
-      title: 'Run builder worker lane',
-      subtitle: 'Execute queued builder agent tasks',
+      title: t('执行下一项 · {0}', { 0: workerName('builder') }),
+      subtitle: t('执行排队等待这个成员的任务'),
       keywords: 'lane builder tasks',
       action: 'run-lane',
       payload: { owner: 'builder' },
     },
     {
       id: 'palette-lane-reviewer',
-      title: 'Run reviewer worker lane',
-      subtitle: 'Execute queued reviewer agent tasks',
+      title: t('执行下一项 · {0}', { 0: workerName('reviewer') }),
+      subtitle: t('执行排队等待这个成员的任务'),
       keywords: 'lane reviewer tasks',
       action: 'run-lane',
       payload: { owner: 'reviewer' },
     },
     ...projects.map(project => ({
       id: `palette-project-${project.id}`,
-      title: `Focus project: ${project.name}`,
+      title: t('打开项目：{name}', { name: project.name }),
       subtitle: project.summary,
       keywords: `project ${project.name} ${project.tag}`,
       action: 'focus-project',
@@ -3156,24 +3156,24 @@ function paletteCommands() {
     })),
     ...files.map(file => ({
       id: `palette-file-${file.path}`,
-      title: `Open file: ${file.path}`,
-      subtitle: 'Select this file in code mode',
+      title: t('打开文件：{path}', { path: file.path }),
+      subtitle: t('在编程模式中选中这个文件'),
       keywords: `file ${file.path} ${file.name}`,
       action: 'open-file',
       payload: { filePath: file.path },
     })),
     ...pendingApprovals.map(approval => ({
       id: `palette-approval-${approval.id}`,
-      title: `Approve: ${approval.title}`,
-      subtitle: approval.description || 'Execute pending approval',
+      title: t('同意并执行：{title}', { title: approval.title }),
+      subtitle: approval.description || t('执行这项等待确认的操作'),
       keywords: `approval ${approval.kind} ${approval.title}`,
       action: 'execute-approval',
       payload: { approvalId: approval.id },
     })),
     ...runnableTasks.map(task => ({
       id: `palette-task-${task.id}`,
-      title: `Run task: ${task.title}`,
-      subtitle: `${task.ownerLabel} · ${task.statusLabel}`,
+      title: t('执行任务：{title}', { title: task.title }),
+      subtitle: `${workerName(task.owner)} · ${t(task.statusLabel)}`,
       keywords: `task agent ${task.title} ${task.owner}`,
       action: 'run-task',
       payload: { taskId: task.id },
@@ -3256,7 +3256,7 @@ async function handleComposerCommand(consumeCommand) {
 
   const commandLine = raw.slice(1).trim();
   if (!commandLine) {
-    notify({level:'error',text:'Type a command after /.'});
+    notify({level:'error',text:t('请在 / 后面输入命令。')});
     return true;
   }
 
@@ -3273,7 +3273,7 @@ async function handleComposerCommand(consumeCommand) {
       break;
     case 'mode':
       if (!['chat', 'cowork', 'code'].includes(remainder)) {
-        notify({level:'error',text:'Use /mode chat, /mode cowork, or /mode code.'});
+        notify({level:'error',text:t('用法：{usage}', { usage: '/mode chat · /mode cowork · /mode code' })});
         return true;
       }
       await patchSettings({
@@ -3283,7 +3283,7 @@ async function handleComposerCommand(consumeCommand) {
       break;
     case 'view':
       if (!['chat', 'chats', 'projects', 'customize', 'artifacts', 'search'].includes(remainder)) {
-        notify({level:'error',text:'Unknown view.'});
+        notify({level:'error',text:t('没有这个页面。')});
         return true;
       }
       await patchSettings({
@@ -3295,7 +3295,7 @@ async function handleComposerCommand(consumeCommand) {
         item.name.toLowerCase().includes(remainder.toLowerCase()),
       );
       if (!project) {
-        notify({level:'error',text:'Project not found.'});
+        notify({level:'error',text:t('没有找到这个项目。')});
         return true;
       }
       await patchSettings({
@@ -3310,7 +3310,7 @@ async function handleComposerCommand(consumeCommand) {
           entry.type === 'file' && entry.path.toLowerCase().includes(remainder.toLowerCase()),
       );
       if (!file) {
-        notify({level:'error',text:'File not found in the current workspace snapshot.'});
+        notify({level:'error',text:t('当前工作区里没有找到这个文件。')});
         return true;
       }
       await handleSelectWorkspaceFile(file.path);
@@ -3319,13 +3319,13 @@ async function handleComposerCommand(consumeCommand) {
     case 'run': {
       const [templateId = '', ...queryParts] = parts;
       if (!templateId) {
-        notify({level:'error',text:'Use /run <template-id> [query].'});
+        notify({level:'error',text:t('用法：{usage}', { usage: '/run <template-id> [query]' })});
         return true;
       }
       await createApprovalRequest({
         kind: 'command',
-        title: `Run ${templateId}`,
-        description: `Command requested from the command workbench.`,
+        title: t('运行命令：{name}', { name: templateId }),
+        description: t('从输入框的命令发起。'),
         projectId: creationContext().projectId,
         chatId: creationContext().chatId,
         payload: {
@@ -3340,8 +3340,8 @@ async function handleComposerCommand(consumeCommand) {
       await api('/api/tasks', {
         method: 'POST',
         body: {
-          title: remainder || 'Untitled task',
-          summary: 'Created from the command workbench.',
+          title: remainder || t('未命名任务'),
+          summary: t('从输入框的命令发起。'),
           owner: 'builder',
           kind: 'task',
           projectId: creationContext().projectId,
@@ -3354,8 +3354,8 @@ async function handleComposerCommand(consumeCommand) {
       await api('/api/tasks', {
         method: 'POST',
         body: {
-          title: titleParts.join(' ').trim() || 'Untitled agent task',
-          summary: `Assigned to ${owner}.`,
+          title: titleParts.join(' ').trim() || t('未命名任务'),
+          summary: t('交给 {owner} 执行。', { owner: workerName(owner) }),
           owner,
           kind: 'agent',
           projectId: creationContext().projectId,
@@ -3366,7 +3366,7 @@ async function handleComposerCommand(consumeCommand) {
     }
     case 'mcp':
       if (remainder !== 'browse') {
-        notify({level:'error',text:'Use /mcp browse.'});
+        notify({level:'error',text:t('用法：{usage}', { usage: '/mcp browse' })});
         return true;
       }
       await patchSettings({
@@ -3375,7 +3375,7 @@ async function handleComposerCommand(consumeCommand) {
       });
       break;
     default:
-      notify({level:'error',text:`Unknown command: /${lowerName}`});
+      notify({level:'error',text:t('没有这个命令：{name}', { name: `/${lowerName}` })});
       return true;
   }
 
@@ -3388,8 +3388,8 @@ async function handleRunCommand(form) {
   const formData = new FormData(form);
   await createApprovalRequest({
     kind: 'command',
-    title: `Run ${form.dataset.templateId}`,
-    description: 'Run a curated local command inside the active project.',
+    title: t('运行命令：{name}', { name: form.dataset.templateId }),
+    description: t('在当前项目里运行预设的本地命令。'),
     projectId: creationContext().projectId,
     chatId: creationContext().chatId,
     payload: {
@@ -3419,13 +3419,13 @@ async function handleSelectWorkspaceFile(filePath, { lineNumber = null } = {}) {
 async function handleSaveWorkspaceFile() {
   const filePath = uiState.fileDraftPath || uiState.bootstrap?.workspace?.selectedFile?.path;
   if (!filePath) {
-    throw new Error('Choose a file before saving.');
+    throw new Error(t('请先选择文件再保存。'));
   }
 
   await createApprovalRequest({
     kind: 'file-save',
-    title: `Save ${filePath}`,
-    description: 'Write the current editor draft back into the workspace.',
+    title: t('保存文件：{path}', { path: filePath }),
+    description: t('把编辑中的内容写回工作区。'),
     projectId: creationContext().projectId,
     chatId: creationContext().chatId,
     payload: {
@@ -3439,14 +3439,14 @@ async function handleSaveWorkspaceFile() {
 async function handleApplyArtifactToSelectedFile(artifactId) {
   const selectedFilePath = uiState.bootstrap?.workspace?.selectedFilePath;
   if (!selectedFilePath) {
-    notify({level:'error',text:'Select a target file before applying an artifact.'});
+    notify({level:'error',text:t('请先选择要写入的文件。')});
     return;
   }
 
   await createApprovalRequest({
     kind: 'artifact-apply',
-    title: `Apply artifact to ${selectedFilePath}`,
-    description: 'Write the selected artifact into the currently selected workspace file.',
+    title: t('写入文件：{path}', { path: selectedFilePath }),
+    description: t('把选中的内容写入当前选中的工作区文件。'),
     projectId: creationContext().projectId,
     chatId: creationContext().chatId,
     payload: {
@@ -3519,8 +3519,8 @@ function renderTaskPanel({ compact = false } = {}) {
           ${uiState.showTaskForm ? t("收起") : t("新建任务")}
         </button>
       </div>
-      <details class="quality-details"><summary>当前模型计价（可选）</summary><p>填写服务实际单价，单位 USD / 百万 token。缺少单价时费用显示未知；订阅用量不换算成 API 账单。</p><form class="pricing-form" data-form="task-pricing">${[['input','普通输入'],['output','输出'],['cached','缓存读取'],['cacheWrite','缓存写入']].map(([key,label])=>ui`<label class="label">${label}<input class="config-input" type="number" min="0" step="any" id="pricing-${key}" name="${key}" value="${escapeHtml(uiState.taskPricing?.[key] ?? config.modelPricing?.[key] ?? '')}" data-task-pricing="${key}" placeholder="未填写" /></label>`).join('')}</form></details>
-      ${uiState.taskRestore ? ui`<section class="quality-details"><h3 class="subsection-title">恢复预览 · ${escapeHtml(uiState.taskRestore.action)}</h3><p>${escapeHtml(uiState.taskRestore.path)}</p><p>${uiState.taskRestore.currentBytes} → ${uiState.taskRestore.restoredBytes} 字节${uiState.taskRestore.truncated ? ' · 内容预览已截断' : ''}</p><details><summary>查看当前与恢复后的内容</summary><p>当前</p><pre>${escapeHtml(uiState.taskRestore.currentPreview)}</pre><p>恢复后</p><pre>${escapeHtml(uiState.taskRestore.restoredPreview)}</pre></details><button class="small-button" data-action="confirm-task-restore" data-token="${uiState.taskRestore.token}">确认恢复此文件</button></section>` : ''}
+      <details class="quality-details"><summary>当前模型计价（可选）</summary><p>填写服务实际单价，单位 USD / 百万 token。缺少单价时费用显示未知；订阅用量不换算成 API 账单。</p><form class="pricing-form" data-form="task-pricing">${[['input','普通输入'],['output','输出'],['cached','缓存读取'],['cacheWrite','缓存写入']].map(([key,label])=>ui`<label class="label">${t(label)}<input class="config-input" type="number" min="0" step="any" id="pricing-${key}" name="${key}" value="${escapeHtml(uiState.taskPricing?.[key] ?? config.modelPricing?.[key] ?? '')}" data-task-pricing="${key}" placeholder="未填写" /></label>`).join('')}</form></details>
+      ${uiState.taskRestore ? ui`<section class="quality-details"><h3 class="subsection-title">恢复预览 · ${escapeHtml(uiState.taskRestore.action)}</h3><p>${escapeHtml(uiState.taskRestore.path)}</p><p>${uiState.taskRestore.currentBytes} → ${uiState.taskRestore.restoredBytes} 字节${uiState.taskRestore.truncated ? ` · ${t('内容预览已截断')}` : ''}</p><details><summary>查看当前与恢复后的内容</summary><p>当前</p><pre>${escapeHtml(uiState.taskRestore.currentPreview)}</pre><p>恢复后</p><pre>${escapeHtml(uiState.taskRestore.restoredPreview)}</pre></details><button class="small-button" data-action="confirm-task-restore" data-token="${uiState.taskRestore.token}">确认恢复此文件</button></section>` : ''}
       ${(() => {
         // Lane row: main is the default agent, so it stays as the primary
         // chip. The other three live behind a "⋯" overflow menu — pre-
@@ -3533,14 +3533,14 @@ function renderTaskPanel({ compact = false } = {}) {
         return ui`
           <div class="chip-row task-lane-row task-lane-overflow-anchor">
             <button class="chip chip-button" data-action="run-task-lane" data-owner="${primary}">
-              执行下一项 · ${primary}
+              执行下一项 · ${escapeHtml(workerName(primary))}
             </button>
             <button class="chip chip-button task-lane-overflow-toggle"
                     type="button"
                     aria-haspopup="true"
                     aria-expanded="${overflowOpen ? 'true' : 'false'}"
                     data-action="toggle-task-lane-overflow"
-                    title="Run other agents">
+                    title="由其他成员执行">
               ⋯
             </button>
             ${overflowOpen ? ui`
@@ -3548,7 +3548,7 @@ function renderTaskPanel({ compact = false } = {}) {
                 ${overflow.map(owner => {
                   return ui`
                     <button class="task-lane-overflow-item" type="button" data-action="run-task-lane" data-owner="${owner}">
-                      执行下一项 · ${owner}
+                      执行下一项 · ${escapeHtml(workerName(owner))}
                     </button>
                   `;
                 }).join('')}
@@ -3577,7 +3577,7 @@ function renderTaskPanel({ compact = false } = {}) {
                       .map(
                         owner => ui`
                           <option value="${owner}" ${uiState.draftTask.owner === owner ? 'selected' : ''}>
-                            ${owner}
+                            ${escapeHtml(workerName(owner))}
                           </option>
                         `,
                       )
@@ -3591,7 +3591,7 @@ function renderTaskPanel({ compact = false } = {}) {
                       .map(
                         kind => ui`
                           <option value="${kind}" ${uiState.draftTask.kind === kind ? 'selected' : ''}>
-                            ${kind}
+                            ${kind === 'agent' ? t('Agent任务') : t('任务')}
                           </option>
                         `,
                       )
@@ -3615,10 +3615,10 @@ function renderTaskPanel({ compact = false } = {}) {
                     <article class="run-card">
                       <div class="thread-meta">
                         <span class="chip is-accent">${escapeHtml(task.kind === 'agent' ? t("Agent任务") : t("任务"))}</span>
-                        <span class="chip">${escapeHtml(task.ownerLabel)}</span>
+                        <span class="chip">${escapeHtml(workerName(task.owner))}</span>
 
-                        <span class="chip">${escapeHtml(task.statusLabel)}</span>
-                        <span class="meta-label">${escapeHtml(task.updatedLabel)}</span>
+                        <span class="chip">${escapeHtml(t(task.statusLabel))}</span>
+                        <span class="meta-label">${escapeHtml(formatRelative(task.updatedAt))}</span>
                       </div>
                       <div class="list-row-title">${escapeHtml(task.title)}</div>
                       ${task.handoff && task.handoff.revision === task.syncRevision ? ui`<p class="alert compact-alert">收到手机接力请求。检查现有结果后点击“继续 / 修复”；工具权限仍在本机确认。</p>` : ""}
@@ -3633,17 +3633,17 @@ function renderTaskPanel({ compact = false } = {}) {
                           : ''
                       }
                       <div class="thread-meta">
-                        <span class="meta-label">${escapeHtml(task.lastRunLabel)}</span>
+                        <span class="meta-label">${escapeHtml(formatRelative(task.lastRunAt, t('尚未执行')))}</span>
                         <span class="meta-label">已执行 ${task.runCount} 次</span>
                       </div>
                       ${task.status === 'blocked' ? ui`<button class="small-button" data-action="task-operations" data-task-id="${task.id}">检查中断操作</button>${(uiState.taskOperations?.[task.id] || []).filter(r=>r.uncertain).map(r=>ui`<p>${escapeHtml(r.toolId)} · 执行效果不明。请先核对目标系统或文件。<button class="small-button" data-action="task-operation-retry" data-task-id="${task.id}" data-key="${r.key}">已核对未产生效果，允许重试</button></p>`).join('')}` : ''}
                       ${task.status !== 'running' ? renderTeamPanel({scope:'task',target:task.id,lead:taskTeamLead(task),agents:conversationAgents(uiState.bootstrap,{overview:true,newProjectId:task.projectId || null}),disabled:chatFeature.isSending(),escapeHtml}) : ''}
-                      ${task.acceptance?.team ? ui`<details class="quality-details" open><summary>各成员结果与成本</summary>${task.acceptance.team.results.map(r=>ui`<p>${escapeHtml(r.role)} · ${r.ok ? '待核对' : t("失败")} · ${(r.durationMs/1000).toFixed(1)} 秒 · ${r.usage?.unknown || !r.usage?.requests ? '用量未报告' : `${r.usage.input+r.usage.output} tokens`} · ${escapeHtml(formatUsageCost(r.usage))}</p>`).join('')}</details>` : ''}
-                      ${task.runHistory?.length ? ui`<details class="quality-details"><summary>历次执行对比 · ${task.runHistory.length}</summary>${task.runHistory.map(r=>ui`<p>${escapeHtml(r.startedAt || r.createdAt)} · ${escapeHtml(r.status)} · ${r.startedAt && r.finishedAt ? ((Date.parse(r.finishedAt)-Date.parse(r.startedAt))/1000).toFixed(1) : '—'} 秒 · ${escapeHtml(formatUsageCost(r.usage))} · ${r.qualityScore == null ? '尚未验收评分' : `${r.qualityScore}/5`}</p>`).join('')}</details>` : ''}
+                      ${task.acceptance?.team ? ui`<details class="quality-details" open><summary>各成员结果与成本</summary>${task.acceptance.team.results.map(r=>ui`<p>${escapeHtml(r.role)} · ${r.ok ? t('待核对') : t("失败")} · ${(r.durationMs/1000).toFixed(1)} 秒 · ${r.usage?.unknown || !r.usage?.requests ? t('用量未报告') : `${r.usage.input+r.usage.output} tokens`} · ${escapeHtml(formatUsageCost(r.usage))}</p>`).join('')}</details>` : ''}
+                      ${task.runHistory?.length ? ui`<details class="quality-details"><summary>历次执行对比 · ${task.runHistory.length}</summary>${task.runHistory.map(r=>ui`<p>${escapeHtml(r.startedAt || r.createdAt)} · ${escapeHtml(r.status)} · ${r.startedAt && r.finishedAt ? ((Date.parse(r.finishedAt)-Date.parse(r.startedAt))/1000).toFixed(1) : '—'} 秒 · ${escapeHtml(formatUsageCost(r.usage))} · ${r.qualityScore == null ? t('尚未验收评分') : `${r.qualityScore}/5`}</p>`).join('')}</details>` : ''}
                       ${task.acceptance ? ui`<details class="quality-details" ${task.status === 'review' || task.status === 'blocked' ? 'open' : ''}><summary>验收与恢复 · ${task.acceptance.tools?.length || 0} 条工具记录</summary>
                       ${(task.acceptance.failures || []).map(f => ui`<p class="alert compact-alert">${escapeHtml(f.name)} · ${escapeHtml(f.error)}</p>`).join('')}
                       ${(task.acceptance.criteria || []).map(c => ui`<label class="toggle-row"><input type="checkbox" data-task-check="${escapeHtml(task.id)}" data-criterion="${escapeHtml(c.id)}" ${(uiState.taskChecks?.[task.id]?.runId === task.execution?.runId ? uiState.taskChecks[task.id][c.id] : c.checked) ? 'checked' : ''} ${task.status !== 'review' ? 'disabled' : ''} />${escapeHtml(c.label)}</label>`).join('')}
-                      ${(task.acceptance.tools || []).map(t => ui`<p>${escapeHtml(t.toolName)} · ${t.ok ? t("成功") : t("失败")}${t.exitCode != null ? ` · 退出码 ${t.exitCode}` : ''} ${escapeHtml(t.path || '')}${t.backupOperationId ? ui`<button class="small-button" data-action="preview-task-backup" data-operation-id="${escapeHtml(t.backupOperationId)}">预览恢复</button>` : ''}</p>`).join('')}
+                      ${(task.acceptance.tools || []).map(tool => ui`<p>${escapeHtml(tool.toolName)} · ${tool.ok ? t("成功") : t("失败")}${tool.exitCode != null ? ` · ${t('退出码 {code}', { code: tool.exitCode })}` : ''} ${escapeHtml(tool.path || '')}${tool.backupOperationId ? ui`<button class="small-button" data-action="preview-task-backup" data-operation-id="${escapeHtml(tool.backupOperationId)}">预览恢复</button>` : ''}</p>`).join('')}
                       ${task.status === 'review' ? ui`<label>验收评分<select id="quality-score-${task.id}"><option value="">暂不评分</option><option value="5">5 · 满足要求</option><option value="4">4 · 小幅改善</option><option value="3">3 · 部分满足</option><option value="2">2 · 明显不足</option><option value="1">1 · 不可用</option></select></label>` : ''}
                       </details>` : ''}
                       <div class="inline-actions">
@@ -3690,9 +3690,9 @@ function renderApprovalPanel({ compact = false } = {}) {
                   approval => ui`
                     <article class="run-card">
                       <div class="thread-meta">
-                        <span class="chip is-accent">${escapeHtml(approval.kind)}</span>
-                        <span class="chip">${escapeHtml(({pending:t("等待确认"),running:t("执行中"),uncertain:'结果待核对',approved:t("已执行"),rejected:t("已关闭")})[approval.status] || approval.status)}</span>
-                        <span class="meta-label">${escapeHtml(approval.updatedLabel)}</span>
+                        <span class="chip is-accent">${escapeHtml(({ command: t('命令'), 'file-save': t('保存文件'), 'artifact-apply': t('写入文件'), connector: t('连接器') })[approval.kind] || approval.kind)}</span>
+                        <span class="chip">${escapeHtml(({pending:t("等待确认"),running:t("执行中"),uncertain:t('结果待核对'),approved:t("已执行"),rejected:t("已关闭")})[approval.status] || approval.status)}</span>
+                        <span class="meta-label">${escapeHtml(formatRelative(approval.updatedAt))}</span>
                       </div>
                       <div class="list-row-title">${escapeHtml(approval.title)}</div>
                       ${
@@ -3813,7 +3813,7 @@ function renderSelectedFilePreview() {
         <span class="chip">${escapeHtml(selectedFile.name)}</span>
         ${
           selectedFile.truncated
-            ? '<span class="chip">Truncated preview</span>'
+            ? ui`<span class="chip">内容预览已截断</span>`
             : ''
         }
         ${
@@ -3829,7 +3829,7 @@ function renderSelectedFilePreview() {
             ? ''
             : ui`
               <button class="small-button is-primary" data-action="start-edit-file">
-                Edit file
+                编辑文件
               </button>
             `
         }
@@ -3843,7 +3843,7 @@ function renderSelectedFilePreview() {
               )}</textarea>
             </form>
             ${renderPatchPreviewBlock(
-              'Patch preview',
+              t('改动预览'),
               selectedFile.path,
               selectedFile.content,
               uiState.fileDraftContent,
@@ -3869,8 +3869,8 @@ function renderCommandRunner() {
         .map(
           template => ui`
             <form class="command-card" data-form="command-run" data-template-id="${template.id}">
-              <div class="list-row-title">${escapeHtml(template.label)}</div>
-              <div class="list-row-meta">${escapeHtml(template.description)}</div>
+              <div class="list-row-title">${escapeHtml(commandTemplateText(template, 'label'))}</div>
+              <div class="list-row-meta">${escapeHtml(commandTemplateText(template, 'description'))}</div>
               ${
                 template.requiresInput
                   ? ui`
@@ -3879,7 +3879,7 @@ function renderCommandRunner() {
                       name="query"
                       value="${escapeHtml(uiState.commandInputs[template.id] || '')}"
                       data-command-input="${template.id}"
-                      placeholder="${escapeHtml(template.inputPlaceholder || '')}"
+                      placeholder="${escapeHtml(commandTemplateText(template, 'inputPlaceholder'))}"
                     />
                   `
                   : ''
@@ -3901,8 +3901,8 @@ function renderCommandRunner() {
                     <span class="chip ${run.success ? 'is-accent' : ''}">${escapeHtml(
                       run.label,
                     )}</span>
-                    <span class="chip">${run.success ? 'Success' : 'Needs attention'}</span>
-                    <span class="meta-label">${escapeHtml(run.executedLabel)}</span>
+                    <span class="chip">${run.success ? t('成功') : t('需要处理')}</span>
+                    <span class="meta-label">${escapeHtml(formatRelative(run.executedAt))}</span>
                   </div>
                   <div class="workspace-root mono">${escapeHtml(run.command)}</div>
                   <pre class="run-output" data-copyable-surface><code>${escapeHtml(truncate(run.output, 700))}</code></pre>
@@ -3910,7 +3910,7 @@ function renderCommandRunner() {
               `,
             )
             .join('')
-        : '<div class="empty-state compact">No command runs yet for this project.</div>'}
+        : ui`<div class="empty-state compact">这个项目还没有运行过命令。</div>`}
     </div>
   `;
 }
@@ -3919,7 +3919,7 @@ function renderProjectArtifactShelf() {
   const artifacts = activeProjectArtifacts();
 
   if (!connectorEnabled('artifacts')) {
-    return '<div class="empty-state compact">Artifacts are disabled for model context.</div>';
+    return ui`<div class="empty-state compact">知识与成果没有提供给模型。</div>`;
   }
 
   if (!artifacts.length) {
@@ -3959,7 +3959,7 @@ function renderCodePage() {
   const project = activeProject();
   const chat = activeChat();
   const workspace = uiState.bootstrap.workspace;
-  const title = escapeHtml(chat?.title || `${project?.name || 'Melo'} code workspace`);
+  const title = escapeHtml(chat?.title || t('{name} 的编程工作区', { name: project?.name || 'Melo' }));
 
   return ui`
     <section class="page page-code">
@@ -3998,10 +3998,10 @@ function renderCodePage() {
                     </p>
                     <div class="chip-row">
                       <span class="chip">${escapeHtml(
-                        workspace.exists ? workspace.rootPath : 'Workspace unavailable',
+                        workspace.exists ? workspace.rootPath : t('工作区不可用'),
                       )}</span>
-                      <span class="chip">${workspace.commandTemplates.length} command templates</span>
-                      <span class="chip">${activeProjectArtifacts().length} project artifacts</span>
+                      <span class="chip">${workspace.commandTemplates.length} 个命令模板</span>
+                      <span class="chip">${activeProjectArtifacts().length} 份知识与成果</span>
                     </div>
                   </div>
                 `
@@ -4017,7 +4017,7 @@ function renderCodePage() {
           <div class="inline-actions">
             <button class="small-button" data-action="open-view" data-view="projects">项目</button>
             <button class="small-button" data-action="open-view" data-view="customize">连接器</button>
-            <button type="button" class="small-button" data-action="close-code-inspector" aria-label="关闭">×</button>
+            <button type="button" class="small-button" data-action="close-code-inspector" aria-label="关闭窗口">×</button>
           </div>
           <section class="inspector-card">
             <div class="inspector-header">
@@ -4033,15 +4033,15 @@ function renderCodePage() {
                   <p class="inspector-copy">${escapeHtml(project.summary)}</p>
                   <div class="chip-row">
                     <span class="chip is-accent">${escapeHtml(project.tag)}</span>
-                    <span class="chip">${project.chatCount} chats</span>
-                    <span class="chip">${project.artifactCount} artifacts</span>
+                    <span class="chip">${project.chatCount} 段对话</span>
+                    <span class="chip">${project.artifactCount} 份知识与成果</span>
                   </div>
                   <div class="subsection">
                     <div class="meta-block-label">项目指令</div>
                     <div class="detail-copy">${escapeHtml(project.instructions)}</div>
                   </div>
                 `
-                : '<div class="empty-state compact">文件和命令使用此对话的工作区。</div>'
+                : ui`<div class="empty-state compact">文件和命令使用此对话的工作区。</div>`
             }
           </section>
 
@@ -4069,7 +4069,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">Diagnostics</div>
+                <div class="eyebrow">诊断</div>
                 <h2 class="pane-title">命令运行器</h2>
               </div>
             </div>
@@ -4083,7 +4083,7 @@ function renderCodePage() {
           <section class="inspector-card">
             <div class="inspector-header">
               <div>
-                <div class="eyebrow">成果库</div>
+                <div class="eyebrow">知识与成果</div>
                 <h2 class="pane-title">项目成果</h2>
               </div>
               <button class="small-button" data-action="open-view" data-view="artifacts">
@@ -4125,7 +4125,7 @@ function renderChatsPage() {
                     chat => ui`
                       <button class="chat-row" data-action="open-chat" data-chat-id="${chat.id}">
                         <div class="chat-row__body">
-                          <h2 class="pane-title chat-row__title">${escapeHtml(chat.title)}</h2>
+                          <h2 class="pane-title chat-row__title">${escapeHtml(chatTitle(chat.title))}</h2>
                           <p class="chat-row__preview">${escapeHtml(chat.preview)}</p>
                         </div>
                         <div class="chat-row__meta">
@@ -4134,18 +4134,18 @@ function renderChatsPage() {
                               ? ui`<span class="chip is-muted">${escapeHtml(
                                   uiState.bootstrap.projects.find(
                                     project => project.id === chat.projectId,
-                                  )?.name || 'Project',
+                                  )?.name || t('项目'),
                                 )}</span>`
                               : ''
                           }
-                          <span class="meta-label">${escapeHtml(chat.updatedLabel)}</span>
-                          <span class="meta-label">${chat.messageCount} messages</span>
+                          <span class="meta-label">${escapeHtml(formatRelative(chat.updatedAt))}</span>
+                          <span class="meta-label">${chat.messageCount} 条消息</span>
                         </div>
                       </button>
                     `,
                   )
                   .join('')
-              : '<div class="empty-state">No chats match this search yet.</div>'
+              : ui`<div class="empty-state">没有匹配的对话。</div>`
           }
         </div>
       </div>
@@ -4159,10 +4159,10 @@ function renderModelPage() {
   return ui`
     <section class="page page-model">
       <div class="model-page-titlebar">
-        <h1 class="page-title compact">模型与连接</h1>
+        <h1 class="page-title compact">模型</h1>
       </div>
       <div class="model-connection-summary">
-        <div><small>当前默认连接</small><strong>${escapeHtml(modelLabel(config.model))}</strong><span>${escapeHtml(config.model)} · ${escapeHtml(config.authMode === 'codex' ? 'Codex OAuth' : config.authMode === 'local' ? '本地连接' : 'API')}</span></div>
+        <div><small>当前默认连接</small><strong>${escapeHtml(modelLabel(config.model))}</strong><span>${escapeHtml(config.model)} · ${escapeHtml(config.authMode === 'codex' ? 'Codex OAuth' : config.authMode === 'local' ? t('本地连接') : 'API')}</span></div>
       </div>
       ${renderLlmConnections(config)}
       ${window.webkit?.messageHandlers?.meloVoice ? ui`<button type="button" class="small-button" data-action="live-voice-settings">实时语音 API</button>` : ''}
@@ -4236,7 +4236,7 @@ function renderArtifactsPage() {
                 </label>
                 <div class="inline-actions">
                   ${
-                    project ? ui`<span class="meta-label">Attached to ${escapeHtml(project.name)}</span>` : ''
+                    project ? ui`<span class="meta-label">归入项目：${escapeHtml(project.name)}</span>` : ''
                   }
                 </div>
               </form>
@@ -4268,7 +4268,7 @@ function renderArtifactsPage() {
                                   ? ui`<span class="chip">${escapeHtml(
                                       uiState.bootstrap.projects.find(
                                         item => item.id === artifact.projectId,
-                                      )?.name || 'Project',
+                                      )?.name || t('项目'),
                                     )}</span>`
                                   : ''
                               }
@@ -4334,7 +4334,7 @@ function renderArtifactsPage() {
                               ? ui`<span class="chip">${escapeHtml(
                                   uiState.bootstrap.projects.find(
                                     item => item.id === active.projectId,
-                                  )?.name || 'Project',
+                                  )?.name || t('项目'),
                               )}</span>`
                               : ''
                           }
@@ -4364,7 +4364,7 @@ function renderArtifactsPage() {
                                 data-action="apply-artifact-to-selected-file"
                                 data-artifact-id="${active.id}"
                               >
-                                Queue write to ${escapeHtml(
+                                写入 ${escapeHtml(
                                   uiState.bootstrap.workspace.selectedFilePath,
                                 )}
                               </button>
@@ -4377,7 +4377,7 @@ function renderArtifactsPage() {
                     ${
                       uiState.bootstrap.workspace?.selectedFile
                         ? renderPatchPreviewBlock(
-                            'Artifact to file preview',
+                            t('写入文件的改动预览'),
                             uiState.bootstrap.workspace.selectedFile.path,
                             uiState.bootstrap.workspace.selectedFile.content,
                             active.content,
@@ -4397,7 +4397,7 @@ function renderArtifactsPage() {
 }
 
 function renderSearchPage() {
-  return createSearchPageRenderer({ uiState, escapeHtml, truncate, icon, searchResultIcon, searchBucketsForRender, currentSearchItems }).renderSearchPage();
+  return createSearchPageRenderer({ itemText: searchBucketItem, uiState, escapeHtml, truncate, icon, searchResultIcon, searchBucketsForRender, currentSearchItems }).renderSearchPage();
 }
 
 function renderPage() {
@@ -4471,7 +4471,7 @@ function renderCommandPalette() {
                     `,
                   )
                   .join('')
-              : '<div class="empty-state compact">No actions match that search.</div>'
+              : ui`<div class="empty-state compact">没有匹配的操作。</div>`
           }
         </div>
       </div>
@@ -4480,6 +4480,9 @@ function renderCommandPalette() {
 }
 
 // ─── Tool permission dialog ────────────────────────────────────────────────────
+
+// Which Agent asks, by the name the person knows it by.
+const approvalAgent = entry => agentLabel(agentProfileById(entry.agentId)) || entry.agentId || 'Agent';
 
 function renderToolPermissionDialog() {
   const pending = uiState.pendingToolPermissions;
@@ -4495,10 +4498,10 @@ function renderToolPermissionDialog() {
   const { requestId, toolId, args } = entry;
   const argsText = args && Object.keys(args).length
     ? JSON.stringify(args, null, 2)
-    : '(no arguments)';
+    : t('（没有参数）');
 
   return ui`
-    <div class="tool-permission-backdrop" role="dialog" aria-modal="true" aria-label="Tool permission request">
+    <div class="tool-permission-backdrop" role="dialog" aria-modal="true" aria-label="需要你的授权">
       <div class="tool-permission-shell">
         <div class="tool-permission-header">
           <span class="tool-permission-icon">${icon.chip}</span>
@@ -4508,9 +4511,9 @@ function renderToolPermissionDialog() {
           </div>
         </div>
         <div class="tool-permission-body">
-          <div class="tool-permission-tool-name">${escapeHtml(entry.agentId || 'Agent')} · ${escapeHtml(toolId)}</div>
+          <div class="tool-permission-tool-name">${escapeHtml(approvalAgent(entry))} · ${escapeHtml(toolId)}</div>
           ${entry.confirmError ? ui`<div class="file-safety-warn" role="alert">${escapeHtml(entry.confirmError)}</div>` : ''}
-          <p class="page-kicker-tip">「仅本次」只放行这一次；「始终允许」保存到当前 Agent、项目与真实工作目录，无项目时仅限这个 Agent 的非项目对话。可在「权限与隐私」撤销；文件与命令仍按具体操作检查。</p>
+          <p class="page-kicker-tip">「仅本次」只放行这一次；「始终允许」保存到当前 Agent、项目与真实工作目录，无项目时仅限这个 Agent 的非项目对话。可在「系统 → 安全」撤销；文件与命令仍按具体操作检查。</p>
           <pre class="tool-permission-args">${escapeHtml(argsText)}</pre>
         </div>
         <div class="tool-permission-footer">
@@ -4558,76 +4561,86 @@ function renderToolPermissionDialog() {
 function _fileSafetyTitle(operation, payload) {
   const stage = payload?.stage;
   switch (operation) {
-    case 'read':         return 'Read file';
-    case 'read_batch':   return 'Read multiple files';
-    case 'write_new':    return 'Create new file';
-    case 'write_overwrite': return 'Overwrite file';
-    case 'edit':         return 'Edit file';
-    case 'move':         return 'Move / rename file';
-    case 'delete':       return stage === 'confirm' ? 'Confirm delete' : 'Delete file(s)';
-    case 'bash':         return 'Run shell command';
+    case 'read':         return t('读取文件');
+    case 'read_batch':   return t('读取多个文件');
+    case 'write_new':    return t('新建文件');
+    case 'write_overwrite': return t('覆盖文件');
+    case 'edit':         return t('编辑文件');
+    case 'move':         return t('移动或重命名文件');
+    case 'delete':       return stage === 'confirm' ? t('确认删除') : t('删除文件');
+    case 'bash':         return t('运行终端命令');
     case 'bash_outside_sandbox': return t('在沙箱外运行一次？');
-    default:             return 'File operation';
+    default:             return t('文件操作');
   }
 }
+// The gate's own code stays beside its name, so an unknown code is still readable.
+const SENSITIVE_PATHS = {
+  system: '系统文件', credential: '登录凭据', melo_internal: 'Melo 自己的数据',
+};
+const COMMAND_RISKS = {
+  delete: '删除文件', move: '移动文件', overwrite: '覆盖文件', truncate: '清空文件', append: '追加内容',
+  in_place_edit: '直接修改文件', reset_repo: '丢弃仓库里的改动', nested_shell: '嵌套的命令', code_execution: '运行代码',
+  argv_rewrite: '从参数里拆出命令运行', unknown: '无法判断影响',
+};
+const withCode = (names, code) => names[code] ? t('{name}（{code}）', { name: t(names[code]), code }) : String(code || 'unknown');
 
 // The whole text the user decides on, never a part of it. The box scrolls, and the
 // line above says how much there is, so nothing below its edge goes unnoticed.
 function _fileSafetyText(text, scrollKey) {
   const lines = text.split('\n').length;
-  return ui`${lines > 1 || text.length > 120 ? ui`<div class="file-safety-row" data-approval-length><strong>Length:</strong> ${lines} line${lines > 1 ? 's' : ''}, ${text.length} characters. Scroll the box to read all of it.</div>` : ''}<pre class="tool-permission-args" data-scroll-key="${escapeHtml(scrollKey)}" tabindex="0">${escapeHtml(text)}</pre>`;
+  return ui`${lines > 1 || text.length > 120 ? ui`<div class="file-safety-row" data-approval-length><strong>长度：</strong> ${t('共 {lines} 行、{count} 个字符。滚动方框可以看到全部内容。', { lines, count: text.length })}</div>` : ''}<pre class="tool-permission-args" data-scroll-key="${escapeHtml(scrollKey)}" tabindex="0">${escapeHtml(text)}</pre>`;
 }
 
 function _fileSafetyBody(operation, payload, requestId) {
   const whole = (text, part = 'text') => _fileSafetyText(String(text || ''), `${requestId}:${part}`);
   const wsBadge = payload?.withinWorkspace
-    ? ui`<span class="file-safety-badge is-ok">workspace</span>`
-    : ui`<span class="file-safety-badge is-warn">outside workspace</span>`;
+    ? ui`<span class="file-safety-badge is-ok">工作区内</span>`
+    : ui`<span class="file-safety-badge is-warn">工作区外</span>`;
   const symlinkWarn = (flag, real) => flag
-    ? ui`<div class="file-safety-warn">⚠ symlink chain — real target: <code>${escapeHtml(real || '?')}</code></div>`
+    ? ui`<div class="file-safety-warn">⚠ 路径经过符号链接，实际位置： <code>${escapeHtml(real || '?')}</code></div>`
     : '';
   const sensitiveWarn = payload?.sensitive
-    ? ui`<div class="file-safety-warn">⚠ sensitive path (category: ${escapeHtml(payload?.category || 'unknown')}). Approval is one-shot — no session-wide grant.</div>`
+    ? ui`<div class="file-safety-warn">⚠ 敏感路径：${escapeHtml(withCode(SENSITIVE_PATHS, payload?.category))}。只允许这一次，不能对整个对话放行。</div>`
     : '';
 
   switch (operation) {
     case 'read':
       return ui`
-        <div class="file-safety-row"><strong>Path:</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
+        <div class="file-safety-row"><strong>路径：</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
         ${symlinkWarn(payload.hasSymlinkInChain, payload.realPath)}
         ${sensitiveWarn}
-        ${payload.size != null ? ui`<div class="file-safety-row"><strong>Size:</strong> ${payload.size} bytes</div>` : ''}
-        ${payload.exists === false ? ui`<div class="file-safety-warn">File does not exist yet — read will fail.</div>` : ''}
+        ${payload.size != null ? ui`<div class="file-safety-row"><strong>大小：</strong> ${payload.size} 字节</div>` : ''}
+        ${payload.exists === false ? ui`<div class="file-safety-warn">文件还不存在，读取会失败。</div>` : ''}
       `;
     case 'read_batch':
       return ui`
-        <div class="file-safety-row"><strong>Files:</strong> ${payload.fileCount || 0} ${wsBadge}</div>
-        ${payload.dir ? ui`<div class="file-safety-row"><strong>Dir:</strong> <code>${escapeHtml(payload.dir)}</code></div>` : ''}
-        ${payload.byteRange ? ui`<div class="file-safety-row"><strong>Bytes:</strong> ${escapeHtml(JSON.stringify(payload.byteRange))}</div>` : ''}
-        ${Array.isArray(payload.extensions) && payload.extensions.length ? ui`<div class="file-safety-row"><strong>Extensions:</strong> ${escapeHtml(payload.extensions.join(', '))}</div>` : ''}
-        ${payload.hasSymlinks ? ui`<div class="file-safety-warn">⚠ batch contains symlink-traversed paths.</div>` : ''}
-        ${Array.isArray(payload.sample) && payload.sample.length ? ui`<details class="file-safety-details"><summary>Sample (${payload.sample.length})</summary><pre class="tool-permission-args">${escapeHtml(payload.sample.map(s => s.lexicalPath + (s.realPath !== s.lexicalPath ? ` → ${s.realPath}` : '')).join('\n'))}</pre></details>` : ''}
+        <div class="file-safety-row"><strong>文件数：</strong> ${payload.fileCount || 0} ${wsBadge}</div>
+        ${payload.dir ? ui`<div class="file-safety-row"><strong>目录：</strong> <code>${escapeHtml(payload.dir)}</code></div>` : ''}
+        ${payload.byteRange ? ui`<div class="file-safety-row"><strong>字节范围：</strong> ${escapeHtml(JSON.stringify(payload.byteRange))}</div>` : ''}
+        ${Array.isArray(payload.extensions) && payload.extensions.length ? ui`<div class="file-safety-row"><strong>扩展名：</strong> ${escapeHtml(payload.extensions.join(', '))}</div>` : ''}
+        ${payload.hasSymlinks ? ui`<div class="file-safety-warn">⚠ 其中有路径经过符号链接。</div>` : ''}
+        ${Array.isArray(payload.sample) && payload.sample.length ? ui`<details class="file-safety-details"><summary>部分文件（${payload.sample.length}）</summary><pre class="tool-permission-args">${escapeHtml(payload.sample.map(s => s.lexicalPath + (s.realPath !== s.lexicalPath ? ` → ${s.realPath}` : '')).join('\n'))}</pre></details>` : ''}
       `;
     case 'write_new':
     case 'write_overwrite':
       return ui`
-        <div class="file-safety-row"><strong>Path:</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
+        <div class="file-safety-row"><strong>路径：</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
         ${symlinkWarn(payload.hasSymlinkInChain, payload.realPath)}
-        ${payload.contentSize != null ? ui`<div class="file-safety-row"><strong>New size:</strong> ${payload.contentSize} bytes</div>` : ''}
-        ${payload.diffPreview ? ui`<details class="file-safety-details" open><summary>差异预览</summary>${whole(payload.diffPreview)}</details>` : (payload.contentPreview ? ui`<details class="file-safety-details" open><summary>Content preview</summary>${whole(payload.contentPreview)}</details>` : '')}
-        ${payload.diffHidden ? ui`<div class="file-safety-warn" data-approval-hidden>⚠ ${payload.diffHidden} characters of the text being replaced are not shown here. Open the file to read them. The new text is complete.</div>` : ''}
+        ${payload.contentSize != null ? ui`<div class="file-safety-row"><strong>写入后大小：</strong> ${payload.contentSize} 字节</div>` : ''}
+        ${payload.diffPreview ? ui`<details class="file-safety-details" open><summary>差异预览</summary>${whole(payload.diffPreview)}</details>` : (payload.contentPreview ? ui`<details class="file-safety-details" open><summary>内容预览</summary>${whole(payload.contentPreview)}</details>` : '')}
+        ${payload.diffHidden ? ui`<div class="file-safety-warn" data-approval-hidden>⚠ 被替换的原文还有 ${payload.diffHidden} 个字符没有显示在这里，请打开文件查看。新内容已完整显示。</div>` : ''}
       `;
     case 'edit':
       return ui`
-        <div class="file-safety-row"><strong>Path:</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
+        <div class="file-safety-row"><strong>路径：</strong> <code>${escapeHtml(payload.path || '')}</code> ${wsBadge}</div>
         ${symlinkWarn(payload.hasSymlinkInChain, payload.realPath)}
         ${payload.diffPreview ? ui`<details class="file-safety-details" open><summary>差异</summary>${whole(payload.diffPreview)}</details>` : ''}
         ${(!payload.diffPreview && (payload.oldExcerpt || payload.newExcerpt)) ? ui`<details class="file-safety-details" open><summary>替换内容</summary>${whole(`- ${payload.oldExcerpt || ''}\n+ ${payload.newExcerpt || ''}`)}</details>` : ''}
       `;
     case 'move':
       return ui`
-        <div class="file-safety-row"><strong>From:</strong> <code>${escapeHtml(payload.src || '')}</code></div>
-        <div class="file-safety-row"><strong>To:</strong> <code>${escapeHtml(payload.dst || '')}</code> ${wsBadge}</div>
+        <div class="file-safety-row"><strong>从：</strong> <code>${escapeHtml(payload.src || '')}</code></div>
+        <div class="file-safety-row"><strong>到：</strong> <code>${escapeHtml(payload.dst || '')}</code> ${wsBadge}</div>
         ${symlinkWarn(payload.srcHasSymlinkInChain, payload.srcRealPath)}
         ${symlinkWarn(payload.dstHasSymlinkInChain, payload.dstRealPath)}
       `;
@@ -4635,25 +4648,25 @@ function _fileSafetyBody(operation, payload, requestId) {
       const intent = payload.stage !== 'confirm';
       const paths = Array.isArray(payload.paths) ? payload.paths : [];
       return ui`
-        <div class="file-safety-row"><strong>Targets:</strong> ${paths.length} ${wsBadge}</div>
+        <div class="file-safety-row"><strong>要删除的项目：</strong> ${paths.length} ${wsBadge}</div>
         ${whole(paths.join('\n'))}
-        ${payload.hasSymlinks ? ui`<div class="file-safety-warn">⚠ at least one path traverses a symlink.</div>` : ''}
-        ${payload.reason ? ui`<div class="file-safety-row"><strong>Reason:</strong> ${escapeHtml(payload.reason)}</div>` : ''}
+        ${payload.hasSymlinks ? ui`<div class="file-safety-warn">⚠ 至少有一个路径经过符号链接。</div>` : ''}
+        ${payload.reason ? ui`<div class="file-safety-row"><strong>原因：</strong> ${escapeHtml(payload.reason)}</div>` : ''}
         ${intent
-          ? ui`<div class="file-safety-row">Files will be moved to <code>.melo-trash/</code> (recoverable). Confirm to proceed to type-to-confirm step.</div>`
-          : ui`<div class="file-safety-row">Type <code>${escapeHtml(payload.expectedConfirmation || '')}</code> to confirm:</div>
+          ? ui`<div class="file-safety-row">文件会移到 <code>.melo-trash/</code>，可以找回。确认后还要输入文字才会执行。</div>`
+          : ui`<div class="file-safety-row">请输入 <code>${escapeHtml(payload.expectedConfirmation || '')}</code> 确认：</div>
              <input type="text" class="file-safety-confirm-input" data-file-safety-confirm-input placeholder="${escapeHtml(payload.expectedConfirmation || '')}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" />`}
       `;
     }
     case 'bash': {
       const risks = Array.isArray(payload.risks) ? payload.risks : [];
       return ui`
-        <div class="file-safety-row"><strong>Command:</strong></div>
+        <div class="file-safety-row"><strong>命令：</strong></div>
         ${whole(payload.command)}
-        ${risks.length ? ui`<div class="file-safety-warn">⚠ ${risks.length} risk${risks.length > 1 ? 's' : ''} detected: ${escapeHtml(risks.map(r => r.kind).join(', '))}</div>` : ''}
+        ${risks.length ? ui`<div class="file-safety-warn">⚠ 发现 ${risks.length} 项风险：${escapeHtml(risks.map(risk => withCode(COMMAND_RISKS, risk.kind)).join(t('、')))}</div>` : ''}
         ${payload.sandbox === 'unavailable' ? ui`<div class="file-safety-warn">系统沙箱未启用，这条命令会直接以你的账号权限运行。</div>` : ''}
-        ${payload.workspacePath ? ui`<div class="file-safety-row"><strong>Workspace:</strong> <code>${escapeHtml(payload.workspacePath)}</code></div>` : ''}
-        ${payload.effectiveCwd ? ui`<div class="file-safety-row"><strong>Cwd:</strong> <code>${escapeHtml(payload.effectiveCwd)}</code> ${payload.cwdInsideWorkspace === false ? '<span class="file-safety-badge is-warn">outside workspace</span>' : ''}</div>` : ''}
+        ${payload.workspacePath ? ui`<div class="file-safety-row"><strong>工作区：</strong> <code>${escapeHtml(payload.workspacePath)}</code></div>` : ''}
+        ${payload.effectiveCwd ? ui`<div class="file-safety-row"><strong>运行目录：</strong> <code>${escapeHtml(payload.effectiveCwd)}</code> ${payload.cwdInsideWorkspace === false ? ui`<span class="file-safety-badge is-warn">工作区外</span>` : ''}</div>` : ''}
       `;
     }
     case 'bash_outside_sandbox': {
@@ -4665,7 +4678,7 @@ function _fileSafetyBody(operation, payload, requestId) {
         <div class="file-safety-warn">${payload.alreadyRan
           ? t('允许后，它会从头再运行一次，能读写你账号里的所有文件，已经做过的步骤会重复。')
           : t('它在沙箱里无法完成。允许后，它能读写你账号里的所有文件。')}</div>
-        ${payload.effectiveCwd ? ui`<div class="file-safety-row"><strong>Cwd:</strong> <code>${escapeHtml(payload.effectiveCwd)}</code></div>` : ''}
+        ${payload.effectiveCwd ? ui`<div class="file-safety-row"><strong>运行目录：</strong> <code>${escapeHtml(payload.effectiveCwd)}</code></div>` : ''}
       `;
     }
     default:
@@ -4683,7 +4696,7 @@ function _fileSafetyButtons(operation, payload, requestId) {
     <button class="small-button" data-action="file-safety-deny" data-request-id="${escapeHtml(requestId)}">拒绝</button>
     <button class="small-button" data-action="file-safety-allow" data-scope="file" data-persistent="1" data-request-id="${escapeHtml(requestId)}" ${persistent ? '' : 'disabled'}>始终允许</button>
     ${taskScope ? ui`<p class="page-kicker-tip">${escapeHtml(t(taskScope.kind === 'workspace-write' ? '本次任务内允许修改此工作区的普通文件；不含删除、敏感路径和其他 Agent。取消或任务结束后失效。' : '本次任务内允许此固定命令；目录或 package.json 改变后重新确认。取消或任务结束后失效。'))} <code>${escapeHtml(taskScope.workspace)}</code></p>` : ''}
-    <p class="page-kicker-tip">${persistent ? (operation === 'bash' ? t('只保存此固定 npm 命令、Agent与真实工作目录；package.json 变化后重新确认，不放行其他命令。') : t('长期授权仅限当前文件、操作、Agent与项目，重启后仍有效，可在权限页撤销。')) : t('此操作需要逐次确认，不支持长期授权。')}${operation === 'delete' ? ' ' + t('删除仍需输入文件名确认。') : ''}</p>`;
+    <p class="page-kicker-tip">${persistent ? (operation === 'bash' ? t('只保存此固定 npm 命令、Agent与真实工作目录；package.json 变化后重新确认，不放行其他命令。') : t('长期授权仅限当前文件、操作、Agent与项目，重启后仍有效，可在「系统 → 安全」撤销。')) : t('此操作需要逐次确认，不支持长期授权。')}${operation === 'delete' ? ' ' + t('删除仍需输入文件名确认。') : ''}</p>`;
 }
 
 function renderFileSafetyDialog(entry) {
@@ -4698,17 +4711,17 @@ function renderFileSafetyDialog(entry) {
     ? ui`<div class="file-safety-warn">${escapeHtml(confirmError)}</div>`
     : '';
   return ui`
-    <div class="tool-permission-backdrop" role="dialog" aria-modal="true" aria-label="File operation approval">
+    <div class="tool-permission-backdrop" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
       <div class="tool-permission-shell file-safety-shell" data-scroll-key="${escapeHtml(requestId)}">
         <div class="tool-permission-header">
           <span class="tool-permission-icon">${icon.chip}</span>
           <div>
             <div class="tool-permission-title">${escapeHtml(title)}</div>
-            <div class="tool-permission-subtitle">文件操作需要你的确认</div>
+            <div class="tool-permission-subtitle">${operation.startsWith('bash') ? t('这条命令需要你的确认') : t('文件操作需要你的确认')}</div>
           </div>
         </div>
         <div class="tool-permission-body">
-          <p>${escapeHtml(entry.agentId || 'Agent')}</p>
+          <p>${escapeHtml(approvalAgent(entry))}</p>
           ${errorBanner}
           ${body}
         </div>
@@ -5179,13 +5192,13 @@ function activateExternalCardElement(externalCard) {
   }
   if (route.kind === 'external') {
     if (!openExternalUrl(route.href)) {
-      notify({level:'error',text:'Melo could not open this link.'});
+      notify({level:'error',text:t('Melo 无法打开这个链接。')});
     }
     return true;
   }
   // 'invalid' — data attribute was empty / non-http; surface the error so the
   // activation is not silently dead.
-  notify({level:'error',text:'Melo could not open this link.'});
+  notify({level:'error',text:t('Melo 无法打开这个链接。')});
   return true;
 }
 
@@ -5209,9 +5222,9 @@ document.addEventListener('click', async event => {
     event.stopPropagation();
     try {
       await copyLinkText(copyLink.dataset.copyLink);
-      notify({level:'success',text:'链接已复制'});
+      notify({level:'success',text:t('链接已复制')});
     } catch {
-      notify({level:'error',text:'复制失败，请选中链接后按 ⌘C 复制。'});
+      notify({level:'error',text:t('复制失败，请选中链接后按 ⌘C 复制。')});
     }
     return;
   }
@@ -5281,7 +5294,7 @@ document.addEventListener('click', async event => {
     if (route.kind === 'external') {
       event.preventDefault();
       if (!openExternalUrl(route.href)) {
-        notify({level:'error',text:'Melo could not open this link.'});
+        notify({level:'error',text:t('Melo 无法打开这个链接。')});
       }
       return;
     }
@@ -5502,12 +5515,12 @@ document.addEventListener('click', async event => {
         if (navigator.clipboard?.writeText) {
           try {
             await navigator.clipboard.writeText(path);
-            notify({level:'success',text:`Copied ${path}`});
+            notify({level:'success',text:t('已复制：{text}', { text: path })});
           } catch {
-            notify({level:'error',text:'Copy failed — clipboard access denied'});
+            notify({level:'error',text:t('复制失败，没有剪贴板权限。')});
           }
         } else {
-          notify({level:'error',text:'Copy unavailable in this browser'});
+          notify({level:'error',text:t('这个浏览器不能复制。')});
         }
         break;
       }
@@ -5525,7 +5538,7 @@ document.addEventListener('click', async event => {
           || uiState.bootstrap?.settings?.selectedChatId
           || '';
         if (!chatId) {
-          notify({level:'error',text:'Open a chat first before saving it as a skill.'});
+          notify({level:'error',text:t('请先打开一段对话，再把它存为技能。')});
           break;
         }
         const hint = trigger.dataset.hint || '';
@@ -5536,12 +5549,12 @@ document.addEventListener('click', async event => {
             body: { chatId, hint },
           });
         } catch (err) {
-          notify({level:'error',text:`Skill drafting failed: ${err?.message || err}`});
+          notify({level:'error',text:t('没能从这段对话生成技能：{error}', { error: err?.message || err })});
           break;
         }
         if (!result?.ok || !result.skill) {
-          const reason = result?.reason || result?.error || 'Unknown drafting error.';
-          notify({level:'error',text:`Could not draft a skill from this chat: ${reason}`});
+          const reason = result?.reason || result?.error || t('未知错误');
+          notify({level:'error',text:t('没能从这段对话生成技能：{error}', { error: reason })});
           break;
         }
         const drafted = result.skill;

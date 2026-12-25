@@ -133,7 +133,7 @@ test('a long command can be read to its last line before it is allowed', { timeo
   const card = page.locator('.file-safety-shell'), text = card.locator('.tool-permission-args').first(), allow = card.locator('[data-action=file-safety-allow][data-scope=once]');
   await card.waitFor();
   assert.equal(await text.textContent(), LONG);
-  assert.match(await card.locator('[data-approval-length]').innerText(), new RegExp(`${LONG.split('\n').length} lines, ${LONG.length} characters`));
+  assert.match(await card.locator('[data-approval-length]').innerText(), new RegExp(`${LONG.split('\n').length} 行、${LONG.length} 个字符`));
 
   const box = await text.evaluate(element => { element.scrollTop = element.scrollHeight; return { top: element.scrollTop, height: element.clientHeight, wide: element.scrollWidth > element.clientWidth }; });
   assert.ok(box.top > 0 && box.height > 100, JSON.stringify(box));

@@ -189,7 +189,7 @@ export const BUILTIN_CONNECTORS = [
     name: '成果库',
     category: 'Workspace',
     description:
-      '把代码块和可复用的输出保存到成果架，供日后复用。',
+      '把代码块和可复用的输出保存到成果库，供日后复用。',
     details:
       '回复中的代码块会成为成果；也可以在桌面界面手动创建成果。',
     prompt:

@@ -5,6 +5,7 @@
 // param ids (sanitized) are the only identifiers in scope; everything
 // else in the expression must be a member of `Math` (added by prefixing
 // in `buildEvaluator`). No `eval`, no access to window/globals.
+import { t } from '../../i18n.js';
 import {
   bindParamSliders,
   escapeAttr,
@@ -89,7 +90,7 @@ export default function mountFunctionPlot(host, spec) {
   if (!fn) {
     const note = document.createElement('div');
     note.className = 'viz-readout';
-    note.textContent = 'Expression could not be safely evaluated.';
+    note.textContent = t('这个表达式无法安全计算。');
     host.appendChild(note);
   }
 

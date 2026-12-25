@@ -1,6 +1,7 @@
 // Customize → Memory pane (architecture plan P2, 2026-10-19). Moved out of
 // desktop-ui/app.js byte-for-byte first; it now reads the feature's own state.
 import { t, ui } from '../../i18n.js';
+import { formatRelative } from '../../format.js';
 import { renderMemoryFacts } from './viewFacts.js';
 import { escapeHtml } from './context.js';
 import { memoryState } from './state.js';
@@ -11,18 +12,6 @@ function fmtMemoryBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
-}
-
-function fmtMemoryRelTime(ms) {
-  if (ms == null) return '—';
-  const age = Date.now() - ms;
-  const s = Math.floor(age / 1000);
-  if (s < 60) return `${s}s ago`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 48) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
 }
 
 function renderMemoryPane() {
@@ -45,12 +34,12 @@ function renderMemoryPane() {
     const drift = s.embedding?.drift || {};
     const diagnosis = memoryState.memoryStatus.diagnosis;
     const needsRebuild = diagnosis ? diagnosis.issues.some(issue => ['model_changed', 'missing_index'].includes(issue.code)) : drift.hasDrift;
-    const semanticStatus = diagnosis?.available === false ? '暂不可用' : needsRebuild ? '需要重建' : diagnosis?.available ? '检测通过' : drift.inferredProvider ? '已配置 · 待检测' : drift.probeAttempted ? '暂不可用' : '未检测';
+    const semanticStatus = diagnosis?.available === false ? t('暂不可用') : needsRebuild ? t('需要重建') : diagnosis?.available ? t('检测通过') : drift.inferredProvider ? t('已配置 · 待检测') : drift.probeAttempted ? t('暂不可用') : t('未检测');
     const metaRows = s.meta
       ? Object.entries(s.meta)
           .map(([k, v]) => ui`<div class="meta-label">${escapeHtml(k)}</div><div class="mono">${escapeHtml(String(v))}</div>`)
           .join('')
-      : '<div class="list-row-meta">(not yet populated)</div>';
+      : ui`<div class="list-row-meta">还没有内容</div>`;
     return ui`
       <div class="detail-card memory-card">
         <div class="header-row">
@@ -63,7 +52,7 @@ function renderMemoryPane() {
           </div>
         </div>
 
-        ${s.derivedIndex ? ui`<p class="page-kicker" role="status" aria-live="polite">${escapeHtml(({ready:'最近保存的内容已进入检索索引',pending:'内容已保存，检索索引正在后台更新',deferred:'内容已保存，索引更新暂缓，稍后自动重试',inline:'当前以本机同步方式更新索引'})[s.derivedIndex.status] || '正在检查索引状态')}</p>` : ''}
+        ${s.derivedIndex ? ui`<p class="page-kicker" role="status" aria-live="polite">${escapeHtml(({ready:t('最近保存的内容已进入检索索引'),pending:t('内容已保存，检索索引正在后台更新'),deferred:t('内容已保存，索引更新暂缓，稍后自动重试'),inline:t('当前以本机同步方式更新索引')})[s.derivedIndex.status] || t('正在检查索引状态'))}</p>` : ''}
         ${drift.hasDrift ? ui`
           <div class="alert compact-alert">
             <strong>检测到嵌入模型变更。</strong>
@@ -74,71 +63,67 @@ function renderMemoryPane() {
         <div class="quality-status-grid">
           <div class="quality-status-card"><span>已保存记忆</span><strong>${s.counts.memories ?? '—'}</strong><small>记录保存在本机</small></div>
           <div class="quality-status-card"><span>关键词索引</span><strong>${s.counts.memoriesFts == null ? t('未确认') : s.counts.memoriesFts > 0 ? t('已建立') : t('等待内容')}</strong><small>可按文字检索已有记录</small></div>
-          <div class="quality-status-card"><span>语义检索</span><strong>${semanticStatus}</strong><small>${diagnosis?.available === false ? '当前使用关键词检索；已有文字记忆保留' : diagnosis?.available ? '以实际检索结果为准' : '点击检测模型，验证检索是否可用'}</small></div>
+          <div class="quality-status-card"><span>语义检索</span><strong>${semanticStatus}</strong><small>${diagnosis?.available === false ? t('当前使用关键词检索；已有文字记忆保留') : diagnosis?.available ? t('以实际检索结果为准') : t('点击检测模型，验证检索是否可用')}</small></div>
         </div>
         <section class="quality-details">
           <h3 class="subsection-title">检索模型与索引</h3>
           <p>模型就绪后会在后台分批建立索引。需要修复时可安全重建，原文与旧索引保留到新索引通过验证。</p>
           <div class="inline-actions"><button class="small-button" data-action="memory-diagnose" ${memoryState.memoryStatus.repairBusy ? 'disabled' : ''}>检测模型</button>
-          <button class="small-button" data-action="memory-repair" ${memoryState.memoryStatus.repairBusy ? 'disabled' : ''}>${s.repair?.completed && s.repair.status !== 'complete' ? '继续修复' : '安全重建索引'}</button>
+          <button class="small-button" data-action="memory-repair" ${memoryState.memoryStatus.repairBusy ? 'disabled' : ''}>${s.repair?.completed && s.repair.status !== 'complete' ? t('继续修复') : t('安全重建索引')}</button>
           ${memoryState.memoryStatus.repairBusy ? ui`<button class="small-button" data-action="memory-pause">本批完成后暂停</button>` : ''}</div>
-          ${s.repair ? ui`<p role="status" aria-live="polite">${escapeHtml(s.repair.status === 'complete' ? '已验证并切换' : s.repair.status === 'failed' ? '修复暂停' : '待继续')} · ${s.repair.completed}/${s.repair.total} · ${escapeHtml(s.repair.error || s.repair.note || '')}</p>` : ''}
-          ${memoryState.memoryStatus.diagnosis ? ui`<p role="status" aria-live="polite">${escapeHtml(memoryState.memoryStatus.diagnosis.available ? '实际嵌入请求成功' : '关键词检索模式')} · ${escapeHtml(memoryState.memoryStatus.diagnosis.issues.map(i => i.message).join(' '))}</p>` : ''}
+          ${s.repair ? ui`<p role="status" aria-live="polite">${escapeHtml(s.repair.status === 'complete' ? t('已验证并切换') : s.repair.status === 'failed' ? t('修复暂停') : t('待继续'))} · ${s.repair.completed}/${s.repair.total} · ${escapeHtml(s.repair.error || s.repair.note || '')}</p>` : ''}
+          ${memoryState.memoryStatus.diagnosis ? ui`<p role="status" aria-live="polite">${escapeHtml(memoryState.memoryStatus.diagnosis.available ? t('实际嵌入请求成功') : t('关键词检索模式'))} · ${escapeHtml(memoryState.memoryStatus.diagnosis.issues.map(i => i.message).join(' '))}</p>` : ''}
           <p>Melo 内置多语言嵌入模型，在本机后台运行，无需安装其他软件。模型资源随应用提供；检索不会自动调用外部服务。</p>
         </section>
         ${renderMemoryFacts(memoryState.memoryFacts,{query:memoryState.memoryFactQuery,editing:memoryState.memoryFactEditing,busy:memoryState.memoryFactBusy,draft:memoryState.memoryFactDraft,session:memoryFactEdit,feedback:memoryState.memoryFactFeedback})}
         <details class="quality-details"><summary>技术详情与维护</summary>
-        <div class="meta-block-label">Store</div>
+        <div class="meta-block-label">存储</div>
         <div class="meta-grid">
-          <div><div class="meta-label">Path</div><div class="mono small">${escapeHtml(s.store.path)}</div></div>
-          <div><div class="meta-label">Exists</div><div>${s.store.exists ? 'yes' : 'no'}</div></div>
-          <div><div class="meta-label">Size</div><div>${fmtMemoryBytes(s.store.sizeBytes)}</div></div>
-          <div><div class="meta-label">Memories</div><div>${s.counts.memories ?? '—'}</div></div>
-          <div><div class="meta-label">FTS rows</div><div>${s.counts.memoriesFts ?? '—'}</div></div>
-          <div><div class="meta-label">Vectors</div><div>${s.counts.vecMemories ?? '—'}</div></div>
-          <div><div class="meta-label">Embed cache</div><div>${s.counts.embeddingCache ?? '—'}</div></div>
+          <div><div class="meta-label">路径</div><div class="mono small">${escapeHtml(s.store.path)}</div></div>
+          <div><div class="meta-label">是否存在</div><div>${s.store.exists ? t('是') : t('否')}</div></div>
+          <div><div class="meta-label">大小</div><div>${fmtMemoryBytes(s.store.sizeBytes)}</div></div>
+          <div><div class="meta-label">记忆条数</div><div>${s.counts.memories ?? '—'}</div></div>
+          <div><div class="meta-label">关键词索引条数</div><div>${s.counts.memoriesFts ?? '—'}</div></div>
+          <div><div class="meta-label">向量条数</div><div>${s.counts.vecMemories ?? '—'}</div></div>
+          <div><div class="meta-label">嵌入缓存</div><div>${s.counts.embeddingCache ?? '—'}</div></div>
         </div>
 
-        <div class="meta-block-label">Embedding</div>
+        <div class="meta-block-label">嵌入模型</div>
         <div class="meta-grid">
-          <div><div class="meta-label">Provider</div><div class="mono">${escapeHtml(s.embedding.provider)}</div></div>
-          <div><div class="meta-label">Dims (configured)</div><div>${s.embedding.dimsConfigured}</div></div>
-          <div><div class="meta-label">Model (stored)</div><div class="mono">${escapeHtml(s.embedding.storedModelId || '(not yet recorded)')}</div></div>
-          <div><div class="meta-label">Model (live)</div><div class="mono">${escapeHtml(drift.inferredProvider || (drift.probeAttempted ? '(provider unavailable)' : '(probe skipped)'))}</div></div>
+          <div><div class="meta-label">服务</div><div class="mono">${escapeHtml(s.embedding.provider)}</div></div>
+          <div><div class="meta-label">维度（设置值）</div><div>${s.embedding.dimsConfigured}</div></div>
+          <div><div class="meta-label">模型（已存向量）</div><div class="mono">${escapeHtml(s.embedding.storedModelId || t('还没有记录'))}</div></div>
+          <div><div class="meta-label">模型（当前）</div><div class="mono">${escapeHtml(drift.inferredProvider || (drift.probeAttempted ? t('服务不可用') : t('没有检测')))}</div></div>
         </div>
 
-        <div class="meta-block-label">Recall tuning (env)</div>
+        <div class="meta-block-label">检索调节（环境变量）</div>
         <div class="meta-grid">
           <div><div class="meta-label">MMR λ</div><div class="mono">${s.tuning.mmrLambda}</div></div>
-          <div><div class="meta-label">Recency half-life</div><div class="mono">${s.tuning.recencyHalfLifeDays}d</div></div>
+          <div><div class="meta-label">时间衰减半衰期</div><div class="mono">${t('{count} 天', { count: s.tuning.recencyHalfLifeDays })}</div></div>
         </div>
         <p class="list-row-meta">
-          Set <span class="mono">MELO_MMR_LAMBDA</span> and <span class="mono">MELO_RECENCY_HALF_LIFE_DAYS</span>
-          in the launch environment to override.
+          要改这两项，请在启动 Melo 时设置环境变量 <span class="mono">MELO_MMR_LAMBDA</span> 和 <span class="mono">MELO_RECENCY_HALF_LIFE_DAYS</span>。
         </p>
 
-        <div class="meta-block-label">Dreams</div>
+        <div class="meta-block-label">后台整理</div>
         <div class="meta-grid">
-          <div><div class="meta-label">Directory</div><div class="mono small">${escapeHtml(s.dreams.dir)}</div></div>
-          <div><div class="meta-label">Count</div><div>${s.dreams.count}</div></div>
-          <div><div class="meta-label">Latest</div><div class="mono">${escapeHtml(s.dreams.latest?.name || '—')}</div></div>
-          <div><div class="meta-label">Last written</div><div>${fmtMemoryRelTime(s.dreams.latest?.mtimeMs)}</div></div>
+          <div><div class="meta-label">目录</div><div class="mono small">${escapeHtml(s.dreams.dir)}</div></div>
+          <div><div class="meta-label">数量</div><div>${s.dreams.count}</div></div>
+          <div><div class="meta-label">最近一份</div><div class="mono">${escapeHtml(s.dreams.latest?.name || '—')}</div></div>
+          <div><div class="meta-label">最近写入</div><div>${formatRelative(s.dreams.latest?.mtimeMs, '—')}</div></div>
         </div>
 
         <div class="subsection">
-          <div class="meta-block-label">Maintenance</div>
+          <div class="meta-block-label">维护</div>
           <div class="toggle-row">
             <div>
-              <div class="list-row-title">Wipe stored embeddings</div>
+              <div class="list-row-title">清空已存向量</div>
               <div class="list-row-meta">
-                Clears every <span class="mono">embedding</span> column and drops <span class="mono">vec_memories</span>.
-                The next embed pass repopulates from the current provider's vector space.
-                Memory rows themselves stay; only vectors are cleared. Use this after a deliberate
-                provider swap.
+                清空每条记忆的向量（<span class="mono">embedding</span> 列和 <span class="mono">vec_memories</span> 表），记忆本身不受影响。下次建立索引时会用当前服务重新生成。只在主动更换嵌入服务后使用。
               </div>
             </div>
             <button class="small-button is-danger" data-action="memory-wipe-open" ${wipeInFlight ? 'disabled' : ''}>
-              Wipe embeddings…
+              清空向量…
             </button>
           </div>
           ${wipeConfirmOpen ? ui`
@@ -156,7 +141,7 @@ function renderMemoryPane() {
         </div>
 
         <div class="subsection">
-          <div class="meta-block-label">_meta table</div>
+          <div class="meta-block-label">内部记录（_meta）</div>
           <div class="meta-grid">${metaRows}</div>
         </div>
         </details>

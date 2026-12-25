@@ -2,6 +2,7 @@
 // Members are chosen by name from the lead Agent's delegation targets — the
 // same list the server enforces — so the panel never offers a team it would refuse.
 import { ui, t } from './i18n.js';
+import { agentLabel } from './serverCopy.js';
 import { isUserFacingAgent } from '../src/shared/userAgents.js';
 
 export function teamLeadState(lead, agents = []) {
@@ -24,7 +25,7 @@ function templateOptions(selected) {
 // scope: 'chat' | 'task' | 'project'; target: task or project id when relevant.
 export function renderTeamPanel({ scope, target = '', lead, agents, plan = null, disabled = false, escapeHtml }) {
   const state = teamLeadState(lead, agents);
-  const leadName = escapeHtml(lead?.name || lead?.id || '');
+  const leadName = escapeHtml(agentLabel(lead) || lead?.id || '');
   const attrs = `data-team-scope="${scope}" data-team-target="${escapeHtml(target)}"`;
   const settingsButton = lead ? ui`<button type="button" class="small-button" data-action="select-agent-profile" data-agent-id="${escapeHtml(lead.id)}">打开 Agent 设置</button>` : '';
   let body;

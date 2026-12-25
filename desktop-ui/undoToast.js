@@ -39,13 +39,14 @@ export function formatUndoCountdown(remainingMs) {
  *
  * @param {string} message    user-facing description, e.g. `Deleted "Foo".`
  * @param {number} remainingMs
+ * @param {string} undo   the word on the Undo button, in the interface language
  * @returns {string}
  */
-export function formatUndoToastLabel(message, remainingMs) {
+export function formatUndoToastLabel(message, remainingMs, undo = 'Undo') {
   const trimmed = String(message ?? '').trim();
   const countdown = formatUndoCountdown(remainingMs);
-  if (!trimmed) return `Undo · ${countdown}`;
-  return `${trimmed} Undo · ${countdown}`;
+  if (!trimmed) return `${undo} · ${countdown}`;
+  return `${trimmed} ${undo} · ${countdown}`;
 }
 
 /**

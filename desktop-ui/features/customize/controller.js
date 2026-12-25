@@ -111,7 +111,7 @@ async function refreshSkillRunStats() {
     customizeState.skillRunStats.skills = Array.isArray(response?.skills) ? response.skills : [];
     customizeState.skillRunStats.loaded = true;
   } catch (err) {
-    customizeState.skillRunStats.error = err?.message || 'Failed to load skill runs';
+    customizeState.skillRunStats.error = err?.message || t('无法读取技能运行记录');
   } finally {
     customizeState.skillRunStats.loading = false;
     bgRender();
@@ -123,10 +123,10 @@ async function handleReloadMcpServers() {
     const resp = await api('/api/mcp/reload', { method: 'POST' });
     customizeState.advanced.cliServers = Array.isArray(resp?.servers) ? resp.servers : [];
     customizeState.advanced.mcpStates=resp?.states || {};
-    notify({level:'success',text:`Reloaded ${customizeState.advanced.cliServers.length} MCP server(s).`});
+    notify({level:'success',text:t('已重新连接 {count} 个 MCP 服务。', { count: customizeState.advanced.cliServers.length })});
     render();
   } catch (err) {
-    notify({level:'error',text:`MCP reload failed: ${err?.message || err}`});
+    notify({level:'error',text:t('重新连接 MCP 服务失败：{error}', { error: err?.message || err })});
   }
 }
 
@@ -137,7 +137,7 @@ async function handleDisconnectMcpServer(name) {
     // Refresh the list so the UI reflects the new state.
     await refreshAdvancedStatus();
   } catch (err) {
-    notify({level:'error',text:`Disconnect failed: ${err?.message || err}`});
+    notify({level:'error',text:t('断开连接失败：{error}', { error: err?.message || err })});
   }
 }
 
@@ -152,7 +152,7 @@ async function refreshSafetyAllowlist() {
     customizeState.safetyAllowlist.rules = [...(response.rules || []), ...(tools.rules || []).map(r => ({ ...r, id: `tool:${r.id || r.toolId}`, toolId: r.toolId, operation: r.action, scope: 'tool', realPath: r.toolId })), ...(audit.commands || []).map(r=>({...r,id:`command:${r.id}`,commandRuleId:r.id,operation:'bash',scope:'command',realPath:`${r.template.command} · ${r.template.cwd}`}))];
     customizeState.safetyAllowlist.loaded = true;
   } catch (err) {
-    customizeState.safetyAllowlist.error = err?.message || 'Failed to load safety rules';
+    customizeState.safetyAllowlist.error = err?.message || t('无法读取授权规则');
   } finally {
     customizeState.safetyAllowlist.loading = false;
     bgRender();
@@ -172,7 +172,7 @@ async function removeSafetyAllowlistRule(id) {
     });
     await refreshSafetyAllowlist();
   } catch (err) {
-    customizeState.safetyAllowlist.error = err?.message || 'Failed to revoke rule';
+    customizeState.safetyAllowlist.error = err?.message || t('撤销失败');
   } finally {
     customizeState.safetyAllowlist.pendingRemoveId = null;
     render();
@@ -189,7 +189,7 @@ async function refreshDomainCookies() {
     customizeState.domainCookies.hosts = Array.isArray(response.hosts) ? response.hosts : [];
     customizeState.domainCookies.loaded = true;
   } catch (err) {
-    customizeState.domainCookies.error = err?.message || 'Failed to load cookies';
+    customizeState.domainCookies.error = err?.message || t('无法读取 Cookie');
   } finally {
     customizeState.domainCookies.loading = false;
     bgRender();
@@ -201,12 +201,12 @@ async function upsertDomainCookie() {
   const host = String(customizeState.domainCookies.addHost || '').trim();
   const cookieString = String(customizeState.domainCookies.addCookie || '').trim();
   if (!host) {
-    customizeState.domainCookies.addError = 'Host is required.';
+    customizeState.domainCookies.addError = t('请填写主机名。');
     bgRender();
     return;
   }
   if (!cookieString) {
-    customizeState.domainCookies.addError = 'Cookie string is required.';
+    customizeState.domainCookies.addError = t('请填写 Cookie。');
     bgRender();
     return;
   }
@@ -223,7 +223,7 @@ async function upsertDomainCookie() {
     customizeState.domainCookies.loaded = false;
     await refreshDomainCookies();
   } catch (err) {
-    customizeState.domainCookies.addError = err?.message || 'Failed to save cookie';
+    customizeState.domainCookies.addError = err?.message || t('无法保存 Cookie');
   } finally {
     customizeState.domainCookies.addInFlight = false;
     render();
@@ -242,7 +242,7 @@ async function removeDomainCookie(host) {
     customizeState.domainCookies.loaded = false;
     await refreshDomainCookies();
   } catch (err) {
-    customizeState.domainCookies.error = err?.message || 'Failed to remove cookie';
+    customizeState.domainCookies.error = err?.message || t('无法移除 Cookie');
   } finally {
     customizeState.domainCookies.pendingRemoveHost = null;
     render();
@@ -266,7 +266,7 @@ async function refreshSkillMarkdown(skillId) {
     customizeState.skillMarkdown[skillId] = {
       loading: false,
       markdown: '',
-      error: err?.message || 'Failed to load SKILL.md',
+      error: err?.message || t('无法读取 SKILL.md'),
     };
   } finally {
     bgRender();
@@ -300,11 +300,11 @@ async function refreshAdvancedStatus() {
       customizeState.advanced.loaded = true;
       // Surface partial errors without blanking the panel.
       if (errors.length > 0) {
-        customizeState.advanced.error = `Partial load: ${errors.join(' · ')}`;
+        customizeState.advanced.error = t('有一部分没有读到：{error}', { error: errors.join(' · ') });
       }
     }
   } catch (err) {
-    customizeState.advanced.error = err?.message || 'Failed to load advanced status';
+    customizeState.advanced.error = err?.message || t('无法读取状态');
   } finally {
     customizeState.advanced.loading = false;
     render();
@@ -408,7 +408,7 @@ export const customizeActions = {
       if (cached && navigator.clipboard?.writeText) {
         try {
           await navigator.clipboard.writeText(cached);
-          customizeState.skillMarkdown[id] = { ...customizeState.skillMarkdown[id], copyToast: 'Copied' };
+          customizeState.skillMarkdown[id] = { ...customizeState.skillMarkdown[id], copyToast: t('已复制') };
           render();
           setTimeout(() => {
             if (customizeState.skillMarkdown[id]) {
@@ -417,7 +417,7 @@ export const customizeActions = {
             }
           }, 1500);
         } catch (err) {
-          customizeState.skillMarkdown[id] = { ...customizeState.skillMarkdown[id], copyToast: 'Copy failed' };
+          customizeState.skillMarkdown[id] = { ...customizeState.skillMarkdown[id], copyToast: t('复制失败') };
           render();
         }
       }
@@ -443,7 +443,7 @@ export const customizeActions = {
         await refreshBootstrap();
         await refreshAdvancedStatus();
       } catch (err) {
-        setError(`Toggle failed: ${err?.message || err}`);
+        setError(t('切换失败：{error}', { error: err?.message || err }));
         render();
         setTimeout(() => { setError(null); render(); }, 4000);
       }
@@ -542,7 +542,7 @@ export const customizeActions = {
           form.elements.description && (form.elements.description.value = proposal.summary || '');
           form.elements.systemPrompt
             && (form.elements.systemPrompt.value =
-              `Reusable workflow auto-suggested from ${proposal.occurrences || 1}× repetition.`);
+              t('这个流程最近重复出现了 {count} 次。', { count: proposal.occurrences || 1 }));
           form.elements.id?.focus();
         }, 0);
       }
@@ -614,14 +614,14 @@ export const customizeActions = {
       const savedKey   = Boolean(getBootstrap()?.settings?.config?.hasMinimaxKey);
       const savedVoice = Boolean(getBootstrap()?.settings?.config?.minimaxVoiceId);
       if (!apiKey && !savedKey) {
-        if (status) status.textContent = 'Enter or save a MiniMax API key first';
+        if (status) status.textContent = t('请先填写或保存 MiniMax API 密钥');
         return;
       }
       if (!voiceId && !savedVoice) {
-        if (status) status.textContent = 'Voice ID is required';
+        if (status) status.textContent = t('请填写音色 ID');
         return;
       }
-      if (status) status.textContent = 'Synthesising…';
+      if (status) status.textContent = t('正在合成…');
       try {
         const result = await api('/api/tts/test-minimax', {
           method: 'POST',
@@ -629,16 +629,16 @@ export const customizeActions = {
             apiKey,
             groupId,
             voiceId,
-            text: '你好，这是 MiniMax 测试朗读。Hello from MiniMax.',
+            text: t('你好，这是 MiniMax 测试朗读。Hello from MiniMax.'),
           },
         });
         if (result?.ok) {
-          if (status) status.textContent = `OK · ${result.bytes} bytes synthesised`;
+          if (status) status.textContent = t('成功 · 已合成 {count} 字节', { count: result.bytes });
         } else {
-          if (status) status.textContent = result?.error || 'Test failed';
+          if (status) status.textContent = result?.error || t('试听失败');
         }
       } catch (err) {
-        if (status) status.textContent = err?.message || 'Test failed';
+        if (status) status.textContent = err?.message || t('试听失败');
       }
       return;
   },
@@ -667,7 +667,7 @@ export const customizeActions = {
       }
 
       if (!voiceId) {
-        notify({level:'error',text:'Configure a MiniMax voice first — set a Default Voice ID in Settings → Connector or bind one to an agent.'});
+        notify({level:'error',text:t('请先设置 MiniMax 音色：在「系统 → 连接器」填写默认音色 ID，或在 Agent 里指定。')});
         return;
       }
 

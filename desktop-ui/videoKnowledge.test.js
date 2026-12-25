@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setLanguage } from './i18n.js';
 import { videoExtraction, videoKnowledgeNote } from './videoKnowledge.js';
+
+setLanguage('zh-CN');
 
 test('a processed video becomes a knowledge note with frame times and the transcript', () => {
   const attachment = { id: 'v1', title: '课程.mp4' };

@@ -32,7 +32,7 @@ const BROWSER_MCP_PRESETS = {
     command: 'npx',
     args: ['-y', '@playwright/mcp@latest'],
     inheritEnv: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_DOWNLOAD_HOST'],
-    description: 'Full Chromium browser — JS rendering, form fill, screenshot, PDF export.',
+    description: '完整的 Chromium 浏览器：运行网页脚本、填表、截图、导出 PDF。',
   },
 };
 
@@ -86,14 +86,14 @@ const BUILTIN_MCP_PRESETS = {
     command: 'npx',
     args: ['-y', '@antv/mcp-server-chart'],
     inheritEnv: ['VIS_REQUEST_SERVER', 'SERVICE_ID', 'DISABLED_TOOLS'],
-    description: 'AntV chart generator — 25+ chart types for data viz.',
+    description: '用 AntV 生成图表，支持 25 种以上。',
     flag: 'enableAntvChartMcp',
   },
   'markdown2pdf': {
     command: process.execPath,
     args: [fileURLToPath(new URL('./markdownPdfHost.js', import.meta.url))],
     inheritEnv: ['MELO_HOME', 'MELO_CHROME_BINARY', 'PUPPETEER_EXECUTABLE_PATH', 'PUPPETEER_CACHE_DIR', 'M2P_OUTPUT_DIR'],
-    description: 'Markdown → PDF converter with syntax highlighting.',
+    description: '把 Markdown 转成 PDF，代码带高亮。',
     flag: 'enableMarkdown2PdfMcp',
   },
   // mermaid renderer — `markdown2pdf-mcp` deps are remarkable +
@@ -108,7 +108,7 @@ const BUILTIN_MCP_PRESETS = {
     command: 'npx',
     args: ['-y', 'mcp-mermaid'],
     inheritEnv: ['PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_DOWNLOAD_HOST'],
-    description: 'Mermaid diagram renderer (flowchart, sequence, ER, state, etc.) → PNG.',
+    description: '把 Mermaid 流程图、时序图、ER 图、状态图等画成 PNG。',
     flag: 'enableMermaidMcp',
   },
 };

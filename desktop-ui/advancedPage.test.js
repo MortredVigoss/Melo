@@ -44,7 +44,7 @@ function freshState(overrides = {}) {
 
 test('renderAdvancedPage shows system status and collapsed technical controls', () => {
   const html = renderAdvancedPage(freshState());
-  assert.match(html, /<h1 class="page-title compact">[\s\S]*?系统状态/);
+  assert.match(html, /<h1 class="page-title compact">[\s\S]*?工具与任务/);
   assert.match(html, /本机工作空间/);
   // Authored Chinese keys (translations.js carries the other languages).
   assert.match(html, /内置 MCP 服务/);
@@ -96,9 +96,9 @@ test('all-empty state renders one empty-state per subsection (3: presets, connec
   const html = renderAdvancedPage(freshState());
   const matches = html.match(/empty-state/g) || [];
   assert.equal(matches.length, 3);
-  assert.match(html, /No built-in MCP server presets registered/);
+  assert.match(html, /没有内置的 MCP 服务/);
   assert.match(html, /尚未添加外部连接器/);
-  assert.match(html, /No active MCP servers/);
+  assert.match(html, /没有运行中的 MCP 服务/);
 });
 
 test('renderAdvancedPage renders one toggle row per built-in MCP preset', () => {
@@ -150,18 +150,19 @@ test('external-mcp connectors render with chips and Ping button', () => {
       connectors: [
         { type: 'external-mcp', id: 'mcp-a', name: 'Search MCP',
           config: { lastStatus: 'ok', toolCount: 3, resourceCount: 1, promptCount: 2,
-                    lastCheckedLabel: '2m ago', endpoint: 'http://localhost:5000' } },
+                    endpoint: 'http://localhost:5000' },
+          lastCheckedAt: new Date(Date.now() - 120_000).toISOString() },
       ],
     },
   }));
   assert.match(html, /Search MCP/);
-  assert.match(html, /3 tools/);
-  assert.match(html, /1 resources/);
-  assert.match(html, /2 prompts/);
-  assert.match(html, /2m ago/);
+  assert.match(html, /3 个工具/);
+  assert.match(html, /1 份资源/);
+  assert.match(html, /2 个提示词/);
+  assert.match(html, /2分钟前/);
   assert.match(html, /http:\/\/localhost:5000/);
   assert.match(html, /data-action="ping-connector" data-connector-id="mcp-a"/);
-  assert.match(html, /Ping \(refresh\)/);
+  assert.match(html, /检查连接/);
 });
 
 test('non-external connectors are filtered out', () => {
@@ -187,7 +188,7 @@ test('external-mcp with non-ok status does not get is-accent chip', () => {
     },
   }));
   // The status chip class string includes "is-accent" only when ok.
-  assert.match(html, /class="chip ">error/);
+  assert.match(html, /class="chip ">连接失败/);
 });
 
 // ─── CLI / stdio MCP servers ────────────────────────────────────────────────

@@ -1,5 +1,5 @@
-import { ui } from './i18n.js';
-export function createSearchPageRenderer({ uiState, escapeHtml, truncate, icon, searchResultIcon, searchBucketsForRender, currentSearchItems }) {
+import { t, ui } from './i18n.js';
+export function createSearchPageRenderer({ uiState, escapeHtml, truncate, icon, searchResultIcon, searchBucketsForRender, currentSearchItems, itemText = item => item }) {
 function renderSearchBucket(title, itemsHtml, count) {
   return ui`
     <section class="surface-card search-bucket">
@@ -12,7 +12,8 @@ function renderSearchBucket(title, itemsHtml, count) {
   `;
 }
 
-function renderSearchResultButton(item) {
+function renderSearchResultButton(raw) {
+  const item = itemText(raw, { skills: uiState.bootstrap?.customize?.skills || [] });
   // Workspace file-group rows carry a `hits: [...]` array of per-line hits
   // from `streamWorkspaceContentByFile`.  When we have at least one extra
   // hit beyond the top-scoring line that the group already advertises, we
@@ -56,8 +57,8 @@ function renderSearchResultButton(item) {
   const isExpanded = Boolean(uiState.expandedSearchGroups?.[item.filePath]);
   const subHitCount = item.hits.length;
   const expandLabel = isExpanded
-    ? `Hide ${subHitCount} match${subHitCount === 1 ? '' : 'es'}`
-    : `Show ${subHitCount} match${subHitCount === 1 ? '' : 'es'}`;
+    ? t('收起 {count} 处匹配', { count: subHitCount })
+    : t('展开 {count} 处匹配', { count: subHitCount });
 
   return ui`
     <div class="search-action-row search-action-row--file-group${
@@ -169,7 +170,8 @@ function renderSearchPage() {
               class="search-clear-button"
               type="button"
               data-action="clear-search-query"
-              title="Clear search"
+              title="清空搜索"
+              aria-label="清空搜索"
             >
               ×
             </button>
@@ -180,9 +182,9 @@ function renderSearchPage() {
               ${
                 query
                   ? ui`
-                    <span class="chip">${total} result${total === 1 ? '' : 's'}</span>
-                    <span class="chip">${functionCount} functions</span>
-                    <span class="chip">${chatCount} chat matches</span>
+                    <span class="chip">${total} 个结果</span>
+                    <span class="chip">${functionCount} 个功能</span>
+                    <span class="chip">${chatCount} 处对话</span>
                   `
                   : ui`<span class="meta-label">搜索对话、记忆、功能、项目和文件</span>`
               }
@@ -215,15 +217,9 @@ function renderSearchPage() {
                 `
                 : query
                   ? ui`<div class="empty-state">
-                      <div class="empty-state-title">No matches for "${escapeHtml(query)}".</div>
+                      <div class="empty-state-title">没有找到“${escapeHtml(query)}”。</div>
                       <div class="empty-state-meta">
-                        Search covers <strong>chats &amp; messages</strong>,
-                        <strong>prompt history</strong>,
-                        <strong>memory</strong>,
-                        <strong>artifacts</strong>,
-                        <strong>projects</strong>,
-                        <strong>skills / connectors</strong>, and
-                        <strong>workspace files</strong>. Try simpler keywords, an exact phrase, or check spelling.
+                        搜索范围包括对话、消息、历史提示词、记忆、知识与成果、项目、技能、连接器和工作区文件。可以换成更短的词、原话，或检查错别字。
                       </div>
                     </div>`
                   : ui`<div class="empty-state">

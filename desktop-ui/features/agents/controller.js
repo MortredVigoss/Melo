@@ -376,7 +376,7 @@ async function handleTestAgentChannel(trigger) {
 async function handleResetProjectAgentOverride(agentId) {
   const project = activeProject();
   if (!project) {
-    notify({level:'error',text:'Choose a project before resetting an override.'});
+    notify({level:'error',text:t('请先选择项目，再恢复默认设置。')});
     return;
   }
 
@@ -554,9 +554,9 @@ async function importAgentDocument(target) {
   const key = agentDraftKey(agentId);
   try {
     const file=target.files?.[0]; if(!file) return;
-    if(file.size > 1000000) throw new Error('Markdown 文件过大，请控制在 1 MB 内。');
+    if(file.size > 1000000) throw new Error(t('Markdown 文件过大，请控制在 1 MB 内。'));
     const instructions=await file.text();
-    if(instructions.length > 200100) throw new Error('Agent 人设文档超过 200100 字符。');
+    if(instructions.length > 200100) throw new Error(t('Agent 人设文档超过 {count} 个字符。',{count:200100}));
     if(!editIsCurrent()) return;
     agentsState.agentDrafts[key]={...agentDraftFor(agentProfileById(agentId)),instructions};
     render();
