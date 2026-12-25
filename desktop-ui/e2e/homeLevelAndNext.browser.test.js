@@ -74,6 +74,12 @@ test('the home page offers what waits, the last conversation and the next task o
     const boxes = await page.locator('.home-next__item').evaluateAll(rows => rows.map(row => { const { left, right } = row.getBoundingClientRect(); return left >= 0 && right <= innerWidth && right > left; }));
     assert.ok(boxes.length && boxes.every(Boolean), `every item stays inside a window of ${width}`);
     await page.screenshot({ path: `${PICTURES}next-${width}.png` });
+    const moved = await page.evaluate(() => {
+      const row = document.querySelector('.home-next'), top = () => document.querySelector('.composer-card').getBoundingClientRect().top;
+      const before = top(); row.style.display = 'none'; const without = top(); row.style.display = '';
+      return Math.abs(before - without);
+    });
+    assert.ok(moved <= 1, `the row leaves the figure and the composer where they are at ${width}: ${moved}`);
   }
   await item('waiting').click();
   await page.locator('[data-schedule-status=waiting]').getByText('整理下载').waitFor();

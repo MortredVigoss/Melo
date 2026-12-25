@@ -1183,7 +1183,9 @@
 #app .reasoning-picker .reading-options button {color:var(--text)}
 #app .reasoning-picker .reading-options button[aria-pressed=true] {color:var(--reading-gold);background:var(--action-hover)}
 #app .reasoning-picker .reading-options p {margin:6px 0 0;padding:8px 10px 4px;border-top:1px solid var(--space-edge-soft);font-size:12px;line-height:1.6;color:var(--space-muted)}
-.home-next {display:flex;gap:10px;margin:14px auto 0}
+/* It hangs below the centered pair of figure and composer. Taking its own height back keeps the figure where
+   it stands without it: moved up, the largest tier would lose the top of its head to the scroll edge. */
+.home-next {display:flex;gap:10px;margin:14px auto -77px}
 #app .home-next__item {
   flex:1 1 0;min-width:0;padding:11px 4px;border:0;border-top:1px solid var(--reading-edge);background:transparent;
   color:var(--text);font:inherit;font-size:13px;line-height:1.5;text-align:left;cursor:pointer;
