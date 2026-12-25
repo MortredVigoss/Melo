@@ -1,5 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { derivedHomeKey, registerDerivedDispatcher } from '../state/derivedDispatcher.js';
+// The indexing worker starts the embedding runtime, whose settings only this thread can make.
+import '../memory/embedProviders/nativeInference.js';
 
 export function startDerivedIndexing({ home, env, onEvent } = {}) {
   home = derivedHomeKey(home);
