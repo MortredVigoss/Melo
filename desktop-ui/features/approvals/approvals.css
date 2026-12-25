@@ -149,7 +149,9 @@
   overflow-x: auto;
   max-height: 160px;
   overflow-y: auto;
-  white-space: pre;
+  /* A long line wraps: what runs past the edge would not be noticed. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .tool-permission-footer {
@@ -161,6 +163,10 @@
 
 .file-safety-shell {
   width: min(620px, calc(100vw - 48px));
+}
+
+.file-safety-shell .tool-permission-args {
+  max-height: min(40dvh, 380px);
 }
 
 .file-safety-row {

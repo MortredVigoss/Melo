@@ -116,3 +116,35 @@ test('a refused change never reaches the file, an allowed one does, and a revoke
   await answer();
   assert.equal(await onDisk(), 'fifth');
 }));
+
+// The user reads what they allow: all of a long command is on the card, in reach
+// of the scroll bar, and a redraw of the page does not lose the reader's place.
+const LAST = 'last-step.txt';
+const LONG = `cat > report.txt <<'EOF'\n${'一行普通的报告内容。\n'.repeat(500)}${'很长的一行'.repeat(200)}\nEOF\necho done > ${LAST}`;
+test('a long command can be read to its last line before it is allowed', { timeout: 60_000 }, journey({
+  entry: 'src/server.js', locale: 'zh-CN',
+  model: { reply: ({ toolResults }) => toolResults.length ? DONE : { toolCalls: [{ name: 'bash', arguments: { command: LONG, timeout: null, cwd: null, outside_sandbox: null } }] }, internal: { check } },
+}, async ({ melo, openPage }) => {
+  const chatId = await melo.openChat();
+  const lastStep = () => readFile(join(melo.home, 'workspaces', 'chats', chatId, LAST), 'utf8').catch(error => error.code);
+  const page = await openPage({ viewport: { width: 420, height: 700 } });
+  await page.locator('#composer').fill('写一份报告');
+  await page.locator('#composer').press('Enter');
+  const card = page.locator('.file-safety-shell'), text = card.locator('.tool-permission-args').first(), allow = card.locator('[data-action=file-safety-allow][data-scope=once]');
+  await card.waitFor();
+  assert.equal(await text.textContent(), LONG);
+  assert.match(await card.locator('[data-approval-length]').innerText(), new RegExp(`${LONG.split('\n').length} lines, ${LONG.length} characters`));
+
+  const box = await text.evaluate(element => { element.scrollTop = element.scrollHeight; return { top: element.scrollTop, height: element.clientHeight, wide: element.scrollWidth > element.clientWidth }; });
+  assert.ok(box.top > 0 && box.height > 100, JSON.stringify(box));
+  assert.equal(box.wide, false, 'no line runs past the edge');
+  for (const shown of [1, 0]) {
+    await page.keyboard.press('Control+k');
+    await page.waitForFunction(count => document.querySelectorAll('.palette-shell').length === count, shown);
+  }
+  assert.equal(await text.evaluate(element => element.scrollTop), box.top, 'a redraw keeps the place');
+  assert.equal(await lastStep(), 'ENOENT');
+  await allow.click();
+  await page.waitForFunction(() => document.querySelector('.message.assistant:not(.is-streaming)') && !document.querySelector('[data-action=stop-send]'), null, { timeout: 20_000 });
+  assert.equal(await lastStep(), 'done\n');
+}));

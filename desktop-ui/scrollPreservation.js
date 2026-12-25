@@ -3,7 +3,11 @@ const _PRESERVED_SCROLL_SELECTORS = [
   '.customize-pane',
   '.search-panel-body',
   '.agent-detail-column',
+  '[data-scroll-key]',
 ];
+// An approval card can be replaced by the next one between two renders, so its
+// boxes are told apart by their key and not by their place.
+const scrollId = (el, index) => el.dataset.scrollKey ?? String(index);
 
 function captureScrollPositions() {
   const map = new Map();
@@ -11,7 +15,7 @@ function captureScrollPositions() {
     document.querySelectorAll(selector).forEach((el, index) => {
       if (!(el instanceof HTMLElement)) return;
       if (el.scrollTop > 0) {
-        map.set(`${selector}::${index}`, el.scrollTop);
+        map.set(`${selector}::${scrollId(el, index)}`, el.scrollTop);
       }
     });
   });
@@ -21,9 +25,8 @@ function captureScrollPositions() {
 function restoreScrollPositions(map) {
   if (!map || map.size === 0) return;
   map.forEach((scrollTop, key) => {
-    const [selector, indexStr] = key.split('::');
-    const elements = document.querySelectorAll(selector);
-    const target = elements[Number(indexStr)];
+    const [selector, id] = key.split('::');
+    const target = [...document.querySelectorAll(selector)].find((el, index) => scrollId(el, index) === id);
     if (target instanceof HTMLElement) {
       target.scrollTop = scrollTop;
     }

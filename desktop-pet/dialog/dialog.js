@@ -53,10 +53,16 @@ function renderPermissions() {
     card.dataset.requestId = payload.requestId;
     card.append(element('h2', event === 'capability_request' ? 'Melo 请求临时使用能力' : 'Melo 请求执行操作'));
     // Keep the human-facing explanation first; detailed tool arguments remain reviewable.
-    const operationNames = { read: '读取文件', read_batch: '读取一组文件', write_new: '创建文件', write_overwrite: '覆盖文件', edit: '编辑文件', move: '移动文件', delete: '删除文件', bash: '运行命令' };
+    const operationNames = { read: '读取文件', read_batch: '读取一组文件', write_new: '创建文件', write_overwrite: '覆盖文件', edit: '编辑文件', move: '移动文件', delete: '删除文件', bash: '运行命令', bash_outside_sandbox: '在系统沙箱外运行命令，它能读写你账号里的所有文件' };
     if (event === 'capability_request') card.append(element('p', payload.prompt || payload.capabilityLabel || payload.reason || '需要你的临时授权。'));
     else card.append(element('p', payload.address ? '访问本机或局域网上的地址' : operationNames[payload.operation] || payload.toolId || '请确认下面的操作。'));
-    for (const text of [payload.reason, payload.address?.url, payload.address?.addresses?.join('\n'), payload.path, payload.src && `从：${payload.src}`, payload.dst && `到：${payload.dst}`, payload.command, payload.diffPreview, payload.contentPreview].filter(Boolean)) card.append(element('pre', text));
+    for (const text of [payload.reason, payload.address?.url, payload.address?.addresses?.join('\n'), payload.path, payload.src && `从：${payload.src}`, payload.dst && `到：${payload.dst}`, payload.command, payload.diffPreview, payload.contentPreview].filter(Boolean)) {
+      // The box scrolls; say how much there is, so nothing below its edge goes unnoticed.
+      const lines = text.split('\n').length;
+      if (lines > 1 || text.length > 120) card.append(element('p', `共 ${lines} 行、${text.length} 个字符，框里可以滚动看完。`));
+      card.append(element('pre', text));
+    }
+    if (payload.diffHidden) card.append(element('p', `原来的内容太长，被替换的部分还有 ${payload.diffHidden} 个字符没有显示，可以先打开原文件看。新的内容是完整的。`));
     if (Array.isArray(payload.paths)) card.append(element('pre', payload.paths.join('\n')));
     const details = { ...payload };
     delete details.requestId; delete details.turnRequestId; delete details.runId; delete details.chatId;

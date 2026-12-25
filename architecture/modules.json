@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 776,
-      "edges": 2716,
+      "edges": 2717,
       "roots": [
         "src",
         "desktop-ui",
@@ -1277,7 +1277,7 @@
       ],
       "dependsOn": {
         "agents": 37,
-        "approvals": 6,
+        "approvals": 7,
         "channels": 2,
         "desktop-shell": 27,
         "knowledge": 5,
@@ -3882,7 +3882,7 @@
       },
       "usedBy": {
         "agents": 3,
-        "chat": 6,
+        "chat": 7,
         "desktop-shell": 6,
         "knowledge": 3,
         "media": 1,
@@ -3971,6 +3971,7 @@
           "src/reminders/scheduler.test.js",
           "src/reminders/taskRecord.test.js",
           "src/safety/apiSurface.test.js",
+          "src/safety/approvalCard.http.test.js",
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
           "src/safety/chatScopedGrants.test.js",

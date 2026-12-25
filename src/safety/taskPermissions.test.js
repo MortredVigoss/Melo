@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequestContext } from '../runtime/requestContext.js';
 import { runWithRequestContext } from '../runtime/requestScope.js';
-import { resolveFileSafety, endTaskPermissions } from './fileSafetyGate.js';
+import { createRunBudget } from '../runtime/runBudget.js';
+import { createTurnEffects } from '../runtime/turnEffects.js';
+import { resolveFileSafety, endTaskPermissions, forgetTaskDenials, requestBashOp, requestMove } from './fileSafetyGate.js';
 import { fileWriteTool } from '../tools/builtins/fileWriteTool.js';
 import { fileEditTool } from '../tools/builtins/fileEditTool.js';
 import { fileDeleteTool } from '../tools/builtins/fileDeleteTool.js';
@@ -96,4 +98,85 @@ test('production executor uses one file consent and still enforces an explicit t
     assert.equal(denied.error, 'PERMISSION_DENIED'); assert.equal(f.calls.length, 1);
   });
   assert.equal(await readFile(join(f.workspace, 'a.txt'), 'utf8'), 'new');
+}));
+
+// A member runs in the context of the lead with its own budget and its own Agent.
+const memberOf = context => ({ ...context, budget: createRunBudget(), permissionScope: { ...context.permissionScope, role: 'member' } });
+const ask = (f, context, command, more = {}) => runWithRequestContext(context, () => requestBashOp({ command, risks: [{ kind: 'unknown' }], ...f.options, effectiveCwd: f.workspace, realCwd: f.workspace, cwdInsideWorkspace: true, ...more }));
+const refused = { code: 'FILE_SAFETY_DENIED' };
+
+test('what the user refused to one Agent is refused to every Agent of the run, and only there', async () => fixture(async f => {
+  const lead = { ...f.context, turnEffects: createTurnEffects() }, member = memberOf(lead);
+  await assert.rejects(ask(f, member, 'touch a'), refused);
+  await assert.rejects(ask(f, lead, 'touch a'), refused);
+  await assert.rejects(ask(f, memberOf(lead), 'touch a', { outsideSandbox: { ran: false } }), refused);
+  assert.equal(f.calls.length, 1, 'one question for one command, also outside the sandbox');
+  await assert.rejects(ask(f, lead, 'touch b'), refused);
+  assert.equal(f.calls.length, 2, 'another command is another question');
+  f.decisions.push('once');
+  await ask(f, { ...lead, requestId: 'next', runId: 'next', turnEffects: createTurnEffects() }, 'touch a');
+  assert.equal(f.calls.length, 3, 'the next message asks again');
+  f.decisions.push('once');
+  forgetTaskDenials(lead);
+  await ask(f, member, 'touch a');
+  assert.equal(f.calls.length, 4, 'words the user adds to the run may ask for it again');
+}));
+
+test('an approval is never shared between the Agents of a run', async () => fixture(async f => {
+  await writeFile(join(f.workspace, 'a.txt'), 'old');
+  const lead = { ...f.context, turnEffects: createTurnEffects() };
+  f.decisions.push('task');
+  assert.equal((await runWithRequestContext(memberOf(lead), () => fileWriteTool.run({ path: 'a.txt', content: 'member' }, f.options))).ok, true);
+  assert.equal((await runWithRequestContext(lead, () => fileWriteTool.run({ path: 'a.txt', content: 'lead' }, f.options))).ok, false);
+  assert.equal(f.calls.length, 2);
+}));
+
+test('a refusal also answers the same question that another member has already put', async () => fixture(async f => {
+  const lead = { ...f.context, turnEffects: createTurnEffects() }, cards = [], closed = [];
+  const options = { sseEmitter: (event, payload) => { (event === 'tool_permission' ? cards : closed).push(payload); } };
+  const asked = [memberOf(lead), memberOf(lead)].map(context => ask(f, context, 'touch a', options)), other = ask(f, lead, 'touch b', options);
+  await Promise.all([...asked.map(question => assert.rejects(question, refused)), (async () => {
+    while (cards.length < 3) await new Promise(setImmediate);
+    const [first, second] = cards.filter(card => card.command === 'touch a'), open = cards.find(card => card.command === 'touch b');
+    runWithRequestContext(lead, () => resolveFileSafety(first.requestId, 'deny'));
+    assert.deepEqual(closed.map(row => row.requestId), [second.requestId], 'only the same question is closed');
+    runWithRequestContext(lead, () => resolveFileSafety(open.requestId, 'once'));
+  })()]);
+  await other;
+}));
+
+test('refusing one move does not refuse another', async () => fixture(async f => {
+  for (const name of ['a', 'b']) await writeFile(join(f.workspace, name), name);
+  const move = name => runWithRequestContext(f.context, () => requestMove({ src: name, dst: `${name}.moved`, baseDir: f.workspace, ...f.options }));
+  await assert.rejects(move('a'), refused);
+  await assert.rejects(move('a'), refused);
+  assert.equal(f.calls.length, 1);
+  await assert.rejects(move('b'), refused);
+  assert.equal(f.calls.length, 2);
+}));
+
+test('commands that differ only at their end are two questions, and the card holds each of them whole', async () => fixture(async f => {
+  const common = `cat > report.txt <<'EOF'\n${'a line of the report\n'.repeat(400)}EOF\n`;
+  for (const command of [`${common}touch a`, `${common}touch b`]) {
+    await assert.rejects(ask(f, f.context, command), refused);
+    assert.equal(f.calls.at(-1).command, command);
+    await assert.rejects(ask(f, f.context, command + '\n', { outsideSandbox: { ran: true } }), refused);
+    assert.equal(f.calls.at(-1).command, command + '\n');
+  }
+  assert.equal(f.calls.length, 4);
+}));
+
+test('the card of a write or an edit holds all of the new text, and says what is left out of the old one', async () => fixture(async f => {
+  const long = (word, count = 3000) => Array.from({ length: count }, (_, i) => `${word} ${i}`).join('\n');
+  const card = async (tool, args) => { await runWithRequestContext({ ...f.context, runId: String(f.calls.length) }, () => tool.run(args, f.options)); return f.calls.at(-1); };
+  assert.equal((await card(fileWriteTool, { path: 'new.txt', content: long('new') })).contentPreview, long('new'));
+
+  await writeFile(join(f.workspace, 'a.txt'), `same\n${long('old')}\nend`);
+  const written = await card(fileWriteTool, { path: 'a.txt', content: `same\n${long('new')}\nend` });
+  assert.ok(written.diffPreview.includes(`--- BEGIN NEW ---\n${long('new')}\n... (1 unchanged lines)`));
+  assert.ok(written.diffPreview.includes('... (1 unchanged lines)\n--- BEGIN OLD ---\nold 0\n'));
+  assert.equal(written.diffHidden, long('old').length - 20_000);
+
+  const edited = await card(fileEditTool, { path: 'a.txt', old_string: long('old'), new_string: long('new') });
+  for (const text of [long('old'), long('new')]) assert.ok(edited.diffPreview.includes(text));
 }));
