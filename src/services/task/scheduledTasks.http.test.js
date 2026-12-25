@@ -70,6 +70,7 @@ test('a scheduled task is agreed to, runs at its time, leaves a record and is no
   assert.equal((await send(melo, chatId, 'Prepare a digest every hour', false)).length, 1, 'every new task asks');
   const [task] = await list();
   assert.deepEqual([task.status, task.runs.length, task.commands], ['ready', 0, ['make digest']]);
+  assert.equal((await melo.get('/api/scheduled-tasks/pending')).pending, 1, 'the Mac app stays for it');
 
   // The same installation, a moment before the task is due.
   const startShortlyBefore = async time => { await writeFile(clock, String(time - 5000 - Date.now())); await melo.restart(); };

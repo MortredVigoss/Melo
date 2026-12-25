@@ -179,11 +179,31 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    UserDefaults.standard.string(forKey: "melo.closeBehavior") != "background" && runMonitor.runs.isEmpty
+    // Without a choice of the user, windowShouldClose decides and quits by itself.
+    closeBehavior == "quit" && runMonitor.runs.isEmpty
+  }
+
+  /// What the user chose for closing the window, or "auto" while they have not chosen.
+  private var closeBehavior: String {
+    let saved = UserDefaults.standard.string(forKey: "melo.closeBehavior") ?? ""
+    return ["quit", "background"].contains(saved) ? saved : "auto"
+  }
+
+  func applicationDidResignActive(_ notification: Notification) { windowLeft() }
+  func windowDidMiniaturize(_ notification: Notification) { windowLeft() }
+  func windowWillClose(_ notification: Notification) { windowLeft() }
+
+  /// Read once AppKit has finished, when the window really is no longer in front.
+  private func windowLeft() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, !self.terminatingServer else { return }
+      self.runMonitor.windowLeft()
+    }
   }
 
   private var checkingUnsavedSettings = false
   private var terminatingServer = false
+  private var closingWindow = false
 
   private func finishTermination(_ sender: NSApplication) {
     guard !terminatingServer else { return }
@@ -217,20 +237,27 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     // Background mode keeps this window and its drafts alive.
-    if UserDefaults.standard.string(forKey: "melo.closeBehavior") == "background" {
-      if !runMonitor.runs.isEmpty { runMonitor.askToNotifyOnce() }
-      return true
-    }
+    if closeBehavior == "background" { return true }
     // Closing the window ends the showing, not the work: with a task running,
     // Melo stays in the Dock whatever the preference says.
     if !runMonitor.runs.isEmpty { leaveRunning(); return false }
-    NSApp.terminate(nil)
+    if closeBehavior == "quit" { NSApp.terminate(nil); return false }
+    // Not chosen: a reminder or a scheduled task that is still to come would be
+    // late if Melo quit now, so the window goes and Melo stays.
+    guard !closingWindow else { return false }
+    closingWindow = true
+    runMonitor.somethingIsPlanned { [weak self] planned in
+      guard let self = self else { return }
+      self.closingWindow = false
+      guard !self.checkingUnsavedSettings, !self.terminatingServer else { return }
+      if planned || !self.runMonitor.runs.isEmpty { self.leaveRunning() } else { NSApp.terminate(nil) }
+    }
     return false
   }
 
   private func leaveRunning() {
-    runMonitor.askToNotifyOnce()
     window.orderOut(nil)
+    windowLeft()
   }
 
   /// Logging out, restarting and shutting down ask every app to quit. A question would hold them up.
@@ -928,8 +955,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         let status = settings.authorizationStatus
         var value: [String: Any] = [
           "requestID": requestID,
-          "closeBehavior": UserDefaults.standard.string(forKey: "melo.closeBehavior") ?? "quit",
-          "notifications": UserDefaults.standard.bool(forKey: "melo.notifications") && status == .authorized,
+          "closeBehavior": self.closeBehavior,
+          "notifications": RunMonitor.wantsNotifications && status == .authorized,
           "notificationStatus": status == .authorized ? "系统已允许" : status == .denied ? "系统未允许，可前往 macOS 通知设置更改" : "开启时申请系统授权",
           "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知",
           "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知",
@@ -954,7 +981,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     case "getLocalSettings": localSettingsReply(requestID)
     case "setLocalSettings":
       let key = payload["key"] as? String ?? ""
-      if key == "closeBehavior", let value = payload["value"] as? String, ["quit", "background"].contains(value) {
+      if key == "closeBehavior", let value = payload["value"] as? String, ["auto", "quit", "background"].contains(value) {
         UserDefaults.standard.set(value, forKey: "melo.closeBehavior"); localSettingsReply(requestID)
       } else if key == "launchAtLogin", #available(macOS 13, *), let enabled = DesktopPetManager.boolValue(payload["value"]) {
         // The page sends a JS boolean, which arrives as NSNumber. Until

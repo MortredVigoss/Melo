@@ -52,3 +52,25 @@ test('partial native save identifies committed fields, retries only pending chan
   click('[data-tab=voice]');for(const selector of ['[data-action=settings-voice-options]','[data-action=settings-microphone]','[data-view=model]'])assert.equal(document.querySelector(selector).matches(':disabled'),false);assert.equal(document.querySelector('[data-local-pref=voiceLanguage]').matches(':disabled'),true);
  }finally{dom.window.close();delete globalThis.window;delete globalThis.document;delete globalThis.localStorage;}
 });
+
+test('closing the window shows no choice as automatic, and each choice can be saved from there',async()=>{
+ const local=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')+'#closing');
+ const dom=new JSDOM('<main></main>',{url:'http://localhost'});globalThis.window=dom.window;globalThis.document=dom.window.document;globalThis.localStorage=dom.window.localStorage;
+ let native={launchAtLogin:false,loginNeedsApproval:false,closeBehavior:'auto',notifications:false};const written=[];
+ window.webkit={messageHandlers:{meloVoice:{postMessage({action,requestID,key,value}){
+  if(action==='setLocalSettings'){written.push([key,value]);native={...native,[key]:value};}
+  queueMicrotask(()=>window.dispatchEvent(new window.CustomEvent('melo-local-settings',{detail:{requestID,...native}})));
+ }}}};
+ const data={profile:{name:'fixture'},settings:{localPreferences:{}},chats:[],customize:{agents:[]}};
+ const render=()=>document.querySelector('main').innerHTML=local.renderLocalSettings(data);
+ local.installLocalSettings({uiState:{bootstrap:data},render,api:async()=>data,applyBootstrap(){},stopSpeech(){}});
+ const choice=()=>document.querySelector('[data-local-native=closeBehavior]'),tick=()=>new Promise(r=>setTimeout(r,0));
+ try {
+  render();await tick();document.querySelector('[data-tab=general]').click();assert.equal(choice().value,'auto');
+  for(const value of ['quit','background','auto']){
+   document.querySelector('[data-action=settings-edit]').click();choice().value=value;choice().dispatchEvent(new window.Event('change',{bubbles:true}));
+   document.querySelector('[data-action=settings-save]').click();await tick();assert.equal(choice().value,value);
+  }
+  assert.deepEqual(written,[['closeBehavior','quit'],['closeBehavior','background'],['closeBehavior','auto']]);
+ }finally{dom.window.close();delete globalThis.window;delete globalThis.document;delete globalThis.localStorage;}
+});

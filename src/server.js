@@ -328,7 +328,7 @@ function getStaticPath(urlPath) {
 const ttsRoutes = createTtsRoutes({ startVoicePackServers });
 const mediaRoutes = createMediaRoutes({ home: runtimePaths.home });
 const capabilityRoutes = createCapabilityRoutes({ home: runtimePaths.home });
-const scheduledTaskRoutes = createScheduledTaskRoutes({ tasks: scheduledTasks });
+const scheduledTaskRoutes = createScheduledTaskRoutes({ tasks: scheduledTasks, plannedCount: () => reminderScheduler.plannedCount() });
 
 // ── Vendored Three.js from node_modules ─────────────────────────────────
 // The Demon 3D renderer (globe-flight, solar-system, …) needs Three.js on

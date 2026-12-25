@@ -8,6 +8,8 @@ export const MAX_TIMER_DELAY = 2_147_483_647;
 
 // Reminders have no `kind`. A record of another kind is kept as it is and never delivered as text.
 const isReminder = record => record.kind === undefined;
+// These wait for the user and are not delivered by themselves any more.
+const STOPPED_REMINDER = new Set(['failed', 'paused', 'uncertain']);
 
 // The reminders and the tasks of one home, in one file. Reminders are delivered
 // from here at their time; a task is only stored here and is run by
@@ -67,7 +69,7 @@ export class ReminderScheduler {
   arm(record, retryDelay = 0) {
     if (!isReminder(record)) return;
     this.clearTimer(this.timers.get(record.id));
-    if (this.stopped || !this.deliver || ['failed', 'paused', 'uncertain'].includes(record.status)) return;
+    if (this.stopped || !this.deliver || STOPPED_REMINDER.has(record.status)) return;
     // Node converts overflowing delays to 1ms. Long waits must be chunked.
     const delay = Math.min(MAX_TIMER_DELAY, Math.max(1, retryDelay, (record.nextAttemptAt || record.fireAt) - this.now()));
     const timer = this.setTimer(() => {
@@ -178,6 +180,15 @@ export class ReminderScheduler {
       await this.load();
       return [...this.records.values()].filter(isTask).map(task => structuredClone(task));
     });
+  }
+
+  /**
+   * How many reminders and scheduled tasks are still to start by themselves.
+   * It waits for no delivery that is going on: closing the window depends on it.
+   */
+  plannedCount() {
+    return [...this.records.values()].filter(record => isReminder(record) ? !STOPPED_REMINDER.has(record.status)
+      : isTask(record) && record.status === 'ready' && Number.isFinite(record.nextRunAt)).length;
   }
 
   /** `change` edits the task it is given. Nothing changes unless it returns and the result is valid and saved. */

@@ -43,6 +43,17 @@
 验证（云端 Linux）：新测试放到旧代码上失败，新代码上通过。直接相关的测试和页面流程共 941 项，938 项通过、3 项按平台跳过，快查 9 项通过。浏览器里看过宽屏和窄屏。
 未覆盖：真实 Mac 上的系统通知，由 Mac 壳的 PR 验证。没看过的标记只在内存里，退出 Melo 后不保留。iPhone 和 Android 不走这条链路。
 
+## 2026-12-25 — Mac 应用的通知不漏、不留旧的 · fix/mac-shell-notifications
+
+用户看过通知和切后台的检查结果后说“五块都修”，这是其中的 Mac 外壳一块。
+以前：确认卡出现时 Melo 在眼前，切走后就不再提醒。答完了，“在等你确认”还留在通知中心。只切应用、不关窗口的人从来不会被问通知权限。只剩提醒或定时任务时关窗口，默认会退出，到点的事就晚了。
+现在：离开时还没答的确认补发一次。答完或看过对话就收回旧通知，同一任务只留最新的一条。第一次离开而又有事在做或要到点时问一次权限，不再重复问。
+关窗口的默认值改为“自动”：还有提醒或定时任务要到点就留在 Dock，否则退出。设置里选过“退出 Melo”或“保持后台运行”的不受影响，三种都能选回来。
+链路：`main.swift:windowLeft / windowShouldClose` → `RunMonitor.swift:tell / windowLeft / somethingIsPlanned` → `/api/runs`、新增的 `GET /api/scheduled-tasks/pending` → `scheduler.js:plannedCount`。
+决定：Mac 图标仍不显示数字。没问到结果（服务没回应）时关窗口按以前的做法退出。Command + Q 仍是退出，不因提醒而多问。
+验证（云端 Linux）：__RESULT__
+未覆盖：Swift 没有在这里编译，`native-shutdown.test.js` 里新增的离开、收回和没有 runId 的通知这几步只能在 Mac 上跑。真机要看的是权限询问、通知收回、关窗口留在 Dock，步骤在[文档](docs/background-runs-20261225.md)第 5、7、9、10 条。
+
 ## 2026-12-25 — 高风险的回答先经独立复核 · feat/high-risk-independent-review
 
 用户要求“加上这个升级机制”的第二部分：风险高时，回答前多派一个子 Agent 独立复核，紧急时先提醒求助再复核。

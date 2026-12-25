@@ -2080,6 +2080,7 @@ const rows = [
 ["正在运行的任务", "Running tasks", "実行中のタスク", "실행 중인 작업", "Tareas en curso"],
 ['后台回复完成通知','Notify when background replies finish','バックグラウンドの返信完了を通知','백그라운드 응답 완료 알림','Notificar al completar respuestas en segundo plano'],
 ["有任务在运行时，关窗口不会停止它们", "Running tasks go on after the window closes", "実行中のタスクはウィンドウを閉じても続きます", "실행 중인 작업은 창을 닫아도 계속됩니다", "Las tareas en curso siguen aunque cierres la ventana"],
+["自动：有提醒或定时任务要到点时留在后台，否则退出", "Auto: stays in the background while a reminder or scheduled task is still to come, otherwise quits", "自動：これからのリマインダーや予定タスクがあればバックグラウンドに残り、なければ終了します", "자동: 예정된 알림이나 예약 작업이 있으면 백그라운드에 남고, 없으면 종료합니다", "Automático: sigue en segundo plano si queda un recordatorio o una tarea programada; si no, se cierra"],
 ["任务完成或等你确认时通知", "Notify when a task finishes or needs you", "タスクの完了時や確認待ちのときに通知", "작업이 끝나거나 확인이 필요할 때 알림", "Notificar cuando una tarea termine o te necesite"],
 ["定时任务", "Scheduled tasks", "スケジュールしたタスク", "예약 작업", "Tareas programadas"],
 ["到时间自动做的事", "Work done by itself at a set time", "決まった時刻に自動で行う作業", "정해진 시간에 자동으로 하는 일", "Trabajo que se hace solo a una hora fija"],

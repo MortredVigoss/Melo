@@ -19,9 +19,11 @@ const view = ({ id, title, prompt, chatId, status, pausedFor = null, schedule, n
   commands: commands.map(row => row.command), runningSince: run?.startedAt || null, waitsForChat, runs,
 });
 
-export function createScheduledTaskRoutes({ tasks }) {
+export function createScheduledTaskRoutes({ tasks, plannedCount = () => 0 }) {
   const list = async () => (await tasks.list()).filter(task => task.schedule).map(view);
   return createRouteRegistry([
+    // The Mac app asks this before it quits with its window (desktop-app/RunMonitor.swift).
+    { method: 'GET', path: '/api/scheduled-tasks/pending', auth: 'local-read', handler: ({ response }) => sendJson(response, 200, { ok: true, pending: plannedCount() }) },
     { method: 'GET', path: '/api/scheduled-tasks', auth: 'local-read', handler: async ({ response }) => sendJson(response, 200, { ok: true, tasks: await list() }) },
     { method: 'POST', path: '/api/scheduled-tasks/action', auth: 'local-write', handler: async ({ request, response }) => {
       const input = await readJsonBody(request, { maxBytes: 16_384 });
