@@ -88,6 +88,39 @@ test('invented or partial quotes, provider prose and private tool bodies cannot 
   }
 });
 
+// The weather answer of 2026-12-25: written in Chinese from an English page, half of it confirmed, all of it withheld.
+test('a partial answer in another language than its source keeps the lines the check supported, and only those', () => {
+  const page = [{ id: 'bom', type: 'source', name: 'fetch_url', url: 'https://fixture.invalid/melbourne', reading: 'partial', ok: true, executed: true,
+    text: 'Melbourne\nSaturday 26 Dec\nMin 15°\nMax 21°\nSunday 27 Dec\nMin 18°\nMax 24°\nShower or two clearing.\nPossible rainfall: 0 to 2 mm\n| 1 pm | 23° | 30% |' }];
+  const weather = '1. 墨尔本周日（12月27日）阵雨渐止，18～24°C，降雨 0–2 毫米。';
+  const hourly = '2. 下午 13:00 是 23°C。';
+  const wind = '3. 南风 15–20 km/h，适合打球。';
+  const draft = `墨尔本周日天气：\n\n${weather}\n${hourly}\n${wind}`;
+  const passages = [
+    { text: hourly, evidenceId: 'bom', evidenceQuotes: ['| 1 pm | 23° |'] },
+    { text: weather, evidenceId: 'bom', evidenceQuotes: ['Sunday 27 Dec\nMin 18°\nMax 24°\nShower or two clearing.', 'rainfall: 0 to 2 mm'] },
+  ];
+  const run = supportedPassages => {
+    const start = goalCandidate(startGoal('帮我看一下墨尔本周日的天气'), { reply: draft, observations: page, tools: ['fetch_url'], research: true });
+    const state = reviewGoal(start, JSON.stringify({ decision: 'partial', reasonType: 'unavailable', reason: '风速没有依据。', nextStep: '', requirements: [
+      { text: '周日天气和气温', kind: 'external_fact', status: 'met', evidenceIds: ['bom'] }, { text: '风速', kind: 'external_fact', status: 'missing', evidenceIds: [] }], supportedPassages }), page);
+    return goalReply(state, draft, 'zh', page);
+  };
+  const reply = run(passages);
+  assert.ok(reply.includes(`${weather}\n${hourly}`), 'the kept lines stand in the order of the answer');
+  assert.doesNotMatch(reply, /南风|适合打球/);
+  assert.match(reply, /尚未完成或核实的部分：\n- 风速/);
+  for (const [why, passage] of [
+    ['a number the quotes do not contain', { text: wind, evidenceId: 'bom', evidenceQuotes: ['Sunday 27 Dec'] }],
+    ['the figures of another day', { text: weather, evidenceId: 'bom', evidenceQuotes: ['Saturday 26 Dec\nMin 15°\nMax 21°'] }],
+    ['an invented quote', { text: weather, evidenceId: 'bom', evidenceQuotes: ['Sunday 27 Dec: 18 to 24, 0 to 2 mm'] }],
+    ['one invented quote among real ones', { text: weather, evidenceId: 'bom', evidenceQuotes: [...passages[1].evidenceQuotes, 'Winds light.'] }],
+    ['no quote', { text: weather, evidenceId: 'bom', evidenceQuotes: [] }],
+    ['a reworded passage', { text: '周日 18～24°C', evidenceId: 'bom', evidenceQuotes: ['Min 18°\nMax 24°'] }],
+    ['a page no met requirement cites', { ...passages[1], evidenceId: 'other' }],
+  ]) assert.doesNotMatch(run([passage]), /18～24|南风/, why);
+});
+
 test('needs_user reports the actual clarification or permission gap without false successful actions', () => {
   for (const [reasonType, reason] of [['ambiguity', 'Which of the two same-name events should I use?'], ['permission', 'Permission to send the confirmation email is still required.']]) {
     const draft = 'I sent the email and booked the court.';

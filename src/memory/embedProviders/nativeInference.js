@@ -1,7 +1,13 @@
 // Counts the native inference that runs in any thread of the process. A process
 // or thread that ends while the native runtime computes is aborted by it, and a
 // thread that must not run its event loop any more cannot wait for a message.
-import { getEnvironmentData, setEnvironmentData } from 'node:worker_threads';
+import { getEnvironmentData, isMainThread, setEnvironmentData } from 'node:worker_threads';
+
+// The native runtime reports its use to Microsoft unless this is set: it keeps a database and a
+// device id in the user's Library, and its reporting thread has crashed the whole process
+// (2026-12-25). It reads the real environment of the process. Only the main thread can write that;
+// a worker's process.env is a copy. So this module is loaded there before a worker can start.
+if (isMainThread) process.env.ORT_DISABLE_TELEMETRY = '1';
 
 const KEY = 'melo.nativeInference';
 const RUNNING = 0, ENDED = 1;

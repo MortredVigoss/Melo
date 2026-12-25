@@ -14,6 +14,8 @@
 
 ## 2. 当前事实
 
+- **搜索和交付检查** 12-25 起，本机搜索能收到模型给的地名、时效等提示，天气走 wttr.in；HTTP 搜索接口只收到问题和条数（`src/services/search/sharedSearchAdapter.js`）。回答只有部分核实时，保留核实过的段落或列表行并列出缺口：宿主核对原句在读过的网页里、数字都在原句里（`shared/agent/goal.js:supportedReplyPassages`）。向量组件自带的上报在 `src/memory/embedProviders/nativeInference.js` 关掉。
+
 - **设置页** 12-25 起工具与任务、模型、系统设置三页的每一项都由 `desktop-ui/settingRow.js:settingRow` 画成一行：名称和说明在左，开关或输入在右，没点编辑时看起来是只读。新设置项用它，不要另写排法。`desktop-ui/e2e/settingsRows.browser.test.js` 会逐行量位置。真机 Mac 未看，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **批准卡** 12-25 起只有一种外形（`desktop-ui/features/approvals/card.js`），文件、命令、工具的内容在同目录 `operationCard.js`，其余在 `view.js`。全文和警告不折叠，路径只有确定在工作区里才收起。排队和提交仍在 `app.js`。批准判断没有变。真机 Mac 未看。规则见 [界面规范](docs/ui-design-language.md)，记录见 [PROGRESS.md](PROGRESS.md)。

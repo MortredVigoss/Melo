@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sha256": "0a3eaab73b02a7af37315025f84b99588803fc8593a74f25f2cf12c511cdc52b",
+  "sha256": "539dd6a5003fa4bdb1e8e6b3b1c8d851d9f1e64cce0cc5d1245bd3ac046a1c9e",
   "sources": {
     "shared/agent/index.js": "6ee92e0cf1574e59d992b349ff05eac8e2b832171890c5bbeb5d3481ba3929f5",
     "shared/agent/usageBudget.js": "805a65be4d6deedd1f9935a9e21106668ce80437072af865a1916940df02d34f",
@@ -20,7 +20,7 @@
     "shared/agent/riskLevel.js": "e2cc9b35f66e7b86bc3ad792caa6a21396951ca030dd3bd9a14b1af377471e2e",
     "src/shared/conversationTopics.js": "c8056fc9d1377e20bdbabdf060759db0ba82cafda7df4d7bb554758cfc2e3e5c",
     "shared/agent/limitDelivery.js": "a17a2a69e81f72ac6354685c9103b9dd1677340bee29ea6c95f6c29c2a55eb59",
-    "shared/agent/goal.js": "a3338176af3fdbf421a21b0843c19d727da35b48aa38392d407f41dc1fddd223",
+    "shared/agent/goal.js": "c95495b4996fafd48780fc19a243c1532401688bcc4277cbc4149c43044f8fbb",
     "shared/agent/locale.js": "320d4fc89f878057a2aaa48ec8359fc4b69653888475a8961ba695191563f52a",
     "shared/agent/evidence.js": "7af75d9ef9fbf66cd65981757825f59b299048d3a77d56bd0dd878a4ef991633",
     "shared/agent/goalReview.js": "525ef6db8593bb7a66d558b0694dc439669c09b0fd554c566ec5da892a116758",

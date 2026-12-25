@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { requestEnvironment } from '../../runtime/requestScope.js';
+import './nativeInference.js';
 
 const BUILTIN_MODEL_ID='melo:multilingual-e5-small:761b726d:q8:query:pad1024';
 const workers=new Map();
