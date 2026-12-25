@@ -24,6 +24,8 @@
 
 - **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。12-25 已把当时报出的 28 个包全部升级，两份锁文件重扫为 0，Node 最低版本随之提高到 22.22.2，桌宠改用 Electron 45。macOS 上的桌宠未验，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。
 
+- **运行计时** 12-25 起一轮任务的时限只看一个时钟，入口 `src/runtime/userWait.js:runClock`。等用户和机器睡眠时它停住，校正系统时间不影响它，睡眠由 `src/runtime/sleepWatch.js` 判断。真实 Mac 合盖未试。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+
 - **后台长任务** 12-25 任务由服务持有，窗口只显示。关窗口不停止，重新打开接着看，顶栏列出全部任务并可停止，完成或等确认时发 macOS 通知，最多同时 5 个。入口 `src/runtime/liveRuns.js`、`src/services/chat/liveChatRun.js`、`desktop-app/RunMonitor.swift`。更新安装后用 `npm run check:installed` 在真 Mac 上检查关窗口、重新打开、停止、退出和沙箱卡片，通知要自己看。退出和崩溃都记为中断，下一轮能看到哪些操作已执行、可能已执行或没有执行（`toolTraceReplay.js`、`taskRunLifecycle.js`）。[行为、链路、边界与真机步骤](docs/background-runs-20261225.md)。
 
 - **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，12-25 起有了定时任务：对话里说一声，在卡片上同意后，到点自动运行，在自定义 → 定时任务里管理，触发器是 `src/services/task/scheduledTasks.js`。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。

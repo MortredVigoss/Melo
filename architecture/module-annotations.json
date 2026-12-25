@@ -80,7 +80,7 @@
         "src/shared/{executionMetadata,executionScene,replyDocument,sessionEvents,sessionEvents.test,conversationTopics,conversationTopics.test}.js",
         "src/http/{chatRoutes,executionRoutes,runRoutes,runStream}.js",
         "src/http/backgroundRun.http.test.js",
-        "src/runtime/{liveRuns,runReplay,userWait}.js",
+        "src/runtime/{liveRuns,runReplay,sleepBeat,sleepWatch,userWait}.js",
         "desktop-ui/features/runs/**",
         "desktop-ui/e2e/backgroundRun.browser.test.js",
         "shared/replyDocument.js",
