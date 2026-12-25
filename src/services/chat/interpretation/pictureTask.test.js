@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inferImageTask } from '../imageTask.js';
 import { parseInterpretation } from '../../../../shared/agent/interpretation/parse.js';
+import { initialTurnPolicy } from '../../../../shared/agent/turnAccess.js';
 
 const text = 'mach daraus bitte ein Plakat';
 const picture = { type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } };
@@ -44,4 +45,11 @@ test('choices on screen keep their options', () => {
   assert.deepEqual(kept(infer(1, [effect({ confidence: 0.3 })], {}, options)), ['analyze', true, 'high', 1, true]);
   assert.deepEqual(kept(inferImageTask(text, [message(1)], options, { modes: { authorization: 'model' }, ok: false })), ['analyze', true, 'high', 1, true]);
   assert.equal(infer(0, [], {}, { action: 'generate', count: 3 }).count, 3);
+});
+
+test('without a reading the rules name the picture task; the turn still asks before it runs', () => {
+  const missing = { modes: { authorization: 'model' }, ok: false, reason: 'TIMEOUT' };
+  for (const words of ['生成一张海报', 'draw a picture of a lighthouse', '不要生成图片，解释一下就好', '你好']) assert.deepEqual(inferImageTask(words, [message(0, words)], null, missing), inferImageTask(words, [message(0, words)], null), words);
+  assert.equal(inferImageTask('生成一张海报', [message(0, '生成一张海报')], null, missing).action, 'generate');
+  assert.equal(initialTurnPolicy('生成一张海报', [], missing).mediaUnconfirmed, true);
 });

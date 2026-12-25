@@ -29,15 +29,14 @@ test('a message that resumes a task in any language stands for that task', () =>
   assert.equal(continuedRequest('weiter', [], goesOn('weiter')), null);
 });
 
-test('other words or another switch leave it to the rules; a missing reading resumes nothing', () => {
+test('other words, another switch or a missing reading leave it to the rules', () => {
   const history = [user('find brunch places')];
   for (const interpretation of [null, goesOn('something else'), { ...goesOn('retry'), modes: { continuation: 'shadow' } }]) {
     assert.deepEqual(continuedRequest('retry', history, interpretation), continuedRequest('retry', history));
     assert.equal(continuedRequest('ja', history, interpretation), null);
   }
-  for (const missing of [{ text: 'retry', reason: 'TIMEOUT' }, { reason: 'OTHER_MESSAGE' }]) assert.equal(continuedRequest('retry', history, { modes: { continuation: 'model' }, ok: false, ...missing }), null);
-  assert.equal(continuedRequest('retry', history, { ...goesOn('retry'), value: { ...goesOn('retry').value, continuesPrevious: null } }), null, 'an open field resumes nothing either');
-  assert.ok(continuedRequest('retry', history, { modes: { continuation: 'model' }, text: 'retry', ok: false, skipped: true }), 'a connection that is never asked keeps the rules');
+  for (const missing of [{ text: 'retry', reason: 'TIMEOUT' }, { reason: 'OTHER_MESSAGE' }]) assert.deepEqual(continuedRequest('retry', history, { modes: { continuation: 'model' }, ok: false, ...missing }), continuedRequest('retry', history));
+  assert.equal(continuedRequest('retry', history, { ...goesOn('retry'), value: { ...goesOn('retry').value, continuesPrevious: null } }), null, 'an open field resumes nothing');
   assert.equal(continuedRequest('continue the story about the cat', history, reading('continue the story about the cat')), null);
   assert.equal(continuedRequest('ja', [user('x'.repeat(12_000))], goesOn('ja')), null, 'the length limit stays');
   assert.equal(continuedRequest('ja', [user('find brunch'), user('cancel')], goesOn('ja')), null, 'a cancelled task stays cancelled');
@@ -78,9 +77,10 @@ test('files the user named need their receipts when the reading confirms the wor
     assert.equal(delivered(goal, interpretation, both.slice(0, 1)).filesSatisfied(), false); assert.equal(delivered(goal, interpretation, both).filesSatisfied(), true);
   }
   const open = { kinds: [], requested: [], unread: true }, missing = { modes: { delivery: 'model' }, text: goal, ok: false, reason: 'TIMEOUT' };
-  for (const other of [missing, asks(goal, ['write', 'words nobody wrote']), asks(goal, ['make']), reading(goal, { requestedEffects: [{ kind: 'write', target: goal, confidence: 0.95 }], restrictions: [{ limit: 'writeFiles', quote: 'words nobody wrote', standing: false }] }, 'delivery')])
+  for (const other of [asks(goal, ['write', 'words nobody wrote']), asks(goal, ['make']), reading(goal, { requestedEffects: [{ kind: 'write', target: goal, confidence: 0.95 }], restrictions: [{ limit: 'writeFiles', quote: 'words nobody wrote', standing: false }] }, 'delivery')])
     assert.deepEqual(startGoal(goal, 'g', [], other).delivery, open, 'an unreadable or denied request proves nothing');
-  assert.equal(delivered(goal, missing, []).requiresFiles, false);
+  assert.equal(startGoal(goal, 'g', [], missing).delivery, undefined);
+  assert.equal(delivered(goal, missing, both.slice(0, 1)).filesSatisfied(), false, 'without a reading the rules demand the files'); assert.equal(delivered(goal, missing, both).filesSatisfied(), true);
   const keep = goal + ' but do not delete c.txt';
   assert.equal(delivered(keep, { ...missing, text: keep }, [wrote('c.txt', 'delete', 'c')]).filesSatisfied(), false, 'what is forbidden stays forbidden');
   // The goal then holds words of an earlier message that were not read.
@@ -129,6 +129,6 @@ test('a report of work that no tool did is sent back once', () => {
 
 test('the short translation shortcut holds only where nothing is to be carried out', () => {
   const goal = 'Translate “小船” into English.', candidate = interpretation => goalCandidate(startGoal(goal, 'g', [user(goal)], interpretation), { reply: 'Small boat.', context: { messages: [user(goal)] }, tools: ['file_read'] });
-  for (const interpretation of [null, asks(goal)]) assert.equal(candidate(interpretation).reason, 'SELF_CONTAINED_ANSWER');
-  for (const interpretation of [asks(goal, ['send', 'into English']), { modes: { delivery: 'model' }, text: goal, ok: false }]) assert.equal(candidate(interpretation).phase, 'checking');
+  for (const interpretation of [null, asks(goal), { modes: { delivery: 'model' }, text: goal, ok: false }]) assert.equal(candidate(interpretation).reason, 'SELF_CONTAINED_ANSWER');
+  assert.equal(candidate(asks(goal, ['send', 'into English'])).phase, 'checking');
 });

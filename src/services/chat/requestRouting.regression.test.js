@@ -238,12 +238,14 @@ test('literal connector and workspace operands are preserved without silently dr
 test('a command template is named with a slash; sentences about commands are for the model once it interprets the turn', () => {
   const profile = { tools: ['projects', 'local-command'] }, chat = { id: 'test' };
   const plan = (latestUserMessage, interpretation = null, extra = {}) => planChatGraphAction({ latestUserMessage, activeAgentProfile: profile, chat, interpretation, ...extra });
-  const decides = { modes: { authorization: 'model' }, ok: false, reason: 'TIMEOUT' };
-  for (const reading of [null, decides]) {
+  const modes = { authorization: 'model' }, decides = { modes, ok: true, value: { requestedEffects: [] } }, missing = { modes, ok: false, reason: 'TIMEOUT' };
+  for (const reading of [null, decides, missing]) {
     assert.deepEqual(plan('/git-status', reading).payload, { templateId: 'git-status', query: '', projectId: null });
     assert.equal(plan('/search-text two words', reading).payload.query, 'two words'); assert.equal(plan('/PWD', reading).requiresApproval, true);
     for (const text of ['/search-text', '/search-text --files', '/git-status now', '/unknown', '/', 'see /pwd', '/pwd\nand more']) assert.equal(plan(text, reading), null, text);
   }
-  assert.equal(plan('git status').payload.templateId, 'git-status'); assert.equal(plan('git status', decides), null);
+  assert.equal(plan('git status', decides), null);
+  // Without an answer the rules plan it, and it still waits for the user's approval.
+  for (const reading of [null, missing]) { assert.equal(plan('git status', reading).payload.templateId, 'git-status'); assert.equal(plan('git status', reading).requiresApproval, true); }
   assert.equal(plan('/pwd', null, { requestToolPolicy: { toolsForbidden: true } }), null); assert.equal(plan('/pwd', null, { activeAgentProfile: { tools: ['projects'] } }), null);
 });

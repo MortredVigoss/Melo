@@ -427,7 +427,7 @@ function normalizeCodexReasoningEffort(rawValue, model) {
   return normalizeReasoningEffort(model, rawValue, DEFAULT_CODEX_REASONING_EFFORT);
 }
 
-function resolveFastCodexReasoningEffort(model, fallback = DEFAULT_CODEX_FAST_REASONING_EFFORT) {
+function resolveFastCodexReasoningEffort(model, fallback) {
   return normalizeReasoningEffort(model, requestEnvironment().MELO_CODEX_FAST_REASONING_EFFORT || fallback, fallback);
 }
 
@@ -894,6 +894,10 @@ export async function createCodexResponsesReply({
   onExecutionEvent,
   onRequestAppearance,
   providerProfile = 'default',
+  // For a caller that knows what the model of its fast request accepts.
+  fastReasoningEffort = DEFAULT_CODEX_FAST_REASONING_EFFORT,
+  // `{ name, schema }`: the reply is exactly one JSON value of this shape.
+  outputSchema,
   workspacePath = null,
   nativeWebSearchEnabled,
   nativeImageGenerationEnabled = true,
@@ -909,7 +913,7 @@ export async function createCodexResponsesReply({
   const timeoutMs = resolveCodexRequestTimeoutMs();
   const reasoningEffort = normalizeCodexReasoningEffort(requestEnvironment().MELO_CODEX_REASONING_EFFORT, model);
   const isFastProfile = providerProfile === 'fast';
-  const effectiveReasoningEffort = normalizeReasoningEffort(model, isFastProfile ? resolveFastCodexReasoningEffort(model) : reasoningEffort, reasoningEffort, modelCapabilities);
+  const effectiveReasoningEffort = normalizeReasoningEffort(model, isFastProfile ? resolveFastCodexReasoningEffort(model, fastReasoningEffort) : reasoningEffort, reasoningEffort, modelCapabilities);
   const record = createCapabilityRecorder({ config: { authMode: 'codex', model } });
   const credential = await _credentialProvider();
   if (!credential.loggedIn) {
@@ -993,7 +997,7 @@ export async function createCodexResponsesReply({
     stream: true,
     instructions: effectiveInstructions,
     input: withTurnGuidance(originalInput, turnGuidance),
-    text: { verbosity: isFastProfile ? 'low' : DEFAULT_CODEX_TEXT_VERBOSITY },
+    text: { verbosity: isFastProfile ? 'low' : DEFAULT_CODEX_TEXT_VERBOSITY, ...(outputSchema ? { format: { type: 'json_schema', strict: true, ...outputSchema } } : {}) },
     include: ['reasoning.encrypted_content', ...(nativeWebSearchEnabled ? ['web_search_call.action.sources'] : [])],
     prompt_cache_key: promptCacheKey,
     ...(effectiveReasoningEffort ? { reasoning: { effort: effectiveReasoningEffort, summary: 'auto' } } : {}),
@@ -1232,6 +1236,8 @@ async function requestOpenAICompatibleReply({
   onExecutionEvent,
   onRequestAppearance,
   providerProfile = 'default',
+  fastReasoningEffort,
+  outputSchema,
   workspacePath = null,
   nativeWebSearchEnabled,
   nativeImageGenerationEnabled = true,
@@ -1273,6 +1279,8 @@ async function requestOpenAICompatibleReply({
         onExecutionEvent,
         onRequestAppearance,
         providerProfile,
+        fastReasoningEffort,
+        outputSchema,
         workspacePath,
         nativeWebSearchEnabled,
         nativeImageGenerationEnabled,

@@ -248,7 +248,7 @@ test('comparing the rules with an interpretation changes nothing about the turn'
   }
 });
 
-test('a family in model mode reads the message before the turn, and a failed reading takes no shortcut the rules would take', async () => {
+test('a family in model mode reads the message before the turn, and after a failed reading the rules decide', async () => {
   const { updateStateAtomically, loadState } = await import('../../state/stateStore.js');
   const saved = { mock: process.env.MELO_MOCK_RESPONSE, modes: process.env.MELO_INTERPRETATION };
   const turn = async (id, content, mock, modes) => {
@@ -281,7 +281,7 @@ test('a family in model mode reads the message before the turn, and a failed rea
     assert.equal(controller.signal.aborted, true, 'the reader was asked');
     assert.equal((await loadState()).chats.find(chat => chat.id === 'desk-model-stopped').messages[0]?.content, 'bitte merken');
     assert.deepEqual((await turn('desk-model-failed', 'Seid mir alle gegrüßt', 'not a reading', 'intent=model')).policies, [false]);
-    assert.deepEqual((await turn('desk-model-failed-2', 'hello', 'not a reading', 'intent=model')).policies, [false]);
+    assert.deepEqual((await turn('desk-model-failed-2', 'hello', 'not a reading', 'intent=model')).policies, [true], 'the greeting the rules know');
     assert.deepEqual((await turn('desk-model-rules', 'hello', 'not a reading')).policies, [true]);
   } finally {
     for (const [name, value] of [['MELO_MOCK_RESPONSE', saved.mock], ['MELO_INTERPRETATION', saved.modes]]) if (value === undefined) delete process.env[name]; else process.env[name] = value;

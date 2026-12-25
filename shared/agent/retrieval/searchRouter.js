@@ -48,7 +48,8 @@ export function createSearchRouter({ currentRequestContext }) {
     const text = Array.isArray(messagesOrText) ? messages[last]?.content : String(messagesOrText || '').trim();
     if (!text || requestUrls(text).length) return false;
     const context = currentRequestContext();
-    // The turn itself states whether it offers hosted search. For any other request a missing reading adds none.
+    // A hosted search runs inside the request, so the user cannot be asked before it.
+    if (context?.requestToolPolicy?.networkUnconfirmed) return false;
     const needed = context?.interpretation?.text === text ? readFlag(context.interpretation, 'routing', 'needsCurrentData') : null;
     if (needed !== null) return needed && !(context.requestToolPolicy || getRequestNetworkPolicy(text)).searchForbidden;
     const policy = getRequestNetworkPolicy(text);
