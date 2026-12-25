@@ -39,6 +39,8 @@ function normalized(raw) {
     corrections: whole(review.corrections, 99),
     correctionLimit: whole(review.correctionLimit, 99),
     explanation: clip(review.explanation, L.explanation),
+    // A reviewer that did not write the answer gave this verdict.
+    ...(review.independent === true ? { independent: true } : {}),
     requirements,
     omitted: whole(review.omitted, 999) + Math.max(0, rows.length - L.requirements),
   };
@@ -49,7 +51,7 @@ export function goalReviewOf(state, correctionLimit = 0) {
   const goal = object(state);
   if (!goal) return null;
   return normalizeGoalReview({ v: 1, decision: goal.decision, reason: goal.reason, corrections: goal.corrections, correctionLimit,
-    explanation: goal.explanation, requirements: goal.requirements });
+    explanation: goal.explanation, requirements: goal.requirements, independent: ['done', 'returned'].includes(goal.independentReview?.status) });
 }
 
 /** Counts the gate shows: requirements met, missing, unavailable, and cited evidence. */

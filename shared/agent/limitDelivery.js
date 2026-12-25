@@ -12,8 +12,9 @@ export function deliveryCandidate(state, reply, observations = [], reason = 'ROU
   // the claim it flagged and is checked like any answer. A delivery written at the limit starts clean; a
   // claim flagged by an earlier answer is not in its text.
   const written = state.phase === 'checking' && !!state.candidate && state.candidate === String(reply || '');
-  const { uncertainClaim, claimReview, writtenCandidate, supportedPassages, userInputKind, feedback, ...current } = state;
-  return { ...current, ...(written && uncertainClaim ? { uncertainClaim } : {}), ...(written ? { writtenCandidate: true } : {}), candidate: String(reply || ''), candidateTruncated: false, phase: 'checking', availableTools: [],
+  const { uncertainClaim, claimReview, writtenCandidate, supportedPassages, userInputKind, feedback, independentReview, ...current } = state;
+  // The reserve for this delivery covers its own check only, so an independent reviewer did not see this text.
+  return { ...current, ...(independentReview ? { independentReview: { status: 'unavailable' } } : {}), ...(written && uncertainClaim ? { uncertainClaim } : {}), ...(written ? { writtenCandidate: true } : {}), candidate: String(reply || ''), candidateTruncated: false, phase: 'checking', availableTools: [],
     // A smaller allowance does not change what needs proof. Keep earlier
     // gaps in the writer's input, never as verdicts about this new text.
     evidenceRequired: state.evidenceRequired === true || observations.length > 0,

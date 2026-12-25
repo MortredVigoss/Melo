@@ -146,7 +146,7 @@ function headerStatus(scene) {
   if (members.length > 1) return t('{count} 个成员并行工作', { count: members.length });
   if (members.length === 1) {
     const member = members[0], op = scene.operations.find(row => row.id === member.activeOperation);
-    const role = { research: t('检索成员'), lookup: t('资料读取成员'), calculate: t('计算成员'), execute: t('执行成员') }[member.role] || member.label;
+    const role = { research: t('检索成员'), lookup: t('资料读取成员'), calculate: t('计算成员'), execute: t('执行成员'), review: t('复核成员') }[member.role] || member.label;
     const verb = op ? { search: t('检索'), read: t('读取'), lookup: t('查询'), compute: t('计算'), write: t('写入'), call: t('调用') }[operationVerb(op)] : t('思考中');
     return `${role} · ${verb}`;
   }

@@ -7,7 +7,7 @@ import { normalizeEvaluationSnapshot, taskEvaluationSnapshot } from '../../share
 import { normalizeGoalReview, goalReviewTally } from '../../shared/agent/goalReview.js';
 
 // Where a member normally works when no running operation says otherwise.
-export const MEMBER_ROLE_MODULE = Object.freeze({ research: 'search', social: 'search', lookup: 'files', calculate: 'compute', execute: 'tools' });
+export const MEMBER_ROLE_MODULE = Object.freeze({ research: 'search', social: 'search', lookup: 'files', calculate: 'compute', execute: 'tools', review: 'compute' });
 // Scenes recorded before stages carried a role only have the display label.
 const LEGACY_ROLE_LABELS = Object.freeze({ '检索成员': 'research', '社交检索成员': 'social', '计算成员': 'calculate', '资料读取成员': 'lookup', '执行成员': 'execute' });
 export const BOARD_LOG_LIMIT = 60;

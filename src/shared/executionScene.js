@@ -15,10 +15,11 @@ export const EXECUTION_MODULES = Object.freeze([
   { id: 'tools', name: '工具调用', color: visualColor('execution-tools'), position: [232, 54, -80] },
   { id: 'create', name: '模型与成果', color: visualColor('execution-create'), position: [142, -116, 40] },
 ]);
-// Internal routing roles (shared/agent/internalRouting.js INTERNAL_JOB_ROLES;
+// Internal routing roles (shared/agent/internalRouting.js INTERNAL_JOB_ROLES) and the host's own reviewer
+// (independentReview.js REVIEW_ROLE;
 // equality is asserted by executionBoard.test.js). Kept literal here so the
 // browser does not load the routing policy just to label a scene.
-export const MEMBER_ROLES = Object.freeze(['research', 'social', 'calculate', 'lookup', 'execute']);
+export const MEMBER_ROLES = Object.freeze(['research', 'social', 'calculate', 'lookup', 'execute', 'review']);
 // shared/agent/internalRouting.js internalHandoff: verified evidence / ended without any / cut short.
 export const MEMBER_HANDOFF_STATUSES = Object.freeze(['observed', 'unverified', 'partial']);
 export const TERMINAL_SCENE_STATUSES = ['completed', 'failed', 'cancelled', 'interrupted'];

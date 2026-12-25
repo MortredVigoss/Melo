@@ -7,6 +7,25 @@ export const RUNTIME_MESSAGES = {
     "ko": "답변에서 불확실하다고 표시된 사실은 아직 확인되지 않았습니다.",
     "es": "El dato marcado como incierto en la respuesta sigue sin verificarse."
   },
+  "urgentHelp": {
+    "zh": "如果可能有人正处在紧急危险中，请先联系当地的急救、报警或危机求助电话，或请身边的人马上帮忙，不要等这条回答。",
+    "en": "If someone may be in immediate danger, contact your local emergency or crisis services, or ask someone nearby for help now. Do not wait for this answer.",
+    "ja": "誰かに差し迫った危険があるかもしれない場合は、この回答を待たずに、まず地域の救急・警察・緊急相談窓口に連絡するか、近くの人に助けを求めてください。",
+    "ko": "누군가 당장 위험할 수 있다면 이 답변을 기다리지 말고 먼저 지역 응급 구조, 경찰 또는 위기 상담 전화에 연락하거나 주변 사람에게 바로 도움을 요청하세요.",
+    "es": "Si alguien puede estar en peligro inmediato, contacta ya con los servicios locales de emergencia o de crisis, o pide ayuda a alguien cercano. No esperes a esta respuesta."
+  },
+  "answerNotReviewed": {
+    "zh": "这次没能完成独立复核。下面的内容涉及较高风险，请先当作参考，采取行动前再向可靠来源或专业人士确认。",
+    "en": "This answer could not be independently reviewed. The matter carries higher risk, so treat it as a reference and confirm it with a reliable source or a professional before you act.",
+    "ja": "この回答は独立したレビューを受けられませんでした。リスクの高い内容なので参考にとどめ、行動する前に信頼できる情報源や専門家に確認してください。",
+    "ko": "이 답변은 독립적인 검토를 받지 못했습니다. 위험도가 높은 내용이므로 참고로만 보고, 행동하기 전에 믿을 수 있는 출처나 전문가에게 확인하세요.",
+    "es": "No se pudo revisar esta respuesta de forma independiente. El asunto conlleva más riesgo: tómala como referencia y confírmala con una fuente fiable o un profesional antes de actuar."
+  },
+  "stage.urgentHelp": {"zh":"先提示求助","en":"Advice to get help first","ja":"先に助けを求める案内","ko":"먼저 도움 요청 안내","es":"Aviso para pedir ayuda primero"},
+  "output.reviewAssigned": {"zh":"独立复核这条高风险回答","en":"Independently review this high-risk answer","ja":"この高リスクの回答を独立してレビュー","ko":"이 고위험 답변을 독립적으로 검토","es":"Revisar de forma independiente esta respuesta de alto riesgo"},
+  "output.reviewPassed": {"zh":"独立复核通过","en":"Independent review passed","ja":"独立レビューに合格","ko":"독립 검토 통과","es":"Revisión independiente superada"},
+  "output.reviewReturned": {"zh":"独立复核没有通过","en":"Independent review did not pass","ja":"独立レビューで不合格","ko":"독립 검토를 통과하지 못함","es":"Revisión independiente no superada"},
+  "output.reviewUnavailable": {"zh":"没能完成独立复核，回答会注明","en":"The independent review could not run; the answer says so","ja":"独立レビューを実行できず、その旨を回答に明記します","ko":"독립 검토를 실행하지 못했으며 답변에 표시합니다","es":"No se pudo hacer la revisión independiente; la respuesta lo indica"},
   "deliveryPartial": {
     "zh": "任务尚未完成；缺少依据的结论未作为最终结果保留。",
     "en": "The task is incomplete. Conclusions without supporting evidence have been withheld.",

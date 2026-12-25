@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createExecutionScene, applyExecutionEvent, finishExecutionScene, MEMBER_ROLES } from './executionScene.js';
 import { sceneMembers, sceneStageRail, sceneEvaluation, evaluationChanges, sceneLog, sceneResources, sceneHasBoard, operationVerb, topQualifiedScore, memberRole, MEMBER_ROLE_MODULE, BOARD_LOG_LIMIT } from './executionBoard.js';
 import { INTERNAL_JOB_ROLES, INTERNAL_JOB_LABELS } from '../../shared/agent/internalRouting.js';
+import { REVIEW_ROLE } from '../../shared/agent/independentReview.js';
 import { updateTaskEvaluation, taskEvaluationSnapshot } from '../../shared/agent/taskEvaluation.js';
 
 const T0 = Date.parse('2026-11-05T09:00:00.000Z');
@@ -46,9 +47,9 @@ function recorded({ finish = true } = {}) {
 }
 
 test('role vocabulary matches the shared router and home modules cover every role', () => {
-  assert.deepEqual([...MEMBER_ROLES].sort(), [...INTERNAL_JOB_ROLES].sort());
+  assert.deepEqual([...MEMBER_ROLES].sort(), [...INTERNAL_JOB_ROLES, REVIEW_ROLE].sort());
   for (const [role, label] of Object.entries(INTERNAL_JOB_LABELS)) assert.equal(memberRole({ name: label }), role, 'legacy label fallback for ' + role);
-  assert.deepEqual(Object.keys(MEMBER_ROLE_MODULE).sort(), [...INTERNAL_JOB_ROLES].sort());
+  assert.deepEqual(Object.keys(MEMBER_ROLE_MODULE).sort(), [...INTERNAL_JOB_ROLES, REVIEW_ROLE].sort());
   assert.equal(memberRole({ role: 'admin', name: '管理员' }), null);
 });
 

@@ -46,7 +46,7 @@ export const RUN_REASONS = Object.freeze({
   GOAL_CHECK_LIMIT: '核对次数已用完', GOAL_CHECK_CONTEXT: '核对内容超出了模型上下文', GOAL_CHECK_BUDGET: '预算不够，没有核对', GOAL_CHECK_TRUNCATED: '核对结果被截断',
   GOAL_CHECK_UNAVAILABLE: '核验没有返回结果', GOAL_CHECK_INVALID: '核验结果无效', GOAL_EVIDENCE_INVALID: '核验引用了无效证据', GOAL_UNAVAILABLE: '核验未能完成',
   GOAL_COVERAGE_MISSING: '有要求缺少证据', GOAL_INCOMPLETE: '还有要求没完成', GOAL_CORRECTION_LIMIT: '补证次数已用完', GOAL_NO_NEXT_STEP: '没有可做的下一步',
-  GOAL_NEEDS_USER: '需要你提供信息', GOAL_DELIVERY_SUPPORTED: '每项要求都有证据', SELF_CONTAINED_ANSWER: '不需要外部证据的回答',
+  GOAL_NEEDS_USER: '需要你提供信息', GOAL_DELIVERY_SUPPORTED: '每项要求都有证据', SELF_CONTAINED_ANSWER: '不需要外部证据的回答', INDEPENDENT_REVIEW_PASSED: '独立复核通过', INDEPENDENT_REVIEW_UNAVAILABLE: '没能独立复核',
 });
 export const reasonText = code => Object.hasOwn(RUN_REASONS, code) ? t(RUN_REASONS[code]) : '';
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/;
