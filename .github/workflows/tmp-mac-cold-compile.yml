@@ -1,0 +1,31 @@
+name: Trial cold Swift compile
+on:
+  push:
+    branches: [tmp/mac-cold-compile]
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.jobs }} at a time
+    strategy:
+      fail-fast: false
+      matrix:
+        jobs: ['3', '2']
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      MELO_SWIFT_COMPILE_JOBS: ${{ matrix.jobs }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22.22.2'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Every Swift suite without a cache
+        run: |
+          sysctl -n hw.ncpu hw.memsize
+          (while sleep 5; do echo "$(sysctl -n vm.swapusage) $(memory_pressure -Q | tail -1)"; done > /tmp/mem.log) & sampler=$!
+          python3 ios/scripts/test.py --skip-js | grep -E 'suites|failed'
+          kill $sampler
+          sort -t: -k2 /tmp/mem.log | sort | uniq -c | sort -k13 | head -40
