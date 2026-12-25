@@ -95,3 +95,8 @@ test('no callback names its argument t and then translates with it', async () =>
   }
   assert.deepEqual(found, [], 't is the translation function; name the argument after what it is');
 });
+
+test('closing something and switching something off are two different texts', () => {
+  assert.deepEqual(Object.values(translations['关闭']).slice(1), ['Close', '閉じる', '닫기', 'Cerrar']);
+  assert.deepEqual(Object.values(translations['不开启']).slice(1), ['Off', 'オフ', '끔', 'Desactivado']);
+});

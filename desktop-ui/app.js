@@ -4017,7 +4017,7 @@ function renderCodePage() {
           <div class="inline-actions">
             <button class="small-button" data-action="open-view" data-view="projects">项目</button>
             <button class="small-button" data-action="open-view" data-view="customize">连接器</button>
-            <button type="button" class="small-button" data-action="close-code-inspector" aria-label="关闭窗口">×</button>
+            <button type="button" class="small-button" data-action="close-code-inspector" aria-label="关闭">×</button>
           </div>
           <section class="inspector-card">
             <div class="inspector-header">

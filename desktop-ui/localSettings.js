@@ -43,7 +43,7 @@ const options=(choices,value)=>choices.map(([id,name])=>`<option value="${id}" $
 const select=(key,label,choices,value,...notes)=>settingRow({id:key,label,notes,control:names=>`<select class="config-select" data-local-pref="${key}" ${names} ${busy?'disabled':''}>${options(choices,value)}</select>`});
 // Settings the native shell owns; `value` is what the shell reported.
 const nativeSelect=(key,label,choices,value,enabled,...notes)=>settingRow({id:key,label,notes,control:names=>`<select class="config-select" data-local-native="${key}" ${names} ${enabled?'':'disabled'}>${options(choices,value)}</select>`});
-const onOff=()=>[['false',t("关闭")],['true',t("开启")]];
+const onOff=()=>[['false',t("不开启")],['true',t("开启")]];
 const checkbox=(id,label,attribute,on,...notes)=>settingRow({id,label,notes,control:names=>`<input type="checkbox" ${attribute} ${names} ${on?'checked':''}>`});
 // Real state from the native shell: the pet's runtime record, not the saved preference.
 const petStatus=device=>!device?t("读取状态中…"):device.desktopPetAvailable===false?t("当前安装未包含桌面宠物"):device.desktopPetRunning?t("运行中"):t("未运行");
