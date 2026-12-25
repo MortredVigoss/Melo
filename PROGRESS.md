@@ -1,3 +1,14 @@
+## 2026-12-25 — 设置改成一行一项，名称在左、开关在右，说明跟着自己那一项 · feat/settings-rows
+
+用户看过前后对比图后说“十项都做”，这里是设置页那一项。
+以前：工具与任务页是一片复选框，说明写在页尾，离它管的开关很远。模型页和系统设置各有各的排法，宽窗口里名称和开关隔得很远。
+现在：工具与任务、模型、系统设置三页都是居中一栏，最宽 800px，一组设置一张卡，一项一行。说明直接写在名称下面，意思没有删。系统沙箱没启用的提醒跟在沙箱开关下，用金色。
+没点编辑时开关只有轮廓，值显示成右对齐的文字；先编辑、再保存不变。仍是原生复选框，键盘、读屏和整行点击都能用，读屏先读名称，再读说明。窗口窄时，要填写的项换成上下两行。
+链路：`settingRow.js:settingRow` ← `behaviorSettings.js`、`interpretationSettings.js`、`searchSettings.js`、`imageControls.js`、`llmConnections.js`、`usageBudget.js`、`modelPresentation.js`、`localSettings.js`；样式在 `surfaceUnify.css` 的 Settings 一节和 `readingShell.css`。
+边界：保存的数据和接口没动。文案只改了一句，“填在上面”改成“填在这一项里”，因此重新生成了 iPhone 共用文件。Agent 编辑页、连接器页和 JSON 大文本框没改。
+验证（云端 Linux）：`npm test -- --files` 选出的 JS 测试 766 项，761 通过，5 跳过，0 失败，设置浏览器验收、快查、生成物检查通过（run-FMGRQj）。并入界面文案后又跑界面测试 400 项，399 通过，1 跳过。新增 `settingsRows.browser.test.js`，中文和西班牙语、720 到 1728 宽逐行量位置，并用键盘开关、保存。
+未覆盖：真机 Mac 的 WKWebView。
+
 ## 2026-12-25 — 界面文案：五种语言都看得到自己的语言，页面只有一个名字 · fix/ui-wording
 
 用户看过 37 处界面问题后说“六块都修”，这是文案那块（第 2、10、11、23 条和缺的读屏名称）。

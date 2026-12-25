@@ -1,5 +1,6 @@
 import { escapeHtml, t, ui } from './i18n.js';
 import { EditSession, renderEditActions, paintEditActions } from './settingsEdit.js';
+import { settingRow } from './settingRow.js';
 
 // Who reads what the user means, one choice per kind of judgement. The host
 // sends the rows (names, choices, defaults); this page only words them.
@@ -18,19 +19,18 @@ export function renderInterpretationSettings(config = {}) {
   if (!rows.length) return '';
   if (!session.editing && session.status !== 'saving') draft = savedChoices(rows);
   const option = (value, label, chosen) => '<option value="' + value + '" ' + (chosen === value ? 'selected' : '') + '>' + escapeHtml(label) + '</option>';
-  return ui`<section class="surface-card" data-interpretation-settings data-neural-key="interpretation-${session.revision}"><h2 class="pane-title">意图判断</h2>
+  return ui`<section class="surface-card settings-card" data-interpretation-settings data-neural-key="interpretation-${session.revision}"><h2 class="pane-title">意图判断</h2>
     <p class="page-kicker">每一类单独选择由旧规则还是由模型来理解你的话。用模型判断或只对比时，每条消息会多发一次小请求，计入所选连接的用量。</p>
+    <div class="settings-card-notes"><p>默认按当前连接显示：评测过的模型读得准的几类由模型判断，没有评测过的模型先用旧规则。</p>
+    <p>只对比：仍按旧规则处理，另外在本机记录模型的不同判断。</p>
+    <p>由模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。连接设了用量上限时，这个请求也算进上限。</p></div>
     ${renderEditActions(session, { prefix: PREFIX })}
     <fieldset class="settings-connection-fields" ${session.editing ? '' : 'disabled'}>
-    ${rows.map(row => '<label class="label">' + escapeHtml(t(LABELS[row.family] || row.family)) + (row.overridden ? ' · ' + escapeHtml(t('环境覆盖')) + ' (MELO_INTERPRETATION)' : '') +
-      '<select class="config-select" name="' + escapeHtml(row.family) + '" ' + (row.overridden ? 'disabled' : '') + '>' +
-      (row.overridden ? option(row.value, t(MODES[row.value]), row.value)
+    ${rows.map(row => settingRow({ id: 'interpretation-' + row.family, label: t(LABELS[row.family] || row.family), notes: [row.overridden && t('环境覆盖') + ' (MELO_INTERPRETATION)'],
+      control: names => '<select class="config-select" name="' + escapeHtml(row.family) + '" ' + names + (row.overridden ? ' disabled' : '') + '>' + (row.overridden ? option(row.value, t(MODES[row.value]), row.value)
         : option('', t('默认（{0}）', { 0: t(MODES[row.default]) }), draft[row.family]) + row.modes.map(mode => option(mode, t(MODES[mode]), draft[row.family])).join('')) +
-      '</select></label>').join('')}
+      '</select>' })).join('')}
     </fieldset>
-    <p class="list-row-meta">默认按当前连接显示：评测过的模型读得准的几类由模型判断，没有评测过的模型先用旧规则。</p>
-    <p class="list-row-meta">只对比：仍按旧规则处理，另外在本机记录模型的不同判断。</p>
-    <p class="list-row-meta">由模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。连接设了用量上限时，这个请求也算进上限。</p>
     <p role="status" aria-live="polite">${escapeHtml(message)}</p></section>`;
 }
 
