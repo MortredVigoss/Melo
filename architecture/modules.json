@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 790,
-      "edges": 2775,
+      "modules": 791,
+      "edges": 2802,
       "roots": [
         "src",
         "desktop-ui",
@@ -178,7 +178,7 @@
         "agents": 4,
         "approvals": 2,
         "chat": 1,
-        "desktop-shell": 5,
+        "desktop-shell": 7,
         "knowledge": 1,
         "memory": 1,
         "platform": 25,
@@ -573,7 +573,7 @@
         "approvals": 3,
         "channels": 3,
         "chat": 42,
-        "desktop-shell": 10,
+        "desktop-shell": 13,
         "memory": 12,
         "platform": 56,
         "settings": 3,
@@ -1298,7 +1298,7 @@
         "agents": 37,
         "approvals": 7,
         "channels": 2,
-        "desktop-shell": 31,
+        "desktop-shell": 36,
         "knowledge": 5,
         "media": 31,
         "memory": 28,
@@ -1867,7 +1867,7 @@
       "dependsOn": {
         "approvals": 3,
         "chat": 13,
-        "desktop-shell": 6,
+        "desktop-shell": 8,
         "knowledge": 3,
         "media": 1,
         "platform": 28,
@@ -2066,6 +2066,7 @@
       "dependsOn": {
         "approvals": 3,
         "chat": 1,
+        "desktop-shell": 1,
         "memory": 2,
         "platform": 2,
         "settings": 1
@@ -2284,7 +2285,7 @@
         "agents": 3,
         "approvals": 1,
         "chat": 16,
-        "desktop-shell": 9,
+        "desktop-shell": 10,
         "media": 1,
         "platform": 30,
         "sync": 3,
@@ -2964,7 +2965,7 @@
         "agents": 8,
         "approvals": 39,
         "chat": 38,
-        "desktop-shell": 17,
+        "desktop-shell": 24,
         "development": 1,
         "knowledge": 3,
         "media": 2,
@@ -3910,7 +3911,7 @@
         "agents": 2,
         "channels": 3,
         "chat": 11,
-        "desktop-shell": 14,
+        "desktop-shell": 15,
         "media": 1,
         "platform": 41,
         "projects": 4,
@@ -4069,7 +4070,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 48,
+        "desktop-ui": 49,
         "src": 2
       },
       "entryModules": [
@@ -4121,6 +4122,8 @@
             "agents",
             "approvals",
             "chat",
+            "memory",
+            "projects",
             "tools"
           ]
         },
@@ -4131,6 +4134,7 @@
             "approvals",
             "chat",
             "development",
+            "knowledge",
             "media",
             "memory",
             "projects",
@@ -4161,6 +4165,18 @@
         {
           "module": "desktop-ui/runtimePanel.js",
           "importedBy": [
+            "tools"
+          ]
+        },
+        {
+          "module": "desktop-ui/serverCopy.js",
+          "importedBy": [
+            "agents",
+            "approvals",
+            "chat",
+            "memory",
+            "projects",
+            "settings",
             "tools"
           ]
         },
@@ -4212,17 +4228,18 @@
         "voice": 2
       },
       "usedBy": {
-        "agents": 10,
-        "approvals": 14,
-        "chat": 31,
+        "agents": 13,
+        "approvals": 15,
+        "chat": 36,
         "development": 1,
+        "knowledge": 1,
         "media": 6,
-        "memory": 6,
+        "memory": 8,
         "platform": 2,
-        "projects": 5,
-        "settings": 9,
+        "projects": 7,
+        "settings": 10,
         "sync": 1,
-        "tools": 17,
+        "tools": 24,
         "voice": 2
       },
       "httpRoutes": [
@@ -4312,6 +4329,7 @@
         "desktop-ui/searchPage.js",
         "desktop-ui/searchSession.js",
         "desktop-ui/searchSettings.js",
+        "desktop-ui/serverCopy.js",
         "desktop-ui/settingsCatalog.js",
         "desktop-ui/sharedApi.js",
         "desktop-ui/styles.css",
@@ -4394,6 +4412,7 @@
           "desktop-ui/searchSession.test.js",
           "desktop-ui/searchSettings.test.js",
           "desktop-ui/servedModules.test.js",
+          "desktop-ui/serverCopy.test.js",
           "desktop-ui/sharedUi.test.js",
           "desktop-ui/taskMap.test.js",
           "desktop-ui/taskSpaceBoard.browser.test.js",

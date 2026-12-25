@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { translations } from './translations.js';
 import { LANGUAGES } from './i18n.js';
+import { untranslated } from '../scripts/testSupport/ui-copy.mjs';
 
 const dir = new URL('./', import.meta.url);
 // t('literal') / t("literal") with optional whitespace; escaped quotes allowed.
@@ -43,77 +44,54 @@ test('placeholders in catalog rows match the Chinese source', () => {
   }
 });
 
-// Audit 2026-10-22: authored Chinese inside templates must be reachable by the
-// catalog too, otherwise every other language shows Chinese (the model and
-// search settings did). This mirrors i18n.js: in a `ui` template the trimmed
-// static text nodes and the title / aria-label / placeholder / alt attributes
-// are the keys, with placeholders renumbered {0}… per node; a plain template
-// that renders markup is never translated, so it has to be tagged `ui`.
-// Templates that build content rather than interface are listed here, and so is
-// the launch screen: a classic <script> drawn before any module (or the
-// language) loads, so it cannot import the catalog.
-const CONTENT_TEMPLATES = new Set(['features/agents/agentDraft.js', 'videoKnowledge.js', 'launchScreen.js']);
-const CJK = /[一-鿿]/;
+// Text that never went through the catalog: a fixed string in markup, a message
+// or a hover text shows in one language only, whichever language was chosen. The
+// scanner is scripts/testSupport/ui-copy.mjs; it mirrors how i18n.js splits a
+// `ui` template into text nodes and title / aria-label / placeholder / alt.
+// Templates that build content rather than interface are left out, and so is the
+// launch screen: a classic <script> drawn before any module (or the language)
+// loads, so it cannot import the catalog.
+const NOT_INTERFACE = /^(?:translations|interfaceLanguages|launchScreen|features\/agents\/agentDraft)\.js$|^(?:vendor|opening)\//;
+// Read by code or by a developer, never drawn: the marker of a stored message, and errors for callers.
+const INTERNAL = ['[工具轨迹]', '本轮失败', 'Saved page data is not available yet.', 'Unknown development action',
+  'Clipboard unavailable', 'drawer not installed', 'three.js vendor assets not reachable:', 'globeFlight.js did not export a mount function'];
 
-// Template literals of a module: `{ tagged, text }` with every `${…}` replaced by a marker.
-export function templateLiterals(source) {
-  const out = []; let i = 0;
-  const skipString = quote => { i++; while (i < source.length && source[i] !== quote) { if (source[i] === '\\') i++; i++; } i++; };
-  const regexAllowed = () => { const before = source.slice(0, i).replace(/\s+$/, ''); return !before || /[(,=:[!&|?{};+\-*%<>~^]$/.test(before) || /\b(?:return|typeof|case|in|of|do|else|void|throw|new|delete|instanceof)$/.test(before); };
-  const readTemplate = () => {
-    let text = ''; i++;
-    while (i < source.length) {
-      const c = source[i];
-      if (c === '\\') { text += c + source[i + 1]; i += 2; continue; }
-      if (c === '`') { i++; return text; }
-      if (c === '$' && source[i + 1] === '{') {
-        i += 2; let depth = 1;
-        while (i < source.length && depth) {
-          const d = source[i];
-          if (d === '`') { const nestedTagged = /\bui\s*$/.test(source.slice(Math.max(0, i - 4), i)); out.push({ tagged: nestedTagged, text: readTemplate() }); continue; }
-          if (d === "'" || d === '"') { skipString(d); continue; }
-          if (d === '{') depth++; else if (d === '}') depth--;
-          i++;
-        }
-        text += ''; continue;
-      }
-      text += c; i++;
-    }
-    return text;
-  };
-  while (i < source.length) {
-    const c = source[i];
-    if (c === '/' && source[i + 1] === '/') { while (i < source.length && source[i] !== '\n') i++; continue; }
-    if (c === '/' && source[i + 1] === '*') { i = source.indexOf('*/', i + 2); if (i < 0) break; i += 2; continue; }
-    if (c === '/' && regexAllowed()) { i++; let cls = false; while (i < source.length) { const d = source[i]; if (d === '\\') { i += 2; continue; } if (d === '[') cls = true; else if (d === ']') cls = false; else if (d === '/' && !cls) { i++; break; } else if (d === '\n') break; i++; } continue; }
-    if (c === "'" || c === '"') { skipString(c); continue; }
-    if (c === '`') { const tagged = /\bui\s*$/.test(source.slice(Math.max(0, i - 4), i)); out.push({ tagged, text: readTemplate() }); continue; }
-    i++;
-  }
-  return out;
-}
-// The catalog keys a template's Chinese text resolves to (same split as i18n.js).
-export function templateTextKeys(text) {
-  const keys = [];
-  const push = raw => { const core = raw.trim(); if (!core || !CJK.test(core)) return; let n = 0; keys.push(core.replace(//g, () => `{${n++}}`)); };
-  for (const part of text.split(/(<[^>]*>)/g)) {
-    if (part.startsWith('<')) { for (const match of part.matchAll(/\b(?:title|aria-label|placeholder|alt)="([^"]*)"/g)) push(match[1]); }
-    else push(part);
-  }
-  return keys;
-}
-
-test('Chinese text in ui templates has a catalog row, and markup templates are tagged ui', async () => {
-  const missing = [], untagged = [];
+test('no text in desktop-ui is written in one language only', async () => {
+  const found = [];
   for (const file of (await readdir(dir, { recursive: true })).sort()) {
-    if (!file.endsWith('.js') || file.includes('.test.') || file.startsWith('vendor') || file === 'translations.js' || CONTENT_TEMPLATES.has(file)) continue;
-    for (const { tagged, text } of templateLiterals(await readFile(new URL(file, dir), 'utf8'))) {
-      const keys = templateTextKeys(text);
-      if (!keys.length) continue;
-      if (tagged) { for (const key of keys) if (!translations[key]) missing.push(`${file}: ${key}`); }
-      else if (/<[a-z!/]/i.test(text)) untagged.push(`${file}: ${keys[0]}`);
+    if (!file.endsWith('.js') || file.includes('.test.') || NOT_INTERFACE.test(file)) continue;
+    for (const { line, reason, text } of untranslated(await readFile(new URL(file, dir), 'utf8'), translations)) {
+      if (!INTERNAL.some(start => text.trim().startsWith(start)) && file !== 'features/registry.js') found.push(`${file}:${line} ${reason}: ${text}`);
     }
   }
-  assert.deepEqual(missing, [], 'add rows to desktop-ui/translations.js for this ui-template text');
-  assert.deepEqual(untagged, [], 'tag these markup templates with ui`…` so the text can be translated');
+  assert.deepEqual(found, [], 'write the text in Chinese inside t() or ui`…`, then add its row to desktop-ui/translations.js');
+});
+
+test('the check sees untranslated text and leaves names and code alone', () => {
+  const catalog = { 保存: {}, '共 {0} 个': {} };
+  const reasons = source => untranslated(source, catalog).map(row => row.reason);
+  assert.deepEqual(reasons('const a = ui`<button title="Close it">保存</button><p>Not saved yet</p>`;'), ['English in the markup', 'English in the markup']);
+  assert.deepEqual(reasons('notify({ level: "error", text: `Copied ${path} to the clipboard` });'), ['English shown as is']);
+  assert.deepEqual(reasons("button.title = ready ? '保存' : t('保存');"), ['shown without t()']);
+  assert.deepEqual(reasons('const a = ui`<p>没有译文</p>`; const b = `<b>保存</b>`;'), ['no catalog row', 'markup outside ui`…`']);
+  assert.deepEqual(reasons([
+    'const a = ui`<p class="card is-new">保存</p><b>OpenAI · Claude · API</b><code>melo.db</code><i>${escape(name)}</i>`;',
+    "const b = t('保存'); // Not shown to anyone",
+    "if (state === 'not saved yet') send({ kind: 'plain words here' });",
+    'const c = ui`<span>共 ${rows.length} 个</span>`;',
+  ].join('\n')), []);
+});
+
+test('no callback names its argument t and then translates with it', async () => {
+  const found = [];
+  for (const file of (await readdir(dir, { recursive: true })).sort()) {
+    if (!file.endsWith('.js') || file.includes('.test.') || NOT_INTERFACE.test(file)) continue;
+    const source = await readFile(new URL(file, dir), 'utf8');
+    for (const match of source.matchAll(/\(\s*\(?t\)?\s*=>/g)) {
+      let end = match.index + 1;
+      for (let depth = 1; depth && end < source.length; end++) depth += { '(': 1, ')': -1 }[source[end]] || 0;
+      if (/\bt\(\s*['"]/.test(source.slice(match.index, end))) found.push(`${file}: ${source.slice(match.index, match.index + 80)}`);
+    }
+  }
+  assert.deepEqual(found, [], 't is the translation function; name the argument after what it is');
 });

@@ -1,6 +1,7 @@
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { LOCAL_SERVICE_DEFAULTS } from '../../../src/shared/localServices.js';
-import { formatTime } from '../../format.js';
+import { formatRelative, formatTime } from '../../format.js';
+import { maskedKey, skillCaller, skillDescription, skillTag } from '../../serverCopy.js';
 // Customize page — renderers and selectors
 // (architecture B3 step 1, 2026-10-20). Byte-for-byte move out of
 // desktop-ui/app.js: function bodies and their comments are unchanged; case
@@ -89,7 +90,7 @@ function allSkillTags() {
 
 function renderConnectorDetails(selected) {
   if (!selected) {
-    return '<div class="empty-state">Select a skill, agent, or connector to inspect it.</div>';
+    return ui`<div class="empty-state">选择一项查看详情。</div>`;
   }
 
   if (getBootstrap().settings.selectedCustomizeSection==='connectors' && ['local-files','local-command'].includes(selected.id)) return ui`<section class="detail-card"><p>本地文件与命令由 Agent 能力设置控制。</p><button class="small-button" data-action="open-view" data-view="agent">查看 Agent 能力</button></section>`;
@@ -110,7 +111,7 @@ function renderConnectorDetails(selected) {
         <div class="header-row">
           <div>
             <h2 class="pane-title">${escapeHtml(selected.name)}</h2>
-            <p class="page-kicker">${escapeHtml(selected.description)}</p>
+            <p class="page-kicker">${escapeHtml(skillDescription(selected))}</p>
           </div>
           <div class="chip-row">
             <span class="chip ${isCustomSkill ? 'is-accent' : ''}">${isCustomSkill ? t('自定义技能') : t('内置技能')}</span>
@@ -125,11 +126,11 @@ function renderConnectorDetails(selected) {
         <div class="meta-grid">
           <div>
             <div class="meta-block-label">添加者</div>
-            <div>${escapeHtml(selected.addedBy)}</div>
+            <div>${escapeHtml(skillCaller(selected.addedBy))}</div>
           </div>
           <div>
             <div class="meta-block-label">调用方</div>
-            <div>${escapeHtml(selected.invokedBy)}</div>
+            <div>${escapeHtml(skillCaller(selected.invokedBy))}</div>
           </div>
           <div>
             <div class="meta-block-label">最多迭代次数</div>
@@ -169,6 +170,7 @@ function renderConnectorDetails(selected) {
             class="toggle-switch ${selected.enabled ? 'is-on' : ''}"
             data-action="toggle-skill"
             data-skill-id="${selected.id}"
+            role="switch" aria-checked="${Boolean(selected.enabled)}" aria-label="开启 ${escapeHtml(selected.name)}"
           ></button>
         </div>
 
@@ -247,12 +249,12 @@ function renderConnectorDetails(selected) {
         <div class="header-row">
           <div>
             <h2 class="pane-title">${escapeHtml(selected.name)}</h2>
-            <p class="page-kicker">自定义 HTTP 连接器已移至 自定义 → 高级。</p>
+            <p class="page-kicker">自定义 HTTP 连接器已移至「系统 → 工具与任务」。</p>
           </div>
           <span class="chip is-accent">实验性</span>
         </div>
         <div class="detail-meta">
-          <div>Status, reload, and disconnect are available there. Configuration editing is deferred until the dedicated MCP UI lands.</div>
+          <div>可以在那里查看状态、重新连接和断开。</div>
         </div>
       </div>
     `;
@@ -288,8 +290,8 @@ function renderConnectorDetails(selected) {
       return ui`<span class="chip is-tiny">● 未配置</span>`;
     };
     extra = ui`
-      <p>模型地址、密钥和登录授权在模型连接中统一管理。</p>
-      <button type="button" class="small-button" data-action="open-view" data-view="model">打开模型连接</button>
+      <p>模型地址、密钥和登录授权在「系统 → 模型」统一管理。</p>
+      <button type="button" class="small-button" data-action="open-view" data-view="model">打开「模型」</button>
       <form id="connector-config-form" class="config-form" data-form="connector-config">
         <div class="detail-meta">
           <div class="meta-block-label">语音转写（Whisper）</div>
@@ -306,7 +308,7 @@ function renderConnectorDetails(selected) {
             name="whisperApiKey"
             type="password"
             value=""
-            placeholder="${escapeHtml(selected.config.maskedWhisperApiKey || t('留空则使用自动检测的密钥'))}"
+            placeholder="${escapeHtml(maskedKey(selected.config.maskedWhisperApiKey) || t('留空则使用自动检测的密钥'))}"
           />
         </label>
         <div class="list-row-meta">
@@ -334,7 +336,7 @@ function renderConnectorDetails(selected) {
             name="minimaxApiKey"
             type="password"
             value=""
-            placeholder="${escapeHtml(selected.config.maskedMinimaxApiKey || t('留空保持当前值'))}"
+            placeholder="${escapeHtml(maskedKey(selected.config.maskedMinimaxApiKey) || t('留空保持当前值'))}"
           />
         </label>
         <div class="list-row-meta">
@@ -383,7 +385,7 @@ function renderConnectorDetails(selected) {
     extra = ui`
       <div class="chip-row">
         <span class="chip is-accent">${escapeHtml(
-          selected.config.activeProject || '(none)',
+          selected.config.activeProject || t('无'),
         )}</span>
         <span class="chip mono">${escapeHtml(selected.config.workspacePath || '')}</span>
       </div>
@@ -412,6 +414,7 @@ function renderConnectorDetails(selected) {
           class="toggle-switch ${selected.enabled ? 'is-on' : ''}"
           data-action="toggle-connector"
           data-connector-id="${selected.id}"
+          role="switch" aria-checked="${Boolean(selected.enabled)}" aria-label="开启 ${escapeHtml(connectorText(selected, 'name'))}"
         ></button>
       </div>
 
@@ -460,13 +463,13 @@ function renderSkillFilterBar() {
             >全部标签</button>
             ${tags
               .map(
-                t => ui`
+                name => ui`
                   <button
                     type="button"
-                    class="chip chip-button ${tag === t ? 'is-accent' : ''}"
+                    class="chip chip-button ${tag === name ? 'is-accent' : ''}"
                     data-action="set-skill-filter-tag"
-                    data-tag="${escapeHtml(t)}"
-                  >${escapeHtml(t)}</button>
+                    data-tag="${escapeHtml(name)}"
+                  >${escapeHtml(skillTag(name))}</button>
                 `,
               )
               .join('')}
@@ -498,7 +501,7 @@ function renderCustomSkillCreateCard() {
         </label>
         <label class="label">
           名称
-          <input class="input" name="name" placeholder="My Skill" required />
+          <input class="input" name="name" placeholder="我的技能" required />
         </label>
         <label class="label">
           描述
@@ -506,11 +509,11 @@ function renderCustomSkillCreateCard() {
         </label>
         <label class="label">
           添加者
-          <input class="input" name="addedBy" placeholder="User" value="User" />
+          <input class="input" name="addedBy" placeholder="${escapeHtml(skillCaller('User'))}" value="${escapeHtml(skillCaller('User'))}" />
         </label>
         <label class="label">
           调用方
-          <input class="input" name="invokedBy" placeholder="User or Melo" value="User or Melo" />
+          <input class="input" name="invokedBy" placeholder="${escapeHtml(skillCaller('User or Melo'))}" value="${escapeHtml(skillCaller('User or Melo'))}" />
         </label>
         <label class="label">
           系统提示词
@@ -561,11 +564,7 @@ function formatDurationMs(ms) {
 
 function formatLastRunAt(epochMs) {
   if (!Number.isFinite(epochMs) || epochMs <= 0) return '—';
-  const secondsAgo = Math.max(0, Math.floor((Date.now() - epochMs) / 1000));
-  if (secondsAgo < 60) return `${secondsAgo}s ago`;
-  if (secondsAgo < 3600) return `${Math.floor(secondsAgo / 60)}m ago`;
-  if (secondsAgo < 86400) return `${Math.floor(secondsAgo / 3600)}h ago`;
-  return `${Math.floor(secondsAgo / 86400)}d ago`;
+  return formatRelative(epochMs);
 }
 
 function renderSafetyPane() {
@@ -616,13 +615,13 @@ function renderSafetyPane() {
             <div class="safety-rule-main">
               <div class="safety-rule-op">${escapeHtml(opLabel(rule.operation, rule.scope))}</div>
               <div class="safety-rule-path mono small">${escapeHtml(rule.realPath)}</div>
-<div class="list-row-meta">${escapeHtml(rule.permissionScope ? `Agent ${rule.permissionScope.role} · 项目 ${rule.permissionScope.project || "无"} · ${rule.permissionScope.workspace?.path || "无工作目录"}` : "原有全局授权")} · 保存于 ${escapeHtml(fmtTimestamp(rule.createdAt))}</div>
+<div class="list-row-meta">${escapeHtml(rule.permissionScope ? `Agent ${rule.permissionScope.role} · ${t('项目 {name}', { name: rule.permissionScope.project || t("无") })} · ${rule.permissionScope.workspace?.path || t("无工作目录")}` : t("原有全局授权"))} · 保存于 ${escapeHtml(fmtTimestamp(rule.createdAt))}</div>
             </div>
             <button class="small-button is-danger"
               data-action="safety-allowlist-remove"
               data-rule-id="${escapeHtml(rule.id)}"
               ${pendingRemoveId === rule.id ? 'disabled' : ''}>
-              ${pendingRemoveId === rule.id ? '撤销中…' : t("撤销")}
+              ${pendingRemoveId === rule.id ? t('撤销中…') : t("撤销")}
             </button>
           </div>
         `).join('')}
@@ -634,7 +633,7 @@ function renderSafetyPane() {
     <div class="detail-card">
       <div class="header-row">
         <div>
-          <h1 class="page-title compact">权限与隐私</h1>
+          <h1 class="page-title compact">安全</h1>
           <p class="page-kicker">
             管理你通过「始终允许」保存的工具与文件授权。撤销后，下次操作将重新询问。
           </p>
@@ -646,7 +645,7 @@ function renderSafetyPane() {
       <div class="inline-actions">${[['role',t("Agent"),r=>r.permissionScope?.role || r.role || 'global'],['project',t("项目"),r=>r.permissionScope?.project || r.project || 'none'],['operation',t("操作"),r=>r.operation]].map(([key,label,get])=>ui`<label>${label}<select data-permission-filter="${key}"><option value="">全部</option>${[...new Set([...allRules,...(customizeState.safetyAllowlist.audit || [])].map(get))].filter(Boolean).map(value=>ui`<option value="${escapeHtml(value)}" ${filters[key]===value ? 'selected' : ''}>${escapeHtml(value)}</option>`).join('')}</select></label>`).join('')}</div>
       ${body}
       ${approvalsFeature.renderGrantList()}
-      <details class="quality-details"><summary>最近授权使用记录 · ${audit.length}</summary>${audit.slice(0,80).map(e=>ui`<p>${escapeHtml(e.at)} · ${escapeHtml(e.operation)} · ${escapeHtml(e.decision)} · ${escapeHtml(e.reason)} · ${escapeHtml(e.role || '未指定Agent')}${e.path ? ` · ${escapeHtml(e.path)}` : ''}</p>`).join('') || ui`<p>尚无记录。</p>`}</details>
+      <details class="quality-details"><summary>最近授权使用记录 · ${audit.length}</summary>${audit.slice(0,80).map(e=>ui`<p>${escapeHtml(e.at)} · ${escapeHtml(e.operation)} · ${escapeHtml(e.decision)} · ${escapeHtml(e.reason)} · ${escapeHtml(e.role || t('未指定Agent'))}${e.path ? ` · ${escapeHtml(e.path)}` : ''}</p>`).join('') || ui`<p>尚无记录。</p>`}</details>
       <p class="list-row-meta">敏感路径（~/.ssh、/etc、MELO_HOME 等）永远不能加入长期授权，弹窗只提供“允许一次”或“拒绝”。移动和删除操作也按设计不提供“始终允许”。</p>
 
       ${renderDomainCookiesPane()}
@@ -753,12 +752,12 @@ function renderSkillMarkdownTab(selected) {
   const activeTab = 'markdown';
   const cached = customizeState.skillMarkdown[selected.id] || {};
   const body = (() => {
-    if (cached.loading) return ui`<div class="empty-state compact">Loading SKILL.md…</div>`;
+    if (cached.loading) return ui`<div class="empty-state compact">正在读取 SKILL.md…</div>`;
     if (cached.error) return ui`<div class="alert compact-alert">${escapeHtml(cached.error)}</div>`;
     if (!cached.markdown) {
       // Kick off initial load when rendered for the first time.
       Promise.resolve().then(() => refreshSkillMarkdown(selected.id));
-      return ui`<div class="empty-state compact">Loading SKILL.md…</div>`;
+      return ui`<div class="empty-state compact">正在读取 SKILL.md…</div>`;
     }
     return ui`<pre class="skill-markdown-block">${escapeHtml(cached.markdown)}</pre>`;
   })();
@@ -767,11 +766,11 @@ function renderSkillMarkdownTab(selected) {
       <div class="header-row">
         <div>
           <h2 class="pane-title">${escapeHtml(selected.name)}</h2>
-          <p class="page-kicker">SKILL.md — the on-disk representation used by agentskills.io / Claude Code.</p>
+          <p class="page-kicker">SKILL.md 是技能保存在磁盘上的格式，agentskills.io 和 Claude Code 也使用它。</p>
         </div>
         <div class="inline-actions">
           <button class="small-button" data-action="copy-skill-markdown" data-skill-id="${escapeHtml(selected.id)}" ${cached.markdown ? '' : 'disabled'}>
-            ${cached.copyToast || 'Copy SKILL.md'}
+            ${cached.copyToast || t('复制 SKILL.md')}
           </button>
         </div>
       </div>
@@ -797,15 +796,15 @@ function renderSkillHealthPanel() {
           <p class="page-kicker">最近 30 天：每个技能的成功率、速度和最近错误。</p>
         </div>
         <button class="small-button" data-action="refresh-skill-runs">
-          ${loading ? 'Loading…' : loaded ? 'Refresh' : 'Load'}
+          ${loading ? t('加载中…') : loaded ? t('刷新') : t('加载')}
         </button>
       </div>
       ${error ? ui`<div class="banner is-warning">${escapeHtml(error)}</div>` : ''}
       ${
         !loaded && !loading
-          ? ui`<div class="empty-state compact">Click "Load" to see run statistics.</div>`
+          ? ui`<div class="empty-state compact">点击「加载」查看运行统计。</div>`
           : skills.length === 0 && loaded
-            ? ui`<div class="empty-state compact">No skill runs recorded yet.</div>`
+            ? ui`<div class="empty-state compact">还没有技能运行记录。</div>`
             : ui`
               <div class="list-stack">
                 ${skills
@@ -813,12 +812,12 @@ function renderSkillHealthPanel() {
                     const rate = formatSuccessRate(row);
                     const durLabel = formatDurationMs(row.p50DurationMs ?? row.avgDurationMs);
                     const lastAt = formatLastRunAt(row.lastRunAt);
-                    const metaLabel = `${row.runs} runs • ${rate} ok • p50 ${durLabel} • last ${lastAt}`;
+                    const metaLabel = t('运行 {runs} 次 · 成功率 {rate} · 通常用时 {duration} · 最近一次 {last}', { runs: row.runs, rate, duration: durLabel, last: lastAt });
                     const errHtml = (row.recentErrors || [])
                       .slice(0, 3)
                       .map(e => ui`
                         <div class="skill-health-error">
-                          <span class="meta-label">${escapeHtml(e.errorType || 'error')}</span>
+                          <span class="meta-label">${escapeHtml(e.errorType || t('错误'))}</span>
                           <span>${escapeHtml((e.errorMessage || '').slice(0, 160))}</span>
                         </div>
                       `)
@@ -859,14 +858,14 @@ function renderSkillProposalsPanel() {
           .map(p => ui`
             <div class="list-row">
               <div>
-                <div class="list-row-title">${escapeHtml(p.summary || '(workflow)')}</div>
+                <div class="list-row-title">${escapeHtml(p.summary || t('未命名的流程'))}</div>
                 <div class="list-row-meta">
                   ${escapeHtml(
                     [
-                      `${p.occurrences || 1}× seen`,
-                      `${p.toolCallCount || 0} tool calls`,
-                      p.involvesConnectors ? 'connector' : '',
-                      p.involvesWrites ? 'file-write' : '',
+                      t('出现 {count} 次', { count: p.occurrences || 1 }),
+                      t('{count} 次工具调用', { count: p.toolCallCount || 0 }),
+                      p.involvesConnectors ? t('用到连接器') : '',
+                      p.involvesWrites ? t('会写文件') : '',
                     ]
                       .filter(Boolean)
                       .join(' • '),
@@ -942,7 +941,7 @@ function renderCustomizePage() {
               data-section="advanced"
             >
               <div class="list-row-title">
-                系统状态
+                工具与任务
               </div>
               <div class="list-row-meta">任务、能力状态与扩展管理。</div>
             </button>
@@ -960,14 +959,14 @@ function renderCustomizePage() {
               data-section="memory"
             >
               <div class="list-row-title">记忆</div>
-              <div class="list-row-meta">Inspect the memory store, embedding model, and dreaming activity.</div>
+              <div class="list-row-meta">长期记忆与检索状态</div>
             </button>
             <button
               class="section-button ${section === 'safety' ? 'is-active' : ''}"
               data-action="open-customize-section"
               data-section="safety"
             >
-              <div class="list-row-title">权限与隐私</div>
+              <div class="list-row-title">安全</div>
               <div class="list-row-meta">查看并撤销通过「始终允许」保存的工具与文件授权。</div>
             </button>
           </div>
@@ -1021,14 +1020,14 @@ function renderCustomizePage() {
                       ${escapeHtml(section === 'connectors' ? connectorText(item, 'name') : item.name)}
                     </div>
                     <div class="list-row-meta">${escapeHtml(
-                      section === 'connectors' ? connectorText(item, 'description') : item.description,
+                      section === 'connectors' ? connectorText(item, 'description') : skillDescription(item),
                     )}</div>
                   </button>
                 `;
               })
               .join('')}
             ${section === 'skills' && filteredSkills().length === 0
-              ? ui`<div class="empty-state compact">No skills match the current filter.</div>`
+              ? ui`<div class="empty-state compact">没有符合筛选条件的技能。</div>`
               : ''}
           </div>
         </div>

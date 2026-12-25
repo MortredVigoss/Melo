@@ -22,7 +22,7 @@ export class EditSession {
   cancel() { if (this.status === 'saving') return; pendingEdits.delete(this); this.revision++; this.status = 'readonly'; this.dirty = false; this.error = ''; }
   start() { if (!this.editing || !this.dirty) return false; pendingEdits.add(this); this.status = 'saving'; this.error = ''; return true; }
   saved() { pendingEdits.delete(this); this.revision++; this.status = 'saved'; this.dirty = false; this.error = ''; }
-  failed(error) { pendingEdits.add(this); this.status = 'error'; this.dirty = true; this.error = error?.message || String(error || '保存失败，请重试'); }
+  failed(error) { pendingEdits.add(this); this.status = 'error'; this.dirty = true; this.error = error?.message || String(error || t('保存失败，请重试')); }
 }
 
 export function renderEditActions(session, {prefix='settings', key='', submit=false, disabled=false, saveDisabled=false, saveLabel='', successLabel=''}={}) {

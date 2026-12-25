@@ -1,4 +1,5 @@
 import { sceneColor } from '../../../src/shared/visualTokens.js';
+import { t } from '../../i18n.js';
 // Reaction energy diagram.
 // Params: E_reactants, E_products, E_activation (height of the barrier above reactants)
 // Draws a smooth potential-energy curve: flat → rise to transition state → fall to products.
@@ -66,9 +67,9 @@ export default function mountReactionEnergy(host, spec) {
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.font = '10px system-ui, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText('Energy', PADDING - 4, PADDING + 8);
+    ctx.fillText(t('能量'), PADDING - 4, PADDING + 8);
     ctx.textAlign = 'left';
-    ctx.fillText('Reaction →', PADDING + 6, CANVAS_H - PADDING + 14);
+    ctx.fillText(`${t('反应进程')} →`, PADDING + 6, CANVAS_H - PADDING + 14);
 
     // Curve segments: flat reactants (0-0.25), ramp (0.25-0.4),
     // smooth peak (0.4-0.6), fall (0.6-0.75), flat products (0.75-1).

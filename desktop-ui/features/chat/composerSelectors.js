@@ -1,6 +1,7 @@
 // Shared, read-only composer selectors. Neither renderer imports the controller.
 import { getBootstrap, isOverview, activeChat, icon, toolPermissions } from './context.js';
 import { chatState } from './state.js';
+import { t } from '../../i18n.js';
 import { VOICE_CALL_ENDPOINTS, voiceCallActive } from '../../voiceCall.js';
 
 // Skills that match the current slash query, ranked: exact id match first,
@@ -51,7 +52,7 @@ function attachmentIcon(kind, attachment = null) {
 }
 
 function attachmentLabel(attachment) {
-  return attachment.title || attachment.fileName || `${attachment.kind} attachment`;
+  return attachment.title || attachment.fileName || t('附件');
 }
 
 const VOICE_CALL_ENDPOINT_KEY = 'melo-voice-call-endpoint';

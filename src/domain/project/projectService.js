@@ -89,6 +89,7 @@ export function summarizeProject(project, chats, artifacts) {
     ...project,
     summary: projectText(project.summary),
     instructions: projectText(project.instructions),
+    activityAt: latestActivity,
     updatedLabel: formatUpdatedAt(latestActivity),
     chatCount: relatedChats.length,
     artifactCount: relatedArtifacts.length,

@@ -6,6 +6,7 @@ import { escapeHtml } from '../../i18n.js';
 // nor promote a fact to the project or to their personal profile from the
 // place they noticed it. Pure renderer; actions are handled in ./controller.js.
 import { t, ui } from '../../i18n.js';
+import { memoryKind } from '../../serverCopy.js';
 
 export function renderMessageMemoryRefs(message, { feedback = null, busy = false, open = false } = {}) {
   if (message?.role !== 'assistant') return '';
@@ -22,7 +23,7 @@ export function renderMessageMemoryRefs(message, { feedback = null, busy = false
     <summary>${escapeHtml(t('本回答参考的记忆'))}（${usage.length}）</summary>
     <p class="list-row-meta">${escapeHtml(t('这些内容已提供给模型作为参考，不代表回答一定采用。'))}</p>
     ${usage.map(row => ui`<div class="message-memory-ref" data-memory-id="${escapeHtml(row.id)}">
-      <span class="message-memory-ref-kind">${escapeHtml(row.kind || 'memory')}</span>
+      <span class="message-memory-ref-kind">${escapeHtml(memoryKind(row.kind))}</span>
       <span class="message-memory-ref-text">${escapeHtml(row.text || '')}</span>
       ${facts.includes(row) ? ui`<span class="inline-actions">
         ${feedback?.id === row.id && (!feedback.messageId || feedback.messageId === message.id) ? ui`<span class="settings-save-status" role="status" aria-live="polite">✓ ${escapeHtml(feedback.message)}</span>` : ui`

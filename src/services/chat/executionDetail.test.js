@@ -39,5 +39,5 @@ test('only applied edits get a difference, checks retain command and actual exit
   assert.match(html,/&lt;script&gt;/); assert.doesNotMatch(html,/<script>/);
   const check=observeTool({id:'b',name:'bash',args:{command:'npm test'},result:{ok:false,output:'2 tests failed',meta:{exitCode:1}}});
   assert.equal(check.status,'failed'); assert.equal(check.exitCode,1); assert.equal(check.verification,'实际检查命令');
-  assert.match(renderExecutionDetail(check,'失败'),/退出码 1/);
+  assert.match(renderExecutionDetail(check,'Failed'),/Check command that was run · Exit code 1/);
 });

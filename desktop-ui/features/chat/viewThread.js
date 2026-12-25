@@ -7,6 +7,7 @@
 // byte-for-byte first; they now read the feature's own state and page data
 // through the context. DOM, classes, data-attributes, ids and action names are
 // unchanged.
+import { agentLabel, chatTitle } from '../../serverCopy.js';
 import { t, ui } from '../../i18n.js';
 import { renderAgentAvatar } from '../../agentAvatar.js';
 import { renderModelReceipt } from "../../modelPresentation.js";
@@ -85,7 +86,7 @@ function renderStreamingAssistantMessage(chat) {
   return ui`
     ${commands}
     <article class="message assistant is-streaming">
-      <div class="message-role">${renderAgentAvatar(activeChatAgentProfile() || {name:t("助手")}, escapeHtml, 24)} ${escapeHtml(activeChatAgentProfile()?.name || t("助手"))}</div>
+      <div class="message-role">${renderAgentAvatar(activeChatAgentProfile() || {name:t("助手")}, escapeHtml, 24)} ${escapeHtml(agentLabel(activeChatAgentProfile()) || t("助手"))}</div>
       <div
         class="message-bubble"
         data-copyable-surface
@@ -245,7 +246,7 @@ function renderMessageList(chat) {
               chatState.highlightedMessageId === message.id ? 'is-highlighted' : ''
             } ${isToolTraceMessage(message) ? 'is-tool-trace' : ''}" data-message-id="${escapeHtml(message.id)}">
               ${isToolTraceMessage(message) ? ui`${renderToolTraceMessage(message, escapeHtml)}${renderSceneReplay(message)}` : ui`<div class="message-role">
-                ${message.role === 'assistant' ? `${renderAgentAvatar((getBootstrap().customize?.agents || []).find(a=>a.id===message.metadata?.agent?.id) || {name:message.metadata?.agent?.name || 'Melo'}, escapeHtml, 24)} ${escapeHtml(message.metadata?.agent?.name || 'Melo')}` : `${renderAgentAvatar(getBootstrap().profile, escapeHtml, 24)} ${escapeHtml(getBootstrap().profile.name)}`}
+                ${message.role === 'assistant' ? `${renderAgentAvatar((getBootstrap().customize?.agents || []).find(a=>a.id===message.metadata?.agent?.id) || {name:message.metadata?.agent?.name || 'Melo'}, escapeHtml, 24)} ${escapeHtml(agentLabel(message.metadata?.agent) || 'Melo')}` : `${renderAgentAvatar(getBootstrap().profile, escapeHtml, 24)} ${escapeHtml(getBootstrap().profile.name)}`}
                 ${isFailedRequest(message) ? ui`<span class="chip is-muted message-failed-request">这次请求没有完成</span>` : ''}
               </div>
               ${renderMessageBlocks(shownMessage(message))}
@@ -277,7 +278,7 @@ function renderThreadArtifactStrip(artifacts) {
           <h2 class="pane-title">本对话成果</h2>
         </div>
         <button class="small-button" data-action="open-view" data-view="artifacts">
-          打开成果架
+          打开「知识与成果」
         </button>
       </div>
 
@@ -314,7 +315,7 @@ function renderThreadTitle() {
   if (!chat) return '';
   const project = getBootstrap().projects.find(p => p.id === chat.projectId);
   return ui`<div class="thread-heading" data-neural-key="thread-heading">
-    <h1 class="page-title compact" title="${escapeHtml(chat.title)}">${escapeHtml(chat.title)}</h1>
+    <h1 class="page-title compact" title="${escapeHtml(chatTitle(chat.title))}">${escapeHtml(chatTitle(chat.title))}</h1>
     ${project ? ui`<span class="thread-project" title="${escapeHtml(project.name)}">${escapeHtml(project.name)}</span>` : ''}
   </div>`;
 }
@@ -400,8 +401,8 @@ function renderRegularChatPage({overview=false}={}) {
                   class="thread-scroll-jump-button"
                   type="button"
                   data-action="scroll-thread-to-bottom"
-                  title="Jump to latest"
-                  aria-label="Jump to latest message"
+                  title="回到最新"
+                  aria-label="回到最新消息"
                 >
                   ${icon.chevronDown}
                 </button>

@@ -1,4 +1,4 @@
-import { ui } from './i18n.js';
+import { t, ui } from './i18n.js';
 export function renderAgentAvatar(agent, escape, size=32) {
   const data=agent?.avatarData;
   size = [22,24,28,32,40,88].includes(size) ? size : 32;
@@ -7,7 +7,7 @@ export function renderAgentAvatar(agent, escape, size=32) {
     : `<span class="agent-photo agent-photo-fallback" data-avatar-size="${size}" aria-hidden="true">${escape((agent?.name||'M').slice(0,1))}</span>`;
 }
 export async function readAgentAvatar(file) {
-  if (!file || file.size>20*1024*1024 || !/^image\/(?:png|jpeg|webp)$/.test(file.type)) throw new Error('请选择 20 MB 以内的 PNG、JPEG 或 WebP 图片。');
+  if (!file || file.size>20*1024*1024 || !/^image\/(?:png|jpeg|webp)$/.test(file.type)) throw new Error(t('请选择 20 MB 以内的 PNG、JPEG 或 WebP 图片。'));
   const url=URL.createObjectURL(file);
   try {
     const img=new Image();img.src=url;await img.decode();

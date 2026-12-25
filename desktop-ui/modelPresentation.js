@@ -1,3 +1,4 @@
+import { agentLabel } from './serverCopy.js';
 import { PROVIDER_DEFAULTS } from '../shared/agent/providerDefaults.js';
 import { resolvedModelCapabilities } from '../shared/agent/modelCapabilities.js';
 import { reasoningState } from '../src/shared/reasoningLevel.js';
@@ -106,14 +107,14 @@ export function renderModelPicker({ config, models, agent, selection, open, savi
       <span class="model-picker-dot" aria-hidden="true"></span><span>${profiles.length > 1 || selection?.profileId ? escape(connectionName) + ' · ' : ''}${escape(modelLabel(current))}</span><small>${selection?t("本对话"):t("默认")}</small><span aria-hidden="true">⌄</span>
     </button>
     ${open ? ui`<section id="model-picker-panel" class="model-picker-panel" popover="manual" aria-label="对话模型选择">
-      <header><div><small>MODEL / CONNECTION</small><h3 class="subsection-title">选择本对话的模型</h3></div></header>
-      <p class="model-picker-context">${agent?.model ? `${escape(agent.name)} 单独指定了 ${escape(modelLabel(agent.model))}。` : t("未单独选择时沿用默认模型。")} 更改只影响本对话之后的请求。</p>
+      <header><div><small>模型与连接</small><h3 class="subsection-title">选择本对话的模型</h3></div></header>
+      <p class="model-picker-context">${agent?.model ? t('{agent} 单独指定了 {model}。', { agent: escape(agentLabel(agent)), model: escape(modelLabel(agent.model)) }) : t("未单独选择时沿用默认模型。")} 更改只影响本对话之后的请求。</p>
       ${conversationReasoning({ config, agent, selection }).declared ? '' : ui`<p class="model-picker-context">${escape(t('要选思考档位，先在「系统 → 模型」加载模型列表。'))}</p>`}
       <details class="model-help"><summary>模型说明</summary><p class="model-picker-context">这里选择文字对话模型；图片理解与生成可在系统中另行配置。网页搜索、文件及电脑工具由 Melo 按 Agent 权限执行，网页搜索无需额外配置。</p></details>
       <div class="model-picker-options" role="group" aria-label="可选模型">
         <button type="button" class="model-picker-option ${!selection?'is-selected':''}" data-action="pick-default-model" data-model="" aria-pressed="${!selection}" ${saving?'disabled':''}>沿用Agent / 系统默认</button>
         ${choices.map(profile=>ui`<small>${escape(profile.name)}</small>${profile.models.map(model=>ui`<button type="button" class="model-picker-option ${selection?.mode!=='smart'&&selection?.model===model&&selection?.profileId===profile.id?'is-selected':''}" data-action="pick-default-model" data-model="${escape(model)}" data-profile-id="${escape(profile.id)}" aria-pressed="${selection?.mode!=='smart'&&selection?.model===model&&selection?.profileId===profile.id}" ${saving?'disabled':''}><span><strong>${escape(modelLabel(model))}</strong><small>${escape(model)}</small></span></button>`).join('')}`).join('')}
-      </div><footer><span>${saving?t("正在保存…"):'其他对话和系统默认不变；实际返回模型仍在每条回复下记录。'}</span><button type="button" data-action="open-view" data-view="model">管理连接 ↗</button></footer>
+      </div><footer><span>${saving?t("正在保存…"):t('其他对话和系统默认不变；实际返回模型仍在每条回复下记录。')}</span><button type="button" data-action="open-view" data-view="model">管理连接 ↗</button></footer>
     </section>` : ''}
   </div>`;
 }

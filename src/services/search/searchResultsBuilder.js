@@ -62,6 +62,27 @@ function sortSearchItems(items = [], limit = MAX_SEARCH_RESULTS) {
     .slice(0, limit);
 }
 
+// The names these pages carry in the sidebar, in the five interface languages
+// (desktop-ui/serverCopy.js shows them), so a page is found by the name the person sees.
+const PAGE_NAMES = {
+  'feature-search': ['搜索', 'Search', '検索', '검색', 'Buscar'],
+  'feature-customize': ['Agent、技能与连接器', 'Agents, skills and connectors', 'エージェント、スキル、コネクター', '에이전트, 스킬 및 커넥터', 'Agentes, habilidades y conectores'],
+  'feature-agents': ['Agent管理', 'Manage agents', 'エージェント管理', '에이전트 관리', 'Administrar agentes'],
+  'feature-model': ['模型', 'Models', 'モデル', '모델', 'Modelos'],
+  'feature-skills': ['技能', 'Skills', 'スキル', '스킬', 'Habilidades'],
+  'feature-connectors': ['连接器', 'Connectors', 'コネクター', '커넥터', 'Conectores'],
+  'feature-advanced': ['工具与任务', 'Tools & tasks', 'ツールとタスク', '도구 및 작업', 'Herramientas y tareas'],
+  'feature-schedules': ['定时任务', 'Scheduled tasks', 'スケジュールしたタスク', '예약 작업', 'Tareas programadas'],
+  'feature-memory': ['记忆', 'Memory', 'メモリー', '기억', 'Memoria'],
+  'feature-safety': ['安全', '权限', 'Security', 'セキュリティ', '보안', 'Seguridad'],
+  'feature-projects': ['项目总览', 'Project overview', 'プロジェクト一覧', '프로젝트 개요', 'Resumen de proyectos'],
+  'feature-artifacts': ['知识与成果', '知识库', '成果库', 'Resources & outputs', '資料と成果', '자료 및 결과물', 'Recursos y resultados'],
+  'feature-chat-mode': ['对话模式', 'Chat mode', 'チャットモード', '대화 모드', 'Modo de chat'],
+  'feature-cowork-mode': ['协作模式', 'Cowork mode', '共同作業モード', '협업 모드', 'Modo de colaboración'],
+  'feature-code-mode': ['编程模式', 'Code mode', 'コードモード', '코드 모드', 'Modo de código'],
+  'feature-tasks': ['任务与执行成员', 'Tasks and members', 'タスクと実行メンバー', '작업 및 실행 구성원', 'Tareas y miembros'],
+};
+
 function buildFeatureSearchEntries(state) {
   const selectedProjectId = state.settings.selectedProjectId;
 
@@ -152,7 +173,7 @@ function buildFeatureSearchEntries(state) {
       meta: 'Feature',
       updatedAt: nowIso(),
       action: { type: 'open-customize-section', section: 'schedules' },
-      keywords: 'scheduled tasks schedule automation recurring daily weekly interval runs pause 定时任务 定时 自动 每天 每周',
+      keywords: 'scheduled tasks schedule automation recurring daily weekly interval runs pause 定时 自动 每天 每周',
     },
     {
       id: 'feature-memory',
@@ -242,7 +263,7 @@ function buildFeatureSearchEntries(state) {
       action: { type: 'switch-mode', mode: 'code', projectId: selectedProjectId },
       keywords: 'tasks agents worker lanes approvals work items',
     },
-  ];
+  ].map(entry => ({ ...entry, keywords: [...entry.keywords.split(' '), ...PAGE_NAMES[entry.id]].map(keyword => ({ keyword, weight: 1 })) }));
 }
 
 function buildRecentSearchSuggestions(state, featureEntries, connectors = [], skills = []) {
@@ -504,7 +525,9 @@ export async function buildSearchResults(query, state, workspace, connectors = [
       ...item,
       score:
         fuzzySearchScore(q, `${item.title}\n${item.subtitle}`) +
-        weightedKeywordScore(q, item.keywords || []),
+        weightedKeywordScore(q, item.keywords || []) +
+        // The page's own name, typed in full, comes before anything that merely resembles it.
+        (PAGE_NAMES[item.id].some(name => normalizeSearchValue(name) === normalizeSearchValue(q)) ? 1000 : 0),
     }))
     .filter(item => item.score > 0);
 
@@ -745,7 +768,7 @@ export async function buildSearchResults(query, state, workspace, connectors = [
     query,
     items,
     suggestions: buildRecentSearchSuggestions(state, featureEntries, connectors, skills),
-    features: featureItems.slice(0, 8),
+    features: sortSearchItems(featureItems, 8),
     promptHistory: promptHistory.slice(0, 10),
     skills: skillItems.slice(0, 8),
     connectors: connectorItems.slice(0, 8),

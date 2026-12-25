@@ -8,11 +8,12 @@ import { TASK_EVALUATION_POLICY } from '../../../shared/agent/taskEvaluation.js'
 // and the bootstrap through the context. DOM, classes, data-attributes, ids
 // and action names are unchanged.
 import { t, ui, term } from '../../i18n.js';
+import { agentLabel } from '../../serverCopy.js';
 import { renderAgentAvatar } from '../../agentAvatar.js';
 import { renderCapabilityChoices } from './capabilityChoices.js';
 import { renderJobModelChoices, JOB_MODEL_ROLES } from './jobModelChoices.js';
 import { MEMBER_LIMIT_FLOORS, memberWorkTokens, memberWrapUpSeconds } from './memberLimits.js';
-import { formatNumber } from '../../format.js';
+import { formatNumber, formatRelative } from '../../format.js';
 import { getBootstrap, activeProject, isAgentChannelAvailable, escapeHtml, icon, renderCapabilityGrants } from './context.js';
 // renderCapabilityGrants (the approvals feature's «临时授权» list) sits after the
 // form: the settings editor keeps form controls read-only until editing, and
@@ -20,38 +21,12 @@ import { getBootstrap, activeProject, isAgentChannelAvailable, escapeHtml, icon,
 import { agentsState } from './state.js';
 import { selectedAgentProfile, selectedAgentScope, agentDraftFor, agentSecretVisibilityKey } from './controller.js';
 
-function formatRuntimeTimestamp(value, fallback = 'Not yet') {
-  if (!value) {
-    return fallback;
-  }
-
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) {
-    return fallback;
-  }
-
-  const diffMs = Math.max(0, Date.now() - parsed);
-  const diffSeconds = Math.round(diffMs / 1000);
-  if (diffSeconds < 5) {
-    return 'Just now';
-  }
-  if (diffSeconds < 60) {
-    return `${diffSeconds}s ago`;
-  }
-
-  const diffMinutes = Math.round(diffSeconds / 60);
-  if (diffMinutes < 60) {
-    return `${diffMinutes}m ago`;
-  }
-
-  const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) {
-    return `${diffHours}h ago`;
-  }
-
-  const diffDays = Math.round(diffHours / 24);
-  return `${diffDays}d ago`;
-}
+// The server's channel states; anything else it sends is shown as is.
+const CHANNEL_STATES = {
+  'Polling live': '正在接收', Connected: '已连接', Error: '出错', Archived: '已归档', 'Not checked': '尚未检查',
+  'Active now': '运行中', 'Attention needed': '需要处理', Configured: '已设置', Disabled: '已停用', idle: '空闲',
+};
+const channelState = value => t(CHANNEL_STATES[value] || String(value || ''));
 
 function renderChannelRuntimeMetric(label, value) {
   return ui`
@@ -70,20 +45,20 @@ function renderChannelRuntimeCard(channel) {
     <div class="agent-channel-runtime">
       <div class="agent-editor-header">
         <div class="agent-editor-heading">
-          <div class="meta-block-label">Runtime</div>
-          <div class="list-row-meta">Live polling and recent channel activity for this agent.</div>
+          <div class="meta-block-label">运行情况</div>
+          <div class="list-row-meta">这个 Agent 的消息接收情况和最近往来。</div>
         </div>
         <span class="chip ${channel?.statusLabel === 'Polling live' ? 'is-accent' : ''}">
-          ${escapeHtml(channel?.runtimeLabel || 'Disabled')}
+          ${escapeHtml(channelState(channel?.runtimeLabel || 'Disabled'))}
         </span>
       </div>
       <div class="agent-channel-runtime-grid">
-        ${renderChannelRuntimeMetric('Bot', channel?.botLabel || 'Unknown bot')}
-        ${renderChannelRuntimeMetric('Status', channel?.statusLabel || 'Not checked')}
-        ${renderChannelRuntimeMetric('Last checked', channel?.lastCheckedLabel || formatRuntimeTimestamp(channel?.lastCheckedAt))}
-        ${renderChannelRuntimeMetric('Last poll', channel?.lastPolledLabel || formatRuntimeTimestamp(channel?.lastPolledAt, 'No recent poll'))}
-        ${renderChannelRuntimeMetric('Last incoming', channel?.lastIncomingLabel || formatRuntimeTimestamp(channel?.lastIncomingAt, 'No incoming messages yet'))}
-        ${renderChannelRuntimeMetric('Last reply', channel?.lastReplyLabel || formatRuntimeTimestamp(channel?.lastReplyAt, 'No replies sent yet'))}
+        ${renderChannelRuntimeMetric('Bot', channel?.botLabel || t('未知'))}
+        ${renderChannelRuntimeMetric(t('状态'), channelState(channel?.statusLabel || 'Not checked'))}
+        ${renderChannelRuntimeMetric(t('最近检查'), formatRelative(channel?.lastCheckedAt, t('尚未检查')))}
+        ${renderChannelRuntimeMetric(t('最近接收'), formatRelative(channel?.lastPolledAt, t('最近没有接收')))}
+        ${renderChannelRuntimeMetric(t('最近收到'), formatRelative(channel?.lastIncomingAt, t('还没有收到消息')))}
+        ${renderChannelRuntimeMetric(t('最近回复'), formatRelative(channel?.lastReplyAt, t('还没有回复过')))}
       </div>
       ${
         incomingPreview || replyPreview
@@ -93,7 +68,7 @@ function renderChannelRuntimeCard(channel) {
                 incomingPreview
                   ? ui`
                     <div class="agent-runtime-preview-card">
-                      <div class="agent-runtime-preview-label">Last incoming</div>
+                      <div class="agent-runtime-preview-label">最近收到</div>
                       <div class="agent-runtime-preview-copy">${escapeHtml(incomingPreview)}</div>
                     </div>
                   `
@@ -103,7 +78,7 @@ function renderChannelRuntimeCard(channel) {
                 replyPreview
                   ? ui`
                     <div class="agent-runtime-preview-card">
-                      <div class="agent-runtime-preview-label">Last reply</div>
+                      <div class="agent-runtime-preview-label">最近回复</div>
                       <div class="agent-runtime-preview-copy">${escapeHtml(replyPreview)}</div>
                     </div>
                   `
@@ -130,16 +105,16 @@ function renderAgentCapabilities(selected,draft) {
   const pending=selected.pendingCapabilityChange;
   const settingText=value=>typeof value==='boolean'?t(value?'开启':'关闭'):Array.isArray(value)?value.join(', '):String(value);
   const pendingChanges=pending ? [
-    ...Object.entries(selected.capabilityLabels||{}).filter(([key])=>pending.requested.capabilities[key]&&!selected.capabilities?.[key]).map(([,label])=>label),
+    ...Object.entries(selected.capabilityLabels||{}).filter(([key])=>pending.requested.capabilities[key]&&!selected.capabilities?.[key]).map(([,label])=>t(label)),
     ...[['mcpServers','MCP 服务'],['skills','技能'],['connectors','连接器']].flatMap(([key,label])=>pending.requested.capabilities[key].filter(id=>!selected.capabilities?.[key]?.includes(id)).map(id=>`${t(label)}: ${id}`)),
     ...[['maxTaskIterations','任务执行轮数'],['delegateTargets','委派对象'],['maxDelegationDepth','委派深度'],['maxIterations','成员轮数'],['maxTokens','成员 token 上限'],['timeoutMs','成员超时（毫秒）'],['jobModels','岗位模型']].filter(([key])=>JSON.stringify(pending.baseline.current.collaboration[key])!==JSON.stringify(pending.requested.collaboration[key])).map(([key,label])=>`${t(label)}: ${settingText(pending.baseline.current.collaboration[key])} → ${settingText(pending.requested.collaboration[key])}`),
     ...[['projects','项目指引'],['knowledge','共享知识'],['memory','记忆']].filter(([key])=>pending.baseline.current.contextSources[key]!==pending.requested.contextSources[key]).map(([,label])=>`${t(label)}: ${t('开启')}`),
   ] : [];
   return ui`<details class="agent-settings-section agent-capabilities" data-agent-section="${selected.id}:capabilities" ${pending || !selected.capabilities || agentsState.agentOpenSections[`${selected.id}:capabilities`] ? 'open' : ''}><summary>能力范围与协作</summary><p>关闭的能力在需要用到时会先询问你，可以只开启这一次；没有得到允许就不会执行。MCP 服务可自行执行命令，请只授权可信服务。</p><p>${escapeHtml(t('「联网」包含网页搜索和读取网页；本机定位在下方「这台电脑上」单独开启，并且需要这里的「联网」同时开启。'))}</p><p>这些能力只约束这个 Agent 在电脑上的执行。手机上的联网、生成图片和手机数据，在手机的 Agent 页“这台手机上”单独设置。</p>
     ${selected.editingScope==='project'?`<p>${escapeHtml(t('项目能力与协作设置只能收紧全局设置；需要更多能力时，请先编辑此 Agent 的全局设置。'))}</p>`:''}
-    ${pending?`<section role="status" aria-live="polite"><strong>${escapeHtml(t('同步权限变更待桌面确认'))}</strong><p>${escapeHtml(t('收紧部分已生效。以下新增能力及协作、上下文变更尚未生效：'))}</p><p>${escapeHtml(pendingChanges.join('、')||t('协作或上下文设置'))}</p><button type="button" class="small-button" data-action="confirm-agent-settings" data-id="${escapeHtml(pending.id)}" data-expected="${escapeHtml(pending.fingerprint)}" data-accept="true" ${!selected.capabilities?'disabled':''}>${escapeHtml(t('确认应用同步设置'))}</button><button type="button" class="small-button" data-action="confirm-agent-settings" data-id="${escapeHtml(pending.id)}" data-expected="${escapeHtml(pending.fingerprint)}" data-accept="false">${escapeHtml(t('拒绝放宽，保留当前权限'))}</button></section>`:''}
+    ${pending?`<section role="status" aria-live="polite"><strong>${escapeHtml(t('同步权限变更待桌面确认'))}</strong><p>${escapeHtml(t('收紧部分已生效。以下新增能力及协作、上下文变更尚未生效：'))}</p><p>${escapeHtml(pendingChanges.join(t('、'))||t('协作或上下文设置'))}</p><button type="button" class="small-button" data-action="confirm-agent-settings" data-id="${escapeHtml(pending.id)}" data-expected="${escapeHtml(pending.fingerprint)}" data-accept="true" ${!selected.capabilities?'disabled':''}>${escapeHtml(t('确认应用同步设置'))}</button><button type="button" class="small-button" data-action="confirm-agent-settings" data-id="${escapeHtml(pending.id)}" data-expected="${escapeHtml(pending.fingerprint)}" data-accept="false">${escapeHtml(t('拒绝放宽，保留当前权限'))}</button></section>`:''}
     <input type="hidden" name="capabilityVersion" value="1">
-    ${!selected.capabilities?ui`<p>迁移预览：${escapeHtml(selected.capabilityMigration.note)}</p><p>将失去的工具：${escapeHtml([...selected.capabilityMigration.lostTools,...(selected.capabilityMigration.lostActions||[])].join(', ') || t('无'))}</p><input type="hidden" name="capabilityMigrationExpected" value="${escapeHtml(selected.capabilityMigration.fingerprint)}"><label><input type="checkbox" name="confirmCapabilityMigration" ${draft?.confirmCapabilityMigration==='on'?'checked':''}>确认应用这份能力配置；保存后生效</label>`:''}
+    ${!selected.capabilities?ui`<p>迁移预览：${escapeHtml(t(selected.capabilityMigration.note))}</p><p>将失去的工具：${escapeHtml([...selected.capabilityMigration.lostTools,...(selected.capabilityMigration.lostActions||[])].join(', ') || t('无'))}</p><input type="hidden" name="capabilityMigrationExpected" value="${escapeHtml(selected.capabilityMigration.fingerprint)}"><label><input type="checkbox" name="confirmCapabilityMigration" ${draft?.confirmCapabilityMigration==='on'?'checked':''}>确认应用这份能力配置；保存后生效</label>`:''}
     <div class="agent-capability-flags">${Object.entries(selected.capabilityLabels || {}).map(([key,label])=>`<label class="label"><input type="checkbox" name="cap_${key}" ${checked(key)?'checked':''}>${escapeHtml(t(label))}</label>`).join('')}</div>
     <div class="agent-settings-grid">${[['skills','技能白名单'],['mcpServers','MCP 服务白名单'],['connectors','连接器白名单']].map(([key,label])=>renderCapabilityChoices('cap_'+key,label,value(key),key==='skills'?(selected.capabilityOptions || []).map(o=>({...o,switchedOff:o.enabled===false})):key==='mcpServers'?(getBootstrap().customize.mcpAuthSurface || []).map(o=>({...o,unavailable:!o.enabled})):getBootstrap().customize.connectors.filter(o=>o.type==='external-mcp').map(o=>({...o,switchedOff:o.enabled===false})),escapeHtml)).join('')}</div>
     <p>${escapeHtml(t('开启“委派”后，这个 Agent 可以把任务交给下面勾选的 Agent，也可以发起多 Agent 协作；没勾选的 Agent 不能被委派或组队。'))}</p>
@@ -246,8 +221,8 @@ function renderAgentWorkbench(selected) {
           <p class="agent-section-note">桌面的自动朗读和消息朗读按这里的模式、音色与风格进行；Telegram / Discord 语音回复使用同一套设置。风格要求只在「简短口述摘要」模式下生效；音色在对应引擎（Edge TTS、MiniMax）下生效。</p>
           <p class="agent-section-note">${
             VALID_CHANNEL_TABS.length
-              ? 'Telegram 已归档，原有配置与历史对话保留。'
-              : 'Telegram 与 Discord 已暂时归档：不轮询、不外发、不加入语音频道；原有 token、ID 与历史对话全部保留，恢复后无需重新配置。'
+              ? t('Telegram 已归档，原有配置与历史对话保留。')
+              : t('Telegram 与 Discord 已暂时归档：不轮询、不外发、不加入语音频道；原有 token、ID 与历史对话全部保留，恢复后无需重新配置。')
           }</p>
         <section class="selected-file-card agent-channel-voice">
                   <label class="label">
@@ -287,7 +262,7 @@ function renderAgentWorkbench(selected) {
                   aria-selected="${activeChannelTab === tab.id ? 'true' : 'false'}"
                 >
                   <span class="agent-channel-tab-label">${escapeHtml(tab.label)}</span>
-                  <span class="agent-channel-tab-status ${tab.connected ? 'is-accent' : ''}">${escapeHtml(tab.status)}</span>
+                  <span class="agent-channel-tab-status ${tab.connected ? 'is-accent' : ''}">${escapeHtml(channelState(tab.status))}</span>
                 </button>
               `,
             )
@@ -303,7 +278,7 @@ function renderAgentWorkbench(selected) {
                       <div class="list-row-meta">通过 Bot token 连接此 Agent。</div>
                     </div>
                     <span class="chip ${discordChannel.lastStatus === 'connected' ? 'is-accent' : ''}">
-                      ${escapeHtml(discordChannel.statusLabel || discordChannel.lastStatus || 'idle')}
+                      ${escapeHtml(channelState(discordChannel.statusLabel || discordChannel.lastStatus || 'idle'))}
                     </span>
                   </div>
                   <label class="checkbox-row">
@@ -322,7 +297,7 @@ function renderAgentWorkbench(selected) {
                     <div class="secure-input-row">
                       <input class="config-input" type="${discordSecretVisible ? 'text' : 'password'}" name="discordBotToken" value="${escapeHtml(
                         discordChannel.botToken || '',
-                      )}" placeholder="Discord bot token" />
+                      )}" placeholder="Discord Bot Token" />
                       <button
                         class="icon-toggle-button"
                         type="button"
@@ -340,13 +315,13 @@ function renderAgentWorkbench(selected) {
                     Discord 服务器 ID
                     <input class="config-input" type="text" name="discordGuildId" value="${escapeHtml(
                       discordChannel.guildId || '',
-                    )}" placeholder="Discord guild id" />
+                    )}" placeholder="Discord 服务器 ID" />
                   </label>
                   <label class="label">
                     Discord 频道 ID
                     <input class="config-input" type="text" name="discordChannelId" value="${escapeHtml(
                       discordChannel.channelId || '',
-                    )}" placeholder="Discord channel id" />
+                    )}" placeholder="Discord 频道 ID" />
                   </label>
                   <label class="label">
                     允许私聊的用户 ID
@@ -418,12 +393,12 @@ function renderAgentPage() {
           <h1 class="page-title compact">Agent</h1>
           <div class="inline-actions">
             <select class="config-select agent-select" data-action="select-agent-profile" aria-label="选择 Agent">
-              ${userFacingAgents(getBootstrap()?.customize?.agents || [], { keepId: selected?.id }).map(agent => ui`<option value="${agent.id}" ${selected?.id === agent.id ? 'selected' : ''}>${escapeHtml(agent.name)}${!agent.capabilities ? ' · '+t('旧版权限待迁移') : ''}</option>`).join('')}
+              ${userFacingAgents(getBootstrap()?.customize?.agents || [], { keepId: selected?.id }).map(agent => ui`<option value="${agent.id}" ${selected?.id === agent.id ? 'selected' : ''}>${escapeHtml(agentLabel(agent))}${!agent.capabilities ? ' · '+t('旧版权限待迁移') : ''}</option>`).join('')}
             </select>
             <span class="agent-create-group" role="group" aria-label="${escapeHtml(t('新增 Agent'))}">
               <select class="config-select agent-create-base" data-agent-create-base aria-label="${escapeHtml(t('新 Agent 的起点'))}">
                 <option value="" ${agentsState.agentCreateBase ? '' : 'selected'}>${escapeHtml(t('全部基础能力（推荐）'))}</option>
-                ${userFacingAgents(getBootstrap()?.customize?.agents || []).map(agent => `<option value="${escapeHtml(agent.id)}" ${agentsState.agentCreateBase === agent.id ? 'selected' : ''}>${escapeHtml(t('基于「{name}」', { name: agent.name }))}</option>`).join('')}
+                ${userFacingAgents(getBootstrap()?.customize?.agents || []).map(agent => `<option value="${escapeHtml(agent.id)}" ${agentsState.agentCreateBase === agent.id ? 'selected' : ''}>${escapeHtml(t('基于「{name}」', { name: agentLabel(agent) }))}</option>`).join('')}
               </select>
               ${agentsState.agentCreateBase ? `<label class="checkbox-row agent-create-persona"><input type="checkbox" data-agent-create-persona ${agentsState.agentCreateCopyPersona ? 'checked' : ''}>${escapeHtml(t('同时复制身份、人设与声音'))}</label>` : ''}
               <button class="small-button agent-create-button" type="button" data-action="create-custom-agent" ${agentsState.agentCreating ? 'disabled' : ''}>${agentsState.agentCreating ? t('正在创建…') : t('新增 Agent')}</button>

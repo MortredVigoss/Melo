@@ -8,6 +8,11 @@ import ServiceManagement
 import UserNotifications
 import UniformTypeIdentifiers
 
+/// Text the shell itself shows, in the language chosen in Melo. Rows: ios/native-translations.js and desktop-ui/translations.js.
+func localText(_ key: String, _ values: [String: String] = [:]) -> String {
+  values.reduce(InterfaceCopy.localized(key)) { $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value) }
+}
+
 final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, AVAudioPlayerDelegate {
   private var window: NSWindow!
   private var webView: WKWebView!
@@ -271,11 +276,11 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     let count = runMonitor.runs.count
     guard asked, count > 0 else { finishTermination(sender); return }
     let alert = NSAlert()
-    alert.messageText = "还有 \(count) 个任务没有完成"
-    alert.informativeText = "退出 Melo 会停止它们。已经做完的部分会保留，下次打开不会自动继续。也可以只关窗口，让任务在后台做完。"
-    alert.addButton(withTitle: "只关窗口，继续运行")
-    alert.addButton(withTitle: "停止任务并退出")
-    alert.addButton(withTitle: "取消")
+    alert.messageText = localText("还有 {count} 个任务没有完成", ["count": "\(count)"])
+    alert.informativeText = localText("退出 Melo 会停止它们。已经做完的部分会保留，下次打开不会自动继续。也可以只关窗口，让任务在后台做完。")
+    alert.addButton(withTitle: localText("只关窗口，继续运行"))
+    alert.addButton(withTitle: localText("停止任务并退出"))
+    alert.addButton(withTitle: localText("取消"))
     switch alert.runModal() {
     case .alertFirstButtonReturn:
       sender.reply(toApplicationShouldTerminate: false)
@@ -300,10 +305,10 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       guard let self = self else { sender.reply(toApplicationShouldTerminate: true); return }
       if value as? Bool == true {
         let alert = NSAlert()
-        alert.messageText = "还有未保存的设置"
-        alert.informativeText = "退出后，未保存的修改会丢失。如果正在保存，请先等待保存结果。"
-        alert.addButton(withTitle: "继续编辑")
-        alert.addButton(withTitle: "放弃未保存修改并退出")
+        alert.messageText = localText("还有未保存的设置")
+        alert.informativeText = localText("退出后，未保存的修改会丢失。如果正在保存，请先等待保存结果。")
+        alert.addButton(withTitle: localText("继续编辑"))
+        alert.addButton(withTitle: localText("放弃未保存修改并退出"))
         let discard = alert.runModal() == .alertSecondButtonReturn
         self.checkingUnsavedSettings = false
         if discard { self.finishUnlessTasksRun(sender, asked: asked) }
@@ -340,6 +345,14 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     }
   }
 
+  /// The page tells the shell its language, so the menu bar and the questions around quitting use it too.
+  private func useInterfaceLanguage(_ value: String?) {
+    let language = InterfaceLanguage.resolve(value).rawValue
+    guard UserDefaults.standard.string(forKey: "melo.interfaceLanguage") != language else { return }
+    UserDefaults.standard.set(language, forKey: "melo.interfaceLanguage")
+    installMainMenu()
+  }
+
   private func installMainMenu() {
     let mainMenu = NSMenu()
 
@@ -348,51 +361,51 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     let appMenu = NSMenu()
     appMenuItem.submenu = appMenu
     appMenu.addItem(
-      withTitle: "About Melo",
+      withTitle: localText("关于 Melo"),
       action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
       keyEquivalent: ""
     )
-    appMenu.addItem(withTitle: "设置…", action: #selector(openMeloSettings), keyEquivalent: ",")
+    appMenu.addItem(withTitle: localText("设置…"), action: #selector(openMeloSettings), keyEquivalent: ",")
     appMenu.addItem(.separator())
     appMenu.addItem(
-      withTitle: "Quit Melo",
+      withTitle: localText("退出 Melo"),
       action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q"
     )
 
     let editMenuItem = NSMenuItem()
     mainMenu.addItem(editMenuItem)
-    let editMenu = NSMenu(title: "Edit")
+    let editMenu = NSMenu(title: localText("编辑"))
     editMenuItem.submenu = editMenu
 
     editMenu.addItem(
-      withTitle: "Undo",
+      withTitle: localText("撤销编辑"),
       action: Selector(("undo:")),
       keyEquivalent: "z"
     )
     editMenu.addItem(
-      withTitle: "Redo",
+      withTitle: localText("重做"),
       action: Selector(("redo:")),
       keyEquivalent: "Z"
     ).keyEquivalentModifierMask = [.command, .shift]
     editMenu.addItem(.separator())
     editMenu.addItem(
-      withTitle: "Cut",
+      withTitle: localText("剪切"),
       action: #selector(NSText.cut(_:)),
       keyEquivalent: "x"
     )
     editMenu.addItem(
-      withTitle: "Copy",
+      withTitle: localText("拷贝"),
       action: #selector(NSText.copy(_:)),
       keyEquivalent: "c"
     )
     editMenu.addItem(
-      withTitle: "Paste",
+      withTitle: localText("粘贴"),
       action: #selector(NSText.paste(_:)),
       keyEquivalent: "v"
     )
     editMenu.addItem(
-      withTitle: "Select All",
+      withTitle: localText("全选"),
       action: #selector(NSText.selectAll(_:)),
       keyEquivalent: "a"
     )
@@ -447,7 +460,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
           let json = String(data: data, encoding: .utf8),
           let resource = Bundle.main.url(forResource: "Launch", withExtension: "html"),
           let template = try? String(contentsOf: resource, encoding: .utf8) else {
-      webView.loadHTMLString("<html style='background:#08090b;color:#ede8df'><body><h1>melo</h1><p>启动界面资源缺失，请重新安装 Melo。</p></body></html>", baseURL: nil)
+      webView.loadHTMLString("<html style='background:#08090b;color:#ede8df'><body><h1>melo</h1><p>\(localText("启动界面资源缺失，请重新安装 Melo。"))</p></body></html>", baseURL: nil)
       return
     }
     // JSON is inert data. Escape '<' so diagnostic output cannot close the script tag.
@@ -476,7 +489,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       // The new server could not take the home lock either; never move it to
       // another port next to a server it would collide with.
       writeDebug("status=server-home-busy\nholderPid=\(holderPID)\nmeloHome=\(runtimeMeloHomePath)")
-      loadErrorPage(message: "另一个 Melo 服务（进程 \(holderPID)）正在使用这个工作空间。\n请先退出它，再点击重试。")
+      loadErrorPage(message: localText("另一个 Melo 服务（进程 {pid}）正在使用这个工作空间。\n请先退出它，再点击重试。", ["pid": "\(holderPID)"]))
       return
     case .stopped(let stalePID):
       stoppedStaleServerPID = stalePID
@@ -653,7 +666,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   private func pollLaunchHealth(attempt: UUID, deadline: Date, origin: URL, expectedHome: String, expectedPID: Int) {
     guard launchAttempt == attempt, !hasLoadedServer else { return }
     guard serverProcess?.isRunning == true, Date() < deadline else {
-      loadErrorPage(message: "本地工作空间未能启动。\n地址：\(origin.absoluteString)\n\(trimmedServerOutput())")
+      loadErrorPage(message: localText("本地工作空间未能启动。\n地址：{address}", ["address": origin.absoluteString]) + "\n\(trimmedServerOutput())")
       return
     }
     var request = URLRequest(url: origin.appendingPathComponent("api/health"))
@@ -702,7 +715,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   private func prepareWorkspacePage(attempt: UUID, origin: URL) {
     guard let apiToken = readLocalApiToken() else {
-      loadErrorPage(message: "工作空间已连接，但读不到本地接口令牌。请重试。")
+      loadErrorPage(message: localText("工作空间已连接，但读不到本地接口令牌。请重试。"))
       return
     }
     var request = URLRequest(url: origin.appendingPathComponent("api/launch/reset"))
@@ -712,7 +725,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       DispatchQueue.main.async {
         guard let self, self.launchAttempt == attempt else { return }
         guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status) else {
-          self.loadErrorPage(message: "工作空间已连接，但界面初始化失败。请重试。\n\(error?.localizedDescription ?? "服务未返回成功状态")")
+          self.loadErrorPage(message: localText("工作空间已连接，但界面初始化失败。请重试。") + "\n" + (error?.localizedDescription ?? localText("服务未返回成功状态")))
           return
         }
         self.hasLoadedServer = true
@@ -790,7 +803,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       return
     }
 
-    let localActions = ["getLocalSettings", "setLocalSettings", "openLoginItems", "openMicrophoneSettings", "savePortableArchive", "saveImage", "notifyReplyComplete"]
+    let localActions = ["getLocalSettings", "setLocalSettings", "openLoginItems", "openMicrophoneSettings", "savePortableArchive", "saveImage", "notifyReplyComplete", "interfaceLanguage"]
     if localActions.contains(action) {
       guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
             url.scheme == "http", url.host == host, url.port == port else { return }
@@ -957,9 +970,9 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
           "requestID": requestID,
           "closeBehavior": self.closeBehavior,
           "notifications": RunMonitor.wantsNotifications && status == .authorized,
-          "notificationStatus": status == .authorized ? "系统已允许" : status == .denied ? "系统未允许，可前往 macOS 通知设置更改" : "开启时申请系统授权",
-          "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知",
-          "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知",
+          "notificationStatus": localText(status == .authorized ? "系统已允许" : status == .denied ? "系统未允许，可前往 macOS 通知设置更改" : "开启时申请系统授权"),
+          "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? localText("未知"),
+          "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? localText("未知"),
           "desktopPet": UserDefaults.standard.bool(forKey: DesktopPetManager.preferenceKey),
           "desktopPetAvailable": self.desktopPet.isAvailable,
           "desktopPetRunning": self.desktopPet.isRunning()
@@ -997,11 +1010,11 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         if !enabled { UserDefaults.standard.set(false, forKey: "melo.notifications"); localSettingsReply(requestID); return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, error in
           UserDefaults.standard.set(allowed, forKey: "melo.notifications")
-          self.localSettingsReply(requestID, extra: allowed ? [:] : ["error": error?.localizedDescription ?? "系统未允许通知，请在 macOS 通知设置中允许 Melo。"])
+          self.localSettingsReply(requestID, extra: allowed ? [:] : ["error": error?.localizedDescription ?? localText("系统未允许通知，请在 macOS 通知设置中允许 Melo。")])
         }
       } else if key == "desktopPet", let enabled = DesktopPetManager.boolValue(payload["value"]) {
         setDesktopPet(enabled, requestID: requestID)
-      } else { localSettingsReply(requestID, extra: ["error": "设备设置无效。"] ) }
+      } else { localSettingsReply(requestID, extra: ["error": localText("设备设置无效。")] ) }
     case "openLoginItems":
       if #available(macOS 13, *) { SMAppService.openSystemSettingsLoginItems() }
       localSettingsReply(requestID)
@@ -1009,9 +1022,9 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
       localSettingsReply(requestID)
     case "savePortableArchive":
-      guard let text = payload["text"] as? String, text.utf8.count <= 16 * 1024 * 1024 else { localSettingsReply(requestID, extra: ["error": "资料文件超过导出上限。"]); return }
+      guard let text = payload["text"] as? String, text.utf8.count <= 16 * 1024 * 1024 else { localSettingsReply(requestID, extra: ["error": localText("资料文件超过导出上限。")]); return }
       let panel = NSSavePanel()
-      panel.nameFieldStringValue = payload["name"] as? String ?? "Melo-资料.json"
+      panel.nameFieldStringValue = payload["name"] as? String ?? localText("Melo-资料.json")
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let url = panel.url else { self.localSettingsReply(requestID, extra: ["cancelled": true]); return }
         do { try text.write(to: url, atomically: true, encoding: .utf8); self.localSettingsReply(requestID) }
@@ -1023,7 +1036,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
             let encoded = payload["data"] as? String, encoded.utf8.count <= 90 * 1024 * 1024,
             let data = Data(base64Encoded: encoded), !data.isEmpty, data.count <= 64 * 1024 * 1024,
             NSImage(data: data) != nil else {
-        localSettingsReply(requestID, extra: ["error": "图片无法读取或超过 64 MB，请重新打开后重试。"]); return
+        localSettingsReply(requestID, extra: ["error": localText("图片无法读取或超过 64 MB，请重新打开后重试。")]); return
       }
       let panel = NSSavePanel()
       let suppliedName = (payload["name"] as? String ?? "Melo-image") as NSString
@@ -1034,8 +1047,9 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let url = panel.url else { self.localSettingsReply(requestID, extra: ["cancelled": true]); return }
         do { try data.write(to: url, options: .atomic); self.localSettingsReply(requestID) }
-        catch { self.localSettingsReply(requestID, extra: ["error": "图片保存失败：" + error.localizedDescription]) }
+        catch { self.localSettingsReply(requestID, extra: ["error": localText("图片保存失败：") + error.localizedDescription]) }
       }
+    case "interfaceLanguage": useInterfaceLanguage(payload["language"] as? String)
     case "notifyReplyComplete":
       // The page still says it for shells built before RunMonitor, which tells about every run itself.
       break
@@ -1048,7 +1062,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   /// On: start now and on every later launch. Off: ask the pet to quit and stop auto-starting.
   /// The reply carries the real state (desktopPetRunning) once the action has finished.
   private func setDesktopPet(_ enabled: Bool, requestID: String) {
-    guard desktopPet.isAvailable else { localSettingsReply(requestID, extra: ["error": "当前安装未包含桌面宠物。"]); return }
+    guard desktopPet.isAvailable else { localSettingsReply(requestID, extra: ["error": localText("当前安装未包含桌面宠物。")]); return }
     UserDefaults.standard.set(enabled, forKey: DesktopPetManager.preferenceKey)
     if enabled {
       desktopPet.start(baseURL: serverURL, apiToken: readLocalApiToken()) { [weak self] error in

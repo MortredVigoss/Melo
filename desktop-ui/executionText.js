@@ -88,3 +88,9 @@ export function memberState(member, fallback = '') {
   if (member?.running) return t('进行中');
   return Object.hasOwn(MEMBER_HANDOFFS, member?.handoff) ? t(MEMBER_HANDOFFS[member.handoff]) : fallback;
 }
+
+// The run record names its own artifacts and services in Chinese; a page title or a service's own name stays as is.
+export function sceneLabel(value) {
+  const [name, ...rest] = String(value || '').split(' · ');
+  return [t(name), ...rest].join(' · ');
+}
