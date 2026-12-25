@@ -35,6 +35,7 @@ import {missingWorkspaceResult} from '../workspace.js';
  */
 
 import { spawn } from '../../runtime/childProcess.js';
+import { awakeMs, setAwakeTimeout } from '../../runtime/sleepWatch.js';
 import { childEnvironment, withheldVariablesIn } from '../../runtime/childEnvironment.js';
 import { realpathSync } from 'node:fs';
 import { relative as pathRelative, isAbsolute as pathIsAbsolute } from 'node:path';
@@ -422,7 +423,7 @@ export const bashTool = {
 function runShell({ launch, command, cwd, childEnv, meloEnv, context, timeoutMs: clampedTimeout, explain = () => '' }) {
   const { onOutput, signal, chatId } = context;
   context.onExecutionState?.('running');
-  const startedAt = Date.now();
+  const startedAt = awakeMs(), ranFor = () => Math.max(0, Math.round(awakeMs() - startedAt));
   // The full output is kept only when the model's window cannot hold it (commandLog.js).
   const log = context.meloHome ? createCommandLog({ home: context.meloHome, chatId }) : null;
 
@@ -458,7 +459,7 @@ function runShell({ launch, command, cwd, childEnv, meloEnv, context, timeoutMs:
     };
     // The executor names the reason: the user stopped this one command, or the turn ended.
     const onAbort = () => stop(signal?.reason?.code === 'STOPPED_BY_USER' ? 'STOPPED_BY_USER' : 'ABORTED');
-    const killTimer = setTimeout(() => stop('TIMEOUT'), clampedTimeout);
+    const endTimeout = setAwakeTimeout(() => stop('TIMEOUT'), clampedTimeout);
     signal?.addEventListener('abort', onAbort, { once: true });
     if (signal?.aborted) onAbort();
 
@@ -480,7 +481,7 @@ function runShell({ launch, command, cwd, childEnv, meloEnv, context, timeoutMs:
       if (stopped) killGroup('SIGKILL');
       finished = true;
       clearTimeout(forceTimer);
-      clearTimeout(killTimer);
+      endTimeout();
       signal?.removeEventListener('abort', onAbort);
 
       const exitCode = sigName ? null : (code ?? 1);
@@ -494,7 +495,7 @@ function runShell({ launch, command, cwd, childEnv, meloEnv, context, timeoutMs:
         resolve({
           ok,
           output: formatCommandOutput({ streams: [['stdout', stdoutSnap], ['stderr', stderrSnap]], ok, exitCode, sigName: stopped ? null : sigName,
-            stopCode, seconds: Math.round((Date.now() - startedAt) / 1000), timeoutMs: clampedTimeout, log: saved, withheld,
+            stopCode, seconds: Math.round(ranFor() / 1000), timeoutMs: clampedTimeout, log: saved, withheld,
             sandboxNote: stopped ? '' : explain([ok ? '' : `${stdoutSnap.head}${stdoutSnap.tail}`, stderrSnap.head, stderrSnap.tail].join('\n'), ok) }),
           ...(resultCode ? { error: resultCode, code: resultCode } : {}),
           meta: {
@@ -506,7 +507,7 @@ function runShell({ launch, command, cwd, childEnv, meloEnv, context, timeoutMs:
             aborted: stopped && stopCode !== 'TIMEOUT',
             ...(stopCode === 'TIMEOUT' ? { timedOut: true } : {}),
             ...(stopCode === 'STOPPED_BY_USER' ? { stoppedByUser: true } : {}),
-            durationMs: Date.now() - startedAt,
+            durationMs: ranFor(),
             ...(saved ? { outputLog: { id: saved.id, characters: stdoutSnap.total + stderrSnap.total, capped: saved.capped } } : {}),
           },
         });
@@ -517,7 +518,7 @@ function runShell({ launch, command, cwd, childEnv, meloEnv, context, timeoutMs:
     proc.on('error', (error) => {
       finished = true;
       clearTimeout(forceTimer);
-      clearTimeout(killTimer);
+      endTimeout();
       signal?.removeEventListener('abort', onAbort);
       log?.close().catch(() => {});
       resolve({

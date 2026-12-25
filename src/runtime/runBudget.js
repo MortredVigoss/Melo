@@ -4,7 +4,6 @@ export {
   DEFAULT_RUN_DEADLINE_MS,
   DEFAULT_RUN_MAX_INPUT_TOKENS,
   DEFAULT_RUN_MAX_TOOL_CALLS,
-  createRunBudget,
   armBudget,
   remainingMs,
   requestTimeoutMs,
@@ -17,7 +16,11 @@ export {
   receiptInputTokens,
 } from '../../shared/agent/runBudget.js';
 
-import { receiptInputTokens as providerInputTokens, recordUsage } from '../../shared/agent/runBudget.js';
+import { createRunBudget as createSharedBudget, receiptInputTokens as providerInputTokens, recordUsage } from '../../shared/agent/runBudget.js';
+import { runClock } from './userWait.js';
+
+/** Every run on this Host is timed by one kind of clock (userWait.js), whoever creates its budget. */
+export const createRunBudget = ({ now = runClock(), ...options } = {}) => createSharedBudget({ ...options, now });
 
 // What one model request charges to the turn's input-token budget (coding plan 2026-11-28, P0-1).
 // The budget took the provider's whole input count, cached tokens included, while a request whose
