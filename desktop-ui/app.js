@@ -3505,15 +3505,13 @@ function renderTaskPanel({ compact = false } = {}) {
     ${developmentPanel}
     <section class="surface-card ${compact ? 'compact-surface-card' : ''}">
       <div class="header-row">
-        <div>
-          <h2 class="pane-title">任务</h2>
-          <details class="quality-details"><summary>当前模型计价（可选）</summary><p>填写服务实际单价，单位 USD / 百万 token。缺少单价时费用显示未知；订阅用量不换算成 API 账单。</p><form data-form="task-pricing">${[['input','普通输入'],['output','输出'],['cached','缓存读取'],['cacheWrite','缓存写入']].map(([key,label])=>ui`<label>${label}<input type="number" min="0" step="any" id="pricing-${key}" name="${key}" value="${escapeHtml(uiState.taskPricing?.[key] ?? config.modelPricing?.[key] ?? '')}" data-task-pricing="${key}" placeholder="未填写" /></label>`).join('')}</form></details>
-          ${uiState.taskRestore ? ui`<section class="quality-details"><h3 class="subsection-title">恢复预览 · ${escapeHtml(uiState.taskRestore.action)}</h3><p>${escapeHtml(uiState.taskRestore.path)}</p><p>${uiState.taskRestore.currentBytes} → ${uiState.taskRestore.restoredBytes} 字节${uiState.taskRestore.truncated ? ' · 内容预览已截断' : ''}</p><details><summary>查看当前与恢复后的内容</summary><p>当前</p><pre>${escapeHtml(uiState.taskRestore.currentPreview)}</pre><p>恢复后</p><pre>${escapeHtml(uiState.taskRestore.restoredPreview)}</pre></details><button class="small-button" data-action="confirm-task-restore" data-token="${uiState.taskRestore.token}">确认恢复此文件</button></section>` : ''}
-        </div>
+        <h2 class="pane-title">任务</h2>
         <button class="small-button" data-action="toggle-task-form">
           ${uiState.showTaskForm ? t("收起") : t("新建任务")}
         </button>
       </div>
+      <details class="quality-details"><summary>当前模型计价（可选）</summary><p>填写服务实际单价，单位 USD / 百万 token。缺少单价时费用显示未知；订阅用量不换算成 API 账单。</p><form class="pricing-form" data-form="task-pricing">${[['input','普通输入'],['output','输出'],['cached','缓存读取'],['cacheWrite','缓存写入']].map(([key,label])=>ui`<label class="label">${label}<input class="config-input" type="number" min="0" step="any" id="pricing-${key}" name="${key}" value="${escapeHtml(uiState.taskPricing?.[key] ?? config.modelPricing?.[key] ?? '')}" data-task-pricing="${key}" placeholder="未填写" /></label>`).join('')}</form></details>
+      ${uiState.taskRestore ? ui`<section class="quality-details"><h3 class="subsection-title">恢复预览 · ${escapeHtml(uiState.taskRestore.action)}</h3><p>${escapeHtml(uiState.taskRestore.path)}</p><p>${uiState.taskRestore.currentBytes} → ${uiState.taskRestore.restoredBytes} 字节${uiState.taskRestore.truncated ? ' · 内容预览已截断' : ''}</p><details><summary>查看当前与恢复后的内容</summary><p>当前</p><pre>${escapeHtml(uiState.taskRestore.currentPreview)}</pre><p>恢复后</p><pre>${escapeHtml(uiState.taskRestore.restoredPreview)}</pre></details><button class="small-button" data-action="confirm-task-restore" data-token="${uiState.taskRestore.token}">确认恢复此文件</button></section>` : ''}
       ${(() => {
         // Lane row: main is the default agent, so it stays as the primary
         // chip. The other three live behind a "⋯" overflow menu — pre-
@@ -4879,7 +4877,7 @@ function render({ background = false, changedSections = null } = {}) {
         ${renderSyncConflicts(uiState.bootstrap.agentSettingsConflicts,escapeHtml,true)}
         ${renderSyncConflicts(uiState.bootstrap.projectMemoryConflicts,escapeHtml,'project-memory')}
         ${uiState.bootstrap.agentPersonaRecoveries?.length ? ui`<details><summary>本机人设恢复副本</summary><p>冲突选择前保留的全文；可复制到 Agent 编辑器后明确保存。</p>${uiState.bootstrap.agentPersonaRecoveries.map(row=>`<details><summary>${escapeHtml(row.key)} · ${escapeHtml(row.createdAt)}</summary><pre tabindex="0">${escapeHtml(JSON.stringify(row.agents,null,2))}</pre></details>`).join('')}</details>` : ''}
-        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span>'}${runsFeature.renderLiveRuns()}${uiState.neuralOverview ? '' : '<button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
+        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(uiState.bootstrap.settings.activeView==='search'?t('搜索'):neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span>'}${runsFeature.renderLiveRuns()}${uiState.neuralOverview ? '' : '<button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
         <div class="content-shell${_isChatView ? ' is-chat-view' : ''}">
           ${pageHtml}
           <div class="content-scrollbar" aria-hidden="true">

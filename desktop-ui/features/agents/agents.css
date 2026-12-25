@@ -128,7 +128,7 @@
 }
 
 .agent-channel-tab-status {
-  font-size: var(--font-size-10px);
+  font-size: var(--font-size-11px);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--palette-820b0345a8);

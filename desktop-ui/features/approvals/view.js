@@ -99,8 +99,8 @@ export function renderTaskScopePrompt(entry) {
         <div class="tool-permission-footer">
           <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
             <button class="small-button is-primary" data-action="tool-permission-allow-task" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本次任务允许'))}</button>
-            ${confirm && !address ? '' : ui`<button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>`}
             <button class="small-button" data-action="tool-permission-deny" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('拒绝'))}</button>
+            ${confirm && !address ? '' : ui`<button class="small-button" data-action="tool-permission-allow-session" data-request-id="${requestId}" data-tool-id="">${escapeHtml(t('本对话允许'))}</button>`}
           </fieldset>
         </div>
       </div>

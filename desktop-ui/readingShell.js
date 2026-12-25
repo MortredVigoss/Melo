@@ -1,5 +1,5 @@
 import { escapeHtml as esc, t } from './i18n.js';
-import { neuralGroups, neuralEntries } from './neuralShell.js';
+import { groupForSettings, neuralGroups, neuralEntries } from './neuralShell.js';
 import { renderLanguageControl } from './languageControls.js';
 import { renderAgentAvatar } from './agentAvatar.js';
 import { visualRgb } from '../src/shared/visualTokens.js';
@@ -22,17 +22,25 @@ export function sidebarToggle(){
 export function renderReadingSidebar(data,group,{overview,expanded,still}){
   const active = data.settings, open = expanded && group;
   const entries = key => neuralEntries(data,key);
+  // One row is current: the open page's own item, else its overview, else the
+  // closed group that holds it. A remembered chat or project does not count
+  // while another page is open.
+  const [fresh,all,search,...recent]=entries('chat');
+  const projectRows=entries('projects');
+  const projects=projectRows.slice(1,6);
+  const opened={chat:active.selectedChatId,projects:active.selectedProjectId,agent:active.selectedAgentId}[active.activeView];
+  const list=open ? (open==='chat'?[all,...recent]:open==='projects'?projectRows:entries(open)) : [];
+  const shown=[fresh,search,...(open?list:[...projects,...recent])];
+  const current=opened&&shown.find(item=>item.id===opened)||shown.find(item=>item.selected);
+  const currentGroup=!overview&&!current&&groupForSettings(active);
   function row(item,kind=''){
-    const selected=!overview&&(item.selected||item.id&&(item.id===active.selectedChatId||item.id===active.selectedProjectId));
+    const selected=!overview&&item===current;
     return `<button type="button" class="rail-row neural-branch" data-action="${item.action}" ${item.attrs} ${selected?'aria-current="page"':''} title="${esc(item.name)}">${kind?glyph(kind):''}<span>${esc(item.name)}</span></button>`;
   }
-  const [fresh,all,search,...recent]=entries('chat');
   function section(id){
     const module=neuralGroups.find(m=>m.id===id);
-    return `<button type="button" class="rail-row neural-cluster" data-action="neural-group" data-group="${id}" aria-expanded="${open===id}">${glyph(id)}<span class="neural-cluster-copy"><strong>${esc(module.name)}</strong></span>${glyph('next')}</button>`;
+    return `<button type="button" class="rail-row neural-cluster" data-action="neural-group" data-group="${id}" aria-expanded="${open===id}" ${currentGroup===id?'aria-current="page"':''}>${glyph(id)}<span class="neural-cluster-copy"><strong>${esc(module.name)}</strong></span>${glyph('next')}</button>`;
   }
-  const projects=entries('projects').slice(1,6);
-  const list=open ? (open==='chat'?[all,...recent]:entries(open)) : [];
   return `<aside class="reading-sidebar" data-neural-key="reading-nav" aria-label="${esc(t('工作空间'))}">
     <div class="rail-brand"><button type="button" data-action="neural-overview">${glyph('stars')}melo</button>${sidebarToggle()}</div>
     <nav class="rail-primary">${row(fresh,'new')}${row(search,'search')}${['chat','projects','agents','knowledge','system'].map(section).join('')}</nav>

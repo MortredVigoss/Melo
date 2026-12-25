@@ -44,7 +44,7 @@ function freshState(overrides = {}) {
 
 test('renderAdvancedPage shows system status and collapsed technical controls', () => {
   const html = renderAdvancedPage(freshState());
-  assert.match(html, /<h2[^>]*>[\s\S]*?系统状态/);
+  assert.match(html, /<h1 class="page-title compact">[\s\S]*?系统状态/);
   assert.match(html, /本机工作空间/);
   // Authored Chinese keys (translations.js carries the other languages).
   assert.match(html, /内置 MCP 服务/);

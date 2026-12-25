@@ -400,7 +400,7 @@ async function drawMask(url) {
     const dialog = document.createElement('dialog');
     dialog.className = 'image-mask-dialog';
     dialog.innerHTML =
-      ui`<h3 class="subsection-title">涂抹要修改的区域</h3><p>粉色涂抹处会变成透明遮罩；第一张参考图作为编辑原图。</p><div class="image-mask-surface"></div><div class="inline-actions"><button data-mask-clear>清空</button><button data-mask-cancel>取消</button><button data-mask-save>使用遮罩</button></div>`;
+      ui`<h3 class="subsection-title">涂抹要修改的区域</h3><p>粉色涂抹处会变成透明遮罩；第一张参考图作为编辑原图。</p><div class="image-mask-surface"></div><div class="inline-actions"><button data-mask-save>使用遮罩</button><button data-mask-cancel>取消</button><button data-mask-clear>清空</button></div>`;
     const area = dialog.querySelector('.image-mask-surface');
     area.append(img);
     const overlay = document.createElement('canvas'),

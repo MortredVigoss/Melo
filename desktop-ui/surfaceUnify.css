@@ -55,17 +55,20 @@
 }
 :where(.neural-dashboard .page) :where(input,textarea)::placeholder {color:var(--space-soft);}
 :where(.neural-dashboard .page) :where(input,textarea,select):focus-visible {outline:none;border-color:var(--space-gold);box-shadow:0 0 0 2px var(--palette-0f9faad27f);}
-.neural-dashboard :is(.config-select,.agent-select):not(:disabled),
-:where(.neural-dashboard .page) :where(select):not(:disabled) {
- appearance:none;-webkit-appearance:none;min-height:36px;padding:7px 32px 7px 10px;
- border:1px solid var(--space-edge);border-radius:var(--space-radius-control);background-color:var(--space-inset);
+#app .neural-dashboard :is(.page,.local-settings) select:not([multiple],:disabled,.composer-shell *),:is(.chat-file-dialog,.input-dialog) select {
+ appearance:none;-webkit-appearance:none;min-height:36px;padding:7px 32px 7px 10px;max-width:100%;text-overflow:ellipsis;
+ border:1px solid var(--space-edge);border-radius:var(--control-radius);background-color:var(--space-inset);
  background-image:linear-gradient(45deg,transparent 50%,var(--space-muted) 50%),linear-gradient(135deg,var(--space-muted) 50%,transparent 50%);
  background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat;
  color:var(--space-text);cursor:pointer;
 }
-.neural-dashboard :is(.config-select,.agent-select):not(:disabled):hover {border-color:var(--space-edge-raised);}
+#app .neural-dashboard :is(.page,.local-settings) select:not([multiple],:disabled,.composer-shell *):hover {border-color:var(--space-edge-raised);}
 .neural-dashboard .agent-page-header .agent-select {max-width:260px;text-overflow:ellipsis;}
-.neural-dashboard .config-select:disabled {min-height:24px;padding:2px 0;color:var(--space-text);opacity:1;}
+/* A value that cannot be changed right now is text: no box, no arrow. */
+#app .neural-dashboard :is(.page,.local-settings) select:disabled:not([multiple],.composer-shell *) {
+ appearance:none;-webkit-appearance:none;min-height:24px;padding:2px 0;border:0;border-radius:0;box-shadow:none;background:none;
+ color:var(--space-text);opacity:1;
+}
 .neural-dashboard .label > :is(input:not([type=checkbox],[type=radio]),select,textarea) {width:100%;}
 .neural-dashboard .inline-actions > label {display:inline-flex;align-items:center;gap:8px;color:var(--space-muted);font-size:var(--type-small);}
 .neural-dashboard .inline-actions > label > select {width:auto;min-width:96px;}
@@ -84,7 +87,7 @@
  background:var(--space-card);box-shadow:inset 1px 1px var(--palette-65a507a1b7),inset -1px -1px var(--palette-4566085eb0),0 4px 12px var(--palette-0212afa337);
 }
 .neural-dashboard .local-settings-card h2 {font-size:var(--type-pane);margin:0 0 12px;}
-.neural-dashboard .local-setting-row {min-height:56px;font-size:var(--type-body);}
+.neural-dashboard .local-setting-row {min-height:56px;padding-block:8px;box-sizing:border-box;font-size:var(--type-body);}
 .neural-dashboard .local-setting-row small {font-size:var(--type-small);color:var(--space-soft);}
 .neural-dashboard .local-setting-row select:disabled {text-align:right;text-align-last:right;}
 .neural-dashboard .local-settings-card > p {margin:12px 0 0;font-size:var(--type-small);color:var(--space-muted);}
@@ -101,8 +104,16 @@
 
 /* Connectors / skills: the list column was 160px, so filters, tags and
    import buttons were cut off. */
-.neural-dashboard .customize-layout {grid-template-columns:minmax(220px,250px) minmax(0,1fr);gap:0;}
-.neural-dashboard .customize-layout > .customize-pane:nth-child(2):not(:last-child) {border-right:1px solid var(--space-edge-soft);padding-right:16px;}
+.neural-dashboard .customize-layout {
+ grid-template-columns:minmax(220px,250px) minmax(0,1fr);gap:0;box-sizing:border-box;
+ border:1px solid var(--space-edge-soft);border-radius:var(--space-radius-card);
+}
+/* As tall as its content, up to the window. Longer panes scroll inside it. */
+.page.page-customize > .customize-layout {height:auto;align-self:start;grid-template-rows:minmax(0,1fr);}
+.neural-dashboard .customize-layout > .customize-pane {padding:var(--space-inset-size);background:none;box-shadow:none;}
+.neural-dashboard .customize-pane .header-row:has(> .chip-row) {flex-wrap:wrap;gap:8px 18px;}
+.neural-dashboard .customize-pane .header-row:has(> .chip-row) > :first-child {flex:1 1 260px;min-width:0;}
+.neural-dashboard .customize-layout > .customize-pane:nth-child(2):not(:last-child) {border-right:1px solid var(--space-edge-soft);}
 .neural-dashboard .customize-pane :is(.chip,.small-button) {max-width:100%;}
 .neural-dashboard .customize-pane :is(.chip-row,.inline-actions,.search-row) {flex-wrap:wrap;gap:6px;}
 .neural-dashboard .customize-pane .search-row > * {flex:1 1 100%;min-width:0;}
@@ -110,7 +121,7 @@
 .neural-dashboard .skill-filter-row > * {width:100%;min-width:0;}
 @container workspace (max-width:760px) {
  .neural-dashboard .customize-layout {grid-template-columns:minmax(0,1fr);}
- .neural-dashboard .customize-layout > .customize-pane:nth-child(2):not(:last-child) {border-right:0;border-bottom:1px solid var(--space-edge-soft);padding-right:0;}
+ .neural-dashboard .customize-layout > .customize-pane:nth-child(2):not(:last-child) {border-right:0;border-bottom:1px solid var(--space-edge-soft);}
 }
 
 /* 6. Reply reading rhythm: a paragraph that follows a list gets the same
@@ -247,8 +258,6 @@ body {
 }
 #app .neural-nav-footer :is(.language-switcher summary,.local-profile-trigger):hover {background:var(--action-hover)}
 
-#app :is(.page,.local-settings,.surface-card) h1.page-title{font-size:var(--type-pane);line-height:1.4;font-weight:600}
-#app :is(.page,.local-settings,.surface-card) h2.pane-title{font-size:var(--type-section);line-height:1.4;font-weight:600}
 #app :is(.page,.local-settings,.surface-card) h3.subsection-title{font-size:var(--type-body);line-height:1.4;font-weight:600}
 
 .content-shell:has(>[data-page-notice]){grid-template-rows:auto minmax(0,1fr)}
@@ -359,25 +368,30 @@ body .slash-palette.composer-overlay[popover] { overflow:hidden; }
   --space-card: var(--smoke-card);
   --space-floating: var(--smoke-sheet);
 }
-.neural-shell.is-working .neural-dashboard :is(.local-settings-card,.surface-card,.detail-card,.customize-pane,.project-card,.artifact-card,.composer-card,.project-form-card,.model-connection-summary) {
+.neural-shell.is-working .neural-dashboard :is(.local-settings-card,.surface-card,.detail-card,.customize-layout,.project-card,.artifact-card,.composer-card,.project-form-card,.model-connection-summary) {
   background: var(--smoke-card);
   border-color: var(--smoke-rim);
   box-shadow: var(--smoke-highlight);
 }
-#app .neural-dashboard :is(.surface-card,.detail-card,.customize-pane) :is(.surface-card,.detail-card,.quality-status-card) {
+#app .neural-dashboard :is(.surface-card,.detail-card,.customize-layout) :is(.surface-card,.detail-card,.quality-status-card) {
   background:none;border:0;border-radius:0;box-shadow:none;
   padding-inline:0;border-block-start:1px solid var(--guide-line);
 }
+/* A form inside a card is the card's content, not a second card. */
+#app .neural-dashboard .surface-card .project-form-card {background:none;border:0;box-shadow:none;padding:0}
 #app .customize-pane > .detail-card:first-child {border-block-start:0;padding-top:0}
+#app .customize-pane > .detail-card:last-child {padding-bottom:0}
+#app .neural-dashboard .customize-layout > .detail-card {border-block-start:0;padding:var(--space-inset-size)}
 #app .neural-dashboard .quality-status-grid {gap:16px}
 #app .neural-dashboard .empty-state:not([role=alert]) {
   background:transparent;border-color:transparent;box-shadow:none;
 }
+#app .neural-dashboard :is(.surface-card,.detail-card,.customize-pane) .empty-state.compact {padding-inline:0}
 #app .neural-dashboard .capability-grants-header {
   flex-direction:row;justify-content:space-between;text-align:left;align-items:center;flex-wrap:wrap;
 }
 .neural-dashboard .local-settings-card {
-  border-radius: var(--space-radius-panel);
+  border-radius: var(--space-radius-card);
   -webkit-backdrop-filter: var(--smoke-card-filter);
   backdrop-filter: var(--smoke-card-filter);
 }
@@ -417,10 +431,6 @@ body :is(.conversation-context-menu,.language-menu) {
   flex-wrap: wrap;
   gap: 10px 18px;
 }
-#app .neural-dashboard .local-settings-title .page-title {
-  font: 600 clamp(24px, 3.8cqi, 42px)/1.22 var(--body-font);
-  letter-spacing: -.025em;
-}
 #app .neural-dashboard-label [data-action=neural-back] {
   display:inline-flex;align-items:center;gap:6px;min-height:var(--control-height);
   font-size:var(--type-small);line-height:18px;padding:5px 10px;
@@ -444,7 +454,7 @@ body :is(.conversation-context-menu,.language-menu) {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--space-edge);
 }
-#app .local-settings-section-heading h2.pane-title { font: 600 var(--font-size-20px)/1.4 var(--body-font); margin: 0; }
+#app .local-settings-section-heading h2.pane-title { margin: 0; }
 .neural-dashboard .local-settings-section-heading .settings-edit-toolbar {
   padding: 0; margin: 0; border: 0; max-width: 100%; margin-inline-start: auto;
 }
@@ -495,7 +505,7 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .neural-dashboard :is(.page,.local-settings) h1.page-title {
   font:600 22px/30px var(--body-font);letter-spacing:-.02em;text-align:left;margin:0;
 }
-#app .neural-dashboard h2.pane-title {font-size:16px;line-height:24px}
+#app .neural-dashboard h2.pane-title {font-size:16px;line-height:24px;font-weight:600}
 #app .neural-dashboard .inline-actions {align-items:center;gap:8px;flex-wrap:wrap}
 #app .neural-dashboard :is(.small-button,.ghost-button,.settings-edit-button,.settings-save-button,.local-settings-title button) {
   font-size:13px;min-height:var(--control-height);border-radius:var(--control-radius);padding:5px 12px;line-height:20px;
@@ -506,14 +516,14 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .page-grid:has(.chat-list) {grid-template-columns:minmax(0,1fr)}
 #app :is(.chat-list,.chat-row,.chat-row__body) {min-width:0}
 #app .chat-row__meta {flex-shrink:0}
-#app .project-detail-header {align-items:start;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px}
+/* The name keeps its natural width. When it and the buttons do not fit one
+   row, the buttons move below it instead of squeezing it into a column. */
+#app .project-detail-header {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
 #app .project-detail-heading {display:contents}
-#app .project-detail-header :is(.project-back-button,.page-kicker) {grid-column:1/-1;justify-self:start}
-#app .project-detail-header .page-title {grid-row:2;align-self:center;overflow-wrap:anywhere}
-#app .project-detail-header > .inline-actions {grid-row:2;grid-column:2;align-self:center}
-#app .project-detail-header:has([role=alert]) {grid-template-columns:minmax(0,1fr)}
-#app .project-detail-header:has([role=alert]) .inline-actions {grid-column:1/-1;grid-row:auto}
-#app .project-detail-header [role=alert] {padding:16px;border-radius:12px;background:var(--smoke-control)}
+#app .project-detail-header .page-title {flex:0 1 auto;max-width:100%;overflow-wrap:anywhere}
+#app .project-detail-header .page-kicker {order:1;flex:1 0 100%;margin:0}
+#app .project-detail-header > .inline-actions:has([role=alert]) {flex-basis:100%}
+#app .project-detail-header [role=alert] {padding:16px;border-radius:var(--space-radius-card);background:var(--smoke-control)}
 #app .project-detail-header [role=alert] p {margin:0 0 10px}
 #app .artifact-list-panel .artifact-card {
   display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;padding:12px 14px;min-height:0;
@@ -669,8 +679,6 @@ body :is(.conversation-context-menu,.language-menu) {
   #app .composer-shell :is(.composer-bottom-left,.composer-bottom-right) {gap:3px}
   #app .chat-thread > .conversation-figure {width:min(31%,36vh);right:-2%}
   #app .chat-thread .message-list {--portrait-gap:24%}
-  #app .project-detail-header {grid-template-columns:minmax(0,1fr)}
-  #app .project-detail-header > .inline-actions {grid-row:auto;grid-column:1/-1;justify-self:start}
 }
 @media(max-height:620px) {
   #app .neural-dashboard .page:has(>.chat-thread) {padding:6px 16px}
@@ -705,7 +713,7 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .llm-connections .settings-edit-toolbar {margin:0;padding-block:6px}
 #app .llm-connections .settings-connection-fields {gap:10px;min-inline-size:0}
 #app .llm-connections fieldset:disabled > .label:has([data-action=llm-pick-model]) {display:none}
-#app .llm-connections fieldset:disabled .config-input {background:transparent;border:0;box-shadow:none;color:var(--space-text);opacity:1;padding:0;min-height:28px}
+#app .neural-dashboard .page fieldset:disabled .config-input {background:transparent;border:0;box-shadow:none;color:var(--space-text);opacity:1;padding:0;min-height:28px}
 #app .connection-readout {font-size:14px;padding-block:4px}
 #app .connection-readout strong {overflow-wrap:anywhere}
 #app .llm-connection-body > .inline-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -885,3 +893,93 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .code-layout .thread-header [data-action=toggle-code-inspector] {height:auto;max-width:100%;white-space:normal}
 #app .patch-page {display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}
 #app .patch-raw textarea {width:100%;box-sizing:border-box;height:240px;padding:12px;background:var(--bg);color:var(--text);font:12px/1.6 ui-monospace,monospace}
+
+/* Pages and dialogs as one set: one heading face, one action size, one order
+   (confirm, then cancel), and nothing left in the browser's own style. */
+#app .neural-dashboard :is(.page,.local-settings) fieldset:not([class*=choice-list],.settings-connection-fields,.inline-actions),
+#app .neural-dashboard :is(.page,.local-settings) fieldset.inline-actions {border:0;padding:0;margin:0;min-width:0}
+#app .context-materials {display:grid;gap:4px}
+#app .context-materials legend {padding:0;font-size:var(--font-size-13px);color:var(--text-muted)}
+#app .context-materials p {margin:4px 0 6px;color:var(--space-muted)}
+
+/* A tick box and its words share one line and one gap. */
+#app .neural-dashboard :is(.page,.local-settings) label:has(> input:is([type=checkbox],[type=radio]):first-child):not(.composer-shell *) {
+  display:flex;align-items:center;gap:8px;min-height:24px;margin:0;
+}
+#app .neural-dashboard :is(.page,.local-settings) input:is([type=checkbox],[type=radio]):not(.composer-shell *) {flex:none;width:16px;height:16px;margin:0}
+
+/* A text action has no visible edge: its words, not its hit area, line up
+   with the text and rules around it. The chat and code pages keep their own spacing. */
+#app .neural-dashboard :is(.page:not(.is-chat,.page-code),.local-settings) {--action-inset:12px}
+#app .neural-dashboard :is(.page:not(.is-chat,.page-code),.local-settings) :is(.inline-actions,.local-actions):not(:has(> :not(button)),:has(> .button-primary)) {
+  margin-inline:calc(-1*var(--action-inset));
+}
+#app .neural-dashboard :is(.page:not(.is-chat,.page-code),.local-settings) :is(.inline-actions,.local-actions):is(:has(> :not(button)),:has(> .button-primary)) > :is(.button-secondary,.button-ghost) {
+  &:first-child {margin-inline-start:calc(-1*var(--action-inset))}
+  &:last-child {margin-inline-end:calc(-1*var(--action-inset))}
+}
+#app .neural-dashboard :is(.page:not(.is-chat,.page-code),.local-settings) :is(.detail-card,.surface-card,.subsection,.team-panel,.local-settings-card,.local-settings fieldset,.page-model,section,article,details) > :is(.button-secondary,.button-ghost):not(button + button) {
+  margin-inline-start:calc(-1*var(--action-inset));
+}
+/* Tabs, filters and other rows of text choices follow the same line. */
+#app .neural-dashboard .local-settings-tabs > :first-child,
+#app .neural-dashboard :is(.page:not(.is-chat,.page-code),.local-settings) :is(.skill-tab-strip,.skill-filter-tags,.chip-row:has(> .chip-button:first-child)) {
+  margin-inline-start:calc(-1*var(--action-inset));
+}
+#app .neural-dashboard :is(.header-row,.agent-create-group) > :is(.button-secondary,.button-ghost):last-child {margin-inline:0 calc(-1*var(--action-inset))}
+#app .project-detail-header .project-back-button {margin:0 100% 0 calc(-1*var(--action-inset))}
+
+/* A disclosure row is a target, not just its text. */
+#app .neural-dashboard :is(.page,.local-settings) summary:not(.composer-shell *,.message *) {min-height:24px;line-height:24px;box-sizing:border-box}
+
+/* Dialogs mount beside the app, so the page scale has to be said again here. */
+:is(.chat-file-dialog,.input-dialog,.image-mask-dialog) {
+  font-size:var(--type-body);line-height:1.65;padding:var(--space-inset-size);border-radius:var(--space-radius-panel);
+}
+:is(.chat-file-dialog,.input-dialog,.image-mask-dialog) :is(h2,h3) {font:600 16px/24px var(--body-font);margin:0 0 12px;color:var(--space-text)}
+:is(.chat-file-dialog,.input-dialog,.image-mask-dialog) p {margin:0 0 10px}
+:is(.chat-file-dialog,.input-dialog) :is(p,pre):empty {display:none}
+:is(.chat-file-dialog,.input-dialog) :is(.config-input:not(select),.textarea) {
+  width:100%;box-sizing:border-box;min-height:40px;padding:7px 10px;font-size:14px;color:var(--space-text);
+  border:1px solid var(--space-edge);border-radius:var(--control-radius);background-color:var(--space-inset);
+}
+:is(.chat-file-dialog,.input-dialog,.image-mask-dialog) .inline-actions {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:8px;margin-top:16px}
+:is(.chat-file-dialog,.input-dialog,.image-mask-dialog,.tool-permission-shell) .inline-actions button {
+  min-height:var(--control-height);padding:5px 12px;border-radius:var(--control-radius);font-size:13px;line-height:20px;font-weight:500;
+}
+:is(.chat-file-dialog,.image-mask-dialog) .inline-actions > button:first-child:not(.is-primary,[data-mask-save]) {margin-inline-start:-12px}
+#app .tool-permission-shell :is(.tool-permission-body,.tool-permission-footer),#app .tool-permission-shell .page-kicker-tip {font-size:var(--type-body);line-height:1.65}
+:is(.chat-file-dialog,.image-mask-dialog) :is(button.is-primary,[data-mask-save]):enabled:hover {background:var(--space-gold);filter:brightness(1.08)}
+
+/* A file field is melo's own button and the chosen name. The native input
+   stays on top of the button, so clicks, the keyboard and "required" still
+   belong to it. */
+.file-field {display:flex;align-items:center;gap:12px;min-width:0}
+.file-field-button {
+  position:relative;flex:none;display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box;padding:7px 14px;overflow:hidden;
+  border:1px solid var(--space-edge);border-radius:var(--control-radius);background:var(--space-inset);color:var(--action-ink);cursor:pointer;
+}
+.file-field-button:hover {background:var(--action-hover)}
+.file-field-button:focus-within {outline:2px solid var(--space-gold);outline-offset:-2px}
+.file-field-button input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0}
+.file-field-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--space-muted)}
+
+/* Prices: each label sits on its own field, as many to a row as fit. */
+#app .pricing-form {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:12px;margin-top:12px}
+#app .pricing-form > .settings-edit-toolbar {margin:0}
+/* The search field has its own clear button. */
+#app .search-panel-input::-webkit-search-cancel-button {display:none}
+
+/* Smallest sizes on the desktop: 11px for text, 24px for anything to press.
+   The task space and the run row come from sheets the phone shares, so their
+   desktop floor is set here. */
+#execution-war-room :is(.war-meta,.war-ticks,.war-gate ul,.war-omitted,.war-heat,.war-heat th,.war-ledger,.war-fields,.war-tags,.war-tags button,.war-link,.war-back,.war-status,.war-dispatch p,.war-log span,.war-note,dt,small) {font-size:11px}
+#execution-war-room button:not(.war-orb,.war-close) {min-height:24px}
+#execution-war-room button.war-num {display:inline-flex;align-items:center;min-width:24px}
+#execution-war-room [data-execution-action=close-inspector] {
+  margin-inline-end:8px;padding:5px 12px;border:0;border-radius:var(--control-radius);background:none;color:var(--action-ink);font-size:13px;line-height:20px;
+}
+#execution-war-room [data-execution-action=close-inspector]:hover {background:var(--action-hover)}
+#app #execution-panel :is(.execution-status,.execution-timing,.execution-delivery-details,button,select,small) {font-size:11px}
+.selector-caret {font-size:11px}
+.model-help summary,.message summary {min-height:24px;line-height:24px}
