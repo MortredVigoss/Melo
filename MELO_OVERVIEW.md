@@ -16,6 +16,7 @@
 
 - **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
 
+- **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
 - **系统沙箱** 12-25 起，对话、任务和审批队列里的命令默认在系统沙箱里运行：只能写工作文件夹、临时目录和工具缓存，读不到存放密钥和登录信息的位置，MELO_HOME 也在内。被拦下时用卡片问用户，只放行一次，没人在场就停下等。入口 `src/safety/commandSandbox.js`。GitHub 的 macOS 机器上已实测，用户的 Mac 还没试。[规则与关闭方法](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **子进程环境** 12-24 起命令、辅助程序和外部工具服务不再继承 Melo 的密钥。`src/` 里启动进程统一经过 `src/runtime/childProcess.js`，需要的变量按名字放行。文件读写范围由系统沙箱管。[变量规则](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
@@ -23,6 +24,8 @@
 - **GitHub 检查** 12-25 起合并后代码与 PR 测过的完全相同就不重跑，PR 还没跑完就等它的结果，不全绿照常跑。master 的运行不再被下一次合并取消。Mac 检查合成一个 job，三组同时编译。入口 `scripts/ci-test-plan.js`。[规则](docs/testing-workflow.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。12-25 已把当时报出的 28 个包全部升级，两份锁文件重扫为 0，Node 最低版本随之提高到 22.22.2，桌宠改用 Electron 45。macOS 上的桌宠未验，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。
+
+- **运行计时** 12-25 起一轮任务的时限只看一个时钟，入口 `src/runtime/userWait.js:runClock`。等用户和机器睡眠时它停住，校正系统时间不影响它，睡眠由 `src/runtime/sleepWatch.js` 判断。真实 Mac 合盖未试。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **后台长任务** 12-25 任务由服务持有，窗口只显示。关窗口不停止，重新打开接着看，顶栏列出全部任务并可停止，完成或等确认时发 macOS 通知，最多同时 5 个。入口 `src/runtime/liveRuns.js`、`src/services/chat/liveChatRun.js`、`desktop-app/RunMonitor.swift`。更新安装后用 `npm run check:installed` 在真 Mac 上检查关窗口、重新打开、停止、退出和沙箱卡片，通知要自己看。[行为、链路、边界与真机步骤](docs/background-runs-20261225.md)。
 

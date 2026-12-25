@@ -111,19 +111,28 @@ function readFromStartFd(fd) {
   return buf.subarray(0, total);
 }
 
-function buildDiffPreview(oldText, newText) {
+// The lines that change, without the equal ones before and after them. All of the
+// new text is there, because that is what the user approves. The old text can be a
+// file of any size and is still on disk; `hidden` counts what is left out of it.
+const MAX_OLD_CHARS = 20_000;
+export function buildDiffPreview(oldText, newText) {
   const oldLines = oldText.split('\n');
   const newLines = newText.split('\n');
-  const out = [];
-  out.push(`--- old (${oldLines.length} lines, ${oldText.length} bytes)`);
-  out.push(`+++ new (${newLines.length} lines, ${newText.length} bytes)`);
-  out.push('--- BEGIN OLD ---');
-  out.push(...oldLines.slice(0, 40));
-  if (oldLines.length > 40) out.push(`... (${oldLines.length - 40} more lines)`);
-  out.push('--- BEGIN NEW ---');
-  out.push(...newLines.slice(0, 40));
-  if (newLines.length > 40) out.push(`... (${newLines.length - 40} more lines)`);
-  return out.join('\n');
+  const shorter = Math.min(oldLines.length, newLines.length);
+  let head = 0, tail = 0;
+  while (head < shorter && oldLines[head] === newLines[head]) head++;
+  while (tail < shorter - head && oldLines.at(-1 - tail) === newLines.at(-1 - tail)) tail++;
+  const equal = count => count ? [`... (${count} unchanged lines)`] : [];
+  const removed = oldLines.slice(head, oldLines.length - tail).join('\n');
+  const text = [
+    `--- old (${oldLines.length} lines, ${oldText.length} characters)`,
+    `+++ new (${newLines.length} lines, ${newText.length} characters)`,
+    ...equal(head),
+    '--- BEGIN OLD ---', removed.slice(0, MAX_OLD_CHARS),
+    '--- BEGIN NEW ---', ...newLines.slice(head, newLines.length - tail),
+    ...equal(tail),
+  ].join('\n');
+  return { text, hidden: Math.max(0, removed.length - MAX_OLD_CHARS) };
 }
 
 function fetchParentInoIdent(parentDir) {
@@ -307,7 +316,7 @@ export const fileWriteTool = {
       const oldContent = oldBuffer.toString('utf8');
       const oldHash = isCreate ? null : sha256(oldContent);
       const newHash = sha256(content);
-      const diffPreview = isCreate ? null : buildDiffPreview(oldContent, content);
+      const { text: diffPreview = null, hidden: diffHidden = 0 } = isCreate ? {} : buildDiffPreview(oldContent, content);
 
       // ── 4. UI approval — until this returns, ZERO disk side-effect ────
       let approved;
@@ -321,10 +330,11 @@ export const fileWriteTool = {
           baseDir: workspacePath,
           isCreate,
           contentSize: content.length,
-          contentPreview: isCreate ? content.slice(0, 4000) : null,
+          contentPreview: isCreate ? content : null,
           oldHash,
           newHash,
           diffPreview,
+          diffHidden,
         });
       } catch (err) {
         return {

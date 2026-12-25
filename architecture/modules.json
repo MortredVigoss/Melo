@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 777,
-      "edges": 2718,
+      "modules": 780,
+      "edges": 2722,
       "roots": [
         "src",
         "desktop-ui",
@@ -736,7 +736,7 @@
         "src/shared/{executionMetadata,executionScene,replyDocument,sessionEvents,sessionEvents.test,conversationTopics,conversationTopics.test}.js",
         "src/http/{chatRoutes,executionRoutes,runRoutes,runStream}.js",
         "src/http/backgroundRun.http.test.js",
-        "src/runtime/{liveRuns,runReplay,userWait}.js",
+        "src/runtime/{liveRuns,runReplay,sleepBeat,sleepWatch,userWait}.js",
         "desktop-ui/features/runs/**",
         "desktop-ui/e2e/backgroundRun.browser.test.js",
         "shared/replyDocument.js",
@@ -768,7 +768,7 @@
       "modules": {
         "desktop-ui": 42,
         "shared": 66,
-        "src": 79
+        "src": 81
       },
       "entryModules": [
         {
@@ -1170,6 +1170,12 @@
           ]
         },
         {
+          "module": "src/runtime/sleepWatch.js",
+          "importedBy": [
+            "tools"
+          ]
+        },
+        {
           "module": "src/runtime/userWait.js",
           "importedBy": [
             "agents",
@@ -1283,7 +1289,7 @@
       ],
       "dependsOn": {
         "agents": 37,
-        "approvals": 6,
+        "approvals": 7,
         "channels": 2,
         "desktop-shell": 27,
         "knowledge": 5,
@@ -1305,11 +1311,11 @@
         "knowledge": 1,
         "media": 22,
         "memory": 13,
-        "platform": 47,
+        "platform": 46,
         "projects": 1,
         "settings": 15,
         "sync": 4,
-        "tools": 36,
+        "tools": 37,
         "voice": 3
       },
       "httpRoutes": [
@@ -1511,6 +1517,7 @@
           "src/runtime/liveRuns.test.js",
           "src/runtime/runBudget.test.js",
           "src/runtime/sharedAgentCore.completion.test.js",
+          "src/runtime/sleepWatch.test.js",
           "src/runtime/userWait.test.js",
           "src/services/chat/agentLoopFixes.graph.test.js",
           "src/services/chat/attachmentExternalization.test.js",
@@ -2932,7 +2939,7 @@
       "dependsOn": {
         "agents": 8,
         "approvals": 39,
-        "chat": 36,
+        "chat": 37,
         "desktop-shell": 17,
         "development": 1,
         "knowledge": 3,
@@ -3888,7 +3895,7 @@
       },
       "usedBy": {
         "agents": 3,
-        "chat": 6,
+        "chat": 7,
         "desktop-shell": 6,
         "knowledge": 3,
         "media": 1,
@@ -3977,6 +3984,7 @@
           "src/reminders/scheduler.test.js",
           "src/reminders/taskRecord.test.js",
           "src/safety/apiSurface.test.js",
+          "src/safety/approvalCard.http.test.js",
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
           "src/safety/chatScopedGrants.test.js",
@@ -4413,6 +4421,7 @@
           "desktop-pet/tests/control-server.test.js",
           "desktop-pet/tests/melo-client.test.js",
           "desktop-pet/tests/owner-pipe.test.js",
+          "desktop-pet/tests/permission-card.test.js",
           "desktop-pet/tests/runtime-info.test.js",
           "desktop-pet/tests/skin-store.test.js",
           "desktop-pet/tests/winter-idle-cadence.test.js",
@@ -4511,7 +4520,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 78
+        "src": 79
       },
       "entryModules": [
         {
@@ -4923,7 +4932,7 @@
         "agents": 32,
         "approvals": 18,
         "channels": 6,
-        "chat": 47,
+        "chat": 46,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -5009,6 +5018,7 @@
           "src/runtime/providerPayloadText.test.js",
           "src/runtime/reconcileDerivedFacts.test.js",
           "src/runtime/routingDeadline.test.js",
+          "src/runtime/runClock.http.test.js",
           "src/runtime/runDeadline.test.js",
           "src/runtime/runtimeBehavior.test.js",
           "src/runtime/searchCacheEvidence.test.js",

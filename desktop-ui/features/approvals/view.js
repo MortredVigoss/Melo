@@ -64,6 +64,8 @@ function addressCopy(address) {
       ...(address.addresses || []).filter(ip => ip !== address.host).map(ip => t('实际地址：{address}', { address: ip }))] };
 }
 
+const shortened = (text, max) => String(text).length > max ? String(text).slice(0, max) + '…' : String(text);
+
 /**
  * The card for one queued task-scope request (plan A phase A4-1, 2026-11-04):
  * an internal member lists the gated tools it may need for this assignment and
@@ -89,7 +91,7 @@ export function renderTaskScopePrompt(entry) {
         </div>
         <div class="tool-permission-body">
           <div class="tool-permission-tool-name">${escapeHtml(entry.agentId || 'Agent')} · ${escapeHtml(label)}</div>
-          ${entry.task ? ui`<p class="page-kicker-tip">${escapeHtml(t('子任务：{task}', { task: String(entry.task).slice(0, 400) }))}</p>` : ''}
+          ${entry.task ? ui`<p class="page-kicker-tip">${escapeHtml(t('子任务：{task}', { task: shortened(entry.task, 400) }))}</p>` : ''}
           ${entry.confirmError ? ui`<div class="file-safety-warn" role="alert">${escapeHtml(entry.confirmError)}</div>` : ''}
           ${address ? ui`<pre class="tool-permission-args" data-local-address>${escapeHtml(address.lines.join('\n'))}</pre>` : ''}
           <ul class="task-scope-tools">${tools.map(id => ui`<li><code>${escapeHtml(id)}</code></li>`).join('')}</ul>

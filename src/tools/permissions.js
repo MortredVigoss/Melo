@@ -363,7 +363,7 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
         task: String(task || '').slice(0, 2000),
         label: String(label || ''),
         ...(confirm ? { confirm } : {}),
-        ...(address ? { address: { url: String(address.url).slice(0, 2000), host: address.host, port: address.port, addresses: address.addresses } } : {}),
+        ...(address ? { address: { url: String(address.url), host: address.host, port: address.port, addresses: address.addresses } } : {}),
         ...(schedule ? { schedule } : {}),
         chatId,
         runId: context.runId,
