@@ -18,6 +18,7 @@ const finished = task => task.status === 'ready' && task.nextRunAt === null;
 
 function statusChip(task) {
   const [tone, text] = task.runningSince ? ['is-accent', t('正在运行')]
+    : task.waitsForChat ? ['is-warning', t('等对话结束')]
     : task.status === 'waiting' ? ['is-warning', t('等你处理')]
     : task.status === 'paused' ? ['is-warning', task.pausedFor === 'failures' ? t('连续失败 {count} 次，已暂停', { count: task.failures }) : task.pausedFor === 'conversation' ? t('对话已删除，已暂停') : t('已暂停')]
     : finished(task) ? ['is-muted', t('已结束')] : ['is-success', t('已安排')];
@@ -48,6 +49,9 @@ function waitingList(task) {
   </div>`;
 }
 
+const chatNote = task => task.waitsForChat
+  ? ui`<p class="list-row-meta" data-schedule-chat-busy>到时间了，但这个任务的对话还没结束，可能有卡片在等你回答。对话结束后会自动补跑一次，其他任务不受影响。</p>` : '';
+
 function actions(task) {
   const id = escapeHtml(task.id);
   const button = (action, label, primary = false) => ui`<button class="small-button ${primary ? 'is-primary' : ''}" type="button" data-action="schedule-action" data-task-action="${action}" data-task-id="${id}">${escapeHtml(label)}</button>`;
@@ -55,10 +59,10 @@ function actions(task) {
   const main = task.runningSince ? button('stop', t('停止这一次'))
     : task.status !== 'ready' ? button('resume', once && task.schedule.at <= Date.now() ? t('再运行一次') : t('继续'), true)
     : finished(task) ? button('run', t('再运行一次'))
-    : button('run', t('现在运行')) + button('pause', t('暂停'));
+    : (task.waitsForChat ? '' : button('run', t('现在运行'))) + button('pause', t('暂停'));
   return ui`<fieldset class="inline-actions" ${schedulesState.busy ? 'disabled aria-busy="true"' : ''}>
     ${main}
-    ${task.runs.length ? ui`<button class="small-button" type="button" data-action="open-chat" data-chat-id="${escapeHtml(task.chatId)}">打开对话</button>` : ''}
+    ${task.runs.length || task.waitsForChat ? ui`<button class="small-button" type="button" data-action="open-chat" data-chat-id="${escapeHtml(task.chatId)}">打开对话</button>` : ''}
     <button class="small-button is-danger" type="button" data-action="schedule-delete" data-task-id="${id}">${escapeHtml(schedulesState.confirming === task.id ? t('确认删除') : t('删除'))}</button>
   </fieldset>`;
 }
@@ -66,11 +70,12 @@ function actions(task) {
 function taskRow(task) {
   const { timeZone } = task.schedule;
   const elsewhere = timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const next = task.status === 'ready' && task.nextRunAt !== null ? t('下次 {time}', { time: momentText(task.nextRunAt, task.schedule) }) : '';
+  const next = task.status === 'ready' && task.nextRunAt !== null && !task.waitsForChat ? t('下次 {time}', { time: momentText(task.nextRunAt, task.schedule) }) : '';
   return ui`<div class="list-row" data-schedule="${escapeHtml(task.id)}" data-schedule-status="${escapeHtml(task.runningSince ? 'running' : finished(task) ? 'finished' : task.status)}">
     <div class="thread-meta">${statusChip(task)}<span class="meta-label">${escapeHtml([whenText(task.schedule), next, elsewhere ? timeZone : ''].filter(Boolean).join(' · '))}</span></div>
     <div class="list-row-title">${escapeHtml(task.title)}</div>
     ${task.runs[0] ? ui`<div class="list-row-meta">上次：${runLine(task.runs[0], task)}</div>` : ''}
+    ${chatNote(task)}
     ${waitingList(task)}
     <details class="quality-details"><summary>任务内容与权限</summary>
       <pre class="tool-permission-args">${escapeHtml(task.prompt)}</pre>

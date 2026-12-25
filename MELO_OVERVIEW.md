@@ -26,7 +26,7 @@
 
 - **后台长任务** 12-25 任务由服务持有，窗口只显示。关窗口不停止，重新打开接着看，顶栏列出全部任务并可停止，完成或等确认时发 macOS 通知，最多同时 5 个。入口 `src/runtime/liveRuns.js`、`src/services/chat/liveChatRun.js`、`desktop-app/RunMonitor.swift`。更新安装后用 `npm run check:installed` 在真 Mac 上检查关窗口、重新打开、停止、退出和沙箱卡片，通知要自己看。[行为、链路、边界与真机步骤](docs/background-runs-20261225.md)。
 
-- **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，12-25 起有了定时任务：对话里说一声，在卡片上同意后，到点自动运行，在自定义 → 定时任务里管理，触发器是 `src/services/task/scheduledTasks.js`。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。
+- **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，12-25 起有了定时任务：对话里说一声，在卡片上同意后，到点自动运行，在自定义 → 定时任务里管理，触发器是 `src/services/task/scheduledTasks.js`。命令只往里写的文件不再算输入，对话里有没回答的卡片时只有它自己的任务等着。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。
 
 - **计算向量时退出** 服务端收到停止信号（#40）或遇到未捕获异常（#44）、命令行收到 Ctrl-C 或结束信号（#43）后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown` 与 `_emergencyExit`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
 

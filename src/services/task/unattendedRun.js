@@ -7,6 +7,7 @@ import { createUnattendedAuthority } from '../../safety/unattended.js';
 import { createChatRecord } from '../../state/conversation.js';
 import { updateStateAtomically } from '../../state/stateStore.js';
 import { sendChatMessage } from '../chat/sendChatMessage.js';
+import { chatBusy, holdChat } from '../chat/turnScheduler.js';
 import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
 import { closingError, liveRunsFor } from '../../runtime/liveRuns.js';
 
@@ -16,7 +17,8 @@ import { closingError, liveRunsFor } from '../../runtime/liveRuns.js';
  * safety/unattended.js in place of the approval cards.
  *
  * Whoever decides that it is time calls `run`. One task never runs twice at once,
- * and a run that was cut off is not repeated (reminders/taskRecord.js).
+ * and a run that was cut off is not repeated (reminders/taskRecord.js). While
+ * another turn has the task's conversation, a run is refused before it is taken.
  */
 export function createUnattendedRunner({ home, store, send = sendChatMessage, update = updateStateAtomically }) {
   const active = new Set();
@@ -32,7 +34,19 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     }, { home });
   }
 
-  async function perform(taskId, signal, { due, onStart, stop }) {
+  async function stored(taskId) {
+    const task = (await store.tasks()).find(row => row.id === taskId);
+    if (!task) throw taskError('TASK_NOT_FOUND', 'Task not found.');
+    return task;
+  }
+
+  async function perform(taskId, options) {
+    const hold = holdChat({ home, chatId: (await stored(taskId)).chatId });
+    if (!hold) throw taskError('CHAT_BUSY', 'The conversation of this task is still in use.');
+    try { return await performIn(hold, taskId, options); } finally { hold.release(); }
+  }
+
+  async function performIn(hold, taskId, { signal, due, onStart, stop }) {
     let run, live = null;
     const task = await store.changeTask(taskId, (record, now) => { run = (due ? claimDueRun : claimRun)(record, now); });
     onStart?.();
@@ -45,7 +59,7 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
       // In the list of everything that runs, with its stop button and its notification.
       live = liveRunsFor(home).open({ kind: 'task', runId: base.runId, requestId: base.requestId, chatId: task.chatId, title: task.title, language: base.interfaceLanguage, stop });
       signal.throwIfAborted();
-      const context = Object.freeze({ ...base, onWork: turn => { work = turn; },
+      const context = Object.freeze({ ...base, hold, onWork: turn => { work = turn; },
         // Pictures cost money even where the provider makes them inside its own reply.
         unattended: authority, requestToolPolicy: Object.freeze({ mediaUnconfirmed: true }) });
       receipt = await send({ chatId: task.chatId, content: task.prompt, agentId: task.agentId, background: true, preserveSelection: true, context, signal,
@@ -73,15 +87,16 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     async run(taskId, { signal, due = false, onStart } = {}) {
       if (stopping) throw taskError('RUNNER_STOPPED', 'Melo is closing.');
       const controller = new AbortController();
-      const work = perform(taskId, AbortSignal.any([controller.signal, signal].filter(Boolean)), { due, onStart, stop: reason => controller.abort(reason) });
+      const work = perform(taskId, { signal: AbortSignal.any([controller.signal, signal].filter(Boolean)), due, onStart, stop: reason => controller.abort(reason) });
       const entry = { controller, work };
       active.add(entry);
       try { return await work; } finally { active.delete(entry); }
     },
+    /** null when the task's conversation is free, otherwise a promise for the moment to look again. */
+    busy: task => chatBusy({ home, chatId: task.chatId }),
     /** The user approved this exact command, in the task's own folder as it is now. */
     async approveCommand(taskId, command) {
-      const task = (await store.tasks()).find(row => row.id === taskId);
-      if (!task) throw taskError('TASK_NOT_FOUND', 'Task not found.');
+      const task = await stored(taskId);
       if (typeof command !== 'string' || !command.trim()) throw taskError('INVALID_COMMAND', 'A command is required.');
       const inputs = await commandInputs(command, await folder(task));
       return store.changeTask(taskId, (record, now) => approveCommand(record, { command, inputs }, now));

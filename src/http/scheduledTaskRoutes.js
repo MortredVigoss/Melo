@@ -12,11 +12,11 @@ const ACTIONS = {
   delete: (tasks, { id }) => tasks.remove(id),
   'approve-command': (tasks, { id, command }) => tasks.approveCommand(id, command),
 };
-const CONFLICTS = new Set(['TASK_RUNNING', 'TASK_NOT_READY', 'TASK_DAY_LIMIT', 'COMMAND_NOT_WAITING', 'TOO_MANY_COMMANDS']);
+const CONFLICTS = new Set(['TASK_RUNNING', 'TASK_NOT_READY', 'TASK_DAY_LIMIT', 'CHAT_BUSY', 'COMMAND_NOT_WAITING', 'TOO_MANY_COMMANDS']);
 
-const view = ({ id, title, prompt, chatId, status, pausedFor = null, schedule, nextRunAt, failures, limits, usage, commands, run, runs, createdAt }) => ({
+const view = ({ id, title, prompt, chatId, status, pausedFor = null, schedule, nextRunAt, failures, limits, usage, commands, run, runs, createdAt, waitsForChat }) => ({
   id, title, prompt, chatId, status, pausedFor, schedule, nextRunAt, failures, limits, usage, createdAt,
-  commands: commands.map(row => row.command), runningSince: run?.startedAt || null, runs,
+  commands: commands.map(row => row.command), runningSince: run?.startedAt || null, waitsForChat, runs,
 });
 
 export function createScheduledTaskRoutes({ tasks }) {
