@@ -463,12 +463,12 @@
       "delegate": "handing work to other agents"
     },
     "effectKinds": {
-      "write": "create or save a file or record",
-      "edit": "change an existing file or record",
+      "write": "save something as a file or record that stays after the reply. Words or code given in the reply itself are not an effect",
+      "edit": "change an existing file or record. Changing a picture, sound or video is generate_media",
       "delete": "remove a file or record",
       "move": "move or rename a file or record",
       "send": "deliver a message or publish something to other people",
-      "generate_media": "produce a new image, audio or video, or a changed version of one",
+      "generate_media": "produce a new image, audio or video, or change how an existing one looks or sounds",
       "operate_device": "operate an app or the screen of a device",
       "navigate": "start route guidance to a place"
     },
@@ -535,9 +535,9 @@
       "revises": "whether the effect changes the supplied or earlier item itself. False when it produces something new, also when supplied material is only used for it",
       "confidence": "how certain it is that the user asks for this effect now, from 0 to 1",
       "needsCurrentData": "whether a correct answer depends on public information that has to be looked up",
-      "continuesPrevious": "whether what the user wants now was already asked for completely in `previous`, so that the message only says to go on, try again or go ahead. A follow-up question wants something more and is false",
+      "continuesPrevious": "whether what the user wants now was already asked for completely in `previous`, so that the message only says to go on, try again or go ahead. A follow-up question wants something more and is false. Thanks or a goodbye wants nothing and is false",
       "replyLanguage": "language code of the reply itself: the one the user asks to be answered in, otherwise the language of their own words. The language of a text they want translated or produced does not count. und when their own words do not show a language",
-      "refersToPreviousAttachment": "whether the message is about something listed in `attachments.previous`",
+      "refersToPreviousAttachment": "whether the message is about one particular item listed in `attachments.previous`. A question about such things in general, or about what comes with the current message, is not",
       "linksToRead": "numbers of the links in `message` whose content the user wants read"
     },
     "instructions": [
