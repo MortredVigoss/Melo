@@ -10,6 +10,7 @@
 | offlineMemory | MELO_OFFLINE_ONLY | false | 记忆提取、压缩、向量只使用本机服务；不改变聊天连接 |
 | mediaExtraction | MELO_DISABLE_MEDIA（反向） | true | 提取附件内容 |
 | externalWebReaders | MELO_DISABLE_EXTERNAL_WEB_READERS（反向） | true | 允许已配置的外部网页读取服务 |
+| commandSandbox | MELO_DISABLE_COMMAND_SANDBOX（反向） | true | 在系统沙箱里运行命令，规则见下文 |
 | toolTrace | MELO_TOOL_TRACE_ALWAYS | false | 显示成功工具记录 |
 
 覆盖接受 true/false、1/0，不区分大小写；空或无效值使用保存值。不会改写 process.env。每次操作在入口捕获环境与当前 home。旧 toolChainHistory=true 在没有新版值时保留。
@@ -26,7 +27,25 @@ Melo 启动的进程不会拿到 Melo 的全部环境变量。规则在 `src/run
 
 名字里有 key、token、secret、password 等词，或值是带密码的地址，就当作密钥。代理变量例外，会原样传下去，所以代理地址里的密码子进程能看到。被拦下的变量只在提示里写名字，不写值。
 
-这只管环境变量。命令仍以当前用户的身份运行，能读的文件不变。
+这只管环境变量。命令能读写哪些文件由系统沙箱决定。
+
+## 命令的系统沙箱
+
+规则在 `src/safety/commandSandbox.js`，唯一的调用方是 `src/tools/builtins/bashTool.js`，对话、成员和无人在场的任务都经过它。
+
+| 位置 | 命令能做什么 |
+| --- | --- |
+| 工作文件夹、临时目录、常用工具的缓存 | 读写 |
+| 存放密钥和登录信息的位置、整个 MELO_HOME | 不能读写。例外：本对话的工作文件夹可读写，技能、附件和媒体缓存可读 |
+| 其他位置 | 只读 |
+
+macOS 用系统自带的 `sandbox-exec`，并禁止命令打开或控制其他应用、经 `launchctl` 或 Docker 在沙箱外启动程序。Linux 用 `bwrap`（软件包 bubblewrap）。第一次用到时实际试跑一次；没有可用的沙箱时，命令照旧运行，命令卡片和「运行行为」里写明沙箱未启用。
+
+命令失败，并且报错对得上沙箱的规则时，出现第二张卡片，列出被拦下的位置。允许后命令在沙箱外从头再运行一次。这个许可只管一次，没有“本次任务”和“始终允许”。命令明知要出沙箱时可以直接申请，只出现一张卡片。没有用户在场时一律停下等用户。
+
+关闭：「定制 → 高级 → 运行行为」取消勾选“在系统沙箱里运行命令”，从下一条命令生效；或用 `MELO_DISABLE_COMMAND_SANDBOX=1` 启动。
+
+不在范围内：网络访问，工作文件夹里自己放的密钥，外部工具服务（MCP），界面上的固定命令模板，以及自带容器的开发任务。
 
 ## 服务、预算与安装
 

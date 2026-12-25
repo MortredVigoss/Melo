@@ -12,6 +12,7 @@
 | 离线记忆 | MELO_OFFLINE_ONLY | false，不改变聊天服务连接 |
 | 附件提取 | MELO_DISABLE_MEDIA | false；对应 mediaExtraction=true |
 | 外部网页读取 | MELO_DISABLE_EXTERNAL_WEB_READERS | false；对应 externalWebReaders=true |
+| 命令的系统沙箱 | MELO_DISABLE_COMMAND_SANDBOX | false；对应 commandSandbox=true |
 | 工具记录 | MELO_TOOL_TRACE_ALWAYS | false |
 
 以上接受 1/0 或 true/false（大小写不敏感），无效 / 空值使用已保存值。界面显示有效值、覆盖来源和锁定状态。允许浏览器工具不等于授权执行，原有审批继续有效。
