@@ -6,6 +6,7 @@ import { interpretationInput, interpretationRequest } from './request.js';
 import { parseInterpretation, requestsEffect } from './parse.js';
 import { interpretationSchema, LIMIT_NAMES } from './schema.js';
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
+import { PROVIDER_DEFAULTS } from '../providerDefaults.js';
 
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
 const user = content => ({ role: 'user', content });
@@ -32,7 +33,7 @@ test('what passed the evaluation is the default with an evaluated reader only, a
   assert.deepEqual(Object.entries(interpretationModes({}, '', true)).filter(([, mode]) => mode === 'model').map(([name]) => name), passed);
   const own = interpretationModes({ restrictions: 'rules', delivery: 'shadow', intent: 'model' }, 'routing=rules', true);
   assert.deepEqual([own.restrictions, own.delivery, own.intent, own.routing, own.continuation], ['rules', 'shadow', 'model', 'rules', 'model']);
-  const [[authMode, [model]]] = Object.entries(POLICY.measuredReaders);
+  const [[authMode, [model]]] = Object.entries(PROVIDER_DEFAULTS.auxiliary.measuredInterpreters);
   assert.equal(measuredReader({ authMode, model }), true);
   for (const reader of [undefined, null, {}, { authMode }, { authMode, model: 'other' }, { authMode: 'api-key', model }, { authMode: 'constructor', model }]) assert.equal(measuredReader(reader), false);
   assert.equal(interpretationOperation({ action: 'modes' }).decides, false, 'a host that names no reader keeps the rules');
