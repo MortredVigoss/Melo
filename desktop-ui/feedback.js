@@ -2,7 +2,7 @@ import { t } from './i18n.js';
 
 const documents = new WeakMap();
 function stateFor(doc) {
-  if (!documents.has(doc)) documents.set(doc, { scope: 'page', root: doc.body, notices: new Map(), timer: null });
+  if (!documents.has(doc)) documents.set(doc, { scope: 'page', root: doc.body, notices: new Map(), timer: null, kept: [] });
   return documents.get(doc);
 }
 function noticeNode(doc, { level, text }, dismiss, toast = false) {
@@ -34,9 +34,46 @@ export function renderNotifications(root, { scope = 'page' } = {}) {
   node.dataset.pageNotice = scope;
   (root.querySelector('.content-shell') || root).prepend(node);
 }
+// Things that happened by themselves, a few at a time. Each one gets its own full
+// reading time, which counts only while the user is at this window.
+const KEPT_AT_ONCE = 4, KEPT_MS = 8000;
+const userAway = doc => doc.hidden || !doc.hasFocus();
+function showKept(doc, state) {
+  let stack = doc.querySelector('.kept-notices');
+  if (!state.kept.length) { stack?.remove(); return; }
+  if (!stack) { stack = doc.createElement('div'); stack.className = 'kept-notices'; doc.body.append(stack); }
+  for (const entry of state.kept.slice(0, KEPT_AT_ONCE)) {
+    if (entry.node) continue;
+    const leave = () => {
+      clearTimeout(entry.timer);
+      entry.node.remove();
+      state.kept = state.kept.filter(item => item !== entry);
+      showKept(doc, state);
+    };
+    entry.read = () => {
+      clearTimeout(entry.timer);
+      entry.timer = userAway(doc) ? null : setTimeout(() => { entry.timer = null; if (userAway(doc)) entry.read(); else leave(); }, KEPT_MS);
+      entry.timer?.unref?.();
+    };
+    entry.node = noticeNode(doc, entry.notice, leave, true);
+    stack.append(entry.node);
+    entry.read();
+  }
+}
+function keepNotice(doc, state, notice) {
+  if (!state.watching) {
+    state.watching = true;
+    const back = () => { for (const entry of state.kept) if (entry.node && !entry.timer) entry.read(); };
+    doc.addEventListener('visibilitychange', back);
+    doc.defaultView?.addEventListener('focus', back);
+  }
+  state.kept.push({ notice, node: null, timer: null });
+  showKept(doc, state);
+}
 // Errors persist in the page. Success/info use one timed toast. Callers may
 // additionally request an error toast when the originating surface is hidden.
-export function notify({ level = 'info', text, scope, toast = level !== 'error' } = {}) {
+// `keep`: does not take the place of another toast, and none takes its place.
+export function notify({ level = 'info', text, scope, toast = level !== 'error', keep = false } = {}) {
   if (typeof document === 'undefined') return;
   const doc = document, state = stateFor(doc), key = scope || state.scope;
   const notice = { level, text };
@@ -44,6 +81,7 @@ export function notify({ level = 'info', text, scope, toast = level !== 'error' 
   else if (level === 'success') state.notices.delete(key);
   renderNotifications(state.root, { scope: state.scope });
   if (!toast) return;
+  if (keep) { keepNotice(doc, state, notice); return; }
   clearTimeout(state.timer);
   doc.querySelector('#flash-toast')?.remove();
   const node = noticeNode(doc, notice, () => node.remove(), true);

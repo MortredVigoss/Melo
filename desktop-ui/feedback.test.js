@@ -41,3 +41,26 @@ test('success clears its page error and a newer toast gets its own full lifetime
   t.mock.timers.tick(2000);
   assert.equal(document.querySelector('#flash-toast'),null);
 });
+
+test('kept notices stand beside each other, each for its own reading time while the user is there', t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const dom = new JSDOM('<main id="app"></main>', { pretendToBeVisual: true });
+  const previous = globalThis.document; globalThis.document = dom.window.document;
+  t.after(() => { globalThis.document = previous; dom.window.close(); });
+  let here = true; document.hasFocus = () => here;
+  const shown = () => [...document.querySelectorAll('.kept-notices .ui-notice > span')].map(node => node.textContent);
+  const keep = text => notify({ text, keep: true });
+  for (const text of ['1', '2', '3', '4', '5']) keep(text);
+  notify({ text: 'copied' });
+  assert.deepEqual(shown(), ['1', '2', '3', '4']);
+  assert.match(document.querySelector('#flash-toast').textContent, /copied/, 'an ordinary toast has its own place');
+  document.querySelector('.kept-notices button').click();
+  assert.deepEqual(shown(), ['2', '3', '4', '5'], 'the next one comes when there is room');
+  t.mock.timers.tick(4000); here = false; t.mock.timers.tick(60_000);
+  assert.deepEqual(shown(), ['2', '3', '4', '5'], 'nobody was there to read them');
+  here = true; dom.window.dispatchEvent(new dom.window.Event('focus'));
+  t.mock.timers.tick(7000);
+  assert.equal(shown().length, 4);
+  t.mock.timers.tick(2000);
+  assert.equal(document.querySelector('.kept-notices'), null);
+});

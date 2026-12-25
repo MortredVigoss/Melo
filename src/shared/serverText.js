@@ -102,6 +102,20 @@ export const SERVER_TEXT = {
     "ko": "완료하지 못했습니다",
     "es": "No terminó"
   },
+  "reminderDue": {
+    "zh": "到提醒时间了",
+    "en": "It is time",
+    "ja": "リマインダーの時間です",
+    "ko": "알림 시간입니다",
+    "es": "Es la hora"
+  },
+  "reminderDueNotification": {
+    "zh": "有一条提醒到时间了，点开查看。",
+    "en": "A reminder is due. Open to see it.",
+    "ja": "リマインダーの時間です。開いて確認できます。",
+    "ko": "알림 시간이 되었습니다. 열어서 확인하세요.",
+    "es": "Tienes un recordatorio. Abre para verlo."
+  },
   "runDoneNotification": {
     "zh": "任务已完成，点开查看结果。",
     "en": "A task has finished. Open to see the result.",

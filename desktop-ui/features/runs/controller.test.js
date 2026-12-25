@@ -10,7 +10,7 @@ const row = (id, status = 'running') => ({ runId: `run-${id}`, requestId: `reque
 
 function harness(t) {
   const { document } = new JSDOM('<main></main>').window;
-  const state = { runs: [], notices: [], view: null, sending: false, idle: false, fail: null }, calls = [], toasts = [], followed = [];
+  const state = { runs: [], notices: [], view: null, sending: false, idle: false, here: true, unread: [], fail: null }, calls = [], toasts = [], followed = [];
   let refreshes = 0;
   const main = document.querySelector('main');
   let feature;
@@ -20,11 +20,12 @@ function harness(t) {
     api: async (path, options = {}) => {
       calls.push([path, options.body]);
       if (state.fail) throw state.fail;
-      return { runs: state.runs, notice: 7, notices: state.notices.splice(0) };
+      if (options.signal) return new Promise((resolve, reject) => { state.wake = resolve; options.signal.addEventListener('abort', () => reject(options.signal.reason)); });
+      return { runs: state.runs, unread: state.unread, notice: 7, notices: state.notices.splice(0), ...(state.revision ? { revision: state.revision } : {}) };
     },
     render: paint, bgRender: paint, notify: ({ text }) => toasts.push(text), refreshBootstrap: async () => { refreshes++; },
-    chatInView: () => state.view, followRuns: runs => followed.push(runs.map(run => run.runId)), settledHere: id => id === 'request-mine', endedHere: id => state.ended === id,
-    sendingHere: () => state.sending, pageIdle: () => state.idle,
+    chatInView: () => state.view, followRuns: runs => followed.push(runs.map(run => run.runId)), settledHere: id => id === undefined || id === 'request-mine', endedHere: id => state.ended === id,
+    sendingHere: () => state.sending, pageIdle: () => state.idle, userHere: () => state.here,
     escapeHtml: value => String(value ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`),
   });
   t.after(() => clearTimeout(feature.getState().timer));
@@ -75,4 +76,54 @@ test('a run that ends out of sight is told once, and a failed read keeps the lis
   const reads = h.calls.length;
   await h.feature.refresh();
   assert.equal(h.calls.length, reads, 'a hidden window does not ask');
+});
+
+const news = (id, text = '已完成', extra = {}) => ({ id: 1, kind: 'done', runId: `run-${id}`, chatId: `chat-${id}`, title: `问题 ${id}`, text, ...extra });
+const mark = (id, notice = 1) => ({ chatId: `chat-${id}`, notice, kind: 'done', title: `问题 ${id}`, text: '已完成' });
+
+test('several ends at once are each told, and stay marked until their chat is on screen before the user', async t => {
+  const h = harness(t);
+  h.state.runs = [row('a'), row('b'), row('c')];
+  await h.feature.refresh();
+  h.state.runs = [];
+  h.state.notices = [news('a', '在等你确认'), news('a'), news('b', '没有完成'), news('c')];
+  h.state.unread = [mark('a'), mark('b'), mark('c')];
+  await h.feature.refresh();
+  assert.deepEqual(h.toasts, ['「问题 a」已完成', '「问题 b」没有完成', '「问题 c」已完成'], 'one line per task');
+  assert.match(h.main.textContent, /3 段对话有新消息/);
+  await h.press('[data-action=toggle-live-runs]');
+  assert.deepEqual([...h.main.querySelectorAll('.live-run.is-new [data-action=open-chat]')].map(node => node.dataset.chatId), ['chat-a', 'chat-b', 'chat-c']);
+
+  // The chat is on screen, but the user is in another app.
+  h.state.here = false; h.state.view = 'chat-b';
+  h.feature.followAfterRender();
+  await new Promise(done => setTimeout(done));
+  assert.equal(h.calls.some(([path]) => path === '/api/runs/seen'), false);
+  h.state.here = true; h.state.unread = [mark('a'), mark('c')];
+  await h.feature.refresh();
+  assert.deepEqual(h.calls.filter(([path]) => path === '/api/runs/seen'), [['/api/runs/seen', { chatId: 'chat-b', notice: 1 }]]);
+  assert.equal(h.main.querySelectorAll('.live-run.is-new').length, 2);
+});
+
+test('a reminder wakes the page, which reads its chat again and says it there too', async t => {
+  const h = harness(t);
+  Object.assign(h.state, { revision: 5, view: 'chat-a' });
+  await h.feature.refresh();
+  while (!h.state.wake) await new Promise(done => setTimeout(done, 1));
+  assert.equal(h.calls.at(-1)[0], '/api/runs?wait=1&after=5&notice=7');
+  const wake = h.state.wake; h.state.wake = null;
+  wake({ runs: [], unread: [mark('a', 8)], notice: 8, revision: 6, notices: [news('x', '到提醒时间了', { kind: 'reminder', chatId: 'chat-a', title: '买菜' })] });
+  while (!h.state.wake) await new Promise(done => setTimeout(done, 1));
+  assert.equal(h.refreshes(), 1);
+  assert.deepEqual(h.toasts, ['「买菜」到提醒时间了']);
+  assert.deepEqual(h.calls.slice(-2), [['/api/runs/seen', { chatId: 'chat-a', notice: 8 }], ['/api/runs?wait=1&after=6&notice=8', undefined]]);
+
+  // An answer that reaches a hidden window is not used up: it is asked for again.
+  h.state.idle = true;
+  h.state.wake({ runs: [], notice: 9, revision: 7, notices: [news('b')] });
+  await new Promise(done => setTimeout(done, 5));
+  assert.equal(h.toasts.length, 1);
+  h.state.idle = false;
+  await h.feature.refresh();
+  assert.equal(h.calls.filter(([path]) => path === '/api/runs?notice=8').length, 1);
 });

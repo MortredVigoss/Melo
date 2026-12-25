@@ -12,3 +12,7 @@
 #app .live-run__title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #app .live-run__open small{color:var(--text-muted);font-size:12px}
 #app .live-run.is-waiting small{color:var(--reading-gold)}
+#app .live-runs__toggle b{min-width:18px;padding:0 5px;border-radius:999px;background:var(--reading-gold);color:var(--surface-elevated);font-size:12px;line-height:18px;text-align:center}
+#app .live-runs.has-news .live-runs__toggle{border-color:var(--reading-gold)}
+#app .live-run.is-new .live-run__title{font-weight:600}
+@media (max-width:640px){#app .live-runs__list{position:fixed;top:52px;left:16px;right:16px;width:auto}}

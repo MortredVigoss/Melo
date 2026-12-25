@@ -7,13 +7,13 @@ import { readJsonBody, sendJson } from './transport.js';
 
 // How long GET /api/runs?wait=1 stays open when nothing changes.
 const WAIT_MS = 25_000;
-const NOTICE_TEXT = { done: 'runDone', needs_you: 'runNeedsYou', problem: 'runProblem' };
+const NOTICE_TEXT = { done: 'runDone', needs_you: 'runNeedsYou', problem: 'runProblem', reminder: 'reminderDue' };
 const number = value => value === null || value === '' ? undefined : Number(value);
 const identity = source => ({
   runId: source.runId || undefined, requestId: source.requestId || undefined, chatId: source.chatId || undefined,
 });
 
-/** Everything that is running, one run for a window that comes back, and the stop button. */
+/** Everything that is running, one run for a window that comes back, the stop button, and what the user has looked at. */
 export async function handleRunRoutes(request, response, url) {
   const runs = liveRunsFor();
   if (url.pathname === '/api/runs' && request.method === 'GET') {
@@ -26,10 +26,12 @@ export async function handleRunRoutes(request, response, url) {
     });
     off();
     if (gone.signal.aborted) return;
-    sendJson(response, 200, { ...state, notices: state.notices.map(({ language, ...row }) => ({ ...row,
-      text: serverText(NOTICE_TEXT[row.kind], {}, language || undefined),
-      // Names nothing: it can show on a locked screen.
-      notification: serverText(`${NOTICE_TEXT[row.kind]}Notification`, {}, language || undefined) })) });
+    const text = row => serverText(NOTICE_TEXT[row.kind], {}, row.language || undefined);
+    sendJson(response, 200, { ...state,
+      notices: state.notices.map(({ language, ...row }) => ({ ...row, text: text({ ...row, language }),
+        // Names nothing: it can show on a locked screen.
+        notification: serverText(`${NOTICE_TEXT[row.kind]}Notification`, {}, language || undefined) })),
+      unread: state.unread.map(row => ({ chatId: row.chatId, notice: row.notice, kind: row.kind, title: row.title, text: text(row) })) });
     return;
   }
   if (url.pathname === '/api/runs/stream' && request.method === 'GET') {
@@ -41,5 +43,10 @@ export async function handleRunRoutes(request, response, url) {
   if (url.pathname === '/api/runs/stop' && request.method === 'POST') {
     // False when it had already ended, or has not arrived yet; a message that arrives after its stop is refused.
     sendJson(response, 200, { stopped: runs.stop(identity(await readJsonBody(request) || {})) });
+    return;
+  }
+  if (url.pathname === '/api/runs/seen' && request.method === 'POST') {
+    const { chatId, notice } = await readJsonBody(request) || {};
+    sendJson(response, 200, { seen: runs.seen({ chatId, ...(Number.isFinite(notice) ? { notice } : {}) }) });
   }
 }

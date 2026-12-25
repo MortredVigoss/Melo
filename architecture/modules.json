@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 786,
-      "edges": 2752,
+      "edges": 2753,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 201,
+    "routes": 202,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -1335,6 +1335,7 @@
         "POST /api/chats/delete ← src/server.js",
         "POST /api/chats/update ← src/server.js",
         "GET /api/runs ← src/server.js",
+        "POST /api/runs/seen ← src/server.js",
         "POST /api/runs/stop ← src/server.js",
         "GET /api/runs/stream ← src/server.js"
       ],
@@ -3996,6 +3997,7 @@
           "desktop-ui/taskPermissions.browser.test.js",
           "src/domain/task/taskOwners.test.js",
           "src/reminders/delivery.test.js",
+          "src/reminders/reminderNotice.http.test.js",
           "src/reminders/reminderUpgrade.http.test.js",
           "src/reminders/schedule.test.js",
           "src/reminders/scheduler.test.js",
@@ -4035,6 +4037,7 @@
         "swift": []
       },
       "implicit": [
+        "bridge-run-monitor",
         "browser-tests-approval-journey",
         "source-tests-app-js",
         "source-tests-chat-feature",
@@ -4345,6 +4348,7 @@
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
+          "desktop-ui/e2e/reminderNotice.browser.test.js",
           "desktop-ui/e2e/scheduledTask.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
@@ -6187,10 +6191,12 @@
       ],
       "tests": [
         "scripts/native-shutdown.test.js",
-        "src/http/backgroundRun.http.test.js"
+        "src/http/backgroundRun.http.test.js",
+        "src/reminders/reminderNotice.http.test.js"
       ],
-      "note": "原生壳长轮询 GET /api/runs（after、notice、wait），据此决定关窗口和退出时怎么做、何时发 macOS 通知；点通知后以 melo-open-chat 事件让页面打开对话。改返回字段须同步 RunMonitor.swift 的 Decodable 结构",
+      "note": "原生壳长轮询 GET /api/runs（after、notice、wait），据此决定关窗口和退出时怎么做、何时发 macOS 通知，提醒到点也在 notices 里，没看过的对话在 unread 里；点通知后以 melo-open-chat 事件让页面打开对话。改返回字段须同步 RunMonitor.swift 的 Decodable 结构",
       "features": [
+        "approvals",
         "chat",
         "desktop-shell",
         "tooling"

@@ -32,6 +32,16 @@
 验证（云端 Linux）：选中的 6 个 JS 测试文件、语法、链接、翻译、生成物检查全部通过。`ReplyBackgroundTests` 新增了共用、到期、拒绝和进度，状态机逐行改写成 Python 后，同一组断言全部通过。
 未覆盖：没有 Swift，全部 Swift 代码和测试都没编译、没运行。真机后台时长、灵动岛、锁屏、真实模型未试。图片接口等待时没有数据可报。细节见[记录](docs/iphone-background-continuation-20261104.md)。
 
+## 2026-12-25 — 提醒到点就弹，几件事一起结束也不漏 · fix/desktop-reminder-notices
+
+用户看过通知扫描的 11 个 bug 后说“五块都修”，这里是桌面服务和页面的两个（2、9），Mac 壳另开一个 PR。
+以前：“提醒我”到点只往对话里加一条消息，没有通知，开着的窗口要刷新才看得到。几个任务一起结束时，页面只留最后一条 3 秒。
+现在：提醒进入和任务相同的通知，页面立刻显示。每件事各有一条提示，人回到窗口前才开始计时。没看过的对话留在顶栏，打开才消失。
+链路：`scheduler.js:arm` → `delivery.js` → `liveRuns.js:announce` → `/api/runs`（`notices`、`unread`）→ `features/runs/controller.js` → `feedback.js:notify(keep)`；看过后 `POST /api/runs/seen`。壳读同一份 `notices`。
+决定：提醒的 `runId` 用 `reminder_` 加提醒编号，旧版壳照样能解码。消息第一次写进对话时才通知，写完就被强杀的那一瞬间宁可不补，也不重复。
+顺带修了：没有登记的任务会被页面当成“自己已经显示过”而不提示；窄屏上任务列表超出左边。
+验证（云端 Linux）：新测试放到旧代码上失败，新代码上通过。直接相关的测试和页面流程共 941 项，938 项通过、3 项按平台跳过，快查 9 项通过。浏览器里看过宽屏和窄屏。
+未覆盖：真实 Mac 上的系统通知，由 Mac 壳的 PR 验证。没看过的标记只在内存里，退出 Melo 后不保留。iPhone 和 Android 不走这条链路。
 
 ## 2026-12-25 — 高风险的回答先经独立复核 · feat/high-risk-independent-review
 

@@ -3,6 +3,7 @@ import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
 import { loadState, updateStateAtomically } from '../../state/stateStore.js';
 import { getReminderScheduler } from '../../reminders/scheduler.js';
+import { liveRunsFor } from '../../runtime/liveRuns.js';
 import { deleteArchivedChatRuns } from '../../persistence/turnArchive.js';
 import { quarantineDeletedChatFacts } from '../../memory/factRecords.js';
 import { unindexChats } from '../../memory/conversationIndex.js';
@@ -45,6 +46,7 @@ export async function finishChatDeletions(home) {
   for (const id of ids) {
     try {
       await getReminderScheduler(home).cancelChat(id);
+      liveRunsFor(home).seen({ chatId: id });
       deleteArchivedChatRuns(home, id);
       if (unindexed) completed.add(id);
     } catch (error) { console.warn(`Deleted-chat cleanup deferred: ${error.message}`); }
