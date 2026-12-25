@@ -5935,13 +5935,19 @@ function capabilitiesFromMetadata(row = {}) {
     caps.reasoning = caps.reasoningEfforts.length > 0;
     caps.defaultReasoningEffort = row.default_reasoning_level || row.default_reasoning_effort;
   }
+  // The Messages API lists each level with whether the model supports it, and names no default.
+  const levels = row.capabilities?.effort;
+  if (!Array.isArray(efforts) && levels && typeof levels === 'object') {
+    const supported = Object.keys(levels).filter(name => levels[name]?.supported === true);
+    if (supported.length) Object.assign(caps, { reasoning: true, reasoningEfforts: supported });
+  }
   return normalizeModelCapabilities(caps);
 }
 function resolvedModelCapabilities(connection = {}, model = connection.model) {
   const result = { ...normalizeModelCapabilities(connection.modelMetadata?.[model]) };
   const test = connection.visionTest;
   // Transport/auth/recognition failures do not establish a model capability.
-  if (test?.requestedModel === model && test.ok === true) result.vision = true;
+  if (test?.ok === true && test.requestedModel === model) result.vision = true;
   return { ...result, ...normalizeModelCapabilities(connection.modelCapabilities?.[model]) };
 }
 function connectionForModel(config = {}) {

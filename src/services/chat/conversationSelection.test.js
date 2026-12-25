@@ -133,3 +133,13 @@ test('the image check asks about the model the turn runs on', async () => {
   const runnerSource = await readFile(new URL('./chatExecutionRunner.js', import.meta.url), 'utf8');
   assert.match(runnerSource, /model: config\.conversationModelSelected \? config\.model : config\.activeLlmProfileId \? '' : env\.MELO_MODEL \|\| '',/);
 });
+
+test('a picked thinking level is checked, and survives a restart', async () => {
+  const { serializeChatForPersistence } = await import('../../state/chatManifest.js');
+  const choice = { effort: 'high', model: 'some-model' };
+  assert.deepEqual(validateConversationSelection({ reasoningChoice: { ...choice, extra: 'x' } }, {}, config), { reasoningChoice: choice });
+  assert.deepEqual(validateConversationSelection({ reasoningChoice: null }, {}, config), { reasoningChoice: null });
+  assert.throws(() => validateConversationSelection({ reasoningChoice: { effort: 'high' } }, {}, config), /思考档位/);
+  assert.deepEqual(normalizeChat(JSON.parse(JSON.stringify(serializeChatForPersistence({ id: 'a', reasoningChoice: choice })))).reasoningChoice, choice);
+  assert.equal(Object.hasOwn(normalizeChat({ id: 'a', reasoningChoice: { effort: 'high' } }), 'reasoningChoice'), false);
+});

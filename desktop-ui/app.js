@@ -184,6 +184,7 @@ const uiState = {
   // Active chat agent — which agent handles new chats from the home screen
   activeChatAgentId: localStorage.getItem('melo-active-chat-agent') || 'main',
   newChatModel: null,
+  newChatReasoning: null,
   newChatArtifactIds: [],
   newChatProjectId: null,
 };
@@ -353,7 +354,10 @@ const chatFeature = installChatFeature({
   leaveOverview: () => { uiState.neuralOverview = false; uiState.neuralGroup = null; },
   // The next new chat's Agent, project, knowledge and model (shared with
   // startProjectSession and the composer's context picker).
-  newChatSelection: () => ({ agentId: uiState.activeChatAgentId, projectId: uiState.newChatProjectId, artifactIds: uiState.newChatArtifactIds, model: uiState.newChatModel }),
+  newChatSelection: () => ({ agentId: uiState.activeChatAgentId, projectId: uiState.newChatProjectId, artifactIds: uiState.newChatArtifactIds, model: uiState.newChatModel, reasoning: uiState.newChatReasoning }),
+  setNewChatReasoning: choice => { uiState.newChatReasoning = choice; },
+  // Both features are installed further down; resolved at call time.
+  homeNext: () => ({ waiting: runsFeature.waitingRuns(), tasks: schedulesFeature.currentTasks() }),
   selectNewChatAgent: agentId => { uiState.activeChatAgentId = agentId; localStorage.setItem('melo-active-chat-agent', agentId); },
   activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan,
   modelPicker: () => ({ open: uiState.modelPickerOpen, saving: uiState.modelPickerSaving }),
@@ -393,7 +397,8 @@ const runsFeature = installRunsFeature({
   userHere: () => !document.hidden && document.hasFocus(),
 });
 featureActions.register(runsFeature.actions, 'runs');
-const schedulesFeature = installSchedulesFeature({ getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml });
+const schedulesFeature = installSchedulesFeature({ getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml,
+  onHome: () => !pageSuspended && !document.hidden && (uiState.neuralOverview || (uiState.bootstrap?.settings?.activeView === 'chat' && !activeChat())) });
 featureActions.register(schedulesFeature.actions, 'schedules');
 // Customize page (architecture B3): skills, connectors, safety and Tools & Tasks sections.
 const customizeFeature = installCustomizeFeature({
@@ -6301,7 +6306,7 @@ document.addEventListener('visibilitychange', () => {
   agentsFeature.syncRuntimeRefresh({ paused: pageSuspended || document.hidden });
   chatFeature.syncConversationPortrait();
   if (document.hidden) chatFeature.stopVoiceCapture();
-  else runsFeature.refresh();
+  else { runsFeature.refresh(); schedulesFeature.refreshOnReturn(); }
 });
 // Back from another app, also when this window stayed visible: what is on screen is seen now.
 window.addEventListener('focus', () => runsFeature.refresh());

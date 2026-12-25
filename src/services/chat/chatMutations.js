@@ -13,7 +13,7 @@ import { ensureSelectedEntities } from '../../state/stateSelections.js';
 import { getDesktopBootstrap } from '../desktop/bootstrap.js';
 import { createChatRecord } from '../../state/conversation.js';
 
-export async function createChat({ mode, projectId, agentId, modelSelection, contextArtifactIds }) {
+export async function createChat({ mode, projectId, agentId, modelSelection, reasoningChoice, contextArtifactIds }) {
   if (!currentRequestContext()) return runWithRequestContext(createRequestContext(), () => createChat(...arguments));
   const selectionConfig = await getResolvedConfig();
   let createdChatId;
@@ -27,7 +27,7 @@ export async function createChat({ mode, projectId, agentId, modelSelection, con
     });
     if (state.projects.find(p=>p.id===chat.projectId)?.archived) throw new Error('请先恢复此项目，再创建新的项目对话。');
 
-    Object.assign(chat, validateConversationSelection({...(agentId ? {agentId} : {}), ...(modelSelection ? {modelSelection} : {}), ...(contextArtifactIds ? {contextArtifactIds} : {})}, state, selectionConfig));
+    Object.assign(chat, validateConversationSelection({...(agentId ? {agentId} : {}), ...(modelSelection ? {modelSelection} : {}), ...(reasoningChoice ? {reasoningChoice} : {}), ...(contextArtifactIds ? {contextArtifactIds} : {})}, state, selectionConfig));
     createdChatId = chat.id;
     state.chats.unshift(chat);
     state.settings.selectedChatId = chat.id;
@@ -56,7 +56,7 @@ export async function updateChat(chatId, patch = {}) {
     }
 
     const currentChat = state.chats[chatIndex];
-    if ((Object.hasOwn(patch, 'agentId') || Object.hasOwn(patch, 'modelSelection') || Object.hasOwn(patch, 'projectId') || Object.hasOwn(patch, 'contextArtifactIds')) && state.chatRuns?.some(run=>run.chatId===chatId && run.status==='running')) throw new Error('请等待当前回复结束后再切换角色或模型。');
+    if ((Object.hasOwn(patch, 'agentId') || Object.hasOwn(patch, 'modelSelection') || Object.hasOwn(patch, 'reasoningChoice') || Object.hasOwn(patch, 'projectId') || Object.hasOwn(patch, 'contextArtifactIds')) && state.chatRuns?.some(run=>run.chatId===chatId && run.status==='running')) throw new Error('请等待当前回复结束后再切换角色或模型。');
     const selection = validateConversationSelection(patch, state, selectionConfig);
     if (Object.hasOwn(selection, 'projectId') && selection.projectId !== currentChat.projectId) {
       moveChatProject(state, currentChat, selection.projectId, new Date().toISOString());

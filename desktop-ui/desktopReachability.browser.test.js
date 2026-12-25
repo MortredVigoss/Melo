@@ -69,7 +69,7 @@ test('desktop controls remain reachable through short windows, long content, ove
     const toggle=page.locator('[data-action=neural-group][data-group=chat]');
     if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-    const history=page.locator('[data-action=open-chat][data-chat-id=layout-chat]');
+    const history=page.locator('.neural-branch[data-action=open-chat][data-chat-id=layout-chat]');
     await visibleHit(history,'small-window history entry');
     await page.screenshot({path:join(proof,'after-chat-branches-800x500.png')});
     await history.click();await page.locator('.message.assistant').waitFor();

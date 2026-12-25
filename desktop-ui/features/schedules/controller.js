@@ -1,9 +1,9 @@
 // Loads the stored schedules, keeps them current while the page is open and
 // sends the user's decisions. Everything is decided and saved by the server.
 import { t } from '../../i18n.js';
-import { bindSchedulesContext, bgRender, getBootstrap, notify, render, schedulesApi } from './context.js';
+import { bindSchedulesContext, bgRender, getBootstrap, notify, onHome, render, schedulesApi } from './context.js';
 
-const RUNNING_MS = 4_000, IDLE_MS = 20_000;
+const RUNNING_MS = 4_000, IDLE_MS = 20_000, HOME_MS = 60_000;
 const fresh = () => ({ tasks: [], loaded: false, loading: false, error: '', busy: '', confirming: '' });
 export let schedulesState = fresh();
 let timer = null;
@@ -15,11 +15,12 @@ export function installSchedulesController(context) {
   schedulesState = fresh();
 }
 
-const visible = () => { const settings = getBootstrap()?.settings; return settings?.activeView === 'customize' && settings.selectedCustomizeSection === 'schedules'; };
+const onPage = () => { const settings = getBootstrap()?.settings; return settings?.activeView === 'customize' && settings.selectedCustomizeSection === 'schedules'; };
 
 function plan() {
   clearTimeout(timer);
-  timer = setTimeout(() => { timer = null; if (visible()) load(); }, schedulesState.tasks.some(task => task.runningSince || task.waitsForChat) ? RUNNING_MS : IDLE_MS);
+  timer = setTimeout(() => { timer = null; if (onHome() || onPage()) load(); },
+    onHome() ? HOME_MS : schedulesState.tasks.some(task => task.runningSince || task.waitsForChat) ? RUNNING_MS : IDLE_MS);
   timer?.unref?.();
 }
 
@@ -38,10 +39,13 @@ async function load() {
   if (before !== JSON.stringify([schedulesState.tasks, schedulesState.error, schedulesState.loaded])) bgRender();
 }
 
-/** Called by the page renderer: a page that comes into view loads, then keeps itself current. */
+/** Called by the renderers of this page and of the home page: what comes into view loads, then keeps itself current. */
 export function ensureSchedules() {
   if (timer === null && !schedulesState.loading) Promise.resolve().then(load);
 }
+
+/** The window came back: nothing was read while it was hidden. */
+export function refreshOnReturn() { if (onHome()) ensureSchedules(); }
 
 const PROBLEMS = {
   TASK_NOT_FOUND: () => t('这个任务已经不在了。'),

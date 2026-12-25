@@ -4,7 +4,7 @@ setFixtureLanguage('zh-CN');
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { modelLabel, conversationAgents, conversationAgent, conversationConnectionReady, renderModelPicker, renderModelReceipt, connectionModelOptions, renderDefaultModelSettings } from './modelPresentation.js';
+import { modelLabel, conversationAgents, conversationAgent, conversationConnectionReady, renderModelPicker, renderModelReceipt, connectionModelOptions, renderDefaultModelSettings, renderReasoningPicker, conversationReasoning } from './modelPresentation.js';
 
 test('conversation role resolution ignores editor scope and follows existing or draft project',()=>{
  const global=[{id:'main',name:'Global',model:'global-model'}],project=[{id:'main',name:'Project',model:'project-model'}];
@@ -105,4 +105,20 @@ test('retired automatic selection is absent even for a saved smart conversation'
  const document=dom(renderModelPicker({config:{model:'fixed-model',smartRouting:{defaultMode:'smart',allowEscalation:true},llmConnections:{profiles:[]}},models:['fixed-model'],selection:{mode:'smart',model:'fixed-model'},open:true},escape));
  assert.equal(document.querySelector('[data-model-mode=smart]'),null);
  assert.match(document.querySelector('.model-picker-trigger').textContent,/fixed-model/);
+});
+
+test('the level switch lists only what the model declares, marks the pick and disappears without a choice', () => {
+  const config = efforts => ({ authMode: 'api-key', model: 'a', activeLlmProfileId: 'p', llmConnections: { activeId: 'p', profiles: [{ id: 'p', name: 'P', authMode: 'api-key', model: 'a', models: ['a'], modelMetadata: { a: { reasoning: true, reasoningEfforts: efforts, defaultReasoningEffort: 'medium' } } }] } });
+  const show = (efforts, choice, extra) => { const state = conversationReasoning({ config: config(efforts), selection: null, choice }); return dom(renderReasoningPicker({ state, ...extra }, escape)); };
+  const usual = show(['low', 'medium', 'high']);
+  assert.match(usual.querySelector('summary').textContent, /思考 · 中/);
+  assert.deepEqual([...usual.querySelectorAll('button')].map(row => [row.textContent.trim(), row.dataset.effort, row.getAttribute('aria-pressed')]),
+    [['沿用默认（中）', '', 'true'], ['低', 'low', 'false'], ['中', 'medium', 'false'], ['高', 'high', 'false']]);
+  const picked = show(['low', 'medium', 'high'], { effort: 'high', model: 'a' });
+  assert.match(picked.querySelector('summary').textContent, /思考 · 高/);
+  assert.equal(picked.querySelector('[aria-pressed=true]').dataset.effort, 'high');
+  assert.equal(picked.querySelectorAll('.reasoning-bars .is-on').length, 3);
+  assert.match(show(['low', 'medium', 'high'], { effort: 'high', model: 'other' }).querySelector('summary').textContent, /思考 · 中/);
+  assert.ok([...show(['low', 'high'], null, { busy: true }).querySelectorAll('button')].every(row => row.disabled));
+  assert.equal(show(['medium']).querySelector('details'), null);
 });

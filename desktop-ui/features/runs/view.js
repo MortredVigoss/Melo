@@ -12,6 +12,10 @@ function runTitle(run) {
   return chat?.title && chat.title !== 'New chat' ? chat.title : run.title || t('未命名任务');
 }
 
+/** The runs that asked something nobody has answered, by the name the user knows them by. */
+export const waitingRuns = () => runsState.runs.filter(run => run.status === 'waiting' && run.chatId && !endedHere(run.requestId))
+  .map(run => ({ chatId: run.chatId, title: runTitle(run) }));
+
 function renderRun(run) {
   const stopping = run.status === 'stopping' || runsState.stopping.has(run.runId);
   return ui`<li class="live-run is-${run.status}">

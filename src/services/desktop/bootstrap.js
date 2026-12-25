@@ -325,6 +325,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
         apiProtocol: config.apiProtocol || 'chat-completions',
         baseUrl: config.baseUrl,
         model: config.model,
+        codexReasoningEffort: ctx.env.MELO_CODEX_REASONING_EFFORT || '',
         modelPricing: config.modelPricing?.[config.model] || null,
         systemPrompt: config.systemPrompt,
         authMode: config.authMode,

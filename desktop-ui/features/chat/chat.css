@@ -1173,3 +1173,26 @@
 @media (prefers-contrast:more) {
   .conversation-figure { opacity:.5; }
 }
+
+/* Thinking level next to the model, and what to go on with under the home composer. */
+.reasoning-bars {display:inline-flex;gap:3px;flex:none}
+.reasoning-bars i {width:4px;height:12px;border-radius:2px;background:var(--reading-edge)}
+.reasoning-bars i.is-on {background:var(--reading-gold)}
+#app .composer-shell .reasoning-picker > summary {color:var(--action-ink)}
+#app .reasoning-picker .reading-options {width:min(236px,calc(100vw - 32px));box-sizing:border-box}
+#app .reasoning-picker .reading-options button {color:var(--text)}
+#app .reasoning-picker .reading-options button[aria-pressed=true] {color:var(--reading-gold);background:var(--action-hover)}
+#app .reasoning-picker .reading-options p {margin:6px 0 0;padding:8px 10px 4px;border-top:1px solid var(--space-edge-soft);font-size:12px;line-height:1.6;color:var(--space-muted)}
+/* It hangs below the centered pair of figure and composer. Taking its own height back keeps the figure where
+   it stands without it: moved up, the largest tier would lose the top of its head to the scroll edge. */
+.home-next {display:flex;gap:10px;margin:14px auto -77px}
+#app .home-next__item {
+  flex:1 1 0;min-width:0;padding:11px 4px;border:0;border-top:1px solid var(--reading-edge);background:transparent;
+  color:var(--text);font:inherit;font-size:13px;line-height:1.5;text-align:left;cursor:pointer;
+  display:block;height:auto;min-height:0;border-radius:0;box-shadow:none;
+}
+#app .home-next__item:hover {border-top-color:var(--reading-gold);background:var(--action-hover)}
+.home-next__item:focus-visible {outline:2px solid var(--reading-gold);outline-offset:2px}
+.home-next__item :is(small,span) {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-next__item small {margin-bottom:2px;font-size:12px;color:var(--reading-muted)}
+.home-next__item.is-waiting small {color:var(--reading-gold)}
