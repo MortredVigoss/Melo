@@ -14,6 +14,7 @@ import { bootstrapBuiltinTools, getTool } from '../../tools/registry.js';
 import { sandboxSupport } from '../../safety/commandSandbox.js';
 import { drainPostTurnTasks } from '../../runtime/postTurnTasks.js';
 import { liveRunsFor } from '../../runtime/liveRuns.js';
+import { scheduleChatTurn } from '../chat/turnScheduler.js';
 import { createUnattendedRunner } from './unattendedRun.js';
 
 // Real turns against a model on loopback: the product's own prompt, tool loop,
@@ -120,6 +121,43 @@ test('an approved command no longer runs once the files it names were changed', 
   assert.deepEqual(result.outputs.map(row => row.ok), [true, false], JSON.stringify(result.outputs));
   assert.equal(result.waiting.length, 1);
   assert.equal(await exists(join(task.folder, 'tools', 'changed.txt')), false);
+});
+
+test('an approved command keeps running although its own output grows, until a script it runs changes', async () => {
+  const task = await addTask(), command = 'bash main.sh >> out.log 2>&1';
+  await writeFile(join(task.folder, 'main.sh'), 'echo line\n');
+  await runner.approveCommand(task.id, command);
+  for (let count = 1; count <= 3; count++) {
+    const result = await run(task, call('bash', { command }), 'Done.');
+    assert.deepEqual([result.outputs[0].ok, result.waiting], [true, []], JSON.stringify(result.outputs));
+    assert.equal(await readFile(join(task.folder, 'out.log'), 'utf8'), 'line\n'.repeat(count));
+  }
+  await writeFile(join(task.folder, 'main.sh'), 'echo other\n');
+  assert.equal((await run(task, call('bash', { command }), 'It waits for you.')).waiting.length, 1);
+  assert.equal(await readFile(join(task.folder, 'out.log'), 'utf8'), 'line\n'.repeat(3));
+});
+
+test('an approved command that runs what it wrote waits once that file is no longer the approved one', async () => {
+  const task = await addTask(), command = 'echo true >> made.txt; bash made.txt';
+  await runner.approveCommand(task.id, command);
+  assert.equal((await run(task, call('bash', { command }), 'Done.')).waiting.length, 0);
+  assert.equal((await run(task, call('bash', { command }), 'It waits for you.')).waiting.length, 1);
+});
+
+test('a run is not taken while a turn of the user has the conversation', async () => {
+  const task = await addTask();
+  let end;
+  const turn = scheduleChatTurn({ home, chatId: task.chatId }, () => new Promise(done => { end = done; }));
+  const free = runner.busy(task);
+  await assert.rejects(runner.run(task.id), { code: 'CHAT_BUSY' });
+  const { run: open, runs, usage } = await stored(task.id);
+  assert.deepEqual([open, runs, usage.tokens], [null, [], 0]);
+  end();
+  await turn;
+  await free;
+  assert.equal(runner.busy(task), null);
+  assert.equal((await run(task, 'Done.')).outputs.length, 0);
+  assert.equal(runner.busy(task), null, 'the conversation is free again after the run');
 });
 
 test('an approved command that the system sandbox stops waits for the user and is not run outside it', { skip: !sandboxSupport().kind }, async t => {

@@ -7,8 +7,8 @@ const LONGEST_WAIT = 60_000;
 const MAX_RUNNING = 2;
 // A run that could not even start is tried again after this, not at once and not never.
 const RETRY_WAIT = 10_000;
-// The user paused, ran or deleted the task in the same moment, too much runs already, or Melo is closing.
-const EXPECTED = new Set(['TASK_NOT_DUE', 'TASK_NOT_READY', 'TASK_RUNNING', 'TASK_NOT_FOUND', 'RUN_LIMIT', 'RUNNER_STOPPED']);
+// The user paused, ran or deleted the task or wrote in its conversation in the same moment, too much runs already, or Melo is closing.
+const EXPECTED = new Set(['TASK_NOT_DUE', 'TASK_NOT_READY', 'TASK_RUNNING', 'TASK_NOT_FOUND', 'RUN_LIMIT', 'RUNNER_STOPPED', 'CHAT_BUSY']);
 
 /** A command that was shortened or had a secret removed is not the command that would run, so it is not `exact`. */
 export const waitingCommands = task => (task.runs[0]?.waiting || []).filter(row => row.exact).map(row => row.target);
@@ -20,7 +20,7 @@ export const waitingCommands = task => (task.runs[0]?.waiting || []).filter(row 
  */
 export function createScheduledTasks({ store, runner, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
   onError = error => process.stderr.write(`[schedule] ${error?.message || error}\n`) }) {
-  const running = new Map(), heldUntil = new Map();
+  const running = new Map(), heldUntil = new Map(), awaited = new Set();
   // A run belongs to nobody's turn or request, whoever made the clock look.
   const outside = AsyncLocalStorage.snapshot();
   let timer = null, watching = false, checking = null, again = false, reported = '';
@@ -30,7 +30,7 @@ export function createScheduledTasks({ store, runner, now = Date.now, setTimer =
     const work = outside(() => runner.run(id, { ...options, signal: controller.signal })).catch(error => {
       if (options.due && error.code === 'TASK_DAY_LIMIT') return store.changeTask(id, waitForNextDay);
       throw error;
-    }).then(() => { heldUntil.delete(id); }, error => { heldUntil.set(id, now() + RETRY_WAIT); throw error; }).finally(() => { running.delete(id); check(); });
+    }).then(() => { heldUntil.delete(id); }, error => { if (error.code !== 'CHAT_BUSY') heldUntil.set(id, now() + RETRY_WAIT); throw error; }).finally(() => { running.delete(id); check(); });
     running.set(id, { controller, work });
     return work;
   }
@@ -41,14 +41,23 @@ export function createScheduledTasks({ store, runner, now = Date.now, setTimer =
     timer?.unref?.();
   }
 
+  // A due run stays due while another turn has its conversation, which may last
+  // until the user answers a card there. It takes no place from the other tasks.
+  function whenFree(id, free) {
+    if (awaited.has(id)) return;
+    awaited.add(id);
+    free.then(() => { awaited.delete(id); check(); });
+  }
+
   async function look() {
     const waiting = (await store.tasks()).filter(task => task.status === 'ready' && !task.run && !running.has(task.id) && Number.isFinite(task.nextRunAt))
       .sort((a, b) => a.nextRunAt - b.nextRunAt);
     if (!watching) return;
     let next = Infinity;
     for (const task of waiting) {
-      const startAt = Math.max(task.nextRunAt, heldUntil.get(task.id) || 0);
+      const startAt = Math.max(task.nextRunAt, heldUntil.get(task.id) || 0), free = runner.busy(task);
       if (startAt > now()) next = Math.min(next, startAt);
+      else if (free) whenFree(task.id, free);
       else if (running.size < MAX_RUNNING) launch(task.id, { due: true }).catch(error => { if (!EXPECTED.has(error.code)) onError(error); });
     }
     wake(next - now());
@@ -80,7 +89,9 @@ export function createScheduledTasks({ store, runner, now = Date.now, setTimer =
 
   return {
     start() { watching = true; check(); },
-    list: () => store.tasks(),
+    /** `waitsForChat` marks a task that is due and starts once its conversation is free. */
+    list: async () => (await store.tasks()).map(task => ({ ...task,
+      waitsForChat: task.status === 'ready' && !task.run && Number.isFinite(task.nextRunAt) && task.nextRunAt <= now() && Boolean(runner.busy(task)) })),
     /** `commands` were on the card the user agreed to, so they are approved with the task. */
     async add({ commands = [], ...input }) {
       const { id } = await store.addTask(input);

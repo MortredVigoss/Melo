@@ -1,3 +1,13 @@
+## 2026-12-25 — 定时任务不再误停、不再互相堵住 · fix/scheduled-task-stops
+
+用户看过智能体逻辑扫描的 10 个问题后要求“都修”，这是其中两个。
+误停：批准过的命令往自己的输出文件里写，第二次运行就因为“文件变了”停下。现在只往里写的文件不核对，规则在新的 `commandOutputs.js`。
+堵住：任务的对话里有没回答的卡片时，到点的运行占着名额等，两个就堵住全部。现在先看对话是否空着，忙时不认领、不占名额，空出来补一次。
+链路：`fileSafetyGate.js:requestBashOp` → `unattended.js:permits` → `commandInputs.js`；`scheduledTasks.js:look` → `unattendedRun.js:perform` → `turnScheduler.js:holdChat` → `sendChatMessage`；页面读 `/api/scheduled-tasks` 的 `waitsForChat`。
+决定：看不准就照旧核对并停下。没有采用“运行成功就接受新内容”，因为别的步骤也可能改过文件。手动运行遇到对话正忙时直接说明，不排队。
+测试：两边都有，日志变长照常运行，脚本变了仍停下。端到端用真实服务：两张卡片开着，第三个任务准点运行，回答后各补一次。新测试在旧代码上失败。
+验证（云端 Linux）：选中的 760 项 758 过、2 跳过，设置浏览器验收通过；并入最新 master 后相关 421 项 419 过、2 跳过。
+未覆盖：真实模型、macOS。命令自己写又自己读的文件仍会让下一次停下。
 ## 2026-12-25 — 批准卡片显示完整命令，拒绝过的不再问 · fix/approval-card-and-refusals
 
 用户看过问题清单后要求“都修”，这是批准卡片和重复询问两条。
