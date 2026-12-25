@@ -128,7 +128,8 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
   }
   function renderLog(rows) {
     const c = cell('log');
-    head(c, t('执行日志'), `${trace('calls', escapeHtml(t('{count} 次工具调用', { count: (scene?.operations || []).length })))}`);
+    // Without a run the resource ledger alone says zero; the log and the status line stay quiet.
+    head(c, t('执行日志'), scene ? trace('calls', escapeHtml(t('{count} 次工具调用', { count: (scene.operations || []).length }))) : '');
     if (!rows.length) { fill(c, empty(t('任务发生时，每一步都会记在这里'))); return; }
     if (!c.list) { c.body.innerHTML = '<ol class="war-log"></ol>'; c.html = null; c.list = c.body.firstChild; c.rows.clear(); }
     const keys = new Set(); let prev = null;
@@ -332,7 +333,7 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
   }
   function renderStatus() {
     const snapshot = sceneEvaluation(scene).snapshot, res = sceneResources(scene, { now: Date.now(), snapshot }), point = res.checkpoint;
-    const html = `<span class="war-note">${escapeHtml(ctx.note || '')}</span>${trace('calls', escapeHtml(t('工具调用 {count}', { count: res.toolCalls })))}${trace('tokens', escapeHtml(t('输入 {tokens} token', { tokens: tokenCount(res) })))}${trace('time', `${escapeHtml(t('用时'))} <span data-war-elapsed>${clock(res.elapsedMs)}</span>`)}${point ? trace('checkpoint', escapeHtml(t('软检查点 {time} / {calls} 次', { time: clock(point.milliseconds), calls: point.calls }))) : ''}`;
+    const html = `<span class="war-note">${escapeHtml(ctx.note || '')}</span>${!scene ? '' : `${trace('calls', escapeHtml(t('工具调用 {count}', { count: res.toolCalls })))}${trace('tokens', escapeHtml(t('输入 {tokens} token', { tokens: tokenCount(res) })))}${trace('time', `${escapeHtml(t('用时'))} <span data-war-elapsed>${clock(res.elapsedMs)}</span>`)}${point ? trace('checkpoint', escapeHtml(t('软检查点 {time} / {calls} 次', { time: clock(point.milliseconds), calls: point.calls }))) : ''}`}`;
     const el = $('.war-status'); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   }
   function tick() { const res = sceneResources(scene, { now: Date.now() }); for (const el of root.querySelectorAll('[data-war-elapsed]')) el.textContent = clock(res.elapsedMs); }

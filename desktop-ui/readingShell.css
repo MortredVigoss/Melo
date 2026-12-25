@@ -105,7 +105,6 @@
   #app .reading-shell .neural-dashboard .page:has(>.chat-thread){padding:6px 13px}
 }
 
-#app .reading-shell .message.assistant .message-bubble{font-size:14px}
 #app .reading-shell .star-ice{--mist:var(--reading-text),var(--reading-gold) 44%,var(--visual-execution-search) 82%,var(--reading-gold)}
 #app .reading-shell .star-storm{--mist:var(--reading-text),var(--visual-execution-compute) 44%,var(--reading-purple) 82%,var(--visual-execution-tools)}
 #app .reading-shell .star-fire{--mist:var(--reading-text),var(--visual-execution-create) 44%,var(--opening-fire-3) 82%,var(--opening-fire-4)}
@@ -134,4 +133,4 @@
 }
 #app .reading-sidebar footer .language-switcher summary{min-width:0;width:auto;gap:5px;padding:0 7px}
 #app .reading-sidebar footer .local-profile-trigger{gap:6px}
-#app .reading-shell .message-scene-replay{font-size:12px;min-height:30px;align-self:flex-start;margin-left:0}
+#app .reading-shell .message-scene-replay{font-size:12px;min-height:30px;justify-self:start;margin-left:0;padding-inline:0}
