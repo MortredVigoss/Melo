@@ -1,3 +1,14 @@
+## 2026-12-25 — 装好以后在真 Mac 上自己走一遍 · feat/check-installed-app
+
+用户选了测试优化清单的六条，这是第六条。关窗口继续跑和沙箱卡片此前没有在真实窗口上测过，只有手动步骤。
+行为：`npm run check:installed` 打开一个用临时资料、临时端口和本机假模型的 Melo，走 8 步窗口流程和 3 步沙箱流程，用中文写明哪步没过，结束或失败都清理。通知留给用户看一眼。
+链路：`check-installed-app.js` → `installedApp/shell.js` 启动装好的 Melo → `driver.m` 从里面按关闭、重新打开、退出 → 页面 → `/api/runs`、磁盘上的文件和进程。退出由 `main.swift:applicationShouldTerminate`、`ProcessShutdown.swift` 生效，拦截由 `commandSandbox.js` 生效。
+决定：不给产品加测试入口。脚本现场编译一个小库，只加载进它自己启动的那个 Melo，所以不需要辅助功能权限。环境变量按名单放行，偏好用启动参数覆盖，不写进用户的设置。
+TRIAL_LINE
+测试：Linux 上同一套步骤用浏览器页面代替窗口，对真实服务和真实 bubblewrap 沙箱通过。
+发现未改：退出时被停的任务，记录是“中断”，页面写的是“已取消”。
+未覆盖：用户自己的 Mac、系统通知、真实模型、桌宠、休眠。[步骤](docs/background-runs-20261225.md)。
+
 ## 2026-12-25 — 后台长任务：关窗口不停止 · feat/background-runs
 
 用户同意开始第二批（“四件都做”），这是 B2。此前窗口断开就中止任务，桌面版关窗口会直接退出 Melo。
