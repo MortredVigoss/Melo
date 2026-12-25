@@ -1125,17 +1125,22 @@
 .conversation-figure > [data-portrait-stage] {
   position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none;
 }
-/* The largest tier stands closer to the reader and rises above the frame. The still
-   image follows the same crop as the renderer, whose fit table is in portraitRenderer.js. */
+/* A raised sword of the largest tier may rise above the frame. The still image has the same
+   crop as the canvas: its box ends at the lower edge and object-fit cuts off what is below.
+   The numbers follow the fit table in portraitRenderer.js, and portraitScene.test.js compares them. */
 .conversation-figure[data-tier="max"] > [data-portrait-stage] {inset:-20% 0 0; height:120%}
 .conversation-figure[data-tier="max"] > .conversation-tier-still {
-  inset:-18% 0 auto; height:133%; mask-image:linear-gradient(black 80%,transparent 88%);
+  --still-top:-0.8%; --still-width:73.9%; --still-shift:-1.2%;
+  inset:var(--still-top) auto auto calc(50% + var(--still-shift) - var(--still-width) / 2);
+  width:var(--still-width); height:calc(100% - var(--still-top)); object-fit:cover; object-position:top;
+  mask-image:linear-gradient(black 91%,transparent);
 }
-.conversation-figure[data-tier="max"][data-pose="think"] > .conversation-tier-still {
-  height:123%; mask-image:linear-gradient(black 86%,transparent 95%);
-}
-.conversation-figure[data-tier="max"][data-pose="work"] > .conversation-tier-still {
-  height:128%; mask-image:linear-gradient(black 82%,transparent 90%);
+.conversation-figure[data-tier="max"][data-pose="think"] > .conversation-tier-still {--still-top:-21.9%; --still-width:67.9%; --still-shift:0%}
+.conversation-figure[data-tier="max"][data-pose="work"] > .conversation-tier-still {--still-top:-25.7%; --still-width:95.8%; --still-shift:0%}
+/* Beside a conversation the lowered sword points at the text, so its tip fades out before it. */
+.chat-thread > .conversation-figure[data-tier="max"][data-pose="work"] > [data-portrait-stage] {mask-image:linear-gradient(to right,transparent 5%,black 27%)}
+.chat-thread > .conversation-figure[data-tier="max"][data-pose="work"] > .conversation-tier-still {
+  mask-image:linear-gradient(black 91%,transparent),linear-gradient(to right,transparent 5%,black 27%); mask-composite:intersect;
 }
 /* One star for medium, two for high, three for max. */
 .conversation-figure[data-tier="medium"] .star-orbit > :is(.star-fire,.star-storm),
@@ -1155,7 +1160,6 @@
 .conversation-figure[data-tier="medium"] {--portrait-glow:10%}
 .conversation-figure[data-tier="high"] {--portrait-glow:24%}
 .conversation-figure[data-tier="max"] {--portrait-glow:34%}
-.conversation-figure[data-tier="max"]::before {inset:-26% 8% 20%}
 .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:1}
 .chat-thread .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:.8}
 .conversation-figure[data-portrait-ready] > :not([data-portrait-stage]) {display:none}

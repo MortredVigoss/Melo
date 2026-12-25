@@ -198,7 +198,7 @@ void main(){
  if(portraitType>1.5&&portraitType<2.5){
    float gleam=exp(-sq((uv.y+.17*uv.x-.55-.47*sin(time*.94))/.031));
    // Keep the moving specular band on the embroidery, away from cheeks and hands.
-   float fabric=smoothstep(poseNo<.5?.32:.51,poseNo<.5?.38:.61,uv.y);
+   float fabric=smoothstep(poseNo<.5?.32:poseNo<1.5?.432:.51,poseNo<.5?.38:poseNo<1.5?.548:.61,uv.y);
    float trim=smoothstep(.072,.17,abs(uv.x-.51));
    base+=vec3(1.,.76,.43)*gleam*gold*gold*.19*fabric*trim;
  }
@@ -211,7 +211,7 @@ void main(){
    a*=smoothstep(.025,.148,col.a);
    a*=smoothstep(.0,.011,min(uv.x,1.-uv.x))*smoothstep(0.,.009,uv.y);
  }
- else a*=1.-smoothstep(.40,.515,pos.y);
+ else a*=1.-smoothstep(.42,.525,pos.y);
  result=vec4(clamp(base,0.,1.)*a,a);
 }`;
 
@@ -241,7 +241,7 @@ uniform float pass,radius;
 uniform vec3 stars[3];
 vec3 path(float t,int i){
  float x=radius*cos(t);
- return vec3(x,(level>2.5&&poseNo<.5?-.088:.037)+.261*sin(t)+(i==2?.225:-.217)*x+.038*exp(-x*x*24.)*sin(t),.575*sin(t));
+ return vec3(x,.037+.261*sin(t)+(i==2?.225:-.217)*x+.038*exp(-x*x*24.)*sin(t),.575*sin(t));
 }
 void main(){
  int i=int(b.x+.01);
@@ -330,8 +330,9 @@ void main(){
  gl_Position=project(v,z);
  float pulse=.65+.35*sin(time*2.84+p.y*16.+p.x*5.);
  float amount=mix(.29,.615,maxMode)*mix(.76,1.,a.w)*clamp(unit/475.,.38,1.2);
- if(level>2.5&&a.w<.5&&a.y<(poseNo<.5?.32:poseNo>1.5?.51:.63))amount=0.;
+ if(level>2.5&&a.w<.5&&a.y<(poseNo<.5?.32:poseNo>1.5?.51:.57))amount=0.;
  if(level>2.5&&abs(a.x-.51)<.09&&poseNo<1.5)amount*=.22;
+ if(level>2.5)amount*=1.-smoothstep(.42,.5,v.y);
  float star=step(.986,b.y);
  float d=clamp(unit/520.,.42,1.4)*(.75+1.57*b.y*b.y)*dpr;
  flare=star;gl_PointSize=max(1.,d*(1.+star*4.));
