@@ -46,7 +46,7 @@
 #app .reading-sidebar footer>button:first-child{flex:1;min-width:0;overflow:hidden;padding:0 4px}
 #app .reading-sidebar footer button>span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #app .reading-sidebar .language-switcher{position:relative;inset:auto;width:auto}
-#app .reading-sidebar .language-menu{left:auto;right:0;bottom:100%;max-width:210px}
+#app .reading-sidebar .language-menu button{display:flex;justify-content:space-between;width:100%;gap:18px;font-size:12px}
 #app .reading-bar{justify-content:flex-start;gap:12px;min-height:47px;padding:0 22px;border-bottom:1px solid var(--reading-edge);font-size:13px;color:var(--text-muted)}
 #app .reading-bar .rail-toggle{display:none}
 #app .reading-bar [data-action=neural-back]{height:32px;border-radius:8px;margin-left:auto;background:transparent;box-shadow:none;border:none;display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--action-ink);cursor:pointer}

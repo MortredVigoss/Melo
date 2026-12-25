@@ -105,6 +105,22 @@ test('several ends at once are each told, and stay marked until their chat is on
   assert.equal(h.main.querySelectorAll('.live-run.is-new').length, 2);
 });
 
+test('a look at the list that finds nothing new goes straight back to listening', async t => {
+  const h = harness(t);
+  h.state.revision = 5;
+  await h.feature.refresh();
+  const listening = async () => { h.state.wake = null; for (let turn = 0; turn < 50 && !h.state.wake; turn++) await new Promise(done => setTimeout(done, 1)); return Boolean(h.state.wake); };
+  assert.equal(await listening(), true);
+  // The user comes back to the window: the page looks for itself, and nothing has changed since.
+  await h.feature.refresh();
+  assert.equal(await listening(), true, 'what comes due next would be told seconds late');
+  // A service that answers a listener at once with nothing new is asked again later, not in a circle.
+  const asked = h.calls.length;
+  h.state.wake({ runs: [], unread: [], notice: 7, notices: [], revision: 5 });
+  assert.equal(await listening(), false);
+  assert.equal(h.calls.length, asked);
+});
+
 test('a reminder wakes the page, which reads its chat again and says it there too', async t => {
   const h = harness(t);
   Object.assign(h.state, { revision: 5, view: 'chat-a' });

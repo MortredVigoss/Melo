@@ -29,7 +29,7 @@ import { createTurnPresentation, deliveryPhase } from './turnPresentation.js';
 import { createTurnReceiver, viewingChat } from './turnReceiver.js';
 import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
 import { createDirectVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
-import { modelPanelPosition } from '../../modelPresentation.js';
+import { placePopover } from '../../popoverPlacement.js';
 import { isRenderableViz } from '../../viz/vizRenderer.js';
 import { conversationAgents } from '../../modelPresentation.js';
 import { collectTeamPlan } from '../../teamPanel.js';
@@ -1212,9 +1212,7 @@ function _positionAgentDropdown() {
   } else {
     document.querySelector('#app').appendChild(dropdown);
   }
-  const position = modelPanelPosition(chip.getBoundingClientRect(), { width: dropdown.offsetWidth, height: dropdown.offsetHeight }, { width: innerWidth, height: innerHeight });
-  dropdown.style.top = `${position.top}px`;
-  dropdown.style.left = `${position.left}px`;
+  placePopover(dropdown, chip);
 }
 
 function updateThreadAutoFollow(scroller) {
@@ -1657,6 +1655,9 @@ export function handleAgentSelectorKeydown(event, target) {
   return false;
 }
 
+// A row picked with the arrow keys may lie outside the part of the list in view.
+const showPickedSlashSkill = () => document.querySelector('.slash-palette-item.is-active')?.scrollIntoView?.({ block: 'nearest' });
+
 // 'keydown' listener branches for the composer — slash palette navigation,
 // prompt history (ArrowUp / ArrowDown at the edges), Enter to send — at their
 // old position. Returns false, true, or the pending send, which the listener
@@ -1680,6 +1681,7 @@ export function handleComposerKeydown(event, target) {
       chatState.slashPalette.selectedIndex =
         (chatState.slashPalette.selectedIndex + 1) % matches.length;
       render();
+      showPickedSlashSkill();
       return true;
     }
     if (event.key === 'ArrowUp' && matches.length) {
@@ -1687,6 +1689,7 @@ export function handleComposerKeydown(event, target) {
       chatState.slashPalette.selectedIndex =
         (chatState.slashPalette.selectedIndex - 1 + matches.length) % matches.length;
       render();
+      showPickedSlashSkill();
       return true;
     }
     if ((event.key === 'Enter' || event.key === 'Tab') && matches.length && !event.shiftKey) {
@@ -1928,6 +1931,14 @@ export function closeAttachmentMenuOnOutsideClick(event) {
 export function closeAgentSelectorOnOutsideClick(event) {
   if (chatState.agentSelectorOpen && !event.target.closest('.agent-chip-anchor, #agent-selector-panel')) {
     chatState.agentSelectorOpen = false;
+    render();
+  }
+}
+
+// The same for the skill suggestions, which float above the page. What was typed stays.
+export function closeSlashPaletteOnOutsideClick(event) {
+  if (chatState.slashPalette.open && !event.target.closest('.composer-card')) {
+    chatState.slashPalette = { open: false, query: '', selectedIndex: 0 };
     render();
   }
 }

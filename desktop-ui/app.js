@@ -7,7 +7,7 @@ import { beginFormSubmission, decorateActionForms } from './actionForms.js';
 import { editBehaviorSettings, handleBehaviorSettings } from './behaviorSettings.js';
 import { editInterpretationSettings, handleInterpretationSettings } from './interpretationSettings.js';
 import { escapeHtml } from './i18n.js';
-import { notify, renderNotifications } from './feedback.js';
+import { noticeCorner, notify, renderNotifications } from './feedback.js';
 import { LOCAL_SERVICE_DEFAULTS, customVoiceActive } from '/shared/localServices.js';
 import {handleManagementAction} from './managementActions.js';
 import {askFileDecision} from './chatFiles.js';
@@ -34,7 +34,8 @@ import { renderLlmConnections, editLlmConnection, handleLlmConnection } from './
 import { renderSearchSettings, editSearchSettings, handleSearchSettings } from './searchSettings.js';
 import { renderExecutionPanel, syncExecutionPanel, receiveExecutionScene, renderSceneReplay, selectedMessagePresentation, liveSceneFor, cancelLiveScene } from './executionPanel.js';
 import { DEFAULT_MODELS_BY_AUTH_MODE } from '/shared/modelCatalog.js';
-import { modelLabel, modelPanelPosition, conversationAgents, conversationAgent, connectionModelOptions, renderDefaultModelSettings } from './modelPresentation.js';
+import { modelLabel, conversationAgents, conversationAgent, connectionModelOptions, renderDefaultModelSettings } from './modelPresentation.js';
+import { placePopover } from './popoverPlacement.js';
 import { updateNeuralWorkspace, syncNeuralComposer, preserveNeuralRegion } from './neuralDom.js';
 import { resolveWorkspaceStage } from './neuralLayout.js';
 import { renderReadingSidebar, sidebarToggle, syncReadingShell } from './readingShell.js';
@@ -1887,7 +1888,7 @@ async function handleTranscribeAudio() {
 }
 
 /**
- * Soft-delete undo toast.  Bottom-centre banner with a live "Xs"
+ * Soft-delete undo toast.  A banner among the other notices with a live "Xs"
  * countdown and an Undo button.  Only one shows at a time — opening a
  * second one removes the first (and silently commits its underlying
  * delete by virtue of leaving the timer alone).
@@ -1949,7 +1950,7 @@ function showUndoToast({ message = '', onUndo, ms = UNDO_TOAST_DEFAULT_MS } = {}
     });
   }
 
-  document.body.appendChild(toast);
+  noticeCorner(document).appendChild(toast);
   tick();
 }
 
@@ -1975,7 +1976,7 @@ function showTranscriptToast(text) {
     toast.remove();
   });
 
-  document.body.appendChild(toast);
+  noticeCorner(document).appendChild(toast);
   setTimeout(() => { if (toast.isConnected) toast.remove(); }, 20000);
 }
 
@@ -3457,10 +3458,7 @@ function syncModelPickerPosition() {
   const trigger = document.querySelector('.model-picker-trigger');
   if (!panel || !trigger) return;
   if (typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) panel.showPopover();
-  const anchor = trigger.getBoundingClientRect();
-  const position = modelPanelPosition(anchor, { width: panel.offsetWidth, height: panel.offsetHeight }, { width: innerWidth, height: innerHeight });
-  panel.style.left = `${position.left}px`;
-  panel.style.top = `${position.top}px`;
+  placePopover(panel, trigger);
 }
 window.addEventListener('resize', syncModelPickerPosition);
 
@@ -5251,6 +5249,7 @@ document.addEventListener('click', async event => {
   }
 
   chatFeature.closeAgentSelectorOnOutsideClick(event);
+  chatFeature.closeSlashPaletteOnOutsideClick(event);
   runsFeature.closeOnOutsideClick(event);
 
   if (

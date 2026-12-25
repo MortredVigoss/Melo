@@ -20,6 +20,13 @@ function noticeNode(doc, { level, text }, dismiss, toast = false) {
   node.append(content, close);
   return node;
 }
+// Everything that shows by itself for a while shares one corner under the top
+// bar, one below the other. It never lies over the message input.
+export function noticeCorner(doc = document) {
+  let corner = doc.querySelector('.notice-corner');
+  if (!corner) { corner = doc.createElement('div'); corner.className = 'notice-corner'; doc.body.append(corner); }
+  return corner;
+}
 // Reattach persistent page feedback after a normal render; other pages keep
 // their own notices until dismissed. Live execution/voice status is separate.
 export function renderNotifications(root, { scope = 'page' } = {}) {
@@ -41,7 +48,7 @@ const userAway = doc => doc.hidden || !doc.hasFocus();
 function showKept(doc, state) {
   let stack = doc.querySelector('.kept-notices');
   if (!state.kept.length) { stack?.remove(); return; }
-  if (!stack) { stack = doc.createElement('div'); stack.className = 'kept-notices'; doc.body.append(stack); }
+  if (!stack) { stack = doc.createElement('div'); stack.className = 'kept-notices'; noticeCorner(doc).append(stack); }
   for (const entry of state.kept.slice(0, KEPT_AT_ONCE)) {
     if (entry.node) continue;
     const leave = () => {
@@ -85,7 +92,7 @@ export function notify({ level = 'info', text, scope, toast = level !== 'error',
   clearTimeout(state.timer);
   doc.querySelector('#flash-toast')?.remove();
   const node = noticeNode(doc, notice, () => node.remove(), true);
-  node.id = 'flash-toast'; doc.body.append(node);
+  node.id = 'flash-toast'; noticeCorner(doc).append(node);
   // Persistent errors stay in the page after the optional toast expires.
   state.timer = setTimeout(() => node.remove(), 3000);
   state.timer.unref?.();
