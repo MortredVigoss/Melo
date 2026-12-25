@@ -1,4 +1,7 @@
-// Time a turn spends waiting for the user's answer is not work time.
+import { machineMs, setAwakeTimeout, sleptMs } from './sleepWatch.js';
+
+// Time a turn spends waiting for the user's answer is not work time, and neither is
+// the time the machine sleeps (sleepWatch.js).
 //
 // A turn that goes on without a window can meet a question nobody is there to
 // answer. It then waits as long as it takes: the question never expires, and
@@ -10,22 +13,41 @@
 // (narrowBudget copies `now`), so one wait stops the clock of the whole turn.
 const clocks = new WeakMap();
 
-const heldMs = clock => clock.waited + (clock.holds ? clock.base() - clock.since : 0);
 const clockOf = budget => typeof budget?.now === 'function' ? clocks.get(budget.now) : undefined;
 
-/** A clock for createRunBudget({ now }) that stands still while the turn waits for the user. */
-export function runClock(base = Date.now) {
-  const clock = { base, holds: 0, since: 0, waited: 0 };
-  const now = () => base() - heldMs(clock);
+// The date when the clock was made plus what the machine's clock counted since: a date
+// that is corrected during the run neither spends its time nor turns its clock back.
+function runTime() {
+  const offset = Date.now() - machineMs();
+  return () => Math.floor(offset + machineMs());
+}
+
+/**
+ * The clock of a run, for createRunBudget({ now }): it never runs backwards, and stands
+ * still while the turn waits for the user and while the machine sleeps. `base` and
+ * `slept` replace the machine's own; a base of its own knows of no sleep by itself.
+ */
+export function runClock(base, slept = base ? () => 0 : sleptMs) {
+  const time = base || runTime(), before = slept();
+  const clock = { date: base || (() => Date.now()), holds: 0, since: 0, waited: 0, last: -Infinity, slept: () => slept() - before };
+  clock.awake = () => (clock.last = Math.max(clock.last, time() - clock.slept()));
+  const now = () => (clock.holds ? clock.since : clock.awake()) - clock.waited;
   clocks.set(now, clock);
   return now;
 }
 
-/** How long this turn has waited for the user so far; 0 for a budget with an ordinary clock. */
+/** The clock of the shared reducer: the one its budget is timed by. The reducer refuses a clock that runs backwards, so an ordinary clock is not passed on. */
+export const reducerClock = budget => clockOf(budget) ? budget.now : runClock();
+
+/** How long the clock of this turn has stood still so far; 0 for a budget with an ordinary clock. */
 export function waitedMs(budget) {
   const clock = clockOf(budget);
-  return clock ? heldMs(clock) : 0;
+  if (!clock) return 0;
+  return clock.waited + (clock.holds ? clock.awake() - clock.since : 0) + clock.slept();
 }
+
+/** The date, for what lasts in real time whatever the turn does. A budget with a clock of its own answers with that. */
+export const dateOf = budget => clockOf(budget)?.date() ?? budget?.now?.() ?? Date.now();
 
 export const isWaiting = budget => (clockOf(budget)?.holds || 0) > 0;
 
@@ -33,30 +55,30 @@ export const isWaiting = budget => (clockOf(budget)?.holds || 0) > 0;
 export function holdRunClock(budget) {
   const clock = clockOf(budget);
   if (!clock) return () => {};
-  if (clock.holds++ === 0) clock.since = clock.base();
+  if (clock.holds++ === 0) clock.since = clock.awake();
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    if (--clock.holds === 0) clock.waited += clock.base() - clock.since;
+    if (--clock.holds === 0) clock.waited += clock.awake() - clock.since;
   };
 }
 
 // While the turn waits, a timer that is due looks again after this long at the earliest.
 const RECHECK_MS = 1000;
 
-/** setTimeout for a limit of the turn: the time it waited for the user is added. Returns a cancel function. */
+/** setTimeout for a limit of the turn: the time its clock stood still is added. Returns a cancel function. */
 export function setRunTimeout(budget, expire, ms) {
   let timer, seen = waitedMs(budget);
-  const arm = left => { timer = setTimeout(check, left); };
+  const start = clockOf(budget) && budget.now();
   const check = () => {
-    const waited = waitedMs(budget), owed = waited - seen;
-    seen = waited;
-    if (isWaiting(budget)) arm(Math.max(owed, RECHECK_MS));
-    else if (owed > 0) arm(Math.ceil(owed));
+    const stood = waitedMs(budget), left = stood === seen ? 0 : ms - (budget.now() - start);
+    seen = stood;
+    if (isWaiting(budget)) timer = setTimeout(check, Math.max(left, RECHECK_MS));
+    else if (left > 0) timer = setTimeout(check, left);
     else expire();
   };
-  arm(ms);
+  timer = setTimeout(check, ms);
   return () => clearTimeout(timer);
 }
 
@@ -68,10 +90,7 @@ export function setRunTimeout(budget, expire, ms) {
  */
 export function waitForAnswer(context, { requestId, ms, expire }) {
   const run = context?.waitsForUser;
-  if (!run) {
-    const timer = setTimeout(expire, ms);
-    return () => clearTimeout(timer);
-  }
+  if (!run) return setAwakeTimeout(expire, ms);
   const resume = holdRunClock(context.budget);
   run.waiting(requestId);
   let ended = false;

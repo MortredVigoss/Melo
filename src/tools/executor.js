@@ -35,7 +35,7 @@ import { emitHook } from '../plugins/hooks.js';
 import { finalizeToolResult } from './toolResult.js';
 import { resolveRuntimePaths } from '../runtime/paths.js';
 import { budgetExhausted, recordUsage, workRemainingMs } from '../runtime/runBudget.js';
-import { setRunTimeout, waitedMs } from '../runtime/userWait.js';
+import { setRunTimeout } from '../runtime/userWait.js';
 import { AGENT_LOOP_CONTRACT, fillTemplate } from '../runtime/agentLoopContract.js';
 
 const DEFAULT_TOOL_TIMEOUT_MS = AGENT_LOOP_CONTRACT.executionLimits.toolTimeoutMs;
@@ -298,7 +298,7 @@ async function runObservedTool(tool, args, options = {}) {
   // user's answer to a question of its own, only the run's deadline keeps counting.
   const timeout = Math.max(1, Math.min(toolTimeoutCeiling(tool, config || requestContext?.config), workRemainingMs(budget)));
   // A question asked by a member inside this tool stops its clock as well (userWait.js).
-  const elapsedClock = () => Date.now() - waitedMs(budget);
+  const elapsedClock = typeof budget?.now === 'function' ? budget.now : Date.now;
   let endTimeout = () => {}, clockLeft = timeout, clockStarted = null;
   const arm = ms => { endTimeout(); endTimeout = setRunTimeout(budget, expire, Math.max(1, Math.min(ms, workRemainingMs(budget), 2 ** 31 - 1))); };
   function startClock() {

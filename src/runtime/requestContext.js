@@ -3,7 +3,6 @@ import { resolveRuntimePaths } from './paths.js';
 import { currentRequestContext, requestEnvironment } from './requestScope.js';
 import { normalizeLocale } from '../../shared/agent/locale.js';
 import { createRunBudget } from './runBudget.js';
-import { runClock } from './userWait.js';
 
 export function createRequestContext(options = {}) {
   const parent = currentRequestContext();
@@ -11,7 +10,7 @@ export function createRequestContext(options = {}) {
   // Run budget (design audit C1): one deadline / token / tool-call pool for
   // the whole turn. A context derived from another (`{...current, home}`)
   // keeps the caller's budget so the pool is shared, not restarted.
-  const budget = options.budget || createRunBudget({ env, now: runClock() });
+  const budget = options.budget || createRunBudget({ env });
   const paths = resolveRuntimePaths({ env: options.home ? { ...env, MELO_HOME: options.home } : env });
   const requestId = options.requestId || parent?.requestId || randomUUID();
   const runId = options.runId || (options.chatId
