@@ -7,7 +7,7 @@
 顺带修好：事件里本来就有的 `agentId` 没有传到卡上；删除第二步总是写“工作区外”；新建文件夹写成新建文件，正文是一句英文。
 链路：`fileSafetyGate.js:_prompt`（只多了显示用的 `workspacePath`、`isDirectory`）→ `turnReceiver.js` → `app.js:renderToolPermissionDialog` → `features/approvals/index.js:renderPrompt` → `operationCard.js`、`view.js` → `card.js`。回答仍走 `app.js:submitPermission`。
 边界：手机的批准卡没有改。风险一栏还是只写代码能认出的种类。
-验证（云端 Linux）：TESTS_HERE
+验证（云端 Linux）：`npm test -- --files` 选出的相关测试加界面、安全和文件工具的其余测试共 1717 项，1711 通过，6 跳过，0 失败；设置浏览器验收和快查通过。`operationCard.test.js` 逐条守住上面这些不能放松的地方。五种语言、390 到 1440 宽、长命令、七条风险和删除确认都看过截图。
 未覆盖：真机 Mac 的 WKWebView。日、韩、西语译文没有母语者核对。
 
 ## 2026-12-25 — 对话页顶部并成一行，正文和输入框同一列 · feat/chat-page-alignment
