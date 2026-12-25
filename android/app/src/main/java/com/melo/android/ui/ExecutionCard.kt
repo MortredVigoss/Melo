@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.melo.android.data.*
 import com.melo.android.openUrl
@@ -74,7 +75,7 @@ internal fun resultUnknown(event: JsonObject, operations: List<JsonObject>): Boo
                 val recent = remember(scene) {
                     (stages + operations).sortedBy { it.text("startedAt").ifBlank { it.text("finishedAt") } }.takeLast(3)
                 }
-                for (event in recent) Text(event.text("name") + " · " + executionStatus(event.text("status")), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                for (event in recent) Text(event.text("name") + " · " + executionStatus(event.text("status")), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             }
             if (expanded) Column(Modifier.testTag("execution-content-${run.id}"), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (scene == null) Text("这条旧记录没有保存工具细节，无法据此推断是否检索或操作过手机。", color = MeloMuted)

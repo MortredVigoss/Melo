@@ -1,3 +1,13 @@
+## 2026-12-25 — 安卓：长标题有省略号，叫法和 Mac 一致，闹钟页去掉重复按钮 · fix/android-titles-and-names
+
+用户看过界面扫描后说“六块都修”，这是安卓那块。
+省略号：对话标题、模型名、Agent 名、导航名和执行卡的步骤名都只占一行，放不下时以省略号结尾。历史列表里的长标题以前会占很多行。
+叫法：中枢 → 总览，角色 → Agent，工作区和导航里的资料 → 项目与知识，一条资料 → 知识。以文案线程的统一叫法为准，它没写首页，按 Mac 的“总览”。导出、导入和同步里的“资料”指全部数据，不改。发给模型的提示词和同步协议没动。首页那排按钮放不下时换行。
+闹钟页：日程提醒有“关闭”和“关闭提醒”两个按钮，作用相同，只留“关闭提醒”。它们不是漏做的稍后提醒，稍后 5 分钟和 10 分钟本来就有。待办的“完成”保留。
+链路：`MainActivity.kt`、`Editors.kt`、`ExecutionCard.kt` 只改文字和显示方式；`AlarmActivity.kt` → `ReminderEngine.action` → `ReminderReceiver`，动作名没变。
+验证（云端 Linux）：新增 `scripts/android-interface-copy.test.js` 和快查通过。用 Gradle 自带的 Kotlin 编译器对比改动前后，没有语法错误，多出的只是缺少 Android 库的提示。
+未覆盖：没有 Android SDK，没有构建。模拟器测试里的旧叫法已改，没有运行。真机没看。多语言和用户消息的 Markdown 不在这次范围。
+
 ## 2026-12-25 — iPhone 按钮好点，删除和归档分开，小字跟随系统字号 · fix/ios-touch-and-headings
 
 用户看过界面扫描后说“六块都修”，这是 iPhone 那块。

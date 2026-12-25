@@ -183,7 +183,7 @@ class AndroidFlowTest {
         }
         val offline = app.repository.snapshot()
         val messages = app.repository.data.value.chats.first { it.id == chatId }.messages
-        compose.onAllNodesWithText("资料").onFirst().performClick()
+        compose.onAllNodesWithText("项目与知识").onFirst().performClick()
         compose.onNodeWithText(project.name).performScrollTo().performClick()
         compose.onNodeWithTag("delete-project").performScrollTo().performClick()
         assertNull(app.repository.data.value.projects.first { it.id == project.id }.deletedAt)
@@ -201,8 +201,7 @@ class AndroidFlowTest {
         assertEquals(messages, app.repository.data.value.chats.first { it.id == chatId }.messages)
         assertArrayEquals(byteArrayOf(0, 17, -1, 9), original.readBytes())
         compose.activityRule.scenario.recreate()
-        // The top-level Workspace page survives recreation. Its "资料" chip
-        // has the same label as navigation, so select the project tab explicitly.
+        // The top-level Workspace page survives recreation; select the project tab explicitly.
         compose.onNodeWithText("项目").performClick()
         compose.onNodeWithTag("deleted-projects").performClick()
         compose.onNodeWithTag("restore-project-${project.id}").performScrollTo().performClick()
@@ -265,10 +264,10 @@ class AndroidFlowTest {
     // only one of them not marked.
     @Test fun theAgentEditorMarksEverySettingThatStaysOnThisPhone() {
         ready()
-        compose.onAllNodesWithText("角色")[0].performClick()
-        compose.waitUntil(8000) { compose.onAllNodesWithText("创建角色").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Agent")[0].performClick()
+        compose.waitUntil(8000) { compose.onAllNodesWithText("创建 Agent").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText(app.repository.data.value.agents.first().name)[0].performClick()
-        compose.waitUntil(8000) { compose.onAllNodesWithText("编辑角色").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(8000) { compose.onAllNodesWithText("编辑 Agent").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("回复语言（本机）").performScrollTo().assertExists()
         compose.onNodeWithText("上下文来源（本机）").performScrollTo().assertExists()
         compose.onNodeWithText("取消").performClick()
@@ -289,7 +288,7 @@ class AndroidFlowTest {
             }
             compose.onNodeWithContentDescription("对话设置").performClick()
             compose.waitUntil(8000) { compose.onAllNodesWithText("对话名称").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("这段对话在其他设备上设为自动选模；在这台手机上使用角色指定的模型。").performScrollTo().assertExists()
+            compose.onNodeWithText("这段对话在其他设备上设为自动选模；在这台手机上使用 Agent 指定的模型。").performScrollTo().assertExists()
             compose.onNodeWithText("智能模式下，Agent 指定的固定模型优先。").assertDoesNotExist()
             compose.onNodeWithText("对话名称").performScrollTo().performTextReplacement("只改了标题")
             compose.onNodeWithText("保存").performClick()

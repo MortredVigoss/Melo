@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.melo.android.chat.ChatRuntime
 import com.melo.android.data.*
 import com.melo.android.network.EndpointPolicy
@@ -49,16 +50,16 @@ import com.melo.android.network.HostedSearchAdapter
     var phoneUse by remember { mutableStateOf(chat.phoneUseEnabled) }
     EditorDialog("对话设置", close, save = { vm.engine.work { require(title.isNotBlank()) { "请输入对话名称。" }; vm.repository.editChat(chat.id) { it.copy(title = title.take(500), agentId = agentId, projectId = projectId, connectionId = connectionId, modelMode = modelMode, model = model, portableModel = portableModel, pinned = pinned, phoneUseEnabled = phoneUse) }; close() } }) {
         Field("对话名称", title, { title = it })
-        Text("角色"); data.agents.forEach { agent -> FilterChip(selected = agentId == agent.id, onClick = { agentId = agent.id }, label = { Text(agent.name) }) }
-        Text("项目资料"); FilterChip(selected = projectId == null, onClick = { projectId = null }, label = { Text("不绑定项目") })
+        Text("Agent"); data.agents.forEach { agent -> FilterChip(selected = agentId == agent.id, onClick = { agentId = agent.id }, label = { Text(agent.name) }) }
+        Text("所属项目"); FilterChip(selected = projectId == null, onClick = { projectId = null }, label = { Text("不绑定项目") })
         data.projects.filterNot { it.archived }.forEach { project -> FilterChip(selected = projectId == project.id, onClick = { projectId = project.id }, label = { Text(project.name) }) }
         Text("模型连接"); FilterChip(selected = connectionId == null && portableModel == null, onClick = { portableModel = null; connectionId = null; modelMode = null; model = null }, label = { Text("使用全局选择") })
-        data.settings.connections.forEach { connection -> FilterChip(selected = connectionId == connection.id, onClick = { portableModel = null; connectionId = connection.id; model = null }, label = { Text("${connection.name} · ${connection.model}") }) }
+        data.settings.connections.forEach { connection -> FilterChip(selected = connectionId == connection.id, onClick = { portableModel = null; connectionId = connection.id; model = null }, label = { Text("${connection.name} · ${connection.model}", maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
         Text("回答模型")
         data.settings.connections.find { it.id == (connectionId ?: data.settings.activeConnection) }?.let { c -> (c.models + c.model).filter(String::isNotBlank).distinct().forEach { id ->
-            FilterChip(selected = modelMode != "smart" && (model ?: c.model) == id, onClick = { portableModel = null; modelMode = "fixed"; model = id }, label = { Text(id) })
+            FilterChip(selected = modelMode != "smart" && (model ?: c.model) == id, onClick = { portableModel = null; modelMode = "fixed"; model = id }, label = { Text(id, maxLines = 1, overflow = TextOverflow.Ellipsis) })
         } }
-        if (data.agents.find { it.id == agentId }?.model?.isNotBlank() == true) Text(if (modelMode == "smart") "这段对话在其他设备上设为自动选模；在这台手机上使用角色指定的模型。" else "没有在这里选回答模型时，使用角色指定的模型。")
+        if (data.agents.find { it.id == agentId }?.model?.isNotBlank() == true) Text(if (modelMode == "smart") "这段对话在其他设备上设为自动选模；在这台手机上使用 Agent 指定的模型。" else "没有在这里选回答模型时，使用 Agent 指定的模型。")
         Row(verticalAlignment = Alignment.CenterVertically) { Text("置顶", Modifier.weight(1f)); Switch(pinned, { pinned = it }) }
         Row(verticalAlignment = Alignment.CenterVertically) { Text("允许调用手机", Modifier.weight(1f)); Switch(phoneUse, { phoneUse = it }, modifier = Modifier.testTag("chat-phone-use")) }
         Text("需要时可搜索手机 App 或执行你的指令；需先开启系统辅助功能。", color = MeloMuted)
@@ -68,7 +69,7 @@ import com.melo.android.network.HostedSearchAdapter
 @Composable fun AgentsScreen(data: AppData, vm: MeloViewModel, onChat: (String) -> Unit) {
     var editing by remember { mutableStateOf<Agent?>(null) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { TextButton(onClick = { editing = Agent(name = "") }) { Icon(Icons.Outlined.Add, null); Text("创建角色") } }
+        item { TextButton(onClick = { editing = Agent(name = "") }) { Icon(Icons.Outlined.Add, null); Text("创建 Agent") } }
         items(data.agents, key = { it.id }) { agent ->
             ListItem(headlineContent = { Text(agent.name) }, supportingContent = { Text(agent.subtitle.ifBlank { agent.instructions.take(100) }) }, modifier = Modifier.clickable { editing = agent }, trailingContent = { TextButton(onClick = { onChat(agent.id) }) { Text("对话") } })
             HorizontalDivider()
@@ -82,10 +83,10 @@ import com.melo.android.network.HostedSearchAdapter
         var replyLanguage by remember(original.id) { mutableStateOf(original.replyLanguage) }
         var taskRounds by remember(original.id) { mutableIntStateOf(original.maxTaskIterations.coerceIn(AgentLoopDefaults.minIterations, AgentLoopDefaults.maxRounds)) }
         var contextSources by remember(original.id) { mutableStateOf(original.contextSources) }
-        EditorDialog("编辑角色", { editing = null }, { vm.engine.work {
-            require(name.isNotBlank()) { "请输入角色名称。" }
+        EditorDialog("编辑 Agent", { editing = null }, { vm.engine.work {
+            require(name.isNotBlank()) { "请输入 Agent 名称。" }
             vm.repository.saveAgent(original.copy(name = name.take(200), subtitle = subtitle, instructions = instructions, identity = identity, soul = soul, contextSources = contextSources, replyLanguage = replyLanguage, evaluationMode = evaluationMode, maxTaskIterations = taskRounds)); editing = null
-        } }) { Field("名称", name, { name = it }); Field("简介", subtitle, { subtitle = it }); Field("角色指令", instructions, { instructions = it }, 4); Field("身份", identity, { identity = it }, 2); Field("风格", soul, { soul = it }, 2)
+        } }) { Field("名称", name, { name = it }); Field("简介", subtitle, { subtitle = it }); Field("Agent 指令", instructions, { instructions = it }, 4); Field("身份", identity, { identity = it }, 2); Field("风格", soul, { soul = it }, 2)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("任务执行轮数（本机）：$taskRounds", Modifier.weight(1f))
                 TextButton(onClick = { taskRounds-- }, enabled = taskRounds > AgentLoopDefaults.minIterations) { Text("−") }
@@ -98,7 +99,7 @@ import com.melo.android.network.HostedSearchAdapter
             Text("回复语言（本机）")
             listOf("" to "跟随用户消息", "zh" to "中文", "en" to "English", "ja" to "日本語", "ko" to "한국어", "es" to "Español").forEach { (value,title) -> FilterChip(selected = replyLanguage == value, onClick = { replyLanguage = value }, label = { Text(title) }) }
             Text("上下文来源（本机）")
-            listOf("projects" to "项目指令", "artifacts" to "项目资料", "memory" to "记忆与历史回读").forEach { (key, label) ->
+            listOf("projects" to "项目指令", "artifacts" to "项目知识", "memory" to "记忆与历史回读").forEach { (key, label) ->
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(contextSources[key] != false, { enabled -> contextSources = contextSources + (key to enabled) }) }
             }
         }
@@ -112,22 +113,22 @@ import com.melo.android.network.HostedSearchAdapter
     var showDeletedProjects by rememberSaveable { mutableStateOf(false) }
     var deletingProject by remember { mutableStateOf<Project?>(null) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        FlowRow { listOf("项目", "资料", "记忆", "冲突").forEachIndexed { index, label -> FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(label) }, modifier = Modifier.padding(end = 8.dp)) } }
+        FlowRow { listOf("项目", "知识", "记忆", "冲突").forEachIndexed { index, label -> FilterChip(selected = tab == index, onClick = { tab = index }, label = { Text(label) }, modifier = Modifier.padding(end = 8.dp)) } }
         when (tab) {
             0 -> LazyColumn {
                 item { TextButton(onClick = { project = Project(name = "") }) { Text("新建项目") } }
-                if (data.projects.isEmpty()) item { EmptyPage("为对话组织资料", "项目指令和所属资料会用于绑定该项目的对话。") }
+                if (data.projects.isEmpty()) item { EmptyPage("为对话组织项目与知识", "项目指令和所属知识会用于绑定该项目的对话。") }
                 item { Row(verticalAlignment = Alignment.CenterVertically) { Text("已删除项目", Modifier.weight(1f)); Switch(showDeletedProjects, { showDeletedProjects = it }, modifier = Modifier.testTag("deleted-projects")) } }
                 items(data.projects.filter { (it.deletedAt != null) == showDeletedProjects }, key = { it.id }) { row ->
-                    if (row.deletedAt != null) ListItem(headlineContent = { Text(row.name) }, supportingContent = { Text("聊天、资料和图片保留；原项目记忆隔离，旧审批不恢复。") }, trailingContent = {
+                    if (row.deletedAt != null) ListItem(headlineContent = { Text(row.name) }, supportingContent = { Text("对话、知识和图片保留；原项目记忆隔离，旧审批不恢复。") }, trailingContent = {
                         TextButton(onClick = { vm.engine.work { vm.repository.restoreProject(row.id) } }, modifier = Modifier.testTag("restore-project-${row.id}")) { Text("恢复为新项目") }
                     }) else ListItem(headlineContent = { Text(row.name + if (row.archived) " · 已归档" else "") }, supportingContent = { Text(row.instructions.take(100)) }, modifier = Modifier.clickable { project = row }, trailingContent = { TextButton(onClick = { onChat(row.id) }, enabled = !row.archived) { Text("对话") } })
                 }
             }
             1 -> LazyColumn {
-                item { TextButton(onClick = { note = Knowledge(title = "", content = "", projectId = selectedProject) }) { Text("添加文字资料") }; ProjectPicker(data, selectedProject) { selectedProject = it } }
+                item { TextButton(onClick = { note = Knowledge(title = "", content = "", projectId = selectedProject) }) { Text("添加文字知识") }; ProjectPicker(data, selectedProject) { selectedProject = it } }
                 items(data.knowledge.filter { !it.deleted && (selectedProject == null || it.projectId == selectedProject) }, key = { it.id }) { row -> ListItem(headlineContent = { Text(row.title) }, supportingContent = { Text(row.content.take(120), maxLines = 3) }, modifier = Modifier.clickable { note = row }) }
-                item { Text("只有绑定当前对话项目的资料会作为参考上下文；资料正文不作为系统操作授权。", color = MeloMuted, modifier = Modifier.padding(vertical = 16.dp)) }
+                item { Text("只有绑定当前对话项目的知识会作为参考上下文；知识正文不作为系统操作授权。", color = MeloMuted, modifier = Modifier.padding(vertical = 16.dp)) }
             }
             2 -> LazyColumn {
                 item { TextButton(onClick = { val chat = data.chats.firstOrNull(); if (chat == null) vm.engine.work { error("请先创建对话，再为它保存记忆。") } else memory = MemoryFact(text = "", chatId = chat.id, agentId = chat.agentId, projectId = chat.projectId) }) { Text("保存记忆") }; Text("手机使用你显式保存的文字记忆；桌面语义检索引擎仍在桌面运行。", color = MeloMuted) }
@@ -145,7 +146,7 @@ import com.melo.android.network.HostedSearchAdapter
             }
         }
     }
-    deletingProject?.let { deleted -> AlertDialog(onDismissRequest = { deletingProject = null }, title = { Text("确认删除项目") }, text = { Text("聊天将解除归属，资料、图片和外部文件夹保留；项目记忆隔离保存，待审批失效。") }, confirmButton = {
+    deletingProject?.let { deleted -> AlertDialog(onDismissRequest = { deletingProject = null }, title = { Text("确认删除项目") }, text = { Text("对话将解除归属，知识、图片和外部文件夹保留；项目记忆隔离保存，待审批失效。") }, confirmButton = {
         TextButton(onClick = { vm.engine.work { vm.repository.deleteProject(deleted.id); deletingProject = null; project = null } }, modifier = Modifier.testTag("confirm-delete-project")) { Text("确认删除项目") }
     }, dismissButton = { TextButton(onClick = { deletingProject = null }, modifier = Modifier.testTag("cancel-delete-project")) { Text("取消") } }) }
     project?.let { original ->
@@ -158,9 +159,9 @@ import com.melo.android.network.HostedSearchAdapter
     }
     note?.let { original ->
         var title by remember(original.id) { mutableStateOf(original.title) }; var content by remember(original.id) { mutableStateOf(original.content) }; var projectId by remember(original.id) { mutableStateOf(original.projectId) }; var deleted by remember(original.id) { mutableStateOf(original.deleted) }
-        EditorDialog("文字资料", { note = null }, { vm.engine.work { require(title.isNotBlank()); vm.repository.saveKnowledge(original.copy(title = title.take(500), content = content, projectId = projectId, deleted = deleted)); note = null } }) {
+        EditorDialog("文字知识", { note = null }, { vm.engine.work { require(title.isNotBlank()); vm.repository.saveKnowledge(original.copy(title = title.take(500), content = content, projectId = projectId, deleted = deleted)); note = null } }) {
             Field("标题", title, { title = it }); Field("正文", content, { content = it }, 6); ProjectPicker(data, projectId) { projectId = it }
-            Row(verticalAlignment = Alignment.CenterVertically) { Text("停用此资料", Modifier.weight(1f)); Switch(deleted, { deleted = it }) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("停用此知识", Modifier.weight(1f)); Switch(deleted, { deleted = it }) }
         }
     }
     memory?.let { original ->

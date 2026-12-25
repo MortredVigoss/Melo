@@ -50,8 +50,8 @@ python3 android/scripts/verify-apk.py android/app/build/outputs/apk/debug/app-de
 ## 使用流程
 
 1. 「系统 → 添加模型连接」：填写完整 Endpoint、Model 和 API credential。支持 Chat Completions、Responses 和 Anthropic Messages。协议选择不会推断或修改 Endpoint，例如 Responses 需要填写 `https://api.openai.com/v1/responses`。
-2. 创建对话，可绑定角色、项目和该对话使用的连接。支持多轮 Streaming、取消、失败重试、图片输入、系统语音输入、系统 TTS 和回复分享。
-3. 「资料」保存项目指令、文字资料和显式记忆；「任务空间」查看真实请求状态与共享 execution scene。桌面任务可以创建接力请求，同步成功也不会被显示成“已执行”。
+2. 创建对话，可绑定 Agent、项目和该对话使用的连接。支持多轮 Streaming、取消、失败重试、图片输入、系统语音输入、系统 TTS 和回复分享。
+3. 「项目与知识」保存项目指令、文字知识和显式记忆；「任务空间」查看真实请求状态与共享 execution scene。桌面任务可以创建接力请求，同步成功也不会被显示成“已执行”。
 
 ## Chat Search / Phone Use（0.7.1）
 
@@ -63,7 +63,7 @@ python3 android/scripts/verify-apk.py android/app/build/outputs/apk/debug/app-de
 
 Chat 答案前默认折叠执行卡，展开显示实际 Tool、来源、耗时和停止原因；来源摘要与网页读取分别记录，重启后保留。公开 Reasoning Summary 仅在服务真实返回时显示。旧记录没有明细就标明未知。回复支持标题、列表、粗体、代码、安全链接和可横向滚动表格，共用仓库 Markdown 解析。
 
-设备任务卡片与停止按钮留在 Chat；历史图标可管理操作 Cache。使用该轮捕获的模型、角色和项目，一次只允许一个设备任务，其他 Chat 可独立问答。停止 Chat 会取消其子任务；失败 / 取消 / 需用户时不会自动续跑。research 强制实时 Probe，不复用旧查询事实；action 可复用已验证 Cache 步骤。查询成功后尝试返回所属 Chat。
+设备任务卡片与停止按钮留在 Chat；历史图标可管理操作 Cache。使用该轮捕获的模型、Agent 和项目，一次只允许一个设备任务，其他 Chat 可独立问答。停止 Chat 会取消其子任务；失败 / 取消 / 需用户时不会自动续跑。research 强制实时 Probe，不复用旧查询事实；action 可复用已验证 Cache 步骤。查询成功后尝试返回所属 Chat。
 
 普通问答沿用 Streaming；Search / Phone Use 采用非 Streaming Tool Calling。三种现有模型协议均有本地 HTTP Fixtures，不需要 AutoInput。模型说已搜索或已操作不算成功：Core 要求成功工具回执；重复目标 / call ID、持续失败或无进展会停止。
 

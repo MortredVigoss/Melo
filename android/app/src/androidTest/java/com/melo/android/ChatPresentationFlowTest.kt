@@ -36,7 +36,7 @@ class ChatPresentationFlowTest {
     private fun show(id: String) {
         val title = "UI ${id.take(8)}"
         runBlocking { app.repository.editChat(id) { it.copy(title = title) } }
-        ui.onAllNodesWithText("中枢").onLast().performClick()
+        ui.onAllNodesWithText("总览").onLast().performClick()
         ui.onAllNodesWithText("对话").onLast().performClick()
         ui.waitUntil(10_000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(title).performClick()

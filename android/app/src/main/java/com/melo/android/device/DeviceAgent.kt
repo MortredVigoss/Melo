@@ -402,7 +402,7 @@ class DeviceAgent(private val context: Context, private val repository: Reposito
                 check(valid() && repository.credential(selected.id) == key) { "设备任务连接或凭据已改变。" }
                 ConnectionPolicy.validate(selected, key, BuildConfig.DEBUG)
                 require(selected.protocol != "fixture") { "手机操作需要支持 Tool Calling 的模型连接。" }
-                require(instructions.length <= 32_000) { "角色或项目指令超过任务预算，请减少资料后重试。" }
+                require(instructions.length <= 32_000) { "Agent 或项目指令超过任务预算，请减少知识后重试。" }
 
                 val started = DeviceRun(
                     id = traceRunId,

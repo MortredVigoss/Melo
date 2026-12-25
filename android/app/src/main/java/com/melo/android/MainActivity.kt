@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -81,7 +82,7 @@ class MeloViewModel(application: Application) : AndroidViewModel(application) {
 
 private enum class Page { Home, Chats, Agents, Workspace, Settings, Tasks, Device, Pet, Todo, Calendar }
 private data class NavItem(val page: Page, val label: String, val icon: ImageVector)
-private val navigation = listOf(NavItem(Page.Home, "中枢", Icons.Outlined.Hub), NavItem(Page.Chats, "对话", Icons.AutoMirrored.Outlined.Chat), NavItem(Page.Agents, "角色", Icons.Outlined.PersonOutline), NavItem(Page.Workspace, "资料", Icons.Outlined.FolderOpen), NavItem(Page.Todo, "待办", Icons.Outlined.Checklist), NavItem(Page.Calendar, "日历", Icons.Outlined.CalendarMonth), NavItem(Page.Settings, "系统", Icons.Outlined.Tune))
+private val navigation = listOf(NavItem(Page.Home, "总览", Icons.Outlined.Hub), NavItem(Page.Chats, "对话", Icons.AutoMirrored.Outlined.Chat), NavItem(Page.Agents, "Agent", Icons.Outlined.PersonOutline), NavItem(Page.Workspace, "项目与知识", Icons.Outlined.FolderOpen), NavItem(Page.Todo, "待办", Icons.Outlined.Checklist), NavItem(Page.Calendar, "日历", Icons.Outlined.CalendarMonth), NavItem(Page.Settings, "系统", Icons.Outlined.Tune))
 private data class ChatTimelineItem(val id: String, val at: String, val message: Message? = null, val device: DeviceRun? = null, val run: RunRecord? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -137,15 +138,15 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
     Row(Modifier.fillMaxSize().background(MeloBackground)) {
     if (expanded) NavigationRail(containerColor = MeloBackground, modifier = Modifier.fillMaxHeight().verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(24.dp))
-        navigation.forEach { item -> NavigationRailItem(selected = page == item.page, onClick = { pageName = item.page.name }, icon = { Icon(item.icon, null) }, label = { Text(item.label) }) }
+        navigation.forEach { item -> NavigationRailItem(selected = page == item.page, onClick = { pageName = item.page.name }, icon = { Icon(item.icon, null) }, label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
     }
     Scaffold(modifier = Modifier.weight(1f), containerColor = MeloBackground, contentWindowInsets = WindowInsets.systemBars,
         bottomBar = { if (!keyboard && !expanded) NavigationBar(containerColor = MeloBackground) {
-            navigation.filter { it.page !in setOf(Page.Todo, Page.Calendar) }.forEach { item -> NavigationBarItem(selected = page == item.page, onClick = { pageName = item.page.name }, icon = { Icon(item.icon, null) }, label = { Text(item.label) }) }
+            navigation.filter { it.page !in setOf(Page.Todo, Page.Calendar) }.forEach { item -> NavigationBarItem(selected = page == item.page, onClick = { pageName = item.page.name }, icon = { Icon(item.icon, null) }, label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
         } },
         topBar = { TopAppBar(title = { Text(if (executionChat != null) "任务空间" else when (page) {
-            Page.Chats -> data.chats.find { it.id == chatId }?.title ?: "对话"; Page.Agents -> "角色"; Page.Workspace -> "工作区"; Page.Settings -> "系统"; Page.Tasks -> "任务与执行"; Page.Device -> "手机助手"; Page.Pet -> "桌宠"; Page.Todo -> "待办"; Page.Calendar -> "日历"; else -> "Melo"
-        }, maxLines = 1) }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MeloBackground), navigationIcon = {
+            Page.Chats -> data.chats.find { it.id == chatId }?.title ?: "对话"; Page.Agents -> "Agent"; Page.Workspace -> "项目与知识"; Page.Settings -> "系统"; Page.Tasks -> "任务与执行"; Page.Device -> "手机助手"; Page.Pet -> "桌宠"; Page.Todo -> "待办"; Page.Calendar -> "日历"; else -> "Melo"
+        }, maxLines = 1, overflow = TextOverflow.Ellipsis) }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MeloBackground), navigationIcon = {
             IconButton(onClick = { if (executionChat != null) executionChat = null else if (page == Page.Chats) showHistory = !showHistory else pageName = if (page == Page.Pet) Page.Settings.name else Page.Home.name }) {
                 Icon(if (page == Page.Chats && executionChat == null) Icons.Outlined.History else Icons.AutoMirrored.Outlined.ArrowBack, "返回或历史")
             }
@@ -192,8 +193,8 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
         item { Spacer(Modifier.height(20.dp)); Text("Melo", style = MaterialTheme.typography.headlineLarge, color = MeloGold); Text("想法在这里连接", color = MeloMuted) }
         item { SharedScene(buildJsonObject { put("selected", 0); put("compact", false); put("still", data.settings.reduceMotion); put("transmitting", runtime.busyChatId != null) }, Modifier.fillMaxWidth().height(300.dp), onSelect = { id -> onPage(when (id) { 1 -> Page.Chats; 4 -> Page.Agents; 2 -> Page.Workspace; 5 -> Page.Tasks; else -> Page.Settings }) }) }
         item { FilledTonalButton(onClick = onNewChat, modifier = Modifier.fillMaxWidth().widthIn(max = 500.dp)) { Icon(Icons.Outlined.Add, null); Spacer(Modifier.width(8.dp)); Text("开始新对话") }; Spacer(Modifier.height(16.dp)) }
-        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { TextButton(onClick = { onPage(Page.Agents) }) { Text("角色") }; TextButton(onClick = { onPage(Page.Workspace) }) { Text("工作区") }; TextButton(onClick = { onPage(Page.Tasks) }) { Text("任务空间") }; TextButton(onClick = { onPage(Page.Settings) }) { Text("系统") } } }
-        item { Text("${data.chats.size} 段对话 · ${data.agents.size} 个角色 · 保存在本机", color = MeloMuted, style = MaterialTheme.typography.bodySmall) }
+        item { FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { TextButton(onClick = { onPage(Page.Agents) }) { Text("Agent") }; TextButton(onClick = { onPage(Page.Workspace) }) { Text("项目与知识") }; TextButton(onClick = { onPage(Page.Tasks) }) { Text("任务空间") }; TextButton(onClick = { onPage(Page.Settings) }) { Text("系统") } } }
+        item { Text("${data.chats.size} 段对话 · ${data.agents.size} 个 Agent · 保存在本机", color = MeloMuted, style = MaterialTheme.typography.bodySmall) }
         if (data.settings.connections.isEmpty()) item { TextButton(onClick = { onPage(Page.Settings) }) { Text("配置模型连接") } }
     }
 }
@@ -208,7 +209,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
         val rows = data.chats.filter { it.archived == archived && (query.isBlank() || it.title.contains(query, true) || it.messages.any { m -> m.content.contains(query, true) }) }.sortedWith(compareByDescending<Conversation> { it.pinned }.thenByDescending { it.updatedAt })
         if (rows.isEmpty()) EmptyPage(if (data.chats.isEmpty()) "还没有对话" else "没有匹配的对话", "从新对话开始，或调整搜索条件。")
         LazyColumn { items(rows, key = { it.id }) { chat ->
-            ListItem(headlineContent = { Text(chat.title) }, supportingContent = { Text(chat.messages.lastOrNull()?.content.orEmpty().take(100), maxLines = 2) }, modifier = Modifier.clickable { onSelect(chat.id) }, trailingContent = {
+            ListItem(headlineContent = { Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, supportingContent = { Text(chat.messages.lastOrNull()?.content.orEmpty().take(100), maxLines = 2) }, modifier = Modifier.clickable { onSelect(chat.id) }, trailingContent = {
                 Row { IconButton(onClick = { onArchive(chat.id) }) { Icon(Icons.Outlined.Archive, "归档或恢复") }; IconButton(onClick = { deleting = chat }) { Icon(Icons.Outlined.DeleteOutline, "删除对话") } }
             }); HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         } }
@@ -263,11 +264,11 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             val agent = data.agents.find { it.id == chat.agentId }
-            Text(agent?.name ?: "Melo", color = MeloGold)
+            Text(agent?.name ?: "Melo", Modifier.widthIn(max = 140.dp), color = MeloGold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val selectedConnection = data.settings.connections.find { it.id == (chat.connectionId ?: data.settings.activeConnection.takeIf { chat.portableModel == null }) }
             val modelLabel = (if (chat.modelMode == "smart") agent?.model?.takeIf(String::isNotBlank) else null) ?: chat.model?.takeIf(String::isNotBlank) ?: agent?.model?.takeIf(String::isNotBlank) ?: selectedConnection?.model?.takeIf(String::isNotBlank) ?: "未配置模型"
             TextButton(onClick = { options = true }, enabled = !busy, modifier = Modifier.weight(1f)) {
-                Text(listOfNotNull(selectedConnection?.name, modelLabel).joinToString(" · "), color = MeloMuted, maxLines = 1)
+                Text(listOfNotNull(selectedConnection?.name, modelLabel).joinToString(" · "), color = MeloMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = { scriptLibrary = true }, enabled = !busy, modifier = Modifier.testTag("chat-cache-open")) { Icon(Icons.Outlined.History, "操作缓存") }
             IconButton(onClick = { options = true }, enabled = !busy) { Icon(Icons.Outlined.Tune, "对话设置") }

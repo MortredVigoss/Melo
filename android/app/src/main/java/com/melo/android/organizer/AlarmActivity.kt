@@ -26,7 +26,7 @@ class AlarmActivity : ComponentActivity() {
                 val delivered = state.deliveries.find { it.key == key && it.revision == plan?.revision && it.fireAt == plan?.fireAt }
                 if (delivered != null && ReminderEngine.late(delivered.fireAt, delivered.at)) { Spacer(Modifier.height(12.dp)); Text(ReminderEngine.lateNote(delivered.fireAt)) }
                 Spacer(Modifier.height(32.dp))
-                listOf("稍后 5 分钟" to "snooze5", "稍后 10 分钟" to "snooze10", (if (plan?.kind == "todo") "完成" else "关闭") to (if (plan?.kind == "todo") "complete" else "dismiss"), "关闭提醒" to "dismiss").forEach { (label, action) ->
+                listOfNotNull("稍后 5 分钟" to "snooze5", "稍后 10 分钟" to "snooze10", ("完成" to "complete").takeIf { plan?.kind == "todo" }, "关闭提醒" to "dismiss").forEach { (label, action) ->
                     Button(onClick = { if (plan != null) repository.reminders.action(plan, action).send(); finish() }, modifier = Modifier.fillMaxWidth()) { Text(label) }
                 }
             } }
