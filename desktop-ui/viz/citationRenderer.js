@@ -1,5 +1,5 @@
 import { escapeHtml as encodeHtml } from '../i18n.js';
-import { ui } from '../i18n.js';
+import { t, ui } from '../i18n.js';
 // ─── Citation renderer + side drawer ────────────────────────────────────────
 // Companion to vizRenderer.js. Handles the NotebookLM-style feature where the
 // assistant can wrap factual claims in inline `<cite>` tags, each of which is
@@ -175,17 +175,17 @@ export function installCitationDrawer({ fetchPreview }) {
   drawer.setAttribute('aria-hidden', 'true');
   drawer.innerHTML = ui`
     <div class="citation-drawer-backdrop" data-cite-close></div>
-    <div class="citation-drawer-panel" role="dialog" aria-label="Source citation preview">
+    <div class="citation-drawer-panel" role="dialog" aria-label="查看引用来源">
       <header class="citation-drawer-header">
         <div class="citation-drawer-header-main">
           <div class="citation-drawer-title" data-cite-title>来源</div>
           <div class="citation-drawer-meta" data-cite-meta></div>
         </div>
-        <button type="button" class="citation-drawer-close" data-cite-close aria-label="Close">×</button>
+        <button type="button" class="citation-drawer-close" data-cite-close aria-label="${t('关闭窗口')}">×</button>
       </header>
       <div class="citation-drawer-quote" data-cite-quote-box></div>
       <div class="citation-drawer-body" data-cite-body>
-        <div class="citation-drawer-placeholder">Loading source…</div>
+        <div class="citation-drawer-placeholder">正在读取来源…</div>
       </div>
     </div>
   `;
@@ -237,11 +237,11 @@ async function openCitationDrawer({ src, startLine, endLine, quote }) {
   titleEl.textContent = src;
   metaEl.textContent =
     endLine === startLine
-      ? `Line ${startLine}`
-      : `Lines ${startLine}–${endLine}`;
+      ? t('第 {line} 行', { line: startLine })
+      : t('第 {start}–{end} 行', { start: startLine, end: endLine });
   quoteEl.textContent = quote || '';
 
-  bodyEl.innerHTML = '<div class="citation-drawer-placeholder">Loading source…</div>';
+  bodyEl.innerHTML = ui`<div class="citation-drawer-placeholder">正在读取来源…</div>`;
 
   const preview = await fetchPreviewCached(src).catch(err => ({ error: err }));
 
@@ -252,8 +252,7 @@ async function openCitationDrawer({ src, startLine, endLine, quote }) {
 
   if (!preview || preview.error) {
     bodyEl.innerHTML =
-      `<div class="citation-drawer-error">Could not load source: ` +
-      `${escapeText(preview?.error?.message || 'unknown error')}</div>`;
+      `<div class="citation-drawer-error">${escapeText(t('无法读取来源：{error}', { error: preview?.error?.message || t('未知错误') }))}</div>`;
     return;
   }
 
@@ -304,7 +303,7 @@ export function resetCitationPreviewCache() {
 function renderSourceBody(preview, { startLine, endLine }) {
   const content = String(preview?.content || '');
   if (!content) {
-    return '<div class="citation-drawer-placeholder">Source is empty.</div>';
+    return ui`<div class="citation-drawer-placeholder">来源没有内容。</div>`;
   }
   const lines = content.split('\n');
   const rendered = lines
@@ -324,7 +323,7 @@ function renderSourceBody(preview, { startLine, endLine }) {
     })
     .join('');
   const truncNote = preview.truncated
-    ? '<div class="citation-drawer-truncation">… [source was truncated to fit preview]</div>'
+    ? ui`<div class="citation-drawer-truncation">… 内容较长，这里只显示一部分</div>`
     : '';
   return `<pre class="citation-drawer-code" data-language="${escapeText(
     preview.language || 'text',

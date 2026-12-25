@@ -1,4 +1,4 @@
-import { escapeHtml } from '../../i18n.js';
+import { escapeHtml, t } from '../../i18n.js';
 // globe-flight — 3D interactive globe with an animated flight arc.
 //
 // Spec shape:
@@ -224,11 +224,11 @@ export default function mountGlobeFlight(host, spec) {
   // Give the host a defined height so the WebGL canvas has room to render.
   host.classList.add('viz-card', 'viz-card-scene3d');
   host.innerHTML = `
-    <div class="viz-title">${escapeHtml(spec.title || 'Flight path')}</div>
+    <div class="viz-title">${escapeHtml(spec.title || t('飞行路线'))}</div>
     <div class="viz-scene3d-stage" data-stage></div>
     <div class="viz-scene3d-meta">
       ${spec.subtitle ? `<span class="viz-scene3d-subtitle">${escapeHtml(spec.subtitle)}</span>` : ''}
-      <span class="viz-scene3d-hint">Drag to rotate · Scroll to zoom</span>
+      <span class="viz-scene3d-hint">${t('拖动旋转 · 滚动缩放')}</span>
     </div>
   `;
   const stage = host.querySelector('[data-stage]');

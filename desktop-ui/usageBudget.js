@@ -1,5 +1,6 @@
 import { billingTemplates } from './billingTemplates.js';
 import { escapeHtml as e, t, ui } from './i18n.js';
+const TEMPLATE_NAMES = { 'OpenAI management API': 'OpenAI 管理 API', 'Claude cost analytics': 'Claude 费用分析', 'DeepSeek balance': 'DeepSeek 余额' };
 export function renderUsageBudget(draft) {
   const p = draft.usageBudget || {}, price = p.prices?.[draft.model];
   const field = (key,label,value,type='number')=>`<label class="label">${e(t(label))}<input class="config-input" data-budget-field="${key}" type="${type}" ${type==='number'?'min="0" step="any"':''} value="${e(value ?? '')}"></label>`;
@@ -45,7 +46,7 @@ export function renderUsageSummary(summary) {
 export function renderBilling(draft) {
   return ui`<details class="list-row-meta"><summary>供应商账单与官方限额</summary>
     <p>官方记录可能延迟；与本机估价分开显示。管理凭证独立保存，不会自动使用推理密钥。未提供对应接口的能力只能去供应商控制台设置。</p>
-    <label class="label">接口模板<select class="config-select" data-billing-template><option value="">自定义 / 保留当前配置</option>${billingTemplates.map((v,i)=>`<option value="${i}">${e(v.name)}</option>`).join('')}</select></label>
+    <label class="label">接口模板<select class="config-select" data-billing-template><option value="">自定义 / 保留当前配置</option>${billingTemplates.map((v,i)=>`<option value="${i}">${e(t(TEMPLATE_NAMES[v.name] || v.name))}</option>`).join('')}</select></label>
     <label class="label">账单管理凭证<input class="config-input" type="password" name="billingKey" autocomplete="off" value="" placeholder="${e(t(draft.hasBillingKey?'已保存；留空保留':'使用具备对应权限的凭证'))}"></label>
     <label class="label"><input type="checkbox" name="clearBillingKey" ${draft.clearBillingKey?'checked':''}>清除账单凭证</label>
     <label class="label">官方接口配置 JSON<textarea class="config-input" name="billingConnectorJSON" rows="4">${e(draft.billingConnectorJSON ?? JSON.stringify(draft.billingConnector || {},null,2))}</textarea></label>

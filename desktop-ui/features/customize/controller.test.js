@@ -108,7 +108,7 @@ test('refreshAdvancedStatus fans out to the three endpoints, fills the cache and
   assert.deepEqual(adv.retainedFiles, { files: [] });
   assert.equal('plugins' in adv || 'tasks' in adv, false, 'the always-empty plugin and background lists are no longer state');
   assert.equal(adv.diagnostics, null);
-  assert.match(adv.error, /^Partial load: diag down$/);
+  assert.match(adv.error, /^Part of this couldn't be read: diag down$/);
   assert.equal(adv.loading, false);
   assert.ok(h.bgRenders() >= 1 && h.renders() >= 1, 'a background render while loading and a render when done');
   assert.deepEqual(h.calls.map(c => c[0]).sort(), ['/api/diagnostics?storage=1', '/api/mcp/servers', '/api/workspace/retained']);
@@ -134,7 +134,7 @@ test('skill detail tab and the SKILL.md cache are feature state; the markdown ta
 test('an MCP preset toggle that fails surfaces through setError; a success refreshes the page data and the Tools & Tasks cache', async () => {
   const h = harness({ responses: { '/api/mcp/preset-toggle': new Error('nope') } });
   await click(h, 'toggle-mcp-preset', '<button data-preset-flag="filesystem" data-next-enabled="1"></button>');
-  assert.match(h.topError(), /Toggle failed: nope/);
+  assert.match(h.topError(), /Couldn't switch it: nope/);
   assert.equal(h.refreshes(), 0);
   const ok = harness({ responses: { '/api/mcp/preset-toggle': { ok: true }, '/api/mcp/servers': { servers: [] }, '/api/diagnostics': {}, '/api/workspace/retained': {} } });
   await click(ok, 'toggle-mcp-preset', '<button data-preset-flag="filesystem" data-next-enabled="1"></button>');

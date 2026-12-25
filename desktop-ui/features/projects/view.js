@@ -2,6 +2,8 @@
 // desktop-ui/app.js byte-for-byte first; they now read the feature's own
 // state and reach the bootstrap and the memory book through the context.
 import { t, ui } from '../../i18n.js';
+import { agentLabel } from '../../serverCopy.js';
+import { formatRelative } from '../../format.js';
 import { conversationAgents } from '../../modelPresentation.js';
 import { renderTeamPanel } from '../../teamPanel.js';
 import { getBootstrap, activeProject, activeProjectChats, activeProjectArtifacts, renderMemoryBook, escapeHtml, truncate, icon } from './context.js';
@@ -105,8 +107,8 @@ function renderProjectsOverview() {
               <div class="surface-card empty-state compact">
                 ${
                   searchActive
-                    ? `没有匹配“${escapeHtml(projectsState.projectSearch)}”的项目。`
-                    : '还没有项目，先创建一个目标。'
+                    ? t('没有匹配“{query}”的项目。', { query: escapeHtml(projectsState.projectSearch) })
+                    : t('还没有项目，先创建一个目标。')
                 }
               </div>
             `
@@ -132,7 +134,7 @@ function renderProjectCard(item) {
     >
       <div class="project-card__header">
         <span class="chip is-accent">${escapeHtml(item.tag)}</span>
-        <span class="meta-label">${escapeHtml(item.updatedLabel)}</span>
+        <span class="meta-label">${escapeHtml(formatRelative(item.activityAt || item.updatedAt))}</span>
       </div>
       <div class="project-card__title">${escapeHtml(item.name)}</div>
       <div class="project-card__summary">${escapeHtml(item.summary)}</div>
@@ -196,14 +198,14 @@ function renderProjectCreateForm() {
 function renderProjectAgentDefaults(project) {
   const agents = conversationAgents(getBootstrap(), {overview:true,newProjectId:project.id,keepId:project.defaultAgentId});
   const lead = agents.find(agent => agent.id === (project.defaultAgentId || 'main')) || null;
-  const options = agents.map(agent => `<option value="${escapeHtml(agent.id)}" ${project.defaultAgentId === agent.id ? 'selected' : ''}>${escapeHtml(agent.name || agent.id)}</option>`).join('');
+  const options = agents.map(agent => `<option value="${escapeHtml(agent.id)}" ${project.defaultAgentId === agent.id ? 'selected' : ''}>${escapeHtml(agentLabel(agent) || agent.id)}</option>`).join('');
   return ui`<section class="surface-card project-detail-panel project-agent-defaults">
     <h2 class="pane-title">Agent 与协作</h2>
     <label class="label">默认 Agent<select class="input" data-project-default-agent="${escapeHtml(project.id)}" ${project.archived ? 'disabled' : ''}><option value="">不指定（沿用当前选择）</option>${options}</select></label>
     <p class="meta-label">在这个项目里开启新对话时使用；团队由这个 Agent 发起。项目内的 Agent 权限只能比全局更严。</p>
     <h3 class="subsection-title">默认团队</h3>
     ${renderTeamPanel({scope:'project',target:project.id,lead,agents,plan:project.teamPlan,disabled:project.archived,escapeHtml})}
-    ${project.teamPlan ? ui`<p class="meta-label">已保存默认团队：${escapeHtml(project.teamPlan.members.map(id => agents.find(agent => agent.id === id)?.name || id).join('、'))}</p><button type="button" class="small-button is-outline" data-action="clear-project-team" data-project-id="${escapeHtml(project.id)}">清除默认团队</button>` : ''}
+    ${project.teamPlan ? ui`<p class="meta-label">已保存默认团队：${escapeHtml(project.teamPlan.members.map(id => agents.find(agent => agent.id === id)?.name || id).join(t('、')))}</p><button type="button" class="small-button is-outline" data-action="clear-project-team" data-project-id="${escapeHtml(project.id)}">清除默认团队</button>` : ''}
   </section>`;
 }
 

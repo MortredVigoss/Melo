@@ -1,4 +1,5 @@
 import { sceneColor } from '../../../src/shared/visualTokens.js';
+import { t, ui } from '../../i18n.js';
 // Interactive geometry renderer. Supports two shapes:
 //   - triangle: params a, b, c are side lengths → compute apex via law of cosines
 //   - circle:   param r is radius, draws circle + radius line
@@ -54,7 +55,7 @@ function renderTriangle(host, params, title, formula) {
 
   let content;
   if (!valid) {
-    content = `<div class="viz-readout">Triangle inequality violated — adjust side lengths.</div>`;
+    content = ui`<div class="viz-readout">这三条边围不成三角形，请调整边长。</div>`;
   } else {
     const pts = triangleCoords(a, b, c);
     const { points } = fitPoints(pts, WIDTH, HEIGHT, 36);
@@ -75,7 +76,7 @@ function renderTriangle(host, params, title, formula) {
           )
           .join('')}
       </svg>
-      <div class="viz-readout">Area = ${area.toFixed(2)} · Perimeter = ${perim.toFixed(2)}</div>
+      <div class="viz-readout">${t('面积 = {area} · 周长 = {perimeter}', { area: area.toFixed(2), perimeter: perim.toFixed(2) })}</div>
     `;
   }
 
@@ -103,7 +104,7 @@ function renderCircle(host, params, title, formula) {
       <circle cx="${cx}" cy="${cy}" r="3" fill="${sceneColor('diagram-point')}" />
       <text x="${cx + visR / 2}" y="${cy - 6}" font-size="11" fill="rgba(255,255,255,0.8)" text-anchor="middle">r = ${r.toFixed(2)}</text>
     </svg>
-    <div class="viz-readout">Area = π·r² = ${area.toFixed(2)}  ·  Circumference = 2π·r = ${circ.toFixed(2)}</div>
+    <div class="viz-readout">${t('面积 = {area} · 周长 = {perimeter}', { area: `π·r² = ${area.toFixed(2)}`, perimeter: `2π·r = ${circ.toFixed(2)}` })}</div>
     ${renderParamsHtml(params)}
     ${formula ? `<div class="viz-formula">${escapeAttr(formula)}</div>` : ''}
   `;

@@ -1,4 +1,4 @@
-import { currentLanguage } from './i18n.js';
+import { currentLanguage, t } from './i18n.js';
 // The shared request layer (architecture plan P2, features/README.md): the one
 // JSON request helper app.js and every feature use. Moved out of app.js in
 // P2c (2026-10-19) so it is tested as a module instead of as cut-out app.js
@@ -42,7 +42,7 @@ export function createSharedApi({ getBootstrap, onRecoveryChange = () => {}, req
 
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
-      throw new Error(payload.error || 'Request failed.');
+      throw new Error(payload.error || t('请求失败。'));
     }
 
     // A project/Agent save that committed but could not rebuild the page data

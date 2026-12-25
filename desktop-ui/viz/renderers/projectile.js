@@ -1,5 +1,5 @@
 import { sceneColor } from '../../../src/shared/visualTokens.js';
-import { escapeHtml } from '../../i18n.js';
+import { escapeHtml, t } from '../../i18n.js';
 // Projectile motion renderer — canvas + slider params.
 //
 // Input spec shape (already validated upstream in vizSpec.js):
@@ -191,7 +191,7 @@ function mountProjectile(host, spec) {
     if (!readout || !state.sim) return;
     const { range, maxY, tEnd } = state.sim;
     readout.textContent =
-      `Range ${range.toFixed(1)} m · Peak ${maxY.toFixed(1)} m · Flight ${tEnd.toFixed(2)} s`;
+      t('射程 {range} m · 最高 {peak} m · 飞行 {time} s', { range: range.toFixed(1), peak: maxY.toFixed(1), time: tEnd.toFixed(2) });
   }
   updateReadout();
 

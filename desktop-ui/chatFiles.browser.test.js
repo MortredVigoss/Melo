@@ -53,8 +53,8 @@ test('chat files, explicit deletion decisions and management actions work throug
  await advanced();await page.locator('details.quality-details>summary').filter({hasText:'扩展与连接管理'}).click();// The invoke button is always shown; its tool list comes from the ping, so wait for that response.
  await Promise.all([page.waitForResponse(r=>r.url().includes('/api/connectors/external/ping')&&r.ok()),page.locator('[data-action=ping-connector]').click()]);
  await page.waitForFunction(()=>document.querySelector('[data-action=manage-invoke-connector]'));
- await page.locator('[data-action=manage-invoke-connector]').click();await dialog.locator('[name=id] option').first().waitFor({state:'attached'});await dialog.getByRole('button',{name:'执行',exact:true}).click();await dialog.locator('[role=status]').filter({hasText:'fixture tool result'}).waitFor();assert.equal(invocations,1);await dialog.getByRole('button',{name:'关闭',exact:true}).click();
- await page.locator('[data-action=manage-resource-connector]').click();await dialog.getByRole('button',{name:'执行',exact:true}).click();await dialog.locator('[role=status]').filter({hasText:'fixture resource'}).waitFor();await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ await page.locator('[data-action=manage-invoke-connector]').click();await dialog.locator('[name=id] option').first().waitFor({state:'attached'});await dialog.getByRole('button',{name:'执行',exact:true}).click();await dialog.locator('[role=status]').filter({hasText:'fixture tool result'}).waitFor();assert.equal(invocations,1);await dialog.getByRole('button',{name:'关闭窗口',exact:true}).click();
+ await page.locator('[data-action=manage-resource-connector]').click();await dialog.getByRole('button',{name:'执行',exact:true}).click();await dialog.locator('[role=status]').filter({hasText:'fixture resource'}).waitFor();await dialog.getByRole('button',{name:'关闭窗口',exact:true}).click();
  await page.locator('[data-action=manage-edit-connector]').click();await dialog.locator('[name=name]').fill('Connector updated');await dialog.getByRole('button',{name:'保存',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));assert.ok((await boot()).customize.connectors.some(c=>c.name==='Connector updated'));
  await advanced();await page.locator('details.quality-details>summary').filter({hasText:'扩展与连接管理'}).click();await page.locator('[data-action=manage-remove-connector]').click();await dialog.getByRole('button',{name:'确认删除',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));assert.equal((await boot()).customize.connectors.some(c=>c.name==='Connector updated'),false);
  // Skills import/promote/reload use the real local state and disk.
@@ -71,7 +71,7 @@ test('chat files, explicit deletion decisions and management actions work throug
  await advanced();await page.locator('[data-action=manage-session-permissions]').click();await dialog.getByRole('button',{name:'查看授权',exact:true}).click();await dialog.locator('[role=status]').filter({hasText:'allow'}).waitFor();
  const revoked=page.waitForRequest(r=>r.url().includes('/api/tools/session-permissions/clear'));
  await dialog.getByRole('button',{name:'撤销此对话的临时授权',exact:true}).click();assert.equal(new URL((await revoked).url()).searchParams.get('chatId'),permissionChat.activeChat.id);
- await dialog.getByRole('button',{name:'关闭',exact:true}).click();
+ await dialog.getByRole('button',{name:'关闭窗口',exact:true}).click();
  await post('/api/mcp/connect',{name:'unknown-fixture'},400);
  // 2026-11-14: the body cannot bring its own program or address; only saved servers connect.
  const marker=join(home,'mcp-inline-marker');

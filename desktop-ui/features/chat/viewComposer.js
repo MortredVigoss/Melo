@@ -7,6 +7,7 @@
 // state and the shared new-chat selection / model picker / permission queue
 // through the context. DOM, classes, data-attributes, ids and action names
 // are unchanged.
+import { agentLabel, skillDescription } from '../../serverCopy.js';
 import { t, ui } from '../../i18n.js';
 import { renderAgentAvatar } from '../../agentAvatar.js';
 import { conversationAgents, conversationAgent, conversationConnectionReady, renderModelPicker, renderReasoningPicker } from '../../modelPresentation.js';
@@ -62,7 +63,7 @@ function renderAttachmentPreviewList(attachments = []) {
                 type="button"
                 data-action="remove-composer-attachment"
                 data-attachment-id="${attachment.id}"
-                title="Remove attachment"
+                title="移除附件" aria-label="移除附件"
               >
                 ×
               </button>
@@ -85,21 +86,21 @@ function renderComposerAttachmentMenu() {
         <span class="chip-icon">${icon.image}</span>
         图片文件
       </button>
-      <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="video/*" title="Direct video files are parsed best-effort: audio is transcribed and keyframes are sent when the media is accessible. Platform links may fall back to preview text.">
+      <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="video/*" title="能读到视频时，会转写声音并发送关键画面；平台链接可能只有预览文字。">
         <span class="chip-icon">${icon.video}</span>
         <span class="composer-menu-item-text">
           <span>视频文件</span>
           <span class="composer-menu-item-hint">尽力转写并提取关键画面</span>
         </span>
       </button>
-      <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="audio/*" title="Audio is transcribed first, then the transcript is sent to the model. Raw audio is only used when the selected backend supports it.">
+      <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="audio/*" title="先把音频转写成文字再发给模型；只有所选服务支持时才发送原始音频。">
         <span class="chip-icon">${icon.audio}</span>
         <span class="composer-menu-item-text">
           <span>音频</span>
           <span class="composer-menu-item-hint">先转写文字再发送</span>
         </span>
       </button>
-      <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="application/pdf,.pdf" title="Text-based PDFs are extracted via pdf-parse and the text is sent to the model. Scanned image-only PDFs may need OCR.">
+      <button class="composer-menu-item" type="button" data-action="pick-composer-attachment" data-accept="application/pdf,.pdf" title="提取 PDF 里的文字发给模型；扫描件没有文字，可能需要先识别。">
         <span class="chip-icon">${icon.file}</span>
         <span class="composer-menu-item-text">
           <span>PDF</span>
@@ -108,7 +109,7 @@ function renderComposerAttachmentMenu() {
       </button>
       <button class="composer-menu-item" type="button" data-action="add-link-attachment">
         <span class="chip-icon">${icon.link}</span>
-        Link
+        链接
       </button>
     </div>
   `;
@@ -123,18 +124,18 @@ function composerHintText({ inline = false } = {}) {
       : t('正在回复。可以继续输入补充要求，会在下一步加入；更换 Agent、模型或项目从下一条消息生效。');
   }
   if (chatState.voice.recording) {
-    return '正在听写，点击麦克风停止。文字可修改，确认后发送。';
+    return t('正在听写，点击麦克风停止。文字可修改，确认后发送。');
   }
   if (chatState.voice.preview) {
-    return '转写完成后可编辑，再点击发送。';
+    return t('转写完成后可编辑，再点击发送。');
   }
   if (!inline && !chatState.composer.trim()) {
-    return 'Type / for Melo commands, files, projects, and actions.';
+    return t('输入 / 使用命令、文件、项目和操作。');
   }
   if (inline) {
-    return 'Reply in this thread';
+    return t('回复这段对话');
   }
-  return 'Enter to send. Shift+Enter for a new line.';
+  return t('Enter 发送 · Shift+Enter 换行');
 }
 
 function composerPlaceholder() {
@@ -144,9 +145,9 @@ function composerPlaceholder() {
 
   switch (getBootstrap()?.settings.activeMode) {
     case 'cowork':
-      return 'What are we solving together?';
+      return t('我们一起解决什么问题？');
     case 'code':
-      return 'Ask about files, builds, code changes, or your workspace...';
+      return t('问问文件、构建、代码改动或工作区…');
     case 'chat':
     default:
       return t("今天有什么可以帮你？");
@@ -162,7 +163,7 @@ function renderSlashPalette() {
   if (!matches.length) {
     return ui`
       <div class="slash-palette" role="listbox">
-        <div class="slash-palette-empty">No skills match /${escapeHtml(chatState.slashPalette.query)}</div>
+        <div class="slash-palette-empty">没有匹配 /${escapeHtml(chatState.slashPalette.query)} 的技能</div>
       </div>
     `;
   }
@@ -185,13 +186,13 @@ function renderSlashPalette() {
             <span class="slash-palette-id">/${escapeHtml(skill.id)}</span>
             <span class="slash-palette-name">${escapeHtml(skill.name)}</span>
             ${skill.description
-              ? ui`<span class="slash-palette-desc">${escapeHtml(skill.description)}</span>`
+              ? ui`<span class="slash-palette-desc">${escapeHtml(skillDescription(skill))}</span>`
               : ''}
           </button>
         `)
         .join('')}
       </div>
-      <div class="slash-palette-hint">↑↓ to move · Enter to pick · Esc to close</div>
+      <div class="slash-palette-hint">↑↓ 移动 · Enter 选择 · Esc 关闭</div>
     </div>
   `;
 }
@@ -219,11 +220,11 @@ function renderComposerCard({ inline = false } = {}) {
       ? ui`
         <div class="composer-footer">
           <div class="composer-footer-copy">
-            ${project ? `Project: ${escapeHtml(project.name)}` : 'Local-first Melo chat is ready.'}
+            ${project ? t('项目：{name}', { name: escapeHtml(project.name) }) : t('可以开始对话了。')}
           </div>
           ${
             selectedFile
-              ? ui`<div class="composer-footer-copy is-secondary">Selected file: ${escapeHtml(selectedFile.path)}</div>`
+              ? ui`<div class="composer-footer-copy is-secondary">选中的文件：${escapeHtml(selectedFile.path)}</div>`
               : ''
           }
         </div>
@@ -246,10 +247,10 @@ function renderComposerCard({ inline = false } = {}) {
             <div class="alert">
               ${
                 data.settings.config.authMode === 'codex'
-                  ? 'OAuth is not configured yet. Open Model and start the Codex login flow.'
+                  ? t('还没有登录 ChatGPT 账号。请到「系统 → 模型」登录。')
                   : data.settings.config.authMode === 'local'
-                    ? 'Local model mode is not configured yet. Open Model and enter your local endpoint and model.'
-                    : 'API mode is not configured yet. Open Model and add your API key.'
+                    ? t('还没有设置本地模型。请到「系统 → 模型」填写服务地址和模型。')
+                    : t('还没有设置 API Key。请到「系统 → 模型」填写。')
               }
             </div>
           `
@@ -318,7 +319,7 @@ function renderComposerCard({ inline = false } = {}) {
                   ${chatState.voice.status !== 'stopping' && !callLive ? '' : 'disabled'}
                   aria-label="${escapeHtml(voiceInputLabel(chatState.voice))}"
                   aria-pressed="${voiceInputActive(chatState.voice)}"
-                  title="${voiceSupported ? escapeHtml(voiceInputLabel(chatState.voice)) : '当前浏览器不支持语音识别，点击查看说明'}"
+                  title="${voiceSupported ? escapeHtml(voiceInputLabel(chatState.voice)) : t('当前浏览器不支持语音识别，点击查看说明')}"
                 >
                   <span class="toolbar-icon">${chatState.voice.recording ? icon.stop : icon.mic}</span>
                 </button>
@@ -365,7 +366,7 @@ function renderComposerCard({ inline = false } = {}) {
               chatState.composerDragActive
                 ? ui`
                   <div class="composer-drop-banner">
-                    Drop image, audio, video, or PDF here. Media extraction runs best-effort before the model sees it.
+                    把图片、音频、视频或 PDF 拖到这里，Melo 会先尽力提取内容再发给模型。
                   </div>
                 `
                 : ''
@@ -385,7 +386,7 @@ function renderAgentSelectorChip() {
             data-action="toggle-agent-selector"
             aria-haspopup="dialog" aria-expanded="${chatState.agentSelectorOpen}" aria-controls="agent-selector-panel"
             title="选择对话Agent" aria-label="选择对话 Agent" ${chatState.agentSelectionSaving ? 'disabled' : ''}>
-      <span class="agent-selector-caption">Agent</span>${renderAgentAvatar(agent, escapeHtml, 22)} <span class="agent-chip-name">${escapeHtml(agent.name)}</span>
+      <span class="agent-selector-caption">Agent</span>${renderAgentAvatar(agent, escapeHtml, 22)} <span class="agent-chip-name">${escapeHtml(agentLabel(agent))}</span>
       <span class="selector-caret">▾</span>
     </button>
   `;
@@ -402,7 +403,7 @@ function renderAgentSelectorDropdown() {
         <button type="button" class="agent-selector-row ${activeChatAgentProfile()?.id === agent.id ? 'is-selected' : ''}" aria-pressed="${activeChatAgentProfile()?.id === agent.id}"
                 data-action="select-chat-agent" ${chatState.agentSelectionSaving?'disabled':''}
                 data-agent-id="${escapeHtml(agent.id)}">
-          ${renderAgentAvatar(agent, escapeHtml, 28)}<span class="agent-selector-name">${escapeHtml(agent.name)}</span>
+          ${renderAgentAvatar(agent, escapeHtml, 28)}<span class="agent-selector-name">${escapeHtml(agentLabel(agent))}</span>
 
           ${agent.id === 'main' ? ui`<span class="agent-selector-tag">默认</span>` : agent.isCustom ? ui`<span class="agent-selector-tag">自定义</span>` : ''}
         </button>

@@ -31,7 +31,7 @@ test('Memory pane labels unavailable live provider as unavailable, not uninitial
     },
   });
   const html = feature.renderPane();
-  assert.match(html, /\(provider unavailable\)/);
-  assert.doesNotMatch(html, /\(provider not initialised\)/);
+  assert.match(html, /Service unavailable/);
+  assert.doesNotMatch(html, /Not checked<\/div>/);
   assert.match(html, /data-action="memory-wipe-open"/);
 });

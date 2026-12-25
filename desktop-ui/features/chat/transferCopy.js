@@ -1,3 +1,4 @@
+import { t } from '../../i18n.js';
 // Large photos are not refused: the browser sends a bounded copy (long edge
 // ≤ 4096 px) instead of the original. Same rule as ImageLibrary.inputs on the phone.
 export const MB = 1024 * 1024;
@@ -49,6 +50,6 @@ export async function uploadVideoFile(file, fetchImpl = fetch) {
     body: file,
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok || !payload.url) throw new Error(payload.error || '视频上传失败。');
+  if (!response.ok || !payload.url) throw new Error(payload.error || t('视频上传失败。'));
   return payload;
 }

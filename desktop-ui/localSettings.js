@@ -23,9 +23,12 @@ export function nativeSettings(action,payload={}) {
 export function shouldSendOnEnter(event,preferences) {
   return event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&!event.altKey && (preferences?.sendShortcut!=='command-enter'||event.metaKey===true||event.ctrlKey===true);
 }
+let shellLanguage='';
 export function applyLocalAppearance(data,uiState) {
   const p=normalizeLocalPreferences(data.settings?.localPreferences);
-  setLanguage(p.interfaceLanguage);
+  const language=setLanguage(p.interfaceLanguage);
+  // The Mac shell's own menu and dialogs follow the page.
+  if(language!==shellLanguage&&bridge())bridge().postMessage({action:'interfaceLanguage',language:shellLanguage=language});
   uiState.neuralStill=p.motion==='reduced'||matchMedia('(prefers-reduced-motion: reduce)').matches;
   uiState.voiceLanguage=p.voiceLanguage;
   document.documentElement.dataset.meloTextSize=p.textSize;
@@ -47,6 +50,7 @@ function renderProfile(profile, showEditor) {
   </div><p class="local-profile-note">这是你的个人资料，与你创建的Agent各自独立。目前无需注册或登录。</p>`;
 }
 
+const nativeLabels = () => ({ launchAtLogin: t('开机启动'), closeBehavior: t('关闭窗口行为'), notifications: t('系统通知'), desktopPet: t('桌面宠物') });
 export function renderLocalSettings(data) {
   const p=normalizeLocalPreferences(draft?.prefs || data.settings?.localPreferences), profile=draft?.profile||data.profile, device=draft?.native||nativeState;
   if(bridge()&&!nativeState&&!nativeLoading){nativeLoading=true;queueMicrotask(()=>nativeSettings('getLocalSettings').then(value=>{nativeState=value;deps.render();}).catch(e=>{error=e.message;deps.render();}));}
@@ -54,19 +58,19 @@ export function renderLocalSettings(data) {
   const session = edit();
   const showProfileEditor = session.editing || session.status === 'saving';
   if (tab === 'profile') body = renderProfile(profile, showProfileEditor);
-  if(tab==='general')body=ui`${select('textSize',t("对话字号"),[['small',t("小")],['standard',t("标准")],['large',t("大")],['larger',t("更大")]],p.textSize)}${select('motion',t("界面动效"),[['system',t("跟随系统")],['reduced',t("减少动态效果")]],p.motion)}${select('sendShortcut',t("发送消息"),[['enter',t("Enter 发送 · Shift+Enter 换行")],['command-enter',t("⌘ / Ctrl+Enter 发送 · Enter 换行")]],p.sendShortcut)}${toggle('restoreSession',t("重新打开时恢复上次页面"),p.restoreSession)}${select('interfaceLanguage',t('界面语言'),LANGUAGES.map(l=>[l.id,l.name]),p.interfaceLanguage)}<p>${t('界面语言也用于无法判断用户消息语言时的回复；已有对话内容不变。')}</p>${bridge()?ui`<div class="local-setting-row"><span>登录电脑时启动 Melo</span><select class="config-select" data-local-native="launchAtLogin" ${device?'':'disabled'}><option value="false" ${!device?.launchAtLogin?'selected':''}>关闭</option><option value="true" ${device?.launchAtLogin?'selected':''}>开启</option></select></div><div class="local-setting-row"><span>关闭窗口时<small>自动：有提醒或定时任务要到点时留在后台，否则退出</small><small>有任务在运行时，关窗口不会停止它们</small></span><select class="config-select" data-local-native="closeBehavior"><option value="auto" ${device?.closeBehavior==='auto'?'selected':''}>自动</option><option value="quit" ${!['auto','background'].includes(device?.closeBehavior)?'selected':''}>退出 Melo</option><option value="background" ${device?.closeBehavior==='background'?'selected':''}>保持后台运行</option></select></div><label class="local-setting-row"><span>任务完成或等你确认时通知<small>${esc(device?.notificationStatus||t("读取系统权限中…"))}</small></span><input type="checkbox" data-local-native="notifications" ${device?.notifications?'checked':''}></label><div class="local-setting-row"><span>桌面宠物<small>${esc(petStatus(device))}</small></span><select class="config-select" data-local-native="desktopPet" ${device?.desktopPetAvailable?'':'disabled'}><option value="false" ${!device?.desktopPet?'selected':''}>关闭</option><option value="true" ${device?.desktopPet?'selected':''}>开启</option></select></div>`:ui`<p>开机启动、关闭窗口、系统通知和桌面宠物可在桌面应用中设置。</p>`}<p class="local-shortcuts">⌘ / Ctrl + , 打开设置　·　⌘ / Ctrl + K 搜索命令<br>当前界面保留 Melo 的深色神经网络主题。</p>`;
+  if(tab==='general')body=ui`${select('textSize',t("对话字号"),[['small',t("小")],['standard',t("标准")],['large',t("大")],['larger',t("更大")]],p.textSize)}${select('motion',t("界面动效"),[['system',t("跟随系统")],['reduced',t("减少动态效果")]],p.motion)}${select('sendShortcut',t("发送消息"),[['enter',t("Enter 发送 · Shift+Enter 换行")],['command-enter',t("⌘ / Ctrl+Enter 发送 · Enter 换行")]],p.sendShortcut)}${toggle('restoreSession',t("重新打开时恢复上次页面"),p.restoreSession)}${select('interfaceLanguage',t('界面语言'),LANGUAGES.map(l=>[l.id,l.name]),p.interfaceLanguage)}<p>${t('界面语言也用于无法判断用户消息语言时的回复；已有对话内容不变。')}</p>${bridge()?ui`<div class="local-setting-row"><span>登录电脑时启动 Melo</span><select class="config-select" data-local-native="launchAtLogin" ${device?'':'disabled'}><option value="false" ${!device?.launchAtLogin?'selected':''}>关闭</option><option value="true" ${device?.launchAtLogin?'selected':''}>开启</option></select></div><div class="local-setting-row"><span>关闭窗口时<small>自动：有提醒或定时任务要到点时留在后台，否则退出</small><small>有任务在运行时，关窗口不会停止它们</small></span><select class="config-select" data-local-native="closeBehavior"><option value="auto" ${device?.closeBehavior==='auto'?'selected':''}>自动</option><option value="quit" ${!['auto','background'].includes(device?.closeBehavior)?'selected':''}>退出 Melo</option><option value="background" ${device?.closeBehavior==='background'?'selected':''}>保持后台运行</option></select></div><label class="local-setting-row"><span>任务完成或等你确认时通知<small>${esc(t(device?.notificationStatus||"读取系统权限中…"))}</small></span><input type="checkbox" data-local-native="notifications" ${device?.notifications?'checked':''}></label><div class="local-setting-row"><span>桌面宠物<small>${esc(petStatus(device))}</small></span><select class="config-select" data-local-native="desktopPet" ${device?.desktopPetAvailable?'':'disabled'}><option value="false" ${!device?.desktopPet?'selected':''}>关闭</option><option value="true" ${device?.desktopPet?'selected':''}>开启</option></select></div>`:ui`<p>开机启动、关闭窗口、系统通知和桌面宠物可在桌面应用中设置。</p>`}<p class="local-shortcuts">⌘ / Ctrl + , 打开设置　·　⌘ / Ctrl + K 搜索命令<br>当前界面保留 Melo 的深色神经网络主题。</p>`;
   if(tab==='voice')body=ui`${select('voiceLanguage',t("语音输入语言"),[['zh-CN',t("中文")],['en-US','English'],['system',t("系统语言")]],p.voiceLanguage)}<p>点击输入区麦克风开始识别；麦克风与语音识别授权由系统管理。</p><label class="local-setting-row"><span>自动朗读回复</span><input type="checkbox" data-local-autospeak ${(draft?.autoSpeak ?? deps.uiState.ttsAutoPlay)?'checked':''}></label>`;
   if(tab==='voice')navigation=ui`<div class="local-actions"><button class="small-button" data-action="settings-voice-options">打开音色与朗读设置</button><button class="small-button" data-action="select-customize-item" data-section="connectors" data-id="openai-compatible">语音服务与密钥配置</button>${bridge()?ui`<button class="small-button" data-action="settings-microphone">打开麦克风权限</button>`:''}</div>`;
   if(tab==='general' && device?.loginNeedsApproval)navigation=ui`<p>需要在 macOS 登录项中允许 Melo。<button class="small-button" data-action="settings-login-items">打开系统登录项</button></p>`;
-  if(tab==='data')body=ui`<div class="local-setting-row"><span>本机工作区<small>不需要 Melo 账号</small></span><span>${data.chats?.length||0} 段对话 · ${userFacingAgents(data.customize?.agents||[]).length} 个Agent</span></div><h3 class="subsection-title">导出与导入</h3><p>导出普通对话、Agent、项目、共享知识和可迁移的来源记录。原始附件、完整执行账本、模型密钥和设备权限不包含在此文件中；这不是整机备份。</p><div class="local-actions"><button class="small-button" data-action="settings-export" ${busy?'disabled':''}>导出可迁移数据</button><button class="small-button" data-action="settings-import-pick" ${busy?'disabled':''}>导入数据文件</button><input type="file" accept=".json,application/json" data-local-import hidden></div>${pendingImport?ui`<div class="local-import-preview"><p>将合并 ${pendingImport.summary.chats} 段对话、${pendingImport.summary.messages} 条消息及 ${pendingImport.summary.records} 项上下文记录。已有内容保留；冲突进入原有冲突选择入口。</p><button class="small-button is-primary" data-action="settings-import-confirm" ${busy?'disabled':''}>确认合并</button><button class="small-button" data-action="settings-import-cancel">取消</button></div>`:''}${exportReady?ui`<p><a href="/api/settings/export?download=1" download="Melo-workspace.json">保存数据文件</a> · 浏览器没有弹出下载时，可点击这里。</p>`:''}<h3 class="subsection-title">临时解析缓存</h3><p>${cache?`${cache.files} 个缓存文件 · ${(cache.bytes/1024/1024).toFixed(1)} MB`:t("可清理自动生成的网页和媒体解析缓存。")} 对话、头像、附件原件、模型连接和记忆保留。</p><button class="small-button" data-action="settings-cache-clear" ${busy?'disabled':''}>清理解析缓存</button><h3 class="subsection-title">跨设备同步</h3>${data.syncPendingKnowledge?.length ? ui`<p role="status" aria-live="polite">以下资料超出同步长度限制，全文已保留在本机。请缩短或拆分资料，其他对话可继续同步。</p><ul>${data.syncPendingKnowledge.map(row=>`<li>${esc(row.name || row.id)}</li>`).join('')}</ul>` : ''}${data.syncPendingPersonas?.length ? ui`<p role="status" aria-live="polite">部分 Agent 人设或关联配置尚未同步：旧版协议无法无损表示。全文已保留在本机，其他对话继续同步。</p><ul>${data.syncPendingPersonas.map(row=>`<li>${esc(row.name || row.id)}</li>`).join('')}</ul>` : ''}<p>当前没有 Melo 云账号。已有私人同步仍按原配置运行；不会因更换头像自动上传数据。</p><button class="small-button" data-action="settings-conflicts">查看同步冲突</button>`;
-  if(tab==='about')body=ui`<div class="local-about"><span class="neural-brand-mark">✳</span><h2 class="pane-title">Melo</h2><p>你的个人 AI 工作空间</p><p>${nativeState?`桌面版本 ${esc(nativeState.version)} · 构建 ${esc(nativeState.build)}`:t("本地网页工作区")}</p></div><p>当前为本地测试版本，通过安装新版本更新。在线更新服务尚未配置。</p><button class="small-button" data-action="settings-diagnostics">复制基础诊断信息</button><p>诊断仅包含应用版本、浏览器版本和记录数量，不包含对话正文与密钥。</p><h3 class="subsection-title">本次更新</h3><p>本地个人资料、头像与常用偏好；可迁移数据导入导出；设备权限入口。</p>`;
+  if(tab==='data')body=ui`<div class="local-setting-row"><span>本机工作区<small>不需要 Melo 账号</small></span><span>${data.chats?.length||0} 段对话 · ${userFacingAgents(data.customize?.agents||[]).length} 个Agent</span></div><h3 class="subsection-title">导出与导入</h3><p>导出普通对话、Agent、项目、共享知识和可迁移的来源记录。原始附件、完整执行账本、模型密钥和设备权限不包含在此文件中；这不是整机备份。</p><div class="local-actions"><button class="small-button" data-action="settings-export" ${busy?'disabled':''}>导出可迁移数据</button><button class="small-button" data-action="settings-import-pick" ${busy?'disabled':''}>导入数据文件</button><input type="file" accept=".json,application/json" data-local-import hidden></div>${pendingImport?ui`<div class="local-import-preview"><p>将合并 ${pendingImport.summary.chats} 段对话、${pendingImport.summary.messages} 条消息及 ${pendingImport.summary.records} 项上下文记录。已有内容保留；冲突进入原有冲突选择入口。</p><button class="small-button is-primary" data-action="settings-import-confirm" ${busy?'disabled':''}>确认合并</button><button class="small-button" data-action="settings-import-cancel">取消</button></div>`:''}${exportReady?ui`<p><a href="/api/settings/export?download=1" download="Melo-workspace.json">保存数据文件</a> · 浏览器没有弹出下载时，可点击这里。</p>`:''}<h3 class="subsection-title">临时解析缓存</h3><p>${cache?t('{count} 个缓存文件 · {size} MB', { count: cache.files, size: (cache.bytes/1024/1024).toFixed(1) }):t("可清理自动生成的网页和媒体解析缓存。")} 对话、头像、附件原件、模型连接和记忆保留。</p><button class="small-button" data-action="settings-cache-clear" ${busy?'disabled':''}>清理解析缓存</button><h3 class="subsection-title">跨设备同步</h3>${data.syncPendingKnowledge?.length ? ui`<p role="status" aria-live="polite">以下资料超出同步长度限制，全文已保留在本机。请缩短或拆分资料，其他对话可继续同步。</p><ul>${data.syncPendingKnowledge.map(row=>`<li>${esc(row.name || row.id)}</li>`).join('')}</ul>` : ''}${data.syncPendingPersonas?.length ? ui`<p role="status" aria-live="polite">部分 Agent 人设或关联配置尚未同步：旧版协议无法无损表示。全文已保留在本机，其他对话继续同步。</p><ul>${data.syncPendingPersonas.map(row=>`<li>${esc(row.name || row.id)}</li>`).join('')}</ul>` : ''}<p>当前没有 Melo 云账号。已有私人同步仍按原配置运行；不会因更换头像自动上传数据。</p><button class="small-button" data-action="settings-conflicts">查看同步冲突</button>`;
+  if(tab==='about')body=ui`<div class="local-about"><span class="neural-brand-mark">✳</span><h2 class="pane-title">Melo</h2><p>你的个人 AI 工作空间</p><p>${nativeState?t('桌面版本 {version} · 构建 {build}', { version: esc(nativeState.version), build: esc(nativeState.build) }):t("本地网页工作区")}</p></div><p>当前为本地测试版本，通过安装新版本更新。在线更新服务尚未配置。</p><button class="small-button" data-action="settings-diagnostics">复制基础诊断信息</button><p>诊断仅包含应用版本、浏览器版本和记录数量，不包含对话正文与密钥。</p><h3 class="subsection-title">本次更新</h3><p>本地个人资料、头像与常用偏好；可迁移数据导入导出；设备权限入口。</p>`;
   const toolbar = editableTabs.has(tab) ? renderEditActions(session, {disabled:busy}) : '';
   if (editableTabs.has(tab) && (tab !== 'profile' || showProfileEditor)) {
     body = ui`<fieldset ${!session.editing || busy ? 'disabled' : ''}>${body}</fieldset>`;
   }
   return ui`<section class="local-settings">
     <header class="local-settings-title"><h1 class="page-title">系统设置</h1>
-      <button class="small-button" data-action="open-view" data-view="model"><svg class="local-setting-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="8.5" r="4.5"/><path d="m11 12 8 8 2-2-2-2 1.5-1.5-2-2"/></svg>模型连接与 API Key</button>
+      <button class="small-button" data-action="open-view" data-view="model"><svg class="local-setting-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="8.5" r="4.5"/><path d="m11 12 8 8 2-2-2-2 1.5-1.5-2-2"/></svg>模型</button>
     </header>
     <nav class="local-settings-tabs" aria-label="设置分类">${sections.map(([id,label])=>ui`<button class="small-button" data-action="settings-tab" data-tab="${id}" aria-pressed="${tab===id}">${t(label)}</button>`).join('')}</nav>
     <div class="local-settings-card" aria-busy="${busy}">
@@ -77,7 +81,7 @@ export function renderLocalSettings(data) {
     </div>
     <div class="local-settings-links">
       <button class="small-button" data-action="open-customize-section" data-section="advanced"><svg class="local-setting-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 4 4-2 2-4-4a6 6 0 0 0 8 8l7 7 3-3-7-7a6 6 0 0 0-9-7Z"/></svg>工具与任务</button>
-      <button class="small-button" data-action="open-customize-section" data-section="safety"><svg class="local-setting-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v5c0 4.6-3 7.5-8 10-5-2.5-8-5.4-8-10V6Z"/><path d="m8.5 12 2.3 2.3 4.6-4.6"/></svg>安全与权限</button>
+      <button class="small-button" data-action="open-customize-section" data-section="safety"><svg class="local-setting-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 3v5c0 4.6-3 7.5-8 10-5-2.5-8-5.4-8-10V6Z"/><path d="m8.5 12 2.3 2.3 4.6-4.6"/></svg>安全</button>
     </div></section>`;
 }
 export function installLocalSettings(options) {
@@ -100,12 +104,12 @@ export function installLocalSettings(options) {
         const current=normalizeLocalPreferences(deps.uiState.bootstrap.settings?.localPreferences);
         const keys=currentTab==='voice'?['voiceLanguage']:['interfaceLanguage','textSize','motion','sendShortcut','restoreSession'];
         const preferences=Object.fromEntries(keys.filter(k=>value.prefs[k]!==current[k]).map(k=>[k,value.prefs[k]]));
-        if(Object.keys(preferences).length)add(currentTab==='voice'?t("语音输入语言"):'界面与操作偏好',async()=>deps.applyBootstrap(await deps.api('/api/settings/local',{method:'POST',body:{preferences}})));
-        const labels={launchAtLogin:'开机启动',closeBehavior:'关闭窗口行为',notifications:'系统通知',desktopPet:'桌面宠物'};
+        if(Object.keys(preferences).length)add(currentTab==='voice'?t("语音输入语言"):t('界面与操作偏好'),async()=>deps.applyBootstrap(await deps.api('/api/settings/local',{method:'POST',body:{preferences}})));
+        const labels=nativeLabels();
         if(currentTab==='general'&&nativeState) for(const key of Object.keys(labels)) {
           if(value.native[key]!==nativeState[key])add(labels[key],async()=>{nativeState=await nativeSettings('setLocalSettings',{key,value:value.native[key]});});
         }
-        if(currentTab==='voice' && value.autoSpeak!==!!deps.uiState.ttsAutoPlay) add('自动朗读',async()=>{
+        if(currentTab==='voice' && value.autoSpeak!==!!deps.uiState.ttsAutoPlay) add(t('自动朗读'),async()=>{
           localStorage.setItem('melo-tts-autoplay',value.autoSpeak?'1':'0');deps.uiState.ttsAutoPlay=value.autoSpeak;if(!value.autoSpeak)deps.stopSpeech();
         });
       }
@@ -113,9 +117,9 @@ export function installLocalSettings(options) {
       for(const step of steps) { await step.run(); if(!session.appliedLabels.includes(step.label))session.appliedLabels.push(step.label); }
       session.saved();draft=null;notice="修改已保存在本机。";session.appliedLabels=[];
     }catch(e){
-      const pending=steps.filter(step=>!session.appliedLabels.includes(step.label)).map(step=>step.label).join('、');
+      const pending=steps.filter(step=>!session.appliedLabels.includes(step.label)).map(step=>step.label).join(t('、'));
       session.failed(e);
-      error=session.appliedLabels.length ? t('已保存：{applied}。尚未完成：{pending}。重试只保存剩余修改；放弃只丢弃未保存部分。',{applied:session.appliedLabels.join('、'),pending}) : t("未完成保存，修改内容已保留。请重试。");
+      error=session.appliedLabels.length ? t('已保存：{applied}。尚未完成：{pending}。重试只保存剩余修改；放弃只丢弃未保存部分。',{applied:session.appliedLabels.join(t('、')),pending}) : t("未完成保存，修改内容已保留。请重试。");
     }
     finally{busy=false;deps.render();}
   };
@@ -141,7 +145,7 @@ export function installLocalSettings(options) {
     if(el.hasAttribute('data-local-autospeak'))draft.autoSpeak=el.checked;
     else if(el.dataset.localNative)draft.native[el.dataset.localNative]=el.type==='checkbox'?el.checked:el.value==='true'?true:el.value==='false'?false:el.value;
     else draft.prefs[el.dataset.localPref]=el.type==='checkbox'?el.checked:el.value;
-    const label=el.dataset.localPref?(tab==='voice'?t("语音输入语言"):'界面与操作偏好'):el.dataset.localNative?({launchAtLogin:'开机启动',closeBehavior:'关闭窗口行为',notifications:'系统通知',desktopPet:'桌面宠物'}[el.dataset.localNative]):'自动朗读';
+    const label=el.dataset.localPref?(tab==='voice'?t("语音输入语言"):t('界面与操作偏好')):el.dataset.localNative?nativeLabels()[el.dataset.localNative]:t('自动朗读');
     edit().appliedLabels=(edit().appliedLabels||[]).filter(item=>item!==label);
     edit().change();paintStatus();
   },true);
@@ -149,7 +153,7 @@ export function installLocalSettings(options) {
     const el=event.target.closest('[data-action^="settings-"]');if(!el)return;event.preventDefault();event.stopImmediatePropagation();const action=el.dataset.action;
     if(busy)return;
     if(action==='settings-edit') {edit().begin();edit().appliedLabels=[];draft={profile:{...deps.uiState.bootstrap.profile},prefs:normalizeLocalPreferences(deps.uiState.bootstrap.settings?.localPreferences),native:{...nativeState},autoSpeak:!!deps.uiState.ttsAutoPlay};notice=error='';deps.render();return;}
-    if(action==='settings-cancel') {const applied=edit().appliedLabels||[];edit().cancel();draft=null;document.querySelector('.local-settings fieldset')?.remove();notice=applied.length?t('已放弃未保存部分。已保存的{applied}仍然生效。',{applied:applied.join('、')}):t("已取消修改。");edit().appliedLabels=[];error='';deps.render();return;}
+    if(action==='settings-cancel') {const applied=edit().appliedLabels||[];edit().cancel();draft=null;document.querySelector('.local-settings fieldset')?.remove();notice=applied.length?t('已放弃未保存部分。已保存的{applied}仍然生效。',{applied:applied.join(t('、'))}):t("已取消修改。");edit().appliedLabels=[];error='';deps.render();return;}
     if(action==='settings-save'){save();return;}
     if(action==='settings-avatar-pick'){if(edit().editing)document.querySelector('[data-local-avatar]')?.click();return;}
     if(action==='settings-import-pick'){document.querySelector('[data-local-import]')?.click();return;}
@@ -170,7 +174,7 @@ export function installLocalSettings(options) {
   },true);
 }
 async function downloadArchive(value){
-  const text=JSON.stringify(value,null,2),name=`Melo-知识-${new Date().toISOString().slice(0,10)}.json`;
+  const text=JSON.stringify(value,null,2),name=`Melo-${t('知识')}-${new Date().toISOString().slice(0,10)}.json`;
   if(bridge()){const result=await nativeSettings('savePortableArchive',{text,name});if(result.cancelled)throw new Error(t("已取消导出。"));return;}
   const a=document.createElement('a');a.href='/api/settings/export?download=1';a.download=name;document.body.append(a);a.click();a.remove();
 }

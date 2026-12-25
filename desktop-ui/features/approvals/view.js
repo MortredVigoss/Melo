@@ -5,6 +5,7 @@ import { formatTime } from '../../format.js';
 // shared contract's source texts (shared/protocol/agent-loop.json
 // capabilityElevation); the catalog translates them.
 import { t, ui } from '../../i18n.js';
+import { agentLabel } from '../../serverCopy.js';
 import { approvalsState } from './state.js';
 import { getBootstrap, escapeHtml, icon } from './context.js';
 import { ensureGrants } from './controller.js';
@@ -29,7 +30,7 @@ function atomLabel(atom) {
 }
 export const atomsLabel = atoms => (Array.isArray(atoms) ? atoms : []).map(atomLabel).join(t('、'));
 
-const agentName = id => getBootstrap()?.customize?.agents?.find(agent => agent.id === id)?.name || id || 'Agent';
+const agentName = id => agentLabel(getBootstrap()?.customize?.agents?.find(agent => agent.id === id)) || id || 'Agent';
 
 const OPTION_LABELS = {
   'elevate-beyond-parent': { run: () => t('仅本次任务'), project: scope => (scope === 'chat' ? t('本对话 24 小时') : t('本项目 24 小时')), deny: () => t('拒绝') },
@@ -41,9 +42,9 @@ export function optionLabel(decision, option, projectOptionScope) {
 
 export function promptText(entry) {
   const capability = atomsLabel(entry.capabilities);
-  const agent = entry.agentName || agentName(entry.agentId);
+  const agent = agentLabel({ name: entry.agentName }) || agentName(entry.agentId);
   return entry.decision === 'elevate-beyond-parent'
-    ? t('{agent} 需要『{capability}』，{parent} 没有这个能力', { agent, capability, parent: entry.parentName || agentName(entry.parentAgentId) })
+    ? t('{agent} 需要『{capability}』，{parent} 没有这个能力', { agent, capability, parent: agentLabel({ name: entry.parentName }) || agentName(entry.parentAgentId) })
     : t('此 Agent（{agent}）需要『{capability}』', { agent, capability });
 }
 
@@ -133,7 +134,7 @@ function renderSchedulePrompt(entry) {
           ${fact(t('能动什么：'), t('可以读取，也可以在自己的文件夹里写文件。删除、发送、付款和控制设备会停下来等你。'))}
           ${commands.length ? ui`<p class="page-kicker-tip"><strong>还会运行这些命令：</strong></p><pre class="tool-permission-args" data-schedule-commands>${escapeHtml(commands.join('\n'))}</pre>
             <p class="file-safety-warn">命令点名的文件改动后会再问你，但这些文件自己再加载的其他文件不会核对。</p>` : ''}
-          <p class="page-kicker-tip">每天用量有上限，连续失败 3 次会自动暂停。Melo 关着时不会运行，错过的下次打开补一次。可以在「自定义 → 定时任务」里暂停或删除。</p>
+          <p class="page-kicker-tip">每天用量有上限，连续失败 3 次会自动暂停。Melo 关着时不会运行，错过的下次打开补一次。可以在「系统 → 定时任务」里暂停或删除。</p>
         </div>
         <div class="tool-permission-footer">
           <fieldset class="inline-actions permission-actions" ${entry.submitting ? 'disabled aria-busy="true"' : ''}>
@@ -168,7 +169,7 @@ export function renderCapabilityPrompt(entry) {
           <p class="page-kicker-tip">${escapeHtml(t('用于工具 {tool}', { tool: entry.toolId || '' }))}</p>
           ${entry.note || (!beyond && !options.includes('always')) ? `<p class="file-safety-warn capability-prompt-note">${escapeHtml(t('全局设置没有开启『{capability}』，项目设置不能单独开启；可以选择仅本次。', { capability }))}</p>` : ''}
           <p class="page-kicker-tip">${escapeHtml(beyond
-            ? t('授权只对这个 Agent 有效，可在 Agent 设置或「权限与隐私」里随时撤销；撤销从下一次工具调用起生效。')
+            ? t('授权只对这个 Agent 有效，可在 Agent 设置或「系统 → 安全」里随时撤销；撤销从下一次工具调用起生效。')
             : entry.settingsScope === 'project'
               ? t('「一直开启」会修改这个 Agent 在本项目的设置；「仅本次」只在这次任务中有效。')
               : t('「一直开启」会修改这个 Agent 的全局设置；「仅本次」只在这次任务中有效。'))}</p>

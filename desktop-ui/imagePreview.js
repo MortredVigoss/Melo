@@ -55,15 +55,15 @@ export function installImagePreview({ saveNativeImage } = {}) {
         const response = await fetch(sourceUrl, { signal: abort.signal });
         if (!response.ok) throw new Error(await imageResponseError(response, "图片无法下载，请确认文件仍可用后重试。"));
         const blob = await response.blob();
-        if (!supportedTypes.has(blob.type.toLowerCase())) throw new Error('返回的文件不是支持的图片格式。');
-        if (blob.size > 64 * 1024 * 1024) throw new Error('图片超过 64 MB，暂时无法下载。');
+        if (!supportedTypes.has(blob.type.toLowerCase())) throw new Error(t('返回的文件不是支持的图片格式。'));
+        if (blob.size > 64 * 1024 * 1024) throw new Error(t('图片超过 64 MB，暂时无法下载。'));
         if (!dialog.open) return;
         const name = imageDownloadName(label, blob.type.toLowerCase());
         if (saveNativeImage) {
           const base64 = await new Promise((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result).split(',')[1]);
-            reader.onerror = () => reject(new Error('无法读取图片，请重试。'));
+            reader.onerror = () => reject(new Error(t('无法读取图片，请重试。')));
             reader.readAsDataURL(blob);
           });
           if (!dialog.open) return;
