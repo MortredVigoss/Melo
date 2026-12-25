@@ -153,27 +153,40 @@ function isWithinWorkspace(absPath, workspacePath) {
   return absPath.startsWith(ws + sep);
 }
 
-function clipText(value, max) {
-  if (typeof value !== 'string') return null;
-  return value.length > max ? value.slice(0, max) : value;
-}
+// The card shows the whole text of what the user approves. Nothing on the way
+// may shorten it without saying so on the card.
+const textOf = value => typeof value === 'string' ? value : null;
 
 // A task grant belongs to the captured run budget, role/project and real
 // workspace identity. Weak ownership and run identity prevent reuse by the
 // next message, another home, or a delegated Agent. Never persisted or synced.
 const taskGrants = new WeakMap();
+export function endTaskPermissions(context) { if (context?.budget) taskGrants.delete(context.budget); forgetTaskDenials(context); }
+
+// A refusal is the opposite: it holds for the lead and every member of the run,
+// whoever asked. They share one ledger of effects, while each has its own budget.
 const taskDenials = new WeakMap();
-export function endTaskPermissions(context) { if (context?.budget) { taskGrants.delete(context.budget); taskDenials.delete(context.budget); } }
+const denialOwner = context => context?.turnEffects || context?.budget;
+/** The run ended, or the user added new words to it and may now want what they refused before. */
+export function forgetTaskDenials(context) { const owner = denialOwner(context); if (owner) taskDenials.delete(owner); }
 function taskDenialKey(context, kind, payload) {
   const effect = ['write_new', 'write_overwrite', 'edit'].includes(kind) ? 'write' : kind;
-  return taskGrantKey(context, [effect, payload.realPath || payload.realPaths || null, ['bash', 'bash_outside_sandbox'].includes(kind) ? [payload.command, payload.realCwd] : null]);
+  const target = typeof payload.command === 'string' ? [payload.command, payload.realCwd]
+    : payload.realPath || payload.realPaths || [payload.srcRealPath, payload.dstRealPath, payload.dir, payload.fileCount, payload.sample];
+  return JSON.stringify([context.home, context.runId, context.chatId, effect, target]);
 }
-function rememberTaskDenial(entry) {
-  if (!entry.context.budget) return;
-  let denials = taskDenials.get(entry.context.budget);
-  if (!denials) { denials = new Set(); taskDenials.set(entry.context.budget, denials); }
-  denials.add(taskDenialKey(entry.context, entry.kind, entry.payload));
+function rememberTaskDenial({ context, kind, payload }) {
+  const owner = denialOwner(context);
+  if (!owner) return;
+  if (!taskDenials.has(owner)) taskDenials.set(owner, new Set());
+  taskDenials.get(owner).add(taskDenialKey(context, kind, payload));
 }
+function refusedInTask(context, kind, payload) {
+  const denials = taskDenials.get(denialOwner(context));
+  // A command that may not run at all may not run outside the sandbox either.
+  return !!denials && [kind, ...(kind === OP_KIND.BASH_OUTSIDE_SANDBOX ? [OP_KIND.BASH] : [])].some(asked => denials.has(taskDenialKey(context, asked, payload)));
+}
+const REFUSED_IN_TASK = 'The user already refused this operation in this task, for every Agent that works on it. Continue independent permitted work without recreating this effect.';
 function taskGrantScope(context, kind, payload, allowed) {
   const scope = context.permissionScope;
   if (!allowed || !context.runId || !context.budget || context.signal?.aborted || !scope?.workspace?.path || scope.workspace.unavailable || payload.sensitive || payload.hasSymlinkInChain || payload.hasSymlinks) return null;
@@ -201,7 +214,8 @@ async function unattendedDecision(context, kind, payload) {
   const target = payload.command || payload.realPath || payload.path || payload.dir || [payload.src, payload.dst].filter(Boolean).join(' → ') || (payload.paths || []).join(', ');
   if (payload.sensitive || !await context.unattended.permits(kind, payload)) {
     recordPermission({operation:kind,decision:'deny',reason:'无人在场，等待用户',path:payload.realPath || null},context);
-    throw denyError(context.unattended.wait(kind, redactSecretsInText(String(target)).slice(0, 300)));
+    const shown = redactSecretsInText(String(target));
+    throw denyError(context.unattended.wait(kind, shown.length > 300 ? shown.slice(0, 299) + '…' : shown));
   }
   recordPermission({operation:kind,decision:'allow',reason:'无人在场任务的范围内',path:payload.realPath || null},context);
   return { scope: SCOPE.ONCE, persistent: false };
@@ -223,7 +237,7 @@ function _prompt({ payload, sseEmitter, signal, chatId, kind, expectedConfirmati
     error.code = 'PERMISSION_NO_SURFACE';
     return Promise.reject(error);
   }
-  if (taskDenials.get(context.budget)?.has(taskDenialKey(context, kind, payload))) return Promise.reject(denyError('This operation was already denied in this task. Continue independent permitted work without recreating this effect.'));
+  if (refusedInTask(context, kind, payload)) return Promise.reject(denyError(REFUSED_IN_TASK));
   const taskScope = taskGrantScope(context, kind, payload, taskAllowed);
   if (hasTaskGrant(context, taskScope)) {
     recordPermission({operation:kind,decision:'allow',reason:'用户本次任务范围授权',path:payload.realPath || taskScope.workspace},context);
@@ -267,6 +281,7 @@ function _prompt({ payload, sseEmitter, signal, chatId, kind, expectedConfirmati
         _pending.delete(requestId);
         rejectFn(denyError(reason || 'Denied by user.'));
       },
+      withdraw: () => { announcePromptClosed(sseEmitter, requestId, 'refused'); _pending.get(requestId)?.reject(REFUSED_IN_TASK); },
     });
 
     if (typeof sseEmitter === 'function') {
@@ -306,6 +321,8 @@ export function resolveFileSafety(requestId, scope, extras = {}) {
     recordPermission({operation:entry.kind,decision:'deny',reason:'用户拒绝',path:entry.payload.realPath || null},entry.context);
     rememberPermissionDecision(requestId);
     entry.reject('User denied operation.');
+    // The same question from another member of this run is answered as well.
+    for (const other of [..._pending.values()]) if (!other.resolving && refusedInTask(other.context, other.kind, other.payload)) other.withdraw();
     return { ok: true };
   }
 
@@ -834,6 +851,8 @@ export async function requestWrite({
   oldHash = null,
   newHash = null,
   diffPreview = null,
+  // Characters of the replaced text that the preview leaves out.
+  diffHidden = 0,
   bypassGrants = false,
 }) {
   // Without the user only the task's own folder counts, not what other conversations were allowed.
@@ -899,10 +918,11 @@ export async function requestWrite({
         hasSymlinkInChain,
         isCreate: !!isCreate,
         contentSize,
-        contentPreview: clipText(contentPreview, 4000),
+        contentPreview: textOf(contentPreview),
         oldHash,
         newHash,
-        diffPreview: clipText(diffPreview, 8000),
+        diffPreview: textOf(diffPreview),
+        diffHidden,
         withinWorkspace:
           isWithinWorkspace(abs, workspacePath) &&
           isWithinWorkspace(realPath, realWorkspace),
@@ -1001,9 +1021,9 @@ export async function requestEdit({
         path: abs,
         realPath,
         hasSymlinkInChain,
-        oldExcerpt: clipText(oldString, 4000),
-        newExcerpt: clipText(newString, 4000),
-        diffPreview: clipText(diffPreview, 8000),
+        oldExcerpt: textOf(oldString),
+        newExcerpt: textOf(newString),
+        diffPreview: textOf(diffPreview),
         withinWorkspace:
           isWithinWorkspace(abs, workspacePath) &&
           isWithinWorkspace(realPath, realWorkspace),
@@ -1330,7 +1350,7 @@ export async function requestBashOp({
       kind: OP_KIND.BASH_OUTSIDE_SANDBOX,
       persistentAllowed: false,
       payload: {
-        command: clipText(command, 4000),
+        command: command,
         risks: risks.slice(0, 32),
         workspacePath: workspacePath || null,
         effectiveCwd: effectiveCwd || null,
@@ -1360,7 +1380,7 @@ export async function requestBashOp({
     kind: OP_KIND.BASH,
     taskAllowed: true,
     payload: {
-      command: clipText(command, 4000),
+      command: command,
       commandTemplate: template,
       risks: risks.slice(0, 32),
       workspacePath: workspacePath || null,

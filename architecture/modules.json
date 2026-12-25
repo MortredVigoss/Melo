@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 779,
-      "edges": 2719,
+      "edges": 2720,
       "roots": [
         "src",
         "desktop-ui",
@@ -1283,7 +1283,7 @@
       ],
       "dependsOn": {
         "agents": 37,
-        "approvals": 6,
+        "approvals": 7,
         "channels": 2,
         "desktop-shell": 27,
         "knowledge": 5,
@@ -3889,7 +3889,7 @@
       },
       "usedBy": {
         "agents": 3,
-        "chat": 6,
+        "chat": 7,
         "desktop-shell": 6,
         "knowledge": 3,
         "media": 1,
@@ -3978,6 +3978,7 @@
           "src/reminders/scheduler.test.js",
           "src/reminders/taskRecord.test.js",
           "src/safety/apiSurface.test.js",
+          "src/safety/approvalCard.http.test.js",
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
           "src/safety/chatScopedGrants.test.js",
@@ -4413,6 +4414,7 @@
           "desktop-pet/tests/control-server.test.js",
           "desktop-pet/tests/melo-client.test.js",
           "desktop-pet/tests/owner-pipe.test.js",
+          "desktop-pet/tests/permission-card.test.js",
           "desktop-pet/tests/runtime-info.test.js",
           "desktop-pet/tests/skin-store.test.js",
           "desktop-pet/tests/winter-idle-cadence.test.js",
