@@ -14,7 +14,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: file-safety-${{ github.ref }}
+  # A new push replaces the previous run of its pull request. On master every merge
+  # finishes its own run: the next one only covers its own changes.
+  group: file-safety-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -41,11 +43,10 @@ jobs:
   safety:
     needs: plan
     if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.safety == 'true') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # The Mac half is a step of the Mac job in verification.yml. After a merge this
+    # job simply runs again: it is shorter than looking up the earlier result.
+    name: safety (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Require a valid plan
@@ -57,7 +58,7 @@ jobs:
         with:
           node-version: '22.22.2'
           cache: npm
-      # Build the local addon on each OS. Other install hooks (media downloads)
+      # Build the local addon on this machine. Other install hooks (media downloads)
       # are unnecessary for this focused gate; no host binary is reused.
       - run: npm ci --ignore-scripts
       - run: npm run build:native

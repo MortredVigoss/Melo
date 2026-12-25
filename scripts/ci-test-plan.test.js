@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {ciChangedPaths,ciJobs,failureReport,fileCosts,linuxShardPlan,linuxShards,parseShard,shardFiles} from './ci-test-plan.js';
+import {ciChangedPaths,ciJobs,failureReport,fileCosts,findTestedRun,linuxJobNames,linuxShardPlan,linuxShards,parseShard,shardFiles,testedProof} from './ci-test-plan.js';
 import {planTests} from './test-plan.js';
 import {discoverRunnableTests} from './test-discovery.js';
 import {dailyStages} from './test-stages.js';
@@ -95,4 +95,91 @@ test('a failed stage names its tests in the job log',()=>{
   ]);
   assert.equal(failureReport(log,'/work',1).at(-1),'::error::… and 1 more');
   assert.deepEqual(failureReport('ok 1 - fine','/work'),[]);
+});
+
+test('the proof changes with the files and with what was selected, not with how the range is described',()=>{
+  const files=['src/safety/identity.test.js','desktop-ui/chat.test.js'], tree='a'.repeat(40);
+  const proof=(paths,at=tree)=>{const plan=planTests(paths,files);return testedProof(at,plan,ciJobs(plan));};
+  assert.match(proof(['package.json']),/^tested-a{40}-[a-f0-9]{16}$/);
+  assert.equal(proof(['package.json']),proof(['package.json','README.md']));
+  assert.notEqual(proof(['package.json']),proof(['desktop-ui/chat.test.js']));
+  assert.notEqual(proof(['package.json']),proof(['package.json'],'b'.repeat(40)));
+});
+
+// Each poll answers with the next state; the last one repeats.
+function lookup(states,overrides={}) {
+  const proof=`tested-${'a'.repeat(40)}-${'0'.repeat(16)}`, asked=[];
+  let poll=-1, clock=0;
+  const job=(name,result)=>({name,status:['queued','in_progress'].includes(result)?result:'completed',conclusion:['queued','in_progress'].includes(result)?null:result});
+  const read=async path=>{
+    asked.push(path);
+    if(path.startsWith('actions/runs?'))poll=Math.min(poll+1,states.length-1);
+    const state=states[poll];
+    if(path.startsWith('actions/runs?'))return {workflow_runs:state?[{id:7,path:state.path||'.github/workflows/verification.yml',status:state.run||'in_progress',html_url:'run/7'}]:[]};
+    if(path.includes('/artifacts'))return {artifacts:state.proof===false?[]:[{name:state.proof||proof}]};
+    return {jobs:Object.entries(state.jobs).map(([name,result])=>job(name,result))};
+  };
+  return {polls:()=>asked.filter(path=>path.startsWith('actions/runs?')).length,run:()=>findTestedRun({read,head:'c'.repeat(40),workflow:'verification.yml',proof,names:['one','two'],
+    sleep:async ms=>{clock+=ms;},now:()=>clock,wait:10*60_000,log(){},...overrides})};
+}
+
+test('master reuses a pull request run only when every named job passed on the same files',async()=>{
+  const plan={'Test impact plan':'success'}, green={...plan,one:'success',two:'success'};
+  // Other jobs of that run (here the Mac) may still be going.
+  assert.equal((await lookup([{jobs:{...green,mac:'queued'}}]).run()).id,7);
+  for(const [why,state] of Object.entries({
+    'no run':undefined,
+    'another workflow':{path:'.github/workflows/android.yml',jobs:green},
+    'other files or another selection':{proof:`tested-${'b'.repeat(40)}-${'0'.repeat(16)}`,jobs:green},
+    'no proof although the plan ended':{proof:false,jobs:green},
+    'a failed job':{jobs:{...plan,one:'failure',two:'in_progress'}},
+    'a cancelled job':{jobs:{...plan,one:'success',two:'cancelled'}},
+    'a skipped job':{jobs:{...plan,one:'success',two:'skipped'}},
+    'a missing job in an ended run':{run:'completed',jobs:{...plan,one:'success'}},
+  })) {
+    const check=lookup([state]);
+    assert.equal(await check.run(),null,why);
+    assert.equal(check.polls(),1,`${why}: must not wait`);
+  }
+  assert.equal(await lookup([{jobs:green}],{names:[]}).run(),null);
+});
+
+test('master waits for a pull request run that is still going, but not for ever',async()=>{
+  const plan={'Test impact plan':'success'};
+  const states=[{proof:false,jobs:{'Test impact plan':'in_progress'}},{jobs:plan},{jobs:{...plan,one:'success',two:'in_progress'}}];
+  assert.equal((await lookup([...states,{jobs:{...plan,one:'success',two:'success'}}]).run()).id,7);
+  assert.equal(await lookup([...states,{jobs:{...plan,one:'success',two:'failure'}}]).run(),null);
+  assert.equal(await lookup([...states,{run:'completed',jobs:{...plan,one:'success',two:'cancelled'}}]).run(),null);
+  const stuck=lookup([{jobs:{...plan,one:'queued',two:'queued'}}]);
+  assert.equal(await stuck.run(),null);
+  assert.equal(stuck.polls(),11);
+});
+
+test('workflows skip on master only through a reused result, and never cancel a master run',async()=>{
+  const read=name=>readFile(new URL(`../.github/workflows/${name}.yml`,import.meta.url),'utf8');
+  const [verification,android,ios,safety]=await Promise.all(['verification','android','ios-ui','file-safety'].map(read));
+  for(const [name,source] of Object.entries({verification,android,ios,safety})) {
+    assert.match(source,/github\.ref == 'refs\/heads\/master'[^\n]*&& github\.run_id \|\| github\.ref/,name);
+    assert.match(source,/permissions:\n  contents: read\n(?! )/,name);
+  }
+  // The names looked up are the names the jobs carry.
+  assert.deepEqual(linuxJobNames(['1/1']),['Linux Node, HTTP and browser (1/1)']);
+  assert.match(verification,/name: Linux Node, HTTP and browser \(\$\{\{ matrix\.shard \}\}\)/);
+  assert.match(android,/JOBS: '\["android","android emulator \(core flows\)"\]'/);
+  assert.match(android,/\n  android:\n/);assert.match(android,/'android emulator \(core flows\)'/);
+  assert.match(ios,/reuse ios-ui\.yml "\$PROOF" '\["Save a connection, reopen, chat"\]'/);
+  assert.match(ios,/\n    name: Save a connection, reopen, chat\n/);
+  for(const [name,source,guards] of [['verification',verification,1],['android',android,2],['ios',ios,1]]) {
+    assert.match(source,/name: Test impact plan/,name);
+    assert.match(source,/if: github\.event_name == 'pull_request'\n        with:\n          name: \$\{\{ steps\.\w+\.outputs\.proof \}\}/,name);
+    assert.equal(source.split(".outputs.tested != 'true'").length-1,guards,name);
+  }
+  // The Mac job always runs on master: it saves the compiler cache for later pull requests.
+  const mac=verification.slice(verification.indexOf('\n  swift:'));
+  assert.match(mac,/needs: plan\n/);
+  assert.match(mac,/needs\.plan\.outputs\.safety == 'true'/);
+  // It is also the only place where macOS file safety runs, after the short shell tests and before Swift.
+  const order=['ci-test-plan.js shell','src/safety/*.test.js src/tools/builtins/phase2a.fileTools.test.js','ci-test-plan.js swift','xcodebuild -project','actions/cache/save'].map(text=>mac.indexOf(text));
+  assert.ok(order.every((at,index)=>at>0&&(!index||at>order[index-1])),order.join(' '));
+  assert.match(safety,/node --test src\/safety\/\*\.test\.js src\/tools\/builtins\/phase2a\.fileTools\.test\.js/);
 });
