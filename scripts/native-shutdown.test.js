@@ -162,6 +162,8 @@ RunLoop.main.run()
     run.finish({ result: {} });
     await see('notice done chat-1 waiting=false');
     await see('runs 0');
+    runs.seen({ chatId: 'chat-1' });
+    await see(`taken back ${run.run.runId}`);
 
     // The card appears in front of the user: it is told when they leave without an answer, and only then.
     await tell('front');
@@ -191,7 +193,13 @@ RunLoop.main.run()
     await tell('away');
     assert.doesNotMatch(heard, /chat-4/);
 
-    // A notice that is about no run, with and without the empty fields.
+    // A reminder is told like the end of a run, and taken back once its conversation has been seen.
+    runs.announce({ kind: 'reminder', id: 'first', chatId: 'chat-6' });
+    await see('notice reminder chat-6 waiting=false');
+    runs.seen({ chatId: 'chat-6' });
+    await see('taken back reminder_first');
+
+    // A notice without a run, with and without the empty fields.
     others.push({ id: 1, notification: 'other first' }, { id: 2, runId: null, chatId: null, notification: 'other second' });
     const last = runs.open({ chatId: 'chat-5', requestId: 'five', notify: false });
     await see('other first none waiting=false');
@@ -211,7 +219,7 @@ RunLoop.main.run()
     server.closeAllConnections();
     server.close();
     await see('runs 0');
-    assert.equal(heard.match(/notice/g).length, 3);
+    assert.equal(heard.match(/notice/g).length, 4);
     assert.deepEqual([...tokens], ['fixture-token']);
   } finally {
     app?.kill('SIGKILL');
