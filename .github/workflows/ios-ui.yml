@@ -21,11 +21,50 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-ui-${{ github.ref }}
+  # A new push replaces the previous run of its pull request. On master every merge
+  # finishes its own run: the next one only covers its own changes.
+  group: ios-ui-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # The paths above already decide whether this flow runs. This job names the files
+  # it runs on, and after a merge skips it when the pull request passed on the same ones.
+  plan:
+    name: Test impact plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tested: ${{ steps.reuse.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22.22.2'
+      - id: files
+        run: |
+          mkdir -p .tmp/ci
+          echo "proof=tested-$(git rev-parse 'HEAD^{tree}')" | tee .tmp/ci/files.txt >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: ${{ steps.files.outputs.proof }}
+          include-hidden-files: true
+          path: .tmp/ci/files.txt
+          overwrite: true
+          retention-days: 7
+      - id: reuse
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROOF: ${{ steps.files.outputs.proof }}
+        run: node scripts/ci-test-plan.js reuse ios-ui.yml "$PROOF" '["Save a connection, reopen, chat"]'
+
   flow:
+    needs: plan
+    # Runs whatever happened above, unless those exact files passed already.
+    if: ${{ !cancelled() && needs.plan.outputs.tested != 'true' }}
     name: Save a connection, reopen, chat
     runs-on: macos-latest
     timeout-minutes: 55

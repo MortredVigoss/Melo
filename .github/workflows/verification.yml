@@ -13,7 +13,9 @@ defaults:
 permissions:
   contents: read
 concurrency:
-  group: verification-${{ github.ref }}
+  # A new push replaces the previous run of its pull request. On master every merge
+  # finishes its own run: the next one only covers its own changes.
+  group: verification-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -43,6 +45,8 @@ jobs:
     outputs:
       linux: ${{ steps.plan.outputs.linux }}
       linuxShards: ${{ steps.plan.outputs.linuxShards }}
+      linuxJobs: ${{ steps.plan.outputs.linuxJobs }}
+      proof: ${{ steps.plan.outputs.proof }}
       swift: ${{ steps.plan.outputs.swift }}
       safety: ${{ steps.plan.outputs.safety }}
       android: ${{ steps.plan.outputs.android }}
@@ -57,10 +61,43 @@ jobs:
           node-version: '22.22.2'
       - id: plan
         run: node scripts/ci-test-plan.js
+      # Lets master recognize these exact files after the merge.
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: ${{ steps.plan.outputs.proof }}
+          include-hidden-files: true
+          path: .tmp/ci/plan-plan.json
+          overwrite: true
+          retention-days: 7
+
+  # After a merge the pull request may have run these jobs on exactly the same
+  # files. Only finished green jobs count; otherwise they run here as usual.
+  reuse:
+    name: Reuse finished pull request checks
+    needs: plan
+    if: ${{ github.event_name == 'push' && needs.plan.outputs.linux == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tested: ${{ steps.reuse.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '22.22.2'
+      - id: reuse
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROOF: ${{ needs.plan.outputs.proof }}
+          JOBS: '${{ needs.plan.outputs.linuxJobs }}'
+        run: node scripts/ci-test-plan.js reuse verification.yml "$PROOF" "$JOBS"
 
   linux:
-    needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.linux == 'true') }}
+    needs: [plan, reuse]
+    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.linux == 'true' && needs.reuse.outputs.tested != 'true') }}
     name: Linux Node, HTTP and browser (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -137,9 +174,11 @@ jobs:
             .tmp/agent-task-eval-jscore.json
           retention-days: 7
 
+  # Also runs on master when the pull request passed: only a cache saved there can
+  # be restored by later pull requests.
   swift:
     needs: plan
-    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.swift == 'true') }}
+    if: ${{ always() && (needs.plan.result != 'success' || needs.plan.outputs.swift == 'true' || needs.plan.outputs.safety == 'true') }}
     name: macOS Swift and shared rendering
     runs-on: macos-latest
     timeout-minutes: 25
@@ -154,14 +193,30 @@ jobs:
           node-version: '22.22.2'
           cache: npm
       - name: Environment and dependencies
+        id: prepare
         run: |
           npm ci --ignore-scripts
           xcrun swift --version
           python3 --version
+      # Short checks first. Each group below reports even when an earlier one failed,
+      # so one wait for a Mac shows every problem.
+      - name: Selected native shell tests
+        if: needs.plan.outputs.swift == 'true'
+        run: |
+          mkdir -p .tmp/ci
+          node scripts/ci-test-plan.js shell 2>&1 | tee .tmp/ci/shell-tests.log
+      - name: Approval, identity, backup and trash regressions
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.plan.outputs.safety == 'true' }}
+        run: |
+          npm run build:native
+          node --test src/safety/*.test.js src/tools/builtins/phase2a.fileTools.test.js
       - name: Compiler cache identity
         id: toolchain
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && needs.plan.outputs.swift == 'true' }}
         run: echo "id=$(xcodebuild -version | shasum -a 256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: compiled
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         with:
           path: |
             .tmp/ios-test-cache
@@ -169,15 +224,32 @@ jobs:
           key: swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-${{ hashFiles('ios/**', 'shared/**', 'package-lock.json') }}
           restore-keys: swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.id }}-
       - name: Selected Swift suites
+        id: suites
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        # A hosted Mac has 3 cores and 7 GB. The default leaves two cores free, which
+        # here means one suite at a time.
+        env:
+          MELO_SWIFT_COMPILE_JOBS: '3'
         run: |
           mkdir -p .tmp/ci
           node scripts/ci-test-plan.js swift 2>&1 | tee .tmp/ci/swift-tests.log
       - name: Compare JavaScriptCore task events with Node
-        if: needs.plan.outputs.replay == 'true'
+        if: ${{ !cancelled() && steps.suites.outcome == 'success' && needs.plan.outputs.replay == 'true' }}
         run: npm run eval:tasks -- --compare .tmp/agent-task-eval-jscore.json --out .tmp/ci/agent-task-eval-node.json
       - name: Compile iOS Simulator app without signing or installation
+        id: app
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
           xcodebuild -project ios/Melo.xcodeproj -scheme Melo -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath .tmp/ci/ios-build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee .tmp/ci/ios-build.log
+      # A failed test says nothing about the compiled files, so they are kept for the
+      # next run. Without this, one false alarm makes later runs compile everything.
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.compiled.outputs.cache-hit != 'true' }}
+        with:
+          path: |
+            .tmp/ios-test-cache
+            .tmp/ci/ios-build
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
