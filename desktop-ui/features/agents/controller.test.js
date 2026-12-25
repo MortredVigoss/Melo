@@ -91,7 +91,7 @@ test('registry: every Agent action is registered once; scope switch flushes then
   assert.deepEqual(Object.keys(h.feature.actions).sort(), [
     'clear-agent-avatar', 'confirm-agent-settings', 'create-custom-agent', 'export-agent-document',
     'reset-project-agent-override', 'switch-agent-channel-tab', 'switch-agent-scope', 'test-agent-channel',
-    'toggle-agent-device-permission', 'toggle-agent-secret',
+    'toggle-agent-secret',
   ]);
   // 2026-11-14: nine actions that no rendered markup emitted any more were removed
   // (preset import, the identity / soul editor tab, draft reset, and the per-Agent
@@ -313,23 +313,6 @@ test('create flow: read-only start by default; «基于已有 Agent» sends base
   assert.equal(h.feature.getState().agentCreateCopyPersona, false, 'going back to the read-only start clears the tick');
 });
 
-// 这台电脑上: the checkbox flips natively on the click, so a saved switch takes
-// the server's bootstrap and a failed save turns the box back before reporting.
-test('device permission: a saved switch applies the bootstrap; a failed save turns the box back', async () => {
-  const saved = page({ settings: { ...page().settings, localPreferences: { agentDevice: { research: { location: true } } } } });
-  const ok = harness({ responses: { '/api/settings/local': saved } });
-  const box = '<input type="checkbox" data-action="toggle-agent-device-permission" data-agent-id="research" data-permission="location" checked>';
-  await click(ok, 'toggle-agent-device-permission', box);
-  assert.deepEqual(ok.calls, [['/api/settings/local', 'POST', { preferences: { agentDevice: { research: { location: true } } } }]]);
-  assert.deepEqual(ok.applied.at(-1).settings.localPreferences.agentDevice, { research: { location: true } });
-  const failing = harness({ responses: { '/api/settings/local': new Error('fixture save failed') } });
-  const trigger = element(box);
-  assert.equal(trigger.checked, true, 'the click already flipped the box');
-  await assert.rejects(failing.actions.dispatch('toggle-agent-device-permission', { action: 'toggle-agent-device-permission', trigger, event: null }), /fixture save failed/);
-  assert.equal(trigger.checked, false, 'the box shows what this computer saved, not the click');
-  assert.deepEqual(failing.applied, [], 'nothing is applied from a failed save');
-});
-
 // ── Settings audit 2026-11-10 ──────────────────────────────────────────────
 const CAPABILITY_LABELS = { readFiles: '读取文件', writeFiles: '修改文件', runCommands: '运行命令', network: '联网', knowledgeMemory: '知识与记忆', generateMedia: '生成媒体', delegate: '委派' };
 const migrated = (id, extra = {}) => agent(id, {
@@ -360,10 +343,9 @@ test('the page says what a switched-off capability does, what location needs, wh
   const capabilities = doc.querySelector('.agent-capabilities').textContent;
   assert.match(capabilities, /关闭的能力在需要用到时会先询问你，可以只开启这一次；没有得到允许就不会执行/);
   assert.doesNotMatch(capabilities, /在工具执行时拒绝/);
-  assert.match(capabilities, /本机定位在下方「这台电脑上」单独开启，并且需要这里的「联网」同时开启/);
+  assert.match(capabilities, /本机定位也需要「联网」，总开关在系统设置的「通用与外观」/);
+  assert.equal(doc.querySelector('.agent-device-section'), null, 'location is one switch for the app, not one per Agent');
   assert.match(capabilities, /只影响内部成员，不改审批与能力范围；只保存在这台电脑上，不同步/);
-  assert.match(doc.querySelector('.agent-device-section').textContent, /定位还需要上方能力范围里的「联网」开启/);
-  assert.doesNotMatch(doc.querySelector('.agent-device-section').textContent, /与上方同步的能力范围无关/);
   assert.match(doc.querySelector('select[name=replyLanguage]').closest('label').textContent, /^回复语言（本机）/);
   assert.match(doc.querySelector('input[name=model]').closest('label').nextElementSibling.textContent, /对话里选的模型优先；它被委派或加入团队时使用这里的模型，留空则跟随发起对话的模型/);
 });

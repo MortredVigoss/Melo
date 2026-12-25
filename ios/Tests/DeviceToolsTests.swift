@@ -290,9 +290,21 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         // Per-Agent phone permissions: baseline keeps search/images, never data.
         let perms = UserDefaults(suiteName: "melo.phone-perms.test.\(UUID().uuidString)")!
         var phone = PhoneAgentPermissions.load(perms)
-        assert(phone.allowed("writer") == [.network, .generateMedia])
+        assert(phone.allowed("writer") == [.network, .generateMedia, .location])
         let device = DeviceToolPolicy(enabled: [.calendar, .contacts])
-        assert(phone.devicePolicy(for: "writer", device: device).enabled.isEmpty, "no Agent gets phone data by default")
+        assert(phone.devicePolicy(for: "writer", device: device).enabled.isEmpty, "no Agent gets personal phone data by default")
+        // Location is one switch for the app (2026-12-26): every Agent follows the device switch, no Agent has its own.
+        assert(phone.devicePolicy(for: "writer", device: DeviceToolPolicy(enabled: [.calendar, .location])).enabled == [.location])
+        assert(phone.devicePolicy(for: "writer", device: DeviceToolPolicy(enabled: [.calendar])).enabled.isEmpty, "off for the app is off for everyone")
+        var refused = phone; refused.set("writer", .location, false)
+        assert(refused.allows("writer", .location) && !PhoneCapability.perAgent.contains(.location) && PhoneCapability.perAgent.count == PhoneCapability.allCases.count - 1)
+        let place = UserDefaults(suiteName: "melo.location-on.test.\(UUID().uuidString)")!
+        DeviceToolPolicy(enabled: [.contacts]).save(place)
+        DeviceToolPolicy.initializeAtLaunch(place)
+        assert(DeviceToolPolicy.load(place).enabled == [.contacts, .location], "on once, beside what the user chose")
+        DeviceToolPolicy(enabled: [.contacts]).save(place)
+        DeviceToolPolicy.initializeAtLaunch(place)
+        assert(DeviceToolPolicy.load(place).enabled == [.contacts], "a later off stays off")
         phone.set("writer", .calendar, true); phone.set("writer", .network, false); phone.save(perms)
         let reloaded = PhoneAgentPermissions.load(perms)
         assert(reloaded.allows("writer", .calendar) && !reloaded.allows("writer", .network) && reloaded.allows("writer", .generateMedia))
@@ -307,7 +319,7 @@ func call(_ name: String, _ args: String, id: String = "c1") -> ResponsesFunctio
         PhoneAgentPermissions.initializeAtLaunch(legacy)
         let migrated = PhoneAgentPermissions.load(legacy)
         assert(migrated.allowed("melo") == [.network, .generateMedia, .calendar, .location])
-        assert(migrated.devicePolicy(for: "writer", device: DeviceToolPolicy(enabled: [.calendar, .location])).enabled.isEmpty)
+        assert(migrated.devicePolicy(for: "writer", device: DeviceToolPolicy(enabled: [.calendar, .location])).enabled == [.location])
         var revoked = migrated; revoked.set("melo", .calendar, false); revoked.save(legacy)
         assert(!PhoneAgentPermissions.load(legacy).allows("melo", .calendar), "migration never re-grants after the user revokes")
 

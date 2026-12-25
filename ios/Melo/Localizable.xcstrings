@@ -61321,37 +61321,37 @@
         }
       }
     },
-    "「联网」包含网页搜索和读取网页；本机定位在下方「这台电脑上」单独开启，并且需要这里的「联网」同时开启。": {
+    "「联网」包含网页搜索和读取网页；本机定位也需要「联网」，总开关在系统设置的「通用与外观」。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "「联网」包含网页搜索和读取网页；本机定位在下方「这台电脑上」单独开启，并且需要这里的「联网」同时开启。"
+            "value": "「联网」包含网页搜索和读取网页；本机定位也需要「联网」，总开关在系统设置的「通用与外观」。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "“Network access” covers web search and reading web pages; this computer's location is switched on separately under “On this computer” below, and it also needs “Network access” here to be on."
+            "value": "“Network access” covers web search and reading web pages; this computer's location also needs it, and its one switch is in Settings under “General & appearance”."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「ネットワーク接続」はウェブ検索とウェブページの読み取りを含みます。このコンピュータの位置情報は下の「このコンピュータで」で別途オンにし、ここの「ネットワーク接続」もオンである必要があります。"
+            "value": "「ネットワーク接続」はウェブ検索とウェブページの読み取りを含みます。このコンピュータの位置情報にも必要で、位置情報のスイッチは設定の「一般と外観」にあります。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "「네트워크 접근」은 웹 검색과 웹 페이지 읽기를 포함합니다. 이 컴퓨터의 위치는 아래 「이 컴퓨터에서」에서 따로 켜며, 여기의 「네트워크 접근」도 켜져 있어야 합니다."
+            "value": "「네트워크 접근」은 웹 검색과 웹 페이지 읽기를 포함합니다. 이 컴퓨터의 위치에도 필요하며, 위치 스위치는 설정의 「일반 및 화면」에 있습니다."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "«Acceso a la red» incluye la búsqueda web y la lectura de páginas; la ubicación de este ordenador se activa aparte en «En este ordenador», más abajo, y además necesita que «Acceso a la red» esté activado aquí."
+            "value": "«Acceso a la red» incluye la búsqueda web y la lectura de páginas; la ubicación de este ordenador también lo necesita, y su único interruptor está en Configuración, en «General y apariencia»."
           }
         }
       }
@@ -61391,41 +61391,6 @@
         }
       }
     },
-    "只在这台电脑上生效，立即保存，不同步；定位还需要上方能力范围里的「联网」开启。": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只在这台电脑上生效，立即保存，不同步；定位还需要上方能力范围里的「联网」开启。"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Applies only on this computer, is saved at once and never syncs; location also needs “Network access” to be on in the capabilities above."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このコンピュータでのみ有効です。すぐに保存され、同期されません。位置情報には、上の能力範囲の「ネットワーク接続」もオンである必要があります。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 컴퓨터에서만 적용되며 즉시 저장되고 동기화되지 않습니다. 위치를 쓰려면 위 능력 범위의 「네트워크 접근」도 켜져 있어야 합니다."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Solo se aplica en este ordenador, se guarda al instante y no se sincroniza; la ubicación necesita además que «Acceso a la red» esté activado en las capacidades de arriba."
-          }
-        }
-      }
-    },
     "定位": {
       "extractionState": "manual",
       "localizations": {
@@ -61461,37 +61426,37 @@
         }
       }
     },
-    "需要时读取一次当前位置，用于“附近”“我在哪”这类问题；坐标取整到约 1 公里，首次使用时 macOS 会再询问一次。": {
+    "所有 Agent 共用。需要时读取一次大概位置，用于“附近”“我在哪”和当地天气；坐标取整到约 1 公里，会随问题发给当前模型。首次使用时 macOS 会询问一次。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "需要时读取一次当前位置，用于“附近”“我在哪”这类问题；坐标取整到约 1 公里，首次使用时 macOS 会再询问一次。"
+            "value": "所有 Agent 共用。需要时读取一次大概位置，用于“附近”“我在哪”和当地天气；坐标取整到约 1 公里，会随问题发给当前模型。首次使用时 macOS 会询问一次。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reads the current location once when needed, for questions like “near me” or “where am I”; coordinates are rounded to about 1 km, and macOS asks once more on first use."
+            "value": "Shared by all agents. Reads your approximate location once when needed, for “near me”, “where am I” and local weather; coordinates are rounded to about 1 km and sent to the current model with your question. macOS asks once on first use."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "必要なときに現在地を一度読み取り、「近く」「今どこ」といった質問に使います。座標は約 1 km 単位に丸められ、初回は macOS からも確認されます。"
+            "value": "すべてのエージェントで共通です。必要なときにおおよその位置を一度読み取り、「近く」「今どこ」や現地の天気に使います。座標は約 1 km 単位に丸められ、質問と一緒に現在のモデルへ送られます。初回は macOS が一度確認します。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "필요할 때 현재 위치를 한 번 읽어 “근처”, “내 위치” 같은 질문에 사용합니다. 좌표는 약 1km 단위로 반올림되며, 처음 사용할 때 macOS가 한 번 더 확인합니다."
+            "value": "모든 에이전트가 함께 사용합니다. 필요할 때 대략적인 위치를 한 번 읽어 “근처”, “내 위치”, 현지 날씨에 사용합니다. 좌표는 약 1km 단위로 반올림되어 질문과 함께 현재 모델로 전송됩니다. 처음 사용할 때 macOS가 한 번 확인합니다."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lee la ubicación actual una vez cuando hace falta, para preguntas como «cerca de mí» o «dónde estoy»; las coordenadas se redondean a 1 km y macOS vuelve a preguntar la primera vez."
+            "value": "Común a todos los agentes. Lee tu ubicación aproximada una vez cuando hace falta, para «cerca de mí», «dónde estoy» y el tiempo local; las coordenadas se redondean a 1 km y se envían al modelo actual con tu pregunta. macOS pregunta una vez la primera vez."
           }
         }
       }
@@ -104231,37 +104196,37 @@
         }
       }
     },
-    "还需要在 Agent 页的“这台手机上”为每个 Agent 单独授权。": {
+    "当前位置对所有 Agent 生效；日历、提醒事项和通讯录还需要在 Agent 页的“这台手机上”为每个 Agent 单独授权。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "还需要在 Agent 页的“这台手机上”为每个 Agent 单独授权。"
+            "value": "当前位置对所有 Agent 生效；日历、提醒事项和通讯录还需要在 Agent 页的“这台手机上”为每个 Agent 单独授权。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each Agent also needs its own permission under “On this iPhone” on its Agent page."
+            "value": "Current location applies to every Agent. Calendar, Reminders and Contacts also need permission for each Agent under “On this iPhone” on its Agent page."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "各 Agent ごとに、Agent ページの「この iPhone」で許可も必要です。"
+            "value": "現在地はすべての Agent に適用されます。カレンダー、リマインダー、連絡先は、各 Agent ページの「この iPhone」で Agent ごとの許可も必要です。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "각 Agent 페이지의 '이 iPhone에서'에서 Agent별로 허용해야 합니다."
+            "value": "현재 위치는 모든 Agent에 적용됩니다. 캘린더, 미리 알림, 연락처는 각 Agent 페이지의 '이 iPhone에서'에서 Agent별로 허용해야 합니다."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cada Agent también necesita permiso propio en «En este iPhone» de su página."
+            "value": "La ubicación actual vale para todos los Agent. Calendario, Recordatorios y Contactos también necesitan permiso para cada Agent en «En este iPhone» de su página."
           }
         }
       }

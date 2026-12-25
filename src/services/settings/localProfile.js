@@ -18,11 +18,7 @@ export async function updateLocalProfile(body = {}) {
     state.settings.localProfile = { ...state.settings.localProfile, ...patch };
     if (prefs) {
       const current = normalizeLocalPreferences(state.settings.localPreferences);
-      const merged = { ...current, ...prefs };
-      // Per-Agent device permissions merge per Agent: a patch for one Agent
-      // never clears what the others have on.
-      if (prefs.agentDevice) merged.agentDevice = { ...current.agentDevice, ...Object.fromEntries(Object.entries(prefs.agentDevice).map(([agentId, grants]) => [agentId, { ...current.agentDevice[agentId], ...grants }])) };
-      state.settings.localPreferences = normalizeLocalPreferences(merged);
+      state.settings.localPreferences = normalizeLocalPreferences({ ...current, ...prefs });
     }
     return state;
   });

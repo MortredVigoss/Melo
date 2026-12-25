@@ -7,7 +7,7 @@ import { TASK_EVALUATION_POLICY } from '../../../shared/agent/taskEvaluation.js'
 // desktop-ui/app.js byte-for-byte first; they now read the feature's own state
 // and the bootstrap through the context. DOM, classes, data-attributes, ids
 // and action names are unchanged.
-import { t, ui, term } from '../../i18n.js';
+import { t, ui } from '../../i18n.js';
 import { agentLabel } from '../../serverCopy.js';
 import { renderAgentAvatar } from '../../agentAvatar.js';
 import { renderCapabilityChoices } from './capabilityChoices.js';
@@ -110,7 +110,7 @@ function renderAgentCapabilities(selected,draft) {
     ...[['maxTaskIterations','任务执行轮数'],['delegateTargets','委派对象'],['maxDelegationDepth','委派深度'],['maxIterations','成员轮数'],['maxTokens','成员 token 上限'],['timeoutMs','成员超时（毫秒）'],['jobModels','岗位模型']].filter(([key])=>JSON.stringify(pending.baseline.current.collaboration[key])!==JSON.stringify(pending.requested.collaboration[key])).map(([key,label])=>`${t(label)}: ${settingText(pending.baseline.current.collaboration[key])} → ${settingText(pending.requested.collaboration[key])}`),
     ...[['projects','项目指引'],['knowledge','共享知识'],['memory','记忆']].filter(([key])=>pending.baseline.current.contextSources[key]!==pending.requested.contextSources[key]).map(([,label])=>`${t(label)}: ${t('开启')}`),
   ] : [];
-  return ui`<details class="agent-settings-section agent-capabilities" data-agent-section="${selected.id}:capabilities" ${pending || !selected.capabilities || agentsState.agentOpenSections[`${selected.id}:capabilities`] ? 'open' : ''}><summary>能力范围与协作</summary><p>关闭的能力在需要用到时会先询问你，可以只开启这一次；没有得到允许就不会执行。MCP 服务可自行执行命令，请只授权可信服务。</p><p>${escapeHtml(t('「联网」包含网页搜索和读取网页；本机定位在下方「这台电脑上」单独开启，并且需要这里的「联网」同时开启。'))}</p><p>这些能力只约束这个 Agent 在电脑上的执行。手机上的联网、生成图片和手机数据，在手机的 Agent 页“这台手机上”单独设置。</p>
+  return ui`<details class="agent-settings-section agent-capabilities" data-agent-section="${selected.id}:capabilities" ${pending || !selected.capabilities || agentsState.agentOpenSections[`${selected.id}:capabilities`] ? 'open' : ''}><summary>能力范围与协作</summary><p>关闭的能力在需要用到时会先询问你，可以只开启这一次；没有得到允许就不会执行。MCP 服务可自行执行命令，请只授权可信服务。</p><p>${escapeHtml(t('「联网」包含网页搜索和读取网页；本机定位也需要「联网」，总开关在系统设置的「通用与外观」。'))}</p><p>这些能力只约束这个 Agent 在电脑上的执行。手机上的联网、生成图片和手机数据，在手机的 Agent 页“这台手机上”单独设置。</p>
     ${selected.editingScope==='project'?`<p>${escapeHtml(t('项目能力与协作设置只能收紧全局设置；需要更多能力时，请先编辑此 Agent 的全局设置。'))}</p>`:''}
     ${pending?`<section role="status" aria-live="polite"><strong>${escapeHtml(t('同步权限变更待桌面确认'))}</strong><p>${escapeHtml(t('收紧部分已生效。以下新增能力及协作、上下文变更尚未生效：'))}</p><p>${escapeHtml(pendingChanges.join(t('、'))||t('协作或上下文设置'))}</p><button type="button" class="small-button" data-action="confirm-agent-settings" data-id="${escapeHtml(pending.id)}" data-expected="${escapeHtml(pending.fingerprint)}" data-accept="true" ${!selected.capabilities?'disabled':''}>${escapeHtml(t('确认应用同步设置'))}</button><button type="button" class="small-button" data-action="confirm-agent-settings" data-id="${escapeHtml(pending.id)}" data-expected="${escapeHtml(pending.fingerprint)}" data-accept="false">${escapeHtml(t('拒绝放宽，保留当前权限'))}</button></section>`:''}
     <input type="hidden" name="capabilityVersion" value="1">
@@ -366,22 +366,9 @@ function renderAgentWorkbench(selected) {
           }
         </div>
       </form>
-      ${renderAgentDeviceSection(selected)}
       ${renderCapabilityGrants(selected.id)}
     </section>
   `;
-}
-
-// Per-Agent permissions for this computer (the phone's 这台手机上, 2026-10-22):
-// saved at once through local preferences, never synced, outside the edit
-// session. Today only location, which stays off until the user turns it on.
-function renderAgentDeviceSection(selected) {
-  const on = getBootstrap()?.settings?.localPreferences?.agentDevice?.[selected.id]?.location === true;
-  return ui`<details class="agent-settings-section agent-device-section" data-agent-section="${selected.id}:device" ${agentsState.agentOpenSections[`${selected.id}:device`] ? 'open' : ''}><summary>${term('device')}</summary>
-    <p>只在这台电脑上生效，立即保存，不同步；定位还需要上方能力范围里的「联网」开启。</p>
-    <label class="checkbox-row"><input type="checkbox" data-action="toggle-agent-device-permission" data-agent-id="${escapeHtml(selected.id)}" data-permission="location" ${on ? 'checked' : ''}><span>定位</span></label>
-    <p>需要时读取一次当前位置，用于“附近”“我在哪”这类问题；坐标取整到约 1 公里，首次使用时 macOS 会再询问一次。</p>
-  </details>`;
 }
 
 function renderAgentPage() {
