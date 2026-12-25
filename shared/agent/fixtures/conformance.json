@@ -1540,6 +1540,7 @@
     "expected": [
       {
         "type": "heading",
+        "level": 1,
         "text": "Heading"
       },
       {
