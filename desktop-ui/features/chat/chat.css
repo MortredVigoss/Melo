@@ -459,27 +459,18 @@
   opacity: 0.7;
 }
 
-.thread-title-caret {
-  display: inline-flex;
-  width: 16px;
-  height: 16px;
-  margin-left: 8px;
-  vertical-align: middle;
-  color: var(--text-soft);
-}
-
 .chat-thread {
   width: min(980px, 100%);
   margin: 0 auto;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 12px;
   min-height: 100%;
   height: 100%;
   min-width: 0;
 }
 
-/* Row 3 of .chat-thread — wraps the composer + the "jump to latest" floating
+/* Last row of .chat-thread — wraps the composer + the "jump to latest" floating
    button so the button can be anchored directly above the composer via
    bottom: 100%. This tracks the composer's height automatically (multi-line
    input, slash palette open, attachments, etc.) instead of hard-coding an
@@ -1012,9 +1003,8 @@
 .message-role { display:flex; align-items:center; gap:7px; }
 .composer-conversation-choice { margin:0 0 10px 8px; width:max-content; max-width:100%; }
 
-.chat-files-panel { max-height: 40vh; overflow: auto; padding: 12px 20px; border-bottom: 1px solid var(--border, var(--palette-9bc4f65939)); }
-.chat-files-panel summary { cursor: pointer; }
-.chat-files-panel pre { overflow: auto; max-height: 24vh; }
+.chat-files { overflow: auto; }
+.chat-files pre { overflow: auto; max-height: 40vh; margin: 8px 0 0; font-size: var(--font-size-12px); }
 
 /* Live steps of the running reply, inside the chat (see runSteps.js). */
 .run-steps { list-style: none; margin: 6px 0 10px; padding: 8px 12px; display: grid; gap: 4px; border-left: 1px solid var(--palette-2c22251ad1); font-size: var(--font-size-12px); color: var(--text-secondary); }
@@ -1138,9 +1128,9 @@
 .conversation-figure[data-tier="max"][data-pose="think"] > .conversation-tier-still {--still-top:-21.9%; --still-width:67.9%; --still-shift:0%}
 .conversation-figure[data-tier="max"][data-pose="work"] > .conversation-tier-still {--still-top:-25.7%; --still-width:95.8%; --still-shift:0%}
 /* Beside a conversation the lowered sword points at the text, so its tip fades out before it. */
-.chat-thread > .conversation-figure[data-tier="max"][data-pose="work"] > [data-portrait-stage] {mask-image:linear-gradient(to right,transparent 5%,black 27%)}
+.chat-thread > .conversation-figure[data-tier="max"][data-pose="work"] > [data-portrait-stage] {mask-image:linear-gradient(to right,transparent var(--blade-hidden,5%),black calc(var(--blade-hidden,5%) + 22%))}
 .chat-thread > .conversation-figure[data-tier="max"][data-pose="work"] > .conversation-tier-still {
-  mask-image:linear-gradient(black 91%,transparent),linear-gradient(to right,transparent 5%,black 27%); mask-composite:intersect;
+  mask-image:linear-gradient(black 91%,transparent),linear-gradient(to right,transparent var(--blade-hidden,5%),black calc(var(--blade-hidden,5%) + 22%)); mask-composite:intersect;
 }
 /* One star for medium, two for high, three for max. */
 .conversation-figure[data-tier="medium"] .star-orbit > :is(.star-fire,.star-storm),

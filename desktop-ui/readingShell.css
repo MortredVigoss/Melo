@@ -58,6 +58,18 @@
 #app .reading-shell[data-folded]{grid-template-columns:minmax(0,1fr)}
 #app .reading-shell[data-folded] .reading-sidebar{display:none}
 #app .reading-shell[data-folded] .reading-bar .rail-toggle{display:inline-flex}
+/* An open conversation puts its name, files and actions in the bar. The name gives way first. */
+#app .reading-bar>*{flex:none}
+#app .reading-bar .thread-heading{flex:0 1 auto;min-width:0;display:flex;align-items:baseline;gap:12px}
+#app .reading-bar .thread-heading>*{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app .reading-bar .thread-heading .page-title{margin:0;font:600 15px/24px var(--body-font);letter-spacing:0;color:var(--text)}
+#app .reading-bar .thread-project{flex:0 2 auto;color:var(--text-muted)}
+#app .reading-bar .thread-actions{display:flex;align-items:center;gap:4px;margin-left:auto}
+#app .reading-bar .live-runs+.thread-actions{margin-left:0}
+#app .reading-bar .thread-actions+[data-action=neural-back]{margin-left:0}
+#app .reading-bar .thread-actions summary{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 8px;box-sizing:border-box;border-radius:var(--control-radius);font-size:13px;color:var(--text-muted);white-space:nowrap;list-style:none;cursor:pointer}
+#app .reading-bar .thread-actions :is([open]>summary,summary:hover){color:var(--text)}
+#app .reading-options.chat-files.composer-overlay{width:min(420px,calc(100vw - 32px));max-height:min(520px,calc(100vh - 96px));padding:12px;box-sizing:border-box}
 #app .reading-shell .neural-chat-home{
   display:flex;position:relative;isolation:isolate;flex-direction:column;align-items:center;justify-content:safe center;
   padding:10px 22px 6vh;min-height:100%;height:auto;gap:0;overflow:visible;
@@ -80,6 +92,30 @@
 /* With a full reading column beside it, the figure is larger and leans into the page margin. */
 @container (min-width:1010px){
   #app .reading-shell .chat-thread>.conversation-figure{right:-64px;width:min(44%,49vh,430px)}
+}
+@container workspace (min-width:500px){
+  /* One row of controls: long names shorten before anything wraps or touches. */
+  #app .reading-shell .chat-thread .composer-shell :is(.composer-actions,.composer-bottom-left,.composer-bottom-right){flex-wrap:nowrap;gap:4px}
+  #app .reading-shell .chat-thread .composer-shell :is(.agent-chip-anchor,.model-picker-anchor){flex:0 1 auto;min-width:58px}
+  #app .reading-shell .chat-thread .composer-shell .composer-bottom-left>.composer-icon-button{flex:none}
+  #app .reading-shell .chat-thread .composer-shell :is([data-action=toggle-agent-selector],.model-picker-trigger){max-width:100%}
+  #app .reading-shell .chat-thread .composer-shell .agent-chip-name{min-width:0}
+}
+/* Text and composer share one column, and the figure stands beside it in a
+   lane of its own. Nothing wide can reach it there, so it never has to hide. */
+@container workspace (min-width:821px){
+  #app .reading-shell .chat-thread{--figure-lane:204px;padding-right:var(--figure-lane);box-sizing:border-box}
+  #app .reading-shell .neural-dashboard .page:has(>.chat-thread){max-width:1140px;padding-inline:20px}
+  #app .reading-shell .chat-thread .thread-footer{width:100%}
+  #app .reading-shell .chat-thread .composer-shell{max-width:none}
+  #app .reading-shell .chat-thread .message-list{--portrait-gap:0px}
+  #app .reading-shell .chat-thread .thread-scroll-region{padding-right:0}
+  #app .reading-shell .chat-thread>.conversation-figure{--blade-hidden:14%;grid-row:1/-1;right:-20px;bottom:-22px;visibility:visible}
+}
+@container workspace (min-width:1010px){
+  #app .reading-shell .chat-thread{--figure-lane:300px}
+  #app .reading-shell .neural-dashboard .page:has(>.chat-thread){padding-inline:28px}
+  #app .reading-shell .chat-thread>.conversation-figure{--blade-hidden:16%;right:-64px}
 }
 #app .reading-shell .message.user .message-bubble{background:var(--reading-rise);box-shadow:none}
 #app .reading-shell .message-list{--portrait-gap:clamp(138px,27%,295px)}

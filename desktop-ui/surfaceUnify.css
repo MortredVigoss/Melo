@@ -40,7 +40,6 @@
 .neural-dashboard :is([class="surface-card"],[class="surface-card "],.compact-surface-card) > :is(.chip-row,.inline-actions) {justify-self:start;}
 .neural-dashboard .subsection {gap:12px;}
 .neural-dashboard details > summary + :is(.empty-state,.surface-card,section,div,p,form) {margin-top:10px;}
-.neural-dashboard .chat-files-panel > summary + .empty-state {margin-top:8px;}
 .neural-dashboard .header-row + :is(.empty-state,.surface-card,section) {margin-top:4px;}
 .neural-dashboard :is(.inline-actions,.chip-row) {flex-wrap:wrap;row-gap:8px;}
 .neural-dashboard .header-row > .inline-actions {flex-wrap:nowrap;}
@@ -274,8 +273,7 @@ body {
 :is(.neural-dashboard,.neural-home-composer) .model-picker-trigger { max-width:180px; }
 :is(.neural-dashboard,.neural-home-composer) .model-picker-trigger small { white-space:nowrap; }
 :is(.neural-dashboard,.neural-home-composer) .composer-bottom-left { flex:0 0 40px; }
-.neural-dashboard .chat-thread { grid-template-rows:auto auto minmax(0,1fr) auto; min-height:0; }
-.neural-dashboard .chat-files-panel { max-height:min(180px,25vh); }
+.neural-dashboard .chat-thread { min-height:0; }
 :is(.neural-dashboard,.neural-home-composer) .tts-voice-panel-anchor { display:flex; flex:0 0 40px; }
 .neural-dashboard .thread-header { flex-direction:row; align-items:center; flex-wrap:wrap; gap:8px 12px; }
 .neural-dashboard .thread-header > div:first-child { flex:1 1 180px; min-width:0; }
@@ -327,9 +325,6 @@ body .slash-palette.composer-overlay[popover] { overflow:hidden; }
  .neural-shell[data-neural-stage=detail] .neural-dashboard .page:has(>.chat-thread) { padding-block:4px; }
  .neural-dashboard .chat-thread { gap:4px; }
  .neural-dashboard .thread-footer .composer-shell > .alert { padding-block:4px; }
-}
-@media (max-height:550px) {
- .neural-dashboard .chat-files-panel:not([open]) { padding:0 4px; min-height:24px; }
 }
 @media (max-height:660px) and (min-width:701px) {
  /* A completed task summary shares the Agent row on short windows. Its
@@ -640,11 +635,7 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .reading-options :is(.small-button,.conversation-context > summary):hover {background:var(--action-hover)}
 #app .model-picker-panel {overflow:auto;overscroll-behavior:contain}
 #app .model-help summary {font-size:12px;color:var(--space-muted);cursor:pointer}
-#app .thread-header .thread-title-caret,#app .thread-header .thread-meta:empty {display:none}
-#app .chat-thread {grid-template-rows:auto auto minmax(0,1fr) auto;gap:8px}
-#app .chat-thread .thread-header {align-items:center}
-#app .chat-thread .chat-files-panel:not([open]) {border:0;padding:0;margin:0}
-#app .chat-thread .chat-files-panel > summary {font-size:13px;color:var(--space-muted)}
+#app .chat-thread {grid-template-rows:minmax(0,1fr) auto;gap:8px}
 #app .thread-scroll-region {min-height:0;overscroll-behavior:contain}
 #app .message.assistant:not(.is-highlighted) .message-bubble {background:transparent;box-shadow:none;border-color:transparent;padding:0}
 #app .message.assistant .message-bubble {line-height:1.8}
@@ -768,7 +759,6 @@ body :is(.conversation-context-menu,.language-menu) {
   #app .code-layout .thread-header:not(.has-review) > .inline-actions {grid-area:1/2;align-self:center}
 }
 #app .chat-thread .message-list {padding-top:8px}
-#app .chat-thread .thread-header .thread-meta:not(:has(*)) {display:none}
 /* Reply rhythm. Every size and gap is relative to the conversation text size
    from the settings, so the four sizes keep the same proportions. */
 #app .message.assistant .message-bubble :is(p,blockquote) {line-height:1.8}
@@ -869,7 +859,6 @@ body :is(.conversation-context-menu,.language-menu) {
   #app :is(.live-record,.change-record,.file-record) > summary {color:LinkText}
 }
 @media (max-height:620px) {
-  #app .neural-dashboard .chat-thread .thread-header .page-title {font-size:17px}
   #app .message.assistant .message-bubble :is(p,blockquote) {line-height:1.5}
   #app .chat-thread .message-list {padding-top:0;gap:10px}
 }

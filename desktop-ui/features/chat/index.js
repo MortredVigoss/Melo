@@ -11,7 +11,6 @@ import {
   installChatController,
   chatActions,
   chatForms,
-  handleChatFilesToggle,
   handleComposerInput,
   handleComposerFileChange,
   handleComposerDragOver,
@@ -58,7 +57,7 @@ import {
   isSending,
   getState,
 } from './controller.js';
-import { renderStreamingFast, patchLiveRunSteps, renderRegularChatPage, renderMessageList, renderThreadArtifactStrip, syncVizBlocks } from './viewThread.js';
+import { renderStreamingFast, patchLiveRunSteps, renderRegularChatPage, renderThreadTitle, renderThreadActions, renderMessageList, renderThreadArtifactStrip, syncVizBlocks } from './viewThread.js';
 import { renderComposerCard, renderAgentSelectorDropdown, thinkingLabel } from './viewComposer.js';
 
 import { installComposerOverlays } from './composerOverlays.js';
@@ -76,8 +75,7 @@ export function installChatFeature(context) {
     closeAttachmentMenuOnOutsideClick,
     closeAgentSelectorOnOutsideClick,
     closeSlashPaletteOnOutsideClick,
-    handleChatFilesToggle,
-    // 'input': the composer textarea. Returns true when handled.
+      // 'input': the composer textarea. Returns true when handled.
     handleComposerInput,
     // 'change' (inside its try): the composer file input. Returns false or the pending upload.
     handleComposerFileChange,
@@ -148,6 +146,9 @@ export function installChatFeature(context) {
     composerAttachments,
     closeAttachmentMenu,
     renderPage: renderRegularChatPage,
+    // The two parts of the conversation that sit in the top bar.
+    renderThreadTitle,
+    renderThreadActions,
     renderComposer: renderComposerCard,
     renderAgentSelectorDropdown,
     // The code page (chat in code mode) composes the same thread pieces.
