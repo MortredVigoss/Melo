@@ -75,8 +75,10 @@ const inPart = row => row.ok !== true && row.executed === true && row.binding?.t
  * what the host can say on its own.
  *
  * `delivery` is the reading of the request by a model (interpretation/delivery.js), when there is one.
+ * `claimed` is what the answer itself says was carried out ([DONE: ...], openClaim.js). Most hosts have no
+ * reading, and none covers "write it like that" about an earlier message; the answer always has its own word.
  */
-export function executionRecord(observations, delivery = null) {
+export function executionRecord(observations, delivery = null, claimed = '') {
   const rows = Array.isArray(observations) ? observations.filter(Boolean) : [];
   const tools = rows.filter(row => row.type === 'tool'), actions = tools.filter(row => !CHANGES_NOTHING.includes(row.effect));
   // A phone drops the oldest rows of a very long turn. An action that is no longer listed may have been
@@ -89,10 +91,11 @@ export function executionRecord(observations, delivery = null) {
     tried: tools.length,
     // It searched, or opened a page, or a tool it used failed: what it leaves open after that, it did try.
     pursued: rows.some(row => row.type === 'source' || ['web_search', 'fetch_url', 'open_url'].includes(row.name) || row.type === 'tool' && row.ok !== true),
-    // The user asked for something to be done, or the lead gave a member something to carry out, and no tool
-    // has even tried. An attempt that was refused or left uncertain must not be repeated because of this.
+    // The user asked for something to be done, the lead gave a member something to carry out, or the answer
+    // says that it was done, and no tool has even tried. An attempt that was refused or left uncertain must
+    // not be repeated because of this.
     // Looking at a screen can be all that was asked.
-    unperformed: !cut && (!!delivery?.requested.some(kind => !['operate_device', 'navigate'].includes(kind)) || rows.some(row => row.type === 'handoff' && row.role === 'execute')) &&
+    unperformed: !cut && (!!claimed || !!delivery?.requested.some(kind => !['operate_device', 'navigate'].includes(kind)) || rows.some(row => row.type === 'handoff' && row.role === 'execute')) &&
       !tools.some(row => row.effect !== 'read'),
     partly: actions.some(inPart),
     // Something was tried, and no attempt is on record as carried out: refused, not started, or a change

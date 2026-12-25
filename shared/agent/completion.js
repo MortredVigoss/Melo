@@ -2,9 +2,9 @@ import { taskProgressResult, taskProgressPresentation, countMissed } from './tas
 import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
 import { toolEffect } from './toolEffects.js';
-import { startGoal, goalSnapshot, goalText, goalDelivery } from './goal.js';
+import { startGoal, goalSnapshot, goalText, goalRecord } from './goal.js';
 import { PAGE_WINDOW_CHARS } from './pageWindow.js';
-import { effectBinding, executionRecord } from './evidence.js';
+import { effectBinding } from './evidence.js';
 
 // Observable completion, separate from transport success and tool ok. Hosts
 // supply actual receipts; model-authored claims are never verification inputs.
@@ -19,7 +19,7 @@ function url(value) {
  * the Agent that did the work says that it is finished (goal.js).
  */
 export function completionReceipt({ goal = '', kind = 'answer', reply = '', observations = [], terminalReason = '', verifiedActions = [], task } = {}) {
-  const record = executionRecord(observations, goalDelivery(task)), ids = rows => [...new Set(rows.map(row => row.id).filter(id => typeof id === 'string' && id.length <= 256))].slice(0, 64);
+  const record = goalRecord(task, observations), ids = rows => [...new Set(rows.map(row => row.id).filter(id => typeof id === 'string' && id.length <= 256))].slice(0, 64);
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(record.succeeded.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   const written = !!String(reply).trim(), some = record.succeeded.length || record.partly ? 'partial' : 'blocked';
   const undone = record.unperformed || record.tried && !record.succeeded.length;
@@ -117,7 +117,7 @@ export function completionObservation({ id, name, ok, executed, output = '', dat
 
 /** What the turn turned out to be, from what its tools did. */
 export function completionKind({ observations = [], task } = {}) {
-  const record = executionRecord(observations, goalDelivery(task));
+  const record = goalRecord(task, observations);
   const research = record.reads.length > 0, action = record.changes.length > 0 || record.unperformed;
   return research ? (action ? 'research-action' : 'research') : action ? 'action' : 'answer';
 }

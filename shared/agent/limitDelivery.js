@@ -12,10 +12,12 @@ export function deliveryRequest(state, observations = [], reason = 'ROUND_LIMIT'
 }
 /** The state of an answer that is delivered at a limit. `written`: the turn had written it before it ended. */
 export function deliveryCandidate(state, reply, reason = 'ROUND_LIMIT', written = state.candidate === String(reply || ''), observations = undefined) {
-  const { feedback, openClaim, reviewReused, independentReview, ...current } = observations ? withRecord(state, observations) : state;
+  // What an earlier answer said about itself does not hold for one that is written now.
+  const { openClaim, doneClaim, ...unsaid } = state, said = written ? { ...(openClaim ? { openClaim } : {}), ...(doneClaim ? { doneClaim } : {}) } : {};
+  const { feedback, reviewReused, independentReview, ...current } = observations ? withRecord({ ...unsaid, ...said }, observations) : { ...unsaid, ...said };
   // There is no time left for a reviewer. One that already decided about this very answer keeps its verdict.
   const review = independentReview && (independentReview.status === 'done' ? independentReview : written && independentReview.status === 'returned' ? { status: 'done', doubts: independentReview.doubts } : { status: 'unavailable' });
-  return { ...current, ...(written && openClaim ? { openClaim } : {}), ...(review ? { independentReview: review } : {}), candidate: String(reply || ''), phase: 'finished', decision: 'deliver', reason: 'LIMIT_DELIVERED',
+  return { ...current, ...(review ? { independentReview: review } : {}), candidate: String(reply || ''), phase: 'finished', decision: 'deliver', reason: 'LIMIT_DELIVERED',
     requirements: [], explanation: '', limitDelivery: true, limitReason: reason, answerWritten: written };
 }
 /** Nothing could be written: the host's own message says why. Raw tool output is never shown in its place. */

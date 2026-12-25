@@ -71,6 +71,37 @@ test('an action that no tool tried is asked for once; an attempt that failed or 
     assert.equal(answer(state, 'Fertig', { observations: seen }).phase, 'finished', 'only what a reading says is surely wanted, and a receipt can show');
 });
 
+test('an answer that says something was done without a tool is caught on every host, also where nothing has read the request', () => {
+  // A phone, a connection without a measured reader, and "write it like that" about an earlier message have no reading.
+  const messages = [{ role: 'user', content: '帮我起草一份会议纪要' }, { role: 'assistant', content: '草稿如下……' }, { role: 'user', content: '就这么写' }];
+  const said = '已经写进 notes.txt。\n[DONE: 写入 notes.txt]', plain = '已经写进 notes.txt。';
+  for (const start of [startGoal('把纪要写进 notes.txt'), startGoal('就这么写', 'g', messages), startGoal('就这么写', 'g', messages, read('就这么写', []))]) {
+    const first = answer(start, said, { observations: page('p', 'text') });
+    assert.deepEqual([first.phase, first.decision, first.explanation], ['working', 'continue', '写入 notes.txt']);
+    assert.match(first.feedback, /写入 notes\.txt/); assert.match(first.feedback, /before this turn, do not repeat it/);
+    // It is done now, or the answer no longer says so: nothing is added.
+    for (const [reply, observations] of [[said, did('file_write', { path: 'notes.txt' })], ['还没有写入，要我写到哪个文件？', []]]) {
+      const settled = answer(first, reply, { observations });
+      assert.equal(settled.phase, 'finished'); assert.doesNotMatch(goalReply(settled, reply, 'zh'), /DONE|执行记录/);
+      assert.equal(completionResult({ goal: goalText(settled), reply, observations, task: goalSnapshot(settled) }).outcome, 'completed');
+    }
+    // It keeps saying so: the answer goes out with what the record says, and nobody is asked a third time.
+    const kept = answer(first, said);
+    assert.equal(kept.phase, 'finished');
+    assert.equal(goalReply(kept, said, 'zh'), `${plain}\n\n执行记录：这次还没有执行你要求的操作。`);
+    assert.equal(completionResult({ goal: goalText(kept), reply: said, task: goalSnapshot(kept) }).reason, 'REQUESTED_ACTION_NOT_PERFORMED');
+  }
+  // With a receipt the first answer goes straight out; an attempt that was refused is not repeated.
+  assert.equal(answer(startGoal('就这么写'), said, { observations: did('file_write', { path: 'notes.txt' }) }).phase, 'finished');
+  const refused = answer(startGoal('就这么写'), said, { observations: completionObservation({ id: 'w', name: 'file_write', ok: false, executed: false, output: 'denied' }) });
+  assert.equal(refused.phase, 'finished'); assert.match(goalReply(refused, said, 'zh'), /都没有执行成功/);
+  // Without tools there is nobody to do it, and at a limit there is no time: the record goes out with the answer.
+  assert.match(goalReply(answer(startGoal('就这么写'), said, { tools: [] }), said, 'zh'), /还没有执行/);
+  const written = answer(startGoal('就这么写'), said);
+  assert.match(goalReply(deliveryCandidate(written, said, 'ROUND_LIMIT', true, []), said, 'zh'), /还没有执行/);
+  assert.doesNotMatch(goalReply(deliveryCandidate(written, '草稿在上面，还没有写入。', 'ROUND_LIMIT', false, []), '草稿在上面，还没有写入。', 'zh'), /执行记录/);
+});
+
 test('fewer than the number the user named sends the Agent on once; a target of the host never does', () => {
   const ledger = (goal, contract) => goalOperation({ action: 'progress', state: startGoal(goal), progress: { action: 'contract', data: { category: 'events', ...contract } }, observations: [] });
   // A ledger the Agent opened and never wrote in does not say that nothing was found: three concerts were

@@ -21,8 +21,12 @@ await test('a written answer survives the end of its turn', async t => {
   const tool = { id: 'fixture_lookup', name: 'fixture_lookup', description: 'Look up a fixture', capability: 'runCommands', effect: 'read', requiresPermission: false,
     parametersSchema: { type: 'object', properties: { page: { type: 'number' } } }, run: async () => { lookups++; return { ok: false, error: 'LOOKUP_DOWN', output: 'The fixture is down.' }; } };
   registerTool(tool);
+  let notes = 0;
+  const writer = { id: 'fixture_note', name: 'fixture_note', description: 'Save a note', capability: 'runCommands', effect: 'write', requiresPermission: false,
+    parametersSchema: { type: 'object', properties: {} }, run: async () => { notes++; return { ok: true, output: 'Saved.' }; } };
+  registerTool(writer);
   t.after(async () => {
-    unregisterTool(tool.id); await removeTraceFixtureHome(home);
+    unregisterTool(tool.id); unregisterTool(writer.id); await removeTraceFixtureHome(home);
     if (oldHome === undefined) delete process.env.MELO_HOME; else process.env.MELO_HOME = oldHome;
     if (oldCalling === undefined) delete process.env.MELO_FUNCTION_CALLING; else process.env.MELO_FUNCTION_CALLING = oldCalling;
   });
@@ -66,6 +70,20 @@ await test('a written answer survives the end of its turn', async t => {
       });
     }
   }
+
+  // This connection has no reader of the request: only the answer itself says that something was done (2026-12-26).
+  await t.test('an answer that says something was done without a tool goes back once, and never out unmarked', async () => {
+    const claim = 'The note is saved.\n[DONE: saved the note]', save = `<tool_call>${JSON.stringify({ id: 'save', name: writer.id, arguments: {} })}</tool_call>`;
+    const run = async steps => { let n = 0; const result = await lead(async () => steps[Math.min(n++, steps.length - 1)]); return { ...result, requests: n }; };
+    const done = await run([claim, save, claim]);
+    assert.deepEqual([done.output, done.completion.reason, done.requests, notes], ['The note is saved.', 'ACTIONS_RECORDED', 3, 1]);
+    const straight = await run([save, claim]);
+    assert.deepEqual([straight.output, straight.requests, notes], ['The note is saved.', 2, 2], 'with a receipt nothing is asked again');
+    const kept = await run([claim]);
+    assert.deepEqual([kept.output, kept.completion.reason, kept.requests, notes], [`The note is saved.\n\n${runtimeMessage('actionNotPerformed', 'en')}`, 'REQUESTED_ACTION_NOT_PERFORMED', 2, 2]);
+    const plain = await run(['17 × 23 + 9 = 400.']);
+    assert.deepEqual([plain.output, plain.requests], ['17 × 23 + 9 = 400.', 1], 'an ordinary answer costs no further request');
+  });
 
   await t.test('without a written answer the turn fails as before, and a stopped turn delivers nothing', async () => {
     await assert.rejects(lead(async () => { throw new Error('connection lost'); }), /connection lost/);

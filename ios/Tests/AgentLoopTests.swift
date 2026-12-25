@@ -1126,6 +1126,14 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let unsettled = try await run { _ in answer("东京塔大约高 330 米。" + open) }
             assert(unsettled.0.text.hasPrefix(noted) && !unsettled.0.text.contains("UNCERTAIN") && unsettled.1.requests.count == 2, unsettled.0.text)
             assert(unsettled.0.completion?.outcome == "completed" && unsettled.0.completion?.reason == "OPEN_CLAIM", "\(String(describing: unsettled.0.completion))")
+            // It says that something was done and no tool did it. No model has read the request on a phone: the answer's
+            // own word is held against the record. It goes back once, and never out as if it had happened.
+            let said = "已经加进日历。\n[DONE: 新建日历事件]"
+            let kept = try await run { _ in answer(said) }
+            assert(kept.0.text == "已经加进日历。\n\n执行记录：这次还没有执行你要求的操作。" && kept.1.requests.count == 2, kept.0.text)
+            assert(kept.0.completion?.reason == "REQUESTED_ACTION_NOT_PERFORMED", "\(String(describing: kept.0.completion))")
+            let corrected = try await run { answer($0 == 1 ? said : "还没有加进日历，请先给我日期。") }
+            assert(corrected.0.text == "还没有加进日历，请先给我日期。" && corrected.1.requests.count == 2 && corrected.0.completion?.outcome == "completed", corrected.0.text)
             // The turn cannot go on: the connection is lost, or the tools fail again and again.
             let lost = try await run { if $0 == 1 { return answer("东京塔大约高 330 米。" + open) }; throw MeloError.message("fixture: connection lost") }
             assert(lost.0.text.hasPrefix(noted) && lost.0.stop == .answered && lost.0.completion?.reason == "OPEN_CLAIM", lost.0.text)

@@ -409,20 +409,17 @@ final class AgentLoop: @unchecked Sendable {
             }
         }
     }
-    /// An answer as it is shown while it is written: without the `[UNCERTAIN: …]` note the model may put
-    /// at its end for the check, whether that note is complete or still arriving.
     /// Keep the current readable draft until a revision catches up or a complete candidate arrives.
     static func visibleDraft(previous: String, incoming: String, whole: Bool) -> String {
         guard !incoming.isEmpty, whole || incoming.utf16.count >= previous.utf16.count else { return previous }
         return incoming
     }
 
+    /// An answer as it is shown while it is written: without the `[UNCERTAIN: …]` and `[DONE: …]` notes the
+    /// model may put at its end for the check, whether the last of them is complete or still arriving.
     static func draftText(_ text: String) -> String {
-        guard let open = text.range(of: "[UNCERTAIN:", options: [.backwards, .caseInsensitive]) else { return text }
-        let rest = text[open.upperBound...]
-        if rest.contains("\n") { return text }
-        if let close = rest.firstIndex(of: "]"), !rest[rest.index(after: close)...].trimmingCharacters(in: .whitespaces).isEmpty { return text }
-        return String(text[..<open.lowerBound])
+        guard let notes = text.range(of: #"(?i)(?:\[(?:UNCERTAIN|DONE):[^\]\n]*(?:\]\s*|\z))+\z"#, options: .regularExpression) else { return text }
+        return String(text[..<notes.lowerBound])
     }
     private func runWithTrace() async throws -> AgentLoopOutcome {
         if let value = hooks.maxTaskIterations { maxIterations = min(contract.maxRounds, max(1, value)) }

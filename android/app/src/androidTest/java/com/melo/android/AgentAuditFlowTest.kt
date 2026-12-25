@@ -112,6 +112,21 @@ class AgentAuditFlowTest {
         }
     }
 
+    // No model has read the request on a phone: an answer that says something was done is held against the record
+    // of the tools. It goes back once, and never out as if it had happened.
+    @Test fun anAnswerThatSaysDoneWithoutAToolGoesBackOnceAndIsMarked() = runBlocking {
+        for (corrected in listOf(false, true)) MockWebServer().use { model ->
+            val roles = Roles { _, round, _ -> say(if (corrected && round > 1) "还没有加进日历，请先给我日期。" else "已经加进日历。\n[DONE: 新建日历事件]") }
+            model.dispatcher = roles; model.start()
+            val id = chat(model)
+            val run = send(id, "就这么写")
+            assertEquals("it goes back once", listOf("lead", "lead"), roles.roles())
+            assertEquals(if (corrected) "还没有加进日历，请先给我日期。" else "已经加进日历。\n\n执行记录：这次还没有执行你要求的操作。", run.partial)
+            assertEquals(run.partial, app.repository.data.value.chats.first { it.id == id }.messages.last { it.role == "assistant" }.content)
+            if (!corrected) assertEquals("REQUESTED_ACTION_NOT_PERFORMED", completion(run).text("reason"))
+        }
+    }
+
     // Without an answer the failure is the result.
     @Test fun aConnectionLostBeforeAnyAnswerIsStillAFailure() = runBlocking {
         MockWebServer().use { model ->

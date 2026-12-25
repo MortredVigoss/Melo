@@ -11,15 +11,16 @@ import { settleOpenClaim } from '../../../shared/agent/openClaim.js';
 // the streaming bubble showed the marker until the final text replaced it.
 const answer = '东京塔高 333 米。';
 
-test('the uncertainty marker never reaches the streaming bubble, complete or half written', () => {
+test('no marker reaches the streaming bubble, complete or half written', () => {
   // The contract's own fixture and the server's own extraction agree with what the bubble shows.
   const full = `${answer}\n[UNCERTAIN: 东京塔的确切高度]`;
   assert.equal(settleOpenClaim(full).text, answer);
   assert.equal(streamingDisplayText(full), answer);
   assert.equal(streamingDisplayText(`${answer}\n[uncertain: the exact height]  `), answer, 'the marker is matched as the contract does, in any case');
   // While it is being written, character by character.
-  for (let cut = 1; cut <= '[UNCERTAIN: 东京塔的确切高度'.length; cut++) {
-    assert.equal(streamingDisplayText(`${answer}\n${'[UNCERTAIN: 东京塔的确切高度'.slice(0, cut)}`), answer, `after ${cut} characters`);
+  const markers = '[DONE: 新建 notes.txt]\n[UNCERTAIN: 东京塔的确切高度]';
+  for (const written of [markers, markers.split('\n')[1]]) for (let cut = 1; cut <= written.length; cut++) {
+    assert.equal(streamingDisplayText(`${answer}\n${written.slice(0, cut)}`), answer, `after ${cut} characters`);
   }
   // Text that only looks similar stays: a bracket in the answer.
   assert.equal(streamingDisplayText(`${answer}\n[1] 来源`), `${answer}\n[1] 来源`);

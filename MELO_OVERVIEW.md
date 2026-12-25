@@ -36,7 +36,7 @@
 
 - **风险升级** 12-25 起同一话题里风险只升不降，任务中途也能升成高风险，换话题重新算。当前风险只在 `src/services/chat/execution/turnRisk.js`，话题规则在 `shared/agent/riskLevel.js`。它不影响任何批准。手机按关键词和话题判断，不能中途升级，手机上的真实模型未试。记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **检查只做一遍** 12-26 起，程序只检查它从工具回执里真能知道的事，检查没跑成或比不了就算没有结论，回答照样交付。多项查找的进度表只比数字和日期，读网页可以带上要找的词。规则在 `shared/agent/goal.js`、`taskEvaluation.js`、`pageWindow.js`。只在本地分支，未推送。[说明](docs/agent-simplify-20261226.md)
+- **检查只做一遍** 12-26 起，程序只检查它从工具回执里真能知道的事，检查没跑成或比不了就算没有结论，回答照样交付。多项查找的进度表只比数字和日期，读网页可以带上要找的词。回答说动过手，就由 Agent 在末尾声明，程序拿它对执行记录，没有记录就退回一次或注明。规则在 `shared/agent/goal.js`、`openClaim.js`、`taskEvaluation.js`、`pageWindow.js`。[说明](docs/agent-simplify-20261226.md)
 
 - **高风险回答的独立复核** 12-26 起，当前风险为高时，回答交付前由一个只读成员复核，它自己能打开网页，必须指出具体哪句和什么矛盾。最多退回一次，第二次只看被指出的那几条，之后照样交付，疑问写在回答后面。复核没跑成时在回答末尾写“审核未完成”。可能有紧急危险时先显示求助提醒。规则在 `shared/agent/independentReview.js`，执行在 `src/services/chat/execution/independentReview.js`。它不影响任何批准。iPhone 和 Android 也已接上，但手机上的复核员没有工具，风险只按关键词和话题判断。[说明](docs/answer-delivery-20261226.md)
 

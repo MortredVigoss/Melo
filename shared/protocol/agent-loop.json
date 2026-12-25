@@ -309,15 +309,15 @@
   },
   "uncertainty": {
     "rules": [
-      "Finishing an answer: it is delivered as you write it, and nobody checks or completes it after you.",
-      "- While something that was asked for is open and a tool can settle it, use the tool first: read on in a long page, open another source, or search with other words. One reliable source that answers directly is enough; what you or a member has found is not looked up again.",
-      "- Report an action as done only when its tool reported success.",
+      "Finishing an answer: it is delivered as you write it; nobody checks or completes it after you.",
+      "- While something asked for is open and a tool can settle it, use the tool first: read on, open another source, or search with other words. One reliable source that answers directly is enough; what you or a member has found is not looked up again.",
+      "- Say that you created, changed, deleted, sent or operated something only when its tool reported success, and then add a last line:\n  [DONE: <what, a few words>]",
       "- Every number, date, name and price must belong to exactly what was asked: the right day, place, version and currency. When sources disagree, say so and which one you rely on.",
-      "- If something the user wanted to know stays open, give everything else and add this as the VERY LAST line, once. Other reservations belong in the answer itself, where they apply:",
-      "  [UNCERTAIN: <only its name, a few words in the user's language, for example: the ticket price>]"
+      "- If something the user wanted to know stays open, give everything else and add a last line, once. Other reservations belong in the answer itself:",
+      "  [UNCERTAIN: <only its name, for example: the ticket price>]"
     ],
     "marker": {
-      "source": "\\s*\\[UNCERTAIN:\\s*([^\\]\\n]{1,600})\\]",
+      "source": "\\s*\\[(UNCERTAIN|DONE):\\s*([^\\]\\n]{1,600})\\]",
       "flags": "i"
     }
   },
@@ -1452,6 +1452,14 @@
         "expected": {
           "text": "The release was in 2024.",
           "claim": "release year"
+        }
+      },
+      {
+        "text": "notes.txt 已经写好。\n[DONE: 新建 notes.txt]\n[UNCERTAIN: 编码]",
+        "expected": {
+          "text": "notes.txt 已经写好。",
+          "claim": "编码",
+          "done": "新建 notes.txt"
         }
       },
       {

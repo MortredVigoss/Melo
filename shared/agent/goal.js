@@ -61,6 +61,8 @@ export function startGoal(goal, id = '', messages = [], interpretation = null) {
 // An amendment was not part of the interpreted message. Until it is read as well, the rules read the whole goal again.
 const isRead = state => state.revision === (state.readRevision ?? 1);
 export const goalDelivery = state => state && isRead(state) && state.delivery || null;
+/** What the turn did, held against what was asked for and what its answer says was done. */
+export const goalRecord = (state, observations) => executionRecord(observations, goalDelivery(state), state?.doneClaim);
 
 /** The state after an amendment that was read too: what either message asks for. A part that one of them left to the rules is dropped. */
 function amendedReading(state, amendment, interpretation) {
@@ -83,7 +85,7 @@ export function amendGoal(state, amendment, interpretation = null) {
   // reviewer: passing it would close the turn, and the amendment would be recorded as used although no
   // answer ever saw it. The turn goes back to work instead, and what the reviewer said was about the old answer.
   return { ...state, ...(state.phase === 'checking' ? { phase: 'working' } : {}), ...(state.independentReview?.doubts ? { independentReview: { status: 'pending' } } : {}), revision: state.revision + 1, ...(state.evaluation ? { evaluation: { ...state.evaluation, stale: true } } : {}), goalTruncated: amendment.length > remainingAmendmentChars(state),
-    amendments: [...state.amendments, text(amendment, AGENT_LOOP_CONTRACT.supplement.maxChars)].slice(-MAX_AMENDMENTS), requirements: [], decision: null, reason: '', candidate: '', asked: undefined };
+    amendments: [...state.amendments, text(amendment, AGENT_LOOP_CONTRACT.supplement.maxChars)].slice(-MAX_AMENDMENTS), requirements: [], decision: null, reason: '', candidate: '', doneClaim: undefined, asked: undefined };
 }
 
 // The ledger keeps up to 32 page excerpts (38 000 characters) so that the task_progress result can tell the
@@ -126,8 +128,8 @@ function deviceProof(goal, observations) {
 function unfinished(state, record) {
   const asked = state.asked || {};
   if (!state.availableTools.length) return null;
-  if (record.unperformed && !asked.action) return { asked: 'action', explanation: 'No tool has carried out what the user asked for.',
-    feedback: 'No tool has carried out what the user asked for. Carry it out with an authorized tool. If the answer itself is the result, or nothing has to be or can be done, say so plainly.' };
+  if (record.unperformed && !asked.action) return { asked: 'action', explanation: state.doneClaim || 'No tool has carried out what the user asked for.',
+    feedback: `${state.doneClaim ? `Your answer says that this was done: ${JSON.stringify(state.doneClaim)}. No tool has done it in this turn. If it was done before this turn, do not repeat it and leave out the [DONE] line. Otherwise carry` : 'No tool has carried out what the user asked for. Carry'} it out with an authorized tool. If the answer itself is the result, or nothing has to be or can be done, say so plainly.` };
   // The Agent looks things up itself before it leaves a point open. Once it has done so its word stands: sent
   // back all the same, it searched for another 40 seconds in each of three questions and found nothing
   // (2026-12-26). It is reminded once only when it has not looked anything up and nothing it tried has failed.
@@ -148,7 +150,7 @@ function unfinished(state, record) {
  * record says about that; goalReply puts it after the answer.
  */
 export function withRecord({ unperformed, ...state }, observations) {
-  const record = executionRecord(observations, goalDelivery(state));
+  const record = goalRecord(state, observations);
   if (!record.unperformed && !record.unsuccessful || deviceProof(goalText(state), observations)) return state;
   return { ...state, unperformed: record.unperformed ? 'untried' : 'unsuccessful' };
 }
@@ -160,10 +162,10 @@ export function withRecord({ unperformed, ...state }, observations) {
  * `memberClaim`: what the member that wrote this answer could not settle, after it had gone on about it itself.
  */
 export function goalCandidate(state, { reply = '', observations = [], tools = [], context = state.context || {}, independentReview, urgent = false, memberClaim = '' } = {}) {
-  const { feedback, reviewReused, openClaim, nativeProof, unperformed, context: earlierContext, ...current } = state;
+  const { feedback, reviewReused, openClaim, doneClaim, nativeProof, unperformed, context: earlierContext, ...current } = state;
   const previous = state.candidate, answer = String(reply || ''), goal = goalText(state);
-  const claim = settleOpenClaim(answer).claim || text(memberClaim, 600);
-  const next = { ...current, ...(urgent === true ? { urgent: true } : {}), ...(memberClaim ? { asked: { ...state.asked, claim: true } } : {}), ...(claim ? { openClaim: claim } : {}), decision: null, reason: '', explanation: '', requirements: [],
+  const said = settleOpenClaim(answer), claim = said.claim || text(memberClaim, 600);
+  const next = { ...current, ...(urgent === true ? { urgent: true } : {}), ...(memberClaim ? { asked: { ...state.asked, claim: true } } : {}), ...(claim ? { openClaim: claim } : {}), ...(said.done ? { doneClaim: said.done } : {}), decision: null, reason: '', explanation: '', requirements: [],
     candidate: text(answer, state.fullSource ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars),
     context: { messages: (Array.isArray(context?.messages) ? context.messages : []).slice(-8).map(row => ({ role: text(row.role, 32), content: text(row.content, 1200) })) },
     availableTools: [...new Set((Array.isArray(tools) ? tools : []).filter(name => typeof name === 'string'))].slice(0, 256) };
@@ -171,7 +173,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   const proof = deviceProof(goal, observations);
   const review = state.independentReview, wanted = independentReview ?? ((state.highRisk === true || classifyRisk(goal) === 'high') && !(state.greeting === true && isRead(state)) && !isStandaloneGreeting({ text: goal, messages: context?.messages }));
   if (proof && !wanted && !review) return finish(next, { decision: 'complete', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [proof.requirement], nativeProof: proof.nativeProof, explanation: proof.explanation });
-  const gap = proof ? null : unfinished(next, executionRecord(observations, goalDelivery(state)));
+  const gap = proof ? null : unfinished(next, goalRecord(next, observations));
   if (gap) return { ...next, phase: 'working', decision: 'continue', reason: 'GOAL_INCOMPLETE', reviewReused: true, asked: { ...next.asked, [gap.asked]: true }, explanation: gap.explanation, feedback: sentBack(gap.feedback) };
   const settled = withRecord(next, observations);
   if (!wanted && !review || review?.status === 'unavailable') return finish(settled);

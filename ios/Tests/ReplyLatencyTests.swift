@@ -85,6 +85,7 @@ final class RefusedRouteTransport: AgentModelTransport, @unchecked Sendable {
         assert(AgentLoop.visibleDraft(previous: visible, incoming: "A.", whole: true) == "A.")
         assert(drafted.text == "The page says A.\n\nNot confirmed: the page is current" && drafted.completion?.outcome == "completed" && drafted.completion?.reason == "OPEN_CLAIM", "\(drafted.text) \(String(describing: drafted.completion))")
         assert(AgentLoop.draftText("Fact. [UNCERTAIN: claim]") == "Fact. " && AgentLoop.draftText("Fact. [uncertain: cla") == "Fact. ")
+        assert(AgentLoop.draftText("Saved.\n[DONE: notes.txt]\n[UNCERTAIN: the enc") == "Saved.\n" && AgentLoop.draftText("Saved.\n[DONE: notes.txt]\n") == "Saved.\n" && AgentLoop.draftText("Saved.\n[DONE: no") == "Saved.\n")
         assert(AgentLoop.draftText("See [UNCERTAIN: x] in the text, then more.") == "See [UNCERTAIN: x] in the text, then more.", "only a note at the end is a note to the loop")
         assert(AgentLoop.draftText("No note here.") == "No note here." && AgentLoop.draftText("") == "")
 

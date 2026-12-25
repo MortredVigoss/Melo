@@ -4,7 +4,7 @@
   "desktop-ui/tokens.css": "517790f11beca79cc6c219a5e54add5aa277a6d9ef62d63e770b1aeb6618a852",
   "desktop-ui/buttonStyles.js": "7816b4b420e025c04115dddb2395b574e0917d7488b8d18e93c5695782a48fb8",
   "desktop-ui/format.js": "9ff2c7985dc955401c6db8a838dccbdd4dcd1bd4aaca70648539e1ee822a8798",
-  "shared/agent/loopContract.js": "b0adfcbf7287f4128c3be74ca6d77d9c962ca1400652a9fddbc0a3a8ab8b338f",
+  "shared/agent/loopContract.js": "95ebc03b81b5cfdcaec352c0c53472463ab4c97445d519ed42b7a777c9d4a1ec",
   "shared/agent/runtimeMessages.js": "987e4b885018dd2e58fe52329c2c2119ed41cff3aabc18dc3146e0dd39d2f6fe",
   "shared/agent/taskEvaluation.js": "7b5b0ac9c6643d6b648136c9e807b13d015ab06e5df1f6b6d9b125cc58024c9e",
   "shared/agent/goalReview.js": "525ef6db8593bb7a66d558b0694dc439669c09b0fd554c566ec5da892a116758",
