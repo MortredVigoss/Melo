@@ -1,0 +1,8 @@
+set -euo pipefail
+P="$PWD"; A="$P/.tmp/trial/Melo.app"; mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
+ARGS=$(sed -n '/^swiftc/,/-o "\$BUILD_DIR/p' scripts/build-desktop-app.sh | grep -oE -- '-framework [A-Za-z]+|-parse-as-library|\$PROJECT_DIR/[A-Za-z0-9_/.-]+\.swift' | sed "s#\$PROJECT_DIR#$P#")
+xcrun swiftc $ARGS -o "$A/Contents/MacOS/MeloDesktop"
+sed -n "/<<'PLIST'/,/^PLIST/p" scripts/build-desktop-app.sh | sed '1d;$d' > "$A/Contents/Info.plist"
+plutil -insert MeloProjectDirectory -string "$P" "$A/Contents/Info.plist"
+node scripts/build-launch-screen.js "$A/Contents/Resources/Launch.html"
+codesign --force --sign - "$A"
