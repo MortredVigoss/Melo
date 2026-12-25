@@ -32,7 +32,7 @@ test('diminishing returns needs two real batches and cannot lower an explicit co
  const observed=[original];
  for(let batch=0;batch<2;batch++){
   const items=Array.from({length:5},(_,i)=>{
-   const n=batch*5+i;const row=structuredClone(seed);row.fields.name.value='Private event '+n;row.fields.participation.value='private';
+   const n=batch*5+i;const row=structuredClone(seed);row.fields.name.value='Private event '+n;row.excludeReason='By invitation only';
    const id='read-'+n;observed.push({...original,id});for(const field of Object.values(row.fields))field.evidence[0].id=id;return row;
   });
   state=updateTaskEvaluation(state,{action:'batch',data:JSON.stringify({items,gaps:[],adjustment:{reason:'Narrow public scope; inspected alternatives are private.',evidence:[{id:original.id,quote:original.text}]}})},{revision:1,observations:observed});
@@ -127,7 +127,7 @@ test('plan A: a provider answer of any length is never read page text',async()=>
 
 test('plan A: two low-yield batches stop a soft search even without a verified entity, and gaps no longer block it',()=>{
  const f=fixtures.find(f=>f.name.includes('only repeat a known entity'));const [contract,first,second,third]=f.steps;
- const pending=batch=>{const data=JSON.parse(batch.args.data);data.items[0].fields.participation.value='private';return {...batch,args:{action:'batch',data:JSON.stringify(data)}};};
+ const pending=batch=>{const data=JSON.parse(batch.args.data);data.items[0].excludeReason='By invitation only';return {...batch,args:{action:'batch',data:JSON.stringify(data)}};};
  let state=updateTaskEvaluation(null,contract.args,contract.context);
  for(const step of [first,second,third].map(pending))state=updateTaskEvaluation(state,step.args,step.context);
  assert.equal(state.summary.verified,0);assert.equal(state.summary.exhausted,true);assert.equal(state.summary.stop,'continue','nothing eligible cannot be delivered as complete');
@@ -222,12 +222,28 @@ test('a frozen user count still permits adding a missed constraint without relax
 test('fewer than the user asked for sends the Agent on once; a ledger from before an amendment does not', () => {
   const question = 'Find 20 products in AU.';
   const evaluation = updateTaskEvaluation(null, { action: 'contract', data: { category: 'products', explicitCount: { value: 20, quote: '20 products' } } }, { goal: question, revision: 1 });
-  const initial = { ...startGoal(question), evaluation }, reply = 'A model number identifies the product variant.', candidate = state => goalCandidate(state, { reply, tools: ['task_progress'] });
+  const one = updateTaskEvaluation(evaluation, { action: 'batch', data: { items: [{ fields: { name: 'A', model: '1' }, evidence: [{ id: 'never-read' }], match: 30, diversity: 5, reason: 'Fits' }] } }, { goal: question, revision: 1, observations: [] });
+  const initial = { ...startGoal(question), evaluation: one }, reply = 'A model number identifies the product variant.', candidate = state => goalCandidate(state, { reply, tools: ['task_progress'] });
   const first = candidate(initial);
-  assert.equal(first.decision, 'continue'); assert.match(first.feedback, /asked for 20; your task_progress ledger holds 0 that fit/);
+  assert.equal(first.decision, 'continue'); assert.match(first.feedback, /asked for 20; your task_progress ledger holds 1 that fit/);
+  assert.equal(candidate({ ...startGoal(question), evaluation }).phase, 'finished', 'an empty ledger says nothing');
   assert.equal(candidate(first).phase, 'finished');
   const changed = goalOperation({ action: 'amend', state: initial, amendment: 'Cancel that comparison. Just explain what a model number is.' });
   assert.equal(changed.evaluation.stale, true); assert.equal(candidate(changed).phase, 'finished');
+});
+
+// 2026-12-26: "一月份" became a rule on the date. The host compared numbers only, so it excluded all three concerts of a
+// complete answer, sent the Agent back for more and labelled the turn "0/3".
+test('the host compares numbers and dates; whether words fit is for the Agent',()=>{
+ const goal='一月份在墨尔本的演唱会，给我三个，200 澳元以内',url='https://fixture.example/gig',page={id:'p',type:'source',ok:true,executed:true,reading:'partial',url,text:'Sat 16 Jan 2027'};
+ const constraints=[{field:'date',op:'gte',value:'2027-01-01T00:00:00+11:00',quote:'一月份'},{field:'date',op:'lte',value:'2027-01-31T23:59:59+11:00',quote:'一月份'},{field:'location',op:'includes',value:'Melbourne',quote:'墨尔本'},{field:'price',op:'lte',value:200,quote:'200'}];
+ const context={goal,revision:1,observations:[page]},opened=updateTaskEvaluation(null,{action:'contract',data:{category:'events',explicitCount:{value:3,quote:'三个'},constraints}},context);
+ assert.equal(opened.error,null);
+ const status=change=>{const state=updateTaskEvaluation(opened,{action:'batch',data:{items:[{fields:{name:'Nineteen 80',startsAt:'2027-01-16 20:30',place:'Brunswick Ballroom',participation:'开放购票',date:'2027-01-16',location:'墨尔本',price:36.72,...change},evidence:[{id:'p',quote:'16 January 2027'}],match:35,diversity:8,reason:'Fits'}]}},context);assert.equal(state.error,null);return [state.summary.found,state.items[0].failed];};
+ for(const fits of [{},{date:'2027-01-01'},{date:'2027-01-31'},{date:'2027-01-31T20:00:00+11:00'},{date:'16 January'},{price:'A$36.72'}])assert.deepEqual(status(fits),[1,[]],JSON.stringify(fits));
+ assert.deepEqual(status({date:'2027-02-01'}),[0,['date: lte 2027-01-31T23:59:59+11:00']]);
+ assert.deepEqual(status({date:'2026-12-31T20:00:00+11:00'}),[0,['date: gte 2027-01-01T00:00:00+11:00']]);
+ assert.deepEqual(status({price:250}),[0,['price: lte 200']]);
 });
 
 // 2026-12-26: a real question about events in Melbourne. The Agent cited each page by its address or by a

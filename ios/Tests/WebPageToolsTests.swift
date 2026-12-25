@@ -92,6 +92,13 @@ func json(_ text: String) -> [String: Any] {
         let last = json(WebPageText.openResult(url: "u", finalURL: "u", title: "", description: "", text: longer, page: 2))
         assert(last["nextPage"] == nil && last["truncated"] as? Bool == false && last["description"] == nil)
         assert(WebPageText.openResult(url: "u", finalURL: "u", title: "", description: "", text: exact, page: 1).count <= WebPageText.maxOutputCharacters)
+        // `find` returns the places that have the words, from anywhere in the page; words it does not have leave the page as it is.
+        let manual = String(repeating: "a ", count: 20_000) + "statfs was added in v19.6.0" + String(repeating: " b", count: 20_000)
+        let places = json(WebPageText.openResult(url: "u", finalURL: "u", title: "", description: "", text: manual, page: 1, find: "Added in"))
+        assert(places["found"] as? Int == 1 && (places["text"] as? String)?.contains("statfs was added in v19.6.0") == true && places["truncated"] as? Bool == true && places["page"] == nil, "\(places)")
+        assert(WebPageText.summary(PhoneToolResult(output: WebPageText.openResult(url: "u", finalURL: "u", title: "", description: "", text: manual, page: 1, find: "added in"))).text == "已找到 1 处")
+        let absent = json(WebPageText.openResult(url: "u", finalURL: "u", title: "", description: "", text: manual, page: 1, find: "bavail"))
+        assert(absent["found"] == nil && absent["page"] as? Int == 1 && absent["nextPage"] as? Int == 2 && (absent["note"] as? String)?.contains("bavail") == true)
         let huge = WebPageText.encode(["ok": true, "text": String(repeating: "é", count: 20_000)])
         assert(huge.count <= WebPageText.maxOutputCharacters && json(huge)["truncated"] as? Bool == true)
 

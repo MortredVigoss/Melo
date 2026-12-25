@@ -58,10 +58,11 @@ struct WebPageToolSpec {
 
     static let all: [WebPageToolSpec] = [
         WebPageToolSpec(name: openURL,
-                        description: "Open a web page on this iPhone and return its readable text (title, final URL, main text; about 12000 characters per page, use `page` for the next chunk). Use it to read a link from search results or from the user instead of guessing what the page says.",
+                        description: "Open a web page on this iPhone and return its readable text (title, final URL, main text; about 12000 characters per page, use `page` for the next chunk, or `find` to get every place a long page mentions some words). Use it to read a link from search results or from the user instead of guessing what the page says.",
                         parameters: ["type": "object", "additionalProperties": false, "required": ["url"], "properties": [
                             "url": ["type": "string", "description": "Absolute http or https address of the page."],
-                            "page": ["type": "integer", "minimum": 1, "description": "Which 12000-character chunk of the page text to return; defaults to 1."]]]),
+                            "page": ["type": "integer", "minimum": 1, "description": "Which 12000-character chunk of the page text to return; defaults to 1."],
+                            "find": ["type": "string", "maxLength": 200, "description": "Words to look for: returns the text around every place the page has them."]]]),
         WebPageToolSpec(name: screenshot,
                         description: "Render a web page on this iPhone and take a screenshot, which is shown to you as an image. It is attached under your reply only when the user asked to see the page; the result's `screenshot` field says which. Use it when the user wants to see the page or asks what it looks like.",
                         parameters: ["type": "object", "additionalProperties": false, "required": ["url"], "properties": [
@@ -319,7 +320,7 @@ enum WebPageText {
     /// `snapshot`: the read of this page that the reply keeps for its later parts (PhonePageCache); the
     /// result then says when the page was read and which version of its text this is. `reused`: this part
     /// comes from that earlier read, the page was not loaded again.
-    static func openResult(url: String, finalURL: String, title: String, description: String, text: String, page requested: Int, status: Int? = nil, stoppedEarly: Bool = false, snapshot: PhonePageCache.Entry? = nil, reused: Bool = false) -> String {
+    static func openResult(url: String, finalURL: String, title: String, description: String, text: String, page requested: Int, find: String = "", status: Int? = nil, stoppedEarly: Bool = false, snapshot: PhonePageCache.Entry? = nil, reused: Bool = false) -> String {
         let chunk = paged(text, page: requested)
         var object: [String: Any] = ["ok": true, "url": url, "finalUrl": finalURL, "title": String(title.prefix(maxTitleCharacters)), "text": chunk.text, "page": chunk.page, "pageCount": chunk.pageCount, "truncated": chunk.truncated]
         if let snapshot { object["fetchedAt"] = snapshot.fetchedAt; object["contentVersion"] = snapshot.version }
@@ -328,6 +329,13 @@ enum WebPageText {
         if let next = chunk.nextPage { object["nextPage"] = next }
         if let status { object["status"] = status }
         var notes: [String] = []
+        // The shared core looks the words up, by the same rule as the other two apps.
+        if !find.isEmpty, let places = SharedLoopPolicy.value("pagePassages", ["text": text, "find": find, "maxChars": pageCharacters]) as? [String: Any], let count = places["found"] as? Int {
+            if count > 0, let passages = places["text"] as? String {
+                object["text"] = passages; object["found"] = count; object["truncated"] = true
+                object["page"] = nil; object["nextPage"] = nil
+            } else if let note = places["note"] as? String { notes.append(note) }
+        }
         // Read at the soft deadline: the text was there, some resources were still loading.
         // Such a read is a partial one for the completion check, like a page cut by its window.
         if stoppedEarly { object["loading"] = "stopped-early"; object["reading"] = "partial"; notes.append("The page text was read while some of its resources were still loading; parts that load late may be missing.") }
@@ -399,6 +407,7 @@ enum WebPageText {
         }
         if result.imageJPEG != nil { return (true, "已截图") }
         let object = PhoneToolEnvelope.payload(result.output)
+        if let found = object["found"] as? Int { return (true, "已找到 \(found) 处") }
         if let page = object["page"] as? Int, let count = object["pageCount"] as? Int, count > 1 { return (true, "已读取 \(page)/\(count) 页") }
         return (true, "已读取网页")
     }

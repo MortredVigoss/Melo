@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { settleOpenMarks, streamingDisplayText } from './streamingText.js';
 import { replyPlainText } from '../../replyDocument.js';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
-import { parseUncertaintyMarker } from '../../../src/retrieval/selfVerification.js';
+import { settleOpenClaim } from '../../../shared/agent/openClaim.js';
 
 // Agent audit 2026-11-10: the model ends a reply it is unsure about with
 // `[UNCERTAIN: …]` on its own last line. The finished reply never has it, but
@@ -14,18 +14,19 @@ const answer = '东京塔高 333 米。';
 test('the uncertainty marker never reaches the streaming bubble, complete or half written', () => {
   // The contract's own fixture and the server's own extraction agree with what the bubble shows.
   const full = `${answer}\n[UNCERTAIN: 东京塔的确切高度]`;
-  assert.equal(parseUncertaintyMarker(full).cleanReply, answer);
+  assert.equal(settleOpenClaim(full).text, answer);
   assert.equal(streamingDisplayText(full), answer);
   assert.equal(streamingDisplayText(`${answer}\n[uncertain: the exact height]  `), answer, 'the marker is matched as the contract does, in any case');
   // While it is being written, character by character.
   for (let cut = 1; cut <= '[UNCERTAIN: 东京塔的确切高度'.length; cut++) {
     assert.equal(streamingDisplayText(`${answer}\n${'[UNCERTAIN: 东京塔的确切高度'.slice(0, cut)}`), answer, `after ${cut} characters`);
   }
-  // Text that only looks similar stays: a bracket in the answer, a marker in the middle, a closed marker too short to be one.
+  // Text that only looks similar stays: a bracket in the answer.
   assert.equal(streamingDisplayText(`${answer}\n[1] 来源`), `${answer}\n[1] 来源`);
-  assert.equal(streamingDisplayText('Answer [UNCERTAIN: middle marker] continues.'), 'Answer [UNCERTAIN: middle marker] continues.');
-  assert.equal(streamingDisplayText(`${answer}\n[UNCERTAIN: x]`), `${answer}\n[UNCERTAIN: x]`, 'the server keeps this one too');
-  assert.equal(parseUncertaintyMarker(`${answer}\n[UNCERTAIN: x]`).cleanReply, `${answer}\n[UNCERTAIN: x]`);
+  // Wherever the model put a marker, and however many, the bubble shows what the finished reply will say.
+  for (const text of ['Answer [UNCERTAIN: middle marker] continues.', `[UNCERTAIN: one]\n${answer}\n[UNCERTAIN: two]`]) {
+    assert.equal(streamingDisplayText(text), settleOpenClaim(text).text); assert.doesNotMatch(streamingDisplayText(text), /UNCERTAIN/);
+  }
   assert.equal(AGENT_LOOP_CONTRACT.uncertainty.marker.flags, 'i');
 });
 

@@ -18,7 +18,7 @@ const plain = body => (_, response) => response.writeHead(200, { 'content-type':
 
 // The model opens the address the user wrote and then answers with what the tool said.
 const reply = ({ userText, toolResults }) => toolResults.length ? '读取结束。'
-  : { toolCalls: [{ name: 'fetch_url', arguments: { url: userText.match(/http:\S+?\/(?:article|news)/)[0], extract_mode: null, cookies: null, offset: null } }] };
+  : { toolCalls: [{ name: 'fetch_url', arguments: { url: userText.match(/http:\S+?\/(?:article|news)/)[0], extract_mode: null, cookies: null, offset: null, find: null } }] };
 
 // The page itself is allowed first, because every test server lives on this
 // machine. What counts is the second address, which the page chose: it gets a

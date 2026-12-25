@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startGoal, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalSnapshot, amendGoal, goalDelivery, goalOperation, goalReply, goalText } from './goal.js';
-import { completionObservation, completionResult, teamCompletion } from './completion.js';
+import { completionObservation, completionResult, completionSummary, teamCompletion } from './completion.js';
 import { deliveryCandidate } from './limitDelivery.js';
 import { taskProgressPresentation, taskProgressResult } from './taskEvaluation.js';
 import { createCoreTurn } from '../../src/runtime/sharedAgentCore.js';
@@ -73,11 +73,12 @@ test('an action that no tool tried is asked for once; an attempt that failed or 
 
 test('fewer than the number the user named sends the Agent on once; a target of the host never does', () => {
   const ledger = (goal, contract) => goalOperation({ action: 'progress', state: startGoal(goal), progress: { action: 'contract', data: { category: 'events', ...contract } }, observations: [] });
-  let state = answer(ledger('Find three open-air events', { explicitCount: { value: 3, quote: 'three' } }), 'Two events found.');
-  assert.deepEqual([state.phase, state.asked], ['working', { ledger: true }]);
-  assert.match(state.feedback, /asked for 3; your task_progress ledger holds 0 that fit/);
-  assert.match(state.feedback, /user has not seen your answer/, 'the note is not taken for a message of the user');
-  assert.equal(answer(state, 'Two events found; no third one is listed.').phase, 'finished');
+  // A ledger the Agent opened and never wrote in does not say that nothing was found: three concerts were
+  // delivered with "0/3" beside them (2026-12-26).
+  let state = answer(ledger('Find three open-air events', { explicitCount: { value: 3, quote: 'three' } }), 'Three events: A, B and C.');
+  assert.deepEqual([state.phase, state.asked], ['finished', undefined]);
+  const delivered = completionResult({ goal: goalText(state), reply: state.candidate, task: goalSnapshot(state) });
+  assert.equal(delivered.outcome, 'completed'); assert.doesNotMatch(completionSummary(delivered, 'Three events', 'zh'), /发现|0\/3/);
   // Three were found; that a price stands behind a login is for the answer to say.
   const item = name => ({ fields: { name, startsAt: '2027-01-16T19:30:00+11:00', place: 'Bowl', participation: 'public' }, evidence: [{ id: 'never-read' }], match: 30, diversity: 5, reason: 'Fits' });
   const batch = names => goalOperation({ action: 'progress', state: ledger('Find three open-air events', { explicitCount: { value: 3, quote: 'three' } }), progress: { action: 'batch', data: { items: names.map(item) } }, observations: [] });
@@ -87,9 +88,14 @@ test('fewer than the number the user named sends the Agent on once; a target of 
   // The turn is not labelled as unfinished, "0/3 verified", for it either.
   assert.equal(completionResult({ goal: goalText(three), reply: three.candidate, task: goalSnapshot(three) }).outcome, 'completed');
   assert.match(taskProgressPresentation(taskProgressResult(three.evaluation), 'zh').output, /^发现 3\/3 · 已核实 0 /);
-  const two = answer(answer(batch(['a', 'b']), 'Two events.'), 'Two events; there is no third.');
+  assert.match(completionSummary(completionResult({ goal: goalText(three), reply: three.candidate, task: goalSnapshot(three) }), '', 'zh'), / · 发现 3\/3 · /);
+  const short = answer(batch(['a', 'b']), 'Two events.');
+  assert.deepEqual([short.phase, short.asked], ['working', { ledger: true }]);
+  assert.match(short.feedback, /user has not seen your answer/, 'the note is not taken for a message of the user');
+  const two = answer(short, 'Two events; there is no third.');
+  assert.equal(two.phase, 'finished');
   assert.deepEqual([completionResult({ goal: goalText(two), reply: two.candidate, task: goalSnapshot(two) })].map(row => [row.outcome, row.reason])[0], ['partial', 'COUNT_NOT_REACHED']);
-  assert.match(answer(batch(['a', 'b']), 'Two events.').feedback, /holds 2 that fit/);
+  assert.match(short.feedback, /asked for 3; your task_progress ledger holds 2 that fit/);
   state = ledger('Which open-air events are there?', {});
   assert.equal(state.evaluation.summary.target.minimum, 3);
   assert.equal(answer(state, 'Two events found.').phase, 'finished', 'how many are enough is for the Agent to say');

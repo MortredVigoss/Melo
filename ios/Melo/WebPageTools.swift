@@ -235,13 +235,14 @@ enum WebPageLoadError: Error {
         // is always read afresh, and what was kept of the page is dropped before the read starts, so a
         // failed fresh read cannot leave an older text behind as "the page".
         let page = spec.name == WebPageToolSpec.openURL ? WebPageText.pageNumber(args["page"]) : 1
+        let find = (args["find"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if spec.name == WebPageToolSpec.openURL, let cache = PhoneExecutionScope.pageCache {
-            if page > 1, let kept = cache.get(url.absoluteString) {
+            if page > 1 || !find.isEmpty, let kept = cache.get(url.absoluteString) {
                 do { try PhoneExecutionScope.check() } catch { return WebPageToolResult(output: WebPageText.failure("ABORTED", "The request was cancelled.", url: raw), url: raw) }
                 guard allowed() else { return WebPageToolResult(output: WebPageText.failure("CAPABILITY_DENIED", "The user disabled web access during the request.", url: raw), url: raw) }
-                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: kept.finalURL, title: kept.title, description: kept.description, text: kept.text, page: page, status: kept.status, snapshot: kept, reused: true)), url: url.absoluteString)
+                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: kept.finalURL, title: kept.title, description: kept.description, text: kept.text, page: page, find: find, status: kept.status, snapshot: kept, reused: true)), url: url.absoluteString)
             }
-            if page == 1 { cache.invalidate(url.absoluteString) }
+            if page == 1 && find.isEmpty { cache.invalidate(url.absoluteString) }
         }
         let loader = WebPageLoader()
         defer { loader.detach() }
@@ -255,7 +256,7 @@ enum WebPageLoadError: Error {
                 let extracted = try await loader.extractText()
                 // Kept for the later parts only when the whole page was read: not one cut at the soft deadline.
                 let snapshot = PhoneExecutionScope.pageCache?.store(url.absoluteString, finalURL: loader.finalURL, title: extracted.title, description: extracted.description, text: extracted.text, status: loader.statusCode, complete: !loader.stoppedEarly)
-                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: loader.finalURL, title: extracted.title, description: extracted.description, text: extracted.text, page: page, status: loader.statusCode, stoppedEarly: loader.stoppedEarly, snapshot: snapshot)), url: url.absoluteString)
+                return WebPageToolResult(output: WebPageText.envelope(WebPageText.openResult(url: url.absoluteString, finalURL: loader.finalURL, title: extracted.title, description: extracted.description, text: extracted.text, page: page, find: find, status: loader.statusCode, stoppedEarly: loader.stoppedEarly, snapshot: snapshot)), url: url.absoluteString)
             }
             let fullPage = args["fullPage"] as? Bool ?? false
             let image = try await loader.snapshot(fullPage: fullPage)

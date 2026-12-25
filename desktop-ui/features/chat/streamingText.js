@@ -7,9 +7,8 @@
 // 2026-11-10). One function for the first paint and the in-place update, so
 // the two can never strip differently.
 import { inlineSpans, parseReplyDocument } from '../../../shared/replyDocument.js';
-import { AGENT_LOOP_CONTRACT, contractRegExp } from '../../../shared/agent/loopContract.js';
+import { settleOpenClaim } from '../../../shared/agent/openClaim.js';
 
-const UNCERTAINTY = contractRegExp(AGENT_LOOP_CONTRACT.uncertainty.marker);
 const MARKER_START = '[UNCERTAIN:';
 
 export function streamingDisplayText(text) {
@@ -24,7 +23,7 @@ export function streamingDisplayText(text) {
   if (tail.startsWith('<') && ['<tool_call>', '<viz-spec>'].some(tag => tag.startsWith(tail))) {
     shown = shown.slice(0, shown.length - tail.length).trimEnd();
   }
-  shown = shown.replace(UNCERTAINTY, '').trimEnd();
+  shown = settleOpenClaim(shown).text.trimEnd();
   // The marker while it is still being written: a last line that begins one and is not closed yet.
   const lastLine = shown.slice(shown.lastIndexOf('\n') + 1), upper = lastLine.toUpperCase();
   if (upper.startsWith('[') && (MARKER_START.startsWith(upper) || upper.startsWith(MARKER_START) && !lastLine.includes(']'))) {

@@ -1,4 +1,4 @@
-import { taskProgressResult, taskProgressPresentation } from './taskEvaluation.js';
+import { taskProgressResult, taskProgressPresentation, countMissed } from './taskEvaluation.js';
 import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
 import { toolEffect } from './toolEffects.js';
@@ -24,7 +24,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', obse
   const written = !!String(reply).trim(), some = record.succeeded.length || record.partly ? 'partial' : 'blocked';
   const undone = record.unperformed || record.tried && !record.succeeded.length;
   // The user named a number, and fewer were found.
-  const ledger = task?.evaluation?.stale ? null : task?.evaluation?.summary, short = ledger?.explicitTarget > ledger?.found;
+  const short = !task?.evaluation?.stale && countMissed(task?.evaluation?.summary);
   if (terminalReason === 'LIMIT_DELIVERED' && written) return { ...base, outcome: task?.answerWritten && !undone && !short ? 'completed' : 'partial', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds: ids(record.reads) };
   if (terminalReason === 'CANCELLED') return { ...base, outcome: 'cancelled', reason: terminalReason };
   if (/BUDGET|DEADLINE|ROUND_LIMIT|TOKEN_LIMIT/u.test(terminalReason)) return { ...base, outcome: 'budget_exhausted', reason: terminalReason };
@@ -142,8 +142,8 @@ export function teamCompletion({ locale, goal = '', reply = '', members = [], ac
 export function completionSummary(receipt, text = '', locale) {
   const language = locale || resolveReplyLocale({ text });
   if (receipt?.task?.evaluation?.contract) {
-    const summary = taskProgressPresentation(taskProgressResult(receipt.task.evaluation),language).output.split('\n')[0];
-    return completionSummary({ ...receipt, task: { ...receipt.task, evaluation: undefined } },text,language) + ' · ' + summary;
+    const ledger = taskProgressResult(receipt.task.evaluation), label = completionSummary({ ...receipt, task: { ...receipt.task, evaluation: undefined } },text,language);
+    return ledger.summary?.discovered ? label + ' · ' + taskProgressPresentation(ledger,language).output.split('\n')[0] : label;
   }
   const message = key => runtimeMessage(key, language);
   const label = receipt?.outcome === 'unverified' ? message('deliveryUnverified') : message(['completed','partial','blocked','needs_user','cancelled','budget_exhausted','unverified'].includes(receipt?.outcome) ? receipt.outcome : 'unknown');

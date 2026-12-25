@@ -131,9 +131,7 @@ test('calendar reads alone need no public evidence, a further weather question d
     assert.equal(plan(text).route,'none',text);
   }
   for (const text of ['打开日历再查天气','先查日历，如果有活动就查当天气温','Search my calendar, then find the local weather']) {
-    const lookup = evaluate({version:1,op:'lookupIntent',text});
-    assert.equal(lookup.ok,true);
-    assert.equal(lookup.value,true,text);
+    assert.equal(publicLookupRequest(text),true,text);
     assert.equal(plan(text).route,'hosted-search',text);
   }
 });

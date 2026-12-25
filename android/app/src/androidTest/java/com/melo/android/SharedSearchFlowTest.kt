@@ -435,6 +435,7 @@ class SharedSearchFlowTest {
             val routed = Routed("chat-completions", listOf(
                 call("chat-completions", "fetch_url", "p1", buildJsonObject { put("url", url) }),
                 call("chat-completions", "fetch_url", "p2", buildJsonObject { put("url", url); put("offset", 7000) }),
+                call("chat-completions", "fetch_url", "p3", buildJsonObject { put("url", url); put("find", "降雨概率") }),
                 final("chat-completions", "降雨概率为百分之十。")), final("chat-completions", "明天降雨概率为百分之十。来源 $url"))
             model.dispatcher = routed; model.start()
             val id = chat(model)
@@ -447,11 +448,14 @@ class SharedSearchFlowTest {
             val second = result(routed.of("member")[2], "p2")
             assertEquals(7000, second["offset"]?.jsonPrimitive?.intOrNull); assertNull(second["nextOffset"]); assertTrue(second.text("text").endsWith("结尾处的降雨概率为百分之十。"))
             assertEquals(page, first.text("text") + second.text("text"))
-            assertEquals("the second part reuses the body loaded for this reply", 1, backend.requestCount)
+            // Words are found wherever the page has them, without reading up to them.
+            val found = result(routed.of("member")[3], "p3")
+            assertEquals(1, found["found"]?.jsonPrimitive?.intOrNull); assertTrue(found.text("text").contains("结尾处的降雨概率为百分之十。")); assertTrue(found.text("text").length < 1000)
+            assertEquals("every later part reuses the body loaded for this reply", 1, backend.requestCount)
             // The fetch_url definition tells the model how to read on.
             assertTrue(routed.of("member").first().contains("nextOffset"))
             val summaries = run.sharedScene!!.getValue("operations").jsonArray.map { it.jsonObject.text("resultSummary") }
-            assertTrue(summaries.toString(), summaries.any { it.contains("第 1–7000 字符") && it.contains("其余可续读") } && summaries.any { it.contains("第 7001–") && !it.contains("其余可续读") })
+            assertTrue(summaries.toString(), summaries.any { it.contains("第 1–7000 字符") && it.contains("其余可续读") } && summaries.any { it.contains("第 7001–") && !it.contains("其余可续读") } && summaries.any { it.contains("已在网页里找到 1 处") })
         } }
     }
 

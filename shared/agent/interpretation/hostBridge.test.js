@@ -35,8 +35,6 @@ test('every decision a host asks for takes the reading', () => {
   assert.deepEqual(op('requestToolAllowed', { text, tools }), tools);
   assert.deepEqual(op('requestToolAllowed', { text, tools, interpretation: offline }).filter(name => name !== 'calculator' && name !== 'image'), []);
   assert.deepEqual(op('turnAccess', { text, tools: tools.slice(0, 4), interpretation: offline }).allowed, ['calculator']);
-  const fresh = 'was kostet das heute', wanted = read('model', fresh, { needsCurrentData: true });
-  assert.deepEqual([op('lookupIntent', { text: fresh }), op('lookupIntent', { text: fresh, interpretation: wanted }), op('lookupIntent', { text, interpretation: read('model', text, { needsCurrentData: true, restrictions: [{ limit: 'network', quote: 'bleib offline', standing: false }] }) })], [false, true, false]);
   assert.equal(op('locale', { text: 'ok', interpretation: read('model', 'ok', { replyLanguage: 'ja' }) }), 'ja');
   assert.equal(op('intent', { text: 'hm', interpretation: read('model', 'hm', { taskType: 'creative' }) }).taskType, 'creative');
   const open = 'mach die Karten-App auf', phone = { executors: ['phone_use'], grants: ['phone_use'] }, asked = read('model', open, { requestedEffects: [{ kind: 'operate_device', target: open, confidence: 0.95, medium: 'none', revises: false }] });

@@ -4,12 +4,12 @@ import { calculateNumber } from './arithmetic.js';
 import { internalRouting } from './internalRouting.js';
 import { deliveryOperation } from './limitDelivery.js';
 import { mediaGoal } from './media/playback.js';
+import { pagePassages } from './pageWindow.js';
 import { getRequestNetworkPolicy, requestAllowsTool, requestUrls } from './retrieval/requestPolicy.js';
-import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { intentOperation } from './retrieval/intentRouter.js';
 import { affirmativeImageText, imageDiscussion, multilingualImageAction } from './imageLanguage.js';
 import { localeOperation } from './locale.js';
-import { familyReading, readFlag } from './interpretation/reading.js';
+import { familyReading } from './interpretation/reading.js';
 import { modelCapabilityOperation } from './modelCapabilities.js';
 import { PROVIDER_DEFAULTS } from './providerDefaults.js';
 import { runTaskReplay } from './taskReplay.js';
@@ -73,11 +73,6 @@ export function evaluate(input) {
         }
         break;
       }
-      case 'lookupIntent': {
-        const needed = readFlag(input.interpretation, 'routing', 'needsCurrentData');
-        value = needed !== null ? needed && requestAllowsTool('web_search', requestLimits(input)) : publicLookupRequest(input.text, input.messages);
-        break;
-      }
       case 'intent': value = intentOperation(input); break;
       case 'organizerNames': value = ORGANIZER_TOOLS.map(tool => tool.name); break;
       case 'organizer': value = organizerCommand(input.command); break;
@@ -132,6 +127,7 @@ export function evaluate(input) {
       case 'searchRequest': value = searchRequest(input.arguments, input.config); break;
       case 'boardSkillsRequest': value = boardSkillsRequest(input.arguments, input.config, input.kind); break;
       case 'boardSkillsResult': value = normalizeBoardSkillsResponse(input.result, input.observation); break;
+      case 'pagePassages': value = pagePassages(input.text, input.find, input.maxChars); break;
       case 'pageResult': value = normalizeFetchedPage(input.result, input.observation); break;
       case 'connectionIdentity': value = connectionIdentity(input.connection); break;
       case 'hostedCapability': value = hostedCapability(input.proof, input.fingerprint, input.now); break;

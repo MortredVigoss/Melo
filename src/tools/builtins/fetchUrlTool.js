@@ -1,4 +1,4 @@
-import {pageWindow, windowChars} from '../../services/search/pageWindow.js';
+import {readPart} from '../../services/search/pageWindow.js';
 import {mediaPlatformForHost} from '../../../shared/agent/media/publicPlatforms.js';
 import {mediaLink} from '../../services/search/mediaPermalink.js';
 import {readMediaPost} from '../../services/search/publicMediaReader.js';
@@ -258,7 +258,7 @@ export const fetchUrlTool = {
   // Each result is one window of the page ending with the next offset; the
   // loop shows the model that whole window (functionCalling.modelFacingCap).
   windowedOutput: true,
-  inputKeys: ['url', 'extract_mode','offset'],
+  inputKeys: ['url', 'extract_mode','offset','find'],
   parametersSchema: {
     type: 'object',
     properties: {
@@ -267,6 +267,7 @@ export const fetchUrlTool = {
         description: 'The full URL to fetch (must start with http:// or https://).',
       },
       offset: {type:'integer',minimum:0,description:'Character offset for the next portion of a long page. Use the returned next offset.'},
+      find: {type:'string',maxLength:200,description:'Words to look for in a long page: returns the text around every place that has them.'},
       extract_mode: {
         type: 'string',
         enum: ['auto', 'jina', 'direct', 'playwright', 'cdp-chrome', 'crawl4ai', 'scrapling', 'camoufox'],
@@ -294,7 +295,7 @@ export const fetchUrlTool = {
   // docs/search-task-rfc.md §7 for the rationale (4 Codex C-rounds on
   // adapter fixtures that turned out to be hand-written guesses; we
   // need real production shape snapshots before G-2b round-5 push).
-  run: wrapWithTrailLog('url-fetch', async function run({ url, extract_mode = 'auto', cookies, offset = 0 }, {
+  run: wrapWithTrailLog('url-fetch', async function run({ url, extract_mode = 'auto', cookies, offset = 0, find = '' }, {
     signal,
     config, requestContext, networkGuard = createNetworkGuard({ config }),
     _readPublicPost = readPublicPost, _readMediaPost = readMediaPost, _readSocialLink,
@@ -313,7 +314,8 @@ export const fetchUrlTool = {
     const behavior = captureBehavior(config);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return {ok:false,error:'INVALID_OFFSET',output:'Use a returned offset from 0 to 1000000.'};
     // Ask capped readers for one character beyond this window, or they mistake their own cutoff for EOF.
-    const readerLimit = offset + searchLimits().fetchMaxChars + 1;
+    // Words are looked for in the whole page.
+    const readerLimit = (find ? 1000000 : offset + searchLimits().fetchMaxChars) + 1;
     const trail = [];
     const tStart = Date.now();
     // Local aliases — when an override is supplied, all call sites in
@@ -371,7 +373,7 @@ export const fetchUrlTool = {
     if(media && (extract_mode==='auto' || requestContext?.requestToolPolicy?.publicSocialOnly)){
       const item=await _readMediaPost(normalized,{signal});
       if(!item)return {ok:false,error:'PUBLIC_POST_UNAVAILABLE',output:'No verifiable public content was returned for this post.'};
-      const part=pageWindow(item.text,offset,windowChars(item.text,offset,searchLimits().fetchMaxChars));
+      const part=readPart(item.text,{offset,find},searchLimits().fetchMaxChars);
       if(!part.body)return {ok:false,error:'OFFSET_OUT_OF_RANGE',output:'The requested offset exceeds this post.'};
       const reading=item.reading==='snippet'?'snippet':part.truncated?'partial':item.reading;
       const mediaOutput='['+item.kind+'] '+part.body+part.suffix;
@@ -409,7 +411,7 @@ export const fetchUrlTool = {
         }
         if (socialResult?.body) {
           const body = socialResult.body;
-          const part = pageWindow(body,offset,windowChars(body,offset,searchLimits().fetchMaxChars));
+          const part = readPart(body,{offset,find},searchLimits().fetchMaxChars);
           if(!part.body) return {ok:false,error:'OFFSET_OUT_OF_RANGE',output:'Requested offset exceeds the available page.',evidenceTrail:trail};
           const preview = socialResult.via?.startsWith('share-preview:');
           const reading = preview ? 'snippet' : socialResult.reading==='partial' || part.truncated || socialResult.via==='yt-dlp' || socialResult.via?.startsWith('browser:') ? 'partial' : 'extracted';
@@ -851,7 +853,7 @@ export const fetchUrlTool = {
     }
 
     // Truncate
-    const part=pageWindow(content,offset,windowChars(content,offset,searchLimits().fetchMaxChars));
+    const part=readPart(content,{offset,find},searchLimits().fetchMaxChars);
     if(!part.body) return {ok:false,error:'OFFSET_OUT_OF_RANGE',output:'Requested offset exceeds the available page.',evidenceTrail:trail};
     const truncated=part.body+part.suffix;
     const output = `${truncated}\n\n[source: ${normalized}] [via: ${method}]`;

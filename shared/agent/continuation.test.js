@@ -71,15 +71,13 @@ test('retry retains the earlier app context of a concrete follow-up',()=>{
  assert.equal(p.route,'phone');assert.deepEqual(p.tools,['phone_use']);
 });
 
-test('retries resolve references in the original conversation with all intervening restrictions', async () => {
-  const { evaluate } = await import('./index.js');
+test('retries resolve references in the original conversation with all intervening restrictions', () => {
   const app = [user('在手机上打开阅读应用，查找展览'), assistant('A, B, C'), user('第三个呢')];
   const info = [user('检索公共展览'), assistant('限定哪个地区？'), user('东乡')];
   for (const text of ['重试', '再试一次。', 'please retry', 'try again']) {
     const messages = [...info, assistant('没有结果'), user(text)];
     assert.equal(ask(text, [...app, user(text)]).route, 'phone', text);
     assert.equal(ask(text, messages).route, 'http-search', text);
-    assert.equal(evaluate({version:1,op:'lookupIntent',text,messages}).value,true,text);
   }
   assert.equal(ask('再试一次', [...app,user('继续，不要操作手机')]).availableTools.includes('phone_use'), false);
   assert.equal(ask('重试', [...info,user('重试，禁止联网')]).network.fetchForbidden, true);

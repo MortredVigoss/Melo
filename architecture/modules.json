@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 207,
+    "routes": 208,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -4269,6 +4269,7 @@
         "GET /shared/agent/locale.js ← src/server.js",
         "GET /shared/agent/loopContract.js ← src/server.js",
         "GET /shared/agent/modelCapabilities.js ← src/server.js",
+        "GET /shared/agent/openClaim.js ← src/server.js",
         "GET /shared/agent/providerDefaults.js ← src/server.js",
         "GET /shared/agent/quotedText.js ← src/server.js",
         "GET /shared/agent/runtimeBehavior.js ← src/server.js",

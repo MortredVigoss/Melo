@@ -285,8 +285,6 @@ import Foundation
         let restoredCancelled = try JSONDecoder().decode(ExecutionRecord.self, from: JSONEncoder().encode(cancelled))
         assert(ExecutionRecord.executionHistory([restoredCancelled], chatID: "cancelled") == eventHistory)
         let history = [ChatMessage(role:"user",content:"查一下墨尔本到悉尼的机票"),ChatMessage(role:"assistant",content:"哪一天？"),ChatMessage(role:"user",content:"10月31号")]
-        assert(ChatGPTRequest.requiresSearch(history))
-        assert(!ChatGPTRequest.requiresSearch(history + [ChatMessage(role:"user",content:"不用查了，帮我写首诗")]))
         let prohibited = ChatGPTRequest.body(messages:[ChatMessage(role:"user",content:"不要联网，帮我整理航班记录")],model:"test",instructions:"",webSearch:true)
         assert(prohibited["tools"] == nil && prohibited["include"] == nil, "Explicitly prohibited search must be unavailable, not merely optional")
         // 2026-11-10: every model request of a reply has its own stage in the record. With one shared id

@@ -46,7 +46,7 @@ const readObservation = row => row && row.ok === true && row.executed === true &
 const consulted = row => readObservation(row) || row?.ok === true && row.executed === true && row.opened === true;
 
 export const TASK_PROGRESS_DEFINITION = Object.freeze({ name: TASK_PROGRESS_NAME,
-  description: `Keep count in a long search: use it only when the user names how many items to find, or asks for a broad survey or comparison of many. For a short list, a recommendation, a fact, a calculation or an action just answer. Call alone. First action=contract; later batch after real reads, never count search hits or specialist prose. data is JSON: contract {category:events|products|other,unit,mode:quick|standard|deep,explicitCount?:{value,quote},requiredFields?:[],constraints?:[{field,op:eq|includes|gte|lte|after|before,value,quote}],coverage?:[]}. Quotes must be exact user text; explicit counts/constraints cannot be lowered. Without an explicit count the target is soft: stop when the host says ready_for_review; a cited adjustment lowers it, and two batches with new reads but no new eligible entity end the search. In the same turn you may add missed requirements, keeping every recorded condition and any explicit quantity unchanged. Include every user condition; resolve relative dates/timezone with authorized context. Events require public participation, actual local date/place; products require model/region/price/currency/availability. batch {items:[{fields:{name:{value,evidence:[{id,quote}]},...},match:0..40,diversity:0..10,reason,tags:[],conflicts:[],excludeReason?}],gaps:[],adjustment?:{reason,evidence:[{id,quote}]}}. Prefer one item.evidence=[{id,quote}] for the page that supports its fields; fields can then be primitive values. Otherwise use per-field {value,evidence}. id is the evidence ID or the address of a page you read in this turn; quote is a short note of what it says. coverage contains optional short category tags derived from the request, never full instructions; every coverage tag must appear in candidate.tags when fulfilled. Use ISO offset dates, comparable numeric price, participation=public and availability=available only when source supports it. Same event/model is one entity, even across URLs: list a repeat again with the new site's evidence; the host keeps the first verified source (normally top-ranked), lets later sites fill only missing fields, and counts repeats as reads that added nothing. Host returns counts, score reasons, missing fields, next batch and stop advice. Score cannot override hard conditions. At final delivery, present 3 primary options with reasons and 2–5 eligible title/link alternatives unless the user asks otherwise. Explicit counts are mandatory; insufficient results must be partial.`,
+  description: `Keep count in a long search: use it only when the user names how many items to find, or asks for a broad survey or comparison of many. For a short list, a recommendation, a fact, a calculation or an action just answer. Call alone. First action=contract; later batch after real reads, never count search hits or specialist prose. data is JSON: contract {category:events|products|other,unit,mode:quick|standard|deep,explicitCount?:{value,quote},requiredFields?:[],constraints?:[{field,op:eq|includes|gte|lte|after|before,value,quote}],coverage?:[]}. Quotes must be exact user text; explicit counts/constraints cannot be lowered. Without an explicit count the target is soft: stop when the host says ready_for_review; a cited adjustment lowers it, and two batches with new reads but no new eligible entity end the search. In the same turn you may add missed requirements, keeping every recorded condition and any explicit quantity unchanged. Include every user condition; resolve relative dates/timezone with authorized context. Events require participation, actual local date/place; products require model/region/price/currency/availability. batch {items:[{fields:{name:{value,evidence:[{id,quote}]},...},match:0..40,diversity:0..10,reason,tags:[],conflicts:[],excludeReason?}],gaps:[],adjustment?:{reason,evidence:[{id,quote}]}}. Prefer one item.evidence=[{id,quote}] for the page that supports its fields; fields can then be primitive values. Otherwise use per-field {value,evidence}. id is the evidence ID or the address of a page you read in this turn; quote is a short note of what it says. coverage contains optional short category tags derived from the request, never full instructions; every coverage tag must appear in candidate.tags when fulfilled. Use ISO dates and numeric prices, which the host compares; an entity that does not fit in any other way gets your excludeReason. Same event/model is one entity, even across URLs: list a repeat again with the new site's evidence; the host keeps the first verified source (normally top-ranked), lets later sites fill only missing fields, and counts repeats as reads that added nothing. Host returns counts, score reasons, missing fields, next batch and stop advice. Score cannot override hard conditions. At final delivery, present 3 primary options with reasons and 2–5 eligible title/link alternatives unless the user asks otherwise. Explicit counts are mandatory; insufficient results must be partial.`,
   parameters: { type: 'object', properties: { action: { type: 'string', enum: ['contract','batch','status'] }, data: { type: 'string', description: 'JSON object for the selected action; {} for status.' } }, required: ['action','data'], additionalProperties: false },
 });
 
@@ -91,12 +91,17 @@ function cited(field, observations, address) {
   }).filter(Boolean);
   return { value: field.value, evidence, verified: evidence.length > 0 };
 }
-function matches(actual, rule) {
-  if (rule.op === 'eq') return normalize(actual) === normalize(rule.value);
-  if (rule.op === 'includes') return normalize(actual).includes(normalize(rule.value));
-  if (['gte','lte'].includes(rule.op)) return typeof actual === 'number' && typeof rule.value === 'number' && Number.isFinite(actual) && (rule.op === 'gte' ? actual >= rule.value : actual <= rule.value);
-  const a = Date.parse(actual), b = Date.parse(rule.value);
-  return Number.isFinite(a) && Number.isFinite(b) && (rule.op === 'after' ? a >= b : a <= b);
+// Only numbers and dates can be compared by a program. Whether words fit ("墨尔本" for "Melbourne", "on sale" for
+// "available") is for the Agent that read the page, which excludes what does not fit. A rule that cannot be
+// compared says nothing: "from 1 January" against a date counted three good concerts as excluded (2026-12-26).
+function breaks(actual, rule) {
+  let a = actual, b = rule.value;
+  if (typeof a === 'string' && typeof b === 'string') {
+    if (![a, b].every(value => /^\d{4}-\d\d-\d\d/u.test(value) && Number.isFinite(Date.parse(value)))) return false;
+    // A date without a time is that day, wherever the user is.
+    [a, b] = [a, b].every(value => value.includes('T')) ? [Date.parse(a), Date.parse(b)] : [a.slice(0, 10), b.slice(0, 10)];
+  } else if (typeof a !== 'number' || typeof b !== 'number') return false;
+  return ['gte','after'].includes(rule.op) ? a < b : ['lte','before'].includes(rule.op) ? a > b : rule.op === 'eq' && a !== b;
 }
 // A read page's identity for low-yield sampling: normalized URL (lower-case
 // scheme and host, no fragment, no utm_* tracking, no trailing slash; the
@@ -121,12 +126,7 @@ function entityKey(fields, category) {
 }
 function qualify(row, contract) {
   const missing = contract.requiredFields.filter(key => !row.fields[key]?.verified);
-  const failed = contract.constraints.filter(rule => row.fields[rule.field]?.verified && !matches(row.fields[rule.field].value, rule)).map(rule => rule.field + ': ' + rule.op + ' ' + rule.value);
-  if (contract.category === 'events') {
-    if (row.fields.startsAt?.verified && (!/T.*(?:Z|[+-]\d\d:\d\d)$/.test(String(row.fields.startsAt.value)) || !Number.isFinite(Date.parse(row.fields.startsAt.value)))) failed.push('startsAt requires a local ISO date with timezone');
-    if (row.fields.participation?.verified && row.fields.participation.value !== 'public') failed.push('public participation not established');
-  }
-  if (contract.category === 'products' && row.fields.availability?.verified && row.fields.availability.value !== 'available') failed.push('availability not established');
+  const failed = contract.constraints.filter(rule => row.fields[rule.field]?.verified && breaks(row.fields[rule.field].value, rule)).map(rule => rule.field + ': ' + rule.op + ' ' + rule.value);
   const eligible = !missing.length && !failed.length && !row.conflicts.length && !row.excludeReason;
   const evidence = eligible ? 30 : 0, actionable = eligible ? 20 : 0;
   const score = { match: row.match, evidence, actionable, diversity: row.diversity, total: row.match + evidence + actionable + row.diversity, reason: row.reason };
@@ -294,7 +294,7 @@ const pick = (v, values, fallback) => values.includes(v) ? v : fallback;
 function failedFields(row) {
   const names = new Set();
   for (const text of list(row.failed).map(String)) {
-    const field = /^([^:\s]{1,60}):/.exec(text)?.[1] || (/^startsAt\b/.test(text) ? 'startsAt' : /participation/.test(text) ? 'participation' : /availability/.test(text) ? 'availability' : '');
+    const field = /^([^:\s]{1,60}):/.exec(text)?.[1];
     if (field) names.add(field);
   }
   return names;
@@ -382,11 +382,15 @@ export function taskEvaluationOperation(input) {
   return updateTaskEvaluation(input.state,input.args,input.context);
 }
 
+// The user named a number and fewer were found. A ledger the Agent never wrote in says nothing about that:
+// three concerts were delivered with "0/3" beside them (2026-12-26).
+export const countMissed = summary => summary?.discovered > 0 && summary.explicitTarget > summary.found;
+
 export function taskProgressPresentation(result, locale = 'en') {
   const lang = String(locale).split(/[-_]/)[0];
   const words = ({ zh:['任务评估','发现','已核实','主推','备选','待补充','评分','缺少'], en:['Task evaluation','Discovered','Verified','Recommended','Alternatives','Gaps','Score','Missing'], ja:['タスク評価','発見','確認済み','おすすめ','候補','未解決','評価','不足'], ko:['작업 평가','발견','확인','추천','대안','미해결','점수','누락'], es:['Evaluación','Encontrados','Verificados','Recomendados','Alternativas','Pendiente','Puntuación','Falta'] })[lang] || ['Task evaluation','Discovered','Verified','Recommended','Alternatives','Gaps','Score','Missing'];
   const s = result?.summary;
-  const count = s ? `${words[1]} ${s.found}${s.explicitTarget ? '/' + s.explicitTarget : ''} · ${words[2]} ${s.verified} · ${words[3]} ${s.recommended} · ${words[4]} ${s.alternatives}` : '';
+  const count = s?.discovered ? `${words[1]} ${s.found}${s.explicitTarget ? '/' + s.explicitTarget : ''} · ${words[2]} ${s.verified} · ${words[3]} ${s.recommended} · ${words[4]} ${s.alternatives}` : '';
   const rows = list(result?.candidates).slice(0,30).map(row => `${row.name}: ${words[6]} ${row.score.total}/100 · ${row.score.reason || ''}${row.missing.length ? ' · ' + words[7] + ': ' + row.missing.join(', ') : ''}${row.failed.length || row.conflicts.length || row.excludeReason ? ' · ' + [...row.failed,...row.conflicts,row.excludeReason].filter(Boolean).join('; ') : ''}`);
   return { name: words[0], output: [count,result?.error,...rows,...(s?.gaps?.length ? [words[5] + ': ' + s.gaps.join('; ')] : [])].filter(Boolean).join('\n') };
 }

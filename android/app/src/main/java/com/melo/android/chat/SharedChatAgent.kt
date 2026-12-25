@@ -818,7 +818,8 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         client.reply(connection, key, prepared.messages.takeLast(history.size), instructionsForReply, imageData, onDelta)
                     }
                     turn.event("complete")
-                    if (!turn.completed) return finish(stopped(turn.reason), answer.model, "blocked", turn.reason)
+                    // Written in full before the time ran out: the user gets it.
+                    if (!turn.completed) return finish(answer.text.ifBlank { stopped(turn.reason) }, answer.model, if (answer.text.isBlank()) "blocked" else "partial", turn.reason)
                     journal.event("model:reply", "模型回复", model = connection.model, returnedModel = answer.model, output = "回复已返回", status = "completed")
                     answer.publicSummary?.takeIf(String::isNotBlank)?.let { journal.event("model:reply:summary", "模型公开摘要", output = it, status = "completed", channel = "reasoning-summary") }
                     return finish(answer.text, answer.model, answer.outcome, answer.stopReason)
@@ -887,7 +888,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                             continue
                         }
                         if (!checkCandidate(turn, reply)) continue
-                        if (!turn.completed) return finish(reply.text, reply.model, if (succeeded) "partial" else "blocked", turn.reason)
+                        if (!turn.completed) return finish(reply.text, reply.model, "partial", turn.reason)
                         return finish(reply.text, reply.model)
                     }
                     val scopedCalls = if (job == null) reply.calls else reply.calls.map { call ->

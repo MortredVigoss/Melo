@@ -1563,7 +1563,6 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let lead = AgentLoopRequest(iteration: 0, transcript: [], timeout: 1, leadWithheld: withheld).scopedBody(base, responses: true)["instructions"] as? String ?? ""
             assert(!lead.contains("你可以调用 web_search") && !lead.contains("你可以调用 open_url") && lead.contains(routingInstructions), lead)
             assert(lead.contains(PhoneReadHistory.instructions) && lead.contains("人设"), "everything else stays")
-            assert(!lead.contains(ChatGPTRequest.routedSearchCapability), "revocation cannot ask a member to repeat the denied work")
             // The same on the two API protocols, where only the page tools are named.
             let system = Network.systemLine(toolInstructions: WebPageToolSpec.instructions) + "人设"
             let chat = AgentLoopRequest(iteration: 0, transcript: [], timeout: 1, leadWithheld: withheld).scopedBody(["messages": [["role": "system", "content": system], ["role": "user", "content": "q"]], "tools": WebPageToolSpec.all.map(\.definition.chatCompletionsDefinition)], responses: false)
