@@ -736,7 +736,7 @@
         "src/shared/{executionMetadata,executionScene,replyDocument,sessionEvents,sessionEvents.test,conversationTopics,conversationTopics.test}.js",
         "src/http/{chatRoutes,executionRoutes,runRoutes,runStream}.js",
         "src/http/backgroundRun.http.test.js",
-        "src/runtime/{liveRuns,runReplay,userWait}.js",
+        "src/runtime/{liveRuns,runReplay,sleepBeat,sleepWatch,userWait}.js",
         "desktop-ui/features/runs/**",
         "desktop-ui/e2e/backgroundRun.browser.test.js",
         "shared/replyDocument.js",
@@ -768,7 +768,7 @@
       "modules": {
         "desktop-ui": 42,
         "shared": 66,
-        "src": 79
+        "src": 81
       },
       "entryModules": [
         {
@@ -1170,6 +1170,12 @@
           ]
         },
         {
+          "module": "src/runtime/sleepWatch.js",
+          "importedBy": [
+            "tools"
+          ]
+        },
+        {
           "module": "src/runtime/userWait.js",
           "importedBy": [
             "agents",
@@ -1283,7 +1289,7 @@
         "knowledge": 5,
         "media": 31,
         "memory": 28,
-        "platform": 90,
+        "platform": 89,
         "projects": 10,
         "settings": 13,
         "sync": 2,
@@ -1303,7 +1309,7 @@
         "projects": 1,
         "settings": 15,
         "sync": 4,
-        "tools": 36,
+        "tools": 37,
         "voice": 3
       },
       "httpRoutes": [
@@ -1505,6 +1511,7 @@
           "src/runtime/liveRuns.test.js",
           "src/runtime/runBudget.test.js",
           "src/runtime/sharedAgentCore.completion.test.js",
+          "src/runtime/sleepWatch.test.js",
           "src/runtime/userWait.test.js",
           "src/services/chat/agentLoopFixes.graph.test.js",
           "src/services/chat/attachmentExternalization.test.js",
@@ -2926,13 +2933,13 @@
       "dependsOn": {
         "agents": 8,
         "approvals": 39,
-        "chat": 36,
+        "chat": 37,
         "desktop-shell": 17,
         "development": 1,
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 81,
+        "platform": 80,
         "projects": 5,
         "settings": 11
       },
@@ -4504,7 +4511,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 81
+        "src": 79
       },
       "entryModules": [
         {
@@ -4698,13 +4705,6 @@
             "desktop-shell",
             "media",
             "memory",
-            "tools"
-          ]
-        },
-        {
-          "module": "src/runtime/sleepWatch.js",
-          "importedBy": [
-            "chat",
             "tools"
           ]
         },
@@ -4939,7 +4939,7 @@
         "agents": 56,
         "approvals": 40,
         "channels": 22,
-        "chat": 90,
+        "chat": 89,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -4948,7 +4948,7 @@
         "projects": 25,
         "settings": 29,
         "sync": 7,
-        "tools": 81,
+        "tools": 80,
         "voice": 9
       },
       "httpRoutes": [],
@@ -5014,7 +5014,6 @@
           "src/runtime/runtimeBehavior.test.js",
           "src/runtime/searchCacheEvidence.test.js",
           "src/runtime/serverLock.test.js",
-          "src/runtime/sleepWatch.test.js",
           "src/runtime/storageInventory.test.js",
           "src/runtime/testIsolation.test.js",
           "src/runtime/turnEffects.test.js",
