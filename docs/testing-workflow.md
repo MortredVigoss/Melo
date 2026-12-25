@@ -151,7 +151,7 @@ iPhone 流程按改动路径触发，其余三个工作流先用 Node 运行 `sc
 
 合并不再等 CI，所以合并时 PR 的检查往往还在跑。PR 的计划 job 会上传一个 artifact，名字是 `tested-<文件树>-<选中内容的摘要>`。master 上的 `Reuse finished pull request checks` 按合并提交的第二个父提交找到 PR 的运行，名字完全一致才算同一份代码、同一批检查。那几个 job 还在跑就等，全部成功才跳过 Linux、Android 或 iPhone 流程；失败、取消、跳过、缺少、查询出错、等满 50 分钟或不是合并提交，都在 master 照常运行。逻辑在 `scripts/ci-test-plan.js` 的 `findTestedRun`，读取的是公开仓库的运行记录，权限仍只有 `contents: read`；仓库改为私有后会查询失败并照常全跑。
 
-macOS Swift job 在 master 不跳过：只有 master 存下的编译缓存能给后面的 PR 用。审计和 Linux 文件安全不到一分钟，也不跳过。
+macOS Swift job 在 master 不跳过：只有 master 存下的编译缓存能给后面的 PR 用。GitHub 的 Mac 很紧张，所以先等 PR 的 Mac 检查，通过后这一次只为存缓存，连续合并时排队的只留最新一次（被替换的显示为取消）。PR 没通过或没跑成的，每次合并各自跑完，不会被替换。审计和 Linux 文件安全不到一分钟，也不跳过。
 
 Swift 只复用编译缓存和 DerivedData，按操作系统、架构、Xcode、源文件和依赖标识隔离；测试每次真实执行。CI 设 `MELO_SWIFT_COMPILE_JOBS=3`（托管 Mac 只有 3 核，默认算出来是一次一组）；iOS 应用编译成功就保存缓存，测试失败也保存。当前选组对比（相同源码基线，JS 文件数，非耗时承诺）：customize/view.js 103 → 26，chat/controller.js 98 → 40，chat.css 80 → 22。证据见 `.tmp/test-cost-camera-20261021/selection-after.json`；专项和完整校准结果见 [本轮计划与验收](test-cost-camera-plan-20261021.md)。
 

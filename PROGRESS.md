@@ -35,7 +35,7 @@ RunMonitor 那条不是启动慢：它没等应用看到第二个任务就关服
 用户问测试还能怎么优化，选了“六条都做”，这是第 1、2 条。没人再等 CI，它只在合并后尽快报问题。
 Mac：Swift 测试组由一次编一组改为三组，壳测试和文件安全的 macOS 部分排到 Swift 前面并进同一个 job，少排一次 Mac。测试失败也保存编译缓存。
 不重跑：PR 运行留下“文件树 + 选中内容”的记号，master 对得上并且那几个 job 全绿才跳过，还在跑就等，其余情况照常跑。Mac 的 Swift 在 master 仍跑，给后面的 PR 存缓存。
-补上一处漏检：master 的运行以前会被下一次合并取消，而下一次只查自己的改动，12-25 的 4371bab8 就这样没查完。现在 master 每次都跑完。
+补上一处漏检：master 的运行以前会被下一次合并取消，而下一次只查自己的改动，12-25 的 4371bab8 就这样没查完。现在 master 每次都跑完，只有 PR 已在 Mac 上通过、仅为存缓存的那一次会让位给更新的合并。
 链路：`.github/workflows/*.yml` → `scripts/ci-test-plan.js` 的 `plan`（记号）、`reuse`（`findTestedRun`）、`shell`、`swift`。没有减少任何测试，权限仍是 `contents: read`。
 验证：`scripts/ci-test-plan.test.js` 等直接相关测试与工作流语法检查在本地通过，查询逻辑对真实运行记录试过一次。工作流本身只能在 GitHub 上验证，用时以合并后的首次运行为准。[规则](docs/testing-workflow.md)。
 

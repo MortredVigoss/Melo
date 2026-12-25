@@ -176,7 +176,11 @@ test('workflows skip on master only through a reused result, and never cancel a 
   }
   // The Mac job always runs on master: it saves the compiler cache for later pull requests.
   const mac=verification.slice(verification.indexOf('\n  swift:'));
-  assert.match(mac,/needs: plan\n/);
+  // Only a run whose files already passed on a Mac may give way to a newer one.
+  assert.match(mac,/needs: \[plan, reuseMac\]\n    if: \$\{\{ always\(\) && \([^\n]*\) \}\}\n    name: macOS Swift and shared rendering\n/);
+  assert.doesNotMatch(mac.match(/\n    if: [^\n]*/)[0],/reuseMac/);
+  assert.match(mac,/group: swift-\$\{\{ needs\.reuseMac\.outputs\.tested == 'true' && 'master-cache' \|\| github\.run_id \}\}\n      cancel-in-progress: false/);
+  assert.match(verification,/JOBS: '\["macOS Swift and shared rendering"\]'/);
   assert.match(mac,/needs\.plan\.outputs\.safety == 'true'/);
   // It is also the only place where macOS file safety runs, after the short shell tests and before Swift.
   const order=['ci-test-plan.js shell','src/safety/*.test.js src/tools/builtins/phase2a.fileTools.test.js','ci-test-plan.js swift','xcodebuild -project','actions/cache/save'].map(text=>mac.indexOf(text));
