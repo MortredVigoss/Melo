@@ -29,6 +29,8 @@ writeFileSync(join(TEST_HOME, 'desktop', 'state.json'), JSON.stringify({
 
 process.env.MELO_HOME = TEST_HOME;
 process.env.MELO_MOCK_RESPONSE = 'mock-reply';
+// The one mocked reply is no reading, and a turn whose limits went unread is held for the user.
+process.env.MELO_INTERPRETATION = 'rules';
 const { sendChatMessage } = await import('./sendChatMessage.js');
 const { _setLookupForTests } = await import('../../web/networkGuard.js');
 

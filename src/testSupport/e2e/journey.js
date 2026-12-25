@@ -17,6 +17,8 @@ import { launchTestChrome } from '../testChrome.js';
 import { startModelFixture } from './modelFixture.js';
 import { startMelo } from './startMelo.js';
 
+// Only the loopback model ever sees it.
+const FIXTURE_LOGIN = { auth_mode: 'chatgpt', tokens: { access_token: 'fixture-login', account_id: 'fixture-account' } };
 const EVIDENCE = fileURLToPath(new URL('../../../.tmp/e2e/', import.meta.url));
 const slug = name => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 100) || 'journey';
 
@@ -47,7 +49,7 @@ async function saveEvidence(directory, { error, causes, melo, model, pages }) {
  * `entry`    the server file, always `src/server.js`; see startMelo.js
  * `model`    `{ reply, internal }` for startModelFixture
  * `connected` false starts without any saved model connection
- * `protocol` wire protocol of the saved connection
+ * `protocol` wire protocol of the saved connection, or `chatgpt` for a ChatGPT login
  * `signal`   aborts with the test, so a timed-out journey still cleans up and saves its evidence
  * `locale`   interface language; a journey with a page has to name it, so the machine's language does not matter
  */
@@ -72,7 +74,7 @@ export async function runJourney(name, { entry, model: answers, connected = true
   const closeBrowser = async () => { ended = true; await (await launching?.catch(() => null))?.close(); };
   try {
     model = await startModelFixture(answers);
-    melo = await startMelo({ entry, state, env, signal: ending.signal, config: connected ? model.config(protocol) : undefined });
+    melo = await startMelo({ entry, state, env, signal: ending.signal, config: connected ? model.config(protocol) : undefined, codexLogin: protocol === 'chatgpt' ? FIXTURE_LOGIN : undefined });
     if (locale) await untilStopped(melo.post('/api/settings/local', { preferences: { interfaceLanguage: locale } }));
     const openPage = async ({ viewport = { width: 1440, height: 1000 }, path = '' } = {}) => {
       if (!locale) throw new Error('A journey that opens a page needs a locale');

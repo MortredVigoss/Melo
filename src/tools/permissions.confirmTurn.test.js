@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmTurn, getPendingPermissions, resolvePermission } from './permissions.js';
+import { confirmTurn, getPendingPermissions, reopenTurnQuestion, resolvePermission, settleTurnQuestion } from './permissions.js';
 import { createRequestContext } from '../runtime/requestContext.js';
 import { runWithRequestContext } from '../runtime/requestScope.js';
 import { createTurnEffects } from '../runtime/turnEffects.js';
@@ -9,7 +9,7 @@ function turn(signal) {
   const cards = [], closed = [];
   const context = { ...createRequestContext({ home: '/tmp/melo-confirm-turn', chatId: 'chat' }), turnEffects: createTurnEffects() };
   const ask = (topics, own = signal) => confirmTurn({ topics, toolId: 'image', chatId: 'chat', signal: own, context, sseEmitter: (type, row) => { if (type === 'tool_permission') cards.push(row); else closed.push(row.requestId); } }).then(() => 'ok', error => error.message);
-  return { cards, closed, ask, answer: (index, granted) => runWithRequestContext(context, () => resolvePermission(cards[index].requestId, granted, 'task')) };
+  return { cards, closed, ask, context, answer: (index, granted) => runWithRequestContext(context, () => resolvePermission(cards[index].requestId, granted, 'task')) };
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 
@@ -40,4 +40,14 @@ test('stopping one caller releases it alone, and a stopped asker hands its quest
   asker.abort(new Error('stopped too')); assert.equal(await first, 'stopped too');
   await tick(); assert.equal(t.cards.length, 2); await t.answer(1, true); assert.equal(await third, 'ok');
   assert.equal(await t.ask(['network']), 'ok'); assert.equal(t.cards.length, 2); assert.equal(getPendingPermissions().length, 0);
+});
+
+test('new words of the user open an agreed question again, leave a refusal alone, and can answer one themselves', async () => {
+  const t = turn(), first = t.ask(['network']);
+  await tick(); await reopenTurnQuestion(t.context, 'network'); assert.equal(t.cards.length, 1, 'an open question stays');
+  await t.answer(0, true); assert.equal(await first, 'ok'); assert.equal(await t.ask(['network']), 'ok');
+  await reopenTurnQuestion(t.context, 'network');
+  const again = t.ask(['network']); await tick(); assert.equal(t.cards.length, 2); await t.answer(1, false); assert.match(await again, /does not want/);
+  await reopenTurnQuestion(t.context, 'network'); assert.match(await t.ask(['network']), /does not want/); assert.equal(t.cards.length, 2);
+  settleTurnQuestion(t.context, 'media'); assert.equal(await t.ask(['media']), 'ok'); assert.equal(t.cards.length, 2);
 });

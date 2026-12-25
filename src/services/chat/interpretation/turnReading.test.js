@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { clearInterpretationCache } from './turnInterpretation.js';
-import { interpretationTurn, readingConnection, readTurn } from './turnReading.js';
+import { interpretationTurn, readingConnection, readTurn, turnModes } from './turnReading.js';
 import { runShadowInterpretation } from './shadowRun.js';
 
 const config = { authMode: 'api-key', apiProtocol: 'chat-completions', apiKey: 'main-key', baseUrl: 'https://main.invalid/v1', model: 'chat-model', activeLlmProfileId: 'main',
@@ -17,6 +17,27 @@ test('nothing is requested before the turn unless a family uses the interpretati
     assert.equal(reading.ok, undefined); assert.equal(reading.receipts, undefined);
   }
   assert.equal((await readTurn({ text: '', messages: [], config, modes: { intent: 'model' }, createReply })).reason, 'NO_TEXT');
+});
+
+test('the evaluated reader decides without a choice of the user, any other one only with it', async () => {
+  const chatgpt = { authMode: 'codex', baseUrl: 'https://chatgpt.invalid', model: 'chat-model', modelCatalogs: { codex: ['chat-model', 'gpt-6-luna'] } }, asked = [];
+  const run = async (text, options) => (await readTurn({ text, messages: [], createReply: async row => { asked.push(row.model); return reply; }, ...options })).ok;
+  assert.equal(await run('b1', { config: chatgpt }), true); assert.deepEqual(asked, ['gpt-6-luna']);
+  assert.equal(await run('b2', { config }), undefined, 'a connection nobody evaluated');
+  assert.equal(await run('b3', { config: { ...chatgpt, modelCatalogs: { codex: ['chat-model'] } } }), undefined, 'its small model is not served');
+  assert.equal(await run('b4', { config: chatgpt, env: { MELO_INTERPRETER_MODEL: 'other' } }), undefined);
+  assert.equal(await run('b5', { config: chatgpt, modes: Object.fromEntries(['routing', 'restrictions', 'authorization', 'continuation', 'delivery'].map(name => [name, 'rules'])) }), undefined);
+  assert.equal(asked.length, 1);
+  assert.equal(await run('b6', { config, modes: { restrictions: 'model' } }), true);
+  // The picture goes to a connection of its own, and that reader was not evaluated.
+  const eyes = { ...chatgpt, activeLlmProfileId: 'main', llmProfiles: config.llmProfiles, imageSettings: config.imageSettings }, reader = attachments => readingConnection(eyes, { attachments, env: {}, agentModel: '' });
+  assert.deepEqual([turnModes(reader([])).restrictions, turnModes(reader(picture)).restrictions], ['model', 'rules']);
+});
+
+test('a request that the usage limit refused was never sent, so the rules decide without a question', async () => {
+  let calls = 0;
+  const reading = await readTurn({ text: 'c1', messages: [], config, modes: { restrictions: 'model' }, createReply: async () => { calls++; throw Object.assign(new Error('x'), { code: 'BUDGET_EXCEEDED' }); } });
+  assert.deepEqual([reading.ok, reading.skipped, calls], [false, true, 1]);
 });
 
 test('a message with a picture is read by the connection that sees the picture, and by no other', async () => {

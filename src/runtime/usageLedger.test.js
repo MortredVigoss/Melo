@@ -32,6 +32,18 @@ test('provider failures remain in ledger independently of reply finalization',()
   try {await assert.rejects(createOpenAICompatibleReply(options),/connection lost/);assert.equal(sent,1);assert.equal(readUsageLedger(home).entries[0].status,'failed');assert.equal(readUsageLedger(home).entries[0].cost,null);}
   finally {globalThis.fetch=original;}
 }));
+test('a request that brings an estimate never leaves its connection blocked by an unknown cost',()=>fixture({limits:[{period:'day',metric:'tokens',max:350}]},async home=>{
+  const estimate={input:100,output:50,cached:0,cacheWrite:0,tokens:150},entry=()=>readUsageLedger(home).entries.at(-1);
+  const original=globalThis.fetch;globalThis.fetch=async()=>{throw new Error('connection lost');};
+  try {await assert.rejects(createOpenAICompatibleReply({...options,usageEstimate:estimate}),/connection lost/);}
+  finally {globalThis.fetch=original;}
+  assert.deepEqual([entry().status,entry().quantities.tokens,entry().estimated,entry().usageIncomplete],['failed',150,true,undefined]);
+  const second=beginUsage(options,{estimate});assert.throws(()=>beginUsage(options,{estimate}),{code:'BUDGET_EXCEEDED'},'it is held while the request runs');
+  second.settle({prompt_tokens:20,completion_tokens:5});
+  assert.deepEqual([entry().quantities.tokens,entry().estimated],[25,undefined],'a report of the provider counts instead');
+  const third=beginUsage(options,{estimate});third.settle({prompt_tokens:20,completion_tokens:5},'cancelled',{},true);
+  assert.deepEqual([entry().quantities.tokens,entry().usageIncomplete],[150,undefined]);
+}));
 test('replaced or removed connection cannot escape its policy via stale request options',()=>{
   const intended={...options,connectionId:'one',usageBudget:{limits:[{period:'day',metric:'requests',max:2}]}};
   assert.throws(()=>resolveUsageConnection({llmProfiles:{one:{id:'one',...options,apiKey:'new-key'}}},intended),{code:'BUDGET_CONNECTION'});

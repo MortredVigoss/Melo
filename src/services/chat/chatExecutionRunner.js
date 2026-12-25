@@ -12,7 +12,7 @@ import { measureStage, startStage } from '../../runtime/performanceTrace.js';
 import { observeModelReplies } from './executionPipeline.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { currentRequestContext, runWithRequestContext } from '../../runtime/requestScope.js';
-import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, receiptInputTokens, modelOutputLimit, recordUsage, requestTimeoutMs } from '../../runtime/runBudget.js';
+import { reserveDelivery, admitModel, settleModel, armBudget, chargedInputTokens, receiptInputTokens, modelOutputLimit, recordReceipt, requestTimeoutMs } from '../../runtime/runBudget.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
 import { estimateMessagesTokens, estimateTextTokens } from '../../memory/tokenEstimate.js';
 // Chat agent execution graph runner — sub-phase 7d-5δ commit 7b of the
@@ -101,7 +101,7 @@ export async function runChatAgentExecutionGraph({
   // the same wrapper), the tool executor and member/skill sub-loops. The
   // context was created when the request arrived; the clock starts here.
   const budget = reserveDelivery(armBudget(context.budget || null));
-  for (const receipt of modelResponses) recordUsage(budget, { inputTokens: chargedInputTokens(receipt) ?? 0, rawInputTokens: receiptInputTokens(receipt) ?? 0, outputTokens: receipt.usage?.output ?? receipt.usage?.output_tokens ?? receipt.usage?.completion_tokens ?? 0 });
+  for (const receipt of modelResponses) recordReceipt(budget, receipt);
   const requestedTimeout = Number.isFinite(_dependencies.turnTimeoutMs) ? _dependencies.turnTimeoutMs : AGENT_LOOP_CONTRACT.loop.deepTask.deadlineMs;
   if (budget) {
     budget.hardDeadlineAt = budget.startedAt + Math.max(1, Math.ceil(requestedTimeout));

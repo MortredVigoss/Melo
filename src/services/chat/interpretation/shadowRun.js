@@ -1,9 +1,9 @@
 import { join } from 'node:path';
-import { INTERPRETATION_FAMILIES, interpretationModes } from '../../../../shared/agent/interpretation/modes.js';
+import { INTERPRETATION_FAMILIES } from '../../../../shared/agent/interpretation/modes.js';
 import { writeBatch } from '../../../runtime/performanceTrace.js';
 import { interpretationDifferences, interpretationView, rulesView } from './rulesView.js';
 import { interpretTurn, interpretationConnection } from './turnInterpretation.js';
-import { interpretationTurn } from './turnReading.js';
+import { interpretationTurn, turnModes } from './turnReading.js';
 
 // Several rules backtrack for seconds on a long paste. A comparison is not
 // worth holding the process for, so longer conversations are only counted.
@@ -23,7 +23,7 @@ function messagesBefore(chat, message) {
  * The log holds names and values of fields only, never text of the user.
  */
 export async function runShadowInterpretation({ chat, message, text, config, env = {}, agentModel, home, identity = {}, otherConnection = false, reading = null, createReply }) {
-  const modes = interpretationModes(config.interpretation, env.MELO_INTERPRETATION);
+  const modes = reading?.modes || turnModes({ modes: config.interpretation, config, env, agentModel });
   const families = INTERPRETATION_FAMILIES.filter(family => modes[family] !== 'rules');
   // A picture read by a separate connection must not also reach this one.
   if (!families.length || !text || otherConnection && !reading?.receipts) return null;
