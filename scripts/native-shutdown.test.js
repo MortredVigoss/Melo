@@ -84,7 +84,7 @@ app.run()
 // The sources and options of the real build: it stops an app that no longer compiles before anyone installs it.
 test('the whole Mac app compiles', { skip: process.platform !== 'darwin', timeout: 240_000 }, async () => {
   const build = await readFile('scripts/build-desktop-app.sh', 'utf8');
-  const args = build.slice(build.indexOf('\nswiftc'), build.indexOf('-o "$BUILD_DIR')).match(/-framework \w+|-parse-as-library|\$PROJECT_DIR\/[\w/]+\.swift/g)
+  const args = build.slice(build.indexOf('\nswiftc'), build.indexOf('-o "$BUILD_DIR')).match(/-framework \w+|-parse-as-library|\$PROJECT_DIR\/[\w/-]+\.swift/g)
     .flatMap(arg => arg.replace('$PROJECT_DIR/', '').split(' '));
   assert.ok(['desktop-app/main.swift', 'desktop-app/RunMonitor.swift', 'WebKit'].every(arg => args.includes(arg)), args.join(' '));
   execFileSync('xcrun', ['swiftc', '-typecheck', ...args], { timeout: 230_000, stdio: ['ignore', 'inherit', 'inherit'] });
