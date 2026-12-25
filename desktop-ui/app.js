@@ -24,6 +24,7 @@ import { installAgentsFeature } from './features/agents/index.js';
 import { installChatFeature } from './features/chat/index.js';
 import { installApprovalsFeature } from './features/approvals/index.js';
 import { installRunsFeature } from './features/runs/index.js';
+import { installSchedulesFeature } from './features/schedules/index.js';
 import { renderLocalSettings, installLocalSettings, applyLocalAppearance, shouldSendOnEnter, notifyLocalCompletion, nativeSettings } from './localSettings.js';
 import { installImagePreview } from './imagePreview.js';
 import { renderSyncConflicts } from './syncConflicts.js';
@@ -385,13 +386,16 @@ const runsFeature = installRunsFeature({
   chatInView: () => (!uiState.neuralOverview && uiState.bootstrap?.settings?.activeView === 'chat' && activeChat()?.id) || null,
   followRuns: runs => chatFeature.followRuns(runs),
   settledHere: requestId => chatFeature.settledHere(requestId),
+  endedHere: requestId => chatFeature.endedHere(requestId),
   sendingHere: () => chatFeature.isSending(),
   pageIdle: () => pageSuspended || document.hidden || !uiState.bootstrap,
 });
 featureActions.register(runsFeature.actions, 'runs');
+const schedulesFeature = installSchedulesFeature({ getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml });
+featureActions.register(schedulesFeature.actions, 'schedules');
 // Customize page (architecture B3): skills, connectors, safety and Tools & Tasks sections.
 const customizeFeature = installCustomizeFeature({
-  agentsFeature, approvalsFeature, memoryFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, render, notify, escapeHtml,
+  agentsFeature, approvalsFeature, memoryFeature, schedulesFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, render, notify, escapeHtml,
   patchSettings, minimaxTtsConfigPatchForVoice, effectiveModelSetupDraft, resolveActiveMinimaxVoiceId, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel,
   getBootstrap: () => uiState.bootstrap,
   modelSetupDraft: () => uiState.modelSetupDraft,
@@ -4556,6 +4560,7 @@ function _fileSafetyTitle(operation, payload) {
     case 'move':         return 'Move / rename file';
     case 'delete':       return stage === 'confirm' ? 'Confirm delete' : 'Delete file(s)';
     case 'bash':         return 'Run shell command';
+    case 'bash_outside_sandbox': return t('在沙箱外运行一次？');
     default:             return 'File operation';
   }
 }
@@ -4631,8 +4636,21 @@ function _fileSafetyBody(operation, payload) {
         <div class="file-safety-row"><strong>Command:</strong></div>
         <pre class="tool-permission-args">${escapeHtml(payload.command || '')}</pre>
         ${risks.length ? ui`<div class="file-safety-warn">⚠ ${risks.length} risk${risks.length > 1 ? 's' : ''} detected: ${escapeHtml(risks.map(r => r.kind).join(', '))}</div>` : ''}
+        ${payload.sandbox === 'unavailable' ? ui`<div class="file-safety-warn">系统沙箱未启用，这条命令会直接以你的账号权限运行。</div>` : ''}
         ${payload.workspacePath ? ui`<div class="file-safety-row"><strong>Workspace:</strong> <code>${escapeHtml(payload.workspacePath)}</code></div>` : ''}
         ${payload.effectiveCwd ? ui`<div class="file-safety-row"><strong>Cwd:</strong> <code>${escapeHtml(payload.effectiveCwd)}</code> ${payload.cwdInsideWorkspace === false ? '<span class="file-safety-badge is-warn">outside workspace</span>' : ''}</div>` : ''}
+      `;
+    }
+    case 'bash_outside_sandbox': {
+      const refused = Array.isArray(payload.refusedPaths) ? payload.refusedPaths : [];
+      return ui`
+        <pre class="tool-permission-args">${escapeHtml(payload.command || '')}</pre>
+        ${payload.alreadyRan ? ui`<div class="file-safety-row">系统沙箱拦下了这条命令要做的一部分，所以它没有成功。</div>` : ''}
+        ${refused.length ? ui`<div class="file-safety-row"><strong>被拦下的位置</strong></div><pre class="tool-permission-args">${escapeHtml(refused.join('\n'))}</pre>` : ''}
+        <div class="file-safety-warn">${payload.alreadyRan
+          ? t('允许后，它会从头再运行一次，能读写你账号里的所有文件，已经做过的步骤会重复。')
+          : t('它在沙箱里无法完成。允许后，它能读写你账号里的所有文件。')}</div>
+        ${payload.effectiveCwd ? ui`<div class="file-safety-row"><strong>Cwd:</strong> <code>${escapeHtml(payload.effectiveCwd)}</code></div>` : ''}
       `;
     }
     default:

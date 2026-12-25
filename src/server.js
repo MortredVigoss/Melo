@@ -23,6 +23,7 @@ import { matchesDomainRoute, handleDomainRoutes } from './http/domainRoutes.js';
 import { createTtsRoutes } from './http/ttsRoutes.js';
 import { createMediaRoutes } from './http/mediaRoutes.js';
 import { createCapabilityRoutes } from './http/capabilityRoutes.js';
+import { createScheduledTaskRoutes } from './http/scheduledTaskRoutes.js';
 import { handleChatRoutes } from './http/chatRoutes.js';
 import { handleRunRoutes } from './http/runRoutes.js';
 import { liveRunsFor } from './runtime/liveRuns.js';
@@ -62,6 +63,7 @@ import { platformLogin, mcpConnectionStates, getBuiltinMcpPresets, buildEffectiv
 import { getReminderScheduler } from './reminders/scheduler.js';
 import { createReminderDelivery } from './reminders/delivery.js';
 import { createUnattendedRunner } from './services/task/unattendedRun.js';
+import { createScheduledTasks, provideScheduledTasks } from './services/task/scheduledTasks.js';
 import { resolveRuntimePaths } from './runtime/paths.js';
 import { createRuntimeIdentity, publishRuntime, releaseRuntime } from './runtime/identity.js';
 import { collectRuntimeDiagnostics } from './runtime/diagnostics.js';
@@ -244,6 +246,7 @@ await reminderScheduler.start(createReminderDelivery({ home: runtimePaths.home }
   process.stderr.write('[reminder] startup failed; reminders were not overwritten.\n');
 });
 const unattendedRunner = createUnattendedRunner({ home: runtimePaths.home, store: reminderScheduler });
+const scheduledTasks = provideScheduledTasks(runtimePaths.home, createScheduledTasks({ store: reminderScheduler, runner: unattendedRunner }));
 cleanupStalePlaywrightDaemons({ includeOrphans: true, onlyOrphans: true });
 
 // Memory runtime — resolves providers (incl. shadow/routes), picks an
@@ -324,6 +327,7 @@ function getStaticPath(urlPath) {
 const ttsRoutes = createTtsRoutes({ startVoicePackServers });
 const mediaRoutes = createMediaRoutes({ home: runtimePaths.home });
 const capabilityRoutes = createCapabilityRoutes({ home: runtimePaths.home });
+const scheduledTaskRoutes = createScheduledTaskRoutes({ tasks: scheduledTasks });
 
 // ── Vendored Three.js from node_modules ─────────────────────────────────
 // The Demon 3D renderer (globe-flight, solar-system, …) needs Three.js on
@@ -849,6 +853,7 @@ const server = createServer((request, response) => runWithRequestContext(createR
       await capabilityRoutes.handle(request, response, url, requireLocalOrigin);
       return;
     }
+    if (await scheduledTaskRoutes.handle(request, response, url, requireLocalOrigin)) return;
 
     if (matchesDomainRoute(request, url)) {
       await handleDomainRoutes(request, response, url, requireLocalOrigin);
@@ -894,6 +899,7 @@ server.listen(port, host, () => {
   // Auto-start voice pack servers, then schedule watchdog
   startVoicePackServers();
   scheduleF5TtsWatchdog();
+  scheduledTasks.start();
 });
 
 // ── Voice pack auto-start / restart ──────────────────────────────────────────
@@ -1184,9 +1190,9 @@ function shutdown() {
     .then(m => m.getDiscordVoiceRuntime().shutdown())
     .catch(() => {});
   const indexingStopped = drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop()).catch(() => {});
-  // Stops every run, with a window or without, and records it as cut off, so the next start
+  // Stops every run, with a window or without, scheduled or not, and records it as cut off, so the next start
   // does not repeat it. The windows that watch one are told, which lets their responses end.
-  const runsStopped = Promise.all([liveRunsFor(runtimePaths.home).close(), unattendedRunner.stop()]).catch(() => {});
+  const runsStopped = Promise.all([scheduledTasks.stop(), liveRunsFor(runtimePaths.home).close(), unattendedRunner.stop()]).catch(() => {});
   // The home stays locked while the index thread or a run may still write to it.
   const homeReleased = Promise.all([embeddingsClosed, indexingStopped]).then(() => { nativeWorkMayRun = false; return runsStopped; }).then(_releaseServerLock);
   Promise.allSettled([

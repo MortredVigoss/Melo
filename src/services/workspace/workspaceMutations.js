@@ -15,6 +15,7 @@ import { currentRequestContext, runWithRequestContext } from '../../runtime/requ
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { execFile as execFileCallback } from '../../runtime/childProcess.js';
+import { refusedPaths, sandboxedProgram, sandboxState } from '../../safety/commandSandbox.js';
 import { nowIso } from '../../shared/helpers.js';
 import { loadState, updateStateAtomically } from '../../state/stateStore.js';
 import { ensureSelectedEntities } from '../../state/stateSelections.js';
@@ -369,11 +370,15 @@ export async function runLocalCommand({ templateId, query, projectId, chatId }) 
   }
 
   const args = template.args(trimmedQuery);
+  const { config, env, home: meloHome } = currentRequestContext();
+  const launch = sandboxState(config, env) === 'on'
+    ? sandboxedProgram([template.command, ...args], { workspacePath, meloHome, env })
+    : { file: template.command, args };
   let success = false;
   let output = '';
 
   try {
-    const { stdout, stderr } = await execFile(template.command, args, {
+    const { stdout, stderr } = await execFile(launch.file, launch.args, {
       cwd: workspacePath,
       timeout: 20000,
       maxBuffer: 1024 * 1024,
@@ -382,6 +387,8 @@ export async function runLocalCommand({ templateId, query, projectId, chatId }) 
     output = `${stdout || ''}${stderr || ''}`.trim() || '(no output)';
   } catch (error) {
     output = `${error.stdout || ''}${error.stderr || ''}`.trim() || error.message;
+    const refused = launch.policy && refusedPaths(output, { policy: launch.policy, cwd: workspacePath });
+    if (refused) output += `\n\nThe system sandbox refused part of this command${refused.length ? `: ${refused.join(', ')}` : ''}. Ask for the command in the chat to run it once outside the sandbox.`;
   }
 
   const commandRun = {

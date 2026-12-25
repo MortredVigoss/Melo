@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { normalizeInterpretation } from '../../../../shared/agent/interpretation/modes.js';
+import { measuredReader, normalizeInterpretation } from '../../../../shared/agent/interpretation/modes.js';
 import { interpretationRequest } from '../../../../shared/agent/interpretation/request.js';
 import { parseInterpretation } from '../../../../shared/agent/interpretation/parse.js';
+import { estimateTextTokens } from '../../../../shared/agent/tokenEstimate.js';
 import { interpretationSchema } from '../../../../shared/agent/interpretation/schema.js';
 import { createOpenAICompatibleReply } from '../../../openai.js';
 import { modelReplyText } from '../../../tools/functionCalling.js';
@@ -30,14 +31,29 @@ export function interpretationConnection(config = {}, env = {}, agentModel = '')
     model: turnModel(config, env, agentModel) };
 }
 
+/** The usage limits saved for this connection, or null. An unclear connection is refused by the request itself. */
+function usagePolicy(config, connection) {
+  if (connection.authMode !== 'api-key') return null;
+  try {
+    const { usageBudget } = resolveUsageConnection(config, { ...connection, activeLlmProfileId: config.activeLlmProfileId });
+    return usageBudget?.limits?.length ? usageBudget : null;
+  } catch { return null; }
+}
+
+// A cost limit admits only models with a known price.
+const affordable = (policy, model) => !policy?.limits.some(row => row.metric === 'cost') || Boolean(policy.prices?.[model] || policy.prices?.['*']);
+
 /** An explicit choice, else the small model this connection is known to serve, else the turn's own model. */
 export function interpreterModel({ config = {}, env = {}, connection }) {
   const chosen = String(env.MELO_INTERPRETER_MODEL || '').trim() || normalizeInterpretation(config.interpretation).model;
   if (chosen) return chosen;
   const preset = PROVIDER_DEFAULTS.auxiliary.interpreter[connection.authMode];
   const served = connection.authMode === 'codex' || hostOf(connection.baseUrl) === OPENAI_HOST;
-  return preset && served && config.modelCatalogs?.[connection.authMode]?.includes(preset) ? preset : connection.model;
+  return preset && served && config.modelCatalogs?.[connection.authMode]?.includes(preset) && affordable(usagePolicy(config, connection), preset) ? preset : connection.model;
 }
+
+/** Whether the live evaluation covered whoever would read a turn on this connection. */
+export const measuredTurn = options => measuredReader({ authMode: options.connection.authMode, model: interpreterModel(options) });
 
 // Without thinking the small model often writes on after a complete answer. A service that enforces the
 // shape of the reply ends it there; the others are only told about it in the prompt.
@@ -52,13 +68,12 @@ export function readerOptions({ connection, model }) {
     nativeWebSearchEnabled: false, nativeImageGenerationEnabled: false };
 }
 
-// The usage ledger blocks a limited connection after a request whose cost is
-// unknown, and an interpretation is cut off at its deadline by design. Such a
-// connection keeps its allowance for the turns themselves.
-function limitedConnection(config, connection) {
-  if (connection.authMode !== 'api-key') return false;
-  try { return Boolean(resolveUsageConnection(config, { ...connection, activeLlmProfileId: config.activeLlmProfileId }).usageBudget?.limits?.length); }
-  catch { return true; }
+// A reading is cut off at its deadline by design, and then nobody reports what it
+// used. A limited connection would stop until the user has corrected that entry,
+// so the request brings an estimate that is held for it and stands in for a missing report.
+function usageEstimate({ systemPrompt, messages, maxTokens }) {
+  const input = Math.ceil(estimateTextTokens(systemPrompt + messages.map(row => row.content).join('\n')) * 4 / 3);
+  return { input, output: maxTokens, cached: 0, cacheWrite: 0, tokens: input + maxTokens };
 }
 
 /** A provider that ignores its deadline must not hold a turn that waits for the reading. */
@@ -87,11 +102,11 @@ async function interpret({ turn, config, env, connection, signal, createReply, r
   const model = interpreterModel({ config, env, connection });
   const key = createHash('sha256').update(JSON.stringify([connection.authMode, connection.baseUrl, model, turn])).digest('hex');
   if (cache.has(key)) { remember(key, cache.get(key)); return { ok: true, value: cache.get(key), model, cached: true }; }
-  if (limitedConnection(config, connection)) return { ok: false, reason: 'CONNECTION_LIMITED', model };
   const timeoutMs = Math.ceil(Math.min(request.timeoutMs, withinMs));
   const reply = await withDeadline(deadline => createReply({
     ...readerOptions({ connection, model }),
     systemPrompt: request.systemPrompt, messages: request.messages, maxTokens: request.maxTokens,
+    ...(usagePolicy(config, connection) ? { usageEstimate: usageEstimate(request) } : {}),
     timeoutMs, signal: deadline,
     onProviderResponse: receipt => { receipts.push({ ...receipt, purpose: 'interpretation' }); },
   }), timeoutMs, signal);

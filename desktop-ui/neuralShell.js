@@ -26,7 +26,7 @@ export function neuralEntries(data,group) {
  if(group==='projects')return [view(t("项目总览"),'projects',t("创建项目与管理工作区")),...(data.projects||[]).slice(0,12).map(p=>({name:p.name,description:p.summary||t("打开项目"),action:'focus-project',attrs:`data-project-id="${esc(p.id)}"`,id:p.id}))];
  if(group==='agents')return [section(t("Agent管理"),'agents',t("创建、导入与管理Agent")),...userFacingAgents(data.customize?.agents||[]).map(a=>({name:a.name,description:a.description||t("配置Agent"),action:'select-agent-profile',attrs:`data-agent-id="${esc(a.id)}"`,id:a.id}))];
  if(group==='knowledge')return [view(t("知识与成果"),'artifacts',t("添加知识、保存成果，在对话中选用")),section(t("记忆"),'memory',t("长期记忆与检索状态")),section(t("技能"),'skills',t("可复用的工作方法"))];
- return [view(t("系统设置"),'settings',t("个人资料、外观、语音与数据")),view(t("模型"),'model',t("模型连接与用量")),section(t("连接器"),'connectors',t("应用与工作区连接")),section(t("工具与任务"),'advanced',t("MCP、后台任务与运行状态")),section(t("安全"),'safety',t("查看文件权限与授权规则"))];
+ return [view(t("系统设置"),'settings',t("个人资料、外观、语音与数据")),view(t("模型"),'model',t("模型连接与用量")),section(t("连接器"),'connectors',t("应用与工作区连接")),section(t("工具与任务"),'advanced',t("MCP、后台任务与运行状态")),section(t("定时任务"),'schedules',t("到时间自动做的事")),section(t("安全"),'safety',t("查看文件权限与授权规则"))];
 }
 function entryButton(entry,selectedId) {
  return ui`<button class="neural-branch ${(entry.selected||(entry.id&&entry.id===selectedId))?'is-active':''}" data-neural-key="${esc(entry.action+':'+(entry.id||entry.attrs))}" data-action="${entry.action}" ${entry.attrs}><i></i><span class="neural-branch-text"><strong>${esc(entry.name)}</strong><small>${esc(String(entry.description).slice(0,70))}</small></span><span class="neural-branch-arrow">↗</span></button>`;

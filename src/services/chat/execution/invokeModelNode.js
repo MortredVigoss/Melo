@@ -29,7 +29,8 @@ import { runAgentTeam } from '../../../agents/team.js';
 import { requestAllowsTool, getRequestNetworkPolicy } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
 import { readingDecides } from '../../../../shared/agent/interpretation/reading.js';
-import { takeSupplements, supplementMessage, supplementPolicy } from '../supplements.js';
+import { takeSupplements, supplementMessage, supplementPolicy, supplementReadings } from '../supplements.js';
+import { readTurnSupplements } from '../interpretation/supplementReading.js';
 import { budgetExhausted, budgetExhaustedReply, recordUsage, remainingMs } from '../../../runtime/runBudget.js';
 import { nowIso } from '../../../shared/helpers.js';
 import { effectiveAgentProfile } from '../../../state/agentProfiles.js';
@@ -125,6 +126,7 @@ export function createInvokeModelNode(turn) {
       catch { signal?.throwIfAborted(); return false; }
     };
     const taskMessage = chat.messages.filter(m => m.role === 'user').at(-1);
+    readTurnSupplements({ chat, config, env, agentModel: graphState.activeAgentProfile?.model, attachments: taskMessage?.attachments, context, signal, budget, modelResponses, createReply: rawReplyProvider });
     // Image references are matched against model parts by URL, so the task
     // attachments use the same hydrated data URLs as the model window.
     const attachments = await hydrateAttachments(taskMessage?.attachments || [], { home });
@@ -228,10 +230,12 @@ export function createInvokeModelNode(turn) {
       return { allowedDispatchTools, dispatchAgentProfiles, dispatchMemberBackground };
     };
 
-    const joinSupplements = supplements => {
+    const joinSupplements = async entries => {
+      const readings = await supplementReadings(chat.id, entries, context);
+      const supplements = entries.map((entry, index) => ({ ...entry, reading: readings[index] }));
       turnTools.amend(supplements);
       for (const job of assignments) job.submitted = false;
-      for (const entry of supplements) coreTurn.amend(entry.text);
+      for (const entry of supplements) coreTurn.amend(entry.text, entry.reading);
       loopMessages = [...loopMessages, { role: 'user', content: supplementMessage(supplements), isSupplement: true }];
       for (const entry of supplements) sseEmitter?.('execution_event', { kind: 'pipeline', id: `supplement:${entry.id}`, messageId: 'stage.supplement', module: 'compute', status: 'completed', output: entry.text });
     };
@@ -246,7 +250,7 @@ export function createInvokeModelNode(turn) {
       const isFirstIteration = iteration === 0;
       // Incorporate user amendments both between requests and before dispatch.
       const supplements = takeSupplements(chat.id, coreTurn.goalState);
-      if (supplements.length) joinSupplements(supplements);
+      if (supplements.length) await joinSupplements(supplements);
 
       const { roundSession, sections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
         ledgerOffered, research, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
@@ -411,7 +415,7 @@ export function createInvokeModelNode(turn) {
       const lateSupplements = takeSupplements(chat.id, coreTurn.goalState);
       if (lateSupplements.length) {
         if (!checkingGoal && toolCalls.length) loopMessages = roundSession.append(loopMessages, turn, toolCalls.map(call => ({call, result:{ok:false, error:'REQUEST_CHANGED', output:'The user amended the task while this request was running. This proposed call was not executed. Replan using the amended goal.', meta:{executionStarted:false}}})));
-        joinSupplements(lateSupplements);
+        await joinSupplements(lateSupplements);
         coreTurn.update('feedback');
         if (checkingGoal) checkStage('failed', 'The user amended the goal; this superseded check was not accepted.');
         continue;

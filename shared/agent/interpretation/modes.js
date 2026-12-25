@@ -1,9 +1,13 @@
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
+import { PROVIDER_DEFAULTS } from '../providerDefaults.js';
 
 // Which reader decides each family: the lexical rules, the rules with the
 // interpretation recorded beside them, or the interpretation. Without a valid
-// choice of the user each family follows its own default in the contract.
+// choice of the user each family follows its own default in the contract. A
+// default was earned by the readers that were evaluated; with any other one, or
+// for a host that does not name its reader, it stays with the rules.
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
+const MEASURED = PROVIDER_DEFAULTS.auxiliary.measuredInterpreters;
 export const INTERPRETATION_FAMILIES = POLICY.families;
 export const INTERPRETATION_MODES = POLICY.modes;
 // Decided on this device after or beside the turn, without the interpretation of
@@ -37,10 +41,16 @@ export function parseInterpretationOverride(text) {
   return result;
 }
 
-const resolved = (saved, override) => ({ ...POLICY.defaultModes, ...normalizeInterpretation(saved), ...parseInterpretationOverride(override) });
+/** Whether the live evaluation covered this model on this kind of connection. */
+export const measuredReader = reader => Object.hasOwn(MEASURED, reader?.authMode ?? '') && MEASURED[reader.authMode].includes(reader.model);
 
-export function interpretationModes(saved, override = '') {
-  const choices = resolved(saved, override);
+const RULES = Object.freeze(Object.fromEntries(POLICY.families.map(family => [family, 'rules'])));
+const defaults = measured => measured ? POLICY.defaultModes : { ...POLICY.defaultModes, ...RULES };
+const resolved = (saved, override, measured = false) => ({ ...defaults(measured), ...normalizeInterpretation(saved), ...parseInterpretationOverride(override) });
+
+/** `measured`: whether `measuredReader` holds for the reader of this turn. */
+export function interpretationModes(saved, override = '', measured = false) {
+  const choices = resolved(saved, override, measured);
   return Object.freeze(Object.fromEntries(POLICY.families.map(family => [family, choices[family]])));
 }
 
@@ -53,9 +63,9 @@ export function localFamilyDecides(saved, override, family) {
 const offered = family => LOCAL_FAMILIES.includes(family) ? POLICY.modes.filter(name => name !== 'shadow') : POLICY.modes;
 
 /** One row per family for a settings page: what is saved (null follows the default), what applies and whether this process overrides it. */
-export function interpretationSettings(saved, override = '') {
-  const choices = normalizeInterpretation(saved), overrides = parseInterpretationOverride(override), values = resolved(saved, override);
-  return SAVED.map(family => ({ family, modes: offered(family), default: POLICY.defaultModes[family], saved: choices[family] || null, value: values[family], overridden: Object.hasOwn(overrides, family) }));
+export function interpretationSettings(saved, override = '', measured = false) {
+  const choices = normalizeInterpretation(saved), overrides = parseInterpretationOverride(override), values = resolved(saved, override, measured), standard = defaults(measured);
+  return SAVED.map(family => ({ family, modes: offered(family), default: standard[family], saved: choices[family] || null, value: values[family], overridden: Object.hasOwn(overrides, family) }));
 }
 
 /**

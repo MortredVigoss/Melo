@@ -20,7 +20,7 @@ test('HTTP rejects foreign-origin writes and approvals and runs no command line;
   const publicPage = new URL('../testSupport/publicPageName.js', import.meta.url).href;
   const child = spawn(process.execPath, ['--import', publicPage, 'src/server.js', '--host', '127.0.0.1', '--port', '0'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)),
-    env: { ...process.env, MELO_HOME: root, MELO_TEST_MODE: '1', MELO_MOCK_RESPONSE: 'isolated test',
+    env: { ...process.env, MELO_HOME: root, MELO_TEST_MODE: '1', MELO_INTERPRETATION: 'rules', MELO_MOCK_RESPONSE: 'isolated test',
       MELO_DREAMING_ENABLED: '0', MELO_DIAGNOSTICS_RECORD: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -69,7 +69,7 @@ test('HTTP rejects foreign-origin writes and approvals and runs no command line;
   // A second server using this home must remain blocked even on another port.
   const duplicate = spawn(process.execPath, ['src/server.js', '--host', '127.0.0.1', '--port', '0'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)),
-    env: { ...process.env, MELO_HOME: root, MELO_TEST_MODE: '1', MELO_MOCK_RESPONSE: 'isolated test', MELO_DREAMING_ENABLED: '0' },
+    env: { ...process.env, MELO_HOME: root, MELO_TEST_MODE: '1', MELO_INTERPRETATION: 'rules', MELO_MOCK_RESPONSE: 'isolated test', MELO_DREAMING_ENABLED: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let duplicateLog = '';

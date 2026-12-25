@@ -91,6 +91,8 @@ export const OP_KIND = Object.freeze({
   MOVE: 'move',
   DELETE: 'delete',
   BASH: 'bash',
+  // One run of a command without the system sandbox (commandSandbox.js).
+  BASH_OUTSIDE_SANDBOX: 'bash_outside_sandbox',
 });
 
 // Scope choices the UI can return from a prompt.
@@ -164,7 +166,7 @@ const taskDenials = new WeakMap();
 export function endTaskPermissions(context) { if (context?.budget) { taskGrants.delete(context.budget); taskDenials.delete(context.budget); } }
 function taskDenialKey(context, kind, payload) {
   const effect = ['write_new', 'write_overwrite', 'edit'].includes(kind) ? 'write' : kind;
-  return taskGrantKey(context, [effect, payload.realPath || payload.realPaths || null, kind === 'bash' ? [payload.command, payload.realCwd] : null]);
+  return taskGrantKey(context, [effect, payload.realPath || payload.realPaths || null, ['bash', 'bash_outside_sandbox'].includes(kind) ? [payload.command, payload.realCwd] : null]);
 }
 function rememberTaskDenial(entry) {
   if (!entry.context.budget) return;
@@ -1237,6 +1239,9 @@ export async function requestDelete({
 //
 // risks: [{ kind: 'delete'|'overwrite'|'truncate'|'in_place_edit'|'unknown',
 //           pattern, target?, confidence }]
+// sandbox: 'on' | 'off' | 'unavailable', shown on the card.
+// outsideSandbox: { ran, paths } asks for one run without the sandbox. No saved
+//   rule, task permission or unattended approval answers that question.
 export async function requestBashOp({
   command,
   risks,
@@ -1247,6 +1252,8 @@ export async function requestBashOp({
   effectiveCwd = null,
   cwdInsideWorkspace = null,
   realCwd = null,
+  sandbox = null,
+  outsideSandbox = null,
 }) {
   if (!Array.isArray(risks) || !risks.length) return; // nothing risky
 
@@ -1317,6 +1324,24 @@ export async function requestBashOp({
 
   // Only a command approved for this very task runs without the user; saved command rules do not count.
   const context = currentRequestContext();
+  if (outsideSandbox) {
+    await _prompt({
+      sseEmitter, signal, chatId,
+      kind: OP_KIND.BASH_OUTSIDE_SANDBOX,
+      persistentAllowed: false,
+      payload: {
+        command: clipText(command, 4000),
+        risks: risks.slice(0, 32),
+        workspacePath: workspacePath || null,
+        effectiveCwd: effectiveCwd || null,
+        realCwd: realCwd || null,
+        cwdInsideWorkspace,
+        alreadyRan: outsideSandbox.ran === true,
+        refusedPaths: outsideSandbox.paths || [],
+      },
+    });
+    return;
+  }
   if (context?.unattended) {
     await unattendedDecision(context, OP_KIND.BASH, { command, realCwd });
     return;
@@ -1342,6 +1367,7 @@ export async function requestBashOp({
       effectiveCwd: effectiveCwd || null,
       realCwd: realCwd || null,
       cwdInsideWorkspace: cwdInsideWorkspace,
+      sandbox,
     },
   });
   // Bash approvals are always one-shot. Future commands re-prompt.

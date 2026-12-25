@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 763,
-      "edges": 2667,
+      "modules": 775,
+      "edges": 2714,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 199,
+    "routes": 201,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -176,7 +176,7 @@
       ],
       "dependsOn": {
         "agents": 4,
-        "approvals": 1,
+        "approvals": 2,
         "chat": 1,
         "desktop-shell": 5,
         "knowledge": 1,
@@ -768,7 +768,7 @@
       "modules": {
         "desktop-ui": 42,
         "shared": 66,
-        "src": 78
+        "src": 79
       },
       "entryModules": [
         {
@@ -786,6 +786,7 @@
         {
           "module": "desktop-ui/executionText.js",
           "importedBy": [
+            "approvals",
             "desktop-shell"
           ]
         },
@@ -1218,6 +1219,12 @@
           ]
         },
         {
+          "module": "src/services/chat/interpretation/turnInterpretation.js",
+          "importedBy": [
+            "desktop-shell"
+          ]
+        },
+        {
           "module": "src/services/chat/messageBuilder.js",
           "importedBy": [
             "media",
@@ -1280,14 +1287,14 @@
         "projects": 10,
         "settings": 13,
         "sync": 2,
-        "tools": 50,
+        "tools": 51,
         "voice": 8
       },
       "usedBy": {
         "agents": 42,
-        "approvals": 8,
+        "approvals": 9,
         "channels": 9,
-        "desktop-shell": 17,
+        "desktop-shell": 18,
         "development": 4,
         "knowledge": 1,
         "media": 22,
@@ -1521,6 +1528,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/interpretation/modelDefault.http.test.js",
           "src/services/chat/interpretation/modelJudgement.http.test.js",
           "src/services/chat/interpretation/pictureTask.test.js",
           "src/services/chat/interpretation/turnInterpretation.test.js",
@@ -2554,7 +2562,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 111
+        "src": 112
       },
       "entryModules": [
         {
@@ -2917,21 +2925,21 @@
       ],
       "dependsOn": {
         "agents": 8,
-        "approvals": 36,
+        "approvals": 39,
         "chat": 36,
         "desktop-shell": 17,
         "development": 1,
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 79,
+        "platform": 80,
         "projects": 5,
         "settings": 11
       },
       "usedBy": {
         "agents": 21,
         "approvals": 4,
-        "chat": 50,
+        "chat": 51,
         "desktop-shell": 13,
         "media": 5,
         "memory": 1,
@@ -3637,16 +3645,23 @@
         "src/domain/activity/**",
         "desktop-ui/fileSafetyResponse.js",
         "desktop-ui/features/approvals/**",
+        "desktop-ui/features/schedules/**",
         "desktop-ui/{taskPermissions,capabilityElevation}.browser.test.js",
         "desktop-ui/e2e/approval.browser.test.js"
       ],
       "modules": {
-        "desktop-ui": 7,
-        "src": 32
+        "desktop-ui": 12,
+        "src": 35
       },
       "entryModules": [
         {
           "module": "desktop-ui/features/approvals/index.js",
+          "importedBy": [
+            "desktop-shell"
+          ]
+        },
+        {
+          "module": "desktop-ui/features/schedules/index.js",
           "importedBy": [
             "desktop-shell"
           ]
@@ -3695,6 +3710,12 @@
           ]
         },
         {
+          "module": "src/reminders/schedule.js",
+          "importedBy": [
+            "tools"
+          ]
+        },
+        {
           "module": "src/reminders/scheduler.js",
           "importedBy": [
             "chat",
@@ -3718,6 +3739,14 @@
           "module": "src/safety/commandRules.js",
           "importedBy": [
             "platform"
+          ]
+        },
+        {
+          "module": "src/safety/commandSandbox.js",
+          "importedBy": [
+            "desktop-shell",
+            "projects",
+            "tools"
           ]
         },
         {
@@ -3808,6 +3837,13 @@
           ]
         },
         {
+          "module": "src/services/task/scheduledTasks.js",
+          "importedBy": [
+            "platform",
+            "tools"
+          ]
+        },
+        {
           "module": "src/services/task/taskApprovalCheckpoint.js",
           "importedBy": [
             "tools"
@@ -3836,10 +3872,10 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 8,
-        "desktop-shell": 8,
+        "chat": 9,
+        "desktop-shell": 14,
         "media": 1,
-        "platform": 37,
+        "platform": 40,
         "projects": 4,
         "settings": 8,
         "tools": 4
@@ -3847,14 +3883,14 @@
       "usedBy": {
         "agents": 3,
         "chat": 6,
-        "desktop-shell": 4,
+        "desktop-shell": 6,
         "knowledge": 3,
         "media": 1,
         "memory": 3,
-        "platform": 17,
-        "projects": 1,
+        "platform": 18,
+        "projects": 2,
         "settings": 1,
-        "tools": 36,
+        "tools": 39,
         "voice": 1
       },
       "httpRoutes": [
@@ -3868,6 +3904,8 @@
         "POST /api/permissions/command/remove ← src/http/domainRoutes.js",
         "GET /api/safety/file-allowlist ← src/server.js",
         "POST /api/safety/file-allowlist/remove ← src/server.js",
+        "GET /api/scheduled-tasks ← src/http/scheduledTaskRoutes.js",
+        "POST /api/scheduled-tasks/action ← src/http/scheduledTaskRoutes.js",
         "POST /api/tasks ← src/http/domainRoutes.js",
         "GET /api/tasks/operations ← src/http/domainRoutes.js",
         "POST /api/tasks/operations/retry ← src/http/domainRoutes.js",
@@ -3893,6 +3931,11 @@
         "desktop-ui/features/approvals/index.js",
         "desktop-ui/features/approvals/state.js",
         "desktop-ui/features/approvals/view.js",
+        "desktop-ui/features/schedules/context.js",
+        "desktop-ui/features/schedules/controller.js",
+        "desktop-ui/features/schedules/index.js",
+        "desktop-ui/features/schedules/text.js",
+        "desktop-ui/features/schedules/view.js",
         "desktop-ui/fileSafetyResponse.js"
       ],
       "iphone": {
@@ -3918,17 +3961,20 @@
           "desktop-ui/e2e/approval.browser.test.js",
           "desktop-ui/features/approvals/controller.test.js",
           "desktop-ui/features/approvals/taskScope.test.js",
+          "desktop-ui/features/schedules/schedules.test.js",
           "desktop-ui/fileSafetyResponse.test.js",
           "desktop-ui/taskPermissions.browser.test.js",
           "src/domain/task/taskOwners.test.js",
           "src/reminders/delivery.test.js",
           "src/reminders/reminderUpgrade.http.test.js",
+          "src/reminders/schedule.test.js",
           "src/reminders/scheduler.test.js",
           "src/reminders/taskRecord.test.js",
           "src/safety/apiSurface.test.js",
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
           "src/safety/chatScopedGrants.test.js",
+          "src/safety/commandSandbox.test.js",
           "src/safety/commitToken.test.js",
           "src/safety/dirfdOps.checked.test.js",
           "src/safety/dirfdOps.errno.test.js",
@@ -3948,6 +3994,8 @@
           "src/safety/workspaceAlias.test.js",
           "src/services/approval/approvalConcurrency.test.js",
           "src/services/task/operationLedger.regression.test.js",
+          "src/services/task/scheduledTasks.http.test.js",
+          "src/services/task/scheduledTasks.test.js",
           "src/services/task/taskAcceptance.test.js",
           "src/services/task/taskExecution.integration.test.js",
           "src/services/task/unattendedRun.test.js"
@@ -4101,9 +4149,9 @@
       ],
       "dependsOn": {
         "agents": 13,
-        "approvals": 4,
+        "approvals": 6,
         "channels": 2,
-        "chat": 17,
+        "chat": 18,
         "development": 1,
         "knowledge": 1,
         "media": 5,
@@ -4117,7 +4165,7 @@
       },
       "usedBy": {
         "agents": 10,
-        "approvals": 8,
+        "approvals": 14,
         "chat": 27,
         "development": 1,
         "media": 6,
@@ -4263,7 +4311,9 @@
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
+          "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
+          "desktop-ui/e2e/scheduledTask.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
           "desktop-ui/galaxyBackdrop.browser.test.js",
@@ -4454,7 +4504,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 75
+        "src": 77
       },
       "entryModules": [
         {
@@ -4518,6 +4568,7 @@
         {
           "module": "src/runtime/childProcess.js",
           "importedBy": [
+            "approvals",
             "development",
             "media",
             "projects",
@@ -4642,6 +4693,7 @@
         {
           "module": "src/runtime/runtimeBehavior.js",
           "importedBy": [
+            "approvals",
             "chat",
             "desktop-shell",
             "media",
@@ -4862,7 +4914,7 @@
       ],
       "dependsOn": {
         "agents": 32,
-        "approvals": 17,
+        "approvals": 18,
         "channels": 6,
         "chat": 47,
         "desktop-shell": 2,
@@ -4878,7 +4930,7 @@
       },
       "usedBy": {
         "agents": 56,
-        "approvals": 37,
+        "approvals": 40,
         "channels": 22,
         "chat": 89,
         "desktop-shell": 21,
@@ -4889,7 +4941,7 @@
         "projects": 25,
         "settings": 29,
         "sync": 7,
-        "tools": 79,
+        "tools": 80,
         "voice": 9
       },
       "httpRoutes": [],

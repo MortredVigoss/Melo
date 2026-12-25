@@ -32,6 +32,7 @@ import {
   handleSendMessage,
   followRuns,
   settledHere,
+  endedHere,
   takeComposerDraft,
   restoreComposerDraft,
   retryMissingImages,
@@ -107,6 +108,7 @@ export function installChatFeature(context) {
     // The runs feature hands over what the service is running: the chat in view shows its own run.
     followRuns,
     settledHere,
+  endedHere,
     takeComposerDraft,
     restoreComposerDraft,
     // syncExecutionPanel's image retry.

@@ -171,7 +171,9 @@ async function runObservedTool(tool, args, options = {}) {
         if (await checkPermissionRule(tool.id, args, chatId) === 'deny') throw new Error(`Tool "${tool.id}" is not permitted by policy.`);
       } else await requestPermission(tool.id, args, sseEmitter, signal, chatId, requestContext);
     } catch (err) {
-      if (err.code === 'PERMISSION_NO_SURFACE') requestContext.unattended?.wait(tool.id, '');
+      // Only this run could not tell whether its words forbid going online; the user has nothing to decide for the next one.
+      const doubt = askFirst && topics.every(topic => topic === 'network');
+      if (err.code === 'PERMISSION_NO_SURFACE' && !doubt) requestContext.unattended?.wait(tool.id, '');
       return finalizeToolResult({
         ok: false,
         output: err.message,

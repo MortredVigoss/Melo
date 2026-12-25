@@ -981,7 +981,7 @@ test('a reply that has started goes on in the background when another chat needs
   assert.deepEqual(h.chat().recoveredDrafts.map(draft => draft.composer), ['a note of the closed window'], 'a note the reply did not use comes back');
   h.feature.followRuns([run]);
   assert.equal(sse.streams.length, 3, 'a list that is a little old does not bring it back');
-  assert.equal(h.feature.settledHere(requestId), true);
+  assert.deepEqual([h.feature.settledHere(requestId), h.feature.endedHere(requestId)], [true, true]);
 });
 
 test('a broken connection is read again from the service and the reply arrives once', async () => {

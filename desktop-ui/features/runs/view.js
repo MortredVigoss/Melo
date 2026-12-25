@@ -1,6 +1,6 @@
 import { t, ui } from '../../i18n.js';
 import { formatTime } from '../../format.js';
-import { getBootstrap, escapeHtml } from './context.js';
+import { getBootstrap, endedHere, escapeHtml } from './context.js';
 import { runsState } from './state.js';
 
 const statusText = run => run.status === 'stopping' || runsState.stopping.has(run.runId) ? t('正在停止')
@@ -25,7 +25,9 @@ function renderRun(run) {
 
 /** The button in the top bar, and under it the list of everything that runs. Nothing while nothing runs. */
 export function renderLiveRuns() {
-  const { runs, open } = runsState;
+  const { open } = runsState;
+  // The list is a few seconds old at most. A run that ended in this window meanwhile is not offered for stopping.
+  const runs = runsState.runs.filter(run => !endedHere(run.requestId));
   if (!runs.length) return '';
   const waiting = runs.filter(run => run.status === 'waiting').length;
   return ui`<div class="live-runs ${waiting ? 'is-waiting' : ''}">

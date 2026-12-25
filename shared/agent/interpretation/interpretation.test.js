@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { interpretationModes, interpretationSettings, localFamilyDecides, normalizeInterpretation, parseInterpretationOverride, updateInterpretation } from './modes.js';
+import { interpretationModes, interpretationSettings, localFamilyDecides, measuredReader, normalizeInterpretation, parseInterpretationOverride, updateInterpretation } from './modes.js';
+import { interpretationOperation } from './operation.js';
 import { interpretationInput, interpretationRequest } from './request.js';
 import { parseInterpretation, requestsEffect } from './parse.js';
 import { interpretationSchema, LIMIT_NAMES } from './schema.js';
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
+import { PROVIDER_DEFAULTS } from '../providerDefaults.js';
 
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
 const user = content => ({ role: 'user', content });
@@ -25,9 +27,23 @@ test('every family keeps its rules until a valid choice is saved or set for the 
   assert.deepEqual(normalizeInterpretation({ [first]: ' Shadow ', model: ' small-model ', extra: 1 }), { [first]: 'shadow', model: 'small-model' });
 });
 
-test('each family has its own default, and a settings page can only save what applies', () => {
+test('what passed the evaluation is the default with an evaluated reader only, and never against a choice of the user', () => {
+  const passed = ['routing', 'restrictions', 'authorization', 'continuation', 'delivery'];
+  assert.deepEqual(Object.keys(POLICY.defaultModes).filter(name => POLICY.defaultModes[name] === 'model'), passed);
+  assert.deepEqual(Object.entries(interpretationModes({}, '', true)).filter(([, mode]) => mode === 'model').map(([name]) => name), passed);
+  const own = interpretationModes({ restrictions: 'rules', delivery: 'shadow', intent: 'model' }, 'routing=rules', true);
+  assert.deepEqual([own.restrictions, own.delivery, own.intent, own.routing, own.continuation], ['rules', 'shadow', 'model', 'rules', 'model']);
+  const [[authMode, [model]]] = Object.entries(PROVIDER_DEFAULTS.auxiliary.measuredInterpreters);
+  assert.equal(measuredReader({ authMode, model }), true);
+  for (const reader of [undefined, null, {}, { authMode }, { authMode, model: 'other' }, { authMode: 'api-key', model }, { authMode: 'constructor', model }]) assert.equal(measuredReader(reader), false);
+  assert.equal(interpretationOperation({ action: 'modes' }).decides, false, 'a host that names no reader keeps the rules');
+  assert.equal(interpretationOperation({ action: 'modes', reader: { authMode, model } }).decides, true);
+  assert.equal(interpretationSettings({}, '', true).find(row => row.family === 'routing').default, 'model');
+});
+
+test('a settings page can only save what applies', () => {
   const names = [...POLICY.families, ...POLICY.localFamilies];
-  assert.deepEqual(POLICY.defaultModes, Object.fromEntries(names.map(name => [name, 'rules'])));
+  assert.deepEqual(Object.keys(POLICY.defaultModes), names);
   const rows = interpretationSettings({ intent: 'model', memory: 'nonsense' }, 'routing=shadow');
   assert.deepEqual(rows.map(row => row.family), names);
   const row = name => rows.find(entry => entry.family === name);

@@ -1,0 +1,38 @@
+// The schedules page: what is planned, what happened, and the user's decisions
+// about it. A task is created on its card in a chat (tools/builtins/scheduledTaskTool.js).
+import { createRouteRegistry } from './routeRegistry.js';
+import { readJsonBody, sendJson } from './transport.js';
+
+const TASK_ID = /^task_[0-9a-f-]{36}$/i;
+const ACTIONS = {
+  run: (tasks, { id }) => tasks.runNow(id),
+  stop: (tasks, { id }) => tasks.stopRun(id),
+  pause: (tasks, { id }) => tasks.pause(id),
+  resume: (tasks, { id }) => tasks.resume(id),
+  delete: (tasks, { id }) => tasks.remove(id),
+  'approve-command': (tasks, { id, command }) => tasks.approveCommand(id, command),
+};
+const CONFLICTS = new Set(['TASK_RUNNING', 'TASK_NOT_READY', 'TASK_DAY_LIMIT', 'COMMAND_NOT_WAITING', 'TOO_MANY_COMMANDS']);
+
+const view = ({ id, title, prompt, chatId, status, pausedFor = null, schedule, nextRunAt, failures, limits, usage, commands, run, runs, createdAt }) => ({
+  id, title, prompt, chatId, status, pausedFor, schedule, nextRunAt, failures, limits, usage, createdAt,
+  commands: commands.map(row => row.command), runningSince: run?.startedAt || null, runs,
+});
+
+export function createScheduledTaskRoutes({ tasks }) {
+  const list = async () => (await tasks.list()).filter(task => task.schedule).map(view);
+  return createRouteRegistry([
+    { method: 'GET', path: '/api/scheduled-tasks', auth: 'local-read', handler: async ({ response }) => sendJson(response, 200, { ok: true, tasks: await list() }) },
+    { method: 'POST', path: '/api/scheduled-tasks/action', auth: 'local-write', handler: async ({ request, response }) => {
+      const input = await readJsonBody(request, { maxBytes: 16_384 });
+      if (!TASK_ID.test(input?.id) || !Object.hasOwn(ACTIONS, input.action)) { sendJson(response, 400, { ok: false, error: 'INVALID_TASK_ACTION', message: 'A task id and a known action are required.' }); return; }
+      try {
+        await ACTIONS[input.action](tasks, input);
+        sendJson(response, 200, { ok: true, tasks: await list() });
+      } catch (error) {
+        const status = error.code === 'TASK_NOT_FOUND' ? 404 : CONFLICTS.has(error.code) ? 409 : 500;
+        sendJson(response, status, { ok: false, error: error.code || 'TASK_ACTION_FAILED', message: error.message });
+      }
+    } },
+  ]);
+}

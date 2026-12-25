@@ -28,8 +28,9 @@ export function renderInterpretationSettings(config = {}) {
         : option('', t('默认（{0}）', { 0: t(MODES[row.default]) }), draft[row.family]) + row.modes.map(mode => option(mode, t(MODES[mode]), draft[row.family])).join('')) +
       '</select></label>').join('')}
     </fieldset>
+    <p class="list-row-meta">默认按当前连接显示：评测过的模型读得准的几类由模型判断，没有评测过的模型先用旧规则。</p>
     <p class="list-row-meta">只对比：仍按旧规则处理，另外在本机记录模型的不同判断。</p>
-    <p class="list-row-meta">选了模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。设了用量上限的连接不发这个请求，一直用旧规则。</p>
+    <p class="list-row-meta">由模型判断但模型没有答复时，这条消息改用旧规则判断。限制或许可没读出来时，联网、操作手机或生成图片前会先问你。连接设了用量上限时，这个请求也算进上限。</p>
     <p role="status" aria-live="polite">${escapeHtml(message)}</p></section>`;
 }
 

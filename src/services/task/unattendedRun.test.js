@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ReminderScheduler } from '../../reminders/scheduler.js';
 import { addFileSafetyRule } from '../../safety/fileSafetyAllowlist.js';
 import { loadState, updateStateAtomically } from '../../state/stateStore.js';
@@ -10,7 +11,9 @@ import { startModelFixture } from '../../testSupport/e2e/modelFixture.js';
 import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import { persistPermissionRule } from '../../tools/permissions.js';
 import { bootstrapBuiltinTools, getTool } from '../../tools/registry.js';
+import { sandboxSupport } from '../../safety/commandSandbox.js';
 import { drainPostTurnTasks } from '../../runtime/postTurnTasks.js';
+import { liveRunsFor } from '../../runtime/liveRuns.js';
 import { createUnattendedRunner } from './unattendedRun.js';
 
 // Real turns against a model on loopback: the product's own prompt, tool loop,
@@ -21,7 +24,7 @@ process.env.MELO_TEST_MODE = '1';
 delete process.env.MELO_MOCK_RESPONSE;
 bootstrapBuiltinTools();
 let script = [];
-const model = await startModelFixture({ reply: () => script.shift() ?? 'Done.' });
+const model = await startModelFixture({ internal: { interpretation: () => 'no reading' }, reply: () => script.shift() ?? 'Done.' });
 await writeFile(join(home, 'config.json'), JSON.stringify(model.config()));
 const store = new ReminderScheduler({ home });
 const runner = createUnattendedRunner({ home, store });
@@ -37,6 +40,8 @@ async function addTask(limits) {
   await mkdir(folder, { recursive: true });
   return { ...task, folder };
 }
+// What the notifications of this task's conversation said, newest first.
+const told = task => liveRunsFor(home).snapshot({ notice: 0 }).notices.filter(row => row.chatId === task.chatId).map(row => row.kind).reverse();
 async function run(task, ...replies) {
   script = replies;
   const before = model.requests.length;
@@ -53,6 +58,7 @@ test('a run writes in its own folder, uses an approved command and is recorded i
   const result = await run(task, call('file_write', { path: 'digest.md', content: 'Digest' }), call('bash', { command: 'bash collect.sh' }), 'The digest is ready.');
   assert.deepEqual(result.outputs.map(row => row.ok), [true, true], JSON.stringify(result.outputs));
   assert.deepEqual(result.waiting, []);
+  assert.deepEqual(told(task), ['done']);
   assert.equal(await readFile(join(task.folder, 'digest.md'), 'utf8'), 'Digest');
   assert.equal(await readFile(join(task.folder, 'collected.txt'), 'utf8'), 'collected');
   const state = await loadState({ home });
@@ -116,6 +122,24 @@ test('an approved command no longer runs once the files it names were changed', 
   assert.equal(await exists(join(task.folder, 'tools', 'changed.txt')), false);
 });
 
+test('an approved command that the system sandbox stops waits for the user and is not run outside it', { skip: !sandboxSupport().kind }, async t => {
+  // Temporary folders are writable inside the sandbox, so the target lies in the repository's ignored folder.
+  const root = fileURLToPath(new URL('../../../.tmp/', import.meta.url));
+  await mkdir(root, { recursive: true });
+  const beyond = await realpath(await mkdtemp(join(root, 'unattended-beyond-')));
+  t.after(() => rm(beyond, { recursive: true, force: true }));
+  const task = await addTask();
+  const command = `printf inside > inside.txt; printf x > "${beyond}/new.txt"`;
+  await runner.approveCommand(task.id, command);
+  const result = await run(task, call('bash', { command }), call('bash', { command, outside_sandbox: true }), 'It waits for you.');
+  assert.deepEqual(result.outputs.map(row => row.ok), [false, false], JSON.stringify(result.outputs));
+  assert.deepEqual(result.waiting, [{ operation: 'bash_outside_sandbox', target: command }], 'there is nothing here that an approval for the task could allow');
+  assert.equal(await readFile(join(task.folder, 'inside.txt'), 'utf8'), 'inside', 'it did start, inside the sandbox');
+  assert.equal(await exists(join(beyond, 'new.txt')), false);
+  assert.equal((await stored(task.id)).status, 'waiting', 'the schedule stands still until the user looks');
+  assert.equal(told(task)[0], 'needs_you');
+});
+
 test('a run that spends its allowance ends, and the day has a limit of its own', async () => {
   const task = await addTask({ runTokens: 30_000, dayTokens: 40_000 });
   await run(task, ...Array.from({ length: 30 }, (_, index) => call('file_write', { path: `part-${index}.md`, content: 'word '.repeat(400) })));
@@ -124,6 +148,31 @@ test('a run that spends its allowance ends, and the day has a limit of its own',
   assert.ok(usage.tokens <= 30_000, String(usage.tokens));
   await store.changeTask(task.id, row => { row.status = 'ready'; row.usage.tokens = 39_000; });
   await assert.rejects(runner.run(task.id), { code: 'TASK_DAY_LIMIT' });
+});
+
+test('a run whose limits could not be read stays offline and does not hold up the next one', async () => {
+  const plain = model.config();
+  await writeFile(join(home, 'config.json'), JSON.stringify({ ...plain, interpretation: { restrictions: 'model' } }));
+  try {
+    const task = await addTask();
+    const result = await run(task, call('fetch_url', { url: 'https://example.com/' }), 'Could not look it up.');
+    assert.ok(model.requests.some(request => request.kind === 'interpretation'), 'it was asked and gave no usable answer');
+    assert.equal(result.outputs[0].ok, false, JSON.stringify(result.outputs));
+    assert.deepEqual(result.waiting, []);
+    assert.equal((await stored(task.id)).status, 'ready');
+  } finally { await writeFile(join(home, 'config.json'), JSON.stringify(plain)); }
+});
+
+test('a run is in the list of running work, ends when it is stopped there, and is not announced', async () => {
+  const task = await addTask();
+  script = [{ stream: ['Working', new Promise(() => {})] }];
+  const running = runner.run(task.id), row = () => liveRunsFor(home).snapshot().runs.find(live => live.chatId === task.chatId);
+  for (const end = Date.now() + 10_000; !row() && Date.now() < end;) await new Promise(done => setTimeout(done, 20));
+  assert.deepEqual([row().kind, row().title, row().status], ['task', 'Digest', 'running']);
+  assert.equal(liveRunsFor(home).stop({ runId: row().runId }), true);
+  assert.equal((await running).outcome, 'cancelled');
+  assert.equal(row(), undefined);
+  assert.deepEqual([(await stored(task.id)).status, told(task)], ['ready', []]);
 });
 
 test('closing Melo stops the run and leaves it to the user', async () => {

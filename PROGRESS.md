@@ -2,12 +2,47 @@
 
 用户同意开始第二批（“四件都做”），这是 B2。此前窗口断开就中止任务，桌面版关窗口会直接退出 Melo。
 现在服务持有任务，窗口只显示。关窗口继续跑，重新打开接着看，顶栏列出全部任务并可停止，最多同时 5 个，完成或等确认时发 macOS 通知。
-链路：`chatRoutes.js` → `liveChatRun.js:startChatRun` → `liveRuns.js` 登记，窗口经 `runStream.js` 跟随；停止走 `/api/runs/stop`；Mac 壳由 `RunMonitor.swift` 长轮询，决定通知、关窗口和退出时怎么做。无人值守任务用同一份登记。
+链路：`chatRoutes.js` → `liveChatRun.js:startChatRun` → `liveRuns.js` 登记，窗口经 `runStream.js` 跟随；停止走 `/api/runs/stop`；Mac 壳由 `RunMonitor.swift` 长轮询，决定通知、关窗口和退出时怎么做。到点运行的定时任务走 `unattendedRun.js`，用同一份登记，所以也在列表里、能停、会通知。
 等用户确认时不过期、不自己同意，`userWait.js` 暂停这一轮的时钟。没有登记的入口仍是 120 秒。
 退出先问，再停下全部任务并写完记录才放开数据目录，记为已中断，不自动重做。重启后继续留给 B3。
 跨端：桌宠的停止同步改为通知服务。iPhone、Android 有自己的对话执行，未改。`shared/agent/` 未改。
-测试（云端 Linux）：直接相关的服务、界面、脚本测试 1,403 项通过，5 项按平台跳过。其中端到端 `src/http/backgroundRun.http.test.js` 用真实服务验证关窗口、接回、等确认、停止和退出。浏览器端到端 `desktop-ui/e2e/backgroundRun.browser.test.js` 连跑三次通过。Swift 编译本机跑不了，由 PR 检查运行。
+测试（云端 Linux，已并入 #56 至 #59，含真实 bubblewrap 沙箱）：直接相关的服务、界面、脚本测试 2,015 项通过，其余按平台跳过。其中端到端 `src/http/backgroundRun.http.test.js` 用真实服务验证关窗口、接回、等确认、停止和退出。浏览器端到端 `desktop-ui/e2e/backgroundRun.browser.test.js` 也通过，并修好了一处列表把刚结束的任务当成在运行的问题。Swift 编译本机跑不了，由 PR 检查运行。
 未覆盖：macOS 上的关窗口、通知、退出询问和休眠，需要按文档在真机上试。[行为、链路、边界与步骤](docs/background-runs-20261225.md)。
+
+## 2026-12-25 — 定时任务：到时间真的去做 · feat/scheduled-tasks
+
+用户同意做第二批（“四件都做”），这是三点修改方案的 B1，接在 12-24 的后台任务底座上。支持一次、每天、每周和固定间隔，按用户的时区算。
+行为：在对话里说要做什么，用户在卡片上同意后才保存。错过的只补一次，连续 3 次失败自动暂停，当天额度用完推到第二天。Melo 关着时不运行。
+链路：`scheduledTaskTool.js` → `permissions.js:requestTaskScopeApproval`（卡片，不留规则）→ `scheduledTasks.js:add` 存进 `reminders.json`。到点由 `scheduledTasks.js` → `unattendedRun.js:run` → `taskRecord.js:claimDueRun` 认领并同时写好下一次时间，再走普通聊天流程。
+页面在自定义 → 定时任务，`features/schedules/` → `/api/scheduled-tasks` → `scheduledTasks.js`。继续、现在运行和允许命令只在页面上，模型碰不到。无人在场的运行拿不到定时工具。
+决定：重启打断的运行仍等用户，不自动重跑（沿用底座）。失败不重试、不换模型，不在这次范围。运行时长、系统通知和“正在进行”的清单归后台长任务那一片。
+提示词：16K 窗口的本地模型几乎没有余量，新工具的说明会把对话摘要挤掉，所以新说明写得很短，提醒工具的说明也缩短并去掉两个不用的字段。
+并入系统沙箱后：批准过的命令被沙箱拦下时，运行停下等用户，不在沙箱外重跑，页面不给允许按钮，改为说明怎么办。两边的工具说明合起来又超出 16K 窗口，删掉了 `file_delete`、`file_move`、`grep` 说明里只讲内部实现的句子。
+测试：直接相关的 1442 条（已并入 #56、#57、#59）在本地通过，含真实 bubblewrap 沙箱。`scheduledTasks.http.test.js` 启动真实服务并拨动时钟：同意后保存，到点真的写出文件并留下记录，运行中强制结束进程再启动没有跑第二次。`scheduledTasks.test.js` 用假时钟测补跑、连续失败、当天额度和同时运行的上限。页面和卡片的浏览器流程 `desktop-ui/e2e/scheduledTask.browser.test.js` 在 PR 的 CI 通过（并入沙箱之前的提交）。
+未覆盖：真实模型、macOS 与 Mac 睡眠唤醒、手机上直接创建。[规则与边界](docs/unattended-tasks-20261224.md)。
+
+## 2026-12-25 — 命令在系统沙箱里运行 · feat/command-sandbox
+
+三点修改方案的 A5，用户要求“四件都做”。此前命令批准后就有账号的全部权限，还能读到 `config.json` 里的密钥。
+规则：只能写工作文件夹、临时目录和工具缓存；存放密钥和登录信息的位置、MELO_HOME 不能读写。默认打开，可在「高级 → 运行行为」关闭。
+链路：`bashTool.js` 批准后 → `commandSandbox.js` 生成规则并选 `sandbox-exec` 或 `bwrap` → 失败且报错对得上规则时，`fileSafetyGate.js` 发 `bash_outside_sandbox` 卡片 → 同意后在沙箱外从头再运行一次。审批队列的固定命令走 `workspaceMutations.js:runLocalCommand`，也在沙箱里，不能放行。
+决定：放行只管一次，不能记住。没人在场时不放行，记入等待。命令自己成功时不重跑，只告诉模型哪里被拦。没有可用的沙箱时照旧运行，并在卡片和设置页写明。
+bash 工具多了参数 `outside_sandbox`，严格格式下必须出现，因此改了两条旧用例的假参数。CI 的 Linux 任务加装 bubblewrap。
+验证（云端 Linux，bubblewrap 0.9）：直接相关的 116 个测试文件通过，端到端流程在真实浏览器里通过。git、npm、Python、Go、C 编译在沙箱里照常工作。
+GitHub 的 macOS 机器上 `file-safety` 也通过，拦截、放行和内部构建都实际执行。
+未覆盖：用户的 Mac 上没试过。自带沙箱的构建工具（如 Swift 包）和 Docker 会被拦，要单次放行。报错不写原因的命令不会自动弹卡片。[规则与边界](docs/runtime-configuration.md)。
+
+## 2026-12-25 — 意图判断默认走模型 · feat/intent-model-default
+
+改造方案的 C2 和 C3。用户指出意图“没有改对”，因为默认还是旧规则，要求四件都做，这是第一件。
+行为：检索、限制、授权、续做、交付五类默认由模型判断，前提是读取模型评测过（ChatGPT 连接上的 `gpt-6-luna`）。其他连接默认不变。任务类型、技能、记忆未达标，不动。用户选过的保持原样。
+设了用量上限的连接也读，请求按估算占额度，中断时按估算入账，不再把连接卡住。回复中途补充的话也由模型读，限制当场生效。
+链路：`modes.js:measuredReader` → `turnReading.js:turnModes` → 各家族；补充 → `supplements.js:startReading` → `supplementReading.js` → 本轮限制、`turnToolPolicy.js:amend`、`goal.js:amendedReading`；用量 → `usageLedger.js:beginUsage`。
+边界：权限、审批、命令白名单、网址安全和打码仍是固定规则。规则和模型读出的限制取并集。没有答复时改回旧规则，限制或授权没读出来先问用户。
+顺带修正：默认打开后几乎每轮都带“生图先问”，它会让没用上的补充不再自动接着发，已不算作用户的限制。
+验证：快速档选中 2298 个 JS 测试，2257 个通过，40 个浏览器测试因云端没有 Chrome 无法启动，交给 CI，1 个跳过。端到端 `modelDefault.http.test.js` 用同一要求的多种说法验证拦住和放行，拿掉中途补充的读取后会变红。三个测试文件的模拟回复不是合格的解读，改为明确指定旧规则。
+合并后审计检查变红：评测过的模型名写进了共享契约，触犯“模型名只留在目录模块”的规则。已挪到 `providerDefaults.js` 的 `auxiliary.measuredInterpreters`，行为不变。
+未验：真实模型读中途补充、真实界面、其他连接、手机真机（未接入）。[开关、边界与评测](docs/interpretation-20261222.md)。
 
 ## 2026-12-25 — 修好依赖里的已知漏洞 · fix/dependency-vulnerabilities
 

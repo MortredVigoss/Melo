@@ -32,9 +32,7 @@ export const fileDeleteTool = {
   name: 'File Delete',
   description:
     'Move one or more FILES OR SYMLINKS into the trash quarantine. ' +
-    'Directories are NOT supported — recursive directory delete needs an atomic dirfd-walk ' +
-    'primitive that melo does not yet implement. To remove a directory, file_delete each entry ' +
-    'one at a time, or fall back to bash (Phase 2D will gate it through bashRiskParser). ' +
+    'Directories are NOT supported: to empty one, pass the files in it. ' +
     'The user sees TWO confirmation dialogs: an intent prompt followed by a filename / "DELETE" string check. ' +
     'Files land in $MELO_HOME/.melo-trash/ and can be put back with the file_restore tool (use the operationId this call returns); they are kept for at least 7 days and never removed automatically. ' +
     'Sensitive paths (system, credential, $MELO_HOME) are hard-rejected. ' +

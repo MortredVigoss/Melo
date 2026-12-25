@@ -99,13 +99,13 @@ export function createLiveRuns({ limit = LIVE_RUN_LIMIT, now = Date.now } = {}) 
         run.replay.answered(questionId);
         if (run.questions.delete(questionId)) changed();
       },
-      /** `outcome`: { result } | { error }. `failed`: a result that did not deliver. `needsUser`: something was left for the user. */
+      /** `outcome`: { result } | { error }. `failed`: a result that did not deliver. `needsUser`: something was left for the user. `stopped`: the user ended it elsewhere. */
       finish(outcome = {}) {
         if (run.outcome) return;
-        run.outcome = { ...outcome, stopped: run.stopping };
+        run.outcome = { ...outcome, stopped: run.stopping || outcome.stopped === true };
         run.endedAt = now();
         run.questions.clear();
-        if (!run.stopping) notice(run, outcome.error || outcome.failed ? 'problem' : outcome.needsUser ? 'needs_you' : 'done');
+        if (!run.outcome.stopped) notice(run, outcome.error || outcome.failed ? 'problem' : outcome.needsUser ? 'needs_you' : 'done');
         run.watchers.clear();
         // What it did is saved; a window that comes now gets the result.
         run.replay.clear();

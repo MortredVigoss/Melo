@@ -16,13 +16,15 @@ const PRODUCT_ENV = /^(?:MELO|OPENAI|ANTHROPIC|CODEX)_/;
 /**
  * `entry` is the server file. The test names it itself (`src/server.js`)
  * because the gate finds the tests that start the server from their source.
+ * `codexLogin` is the login file of the ChatGPT connection, for a journey that uses one.
  * `signal` gives up a start that hangs.
  */
-export async function startMelo({ entry, config, state, env = {}, signal }) {
+export async function startMelo({ entry, config, state, env = {}, codexLogin, signal }) {
   if (!entry) throw new Error("startMelo needs entry: 'src/server.js'");
   const home = await realpath(await mkdtemp(join(tmpdir(), 'melo-e2e-')));
   if (config) await writeFile(join(home, 'config.json'), JSON.stringify(config));
   if (state) { await mkdir(join(home, 'desktop')); await writeFile(join(home, 'desktop/state.json'), JSON.stringify(state)); }
+  if (codexLogin) { await mkdir(join(home, 'codex')); await writeFile(join(home, 'codex/auth.json'), JSON.stringify(codexLogin)); }
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !PRODUCT_ENV.test(name)));
   const problems = [];
   let child = null, closed = null, log = '', disposed = false;

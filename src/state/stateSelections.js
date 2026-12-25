@@ -63,6 +63,7 @@ export function ensureSelectedEntities(state) {
     'agents',
     'connectors',
     'advanced',
+    'schedules',
     'memory',
     'safety',
     // Legacy persisted value. The desktop UI migrates this to Advanced at

@@ -1167,6 +1167,8 @@ function leaveRun() {
   return released;
 }
 
+/** This window received the end of this run, so an older list that still holds it is out of date. */
+const endedHere = requestId => chatState.settledRuns.has(requestId) && !chatState.stoppedRuns.has(requestId);
 const settledHere = requestId => chatState.settledRuns.has(requestId) || chatState.activeTurn?.requestId === requestId;
 
 /** The runs of the service, whenever they are read and whenever the page changes: the chat in view shows its own run. */
@@ -1988,4 +1990,4 @@ export function isSending() {
 // Tests and diagnostics.
 export const getState = () => chatState;
 
-export { prepareThreadNavigation, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, followRuns, settledHere, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };
+export { prepareThreadNavigation, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, followRuns, settledHere, endedHere, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };

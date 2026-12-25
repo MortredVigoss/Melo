@@ -23,7 +23,7 @@ function harness(t) {
       return { runs: state.runs, notice: 7, notices: state.notices.splice(0) };
     },
     render: paint, bgRender: paint, notify: ({ text }) => toasts.push(text), refreshBootstrap: async () => { refreshes++; },
-    chatInView: () => state.view, followRuns: runs => followed.push(runs.map(run => run.runId)), settledHere: id => id === 'request-mine',
+    chatInView: () => state.view, followRuns: runs => followed.push(runs.map(run => run.runId)), settledHere: id => id === 'request-mine', endedHere: id => state.ended === id,
     sendingHere: () => state.sending, pageIdle: () => state.idle,
     escapeHtml: value => String(value ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`),
   });
@@ -51,6 +51,9 @@ test('the bar names what runs and what waits; the list opens a chat and stops a 
   assert.equal(h.main.querySelectorAll('.live-run').length, 1);
   h.feature.closeOnOutsideClick({ target: h.main });
   assert.equal(h.main.querySelector('.live-run'), null);
+  h.state.ended = 'request-b';
+  h.feature.closeOnOutsideClick({ target: h.main });
+  assert.doesNotMatch(h.feature.renderLiveRuns(), /live-runs/, 'a run that ended here is gone before the next list');
 });
 
 test('a run that ends out of sight is told once, and a failed read keeps the list', async t => {

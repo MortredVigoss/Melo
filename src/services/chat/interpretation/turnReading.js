@@ -4,17 +4,24 @@ import { interpretationModes } from '../../../../shared/agent/interpretation/mod
 import { visionConnection } from '../../../images/imageSettings.js';
 import { turnModel } from '../conversationSelection.js';
 import { updateStateAtomically } from '../../../state/stateStore.js';
-import { interpretTurn, interpretationConnection } from './turnInterpretation.js';
+import { interpretTurn, interpretationConnection, measuredTurn } from './turnInterpretation.js';
 
 const kindsOf = attachments => (attachments || []).map(row => String(row?.kind || '').toLowerCase()).filter(Boolean);
 const PREVIOUS_MESSAGES = 4;
-// No answer was to be expected: nothing to read, or a connection that is never asked.
-const SKIPPED = ['NO_TEXT', 'NO_CONNECTION', 'CONNECTION_LIMITED'];
+// No answer was to be expected: nothing to read, no connection, or a usage limit that refused the request before it was sent.
+const skipped = reason => ['NO_TEXT', 'NO_CONNECTION'].includes(reason) || /^BUDGET_/u.test(reason);
 
 // Both attempts together wait no longer than one may. What is left of it has to be enough for an answer.
 const WAIT_MS = AGENT_LOOP_CONTRACT.interpretation.timeoutMs, RETRY_MS = 1500;
 
-export const interpretationDecides = (config, env, family) => interpretationModes(config.interpretation, env?.MELO_INTERPRETATION)[family] === 'model';
+function readerOf({ config, env = {}, agentModel, model, ownModel = false }) {
+  return { config, env: ownModel ? { ...env, MELO_INTERPRETER_MODEL: '' } : env, connection: { ...interpretationConnection(config, env, agentModel), ...(model ? { model } : {}) } };
+}
+
+/** Who decides each family of a message, given whoever would read it (`readingConnection`). `modes` is what the user saved. */
+export function turnModes({ modes, env = {}, ...reader }) {
+  return interpretationModes(modes, env.MELO_INTERPRETATION, Boolean(reader.config) && measuredTurn(readerOf({ ...reader, env })));
+}
 
 /** What an interpretation reads of a conversation. `messages` ends before the current message. */
 export function interpretationTurn({ text, attachments, messages }) {
@@ -39,21 +46,20 @@ export function readingConnection(config, { attachments, env, agentModel }) {
  * Read the message before the turn decides anything about it. Resolves without
  * a request while no family is set to `model`, and never rejects.
  */
-export async function readTurn({ text, attachments, messages, config, modes: saved, env = {}, agentModel, model, ownModel = false, signal, createReply }) {
-  const modes = interpretationModes(saved, env.MELO_INTERPRETATION);
+export async function readTurn({ text, attachments, messages, signal, createReply, ...reader }) {
+  const modes = turnModes(reader), { config } = reader;
   if (!Object.values(modes).includes('model')) return Object.freeze({ modes });
   if (!text || !config) return Object.freeze({ modes, ok: false, reason: text ? 'NO_CONNECTION' : 'NO_TEXT', skipped: true, receipts: [] });
   const started = performance.now(), left = () => WAIT_MS - (performance.now() - started);
-  const attempt = () => interpretTurn({ withinMs: left(), ...interpretationTurn({ text, attachments, messages }), config, env: ownModel ? { ...env, MELO_INTERPRETER_MODEL: '' } : env, signal,
-    connection: { ...interpretationConnection(config, env, agentModel), ...(model ? { model } : {}) }, ...(createReply ? { createReply } : {}) });
+  const attempt = () => interpretTurn({ withinMs: left(), ...interpretationTurn({ text, attachments, messages }), ...readerOf(reader), signal, ...(createReply ? { createReply } : {}) });
   let outcome = await attempt();
   // Without a reading of the limits and requests the turn asks before it goes on, or cannot at all. Try once more first, if there is time.
-  if ([modes.restrictions, modes.authorization].includes('model') && !outcome.ok && ![...SKIPPED, 'CANCELLED'].includes(outcome.reason) && left() >= RETRY_MS) {
+  if ([modes.restrictions, modes.authorization].includes('model') && !outcome.ok && outcome.reason !== 'CANCELLED' && !skipped(outcome.reason) && left() >= RETRY_MS) {
     const again = await attempt();
     outcome = { ...again, durationMs: outcome.durationMs + again.durationMs, receipts: [...outcome.receipts, ...again.receipts] };
   }
   // Members of the turn inherit its context but work on other words, so the reading names its own.
-  return Object.freeze({ modes, text, ...outcome, ...(SKIPPED.includes(outcome.reason) ? { skipped: true } : {}) });
+  return Object.freeze({ modes, text, ...outcome, ...(!outcome.ok && skipped(outcome.reason) ? { skipped: true } : {}) });
 }
 
 /** Remember that a message only resumed the task before it, so a later one can find that task in any language. */

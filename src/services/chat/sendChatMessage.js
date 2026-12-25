@@ -21,7 +21,7 @@ import { beginChatRun, completeChatRun, interruptChatRun } from './turnLedger.js
 import { recordFailure } from '../../runtime/failureCounters.js';
 import { precompactIfNeeded } from './compactScheduler.js';
 import { runShadowInterpretation } from './interpretation/shadowRun.js';
-import { interpretationDecides, readingConnection, persistResumedTask, readTurn } from './interpretation/turnReading.js';
+import { readingConnection, persistResumedTask, readTurn, turnModes } from './interpretation/turnReading.js';
 import { imageFollowUpAttachments, restoreImageRetry, persistResolvedImageTask, persistImageProgress } from './imageTurnState.js';
 import { persistToolTrace, readToolTraceText, buildToolTraceMessage } from './toolTraceReplay.js';
 import { withElevationSurface } from '../../domain/agent/capabilityScope.js';
@@ -275,17 +275,18 @@ async function executeChatTurn({
     activeProject?.id || null,
   );
   // Read what the user asks for while the message is prepared and saved. Resolves
-  // at once unless a family of config.interpretation is set to `model`.
-  const startReading = () => measureStage('intent.interpret', () => readTurn({ text: trimmed, attachments: attachments || [], messages: chat.messages.slice(),
-    modes: config.interpretation, env: context.env, signal, ...readingConnection(config, { attachments: attachments || [], env: context.env, agentModel: activeAgentProfile?.model }) }));
+  // at once unless a family of config.interpretation is set to `model`, by the user or by default.
+  const reader = () => ({ modes: config.interpretation, env: context.env, ...readingConnection(config, { attachments: attachments || [], env: context.env, agentModel: activeAgentProfile?.model }) });
+  const readingDecidesOn = family => turnModes(reader())[family] === 'model';
+  const startReading = () => measureStage('intent.interpret', () => readTurn({ text: trimmed, attachments: attachments || [], messages: chat.messages.slice(), signal, ...reader() }));
   // The interpretation can tell that the message is about an earlier picture. Otherwise the picture is found first.
   const stoppedBefore = signal?.aborted === true;
-  const early = interpretationDecides(config, context.env, 'continuation') ? startReading() : null;
+  const early = readingDecidesOn('continuation') ? startReading() : null;
   attachments = await imageFollowUpAttachments({chat, content, attachments, imageTask, home, reading: early});
   const pendingReading = early || startReading();
   // What may be downloaded ahead of the turn depends on the limits in the message.
   const downloads = Boolean(trimmed) && (attachments?.length > 0 || requestUrls(trimmed).length > 0) &&
-    ['restrictions', 'continuation'].some(family => interpretationDecides(config, context.env, family));
+    ['restrictions', 'continuation'].some(readingDecidesOn);
   const readBeforeDownload = downloads ? await pendingReading : null;
   // Stopped while it was read: the message is still saved as it was written, and the turn ends after that.
   const stoppedReading = !stoppedBefore && (early || downloads) && signal?.aborted === true;

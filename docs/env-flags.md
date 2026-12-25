@@ -12,6 +12,7 @@
 | 离线记忆 | MELO_OFFLINE_ONLY | false，不改变聊天服务连接 |
 | 附件提取 | MELO_DISABLE_MEDIA | false；对应 mediaExtraction=true |
 | 外部网页读取 | MELO_DISABLE_EXTERNAL_WEB_READERS | false；对应 externalWebReaders=true |
+| 命令的系统沙箱 | MELO_DISABLE_COMMAND_SANDBOX | false；对应 commandSandbox=true |
 | 工具记录 | MELO_TOOL_TRACE_ALWAYS | false |
 
 以上接受 1/0 或 true/false（大小写不敏感），无效 / 空值使用已保存值。界面显示有效值、覆盖来源和锁定状态。允许浏览器工具不等于授权执行，原有审批继续有效。
@@ -45,7 +46,7 @@
 | MELO_TEST_MODE | 1 启用隔离测试行为，不用于真实用户启动 |
 | MELO_ALLOW_USER_HOME_IN_TESTS | 测试进程默认不会落到用户数据目录（没有 MELO_HOME 或它指向 `.tmp/melo-home-user` 时改用本进程的临时目录）；设为 1 才放行。仓库里没有任何地方设置它，日常不要用 |
 | MELO_DEFERRED_TOOLS | 0 关闭主 Agent 的 MCP 工具定义按需加载，恢复每次请求携带全部定义；其他值为默认开启。配置键 `deferredTools: false` 等效 |
-| MELO_INTERPRETATION | 本进程内覆盖 `config.interpretation`：`shadow` 对全部回合家族生效（不含 skills 和 memory），或逐个写 `intent=model,restrictions=shadow`。取值 rules / shadow / model，空值和无效值使用已保存设置，没有保存的家族用各自的默认值。被覆盖的家族在设置页里锁定。各家族含义、日志与评测见[回合解读](interpretation-20261222.md) |
+| MELO_INTERPRETATION | 本进程内覆盖 `config.interpretation`：`shadow` 对全部回合家族生效（不含 skills 和 memory），或逐个写 `intent=model,restrictions=shadow`。取值 rules / shadow / model，空值和无效值使用已保存设置，没有保存的家族用各自的默认值（只有评测过的读取模型才默认走模型）。被覆盖的家族在设置页里锁定。各家族含义、日志与评测见[回合解读](interpretation-20261222.md) |
 | MELO_INTERPRETER_MODEL | 指定回合解读使用的模型 ID，优先于 `config.interpretation.model` |
 | MELO_FIXTURE_IGNORE_TERM | 1 让专用生命周期夹具忽略正常退出信号 |
 | MELO_SKIP_NATIVE_LAUNCH | 1 仅在红绿灯脚本跳过原生启动；报告必须注明，不能当成原生验收 |
