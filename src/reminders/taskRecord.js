@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { nextRunAt, validSchedule } from './schedule.js';
 import { DEFAULT_RUN_DEADLINE_MS, DEFAULT_RUN_MAX_INPUT_TOKENS, DEFAULT_RUN_MAX_TOOL_CALLS } from '../runtime/runBudget.js';
 
 // A task the user hands over to run while nobody is there. It lives in the same
@@ -11,6 +12,9 @@ const MAX_COMMANDS = 50, MAX_RUNS = 20;
 // With less than this left for the day, a run would stop before it did anything.
 const MIN_RUN_TOKENS = 20_000;
 const STATUSES = ['ready', 'waiting', 'paused'];
+// Runs that ended without their work, one after another, before the task is paused.
+export const MAX_FAILURES = 3;
+const FAILED = new Set(['failed', 'budget_exhausted']);
 const DEFAULT_LIMITS = Object.freeze({
   runTokens: DEFAULT_RUN_MAX_INPUT_TOKENS, dayTokens: DEFAULT_RUN_MAX_INPUT_TOKENS * 3,
   runMs: DEFAULT_RUN_DEADLINE_MS, toolCalls: DEFAULT_RUN_MAX_TOOL_CALLS,
@@ -26,6 +30,7 @@ export function validTask(task) {
   return isTask(task) && [task.id, task.title, task.prompt, task.chatId, task.agentId].every(text) &&
     STATUSES.includes(task.status) && Object.keys(DEFAULT_LIMITS).every(key => count(task.limits?.[key]) && task.limits[key] > 0) &&
     Array.isArray(task.commands) && task.commands.every(row => text(row?.command) && Array.isArray(row.inputs)) &&
+    (task.schedule === undefined || validSchedule(task.schedule) && (task.nextRunAt === null || Number.isFinite(task.nextRunAt)) && count(task.failures)) &&
     Array.isArray(task.runs) && text(task.usage?.day) && count(task.usage.tokens) &&
     (task.run === null || text(task.run?.requestId) && count(task.run.reserved));
 }
@@ -36,12 +41,14 @@ function dayOf(now) {
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-');
 }
 
-export function newTask({ title, prompt, agentId = 'main', limits = {} }, now = Date.now()) {
+export function newTask({ title, prompt, agentId = 'main', limits = {}, schedule }, now = Date.now()) {
   const task = {
     kind: TASK_KIND, id: `task_${randomUUID()}`, title: String(title || '').trim(), prompt: String(prompt || '').trim(), agentId,
     // The conversation is made by the first run. Its id decides the task's folder, so it is fixed now.
     chatId: randomUUID(), status: 'ready', limits: { ...DEFAULT_LIMITS, ...limits },
     commands: [], usage: { day: dayOf(now), tokens: 0 }, run: null, runs: [], createdAt: new Date(now).toISOString(),
+    // A time that passed while the user read the card is due at once.
+    ...(schedule ? { schedule, nextRunAt: validSchedule(schedule) ? nextRunAt(schedule, now) ?? now : null, failures: 0 } : {}),
   };
   if (!validTask(task)) throw taskError('INVALID_TASK', 'A task needs a title, instructions and positive limits.');
   return task;
@@ -67,6 +74,44 @@ export function claimRun(task, now = Date.now()) {
   return task.run;
 }
 
+/**
+ * The same for a run whose time has come. Its next time is set in the same
+ * change, so a restart at any moment finds this run taken and not due again.
+ * Times missed while Melo was closed are all behind the next one: one run
+ * stands for them.
+ */
+export function claimDueRun(task, now = Date.now()) {
+  const dueAt = task.nextRunAt;
+  if (!Number.isFinite(dueAt) || dueAt > now) throw taskError('TASK_NOT_DUE', 'This task is not due.');
+  const run = claimRun(task, now);
+  run.dueAt = dueAt;
+  task.nextRunAt = nextRunAt(task.schedule, now);
+  return run;
+}
+
+/** The day's allowance is used up, so what is due today waits for the first time tomorrow. */
+export function waitForNextDay(task, now = Date.now()) {
+  const date = new Date(now);
+  const tomorrow = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
+  task.runs = [{ requestId: `run_${randomUUID()}`, startedAt: date.toISOString(), finishedAt: date.toISOString(), outcome: 'day_limit', tokens: 0, waiting: [], dueAt: task.nextRunAt }, ...task.runs].slice(0, MAX_RUNS);
+  task.nextRunAt = nextRunAt(task.schedule, tomorrow - 1) ?? tomorrow;
+}
+
+/** The user lets the task go on. A single run that has had its time runs now. */
+export function resumeTask(task, now = Date.now()) {
+  if (task.status === 'ready') return;
+  task.status = 'ready';
+  delete task.pausedFor;
+  if (!task.schedule) return;
+  task.failures = 0;
+  task.nextRunAt = nextRunAt(task.schedule, now) ?? now;
+}
+
+export function pauseTask(task) {
+  task.status = 'paused';
+  delete task.pausedFor;
+}
+
 /** Ends the run it was claimed for. Anything that waits, or may have been cut off halfway, needs the user before the next run. */
 export function settleRun(task, { requestId, outcome, tokens, waiting = [], error = null }, now = Date.now()) {
   const run = task.run;
@@ -74,9 +119,13 @@ export function settleRun(task, { requestId, outcome, tokens, waiting = [], erro
   const used = count(tokens) ? tokens : run.reserved;
   task.usage = { ...task.usage, tokens: Math.max(0, task.usage.tokens - run.reserved + used) };
   task.runs = [{ requestId, startedAt: run.startedAt, finishedAt: new Date(now).toISOString(), outcome, tokens: used, waiting,
-    ...(error ? { error: String(error).slice(0, 600) } : {}) }, ...task.runs].slice(0, MAX_RUNS);
+    ...(run.dueAt === undefined ? {} : { dueAt: run.dueAt }), ...(error ? { error: String(error).slice(0, 600) } : {}) }, ...task.runs].slice(0, MAX_RUNS);
   task.run = null;
   if (task.status === 'ready' && (waiting.length || ['needs_user', 'interrupted'].includes(outcome))) task.status = 'waiting';
+  if (task.schedule && outcome !== 'cancelled') {
+    task.failures = FAILED.has(outcome) ? task.failures + 1 : 0;
+    if (task.failures >= MAX_FAILURES && task.status === 'ready') { task.status = 'paused'; task.pausedFor = 'failures'; }
+  }
   return true;
 }
 
@@ -88,5 +137,5 @@ export function recoverTask(task, now = Date.now()) {
 
 /** The user deleted the task's conversation, and its folder may be gone with it. */
 export function leaveConversation(task) {
-  return { ...task, chatId: randomUUID(), status: 'paused', commands: [] };
+  return { ...task, chatId: randomUUID(), status: 'paused', pausedFor: 'conversation', commands: [] };
 }

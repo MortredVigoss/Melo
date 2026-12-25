@@ -1,3 +1,14 @@
+## 2026-12-25 — 定时任务：到时间真的去做 · feat/scheduled-tasks
+
+用户同意做第二批（“四件都做”），这是三点修改方案的 B1，接在 12-24 的后台任务底座上。支持一次、每天、每周和固定间隔，按用户的时区算。
+行为：在对话里说要做什么，用户在卡片上同意后才保存。错过的只补一次，连续 3 次失败自动暂停，当天额度用完推到第二天。Melo 关着时不运行。
+链路：`scheduledTaskTool.js` → `permissions.js:requestTaskScopeApproval`（卡片，不留规则）→ `scheduledTasks.js:add` 存进 `reminders.json`。到点由 `scheduledTasks.js` → `unattendedRun.js:run` → `taskRecord.js:claimDueRun` 认领并同时写好下一次时间，再走普通聊天流程。
+页面在自定义 → 定时任务，`features/schedules/` → `/api/scheduled-tasks` → `scheduledTasks.js`。继续、现在运行和允许命令只在页面上，模型碰不到。无人在场的运行拿不到定时工具。
+决定：重启打断的运行仍等用户，不自动重跑（沿用底座）。失败不重试、不换模型，不在这次范围。运行时长、系统通知和“正在进行”的清单归后台长任务那一片。
+提示词：16K 窗口的本地模型几乎没有余量，新工具的说明会把对话摘要挤掉，所以新说明写得很短，提醒工具的说明也缩短并去掉两个不用的字段。
+测试：直接相关的 808 条在本地通过。`scheduledTasks.http.test.js` 启动真实服务并拨动时钟：同意后保存，到点真的写出文件并留下记录，运行中强制结束进程再启动没有跑第二次。`scheduledTasks.test.js` 用假时钟测补跑、连续失败、当天额度和同时运行的上限。云端没有 Chrome，页面和卡片的浏览器流程 `desktop-ui/e2e/scheduledTask.browser.test.js` 由 PR 的 CI 跑。
+未覆盖：真实模型、macOS 与 Mac 睡眠唤醒、手机上直接创建。[规则与边界](docs/unattended-tasks-20261224.md)。
+
 ## 2026-12-25 — 修好依赖里的已知漏洞 · fix/dependency-vulnerabilities
 
 承接 A4 扫描报出的 28 个包（主锁文件 25、桌宠 3，严重 2、高危 12）。升级后两份锁文件重扫都是 0，每周扫描应转绿。

@@ -344,6 +344,7 @@
         "src/domain/activity/**",
         "desktop-ui/fileSafetyResponse.js",
         "desktop-ui/features/approvals/**",
+        "desktop-ui/features/schedules/**",
         "desktop-ui/{taskPermissions,capabilityElevation}.browser.test.js",
         "desktop-ui/e2e/approval.browser.test.js"
       ],
@@ -354,6 +355,7 @@
         "/api/permissions/",
         "/api/safety/",
         "/api/capability-requests",
+        "/api/scheduled-tasks",
         "/api/capability-grants"
       ],
       "testGroups": [

@@ -1,0 +1,77 @@
+import { setLanguage } from '../../i18n.js';
+setLanguage('zh-CN');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { installApprovalsFeature } from '../approvals/index.js';
+import { escapeHtml } from '../../i18n.js';
+import { installSchedulesFeature } from './index.js';
+
+const HOUR = 3_600_000, NOW = Date.now();
+const tick = () => new Promise(done => setImmediate(done));
+const base = { id: 'task_1', title: '<b>摘要</b>', prompt: '整理 <i>资料</i>', chatId: 'chat-1', status: 'ready', pausedFor: null, failures: 0, runningSince: null, commands: [], runs: [],
+  schedule: { kind: 'weekly', days: [1, 3], time: '09:00', timeZone: 'Asia/Tokyo' }, nextRunAt: NOW + HOUR, limits: { dayTokens: 1_200_000 }, usage: { tokens: 0 } };
+const ran = extra => ({ requestId: 'r', startedAt: new Date(NOW).toISOString(), outcome: 'completed', tokens: 10, waiting: [], ...extra });
+
+function page(tasks, act = async () => ({ tasks })) {
+  const sent = [], notices = [];
+  const feature = installSchedulesFeature({
+    api: (path, options) => { if (!options) return Promise.resolve({ tasks }); sent.push(options.body); return act(options.body); },
+    getBootstrap: () => ({ settings: { activeView: 'customize', selectedCustomizeSection: 'schedules' } }), render() {}, bgRender() {}, notify: row => notices.push(row), escapeHtml });
+  return { sent, notices, feature, html: async () => { feature.renderPane(); await tick(); return feature.renderPane(); },
+    press: (action, dataset) => feature.actions[action]({ trigger: { dataset } }) };
+}
+
+test('the page shows what is planned and keeps user text out of the markup', async () => {
+  const empty = page([]);
+  assert.match(await empty.html(), /还没有定时任务/);
+  const html = await page([base]).html();
+  assert.match(html, /每周 周一、周三 09:00/);
+  assert.match(html, /Asia\/Tokyo/);
+  assert.match(html, /&lt;b&gt;摘要/);
+  assert.doesNotMatch(html, /<i>资料/);
+  assert.match(html, /data-task-action="pause"/);
+});
+
+test('each state offers what can be done in it', async () => {
+  const offered = async task => [...(await page([{ ...base, ...task }]).html()).matchAll(/data-task-action="(\w+)"/g)].map(match => match[1]);
+  assert.deepEqual(await offered({}), ['run', 'pause']);
+  assert.deepEqual(await offered({ runningSince: new Date(NOW).toISOString() }), ['stop']);
+  assert.deepEqual(await offered({ status: 'paused', pausedFor: 'failures', failures: 3 }), ['resume']);
+  assert.deepEqual(await offered({ schedule: { kind: 'once', at: NOW - HOUR, timeZone: 'UTC' }, nextRunAt: null, runs: [ran()] }), ['run']);
+  assert.match(await page([{ ...base, runs: [ran({ dueAt: NOW - HOUR })] }]).html(), /补跑，原定/);
+});
+
+test('only a command shown in full can be allowed, and deleting asks once more', async () => {
+  const waiting = [{ operation: 'bash', target: 'make "digest"', exact: true }, { operation: 'bash', target: 'curl [redacted]' }, { operation: 'delete', target: 'old.md' }];
+  const p = page([{ ...base, status: 'waiting', nextRunAt: null, runs: [ran({ outcome: 'needs_user', waiting })] }]);
+  const html = await p.html();
+  assert.equal(html.match(/schedule-approve-command/g).length, 1);
+  assert.match(html, /data-command="make &quot;digest&quot;"/);
+  await p.press('schedule-approve-command', { taskId: 'task_1', command: 'make "digest"' });
+  await p.press('schedule-delete', { taskId: 'task_1' });
+  assert.equal(p.sent.length, 1);
+  assert.match(await p.html(), /确认删除/);
+  await p.press('schedule-delete', { taskId: 'task_1' });
+  assert.deepEqual(p.sent, [{ id: 'task_1', action: 'approve-command', command: 'make "digest"' }, { id: 'task_1', action: 'delete' }]);
+});
+
+test('a refused action is explained and the list is read again', async () => {
+  const p = page([base], async () => { throw new Error('TASK_RUNNING'); });
+  await p.html();
+  await p.press('schedule-action', { taskId: 'task_1', taskAction: 'run' });
+  assert.equal(p.notices[0].text, '这个任务正在运行。');
+  assert.doesNotMatch(await p.html(), /aria-busy/);
+});
+
+test('the card says what the task does, when, and what it may touch', () => {
+  const approvals = installApprovalsFeature({ getBootstrap: () => ({}), app: null, api() {}, render() {}, bgRender() {}, notify() {}, refreshBootstrap() {}, toolPermissions: () => [], setToolPermissions() {}, escapeHtml, icon: { chip: '' } });
+  const html = approvals.renderTaskScopePrompt({ requestId: 'request', kind: 'task_scope', toolIds: ['scheduled_task'],
+    schedule: { title: '<b>摘要</b>', prompt: '整理资料', when: { kind: 'interval', minutes: 120, from: NOW, timeZone: 'UTC' }, firstRunAt: NOW + 2 * HOUR, commands: ['make digest', 'echo <x>'] } });
+  assert.match(html, /每 2 小时 · UTC/);
+  assert.match(html, /整理资料/);
+  assert.match(html, /make digest\necho &lt;x&gt;/);
+  assert.match(html, /自己再加载的其他文件不会核对/);
+  assert.doesNotMatch(html, /<b>摘要|本对话允许/);
+  assert.match(html, /tool-permission-allow-task/);
+  assert.match(html, /tool-permission-deny/);
+});

@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { createRunBudget } from '../../runtime/runBudget.js';
-import { approveCommand, claimRun, settleRun, taskError } from '../../reminders/taskRecord.js';
+import { approveCommand, claimDueRun, claimRun, pauseTask, resumeTask, settleRun, taskError } from '../../reminders/taskRecord.js';
 import { commandInputs } from '../../safety/commandInputs.js';
 import { createUnattendedAuthority } from '../../safety/unattended.js';
 import { createChatRecord } from '../../state/conversation.js';
@@ -31,9 +31,10 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     }, { home });
   }
 
-  async function perform(taskId, signal) {
+  async function perform(taskId, signal, { due, onStart }) {
     let run;
-    const task = await store.changeTask(taskId, (record, now) => { run = claimRun(record, now); });
+    const task = await store.changeTask(taskId, (record, now) => { run = (due ? claimDueRun : claimRun)(record, now); });
+    onStart?.();
     const budget = createRunBudget({ overrides: { maxTotalTokens: run.reserved, maxInputTokens: run.reserved, maxToolCalls: task.limits.toolCalls, deadlineMs: task.limits.runMs } });
     let authority = null, receipt = null, failure = null;
     try {
@@ -55,11 +56,11 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
   }
 
   return {
-    /** Resolves when the run has ended and is recorded, whatever its outcome. Rejects when the task may not run now. */
-    async run(taskId, { signal } = {}) {
+    /** Resolves when the run has ended and is recorded, whatever its outcome. Rejects when the task may not run now. `due` takes the run that its schedule calls for. `onStart` is told once the run is recorded as taken. */
+    async run(taskId, { signal, due = false, onStart } = {}) {
       if (stopping) throw taskError('RUNNER_STOPPED', 'Melo is closing.');
       const controller = new AbortController();
-      const work = perform(taskId, AbortSignal.any([controller.signal, signal].filter(Boolean)));
+      const work = perform(taskId, AbortSignal.any([controller.signal, signal].filter(Boolean)), { due, onStart });
       const entry = { controller, work };
       active.add(entry);
       try { return await work; } finally { active.delete(entry); }
@@ -73,8 +74,8 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
       return store.changeTask(taskId, (record, now) => approveCommand(record, { command, inputs }, now));
     },
     /** The user looked at what waited, or at the pause, and lets the task run again. */
-    resume: taskId => store.changeTask(taskId, task => { task.status = 'ready'; }),
-    pause: taskId => store.changeTask(taskId, task => { task.status = 'paused'; }),
+    resume: taskId => store.changeTask(taskId, resumeTask),
+    pause: taskId => store.changeTask(taskId, pauseTask),
     async stop() {
       stopping = true;
       for (const { controller } of active) controller.abort(new DOMException('Melo is closing.', 'AbortError'));

@@ -23,6 +23,7 @@ import { installProjectsFeature } from './features/projects/index.js';
 import { installAgentsFeature } from './features/agents/index.js';
 import { installChatFeature } from './features/chat/index.js';
 import { installApprovalsFeature } from './features/approvals/index.js';
+import { installSchedulesFeature } from './features/schedules/index.js';
 import { renderLocalSettings, installLocalSettings, applyLocalAppearance, shouldSendOnEnter, notifyLocalCompletion, nativeSettings } from './localSettings.js';
 import { installImagePreview } from './imagePreview.js';
 import { renderSyncConflicts } from './syncConflicts.js';
@@ -378,9 +379,11 @@ const chatFeature = installChatFeature({
 });
 featureActions.register(chatFeature.actions, 'chat');
 featureForms.register(chatFeature.forms, 'chat');
+const schedulesFeature = installSchedulesFeature({ getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml });
+featureActions.register(schedulesFeature.actions, 'schedules');
 // Customize page (architecture B3): skills, connectors, safety and Tools & Tasks sections.
 const customizeFeature = installCustomizeFeature({
-  agentsFeature, approvalsFeature, memoryFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, render, notify, escapeHtml,
+  agentsFeature, approvalsFeature, memoryFeature, schedulesFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, render, notify, escapeHtml,
   patchSettings, minimaxTtsConfigPatchForVoice, effectiveModelSetupDraft, resolveActiveMinimaxVoiceId, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel,
   getBootstrap: () => uiState.bootstrap,
   modelSetupDraft: () => uiState.modelSetupDraft,

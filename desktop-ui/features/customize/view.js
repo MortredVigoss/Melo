@@ -15,7 +15,7 @@ import { t, ui } from '../../i18n.js';
 const connectorText = (connector, field) => connector?.type === 'external-mcp' ? String(connector?.[field] || '') : t(String(connector?.[field] || ''));
 import { renderAdvancedPage } from '../../advancedPage.js';
 import { credentialChipState } from '../../credentialChip.js';
-import { agentsFeature, approvalsFeature, effectiveModelSetupDraft, escapeHtml, getBootstrap, memoryFeature, modelSetupDraft, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel } from './context.js';
+import { agentsFeature, approvalsFeature, effectiveModelSetupDraft, escapeHtml, getBootstrap, memoryFeature, modelSetupDraft, renderApprovalPanel, renderProjectArtifactShelf, renderTaskPanel, schedulesFeature } from './context.js';
 import { customizeState } from './state.js';
 import { refreshAdvancedStatus, refreshDomainCookies, refreshSafetyAllowlist, refreshSkillMarkdown } from './controller.js';
 
@@ -947,6 +947,14 @@ function renderCustomizePage() {
               <div class="list-row-meta">任务、能力状态与扩展管理。</div>
             </button>
             <button
+              class="section-button ${section === 'schedules' ? 'is-active' : ''}"
+              data-action="open-customize-section"
+              data-section="schedules"
+            >
+              <div class="list-row-title">定时任务</div>
+              <div class="list-row-meta">查看、暂停和删除到时间自动做的事。</div>
+            </button>
+            <button
               class="section-button ${section === 'memory' ? 'is-active' : ''}"
               data-action="open-customize-section"
               data-section="memory"
@@ -977,6 +985,8 @@ function renderCustomizePage() {
                 taskPanelHtml: renderTaskPanel(),
                 approvalPanelHtml: renderApprovalPanel(),
               })
+            : section === 'schedules'
+              ? schedulesFeature.renderPane()
             : section === 'memory'
               ? memoryFeature.renderPane()
             : section === 'safety'

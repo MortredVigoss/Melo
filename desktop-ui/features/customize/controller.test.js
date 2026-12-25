@@ -29,7 +29,7 @@ function harness({ bootstrap = page(), responses = {} } = {}) {
   let renders = 0, bgRenders = 0, refreshes = 0, topError = null, tts = { customVoiceId: '', engine: 'edge' };
   const state = { bootstrap };
   const context = {
-    agentsFeature: { renderPage: () => '', renderWorkbench: () => '' }, approvalsFeature: { renderGrants: () => '', renderCapabilityPrompt: () => '' }, memoryFeature: { renderPane: () => '' },
+    agentsFeature: { renderPage: () => '', renderWorkbench: () => '' }, approvalsFeature: { renderGrants: () => '', renderCapabilityPrompt: () => '' }, memoryFeature: { renderPane: () => '' }, schedulesFeature: { renderPane: () => '' },
     allChatAgentProfiles: () => [],
     api: async (path, options = {}) => { calls.push([path, options.method || 'GET', options.body]); const key = Object.keys(responses).find(p => path.startsWith(p)); const value = key ? responses[key] : {}; if (value instanceof Error) throw value; return structuredClone(value); },
     applyBootstrap: payload => { applied.push(payload); state.bootstrap = payload; }, applyBootstrapPreservingDrafts: payload => { applied.push(payload); state.bootstrap = payload; },
