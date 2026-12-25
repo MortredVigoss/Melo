@@ -74,6 +74,10 @@
 #app .reading-shell .neural-dashboard .page:has(>.chat-thread){max-width:clamp(940px,69vw,1110px);width:100%;margin:0 auto;padding:12px clamp(16px,3vw,50px) 22px}
 #app .reading-shell .thread-footer{width:min(100%,760px);margin-inline:auto}
 #app .reading-shell .chat-thread>.conversation-figure{right:0;width:min(35%,37vh,325px);opacity:1}
+/* With a full reading column beside it, the figure is larger and leans into the page margin. */
+@container (min-width:1010px){
+  #app .reading-shell .chat-thread>.conversation-figure{right:-64px;width:min(44%,49vh,430px)}
+}
 #app .reading-shell .message.user .message-bubble{background:var(--reading-rise);box-shadow:none}
 #app .reading-shell .message-list{--portrait-gap:clamp(138px,27%,295px)}
 #app .reading-shell .page-model{width:min(100%,815px);margin:0 auto;padding:24px clamp(18px,4vw,52px) 48px}

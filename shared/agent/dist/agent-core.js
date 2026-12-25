@@ -5947,7 +5947,7 @@ function resolvedModelCapabilities(connection = {}, model = connection.model) {
   const result = { ...normalizeModelCapabilities(connection.modelMetadata?.[model]) };
   const test = connection.visionTest;
   // Transport/auth/recognition failures do not establish a model capability.
-  if (test?.requestedModel === model && test.ok === true) result.vision = true;
+  if (test?.ok === true && test.requestedModel === model) result.vision = true;
   return { ...result, ...normalizeModelCapabilities(connection.modelCapabilities?.[model]) };
 }
 function connectionForModel(config = {}) {

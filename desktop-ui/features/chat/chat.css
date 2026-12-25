@@ -1125,6 +1125,37 @@
 .conversation-figure > [data-portrait-stage] {
   position:absolute; inset:0; width:100%; height:100%; opacity:0; pointer-events:none;
 }
+/* The largest tier stands closer to the reader and rises above the frame. The still
+   image follows the same crop as the renderer, whose fit table is in portraitRenderer.js. */
+.conversation-figure[data-tier="max"] > [data-portrait-stage] {inset:-20% 0 0; height:120%}
+.conversation-figure[data-tier="max"] > .conversation-tier-still {
+  inset:-18% 0 auto; height:133%; mask-image:linear-gradient(black 80%,transparent 88%);
+}
+.conversation-figure[data-tier="max"][data-pose="think"] > .conversation-tier-still {
+  height:123%; mask-image:linear-gradient(black 86%,transparent 95%);
+}
+.conversation-figure[data-tier="max"][data-pose="work"] > .conversation-tier-still {
+  height:128%; mask-image:linear-gradient(black 82%,transparent 90%);
+}
+/* One star for medium, two for high, three for max. */
+.conversation-figure[data-tier="medium"] .star-orbit > :is(.star-fire,.star-storm),
+.conversation-figure[data-tier="high"] .star-orbit > .star-storm {display:none}
+/* Resting places on the orbit. With reduced motion the animation ends at once, and
+   without these every star would settle on the face. */
+.conversation-figure .star-orbit > i {opacity:var(--front)}
+.conversation-figure .star-orbit > .star-ice {transform:translate(32cqw,17cqh)}
+.conversation-figure .star-orbit > .star-fire {transform:translate(-35cqw,30cqh)}
+.conversation-figure .star-orbit > .star-storm {transform:translate(-28cqw,2cqh) scale(.78)}
+/* The light behind the figure grows with the thinking level too. */
+.conversation-figure::before {
+  content:""; position:absolute; z-index:-1; inset:-6% 8% 0; pointer-events:none;
+  background:radial-gradient(ellipse 46% 56% at 50% 46%,
+    color-mix(in srgb,var(--reading-gold) var(--portrait-glow,0%),transparent),transparent 72%);
+}
+.conversation-figure[data-tier="medium"] {--portrait-glow:10%}
+.conversation-figure[data-tier="high"] {--portrait-glow:24%}
+.conversation-figure[data-tier="max"] {--portrait-glow:34%}
+.conversation-figure[data-tier="max"]::before {inset:-26% 8% 20%}
 .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:1}
 .chat-thread .conversation-figure[data-portrait-ready] > [data-portrait-stage] {opacity:.8}
 .conversation-figure[data-portrait-ready] > :not([data-portrait-stage]) {display:none}

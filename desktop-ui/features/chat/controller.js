@@ -574,7 +574,7 @@ async function handleCreateChat({
   selection = newChatSelection(),
 } = {}) {
   const previousOwner = currentOwner(), previousEpoch = chatState.editorEpoch;
-  const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:selection.model, reasoningChoice:selection.reasoning, contextArtifactIds:selection.artifactIds });
+  const payload = await chatApi.createChat({ mode, projectId, agentId, modelSelection:selection.model, ...(selection.reasoning ? { reasoningChoice:selection.reasoning } : {}), contextArtifactIds:selection.artifactIds });
   const created = payload?.createdChatId;
   if (typeof created !== 'string' || !created.trim()) throw new Error(t('请刷新后重试'));
   // The level belongs to the chat it was picked for. The next one starts from the model's own again.

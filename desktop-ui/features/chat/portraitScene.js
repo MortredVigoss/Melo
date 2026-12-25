@@ -13,6 +13,13 @@ export function portraitSelection({ tier, pose }) {
   return { tier, pose, files: files.map((name) => '/opening/' + name + '.webp') };
 }
 
+// The canvas may be taller than the figure so that a large tier can rise above it.
+// Both share the lower edge, and the figure's own height stays the unit.
+export function portraitPlacement(width, height, figureHeight) {
+  const base = figureHeight > 0 ? Math.min(figureHeight, height) : height;
+  return { x: width * 0.5, y: height - base * 0.499, unit: base * 0.947 };
+}
+
 // A late decode must never restore an older turn or override new input.
 export function portraitLoader(decode, apply, onFailure) {
   let active;
@@ -50,7 +57,9 @@ function mount(figure, canvas) {
     last = 0,
     time = 0,
     w = 0,
-    h = 0;
+    h = 0,
+    figureHeight = 0,
+    leaving = null;
   let aimX = 0,
     aimY = 0,
     lookX = 0,
@@ -73,8 +82,32 @@ function mount(figure, canvas) {
     last = 0;
     canvas.dataset.running = 'false';
   }
+  function clearLeaving() {
+    leaving?.remove();
+    leaving = null;
+  }
+  // Keep the last frame of the previous artwork on top and fade it out, so a change of pose never blinks.
+  function leave() {
+    clearLeaving();
+    if (!loaded || !visible()) return;
+    paint();
+    if (!loaded) return;
+    const copy = doc.createElement('canvas');
+    const context = copy.getContext('2d');
+    if (!context || !copy.animate) return;
+    copy.width = canvas.width;
+    copy.height = canvas.height;
+    context.drawImage(canvas, 0, 0);
+    copy.dataset.portraitStage = 'leaving';
+    leaving = copy;
+    figure.append(copy);
+    const fade = copy.animate({ opacity: 0 }, { duration: 220, easing: 'ease-out', fill: 'forwards' });
+    const done = () => copy === leaving && clearLeaving();
+    fade.finished.then(done, done);
+  }
   function fallback(error) {
     stop();
+    clearLeaving();
     loader.invalidate();
     loaded = false;
     delete figure.dataset.portraitReady;
@@ -90,10 +123,8 @@ function mount(figure, canvas) {
       renderer.paint({
         w,
         h,
-        x: w * 0.5,
-        y: h * 0.501,
+        ...portraitPlacement(w, h, figureHeight),
         t: still ? 0 : time,
-        unit: h * 0.947,
         look,
         scale: Math.min(Math.max(1.4, win.devicePixelRatio || 1), 2, 1600 / w),
       });
@@ -144,7 +175,7 @@ function mount(figure, canvas) {
     (images, { tier, pose }) => {
       if (signal.aborted) return;
       if (reduced()) {
-        loader.invalidate();
+        fallback();
         return;
       }
       renderer ??= createPortraitRenderer(canvas);
@@ -152,6 +183,7 @@ function mount(figure, canvas) {
         staticOnly = true;
         return;
       }
+      leave();
       renderer.upload(images, tier, pose);
       Object.assign(canvas.dataset, { tier, pose });
       loaded = true;
@@ -164,12 +196,17 @@ function mount(figure, canvas) {
     const next = portraitSelection(figure.dataset);
     if (state && state.tier === next.tier && state.pose === next.pose) return;
     state = next;
-    fallback();
-    refresh();
+    // On screen, the previous artwork stays until the next one is decoded. Otherwise the still image takes over.
+    if (canAnimate()) loader.load(figure.dataset);
+    else {
+      fallback();
+      refresh();
+    }
   }
   const resize = new win.ResizeObserver(([entry]) => {
     w = entry.contentRect.width;
     h = entry.contentRect.height;
+    figureHeight = figure.clientHeight;
     refresh();
   });
   const observer = new win.IntersectionObserver(([entry]) => {

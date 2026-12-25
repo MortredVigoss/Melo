@@ -27,6 +27,7 @@ for (const [protocol, level] of Object.entries(LEVEL)) test(`the level picked on
 
   await home.waitFor();
   await summary.getByText('思考 · 中').waitFor();
+  await home.locator('[data-tier=medium]').first().waitFor({ state: 'attached' });
   assert.equal(await page.locator('.home-next').count(), 0, 'nothing to go on with yet');
   const usual = protocol === 'chatgpt' ? 'medium' : undefined;
   assert.equal(await ask(FIRST), usual, 'without a choice the request stays as it was');
@@ -34,6 +35,7 @@ for (const [protocol, level] of Object.entries(LEVEL)) test(`the level picked on
   await newChat();
   await pick('最高');
   await summary.getByText('思考 · 最高').waitFor();
+  await home.locator('[data-tier=max]').first().waitFor({ state: 'attached' });
   await page.screenshot({ path: `${PICTURES}${protocol}.png` });
   assert.equal(await ask(SECOND), 'xhigh');
   await summary.getByText('思考 · 最高').waitFor();
@@ -41,6 +43,7 @@ for (const [protocol, level] of Object.entries(LEVEL)) test(`the level picked on
   assert.ok(model.requests.filter(request => request.kind !== 'turn').every(request => level(request.body) !== 'xhigh'));
   await pick('低');
   await summary.getByText('思考 · 低').waitFor();
+  await page.locator('.conversation-figure[data-tier=low]').waitFor({ state: 'attached' });
   assert.equal(await ask(THIRD), 'low');
 
   await newChat();

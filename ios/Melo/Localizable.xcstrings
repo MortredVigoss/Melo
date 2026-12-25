@@ -76581,37 +76581,37 @@
         }
       }
     },
-    "没有读到这个模型支持的思考档位，回答用它的默认档位。可以在「系统 → 模型」点「加载模型列表」再读一次。": {
+    "要选思考档位，先在「系统 → 模型」加载模型列表。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没有读到这个模型支持的思考档位，回答用它的默认档位。可以在「系统 → 模型」点「加载模型列表」再读一次。"
+            "value": "要选思考档位，先在「系统 → 模型」加载模型列表。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The thinking levels of this model are not known, so it answers at its own default. To read them again, choose “Load model list” in System → Models."
+            "value": "To choose a thinking level, load the model list in System → Models."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このモデルが対応する思考レベルを取得できていないため、デフォルトで回答します。「システム → モデル」の「モデル一覧を読み込む」で再取得できます。"
+            "value": "思考レベルを選ぶには「システム → モデル」でモデル一覧を読み込みます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 모델이 지원하는 사고 수준을 읽지 못해 기본값으로 답합니다. ‘시스템 → 모델’에서 ‘모델 목록 불러오기’를 누르면 다시 읽습니다."
+            "value": "사고 수준을 고르려면 ‘시스템 → 모델’에서 모델 목록을 불러오세요."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se conocen los niveles de razonamiento de este modelo, así que responde con el suyo. Para leerlos de nuevo, pulsa “Cargar lista de modelos” en Sistema → Modelos."
+            "value": "Para elegir el razonamiento, carga la lista de modelos en Sistema → Modelos."
           }
         }
       }
