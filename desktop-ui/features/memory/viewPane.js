@@ -55,7 +55,7 @@ function renderMemoryPane() {
       <div class="detail-card memory-card">
         <div class="header-row">
           <div>
-            <h2 class="pane-title">记忆</h2>
+            <h1 class="page-title compact">记忆</h1>
             <p class="page-kicker">查看 Melo 记住了什么，以及哪些检索能力当前可用。</p>
           </div>
           <div class="inline-actions">

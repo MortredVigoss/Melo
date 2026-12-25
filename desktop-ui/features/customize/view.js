@@ -634,7 +634,7 @@ function renderSafetyPane() {
     <div class="detail-card">
       <div class="header-row">
         <div>
-          <h2 class="pane-title">权限与隐私</h2>
+          <h1 class="page-title compact">权限与隐私</h1>
           <p class="page-kicker">
             管理你通过「始终允许」保存的工具与文件授权。撤销后，下次操作将重新询问。
           </p>
@@ -994,9 +994,9 @@ function renderCustomizePage() {
               : ui`
         <div class="customize-pane">
           <div class="customize-pane-header">
-            <h2 class="pane-title">${
+            <h1 class="page-title compact">${
               section === 'skills' ? t('技能') : t('连接器')
-            }</h2>
+            }</h1>
           </div>
 
           ${section === 'skills' ? renderSkillFilterBar()+renderSkillManagement(selected,escapeHtml) : ''}

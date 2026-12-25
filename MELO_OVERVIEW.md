@@ -14,7 +14,9 @@
 
 ## 2. 当前事实
 
-- **对话区** 12-25 起设置里的对话字号决定正文、列表、表格和代码的大小，规则只在 `desktop-ui/localSettings.css`。已完成的回复自己显示用时，输入框上方不再重复。句子里的链接悬停时才显示“复制链接”。真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
+- **页面排版** 12-25 起各页共用一种标题、圆角、按钮高度和下拉箭头，弹窗按钮按确认、取消、其他排列，侧栏只亮当前页。`desktop-ui/e2e/pageLayout.browser.test.js` 在真实页面上逐页检查。真机 Mac 未看。规则见 [界面规范](docs/ui-design-language.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+
+- **对话区** 12-25 起设置里的对话字号决定正文、列表、表格和代码的大小，规则只在 `desktop-ui/localSettings.css`。已完成的回复自己显示用时，输入框上方不再重复。句子里的链接悬停时才显示“复制链接”。回答里的标题和加粗是真的标题和 `<strong>`，屏幕、复制和预览的文字都来自 `src/shared/replyDocument.js:emphasisSpans`。真机 Mac 未看。记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **提醒和通知** 12-25 起“提醒我”到点和任务结束走同一份通知（`src/runtime/liveRuns.js`），开着的页面立刻显示，几件事一起发生时逐条提示，没看过的对话留在顶栏。Mac 上的系统通知未在真机验证。[规则](docs/background-runs-20261225.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
