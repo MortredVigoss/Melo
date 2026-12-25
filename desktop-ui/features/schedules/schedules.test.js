@@ -55,6 +55,12 @@ test('only a command shown in full can be allowed, and deleting asks once more',
   assert.deepEqual(p.sent, [{ id: 'task_1', action: 'approve-command', command: 'make "digest"' }, { id: 'task_1', action: 'delete' }]);
 });
 
+test('a command the system sandbox stopped cannot be allowed from the page', async () => {
+  const html = await page([{ ...base, status: 'waiting', nextRunAt: null, runs: [ran({ outcome: 'needs_user', waiting: [{ operation: 'bash_outside_sandbox', target: 'make digest' }] })] }]).html();
+  assert.match(html, /data-schedule-sandboxed/);
+  assert.doesNotMatch(html, /schedule-approve-command|bash_outside_sandbox/);
+});
+
 test('a refused action is explained and the list is read again', async () => {
   const p = page([base], async () => { throw new Error('TASK_RUNNING'); });
   await p.html();

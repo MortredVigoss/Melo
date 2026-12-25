@@ -1,3 +1,4 @@
+import { sandboxSupport } from '../../safety/commandSandbox.js';
 import { connectionUsageWarnings } from '../../runtime/usageLedger.js';
 import { toolCallingOverride } from '../../../shared/agent/runtimeBehavior.js';
 import { requestEnvironment } from '../../runtime/requestScope.js';
@@ -318,6 +319,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
         behaviorStatus: behaviorStatus(config, ctx.env),
         interpretationSettings: interpretationSettings(config.interpretation, ctx.env.MELO_INTERPRETATION, measuredTurn({ config, env: ctx.env, connection: interpretationConnection(config, ctx.env) })),
         childEnvironmentAllow: config.childEnvironmentAllow,
+        commandSandbox: { kind: sandboxSupport().kind || null },
         toolCallingOverride: toolCallingOverride(ctx.env),
         toolCalling: config.toolCalling || 'auto',
         apiProtocol: config.apiProtocol || 'chat-completions',

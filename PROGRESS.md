@@ -6,8 +6,20 @@
 页面在自定义 → 定时任务，`features/schedules/` → `/api/scheduled-tasks` → `scheduledTasks.js`。继续、现在运行和允许命令只在页面上，模型碰不到。无人在场的运行拿不到定时工具。
 决定：重启打断的运行仍等用户，不自动重跑（沿用底座）。失败不重试、不换模型，不在这次范围。运行时长、系统通知和“正在进行”的清单归后台长任务那一片。
 提示词：16K 窗口的本地模型几乎没有余量，新工具的说明会把对话摘要挤掉，所以新说明写得很短，提醒工具的说明也缩短并去掉两个不用的字段。
-测试：直接相关的 861 条（已并入 #57）在本地通过。`scheduledTasks.http.test.js` 启动真实服务并拨动时钟：同意后保存，到点真的写出文件并留下记录，运行中强制结束进程再启动没有跑第二次。`scheduledTasks.test.js` 用假时钟测补跑、连续失败、当天额度和同时运行的上限。云端没有 Chrome，页面和卡片的浏览器流程 `desktop-ui/e2e/scheduledTask.browser.test.js` 由 PR 的 CI 跑。
+并入系统沙箱后：批准过的命令被沙箱拦下时，运行停下等用户，不在沙箱外重跑，页面不给允许按钮，改为说明怎么办。两边的工具说明合起来又超出 16K 窗口，删掉了 `file_delete`、`file_move`、`grep` 说明里只讲内部实现的句子。
+测试：直接相关的 1442 条（已并入 #56、#57、#59）在本地通过，含真实 bubblewrap 沙箱。`scheduledTasks.http.test.js` 启动真实服务并拨动时钟：同意后保存，到点真的写出文件并留下记录，运行中强制结束进程再启动没有跑第二次。`scheduledTasks.test.js` 用假时钟测补跑、连续失败、当天额度和同时运行的上限。页面和卡片的浏览器流程 `desktop-ui/e2e/scheduledTask.browser.test.js` 在 PR 的 CI 通过（并入沙箱之前的提交）。
 未覆盖：真实模型、macOS 与 Mac 睡眠唤醒、手机上直接创建。[规则与边界](docs/unattended-tasks-20261224.md)。
+
+## 2026-12-25 — 命令在系统沙箱里运行 · feat/command-sandbox
+
+三点修改方案的 A5，用户要求“四件都做”。此前命令批准后就有账号的全部权限，还能读到 `config.json` 里的密钥。
+规则：只能写工作文件夹、临时目录和工具缓存；存放密钥和登录信息的位置、MELO_HOME 不能读写。默认打开，可在「高级 → 运行行为」关闭。
+链路：`bashTool.js` 批准后 → `commandSandbox.js` 生成规则并选 `sandbox-exec` 或 `bwrap` → 失败且报错对得上规则时，`fileSafetyGate.js` 发 `bash_outside_sandbox` 卡片 → 同意后在沙箱外从头再运行一次。审批队列的固定命令走 `workspaceMutations.js:runLocalCommand`，也在沙箱里，不能放行。
+决定：放行只管一次，不能记住。没人在场时不放行，记入等待。命令自己成功时不重跑，只告诉模型哪里被拦。没有可用的沙箱时照旧运行，并在卡片和设置页写明。
+bash 工具多了参数 `outside_sandbox`，严格格式下必须出现，因此改了两条旧用例的假参数。CI 的 Linux 任务加装 bubblewrap。
+验证（云端 Linux，bubblewrap 0.9）：直接相关的 116 个测试文件通过，端到端流程在真实浏览器里通过。git、npm、Python、Go、C 编译在沙箱里照常工作。
+GitHub 的 macOS 机器上 `file-safety` 也通过，拦截、放行和内部构建都实际执行。
+未覆盖：用户的 Mac 上没试过。自带沙箱的构建工具（如 Swift 包）和 Docker 会被拦，要单次放行。报错不写原因的命令不会自动弹卡片。[规则与边界](docs/runtime-configuration.md)。
 
 ## 2026-12-25 — 意图判断默认走模型 · feat/intent-model-default
 
@@ -18,6 +30,7 @@
 边界：权限、审批、命令白名单、网址安全和打码仍是固定规则。规则和模型读出的限制取并集。没有答复时改回旧规则，限制或授权没读出来先问用户。
 顺带修正：默认打开后几乎每轮都带“生图先问”，它会让没用上的补充不再自动接着发，已不算作用户的限制。
 验证：快速档选中 2298 个 JS 测试，2257 个通过，40 个浏览器测试因云端没有 Chrome 无法启动，交给 CI，1 个跳过。端到端 `modelDefault.http.test.js` 用同一要求的多种说法验证拦住和放行，拿掉中途补充的读取后会变红。三个测试文件的模拟回复不是合格的解读，改为明确指定旧规则。
+合并后审计检查变红：评测过的模型名写进了共享契约，触犯“模型名只留在目录模块”的规则。已挪到 `providerDefaults.js` 的 `auxiliary.measuredInterpreters`，行为不变。
 未验：真实模型读中途补充、真实界面、其他连接、手机真机（未接入）。[开关、边界与评测](docs/interpretation-20261222.md)。
 
 ## 2026-12-25 — 修好依赖里的已知漏洞 · fix/dependency-vulnerabilities

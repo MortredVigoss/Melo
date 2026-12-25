@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ReminderScheduler } from '../../reminders/scheduler.js';
 import { addFileSafetyRule } from '../../safety/fileSafetyAllowlist.js';
 import { loadState, updateStateAtomically } from '../../state/stateStore.js';
@@ -10,6 +11,7 @@ import { startModelFixture } from '../../testSupport/e2e/modelFixture.js';
 import { removeTraceFixtureHome } from '../../testSupport/traceFixtureHome.js';
 import { persistPermissionRule } from '../../tools/permissions.js';
 import { bootstrapBuiltinTools, getTool } from '../../tools/registry.js';
+import { sandboxSupport } from '../../safety/commandSandbox.js';
 import { drainPostTurnTasks } from '../../runtime/postTurnTasks.js';
 import { createUnattendedRunner } from './unattendedRun.js';
 
@@ -114,6 +116,23 @@ test('an approved command no longer runs once the files it names were changed', 
   assert.deepEqual(result.outputs.map(row => row.ok), [true, false], JSON.stringify(result.outputs));
   assert.equal(result.waiting.length, 1);
   assert.equal(await exists(join(task.folder, 'tools', 'changed.txt')), false);
+});
+
+test('an approved command that the system sandbox stops waits for the user and is not run outside it', { skip: !sandboxSupport().kind }, async t => {
+  // Temporary folders are writable inside the sandbox, so the target lies in the repository's ignored folder.
+  const root = fileURLToPath(new URL('../../../.tmp/', import.meta.url));
+  await mkdir(root, { recursive: true });
+  const beyond = await realpath(await mkdtemp(join(root, 'unattended-beyond-')));
+  t.after(() => rm(beyond, { recursive: true, force: true }));
+  const task = await addTask();
+  const command = `printf inside > inside.txt; printf x > "${beyond}/new.txt"`;
+  await runner.approveCommand(task.id, command);
+  const result = await run(task, call('bash', { command }), call('bash', { command, outside_sandbox: true }), 'It waits for you.');
+  assert.deepEqual(result.outputs.map(row => row.ok), [false, false], JSON.stringify(result.outputs));
+  assert.deepEqual(result.waiting, [{ operation: 'bash_outside_sandbox', target: command }], 'there is nothing here that an approval for the task could allow');
+  assert.equal(await readFile(join(task.folder, 'inside.txt'), 'utf8'), 'inside', 'it did start, inside the sandbox');
+  assert.equal(await exists(join(beyond, 'new.txt')), false);
+  assert.equal((await stored(task.id)).status, 'waiting', 'the schedule stands still until the user looks');
 });
 
 test('a run that spends its allowance ends, and the day has a limit of its own', async () => {

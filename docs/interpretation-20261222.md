@@ -38,12 +38,12 @@
 
 ## 哪些连接默认走模型
 
-默认值是评测挣来的，所以只对评测过的读取模型生效。契约的 `interpretation.measuredReaders` 按连接列出它们，目前只有 ChatGPT 连接上的 `gpt-6-luna`。`modes.js:measuredReader` 判断，`turnInterpretation.js:measuredTurn` 算出这一轮实际由谁读。
+默认值是评测挣来的，所以只对评测过的读取模型生效。`shared/agent/providerDefaults.js` 的 `auxiliary.measuredInterpreters` 按连接列出它们，目前只有 ChatGPT 连接上的 `gpt-6-luna`。`modes.js:measuredReader` 判断，`turnInterpretation.js:measuredTurn` 算出这一轮实际由谁读。
 
 - 其他连接、目录里没有这个模型的账号、换过解读模型的安装，没有选过的家族仍用旧规则。没评测过的小模型可能读错或每次超时，而读不出限制时每次联网都要先问。用户可以自己选“模型判断”。
 - 图片由另一条连接读取的消息，看的是那条连接的模型，同样按没评测过处理。
 - 共享核心的 `interpretation` 操作要由宿主用 `reader` 说明由谁读，不说明时默认都是 `rules`，所以手机端行为不变。
-- 评测新的模型后，把它加进 `measuredReaders` 即可。改了给模型的说明就要重新评测。
+- 评测新的模型后，把它加进 `measuredInterpreters` 即可。改了给模型的说明就要重新评测。
 
 ## 读取失败时
 

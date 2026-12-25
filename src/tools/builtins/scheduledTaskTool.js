@@ -32,8 +32,8 @@ function describe({ id, title, status, schedule, nextRunAt: next, run, runs }, s
 export const scheduledTaskTool = {
   id: 'scheduled_task',
   name: 'Scheduled Task',
-  description: 'Work Melo does by itself at a set time; reminder only sends text. The user agrees on a card. '
-    + 'A run reads, writes in its own folder and runs the listed commands; other steps wait for the user.',
+  description: 'Work Melo does by itself at a set time; reminder only sends text. '
+    + 'A run reads, writes in its own folder and runs the listed commands; the rest waits for the user.',
   category: 'utility',
   isConcurrencySafe: false,
   // create asks on a card of its own, which a saved permission must not skip.
@@ -46,12 +46,12 @@ export const scheduledTaskTool = {
       action: { type: 'string', enum: ['create', 'list', 'pause', 'delete'] },
       id: { type: 'string', description: 'pause, delete' },
       title: { type: 'string' },
-      instructions: { type: 'string', description: 'What each run does, complete by itself, without the time.' },
+      instructions: { type: 'string', description: 'What each run does, complete, without the time.' },
       repeat: { type: 'string', enum: ['once', 'daily', 'weekly', 'interval'] },
-      at: { type: 'string', description: 'HH:MM. once: also ISO 8601 with offset, or an ISO duration.' },
-      weekdays: { type: 'array', items: { type: 'string' }, description: 'weekly: English names' },
+      at: { type: 'string', description: 'HH:MM. once: also ISO 8601 with offset or duration.' },
+      weekdays: { type: 'array', items: { type: 'string' }, description: 'English names' },
       everyMinutes: { type: 'number', description: `interval, at least ${MIN_INTERVAL_MINUTES}` },
-      commands: { type: 'array', items: { type: 'string' }, description: 'Exact shell commands a run needs.' },
+      commands: { type: 'array', items: { type: 'string' }, description: 'Exact shell commands it needs.' },
     },
     required: ['action'],
   },

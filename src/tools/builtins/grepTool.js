@@ -234,7 +234,6 @@ export const grepTool = {
     'sensitive — system / credential / $MELO_HOME — prompts per call). ' +
     'During the walk, sensitive subtrees are silently skipped unless the base itself is sensitive ' +
     '(meta.skippedSensitive reports how many). ' +
-    'Per-file reads use dirfd-bound O_NOFOLLOW open (a leaf that becomes a symlink mid-walk is skipped, never followed). ' +
     'Returns matching lines with optional surrounding context. Use include to restrict to certain file types (e.g. "*.js").',
   category: 'filesystem',
   // Round 13 Phase 2B follow-up #1 (Codex 🟡): FileSafetyGate owns

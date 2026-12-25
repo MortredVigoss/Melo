@@ -396,7 +396,7 @@
     }
   },
   "interpretation": {
-    "description": "Turn interpretation (2026-12-22). One structured model request reads only the user's own words and reports what they ask for. Deterministic code keeps every allow / block decision. Each family has its own switch and its own default in `defaultModes`, used while the user has saved no choice. A default other than `rules` was earned in the live evaluation, so it holds only for the readers that were evaluated: `measuredReaders` names them by connection. With any other reader a family follows its rules until the user chooses. Without an answer the rules decide for a family that is set to `model`. For `restrictions` and `authorization` the user is asked as well, before the turn goes online, operates a device or produces media.",
+    "description": "Turn interpretation (2026-12-22). One structured model request reads only the user's own words and reports what they ask for. Deterministic code keeps every allow / block decision. Each family has its own switch and its own default in `defaultModes`, used while the user has saved no choice. A default other than `rules` was earned in the live evaluation, so it holds only for the readers that were evaluated (`auxiliary.measuredInterpreters` in shared/agent/providerDefaults.js). With any other reader a family follows its rules until the user chooses. Without an answer the rules decide for a family that is set to `model`. For `restrictions` and `authorization` the user is asked as well, before the turn goes online, operates a device or produces media.",
     "families": [
       "intent",
       "routing",
@@ -415,7 +415,6 @@
       "model"
     ],
     "defaultModes": { "intent": "rules", "routing": "model", "restrictions": "model", "authorization": "model", "continuation": "model", "delivery": "model", "skills": "rules", "memory": "rules" },
-    "measuredReaders": { "codex": ["gpt-6-luna"] },
     "timeoutMs": 6000,
     "maxOutputTokens": 2000,
     "authorizeConfidence": 0.8,

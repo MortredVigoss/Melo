@@ -44,7 +44,9 @@ export function createUnattendedAuthority({ root, commands = [] }) {
   // Commands that would run as they are once the user approves them for this task.
   const approvable = new Set();
   function wait(operation, what) {
-    if (waiting.length < MAX_WAITING && !waiting.some(row => row.operation === operation && row.target === what)) {
+    // A command the system sandbox stopped is not listed again as one that only lacks an approval.
+    const listed = row => row.target === what && (row.operation === operation || (operation === 'bash' && row.operation === 'bash_outside_sandbox'));
+    if (waiting.length < MAX_WAITING && !waiting.some(listed)) {
       waiting.push({ operation, target: what, ...(operation === 'bash' && approvable.has(what) ? { exact: true } : {}) });
     }
     return `"${operation}" has to wait for the user, who is not present. It was not carried out. Do not try another way.`;

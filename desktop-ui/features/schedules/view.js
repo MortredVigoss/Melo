@@ -12,7 +12,7 @@ const OUTCOMES = {
   needs_user: () => t('等你回答'), interrupted: () => t('运行到一半被打断'), cancelled: () => t('已停止'), failed: () => t('失败'),
   budget_exhausted: () => t('用完了这一次的额度'), day_limit: () => t('当天用量已满，没有运行'),
 };
-const STEPS = { write_new: 'file_write', write_overwrite: 'file_write', edit: 'file_edit', delete: 'file_delete', move: 'file_move' };
+const STEPS = { write_new: 'file_write', write_overwrite: 'file_write', edit: 'file_edit', delete: 'file_delete', move: 'file_move', bash_outside_sandbox: 'bash' };
 
 const finished = task => task.status === 'ready' && task.nextRunAt === null;
 
@@ -44,6 +44,7 @@ function waitingList(task) {
       return ui`<div class="list-row-meta">${escapeHtml(toolName(STEPS[row.operation] || row.operation))} <code>${escapeHtml(row.target)}</code> ${action}</div>`;
     }).join('')}
     ${rows.some(row => row.exact) ? ui`<p class="list-row-meta">允许后每次都会运行。命令点名的文件改动后会再问你，但这些文件自己再加载的其他文件不会核对。</p>` : ''}
+    ${rows.some(row => row.operation === 'bash_outside_sandbox') ? ui`<p class="list-row-meta" data-schedule-sandboxed>系统沙箱拦下了这条命令，定时任务不会在沙箱外运行它。可以改写任务，或者在对话里让 Melo 运行，由你当场放行。</p>` : ''}
   </div>`;
 }
 
