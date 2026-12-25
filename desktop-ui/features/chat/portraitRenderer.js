@@ -1,4 +1,4 @@
-import { portraitVS, portraitFS, pointFS, orbVS, edgeVS } from './portraitShaders.js';
+import { portraitVS, portraitFS, pointFS, orbVS, edgeVS, flakeVS } from './portraitShaders.js';
 const { min, max, cos, sin } = Math;
 const tau = 2 * Math.PI;
 const clamp = (x, a = 0, b = 1) => min(b, max(a, x));
@@ -65,7 +65,8 @@ function contour(img) {
     h = c.height,
     pix = ctx.getImageData(0, 0, w, h).data;
   const edge = [],
-    seam = [];
+    seam = [],
+    gold = [];
   for (let y = 2; y < h - 4; y++)
     for (let x = 2; x < w - 2; x++) {
       const n = (x + w * y) * 4,
@@ -73,6 +74,7 @@ function contour(img) {
       if (a < 85) continue;
       const u = x / w,
         v = y / h;
+      if (a > 200 && y > h * 0.3 && pix[n] > 150 && pix[n] - pix[n + 2] > 88) gold.push([u, v]);
       const dx = pix[n - 5] - pix[n + 11],
         dy = pix[n - 8 * w + 3] - pix[n + 8 * w + 3];
       if (Math.hypot(dx, dy) > 117 && y > h * 0.026 && y < h * 0.97) edge.push([u, v, Math.atan2(dy, dx), 1]);
@@ -85,7 +87,15 @@ function contour(img) {
     if (!pool.length) continue;
     data.push(...pool[Math.floor(rnd() * pool.length)], rnd(), rnd(), rnd(), rnd());
   }
-  return data;
+  const flakes = [];
+  // Most flakes leave the outline of the shoulders and arms, the rest the gold on the coat and the sword.
+  const outline = edge.filter(([u, v]) => v > 0.4 && Math.abs(u - 0.5) > 0.24);
+  for (let i = 0; i < 520 && gold.length && outline.length; i++) {
+    const pool = i % 8 < 5 ? outline : gold;
+    const [u, v] = pool[Math.floor(rnd() * pool.length)];
+    flakes.push(u, v, rnd(), rnd(), rnd(), rnd(), rnd(), rnd());
+  }
+  return { sparks: data, flakes };
 }
 
 // Source-space centers of the hair clasp and the shoulder brooch, indexed by pose.
@@ -238,6 +248,7 @@ export function createPortraitRenderer(canvas) {
 
     const drawOrb = pipeline(orbVS, pointFS, { a: 4, b: 4 }, pointData());
     const sparks = pipeline(edgeVS, pointFS, { a: 4, b: 4 }, []);
+    const flakes = pipeline(flakeVS, pointFS, { a: 4, b: 4 }, []);
 
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     let parts, kind, fit, tier, poseNo, jewelry;
@@ -260,7 +271,11 @@ export function createPortraitRenderer(canvas) {
         gl.generateMipmap(gl.TEXTURE_2D);
         return { map, aspect: img.naturalWidth / img.naturalHeight };
       });
-      if (tier >= 2) sparks.replace(contour(images[0]));
+      if (tier >= 2) {
+        const points = contour(images[0]);
+        sparks.replace(points.sparks);
+        flakes.replace(points.flakes);
+      }
       if (gl.getError() !== gl.NO_ERROR) throw Error('Portrait texture upload failed');
     }
     gl.enable(gl.BLEND);
@@ -319,7 +334,9 @@ export function createPortraitRenderer(canvas) {
       }
       gl.blendFunc(gl.ONE, gl.ONE);
       if (tier >= 2) sparks({ ...params, aspect: parts[0].aspect, fit });
+      // Not additive: a flake has to show on the white cloth as well as on the dark page.
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (tier >= 2) flakes({ ...params, aspect: parts[0].aspect, fit });
       if (tier > 0) drawOrb({ ...params, pass: 1 });
     }
 

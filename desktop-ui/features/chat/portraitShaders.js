@@ -342,4 +342,39 @@ void main(){
 }
 `;
 
-export { portraitVS, portraitFS, pointFS, orbVS, edgeVS };
+// Gold flakes for the two upper levels. They leave the shoulders, the arms and the gold of the coat
+// and the sword, drift up and out, and fade. The highest level has about twice as many as the one below.
+const flakeVS =
+  vertexCommon +
+  `
+in vec4 a,b;
+uniform vec4 fit;
+uniform float aspect;
+out vec4 ink;
+out float flare;
+void main(){
+ float highest=step(2.5,level);
+ vec2 p=(a.xy-.5)*vec2(aspect,1.)*fit.xy+fit.zw;
+ bool hidden=p.y>.47||b.w>mix(.5,1.,highest);
+ float phase=fract(time*mix(.10,.17,a.z)+a.w);
+ float side=p.x>=0.?1.:-1.;
+ p.y-=phase*mix(.24,.60,b.x)*(.6+.4*phase);
+ p.x+=side*phase*(.03+.10*b.y)+.022*sin(time*.9+a.w*41.+phase*4.)*phase;
+ float glow=smoothstep(0.,.13,phase)*(1.-smoothstep(.45,1.,phase));
+ glow*=(.62+.38*sin(time*(1.8+2.2*b.x)+a.w*63.))*mix(1.1,1.3,highest);
+ // The face stays clear.
+ vec2 face=(p-vec2(poseNo>1.5?-.06:.0,-.13))/vec2(.19,.23);
+ glow*=1.-min(1.,1.25*exp(-dot(face,face)));
+ vec3 metal=mix(vec3(1.,.80,.42),vec3(1.,.50,.12),smoothstep(.1,.9,phase)*.75+.25*b.y);
+ p.y-=breath*.004;
+ vec3 v=camera(vec3(p,.07+.09*b.y));
+ gl_Position=project(v,0.);
+ float scale=clamp(unit/520.,.5,1.4);
+ float q=(1.9+2.5*b.z*b.z)*scale*dpr;
+ flare=step(.93,b.z);
+ gl_PointSize=max(1.,q*(1.+flare*3.6));
+ ink=vec4(metal,glow*mix(.8,1.,scale)*min(1.,q));
+ if(hidden||ink.a<.004||v.y>.5)gl_Position.x=5.;
+}`;
+
+export { portraitVS, portraitFS, pointFS, orbVS, edgeVS, flakeVS };
