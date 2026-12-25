@@ -73,7 +73,7 @@ const SYSTEM_DIRS = (() => {
   return ['/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/sys', '/proc'];
 })();
 
-const CREDENTIAL_DIRS = (() => {
+export const CREDENTIAL_DIRS = (() => {
   const dirs = [
     join(HOME, '.ssh'),
     join(HOME, '.aws'),

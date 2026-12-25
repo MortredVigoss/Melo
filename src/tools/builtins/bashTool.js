@@ -41,6 +41,8 @@ import { relative as pathRelative, isAbsolute as pathIsAbsolute } from 'node:pat
 
 import { parseBashRiskyOps } from '../../safety/bashRiskParser.js';
 import { requestBashOp } from '../../safety/fileSafetyGate.js';
+import { refusedPaths, sandboxedCommand, sandboxState } from '../../safety/commandSandbox.js';
+import { resolveRuntimePaths } from '../../runtime/paths.js';
 
 // Phase 2D follow-up #3 (Codex 🔴, 2026-05-04): unified allowlist
 // rule — silent ONLY when (a) every non-position-0 arg is an
@@ -224,13 +226,14 @@ function shareRoom(needs, room) {
 }
 
 /** The result text the model reads: each stream's beginning and end, and what happened to the command. */
-export function formatCommandOutput({ streams, ok, exitCode, sigName = null, stopCode = null, seconds = 0, timeoutMs = DEFAULT_TIMEOUT_MS, log = null, withheld = [] }) {
+export function formatCommandOutput({ streams, ok, exitCode, sigName = null, stopCode = null, seconds = 0, timeoutMs = DEFAULT_TIMEOUT_MS, log = null, withheld = [], sandboxNote = '' }) {
   const notes = [];
   if (stopCode === 'TIMEOUT') notes.push(`Timed out after ${Math.round(timeoutMs / 1000)} s; the command was stopped. For a longer run pass a larger timeout (at most ${MAX_TIMEOUT_MS} ms), or narrow the command.`);
   else if (stopCode === 'STOPPED_BY_USER') notes.push(`The user stopped this command after ${seconds} s. Decide what to do next; do not simply run it again.`);
   else if (stopCode) notes.push('The command was cancelled.');
   else if (sigName) notes.push(`killed by signal: ${sigName}`);
   if (withheld.length) notes.push(`Melo does not pass on variables that look like secrets, so this command did not get: ${withheld.join(', ')}. The user can allow a variable by name in Settings (Customize, Advanced, Runtime behavior).`);
+  if (sandboxNote) notes.push(sandboxNote);
   const present = streams.filter(([, snap]) => snap.total > 0);
   if (!present.length) {
     const status = ok ? '(no output)' : !stopCode && !sigName && exitCode !== null ? `exited with code ${exitCode}` : '(no output)';
@@ -261,7 +264,8 @@ export const bashTool = {
   description:
     'Run a command in a fresh workspace shell without stdin. Returns stdout, stderr and exit status. ' +
     'For long output use command_output with the returned log ID. Commands outside the safe list need approval. ' +
-    'Use file_delete for deletions (trash and two-stage approval).',
+    'Use file_delete for deletions (trash and two-stage approval). ' +
+    'Commands run in a system sandbox: they can write only the workspace, temporary folders and tool caches, cannot read folders with keys or sign-ins, and cannot open or control other applications.',
   category: 'system',
   // Turn-effect ledger hint only, never a permission: the two read-only forms
   // the tool serves itself (ls / cat <path>) may repeat within a turn.
@@ -299,6 +303,10 @@ export const bashTool = {
         type: 'string',
         description: 'Working directory override (absolute path). Defaults to workspace root.',
       },
+      outside_sandbox: {
+        type: 'boolean',
+        description: 'Ask the user to let this one run go outside the sandbox. Only for a command that cannot work inside it. Defaults to false.',
+      },
     },
     required: ['command'],
   },
@@ -314,7 +322,7 @@ export const bashTool = {
    * @returns {Promise<import('../tool.js').ToolResult>}
    */
   async run(args, context = {}) {
-    const { command, timeout = DEFAULT_TIMEOUT_MS, cwd: cwdOverride } = args;
+    const { command, timeout = DEFAULT_TIMEOUT_MS, cwd: cwdOverride, outside_sandbox: wantsOutside } = args;
     const { workspacePath, onOutput, signal, sseEmitter, chatId } = context;
     const missingWorkspace = missingWorkspaceResult(workspacePath);
     if (missingWorkspace) return missingWorkspace;
@@ -322,6 +330,8 @@ export const bashTool = {
     // Captured before the first await, like every environment value (standard §4.8).
     const meloEnv = { ...process.env };
     const childEnv = childEnvironment({}, { env: meloEnv });
+    const meloHome = context.meloHome || resolveRuntimePaths({ env: meloEnv }).home;
+    const sandbox = sandboxState(context.config, meloEnv);
 
     if (typeof command !== 'string' || !command.trim()) {
       return { ok: false, output: 'command must be a non-empty string.', error: 'INVALID_ARGS', meta: { executionStarted: false } };
@@ -346,38 +356,31 @@ export const bashTool = {
     signal?.throwIfAborted();
     const readResult = risks.length === 0 ? await readOnlyCommand(command, effectiveCwd, context) : null;
     if (readResult) return readResult;
-    const allowlisted = risks.length === 0 && isInAllowlist(command, effectiveCwd, workspacePath);
-
-    if (!allowlisted) {
+    // Asked for in advance: one card covers the command and leaving the sandbox.
+    const outsideFirst = sandbox === 'on' && wantsOutside === true;
+    const allowlisted = !outsideFirst && risks.length === 0 && isInAllowlist(command, effectiveCwd, workspacePath);
+    let realCwd = null;
+    try { realCwd = realpathSync(effectiveCwd); } catch { /* might not exist */ }
+    // Phase 2D follow-up #6: pass cwd info to the gate so the UI
+    // can show realpath + workspace-membership state.
+    const question = () => ({
+      command, chatId, sseEmitter, signal, workspacePath, effectiveCwd, realCwd, sandbox,
       // Synthesize an `unknown` risk for empty risks so requestBashOp
       // still fires the prompt (it short-circuits when risks is empty).
-      const promptRisks = risks.length > 0
-        ? risks
-        : [{ kind: 'unknown', pattern: '(default-deny — command not on silent allowlist)', confidence: 'low' }];
-      // Phase 2D follow-up #6: pass cwd info to the gate so the UI
-      // can show realpath + workspace-membership state.
-      let realCwd = null;
-      try { realCwd = realpathSync(effectiveCwd); } catch { /* might not exist */ }
-      const cwdInWs = cwdInsideWorkspace(effectiveCwd, workspacePath);
+      risks: risks.length > 0 ? risks : [{ kind: 'unknown', pattern: '(default-deny — command not on silent allowlist)', confidence: 'low' }],
+      cwdInsideWorkspace: cwdInsideWorkspace(effectiveCwd, workspacePath),
+    });
+
+    if (!allowlisted) {
       try {
         context.onExecutionState?.('waiting');
-        await requestBashOp({
-          command,
-          risks: promptRisks,
-          chatId,
-          sseEmitter,
-          signal,
-          workspacePath,
-          effectiveCwd,
-          realCwd,
-          cwdInsideWorkspace: cwdInWs,
-        });
+        await requestBashOp({ ...question(), ...(outsideFirst ? { outsideSandbox: { ran: false } } : {}) });
       } catch (err) {
         return {
           ok: false,
           output: err.message,
           error: err.code === 'FILE_SAFETY_DENIED' ? 'DENIED' : 'GATE_ERROR',
-          meta: { executionStarted: false, denied: err.code === 'FILE_SAFETY_DENIED', risks: promptRisks },
+          meta: { executionStarted: false, denied: err.code === 'FILE_SAFETY_DENIED', risks: question().risks },
         };
       }
     }
@@ -385,111 +388,144 @@ export const bashTool = {
     const clampedTimeout = Math.min(Math.max(Number(timeout) || DEFAULT_TIMEOUT_MS, 1000), MAX_TIMEOUT_MS);
     const cwd = effectiveCwd;
     if (signal?.aborted) return { ok: false, output: 'Command aborted.', error: 'ABORTED', meta: { executionStarted: false } };
-    context.onExecutionState?.('running');
-    const startedAt = Date.now();
-    // The full output is kept only when the model's window cannot hold it (commandLog.js).
-    const log = context.meloHome ? createCommandLog({ home: context.meloHome, chatId }) : null;
+    const place = { command, cwd, childEnv, meloEnv, context, timeoutMs: clampedTimeout };
+    if (sandbox !== 'on' || outsideFirst) return runShell({ ...place, launch: { file: 'bash', args: ['-c', command] } });
 
-    return new Promise((resolve) => {
-      const out = createStreamCapture();
-      const err = createStreamCapture();
-      let received = '', logging = false;
-      let finished = false;
-      let stopped = false;
-      let stopCode = null;
-      let forceTimer;
+    const launch = sandboxedCommand(command, { workspacePath, meloHome, env: meloEnv });
+    let refused = null;
+    const result = await runShell({ ...place, launch, explain: (text, ok) => {
+      const paths = refusedPaths(text, { policy: launch.policy, cwd: realCwd || cwd });
+      if (!paths || (ok && !paths.length)) return '';
+      refused = { paths, ok };
+      return `The sandbox refused part of this command${paths.length ? `: ${paths.join(', ')}` : ''}.${ok ? ' If the task needs that part, run the command again with outside_sandbox, and the user is asked.' : ''}`;
+    } });
+    // A command that went on and succeeded is not run a second time by itself.
+    if (!refused || refused.ok || signal?.aborted) return result;
 
-      const proc = spawn('bash', ['-c', command], {
-        cwd,
-        env: childEnv,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: process.platform !== 'win32',
-      });
-
-      const killGroup = sig => {
-        try {
-          if (process.platform !== 'win32' && proc.pid) process.kill(-proc.pid, sig);
-          else proc.kill(sig);
-        } catch { /* the owned process group already exited */ }
-      };
-      const stop = code => {
-        if (finished || stopped) return;
-        stopped = true;
-        stopCode = code;
-        killGroup('SIGTERM');
-        forceTimer = setTimeout(() => killGroup('SIGKILL'), 2000);
-        forceTimer.unref?.();
-      };
-      // The executor names the reason: the user stopped this one command, or the turn ended.
-      const onAbort = () => stop(signal?.reason?.code === 'STOPPED_BY_USER' ? 'STOPPED_BY_USER' : 'ABORTED');
-      const killTimer = setTimeout(() => stop('TIMEOUT'), clampedTimeout);
-      signal?.addEventListener('abort', onAbort, { once: true });
-      if (signal?.aborted) onAbort();
-
-      const receive = (capture, text) => {
-        if (!stopped && typeof onOutput === 'function') onOutput(text, capture === out ? 'stdout' : 'stderr');
-        capture.push(text);
-        if (!log) return;
-        if (logging) { log.append(text); return; }
-        received += text;
-        if (out.total + err.total > MODEL_OUTPUT_CHARS) { logging = true; log.start(received); received = ''; }
-      };
-      // Decoded per stream, so a character split between two reads stays whole.
-      proc.stdout.setEncoding('utf8');
-      proc.stderr.setEncoding('utf8');
-      proc.stdout.on('data', text => receive(out, text));
-      proc.stderr.on('data', text => receive(err, text));
-
-      proc.on('close', (code, sigName) => {
-        if (stopped) killGroup('SIGKILL');
-        finished = true;
-        clearTimeout(forceTimer);
-        clearTimeout(killTimer);
-        signal?.removeEventListener('abort', onAbort);
-
-        const exitCode = sigName ? null : (code ?? 1);
-        const ok = !stopped && exitCode === 0;
-        const resultCode = ok ? undefined : stopped ? stopCode : sigName ? 'KILLED_BY_SIGNAL' : 'EXIT_NONZERO';
-        const settle = async () => {
-          await log?.close();
-          const stdoutSnap = out.snapshot(), stderrSnap = err.snapshot();
-          const saved = logging && log?.available ? log : null;
-          const withheld = withheldVariablesIn([command, stdoutSnap.head, stdoutSnap.tail, stderrSnap.head, stderrSnap.tail].join('\n'), childEnv, meloEnv);
-          resolve({
-            ok,
-            output: formatCommandOutput({ streams: [['stdout', stdoutSnap], ['stderr', stderrSnap]], ok, exitCode, sigName: stopped ? null : sigName,
-              stopCode, seconds: Math.round((Date.now() - startedAt) / 1000), timeoutMs: clampedTimeout, log: saved, withheld }),
-            ...(resultCode ? { error: resultCode, code: resultCode } : {}),
-            meta: {
-              exitCode,
-              stdout: stdoutSnap.head.slice(0, META_STREAM_CHARS),
-              stderr: stderrSnap.head.slice(0, META_STREAM_CHARS),
-              stdoutTruncated: stdoutSnap.total > META_STREAM_CHARS,
-              stderrTruncated: stderrSnap.total > META_STREAM_CHARS,
-              aborted: stopped && stopCode !== 'TIMEOUT',
-              ...(stopCode === 'TIMEOUT' ? { timedOut: true } : {}),
-              ...(stopCode === 'STOPPED_BY_USER' ? { stoppedByUser: true } : {}),
-              durationMs: Date.now() - startedAt,
-              ...(saved ? { outputLog: { id: saved.id, characters: stdoutSnap.total + stderrSnap.total, capped: saved.capped } } : {}),
-            },
-          });
-        };
-        settle().catch(error => resolve({ ok: false, output: `The command finished but its result could not be prepared: ${error.message}`, error: 'TOOL_FAILED', meta: { exitCode } }));
-      });
-
-      proc.on('error', (error) => {
-        finished = true;
-        clearTimeout(forceTimer);
-        clearTimeout(killTimer);
-        signal?.removeEventListener('abort', onAbort);
-        log?.close().catch(() => {});
-        resolve({
-          ok: false,
-          output: `Failed to spawn process: ${error.message}`,
-          error: error.message,
-          meta: { executionStarted: false, exitCode: null, stdout: '', stderr: '' },
-        });
-      });
-    });
+    try {
+      context.onExecutionState?.('waiting');
+      await requestBashOp({ ...question(), outsideSandbox: { ran: true, paths: refused.paths } });
+    } catch (error) {
+      return { ...result, error: 'SANDBOX_REFUSED', code: 'SANDBOX_REFUSED', output: `${result.output}\n\n${error.message} Do not try to reach the same place another way.`,
+        meta: { ...result.meta, sandboxRefused: true, denied: true } };
+    }
+    if (signal?.aborted) return result;
+    // Both runs together stay below the executor's limit for this tool.
+    const left = Math.max(1000, Math.min(clampedTimeout, MAX_TIMEOUT_MS - (result.meta?.durationMs || 0)));
+    return runShell({ ...place, timeoutMs: left, launch: { file: 'bash', args: ['-c', command] },
+      explain: () => 'The user allowed this one run outside the sandbox; it started again from the beginning.' });
   },
 };
+
+// Starts one shell command and returns its result. `launch` is the program that
+// runs it, `explain(text, ok)` a line about the sandbox for the model.
+function runShell({ launch, command, cwd, childEnv, meloEnv, context, timeoutMs: clampedTimeout, explain = () => '' }) {
+  const { onOutput, signal, chatId } = context;
+  context.onExecutionState?.('running');
+  const startedAt = Date.now();
+  // The full output is kept only when the model's window cannot hold it (commandLog.js).
+  const log = context.meloHome ? createCommandLog({ home: context.meloHome, chatId }) : null;
+
+  return new Promise((resolve) => {
+    const out = createStreamCapture();
+    const err = createStreamCapture();
+    let received = '', logging = false;
+    let finished = false;
+    let stopped = false;
+    let stopCode = null;
+    let forceTimer;
+
+    const proc = spawn(launch.file, launch.args, {
+      cwd,
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    });
+
+    const killGroup = sig => {
+      try {
+        if (process.platform !== 'win32' && proc.pid) process.kill(-proc.pid, sig);
+        else proc.kill(sig);
+      } catch { /* the owned process group already exited */ }
+    };
+    const stop = code => {
+      if (finished || stopped) return;
+      stopped = true;
+      stopCode = code;
+      killGroup('SIGTERM');
+      forceTimer = setTimeout(() => killGroup('SIGKILL'), 2000);
+      forceTimer.unref?.();
+    };
+    // The executor names the reason: the user stopped this one command, or the turn ended.
+    const onAbort = () => stop(signal?.reason?.code === 'STOPPED_BY_USER' ? 'STOPPED_BY_USER' : 'ABORTED');
+    const killTimer = setTimeout(() => stop('TIMEOUT'), clampedTimeout);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
+
+    const receive = (capture, text) => {
+      if (!stopped && typeof onOutput === 'function') onOutput(text, capture === out ? 'stdout' : 'stderr');
+      capture.push(text);
+      if (!log) return;
+      if (logging) { log.append(text); return; }
+      received += text;
+      if (out.total + err.total > MODEL_OUTPUT_CHARS) { logging = true; log.start(received); received = ''; }
+    };
+    // Decoded per stream, so a character split between two reads stays whole.
+    proc.stdout.setEncoding('utf8');
+    proc.stderr.setEncoding('utf8');
+    proc.stdout.on('data', text => receive(out, text));
+    proc.stderr.on('data', text => receive(err, text));
+
+    proc.on('close', (code, sigName) => {
+      if (stopped) killGroup('SIGKILL');
+      finished = true;
+      clearTimeout(forceTimer);
+      clearTimeout(killTimer);
+      signal?.removeEventListener('abort', onAbort);
+
+      const exitCode = sigName ? null : (code ?? 1);
+      const ok = !stopped && exitCode === 0;
+      const resultCode = ok ? undefined : stopped ? stopCode : sigName ? 'KILLED_BY_SIGNAL' : 'EXIT_NONZERO';
+      const settle = async () => {
+        await log?.close();
+        const stdoutSnap = out.snapshot(), stderrSnap = err.snapshot();
+        const saved = logging && log?.available ? log : null;
+        const withheld = withheldVariablesIn([command, stdoutSnap.head, stdoutSnap.tail, stderrSnap.head, stderrSnap.tail].join('\n'), childEnv, meloEnv);
+        resolve({
+          ok,
+          output: formatCommandOutput({ streams: [['stdout', stdoutSnap], ['stderr', stderrSnap]], ok, exitCode, sigName: stopped ? null : sigName,
+            stopCode, seconds: Math.round((Date.now() - startedAt) / 1000), timeoutMs: clampedTimeout, log: saved, withheld,
+            sandboxNote: stopped ? '' : explain([ok ? '' : `${stdoutSnap.head}${stdoutSnap.tail}`, stderrSnap.head, stderrSnap.tail].join('\n'), ok) }),
+          ...(resultCode ? { error: resultCode, code: resultCode } : {}),
+          meta: {
+            exitCode,
+            stdout: stdoutSnap.head.slice(0, META_STREAM_CHARS),
+            stderr: stderrSnap.head.slice(0, META_STREAM_CHARS),
+            stdoutTruncated: stdoutSnap.total > META_STREAM_CHARS,
+            stderrTruncated: stderrSnap.total > META_STREAM_CHARS,
+            aborted: stopped && stopCode !== 'TIMEOUT',
+            ...(stopCode === 'TIMEOUT' ? { timedOut: true } : {}),
+            ...(stopCode === 'STOPPED_BY_USER' ? { stoppedByUser: true } : {}),
+            durationMs: Date.now() - startedAt,
+            ...(saved ? { outputLog: { id: saved.id, characters: stdoutSnap.total + stderrSnap.total, capped: saved.capped } } : {}),
+          },
+        });
+      };
+      settle().catch(error => resolve({ ok: false, output: `The command finished but its result could not be prepared: ${error.message}`, error: 'TOOL_FAILED', meta: { exitCode } }));
+    });
+
+    proc.on('error', (error) => {
+      finished = true;
+      clearTimeout(forceTimer);
+      clearTimeout(killTimer);
+      signal?.removeEventListener('abort', onAbort);
+      log?.close().catch(() => {});
+      resolve({
+        ok: false,
+        output: `Failed to spawn process: ${error.message}`,
+        error: error.message,
+        meta: { executionStarted: false, exitCode: null, stdout: '', stderr: '' },
+      });
+    });
+  });
+}

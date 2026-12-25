@@ -20,6 +20,9 @@ export function renderBehaviorSettings(config = {}) {
     </select>${config.toolCallingOverride ? escapeHtml(t("环境覆盖")) : ""}</label>
     <label class="label">允许命令读取的环境变量<input class="config-input" type="text" name="childEnvironmentAllow" value="${escapeHtml(draft.childEnvironmentAllow)}" placeholder="变量名，用逗号分隔" autocomplete="off" autocapitalize="off" spellcheck="false"></label></fieldset>
     <p class="list-row-meta">名字像密钥的环境变量默认不会传给命令。这里只填需要放行的名字，不要填值。</p>
+    ${config.behaviorStatus?.commandSandbox?.value !== false && config.commandSandbox && !config.commandSandbox.kind
+      ? ui`<p class="list-row-meta" data-sandbox-unavailable>系统沙箱未启用：这台电脑没有可用的沙箱程序，命令会直接以你的账号权限运行。Linux 需要先安装 bubblewrap。</p>`
+      : ui`<p class="list-row-meta">沙箱里的命令只能写工作文件夹、临时目录和工具缓存，读不到存放密钥和登录信息的位置。被拦下时会问你要不要在沙箱外运行一次。</p>`}
     <p class="list-row-meta">记忆离线只限制记忆提取、压缩和向量服务；对话模型仍按所选连接运行。</p>
     <p role="status" aria-live="polite">${escapeHtml(message)}</p></section>`;
 }

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 751,
-      "edges": 2628,
+      "modules": 752,
+      "edges": 2635,
       "roots": [
         "src",
         "desktop-ui",
@@ -176,7 +176,7 @@
       ],
       "dependsOn": {
         "agents": 4,
-        "approvals": 1,
+        "approvals": 2,
         "chat": 1,
         "desktop-shell": 5,
         "knowledge": 1,
@@ -2875,14 +2875,14 @@
       ],
       "dependsOn": {
         "agents": 8,
-        "approvals": 36,
+        "approvals": 37,
         "chat": 34,
         "desktop-shell": 17,
         "development": 1,
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 79,
+        "platform": 80,
         "projects": 5,
         "settings": 11
       },
@@ -3600,7 +3600,7 @@
       ],
       "modules": {
         "desktop-ui": 7,
-        "src": 32
+        "src": 33
       },
       "entryModules": [
         {
@@ -3676,6 +3676,14 @@
           "module": "src/safety/commandRules.js",
           "importedBy": [
             "platform"
+          ]
+        },
+        {
+          "module": "src/safety/commandSandbox.js",
+          "importedBy": [
+            "desktop-shell",
+            "projects",
+            "tools"
           ]
         },
         {
@@ -3797,7 +3805,7 @@
         "chat": 6,
         "desktop-shell": 8,
         "media": 1,
-        "platform": 37,
+        "platform": 39,
         "projects": 4,
         "settings": 8,
         "tools": 4
@@ -3805,14 +3813,14 @@
       "usedBy": {
         "agents": 3,
         "chat": 6,
-        "desktop-shell": 4,
+        "desktop-shell": 5,
         "knowledge": 3,
         "media": 1,
         "memory": 3,
         "platform": 17,
-        "projects": 1,
+        "projects": 2,
         "settings": 1,
-        "tools": 36,
+        "tools": 37,
         "voice": 1
       },
       "httpRoutes": [
@@ -3887,6 +3895,7 @@
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
           "src/safety/chatScopedGrants.test.js",
+          "src/safety/commandSandbox.test.js",
           "src/safety/commitToken.test.js",
           "src/safety/dirfdOps.checked.test.js",
           "src/safety/dirfdOps.errno.test.js",
@@ -4059,7 +4068,7 @@
       ],
       "dependsOn": {
         "agents": 13,
-        "approvals": 4,
+        "approvals": 5,
         "channels": 2,
         "chat": 17,
         "development": 1,
@@ -4220,6 +4229,7 @@
           "desktop-ui/committedSave.test.js",
           "desktop-ui/desktopReachability.browser.test.js",
           "desktop-ui/developmentPatch.browser.test.js",
+          "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
           "desktop-ui/features/registry.test.js",
           "desktop-ui/feedback.test.js",
@@ -4474,6 +4484,7 @@
         {
           "module": "src/runtime/childProcess.js",
           "importedBy": [
+            "approvals",
             "development",
             "media",
             "projects",
@@ -4598,6 +4609,7 @@
         {
           "module": "src/runtime/runtimeBehavior.js",
           "importedBy": [
+            "approvals",
             "chat",
             "desktop-shell",
             "media",
@@ -4834,7 +4846,7 @@
       },
       "usedBy": {
         "agents": 56,
-        "approvals": 37,
+        "approvals": 39,
         "channels": 22,
         "chat": 83,
         "desktop-shell": 21,
@@ -4845,7 +4857,7 @@
         "projects": 25,
         "settings": 29,
         "sync": 7,
-        "tools": 79,
+        "tools": 80,
         "voice": 9
       },
       "httpRoutes": [],

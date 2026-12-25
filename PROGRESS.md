@@ -1,3 +1,14 @@
+## 2026-12-25 — 命令在系统沙箱里运行 · feat/command-sandbox
+
+三点修改方案的 A5，用户要求“四件都做”。此前命令批准后就有账号的全部权限，还能读到 `config.json` 里的密钥。
+规则：只能写工作文件夹、临时目录和工具缓存；存放密钥和登录信息的位置、MELO_HOME 不能读写。默认打开，可在「高级 → 运行行为」关闭。
+链路：`bashTool.js` 批准后 → `commandSandbox.js` 生成规则并选 `sandbox-exec` 或 `bwrap` → 失败且报错对得上规则时，`fileSafetyGate.js` 发 `bash_outside_sandbox` 卡片 → 同意后在沙箱外从头再运行一次。审批队列的固定命令走 `workspaceMutations.js:runLocalCommand`，也在沙箱里，不能放行。
+决定：放行只管一次，不能记住。没人在场时不放行，记入等待。命令自己成功时不重跑，只告诉模型哪里被拦。没有可用的沙箱时照旧运行，并在卡片和设置页写明。
+bash 工具多了参数 `outside_sandbox`，严格格式下必须出现，因此改了两条旧用例的假参数。CI 的 Linux 任务加装 bubblewrap。
+验证（云端 Linux，bubblewrap 0.9）：直接相关的 116 个测试文件通过，端到端流程在真实浏览器里通过。git、npm、Python、Go、C 编译在沙箱里照常工作。
+GitHub 的 macOS 机器上 `file-safety` 也通过，拦截、放行和内部构建都实际执行。
+未覆盖：用户的 Mac 上没试过。自带沙箱的构建工具（如 Swift 包）和 Docker 会被拦，要单次放行。报错不写原因的命令不会自动弹卡片。[规则与边界](docs/runtime-configuration.md)。
+
 ## 2026-12-25 — 意图判断默认走模型 · feat/intent-model-default
 
 改造方案的 C2 和 C3。用户指出意图“没有改对”，因为默认还是旧规则，要求四件都做，这是第一件。

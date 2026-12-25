@@ -33,7 +33,7 @@ async function sendAndAllow(melo, chatId, content) {
 
 test('a command sees no secret of Melo until its name is allowed in the settings', { timeout: 60_000 }, journey({
   entry: 'src/server.js', env: { [NAME]: SECRET, JOURNEY_PLAIN: 'plain-value' },
-  model: { reply: request => request.toolResults.length ? 'Done.' : { toolCalls: [{ name: 'bash', arguments: { command: COMMAND, timeout: null, cwd: null } }] } },
+  model: { reply: request => request.toolResults.length ? 'Done.' : { toolCalls: [{ name: 'bash', arguments: { command: COMMAND, timeout: null, cwd: null, outside_sandbox: null } }] } },
 }, async ({ melo, model }) => {
   const printed = async () => {
     const cards = await sendAndAllow(melo, await melo.openChat(), 'Run a command that prints its environment');

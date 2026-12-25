@@ -6,6 +6,7 @@ export const RUNTIME_BEHAVIOR = Object.freeze([
   { key:'offlineMemory', env:'MELO_OFFLINE_ONLY', default:false, label:'记忆处理仅使用本机服务' },
   { key:'mediaExtraction', env:'MELO_DISABLE_MEDIA', default:true, inverted:true, label:'提取附件内容' },
   { key:'externalWebReaders', env:'MELO_DISABLE_EXTERNAL_WEB_READERS', default:true, inverted:true, label:'允许外部网页读取服务' },
+  { key:'commandSandbox', env:'MELO_DISABLE_COMMAND_SANDBOX', default:true, inverted:true, label:'在系统沙箱里运行命令' },
   { key:'toolTrace', env:'MELO_TOOL_TRACE_ALWAYS', default:false, label:'显示成功工具记录' },
 ]);
 export function booleanSetting(value) {

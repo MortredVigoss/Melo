@@ -16,7 +16,9 @@
 
 - **抓网页与内网** 抓网页、PDF 链接、浏览器和截图共用 `src/web/networkGuard.js`：先解析地址，每次跳转再查。元数据地址始终拒绝，本机和局域网要用户授权。未在真实 Mac 上运行。[规则与边界](docs/network-address-guard-20261224.md)。
 
-- **子进程环境** 12-24 起命令、辅助程序和外部工具服务不再继承 Melo 的密钥。`src/` 里启动进程统一经过 `src/runtime/childProcess.js`，需要的变量按名字放行。文件读取范围不变，等系统沙箱。[变量规则](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+- **系统沙箱** 12-25 起，对话、任务和审批队列里的命令默认在系统沙箱里运行：只能写工作文件夹、临时目录和工具缓存，读不到存放密钥和登录信息的位置，MELO_HOME 也在内。被拦下时用卡片问用户，只放行一次，没人在场就停下等。入口 `src/safety/commandSandbox.js`。GitHub 的 macOS 机器上已实测，用户的 Mac 还没试。[规则与关闭方法](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
+
+- **子进程环境** 12-24 起命令、辅助程序和外部工具服务不再继承 Melo 的密钥。`src/` 里启动进程统一经过 `src/runtime/childProcess.js`，需要的变量按名字放行。文件读写范围由系统沙箱管。[变量规则](docs/runtime-configuration.md)，记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。12-25 已把当时报出的 28 个包全部升级，两份锁文件重扫为 0，Node 最低版本随之提高到 22.22.2，桌宠改用 Electron 45。macOS 上的桌宠未验，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。
 

@@ -544,7 +544,7 @@ test('a coding chat reads its rules, streams a real command and continues the sa
   const previous = getTool('bash');
   if (!previous) { registerTool(bashTool); t.after(() => unregisterTool('bash')); }
   const h = await harness(t, round => done(round === 1
-    ? [{ ...fn('check-1', '', 'bash'), arguments: JSON.stringify({ command: 'npm test', cwd: null, timeout: 8000 }) }]
+    ? [{ ...fn('check-1', '', 'bash'), arguments: JSON.stringify({ command: 'npm test', cwd: null, timeout: 8000, outside_sandbox: null }) }]
     : [message]), {
     project: true,
     text: 'Run npm test in this code project and report its result.',
