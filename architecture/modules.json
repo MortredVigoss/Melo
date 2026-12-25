@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 751,
-      "edges": 2627,
+      "edges": 2628,
       "roots": [
         "src",
         "desktop-ui",
