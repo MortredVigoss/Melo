@@ -23,6 +23,8 @@
 
 **平台限制（2026-10-26）**：`--platform darwin|linux`（默认按运行机器，`MELO_TEST_PLATFORM` 可覆盖）。Linux 没有 Xcode 和 JDK，Swift 与 Android 阶段会打印"本平台不执行"并写进 `summary.json` 的 `platform.skipped`，不计通过、不计失败。隔离开发容器里的 `npm test` 自动走 linux 模式，所以容器里的绿只代表 JS / 浏览器 / 渲染预检，**不是 Mac / iPhone / Android 验收**；这些阶段在 PR 和汇报中列为未验，不阻挡合并。
 
+**浏览器测试用哪个浏览器（2026-12-25）**：依次用 `MELO_TEST_CHROME`、本机的 Google Chrome、`node scripts/install-test-browser.js` 装的测试浏览器。Linux 云端没有 Chrome 时先运行一次这个脚本（只支持 x64，从 npm 下载约 76 MB，放在 `~/.cache/melo/test-browser/`，不进依赖和应用）。它是无界面的 Chromium 158，和真实 Chrome 略有差别：版本比 CI 的旧一版，没有内置的 PDF 查看器，图形由软件渲染。一个浏览器都没有时，浏览器测试写明“没跑”并记进 `summary.json` 的 `browserNotRun`，不算通过也不算失败；GitHub 上直接报错。
+
 **给代理读的摘要**：每次运行在 `.tmp/test-runs/run-*/summary.json` 写入档位、基准、选测数 / 总数、各阶段退出码与日志路径、JS 通过 / 失败 / 取消数、失败测试一行一个（类别 + 文件:行 + 名称 + 首行错误）、复测记录、锁等待与负载。终端末尾打印摘要路径；失败时直接列出失败行。代理不要去读几万行 TAP 日志，看 `summary.json` 和阶段日志尾部即可。
 
 ## 每次改动怎么做

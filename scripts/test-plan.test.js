@@ -9,6 +9,7 @@ import {readFileSync} from 'node:fs';
 const readFileSyncUtf8=path=>readFileSync(path,'utf8');
 import {planTests, changedPaths, currentTestPlan} from './test-plan.js';
 import {TEST_ROOTS} from './test-discovery.js';
+import {dailyStages, stagesWithoutBrowser} from './test-stages.js';
 
 const tests = ['src/server.test.js','desktop-ui/one.test.js','desktop-ui/new.test.js','mobile-sync/one.test.js','ios/Tests/Scene.test.js'];
 test('missing dependency context conservatively expands runtime changes, and never silently drops deleted tests', () => {
@@ -233,9 +234,19 @@ test('daily CLI reruns timeout-only JS failures once in isolation, records it, a
   } finally {await rm(root,{recursive:true,force:true});}
 });
 
+test('a machine without a browser leaves out the settings journey and names the browser test files', ()=>{
+  const plan={syntax:[],docs:[],preflightTests:[],files:['desktop-ui/a.browser.test.js','src/b.test.js'],browsers:true}, stages=dailyStages(plan);
+  const {stages:kept,skipped,files}=stagesWithoutBrowser(stages,plan.files);
+  assert.deepEqual(stages.map(stage=>stage.label),['JS 回归','设置浏览器验收']);
+  assert.deepEqual(kept.map(stage=>stage.label),['JS 回归']);
+  assert.deepEqual(skipped,['1 个浏览器测试文件','设置浏览器验收']);
+  assert.deepEqual(files,['desktop-ui/a.browser.test.js']);
+  assert.deepEqual(stagesWithoutBrowser(kept,['src/b.test.js']).skipped,[],'nothing to report when no browser was needed');
+});
+
 test('daily CLI --platform linux prints and records the stages it cannot execute instead of failing them', async()=>{
   const root=await mkdtemp(join(tmpdir(),'melo-daily-platform-'));
-  const env={...process.env,MELO_TEST_NESTED:'1'};delete env.NODE_TEST_CONTEXT;
+  const env={...process.env,MELO_TEST_NESTED:'1',MELO_TEST_CHROME:'any'};delete env.NODE_TEST_CONTEXT;
   const script=fileURLToPath(new URL('./verify-daily.js',import.meta.url));
   const git=(...args)=>execFileSync('git',args,{cwd:root,stdio:'pipe'});
   try {
