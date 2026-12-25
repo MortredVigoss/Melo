@@ -6,8 +6,19 @@
 页面在自定义 → 定时任务，`features/schedules/` → `/api/scheduled-tasks` → `scheduledTasks.js`。继续、现在运行和允许命令只在页面上，模型碰不到。无人在场的运行拿不到定时工具。
 决定：重启打断的运行仍等用户，不自动重跑（沿用底座）。失败不重试、不换模型，不在这次范围。运行时长、系统通知和“正在进行”的清单归后台长任务那一片。
 提示词：16K 窗口的本地模型几乎没有余量，新工具的说明会把对话摘要挤掉，所以新说明写得很短，提醒工具的说明也缩短并去掉两个不用的字段。
-测试：直接相关的 808 条在本地通过。`scheduledTasks.http.test.js` 启动真实服务并拨动时钟：同意后保存，到点真的写出文件并留下记录，运行中强制结束进程再启动没有跑第二次。`scheduledTasks.test.js` 用假时钟测补跑、连续失败、当天额度和同时运行的上限。云端没有 Chrome，页面和卡片的浏览器流程 `desktop-ui/e2e/scheduledTask.browser.test.js` 由 PR 的 CI 跑。
+测试：直接相关的 861 条（已并入 #57）在本地通过。`scheduledTasks.http.test.js` 启动真实服务并拨动时钟：同意后保存，到点真的写出文件并留下记录，运行中强制结束进程再启动没有跑第二次。`scheduledTasks.test.js` 用假时钟测补跑、连续失败、当天额度和同时运行的上限。云端没有 Chrome，页面和卡片的浏览器流程 `desktop-ui/e2e/scheduledTask.browser.test.js` 由 PR 的 CI 跑。
 未覆盖：真实模型、macOS 与 Mac 睡眠唤醒、手机上直接创建。[规则与边界](docs/unattended-tasks-20261224.md)。
+
+## 2026-12-25 — 意图判断默认走模型 · feat/intent-model-default
+
+改造方案的 C2 和 C3。用户指出意图“没有改对”，因为默认还是旧规则，要求四件都做，这是第一件。
+行为：检索、限制、授权、续做、交付五类默认由模型判断，前提是读取模型评测过（ChatGPT 连接上的 `gpt-6-luna`）。其他连接默认不变。任务类型、技能、记忆未达标，不动。用户选过的保持原样。
+设了用量上限的连接也读，请求按估算占额度，中断时按估算入账，不再把连接卡住。回复中途补充的话也由模型读，限制当场生效。
+链路：`modes.js:measuredReader` → `turnReading.js:turnModes` → 各家族；补充 → `supplements.js:startReading` → `supplementReading.js` → 本轮限制、`turnToolPolicy.js:amend`、`goal.js:amendedReading`；用量 → `usageLedger.js:beginUsage`。
+边界：权限、审批、命令白名单、网址安全和打码仍是固定规则。规则和模型读出的限制取并集。没有答复时改回旧规则，限制或授权没读出来先问用户。
+顺带修正：默认打开后几乎每轮都带“生图先问”，它会让没用上的补充不再自动接着发，已不算作用户的限制。
+验证：快速档选中 2298 个 JS 测试，2257 个通过，40 个浏览器测试因云端没有 Chrome 无法启动，交给 CI，1 个跳过。端到端 `modelDefault.http.test.js` 用同一要求的多种说法验证拦住和放行，拿掉中途补充的读取后会变红。三个测试文件的模拟回复不是合格的解读，改为明确指定旧规则。
+未验：真实模型读中途补充、真实界面、其他连接、手机真机（未接入）。[开关、边界与评测](docs/interpretation-20261222.md)。
 
 ## 2026-12-25 — 修好依赖里的已知漏洞 · fix/dependency-vulnerabilities
 

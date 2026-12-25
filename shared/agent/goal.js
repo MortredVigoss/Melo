@@ -3,7 +3,7 @@ import { updateTaskEvaluation, taskProgressResult, taskEvaluationSummary, TASK_P
 import { deliveryEvidence, DELIVERY_EVIDENCE_CHARS, observationLedger, externalRequirement, MAX_REQUIREMENTS } from './evidence.js';
 import { classifyRisk, isStandaloneGreeting } from './retrieval/intentRouter.js';
 import { familyReading, readFlag, readingDecides } from './interpretation/reading.js';
-import { interpretedLimits } from './interpretation/limits.js';
+import { amendmentLimits, interpretedLimits } from './interpretation/limits.js';
 import { requestedDelivery } from './interpretation/delivery.js';
 import { requestsEffect } from './interpretation/parse.js';
 import { playbackGoalReceipt } from './media/playback.js';
@@ -55,15 +55,33 @@ export function startGoal(goal, id = '', messages = [], interpretation = null) {
   return { version: 1, ...(lookupRequired ? { lookupRequired: true } : {}), ...(lookupRead ? { lookupRead: true } : {}), ...(Object.keys(limits).length ? { limits } : {}), ...(delivery ? { delivery } : {}), ...(greeting === null ? {} : { greeting }), ...(deviceRead === null ? {} : { deviceRead }), fullSource: complete, goalLimit: limit, id: text(id, 256), original: text(goal, limit), goalTruncated: String(goal || '').length > limit, amendments: [], revision: 1, phase: 'working', corrections: 0, requirements: [], decision: null, reason: '', candidate: '' };
 }
 
-/** An amendment was not part of the interpreted message, so the rules read the whole goal again. */
-export const goalDelivery = state => state?.revision === 1 && state.delivery || null;
+// An amendment was not part of the interpreted message. Until it is read as well, the rules read the whole goal again.
+const isRead = state => state.revision === (state.readRevision ?? 1);
+export const goalDelivery = state => state && isRead(state) && state.delivery || null;
+
+/** The state after an amendment that was read too: what either message asks for. A part that one of them left to the rules is dropped. */
+function amendedReading(state, amendment, interpretation) {
+  if (interpretation?.ok !== true || interpretation.text !== amendment.trim()) return state;
+  const { lookupRead, lookupRequired, delivery, deviceRead, greeting, ...rest } = state;
+  const limits = { ...state.limits, ...amendmentLimits(interpretation) };
+  const next = { ...rest, readRevision: state.revision + 1, ...(Object.keys(limits).length ? { limits } : {}) };
+  if (!isRead(state)) return next;
+  const needed = readFlag(interpretation, 'routing', 'needsCurrentData');
+  if (lookupRead && needed !== null) Object.assign(next, { lookupRead: true }, lookupRequired || needed ? { lookupRequired: true } : {});
+  const added = delivery ? requestedDelivery(interpretation, interpretation.text) : null, both = name => [...new Set([...delivery[name], ...added[name]])];
+  if (added) next.delivery = delivery.unread || added.unread ? { kinds: [], requested: [], unread: true } : { kinds: both('kinds'), requested: both('requested') };
+  if (typeof deviceRead === 'boolean' && readingDecides(interpretation, 'authorization')) next.deviceRead = deviceRead || requestsEffect(familyReading(interpretation, 'authorization'), ['operate_device', 'navigate']);
+  return next;
+}
 
 export function goalText(state) {
   return [state.original, ...(state.amendments || [])].join('\n').slice(0, goalLimit(state));
 }
 
-export function amendGoal(state, amendment) {
+/** `interpretation` is the reading of the amendment, when the host has one. */
+export function amendGoal(state, amendment, interpretation = null) {
   if (typeof amendment !== 'string' || !amendment.trim()) return state;
+  state = amendedReading(state, amendment, interpretation);
   // An answer that was written before the amendment and still waits for its check is superseded: checking
   // it could pass it and close the turn, and the amendment would be recorded as used although no answer
   // ever saw it. The turn goes back to work instead.
@@ -179,17 +197,17 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // second multilingual task-keyword router is needed.
   // Use the same request policy as retrieval. A topic or verb alone cannot
   // impose an independent, conflicting lookup requirement at delivery.
-  const lookup = (state.revision === 1 && state.lookupRequired === true) || (!(state.revision === 1 && state.lookupRead) && publicLookupRequest(goalText(state), boundedContext.messages));
+  const lookup = (isRead(state) && state.lookupRequired === true) || (!(isRead(state) && state.lookupRead) && publicLookupRequest(goalText(state), boundedContext.messages));
   const explicitEvidence = (!policy.searchForbidden && lookup) ||
     (!policy.fetchForbidden && requestUrls(goalText(state)).length > 0);
   const hint = planRequest({ text: goalText(state), messages: boundedContext.messages, capabilities: { executors: tools.map(name => name === 'phone_action' ? 'phone_use' : name), grants: tools.map(name => name === 'phone_action' ? 'phone_use' : name) } });
-  const actionHint = typeof state.deviceRead === 'boolean' && state.revision === 1 ? state.deviceRead : hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
+  const actionHint = typeof state.deviceRead === 'boolean' && isRead(state) ? state.deviceRead : hint.route === 'phone' || hint.reason === 'PHONE_UNAVAILABLE';
   const evidenceRequired = used || ledger.requiresFiles ||
     (actionHint && !policy.toolsForbidden && !policy.contextOnly) || (research && explicitEvidence && !policy.fetchForbidden && !policy.contextOnly);
   // A greeting opens a conversation. The same word as a reply ("好的", "ok" after "要我现在创建吗？")
   // confirms a task and is checked like one: the conversation is passed so the two can be told apart.
   const taskCandidate = tools.length > 0 && !policy.toolsForbidden && !policy.contextOnly &&
-    !(typeof state.greeting === 'boolean' && state.revision === 1 ? state.greeting : isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages }));
+    !(typeof state.greeting === 'boolean' && isRead(state) ? state.greeting : isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages }));
   const outstandingReview = !!(state.sentBack || state.corrections || state.evaluation?.contract || state.decision === 'continue');
   if (next.goalTruncated || next.candidateTruncated || ledger.truncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
   if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
@@ -513,7 +531,7 @@ export function goalOperation({ action, state, goal, messages, id, interpretatio
   if (action === 'reviewSnapshot') return goalReviewOf(state, GOAL_LIMITS.corrections);
   // The same check's verdict on the claim the answer flagged as uncertain, or null.
   if (action === 'claimReview') return state.claimReview || null;
-  if (action === 'amend') return amendGoal(state, amendment);
+  if (action === 'amend') return amendGoal(state, amendment, interpretation);
   if (action === 'candidate') return goalCandidate(state, { ...candidate, observations });
   if (action === 'request') return goalReviewRequest(state, observations);
   if (action === 'review') return reviewGoal(state, response, observations);

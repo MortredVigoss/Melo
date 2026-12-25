@@ -21,7 +21,7 @@ process.env.MELO_TEST_MODE = '1';
 delete process.env.MELO_MOCK_RESPONSE;
 bootstrapBuiltinTools();
 let script = [];
-const model = await startModelFixture({ reply: () => script.shift() ?? 'Done.' });
+const model = await startModelFixture({ internal: { interpretation: () => 'no reading' }, reply: () => script.shift() ?? 'Done.' });
 await writeFile(join(home, 'config.json'), JSON.stringify(model.config()));
 const store = new ReminderScheduler({ home });
 const runner = createUnattendedRunner({ home, store });
@@ -124,6 +124,19 @@ test('a run that spends its allowance ends, and the day has a limit of its own',
   assert.ok(usage.tokens <= 30_000, String(usage.tokens));
   await store.changeTask(task.id, row => { row.status = 'ready'; row.usage.tokens = 39_000; });
   await assert.rejects(runner.run(task.id), { code: 'TASK_DAY_LIMIT' });
+});
+
+test('a run whose limits could not be read stays offline and does not hold up the next one', async () => {
+  const plain = model.config();
+  await writeFile(join(home, 'config.json'), JSON.stringify({ ...plain, interpretation: { restrictions: 'model' } }));
+  try {
+    const task = await addTask();
+    const result = await run(task, call('fetch_url', { url: 'https://example.com/' }), 'Could not look it up.');
+    assert.ok(model.requests.some(request => request.kind === 'interpretation'), 'it was asked and gave no usable answer');
+    assert.equal(result.outputs[0].ok, false, JSON.stringify(result.outputs));
+    assert.deepEqual(result.waiting, []);
+    assert.equal((await stored(task.id)).status, 'ready');
+  } finally { await writeFile(join(home, 'config.json'), JSON.stringify(plain)); }
 });
 
 test('closing Melo stops the run and leaves it to the user', async () => {

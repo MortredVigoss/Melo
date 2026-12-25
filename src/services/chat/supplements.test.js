@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beginSupplements, addSupplement, takeSupplements, usedSupplements, endSupplements, supplementMessage } from './supplements.js';
+import { beginSupplements, addSupplement, takeSupplements, usedSupplements, endSupplements, readSupplements, sealSupplements, supplementMessage, supplementReadings } from './supplements.js';
 
 test('supplements are accepted only while a turn runs and never leak into the next turn', () => {
   assert.equal(addSupplement('chat-a', '改成五言'), null, 'no running turn: rejected (route answers 409)');
@@ -211,4 +211,26 @@ test('detached callbacks cannot take notes or bind old denials to a replay with 
     assert.deepEqual(runWithRequestContext(binding,()=>takeSupplements(id)),[note]);
     assert.deepEqual(runWithRequestContext(detached,()=>usedSupplements(id)),[]);
   } finally { endSupplements(id,replay); }
+});
+
+const limited = (limit, source = 'message') => ({ ok: true, modes: { restrictions: 'model', authorization: 'model' }, value: { effects: [], restrictions: { sources: [{ limit, source }] } } });
+test('every supplement is read, also one that came before the turn could read, and its limits hold at once', async () => {
+  const chat = 'read-supplements', run = beginSupplements(chat), seen = [], answers = { early: limited('noNetwork', 'previous'), late: limited('delete'), unread: { ok: false, modes: { restrictions: 'model' } } };
+  try {
+    const early = addSupplement(chat, 'early');
+    readSupplements(chat, {}, async (text, earlier) => { seen.push([text, earlier.map(row => row.text)]); return answers[text]; });
+    const late = addSupplement(chat, 'late');
+    assert.deepEqual(await supplementReadings(chat, [early, late], {}), [answers.early, answers.late]);
+    assert.deepEqual(seen, [['early', []], ['late', ['early']]]);
+    assert.deepEqual({ ...run.restrictions }, { deny_delete: true }, 'a limit of an earlier message was settled with the turn, and asking for no picture forbids none');
+    await supplementReadings(chat, [addSupplement(chat, 'unread')], {});
+    assert.equal(run.restrictions.networkUnconfirmed, true, 'nobody knows what it forbids');
+  } finally { endSupplements(chat, run); }
+});
+
+test('a turn that only asked for no picture may still hand a late note to the next one', () => {
+  for (const [limits, review] of [[{ mediaUnconfirmed: true }, false], [{ networkUnconfirmed: true }, true], [{ fetchForbidden: true }, true]]) {
+    const run = beginSupplements('seal'); run.access.restrict(limits);
+    try { assert.equal(sealSupplements('seal', { requestToolPolicy: {} }).requiresReview, review); } finally { endSupplements('seal', run); }
+  }
 });

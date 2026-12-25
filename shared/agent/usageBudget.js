@@ -214,6 +214,8 @@ export function usageBudget(input) {
     row.status = ['completed','failed','cancelled'].includes(input.status) ? input.status : 'failed';
     row.quantities = quantities;
     if (input.usageIncomplete === true) row.usageIncomplete = true;
+    // Counted from an estimate of the host, because the provider reported nothing.
+    if (input.estimated === true) row.estimated = true;
     row.cost = row.usageIncomplete ? null : meterCost(row.price, quantities);
     row.finishedAt = input.now;
   } else fail('BUDGET_ACTION', 'Unknown usage budget action.');

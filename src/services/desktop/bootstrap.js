@@ -2,6 +2,7 @@ import { connectionUsageWarnings } from '../../runtime/usageLedger.js';
 import { toolCallingOverride } from '../../../shared/agent/runtimeBehavior.js';
 import { requestEnvironment } from '../../runtime/requestScope.js';
 import { behaviorStatus } from '../../runtime/runtimeBehavior.js';
+import { interpretationConnection, measuredTurn } from '../chat/interpretation/turnInterpretation.js';
 import { interpretationSettings } from '../../../shared/agent/interpretation/modes.js';
 import {projectWorkspaceStatus} from '../workspace/workspacePolicy.js';
 import { isAgentChannelAvailable } from '../../shared/channelAvailability.js';
@@ -315,7 +316,7 @@ export async function getDesktopBootstrap(query = '', { skipModelNormalize = fal
         proxyAddressRanges: config.proxyAddressRanges,
         behavior: config.behavior,
         behaviorStatus: behaviorStatus(config, ctx.env),
-        interpretationSettings: interpretationSettings(config.interpretation, ctx.env.MELO_INTERPRETATION),
+        interpretationSettings: interpretationSettings(config.interpretation, ctx.env.MELO_INTERPRETATION, measuredTurn({ config, env: ctx.env, connection: interpretationConnection(config, ctx.env) })),
         childEnvironmentAllow: config.childEnvironmentAllow,
         toolCallingOverride: toolCallingOverride(ctx.env),
         toolCalling: config.toolCalling || 'auto',

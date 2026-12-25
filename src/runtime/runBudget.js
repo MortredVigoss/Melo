@@ -17,7 +17,7 @@ export {
   receiptInputTokens,
 } from '../../shared/agent/runBudget.js';
 
-import { receiptInputTokens as providerInputTokens } from '../../shared/agent/runBudget.js';
+import { receiptInputTokens as providerInputTokens, recordUsage } from '../../shared/agent/runBudget.js';
 
 // What one model request charges to the turn's input-token budget (coding plan 2026-11-28, P0-1).
 // The budget took the provider's whole input count, cached tokens included, while a request whose
@@ -35,3 +35,7 @@ export function chargedInputTokens(receipt, weight = CACHED_INPUT_WEIGHT) {
   const reads = Math.min(cached, total);
   return Math.ceil(total - reads + reads * weight);
 }
+
+/** Charge a finished request that was made beside the turn's own calls. */
+export const recordReceipt = (budget, receipt) => recordUsage(budget, { inputTokens: chargedInputTokens(receipt) ?? 0, rawInputTokens: providerInputTokens(receipt) ?? 0,
+  outputTokens: receipt.usage?.output ?? receipt.usage?.output_tokens ?? receipt.usage?.completion_tokens ?? 0 });

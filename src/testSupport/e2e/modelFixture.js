@@ -138,8 +138,8 @@ export async function startModelFixture({ reply = () => 'OK', internal = {} } = 
   return {
     baseUrl, requests, errors,
     turns: () => requests.filter(request => request.kind === 'turn'),
-    /** `config.json` of an installation that already uses this provider. */
-    config: (apiProtocol = 'responses') => ({ authMode: 'api-key', apiProtocol, toolCalling: 'native', apiKey: FIXTURE_KEY, model: FIXTURE_MODEL, baseUrl, conversationModelSelected: true }),
+    /** `config.json` of an installation that already uses this provider. `chatgpt` is a ChatGPT login, which startMelo has to be given as well. */
+    config: (apiProtocol = 'responses') => apiProtocol === 'chatgpt' ? { authMode: 'codex', baseUrl } : ({ authMode: 'api-key', apiProtocol, toolCalling: 'native', apiKey: FIXTURE_KEY, model: FIXTURE_MODEL, baseUrl, conversationModelSelected: true }),
     async close() { server.closeAllConnections(); await new Promise(done => server.close(done)); },
   };
 }
