@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { replyPlainText } from '../replyDocument.js';
 import { journey } from '../../src/testSupport/e2e/journey.js';
 
 const REPLY = '第一段正文，后面有 [一个链接](https://example.com/page) 和更多文字。\n\n- 一条列表\n\n> 一段引用\n\n| 名称 | 数量 |\n| --- | --- |\n| 甲 | 1 |\n\n```js\nconst value = 1;\n```';
@@ -7,7 +8,7 @@ const at = new Date().toISOString();
 const messages = Array.from({ length: 6 }, (_, i) => [{ id: `q${i}`, role: 'user', content: `第 ${i + 1} 个问题`, createdAt: at }, { id: `a${i}`, role: 'assistant', content: REPLY, createdAt: at }]).flat();
 const state = { chats: [{ id: 'reading', source: 'desktop', title: '阅读', agentId: 'main', messages }], projects: [], settings: { activeView: 'chat', selectedChatId: 'reading' } };
 // Body text per setting; code and table headings keep the proportion they have at the standard size.
-const SIZES = { small: 13, standard: 14, large: 18, larger: 20 };
+const SIZES = { small: 13, standard: 15, large: 18, larger: 20 };
 const TEXT = { answer: '.message.assistant .message-bubble p', question: '.message.user .message-bubble p', list: '.reply-list-item p', quote: '.message-bubble blockquote p, .message-bubble blockquote', cell: '.reply-table td' };
 
 test('the conversation text size setting reaches every part of a conversation in narrow and wide windows', { timeout: 90_000 }, journey({
@@ -84,4 +85,36 @@ test('icons on dark surfaces are drawn, a link is not split by its copy button a
   await page.locator('[data-action=neural-group][data-group=projects]').click();
   await page.locator('.reading-sidebar [data-action=open-view][data-view=projects]').first().click();
   await drawn('.project-empty-hero__icon');
+}));
+
+const MARKED = '开头一句。\n\n# 大标题\n\n正文 **重点** 之后。\n\n### 小标题 `code`\n\n1. **第一项 `a * b`**：说明\n2. [**链接**](https://example.com/a__b__c)\n\n**<img src=x onerror="window.unsafe=1">** <strong onclick="window.unsafe=1">原文</strong>';
+const marked = { chats: [{ id: 'marked', source: 'desktop', title: '排版', agentId: 'main', messages: [
+  { id: 'q', role: 'user', content: '问题', createdAt: at }, { id: 'a', role: 'assistant', content: MARKED, createdAt: at }] }], projects: [], settings: { activeView: 'chat', selectedChatId: 'marked' } };
+
+test('a reply has real headings and bold text at every text size, and its text never becomes markup', { timeout: 90_000 }, journey({
+  entry: 'src/server.js', locale: 'zh-CN', state: marked, model: { reply: () => '好的。' },
+}, async ({ melo, openPage }) => {
+  await melo.openChat('marked');
+  const page = await openPage({ viewport: { width: 1320, height: 860 } });
+  const bubble = page.locator('.message.assistant .message-bubble');
+  for (const [textSize, body] of Object.entries(SIZES)) {
+    await melo.post('/api/settings/local', { preferences: { textSize } });
+    await page.reload();
+    await page.locator(`html[data-melo-text-size=${textSize}] .message.assistant h2`).waitFor();
+    const shown = await bubble.evaluate(node => {
+      const style = selector => getComputedStyle(node.querySelector(selector)), px = value => parseFloat(value);
+      return { h2: px(style('h2').fontSize), h3: px(style('h3').fontSize), above: px(style('h2').marginTop), below: px(style('h2').marginBottom), paragraph: px(style('p').marginBottom),
+        weight: Number(style('p strong').fontWeight), apart: style('p strong').color !== style('p').color, link: style('a strong').color === style('a').color };
+    });
+    assert.ok(shown.h2 > shown.h3 && shown.h3 > body, `${textSize}: ${JSON.stringify(shown)}`);
+    assert.ok(shown.above > shown.below * 1.5 && shown.above > shown.paragraph * 1.5, `${textSize} keeps a heading with the text under it: ${JSON.stringify(shown)}`);
+    assert.ok(shown.weight >= 600 && shown.apart && shown.link, JSON.stringify(shown));
+  }
+  assert.deepEqual(await bubble.locator('strong').allInnerTexts(), ['重点', '第一项 a * b', '链接', '<img src=x onerror="window.unsafe=1">']);
+  assert.equal(await bubble.locator('strong code').innerText(), 'a * b');
+  assert.equal(await bubble.locator('a').getAttribute('href'), 'https://example.com/a__b__c');
+  assert.deepEqual([await bubble.locator('img,[onclick]').count(), await page.evaluate(() => window.unsafe)], [0, undefined]);
+  const copied = await bubble.getAttribute('data-copy-text');
+  assert.equal(copied, replyPlainText(MARKED));
+  assert.doesNotMatch(copied, /\*\*|^#/m);
 }));

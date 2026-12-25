@@ -115,8 +115,7 @@
 
 /* 6. Reply reading rhythm: a paragraph that follows a list gets the same
    space as a paragraph that precedes one. */
-.message-bubble .reply-list-item + :is(p,h1,h2,h3,h4,pre,blockquote,table) {margin-top:10px;}
-.message-bubble :is(p,pre,blockquote,table) + .reply-list-item {margin-top:4px;}
+.message-bubble .reply-list-item + p {margin-top:10px;}
 
 /* Section labels are now authored in Chinese; forced capitals only turned
    embedded product names into WHISPER / COOKIE. */
@@ -641,7 +640,7 @@ body :is(.conversation-context-menu,.language-menu) {
 #app .chat-thread .chat-files-panel > summary {font-size:13px;color:var(--space-muted)}
 #app .thread-scroll-region {min-height:0;overscroll-behavior:contain}
 #app .message.assistant:not(.is-highlighted) .message-bubble {background:transparent;box-shadow:none;border-color:transparent;padding:0}
-#app .message.assistant .message-bubble {line-height:1.7}
+#app .message.assistant .message-bubble {line-height:1.8}
 #app .message.user .message-bubble {background:var(--action-hover);border-color:transparent;border-radius:16px 16px 5px 16px}
 #app .message-list {gap:24px}
 #app .chat-thread > .conversation-figure {width:min(42%,46vh,450px);right:0;bottom:calc(100% - 10px)}
@@ -771,7 +770,23 @@ body :is(.conversation-context-menu,.language-menu) {
 }
 #app .chat-thread .message-list {padding-top:8px}
 #app .chat-thread .thread-header .thread-meta:not(:has(*)) {display:none}
-#app .chat-thread .message.assistant .message-bubble p {line-height:1.68}
+/* Reply rhythm. Every size and gap is relative to the conversation text size
+   from the settings, so the four sizes keep the same proportions. */
+#app .message.assistant .message-bubble :is(p,blockquote) {line-height:1.8}
+#app .message.assistant .message-bubble > p {margin-bottom:.8em}
+#app .message.assistant .message-bubble .reply-heading {margin:1.45em 0 .55em;font-size:1.2em;font-weight:600;line-height:1.5;letter-spacing:0;color:var(--text)}
+#app .message.assistant .message-bubble h3.reply-heading {margin-top:1.3em;font-size:1.0667em}
+#app .message.assistant .message-bubble h4.reply-heading {margin-top:1.2em;font-size:1em}
+#app .message.assistant .message-bubble .reply-list-item {margin-top:.5333em}
+#app .message.assistant .message-bubble .reply-list-item p {margin:0}
+#app .message.assistant .message-bubble blockquote {margin:1.0667em 0;padding-block:.1333em}
+#app .message.assistant .message-bubble blockquote:has(+ blockquote) {margin-bottom:0}
+#app .message.assistant .message-bubble blockquote + blockquote {margin-top:0}
+#app .message.assistant .message-bubble .reply-table-scroll {margin:1.2em 0}
+#app .message.assistant .message-bubble > :first-child {margin-top:0}
+#app .message.assistant .message-bubble > :last-child {margin-bottom:0}
+#app .message.assistant .message-bubble strong {font-weight:600;color:var(--space-gold)}
+#app .message.assistant .message-bubble :is(a,th,.reply-heading) strong {color:inherit}
 /* Chat and coding share a continuous reading surface. Each disclosure has a
    full-size hit target, but only its content and the open guide are visible. */
 #app #execution-panel,
@@ -856,7 +871,7 @@ body :is(.conversation-context-menu,.language-menu) {
 }
 @media (max-height:620px) {
   #app .neural-dashboard .chat-thread .thread-header .page-title {font-size:17px}
-  #app .chat-thread .message.assistant .message-bubble p {line-height:1.5}
+  #app .message.assistant .message-bubble :is(p,blockquote) {line-height:1.5}
   #app .chat-thread .message-list {padding-top:0;gap:10px}
 }
 

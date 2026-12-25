@@ -1,3 +1,14 @@
+## 2026-12-25 — 回答里的标题、加粗和间距看得出来 · feat/reply-typography
+
+用户看过改版图后说“十项都做”，这是第六项（B1）。
+以前：标题输出成没有样式的 `<p>`，`**加粗**` 只去掉星号，正文 14px，各种内容挤在一起。加粗里夹着代码或链接时星号会直接露出来，流式输出时星号先出现再消失。
+现在：标题是真的 h2 到 h4，加粗是暖金色 `<strong>`。标准字号从 14 改为 15，行高 1.8，标题、段落、列表、引用、表格的大小和间距都按正文比例，小、大、更大三档数值不变。正在写的加粗、行内代码和标题一开始就是成品样子。
+决定：`emphasisSpans` 是唯一去掉强调符号的地方，屏幕、复制、朗读和预览都从它取字。模型文字先转义，之后只补 `<strong>` 一种标签，标记用 Unicode 非字符，输入里自带的会先删掉。
+链路：`viewMessage.js:renderMessageBlocks`、`viewThread.js:renderStreamingFast` → `app.js:renderTextBlock` → `desktop-ui/replyDocument.js` → `src/shared/replyDocument.js`。标题块多了 `level`，手机端的 Agent Core 已重新生成，iPhone 和安卓现在不读它。
+边界：成果页的文档共用标题和加粗，字号不变。iPhone 自己的 Swift 解析没改，加粗里夹代码时复制出来仍带星号。
+验证（云端 Linux）：RESULT
+未覆盖：真机 Mac 的 WKWebView 和系统字体，手机没有构建。
+
 ## 2026-12-25 — 四档 Avatar：低档更卡通，最高档更大，星球和光跟着档位，换姿势不闪 · feat/portrait-tier-refinement
 
 用户看过前后对比图后说“十项都做”，这里是 Avatar 的五项。最高档思考时剑在脸前是特意的，没有动。

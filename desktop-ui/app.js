@@ -437,7 +437,8 @@ function renderInlineText(value = '') {
   // tag shape has no http(s) prefix, so the URL regex naturally skips them).
   // The slices BETWEEN url matches get a second pass through the citation
   // renderer so inline `<cite>` tags become clickable pills.
-  const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)/g;
+  // A bare address also ends where a bold run ends (STRONG_START, STRONG_END).
+  const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<\uFDD1\uFDD2]+)/g;
   let cursor = 0;
   let html = '';
   let match;

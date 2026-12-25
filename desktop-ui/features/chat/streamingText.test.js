@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { streamingDisplayText } from './streamingText.js';
+import { settleOpenMarks, streamingDisplayText } from './streamingText.js';
+import { replyPlainText } from '../../replyDocument.js';
 import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { parseUncertaintyMarker } from '../../../src/retrieval/selfVerification.js';
 
@@ -36,6 +37,17 @@ test('tool-call blocks and the viz trailer are still removed, whole or partial',
   assert.equal(streamingDisplayText('Chart below.<viz-spec>{"type":"bar"}</viz-spec>'), 'Chart below.');
   assert.equal(streamingDisplayText('Chart below.<VIZ-SPEC>{"type":'), 'Chart below.');
   assert.equal(streamingDisplayText(''), ''); assert.equal(streamingDisplayText(undefined), '');
+});
+
+test('marks that are still being written never show their own characters', () => {
+  const full = '## 标题\n\n1. **核对 `x * y` 目标**：写成 ***一句*** 话\n* 再看 *这里*\n\n| 甲 | **乙** |\n| --- | --- |\n| **丙** | `d` |\n\n最后 **一段**';
+  const finished = replyPlainText(full);
+  for (let end = 1; end <= full.length; end++) {
+    const shown = replyPlainText(settleOpenMarks(full.slice(0, end).trim()));
+    assert.doesNotMatch(shown.replaceAll('x * y', '').replace(/x \*$/, ''), /[*`#]/, `after ${end} characters: ${shown}`);
+  }
+  assert.equal(replyPlainText(settleOpenMarks(full)), finished, 'a finished reply is unchanged');
+  for (const text of ['2 ** 3', '```md\n**raw', '```', 'a\n# b', '', 'plain']) assert.equal(settleOpenMarks(text), text);
 });
 
 test('drafts and finals are cleaned on arrival, both renderers consume that same value', async () => {

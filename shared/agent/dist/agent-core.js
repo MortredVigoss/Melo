@@ -7511,8 +7511,8 @@ function parseReplyDocument(value = '') {
       blocks.push({type:'table',rows}); continue;
     }
     if (/^(?:[-*_]\s*){3,}$/.test(trim)) { flush(); i++; continue; }
-    if (i+1 < lines.length && /^(?:={3,}|-{3,})$/.test(lines[i+1].trim())) { flush(); blocks.push({type:'heading',text:trim}); i+=2; continue; }
-    if (/^#{1,6}\s+/.test(trim)) { flush(); blocks.push({type:'heading',text:trim.replace(/^#{1,6}\s+|\s+#+$/g,'')}); i++; continue; }
+    if (i+1 < lines.length && /^(?:={3,}|-{3,})$/.test(lines[i+1].trim())) { flush(); blocks.push({type:'heading',level:lines[i+1].trim()[0]==='='?1:2,text:trim}); i+=2; continue; }
+    if (/^#{1,6}\s+/.test(trim)) { flush(); blocks.push({type:'heading',level:/^#+/.exec(trim)[0].length,text:trim.replace(/^#{1,6}\s+|\s+#+$/g,'')}); i++; continue; }
     if (/^>\s?/.test(trim)) { flush(); blocks.push({type:'quote',text:trim.replace(/^(?:>\s?)+/,'')}); i++; continue; }
     const list = /^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(line);
     if (list) {
@@ -7524,9 +7524,36 @@ function parseReplyDocument(value = '') {
   }
   flush(); return blocks;
 }
+// Unicode noncharacters are never valid in exchanged text, so they can mark a
+// position inside a reply without colliding with anything a model wrote.
+const CODE = '\uFDD0', LITERAL = '\uFDD3';
+const STRONG_START = '\uFDD1';
+const STRONG_END = '\uFDD2';
+const emphasis = text => text
+  .replace(/~~([^~]+)~~/g, '$1')
+  .replace(/\*\*\*([^*]+)\*\*\*|\*\*([^*]+)\*\*|__([^_]+)__/g, (_, a, b, c) => STRONG_START + (a || b || c) + STRONG_END)
+  .replace(/(^|[\s（(\uFDD1])\*([^*\n]+)\*(?=$|[\s，。！？.,!?)）\uFDD2])/gu, '$1$2')
+  .replace(/(^|[\s（(\uFDD1])_([^_\n]+)_(?=$|[\s，。！？.,!?)）\uFDD2])/gu, '$1$2');
+const withoutStrong = text => text.replace(/[\uFDD1\uFDD2]/g, '');
+/**
+ * Prose and code spans of one block with the emphasis markers removed. A bold
+ * run sits between STRONG_START and STRONG_END, also when it encloses code or
+ * a link. Code, link addresses and citation tags keep every character.
+ */
+function emphasisSpans(value) {
+  const code = [], literals = [];
+  const prose = inlineSpans(String(value).replace(/[\uFDD0-\uFDD3]/g, ''))
+    .map(span => span.code ? (code.push(span.text), CODE) : span.text).join('')
+    .replace(/(<cite\b[^>]*>)([\s\S]*?)(<\/cite>)|\]\(https?:\/\/[^\s)]+\)|https?:\/\/(?:(?!\*\*|~~|__(?:\s|$))[^\s<\uFDD0])+/gi, (match, open, quote, close) => {
+      literals.push(open ? open + withoutStrong(emphasis(quote)) + close : match);
+      return LITERAL;
+    });
+  let literal = 0;
+  return emphasis(prose).replace(/\uFDD3/g, () => literals[literal++]).split(CODE)
+    .flatMap((text, index) => [...(index ? [{text:code[index - 1],code:true}] : []), ...(text ? [{text,code:false}] : [])]);
+}
 function readableInline(value) {
-  // Protect literals in code spans instead of deleting operators/underscores.
-  return inlineSpans(value).map(({text,code})=>code?text:text.replace(/\*\*\*([^*]+)\*\*\*|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~/g,(_,a,b,c,d)=>a||b||c||d).replace(/(^|[\s（(])\*([^*\n]+)\*(?=$|[\s，。！？.,!?)）])/gu,'$1$2').replace(/(^|[\s（(])_([^_\n]+)_(?=$|[\s，。！？.,!?)）])/gu,'$1$2')).join('');
+  return emphasisSpans(value).map(({text,code})=>code?text:withoutStrong(text)).join('');
 }
 function replyPlainText(value) {
   let previous;
@@ -7599,7 +7626,7 @@ function replyPresentation(value = '') {
   }));
 }
 
-return { inlineSpans, tableCells, readReplyFence, parseReplyDocument, readableInline, replyPlainText, inlinePresentation, replyPresentation };
+return { inlineSpans, tableCells, readReplyFence, parseReplyDocument, STRONG_START, STRONG_END, emphasisSpans, readableInline, replyPlainText, inlinePresentation, replyPresentation };
 })();
 
 modules["shared/agent/loopLimits.js"] = (() => {
