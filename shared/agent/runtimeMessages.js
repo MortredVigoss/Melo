@@ -867,6 +867,48 @@ export const RUNTIME_MESSAGES = {
     "ko": "도구 호출 제한",
     "es": "Límite de llamadas a herramientas"
   },
+  "stage.risk": {
+    "zh": "按高风险处理",
+    "en": "Handled as high risk",
+    "ja": "高リスクとして対応",
+    "ko": "고위험으로 처리",
+    "es": "Se trata como de alto riesgo"
+  },
+  "output.riskTopic": {
+    "zh": "这个话题前面已经是高风险，换话题前一直沿用",
+    "en": "This topic was already high risk, and stays so until the topic changes",
+    "ja": "この話題はすでに高リスクのため、話題が変わるまで引き継ぎます",
+    "ko": "이 주제는 이미 고위험이므로 주제가 바뀔 때까지 유지합니다",
+    "es": "Este tema ya era de alto riesgo y lo sigue siendo hasta que cambie el tema"
+  },
+  "output.riskMessage": {
+    "zh": "从这条消息看，答错的后果会比较严重",
+    "en": "From this message, a wrong answer could have serious consequences",
+    "ja": "このメッセージから、誤答の影響が大きいと判断しました",
+    "ko": "이 메시지로 볼 때 틀린 답의 결과가 심각할 수 있습니다",
+    "es": "Según este mensaje, una respuesta errónea podría tener consecuencias graves"
+  },
+  "output.riskTask": {
+    "zh": "处理过程中发现，答错的后果会比较严重",
+    "en": "While working, a wrong answer turned out to have serious consequences",
+    "ja": "作業中に、誤答の影響が大きいと分かりました",
+    "ko": "작업 중 틀린 답의 결과가 심각할 수 있음을 확인했습니다",
+    "es": "Durante el trabajo se vio que una respuesta errónea tendría consecuencias graves"
+  },
+  "output.riskSupplement": {
+    "zh": "你补充的内容让这个任务变成高风险",
+    "en": "What you added makes this task high risk",
+    "ja": "追加された内容により高リスクになりました",
+    "ko": "추가한 내용으로 고위험이 되었습니다",
+    "es": "Lo que añadiste hace que esta tarea sea de alto riesgo"
+  },
+  "output.riskCheck": {
+    "zh": "交付前核对时发现，答错的后果会比较严重",
+    "en": "The check before delivery found that a wrong answer could have serious consequences",
+    "ja": "提出前の確認で、誤答の影響が大きいと分かりました",
+    "ko": "전달 전 확인에서 틀린 답의 결과가 심각할 수 있음을 발견했습니다",
+    "es": "La comprobación previa a la entrega vio que una respuesta errónea podría tener consecuencias graves"
+  },
   "stage.claimCheck": {
     "zh": "核对不确定的内容",
     "en": "Uncertain claim check",

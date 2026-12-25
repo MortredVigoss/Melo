@@ -1,12 +1,14 @@
 import { isTranslationRequest } from './requestPolicy.js';
 import { AGENT_LOOP_CONTRACT, contractRegExp } from '../loopContract.js';
 import { familyReading, readingDecides } from '../interpretation/reading.js';
+import { classifyRisk, topicRisk } from '../riskLevel.js';
+
+export { classifyRisk };
 
 // Rule patterns, thresholds and the classifier prompt are shared with the
 // iPhone finalize step (shared/protocol/agent-loop.json).
 const INTENT = AGENT_LOOP_CONTRACT.intent;
 const GREETING_PATTERN = contractRegExp(INTENT.patterns.greeting);
-const HIGH_STAKES_PATTERN = contractRegExp(INTENT.patterns.highStakes);
 const CREATIVE_PATTERN = contractRegExp(INTENT.patterns.creative);
 const CODING_PATTERN = contractRegExp(INTENT.patterns.coding);
 const FACTUAL_MARKERS = contractRegExp(INTENT.patterns.factualEn);
@@ -15,13 +17,15 @@ const SHORT_ACK_PATTERN = contractRegExp(INTENT.patterns.shortAck);
 const CONTEXTUAL_REPLY_PATTERN = contractRegExp(INTENT.patterns.contextualReply);
 const QUESTION_MARK_PATTERN = contractRegExp(INTENT.patterns.questionMark);
 
-export function classifyRisk(query = '') {
-  return HIGH_STAKES_PATTERN.test(String(query)) ? 'high' : 'normal';
-}
-
 export async function classifyRequest(userMessage, options = {}) {
   options.signal?.throwIfAborted();
   return classifyLocalRequest(userMessage, options);
+}
+
+// `riskFromTopic`: the message itself did not show the risk. `riskBefore`: the topic just left was high risk.
+function classified(taskType, own, topic) {
+  const riskLevel = own === 'high' || topic === 'high' ? 'high' : 'normal';
+  return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }), ...(own === 'high' ? {} : topic === 'high' ? { riskFromTopic: true } : topic === 'before' ? { riskBefore: true } : {}) };
 }
 
 /**
@@ -34,8 +38,7 @@ export function classifyLocalRequest(userMessage, options = {}) {
     const read = familyReading(options.interpretation, 'intent'), taskType = read.taskType || 'factual';
     // A message that may belong to the previous task cannot lower the risk that task had.
     const inherited = read.continuesPrevious !== false && classifyLocalRequest(userMessage, { contextMessages: options.contextMessages }).riskLevel === 'high';
-    const riskLevel = taskType === 'high-stakes' || inherited ? 'high' : read.risk || 'normal';
-    return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }) };
+    return classified(taskType, taskType === 'high-stakes' || inherited ? 'high' : read.risk || 'normal', topicRisk(userMessage, options.contextMessages));
   }
   let taskType = classifyByRules(userMessage) || 'factual';
   let riskText = String(userMessage || '');
@@ -49,8 +52,7 @@ export function classifyLocalRequest(userMessage, options = {}) {
       riskText = `${previous}\n${riskText}`;
     }
   }
-  const riskLevel = taskType === 'high-stakes' ? 'high' : classifyRisk(riskText);
-  return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }) };
+  return classified(taskType, taskType === 'high-stakes' ? 'high' : classifyRisk(riskText), topicRisk(userMessage, options.contextMessages));
 }
 
 
@@ -77,7 +79,7 @@ export function classifyByRules(query) {
   if (CREATIVE_PATTERN.test(text)) {
     return 'creative';
   }
-  if (HIGH_STAKES_PATTERN.test(text)) {
+  if (classifyRisk(text) === 'high') {
     return 'high-stakes';
   }
 

@@ -14,6 +14,7 @@ import { goalReviewOf, GOAL_REVIEW_LIMITS } from './goalReview.js';
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
+import { RISK_REVIEW_RULES } from './riskLevel.js';
 
 // Shared by all Hosts. A review is a normal, metered model round with NO tools;
 // it can propose progress but cannot manufacture observations or permissions.
@@ -95,7 +96,7 @@ export function amendGoal(state, amendment, interpretation = null) {
 const ledgerView = evaluation => { if (!evaluation) return evaluation; const { availableEvidence, ...view } = evaluation; return view; };
 export function goalSnapshot(state) {
   if (!state) return undefined;
-  const { candidate, phase, feedback, availableTools, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, ...snapshot } = state;
+  const { candidate, phase, feedback, availableTools, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, asksRisk, riskRaised, ...snapshot } = state;
   return snapshot.evaluation ? { ...snapshot, evaluation: ledgerView(snapshot.evaluation) } : snapshot;
 }
 
@@ -165,7 +166,7 @@ function inlineTranslation(goal, reply) {
   return !!literal || (isStandaloneGreeting({ text: source }) && isStandaloneGreeting({ text: reply }));
 }
 
-export function goalCandidate(state, { reply = '', observations = [], tools = [], research = false, roundsLeft = 0, context = state.context || {}, uncertainClaim = '' } = {}) {
+export function goalCandidate(state, { reply = '', observations = [], tools = [], research = false, roundsLeft = 0, context = state.context || {}, uncertainClaim = '', risk = '' } = {}) {
   // Context/catalog evidence can explain a conversation or a capability. It is
   // never admitted into the set of executed external-effect evidence IDs.
   const boundedContext = {
@@ -176,7 +177,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // A claim the answer itself flagged as uncertain is judged by the same check
   // when the turn has executed observations to judge it against (2026-11-10
   // latency audit L3); it belongs to this candidate only.
-  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, feedback: staleFeedback, nativeProof: staleProof, supportedPassages: stalePassages, userInputKind: staleInput, ...current } = state;
+  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, feedback: staleFeedback, nativeProof: staleProof, supportedPassages: stalePassages, userInputKind: staleInput, asksRisk: staleAsk, ...current } = state;
   const claim = text(uncertainClaim, 300).trim();
   const hasSource = state.fullSource || fullSource(context.messages, state.original);
   const answerLimit = hasSource ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars;
@@ -185,7 +186,9 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // answer independently, without inheriting a prior "missing" status.
   const next = { ...current, decision: null, reason: '', explanation: '', requirements: [],
     context: boundedContext, candidate: text(reply, answerLimit), candidateTruncated: reply.length > answerLimit,
-    ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}) };
+    ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}),
+    // Only a host that can act on it names the risk, and a risk that is already high needs no question.
+    ...(risk === 'normal' && !state.riskRaised ? { asksRisk: true } : {}) };
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
   const policy = { ...getRequestNetworkPolicy(goalText(state)), ...state.limits };
@@ -363,7 +366,7 @@ export function goalReviewRequest(state, observations = []) {
     return { id: row.id, name: row.name, type: row.type, effect: row.effect, binding: row.binding, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
   }).reverse();
   evidence.push(...pinned);
-  return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), observations: evidence }) }] };
+  return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : '') + (state.asksRisk ? RISK_REVIEW_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), observations: evidence }) }] };
 }
 
 // The checker is asked for JSON only, and models still wrap it: a sentence before or after, a
@@ -392,6 +395,8 @@ export function reviewGoal(state, raw, observations = []) {
   const finish = (decision, reason, requirements = state.requirements, explanation = '') => ({ ...current, phase: 'finished', decision, reason, requirements, explanation: text(explanation), ...(claimReview ? { claimReview } : {}), ...(supportedPassages.length ? { supportedPassages } : {}) });
   let report;
   try { report = parseVerdict(raw); } catch { return finish('partial', 'GOAL_CHECK_UNAVAILABLE'); }
+  // Whatever the verdict is, the risk it reports stays with the goal.
+  if (state.asksRisk && report?.risk === 'high') { state = { ...state, riskRaised: true }; current.riskRaised = true; }
   if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
   const ledger = goalEvidence(goalText(state), observations, visibleEvidence, goalDelivery(state));

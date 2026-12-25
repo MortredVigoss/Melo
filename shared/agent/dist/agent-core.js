@@ -1227,16 +1227,226 @@ function readFlag(reading, family, field) {
 return { familyReading, readingDecides, readingMissing, readFlag };
 })();
 
+modules["src/shared/conversationTopics.js"] = (() => {
+// Topics inside one conversation (A → B → C → back to A), shared verbatim by the
+// desktop server, the desktop UI and the iPhone (bundled into its JS engine), so
+// the same messages always split into the same topics on every device.
+//
+// Deterministic word / Chinese-bigram overlap plus a few cue phrases. A wrong
+// guess is cheap by design: the recent turns are always sent in full, and the
+// directory of other topics is always available to the model.
+
+const STOP_WORDS = new Set(('the a an is are was were be been to of and or in on for with it its this that these those what how why when where who which can could ' +
+  'would should will do does did you your me my i we our us please about from as at by have has had so if then than but not no yes ok okay also just more some any ' +
+  'there here get got make use using want need like know tell give help').split(' '));
+const STOP_BIGRAMS = new Set(['这个', '那个', '什么', '怎么', '么样', '一下', '可以', '我们', '你们', '他们', '是不', '不是', '这样', '那样', '还是', '就是', '一个',
+  '没有', '现在', '然后', '因为', '所以', '如果', '但是', '可能', '应该', '需要', '知道', '觉得', '问题', '时候', '东西', '一些', '这些', '那些', '帮我', '给我',
+  '告诉', '请问', '为什', '能不', '不能', '有没', '怎样', '如何', '哪些', '哪个', '之前', '刚才', '上面', '再说', '继续', '回到', '的话', '一点', '有点', '比较',
+  '还有', '另外', '顺便', '问一', '下一', '么办', '么加', '么做', '么写', '么用', '么弄', '么回', '么样', '是什', '为何', '你好', '谢谢', '好的']);
+// Replies that report what the user did or saw continue the current topic
+// ("我在 useEffect 里…", "I tried …"), even when they use new words.
+const CONTINUE_CUE = /^(?:那么?|还有|然后|继续|再|为什么|为啥|怎么|它|这个|那个|这|好的?|嗯|对|是的|可以|不对|不是|所以|而且|如果|但是?|可是|结果|我(?:在|用|试|已经|刚|这边|这里|是|有|改|按|照|加|把|发现|看到)|and\b|also\b|but\b|what about\b|how about\b|why\b|so\b|then\b|ok\b|okay\b|i(?:'ve| have)? (?:tried|did|used|added|changed|got|see|saw|am|'m)\b|it (?:still|now|does|doesn't)\b)/i;
+const RETURN_CUE = /回到|回头说|说回|刚才(?:那个|说的|的)|之前(?:说的|那个|的)|前面(?:那个|说的|的)|上面(?:那个|说的|的)|\bback to\b|\bearlier\b|\bgoing back\b/i;
+// A new topic needs some substance: words count 1, Chinese bigrams ½ (a run of n
+// characters yields n − 1 overlapping bigrams).
+const NEW_TOPIC_MIN_WEIGHT = 3;
+const termWeight = terms => { let weight = 0; for (const term of terms) weight += /[\u4e00-\u9fff]/.test(term) ? 0.5 : 1; return weight; };
+
+// Only the opening of each message decides its topic, so every host reads the
+// same text (the iPhone sends at most this much across its JS bridge).
+const TOPIC_TEXT_LIMIT = 1000;
+
+function textOf(message) {
+  const content = message && message.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map(part => (part && typeof part.text === 'string' ? part.text : '')).join(' ');
+  return '';
+}
+
+function topicTerms(text) {
+  const terms = new Set();
+  const lower = String(text || '').toLowerCase();
+  const words = lower.match(/[a-z0-9][a-z0-9+#._-]*/g) || [];
+  for (const word of words) {
+    const clean = word.replace(/[._-]+$/, '');
+    if (clean.length >= 2 && !STOP_WORDS.has(clean)) terms.add(clean);
+  }
+  const runs = lower.match(/[一-鿿]+/g) || [];
+  for (const run of runs) {
+    for (let index = 0; index + 1 < run.length; index += 1) {
+      const pair = run.slice(index, index + 2);
+      if (!STOP_BIGRAMS.has(pair)) terms.add(pair);
+    }
+  }
+  return terms;
+}
+
+function overlap(terms, vocabulary) {
+  if (!terms.size) return 0;
+  let shared = 0;
+  for (const term of terms) if (vocabulary.has(term)) shared += 1;
+  return shared / terms.size;
+}
+
+function label(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  return clean.length > 18 ? clean.slice(0, 18) + '…' : clean;
+}
+
+// messages: [{id, role, content}] in order. Returns the topic of every message
+// (an answer belongs to its question's topic) and the topics in creation order.
+function segmentConversationTopics(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const topics = [];
+  const byMessage = {};
+  let current = null;
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index] || {};
+    const id = String(message.id || index);
+    if (message.role !== 'user') {
+      if (current) {
+        byMessage[id] = current.id;
+        current.messageIds.push(id);
+        current.lastIndex = index;
+        for (const term of topicTerms(textOf(message).slice(0, 200))) current.vocabulary.add(term);
+      }
+      continue;
+    }
+    const text = textOf(message).slice(0, TOPIC_TEXT_LIMIT);
+    const terms = topicTerms(text);
+    let chosen = current;
+    if (!current) {
+      chosen = null;
+    } else if (terms.size) {
+      const scores = topics.map(topic => ({ topic, score: overlap(terms, topic.vocabulary) }));
+      const own = scores.find(entry => entry.topic === current).score;
+      // Highest score wins; ties go to the current topic, then the most recently active one.
+      let best = null;
+      for (const entry of scores) {
+        if (entry.topic === current) continue;
+        if (!best || entry.score > best.score || (entry.score === best.score && entry.topic.lastIndex > best.topic.lastIndex)) best = entry;
+      }
+      const trimmed = text.trim();
+      if (RETURN_CUE.test(trimmed) && best && best.score >= 0.15 && best.score >= own) chosen = best.topic;
+      else if (CONTINUE_CUE.test(trimmed)) chosen = best && best.score >= 0.15 && best.score >= own + 0.15 ? best.topic : current;
+      else if (best && best.score >= 0.3 && best.score >= own + 0.15) chosen = best.topic;
+      else if (own < 0.15 && (!best || best.score < 0.15) && termWeight(terms) >= NEW_TOPIC_MIN_WEIGHT) chosen = null;
+      else chosen = current;
+    }
+    if (!chosen) {
+      chosen = { id, label: label(text), messageIds: [], firstIndex: index, lastIndex: index, vocabulary: new Set() };
+      topics.push(chosen);
+    }
+    for (const term of terms) chosen.vocabulary.add(term);
+    chosen.messageIds.push(id);
+    chosen.lastIndex = index;
+    byMessage[id] = chosen.id;
+    current = chosen;
+  }
+  return {
+    byMessage,
+    topics: topics.map(topic => ({ id: topic.id, label: topic.label, messageIds: topic.messageIds.slice(), firstIndex: topic.firstIndex, lastIndex: topic.lastIndex })),
+  };
+}
+
+// Where the conversation moves to another topic, keyed by the user message that
+// starts the move. A move back names the message where that topic began, so the
+// UI can link to it. Both clients draw dividers from this same list.
+function topicDividers(messages) {
+  const segmentation = segmentConversationTopics(messages);
+  if (segmentation.topics.length < 2) return [];
+  const dividers = [];
+  let previous = null;
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message || message.role !== 'user') continue;
+    const id = String(message.id);
+    const topic = segmentation.topics.find(entry => entry.id === segmentation.byMessage[id]);
+    if (!topic) continue;
+    if (previous && topic.id !== previous) dividers.push({ messageId: id, label: topic.label, returnsTo: topic.id === id ? null : topic.id });
+    previous = topic.id;
+  }
+  return dividers;
+}
+
+return { TOPIC_TEXT_LIMIT, topicTerms, segmentConversationTopics, topicDividers };
+})();
+
+modules["shared/agent/riskLevel.js"] = (() => {
+const { AGENT_LOOP_CONTRACT, contractRegExp } = modules["shared/agent/loopContract.js"];
+const { segmentConversationTopics } = modules["src/shared/conversationTopics.js"];
+
+// How serious a wrong answer would be. A message is judged by its own words.
+// Within one topic the risk only rises: what an earlier message showed, or what
+// came out while it was being worked on, holds until the conversation moves to
+// another topic. A topic is what the hosts already divide a conversation into,
+// so the user sees the same border. Risk never grants or skips a permission.
+
+const HIGH_STAKES_PATTERN = contractRegExp(AGENT_LOOP_CONTRACT.intent.patterns.highStakes);
+const MEANING = AGENT_LOOP_CONTRACT.interpretation.risks;
+
+function classifyRisk(query = '') {
+  return HIGH_STAKES_PATTERN.test(String(query)) ? 'high' : 'normal';
+}
+
+const wordsOf = content => typeof content === 'string' ? content
+  : Array.isArray(content) ? content.map(part => typeof part?.text === 'string' ? part.text : '').join(' ') : '';
+
+/**
+ * The risk the topic of this message already has, or `before` when the message
+ * looks like a new topic right after a high-risk one. Shared words are what
+ * tells topics apart, and a serious matter can go on in new words. `messages`
+ * is the conversation and may end with the message itself. A host that raised
+ * the risk while it worked on a message saves `metadata.risk` with it.
+ */
+function topicRisk(text, messages) {
+  const rows = (Array.isArray(messages) ? messages : []).filter(row => ['user', 'assistant'].includes(row?.role) && !row.isToolResult)
+    .map(({ role, content, metadata }, index) => ({ id: String(index), role, content, metadata }));
+  let current = rows.findLast(row => row.role === 'user');
+  if (!current || wordsOf(current.content).trim() !== String(text || '').trim()) rows.push(current = { id: String(rows.length), role: 'user', content: String(text || '') });
+  const asked = rows.filter(row => row.role === 'user' && (row.metadata?.risk === 'high' || row !== current && classifyRisk(wordsOf(row.content)) === 'high'));
+  if (!asked.length) return 'normal';
+  const { byMessage } = segmentConversationTopics(rows);
+  const high = new Set(asked.map(row => byMessage[row.id]));
+  if (high.has(byMessage[current.id])) return 'high';
+  const previous = rows.findLast(row => row.role === 'user' && row !== current);
+  return high.has(byMessage[previous?.id]) ? 'before' : 'normal';
+}
+
+// The answering model sees more than the words of one message: what the tools
+// found and what the user meant. It says so with this tool, which the host
+// answers itself.
+const RAISE_RISK_NAME = 'raise_risk';
+const RAISE_RISK_DEFINITION = Object.freeze({
+  name: RAISE_RISK_NAME,
+  description: `Mark the task as high risk: ${MEANING.high}. Call it once, as soon as the conversation or a finding shows this, alone or beside ordinary tools; never when a wrong answer has ordinary consequences. It grants no permission.`,
+  parameters: { type: 'object', additionalProperties: false, required: ['reason'],
+    properties: { reason: { type: 'string', maxLength: 300, description: 'One sentence in the language of the user: what makes it serious.' } } },
+});
+
+/** What the answering model is told from the moment the risk is high. */
+const HIGH_RISK_RULES = `This task is high risk now: ${MEANING.high}. From here on rest every claim that matters on what was observed or on established knowledge, keep the two apart, name what is not known, and do not play down a serious sign. This grants no permission, and every approval still applies.`;
+
+/** Beside a message for which `topicRisk` says `before`: the answering model sees the conversation and can tell. */
+const RISK_BEFORE_RULES = `The task before this message was high risk. If this message still concerns the same matter, call ${RAISE_RISK_NAME} before anything else. If it is about something else, treat it like any other message.`;
+
+/** Added to a completion check while the risk is still normal: one more field in an answer that is requested anyway. */
+const RISK_REVIEW_RULES = `\nAlso judge how serious a wrong answer would be, from the whole task and the observations and not from single words. Add "risk":"high" to the JSON when ${MEANING.high}; otherwise "risk":"normal". It changes nothing else about the verdict.`;
+
+return { classifyRisk, topicRisk, RAISE_RISK_NAME, RAISE_RISK_DEFINITION, HIGH_RISK_RULES, RISK_BEFORE_RULES, RISK_REVIEW_RULES };
+})();
+
 modules["shared/agent/retrieval/intentRouter.js"] = (() => {
 const { isTranslationRequest } = modules["shared/agent/retrieval/requestPolicy.js"];
 const { AGENT_LOOP_CONTRACT, contractRegExp } = modules["shared/agent/loopContract.js"];
 const { familyReading, readingDecides } = modules["shared/agent/interpretation/reading.js"];
+const { classifyRisk, topicRisk } = modules["shared/agent/riskLevel.js"];
+
+{ classifyRisk };
 
 // Rule patterns, thresholds and the classifier prompt are shared with the
 // iPhone finalize step (shared/protocol/agent-loop.json).
 const INTENT = AGENT_LOOP_CONTRACT.intent;
 const GREETING_PATTERN = contractRegExp(INTENT.patterns.greeting);
-const HIGH_STAKES_PATTERN = contractRegExp(INTENT.patterns.highStakes);
 const CREATIVE_PATTERN = contractRegExp(INTENT.patterns.creative);
 const CODING_PATTERN = contractRegExp(INTENT.patterns.coding);
 const FACTUAL_MARKERS = contractRegExp(INTENT.patterns.factualEn);
@@ -1245,13 +1455,15 @@ const SHORT_ACK_PATTERN = contractRegExp(INTENT.patterns.shortAck);
 const CONTEXTUAL_REPLY_PATTERN = contractRegExp(INTENT.patterns.contextualReply);
 const QUESTION_MARK_PATTERN = contractRegExp(INTENT.patterns.questionMark);
 
-function classifyRisk(query = '') {
-  return HIGH_STAKES_PATTERN.test(String(query)) ? 'high' : 'normal';
-}
-
 async function classifyRequest(userMessage, options = {}) {
   options.signal?.throwIfAborted();
   return classifyLocalRequest(userMessage, options);
+}
+
+// `riskFromTopic`: the message itself did not show the risk. `riskBefore`: the topic just left was high risk.
+function classified(taskType, own, topic) {
+  const riskLevel = own === 'high' || topic === 'high' ? 'high' : 'normal';
+  return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }), ...(own === 'high' ? {} : topic === 'high' ? { riskFromTopic: true } : topic === 'before' ? { riskBefore: true } : {}) };
 }
 
 /**
@@ -1264,8 +1476,7 @@ function classifyLocalRequest(userMessage, options = {}) {
     const read = familyReading(options.interpretation, 'intent'), taskType = read.taskType || 'factual';
     // A message that may belong to the previous task cannot lower the risk that task had.
     const inherited = read.continuesPrevious !== false && classifyLocalRequest(userMessage, { contextMessages: options.contextMessages }).riskLevel === 'high';
-    const riskLevel = taskType === 'high-stakes' || inherited ? 'high' : read.risk || 'normal';
-    return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }) };
+    return classified(taskType, taskType === 'high-stakes' || inherited ? 'high' : read.risk || 'normal', topicRisk(userMessage, options.contextMessages));
   }
   let taskType = classifyByRules(userMessage) || 'factual';
   let riskText = String(userMessage || '');
@@ -1279,8 +1490,7 @@ function classifyLocalRequest(userMessage, options = {}) {
       riskText = `${previous}\n${riskText}`;
     }
   }
-  const riskLevel = taskType === 'high-stakes' ? 'high' : classifyRisk(riskText);
-  return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }) };
+  return classified(taskType, taskType === 'high-stakes' ? 'high' : classifyRisk(riskText), topicRisk(userMessage, options.contextMessages));
 }
 
 
@@ -1307,7 +1517,7 @@ function classifyByRules(query) {
   if (CREATIVE_PATTERN.test(text)) {
     return 'creative';
   }
-  if (HIGH_STAKES_PATTERN.test(text)) {
+  if (classifyRisk(text) === 'high') {
     return 'high-stakes';
   }
 
@@ -1360,7 +1570,7 @@ function intentOperation(input = {}) {
   return classifyLocalRequest(input.text, { contextMessages: input.messages, interpretation: input.interpretation });
 }
 
-return { classifyRisk, classifyLocalRequest, classifyByRules, intentRequiresVerification, intentAllowsUncertaintyMarker, isStandaloneGreeting, intentOperation };
+return { classifyLocalRequest, classifyByRules, intentRequiresVerification, intentAllowsUncertaintyMarker, isStandaloneGreeting, intentOperation };
 })();
 
 modules["shared/agent/internalRouting.js"] = (() => {
@@ -4639,6 +4849,48 @@ const RUNTIME_MESSAGES = {
     "ko": "도구 호출 제한",
     "es": "Límite de llamadas a herramientas"
   },
+  "stage.risk": {
+    "zh": "按高风险处理",
+    "en": "Handled as high risk",
+    "ja": "高リスクとして対応",
+    "ko": "고위험으로 처리",
+    "es": "Se trata como de alto riesgo"
+  },
+  "output.riskTopic": {
+    "zh": "这个话题前面已经是高风险，换话题前一直沿用",
+    "en": "This topic was already high risk, and stays so until the topic changes",
+    "ja": "この話題はすでに高リスクのため、話題が変わるまで引き継ぎます",
+    "ko": "이 주제는 이미 고위험이므로 주제가 바뀔 때까지 유지합니다",
+    "es": "Este tema ya era de alto riesgo y lo sigue siendo hasta que cambie el tema"
+  },
+  "output.riskMessage": {
+    "zh": "从这条消息看，答错的后果会比较严重",
+    "en": "From this message, a wrong answer could have serious consequences",
+    "ja": "このメッセージから、誤答の影響が大きいと判断しました",
+    "ko": "이 메시지로 볼 때 틀린 답의 결과가 심각할 수 있습니다",
+    "es": "Según este mensaje, una respuesta errónea podría tener consecuencias graves"
+  },
+  "output.riskTask": {
+    "zh": "处理过程中发现，答错的后果会比较严重",
+    "en": "While working, a wrong answer turned out to have serious consequences",
+    "ja": "作業中に、誤答の影響が大きいと分かりました",
+    "ko": "작업 중 틀린 답의 결과가 심각할 수 있음을 확인했습니다",
+    "es": "Durante el trabajo se vio que una respuesta errónea tendría consecuencias graves"
+  },
+  "output.riskSupplement": {
+    "zh": "你补充的内容让这个任务变成高风险",
+    "en": "What you added makes this task high risk",
+    "ja": "追加された内容により高リスクになりました",
+    "ko": "추가한 내용으로 고위험이 되었습니다",
+    "es": "Lo que añadiste hace que esta tarea sea de alto riesgo"
+  },
+  "output.riskCheck": {
+    "zh": "交付前核对时发现，答错的后果会比较严重",
+    "en": "The check before delivery found that a wrong answer could have serious consequences",
+    "ja": "提出前の確認で、誤答の影響が大きいと分かりました",
+    "ko": "전달 전 확인에서 틀린 답의 결과가 심각할 수 있음을 발견했습니다",
+    "es": "La comprobación previa a la entrega vio que una respuesta errónea podría tener consecuencias graves"
+  },
   "stage.claimCheck": {
     "zh": "核对不确定的内容",
     "en": "Uncertain claim check",
@@ -4878,6 +5130,7 @@ const { goalReviewOf, GOAL_REVIEW_LIMITS } = modules["shared/agent/goalReview.js
 const { AGENT_LOOP_CONTRACT } = modules["shared/agent/loopContract.js"];
 const { resolveReplyLocale } = modules["shared/agent/locale.js"];
 const { runtimeMessage } = modules["shared/agent/runtimeMessages.js"];
+const { RISK_REVIEW_RULES } = modules["shared/agent/riskLevel.js"];
 
 // Shared by all Hosts. A review is a normal, metered model round with NO tools;
 // it can propose progress but cannot manufacture observations or permissions.
@@ -4959,7 +5212,7 @@ function amendGoal(state, amendment, interpretation = null) {
 const ledgerView = evaluation => { if (!evaluation) return evaluation; const { availableEvidence, ...view } = evaluation; return view; };
 function goalSnapshot(state) {
   if (!state) return undefined;
-  const { candidate, phase, feedback, availableTools, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, ...snapshot } = state;
+  const { candidate, phase, feedback, availableTools, context, uncertainClaim, claimReview, writtenCandidate, sentBack, reviewReused, supportedPassages, asksRisk, riskRaised, ...snapshot } = state;
   return snapshot.evaluation ? { ...snapshot, evaluation: ledgerView(snapshot.evaluation) } : snapshot;
 }
 
@@ -5029,7 +5282,7 @@ function inlineTranslation(goal, reply) {
   return !!literal || (isStandaloneGreeting({ text: source }) && isStandaloneGreeting({ text: reply }));
 }
 
-function goalCandidate(state, { reply = '', observations = [], tools = [], research = false, roundsLeft = 0, context = state.context || {}, uncertainClaim = '' } = {}) {
+function goalCandidate(state, { reply = '', observations = [], tools = [], research = false, roundsLeft = 0, context = state.context || {}, uncertainClaim = '', risk = '' } = {}) {
   // Context/catalog evidence can explain a conversation or a capability. It is
   // never admitted into the set of executed external-effect evidence IDs.
   const boundedContext = {
@@ -5040,7 +5293,7 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
   // A claim the answer itself flagged as uncertain is judged by the same check
   // when the turn has executed observations to judge it against (2026-11-10
   // latency audit L3); it belongs to this candidate only.
-  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, feedback: staleFeedback, nativeProof: staleProof, supportedPassages: stalePassages, userInputKind: staleInput, ...current } = state;
+  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, feedback: staleFeedback, nativeProof: staleProof, supportedPassages: stalePassages, userInputKind: staleInput, asksRisk: staleAsk, ...current } = state;
   const claim = text(uncertainClaim, 300).trim();
   const hasSource = state.fullSource || fullSource(context.messages, state.original);
   const answerLimit = hasSource ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars;
@@ -5049,7 +5302,9 @@ function goalCandidate(state, { reply = '', observations = [], tools = [], resea
   // answer independently, without inheriting a prior "missing" status.
   const next = { ...current, decision: null, reason: '', explanation: '', requirements: [],
     context: boundedContext, candidate: text(reply, answerLimit), candidateTruncated: reply.length > answerLimit,
-    ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}) };
+    ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}),
+    // Only a host that can act on it names the risk, and a risk that is already high needs no question.
+    ...(risk === 'normal' && !state.riskRaised ? { asksRisk: true } : {}) };
   // Only user prohibitions/self-contained requests and truly tool-free answers
   // take the fast path. A local read may be one step of a larger public task.
   const policy = { ...getRequestNetworkPolicy(goalText(state)), ...state.limits };
@@ -5227,7 +5482,7 @@ function goalReviewRequest(state, observations = []) {
     return { id: row.id, name: row.name, type: row.type, effect: row.effect, binding: row.binding, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
   }).reverse();
   evidence.push(...pinned);
-  return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), observations: evidence }) }] };
+  return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : '') + (state.asksRisk ? RISK_REVIEW_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), observations: evidence }) }] };
 }
 
 // The checker is asked for JSON only, and models still wrap it: a sentence before or after, a
@@ -5256,6 +5511,8 @@ function reviewGoal(state, raw, observations = []) {
   const finish = (decision, reason, requirements = state.requirements, explanation = '') => ({ ...current, phase: 'finished', decision, reason, requirements, explanation: text(explanation), ...(claimReview ? { claimReview } : {}), ...(supportedPassages.length ? { supportedPassages } : {}) });
   let report;
   try { report = parseVerdict(raw); } catch { return finish('partial', 'GOAL_CHECK_UNAVAILABLE'); }
+  // Whatever the verdict is, the risk it reports stays with the goal.
+  if (state.asksRisk && report?.risk === 'high') { state = { ...state, riskRaised: true }; current.riskRaised = true; }
   if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return finish('partial', 'GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
   const ledger = goalEvidence(goalText(state), observations, visibleEvidence, goalDelivery(state));
@@ -7225,150 +7482,6 @@ function replyPresentation(value = '') {
 }
 
 return { inlineSpans, tableCells, readReplyFence, parseReplyDocument, readableInline, replyPlainText, inlinePresentation, replyPresentation };
-})();
-
-modules["src/shared/conversationTopics.js"] = (() => {
-// Topics inside one conversation (A → B → C → back to A), shared verbatim by the
-// desktop server, the desktop UI and the iPhone (bundled into its JS engine), so
-// the same messages always split into the same topics on every device.
-//
-// Deterministic word / Chinese-bigram overlap plus a few cue phrases. A wrong
-// guess is cheap by design: the recent turns are always sent in full, and the
-// directory of other topics is always available to the model.
-
-const STOP_WORDS = new Set(('the a an is are was were be been to of and or in on for with it its this that these those what how why when where who which can could ' +
-  'would should will do does did you your me my i we our us please about from as at by have has had so if then than but not no yes ok okay also just more some any ' +
-  'there here get got make use using want need like know tell give help').split(' '));
-const STOP_BIGRAMS = new Set(['这个', '那个', '什么', '怎么', '么样', '一下', '可以', '我们', '你们', '他们', '是不', '不是', '这样', '那样', '还是', '就是', '一个',
-  '没有', '现在', '然后', '因为', '所以', '如果', '但是', '可能', '应该', '需要', '知道', '觉得', '问题', '时候', '东西', '一些', '这些', '那些', '帮我', '给我',
-  '告诉', '请问', '为什', '能不', '不能', '有没', '怎样', '如何', '哪些', '哪个', '之前', '刚才', '上面', '再说', '继续', '回到', '的话', '一点', '有点', '比较',
-  '还有', '另外', '顺便', '问一', '下一', '么办', '么加', '么做', '么写', '么用', '么弄', '么回', '么样', '是什', '为何', '你好', '谢谢', '好的']);
-// Replies that report what the user did or saw continue the current topic
-// ("我在 useEffect 里…", "I tried …"), even when they use new words.
-const CONTINUE_CUE = /^(?:那么?|还有|然后|继续|再|为什么|为啥|怎么|它|这个|那个|这|好的?|嗯|对|是的|可以|不对|不是|所以|而且|如果|但是?|可是|结果|我(?:在|用|试|已经|刚|这边|这里|是|有|改|按|照|加|把|发现|看到)|and\b|also\b|but\b|what about\b|how about\b|why\b|so\b|then\b|ok\b|okay\b|i(?:'ve| have)? (?:tried|did|used|added|changed|got|see|saw|am|'m)\b|it (?:still|now|does|doesn't)\b)/i;
-const RETURN_CUE = /回到|回头说|说回|刚才(?:那个|说的|的)|之前(?:说的|那个|的)|前面(?:那个|说的|的)|上面(?:那个|说的|的)|\bback to\b|\bearlier\b|\bgoing back\b/i;
-// A new topic needs some substance: words count 1, Chinese bigrams ½ (a run of n
-// characters yields n − 1 overlapping bigrams).
-const NEW_TOPIC_MIN_WEIGHT = 3;
-const termWeight = terms => { let weight = 0; for (const term of terms) weight += /[\u4e00-\u9fff]/.test(term) ? 0.5 : 1; return weight; };
-
-// Only the opening of each message decides its topic, so every host reads the
-// same text (the iPhone sends at most this much across its JS bridge).
-const TOPIC_TEXT_LIMIT = 1000;
-
-function textOf(message) {
-  const content = message && message.content;
-  if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map(part => (part && typeof part.text === 'string' ? part.text : '')).join(' ');
-  return '';
-}
-
-function topicTerms(text) {
-  const terms = new Set();
-  const lower = String(text || '').toLowerCase();
-  const words = lower.match(/[a-z0-9][a-z0-9+#._-]*/g) || [];
-  for (const word of words) {
-    const clean = word.replace(/[._-]+$/, '');
-    if (clean.length >= 2 && !STOP_WORDS.has(clean)) terms.add(clean);
-  }
-  const runs = lower.match(/[一-鿿]+/g) || [];
-  for (const run of runs) {
-    for (let index = 0; index + 1 < run.length; index += 1) {
-      const pair = run.slice(index, index + 2);
-      if (!STOP_BIGRAMS.has(pair)) terms.add(pair);
-    }
-  }
-  return terms;
-}
-
-function overlap(terms, vocabulary) {
-  if (!terms.size) return 0;
-  let shared = 0;
-  for (const term of terms) if (vocabulary.has(term)) shared += 1;
-  return shared / terms.size;
-}
-
-function label(text) {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  return clean.length > 18 ? clean.slice(0, 18) + '…' : clean;
-}
-
-// messages: [{id, role, content}] in order. Returns the topic of every message
-// (an answer belongs to its question's topic) and the topics in creation order.
-function segmentConversationTopics(messages) {
-  const list = Array.isArray(messages) ? messages : [];
-  const topics = [];
-  const byMessage = {};
-  let current = null;
-  for (let index = 0; index < list.length; index += 1) {
-    const message = list[index] || {};
-    const id = String(message.id || index);
-    if (message.role !== 'user') {
-      if (current) {
-        byMessage[id] = current.id;
-        current.messageIds.push(id);
-        current.lastIndex = index;
-        for (const term of topicTerms(textOf(message).slice(0, 200))) current.vocabulary.add(term);
-      }
-      continue;
-    }
-    const text = textOf(message).slice(0, TOPIC_TEXT_LIMIT);
-    const terms = topicTerms(text);
-    let chosen = current;
-    if (!current) {
-      chosen = null;
-    } else if (terms.size) {
-      const scores = topics.map(topic => ({ topic, score: overlap(terms, topic.vocabulary) }));
-      const own = scores.find(entry => entry.topic === current).score;
-      // Highest score wins; ties go to the current topic, then the most recently active one.
-      let best = null;
-      for (const entry of scores) {
-        if (entry.topic === current) continue;
-        if (!best || entry.score > best.score || (entry.score === best.score && entry.topic.lastIndex > best.topic.lastIndex)) best = entry;
-      }
-      const trimmed = text.trim();
-      if (RETURN_CUE.test(trimmed) && best && best.score >= 0.15 && best.score >= own) chosen = best.topic;
-      else if (CONTINUE_CUE.test(trimmed)) chosen = best && best.score >= 0.15 && best.score >= own + 0.15 ? best.topic : current;
-      else if (best && best.score >= 0.3 && best.score >= own + 0.15) chosen = best.topic;
-      else if (own < 0.15 && (!best || best.score < 0.15) && termWeight(terms) >= NEW_TOPIC_MIN_WEIGHT) chosen = null;
-      else chosen = current;
-    }
-    if (!chosen) {
-      chosen = { id, label: label(text), messageIds: [], firstIndex: index, lastIndex: index, vocabulary: new Set() };
-      topics.push(chosen);
-    }
-    for (const term of terms) chosen.vocabulary.add(term);
-    chosen.messageIds.push(id);
-    chosen.lastIndex = index;
-    byMessage[id] = chosen.id;
-    current = chosen;
-  }
-  return {
-    byMessage,
-    topics: topics.map(topic => ({ id: topic.id, label: topic.label, messageIds: topic.messageIds.slice(), firstIndex: topic.firstIndex, lastIndex: topic.lastIndex })),
-  };
-}
-
-// Where the conversation moves to another topic, keyed by the user message that
-// starts the move. A move back names the message where that topic began, so the
-// UI can link to it. Both clients draw dividers from this same list.
-function topicDividers(messages) {
-  const segmentation = segmentConversationTopics(messages);
-  if (segmentation.topics.length < 2) return [];
-  const dividers = [];
-  let previous = null;
-  for (const message of Array.isArray(messages) ? messages : []) {
-    if (!message || message.role !== 'user') continue;
-    const id = String(message.id);
-    const topic = segmentation.topics.find(entry => entry.id === segmentation.byMessage[id]);
-    if (!topic) continue;
-    if (previous && topic.id !== previous) dividers.push({ messageId: id, label: topic.label, returnsTo: topic.id === id ? null : topic.id });
-    previous = topic.id;
-  }
-  return dividers;
-}
-
-return { TOPIC_TEXT_LIMIT, topicTerms, segmentConversationTopics, topicDividers };
 })();
 
 modules["shared/agent/loopLimits.js"] = (() => {

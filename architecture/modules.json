@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 782,
-      "edges": 2727,
+      "modules": 784,
+      "edges": 2741,
       "roots": [
         "src",
         "desktop-ui",
@@ -767,8 +767,8 @@
       ],
       "modules": {
         "desktop-ui": 42,
-        "shared": 66,
-        "src": 81
+        "shared": 67,
+        "src": 82
       },
       "entryModules": [
         {
@@ -1302,7 +1302,7 @@
         "knowledge": 5,
         "media": 31,
         "memory": 28,
-        "platform": 89,
+        "platform": 90,
         "projects": 10,
         "settings": 13,
         "sync": 2,
@@ -1493,6 +1493,7 @@
           "shared/agent/portability.test.js",
           "shared/agent/research.test.js",
           "shared/agent/retrieval/instructionText.test.js",
+          "shared/agent/riskLevel.test.js",
           "shared/agent/taskContract.test.js",
           "shared/agent/taskEvaluation.test.js",
           "shared/agent/taskReplay.test.js",
@@ -1541,6 +1542,7 @@
           "src/services/chat/execution/finalizeNode.test.js",
           "src/services/chat/execution/internalMembers.test.js",
           "src/services/chat/execution/internalRoles.test.js",
+          "src/services/chat/execution/turnRisk.test.js",
           "src/services/chat/execution/turnToolPolicy.test.js",
           "src/services/chat/executionDetail.test.js",
           "src/services/chat/executionPipeline.test.js",
@@ -1562,6 +1564,7 @@
           "src/services/chat/promptPipeline.test.js",
           "src/services/chat/promptPolicy.test.js",
           "src/services/chat/requestRouting.regression.test.js",
+          "src/services/chat/riskEscalation.http.test.js",
           "src/services/chat/sendChatMessage.test.js",
           "src/services/chat/supplementPersistence.test.js",
           "src/services/chat/supplements.test.js",
@@ -4956,7 +4959,7 @@
         "agents": 56,
         "approvals": 41,
         "channels": 22,
-        "chat": 89,
+        "chat": 90,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -5981,6 +5984,7 @@
       "desktopConsumers": [
         "desktop-ui/features/chat/index.js",
         "shared/agent/index.js",
+        "shared/agent/riskLevel.js",
         "shared/conversationTopics.js"
       ],
       "features": [

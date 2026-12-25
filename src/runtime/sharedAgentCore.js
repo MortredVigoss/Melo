@@ -99,11 +99,11 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get pendingCandidate() { return task?.phase === 'checking' ? candidateReply : ''; },
     get task() { return goalSnapshot(task); },
     amend(text, reading) { if (task) task = amendGoal(task, text, reading); traceEvent('goal.updated', {}, goalSnapshot(task)); },
-    candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '', excludedTools = [] } = {}) {
+    candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '', risk = '', excludedTools = [] } = {}) {
       candidateReply = reply;
       if (!task) return false;
       const excluded = new Set(excludedTools);
-      task = goalCandidate(task, { reply, observations, research, uncertainClaim, context: { capabilities: tools.filter(tool => !excluded.has(tool.id || tool.name)), ...context }, tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)), roundsLeft: state.limits.rounds - state.rounds });
+      task = goalCandidate(task, { reply, observations, research, uncertainClaim, risk, context: { capabilities: tools.filter(tool => !excluded.has(tool.id || tool.name)), ...context }, tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)), roundsLeft: state.limits.rounds - state.rounds });
       if (task.reviewReused) traceEvent('goal.check', { reused: true }, goalSnapshot(task));
       return task.phase === 'checking';
     },
@@ -138,7 +138,8 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
         const executed = admitted && (result?.ok === true || Boolean(files.removed?.length || files.restored?.length));
         const effect = effectOf(call);
         if (executed && !['read', 'compute'].includes(effect)) writes += 1;
-        observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
+        // A note to the host is neither evidence nor work: an answer after it is judged like one without tools.
+        if (!result?.meta?.bookkeeping) observations.push(...completionObservation({ id: call.id, name: call.name, ok: result?.ok, executed,
           output: result?.output, arguments: call.arguments, declaration: { effect }, data: { ...files, url: result?.meta?.canonicalUrl || result?.meta?.url, reading:result?.meta?.reading,truncated:result?.meta?.truncated, text: call.name === 'fetch_url' ? String(result?.output || '').replace(/\n\n\[source:[\s\S]*$/u, '') : '' }, sources: result?.completionSources || result?.meta?.contentItems || [] }));
 
         if (state.status !== 'running') continue;
