@@ -65,6 +65,7 @@ export async function runChatAgentExecutionGraph({
   channelContext = null,
   signal,
   onDelta,
+  onUrgentNotice,
   onReasoningDelta,
   sseEmitter,
   providerProfile = 'default',
@@ -189,6 +190,7 @@ export async function runChatAgentExecutionGraph({
    * @property {*} isRemoteChannel background && channelContext.channelId
    * @property {*} signal AbortSignal of the request
    * @property {*} onDelta streaming text callback (wrapped to stop the first-token timer)
+   * @property {*} onUrgentNotice for a channel without a stream: sends the advice to get help before the answer is ready
    * @property {*} onReasoningDelta streaming reasoning callback
    * @property {*} sseEmitter (type, value) => void progress / reply event sink
    * @property {*} providerProfile provider tuning profile name
@@ -227,6 +229,7 @@ export async function runChatAgentExecutionGraph({
     userSignal,
     signal,
     onDelta,
+    onUrgentNotice,
     onReasoningDelta,
     sseEmitter,
     providerProfile,

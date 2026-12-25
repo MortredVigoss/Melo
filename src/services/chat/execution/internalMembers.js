@@ -18,11 +18,12 @@ import { currentRequestContext, runWithRequestContext } from '../../../runtime/r
 import { narrowBudget } from '../../../runtime/runBudget.js';
 import { summarizeUsage } from '../../../runtime/usage.js';
 import { internalHandoff, MAX_MEMBER_ROUNDS } from '../../../../shared/agent/internalRouting.js';
+import { REVIEW_ROLE } from '../../../../shared/agent/independentReview.js';
 import { checkPermissionRule, requestTaskScopeApproval } from '../../../tools/permissions.js';
 import { getTool } from '../../../tools/registryCore.js';
 
 // Social research only reads (2026-11-07), so it shares the parallel reader lanes.
-export const READ_ONLY_JOBS = Object.freeze(['research', 'social', 'lookup', 'calculate']);
+export const READ_ONLY_JOBS = Object.freeze(['research', 'social', 'lookup', 'calculate', REVIEW_ROLE]);
 const memberPolicy = TASK_EVALUATION_POLICY.member;
 export const INTERNAL_PARALLEL_LANES = memberPolicy.parallel;
 export const MEMBER_INPUT_SHARE = memberPolicy.inputTokens;

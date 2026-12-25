@@ -528,6 +528,8 @@ export async function processDiscordPollingCycle() {
           attachments: incoming.attachments || [],
           background: true,
           skipBootstrap: true,
+          // High risk with a possible immediate danger: the advice to get help goes out before the answer is ready.
+          onUrgentNotice: text => sendDiscordReply(runtimeChannel, incoming, text),
           channelContext: {
             channelId: 'discord',
             remoteChatId: incoming.chatId,

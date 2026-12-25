@@ -36,7 +36,7 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', cita
   // So does a check that judged the answer self-contained: without this, a question that merely
   // contains a device or file verb ("操作系统是什么？", "How do I open a file in Python?") was planned
   // as a phone or file action, and its checked answer was recorded and shown as blocked (2026-11-10).
-  if (task?.decision === 'deliver' && task.reason === 'SELF_CONTAINED_ANSWER') kind = 'answer';
+  if (task?.decision === 'deliver' && ['SELF_CONTAINED_ANSWER', 'INDEPENDENT_REVIEW_PASSED'].includes(task.reason)) kind = 'answer';
   // Mobile Hosts may still supply the first message alongside the amended
   // goal snapshot. Do not drop later instructions when rechecking a receipt.
   if (task?.original && (!goal || goal === task.original)) goal = goalText(task);

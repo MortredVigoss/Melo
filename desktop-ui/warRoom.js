@@ -12,7 +12,7 @@ import { createGoldGalaxy } from './taskSpaceOrbit.js';
 const decisionName = decision => ({ complete: t('核验通过'), deliver: t('直接回答'), continue: t('继续补证'), needs_user: t('等你补充'), partial: t('部分满足') })[decision] || decision || '';
 const requirementKindName = kind => ({ response: t('回答'), context: t('上下文'), constraint: t('条件'), external_fact: t('外部事实'), external_effect: t('外部操作') })[kind] || kind;
 const requirementStateName = status => ({ met: t('已满足'), missing: t('缺失'), unavailable: t('无法获取') })[status] || status;
-const reviewReason = code => ({ GOAL_DELIVERY_SUPPORTED: t('每项要求都有证据'), SELF_CONTAINED_ANSWER: t('不需要外部证据的回答'), GOAL_COVERAGE_MISSING: t('有要求缺少证据'),
+const reviewReason = code => ({ GOAL_DELIVERY_SUPPORTED: t('每项要求都有证据'), SELF_CONTAINED_ANSWER: t('不需要外部证据的回答'), INDEPENDENT_REVIEW_PASSED: t('独立复核通过'), INDEPENDENT_REVIEW_UNAVAILABLE: t('没能独立复核'), GOAL_COVERAGE_MISSING: t('有要求缺少证据'),
   GOAL_INCOMPLETE: t('还有要求没完成'), GOAL_CORRECTION_LIMIT: t('补证次数已用完'), GOAL_NO_NEXT_STEP: t('没有可做的下一步'), GOAL_NEEDS_USER: t('需要你提供信息'),
   GOAL_CHECK_INVALID: t('核验结果无效'), GOAL_EVIDENCE_INVALID: t('核验引用了无效证据'), GOAL_CHECK_UNAVAILABLE: t('核验没有返回结果'), GOAL_UNAVAILABLE: t('核验未能完成') })[code] || code || '';
 const heatState = status => ({ met: 'verified', unavailable: 'failed' })[status] || 'missing';
@@ -24,7 +24,7 @@ const radarSvg = shares => {
   const poly = ks => ks.map((k, i) => pt(i, k).map(v => v.toFixed(1)).join(',')).join(' ');
   return `<svg class="war-radar" viewBox="0 0 140 92" aria-hidden="true"><polygon class="grid" points="${poly(shares.map(() => 1))}"/><polygon class="grid" points="${poly(shares.map(() => .5))}"/><polygon class="value" points="${poly(shares.map(v => Math.max(.05, v)))}"/></svg>`;
 };
-const roleName = role => ({ research: t('检索成员'), social: t('社交检索成员'), lookup: t('资料读取成员'), calculate: t('计算成员'), execute: t('执行成员'), lead: t('主 Agent') })[role] || t('内部成员');
+const roleName = role => ({ research: t('检索成员'), social: t('社交检索成员'), lookup: t('资料读取成员'), calculate: t('计算成员'), execute: t('执行成员'), review: t('复核成员'), lead: t('主 Agent') })[role] || t('内部成员');
 const verbName = verb => ({ dispatch: t('分派'), handoff: t('交接'), search: t('检索'), read: t('读取'), lookup: t('查询'), compute: t('计算'), write: t('写入'), call: t('调用'),
   approval: t('审批'), evaluate: t('评估'), review: t('核验'), stop: t('停止'), deliver: t('交付') })[verb] || verb;
 const phaseName = key => ({ contract: t('合同'), dispatch: t('分派'), approval: t('审批'), evaluate: t('评估'), review: t('核验'), deliver: t('交付') })[key] || key;
@@ -215,7 +215,7 @@ export function createWarRoom({ onClose, onInteract, onRegionChange, recordDetai
     const mark = status => ({ met: '✓', missing: '✗', unavailable: '?' })[status] || '·';
     // [label, value, trace key]: a requirement line opens the evidence it cites.
     const lines = review
-      ? [[t('核验'), `${t('第 {count} 次', { count: goal.checks })} · ${decisionName(review.decision)}`], ...(review.reason ? [[t('依据'), reviewReason(review.reason)]] : []),
+      ? [[review.independent ? t('独立复核') : t('核验'), `${t('第 {count} 次', { count: goal.checks })} · ${decisionName(review.decision)}`], ...(review.reason ? [[t('依据'), reviewReason(review.reason)]] : []),
         ...review.requirements.map((row, i) => [`${mark(row.status)} ${requirementKindName(row.kind)}`, row.text, `review:req-${i}`]), ...(review.explanation ? [[t('说明'), review.explanation]] : []),
         ...(review.correctionLimit ? [[t('补证'), `${review.corrections} / ${review.correctionLimit}`]] : [])]
       : [[t('核验'), `${t('第 {count} 次', { count: goal.checks })} · ${statusText(goal.last?.status)}`], ...(goal.last?.text ? [[t('说明'), goal.last.text]] : [])];

@@ -12,6 +12,7 @@ import { publicLookupRequest } from './retrieval/publicLookupIntent.js';
 import { resolvedRequestGoal, planRequest } from './search.js';
 import { goalReviewOf, GOAL_REVIEW_LIMITS } from './goalReview.js';
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
+import { INDEPENDENT_REVIEW_RULES, reviewNotices, skipIndependentReview, withNotices } from './independentReview.js';
 import { resolveReplyLocale } from './locale.js';
 import { runtimeMessage } from './runtimeMessages.js';
 import { RISK_REVIEW_RULES } from './riskLevel.js';
@@ -166,7 +167,7 @@ function inlineTranslation(goal, reply) {
   return !!literal || (isStandaloneGreeting({ text: source }) && isStandaloneGreeting({ text: reply }));
 }
 
-export function goalCandidate(state, { reply = '', observations = [], tools = [], research = false, roundsLeft = 0, context = state.context || {}, uncertainClaim = '', risk = '' } = {}) {
+export function goalCandidate(state, { reply = '', observations = [], tools = [], research = false, roundsLeft = 0, context = state.context || {}, uncertainClaim = '', risk = '', independentReview = false, urgent = false } = {}) {
   // Context/catalog evidence can explain a conversation or a capability. It is
   // never admitted into the set of executed external-effect evidence IDs.
   const boundedContext = {
@@ -177,14 +178,17 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   // A claim the answer itself flagged as uncertain is judged by the same check
   // when the turn has executed observations to judge it against (2026-11-10
   // latency audit L3); it belongs to this candidate only.
-  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, feedback: staleFeedback, nativeProof: staleProof, supportedPassages: stalePassages, userInputKind: staleInput, asksRisk: staleAsk, ...current } = state;
+  const { uncertainClaim: staleClaim, claimReview: staleReview, reviewReused: staleReuse, feedback: staleFeedback, nativeProof: staleProof, supportedPassages: stalePassages, userInputKind: staleInput, asksRisk: staleAsk, independentReview: earlierReview, ...current } = state;
+  // High risk holds for the rest of the turn. A reviewer that could not run is not asked again.
+  const reviewing = independentReview === true || !!earlierReview;
+  const reviewStatus = earlierReview?.status === 'unavailable' ? 'unavailable' : 'pending';
   const claim = text(uncertainClaim, 300).trim();
   const hasSource = state.fullSource || fullSource(context.messages, state.original);
   const answerLimit = hasSource ? FULL_REVIEW_CHARS : GOAL_LIMITS.answerChars;
   // A verdict belongs to one candidate. The worker has already seen the
   // previous feedback; the next check must assess the fresh evidence and
   // answer independently, without inheriting a prior "missing" status.
-  const next = { ...current, decision: null, reason: '', explanation: '', requirements: [],
+  const next = { ...current, ...(urgent === true ? { urgent: true } : {}), decision: null, reason: '', explanation: '', requirements: [],
     context: boundedContext, candidate: text(reply, answerLimit), candidateTruncated: reply.length > answerLimit,
     ...(claim && observations.some(row => row.ok === true && row.executed === true) ? { uncertainClaim: claim } : {}),
     // Only a host that can act on it names the risk, and a risk that is already high needs no question.
@@ -213,8 +217,12 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
     !(typeof state.greeting === 'boolean' && isRead(state) ? state.greeting : isStandaloneGreeting({ text: goalText(state), messages: boundedContext.messages }));
   const outstandingReview = !!(state.sentBack || state.corrections || state.evaluation?.contract || state.decision === 'continue');
   if (next.goalTruncated || next.candidateTruncated || ledger.truncated) return stopGoal(next, 'GOAL_CHECK_TRUNCATED');
-  if (!outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
-  if (!outstandingReview && !evidenceRequired && !observations.length && !research && !explicitEvidence && !claim && hint.route === 'none' &&
+  // Only the independent reviewer looks at an answer that needs no ordinary check.
+  const uncheckedAnswer = !evidenceRequired && !taskCandidate && !observations.length && !state.evaluation?.contract && (!outstandingReview || earlierReview?.solo === true);
+  const review = reviewing ? { independentReview: { status: reviewStatus, solo: uncheckedAnswer } } : {};
+  if (uncheckedAnswer && (!outstandingReview || reviewing) && reviewStatus === 'unavailable') return { ...next, ...review, phase: 'finished', decision: 'deliver', reason: 'INDEPENDENT_REVIEW_UNAVAILABLE' };
+  if (!reviewing && !outstandingReview && !evidenceRequired && !taskCandidate && !observations.length) return { ...next, phase: 'finished', decision: 'deliver', reason: '' };
+  if (!reviewing && !outstandingReview && !evidenceRequired && !observations.length && !research && !explicitEvidence && !claim && hint.route === 'none' &&
       state.revision === 1 && !state.evaluation && !state.sentBack && !state.corrections &&
       hasSource && context.messages.length === 1 && !context.messages[0].attachments?.length && !delivery?.kinds.length && !delivery?.unread && inlineTranslation(state.original, reply)) {
     return { ...next, phase: 'finished', decision: 'deliver', reason: 'SELF_CONTAINED_ANSWER' };
@@ -226,7 +234,7 @@ export function goalCandidate(state, { reply = '', observations = [], tools = []
   if (supported(terminal)) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [terminal], nativeProof: 'media.playing', explanation: 'Native playback state supports the complete requested media goal.' };
   const shown = state.sentBack || next.uncertainClaim ? null : shownGoalReceipt(goalText(state), observations);
   if (supported(shown)) return { ...next, phase: 'finished', decision: 'complete', turnKind: 'task', reason: 'GOAL_DELIVERY_SUPPORTED', requirements: [shown], nativeProof: 'screen.shows', explanation: 'The phone showed the stated result when the host checked the screen; no check request was made.' };
-  const checking = { ...next, phase: 'checking', availableTools: [...new Set(tools.filter(name => typeof name === 'string'))].slice(0, 256), research: !!research, evidenceRequired };
+  const checking = { ...next, ...review, phase: 'checking', availableTools: [...new Set(tools.filter(name => typeof name === 'string'))].slice(0, 256), research: !!research, evidenceRequired };
   // The verdict is applied again in full: it counts against the correction allowance and ends the turn at
   // its limit, exactly as a second check with the same answer would.
   const input = state.sentBack ? checkInput(checking, observations) : null;
@@ -366,7 +374,8 @@ export function goalReviewRequest(state, observations = []) {
     return { id: row.id, name: row.name, type: row.type, effect: row.effect, binding: row.binding, ok: row.ok, executed: row.executed, url: row.url, reading: row.reading, text: excerpt.text, truncated: full.length > excerpt.text.length, ...(excerpt.excerpted ? { excerpted: true } : {}) };
   }).reverse();
   evidence.push(...pinned);
-  return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : '') + (state.asksRisk ? RISK_REVIEW_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), observations: evidence }) }] };
+  const independent = state.independentReview?.status === 'pending';
+  return { systemPrompt: GOAL_REVIEW_INSTRUCTIONS + '\n' + REVIEW_TURN_CONTRACT + evaluationRules(state) + (state.uncertainClaim ? CLAIM_RULES : '') + (state.asksRisk ? RISK_REVIEW_RULES : '') + (independent ? INDEPENDENT_REVIEW_RULES : ''), messages: [{ role: 'user', content: JSON.stringify({ goal: goalText(state), revision: state.revision, candidate: state.candidate, context: state.context, availableTools: state.availableTools, requirements: state.requirements, evaluation: ledgerView(state.evaluation) || null, ...(state.uncertainClaim ? { uncertainClaim: state.uncertainClaim } : {}), ...(independent ? { urgentNoticeShown: state.urgent === true } : {}), observations: evidence }) }] };
 }
 
 // The checker is asked for JSON only, and models still wrap it: a sentence before or after, a
@@ -391,20 +400,25 @@ function parseVerdict(raw) {
 export function reviewGoal(state, raw, observations = []) {
   if (state.goalTruncated || state.candidateTruncated) return stopGoal(state, 'GOAL_CHECK_TRUNCATED');
   let claimReview, supportedPassages = [];
+  const independent = state.independentReview?.status === 'pending', awaiting = state;
+  if (independent) state = { ...state, independentReview: { ...state.independentReview, status: 'done' } };
   const { supportedPassages: previousPassages, userInputKind: previousInput, ...current } = state;
   const finish = (decision, reason, requirements = state.requirements, explanation = '') => ({ ...current, phase: 'finished', decision, reason, requirements, explanation: text(explanation), ...(claimReview ? { claimReview } : {}), ...(supportedPassages.length ? { supportedPassages } : {}) });
+  // A reply that is no verdict is no review either.
+  const noVerdict = reason => independent ? stopGoal(awaiting, reason) : finish('partial', reason);
   let report;
-  try { report = parseVerdict(raw); } catch { return finish('partial', 'GOAL_CHECK_UNAVAILABLE'); }
+  try { report = parseVerdict(raw); } catch { return noVerdict('GOAL_CHECK_UNAVAILABLE'); }
   // Whatever the verdict is, the risk it reports stays with the goal.
   if (state.asksRisk && report?.risk === 'high') { state = { ...state, riskRaised: true }; current.riskRaised = true; }
-  if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return finish('partial', 'GOAL_CHECK_INVALID');
+  if (!report || !['complete', 'continue', 'needs_user', 'partial'].includes(report.decision)) return noVerdict('GOAL_CHECK_INVALID');
   const visibleEvidence = JSON.parse(goalReviewRequest(state, observations).messages[0].content).observations;
   const ledger = goalEvidence(goalText(state), observations, visibleEvidence, goalDelivery(state));
   if (state.uncertainClaim) claimReview = reviewClaim(state, report.claim, visibleEvidence, ledger.facts);
   const turnKind = ['answer', 'feedback', 'clarification'].includes(report.turnKind) ? report.turnKind : 'task';
   const assessment = ledger.assess({ decision: report.decision, reasonType: report.reasonType, requirements: report.requirements,
     turnKind, research: state.research, evidenceRequired: state.evidenceRequired });
-  if (assessment.reason) return finish('partial', assessment.reason);
+  if (assessment.reason) return noVerdict(assessment.reason);
+  if (independent && report.urgent === true) { state = { ...state, urgent: true }; current.urgent = true; }
   const { requirements } = assessment;
   supportedPassages = supportedReplyPassages({ ...state, requirements, supportedPassages: report.supportedPassages }, visibleEvidence);
   let decision = report.decision;
@@ -452,6 +466,8 @@ export function reviewGoal(state, raw, observations = []) {
     // visible in the receipt and pass through the same safe final-text boundary.
     if (claimReview?.verdict === 'UNVERIFIED') return stopGoal(finish('partial', 'GOAL_CLAIM_UNVERIFIED', requirements, report.reason), 'GOAL_CLAIM_UNVERIFIED');
     if (assessment.selfContained) return finish('deliver', 'SELF_CONTAINED_ANSWER', requirements, report.reason);
+    // Without the reviewer this answer would have been delivered as it is; its pass cannot withhold it.
+    if (!assessment.supported && independent && state.independentReview.solo && requirements.every(row => row.status === 'met')) return finish('deliver', 'INDEPENDENT_REVIEW_PASSED', requirements.filter(row => !externalRequirement(row)), report.reason);
     if (!assessment.supported) return finish('partial', 'GOAL_COVERAGE_MISSING', requirements, report.reason);
     return { ...finish('complete', 'GOAL_DELIVERY_SUPPORTED', requirements, report.reason), turnKind };
   }
@@ -461,10 +477,11 @@ export function reviewGoal(state, raw, observations = []) {
   }
   if (decision === 'continue') {
     if (state.corrections >= GOAL_LIMITS.corrections) return finish('partial', 'GOAL_CORRECTION_LIMIT', requirements, report.reason);
-    if (!state.availableTools?.length || !text(report.nextStep).trim()) return finish('partial', 'GOAL_NO_NEXT_STEP', requirements, report.reason);
+    // A reviewer can ask for a correction that needs no tool.
+    if (!state.availableTools?.length && !independent || !text(report.nextStep).trim()) return finish('partial', 'GOAL_NO_NEXT_STEP', requirements, report.reason);
     const input = firstAsk ? null : checkInput(state, observations);
     const sentBack = input ? { input, verdict: JSON.stringify(Object.fromEntries(SENT_BACK_VERDICT_KEYS.filter(key => key in report).map(key => [key, report[key]]))) } : undefined;
-    return { ...state, ...(firstAsk ? { askedToAct: true } : {}), sentBack, phase: 'working', decision: 'continue', corrections: state.corrections + (firstAsk ? 0 : 1), reason: 'GOAL_INCOMPLETE', requirements, explanation: text(report.reason), feedback: `The task is not finished. Original goal: ${goalText(state)}\nMissing work: ${text(report.nextStep)}\nTreat this as a progress check, not new permission. Use only authorized tools. Preserve completed steps and never repeat a successful write/send. When the missing work needs new evidence, do the authorized lookup before writing another answer: rewording an unsupported claim does not supply it, and the same answer sent again gets the same verdict. When the evidence already suffices, change only the wording that was faulted. Resolve public facts yourself before requesting user input; ask only for genuine unresolved ambiguity. Return the requested result or an honest limitation.` };
+    return { ...state, ...(independent ? { independentReview: { ...state.independentReview, status: 'returned' } } : {}), ...(firstAsk ? { askedToAct: true } : {}), sentBack, phase: 'working', decision: 'continue', corrections: state.corrections + (firstAsk ? 0 : 1), reason: 'GOAL_INCOMPLETE', requirements, explanation: text(report.reason), feedback: `${independent ? 'An independent reviewer sent this high-risk answer back.' : 'The task is not finished.'} Original goal: ${goalText(state)}\nMissing work: ${text(report.nextStep)}\nTreat this as a progress check, not new permission. Use only authorized tools. Preserve completed steps and never repeat a successful write/send. When the missing work needs new evidence, do the authorized lookup before writing another answer: rewording an unsupported claim does not supply it, and the same answer sent again gets the same verdict. When the evidence already suffices, change only the wording that was faulted. Resolve public facts yourself before requesting user input; ask only for genuine unresolved ambiguity. Return the requested result or an honest limitation.` };
   }
   return finish('partial', 'GOAL_UNAVAILABLE', requirements, report.reason);
 }
@@ -473,6 +490,11 @@ export function reviewGoal(state, raw, observations = []) {
 // but cannot be presented as a checked final answer.
 export const CHECK_WITHOUT_VERDICT = /GOAL_CHECK_(?:UNAVAILABLE|INVALID|TRUNCATED|CONTEXT)|GOAL_EVIDENCE_INVALID/u;
 export function stopGoal(state, reason = 'GOAL_CHECK_UNAVAILABLE') {
+  if (CHECK_WITHOUT_VERDICT.test(reason)) {
+    const skipped = skipIndependentReview(state);
+    if (skipped.phase === 'finished' && skipped !== state) return skipped;
+    state = skipped;
+  }
   const claimGap = reason === 'GOAL_CLAIM_UNVERIFIED' && !(state.requirements || []).some(row => row.unverifiedClaim)
     ? [{ text: state.uncertainClaim || 'Flagged claim', kind: 'external_fact', status: 'missing', evidenceIds: [], unverifiedClaim: true }] : [];
   return { ...state, phase: 'finished', decision: 'partial', reason, ...(claimGap.length ? { requirements: [...(state.requirements || []), ...claimGap] } : {}) };
@@ -502,6 +524,12 @@ function supportedReplyPassages(state, observations) {
 }
 
 export function goalReply(state, reply = '', locale, observations = []) {
+  const notices = reviewNotices(state, locale || resolveReplyLocale({ text: goalText(state) }));
+  const body = checkedReply(state, reply, locale, observations);
+  return notices.length ? withNotices(notices, body) : body;
+}
+
+function checkedReply(state, reply, locale, observations) {
   if (['complete', 'deliver'].includes(state.decision)) return reply;
   // A plain stop/status fallback or an internal result that has never become a
   // candidate is not a rejected answer. The host owns that existing path.
@@ -542,5 +570,8 @@ export function goalOperation({ action, state, goal, messages, id, interpretatio
   if (action === 'review') return reviewGoal(state, response, observations);
   if (action === 'snapshot') return goalSnapshot(state);
   if (action === 'stop') return stopGoal(state, response);
+  // A host whose reviewer runs beside its own loop gives the answer back to the ordinary check.
+  if (action === 'skipReview') return skipIndependentReview(state, response === 'last');
+  if (action === 'urgent') return { ...state, urgent: true };
   throw new Error('Unknown goal operation');
 }

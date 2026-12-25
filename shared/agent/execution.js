@@ -1,5 +1,6 @@
 import { AGENT_LOOP_CONTRACT } from './loopContract.js';
 import { INTERNAL_JOB_ROLES } from './internalRouting.js';
+import { REVIEW_ROLE } from './independentReview.js';
 import { normalizeEvaluationSnapshot } from './taskEvaluation.js';
 import { normalizeGoalReview } from './goalReview.js';
 import { sessionContext, sessionEventId } from '../../src/shared/sessionEvents.js';
@@ -69,7 +70,7 @@ export function executionScene({ action, scene, runId, chatId, query, at, event 
   // Task space (plan C): member role, its round limit and the bounded
   // evaluation snapshot. Optional fields; older scenes simply lack them.
   if (kind === 'pipeline') {
-    if (INTERNAL_JOB_ROLES.includes(event.role)) row.role = event.role;
+    if (event.role === REVIEW_ROLE || INTERNAL_JOB_ROLES.includes(event.role)) row.role = event.role;
     if (Number.isInteger(event.limits?.rounds)) row.limits = { rounds: Math.max(0, Math.min(100, event.limits.rounds)) };
     const evaluation = event.evaluation ? normalizeEvaluationSnapshot(event.evaluation) : null;
     if (evaluation) row.evaluation = evaluation;

@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 784,
-      "edges": 2741,
+      "modules": 786,
+      "edges": 2752,
       "roots": [
         "src",
         "desktop-ui",
@@ -767,8 +767,8 @@
       ],
       "modules": {
         "desktop-ui": 42,
-        "shared": 67,
-        "src": 82
+        "shared": 68,
+        "src": 83
       },
       "entryModules": [
         {
@@ -1302,7 +1302,7 @@
         "knowledge": 5,
         "media": 31,
         "memory": 28,
-        "platform": 90,
+        "platform": 91,
         "projects": 10,
         "settings": 13,
         "sync": 2,
@@ -1540,6 +1540,7 @@
           "src/services/chat/dynamicContext.test.js",
           "src/services/chat/execution/deferredTools.test.js",
           "src/services/chat/execution/finalizeNode.test.js",
+          "src/services/chat/execution/independentReview.test.js",
           "src/services/chat/execution/internalMembers.test.js",
           "src/services/chat/execution/internalRoles.test.js",
           "src/services/chat/execution/turnRisk.test.js",
@@ -1550,6 +1551,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/independentReview.graph.test.js",
           "src/services/chat/interpretation/modelDefault.http.test.js",
           "src/services/chat/interpretation/modelJudgement.http.test.js",
           "src/services/chat/interpretation/pictureTask.test.js",
@@ -4959,7 +4961,7 @@
         "agents": 56,
         "approvals": 41,
         "channels": 22,
-        "chat": 90,
+        "chat": 91,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,

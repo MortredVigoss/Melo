@@ -7,6 +7,8 @@ import { interruptionCode, replacementTarget, toolEffect } from './toolEffects.j
 
 // Portable turn state. All time and identity come from the owning Host.
 export const CORE_VERSION = 1;
+// Check requests of one turn, whoever answers them.
+export const MAX_CHECK_ROUNDS = 3;
 
 function fail(code, message) {
   const error = new Error(message);
@@ -75,7 +77,7 @@ export function advanceTurn(previous, event, now) {
       if (state.pending.length || state.awaitingModel) fail('PENDING_EFFECT', 'Pair every effect with a result before the next model request.');
       if (event.kind && !['tools', 'check', 'delivery'].includes(event.kind)) fail('INVALID_REQUEST_KIND', 'Unknown model request kind.');
       if (event.kind === 'check' || event.mode === 'review') {
-        if ((state.reviewRounds || 0) >= 3) return stop('GOAL_CHECK_LIMIT');
+        if ((state.reviewRounds || 0) >= MAX_CHECK_ROUNDS) return stop('GOAL_CHECK_LIMIT');
         state.reviewRounds = (state.reviewRounds || 0) + 1;
         state.requestMode = 'review';
       } else if (event.kind === 'delivery' || state.rounds >= state.limits.rounds) {

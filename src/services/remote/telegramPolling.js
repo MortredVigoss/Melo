@@ -445,6 +445,8 @@ export async function processTelegramPollingCycle() {
           attachments: incoming.attachments || [],
           background: true,
           skipBootstrap: true,
+          // High risk with a possible immediate danger: the advice to get help goes out before the answer is ready.
+          onUrgentNotice: text => telegramApiRequest(telegramChannel, 'sendMessage', { body: { chat_id: incoming.chatId, text, message_thread_id: incoming.messageThreadId || undefined } }),
           channelContext: {
             channelId: 'telegram',
             remoteChatId: incoming.chatId,

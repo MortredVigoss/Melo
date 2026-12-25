@@ -1,11 +1,11 @@
 import { isAbsolute, relative, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { toolCallFingerprint } from '../agents/repeatGuard.js';
-import { turnStopReply } from '../../shared/agent/turn.js';
+import { turnStopReply, MAX_CHECK_ROUNDS } from '../../shared/agent/turn.js';
 import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
-import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
+import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation, CHECK_WITHOUT_VERDICT } from '../../shared/agent/goal.js';
 import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
 import { reducerClock } from './userWait.js';
 import { currentRequestContext } from './requestScope.js';
@@ -99,11 +99,11 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get pendingCandidate() { return task?.phase === 'checking' ? candidateReply : ''; },
     get task() { return goalSnapshot(task); },
     amend(text, reading) { if (task) task = amendGoal(task, text, reading); traceEvent('goal.updated', {}, goalSnapshot(task)); },
-    candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '', risk = '', excludedTools = [] } = {}) {
+    candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '', risk = '', excludedTools = [], independentReview = false } = {}) {
       candidateReply = reply;
       if (!task) return false;
       const excluded = new Set(excludedTools);
-      task = goalCandidate(task, { reply, observations, research, uncertainClaim, risk, context: { capabilities: tools.filter(tool => !excluded.has(tool.id || tool.name)), ...context }, tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)), roundsLeft: state.limits.rounds - state.rounds });
+      task = goalCandidate(task, { reply, observations, research, uncertainClaim, risk, independentReview, context: { capabilities: tools.filter(tool => !excluded.has(tool.id || tool.name)), ...context }, tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)), roundsLeft: state.limits.rounds - state.rounds });
       if (task.reviewReused) traceEvent('goal.check', { reused: true }, goalSnapshot(task));
       return task.phase === 'checking';
     },
@@ -111,6 +111,15 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get claimReview() { return task ? goalOperation({ action: 'claimReview', state: task }) : null; },
     reviewRequest() { return goalReviewRequest(task, observations); },
     review(text) { task = reviewGoal(task, text, observations); traceEvent('goal.check', {}, goalSnapshot(task)); return task; },
+    /** The answer that waits for its check is a high-risk one that an independent reviewer has not seen yet. */
+    get awaitingReviewer() { return task?.phase === 'checking' && task.independentReview?.status === 'pending'; },
+    /** What a verdict would mean for the waiting answer, or null when the text is no verdict. Keeps nothing. */
+    judgeReview(text) { const judged = reviewGoal(task, text, observations); return CHECK_WITHOUT_VERDICT.test(judged.reason) || judged.independentReview?.status === 'unavailable' ? null : judged; },
+    /** `last`: no check request is left for this answer. */
+    skipReviewer(last = false) { task = goalOperation({ action: 'skipReview', state: task, response: last ? 'last' : '' }); traceEvent('goal.updated', { reviewer: 'unavailable' }, goalSnapshot(task)); return task; },
+    get checksLeft() { return Math.max(0, MAX_CHECK_ROUNDS - (state.reviewRounds || 0)); },
+    get urgent() { return task?.urgent === true; },
+    markUrgent() { if (task) task = goalOperation({ action: 'urgent', state: task }); },
     stopReview(reason) { if (task) task = stopGoal(task, reason); },
     observeNative(event) {
       if (event?.name !== 'native_web_search' || event.status !== 'completed') return false;

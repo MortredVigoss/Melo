@@ -89,7 +89,9 @@ test('the check before delivery can raise it too, and an ordinary task costs no 
     risk = 'high';
     const chatId = await melo.openChat();
     await say(melo, chatId, START);
-    assert.deepEqual(kinds(), cost, 'the risk is part of a check that is made anyway');
+    const raised = kinds();
+    assert.deepEqual(raised.filter(kind => kind !== 'check'), cost.filter(kind => kind !== 'check'));
+    assert.equal(raised.filter(kind => kind === 'check').length, 2, 'the check that raised the risk is followed by one independent review');
     assert.deepEqual(await notes(melo, chatId), ['output.riskCheck']);
     risk = 'normal';
     await say(melo, chatId, FOLLOW);
