@@ -104,14 +104,14 @@ test('backend availability is independent of classifier hints and does not impos
  assert.equal(denied.nativeWebSearchEnabled,false);
 });
 
-test('this computer\'s own search keeps the place and the other hints; an HTTP endpoint never sees them',async t=>{
+test('this computer\'s own search gets every argument the model wrote; an HTTP endpoint never sees them',async t=>{
   const calls=[];
   const tool=createCompatibleSearchTool({async run(args){calls.push(args);return {ok:true};}});
   const args={query:'regional bulletin',weatherLocation:'station by the west shore',num_results:4,freshness:'live',noCache:true,allowBlockedDomains:null};
   await tool.run(args,{config:{}});
   // The settings page's own default: the http backend without an address, answered by this computer.
   await tool.run(args,{config:{agentRuntime:{search:{backend:'http',provider:'custom',endpoint:'',browserFallback:true}}}});
-  assert.deepEqual(calls,[args,{query:args.query,num_results:4,weatherLocation:args.weatherLocation,freshness:'live',noCache:true}]);
+  assert.deepEqual(calls,[args,args]);
   const server=await fixture(t,(_,response)=>response.end(JSON.stringify({results:[{title:'Fixture',url:'https://fixture.invalid/a',snippet:'fixture only'}]})));
   await tool.run(args,{fixture:true,config:{agentRuntime:{search:{backend:'http',endpoint:server.endpoint,browserFallback:true}}}});
   assert.deepEqual(JSON.parse(server.requests[0].body),{query:args.query,maxResults:4});

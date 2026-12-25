@@ -4,7 +4,7 @@ import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 import { classifyLocalRequest, isStandaloneGreeting } from '../retrieval/intentRouter.js';
 import { continuedRequest } from '../retrieval/continuation.js';
 import { actionEvidence, planRequest } from '../search.js';
-import { goalCandidate, startGoal } from '../goal.js';
+import { startGoal } from '../goal.js';
 import { interpretedLimits } from './limits.js';
 import { readFlag } from './reading.js';
 
@@ -14,19 +14,21 @@ import { readFlag } from './reading.js';
 const names = ['web_search', 'fetch_url', 'phone_use'];
 const failed = (family, text) => ({ modes: { [family]: 'model' }, text, ok: false, reason: 'TIMEOUT' });
 const plan = (text, interpretation) => planRequest({ text, interpretation, messages: [], config: { search: { backend: 'http', endpoint: 'https://search.invalid' } }, capabilities: { executors: names, grants: names } });
-const goalFields = (text, interpretation) => { const { original, ...state } = startGoal(text, 'g', [{ role: 'user', content: text }], interpretation); return state; };
 const history = [{ role: 'user', content: 'sort my notes' }, { role: 'assistant', content: 'failed' }];
 
 const FAMILIES = {
   intent: { words: ['hello', 'write a poem', 'fix the bug in this function', 'is this contract legal'], decide: (text, reading) => [classifyLocalRequest(text, { interpretation: reading }), isStandaloneGreeting({ text, interpretation: reading })] },
-  routing: { words: ['latest news today', 'thanks', 'recommend a cafe near me'], decide: (text, reading) => [plan(text, reading), goalFields(text, reading)] },
+  routing: { words: ['latest news today', 'thanks', 'recommend a cafe near me'], decide: (text, reading) => plan(text, reading) },
   continuation: { words: ['retry', 'thanks'], decide: (text, reading) => continuedRequest(text, history, reading) },
-  delivery: { words: ['create a.txt', 'delete old.txt', 'thanks'], decide: (text, reading) => [startGoal(text, 'g', [], reading).delivery, goalCandidate(startGoal(text, 'g', [], reading), { reply: 'ok', tools: [] }).evidenceRequired] },
 };
 
 for (const [family, { words, decide }] of Object.entries(FAMILIES)) test(`${family}: without a reading the rules decide, exactly as while the switch says rules`, () => {
   assert.ok(new Set(words.map(text => JSON.stringify(decide(text, null)))).size > 1, 'the rules do tell these messages apart');
   for (const text of words) for (const reading of [failed(family, text), { ...failed(family, text), skipped: true }]) assert.deepEqual(decide(text, reading), decide(text, null), text);
+});
+
+test('delivery: without a reading nothing is demanded, whatever the words are', () => {
+  for (const text of ['create a.txt', 'thanks']) for (const reading of [null, failed('delivery', text), { ...failed('delivery', text), skipped: true }]) assert.equal(startGoal(text, 'g', [], reading).delivery, undefined);
 });
 
 test('authorization: without a reading the plan of the rules stands, and the user is asked before a device or a picture service is used', () => {

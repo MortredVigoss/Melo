@@ -14,7 +14,7 @@
 
 ## 2. 当前事实
 
-- **搜索和交付检查** 12-25 起，本机搜索能收到模型给的地名、时效等提示，天气走 wttr.in；HTTP 搜索接口只收到问题和条数（`src/services/search/sharedSearchAdapter.js`）。回答只有部分核实时，保留核实过的段落或列表行并列出缺口：宿主核对原句在读过的网页里、数字都在原句里（`shared/agent/goal.js:supportedReplyPassages`）。向量组件自带的上报在 `src/memory/embedProviders/nativeInference.js` 关掉。
+- **搜索和交付** 12-26 起，谁查谁答：普通问题不再找第二个模型核对，写好的回答一定送到用户手里，没查实的一点由 Agent 自己标出，显示成“没能查实：……”。只有三种情况提醒 Agent 接着做，各一次：要的操作没有工具做过、有一点没查过、找到的比用户点名的数量少。规则在 `shared/agent/goal.js`，三端同源。搜索引擎拒绝这台电脑时明确报“被拒绝”，改用连接自带的搜索（`src/services/search/engineRefusals.js`）。时效由模型说明，不再按关键词猜。向量组件自带的上报在 `src/memory/embedProviders/nativeInference.js` 关掉。[原因、规则和实测](docs/answer-delivery-20261226.md)
 
 - **定位** 12-26 起全应用一个开关，默认开，不再按 Agent 设置。电脑在系统设置「通用与外观」（`src/domain/settings/localPreferences.js` 的 `location`，工具 `deviceLocationTool.js`，仍需 Agent 的「联网」）；手机在设置 > 手机数据（`ios/Melo/DeviceTools.swift` 的 `DeviceToolPolicy.initializeAtLaunch` 首次启动打开一次，之后关了就一直关）。系统权限仍由 macOS / iOS 在首次使用时询问。
 
@@ -36,7 +36,7 @@
 
 - **风险升级** 12-25 起同一话题里风险只升不降，任务中途也能升成高风险，换话题重新算。当前风险只在 `src/services/chat/execution/turnRisk.js`，话题规则在 `shared/agent/riskLevel.js`。它不影响任何批准。iPhone 只有话题沿用，Android 没有风险判断，真实模型未试。记录见 [PROGRESS.md](PROGRESS.md)。
 
-- **高风险回答的独立复核** 12-25 起，当前风险为高时，回答交付前由一个只读成员独立复核，代替本来的核对。没过就退回改，共用原有的两次上限。复核跑不了时照样交付，并在回答上方写明没有复核。可能有紧急危险时先显示求助提醒。规则在 `shared/agent/independentReview.js`，执行在 `src/services/chat/execution/independentReview.js`。它不影响任何批准。iPhone 和 Android 没接，真实模型未试。记录见 [PROGRESS.md](PROGRESS.md)。
+- **高风险回答的独立复核** 12-26 起，当前风险为高时，回答交付前由一个只读成员复核，它自己能打开网页，必须指出具体哪句和什么矛盾。最多退回一次，之后照样交付，疑问写在回答后面。复核没跑成时在回答末尾写“审核未完成”。可能有紧急危险时先显示求助提醒。规则在 `shared/agent/independentReview.js`，执行在 `src/services/chat/execution/independentReview.js`。它不影响任何批准。iPhone 和 Android 也已接上，但手机上的复核员没有工具，风险只按关键词和话题判断。[说明](docs/answer-delivery-20261226.md)
 
 - **iPhone 后台回复** 12-25 起，收到数据、步骤和工具有进展就向系统报进度。被系统停掉后，回到 Melo 自动接着写。几段回复共用一个系统任务和灵动岛，设置里可以关掉。入口 `ios/Melo/ReplyBackgroundLifetime.swift`、`ios/Melo/ChatStore.swift`，通知入口 `ios/Melo/ReplyNotices.swift`。没有编译，真机未试。[规则](docs/iphone-background-continuation-20261104.md)。
 

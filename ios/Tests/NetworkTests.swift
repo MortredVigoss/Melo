@@ -208,8 +208,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         MockProtocol.requestBodies = []
         MockProtocol.payloads = [
             "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_a\",\"type\":\"function\",\"function\":{\"name\":\"open_url\",\"arguments\":\"{\\\"url\\\":\\\"https://a.example\\\"}\"}},{\"id\":\"call_b\",\"type\":\"function\",\"function\":{\"name\":\"web_screenshot\",\"arguments\":\"{\\\"url\\\":\\\"https://a.example\\\"}\"}}]}}]}",
-            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"页面说 page text\"}}]}",
-            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","reason":"已查看页面","nextStep":"","requirements":[{"text":"查看页面","kind":"external_fact","status":"met","evidenceIds":["call_a"]}]}"#]]]]), encoding: .utf8)!]
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"页面说 page text\"}}]}"]
         var toolObservations: [ExecutionObservation] = []
         let chatAnswer = try await Network.reply(messages: [ChatMessage(role: "user", content: "看看 https://a.example")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", instructions: "Role", tools: toolSet, session: session, onObservation: { toolObservations.append($0) })
         // 2026-11-10: the tool round and the answer are two model requests, each with its own stage. They
@@ -220,10 +219,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         assert(requestStages[0].output.contains("2 个工具"), requestStages[0].output)
         assert(chatAnswer.text == "页面说 page text" && performed.map(\.name) == ["open_url", "web_screenshot"] && performed.map(\.callID) == ["call_a", "call_b"])
         assert(performed[0].arguments == #"{"url":"https://a.example"}"#)
-        assert(MockProtocol.requestBodies.count == 3 && chatAnswer.completion?.outcome == "completed")
-        let chatCheck = MockProtocol.requestBodies[2]
-        assert(chatCheck["tools"] == nil && chatCheck["tool_choice"] == nil)
-        assert(((chatCheck["messages"] as? [[String: Any]])?.first?["content"] as? String)?.contains("task completion checker") == true)
+        assert(MockProtocol.requestBodies.count == 2 && chatAnswer.completion?.outcome == "completed", "nobody is asked about the answer")
         let firstChat = MockProtocol.requestBodies[0]
         assert((firstChat["tools"] as? [[String: Any]])?.count == 2 && firstChat["tool_choice"] as? String == "auto")
         assert(((firstChat["tools"] as? [[String: Any]])?.first?["function"] as? [String: Any])?["name"] as? String == "open_url")
@@ -248,13 +244,10 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         MockProtocol.requestBodies = []; performed = []
         MockProtocol.payloads = [
             "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"text\",\"text\":\"我来看看\"},{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"web_screenshot\",\"input\":{\"url\":\"https://a.example\",\"fullPage\":true}}]}",
-            "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"截图已附上\"}]}",
-            String(data: try JSONSerialization.data(withJSONObject: ["stop_reason": "end_turn", "content": [["type": "text", "text": #"{"decision":"complete","reasonType":"fulfilled","reason":"截图已提供","nextStep":"","requirements":[{"text":"查看截图","kind":"external_fact","status":"met","evidenceIds":["toolu_1"]}]}"#]]]), encoding: .utf8)!]
+            "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"截图已附上\"}]}"]
         let claudeAnswer = try await Network.reply(messages: [ChatMessage(role: "user", content: "截图 https://a.example")], endpoint: "https://example.invalid/v1/messages", model: "claude", token: "test-key", apiProtocol: "anthropic", tools: toolSet, session: session)
         assert(claudeAnswer.text == "截图已附上" && performed.count == 1 && performed[0].callID == "toolu_1")
-        assert(MockProtocol.requestBodies.count == 3 && claudeAnswer.completion?.outcome == "completed")
-        assert(MockProtocol.requestBodies[2]["tools"] == nil && MockProtocol.requestBodies[2]["tool_choice"] == nil)
-        assert((MockProtocol.requestBodies[2]["system"] as? String)?.contains("task completion checker") == true)
+        assert(MockProtocol.requestBodies.count == 2 && claudeAnswer.completion?.outcome == "completed")
         assert(json(performed[0].arguments)["fullPage"] as? Bool == true && json(performed[0].arguments)["url"] as? String == "https://a.example")
         let firstClaude = MockProtocol.requestBodies[0]
         assert((firstClaude["tools"] as? [[String: Any]])?.first?["input_schema"] != nil && firstClaude["tool_choice"] == nil)
@@ -284,8 +277,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         MockProtocol.anthropic = false; MockProtocol.requestBodies = []; performed = []
         func withoutID(_ url: String) -> String { "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"type\":\"function\",\"function\":{\"name\":\"open_url\",\"arguments\":\"{\\\"url\\\":\\\"\(url)\\\"}\"}}]}}]}" }
         MockProtocol.payloads = [withoutID("https://a.example"), withoutID("https://b.example"),
-            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"两个页面都读了\"}}]}",
-            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","reason":"已读两页","nextStep":"","requirements":[{"text":"读两个页面","kind":"external_fact","status":"met","evidenceIds":["call_1","call_2"]}]}"#]]]]), encoding: .utf8)!]
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"两个页面都读了\"}}]}"]
         let noIDs = try await Network.reply(messages: [ChatMessage(role: "user", content: "看看 https://a.example 和 https://b.example")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", tools: toolSet, session: session)
         assert(noIDs.text == "两个页面都读了" && performed.map(\.callID) == ["call_1", "call_2"] && performed.map(\.arguments) == [#"{"url":"https://a.example"}"#, #"{"url":"https://b.example"}"#], "\(performed.map(\.callID))")
         let afterSecondRound = MockProtocol.requestBodies[2]["messages"] as! [[String: Any]]
@@ -317,8 +309,7 @@ func json(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(
         MockProtocol.payloads = [
             "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[\(shotCall("s1")),\(shotCall("s2")),\(shotCall("s3"))]}}]}",
             "{\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[\(shotCall("s4"))]}}]}",
-            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"done\"}}]}",
-            String(data: try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": #"{"decision":"complete","reasonType":"fulfilled","requirements":[{"text":"提供截图","kind":"external_fact","status":"met","evidenceIds":["s1","s2"]}]}"#]]]]), encoding: .utf8)!]
+            "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"done\"}}]}"]
         let shots = try await Network.reply(messages: [ChatMessage(role: "user", content: "截图")], endpoint: "https://example.invalid/chat", model: "fixture", token: "test-key", tools: toolSet, session: session)
         assert(shots.text == "done" && performed.map(\.callID) == ["s1", "s2"], "third and fourth screenshots are refused without rendering: \(performed.map(\.callID))")
         let second = MockProtocol.requestBodies[1]["messages"] as! [[String: Any]]

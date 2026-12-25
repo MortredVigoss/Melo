@@ -4,7 +4,6 @@ import { publicLookupRequest } from '../../../../shared/agent/retrieval/publicLo
 import { initialTurnPolicy } from '../../../../shared/agent/turnAccess.js';
 import { detectReplyLanguage } from '../../../../shared/agent/locale.js';
 import { planRequest } from '../../../../shared/agent/search.js';
-import { requestedFiles } from '../../../../shared/agent/evidence.js';
 import { requestsEffect } from '../../../../shared/agent/interpretation/parse.js';
 import { inferImageTask } from '../imageTask.js';
 
@@ -13,7 +12,6 @@ import { inferImageTask } from '../imageTask.js';
 // nothing here decides a turn.
 const DEVICE_CATALOG = Object.freeze({ executors: ['phone_use', 'web_search', 'fetch_url'], grants: ['phone_use', 'web_search', 'fetch_url'], browserSearch: true });
 const PICTURE = Object.freeze([{ role: 'user', content: [{ type: 'image_url', image_url: { url: '' } }] }]);
-const FILE_KINDS = Object.freeze({ write: 'write', mkdir: 'write', edit: 'edit', delete: 'delete', move: 'move' });
 
 const RULES = Object.freeze({
   intent({ text, messages }) {
@@ -32,10 +30,8 @@ const RULES = Object.freeze({
       generateMedia: ['generate', 'edit'].includes(inferImageTask(text, attachments?.current?.includes('image') ? PICTURE : [], null)?.action) };
   },
   continuation: ({ text, messages }) => ({ continuesPrevious: continuedRequest(text, messages) !== null }),
-  delivery({ text }) {
-    const files = new Set(requestedFiles(text).filter(row => !row.forbidden).map(row => FILE_KINDS[row.operation]).filter(Boolean));
-    return Object.fromEntries(['write', 'edit', 'delete', 'move'].map(kind => [kind, files.has(kind)]));
-  },
+  // Without a reading no result is demanded: the receipts say what was done (shared/agent/evidence.js).
+  delivery: () => ({ write: false, edit: false, delete: false, move: false }),
 });
 
 /** Some rules take seconds on a long paste, so callers bound the text and name the families they need. */

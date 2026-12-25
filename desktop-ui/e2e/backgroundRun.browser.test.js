@@ -12,19 +12,10 @@ function reply({ userText, toolResults }) {
   return toolResults.length ? '已经存好了。' : { toolCalls: [{ name: 'file_write', arguments: { path: FILE, content: '结果' } }] };
 }
 
-// The completion check goes by what the tools really did. A plain answer gets the usual one.
-function check({ userText }) {
-  const { goal, observations } = JSON.parse(userText);
-  const evidenceIds = observations.filter(row => row.ok && row.executed).map(row => row.id);
-  if (!evidenceIds.length) return undefined;
-  return JSON.stringify({ evaluationValid: true, needsEvaluation: false, turnKind: 'task', nextStep: '', decision: 'complete', reasonType: 'fulfilled', reason: 'Written.',
-    requirements: [{ text: goal, kind: 'external_effect', status: 'met', evidenceIds }] });
-}
-
 // The window is closed while a reply is written. A second task starts meanwhile
 // and waits for an approval. The list shows both, opens each one, and stops one.
 test('closed windows, the list of running tasks, an approval that waited, and stop', { timeout: 90_000 }, journey({
-  entry: 'src/server.js', locale: 'zh-CN', model: { reply, internal: { check } },
+  entry: 'src/server.js', locale: 'zh-CN', model: { reply },
 }, async ({ melo, openPage }) => {
   let page = await openPage();
   const send = async text => { await page.locator('#composer').fill(text); await page.locator('#composer').press('Enter'); };

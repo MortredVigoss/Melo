@@ -259,7 +259,8 @@ export function advanceTurn(previous, event, now) {
       return state;
     }
     case 'complete':
-      if (!state.awaitingModel || state.pending.length) fail('PENDING_EFFECT', 'A final answer cannot drop pending tools.');
+      // On a phone a member hands its finished answer over between two requests of the lead (`member`).
+      if (!state.awaitingModel && !(event.member === true && state.internalRouting) || state.pending.length) fail('PENDING_EFFECT', 'A final answer cannot drop pending tools.');
       if (state.requestMode === 'report') return stop('ROUND_LIMIT');
       if ((state.requiredTools || []).some(name => !toolSucceeded(state, name))) return stop('MISSING_TOOL_EVIDENCE');
       return { ...state, status: 'completed', awaitingModel: false };

@@ -293,9 +293,12 @@ export function planRequest(request = {}) {
     ...(!policy.contextOnly && available('board_skill_search') && runtime.board.endpoint ? ['board_skill_search', 'board_skill_get'] : []),
     ...(!policy.contextOnly && !policy.localSearch && !PHONE_DENIED.test(policy.instruction) && requestAllowsTool('phone_use', policy) && available('phone_use') ? ['phone_use'] : []),
   ])];
+  const connectionSearch = !policy.searchForbidden && !policy.localSearch && grants.has('web_search') && !['phone', 'browser'].includes(plan.route);
   // Lexical routing offers a strategy, not a user-authorized action contract.
   // Only an explicitly authored workflow may impose prerequisites on the loop.
   return { ...plan, suggestedRequiredTools: plan.suggestedRequiredTools || plan.requiredTools || [], suggestedDependencies: plan.suggestedDependencies || plan.toolDependencies || {}, requiredTools: [], toolDependencies: {}, instructions: [plan.instructions, CAPABILITY_GUIDANCE].filter(Boolean).join('\n'), availableTools,
-    nativeSearchAvailable: !policy.searchForbidden && !policy.localSearch && capabilities.hostedSearch === 'verified' && grants.has('web_search') && !['phone', 'browser'].includes(plan.route),
+    nativeSearchAvailable: connectionSearch && capabilities.hostedSearch === 'verified',
+    // The connection has a search of its own that nobody has tested. The host turns to it when its own search is refused.
+    nativeSearchFallback: connectionSearch && capabilities.hostedSearch === 'builtin',
     toolsForbidden: policy.toolsForbidden };
 }

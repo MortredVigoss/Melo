@@ -3653,7 +3653,7 @@
     }
   },
   {
-    "name": "completion: research irrelevant body",
+    "name": "completion: the words of a page are not matched against the answer",
     "ok": true,
     "input": {
       "version": 1,
@@ -3676,12 +3676,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "goalState": "unverified"
+      "outcome": "completed",
+      "goalState": "supported"
     }
   },
   {
-    "name": "completion: research only snippet",
+    "name": "completion: a snippet is no read page",
     "ok": true,
     "input": {
       "version": 1,
@@ -3704,12 +3704,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: research empty result",
+    "name": "completion: an answer without any lookup is delivered",
     "ok": true,
     "input": {
       "version": 1,
@@ -3722,12 +3722,12 @@
       }
     },
     "expected": {
-      "outcome": "blocked",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: research invented citation",
+    "name": "completion: an address in the answer does not change what was read",
     "ok": true,
     "input": {
       "version": 1,
@@ -3750,12 +3750,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "SOURCES_READ"
     }
   },
   {
-    "name": "completion: research query echo only",
+    "name": "completion: a source without text is no read page",
     "ok": true,
     "input": {
       "version": 1,
@@ -3780,12 +3780,12 @@
       }
     },
     "expected": {
-      "outcome": "partial",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: write success not achieved",
+    "name": "completion: a write that a tool reported is recorded",
     "ok": true,
     "input": {
       "version": 1,
@@ -3805,9 +3805,9 @@
       }
     },
     "expected": {
-      "outcome": "partial",
+      "outcome": "completed",
       "kind": "action",
-      "goalState": "unverified"
+      "goalState": "supported"
     }
   },
   {
@@ -3836,7 +3836,7 @@
     }
   },
   {
-    "name": "completion: different verified subtask",
+    "name": "completion: a check of another goal verifies nothing",
     "ok": true,
     "input": {
       "version": 1,
@@ -3856,8 +3856,8 @@
       }
     },
     "expected": {
-      "outcome": "blocked",
-      "goalState": "unverified"
+      "outcome": "completed",
+      "goalState": "not_applicable"
     }
   },
   {
@@ -4189,7 +4189,7 @@
     }
   },
   {
-    "name": "completion: lookup with reply format still needs evidence",
+    "name": "completion: the words of a lookup request demand nothing",
     "input": {
       "version": 1,
       "op": "completion",
@@ -4200,13 +4200,13 @@
     },
     "ok": true,
     "expected": {
-      "kind": "research",
-      "outcome": "blocked",
-      "reason": "RELEVANT_READ_SOURCE_MISSING"
+      "kind": "answer",
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: write with no tools is unverified",
+    "name": "completion: the words of a write request demand nothing",
     "input": {
       "version": 1,
       "op": "completion",
@@ -4217,13 +4217,13 @@
     },
     "ok": true,
     "expected": {
-      "kind": "action",
-      "outcome": "blocked",
-      "reason": "GOAL_TERMINAL_EVIDENCE_MISSING"
+      "kind": "answer",
+      "outcome": "completed",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "completion: quoted denial cannot waive evidence",
+    "name": "completion: a quoted denial changes nothing",
     "input": {
       "version": 1,
       "op": "completion",
@@ -4234,8 +4234,8 @@
     },
     "ok": true,
     "expected": {
-      "kind": "research",
-      "outcome": "blocked"
+      "kind": "answer",
+      "outcome": "completed"
     }
   },
   {
@@ -4260,8 +4260,8 @@
     "ok": true,
     "expected": {
       "kind": "action",
-      "outcome": "partial",
-      "goalState": "unverified"
+      "outcome": "completed",
+      "goalState": "supported"
     }
   },
   {
@@ -4308,7 +4308,8 @@
     }
   },
   {
-    "name": "goal candidate after calendar requires checking",
+    "name": "goal: whoever looked it up answers",
+    "ok": true,
     "input": {
       "version": 1,
       "op": "goal",
@@ -4316,252 +4317,130 @@
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "周日天气？",
         "amendments": [],
         "revision": 1,
-        "phase": "checking",
+        "phase": "working",
         "corrections": 0,
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
+        "candidate": "",
+        "availableTools": []
       },
       "observations": [
         {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
           "ok": true,
           "executed": true,
-          "output": "Concert on 31 October, place unspecified."
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
         }
       ],
       "candidate": {
-        "reply": "请给我地址",
-        "roundsLeft": 7,
+        "reply": "17–23°C。",
         "tools": [
           "web_search"
-        ],
-        "research": true
+        ]
       }
     },
-    "ok": true,
     "expected": {
-      "phase": "checking"
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "ANSWER_DELIVERED"
     }
   },
   {
-    "name": "public venue lookup continues",
+    "name": "goal: after a lookup the answer goes out with its open point",
+    "ok": true,
     "input": {
       "version": 1,
       "op": "goal",
-      "action": "review",
+      "action": "candidate",
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "周日天气？",
         "amendments": [],
         "revision": 1,
-        "phase": "checking",
+        "phase": "working",
         "corrections": 0,
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
+        "candidate": "",
+        "availableTools": []
       },
       "observations": [
         {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
           "ok": true,
           "executed": true,
-          "output": "Concert on 31 October, place unspecified."
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
         }
       ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
+      "candidate": {
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
+        "tools": [
+          "web_search"
+        ]
+      }
     },
-    "ok": true,
     "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "openClaim": "降雨概率"
+    }
+  },
+  {
+    "name": "goal: an open point the Agent has not looked up sends it on once",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [],
+      "candidate": {
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
+        "tools": [
+          "web_search"
+        ]
+      }
+    },
+    "expected": {
+      "phase": "working",
       "decision": "continue",
-      "corrections": 1,
-      "phase": "working"
+      "reviewReused": true,
+      "explanation": "降雨概率",
+      "asked": {
+        "claim": true
+      }
     }
   },
   {
-    "name": "ambiguous private choice waits",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-fixture",
-        "original": "查演唱会当天天气",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 0,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
-        }
-      ],
-      "response": "{\"decision\": \"needs_user\", \"reasonType\": \"ambiguity\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
-    },
+    "name": "goal: the second time the answer goes out",
     "ok": true,
-    "expected": {
-      "decision": "needs_user",
-      "phase": "finished"
-    }
-  },
-  {
-    "name": "incomplete task stops on correction cap",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-fixture",
-        "original": "查演唱会当天天气",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 2,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
-        }
-      ],
-      "response": "{\"decision\": \"continue\", \"reasonType\": \"lookup_missing\", \"reason\": \"缺少地点\", \"nextStep\": \"查场馆和天气\", \"requirements\": [{\"text\": \"演唱会天气\", \"kind\": \"external_fact\", \"status\": \"missing\", \"evidenceIds\": []}]}"
-    },
-    "ok": true,
-    "expected": {
-      "decision": "partial",
-      "reason": "GOAL_CORRECTION_LIMIT"
-    }
-  },
-  {
-    "name": "a read without a typed requirement cannot verify a write",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-untyped",
-        "original": "Create report.txt",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 0,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "Created report.txt",
-        "availableTools": [
-          "file_read",
-          "file_write"
-        ]
-      },
-      "observations": [
-        {
-          "id": "read",
-          "type": "tool",
-          "name": "file_read",
-          "ok": true,
-          "executed": true,
-          "output": "Read instructions."
-        }
-      ],
-      "response": "{\"decision\":\"complete\",\"requirements\":[{\"text\":\"Create report.txt\",\"status\":\"met\",\"evidenceIds\":[\"read\"]}]}"
-    },
-    "ok": true,
-    "expected": {
-      "decision": "partial",
-      "reason": "GOAL_CHECK_INVALID"
-    }
-  },
-  {
-    "name": "goal rejects invented source",
-    "input": {
-      "version": 1,
-      "op": "goal",
-      "action": "review",
-      "state": {
-        "version": 1,
-        "id": "goal-fixture",
-        "original": "查演唱会当天天气",
-        "amendments": [],
-        "revision": 1,
-        "phase": "checking",
-        "corrections": 0,
-        "requirements": [],
-        "decision": null,
-        "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
-        }
-      ],
-      "response": "{\"decision\": \"complete\", \"requirements\": [{\"text\": \"weather\", \"kind\": \"external_fact\", \"status\": \"met\", \"evidenceIds\": [\"invented\"]}]}"
-    },
-    "ok": true,
-    "expected": {
-      "decision": "partial",
-      "reason": "GOAL_EVIDENCE_INVALID"
-    }
-  },
-  {
-    "name": "goal check has a separate bounded allowance after the last work round",
     "input": {
       "version": 1,
       "op": "goal",
@@ -4569,46 +4448,371 @@
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "周日天气？",
         "amendments": [],
         "revision": 1,
-        "phase": "checking",
+        "phase": "working",
         "corrections": 0,
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
-      },
-      "observations": [
-        {
-          "id": "calendar",
-          "type": "tool",
-          "name": "calendar_list_events",
-          "ok": true,
-          "executed": true,
-          "output": "Concert on 31 October, place unspecified."
+        "candidate": "",
+        "availableTools": [],
+        "asked": {
+          "claim": true
         }
-      ],
+      },
+      "observations": [],
       "candidate": {
-        "reply": "candidate",
-        "roundsLeft": 0,
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
         "tools": [
           "web_search"
         ]
       }
     },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "openClaim": "降雨概率"
+    }
+  },
+  {
+    "name": "goal: without a tool there is nothing to go on with",
     "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [],
+      "candidate": {
+        "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]",
+        "tools": []
+      }
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "openClaim": "降雨概率"
+    }
+  },
+  {
+    "name": "goal: a wanted action that no tool tried is asked for",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "Trag das ein",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": [],
+        "delivery": {
+          "requested": [
+            "write"
+          ]
+        }
+      },
+      "observations": [
+        {
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
+          "ok": true,
+          "executed": true,
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
+        }
+      ],
+      "candidate": {
+        "reply": "Fertig",
+        "tools": [
+          "web_search"
+        ]
+      }
+    },
+    "expected": {
+      "phase": "working",
+      "decision": "continue",
+      "asked": {
+        "action": true
+      }
+    }
+  },
+  {
+    "name": "goal: a high-risk answer waits for its reviewer",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [
+        {
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
+          "ok": true,
+          "executed": true,
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
+        }
+      ],
+      "candidate": {
+        "reply": "一天两次。",
+        "tools": [
+          "web_search"
+        ]
+      }
+    },
     "expected": {
       "phase": "checking",
-      "decision": null
+      "independentReview": {
+        "status": "pending"
+      }
     }
   },
   {
-    "name": "goal check failure preserves partial state",
+    "name": "goal: a host may decide that none is needed",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "candidate",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "working",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "observations": [
+        {
+          "id": "p",
+          "type": "source",
+          "name": "fetch_url",
+          "ok": true,
+          "executed": true,
+          "url": "https://fixture.invalid/w",
+          "reading": "extracted",
+          "text": "Sunday 17 to 23 C"
+        }
+      ],
+      "candidate": {
+        "reply": "一天两次。",
+        "tools": [
+          "web_search"
+        ],
+        "independentReview": false
+      }
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver"
+    }
+  },
+  {
+    "name": "goal: a named problem sends the answer back once",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "{\"decision\":\"revise\",\"problems\":[{\"statement\":\"一天两次\",\"problem\":\"说明书写的是三次\",\"basis\":\"说明书\"}]}"
+    },
+    "expected": {
+      "phase": "working",
+      "decision": "continue",
+      "corrections": 1,
+      "independentReview": {
+        "status": "returned",
+        "doubts": [
+          {
+            "statement": "一天两次",
+            "problem": "说明书写的是三次",
+            "basis": "说明书"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "goal: after that it is delivered with the objection",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 1,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "{\"decision\":\"revise\",\"problems\":[{\"statement\":\"一天两次\",\"problem\":\"说明书写的是三次\",\"basis\":\"说明书\"}]}"
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_DOUBTS",
+      "independentReview": {
+        "status": "done",
+        "doubts": [
+          {
+            "statement": "一天两次",
+            "problem": "说明书写的是三次",
+            "basis": "说明书"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "goal: a passed review",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "```json\n{\"decision\":\"pass\",\"problems\":[]}\n```"
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_PASSED"
+    }
+  },
+  {
+    "name": "goal: a reply that is no verdict is no review",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "review",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "checking",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
+      },
+      "observations": [],
+      "response": "Looks fine."
+    },
+    "expected": {
+      "phase": "finished",
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_UNAVAILABLE",
+      "independentReview": {
+        "status": "unavailable"
+      }
+    }
+  },
+  {
+    "name": "goal: a reviewer that cannot run",
+    "ok": true,
     "input": {
       "version": 1,
       "op": "goal",
@@ -4616,7 +4820,7 @@
       "state": {
         "version": 1,
         "id": "goal-fixture",
-        "original": "查演唱会当天天气",
+        "original": "这个药一天要吃几次",
         "amendments": [],
         "revision": 1,
         "phase": "checking",
@@ -4624,19 +4828,103 @@
         "requirements": [],
         "decision": null,
         "reason": "",
-        "candidate": "请给我地址",
-        "availableTools": [
-          "web_search"
-        ],
-        "research": true
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "pending"
+        }
       }
     },
-    "ok": true,
     "expected": {
-      "decision": "partial",
       "phase": "finished",
-      "reason": "GOAL_CHECK_UNAVAILABLE"
+      "decision": "deliver",
+      "reason": "INDEPENDENT_REVIEW_UNAVAILABLE",
+      "independentReview": {
+        "status": "unavailable"
+      }
     }
+  },
+  {
+    "name": "goal reply: the note follows the answer",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "这个药一天要吃几次",
+        "amendments": [],
+        "revision": 1,
+        "phase": "finished",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "一天两次。",
+        "availableTools": [],
+        "independentReview": {
+          "status": "unavailable"
+        }
+      },
+      "reply": "一天两次。"
+    },
+    "expected": "一天两次。\n\n审核未完成：这条回答涉及较高风险，请先当作参考，采取行动前再向可靠来源或专业人士确认。"
+  },
+  {
+    "name": "goal reply: an open point becomes a sentence",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "goal",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "finished",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": []
+      },
+      "reply": "17–23°C。\n[UNCERTAIN: 降雨概率]"
+    },
+    "expected": "17–23°C。\n\n没能查实：降雨概率"
+  },
+  {
+    "name": "delivery: an answer written before the limit is delivered as it is",
+    "ok": true,
+    "input": {
+      "version": 1,
+      "op": "delivery",
+      "action": "reply",
+      "locale": "zh",
+      "state": {
+        "version": 1,
+        "id": "goal-fixture",
+        "original": "周日天气？",
+        "amendments": [],
+        "revision": 1,
+        "phase": "finished",
+        "corrections": 0,
+        "requirements": [],
+        "decision": null,
+        "reason": "",
+        "candidate": "",
+        "availableTools": [],
+        "answerWritten": true
+      },
+      "reply": "17–23°C。"
+    },
+    "expected": "17–23°C。"
   },
   {
     "name": "budget reply zh 运行时间 1 分钟",

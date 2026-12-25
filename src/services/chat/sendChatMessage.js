@@ -477,11 +477,6 @@ async function executeChatTurn({
     }));
     signal?.throwIfAborted();
     normalizedReply = graphResult.normalizedReply;
-    // Capture CORRECTED verdicts so they can be written into the assistant
-    // message and later re-indexed as verification-correction memory entries.
-    if (graphResult.verificationRecord) {
-      state._pendingVerificationRecord = graphResult.verificationRecord;
-    }
   } catch (error) {
     if (signal?.aborted || isAbortError(error) || partialImageMessage) {
       throw error;
@@ -588,14 +583,12 @@ async function executeChatTurn({
           ...(normalizedReply.team ? {team:normalizedReply.team} : {}),
           ...(normalizedReply.usage ? {usage:normalizedReply.usage} : {}),
           ...(normalizedReply.modelResponses?.length ? { modelResponses: normalizedReply.modelResponses } : {}),
-          ...(state._pendingVerificationRecord ? { verificationRecord: state._pendingVerificationRecord } : {}),
           ...(normalizedReply.canonicalReply ? { canonicalReply: normalizedReply.canonicalReply } : {}),
           // Protocol-neutral tool chain (design audit E1): bounded IR of this
           // reply's tool turns; rendered back into any protocol by messageBuilder.
           ...(normalizedReply.toolChain ? { toolChain: normalizedReply.toolChain } : {}),
         } },
   };
-  delete state._pendingVerificationRecord;
   // Design audit D2 (optional): MELO_TOOL_TRACE_ALWAYS=1 also replays the
   // tool trace of successful turns that ran at least one tool.
   const successTrace = captureBehavior(config, context.env).MELO_TOOL_TRACE_ALWAYS === '1' && Array.isArray(normalizedReply.toolResults) && normalizedReply.toolResults.length

@@ -30,13 +30,13 @@ test('fresh, stale and URL caches apply current limits without destroying reusab
       db.prepare('INSERT INTO web_search_cache (query_norm,query_raw,provider,results,content_map,created_at,intent_kind,time_sensitive) VALUES (?,?,?,?,?,?,?,?)').run('general|S|'+query,query,'fixture',JSON.stringify(rows),JSON.stringify(bodies),Date.now(),'general',0);
       const deps={_tryApiDirect:async()=>null,_isPlaywrightCliAvailable:async()=>false,_searchViaDdg:async()=>[],_searchViaPlaywright:async()=>[],_fetchViaJina:async()=>{throw new Error('unexpected content fetch');}};
       for(const [count,chars] of [[1,1000],[8,6000],[2,1500]]) {
-        const value=await webSearchTool.run({query,num_results:8},{...deps,config:config(count,chars)});
+        const value=await webSearchTool.run({query,num_results:8,freshness:'any'},{...deps,config:config(count,chars)});
         assert.equal(value.meta.timings.cacheHit,true);bounded(value,count,chars);
       }
       const original=JSON.stringify(bodies);
       assert.equal(db.prepare('SELECT content_map FROM web_search_cache').get().content_map,original);
       db.prepare('UPDATE web_search_cache SET created_at=?').run(Date.now()-7200001);
-      const stale=await webSearchTool.run({query,num_results:8},{...deps,config:config(1,1000)});
+      const stale=await webSearchTool.run({query,num_results:8,freshness:'any'},{...deps,config:config(1,1000)});
       assert.equal(stale.meta.timings.swr,true);bounded(stale,1,1000);
       for(let i=0;i<10;i++)await new Promise(resolve=>setImmediate(resolve));
       assert.equal(db.prepare('SELECT content_map FROM web_search_cache').get().content_map,original);

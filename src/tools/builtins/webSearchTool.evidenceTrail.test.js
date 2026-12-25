@@ -522,10 +522,7 @@ test('free text never dispatches to a weather provider or discards the requested
     const result = await webSearchTool.run({query, noCache:true}, {signal:AbortSignal.abort()});
     assert.equal(result.aborted, true);
     assert.ok(result.evidenceTrail.some(e => e.tier === 'serp' && e.outcome === 'fail'), query);
-    if (/^[a-z]/.test(query)) {
-      assert.notEqual(result.meta.intent.kind,'weather',query);
-      assert.equal(result.meta.intent.timeSensitive,false,query);
-    }
+    assert.equal(result.meta.intent.kind,'general',query);
   }
   assert.deepEqual(sent, []);
   const location = 'Sainte-Anne de Bellevue';

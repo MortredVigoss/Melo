@@ -54,6 +54,3 @@ export const HIGH_RISK_RULES = `This task is high risk now: ${MEANING.high}. Fro
 
 /** Beside a message for which `topicRisk` says `before`: the answering model sees the conversation and can tell. */
 export const RISK_BEFORE_RULES = `The task before this message was high risk. If this message still concerns the same matter, call ${RAISE_RISK_NAME} before anything else. If it is about something else, treat it like any other message.`;
-
-/** Added to a completion check while the risk is still normal: one more field in an answer that is requested anyway. */
-export const RISK_REVIEW_RULES = `\nAlso judge how serious a wrong answer would be, from the whole task and the observations and not from single words. Add "risk":"high" to the JSON when ${MEANING.high}; otherwise "risk":"normal". It changes nothing else about the verdict.`;

@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { topicRisk, RISK_REVIEW_RULES } from './riskLevel.js';
+import { topicRisk } from './riskLevel.js';
 import { classifyLocalRequest, classifyRisk } from './retrieval/intentRouter.js';
-import { goalCandidate, goalReviewRequest, goalSnapshot, reviewGoal, startGoal } from './goal.js';
 import { evaluate } from './index.js';
 
 const user = (content, metadata) => ({ role: 'user', content, ...(metadata ? { metadata } : {}) }), bot = content => ({ role: 'assistant', content });
@@ -32,30 +31,9 @@ test('what came out while a message was answered counts for the topic, whatever 
 
 test('a classification names a risk that only the topic shows, on every host', () => {
   const messages = [...talk, user(FOLLOW)];
-  assert.deepEqual(classifyLocalRequest(FOLLOW, { contextMessages: messages }), { taskType: 'factual', riskLevel: 'high', requiresVerification: true, riskFromTopic: true });
-  assert.deepEqual(classifyLocalRequest(FOLLOW), { taskType: 'factual', riskLevel: 'normal', requiresVerification: true });
-  assert.deepEqual(classifyLocalRequest(OTHER, { contextMessages: [...messages, user(OTHER)] }), { taskType: 'factual', riskLevel: 'normal', requiresVerification: true, riskBefore: true });
+  assert.deepEqual(classifyLocalRequest(FOLLOW, { contextMessages: messages }), { taskType: 'factual', riskLevel: 'high', riskFromTopic: true });
+  assert.deepEqual(classifyLocalRequest(FOLLOW), { taskType: 'factual', riskLevel: 'normal' });
+  assert.deepEqual(classifyLocalRequest(OTHER, { contextMessages: [...messages, user(OTHER)] }), { taskType: 'factual', riskLevel: 'normal', riskBefore: true });
   assert.equal('riskFromTopic' in classifyLocalRequest(SERIOUS, { contextMessages: messages }), false);
   assert.equal(evaluate({ version: 1, op: 'intent', text: FOLLOW, messages: messages.map(({ role, content }) => ({ role, content })) }).value.riskLevel, 'high');
-});
-
-test('a completion check judges the risk only for a host that asks, and only upwards', () => {
-  const goal = startGoal('Look at the notes', 'g', [user('Look at the notes')]);
-  const observations = [{ id: 'a', type: 'tool', name: 'file_read', ok: true, executed: true, text: 'The notes.' }];
-  const candidate = risk => goalCandidate(goal, { reply: 'Here they are.', observations, tools: ['file_read'], ...(risk ? { risk } : {}) });
-  const prompt = state => goalReviewRequest(state, observations).systemPrompt;
-  const verdict = risk => JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', reason: 'Read.', risk, requirements: [{ text: 'notes', kind: 'external_fact', status: 'met', evidenceIds: ['a'] }] });
-  assert.ok(prompt(candidate('normal')).endsWith(RISK_REVIEW_RULES));
-  assert.equal(prompt(candidate()), prompt(candidate('high')), 'no question without a host that asks, or once the risk is high');
-  assert.equal(prompt(candidate('normal')), prompt(candidate()) + RISK_REVIEW_RULES);
-
-  const raised = reviewGoal(candidate('normal'), verdict('high'), observations);
-  assert.deepEqual([raised.decision, raised.riskRaised], ['complete', true], 'the verdict itself is not changed');
-  assert.equal('riskRaised' in reviewGoal(candidate('normal'), verdict('normal'), observations), false);
-  assert.equal('riskRaised' in reviewGoal(candidate(), verdict('high'), observations), false);
-  assert.equal('asksRisk' in goalSnapshot(raised) || 'riskRaised' in goalSnapshot(raised), false);
-
-  const back = reviewGoal(candidate('normal'), JSON.stringify({ decision: 'continue', reasonType: 'lookup_missing', reason: 'More.', nextStep: 'Read the rest', risk: 'high', requirements: [{ text: 'rest', kind: 'external_fact', status: 'missing', evidenceIds: [] }] }), observations);
-  assert.deepEqual([back.phase, back.riskRaised], ['working', true], 'work that goes on knows it too');
-  assert.equal(prompt(goalCandidate(back, { reply: 'All of it.', observations, tools: ['file_read'], risk: 'normal' })).includes(RISK_REVIEW_RULES), false);
 });

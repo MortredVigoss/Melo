@@ -20,14 +20,8 @@ test('desktop read-aloud follows the Agent card: summary waits and rewrites, ful
  const modelRequests=[];
  const model=createServer(async(req,res)=>{let raw='';for await(const chunk of req)raw+=chunk;
   const body=JSON.parse(raw);
-  modelRequests.push({path:req.url,stream:body.stream,checker:raw.includes("You are Melo's task completion checker"),keys:Object.keys(body)});
-  let pieces=['今天的结论是：','带伞。','原因是下午有雨，','气温二十度。'];
-  if(raw.includes("You are Melo's task completion checker")){
-   // This fixture rewrites weather supplied by the user; it does not invent a
-   // forecast or make a successful-delivery claim from an invalid checker reply.
-   const report=JSON.stringify({decision:'complete',turnKind:'answer',reasonType:'self_contained',reason:'The reminder restates the supplied weather.',requirements:[{text:'Based on the supplied rain and temperature, give an umbrella reminder',kind:'response',status:'met',evidenceIds:[]}]});
-   pieces=[report];
-  }
+  modelRequests.push({path:req.url,stream:body.stream,keys:Object.keys(body)});
+  const pieces=['今天的结论是：','带伞。','原因是下午有雨，','气温二十度。'];
   if(body.stream!==true){
    res.setHeader('content-type','application/json');
    res.end(JSON.stringify({choices:[{index:0,message:{role:'assistant',content:pieces.join('')},finish_reason:'stop'}]}));return;

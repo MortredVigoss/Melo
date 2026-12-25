@@ -28,9 +28,7 @@ test('topic markers follow the conversation and the instructions stay a stable p
   await page.locator('[data-action=jump-to-topic]').click();
   await page.locator('.message.is-highlighted').filter({ hasText: 'Top250' }).waitFor();
 
-  const checks = model.requests.filter(request => request.kind === 'check');
-  assert.ok(checks.length > 0);
-  assert.ok(checks.every(request => !request.tools.length), 'checks cannot execute tools');
+  assert.equal(model.requests.some(request => request.kind === 'review'), false, 'an ordinary answer is not reviewed');
   assert.deepEqual(model.turns().map(request => request.userText), questions);
   assert.equal(new Set(model.turns().map(request => request.instructions)).size, 1, 'every turn sends the same instructions');
 }));

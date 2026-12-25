@@ -240,7 +240,7 @@ export async function readCodexSseResponse(
   let deltaText = '';
   const summaries = createReasoningSummaryCollector();
   let completedResponse = null;
-  const responseItems = returnToolResponse ? createResponseItemCollector() : null;
+  const responseItems = createResponseItemCollector();
   // attemptedImageIds — dedup so we don't re-invoke onInlineImage for a
   // single image_generation_call that the stream surfaces twice (once
   // via response.output_item.done, again inside response.completed).
@@ -324,7 +324,7 @@ export async function readCodexSseResponse(
       responseStatus: event.response.status || ({ 'response.completed': 'completed', 'response.done': 'completed', 'response.incomplete': 'incomplete', 'response.failed': 'failed' })[event.type],
       finishReason: event.response.incomplete_details?.reason || event.response.error?.code,
     });
-    responseItems?.accept(event);
+    responseItems.accept(event);
     if(event.type === 'response.image_generation_call.partial_image') await onInlineImagePreview?.(event);
     if (event.type === 'response.output_item.added') observeItem(event.item, 'running');
     if (event.type === 'response.output_item.done') {
@@ -363,7 +363,7 @@ export async function readCodexSseResponse(
       event.type === CODEX_EVENT_TYPES.DONE ||
       event.type === CODEX_EVENT_TYPES.INCOMPLETE
     ) {
-      completedResponse = event.response || completedResponse;
+      completedResponse = responseItems.closing(event.response) || completedResponse;
       // Fallback: under heavy load, some output_item.done events arrive
       // out-of-order or are merged into the terminal response payload.
       // Walk the completed output once for any image_generation_call we
@@ -400,7 +400,7 @@ export async function readCodexSseResponse(
     processEventBlock,
   });
 
-  const outputItems = responseItems?.complete();
+  const outputItems = returnToolResponse ? responseItems.complete() : null;
   const finish = text => returnToolResponse ? { protocol: 'responses', text, responseItems: outputItems } : text;
 
   // Final-text contract (Codex review round 2, 2026-04-29):

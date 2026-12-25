@@ -1,12 +1,17 @@
 import { normalizeLocale } from './locale.js';
 export const RUNTIME_MESSAGES = {
-  "deliveryClaimGap": {
-    "zh": "回答中标为不确定的事实仍未核实。",
-    "en": "The fact flagged as uncertain in the answer remains unverified.",
-    "ja": "回答で不確かとされた事実は、まだ確認できていません。",
-    "ko": "답변에서 불확실하다고 표시된 사실은 아직 확인되지 않았습니다.",
-    "es": "El dato marcado como incierto en la respuesta sigue sin verificarse."
-  },
+  "answerNotReviewed": {"zh": "审核未完成：这条回答涉及较高风险，请先当作参考，采取行动前再向可靠来源或专业人士确认。", "en": "Review not completed: this matter carries higher risk, so treat the answer as a reference and confirm it with a reliable source or a professional before you act.", "ja": "レビュー未完了：リスクの高い内容なので参考にとどめ、行動する前に信頼できる情報源や専門家に確認してください。", "ko": "검토 미완료: 위험도가 높은 내용이므로 참고로만 보고, 행동하기 전에 믿을 수 있는 출처나 전문가에게 확인하세요.", "es": "Revisión no completada: el asunto conlleva más riesgo; toma la respuesta como referencia y confírmala con una fuente fiable o un profesional antes de actuar."},
+  "reviewDoubts": {"zh": "复核成员对下面几处有不同意见，请先确认：", "en": "The reviewer disagrees on the following points. Please confirm them first:", "ja": "レビュー担当は次の点に異論があります。先に確認してください：", "ko": "검토자가 다음 부분에 이견이 있습니다. 먼저 확인하세요:", "es": "El revisor discrepa en los siguientes puntos. Confírmalos antes:"},
+  "openClaim": {"zh": "没能查实：{claim}", "en": "Not confirmed: {claim}", "ja": "確認できなかった点：{claim}", "ko": "확인하지 못한 점: {claim}", "es": "Sin confirmar: {claim}"},
+  "actionNotPerformed": {"zh": "执行记录：这次还没有执行你要求的操作。", "en": "Execution record: the action you asked for has not been carried out.", "ja": "実行記録：依頼された操作はまだ実行されていません。", "ko": "실행 기록: 요청하신 작업은 아직 실행되지 않았습니다.", "es": "Registro de ejecución: la acción que pediste aún no se ha realizado."},
+  "actionUnsuccessful": {"zh": "执行记录：这次试过的改动或操作都没有执行成功。", "en": "Execution record: the changes or actions tried this time were not carried out.", "ja": "実行記録：今回試みた変更や操作は、いずれも実行されていません。", "ko": "실행 기록: 이번에 시도한 변경이나 작업은 모두 실행되지 않았습니다.", "es": "Registro de ejecución: los cambios o acciones intentados esta vez no se han realizado."},
+  "noToolSucceeded": {"zh": "这次用到的工具都没有成功", "en": "None of the tools used this time succeeded", "ja": "今回使ったツールはいずれも成功しませんでした", "ko": "이번에 사용한 도구가 모두 성공하지 못했습니다", "es": "Ninguna de las herramientas usadas tuvo éxito"},
+  "actionsRecorded": {"zh": "已完成，操作有执行记录", "en": "Done; the actions are on record", "ja": "完了。操作の実行記録があります", "ko": "완료됨, 작업 실행 기록 있음", "es": "Hecho; las acciones constan en el registro"},
+  "reviewPassed": {"zh": "独立复核没有发现问题", "en": "The independent review found no problem", "ja": "独立レビューで問題は見つかりませんでした", "ko": "독립 검토에서 문제가 발견되지 않았습니다", "es": "La revisión independiente no encontró problemas"},
+  "reviewMissing": {"zh": "独立复核没有完成", "en": "The independent review was not completed", "ja": "独立レビューは完了していません", "ko": "독립 검토가 완료되지 않았습니다", "es": "La revisión independiente no se completó"},
+  "openPoint": {"zh": "有一处没能查实，已在回答里注明", "en": "One point could not be confirmed; the answer says which", "ja": "確認できなかった点があり、回答に明記しています", "ko": "확인하지 못한 점이 있어 답변에 표시했습니다", "es": "Un punto no se pudo confirmar; la respuesta indica cuál"},
+  "doubtsNoted": {"zh": "复核有不同意见，已在回答里注明", "en": "The reviewer disagrees on some points; the answer lists them", "ja": "レビューに異論があり、回答に明記しています", "ko": "검토 이견이 있어 답변에 표시했습니다", "es": "El revisor discrepa en algunos puntos; la respuesta los indica"},
+  "deliveryNothingWritten": {"zh": "这次没来得及写出回答。执行记录已保留，发送“继续”我接着做。", "en": "There was no time to write an answer. The execution record is kept; send “continue” and I will go on.", "ja": "今回は回答をまとめる前に終了しました。実行記録は残っています。「続けて」と送れば再開します。", "ko": "이번에는 답변을 작성하지 못했습니다. 실행 기록은 남아 있으니 “계속”이라고 보내면 이어서 하겠습니다.", "es": "No hubo tiempo de escribir una respuesta. El registro se conserva; envía «continuar» y sigo."},
   "urgentHelp": {
     "zh": "如果可能有人正处在紧急危险中，请先联系当地的急救、报警或危机求助电话，或请身边的人马上帮忙，不要等这条回答。",
     "en": "If someone may be in immediate danger, contact your local emergency or crisis services, or ask someone nearby for help now. Do not wait for this answer.",
@@ -14,60 +19,11 @@ export const RUNTIME_MESSAGES = {
     "ko": "누군가 당장 위험할 수 있다면 이 답변을 기다리지 말고 먼저 지역 응급 구조, 경찰 또는 위기 상담 전화에 연락하거나 주변 사람에게 바로 도움을 요청하세요.",
     "es": "Si alguien puede estar en peligro inmediato, contacta ya con los servicios locales de emergencia o de crisis, o pide ayuda a alguien cercano. No esperes a esta respuesta."
   },
-  "answerNotReviewed": {
-    "zh": "这次没能完成独立复核。下面的内容涉及较高风险，请先当作参考，采取行动前再向可靠来源或专业人士确认。",
-    "en": "This answer could not be independently reviewed. The matter carries higher risk, so treat it as a reference and confirm it with a reliable source or a professional before you act.",
-    "ja": "この回答は独立したレビューを受けられませんでした。リスクの高い内容なので参考にとどめ、行動する前に信頼できる情報源や専門家に確認してください。",
-    "ko": "이 답변은 독립적인 검토를 받지 못했습니다. 위험도가 높은 내용이므로 참고로만 보고, 행동하기 전에 믿을 수 있는 출처나 전문가에게 확인하세요.",
-    "es": "No se pudo revisar esta respuesta de forma independiente. El asunto conlleva más riesgo: tómala como referencia y confírmala con una fuente fiable o un profesional antes de actuar."
-  },
   "stage.urgentHelp": {"zh":"先提示求助","en":"Advice to get help first","ja":"先に助けを求める案内","ko":"먼저 도움 요청 안내","es":"Aviso para pedir ayuda primero"},
   "output.reviewAssigned": {"zh":"独立复核这条高风险回答","en":"Independently review this high-risk answer","ja":"この高リスクの回答を独立してレビュー","ko":"이 고위험 답변을 독립적으로 검토","es":"Revisar de forma independiente esta respuesta de alto riesgo"},
   "output.reviewPassed": {"zh":"独立复核通过","en":"Independent review passed","ja":"独立レビューに合格","ko":"독립 검토 통과","es":"Revisión independiente superada"},
   "output.reviewReturned": {"zh":"独立复核没有通过","en":"Independent review did not pass","ja":"独立レビューで不合格","ko":"독립 검토를 통과하지 못함","es":"Revisión independiente no superada"},
   "output.reviewUnavailable": {"zh":"没能完成独立复核，回答会注明","en":"The independent review could not run; the answer says so","ja":"独立レビューを実行できず、その旨を回答に明記します","ko":"독립 검토를 실행하지 못했으며 답변에 표시합니다","es":"No se pudo hacer la revisión independiente; la respuesta lo indica"},
-  "deliveryPartial": {
-    "zh": "任务尚未完成；缺少依据的结论未作为最终结果保留。",
-    "en": "The task is incomplete. Conclusions without supporting evidence have been withheld.",
-    "ja": "タスクは未完了です。根拠を確認できない結論は最終結果に含めていません。",
-    "ko": "작업이 완료되지 않았습니다. 근거가 없는 결론은 최종 결과에서 제외했습니다.",
-    "es": "La tarea está incompleta. Se han omitido las conclusiones sin respaldo."
-  },
-  "deliveryCheckTooLong": {
-    "zh": "内容过长，无法完整核对。请将任务拆成几部分，逐段核实。",
-    "en": "The content is too long to check in full. Please split the task into smaller parts for verification.",
-    "ja": "内容が長すぎて全体を確認できません。タスクを分けて、部分ごとに確認してください。",
-    "ko": "내용이 너무 길어 전체를 확인할 수 없습니다. 작업을 나누어 각 부분을 확인해 주세요.",
-    "es": "El contenido es demasiado largo para verificarlo por completo. Divide la tarea en partes más pequeñas para revisarlas por separado."
-  },
-  "deliveryCheckFailed": {
-    "zh": "这次未能完成结果核对，暂时无法给出可靠结论。已有执行记录已保留，可以继续核实。",
-    "en": "The result could not be checked, so I cannot give a reliable conclusion yet. Execution records are preserved for further verification.",
-    "ja": "結果を確認できなかったため、信頼できる結論はまだ出せません。実行記録は保存され、確認を続けられます。",
-    "ko": "결과 검증을 완료하지 못해 아직 신뢰할 수 있는 결론을 제시할 수 없습니다. 실행 기록은 보존되어 추가로 확인할 수 있습니다.",
-    "es": "No se pudo verificar el resultado, así que aún no puedo dar una conclusión fiable. Los registros se conservan para continuar la verificación."
-  },
-  "deliveryConfirmed": {
-    "zh": "目前有依据的部分：",
-    "en": "Supported findings so far:",
-    "ja": "現時点で根拠を確認できた内容：",
-    "ko": "현재 근거가 확인된 내용:",
-    "es": "Resultados respaldados hasta ahora:"
-  },
-  "deliveryInput": {
-    "zh": "还需要你确认以下信息，才能继续：",
-    "en": "I need your input on the following before continuing:",
-    "ja": "続行するには、次の情報を確認してください：",
-    "ko": "계속하려면 다음 정보를 확인해 주세요:",
-    "es": "Necesito que aclares lo siguiente para continuar:"
-  },
-  "deliveryPermission": {
-    "zh": "以下操作仍需要你的授权，尚未确认完成：",
-    "en": "The following operation still needs your permission; it is not confirmed complete:",
-    "ja": "次の操作にはまだ許可が必要です。完了は確認されていません：",
-    "ko": "다음 작업에는 아직 승인이 필요하며 완료가 확인되지 않았습니다:",
-    "es": "La siguiente operación aún necesita tu permiso; no se ha confirmado su finalización:"
-  },
   'output.searchConversationConnection': {
     zh: '本次改用对话连接检索：岗位连接没有验证过的原生搜索。',
     en: 'Using the conversation connection for search. Native search has not been verified on the member connection.',
@@ -77,13 +33,6 @@ export const RUNTIME_MESSAGES = {
   },
   "deliveryUnverified": {"zh":"未核验","en":"Unverified","ja":"未検証","ko":"미검증","es":"Sin verificar"},
 
-  "deliveryGaps": {
-    "zh": "尚未完成或核实的部分：",
-    "en": "Missing or unverified parts:",
-    "ja": "未完了・未確認の項目：",
-    "ko": "미완료 또는 미확인 항목:",
-    "es": "Partes pendientes o sin verificar:"
-  },
   "deliveryContinue": {
     "zh": "发送“继续”我接着补。",
     "en": "Send “continue” to resume the remaining work.",
@@ -218,41 +167,8 @@ export const RUNTIME_MESSAGES = {
     "ko": "답변 완료 · 출처 검색 안 함",
     "es": "Respuesta sin consultar fuentes"
   },
-  "checkBudget": {
-    "zh": "回答已保留；剩余预算不足，尚未完成交付检查",
-    "en": "Answer preserved; insufficient budget to check delivery",
-    "ja": "回答は保存済み・予算不足で完了確認できません",
-    "ko": "답변 보존 · 예산 부족으로 완료 확인 불가",
-    "es": "Respuesta conservada; presupuesto insuficiente para verificar la entrega"
-  },
-  "checkScope": {
-    "zh": "回答已保留；内容超过本次核对范围，完成情况未确认",
-    "en": "Answer preserved; content exceeds the scope of this delivery check",
-    "ja": "回答は保存済み・確認範囲を超えています",
-    "ko": "답변 보존 · 확인 범위 초과",
-    "es": "Respuesta conservada; el contenido supera el alcance de la verificación"
-  },
-  "checkUnavailable": {
-    "zh": "回答已保留；交付检查未能完成，结论待核对",
-    "en": "Answer preserved; delivery check unavailable, conclusions remain unchecked",
-    "ja": "回答は保存済み・完了確認は未実施です",
-    "ko": "답변 보존 · 완료 검증 불가",
-    "es": "Respuesta conservada; no se pudo verificar la entrega"
-  },
-  "supported": {
-    "zh": "已核对交付要求与执行依据；事实未独立复核",
-    "en": "Delivery checked against recorded evidence; facts not independently verified",
-    "ja": "要件と実行記録を確認済み・事実は独立検証していません",
-    "ko": "요구 사항과 실행 기록 확인 · 사실은 독립 검증되지 않음",
-    "es": "Entrega comprobada con los registros; hechos no verificados de forma independiente"
-  },
-  "sourcesRead": {
-    "zh": "已读取相关来源；结论未独立核实",
-    "en": "Relevant sources read; conclusions are not independently verified",
-    "ja": "関連情報源を確認済み・結論は独立検証していません",
-    "ko": "관련 출처 확인 · 결론은 독립 검증되지 않음",
-    "es": "Fuentes relevantes consultadas; conclusiones no verificadas de forma independiente"
-  },
+  "supported": {"zh": "已在设备上核对完成状态", "en": "The finished state was checked on the device", "ja": "端末上で完了状態を確認済み", "ko": "기기에서 완료 상태를 확인했습니다", "es": "El estado final se comprobó en el dispositivo"},
+  "sourcesRead": {"zh": "已读取相关来源", "en": "Relevant sources read", "ja": "関連する情報源を読みました", "ko": "관련 출처를 읽었습니다", "es": "Fuentes relevantes consultadas"},
   "verified": {
     "zh": "已核对目标状态",
     "en": "Target state verified",
@@ -921,40 +837,13 @@ export const RUNTIME_MESSAGES = {
     "ko": "추가한 내용으로 고위험이 되었습니다",
     "es": "Lo que añadiste hace que esta tarea sea de alto riesgo"
   },
+  // Only in the saved records of versions before 2026-12-26.
   "output.riskCheck": {
     "zh": "交付前核对时发现，答错的后果会比较严重",
     "en": "The check before delivery found that a wrong answer could have serious consequences",
     "ja": "提出前の確認で、誤答の影響が大きいと分かりました",
     "ko": "전달 전 확인에서 틀린 답의 결과가 심각할 수 있음을 발견했습니다",
     "es": "La comprobación previa a la entrega vio que una respuesta errónea podría tener consecuencias graves"
-  },
-  "stage.claimCheck": {
-    "zh": "核对不确定的内容",
-    "en": "Uncertain claim check",
-    "ja": "不確かな内容の確認",
-    "ko": "불확실한 내용 확인",
-    "es": "Verificación del dato incierto"
-  },
-  "output.claimVerified": {
-    "zh": "标注为不确定的那句已核实",
-    "en": "The sentence flagged as uncertain was verified",
-    "ja": "不確かとされた文を確認しました",
-    "ko": "불확실하다고 표시된 문장을 확인했습니다",
-    "es": "La frase marcada como incierta fue verificada"
-  },
-  "output.claimCorrected": {
-    "zh": "标注为不确定的那句已按来源更正",
-    "en": "The sentence flagged as uncertain was corrected from its source",
-    "ja": "不確かとされた文を出典に基づいて訂正しました",
-    "ko": "불확실하다고 표시된 문장을 출처에 따라 수정했습니다",
-    "es": "La frase marcada como incierta se corrigió según su fuente"
-  },
-  "output.claimUnverified": {
-    "zh": "标注为不确定的那句没有找到依据",
-    "en": "No support was found for the sentence flagged as uncertain",
-    "ja": "不確かとされた文の根拠は見つかりませんでした",
-    "ko": "불확실하다고 표시된 문장의 근거를 찾지 못했습니다",
-    "es": "No se encontró respaldo para la frase marcada como incierta"
   },
   "value.budget_total_tokens": {
     "zh": "输入与输出 token 上限",

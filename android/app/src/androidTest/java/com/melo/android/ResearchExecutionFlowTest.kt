@@ -40,23 +40,15 @@ class ResearchExecutionFlowTest {
     // This fixture explicitly assigns a lookup step to the research member,
     // whose rounds run on the same model connection, and continues from the member's handoff.
     private fun route(protocol: String, task: String = "Find the requested public facts") = tool(protocol, "route_task", "route-1", buildJsonObject { put("role", "research"); put("task", task); put("scope", "step"); put("benefit", buildJsonObject { put("kind", "specialized_context"); put("reason", "Isolate the source-reading context for this fixture task.") }) })
-    private fun selfContained(protocol: String) = final(protocol, buildJsonObject {
-        put("decision", "complete"); put("turnKind", "answer"); put("reasonType", "self_contained"); put("reason", "Fixture answer"); put("nextStep", "")
-        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Greeting"); put("kind", "response"); put("status", "met"); put("evidenceIds", buildJsonArray {}) }) })
-    }.toString())
-    private fun review(protocol: String, complete: Boolean = false, evidence: String = "") = final(protocol, buildJsonObject {
-        put("decision", if (complete) "complete" else "partial"); put("reasonType", if (complete) "fulfilled" else "unavailable"); put("reason", "Fixture delivery check"); put("nextStep", "")
-        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Requested delivery"); put("kind", "external_effect"); put("status", if (complete) "met" else "missing"); put("evidenceIds", buildJsonArray { if (complete) add(evidence) }) }) })
-    }.toString())
-    @Test fun shortChineseRetryRetainsPhoneSchemaAndNeverCompletesAnUnexecutedTask() = runBlocking {
+    @Test fun shortChineseRetryRetainsPhoneSchemaAndNeverRecordsAnActionThatDidNotRun() = runBlocking {
         for (protocol in listOf("chat-completions", "responses", "anthropic")) for (execute in listOf(true, false)) MockWebServer().use { model ->
             model.start()
             val original = "打开汽水音乐 搜索浅影阿的《牡丹亭》播放"
             val messages = listOf(Message(role = "user", content = original), Message(role = "assistant", content = "请先启用 Accessibility Service。"), Message(role = "user", content = "重试"))
             if (execute) {
                 model.enqueue(tool(protocol, "phone_use", "retry-phone", buildJsonObject { put("goal", original); put("purpose", "action") }))
-                model.enqueue(final(protocol, "Fixture phone task completed")); model.enqueue(review(protocol, true, "retry-phone"))
-            } else { model.enqueue(final(protocol, "尚未执行，不能声称已完成。")); model.enqueue(review(protocol)) }
+                model.enqueue(final(protocol, "Fixture phone task completed"))
+            } else { model.enqueue(final(protocol, "尚未执行，不能声称已完成。")) }
             val connection = connections.register(Connection(endpoint = model.url("/model").toString(), model = "fixture-model", protocol = protocol, stream = false))
             var invoked = 0; val scenes = mutableListOf<JsonObject>()
             val result = SharedChatAgent(app, ModelClient(true), true).reply(connection, "fixture-key", messages, "", buildJsonObject {}, { "" }, true, newId(), "retry-fixture", { "" },
@@ -72,9 +64,10 @@ class ResearchExecutionFlowTest {
             val catalog = scene.getValue("pipeline").jsonArray.map { it.jsonObject }.single { it.text("id") == "tools" }.text("output")
             assertTrue(catalog.contains("phone_use")); assertTrue(catalog.contains("todo_list"))
             assertEquals(if (execute) 1 else 0, invoked)
-            assertEquals(if (execute) "completed" else "blocked", result.outcome)
-            if (!execute) assertEquals("GOAL_UNAVAILABLE", result.stopReason)
-            assertEquals(if (execute) 3 else 2, model.requestCount)
+            assertEquals("completed", result.outcome)
+            // Without a call nothing is recorded as done.
+            assertEquals(if (execute) "ACTIONS_RECORDED" else "ANSWER_DELIVERED", completion.text("reason"))
+            assertEquals(if (execute) 2 else 1, model.requestCount)
         }
     }
     @Test fun informalFollowupsKeepTheSameCatalogOnEveryWorkRoundWithoutRoutingRecognition() = runBlocking {
@@ -83,7 +76,7 @@ class ResearchExecutionFlowTest {
             val original = "打开汽水音乐，搜索牡丹亭播放"
             val messages = listOf(Message(role = "user", content = original), Message(role = "assistant", content = "以前没有手机工具。"), Message(role = "user", content = "再次重试，换个办法继续刚才的事"))
             model.enqueue(tool(protocol, "phone_use", "informal-phone", buildJsonObject { put("goal", original); put("purpose", "action") }))
-            model.enqueue(final(protocol)); model.enqueue(review(protocol, true, "informal-phone"))
+            model.enqueue(final(protocol))
             var calls = 0
             val result = SharedChatAgent(app, ModelClient(true), true).reply(connections.register(Connection(endpoint = model.url("/model").toString(), model = "fixture", protocol = protocol, stream = false)), "fixture-key", messages, "", buildJsonObject {}, { "" }, true, newId(), "informal-fixture", { "" },
                 invokePhone = { calls++; DeviceToolResult(buildJsonObject { put("ok", true); put("status", "achieved"); put("summary", "Local fixture result") }) }, onPhase = {})
@@ -92,18 +85,17 @@ class ResearchExecutionFlowTest {
                 val request = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
                 assertTrue(request.contains("phone_use")); assertTrue(request.contains("todo_list")); assertTrue(request.contains(original)); assertTrue(request.contains("再次重试"))
             }
-            val checker = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
-            assertTrue(checker.contains("task completion checker")); assertEquals(3, model.requestCount)
+            assertEquals(2, model.requestCount)
         }
     }
     @Test fun publicResearchCannotTakeOverPhoneDespiteRegisteredCapability() = runBlocking {
         MockWebServer().use { model ->
             model.start(); model.enqueue(tool("chat-completions", "phone_use", "unrequested-phone", buildJsonObject { put("goal", "Open Maps and research restaurants on screen"); put("purpose", "research") }))
-            model.enqueue(final("chat-completions", "没有请求手机操作，未接管屏幕。")); model.enqueue(review("chat-completions"))
+            model.enqueue(final("chat-completions", "没有请求手机操作，未接管屏幕。"))
             var calls = 0; val scenes = mutableListOf<JsonObject>()
             val result = SharedChatAgent(app, ModelClient(true), true).reply(connections.register(Connection(endpoint = model.url("/model").toString(), model = "fixture", stream = false)), "fixture-key", listOf(Message(role = "user", content = "搜索 Surry Hills 当前营业的餐厅")), "", buildJsonObject {}, { "" }, true, newId(), "research-boundary", { "" },
                 invokePhone = { calls++; error("Unrequested screen takeover") }, onPhase = {}, onScene = { scenes += it })
-            assertEquals(0, calls); assertEquals("blocked", result.outcome); assertEquals("GOAL_UNAVAILABLE", result.stopReason); assertTrue(scenes.last().toString().contains("PHONE_NOT_REQUESTED"))
+            assertEquals(0, calls); assertTrue(scenes.last().toString().contains("PHONE_NOT_REQUESTED"))
             assertTrue(model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8().contains("phone_use"))
         }
     }
@@ -118,16 +110,15 @@ class ResearchExecutionFlowTest {
             model.enqueue(tool(protocol, "fetch_url", "f", buildJsonObject { put("url", url) }))
             model.enqueue(final(protocol, "Fixture A: public menu observed at $url"))
             model.enqueue(tool(protocol, "phone_use", "p", buildJsonObject { put("goal", "Open the Fixture A navigation page, stop before starting a trip"); put("purpose", "action") }))
-            model.enqueue(final(protocol)); model.enqueue(review(protocol))
+            model.enqueue(final(protocol))
             val config = buildJsonObject { put("search", buildJsonObject { put("backend", "http"); put("endpoint", backend.url("/search").toString()) }) }
             val connection = connections.register(Connection(endpoint = model.url("/model").toString(), model = "fixture-model", protocol = protocol, stream = false))
             val scenes = mutableListOf<JsonObject>(); var phoneCalls = 0
             val answer = SharedChatAgent(app, ModelClient(true), true).reply(connection, "fixture-only-key", listOf(Message(role = "user", content = "推荐 Surry Hills brunch 然后导航到那里")), "", config, { "" }, true, "research-r", "research-c", { "" },
                 invokePhone = { assertEquals(2, backend.requestCount); phoneCalls++; DeviceToolResult(buildJsonObject { put("ok", true); put("status", "achieved"); put("run_id", "fixture-phone"); put("summary", "Fixture navigation page observed; no real Maps or trip") }) }, onPhase = {}, onScene = { scenes.add(it) })
-            assertEquals("partial", answer.outcome); assertEquals("GOAL_UNAVAILABLE", answer.stopReason); assertEquals(1, phoneCalls)
-            val scene = scenes.last(); assertEquals("failed", scene.text("status")); assertEquals("partial", scene.text("taskOutcome"))
+            assertEquals("completed", answer.outcome); assertEquals(1, phoneCalls)
+            val scene = scenes.last(); assertEquals("completed", scene.text("status")); assertEquals("completed", scene.text("taskOutcome"))
             assertTrue(scene.getValue("operations").jsonArray.all { it.jsonObject.text("status") == "completed" })
-            assertEquals("unverified", scene.getValue("completion").jsonObject.text("goalState"))
             assertEquals(listOf("web_search", "fetch_url", "phone_use"), scene.getValue("operations").jsonArray.map { it.jsonObject.text("name") })
             assertTrue(scene.getValue("sources").jsonArray.single().jsonObject.getValue("accessed").jsonPrimitive.boolean)
             assertTrue(scenes.any { it.getValue("operations").jsonArray.any { row -> row.jsonObject.text("status") == "running" } })
@@ -142,18 +133,17 @@ class ResearchExecutionFlowTest {
                 assertTrue(events.any { it.jsonObject.text("kind") == "terminal" })
                 events.forEach { assertTrue(context.contains(it.jsonObject.text("eventId"))) }
                 assertEquals(1, phoneCalls)
-                assertEquals(7, model.requestCount); assertEquals(2, backend.requestCount)
+                assertEquals(6, model.requestCount); assertEquals(2, backend.requestCount)
             }
-            assertEquals(7, model.requestCount); assertEquals(2, backend.requestCount)
-            repeat(7) { index ->
+            assertEquals(6, model.requestCount); assertEquals(2, backend.requestCount)
+            repeat(6) { index ->
                 val request = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
                 assertFalse(request.contains("fixture-only-key"))
                 // The lead routes and keeps the phone tool; the member reads and holds no phone tool.
                 if (index == 0) { assertTrue(request.contains("route_task")); assertTrue(request.contains("\"name\":\"phone_use\"")); assertTrue(request.contains("\"name\":\"web_search\"")); assertTrue(request.contains("\"name\":\"fetch_url\"")) }
                 if (index in 1..3) { assertTrue(request.contains("internal research specialist")); assertTrue(request.contains("\"name\":\"fetch_url\"")); assertFalse(request.contains("\"name\":\"phone_use\"")) }
-                if (index == 6) { assertTrue(request.contains("task completion checker")); assertFalse(request.contains("\"name\":\"phone_use\"")) }
             }
-            model.enqueue(final(protocol)); model.enqueue(selfContained(protocol))
+            model.enqueue(final(protocol))
             val follow = SharedChatAgent(app, ModelClient(true), true).reply(connection, "fixture-only-key",
                 listOf(Message(role = "user", content = "Write one short greeting.")), "", config, { "" }, true,
                 "follow-r", "research-c", { "" }, invokePhone = { error("History must not replay a phone action") },
@@ -162,9 +152,8 @@ class ResearchExecutionFlowTest {
             val followRequest = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
             assertFalse("unrelated greeting must not carry tool history", followRequest.contains("research-r/tool/p/result"))
             assertFalse(followRequest.contains(url))
-            assertEquals(1, phoneCalls); assertEquals(9, model.requestCount); assertEquals(2, backend.requestCount)
-            assertTrue(model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8().contains("task completion checker"))
-            model.enqueue(final(protocol, "The previous run used the phone.")); model.enqueue(selfContained(protocol))
+            assertEquals(1, phoneCalls); assertEquals(7, model.requestCount); assertEquals(2, backend.requestCount)
+            model.enqueue(final(protocol, "The previous run used the phone."))
             val related = SharedChatAgent(app, ModelClient(true), true).reply(connection, "fixture-only-key",
                 listOf(Message(role = "user", content = "Which tools did the previous run use?")), "", config, { "" }, true,
                 "related-r", "research-c", { "" }, invokePhone = { error("A history question must never repeat an action") },
@@ -172,25 +161,24 @@ class ResearchExecutionFlowTest {
             assertEquals("completed", related.outcome)
             val relatedRequest = model.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8()
             assertTrue("the referenced run is preserved", relatedRequest.contains("research-r/tool/p/result"))
-            assertEquals(1, phoneCalls); assertEquals(11, model.requestCount); assertEquals(2, backend.requestCount)
+            assertEquals(1, phoneCalls); assertEquals(8, model.requestCount); assertEquals(2, backend.requestCount)
         } }
     }
 
-    @Test fun missingRequiredNavigationIsPartialAndAnUnobservedUrlCannotBeRead() = runBlocking {
+    @Test fun anUnobservedUrlCannotBeReadAndNavigationThatDidNotRunIsNotRecorded() = runBlocking {
         MockWebServer().use { model -> MockWebServer().use { backend ->
             model.start(); backend.start()
             model.enqueue(route("chat-completions"))
             model.enqueue(tool("chat-completions", "web_search", "s", buildJsonObject { put("query", "brunch") }))
             model.enqueue(tool("chat-completions", "fetch_url", "bad", buildJsonObject { put("url", backend.url("/not-returned").toString()) }))
             model.enqueue(final("chat-completions", "One result; its page could not be read."))
-            model.enqueue(final("chat-completions")); model.enqueue(review("chat-completions"))
+            model.enqueue(final("chat-completions"))
             backend.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"results":[{"url":"https://fixture.invalid/menu"}]}"""))
             val config = buildJsonObject { put("search", buildJsonObject { put("backend", "http"); put("endpoint", backend.url("/search").toString()) }) }
             val scenes=mutableListOf<JsonObject>(); var phones=0
             val result=SharedChatAgent(app, ModelClient(true), true).reply(connections.register(Connection(endpoint=model.url("/model").toString(), model="fixture", stream=false)), "fixture-key", listOf(Message(role="user",content="推荐 brunch 然后导航")), "", config, { "" }, true, "partial-r", "partial-c", { "" }, { phones++; error("Phone must not run") }, {}, onScene={ scenes.add(it) })
-            assertEquals("partial", result.outcome); assertEquals("GOAL_UNAVAILABLE", result.stopReason)
-            assertEquals(0, phones); assertEquals(1, backend.requestCount); assertEquals(6, model.requestCount)
-            assertTrue(scenes.last().toString().contains("FETCH_URL_NOT_IN_EVIDENCE")); assertEquals("partial", scenes.last().text("taskOutcome"))
+            assertEquals(0, phones); assertEquals(1, backend.requestCount); assertEquals(5, model.requestCount)
+            assertTrue(scenes.last().toString().contains("FETCH_URL_NOT_IN_EVIDENCE")); assertEquals("answer", scenes.last().getValue("completion").jsonObject.text("kind"))
         } }
     }
 
@@ -201,13 +189,13 @@ class ResearchExecutionFlowTest {
             model.enqueue(tool("chat-completions", "web_search", "empty", buildJsonObject { put("query", "brunch") }))
             model.enqueue(final("chat-completions", "The search returned no sources."))
             model.enqueue(tool("chat-completions", "phone_use", "nav", buildJsonObject { put("goal", "Navigate to an invented place"); put("purpose", "action") }))
-            model.enqueue(final("chat-completions", "没有可核对的目的地，未开始导航。")); model.enqueue(review("chat-completions"))
+            model.enqueue(final("chat-completions", "没有可核对的目的地，未开始导航。"))
             backend.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"results":[]}"""))
             val config=buildJsonObject { put("search",buildJsonObject { put("backend","http");put("endpoint",backend.url("/search").toString()) }) }
             var effects=0
             val result=SharedChatAgent(app,ModelClient(true),true).reply(connections.register(Connection(endpoint=model.url("/model").toString(),model="fixture",stream=false)),"fixture-key",listOf(Message(role="user",content="推荐 brunch 然后导航")),"",config,{ "" },true,"empty-r","empty-c",{ "" },{ effects++;error("No observed destination") },{})
-            assertEquals(0,effects);assertEquals("GOAL_UNAVAILABLE",result.stopReason);assertEquals("partial",result.outcome)
-            assertEquals(6,model.requestCount);assertEquals(1,backend.requestCount)
+            assertEquals(0,effects);assertTrue(result.text,result.text.startsWith("没有可核对的目的地，未开始导航。"))
+            assertEquals(5,model.requestCount);assertEquals(1,backend.requestCount)
         } }
     }
     @Test fun retryReevaluatesCurrentBraveConfigWithAllThreeProtocols() = runBlocking {
@@ -219,17 +207,17 @@ class ResearchExecutionFlowTest {
                 put("backend",if(enabled) "http" else "none");put("provider","brave");put("endpoint",backend.url("/search").toString());put("credentialRef","search")
             }) }
             val agent=SharedChatAgent(app,ModelClient(true),true)
-            model.enqueue(tool(protocol,"web_search","unavailable",buildJsonObject {put("query","brunch")})); model.enqueue(final(protocol,"Search unavailable; no destination has been verified.")); model.enqueue(review(protocol))
+            model.enqueue(tool(protocol,"web_search","unavailable",buildJsonObject {put("query","brunch")})); model.enqueue(final(protocol,"Search unavailable; no destination has been verified."))
             val blocked=agent.reply(connection,"fixture-model-key",listOf(goal),"",config(false),{"fixture-brave-key"},true,"retry-before-r","retry-c",{""},{error("No phone task")},{})
-            assertEquals("blocked",blocked.outcome);assertEquals("GOAL_UNAVAILABLE",blocked.stopReason)
-            assertEquals(3,model.requestCount);assertEquals(0,backend.requestCount)
-            repeat(3) { index -> val body=model.takeRequest(2,TimeUnit.SECONDS)!!.body.readUtf8(); if(index == 0) { assertTrue(body.contains("todo_list")); assertFalse(body.contains("\"name\":\"web_search\"")) } }
+            assertTrue(blocked.text,blocked.text.startsWith("Search unavailable; no destination has been verified."))
+            assertEquals(2,model.requestCount);assertEquals(0,backend.requestCount)
+            repeat(2) { index -> val body=model.takeRequest(2,TimeUnit.SECONDS)!!.body.readUtf8(); if(index == 0) { assertTrue(body.contains("todo_list")); assertFalse(body.contains("\"name\":\"web_search\"")) } }
             backend.enqueue(MockResponse().setHeader("Content-Type","application/json").setBody("""{"web":{"results":[{"title":"Fixture brunch","url":"https://fixture.invalid/menu","description":"Fixture public menu"}]}}"""))
-            model.enqueue(route(protocol));model.enqueue(tool(protocol,"web_search","retry-search",buildJsonObject {put("query","Surry Hills brunch")}));model.enqueue(final(protocol,"Fixture brunch https://fixture.invalid/menu"));model.enqueue(final(protocol));model.enqueue(review(protocol))
+            model.enqueue(route(protocol));model.enqueue(tool(protocol,"web_search","retry-search",buildJsonObject {put("query","Surry Hills brunch")}));model.enqueue(final(protocol,"Fixture brunch https://fixture.invalid/menu"));model.enqueue(final(protocol))
             val messages=listOf(goal,Message(role="assistant",content="I have no search or phone tools."),Message(role="user",content="再试一次，只做检索并列出来源，先不要导航。"))
             val scenes=mutableListOf<JsonObject>()
             val result=agent.reply(connection,"fixture-model-key",messages,"",config(true),{"fixture-brave-key"},true,"retry-after-r","retry-c",{""},{error("Retry denied navigation")},{},onScene={scenes.add(it)})
-            assertEquals("partial",result.outcome);assertEquals("GOAL_UNAVAILABLE",result.stopReason);assertEquals(8,model.requestCount);assertEquals(1,backend.requestCount)
+            assertEquals("completed",result.outcome);assertEquals(6,model.requestCount);assertEquals(1,backend.requestCount)
             val search=backend.takeRequest(2,TimeUnit.SECONDS)!!
             assertEquals("GET",search.method);assertEquals("fixture-brave-key",search.getHeader("X-Subscription-Token"));assertNull(search.getHeader("Authorization"))
             assertTrue(search.path!!.contains("q=Surry%20Hills%20brunch"))
@@ -242,12 +230,12 @@ class ResearchExecutionFlowTest {
         } }
     }
 
-    @Test fun goalReviewDistinguishesExactObservedActionsFromUnverifiedSubtasks() = runBlocking {
+    @Test fun aPhoneTaskThatRanIsInTheRecordWhateverItsProof() = runBlocking {
         for (protocol in listOf("chat-completions", "responses", "anthropic")) for (proof in listOf("exact", "subtask", "unverified")) MockWebServer().use { model ->
             model.start()
             val goal = "在手机上打开设置应用"
             model.enqueue(tool(protocol, "phone_use", "action", buildJsonObject { put("goal", goal); put("purpose", "action") }))
-            model.enqueue(final(protocol)); model.enqueue(review(protocol, proof == "exact", "action"))
+            model.enqueue(final(protocol))
             val scenes = mutableListOf<JsonObject>(); var effects = 0
             val result = SharedChatAgent(app, ModelClient(true), true).reply(
                 connections.register(Connection(endpoint = model.url("/model").toString(), model = "fixture", protocol = protocol, stream = false)),
@@ -260,12 +248,12 @@ class ResearchExecutionFlowTest {
                         if (proof != "unverified") put("verification", "visible_facts")
                     })
                 }, onPhase = {}, onScene = { scenes.add(it) })
-            assertEquals(1, effects); assertEquals(3, model.requestCount)
-            assertEquals(if (proof == "exact") "completed" else "partial", result.outcome)
+            assertEquals(1, effects); assertEquals(2, model.requestCount)
+            assertEquals("completed", result.outcome)
             val receipt = scenes.last().getValue("completion").jsonObject
-            assertEquals(if (proof == "exact") "supported" else "unverified", receipt.text("goalState"))
-            if (proof == "exact") assertTrue(receipt.getValue("evidenceIds").jsonArray.contains(JsonPrimitive("action")))
-            else assertEquals("GOAL_UNAVAILABLE", receipt.text("reason"))
+            // Only the finish that the phone showed for the whole request counts as verified.
+            assertEquals("$proof: $receipt", if (proof == "exact") "VERIFIED_TERMINAL_STATE" else "ACTIONS_RECORDED", receipt.text("reason"))
+            assertEquals(proof, listOf(if (proof == "exact") "visible-fixture" else "action"), receipt.getValue("evidenceIds").jsonArray.map { (it as JsonPrimitive).content })
         }
     }
 

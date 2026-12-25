@@ -17,12 +17,12 @@
         "kind": "research",
         "outcome": "completed",
         "goalState": "supported",
-        "reason": "RELEVANT_SOURCES_READ",
+        "reason": "SOURCES_READ",
         "evidenceIds": [
           "read:source:0"
         ],
         "completedSteps": 2,
-        "summary": "Relevant sources read; conclusions are not independently verified"
+        "summary": "Relevant sources read"
       },
       "metrics": {
         "modelCalls": 3,
@@ -183,7 +183,7 @@
           "phase": "finished",
           "status": "completed",
           "outcome": "completed",
-          "reason": "RELEVANT_SOURCES_READ",
+          "reason": "SOURCES_READ",
           "at": "2023-11-14T22:13:21.015Z"
         }
       ],
@@ -201,13 +201,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
-        "outcome": "partial",
+        "kind": "answer",
+        "outcome": "completed",
         "goalState": "unverified",
-        "reason": "RELEVANT_READ_SOURCE_MISSING",
+        "reason": "ANSWER_DELIVERED",
         "evidenceIds": [],
         "completedSteps": 1,
-        "summary": "部分完成 · 尚无目标完成证据"
+        "summary": "回答已交付"
       },
       "metrics": {
         "modelCalls": 2,
@@ -344,9 +344,9 @@
           "kind": "terminal",
           "operationId": "turn",
           "phase": "finished",
-          "status": "failed",
-          "outcome": "partial",
-          "reason": "RELEVANT_READ_SOURCE_MISSING",
+          "status": "completed",
+          "outcome": "completed",
+          "reason": "ANSWER_DELIVERED",
           "at": "2023-11-14T22:13:21.010Z"
         }
       ],
@@ -367,12 +367,12 @@
         "kind": "research",
         "outcome": "completed",
         "goalState": "supported",
-        "reason": "RELEVANT_SOURCES_READ",
+        "reason": "SOURCES_READ",
         "evidenceIds": [
           "read:source:0"
         ],
         "completedSteps": 2,
-        "summary": "Relevant sources read; conclusions are not independently verified"
+        "summary": "Relevant sources read"
       },
       "metrics": {
         "modelCalls": 3,
@@ -561,7 +561,7 @@
           "phase": "finished",
           "status": "completed",
           "outcome": "completed",
-          "reason": "RELEVANT_SOURCES_READ",
+          "reason": "SOURCES_READ",
           "at": "2023-11-14T22:13:21.015Z"
         }
       ],
@@ -579,13 +579,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
+        "kind": "answer",
         "outcome": "blocked",
         "goalState": "unverified",
         "reason": "DUPLICATE_CALL_ID",
         "evidenceIds": [],
         "completedSteps": 0,
-        "summary": "Blocked · Goal completion is unverified"
+        "summary": "Blocked"
       },
       "metrics": {
         "modelCalls": 1,
@@ -665,13 +665,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
+        "kind": "answer",
         "outcome": "blocked",
         "goalState": "unverified",
         "reason": "REPEATED_TOOL_FAILURE",
         "evidenceIds": [],
         "completedSteps": 0,
-        "summary": "Blocked · Goal completion is unverified"
+        "summary": "Blocked"
       },
       "metrics": {
         "modelCalls": 3,
@@ -880,13 +880,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
-        "outcome": "partial",
+        "kind": "answer",
+        "outcome": "completed",
         "goalState": "unverified",
-        "reason": "RELEVANT_READ_SOURCE_MISSING",
+        "reason": "ANSWER_DELIVERED",
         "evidenceIds": [],
         "completedSteps": 1,
-        "summary": "Partially completed · Goal completion is unverified"
+        "summary": "Answer delivered"
       },
       "metrics": {
         "modelCalls": 2,
@@ -995,9 +995,9 @@
           "kind": "terminal",
           "operationId": "turn",
           "phase": "finished",
-          "status": "failed",
-          "outcome": "partial",
-          "reason": "RELEVANT_READ_SOURCE_MISSING",
+          "status": "completed",
+          "outcome": "completed",
+          "reason": "ANSWER_DELIVERED",
           "at": "2023-11-14T22:13:21.010Z"
         }
       ],
@@ -1007,7 +1007,7 @@
       }
     },
     {
-      "id": "tool-ok-is-not-terminal",
+      "id": "tool-success-is-recorded",
       "route": "phone",
       "allowedTools": [
         "phone_use"
@@ -1015,12 +1015,14 @@
       "completion": {
         "version": 1,
         "kind": "action",
-        "outcome": "partial",
-        "goalState": "unverified",
-        "reason": "GOAL_TERMINAL_EVIDENCE_MISSING",
-        "evidenceIds": [],
+        "outcome": "completed",
+        "goalState": "supported",
+        "reason": "ACTIONS_RECORDED",
+        "evidenceIds": [
+          "open"
+        ],
         "completedSteps": 1,
-        "summary": "部分完成 · 尚无目标完成证据"
+        "summary": "已完成，操作有执行记录"
       },
       "metrics": {
         "modelCalls": 2,
@@ -1039,9 +1041,9 @@
       "events": [
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/turn/turn/started",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/turn/turn/started",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "turn",
           "operationId": "turn",
           "phase": "started",
@@ -1050,9 +1052,9 @@
         },
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/model/model%3A1/started",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/model/model%3A1/started",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "model",
           "operationId": "model:1",
           "phase": "started",
@@ -1062,9 +1064,9 @@
         },
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/model/model%3A1/finished",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/model/model%3A1/finished",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "model",
           "operationId": "model:1",
           "phase": "finished",
@@ -1074,9 +1076,9 @@
         },
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/model/model%3A2/started",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/model/model%3A2/started",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "model",
           "operationId": "model:2",
           "phase": "started",
@@ -1086,9 +1088,9 @@
         },
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/model/model%3A2/finished",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/model/model%3A2/finished",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "model",
           "operationId": "model:2",
           "phase": "finished",
@@ -1098,9 +1100,9 @@
         },
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/tool/1%3Aopen/started",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/tool/1%3Aopen/started",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "tool",
           "operationId": "1:open",
           "phase": "started",
@@ -1110,9 +1112,9 @@
         },
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/tool/1%3Aopen/result",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/tool/1%3Aopen/result",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "tool",
           "operationId": "1:open",
           "phase": "result",
@@ -1123,15 +1125,15 @@
         },
         {
           "version": 1,
-          "eventId": "eval-tool-ok-is-not-terminal/terminal/turn/finished",
-          "runId": "eval-tool-ok-is-not-terminal",
-          "turnId": "eval-tool-ok-is-not-terminal",
+          "eventId": "eval-tool-success-is-recorded/terminal/turn/finished",
+          "runId": "eval-tool-success-is-recorded",
+          "turnId": "eval-tool-success-is-recorded",
           "kind": "terminal",
           "operationId": "turn",
           "phase": "finished",
-          "status": "failed",
-          "outcome": "partial",
-          "reason": "GOAL_TERMINAL_EVIDENCE_MISSING",
+          "status": "completed",
+          "outcome": "completed",
+          "reason": "ACTIONS_RECORDED",
           "at": "2023-11-14T22:13:21.010Z"
         }
       ],
@@ -1149,13 +1151,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
+        "kind": "answer",
         "outcome": "cancelled",
         "goalState": "unverified",
         "reason": "CANCELLED",
         "evidenceIds": [],
         "completedSteps": 0,
-        "summary": "Cancelled · Goal completion is unverified"
+        "summary": "Cancelled"
       },
       "metrics": {
         "modelCalls": 0,
@@ -1211,13 +1213,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
+        "kind": "answer",
         "outcome": "budget_exhausted",
         "goalState": "unverified",
         "reason": "BUDGET_INPUT_TOKENS",
         "evidenceIds": [],
         "completedSteps": 0,
-        "summary": "Budget exhausted · Goal completion is unverified"
+        "summary": "Budget exhausted"
       },
       "metrics": {
         "modelCalls": 1,
@@ -1295,13 +1297,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
+        "kind": "answer",
         "outcome": "budget_exhausted",
         "goalState": "unverified",
         "reason": "BUDGET_DEADLINE",
         "evidenceIds": [],
         "completedSteps": 0,
-        "summary": "Budget exhausted · Goal completion is unverified"
+        "summary": "Budget exhausted"
       },
       "metrics": {
         "modelCalls": 0,
@@ -1355,13 +1357,13 @@
       ],
       "completion": {
         "version": 1,
-        "kind": "research",
+        "kind": "answer",
         "outcome": "budget_exhausted",
         "goalState": "unverified",
         "reason": "BUDGET_EXHAUSTED",
         "evidenceIds": [],
         "completedSteps": 1,
-        "summary": "Budget exhausted · Goal completion is unverified"
+        "summary": "Budget exhausted"
       },
       "metrics": {
         "modelCalls": 1,

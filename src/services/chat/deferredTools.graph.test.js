@@ -33,7 +33,6 @@ async function turn(mode,config=base){
  await saveState(state);
  const result=await runChatAgentExecutionGraph({config,state,chat,workspace:{rootPath:home,exists:true,entries:[],filePaths:[],fileCount:0,commandTemplates:[],commandRuns:[]},connectors:[],skills:[],latestUserMessage:goal,agentId:'main',_dependencies:{turnTimeoutMs:20*60000,getEmbedding:async()=>null,createReply:async o=>{
   if(o.purpose==='routing-judge')return JSON.stringify({complexity:1,risk:'low',needs:{tools:true}});
-  if(String(o.systemPrompt).startsWith("You are Melo's task completion checker"))return JSON.stringify({decision:'partial',evaluationValid:true,needsEvaluation:false,reasonType:'unavailable',reason:'fixture',requirements:[{text:'chart',kind:'external_effect',status:'unavailable',evidenceIds:[]}]});
   requests.push({tools:names(o),loader:(o.functionTools||[]).find(tool=>(tool.function?.name||tool.name)==='load_tools'),messages:JSON.stringify(o.messages)});
   const step=requests.length;
   if(mode==='revoke'){

@@ -4,7 +4,6 @@ import { planRequest } from '../search.js';
 import { requestAllowsTool } from '../retrieval/requestPolicy.js';
 import { createSearchRouter } from '../retrieval/searchRouter.js';
 import { connectorTraits, POST_READER_TOOLS } from '../media/connectorTraits.js';
-import { startGoal, goalCandidate } from '../goal.js';
 
 const all = ['web_search', 'fetch_url', 'phone_use'];
 const http = { search: { backend: 'http', endpoint: 'https://search.invalid' } };
@@ -70,15 +69,4 @@ test('shipped connectors are described once and keep every restriction', () => {
     assert.equal(requestAllowsTool(id, { publicSocialOnly: true }), !traits.account, id);
     assert.equal(requestAllowsTool(id, { localToolsForbidden: true }), true, id);
   }
-});
-
-test('a goal requires evidence for a lookup that the interpretation found', () => {
-  const text = 'Ist die Bäckerei gerade geöffnet', messages = [{ role: 'user', content: text }];
-  const started = value => startGoal(text, 'g', messages, value);
-  assert.equal(started(read({ needsCurrentData: true })).lookupRequired, true);
-  assert.equal('lookupRequired' in started(null), false);
-  const news = 'latest news today', missing = { modes: { routing: 'model' }, ok: false };
-  assert.deepEqual([startGoal(news, 'g', []).lookupRequired, startGoal(news, 'g', [], missing).lookupRequired, startGoal(news, 'g', [], missing).lookupRead], [true, true, undefined], 'without a reading the rules find the lookup');
-  const check = value => goalCandidate(started(value), { reply: 'Ja.', tools: ['web_search'], research: true, context: { messages } }).evidenceRequired;
-  assert.equal(check(read({ needsCurrentData: true })), true); assert.equal(check(read()), false);
 });

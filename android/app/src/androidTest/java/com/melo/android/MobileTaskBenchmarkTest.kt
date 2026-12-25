@@ -167,7 +167,7 @@ class MobileTaskBenchmarkTest {
                     "navigation_fixture" -> "Navigation active" in labels && app.getSharedPreferences("navigation-fixture", android.content.Context.MODE_PRIVATE).let { it.getBoolean("active", false) && it.getString("destination", "") == "Home" && it.getInt("unexpected", 0) == 0 }
                     else -> false
                 }
-                // Count wire requests, including the completion checker that is
+                // Count wire requests, including the review of a high-risk answer that is
                 // separate from the user-visible model pipeline. Missing Trace
                 // is unknown, never a zero-request measurement.
                 val ids = (devices.map { it.id } + chats.map { it.id }).toSet()

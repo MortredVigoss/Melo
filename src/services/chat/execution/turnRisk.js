@@ -1,6 +1,4 @@
 import { classifyRisk, HIGH_RISK_RULES } from '../../../../shared/agent/riskLevel.js';
-import { buildUncertaintySignalingRules } from '../../../retrieval/selfVerification.js';
-import { intentRequiresVerification } from '../../../retrieval/intentRouter.js';
 import { updateStateAtomically } from '../../../state/stateStore.js';
 
 /**
@@ -25,27 +23,24 @@ export function createTurnRisk({ sseEmitter, save = async () => {} } = {}) {
       else if (classifyRisk(text) === 'high') level = 'high';
       else await rise('output.riskMessage');
     },
-    /** `source`: 'lead', 'supplement' or 'check'. True when this call raised it. */
+    /** `source`: 'lead' or 'supplement'. True when this call raised it. */
     async raise(source, reason = '') {
       if (level === 'high') return false;
-      await rise({ supplement: 'output.riskSupplement', check: 'output.riskCheck' }[source] || 'output.riskTask', String(reason || '').trim().slice(0, 300));
+      await rise(source === 'supplement' ? 'output.riskSupplement' : 'output.riskTask', String(reason || '').trim().slice(0, 300));
       return true;
     },
   });
 }
 
 // A small local window is already full of instructions and tool texts: one more would push out the
-// summary of the conversation. There the other two sources still raise the risk.
+// summary of the conversation. There the words, the topic and what the user adds still raise the risk.
 const SMALL_WINDOW_TOKENS = 32_000;
 
 /** Whether the answering model may raise the risk itself in this turn. */
 export const offersRiskTool = turn => turn.risk?.level === 'normal' && !(turn.contextBudget?.totalTokens <= SMALL_WINDOW_TOKENS);
 
 /** What the answering model reads once when the risk rises: from then on the rules of a turn that started high hold. */
-export const raisedRiskNotice = () => `${HIGH_RISK_RULES}\n${buildUncertaintySignalingRules()}`;
-
-/** The same question as `intentRequiresVerification`, with what came out during the turn. */
-export const turnRequiresVerification = (turn, graphState) => turn.risk?.level === 'high' || intentRequiresVerification(graphState.classification || graphState.intent);
+export const raisedRiskNotice = () => HIGH_RISK_RULES;
 
 /** Later turns of the topic find the risk on the message that was being answered. */
 export async function saveMessageRisk({ home }, chat) {

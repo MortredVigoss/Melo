@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { HIGH_RISK_RULES, RISK_BEFORE_RULES } from '../../../shared/agent/riskLevel.js';
 import { journey } from '../../testSupport/e2e/journey.js';
-import { COMPLETE_CHECK } from '../../testSupport/e2e/modelFixture.js';
 import { openWindow } from '../../testSupport/e2e/runWindow.js';
 
 // A task that looks ordinary and turns out to be serious, through the real server.
@@ -75,26 +74,21 @@ test('what the user adds in the middle can raise the risk', { timeout: 60_000 },
   })(t);
 });
 
-test('the check before delivery can raise it too, and an ordinary task costs no further request', { timeout: 60_000 }, async t => {
-  let risk = 'normal';
+test('only a high-risk turn has its answer read by a second Agent, and an ordinary task costs no further request', { timeout: 60_000 }, async t => {
+  let serious = false;
   await journey({
-    entry, model: { reply: ({ toolResults }) => toolResults.length ? '好的，已回答。' : { toolCalls: [search] }, internal: { check: () => JSON.stringify({ ...COMPLETE_CHECK, risk }) } },
+    entry, model: { reply: ({ toolResults }) => toolResults.length ? '好的，已回答。' : { toolCalls: [serious ? raise : search] } },
   }, async ({ melo, model }) => {
     const kinds = () => model.requests.splice(0).map(row => row.kind).filter(kind => kind !== 'memory');
     const ordinary = await melo.openChat();
     await say(melo, ordinary, START);
     const cost = kinds();
-    assert.deepEqual(cost.filter(kind => kind === 'check').length, 1);
+    assert.equal(cost.includes('review'), false);
     assert.deepEqual(await notes(melo, ordinary), [undefined]);
-    risk = 'high';
-    const chatId = await melo.openChat();
-    await say(melo, chatId, START);
+    serious = true;
+    await say(melo, await melo.openChat(), START);
     const raised = kinds();
-    assert.deepEqual(raised.filter(kind => kind !== 'check'), cost.filter(kind => kind !== 'check'));
-    assert.equal(raised.filter(kind => kind === 'check').length, 2, 'the check that raised the risk is followed by one independent review');
-    assert.deepEqual(await notes(melo, chatId), ['output.riskCheck']);
-    risk = 'normal';
-    await say(melo, chatId, FOLLOW);
-    assert.deepEqual(await notes(melo, chatId), ['output.riskTopic', 'output.riskCheck'], 'a later check does not lower it');
+    assert.deepEqual(raised.filter(kind => kind !== 'review'), cost);
+    assert.equal(raised.filter(kind => kind === 'review').length, 1);
   })(t);
 });

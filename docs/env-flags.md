@@ -24,7 +24,6 @@
 | 变量 | 消费范围 |
 | --- | --- |
 | MELO_PROMPT_DEBUG | 聊天 runner 提示诊断 |
-| MELO_VERIFY_DEBUG | 完成核验诊断 |
 | MELO_DEBUG_VISION | 图片输入诊断 |
 | MELO_GRAPH_DEBUG | 执行图状态 |
 | MELO_SEARCH_TRAIL_LOG | 搜索与读取轨迹 |

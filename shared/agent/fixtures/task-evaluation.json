@@ -2025,7 +2025,7 @@
     }
   },
   {
-    "name": "adversarial: invented quote cannot prove a field",
+    "name": "events: a quote in other words still names a page that was read",
     "steps": [
       {
         "args": {
@@ -2061,7 +2061,7 @@
       }
     ],
     "expected": {
-      "verified": 0
+      "verified": 1
     }
   },
   {

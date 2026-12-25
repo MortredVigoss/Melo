@@ -52,7 +52,6 @@ final class OneCallTransport: AgentModelTransport, @unchecked Sendable {
         return step == 1 ? AgentRound(text: "", calls: [ResponsesFunctionCall(callID: "c1", name: "contacts_search", arguments: #"{"query":"张"}"#)], echo: .none, estimatedInputTokens: 10)
                          : AgentRound(text: "done", estimatedInputTokens: 10)
     }
-    func complete(system: String, messages: [ChatMessage], timeout: TimeInterval) async throws -> String { "" }
 }
 
 func code(_ envelope: String?) -> String? { envelope.map { PhoneToolEnvelope.parse($0).code ?? "" } }
@@ -251,7 +250,7 @@ func code(_ envelope: String?) -> String? { envelope.map { PhoneToolEnvelope.par
             try await AgentLoop(transport: OneCallTransport(), tools: AgentLoopTools(definitions: DeviceToolSpec.all.map(\.definition), instructions: "", perform: gated.perform),
                                 budget: PhoneRunBudget(), latestUserMessage: "q", hooks: AgentLoopHooks(onToolCall: { records.value.append($0) })).run()
         }
-        assert(outcome.text.contains("could not be checked") && !outcome.text.contains("done") && outcome.completion?.outcome == "unverified" && outcome.completion?.reason == "GOAL_CHECK_UNAVAILABLE" && records.value.count == 1 && records.value[0].executed == false && records.value[0].capability == denyAudit && records.value[0].code == "CAPABILITY_DENIED",
+        assert(outcome.text.hasPrefix("done") && records.value.count == 1 && records.value[0].executed == false && records.value[0].capability == denyAudit && records.value[0].code == "CAPABILITY_DENIED",
                "the run record keeps the decision and marks the call as not executed: \(outcome.text) \(String(describing: outcome.completion))")
         let encoded = try JSONDecoder().decode(ExecutionToolCall.self, from: JSONEncoder().encode(records.value[0]))
         assert(encoded.capability == denyAudit)

@@ -162,7 +162,24 @@ class ModelClient(private val debug: Boolean, val http: OkHttpClient = OkHttpCli
     }
 }
 
+/**
+ * The items a Responses stream sent one by one. After a hosted search the service closes with an empty list
+ * although it has sent them (seen 2026-12-26); then what was received counts, with its citations.
+ */
+internal class ReceivedItems {
+    private val items = sortedMapOf<Int, JsonElement>()
+    fun accept(event: JsonObject) {
+        if (event.text("type") != "response.output_item.done") return
+        val index = event["output_index"]?.jsonPrimitive?.intOrNull ?: return
+        event["item"]?.let { items[index] = it }
+    }
+    fun closing(response: JsonObject): JsonObject =
+        if (items.isEmpty() || !(response["output"] as? JsonArray).isNullOrEmpty()) response
+        else JsonObject(response + ("output" to JsonArray(items.values.toList())))
+}
+
 class StreamDecoder(private val protocol: String) {
+    private val received = ReceivedItems()
     var text = ""; private set
     private var model: String? = null
     private var terminal = false
@@ -178,8 +195,9 @@ class StreamDecoder(private val protocol: String) {
         when (protocol) {
             "responses" -> when (value.text("type")) {
                 "response.output_text.delta" -> text += value.text("delta")
+                "response.output_item.done" -> received.accept(value)
                 "response.completed" -> {
-                    val response = value["response"]?.jsonObject ?: error("缺少完成回执。")
+                    val response = received.closing(value["response"]?.jsonObject ?: error("缺少完成回执。"))
                     val final = ModelClient.decodeResponse(response, "responses")
                     // The terminal output is authoritative; deltas may be missing or revised.
                     text = final.text; model = final.model ?: model; summary = final.publicSummary; usage = final.usage; terminal = true; stopped = true

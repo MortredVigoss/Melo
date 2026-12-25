@@ -104,40 +104,33 @@ class PhoneStepLatencyProbeTest {
                     val now = SystemClock.elapsedRealtime()
                     val wire = request.body.clone().readUtf8()
                     val body = MeloJson.parseToJsonElement(wire).jsonObject
-                    if (wire.contains("You are Melo's task completion checker")) {
-                        rows += buildJsonObject { put("kind", "check"); put("sinceLastMs", now - last); put("wireChars", wire.length) }
-                        last = SystemClock.elapsedRealtime()
-                        MockResponse().setBody(buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject { put("finish_reason", "stop"); put("message", buildJsonObject {
-                            put("role", "assistant"); put("content", """{"decision":"complete","turnKind":"task","reasonType":"fulfilled","reason":"probe","requirements":[{"text":"probe","kind":"external_fact","status":"met","evidenceIds":["finished"]}]}""") }) }) }) }.toString())
-                    } else {
-                        val messages = body["messages"]!!.jsonArray.map { it.jsonObject }
-                        val tools = body["tools"]?.jsonArray.orEmpty()
-                        val results = messages.filter { it.text("role") == "tool" }
-                        val action = messages.lastOrNull { it["tool_calls"] is JsonArray }?.get("tool_calls")?.jsonArray?.first()?.jsonObject?.get("function")?.jsonObject?.text("name").orEmpty()
-                        rows += buildJsonObject {
-                            put("kind", "step"); put("round", ++round); put("after", action); put("sinceLastMs", if (last == 0L) 0 else now - last)
-                            put("wireChars", wire.length); put("toolCount", tools.size); put("toolsChars", tools.toString().length)
-                            put("systemChars", messages.firstOrNull { it.text("role") == "system" }?.text("content")?.length ?: 0)
-                            put("resultChars", results.sumOf { it.text("content").length }); put("lastResultChars", results.lastOrNull()?.text("content")?.length ?: 0)
-                            put("images", Regex("data:image/").findAll(wire).count())
-                            // A provider's prompt cache only helps while each request begins with the one before it.
-                            val head = tools.toString() + "\n" + messages.firstOrNull { it.text("role") == "system" }?.text("content").orEmpty()
-                            val sent = JsonArray(messages).toString().dropLast(1)
-                            put("sameHead", previousHead == null || previousHead == head); put("extendsPrevious", previousMessages == null || sent.startsWith(previousMessages!!))
-                            previousHead = head; previousMessages = sent
-                        }
-                        val screen = results.lastOrNull()?.let { ModelScreen.parse(it.text("content")) }
-                        fun element(text: String) = screen!!["nodes"]!!.jsonArray.map { it.jsonObject }.first { it.text("text") == text }.text("node_id").removePrefix("n").toInt()
-                        val reply = when {
-                            round == 1 -> call("phone_screen", "c$round", buildJsonObject {})
-                            round > steps -> call("phone_finish", "finished", buildJsonObject { put("outcome", "achieved"); put("summary", "probe done"); put("screen", screen!!.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", "Hold me") })
-                            round % 3 == 2 -> call("phone_tap", "c$round", buildJsonObject { put("screen", screen!!.text("screen_id")); put("id", element("Hold me")) })
-                            round % 3 == 0 -> call("phone_scroll", "c$round", buildJsonObject { put("screen", screen!!.text("screen_id")); put("direction", if (round % 2 == 0) "down" else "up") })
-                            else -> call("phone_tap", "c$round", buildJsonObject { put("screen", screen!!.text("screen_id")); put("id", element("Night mode")) })
-                        }
-                        if (round > steps + 1) MockResponse().setBody("""{"model":"probe","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"probe done","tool_calls":null}}]}""").also { last = SystemClock.elapsedRealtime() }
-                        else reply.also { last = SystemClock.elapsedRealtime() }
+                    val messages = body["messages"]!!.jsonArray.map { it.jsonObject }
+                    val tools = body["tools"]?.jsonArray.orEmpty()
+                    val results = messages.filter { it.text("role") == "tool" }
+                    val action = messages.lastOrNull { it["tool_calls"] is JsonArray }?.get("tool_calls")?.jsonArray?.first()?.jsonObject?.get("function")?.jsonObject?.text("name").orEmpty()
+                    rows += buildJsonObject {
+                        put("kind", "step"); put("round", ++round); put("after", action); put("sinceLastMs", if (last == 0L) 0 else now - last)
+                        put("wireChars", wire.length); put("toolCount", tools.size); put("toolsChars", tools.toString().length)
+                        put("systemChars", messages.firstOrNull { it.text("role") == "system" }?.text("content")?.length ?: 0)
+                        put("resultChars", results.sumOf { it.text("content").length }); put("lastResultChars", results.lastOrNull()?.text("content")?.length ?: 0)
+                        put("images", Regex("data:image/").findAll(wire).count())
+                        // A provider's prompt cache only helps while each request begins with the one before it.
+                        val head = tools.toString() + "\n" + messages.firstOrNull { it.text("role") == "system" }?.text("content").orEmpty()
+                        val sent = JsonArray(messages).toString().dropLast(1)
+                        put("sameHead", previousHead == null || previousHead == head); put("extendsPrevious", previousMessages == null || sent.startsWith(previousMessages!!))
+                        previousHead = head; previousMessages = sent
                     }
+                    val screen = results.lastOrNull()?.let { ModelScreen.parse(it.text("content")) }
+                    fun element(text: String) = screen!!["nodes"]!!.jsonArray.map { it.jsonObject }.first { it.text("text") == text }.text("node_id").removePrefix("n").toInt()
+                    val reply = when {
+                        round == 1 -> call("phone_screen", "c$round", buildJsonObject {})
+                        round > steps -> call("phone_finish", "finished", buildJsonObject { put("outcome", "achieved"); put("summary", "probe done"); put("screen", screen!!.text("screen_id")); put("expected_package", "com.melo.android"); put("visible_text", "Hold me") })
+                        round % 3 == 2 -> call("phone_tap", "c$round", buildJsonObject { put("screen", screen!!.text("screen_id")); put("id", element("Hold me")) })
+                        round % 3 == 0 -> call("phone_scroll", "c$round", buildJsonObject { put("screen", screen!!.text("screen_id")); put("direction", if (round % 2 == 0) "down" else "up") })
+                        else -> call("phone_tap", "c$round", buildJsonObject { put("screen", screen!!.text("screen_id")); put("id", element("Night mode")) })
+                    }
+                    if (round > steps + 1) MockResponse().setBody("""{"model":"probe","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"probe done","tool_calls":null}}]}""").also { last = SystemClock.elapsedRealtime() }
+                    else reply.also { last = SystemClock.elapsedRealtime() }
                 } catch (error: Throwable) {
                     failure.compareAndSet(null, error.toString().take(600))
                     MockResponse().setBody("""{"model":"probe","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"probe failed","tool_calls":null}}]}""")

@@ -99,17 +99,11 @@ test('cancel after one file_read → chat holds a tool-trace line with the file 
     workspace: { rootPath: join(TEST_HOME, 'workspaces', 'chats', 'trace-chat'), exists: true, entries: [], filePaths: [], fileCount: 0, selectedFilePath: null, selectedFile: null, commandTemplates: [], commandRuns: [] },
     connectors: [], skills: [], latestUserMessage: '继续', agentId: 'main',
     _dependencies: { getEmbedding: async () => null, createReply: async options => {
-      if (options.systemPrompt.includes('task completion checker')) return JSON.stringify({ decision: 'partial', reasonType: 'unavailable',
-        reason: 'The fixture restores history but performs no resumed work.', requirements: [
-          { text: '继续核对计划内容', kind: 'external_fact', status: 'missing', evidenceIds: [] },
-        ] });
       requestMessages = options.messages;
       return '好的，接着上次读过的计划继续。';
     } } });
-  assert.match(result.normalizedReply.content, /继续核对计划内容/);
-  assert.doesNotMatch(result.normalizedReply.content, /接着上次读过的计划继续/);
-  assert.equal(result.normalizedReply.completion.outcome, 'blocked');
-  assert.equal(result.normalizedReply.completion.task.decision, 'partial');
+  assert.equal(result.normalizedReply.content, '好的，接着上次读过的计划继续。');
+  assert.deepEqual(result.normalizedReply.completion.evidenceIds, []);
   assert.equal(result.normalizedReply.completion.completedSteps, 0, 'a restored trace is not a newly executed step');
   const serialized = JSON.stringify(requestMessages);
   assert.ok(serialized.includes(TOOL_TRACE_PREFIX) && serialized.includes('notes/plan.md'), 'next turn prompt history includes the tool trace with the file name');

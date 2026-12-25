@@ -119,12 +119,17 @@ struct ChatGPTStream {
         }
         if type == "response.completed" {
             guard let response = event["response"] as? [String: Any], response["status"] as? String == "completed" else { throw MeloError.message("模型未完成回复。") }
+            // After a hosted search the service closes with an empty list although it has sent the items one by
+            // one (seen 2026-12-26); some transports leave the list out. What was received counts then, with
+            // its citations.
+            let listed = response["output"] as? [[String: Any]] ?? []
+            let output = listed.isEmpty ? streamedItems.keys.sorted().compactMap { streamedItems[$0] } : listed
             // "整理回答与引用" belongs to a response that carries an answer. A response that only asks for
             // tools has nothing to format; it used to show this step as done after the first tool round.
-            let asksForTools = ((response["output"] as? [[String: Any]]) ?? Array(streamedItems.values)).contains { $0["type"] as? String == "function_call" }
+            let asksForTools = output.contains { $0["type"] as? String == "function_call" }
             if !asksForTools { observation.stage(observation.formatStageID, name: "整理回答与引用", status: "running", output: "处理服务返回的文字与引用标记") }
             // Completed output is authoritative; never save an interrupted partial answer.
-            if let output = response["output"] as? [[String: Any]] {
+            if !output.isEmpty {
                 searched = searched || output.contains { $0["type"] as? String == "web_search_call" && $0["status"] as? String == "completed" }
                 searching = false
                 let imageItems = output.filter { $0["type"] as? String == "image_generation_call" }
@@ -155,9 +160,6 @@ struct ChatGPTStream {
                 if !final.isEmpty { text = final }
                 outputItems = output
             }
-            // Some transports omit the canonical output; fall back to items that
-            // finished streaming, in output order.
-            if outputItems.isEmpty { outputItems = streamedItems.keys.sorted().compactMap { streamedItems[$0] } }
             if outputItems.contains(where: { $0["type"] as? String == "function_call" && ($0["status"] as? String).map { $0 != "completed" } == true }) {
                 throw MeloError.message("模型返回了未完成的工具调用，未执行任何操作。")
             }

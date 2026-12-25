@@ -42,8 +42,11 @@ const readObservation = row => row && row.ok === true && row.executed === true &
   !['snippet','unread','unknown','provider','unavailable','blocked','metadata'].includes(row.reading) &&
   !['web_search','native_web_search'].includes(row.name) && str(row.text || row.output, 200000);
 
+// A page that the search of the connection opened was read by the Agent as well, only its text is not here.
+const consulted = row => readObservation(row) || row?.ok === true && row.executed === true && row.opened === true;
+
 export const TASK_PROGRESS_DEFINITION = Object.freeze({ name: TASK_PROGRESS_NAME,
-  description: `Track multi-item discovery/recommendation tasks using the original user's goal. Call alone. First action=contract; later batch after real reads, never count search hits or specialist prose. Simple facts/calculations/actions need no entity quota. data is JSON: contract {category:events|products|other,unit,mode:quick|standard|deep,explicitCount?:{value,quote},requiredFields?:[],constraints?:[{field,op:eq|includes|gte|lte|after|before,value,quote}],coverage?:[]}. Quotes must be exact user text; explicit counts/constraints cannot be lowered. Without an explicit count the target is soft: stop when the host says ready_for_review; a cited adjustment lowers it, and two batches with new reads but no new eligible entity end the search. In the same turn you may add missed requirements, keeping every recorded condition and any explicit quantity unchanged. Include every user condition; resolve relative dates/timezone with authorized context. Events require public participation, actual local date/place; products require model/region/price/currency/availability. batch {items:[{fields:{name:{value,evidence:[{id,quote}]},...},match:0..40,diversity:0..10,reason,tags:[],conflicts:[],excludeReason?}],gaps:[],adjustment?:{reason,evidence:[{id,quote}]}}. Prefer one item.evidence=[{id,quote}] with the full source row supporting its fields; fields can be primitive values to avoid repeating that quote. Otherwise use per-field {value,evidence}. Quote actual executed observation text supporting each field. coverage contains optional short category tags derived from the request, never full instructions; every coverage tag must appear in candidate.tags when fulfilled. Use ISO offset dates, comparable numeric price, participation=public and availability=available only when source supports it. Same event/model is one entity, even across URLs: list a repeat again with the new site's evidence; the host keeps the first verified source (normally top-ranked), lets later sites fill only missing fields, and counts repeats as reads that added nothing. Host returns counts, score reasons, missing fields, next batch and stop advice. Score cannot override hard conditions. At final delivery, present 3 primary options with reasons and 2–5 eligible title/link alternatives unless the user asks otherwise. Explicit counts are mandatory; insufficient results must be partial. Use returned evidence IDs in final checks.`,
+  description: `Keep count in a long search: use it only when the user names how many items to find, or asks for a broad survey or comparison of many. For a short list, a recommendation, a fact, a calculation or an action just answer. Call alone. First action=contract; later batch after real reads, never count search hits or specialist prose. data is JSON: contract {category:events|products|other,unit,mode:quick|standard|deep,explicitCount?:{value,quote},requiredFields?:[],constraints?:[{field,op:eq|includes|gte|lte|after|before,value,quote}],coverage?:[]}. Quotes must be exact user text; explicit counts/constraints cannot be lowered. Without an explicit count the target is soft: stop when the host says ready_for_review; a cited adjustment lowers it, and two batches with new reads but no new eligible entity end the search. In the same turn you may add missed requirements, keeping every recorded condition and any explicit quantity unchanged. Include every user condition; resolve relative dates/timezone with authorized context. Events require public participation, actual local date/place; products require model/region/price/currency/availability. batch {items:[{fields:{name:{value,evidence:[{id,quote}]},...},match:0..40,diversity:0..10,reason,tags:[],conflicts:[],excludeReason?}],gaps:[],adjustment?:{reason,evidence:[{id,quote}]}}. Prefer one item.evidence=[{id,quote}] for the page that supports its fields; fields can then be primitive values. Otherwise use per-field {value,evidence}. id is the evidence ID or the address of a page you read in this turn; quote is a short note of what it says. coverage contains optional short category tags derived from the request, never full instructions; every coverage tag must appear in candidate.tags when fulfilled. Use ISO offset dates, comparable numeric price, participation=public and availability=available only when source supports it. Same event/model is one entity, even across URLs: list a repeat again with the new site's evidence; the host keeps the first verified source (normally top-ranked), lets later sites fill only missing fields, and counts repeats as reads that added nothing. Host returns counts, score reasons, missing fields, next batch and stop advice. Score cannot override hard conditions. At final delivery, present 3 primary options with reasons and 2–5 eligible title/link alternatives unless the user asks otherwise. Explicit counts are mandatory; insufficient results must be partial.`,
   parameters: { type: 'object', properties: { action: { type: 'string', enum: ['contract','batch','status'] }, data: { type: 'string', description: 'JSON object for the selected action; {} for status.' } }, required: ['action','data'], additionalProperties: false },
 });
 
@@ -68,13 +71,23 @@ function contractFor(raw, goal, revision) {
     target: explicit ? { minimum: explicit.value, maximum: explicit.value, initial: Math.min(p.maxCandidates, Math.ceil(explicit.value * 1.5)) } : { ...p.modes[mode] } };
 }
 
-function cited(field, observations) {
+// The page a citation means: by the id of its record, or by its address, of which several parts may be read.
+// What the host can say is that the Agent read this page in this turn. Whether the page supports the value is
+// for the Agent that read it: comparing its quote with the page letter by letter counted three events it had
+// read as zero verified, and it filled in the same ledger three times (2026-12-26).
+function citedRow(ids, observations) {
+  for (const id of ids.filter(Boolean)) {
+    const named = observations.find(o => o.id === id), address = named ? '' : pageUrl(id);
+    const rows = named ? [named.source ? observations.find(o => o.id === named.source) : named] : address ? observations.filter(o => pageUrl(o.url) === address) : [];
+    const row = rows.find(consulted);
+    if (row || named) return row;
+  }
+}
+function cited(field, observations, address) {
   if (!field || !['string','number','boolean'].includes(typeof field.value) || !String(field.value).trim() || String(field.value).length > 600) return null;
   const evidence = list(field.evidence).slice(0,2).map(ref => {
-    const row = observations.find(o => o.id === ref?.id);
-    const quote = str(ref?.quote,400);
-    if (!readObservation(row) || !quote || quote.length < 8 && !normalize(quote).includes(normalize(field.value)) || !String(row.text || row.output).includes(quote)) return null;
-    return { id: row.id, quote, ...(row.url ? { url: row.url } : {}) };
+    const row = citedRow([ref?.id, ref?.url, address], observations);
+    return row && { id: row.id, quote: str(ref?.quote,400), ...(row.url ? { url: row.url } : {}) };
   }).filter(Boolean);
   return { value: field.value, evidence, verified: evidence.length > 0 };
 }
@@ -201,7 +214,8 @@ export function updateTaskEvaluation(previous, args, { goal = '', revision = 1, 
       if (!Array.isArray(data.items) || data.items.length > 30) fail('Submit at most 30 entity candidates per batch.');
       for (const raw of data.items) {
         if (!raw || !raw.fields || typeof raw.fields !== 'object') fail('Each candidate needs fields with cited values.');
-        const fields = Object.fromEntries(Object.entries(raw.fields).slice(0,p.maxFields).map(([name,field]) => [str(name,60),cited(field && typeof field === 'object' ? { ...field, evidence: field.evidence || raw.evidence } : { value: field, evidence: raw.evidence },observations)]).filter(([name,field]) => name && field));
+        const address = raw.fields.url?.value ?? raw.fields.url;
+        const fields = Object.fromEntries(Object.entries(raw.fields).slice(0,p.maxFields).map(([name,field]) => [str(name,60),cited(field && typeof field === 'object' ? { ...field, evidence: field.evidence || raw.evidence } : { value: field, evidence: raw.evidence },observations,address)]).filter(([name,field]) => name && field));
         if (!str(String(fields.name?.value || ''))) fail('Candidate name is required.');
         const key = entityKey(fields, state.contract.category);
         if (!key.replace(/\|/g,'')) fail('Entity identity is required.');

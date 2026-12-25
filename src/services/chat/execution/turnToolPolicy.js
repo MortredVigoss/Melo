@@ -1,3 +1,4 @@
+import { ownSearchRefused } from '../../search/engineRefusals.js';
 import { hasNewLimits, narrowTurnPolicy } from '../../../../shared/agent/turnAccess.js';
 import { amendmentLimits } from '../../../../shared/agent/interpretation/limits.js';
 import { readFlag } from '../../../../shared/agent/interpretation/reading.js';
@@ -68,8 +69,11 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     return {...tool, description:'Read image information or text only.', parametersSchema:{...schema, properties:{...schema.properties,
       action:{...action,enum:choices,description:choices.join(' | ')}}}};
   });
-  const hosted = searchPlan.nativeWebSearchEnabled === true && !revoked.has('native_web_search');
-  const memberHosted = hosted && !searchPlan.sharedPlan?.availableTools?.includes('web_search');
+  // The connection's own search stands in while the engines refuse this computer's (engineRefusals.js). That can
+  // begin in the middle of a turn, so each round looks again.
+  const standsIn = () => searchPlan.nativeWebSearchFallback === true && ownSearchRefused();
+  const hosted = () => (searchPlan.nativeWebSearchEnabled === true || standsIn()) && !revoked.has('native_web_search');
+  const memberHosted = hosted() && (standsIn() || !searchPlan.sharedPlan?.availableTools?.includes('web_search'));
   let catalog = teamTask || teamPlan || routingClosed(policy) ? null : internalRouteCatalog(routeGoal,
     [...tools.map(t => t.id), ...(memberHosted ? ['native_web_search'] : [])], internalRoleSuggestions(tools));
   if (catalog) {
@@ -139,7 +143,8 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
       if (routingClosed(policy)) closeRouting();
       cached = null;
     }
-    if (cached) return cached;
+    const leadNativeSearch = hosted();
+    if (cached && cached.leadNativeSearch === leadNativeSearch) return cached;
     const excluded = new Set(revoked);
     const visible = new Set(initialToolIds.filter(id => !excluded.has(id)));
     const offered = tools.filter(t => !excluded.has(t.id));
@@ -147,7 +152,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     const sections = present(promptSections, activeAgentProfile, policy, offered, roundSession, guidance, !!catalog);
     cached = Object.freeze({
       roundSession, sections, catalog, routeGoal, policy: current, research,
-      leadNativeSearch: hosted && !excluded.has('native_web_search'),
+      leadNativeSearch,
       ledgerOffered: offered.some(t => t.id === TASK_PROGRESS_NAME),
       dispatchContext: Object.freeze({ ...ambient, requestToolPolicy: current }),
       extraTools: Object.freeze(extras.filter(t => !excluded.has(t.id) && requestAllowsTool(t, policy))),

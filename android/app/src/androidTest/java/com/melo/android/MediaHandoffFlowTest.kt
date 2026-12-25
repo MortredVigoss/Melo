@@ -56,10 +56,6 @@ class MediaHandoffFlowTest {
     private fun reply(text: String) = MockResponse().setBody(buildJsonObject { put("choices", buildJsonArray { add(buildJsonObject {
         put("finish_reason", "stop"); put("message", buildJsonObject { put("role", "assistant"); put("content", text) })
     }) }) }.toString())
-    private fun review(ok: Boolean) = reply(buildJsonObject {
-        put("decision", if (ok) "complete" else "partial"); put("turnKind", "task"); put("reasonType", if (ok) "fulfilled" else "unavailable"); put("reason", "Synthetic media delivery check")
-        put("requirements", buildJsonArray { add(buildJsonObject { put("text", "Find and open the verified fixture video"); put("kind", "external_effect"); put("status", if (ok) "met" else "missing"); put("evidenceIds", buildJsonArray { if (ok) add("opened") }) }) })
-    }.toString())
     private fun call(name: String, id: String, args: JsonObject): MockResponse {
         val function = buildJsonObject { put("name", name); put("arguments", args.toString()) }
         val tool = buildJsonObject { put("id", id); put("type", "function"); put("function", function) }
@@ -124,13 +120,13 @@ class MediaHandoffFlowTest {
     @Test fun unverifiedLinkDoesNotAcquireDeviceLeaseOrDisturbNavigation() = runBlocking {
         MockWebServer().use { model -> MockWebServer().use { backend ->
             model.enqueue(call("phone_action", "unsourced", buildJsonObject { put("action", "open_link"); put("url", url) }))
-            model.enqueue(reply("未核实具体视频来源，未操作手机。")); model.enqueue(review(false)); model.start(); backend.start()
+            model.enqueue(reply("未核实具体视频来源，未操作手机。")); model.start(); backend.start()
             val id = chat(model, backend)
             withContext(Dispatchers.Main) { assertTrue(app.engine.send(id, "在网页搜索 B站 Fixture media content，再打开具体视频，暂不返回导航")) }; complete(id)
             val state = app.repository.data.value
             assertTrue(state.deviceRuns.none { it.taskContext?.chatId == id }); assertEquals(0, backend.requestCount)
             assertTrue(state.runs.last { it.chatId == id }.sharedScene.toString().contains("MEDIA_SOURCE_UNVERIFIED"))
-            assertTrue(app.getSharedPreferences("navigation-fixture", 0).getBoolean("active", false)); assertEquals(3, model.requestCount)
+            assertTrue(app.getSharedPreferences("navigation-fixture", 0).getBoolean("active", false)); assertEquals(2, model.requestCount)
         } }
     }
     @Test fun searchThenPinnedAppLinkUsesOneLoopWithoutClosingNavigation() = runBlocking {
@@ -143,7 +139,6 @@ class MediaHandoffFlowTest {
             var round = 0; var lookup = 0
             model.dispatcher = object : Dispatcher() { override fun dispatch(request: RecordedRequest): MockResponse {
                 val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                if (body.toString().contains("You are Melo's task completion checker")) return review(true)
                 val offered = body.getValue("tools").jsonArray.mapNotNull { it.jsonObject["function"]?.jsonObject?.text("name") }
                 // Delegation is optional; the lead and the scoped reader both retain authorized retrieval.
                 if (body.toString().contains("internal research specialist")) {
@@ -175,7 +170,7 @@ class MediaHandoffFlowTest {
             val state = app.repository.data.value; val run = state.deviceRuns.single { it.taskContext?.chatId == id }
             assertEquals(listOf("open_link", "finish"), run.steps.map { it.action }); assertEquals("achieved", run.status); assertEquals(0, run.modelRequests)
             // Five lead rounds, two of the research member, one completion check.
-            assertEquals(1, backend.requestCount); assertEquals(8, model.requestCount)
+            assertEquals(1, backend.requestCount); assertEquals(7, model.requestCount)
             assertEquals("completed", state.runs.last { it.chatId == id }.status)
             assertEquals("tv.danmaku.bili", automation.rootInActiveWindow.packageName.toString())
             val nav = app.getSharedPreferences("navigation-fixture", 0); assertTrue(nav.getBoolean("active", false)); assertEquals(0, nav.getInt("unexpected", -1))

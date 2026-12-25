@@ -36,13 +36,13 @@ process.env.MELO_HOME = TEMP_HOME;
 // Strategy: re-implement a thin seeding layer for cache-hit tests, and
 // smoke-test the pure helpers via the tool.parametersSchema + tool.run()
 // surface.  For the handful of helpers that are genuinely private (e.g.
-// expandQuerySynonyms, classifyQueryIntent), we test them indirectly by
+// expandQuerySynonyms, statedFreshness), we test them indirectly by
 // observing behaviour: if expansion + intent routing work, the cache key
 // must segment requests correctly.
 
 const { webSearchTool, __webSearchInternals } = await import('./webSearchTool.js');
 const {
-  classifyQueryIntent,
+  statedFreshness,
   canonicalizeUrl,
   titleFingerprint,
   normalizeQuery,
@@ -86,7 +86,7 @@ test('empty / whitespace query returns INVALID_QUERY', async () => {
 
 // ─── Intent surface propagation ─────────────────────────────────────────────
 //
-// We can't inspect classifyQueryIntent directly, but the failing SERP path
+// The failing SERP path
 // surfaces `intent` on meta.  Use the SEARCH_FAILED branch with a short
 // signal so we don't actually hit the network.
 
@@ -117,29 +117,14 @@ test('meta.spanId is a short deterministic-ish string', async () => {
   }
 });
 
-// ─── classifyQueryIntent ────────────────────────────────────────────────────
+// ─── How soon a result goes out of date ─────────────────────────────────────
 
-test('classifyQueryIntent marks weather as intrinsically time-sensitive', () => {
-  const i = classifyQueryIntent('weather in Tokyo');
-  assert.equal(i.kind, 'weather');
-  assert.equal(i.timeSensitive, true);
-});
-
-test('classifyQueryIntent picks up explicit CJK time keywords', () => {
-  const i = classifyQueryIntent('最新 iPhone 发布会');
-  assert.equal(i.timeSensitive, true);
-});
-
-test('classifyQueryIntent defaults to general+fresh=false for neutral queries', () => {
-  const i = classifyQueryIntent('fibonacci recursion base case');
-  assert.equal(i.kind, 'general');
-  assert.equal(i.timeSensitive, false);
-});
-
-test('classifyQueryIntent detects news/price/docs kinds', () => {
-  assert.equal(classifyQueryIntent('breaking news Gaza').kind, 'news');
-  assert.equal(classifyQueryIntent('btc price today').kind, 'price');
-  assert.equal(classifyQueryIntent('react hooks docs').kind, 'docs');
+test('only a stated freshness makes a search one about the present, never the words of the query', () => {
+  assert.deepEqual(statedFreshness('live'), { kind: 'general', timeSensitive: true, byDate: true });
+  assert.deepEqual(statedFreshness('recent'), { kind: 'general', timeSensitive: true, byDate: true });
+  assert.deepEqual(statedFreshness('any'), { kind: 'general', timeSensitive: false, byDate: false });
+  // Nothing stated: reused for the short time only, and not ranked by date.
+  for (const none of [undefined, null, '', 'today']) assert.deepEqual(statedFreshness(none), { kind: 'general', timeSensitive: true, byDate: false });
 });
 
 // ─── canonicalizeUrl ────────────────────────────────────────────────────────

@@ -25,7 +25,7 @@ export async function classifyRequest(userMessage, options = {}) {
 // `riskFromTopic`: the message itself did not show the risk. `riskBefore`: the topic just left was high risk.
 function classified(taskType, own, topic) {
   const riskLevel = own === 'high' || topic === 'high' ? 'high' : 'normal';
-  return { taskType, riskLevel, requiresVerification: intentRequiresVerification({ taskType, riskLevel }), ...(own === 'high' ? {} : topic === 'high' ? { riskFromTopic: true } : topic === 'before' ? { riskBefore: true } : {}) };
+  return { taskType, riskLevel, ...(own === 'high' ? {} : topic === 'high' ? { riskFromTopic: true } : topic === 'before' ? { riskBefore: true } : {}) };
 }
 
 /**
@@ -99,17 +99,6 @@ export function classifyByRules(query) {
 export async function classifyIntent(userMessage, { signal } = {}) {
   signal?.throwIfAborted();
   return classifyByRules(userMessage) || 'factual';
-}
-
-export function intentRequiresVerification(intent) {
-  if (intent && typeof intent === 'object') {
-    return intent.riskLevel === 'high' || intentRequiresVerification(intent.taskType);
-  }
-  return intent === 'factual' || intent === 'high-stakes';
-}
-
-export function intentAllowsUncertaintyMarker(intent) {
-  return intentRequiresVerification(intent);
 }
 
 // Only standalone greetings skip retrieval. Ongoing acknowledgements keep context.

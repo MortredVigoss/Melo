@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
-import { createTurnRisk, offersRiskTool, raisedRiskNotice, turnRequiresVerification } from './turnRisk.js';
+import { createTurnRisk, offersRiskTool, raisedRiskNotice } from './turnRisk.js';
 
 const risk = (options = {}) => {
   const events = []; let saves = 0;
@@ -12,12 +12,10 @@ test('the risk of a turn only rises, is shown and saved once, and grants nothing
   const h = risk();
   await h.risk.start({ riskLevel: 'normal' }, 'hello');
   assert.deepEqual([h.risk.level, h.events.length, h.saves()], ['normal', 0, 0]);
-  assert.equal(turnRequiresVerification(h, { classification: { taskType: 'creative', riskLevel: 'normal' } }), false);
   assert.equal(await h.risk.raise('lead', '  A finding shows it.  '), true);
-  assert.equal(await h.risk.raise('check'), false);
+  assert.equal(await h.risk.raise('supplement'), false);
   await h.risk.start({ riskLevel: 'normal' }, 'hello');
   assert.deepEqual([h.risk.level, h.events.map(row => [row.type, row.messageId, row.output]), h.saves()], ['high', [['execution_event', 'stage.risk', 'A finding shows it.']], 1]);
-  assert.equal(turnRequiresVerification(h, { classification: { taskType: 'creative', riskLevel: 'normal' } }), true);
   assert.deepEqual(Object.keys(h.risk), ['level', 'start', 'raise']);
 });
 

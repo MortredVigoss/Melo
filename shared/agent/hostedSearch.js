@@ -12,10 +12,22 @@ export function hostedCapability(proof, fingerprint, now) {
 export function hostedSearchReceipt({ items = [], text = '' } = {}) {
   const completed = items.filter(item => item?.type === 'web_search_call' && item.status === 'completed');
   const messages = items.filter(item => item?.type === 'message').flatMap(item => item.content || []);
-  const raw = [...completed.flatMap(item => item.action?.sources || []), ...messages.flatMap(part => (part.annotations || []).filter(annotation => annotation.type === 'url_citation'))];
-  const sources = [...new Map(raw.filter(row => typeof row?.url === 'string' && /^https?:\/\/[^\s]+$/iu.test(row.url)).map(row => [row.url, { url: row.url.slice(0, 4000), title: String(row.title || row.url).slice(0, 200) }])).values()].slice(0, 16);
+  const cited = messages.flatMap(part => (part.annotations || []).filter(annotation => annotation.type === 'url_citation'));
+  // A page the search opened is named by its own step, not in any list of candidates. Until 2026-12-26 it was
+  // recorded nowhere, and what the Agent had read there counted as never read.
+  const opened = completed.map(item => item.action).filter(action => ['open_page', 'find_in_page'].includes(action?.type)).map(action => ({ url: action.url, opened: true }));
+  const listed = rows => {
+    const byUrl = new Map();
+    for (const row of rows) if (typeof row?.url === 'string' && /^https?:\/\/[^\s]+$/iu.test(row.url)) {
+      const known = byUrl.get(row.url), title = String(row.title || known?.title || row.url).slice(0, 200);
+      byUrl.set(row.url, { url: row.url.slice(0, 4000), title, ...(row.opened || known?.opened ? { opened: true } : {}) });
+    }
+    return [...byUrl.values()].slice(0, 16);
+  };
+  const sources = listed([...cited, ...opened, ...completed.flatMap(item => item.action?.sources || [])]);
   const body = (text || messages.map(part => typeof part.text === 'string' ? part.text : '').join('\n')).slice(0, 100_000);
-  const links = sources.filter(source => !body.includes(source.url)).map(source => `[${source.title.replace(/[\[\]\\\n\r]/gu, ' ')}](<${source.url.replace(/[<>]/gu, character => encodeURIComponent(character))}>)`);
+  // Under the answer stand the pages it cites. The others the search came across belong to the record of the run.
+  const links = listed(cited).filter(source => !body.includes(source.url)).map(source => `[${source.title.replace(/[\[\]\\\n\r]/gu, ' ')}](<${source.url.replace(/[<>]/gu, character => encodeURIComponent(character))}>)`);
   return { verified: completed.length > 0, sources, freshness: 'unknown',
     answer: body + (links.length ? '\n\nSources:\n' + links.join('\n') : ''),
     evidence: 'Provider-reported completed Search and source URLs only; individual pages and live business status were not independently verified.' };

@@ -24,10 +24,9 @@ test('production desktop Loop writes real HTTP payload, Tool dispatch and the ex
     let data = ''; for await (const chunk of req) data += chunk;
     const body = JSON.parse(data); bodies.push(body);
     const tools = body.tools || []; const messages = body.messages || [];
-    const checking = JSON.stringify(messages).includes("You are Melo's task completion checker");
     const hasResult = messages.some(row => row.role === 'tool');
-    const content = checking ? JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', reason: 'fixture receipt read', nextStep: '', requirements: [{ text: 'Read fixture', kind: 'external_fact', status: 'met', evidenceIds: ['fixture-read'] }] }) : '读取完成 TRACE_FEEDBACK_MARKER';
-    const message = !checking && !hasResult && tools.some(tool => tool.function?.name === 'trace_local_probe')
+    const content = '读取完成 TRACE_FEEDBACK_MARKER';
+    const message = !hasResult && tools.some(tool => tool.function?.name === 'trace_local_probe')
       ? { role: 'assistant', content: null, tool_calls: [{ id: 'fixture-read', type: 'function', function: { name: 'trace_local_probe', arguments: '{}' } }] }
       : { role: 'assistant', content };
     res.writeHead(200, { 'content-type': 'application/json' });

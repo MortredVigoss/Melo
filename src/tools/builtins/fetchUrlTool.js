@@ -29,6 +29,10 @@ import { isSocialLinkUrl, readSocialLink } from '../../services/search/socialLin
 import { wrapWithTrailLog } from '../../services/search/trailLogger.js';
 
 const JINA_READER_BASE = 'https://r.jina.ai/';
+// The menus of a site are not its page. On whatson.melbourne.vic.gov.au they filled the first 20 000
+// characters, so every page took a second read before its text began (2026-12-26).
+export const JINA_PAGE_HEADERS = Object.freeze({ 'X-Return-Format': 'markdown', 'X-Remove-Selector': 'nav, footer' });
+export { JINA_READER_BASE };
 
 // Minimum character count at which we trust the extracted content is "real"
 // (not a cookie wall, not an empty SPA shell). Below this we escalate to the
@@ -83,7 +87,7 @@ async function fetchViaJina(url, signal) {
       signal: combined,
       headers: {
         'Accept': 'text/plain, text/markdown, */*',
-        'X-Return-Format': 'markdown',
+        ...JINA_PAGE_HEADERS,
         'X-Timeout': '20',
       },
     });

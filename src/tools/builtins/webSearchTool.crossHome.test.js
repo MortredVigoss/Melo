@@ -309,9 +309,9 @@ async function seedStale(home, label) {
     db.prepare('DELETE FROM url_content_cache WHERE url = ?').run(sharedUrl);
   });
 }
-function searchIn(home,label,{fresh=false,read,provider,query=sharedQuery,config}={}) {
+function searchIn(home,label,{fresh=false,read,provider,query=sharedQuery,config,freshness}={}) {
   const context = createRequestContext({home,config,requestId:label,chatId:'fixture',env:{MELO_CDP_ENABLED:'0'}});
-  return runWithRequestContext(context,() => webSearchTool.run({query,num_results:1,noCache:fresh},{
+  return runWithRequestContext(context,() => webSearchTool.run({query,num_results:1,noCache:fresh,...(freshness ? {freshness} : {})},{
     requestContext:context,
     _isPlaywrightCliAvailable: async () => false,
     _searchViaDdg: provider || (async () => [{title:label,url:sharedUrl,snippet:'local fixture'}]),
@@ -429,8 +429,9 @@ for (const [policy,search,expired] of [
 ]) {
   test('stats, stale cleanup and active refreshes share the query TTL under '+policy, async () => {
     const config = {operationalLimits:{search}};
-    const terms = [sharedQuery,sharedQuery+' latest'];
-    for (const query of terms) assert.ok((await searchIn(_homeA,query,{fresh:true,query,config})).ok);
+    // One question whose answer does not go out of date, one whose answer does.
+    const terms = [[sharedQuery,'any'],[sharedQuery+' latest','live']];
+    for (const [query,freshness] of terms) assert.ok((await searchIn(_homeA,query,{fresh:true,query,config,freshness})).ok);
     withDb(_homeA,db => {
       db.prepare('UPDATE web_search_cache SET created_at = ?').run(Date.now()-30*60_000);
       db.exec('DELETE FROM url_content_cache');
@@ -440,8 +441,8 @@ for (const [policy,search,expired] of [
     const release = Promise.withResolvers(), signals=[];
     const read = async (_,signal) => { signals.push(signal); await release.promise; };
     try {
-      for (const [index,query] of terms.entries()) {
-        const result = await searchIn(_homeA,'refresh-'+query,{read,query,config});
+      for (const [index,[query,freshness]] of terms.entries()) {
+        const result = await searchIn(_homeA,'refresh-'+query,{read,query,config,freshness});
         assert.equal(result.meta.timings.swr === true,index===expired);
       }
       await flush();
@@ -453,7 +454,7 @@ for (const [policy,search,expired] of [
     } finally { release.resolve(); await flush(); }
     withDb(_homeA,db=>{
       assert.deepEqual(db.prepare('SELECT query_raw FROM web_search_cache').all().map(row=>row.query_raw),
-        [terms[1-expired]]);
+        [terms[1-expired][0]]);
       assert.equal(db.prepare('SELECT COUNT(*) AS n FROM url_content_cache').get().n,0);
     });
   });

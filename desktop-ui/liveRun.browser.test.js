@@ -1,13 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { COMPLETE_CHECK } from '../src/testSupport/e2e/modelFixture.js';
 import { journey } from '../src/testSupport/e2e/journey.js';
 
 const POEM = '不要使用工具，写一首关于月亮的诗', SHORTER = '改成五言';
 const SEARCH = '查一下以前的诗', ONLY = '只要五言';
 const VERSE = ['床前', '明月', '光，', '疑是', '地上', '霜。'];
-// This fixture does not verify a complete historical poem.
-const PARTIAL_CHECK = JSON.stringify({ ...COMPLETE_CHECK, decision: 'partial', reasonType: 'unavailable', reason: 'The poem cannot be verified here.', requirements: [{ text: '找出以前的五言诗', kind: 'external_fact', status: 'unavailable', evidenceIds: [] }] });
 
 const replyGate = Promise.withResolvers(), toolStarted = Promise.withResolvers(), toolGate = Promise.withResolvers();
 const mentions = (request, text) => JSON.stringify(request.body).includes(text);
@@ -36,7 +33,7 @@ async function reply(request, turns) {
 // text typed into the composer is a supplement. A supplement arriving while a
 // response is in flight invalidates that proposal and stays in the same turn.
 test('a running reply shows its steps, keeps controls usable and takes a supplement', { timeout: 90_000 }, journey({
-  entry: 'src/server.js', locale: 'zh-CN', model: { reply, internal: { check: () => PARTIAL_CHECK } },
+  entry: 'src/server.js', locale: 'zh-CN', model: { reply },
 }, async ({ melo, model, openPage }) => {
   const chatId = await melo.openChat();
   const page = await openPage();
@@ -103,8 +100,8 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
   assert.equal(messages[2].content, `${SEARCH}\n\n补充：${ONLY}`);
 
   const requests = model.requests.filter(request => mentions(request, SEARCH));
-  assert.deepEqual(requests.map(request => request.kind), ['turn', 'turn', 'turn', 'check'], 'superseded proposal, replan, actual tool result and delivery check');
-  const [proposal, replan, delivery, check] = requests;
+  assert.deepEqual(requests.map(request => request.kind), ['turn', 'turn', 'turn'], 'superseded proposal, replan and the answer from the actual tool result');
+  const [proposal, replan, delivery] = requests;
   assert.equal(mentions(proposal, ONLY), false);
   assert.equal(proposal.toolResults.length, 0);
   assert.ok(mentions(replan, ONLY) && replan.toolResults.length === 1, 'the replan carries the superseded proposal receipt and supplement');
@@ -117,6 +114,4 @@ test('a running reply shows its steps, keeps controls usable and takes a supplem
   const records = messages[3].toolResults || [];
   assert.equal(records.some(row => row.toolCallId === 'call_poems'), false, 'the obsolete proposal has no actual tool execution');
   assert.equal(records.filter(row => row.toolCallId === 'call_poems_replanned' && row.ok).length, 1, 'only the new lookup is recorded as executed');
-  assert.ok(mentions(check, ONLY), 'the delivery check retains the supplement');
-  assert.equal(check.body.tools, undefined, 'delivery checks cannot execute tools');
 }));

@@ -292,47 +292,13 @@ import Foundation
         }
         for row in F["supplement"]!.items { assert(c.supplementMessage(row["entries"]!.items.map { $0.stringValue! }) == row["expected"]!.stringValue!); count += 1 }
         for row in F["toolLimitReply"]!.items { assert(c.toolLimitReply(for: row["question"]!.stringValue!) == row["expected"]!.stringValue!); count += 1 }
+        // What the desktop reads with its own functions the phone asks the packaged core.
         for row in F["uncertainty"]!.items {
-            let parsed = PhoneUncertainty.parse(row["text"]!.stringValue!), expected = row["expected"]!
-            assert(parsed.hasMarker == expected["hasMarker"]!.boolValue! && parsed.uncertainClaim == expected["uncertainClaim"]!.stringValue! && parsed.cleanReply == expected["cleanReply"]!.stringValue! && parsed.source == expected["source"]!.stringValue!, "marker parse differs for \(row["text"]!.stringValue!): \(parsed)")
+            let expected = row["expected"]!, claim = expected["claim"]!.stringValue!, text = expected["text"]!.stringValue!
+            let state = SharedLoopPolicy.value("goal", ["action": "start", "goal": "q"]) as! [String: Any]
+            let reply = SharedLoopPolicy.value("goal", ["action": "reply", "state": state, "reply": row["text"]!.stringValue!, "locale": "en"]) as? String
+            assert(reply == [text, claim.isEmpty ? "" : "Not confirmed: " + claim].filter { !$0.isEmpty }.joined(separator: "\n\n"), "open point differs for \(row["text"]!.stringValue!): \(reply ?? "nil")")
             count += 1
-        }
-        for row in F["applyVerification"]!.items {
-            let v = row["verification"]!
-            let verification = PhoneUncertainty.Verification(verdict: v["verdict"]!.stringValue!, correction: v["correction"]?.stringValue ?? "", originalClaim: v["originalClaim"]?.stringValue ?? "")
-            assert(PhoneUncertainty.apply(row["reply"]!.stringValue!, verification) == row["expected"]!.stringValue!); count += 1
-        }
-        func evidence(_ value: OrderedJSON) -> PhoneUncertainty.Evidence {
-            PhoneUncertainty.Evidence(id: value["id"]!.stringValue!, tool: value["tool"]?.stringValue, ok: value["ok"]!.boolValue!, source: value["source"]?.stringValue, fetchedAt: value["fetchedAt"]?.stringValue, coverage: value["coverage"]?.stringValue ?? "unknown", truncated: value["truncated"]?.boolValue, text: value["text"]!.stringValue!)
-        }
-        for row in F["verificationSupport"]!.items {
-            let payload = row["payload"]!
-            assert(PhoneUncertainty.supported(evidenceId: payload["evidenceId"]?.stringValue, quote: payload["evidenceQuote"]?.stringValue, evidence: row["evidence"]!.items.map(evidence)) == row["expected"]!.boolValue!); count += 1
-        }
-        do {
-            let fixture = F["verificationEvidence"]!
-            let pairs = fixture["pairs"]!.items.map { pair in
-                PhoneUncertainty.ToolPair(callID: pair["call"]!["id"]!.stringValue!, name: pair["call"]!["name"]!.stringValue!, args: pair["call"]!["arguments"]!, ok: pair["result"]!["ok"]!.boolValue!, output: pair["result"]!["output"]!.stringValue!, receivedAt: pair["receivedAt"]!.stringValue!)
-            }
-            let built = PhoneUncertainty.build(contextBlocks: fixture["contextBlocks"]!.items.map { $0.stringValue! }, toolEvidence: PhoneUncertainty.collect(pairs, query: fixture["query"]!.stringValue!))
-            let actual = try! JSONSerialization.jsonObject(with: Data(("[" + built.map(\.json).joined(separator: ",") + "]").utf8))
-            assert(same(actual, fixture["expected"]!.foundation), "verification evidence differs"); count += 1
-        }
-        for row in F["intentRules"]!.items {
-            let expected = row["expected"]!.stringValue
-            assert(PhoneIntent.rules(row["text"]!.stringValue!) == expected, "intent rule differs for \(row["text"]!.stringValue!): \(String(describing: PhoneIntent.rules(row["text"]!.stringValue!)))"); count += 1
-        }
-        for row in F["intentContext"]!.items {
-            let text = row["text"]!.stringValue!, previous = row["previous"]!.stringValue!
-            let history = previous.isEmpty ? [ChatMessage(role: "user", content: text)] : [ChatMessage(role: "user", content: previous), ChatMessage(role: "assistant", content: "x"), ChatMessage(role: "user", content: text)]
-            let result = PhoneIntent.classify(text, history: history), expected = row["expected"]!
-            assert(result.taskType == expected["taskType"]!.stringValue && result.riskLevel == expected["riskLevel"]!.stringValue! && result.requiresVerification == expected["requiresVerification"]!.boolValue!, "contextual intent differs for \(text): \(result)")
-            count += 1
-        }
-        for row in F["riskLevel"]!.items { assert(PhoneIntent.risk(row["text"]!.stringValue!) == row["expected"]!.stringValue!); count += 1 }
-        for row in F["requiresVerification"]!.items {
-            let intent = row["intent"]!
-            assert(PhoneIntent.requiresVerification(taskType: intent["taskType"]!.stringValue!, riskLevel: intent["riskLevel"]!.stringValue!) == row["expected"]!.boolValue!); count += 1
         }
         for row in F["redaction"]!.items {
             let actual = PhoneToolArgs.redactSecrets(row["text"]!.stringValue!)

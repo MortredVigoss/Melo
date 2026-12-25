@@ -10,6 +10,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import {
   summarizeAgentPrompt,
   buildConversationFormattingRules,
@@ -227,19 +228,11 @@ test('buildReActSystemPrompt: injects a memoryContext block when present', () =>
   assert.match(out, /<<MEMORY BLOCK>>/);
 });
 
-test('buildReActSystemPrompt: uncertainty rules appear only when intent requires verification', () => {
-  // Default intent="factual" → intentRequiresVerification likely true.
-  const factual = buildReActSystemPrompt({ config: fakeConfig, profile: fakeProfile(), intent: 'factual' });
-  // For a creative intent, the uncertainty rules block should be empty
-  // and not appear. (We don't pin which intents trigger here — the
-  // contract is only "the toggle is wired".)
-  const creative = buildReActSystemPrompt({ config: fakeConfig, profile: fakeProfile(), intent: 'creative' });
-  // At minimum: factual or creative output should differ in at least one
-  // case of intent-based gating, OR both should be valid prompts.
-  assert.equal(typeof factual, 'string');
-  assert.equal(typeof creative, 'string');
-  assert.ok(factual.length > 0);
-  assert.ok(creative.length > 0);
+test('buildReActSystemPrompt: the rules for finishing an answer are there on every kind of turn', () => {
+  for (const intent of ['factual', 'creative', 'coding']) {
+    const out = buildReActSystemPrompt({ config: fakeConfig, profile: fakeProfile(), intent });
+    for (const rule of AGENT_LOOP_CONTRACT.uncertainty.rules) assert.ok(out.includes(rule), `${intent}: ${rule.slice(0, 60)}`);
+  }
 });
 
 test('buildReActSystemPrompt: remote channel flag flows into the hard-constraint block', () => {

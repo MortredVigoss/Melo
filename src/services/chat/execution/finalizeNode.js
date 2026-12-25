@@ -1,6 +1,6 @@
 import { completionSummary } from '../../../../shared/agent/completion.js';
 import { runtimeMessage } from '../../../../shared/agent/runtimeMessages.js';
-import { startGoal, stopGoal, goalReply } from '../../../../shared/agent/goal.js';
+import { startGoal, goalReply } from '../../../../shared/agent/goal.js';
 // Chat execution graph — `finalize` node (architecture B2, 2026-10-20).
 // Mechanical move out of chatExecutionRunner.js: the body below is the
 // original node body, unchanged except for one indentation level. The
@@ -13,108 +13,20 @@ import { GRAPH_END } from '../../../agentGraph.js';
 import { normalizeAssistantReplyForConversation } from '../../../domain/message/messageBlocks.js';
 import { extractVizSpec } from '../../viz/vizSpec.js';
 import { extractCitations } from '../../viz/citation.js';
-import { turnRequiresVerification } from './turnRisk.js';
-import { parseUncertaintyMarker, verifyUncertainClaim, applyVerificationToReply } from '../../../retrieval/selfVerification.js';
 
 // ── finalize ───────────────────────────────────────────────────────────
-// Combines the old parse-uncertainty / verify-uncertain-claim /
-// normalize-reply nodes.
-//
-// Verification sees fresh tool evidence and stays enabled for all channels.
+// Turns the finished answer into the stored message. It asks no model: what the answer could not settle, and
+// what the reviewer of a high-risk answer objects to, is known by now and is added to the text here.
 export function createFinalizeNode(turn) {
-  const { background, config, createReply, env, isRemoteChannel, latestUserMessage, modelOverrides, modelResponses, signal, sseEmitter } = turn;
+  const { config, isRemoteChannel, latestUserMessage, modelResponses, signal, sseEmitter } = turn;
   return async function finalize(graphState) {
     sseEmitter?.('execution_event', { kind: 'pipeline', id: 'reply:format', messageId: 'stage.format', status: 'running', outputMessageId: 'output.format' });
     const channelKind = isRemoteChannel ? 'remote' : 'desktop';
-    const parsed = parseUncertaintyMarker(graphState.reply);
-    const shouldVerify =
-      !graphState.skipVerification && parsed.hasMarker &&
-      turnRequiresVerification(turn, graphState);
-
-    if (env.MELO_VERIFY_DEBUG === '1') {
-      process.stdout.write(
-        `[verify] intent=${graphState.intent} hasMarker=${parsed.hasMarker} source=${parsed.source} background=${background}\n`,
-      );
-    }
-
-    let finalReplyText = parsed.cleanReply;
-    let verificationRecord = null;
-    let failedClaimState = null;
-    const publishClaimVerdict = verdict => {
-      const outputMessageId = { VERIFIED: 'output.claimVerified', CORRECTED: 'output.claimCorrected', UNVERIFIED: 'output.claimUnverified' }[verdict];
-      if (outputMessageId) sseEmitter?.('execution_event', { kind: 'pipeline', id: 'claim:verdict', module: 'compute', messageId: 'stage.claimCheck', status: verdict === 'UNVERIFIED' ? 'failed' : 'completed', outputMessageId });
-    };
-
-    // The completion check already judged this exact claim against the turn's
-    // observations (shared goal check, `claimReview`); only a claim no check
-    // has seen still gets its own request.
-    const checked = graphState.claimReview?.claim === parsed.uncertainClaim ? graphState.claimReview : null;
-    // The check reads this turn's observations only. A claim it could not verify may still rest on
-    // the memory, knowledge or project context the answer drew on, which only the verifier reads:
-    // with such context an unverified verdict goes on to the verifier, as it did before the two
-    // were merged (2026-11-10 review; otherwise such answers gained a false "could not verify" note).
-    const contextBlocks = [graphState.memoryContext, graphState.dynamicContext, graphState.projectContext];
-    // An answer delivered at a limit (`verifyWithoutRequest`) follows the same rule with what it has: the
-    // allowance is over, so no request of its own is made. Its claim keeps the verdict of the delivery
-    // check, and a claim no check judged is marked as not verified.
-    const offline = graphState.verifyWithoutRequest === true;
-    const reviewed = checked && (offline || checked.verdict !== 'UNVERIFIED' || !contextBlocks.some(block => typeof block === 'string' && block.trim())) ? checked : null;
-    if (shouldVerify) {
-      const verification = reviewed ? { verdict: reviewed.verdict, correction: reviewed.correction, originalClaim: reviewed.originalClaim, evidenceId: reviewed.evidenceId, reason: 'completion-check' }
-        : offline ? { verdict: 'UNVERIFIED', correction: '', originalClaim: '', evidenceId: '', reason: 'limit-delivery' } : await verifyUncertainClaim({
-        userMessage: latestUserMessage,
-        assistantReply: parsed.cleanReply,
-        uncertainClaim: parsed.uncertainClaim,
-        contextBlocks,
-        toolEvidence: graphState.toolEvidence || [],
-        config: { ...config, apiKey: modelOverrides.apiKey, baseUrl: modelOverrides.baseUrl, ...turn.answerConnection },
-        model: modelOverrides.verifier || turn.answerConnection?.model ||
-          modelOverrides.model || graphState.activeAgentProfile.model || config.model,
-        signal,
-        _createReply: createReply,
-      });
-
-      if (env.MELO_VERIFY_DEBUG === '1') {
-        process.stdout.write(
-          `[verify] verdict=${verification.verdict} reason=${verification.reason}\n`,
-        );
-      }
-
-      if (verification.verdict === 'UNVERIFIED') {
-        // The standalone verifier follows the same rule as the goal checker:
-        // record the failed claim and withhold unsupported text, without another
-        // model request. The callback updates the host's completion receipt too.
-        graphState.rejectClaimForReply?.();
-        failedClaimState = stopGoal(startGoal(latestUserMessage), 'GOAL_CLAIM_UNVERIFIED');
-        finalReplyText = goalReply(failedClaimState, parsed.cleanReply, config.replyLanguage);
-      } else finalReplyText = applyVerificationToReply(parsed.cleanReply, verification, { channelKind });
-      // What became of the sentence the answer flagged as uncertain is part of the run's record. It changed the
-      // reply (a correction, or a "could not verify" note) and the task space showed nothing about it.
-      publishClaimVerdict(verification.verdict);
-
-      // Persist CORRECTED verdicts so future turns can recall past mistakes.
-      // UNVERIFIED is not stored — it carries no actionable information.
-      if (verification.verdict === 'CORRECTED' && verification.correction) {
-        verificationRecord = {
-          verdict: verification.verdict,
-          claim: parsed.uncertainClaim,
-          correction: verification.correction,
-        };
-      }
-    }
-    // The shared delivery boundary may already have withdrawn the entire draft,
-    // including its marker. The check still happened: retain its real outcome in
-    // the execution panel without restoring the text or sending another request.
-    if (!shouldVerify && !parsed.hasMarker && graphState.claimReview) publishClaimVerdict(graphState.claimReview.verdict);
-
-    // What a delivery at a limit adds after an answer that was already written (what is missing, how to
-    // continue). It comes after the verdict so that the marker was still on the answer's last line above.
-    if (typeof graphState.replyNotes === 'string' && graphState.replyNotes.trim()) finalReplyText = [finalReplyText, graphState.replyNotes].filter(part => String(part || '').trim()).join('\n\n');
-    if (failedClaimState) finalReplyText = goalReply(failedClaimState, finalReplyText, config.replyLanguage);
-    // The final persistence boundary runs after claim edits and delivery notes:
-    // neither may restore a candidate the goal check rejected. The shared helper
-    // is pure and idempotent; it never adds a provider request.
-    if (typeof graphState.goalReplyForText === 'function') finalReplyText = graphState.goalReplyForText(finalReplyText);
+    // The host's notes about the answer (open point, action not performed, review) are part of the message that is
+    // stored. The helper is pure and changes nothing when it runs again. A reply written without the tool
+    // loop brings none of its own; its marker still must not reach the user as it is written.
+    const finalReplyText = typeof graphState.goalReplyForText === 'function' ? graphState.goalReplyForText(graphState.reply)
+      : goalReply(startGoal(latestUserMessage), graphState.reply, config.replyLanguage);
 
     // Demon viz-spec extraction:
     //   - Runs BEFORE normalization so the `<viz-spec>` trailer never
@@ -174,7 +86,7 @@ export function createFinalizeNode(turn) {
     // tool-loop node above) onto the normalized reply.  sendChatMessage
     // does the conditional spread onto the persisted assistantMessage —
     // empty / absent arrays produce no `toolResults` key on the message.
-    normalizedReply.completion = graphState.completionForReply?.(preNormalizeText, normalizedReply.citations);
+    normalizedReply.completion = graphState.completionForReply?.(preNormalizeText);
     if (normalizedReply.completion?.outcome) normalizedReply.completion.summary = completionSummary(normalizedReply.completion, latestUserMessage, config.replyLanguage);
     normalizedReply.memoryUsage = graphState.memoryUsage || [];
     if (graphState.team) normalizedReply.team = graphState.team;
@@ -195,7 +107,6 @@ export function createFinalizeNode(turn) {
 
     return {
       normalizedReply,
-      verificationRecord,
       next: GRAPH_END,
     };
   };

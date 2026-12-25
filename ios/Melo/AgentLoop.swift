@@ -58,6 +58,7 @@ struct AgentLoopRequest: @unchecked Sendable {
     var remainingTokens: Int? = nil
     var outputLimit: Int? = nil
     var goalReview: [String: Any]? = nil
+    /// The turn goes on with an answer whose image is already made: it is not made, or paid for, a second time.
     var repairing = false
     var progressDefinition: PhoneToolDefinition? = nil
     var internalDefinition: PhoneToolDefinition? = nil
@@ -207,8 +208,6 @@ protocol AgentModelTransport: AnyObject {
     /// Per-request timeout cap in seconds.
     var timeoutCap: TimeInterval { get }
     func round(_ input: AgentLoopRequest) async throws -> AgentRound
-    /// One tool-free request (verification, intent classification) on the same connection.
-    func complete(system: String, messages: [ChatMessage], timeout: TimeInterval) async throws -> String
 }
 
 extension AgentModelTransport { var metersBudget: Bool { false } }
@@ -223,13 +222,6 @@ struct AgentLoopTools {
     var instructionsWithContract: String { [instructions, (SharedLoopPolicy.value("loopPolicy", [:]) as? [String: Any])?["operationInstructions"] as? String ?? "", AgentLoopContract.shared.contractNote].filter { !$0.isEmpty }.joined(separator: "\n") }
 }
 
-/// Finalize inputs: the classification made in prepare and the evidence context.
-struct AgentVerification {
-    var question: String
-    var classification: PhoneIntent.Classification
-    var contextBlocks: [String] = []
-}
-
 enum AgentStopReason: Equatable { case answered, toolLimit, budget, deliveredLimit }
 
 struct AgentLoopOutcome {
@@ -239,7 +231,6 @@ struct AgentLoopOutcome {
     var sources: [WebSource]
     var searched: Bool
     var calls: [ExecutionToolCall]
-    var verification: PhoneUncertainty.Verification?
     var completion: AgentCompletionReceipt?
 }
 
@@ -364,7 +355,6 @@ final class AgentLoop: @unchecked Sendable {
     let budget: PhoneRunBudget
     let hooks: AgentLoopHooks
     let latestUserMessage: String
-    let verification: AgentVerification?
     /// Protocol-specific checks on the answer before finalize (e.g. a required web search).
     var validate: ((AgentLoopOutcome) throws -> Void)? = nil
     var maxIterations = AgentLoopContract.shared.maxIterations
@@ -407,20 +397,16 @@ final class AgentLoop: @unchecked Sendable {
     var nativeSearchAvailable = false
     var goalHistory: [ChatMessage] = []
 
-    init(transport: AgentModelTransport, tools: AgentLoopTools?, budget: PhoneRunBudget, latestUserMessage: String, verification: AgentVerification? = nil, hooks: AgentLoopHooks = AgentLoopHooks()) {
+    init(transport: AgentModelTransport, tools: AgentLoopTools?, budget: PhoneRunBudget, latestUserMessage: String, hooks: AgentLoopHooks = AgentLoopHooks()) {
         self.transport = transport; self.tools = tools; self.budget = budget
-        self.latestUserMessage = latestUserMessage; self.verification = verification; self.hooks = hooks
+        self.latestUserMessage = latestUserMessage; self.hooks = hooks
     }
 
     // MARK: prepare
 
-    /// Instructions for this turn: the uncertainty rules when the intent needs
-    /// verification (ambiguous text counts as factual, the desktop fallback).
-    static func prepareInstructions(_ instructions: String, classification: PhoneIntent.Classification?) -> String {
-        guard let classification, classification.requiresVerification else { return instructions }
-        return [instructions, PhoneUncertainty.rules].filter { !$0.isEmpty }.joined(separator: "\n\n")
-    }
-    static func classify(_ message: String, history: [ChatMessage]) -> PhoneIntent.Classification { PhoneIntent.classify(message, history: history) }
+    /// How a turn ends well, for every request: the Agent that did the work decides that it is finished and
+    /// says itself what it could not settle (shared contract, the same text as on the desktop).
+    static var finishingRules: String { AgentLoopContract.shared.uncertaintyRules.joined(separator: "\n") }
     /// The retrieval members' tools, which the lead does not hold while
     /// routing is open (shared leadWithheldTools, 2026-11-07 review P1-2).
     static func leadWithheld(_ catalog: [String: Any]?) -> Set<String> {
@@ -466,19 +452,10 @@ final class AgentLoop: @unchecked Sendable {
         var outcome = try await invokeModel()
         if outcome.stop == .answered, let validate { try validate(outcome) }
         let locale = PhoneReplyLanguage.current ?? PhoneReplyLanguage.resolve(latestUserMessage)
-        // A rejected draft must not trigger another paid claim check before it is withdrawn.
-        if let goalState {
-            if outcome.verification == nil, let claim = goalState.claimReview, claim["verdict"] as? String == "UNVERIFIED" {
-                outcome.verification = PhoneUncertainty.Verification(verdict: "UNVERIFIED", correction: "", originalClaim: claim["originalClaim"] as? String ?? "", reason: "completion-check")
-            }
-            outcome.text = try goalState.safeReply(outcome.text, locale: locale, observations: completionObservations)
-        }
-        try await finalize(&outcome)
-        if let goalState {
-            outcome.text = try goalState.safeReply(outcome.text, locale: locale, observations: completionObservations)
-        }
+        // The answer goes out as it was written, with what the loop knows about it.
+        if let goalState { outcome.text = try goalState.safeReply(outcome.text, locale: locale, observations: completionObservations) }
         outcome.finalRound?.text = outcome.text
-        outcome.completion = AgentCompletionReceipt.make(goal: latestUserMessage, reply: outcome.text, observations: completionObservations, terminalReason: outcome.stop == .budget ? "BUDGET_EXHAUSTED" : completionTerminalReason, task: goalState?.snapshot, citations: outcome.sources.map { ["url": $0.url] })
+        outcome.completion = AgentCompletionReceipt.make(goal: latestUserMessage, reply: outcome.text, observations: completionObservations, terminalReason: outcome.stop == .budget ? "BUDGET_EXHAUSTED" : completionTerminalReason, task: goalState?.snapshot)
         if let receipt = outcome.completion { await hooks.onStage?("completion", "目标回执", receipt.outcome == "completed" ? "completed" : "failed", receipt.summary) }
         return outcome
     }
@@ -542,12 +519,10 @@ final class AgentLoop: @unchecked Sendable {
         var transcript: [AgentTranscriptItem] = []
         var sources: [WebSource] = [], searched = false
         var records: [ExecutionToolCall] = []
-        var evidence: [PhoneUncertainty.ToolPair] = []
 
         var screenshots = hooks.resumeCursor?.screenshots ?? 0
         let userHistory = goalHistory.isEmpty ? [ChatMessage(role: "user", content: latestUserMessage)] : goalHistory
         var access = PhoneTurnAccess(history: userHistory)
-        let requestsPublicEvidence = ChatGPTRequest.requiresSearch(userHistory)
         let declared = Set((tools?.definitions ?? []).map(\.name))
         var offered = access.allowed(declared)
         if let exhausted = budget.exhausted(), exhausted.reason == "policy-unavailable" {
@@ -632,9 +607,8 @@ final class AgentLoop: @unchecked Sendable {
             if !partial, active["deliver"] as? Bool == true, let role = active["role"] as? String, ["research","social"].contains(role) {
                 // The same evidence contract as the desktop's read-only member. A search
                 // result or a provider citation alone cannot submit a user-ready forecast.
-                let citations = observations.filter { $0["type"] as? String == "source" }.compactMap { $0["url"] as? String }
                 let receipt = SharedLoopPolicy.value("completion", ["completion":["kind":"research", "goal":active["task"] as? String ?? "",
-                    "reply":answer, "observations":observations, "citations":citations]]) as? [String:Any]
+                    "reply":answer, "observations":observations]]) as? [String:Any]
                 partial = receipt?["outcome"] as? String != "completed"
             }
             let handoff = SharedLoopPolicy.value("internalRouting", ["action":"handoff", "job":active, "answer":answer,
@@ -675,7 +649,8 @@ final class AgentLoop: @unchecked Sendable {
         // for tools, an answer the check sent back). They belong to the reply: only the last response's
         // images used to be returned, so such an image was dropped without a word (2026-11-10).
         var carriedImages: [ImagePayload] = []
-        defer { if completionTerminalReason.isEmpty { completionTerminalReason = core.completed ? "" : core.reason } }
+        var writtenDelivered = false
+        defer { if completionTerminalReason.isEmpty { completionTerminalReason = core.completed || writtenDelivered ? "" : core.reason } }
         // A resumed provider conversation can reuse wire IDs. Keep admission,
         // observations and receipts unique; pair outputs with the actual wire ID.
         let continuationID = hooks.resumeCursor == nil ? nil : UUID().uuidString
@@ -771,9 +746,30 @@ final class AgentLoop: @unchecked Sendable {
                 for (index, source) in round.sources.enumerated() {
                     completionObservations.append(["id": "hosted-search:\(iteration):source:\(index)", "type": "source", "ok": true, "executed": true, "url": source.url, "reading": "provider", "text": String(round.text.prefix(4000))])
                 }
+                // The pages the search opened are named by its own steps, not among the citations of an answer.
+                if case .responses(let items) = round.echo {
+                    for (index, item) in items.enumerated() where item["type"] as? String == "web_search_call" && item["status"] as? String == "completed" {
+                        guard let action = item["action"] as? [String: Any], ["open_page", "find_in_page"].contains(action["type"] as? String ?? ""), let url = action["url"] as? String else { continue }
+                        completionObservations.append(["id": "hosted-search:\(iteration):page:\(index)", "type": "source", "ok": true, "executed": true, "url": url, "reading": "unread", "opened": true])
+                    }
+                }
                 boundObservations()
             }
             searched = searched || round.searched
+        }
+        /// The answer the Agent has written, for a turn that cannot go on; nil when there is none. It goes out as
+        /// it stands, with what is still open named after it.
+        func deliverWritten() throws -> AgentLoopOutcome? {
+            guard goal.answered, let candidate = candidateRound else { return nil }
+            try goal.update("stop", ["observations": completionObservations])
+            writtenDelivered = true
+            return AgentLoopOutcome(text: candidate.text, stop: .answered, finalRound: candidate, sources: sources, searched: searched, calls: records)
+        }
+        /// The loop was stopped (the same failure again and again, no progress …).
+        func stoppedOutcome() throws -> AgentLoopOutcome {
+            let late = core.reason == "DEADLINE_EXCEEDED"
+            if !late, let written = try deliverWritten() { return written }
+            return AgentLoopOutcome(text: core.reply(latestUserMessage), stop: late ? .budget : .toolLimit, finalRound: nil, sources: sources, searched: searched, calls: records)
         }
         work: while true {
             try Task.checkCancellation()
@@ -787,13 +783,12 @@ final class AgentLoop: @unchecked Sendable {
                 return try await deliverLimit("BUDGET_EXHAUSTED", fallback: text, pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
             }
             if job == nil && core.rounds >= maxIterations && !goal.checking {
-                return try await deliverLimit("ROUND_LIMIT", fallback: core.reply(latestUserMessage), transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
+                return try await deliverLimit("ROUND_LIMIT", fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration)
             }
             try await saveBoundary()
             if try !core.event("request", goal.checking ? ["mode": "review"] : [:]) {
-                lastEvidence = evidence
                 if ["ROUND_LIMIT", "DEADLINE_EXCEEDED"].contains(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
-                return AgentLoopOutcome(text: core.reply(latestUserMessage), stop: core.reason == "DEADLINE_EXCEEDED" ? .budget : .toolLimit, finalRound: nil, sources: sources, searched: searched, calls: records)
+                return try stoppedOutcome()
             }
             var round = AgentRound()
             let checkingGoal = goal.checking
@@ -809,7 +804,7 @@ final class AgentLoop: @unchecked Sendable {
             var condensed = false
             while true {
                 let review = checkingGoal ? try goal.update("request", ["observations": completionObservations]) : nil
-                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, repairing: goal.repairing, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator") && !initialWithheld.contains("calculator"), internalJob: job, textMemberInstruction: isTextMember ? textInstruction : nil, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "", leadWithheld: job == nil ? initialWithheld : [])
+                var request = AgentLoopRequest(iteration: iteration, transcript: transcript, timeout: budget.requestTimeout(cap: transport.timeoutCap), remainingTokens: nil, goalReview: review, repairing: goal.repairing && !carriedImages.isEmpty, progressDefinition: catalog != nil && job == nil ? progressDefinition : nil, internalDefinition: catalog != nil && job == nil && assignments.count < (routeLimits?["assignments"] ?? 0) ? AgentLoopRequest.definition(catalog?["definition"] as? [String:Any]) : nil, leadCalculator: job == nil && offered.contains("calculator") && !initialWithheld.contains("calculator"), internalJob: job, textMemberInstruction: isTextMember ? textInstruction : nil, continuation: continuationID.map { String($0.prefix(6)).lowercased() } ?? "", leadWithheld: job == nil ? initialWithheld : [])
                 // The lead's own answer is shown while it is written. A new request starts with no draft;
                 // while its answer is being checked, the answer that was offered stays on screen.
                 if job == nil && !checkingGoal {
@@ -854,12 +849,11 @@ final class AgentLoop: @unchecked Sendable {
                         try core.event("feedback"); await finishJob("Member model request failed before delivery.", limited:true)
                         iteration += 1; continue work
                     }
-                    guard checkingGoal, let candidate = candidateRound else { throw error }
+                    // The reviewer could not be asked, or the request that was to go on with the answer failed.
+                    guard let written = try deliverWritten() else { throw error }
                     if !transport.metersBudget { budget.record(inputTokens: 0, providerCalls: 1) }
-                    try goal.update("stop")
-                    try core.event("complete")
-                    lastEvidence = evidence
-                    return AgentLoopOutcome(text: candidate.text, stop: .answered, finalRound: candidate, sources: sources, searched: searched, calls: records)
+                    await hooks.onStage?("core:stop", "执行已停止", "failed", error.localizedDescription)
+                    return written
                 }
             }
             let inputTokens = round.inputTokens ?? round.estimatedInputTokens
@@ -893,7 +887,7 @@ final class AgentLoop: @unchecked Sendable {
                 let decision = try goal.update("review", ["response": round.calls.isEmpty ? round.text : "", "observations": completionObservations])
                 // Read-only view of this check for the task space; never sent to the model.
                 let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
-                await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: ["complete", "deliver"].contains(decision["decision"] as? String ?? "") ? "completed" : "failed", output: decision["explanation"] as? String ?? decision["reason"] as? String ?? "", goalReview: review))
+                await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "completed", output: decision["explanation"] as? String ?? decision["reason"] as? String ?? "", goalReview: review))
                 if decision["decision"] as? String == "continue" {
                     carriedImages = candidate.images
                     try core.event("feedback", ["repair": true])
@@ -902,7 +896,6 @@ final class AgentLoop: @unchecked Sendable {
                     continue
                 }
                 try core.event("complete")
-                lastEvidence = evidence
                 return AgentLoopOutcome(text: candidate.text, stop: .answered, finalRound: candidate, sources: sources, searched: searched, calls: records)
             }
             if isTextMember {
@@ -972,38 +965,25 @@ final class AgentLoop: @unchecked Sendable {
             if calls.isEmpty {
                 if !carriedImages.isEmpty { round.images = carriedImages + round.images }
                 candidateRound = round
-                // The completion check also judges the claim this answer flags as
-                // uncertain, as on the desktop; finalize then needs no request of its own.
+                // The Agent that did the work says that it is finished (shared goal.js). Only a high-risk matter
+                // goes to a reviewer; only something the Agent itself left open sends it on, once.
                 let currentTools = Array(offered.subtracting(initialWithheld)) + (nativeSearchAvailable && !initialWithheld.contains("native_web_search") ? ["native_web_search"] : [])
-                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }, "capabilities": currentTools], "reply": round.text, "uncertainClaim": flaggedClaim(round.text), "tools": currentTools + (catalog != nil && job == nil && !isTextMember ? ["task_progress"] : []), "research": requestsPublicEvidence, "roundsLeft": maxIterations - core.rounds]])
+                try goal.update("candidate", ["observations": completionObservations, "candidate": ["context": ["messages": goalHistory.suffix(8).map { ["role": $0.role, "content": $0.content] }], "reply": round.text, "tools": currentTools + (catalog != nil && job == nil && !isTextMember ? ["task_progress"] : [])]])
                 if goal.checking {
                     if !memberCandidate { try core.event("feedback") }
                     iteration += 1; continue
                 }
-                // The same answer again after its check sent it back, with nothing changed that the check
-                // read: the verdict stands (shared goal.js) and is shown, and no check request is made.
-                // It counts against the correction allowance like a check, and ends the turn at its limit.
-                if goal.verdictReused {
-                    let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
-                    await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "failed", output: goal.verdictText, goalReview: review))
-                }
-                // A handoff arrives at the idle lead boundary. If the checker reused
-                // a rejection or could not fit the candidate, continue from the paired
-                // handoff instead of completing a model request that never ran.
-                if memberCandidate {
-                    if goal.repairPending { transcript.append(.userText(goal.repairFeedback)) }
-                    iteration += 1; continue
-                }
                 if goal.repairPending {
+                    let review = (try? goal.update("reviewSnapshot")).flatMap { try? SyncValue.from($0) }
+                    await stage(AgentStageEvent(id: "goal-check:\(iteration)", name: "核对任务交付", status: "completed", output: goal.reasonText, goalReview: review))
                     carriedImages = round.images
-                    try core.event("feedback", ["repair": true])
+                    if !memberCandidate { try core.event("feedback", ["repair": true]) }
                     transcript.append(.userText(goal.repairFeedback))
                     iteration += 1
                     continue
                 }
-                try core.event("complete")
-                if !core.completed { return AgentLoopOutcome(text: core.reply(latestUserMessage), stop: core.reason == "DEADLINE_EXCEEDED" ? .budget : .toolLimit, finalRound: nil, sources: sources, searched: searched, calls: records) }
-                lastEvidence = evidence
+                try core.event("complete", memberCandidate ? ["member": true] : [:])
+                if !core.completed { return try stoppedOutcome() }
                 return AgentLoopOutcome(text: round.text, stop: .answered, finalRound: round, sources: sources, searched: searched, calls: records)
             }
             // The shared reducer refuses an oversized batch and a blank, over-long or repeated call id by
@@ -1019,7 +999,7 @@ final class AgentLoop: @unchecked Sendable {
                 return ["id": call.callID, "name": call.name, "arguments":(try? JSONSerialization.jsonObject(with:Data(call.arguments.utf8))) as Any? ?? [:], "effect": PhoneCoreTurn.effect(call.name, arguments: call.arguments), "fingerprint": PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON)]
             }])
             if !core.active && job != nil { await finishJob("Member execution stopped: " + core.reason, limited:true); iteration += 1; continue }
-            if !core.active { return AgentLoopOutcome(text: core.reply(latestUserMessage), stop: core.reason == "DEADLINE_EXCEEDED" ? .budget : .toolLimit, finalRound: nil, sources: sources, searched: searched, calls: records) }
+            if !core.active { return try stoppedOutcome() }
             var results: [AgentToolResult] = []
             // A batch made only of independent page reads loads them side by side,
             // at most parallelPageReads at a time (2026-11-10 latency audit: a 20 s
@@ -1166,8 +1146,6 @@ final class AgentLoop: @unchecked Sendable {
                     try core.event("result", ["callId": call.callID, "ok": outcome.ok, "code": outcome.code as Any? ?? NSNull(), "output": JSText.prefix(outcome.output, 500),
                         "progressKey": PhoneCoreTurn.fingerprint(call.name + args.canonicalJSON + outcome.status + outcome.output)])
                 }
-                evidence.append(PhoneUncertainty.ToolPair(callID: call.callID, name: call.name, args: args, ok: outcome.ok, output: outcome.output, receivedAt: record.startedAt))
-                if evidence.count > contract.evidenceMaxToolItems { evidence.removeFirst(evidence.count - contract.evidenceMaxToolItems) }
                 results.append(AgentToolResult(call: wire, modelOutput: PhoneToolEnvelope.modelFacing(outcome, maxOutputChars: max(contract.maxModelFacingOutputChars, WebPageText.maxOutputCharacters)), imageJPEG: image?.0, imageURL: image?.1 ?? ""))
             }
             await hooks.onStatus?("正在思考…")
@@ -1175,20 +1153,18 @@ final class AgentLoop: @unchecked Sendable {
             for result in results { LoopTrace.emit("tool.feedback.appended",["callId":localCall(result.call).callID],payload:["modelFacingOutput":result.modelOutput,"imagePresent":result.imageJPEG != nil]) }
             // A cancelled turn stops here: its records are already reported for the tool trace.
             try Task.checkCancellation()
-            lastEvidence = evidence
             iteration += 1
             // A member's own turn that stops (repeated failures, no progress, its deadline) ends that
             // member only: the next pass hands back to the lead with what the member observed. Before
             // 2026-11-10 the whole reply ended here with the member's stop reason.
             if !core.active && job == nil {
                 await hooks.onStage?("core:stop", "执行已停止", "failed", RunProgress.stopReason(core.reason))
-                if ["ROUND_LIMIT", "DEADLINE_EXCEEDED"].contains(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
-                return AgentLoopOutcome(text: core.reply(latestUserMessage), stop: core.reason == "DEADLINE_EXCEEDED" ? .budget : .toolLimit, finalRound: nil, sources: sources, searched: searched, calls: records)
+                if ["ROUND_LIMIT", "DEADLINE_EXCEEDED"].contains(core.reason) { return try await deliverLimit(core.reason, fallback: core.reply(latestUserMessage), pending: candidateRound, transport: transport, sources: sources, searched: searched, records: records, iteration: iteration) }
+                return try stoppedOutcome()
             }
         }
     }
-    /// `pending` is the answer of the round that was last taken as the candidate. It counts only while
-    /// the goal still waits for that answer's check (see below); the caller passes it at every stop.
+    /// `pending` is the answer the Agent wrote last; the caller passes it at every stop.
     private func deliverLimit(_ reason: String, fallback: String, pending: AgentRound? = nil, transport: AgentModelTransport, sources: [WebSource], searched: Bool, records: [ExecutionToolCall], iteration: Int) async throws -> AgentLoopOutcome {
         try Task.checkCancellation()
         completionTerminalReason = reason
@@ -1199,15 +1175,10 @@ final class AgentLoop: @unchecked Sendable {
             return AgentLoopOutcome(text: value, stop: reason == "ROUND_LIMIT" ? .toolLimit : .budget, finalRound: nil, sources: sources, searched: searched, calls: records)
         }
         guard let goal = goalState else { return fallbackOutcome(defaultFallback) }
-        // An answer that was written and was still waiting for its check when the allowance ended is
-        // the delivery (audit decision D1, 2026-11-10; desktop runLimitDelivery `candidate`). It is
-        // checked if the check can still run and delivered as written either way. The model used to
-        // be asked to write it again from the tool results: the answer was discarded and, when it had
-        // used no tools, replaced by an empty three-part form. An answer the check already sent back
-        // (the goal is working again) is not pending and is never delivered as if it stood.
-        let written = goal.checking ? pending.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } : nil
-        let deliveryOpen = budget.exhausted(phase: "delivery") == nil
-        guard written != nil || deliveryOpen else { return fallbackOutcome(defaultFallback) }
+        // An answer that is already written is the delivery, exactly as it was written (desktop
+        // runLimitDelivery). One a reviewer had sent back goes out with the reviewer's objections.
+        let written = goal.answered ? pending.flatMap { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } : nil
+        guard written != nil || budget.exhausted(phase: "delivery") == nil else { return fallbackOutcome(defaultFallback) }
         func request(_ value: [String: Any], phase: String, output: Int) async throws -> AgentRound {
             try Task.checkCancellation()
             let timeout = budget.requestTimeout(cap: transport.timeoutCap, phase: phase)
@@ -1225,12 +1196,10 @@ final class AgentLoop: @unchecked Sendable {
         }
         // The write-up is a step of its own in the run record and in the chat's progress lines: it can
         // take a minute, and nothing used to say what the reply was doing after "budget used up".
-        let stageName = written == nil ? "整理已确认的内容" : "核对任务交付"
+        let stageName = "整理已确认的内容"
         await hooks.onStage?("limit:delivery", stageName, "running", "")
-        await hooks.onStatus?(written == nil ? "正在整理已确认的内容…" : "正在核对回答是否完成…")
+        if written == nil { await hooks.onStatus?("正在整理已确认的内容…") }
         var candidate: AgentRound
-        // The written answer goes to its check exactly as written: the shared core recognises it by its text,
-        // keeps the claim it flagged as uncertain and asks the check about that claim too.
         if let written { candidate = written }
         else {
             do {
@@ -1246,55 +1215,12 @@ final class AgentLoop: @unchecked Sendable {
                 return fallbackOutcome(defaultFallback)
             }
         }
-        try goal.delivery("candidate", ["reply": candidate.text, "reason": reason, "observations": completionObservations])
-        var reviewed: [String: Any]
-        do {
-            // Without a delivery allowance the written answer goes out unchecked, with the note that says so.
-            guard deliveryOpen else { throw PhoneBudgetReached() }
-            let prompt = try goal.delivery("check", ["observations": completionObservations])
-            if written == nil { await hooks.onStatus?("正在核对回答是否完成…") }
-            let checked = try await request(prompt, phase: "delivery-check", output: 2048)
-            reviewed = try goal.delivery("review", ["response": checked.calls.isEmpty ? checked.text : "", "observations": completionObservations])
-        } catch {
-            try Task.checkCancellation()
-            reviewed = try goal.delivery("review", ["response": NSNull(), "observations": completionObservations])
-        }
-        let checkedText = reviewed["deliveryCheck"] as? String == "unverified" ? "未能完成核对，仅交付可确认内容"
-            : ["complete", "deliver"].contains(reviewed["decision"] as? String ?? "") ? "已通过核对" : "仍有未完成或未核实的部分，已在回答中列出"
-        await hooks.onStage?("limit:delivery", stageName, "completed", checkedText)
-        // Before the delivery's notes follow it, a written answer is treated like any other answer (desktop
-        // finalize, `verifyWithoutRequest`). The claim it flagged gets the verdict of the check above: a
-        // correction is applied, anything else is marked as not verified, and a claim no check judged is
-        // marked too, because no request of its own is made at a limit. The marker, a note to this loop, is
-        // removed. Removing it before the check dropped the claim and its verdict (2026-11-10 pre-push review).
-        var claimVerdict: PhoneUncertainty.Verification?
-        if written != nil {
-            let parsed = PhoneUncertainty.parse(candidate.text)
-            let claim = flaggedClaim(candidate.text)
-            if parsed.source == "explicit" { candidate.text = parsed.cleanReply }
-            if !claim.isEmpty {
-                var result = PhoneUncertainty.Verification(verdict: "UNVERIFIED", reason: "limit-delivery")
-                if let judged = goal.claimReview, judged["claim"] as? String == claim, let verdict = judged["verdict"] as? String {
-                    result = PhoneUncertainty.Verification(verdict: verdict, correction: judged["correction"] as? String ?? "", originalClaim: judged["originalClaim"] as? String ?? "",
-                                                           reason: "completion-check")
-                }
-                candidate.text = PhoneUncertainty.apply(parsed.cleanReply, result)
-                claimVerdict = result
-                if result.verdict == "UNVERIFIED", ["complete", "deliver"].contains(goal.snapshot?["decision"] as? String ?? "") {
-                    try goal.update("stop", ["response": "GOAL_CLAIM_UNVERIFIED"])
-                }
-                let label = ["VERIFIED": "已核实", "CORRECTED": "已按证据更正", "UNVERIFIED": "未能核实，已标注"][result.verdict] ?? result.verdict
-                await hooks.onStage?("finalize:verify", "核实不确定内容", "completed", label)
-            }
-        }
+        try goal.delivery("candidate", ["reply": candidate.text, "reason": reason, "written": written != nil, "observations": completionObservations])
+        await hooks.onStage?("limit:delivery", stageName, "completed", "LIMIT_DELIVERED")
         candidate.text = try goal.deliveryText(candidate.text, locale: locale, observations: completionObservations)
         completionTerminalReason = "LIMIT_DELIVERED"
-        var outcome = AgentLoopOutcome(text: candidate.text, stop: .deliveredLimit, finalRound: candidate, sources: sources, searched: searched, calls: records)
-        outcome.verification = claimVerdict
-        return outcome
+        return AgentLoopOutcome(text: candidate.text, stop: .deliveredLimit, finalRound: candidate, sources: sources, searched: searched, calls: records)
     }
-
-    private var lastEvidence: [PhoneUncertainty.ToolPair] = []
 
     /// `compactToolChain`: older tool outputs (all but the newest two rounds) are
     /// cut to 600 characters with the condensed marker; call ids never change.
@@ -1327,70 +1253,6 @@ final class AgentLoop: @unchecked Sendable {
         return JSText.length(envelope) > maxChars ? JSText.prefix(envelope, maxChars) + "\n" + marker : envelope
     }
 
-    // MARK: finalize
-
-    /// The claim a factual answer flags as uncertain, or "" when verification does not apply.
-    private func flaggedClaim(_ text: String) -> String {
-        guard let verification else { return "" }
-        var classification = verification.classification
-        if classification.taskType == nil { classification.taskType = "factual" }
-        guard classification.requiresVerification else { return "" }
-        let parsed = PhoneUncertainty.parse(text)
-        return parsed.hasMarker ? parsed.uncertainClaim : ""
-    }
-
-    private func finalize(_ outcome: inout AgentLoopOutcome) async throws {
-        guard let verification else { return }
-        let parsed = PhoneUncertainty.parse(outcome.text)
-        // The marker is a note to this loop, never text for the user. An answer delivered at a limit is
-        // cleaned of it like any other. One that was already written had its claim settled in deliverLimit;
-        // one written at the limit carries no claim.
-        guard outcome.stop == .answered else { if parsed.source == "explicit" { outcome.text = parsed.cleanReply }; return }
-        outcome.text = parsed.cleanReply
-        guard parsed.hasMarker else { return }
-        var classification = verification.classification
-        let transport = self.transport
-        if classification.taskType == nil { classification.taskType = "factual" }
-        guard classification.requiresVerification else { return }
-        // The completion check already judged this exact claim against the
-        // turn's observations: use its verdict instead of one more request.
-        // The check reads this turn's observations only. A claim it could not verify may still rest on
-        // the memory or knowledge context the answer drew on, which only the verifier below reads: with
-        // such context (and budget left) an unverified verdict goes on to it, as before the merge.
-        let hasBackground = verification.contextBlocks.contains { !JSText.trim($0).isEmpty }
-        if let reviewed = goalState?.claimReview, reviewed["claim"] as? String == parsed.uncertainClaim, let verdict = reviewed["verdict"] as? String,
-           verdict != "UNVERIFIED" || !hasBackground || budget.exhausted() != nil {
-            let result = PhoneUncertainty.Verification(verdict: verdict, correction: reviewed["correction"] as? String ?? "", originalClaim: reviewed["originalClaim"] as? String ?? "",
-                                                       reason: "completion-check")
-            outcome.text = PhoneUncertainty.apply(parsed.cleanReply, result)
-            outcome.verification = result
-            if result.verdict == "UNVERIFIED" { try goalState?.update("stop", ["response": "GOAL_CLAIM_UNVERIFIED"]) }
-            let label = ["VERIFIED": "已核实", "CORRECTED": "已按证据更正", "UNVERIFIED": "未能核实，已标注"][result.verdict] ?? result.verdict
-            await hooks.onStage?("finalize:verify", "核实不确定内容", "completed", label)
-            return
-        }
-        guard budget.exhausted() == nil else {
-            // A goal check may consume the final tokens without judging this claim.
-            // Budget admission blocks another request, not the safe-delivery verdict.
-            outcome.verification = PhoneUncertainty.Verification(verdict: "UNVERIFIED", reason: "budget-exhausted")
-            try goalState?.update("stop", ["response": "GOAL_CLAIM_UNVERIFIED"])
-            return
-        }
-        await hooks.onStage?("finalize:verify", "核实不确定内容", "running", parsed.uncertainClaim)
-        let toolEvidence = PhoneUncertainty.collect(lastEvidence, query: latestUserMessage)
-        let timeout = budget.requestTimeout(cap: transport.timeoutCap)
-        let budget = self.budget
-        let result = try await PhoneUncertainty.verify(question: verification.question, reply: parsed.cleanReply, claim: parsed.uncertainClaim,
-                                                       contextBlocks: verification.contextBlocks, toolEvidence: toolEvidence) { system, messages in
-            budget.record(inputTokens: PhoneTokenEstimate.text(system + messages.map(\.content).joined()), providerCalls: 1)
-            return try await LoopTrace.model(purpose:"finalize-verification",input:["system":system,"messages":messages.map { ["role":$0.role,"content":$0.content] }],snapshot:{ $0 }) { try await self.withDeadline { try await transport.complete(system: system, messages: messages, timeout: timeout) } }
-        }
-        outcome.text = PhoneUncertainty.apply(parsed.cleanReply, result)
-        outcome.verification = result
-        if result.verdict == "UNVERIFIED" { try goalState?.update("stop", ["response": "GOAL_CLAIM_UNVERIFIED"]) }
-        let label = ["VERIFIED": "已核实", "CORRECTED": "已按证据更正", "UNVERIFIED": "未能核实，已标注"][result.verdict] ?? result.verdict
-        await hooks.onStage?("finalize:verify", "核实不确定内容", "completed", label)
-    }
 }
 
 /// Shared by the loop, approval queue and the real device/web dispatchers.

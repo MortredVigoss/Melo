@@ -29,8 +29,8 @@ struct AgentCompletionReceipt: Codable, Equatable, Sendable {
         guard let value = SharedLoopPolicy.value("teamCompletion", ["team": ["locale": PhoneReplyLanguage.current ?? PhoneReplyLanguage.resolve(goal), "goal": goal, "reply": reply, "members": members, "accepted": accepted, "cancelled": cancelled, "budgetExceeded": budgetExceeded]]), let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
         return try? JSONDecoder().decode(Self.self, from: data)
     }
-    static func make(goal: String, reply: String, observations: [[String: Any]] = [], terminalReason: String = "", task: [String: Any]? = nil, citations: [[String: String]] = []) -> Self? {
-        var input: [String: Any] = ["goal": goal, "reply": reply, "observations": observations, "citations": citations, "terminalReason": terminalReason, "locale": PhoneReplyLanguage.current ?? PhoneReplyLanguage.resolve(goal)]
+    static func make(goal: String, reply: String, observations: [[String: Any]] = [], terminalReason: String = "", task: [String: Any]? = nil) -> Self? {
+        var input: [String: Any] = ["goal": goal, "reply": reply, "observations": observations, "terminalReason": terminalReason, "locale": PhoneReplyLanguage.current ?? PhoneReplyLanguage.resolve(goal)]
         if let task { input["task"] = task }
         guard let value = SharedLoopPolicy.value("completion", ["completion": input]),
               let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
@@ -70,23 +70,20 @@ final class PhoneGoalState {
               saved["version"] as? Int == 1 else { throw SharedAgentCoreError.invalidReply }
         state = saved
     }
-    /// The answer just offered is the one a check sent back, with nothing changed that the check read: its
-    /// verdict was applied again (shared goal.js) and no check request is made for it.
-    var verdictReused: Bool { state["reviewReused"] as? Bool == true }
-    /// That verdict sent the answer back once more: its feedback goes to the model again.
-    var repairPending: Bool { verdictReused && state["phase"] as? String == "working" }
+    /// The Agent left something open itself, or no tool did what was asked: it goes on once with this feedback.
+    var repairPending: Bool { state["reviewReused"] as? Bool == true && state["phase"] as? String == "working" }
     var repairFeedback: String { state["feedback"] as? String ?? "" }
-    var verdictText: String { (state["explanation"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? state["reason"] as? String ?? "" }
+    var reasonText: String { (state["explanation"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? state["reason"] as? String ?? "" }
     var checking: Bool { state["phase"] as? String == "checking" }
-    var repairing: Bool { (state["corrections"] as? Int ?? 0) > 0 }
+    /// The Agent has written an answer to the request as it stands now (an amendment clears it).
+    var answered: Bool { !(state["candidate"] as? String ?? "").isEmpty }
+    /// It goes on with an answer it has already written, for a point it left open or that a reviewer sent back.
+    var repairing: Bool { answered && state["phase"] as? String == "working" }
     var snapshot: [String: Any]? { SharedLoopPolicy.value("goal", ["action": "snapshot", "state": state]) as? [String: Any] }
-    /// The last completion check's verdict on the claim the answer flagged as
-    /// uncertain; nil when no check judged one (shared goal check, 2026-11-10).
-    var claimReview: [String: Any]? { SharedLoopPolicy.value("goal", ["action": "claimReview", "state": state]) as? [String: Any] }
     @discardableResult func delivery(_ action: String, _ fields: [String: Any] = [:]) throws -> [String: Any] {
         var input = fields; input["action"] = action; input["state"] = state
         guard let next = SharedLoopPolicy.value("delivery", input) as? [String: Any] else { throw SharedAgentCoreError.invalidReply }
-        if ["candidate", "review"].contains(action) { state = next }
+        if action == "candidate" { state = next }
         return next
     }
     func deliveryText(_ reply: String, locale: String, observations: [[String: Any]] = []) throws -> String {
@@ -101,9 +98,7 @@ final class PhoneGoalState {
         var input = fields; input["action"] = action; input["state"] = state
         guard let next = SharedLoopPolicy.value("goal", input) as? [String: Any] else { throw SharedAgentCoreError.invalidReply }
         if !["request","progressResult","progressSnapshot","reviewSnapshot"].contains(action) { state = next }
-        // `sentBack` is the whole input of the last check that sent an answer back (shared goal.js keeps it
-        // to recognise the same answer again): the state needs it, the trace does not need a copy per update.
-        LoopTrace.emit(action == "review" ? "goal.check" : "goal.updated", ["action":action], payload:next.filter { $0.key != "sentBack" })
+        LoopTrace.emit(action == "review" ? "goal.check" : "goal.updated", ["action":action], payload:next)
         return next
     }
 }

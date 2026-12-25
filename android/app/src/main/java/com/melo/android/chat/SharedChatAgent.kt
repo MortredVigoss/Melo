@@ -475,7 +475,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             // Static-to-dynamic ordering: keep the static system prefix byte-identical across turns
             // for prompt caching. Current time goes in the latest user turn; dynamic context goes in dynamicTail.
             taskInstructions = listOf(
-                runtime.value("loopPolicy", buildJsonObject {}).jsonObject.text("operationInstructions"),
+                runtime.value("loopPolicy", buildJsonObject {}).jsonObject.let { listOf(it.text("operationInstructions"), it.text("finishingInstructions")).filter(String::isNotBlank).joinToString("\n\n") },
                 instructions,
                 if (organizerNames.isNotEmpty()) "Personal organizer tools manage local Melo todos/calendar on this device (system/ICS calendars are read-only). Use explicit-offset ISO datetimes." else "",
                 if (hasPhone) runtime.value("phonePolicy", buildJsonObject { put("background", backgroundEnabled) }).jsonPrimitive.content + "\n" +
@@ -534,6 +534,9 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 // A stop or an error inside the write-up must still close the receipt and the scene below.
                 // Thrown from here it left the run's scene "running" for good.
                 if (currentCoroutineContext().isActive) try { return deliverLimit(reason) } catch (delivery: Throwable) { failure = delivery }
+            } else if (!runtime.isClosed && currentCoroutineContext().isActive && (caught is ModelRequestFailure || caught is java.io.IOException || caught is SharedTurnStopped)) {
+                // The request that was to go on with a written answer failed: the answer is not lost with it.
+                try { deliverWritten(caught.message.orEmpty())?.let { return it } } catch (delivery: Throwable) { failure = delivery }
             }
             val (reason, error) = replyFailure(!currentCoroutineContext().isActive, failure)
             withContext(NonCancellable) {
@@ -557,20 +560,26 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             onModelRequest()
         }
 
+        // The goal state keeps at most 24 000 characters of an answer, so the text comes from the reply itself.
+        private fun writtenAnswer() = lastCandidate?.takeIf { goalState != null && it.text.isNotBlank() }
+
+        /** The turn cannot go on: the answer the Agent has written, as it stands. Null when there is none. */
+        private suspend fun deliverWritten(why: String): ModelReply? {
+            val answer = writtenAnswer() ?: return null
+            goalState = runtime.value("goal", buildJsonObject { put("action", "stop"); put("state", goalState!!); put("observations", JsonArray(observations)) }).jsonObject
+            journal.event("core:stop", "执行已停止", output = why, status = "failed")
+            return finish(answer.text, answer.model)
+        }
+
         private suspend fun deliverLimit(reason: String): ModelReply {
             currentCoroutineContext().ensureActive()
-            // An answer that was written and was waiting for its check when the allowance ended is the
-            // delivery: checked if the check can still run, delivered as written either way. Asking the
-            // model to write it again from the tool results discarded it and, for an answer that had used
-            // no tools, produced an empty three-part form (2026-11-10 audit; desktop
-            // src/runtime/limitDelivery.js). The goal state keeps at most 24 000 characters of it, so the
-            // text comes from the reply itself.
-            val pending = lastCandidate?.takeIf { goalState?.text("phase") == "checking" && it.text.isNotBlank() }
-            if (pending == null) { onPhase("已到本轮上限，正在整理已确认的内容…"); onDelta("") } else onPhase("已到本轮上限，正在核对已写好的回答…")
+            // An answer that is already written is the delivery, exactly as it was written (desktop
+            // src/runtime/limitDelivery.js); one a reviewer had sent back goes out with the objections.
+            val pending = writtenAnswer()
+            if (pending == null) { onPhase("已到本轮上限，正在整理已确认的内容…"); onDelta("") }
             if (goalState == null) goalState = runtime.value("goal", buildJsonObject { put("action", "start"); put("goal", goal); put("id", runId) }).jsonObject
             suspend fun delivery(action: String, fields: JsonObject = buildJsonObject {}) = runtime.value("delivery", JsonObject(fields + buildJsonObject { put("action", action); put("state", goalState!!); put("observations", JsonArray(observations)); put("locale", replyLocale) }))
             suspend fun fallback(): ModelReply {
-                // An answer the check sent back is not a result and is never handed over as one.
                 val prefix = stopped(reason)
                 val text = delivery("fallback", buildJsonObject { put("reply", prefix) }).jsonPrimitive.content
                 return finish(text, connection.model, "partial", reason)
@@ -586,11 +595,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             val answer = pending ?: try { request(delivery("request", buildJsonObject { put("reason", reason) }).jsonObject, "delivery", 8192) }
             catch (error: Exception) { currentCoroutineContext().ensureActive(); return fallback() }
             if (answer.calls.isNotEmpty() || answer.text.isBlank()) return fallback()
-            goalState = delivery("candidate", buildJsonObject { put("reply", answer.text); put("reason", reason) }).jsonObject
-            goalState = try {
-                val checked = request(delivery("check").jsonObject, "delivery-check", 2048)
-                delivery("review", buildJsonObject { put("response", if (checked.calls.isEmpty()) checked.text else "") }).jsonObject
-            } catch (error: Exception) { currentCoroutineContext().ensureActive(); delivery("review", buildJsonObject { put("response", JsonNull) }).jsonObject }
+            goalState = delivery("candidate", buildJsonObject { put("reply", answer.text); put("reason", reason); put("written", pending != null) }).jsonObject
             val text = delivery("reply", buildJsonObject { put("reply", answer.text) }).jsonPrimitive.content
             return finish(text, answer.model, "partial", "LIMIT_DELIVERED")
         }
@@ -684,25 +689,21 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 put("action", "candidate"); put("state", goalState!!); put("observations", JsonArray(observations))
                 put("candidate", buildJsonObject { put("context", buildJsonObject { put("messages", JsonArray(messages.takeLast(8).map { buildJsonObject { put("role", it.role); put("content", it.content) } })); put("capabilities", JsonArray(names.map(::JsonPrimitive))); put("skills", JsonArray(goalSkills)) }); put("reply", reply.text); put("roundsLeft", turn.roundsLeft); put("research", plan["research"] != null); put("tools", JsonArray((names + (if (plan["nativeSearchAvailable"]?.jsonPrimitive?.booleanOrNull == true) listOf("native_web_search") else emptyList()) + (if (internalCatalog != null && internalJob == null) listOf("task_progress") else emptyList())).map { JsonPrimitive(it) })) })
             }).jsonObject
-            // The same answer again after its check sent it back, with nothing changed that the check read:
-            // the verdict stands (shared goal.js), is shown like a check, and no check request is made. It
-            // counts against the correction allowance like a check and ends the turn at its limit.
-            if (goalState!!["reviewReused"]?.jsonPrimitive?.booleanOrNull == true) {
-                LoopTrace.emit("goal.check", buildJsonObject { put("reused", true) }, JsonObject(goalState!!.filterKeys { it != "sentBack" }))
+            // The Agent that did the work says that it is finished (shared goal.js). Only what it left open
+            // itself, or an action that no tool tried, sends it on, once; no other model reads its answer.
+            if (goalState!!.text("phase") == "working") {
+                LoopTrace.emit("goal.check", buildJsonObject { put("asked", true) }, goalState!!)
                 val checkView = try { runtime.value("goal", buildJsonObject { put("action", "reviewSnapshot"); put("state", goalState!!) }) as? JsonObject } catch (error: Exception) { currentCoroutineContext().ensureActive(); null }
-                journal.event("goal-check:${++modelSequence}", "核对任务交付", output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = "failed", goalReview = checkView)
-                if (goalState!!.text("phase") == "working") {
-                    onDelta(""); onPhase("核对后继续补充…")
-                    if (!memberCandidate) { turn.event("feedback", buildJsonObject { put("repair", true) }); history += reply.wire }
-                    history += buildJsonObject { put("role", "user"); put("content", goalState!!.text("feedback")) }
-                    return false
-                }
+                journal.event("goal-check:${++modelSequence}", "核对任务交付", output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = "completed", goalReview = checkView)
+                onDelta(""); onPhase("继续完成剩余部分…")
+                if (!memberCandidate) { turn.event("feedback", buildJsonObject { put("repair", true) }); history += reply.wire }
+                history += buildJsonObject { put("role", "user"); put("content", goalState!!.text("feedback")) }
+                return false
             }
             if (goalState!!.text("phase") != "checking") {
-                // A member arrives at the idle lead boundary, without a lead model request to complete.
-                if (memberCandidate) return false
                 if (goalState!!.text("decision") == "complete") journal.event("goal-proof", "复用完成证据", output = if (goalState!!.text("nativeProof") != "screen.shows") "已复用本轮原生播放状态证据，未新增模型请求。" else "手机已显示所述结果，宿主已对照屏幕核实；没有另发核对请求。", status = "completed")
-                turn.event("complete"); return true
+                // A member hands its answer over between two requests of the lead.
+                turn.event("complete", buildJsonObject { put("member", memberCandidate) }); return true
             }
             val request = runtime.value("goal", buildJsonObject { put("action", "request"); put("state", goalState!!); put("observations", JsonArray(observations)) }).jsonObject
             val reviewHistory = request.getValue("messages").jsonArray.map { it.jsonObject }
@@ -712,19 +713,19 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             val reviewId = "goal-check:${++modelSequence}"
             val reviewStarted = SystemClock.elapsedRealtime()
             journal.event(reviewId, "核对任务交付", model = connection.model)
-            onPhase("正在核对回答是否完成…")
+            onPhase("正在独立复核这条回答…")
             val review = try { turn.budget.model(SharedRunBudget.estimateInput(reviewHistory, system), { it.inputTokens }) { beforeModelDispatch(); transport.next(connection, key, reviewHistory, system, true, emptyList(), nativeWebSearch = false) } }
             catch (error: Exception) {
                 if (error is CancellationException || error is SharedBudgetExhausted || error is SharedTurnStopped) throw error
                 // The check was asked for and did not come back. Without a row the card showed an answer
                 // marked 受阻 and nothing that said why.
-                journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = "核对请求没有完成" + ((error as? ModelRequestFailure)?.let { "（${it.code}）" } ?: "") + "；仅交付可确认内容。", status = "failed")
-                goalState = runtime.value("goal", buildJsonObject { put("action", "stop"); put("state", goalState!!) }).jsonObject
+                journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = "核对请求没有完成" + ((error as? ModelRequestFailure)?.let { "（${it.code}）" } ?: "") + "；回答照常交付，并注明未复核。", status = "failed")
+                goalState = runtime.value("goal", buildJsonObject { put("action", "stop"); put("state", goalState!!); put("observations", JsonArray(observations)) }).jsonObject
                 turn.event("complete")
                 return true
             }
             goalState = runtime.value("goal", buildJsonObject { put("action", "review"); put("state", goalState!!); put("observations", JsonArray(observations)); put("response", if (review.calls.isEmpty()) review.text else "") }).jsonObject
-            LoopTrace.emit("goal.check", payload = JsonObject(goalState!!.filterKeys { it != "sentBack" }))
+            LoopTrace.emit("goal.check", payload = goalState!!)
             // Read-only view of this check for the task space (review 2026-11-07); never sent to the model.
             val checkView = try { runtime.value("goal", buildJsonObject { put("action", "reviewSnapshot"); put("state", goalState!!) }) as? JsonObject } catch (error: Exception) { currentCoroutineContext().ensureActive(); null }
             journal.event(reviewId, "核对任务交付", model = connection.model, durationMs = SystemClock.elapsedRealtime() - reviewStarted, output = goalState!!.text("explanation").ifBlank { goalState!!.text("reason") }, status = if (goalState!!.text("decision") in setOf("complete", "deliver")) "completed" else "failed", goalReview = checkView)
@@ -1050,7 +1051,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                 // The lead's turn says why the reply ended. `turn` may still be the member that ran last (the
                 // lead can stop while a member hands back); its reason is another turn's, or none at all.
                 if (lead.reason in setOf("ROUND_LIMIT", "DEADLINE_EXCEEDED")) throw SharedTurnStopped(lead.reason)
-                return finish(stopped(lead.reason), connection.model, if (succeeded) "partial" else "blocked", lead.reason)
+                return deliverWritten(stopped(lead.reason)) ?: finish(stopped(lead.reason), connection.model, if (succeeded) "partial" else "blocked", lead.reason)
         }
     }
 }

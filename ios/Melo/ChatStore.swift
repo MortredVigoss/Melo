@@ -639,11 +639,8 @@ import Combine
         // Desktop compact sync (design 2026-10-17 手机对齐): only the turns after the
         // synced boundary go to the model; the desktop summary (≤8 KB) leads the instructions.
         let contextBudget = PhoneContextBudget(capacity: useChatGPT ? (account.models.first { $0.slug == chatGPTModel }?.context_window ?? choice?.contextWindow) : contextCapacity, local: choice?.authMode == "local")
-        // prepare (desktop parity): intent rules decide whether the uncertainty
-        // rules join the instructions and whether finalize verifies the answer.
         let runsLoop = replyLoader == nil && teamPlan == nil && !plan.makesImage && !(plan.separately == true && plan.references.count > 1)
-        let classification = runsLoop ? AgentLoop.classify(clean, history: prospectiveMessages) : nil
-        turnParts.append(AgentLoop.prepareInstructions("", classification: classification))
+        if runsLoop { turnParts.append(AgentLoop.finishingRules) }
         // Live voice call (2026-11-16): this turn only, the same text as the desktop's "voice-turn" section.
         if voiceTurn, !plan.makesImage { turnParts.append(VoiceTurnRules.instruction(for: clean)) }
         var recalled: (facts: [MobileMemoryFact], semantic: Bool) = (plan.makesImage || selectedAgent.contextSources?["memory"].bool == false) ? ([], false) : MobileMemoryRecall.recall(preferences.memoryFacts ?? [], query: clean, chatID: chatID, projectID: project(for: chatID)?.id, agentID: selectedAgent.id, liveChats: Set(chats.map(\.id)), liveProjects: Set((preferences.projects ?? []).map(\.id)), conflicts: Set((preferences.workspaceSync?.conflicts ?? []).filter { $0.kind == "memory" }.map(\.id) + (preferences.projectMemorySync?.conflicts ?? []).map(\.id)), hasAttachments: !plan.references.isEmpty)
@@ -854,8 +851,6 @@ import Combine
             self.stage(record.runId, id: "team:usage:\(agent.id):\(UUID().uuidString)", name: "\(agent.name) · 用量", status: "completed", output: "模型请求 \(child.used.providerCalls) 次 · 输入 \(child.used.inputTokens) token · 工具 \(child.used.toolCalls) 次")
             return result
         }
-        // finalize evidence besides tool results: recalled memory, then project and selected materials (desktop: memory / dynamic / project context).
-        let verification = classification.map { AgentVerification(question: clean, classification: $0, contextBlocks: [memoryText] + resolvedContext.evidence) }
         let loopHooks = AgentLoopHooks(
             internalRouting: teamPlan == nil && video == nil && !plan.makesImage,
             memberAnswerPersona: resolvedContext.persona,
@@ -980,12 +975,12 @@ import Combine
                 if plan.separately == true && plan.references.count > 1 { reply = try await editEachPhoto(plan, supplements: supplements, prompt: clean, history: modelHistory, instructions: instructions, runID: record.runId, useChatGPT: useChatGPT, codexModel: chatGPTModel, endpoint: endpoint, key: key) }
                 else if let teamPlan { reply = try await runTeam(teamPlan, task: clean, lead: selectedAgent, runID: record.runId, permissions: phonePermissions, budget: teamBudget, agents: teamAgents, context: resolvedContext, memory: memoryText, background: AgentTeam.background(messages: modelHistory, compact: ""), compact: compactSummary, ask: ask) }
                 else if let replyLoader { reply = try await replyLoader(modelHistory, instructions) }
-                else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), allowImageTool: resuming == nil && phonePermissions.allows(selectedAgent.id, .generateMedia), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onReceiving: { replyBackground.update(runID: record.runId, completed: 1, subtitle: "回复中") }) }
+                else if useChatGPT { reply = try await account.reply(messages: modelHistory, requestHistory: history, model: chatGPTModel, instructions: instructions, imageInputs: modelImages, imageTask: plan, deviceTools: phoneTools, allowWebSearch: phonePermissions.allows(selectedAgent.id, .network), allowImageTool: resuming == nil && phonePermissions.allows(selectedAgent.id, .generateMedia), statusKey: chatID, cacheKey: ChatGPTRequest.cacheKey(chatID: chatID, agentID: selectedAgent.id), budget: runBudget, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onReceiving: { replyBackground.update(runID: record.runId, completed: 1, subtitle: "回复中") }) }
                 else if plan.makesImage {
                     reply = try await ImageNetwork.reply(prompt: clean, task: plan, inputs: imageInputs, endpoint: endpoint, token: key, allowed: { supplements.allows("image_generation") }, onObservation: { self.observe($0, runID: record.runId) })
                 } else {
                     defer { account.setReplyStatus(nil, for: chatID) }
-                    reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, budget: runBudget, verification: verification, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
+                    reply = try await Network.reply(messages: modelHistory, requestHistory: history, endpoint: endpoint, model: model, token: key, instructions: instructions, apiProtocol: apiProtocol, imageInputs: modelImages, modelCapabilities: connectionCapabilities, tools: phoneTools?.toolSet, budget: runBudget, hooks: loopHooks, onObservation: { observation in if isCurrent() { self.observe(observation, runID: record.runId) } }, onStatus: { status in self.account.setReplyStatus(status, for: chatID) })
                 }
                 try Task.checkCancellation()
                 replyBackground.update(runID: record.runId, completed: 2, subtitle: "保存中")

@@ -5,7 +5,8 @@ import { turnStopReply, MAX_CHECK_ROUNDS } from '../../shared/agent/turn.js';
 import { tracedStart, tracedAdvance } from '../../shared/agent/trace.js';
 import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
-import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation, CHECK_WITHOUT_VERDICT } from '../../shared/agent/goal.js';
+import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
+import { isDeliveryLimit } from '../../shared/agent/limitDelivery.js';
 import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
 import { reducerClock } from './userWait.js';
 import { currentRequestContext } from './requestScope.js';
@@ -46,7 +47,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     const next = tracedAdvance(state, event, clock()); state = next.state; observe(next.events); };
   const observations = [];
   let task = typeof goal === 'string' ? startGoal(goal, runId, messages, interpretation) : null;
-  let candidateReply = '';
+  let candidateReply = '', candidateRevision = 0;
   const declaration = name => tools.find(tool => tool.id === name || tool.functionName === name) || {};
   // The same refinement the host's effect ledger applies (turnEffects.js): a tool with an unknown effect
   // may say that this call only reads (`ls`, `git status`). Without it the reducer treated a repeated
@@ -64,7 +65,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
   // the ordinary edit-and-test cycle. A check's fingerprint therefore names how many writes this turn
   // has seen (its own and, through feedback, its members'): after a change it is a new call, and
   // without one it is still refused.
-  let writes = 0;
+  let writes = 0, writtenDelivered = false;
   const fingerprintOf = call => toolCallFingerprint(call.name, call.arguments) +
     (declaration(call.name).checkFor?.(call.arguments) === true ? `#after-${writes}-writes` : '');
   // What the model is told when the reducer refuses a call; the bare code left it guessing.
@@ -83,44 +84,51 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get goalState() { return task; },
     get observations() { return observations; },
     acceptDelivery(value) { task = value; },
-    goalReply(reply, locale) { return task ? goalOperation({ action: 'reply', state: task, reply, locale, observations }) : reply; },
-    // `kind` lets a host that knows what the turn was for (an internal job's
-    // role) say so; otherwise it is inferred from the goal and the observations.
-    receipt(goal, reply, terminalReason = state.reason, plan, citations = [], kind) { return completionResult({ goal: task ? goalText(task) : goal, reply, terminalReason, plan, citations, observations, task: goalSnapshot(task), ...(kind ? { kind } : {}) }); },
+    goalReply(reply, locale) { return task ? goalOperation({ action: 'reply', state: task, reply, locale }) : reply; },
+    receipt(goal, reply, terminalReason = this.reason) { return completionResult({ goal: task ? goalText(task) : goal, reply, terminalReason, observations, task: goalSnapshot(task) }); },
     get reporting() { return task?.phase !== 'checking' && (state.awaitingModel ? state.requestMode === 'report' : state.rounds >= state.limits.rounds && !state.reportIssued); },
-    /** The answer just offered is the one that was sent back, with nothing changed that its check read: the
-     *  earlier verdict stands and its feedback goes to the model again, without a check request. */
+    /** The host itself asks the Agent to go on (goal.js `unfinished`); no other model is asked about it. */
     get repairPending() { return task?.phase === 'working' && task?.reviewReused === true; },
     get repairFeedback() { return task?.feedback || ''; },
     get checking() { return task?.phase === 'checking'; },
     get repairing() { return state.repairing; },
+    /** Whether this turn may use the tool at all. */
+    offers(id) { return allowedTools.includes(id); },
     get candidateReply() { return candidateReply; },
-    /** The answer that is written and still waits for its check; empty once a check has judged it. */
-    get pendingCandidate() { return task?.phase === 'checking' ? candidateReply : ''; },
+    /** The last answer the Agent has written for the request as it stands now. When the turn ends before a
+     *  newer one, this is what the user gets. An amendment makes it an answer to an older request. */
+    get pendingCandidate() { return task && task.revision === candidateRevision ? candidateReply : ''; },
     get task() { return goalSnapshot(task); },
     amend(text, reading) { if (task) task = amendGoal(task, text, reading); traceEvent('goal.updated', {}, goalSnapshot(task)); },
-    candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '', risk = '', excludedTools = [], independentReview = false } = {}) {
-      candidateReply = reply;
+    candidate(reply, { nativeSearch = false, context = {}, offeredTools = [], excludedTools = [], independentReview = false, memberClaim = '' } = {}) {
+      candidateReply = reply; candidateRevision = task?.revision || 0;
       if (!task) return false;
       const excluded = new Set(excludedTools);
-      task = goalCandidate(task, { reply, observations, research, uncertainClaim, risk, independentReview, context: { capabilities: tools.filter(tool => !excluded.has(tool.id || tool.name)), ...context }, tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)), roundsLeft: state.limits.rounds - state.rounds });
+      task = goalCandidate(task, { reply, observations, independentReview, memberClaim, context,
+        tools: [...allowedTools, ...offeredTools, ...(nativeSearch ? ['native_web_search'] : [])].filter(id => !excluded.has(id)) });
       if (task.reviewReused) traceEvent('goal.check', { reused: true }, goalSnapshot(task));
       return task.phase === 'checking';
     },
-    /** The last completion check's verdict on the claim the answer flagged as uncertain, or null. */
-    get claimReview() { return task ? goalOperation({ action: 'claimReview', state: task }) : null; },
-    reviewRequest() { return goalReviewRequest(task, observations); },
-    review(text) { task = reviewGoal(task, text, observations); traceEvent('goal.check', {}, goalSnapshot(task)); return task; },
-    /** The answer that waits for its check is a high-risk one that an independent reviewer has not seen yet. */
-    get awaitingReviewer() { return task?.phase === 'checking' && task.independentReview?.status === 'pending'; },
+    reviewRequest(tokens) { return goalReviewRequest(task, observations, tokens); },
+    review(text) { task = reviewGoal(task, text); traceEvent('goal.check', {}, goalSnapshot(task)); return task; },
     /** What a verdict would mean for the waiting answer, or null when the text is no verdict. Keeps nothing. */
-    judgeReview(text) { const judged = reviewGoal(task, text, observations); return CHECK_WITHOUT_VERDICT.test(judged.reason) || judged.independentReview?.status === 'unavailable' ? null : judged; },
-    /** `last`: no check request is left for this answer. */
-    skipReviewer(last = false) { task = goalOperation({ action: 'skipReview', state: task, response: last ? 'last' : '' }); traceEvent('goal.updated', { reviewer: 'unavailable' }, goalSnapshot(task)); return task; },
+    judgeReview(text) { const judged = reviewGoal(task, text); return judged.independentReview?.status === 'unavailable' ? null : judged; },
     get checksLeft() { return Math.max(0, MAX_CHECK_ROUNDS - (state.reviewRounds || 0)); },
     get urgent() { return task?.urgent === true; },
     markUrgent() { if (task) task = goalOperation({ action: 'urgent', state: task }); },
-    stopReview(reason) { if (task) task = stopGoal(task, reason); },
+    /** No reviewer for this answer: it is delivered as it is, with a note. */
+    stopReview() { if (task) task = stopGoal(task, observations); traceEvent('goal.updated', { reviewer: 'unavailable' }, goalSnapshot(task)); return task; },
+    /** The turn cannot go on, and the Agent had already written an answer: that one is delivered. '' when there is none. */
+    deliverWritten() {
+      const written = this.pendingCandidate;
+      if (!written) return '';
+      task = stopGoal(task, observations); traceEvent('goal.updated', { stopped: true }, goalSnapshot(task));
+      writtenDelivered = true;
+      return written;
+    },
+    /** The turn was stopped (the same failure again and again, no progress …): the answer already written, or
+     *  the host's own sentence about the stop. At a limit the delivery (runLimitDelivery) decides. */
+    stopReply(text = '', locale) { return (state.status === 'blocked' && !isDeliveryLimit(state.reason) && this.deliverWritten()) || this.reply(text, locale); },
     observeNative(event) {
       if (event?.name !== 'native_web_search' || event.status !== 'completed') return false;
       const counted = state.awaitingModel && state.status === 'running' && !state.nativeRound;
@@ -133,7 +141,8 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     get status() { return state.status; },
     get effects() { return { successful: [...(state.successfulEffects || [])], uncertain: [...(state.uncertainEffects || [])] }; },
     get routingProgress() { return { rounds: state.rounds, failures: state.errors, stopped: state.status !== 'running', pendingEffects: state.pending.length > 0 || state.awaitingModel }; },
-    get reason() { return state.reason; },
+    /** Why the turn ended without an answer. A written one that was delivered is how it ended. */
+    get reason() { return writtenDelivered ? '' : state.reason; },
     reply(text = '', locale) { return turnStopReply(state.reason, text, locale); },
     rejectionResult(callId) {
       const code = state.rejections?.[callId] || 'TOOL_NOT_PERMITTED';

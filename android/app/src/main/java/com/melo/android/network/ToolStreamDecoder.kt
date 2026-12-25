@@ -18,6 +18,7 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
     private var terminal = false
     private var usage: JsonObject? = null
     private var response: JsonObject? = null
+    private val received = ReceivedItems()
     private val calls = sortedMapOf<Int, JsonObject>()
     private val blocks = sortedMapOf<Int, JsonObject>()
     private val inputs = mutableMapOf<Int, String>()
@@ -41,7 +42,8 @@ internal class ToolStreamDecoder(private val protocol: String, private val progr
                 "error", "response.failed" -> error("Incomplete response stream")
                 "response.output_text.delta" -> { streamed += value.text("delta"); progress("模型正在返回文字…"); onText(streamed) }
                 "response.function_call_arguments.delta" -> progress("模型正在生成工具参数，尚未执行…")
-                "response.completed" -> { response = value["response"]!!.jsonObject; terminal = true }
+                "response.output_item.done" -> received.accept(value)
+                "response.completed" -> { response = received.closing(value["response"]!!.jsonObject); terminal = true }
             }
             "anthropic" -> when (value.text("type")) {
                 "error" -> error("Provider stream error")

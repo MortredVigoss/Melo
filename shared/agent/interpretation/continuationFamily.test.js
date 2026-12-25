@@ -2,9 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { continuedRequest } from '../retrieval/continuation.js';
 import { planRequest } from '../search.js';
-import { amendGoal, goalCandidate, reviewGoal, startGoal } from '../goal.js';
-import { completionKind, completionReceipt } from '../completion.js';
-import { goalEvidence, goalDelivery } from '../goal.js';
+import { startGoal } from '../goal.js';
+import { completionKind } from '../completion.js';
 import { initialTurnPolicy } from '../turnAccess.js';
 import { parseInterpretation } from './parse.js';
 
@@ -62,73 +61,18 @@ const wrote = (path, operation = 'write', id = 'a') => ({ id, type: 'tool', name
 const asks = (text, ...effects) => reading(text, { requestedEffects: effects.map(([kind, target = text]) => ({ kind, target, confidence: 0.95, medium: 'none', revises: false })) }, 'delivery');
 const delivered = (goal, interpretation, rows) => { const state = startGoal(goal, 'g', [], interpretation); return goalEvidence(goal, rows, undefined, goalDelivery(state)); };
 
-test('a verb that asks for nothing demands nothing; what is forbidden stays forbidden', () => {
-  const talk = 'why does the script delete old.txt';
-  assert.equal(delivered(talk, null, []).requiresFiles, true); assert.equal(delivered(talk, asks(talk), []).requiresFiles, false);
-  const keep = 'create a.txt but do not delete b.txt';
-  assert.equal(delivered(keep, asks(keep, ['write', 'create a.txt']), [wrote('a.txt'), wrote('b.txt', 'delete', 'b')]).filesSatisfied(), false);
-  const goal = startGoal(talk, 'g', [], asks(talk));
-  assert.equal(goalDelivery(amendGoal(goal, 'and now delete it')), null, 'an amendment is read by the rules');
-});
-
-test('files the user named need their receipts when the reading confirms the work; one that proves nothing demands none', () => {
-  const goal = 'create a.txt and b.txt', both = [wrote('a.txt'), wrote('b.txt', 'write', 'b')];
-  for (const interpretation of [null, asks(goal, ['write']), asks(goal, ['edit']), asks(goal, ['write', 'create a.txt'], ['write', 'and also b.txt'])]) {
-    assert.equal(delivered(goal, interpretation, both.slice(0, 1)).filesSatisfied(), false); assert.equal(delivered(goal, interpretation, both).filesSatisfied(), true);
-  }
-  const open = { kinds: [], requested: [], unread: true }, missing = { modes: { delivery: 'model' }, text: goal, ok: false, reason: 'TIMEOUT' };
-  for (const other of [asks(goal, ['write', 'words nobody wrote']), asks(goal, ['make']), reading(goal, { requestedEffects: [{ kind: 'write', target: goal, confidence: 0.95 }], restrictions: [{ limit: 'writeFiles', quote: 'words nobody wrote', standing: false }] }, 'delivery')])
-    assert.deepEqual(startGoal(goal, 'g', [], other).delivery, open, 'an unreadable or denied request proves nothing');
-  assert.equal(startGoal(goal, 'g', [], missing).delivery, undefined);
-  assert.equal(delivered(goal, missing, both.slice(0, 1)).filesSatisfied(), false, 'without a reading the rules demand the files'); assert.equal(delivered(goal, missing, both).filesSatisfied(), true);
-  const keep = goal + ' but do not delete c.txt';
-  assert.equal(delivered(keep, { ...missing, text: keep }, [wrote('c.txt', 'delete', 'c')]).filesSatisfied(), false, 'what is forbidden stays forbidden');
+test('only what a complete reading of the whole goal says is wanted is demanded', () => {
+  const goal = 'leg mir einen Kalendereintrag an', asks = (text, ...effects) => reading(text, { requestedEffects: effects.map(([kind, target = text]) => ({ kind, target, confidence: 0.95, medium: 'none', revises: false })) }, 'delivery');
+  const wanted = (text, interpretation, history = []) => startGoal(text, 'g', history, interpretation).delivery;
+  assert.deepEqual(wanted(goal, asks(goal, ['write'])), { requested: ['write'] });
+  assert.deepEqual(wanted('why does the script delete old.txt', asks('why does the script delete old.txt')), { requested: [] });
+  assert.deepEqual(wanted(goal, asks(goal, ['write', 'words nobody wrote'])), { requested: [] }, 'an unproven request');
+  assert.deepEqual(wanted(goal, asks(goal, ['generate_media'])), { requested: [] }, 'a picture is shown with the answer and leaves no receipt of its own');
+  const long = goal + ' ' + 'x'.repeat(20_000);
+  assert.deepEqual(wanted(long, asks(long, ['write'])), { requested: [] }, 'a message that was cut');
   // The goal then holds words of an earlier message that were not read.
-  for (const [text, fields] of [['continue', {}], ['retry, and also delete old.txt', { requestedEffects: [{ kind: 'delete', target: 'delete old.txt', confidence: 0.95 }] }]]) for (const continuesPrevious of [true, false]) {
-    const history = [user(goal)], read = reading(text, { ...fields, continuesPrevious }, 'delivery', history);
-    assert.equal(startGoal(text, 'g', [...history, user(text)], read).delivery, undefined);
-  }
-  const long = goal + ' '.repeat(1) + 'x'.repeat(20_000);
-  assert.deepEqual(startGoal(long, 'g', [], asks(long)).delivery, open, 'a message that was cut proves nothing');
-  // A long conversation leaves this message complete.
-  const chat = Array.from({ length: 30 }, (_, i) => user('earlier ' + i));
-  assert.deepEqual(startGoal('why does it delete old.txt', 'g', chat, reading('why does it delete old.txt', {}, 'delivery', chat)).delivery, { kinds: [], requested: [] });
-});
-
-test('a file that is only read is never demanded as a result', () => {
-  const goal = 'Schreib eine Zusammenfassung von notes.txt', interpretation = asks(goal, ['write']);
-  assert.equal(delivered(goal, interpretation, [wrote('zusammenfassung.md')]).filesSatisfied(), true);
-});
-
-test('a report of work that no tool did is sent back once', () => {
-  const goal = 'leg mir einen Kalendereintrag an', wanted = asks(goal, ['write']), seen = { id: 'e', type: 'source', name: 'fetch_url', ok: true, executed: true, reading: 'extracted', effect: 'read', text: 'open 9 to 5' };
-  const check = (state, rows) => goalCandidate(state, { reply: 'Fertig', observations: rows, tools: ['calendar_create_event'], roundsLeft: 4, context: { messages: [user(goal)] } });
-  const verdict = (kind, evidenceIds, extra) => JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'fulfilled', reason: 'ok', requirements: [{ text: 'Eintrag', kind, status: 'met', evidenceIds }], ...extra });
-  const review = (interpretation, rows, raw) => reviewGoal(check(startGoal(goal, 'g', [user(goal)], interpretation), rows), raw, rows);
-  const fact = verdict('external_fact', ['e']), first = review(wanted, [seen], fact);
-  assert.deepEqual([review(null, [seen], fact).decision, first.decision, first.askedToAct], ['complete', 'continue', true]);
-  assert.match(first.feedback, /No tool has carried out/);
-  assert.equal(reviewGoal(check(first, [seen, { ...seen, id: 'f' }]), fact, [seen, { ...seen, id: 'f' }]).decision, 'complete', 'the check decides whether anything was left to do');
-  assert.equal(review(asks(goal, ['operate_device']), [seen], fact).decision, 'complete', 'looking can be all that was asked');
-  for (const done of [{ name: 'calendar_create_event', effect: 'write' }, { name: 'bash', effect: 'unknown' }, { name: 'bash', effect: 'compute' }]) {
-    const rows = [{ id: 'd', type: 'tool', ok: true, executed: true, text: 'created', ...done }, seen];
-    assert.equal(review(wanted, rows, fact).decision, 'complete', 'the check may cite the read that verified it');
-  }
-  const refused = { id: 'x', type: 'tool', name: 'mail_send', effect: 'write', ok: false, executed: false, text: 'denied' };
-  assert.equal(review(wanted, [refused, seen], fact).decision, 'complete', 'a refused or uncertain attempt is not asked for again');
-  assert.deepEqual([first.corrections, first.sentBack, check(first, [seen]).phase], [0, undefined, 'checking'], 'the same answer is checked again and costs no correction');
-  // An answer that is itself the result, or a wish no tool serves, is not withheld.
-  const own = verdict('response', [], { reasonType: 'self_contained' }), again = review(wanted, [], own);
-  assert.equal(again.decision, 'continue'); assert.equal(reviewGoal(check(again, []), own, []).decision, 'deliver');
-  const kind = interpretation => completionKind({ goal, plan: { route: 'none' }, task: startGoal(goal, 'g', [], interpretation) });
-  assert.deepEqual([kind(null), kind(wanted)], ['answer', 'action']);
-  assert.equal(completionReceipt({ goal, reply: 'x', task: { ...startGoal(goal, 'g', [], wanted), decision: 'partial' } }).outcome, 'blocked');
-  // A picture is shown with the answer and leaves no receipt of its own.
-  assert.deepEqual(startGoal(goal, 'g', [], asks(goal, ['generate_media'])).delivery, { kinds: ['generate_media'], requested: [] });
-});
-
-test('the short translation shortcut holds only where nothing is to be carried out', () => {
-  const goal = 'Translate “小船” into English.', candidate = interpretation => goalCandidate(startGoal(goal, 'g', [user(goal)], interpretation), { reply: 'Small boat.', context: { messages: [user(goal)] }, tools: ['file_read'] });
-  for (const interpretation of [null, asks(goal), { modes: { delivery: 'model' }, text: goal, ok: false }]) assert.equal(candidate(interpretation).reason, 'SELF_CONTAINED_ANSWER');
-  assert.equal(candidate(asks(goal, ['send', 'into English'])).phase, 'checking');
+  const history = [user('Schreib einen Bericht'), user('continue')], next = reading('continue', { continuesPrevious: true }, 'delivery', history);
+  assert.equal(wanted('continue', next, history), undefined);
+  const kind = interpretation => completionKind({ task: startGoal(goal, 'g', [], interpretation) });
+  assert.deepEqual([kind(null), kind(asks(goal, ['write']))], ['answer', 'action']);
 });

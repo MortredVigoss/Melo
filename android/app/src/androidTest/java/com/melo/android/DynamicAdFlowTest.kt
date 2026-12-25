@@ -43,7 +43,6 @@ class DynamicAdFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.readUtf8()).jsonObject
-                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(true, "tap-1")
                     val last = body.getValue("messages").jsonArray.map { it.jsonObject }.lastOrNull { it.text("role") == "tool" }
                     if (last?.text("tool_call_id") == "done") return PhoneLoopFixture.answer("Ad closed")
                     val previous = last?.text("content")?.let(ModelScreen::parse)

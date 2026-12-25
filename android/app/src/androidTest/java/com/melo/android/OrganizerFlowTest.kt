@@ -148,16 +148,12 @@ class OrganizerFlowTest {
         assertTrue(app.organizer.data.value.core.events.isEmpty())
     }
     @Test fun nativeChatOffersOrganizerToolsEveryWorkRoundAndReturnsActualReceipt() = runBlocking<Unit> {
-        var work = 0; var checks = 0
+        var work = 0
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.readUtf8()).jsonObject
                     fun text(value: String) = MockResponse().setBody(buildJsonObject { put("model", "fixture"); put("choices", buildJsonArray { add(buildJsonObject { put("message", buildJsonObject { put("role", "assistant"); put("content", value) }); put("finish_reason", "stop") }) }) }.toString())
-                    if (body.toString().contains("You are Melo's task completion checker")) {
-                        checks++; assertTrue((body["tools"] as? JsonArray).isNullOrEmpty())
-                        return text("""{"decision":"complete","reasonType":"fulfilled","reason":"Todo persisted","nextStep":"","requirements":[{"text":"Create todo","kind":"external_effect","status":"met","evidenceIds":["create-todo"]}]}""")
-                    }
                     val names = body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
                     assertTrue(names.containsAll(listOf("todo_list", "todo_create", "todo_update", "todo_complete", "todo_delete", "calendar_list_events", "calendar_create_event", "calendar_update_event", "calendar_delete_event")))
                     assertFalse(names.contains("phone_use")); work++
@@ -172,7 +168,7 @@ class OrganizerFlowTest {
                 config = buildJsonObject {}, searchCredential = { "" }, phoneEnabled = false, runId = newId(), chatId = "fixture-organizer",
                 imageData = { "" }, invokePhone = { DeviceToolResult.error("not allowed", "NOT_ALLOWED") }, onPhase = {}
             )
-            assertEquals("completed", result.outcome); assertEquals(2, work); assertEquals(1, checks)
+            assertEquals("completed", result.outcome); assertEquals(2, work)
             assertEquals("Chat fixture", app.organizer.data.value.core.todos.single().title)
         }
     }

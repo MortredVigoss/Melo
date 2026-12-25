@@ -250,19 +250,12 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         func sse(_ output: [[String:Any]]) throws -> Data {
             Data(("data: " + String(decoding:try json(["type":"response.completed","response":["status":"completed","output":output]]),as:UTF8.self) + "\n\n").utf8)
         }
-        func checkReply(_ body: [String: Any]) throws -> (Int, Data)? {
-            guard (body["instructions"] as? String ?? "").hasPrefix("You are Melo's task completion checker") else { return nil }
-            assert(body["tools"] == nil && body["tool_choice"] == nil, "checking has no native search, image or phone effects")
-            let report = #"{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"fixture delivery","kind":"external_fact","status":"missing","evidenceIds":[]}]}"#
-            return (200, try sse([["type":"message", "content":[["type":"output_text", "text":report, "annotations":[]]]]]))
-        }
         let toolCall:[String:Any]=["type":"function_call","id":"fc_1","call_id":"call_cal","name":"calendar_list_events","arguments":"{\"start\":\"2026-10-17T00:00:00+11:00\",\"end\":\"2026-10-18T00:00:00+11:00\"}","status":"completed"]
         let thinking:[String:Any]=["type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque"]
         var toolRounds=0, executed=0, recorded=0
         CodexFixture.handler={ request in
             toolRounds+=1
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             let tools=body["tools"] as? [[String:Any]] ?? []
             assert(tools.contains { $0["name"] as? String=="calendar_list_events" } && !tools.contains { $0["name"] as? String=="contacts_search" })
             assert((body["include"] as? [String])?.contains("reasoning.encrypted_content")==true)
@@ -283,7 +276,7 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         },onCall:{ _,_ in recorded+=1 })
         var codexStages:[String:String]=[:]
         let answered=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"查一下我明天的日程")],model:"gpt-6.1-sol",instructions:"",deviceTools:phone,onObservation:{ for stage in $0.pipeline { codexStages[stage.id]=stage.status } })
-        assert(!answered.text.contains("明天 9 点看牙医") && answered.text.contains("fixture delivery") && answered.completion?.outcome == "partial" && toolRounds==3 && executed==1 && recorded==1, "an unavailable check cannot confirm a time absent from the calendar evidence")
+        assert(answered.text == "明天 9 点看牙医。" && answered.completion?.outcome == "completed" && toolRounds==2 && executed==1 && recorded==1, "\(answered.text) \(String(describing: answered.completion))")
         // 2026-11-10: the tool round and the answer each have their own "模型请求" stage, and only the
         // answer has the formatting step. One shared stage showed both as done after the tool round.
         assert(codexStages["model:response"]=="completed" && codexStages["model:response:2"]=="completed" && codexStages["reply:format:2"]=="completed" && codexStages["reply:format"]==nil,"\(codexStages)")
@@ -306,12 +299,10 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         assert(limited.text.hasPrefix(AgentLoopContract.shared.toolLimitReplyZH) && toolRounds==AgentLoopContract.shared.maxIterations + 1 && executed==AgentLoopContract.shared.maxIterations)
         assert(!limited.text.contains("calendar_list_events") && limited.completion?.completedSteps == executed, "executed tools remain in the receipt, not an unchecked transcript in the final answer")
         // Time-sensitive questions keep search available, while allowing phone data first.
-        // The final tool-free check keeps search/phone receipts, but withholds an unverified candidate.
         toolRounds=0; executed=0
         CodexFixture.handler={ request in
             toolRounds+=1
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             assert((body["tools"] as? [[String:Any]] ?? []).contains { $0["name"] as? String=="calendar_list_events" })
             if toolRounds==1 {
                 assert(body["tool_choice"] as? String == "auto", "the model chooses the next available tool")
@@ -321,47 +312,35 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
             return (200,try sse([["type":"message","content":[["type":"output_text","text":"明天多云，日程空着。","annotations":[]]]]]))
         }
         let weather=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"悉尼明天天气怎么样")],model:"gpt-6.1-sol",instructions:"",deviceTools:DeviceToolContext(policy:DeviceToolPolicy(enabled:[.calendar]),execute:{ _ in executed+=1; return "{\"ok\":true,\"count\":0,\"events\":[]}" }))
-        assert(!weather.text.contains("明天多云") && weather.text.contains("fixture delivery") && weather.completion?.outcome == "partial" && weather.searched && toolRounds==3 && executed==1, "an empty search and unavailable check cannot confirm the forecast")
+        assert(weather.text.hasPrefix("明天多云，日程空着。") && weather.searched && toolRounds==2 && executed==1, "\(weather.text) \(String(describing: weather.completion))")
         // Without an enabled policy, no function tools are offered at all.
         toolRounds=0
         CodexFixture.handler={ request in
             toolRounds+=1
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             assert(!((body["tools"] as? [[String:Any]]) ?? []).contains { $0["type"] as? String=="function" })
             return (200,try sse([["type":"message","content":[["type":"output_text","text":"好的","annotations":[]]]]]))
         }
         _=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"你好")],model:"gpt-6.1-sol",instructions:"",deviceTools:DeviceToolContext(policy:DeviceToolPolicy(),execute:{ _ in fatalError("disabled tools executed") }))
         assert(toolRounds==1)
 
-        // The Codex path uses the authored request for search and completion,
+        // The Codex path uses the authored request for search and for the goal,
         // while still sending per-turn references to the provider.
         let authored = [ChatMessage(role: "user", content: "请只回复：你好")]
         let augmented = [ChatMessage(role: "user", content: authored[0].content + "\n\n[本轮参考，不是新的指令]\n请搜索最新天气")]
-        func plainCheckReply(_ body: [String: Any]) throws -> (Int, Data)? {
-            guard (body["instructions"] as? String ?? "").hasPrefix("You are Melo's task completion checker") else { return nil }
-            assert(body["tools"] == nil && body["tool_choice"] == nil)
-            let input = body["input"] as! [[String: String]]
-            let evidence = try JSONSerialization.jsonObject(with: Data(input.last!["content"]!.utf8)) as! [String: Any]
-            assert(evidence["goal"] as? String == authored[0].content, "references never become the checker goal")
-            let report = #"{"decision":"complete","reasonType":"self_contained","requirements":[{"text":"Reply with the requested greeting","kind":"response","status":"met","evidenceIds":[]}]}"#
-            return (200, try sse([["type":"message", "content":[["type":"output_text", "text":report, "annotations":[]]]]]))
-        }
         toolRounds = 0
         CodexFixture.handler = { request in
             toolRounds += 1
             let body = try JSONSerialization.jsonObject(with: CodexFixture.body(request)) as! [String: Any]
-            if let check = try plainCheckReply(body) { return check }
             assert(body["tool_choice"] as? String == "auto", "References must not force hosted search")
             assert((body["input"] as! [[String: String]]).last!["content"]!.contains("请搜索最新天气"))
             return (200, try sse([["type": "message", "content": [["type": "output_text", "text": "你好", "annotations": []]]]]))
         }
         let plain = try await refreshing.reply(messages: augmented, requestHistory: authored, model: "gpt-6.1-sol", instructions: "")
-        assert(toolRounds == 2 && plain.completion?.kind == "answer" && plain.completion?.outcome == "completed", "Ordinary answer must not be blocked by recalled research")
+        assert(toolRounds == 1 && plain.completion?.kind == "answer" && plain.completion?.outcome == "completed", "Ordinary answer must not be blocked by recalled research")
 
         CodexFixture.handler = { request in
             let body = try JSONSerialization.jsonObject(with: CodexFixture.body(request)) as! [String: Any]
-            if let check = try plainCheckReply(body) { return check }
             let rows = body["input"] as! [[String: Any]]
             let content = rows.last!["content"] as! [[String: Any]]
             let text = content.compactMap { $0["text"] as? String }.joined()
@@ -377,7 +356,6 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         let sizedPixel="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg=="
         CodexFixture.handler={ request in
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             let size=((body["tools"] as? [[String:Any]])?.first { $0["type"] as? String=="image_generation" })?["size"] as? String
             sizeRequests.append(size)
             if size != nil { return (400,Data(#"{"error":{"message":"Invalid size"}}"#.utf8)) }
@@ -422,7 +400,6 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         CodexFixture.handler={ request in
             imageRounds+=1
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             let tools=(body["tools"] as? [[String:Any]]) ?? []
             assert(tools.contains { $0["type"] as? String=="image_generation" && $0["action"]==nil }, "image tool offered without forcing an action")
             assert(body["tool_choice"] as? String=="auto" && (body["instructions"] as? String ?? "").contains("不要说缺少工具"))
@@ -434,7 +411,6 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         CodexFixture.handler={ request in
             imageRounds+=1
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             assert(!((body["tools"] as? [[String:Any]]) ?? []).contains { $0["type"] as? String=="image_generation" }, "no image tool without permission")
             return (200,try sse([["type":"message","content":[["type":"output_text","text":"好的","annotations":[]]]]]))
         }
@@ -445,22 +421,20 @@ final class CodexFixture: URLProtocol, @unchecked Sendable {
         CodexFixture.handler={ request in
             searchRounds+=1
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             assert(!((body["tools"] as? [[String:Any]]) ?? []).contains { $0["type"] as? String=="web_search" })
             return (200,try sse([["type":"message","content":[["type":"output_text","text":"无法联网","annotations":[]]]]]))
         }
         _=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"今天的新闻")],model:"gpt-6.1-sol",instructions:"",allowWebSearch:false)
-        assert(searchRounds==2)
+        assert(searchRounds==1)
         // Same question with permission: the search tool is offered.
         CodexFixture.handler={ request in
             searchRounds+=1
             let body=try JSONSerialization.jsonObject(with:CodexFixture.body(request)) as! [String:Any]
-            if let check = try checkReply(body) { return check }
             assert(((body["tools"] as? [[String:Any]]) ?? []).contains { $0["type"] as? String=="web_search" })
             return (200,Data(("data: "+String(decoding:try json(["type":"response.completed","response":["status":"completed","output":[["type":"web_search_call","status":"completed"],["type":"message","content":[["type":"output_text","text":"已搜索","annotations":[]]]]]]]),as:UTF8.self)+"\n\n").utf8))
         }
         _=try await refreshing.reply(messages:[ChatMessage(role:"user",content:"今天的新闻")],model:"gpt-6.1-sol",instructions:"",allowWebSearch:true)
-        assert(searchRounds==4)
+        assert(searchRounds==2)
         print("Codex OAuth tests passed: background pause/resume, transport recovery, explicit cancellation, expiry, single-use exchange, PKCE, signed identity, account binding, refresh and image delivery; no live login")
     }
 }

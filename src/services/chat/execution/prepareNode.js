@@ -510,7 +510,6 @@ export function createPrepareNode(turn) {
       citationInstructions,
       kind: 'chat',
       isRemoteChannel,
-      intent: classification,
     })
       // Live voice call (2026-11-16): this turn only, beside the user's words, in the
       // Agent's speaking style when its card sets one (shared/agent/voiceTurn.js).
@@ -559,7 +558,6 @@ export function createPrepareNode(turn) {
     if (promptDebug) process.stdout.write(`[prompt-budget] ${JSON.stringify(preparedRequest.diagnostics)}\n`);
 
     return {
-      intent,
       classification,
       toolContextPolicy,
       allowLiveSpeech,

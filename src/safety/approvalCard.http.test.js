@@ -43,7 +43,7 @@ const HANDOVER = { name: 'route_task', arguments: { resume: null, role: 'execute
 let member = 0;
 test('a command refused to a member is not asked again by the lead', { timeout: 60_000 }, journey({ entry: 'src/server.js', model: {
   reply: ({ toolResults }) => toolResults.length > 1 ? 'It was refused.' : { toolCalls: [toolResults.length ? bash(COMMAND) : HANDOVER] },
-  internal: { check: () => undefined, other: () => member++ ? 'The user refused it.' : { toolCalls: [bash(COMMAND)] } },
+  internal: { other: () => member++ ? 'The user refused it.' : { toolCalls: [bash(COMMAND)] } },
 } }, async ({ melo, model }) => {
   const chatId = await melo.openChat();
   const cards = await send(melo, chatId, 'Run the command and write x', card => card.kind === 'task_scope');

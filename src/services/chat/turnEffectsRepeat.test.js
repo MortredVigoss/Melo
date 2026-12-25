@@ -29,7 +29,6 @@ for(const mode of ['memberPages','leadThenMember'])await t.test('turn effects th
  await saveState(state);
  await runChatAgentExecutionGraph({config:base,state,chat,workspace:{rootPath:home,exists:true,entries:[],filePaths:[],fileCount:0,commandTemplates:[],commandRuns:[]},connectors:[],skills:[],latestUserMessage:goal,agentId:'main',_dependencies:{turnTimeoutMs:20*60000,getEmbedding:async()=>null,createReply:async o=>{
   if(o.purpose==='routing-judge')return JSON.stringify({complexity:1,risk:'low',needs:{tools:true}});
-  if(o.systemPrompt.startsWith("You are Melo's task completion checker"))return JSON.stringify({decision:'partial',evaluationValid:true,needsEvaluation:false,reasonType:'unavailable',reason:'fixture',requirements:[{text:'pages',kind:'external_effect',status:'unavailable',evidenceIds:[]}]});
   if(o.systemPrompt.includes('You are the internal execute specialist')){member++;memberInputs.push(JSON.stringify(o.messages));if(member<=2)return call(id,{target:'next'},'click-'+member);return 'Paging finished.';}
   lead++;
   if(mode==='leadThenMember'&&lead===1)return call(id,{target:'next'},'lead-click');

@@ -10,6 +10,7 @@ import { archiveSceneImages } from '../../media/imageRecords.js';
 import { sessionContext } from '../../shared/sessionEvents.js';
 import { readToolInvocationRecords } from '../../tools/toolInvocationRecord.js';
 import { completionResult } from '../../../shared/agent/completion.js';
+import { planRequest } from '../../../shared/agent/search.js';
 
 const live = new Map();
 const keyFor = (home, runId) => `${home}\0${runId}`;
@@ -49,6 +50,9 @@ function citationSources(message, scene) {
 
 // Read-only migration of old saved observations. Never run a tool to fill a
 // history gap. Preserve timestamps, terminal status, selection and event log.
+const NETWORK_TOOLS = ['web_search', 'fetch_url', 'phone_use'];
+const asksForLookup = query => !!planRequest({ text: query, capabilities: { executors: NETWORK_TOOLS, grants: NETWORK_TOOLS }, config: {} }).research;
+
 export function recoverSceneObservations(scene, { message, searchContext = '' } = {}) {
   if (!sceneFinished(scene)) return scene;
   const copyScene = copy(scene), terminalStatus = scene.status, events = copyScene.events;
@@ -86,7 +90,7 @@ export function recoverSceneObservations(scene, { message, searchContext = '' } 
       // createExecutionScene truncates at 4000; a hidden task suffix is unknown.
       typeof scene.query === 'string' && scene.query.length < 4000 && scene.query.trim() &&
       !copyScene.sources.length && message?.role === 'assistant' && message.id === scene.messageId &&
-      typeof message.content === 'string' && message.content.trim()) {
+      typeof message.content === 'string' && message.content.trim() && !asksForLookup(scene.query)) {
     const corrected = completionResult({ goal: scene.query, reply: message.content });
     if (corrected.kind === 'answer' && corrected.outcome === 'completed') {
       copyScene.completion = corrected;

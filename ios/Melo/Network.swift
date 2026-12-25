@@ -255,7 +255,7 @@ enum Network {
     /// One reply on an API-key connection (chat-completions or Anthropic). The
     /// request body without tools is unchanged; with phone tools the turn runs
     /// through AgentLoop (same limits, budget, envelopes and finalize as the desktop).
-    static func reply(messages: [ChatMessage], requestHistory: [ChatMessage]? = nil, endpoint: String, model: String, token: String, instructions: String = "", apiProtocol: String = "chat-completions", imageInputs: [ImageInput] = [], modelCapabilities: [String: Bool] = [:], tools: PhoneToolSet? = nil, session: URLSession = Network.session, budget: PhoneRunBudget? = nil, verification: AgentVerification? = nil, hooks: AgentLoopHooks = AgentLoopHooks(), onObservation: (@MainActor (ExecutionObservation) -> Void)? = nil, onStatus: (@MainActor (String) -> Void)? = nil) async throws -> ModelReply {
+    static func reply(messages: [ChatMessage], requestHistory: [ChatMessage]? = nil, endpoint: String, model: String, token: String, instructions: String = "", apiProtocol: String = "chat-completions", imageInputs: [ImageInput] = [], modelCapabilities: [String: Bool] = [:], tools: PhoneToolSet? = nil, session: URLSession = Network.session, budget: PhoneRunBudget? = nil, hooks: AgentLoopHooks = AgentLoopHooks(), onObservation: (@MainActor (ExecutionObservation) -> Void)? = nil, onStatus: (@MainActor (String) -> Void)? = nil) async throws -> ModelReply {
         if !imageInputs.isEmpty, modelCapabilities["vision"] == false { throw MeloError.message("此模型已设为不支持图片输入，请选择视觉模型或修改能力设置。") }
         try ConversationHistory.validateCurrentInput(messages.last(where: { $0.role == "user" })?.content ?? "", instructions: instructions)
         guard !token.isEmpty, !model.trimmingCharacters(in: .whitespaces).isEmpty else { throw MeloError.message("先在设置中填写模型服务和 API 密钥。") }
@@ -284,7 +284,7 @@ enum Network {
         var loopHooks = hooks
         if loopHooks.onStatus == nil { loopHooks.onStatus = onStatus }
         let runBudget = budget ?? PhoneRunBudget()
-        let loop = AgentLoop(transport: transport, tools: loopTools, budget: runBudget, latestUserMessage: (requestHistory ?? messages).last(where: { $0.role == "user" })?.content ?? "", verification: verification, hooks: loopHooks)
+        let loop = AgentLoop(transport: transport, tools: loopTools, budget: runBudget, latestUserMessage: (requestHistory ?? messages).last(where: { $0.role == "user" })?.content ?? "", hooks: loopHooks)
         loop.goalHistory = requestHistory ?? messages
         do {
             let outcome = try await NativeUsageBudget.$taskID.withValue(NativeUsageBudget.taskID ?? runBudget.usageTaskID) { try await loop.run() }
@@ -493,15 +493,5 @@ final class APIChatTransport: AgentModelTransport, @unchecked Sendable {
         await onObservation?(observation)
         return AgentRound(text: text, sources: sources, inputTokens: usage, estimatedInputTokens: estimate, outputTokens: outputTokens, budgetAccounted: meter.accounted)
     }
-
-    func complete(system: String, messages: [ChatMessage], timeout: TimeInterval) async throws -> String {
-        let rows = messages.map { ["role": $0.role, "content": $0.content] as [String: Any] }
-        let body: [String: Any] = anthropic
-            ? ["model": model, "stream": false, "max_tokens": 2048, "system": system, "messages": rows]
-            : ["model": model, "stream": false, "messages": [["role": "system", "content": system]] + rows]
-        let data = try await Network.post(url, token: token, body: JSONSerialization.data(withJSONObject: body), session: session, headers: headers, timeout: max(1, min(timeoutCap, timeout)))
-        let receipt = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        if anthropic { return (receipt["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined() }
-        return (((receipt["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])?["content"] as? String) ?? ""
-    }
 }
+

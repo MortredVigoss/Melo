@@ -159,17 +159,21 @@ test('a read role has one root even when the model paraphrases the original assi
   for (const text of ['明天墨尔本天气如何？','好的','解释一下然后发邮件','Explain current prices','用文件里的信息解释递归']) assert.equal(textMemberInstruction(text),'');
 });
 
-test('a whole answer submitted for review only reopens on the recorded external gap', () => {
+test('a whole answer is opened again only for the point it left open or the reviewer objects to', () => {
   const args = {role:'research',task:goal,scope:'goal',benefit};
   const previous = {...startInternalJob({catalog,args,goal,callId:'first'}), submitted:true};
   const follow = (review, extra=[]) => startInternalJob({catalog,goal,assignments:[previous,...extra],callId:'next',
     args:{role:'research',task:'Check the same forecast again',resume:'first',scope:'goal',benefit},review});
   assert.ok(follow().error);
-  assert.ok(follow({decision:'continue',requirements:[{kind:'response',text:'use one sentence',status:'missing'}]}).error);
-  const review = {decision:'continue',requirements:[{kind:'external_fact',text:'night rain probability',status:'missing'}]};
+  assert.ok(follow({decision:'continue',explanation:'No tool has carried out what the user asked for.'}).error);
+  assert.ok(follow({decision:'deliver',openClaim:'night rain probability'}).error, 'the answer was delivered');
+  const review = {decision:'continue',openClaim:'night rain probability'};
   const gap = follow(review);
   assert.equal(gap.task,'night rain probability'); assert.equal(gap.deliver,true);
   assert.ok(follow(review,[{...gap,callId:'other'}]).error);
+  assert.equal(follow({decision:'continue',independentReview:{status:'returned',doubts:[{problem:'The date is another day.'}]}}).task,'The date is another day.');
+  assert.match(previous.system,/UNCERTAIN/,'whoever writes the whole answer knows how to say what is open');
+  assert.doesNotMatch(startInternalJob({catalog,args:{...args,scope:'step'},goal,callId:'step'}).system,/UNCERTAIN/);
 });
 
 
@@ -228,9 +232,9 @@ test('continuations keep significant input differences, and a recorded review ga
     ['Open /a/b', 'Open /ab'], ['Read ID aBc', 'Read ID abc'], ['Look up AB C','Look up A BC']])
     assert.equal(follow(a,b).task,b);
   assert.match(follow('查温度','查温度。').error,/repeats/);
-  const review = {decision:'continue',requirements:[{kind:'external_fact',text:'Find a dated source',status:'missing'}]};
+  const review = {decision:'continue',openClaim:'Find a dated source'};
   assert.equal(follow(goal,goal,{review}).task,'Find a dated source');
-  assert.ok(follow(goal,goal,{review:{decision:'continue',requirements:[]}}).error);
+  assert.ok(follow(goal,goal,{review:{decision:'continue'}}).error);
 });
 
 test('new continuation inputs survive a full earlier context without growing the limit', () => {

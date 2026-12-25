@@ -25,8 +25,11 @@ async function visit(path) {
     const dependency = await visit(target);
     source = source.replace(entry[0], `const {${entry[1]}} = modules[${JSON.stringify(dependency)}];\n`);
   }
-  const exports = [...source.matchAll(/^export (?:const|function|class) (\w+)/gm)].map(row => row[1]);
-  source = source.replace(/^export /gm, '');
+  // A plain re-export hands an imported name on. Dropping only its `export` left the name out of the
+  // package, and the caller failed on the phones alone (2026-12-26). Any other form stops the build below.
+  const handedOn = /^export \{ ([\w, ]+) \};\n/gm;
+  const exports = [...[...source.matchAll(/^export (?:const|(?:async )?function|class) (\w+)/gm)].map(row => row[1]), ...[...source.matchAll(handedOn)].flatMap(row => row[1].split(/, */))];
+  source = source.replace(handedOn, '').replace(/^export (?=(?:const|(?:async )?function|class) \w)/gm, '');
   if (/^import |^export /m.test(source) || /\b(?:process\.|require\(|import\(|eval\()/u.test(source)) throw new Error('Unsupported or non-portable Core module: ' + id);
   modules.set(id, `modules[${JSON.stringify(id)}] = (() => {\n${source}\nreturn { ${exports.join(', ')} };\n})();\n`);
   return id;

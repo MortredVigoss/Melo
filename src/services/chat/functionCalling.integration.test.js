@@ -75,13 +75,7 @@ async function harness(t, respond, options={}) {
 // Explicit delegation fixtures exercise the same metered endpoint as direct lead work.
 const routeCall = (id, task, role = 'research') => ({ ...fn(id, '', 'route_task'), arguments: JSON.stringify({ resume: null, role, task, scope: 'step', context: null, benefit: { kind: 'specialized_context', reason: 'Isolate evidence gathering for this fixture step.' } }) });
 const memberBody = body => JSON.stringify(body).includes('You are the internal research specialist');
-const checkerRequest = body => { try { return JSON.parse(body.input[0].content[0].text); } catch { return {}; } };
-const observedId = (body, suffix) => (checkerRequest(body).observations || []).map(row => row.id).find(id => String(id).endsWith(suffix));
-const successfulReadReview = (body, description = 'Read the permitted fixture entries') => {
-  const evidenceIds = (checkerRequest(body).observations || []).filter(row => row.ok === true && row.executed === true && ['tool', 'source'].includes(row.type)).map(row => row.id);
-  assert.ok(evidenceIds.length, 'successful review requires actual executed observations');
-  return textReply(JSON.stringify({ decision: 'complete', reasonType: 'fulfilled', requirements: [{ text: description, kind: 'external_fact', status: 'met', evidenceIds }] }));
-};
+const textReply = text => done([{ ...message, content: [{ type: 'output_text', text, annotations: [] }] }]);
 
 test('a real HTTP connectivity reply finishes as an answer with no tools or approvals', async t => {
   const text = '这是更新后的连通性检查。请只回复：更新验证通过。不要调用工具。';
@@ -98,11 +92,9 @@ test('a real HTTP connectivity reply finishes as an answer with no tools or appr
   assert.equal(h.permissions.length, 0);
 });
 
-test('a short direct request still obeys refusal and cannot report the denied action as successful', async t => {
+test('a short direct request still obeys refusal, and an answer that says otherwise carries the record', async t => {
   let work = 0;
   const h = await harness(t, (_, body) => {
-    if (goalReviewBody(body)) return textReply(JSON.stringify({ decision: 'needs_user', reasonType: 'permission', reason: 'The requested operation was denied.',
-      requirements: [{ text: 'perform the requested operation', kind: 'external_effect', status: 'unavailable', evidenceIds: [] }] }));
     assert.equal(memberBody(body), false, 'a short task need not create a member');
     return ++work === 1 ? done([fn('denied-direct', 'B')]) : textReply('The operation succeeded.');
   }, { text: 'Do it.' });
@@ -110,13 +102,14 @@ test('a short direct request still obeys refusal and cannot report the denied ac
   assert.equal(h.permissions.length, 1, 'the real approval gate is still reached');
   assert.equal(h.executions.length, 0, 'refusal prevents the underlying operation');
   assert.equal(work, 2);
-  assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
-  assert.doesNotMatch(result.normalizedReply.content, /operation succeeded/);
+  assert.equal(result.normalizedReply.completion.outcome, 'partial');
+  assert.equal(result.normalizedReply.completion.reason, 'NO_TOOL_SUCCEEDED');
+  assert.match(result.normalizedReply.content, /the changes or actions tried this time were not carried out/);
   assert.equal(h.events.some(row => /^internal:/.test(row.event?.id || '')), false);
 });
 
 test('main chat sends native definitions, authorizes valid calls and returns all outputs across three real HTTP turns', async t => {
-  const h = await harness(t, (round, body) => goalReviewBody(body) ? successfulReadReview(body) : done(round === 1
+  const h = await harness(t, round => done(round === 1
     ? [reasoning('rs-1'), fn('a', 'A'), fn('b', 'B'), fn('bad', 9), fn('hidden', 'secret', 'not_in_role')]
     : round === 2 ? [reasoning('rs-2'), fn('c', 'C')] : [message]));
   const result = await h.run();
@@ -124,9 +117,8 @@ test('main chat sends native definitions, authorizes valid calls and returns all
   assert.deepEqual(h.executions, ['A', 'C']);
   assert.equal(h.permissions.length, 3, 'invalid/unknown calls never reach the authorization gate');
   assert.equal(new Set(h.permissions.map(p => p.requestId)).size, 3);
-  assert.equal(h.requests.length, 4);
-  assert.ok(h.requests.slice(0, 3).every(r => r.path === '/v1/responses' && r.body.tools.some(t => t.name === 'fixture_lookup' && t.strict)));
-  assert.equal(h.requests[3].body.tools, undefined, 'the goal check has no tool definitions');
+  assert.equal(h.requests.length, 3, 'whoever did the work answers; no further request judges it');
+  assert.ok(h.requests.every(r => r.path === '/v1/responses' && r.body.tools.some(t => t.name === 'fixture_lookup' && t.strict)));
   const input = h.requests[2].body.input;
   const outputs = input.filter(i => i.type === 'function_call_output');
   assert.deepEqual(outputs.map(i => i.call_id), ['a', 'b', 'bad', 'hidden', 'c']);
@@ -141,7 +133,7 @@ test('main chat sends native definitions, authorizes valid calls and returns all
 
 for (const hasBody of [true, false]) test(hasBody
   ? 'natural recommendation reaches API-key search execution and retains returned sources'
-  : 'a search title and URL reach the lead but cannot prove a verified recommendation', async t => {
+  : 'a search title and URL reach the lead, and the record says that no page was read', async t => {
   const original = getTool('web_search');
   let searches = 0;
   unregisterTool('web_search');
@@ -157,14 +149,6 @@ for (const hasBody of [true, false]) test(hasBody
   const venue = [{ ...message, content: [{ type: 'output_text', text: '[Fixture venue](https://example.com/venue)', annotations: [] }] }];
   const lead = [], member = [];
   const h = await harness(t, (_, body) => {
-    if (goalReviewBody(body)) {
-      if (!hasBody) return successfulReadReview(body, 'The venue and its returned source link');
-      const page = checkerRequest(body).observations.find(row => row.type === 'source' && row.url === 'https://example.com/venue');
-      assert.ok(page?.ok && page.executed && page.reading === 'extracted');
-      assert.match(page.text, /brunch in Surry Hills/);
-      return textReply(JSON.stringify({ decision:'complete', reasonType:'fulfilled',
-        requirements:[{text:'The venue and its returned source link', kind:'external_fact', status:'met', evidenceIds:[page.id]}] }));
-    }
     if (memberBody(body)) { member.push(body); return done(member.length === 1 ? [searchCall] : venue); }
     lead.push(body); return done(lead.length === 1 ? [routeCall('route-1', 'Find well-reviewed Surry Hills restaurants and keep their source links.')] : venue);
   }, { text: 'Surry Hills 有什么好吃的饭店？' });
@@ -175,13 +159,9 @@ for (const hasBody of [true, false]) test(hasBody
   assert.match(JSON.stringify(lead[0]), /retrieve public evidence/);
   assert.match(JSON.stringify(member[1].input), /https:\/\/example.com\/venue/);
   assert.match(JSON.stringify(lead[1].input), /https:\/\/example.com\/venue/, 'the source reaches the lead through the handoff');
-  if (hasBody) {
-    assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/);
-    assert.equal(result.normalizedReply.completion.outcome, 'completed');
-  } else {
-    assert.equal(result.normalizedReply.completion.outcome, 'unverified');
-    assert.doesNotMatch(result.normalizedReply.content, /https:\/\/example.com\/venue/);
-  }
+  assert.match(result.normalizedReply.content, /https:\/\/example.com\/venue/, 'what was found is delivered either way');
+  assert.equal(result.normalizedReply.completion.outcome, 'completed');
+  assert.equal(result.normalizedReply.completion.goalState, hasBody ? 'supported' : 'unverified');
 });
 
 test('network-disabled Agent gets an honest unavailable plan for a natural recommendation', async t => {
@@ -268,8 +248,7 @@ test('a turn deadline aborts an in-flight model request without executing a late
 
 
 test('a supplement typed during a tool step reaches the very next model request, and one typed while the answer is written sends the turn back to work', async t => {
-  const h = await harness(t, (round, body) => {
-    if (goalReviewBody(body)) return successfulReadReview(body, 'Read C after the user amendment and summarize');
+  const h = await harness(t, round => {
     // The first amendment arrives after A actually executed; the second arrives while a draft is in flight.
     if (round === 2) addSupplement('fixture-chat', '最后再写个总结');
     return done(round === 1 ? [fn('a', 'A')] : round === 3 ? [fn('c', 'C')] : [message]);
@@ -279,8 +258,8 @@ test('a supplement typed during a tool step reaches the very next model request,
   const result = await h.run();
   assert.equal(result.normalizedReply.content, '核对完成。');
   // Tool round, the answer written while the second supplement arrived, the answer written with it in view,
-  // the requested C read, the fresh summary, and its check. The stale answer is never checked.
-  assert.equal(h.requests.length, 5);
+  // the requested C read and the fresh summary.
+  assert.equal(h.requests.length, 4);
   assert.equal(JSON.stringify(h.requests[0].body).includes('只核对 C'), false);
   const next = JSON.stringify(h.requests[1].body.input);
   assert.ok(next.includes('只核对 C，不要 A'), 'the next model request carries the supplement');
@@ -289,9 +268,7 @@ test('a supplement typed during a tool step reaches the very next model request,
   assert.ok(h.events.some(e => e.type === 'execution_event' && e.event.id?.startsWith('supplement:') && e.event.output === '只核对 C，不要 A'));
   assert.deepEqual(usedSupplements('fixture-chat').map(e => e.text), ['只核对 C，不要 A', '最后再写个总结']);
   assert.match(JSON.stringify(h.requests[2].body.input), /最后再写个总结/, 'the work request after the second supplement carries it');
-  assert.equal(goalReviewBody(h.requests[2].body), false, 'that request is work, not the check of the stale answer');
-  assert.equal(goalReviewBody(h.requests[4].body), true);
-  assert.deepEqual(endSupplements('fixture-chat'), [], 'both supplements reached the model before the answer that was checked');
+  assert.deepEqual(endSupplements('fixture-chat'), [], 'both supplements reached the model before the answer that was delivered');
 });
 
 // Team members are Agents the user created (the built-in lanes are no team members since 2026-11-07).
@@ -374,41 +351,37 @@ for (const evidence of ['read', 'snippet', 'unrelated', 'empty']) test('completi
   const call = { ...fn('research-read', 'Sydney brunch', 'web_search'), arguments: JSON.stringify({ query: 'Sydney brunch', weatherLocation: null, num_results: null, freshness: null, noCache: null, allowBlockedDomains: null }) };
   let modelTurns = 0, memberTurns = 0;
   const h = await harness(t, (_, body) => {
-    if (JSON.stringify(body).includes("You are Melo's task completion checker")) {
-      assert.equal(body.tools?.length || 0, 0);
-      const read = observedId(body, 'research-read:source:0'), checked = evidence === 'read' && !!read;
-      return done([{ ...message, content: [{ type: 'output_text', text: JSON.stringify({ decision: checked ? 'complete' : 'partial', reasonType: checked ? 'fulfilled' : 'unavailable', reason: 'Fixture review of supplied page evidence', requirements: [{ text: 'Research Sydney brunch', kind: 'external_fact', status: checked ? 'met' : 'missing', evidenceIds: checked ? [read] : [] }] }), annotations: [] }] }]);
-    }
     if (!body.tools?.length) return done([{ ...message, content: [{ type: 'output_text', text: 'factual', annotations: [] }] }]);
     if (memberBody(body)) return done(++memberTurns === 1 ? [call] : [{ ...message, content: [{ type: 'output_text', text: 'Sydney brunch: https://fixture.invalid/menu', annotations: [] }] }]);
     return done(++modelTurns === 1 ? [routeCall('route-1', 'Research Sydney brunch and read the menu page.')] : [{ ...message, content: [{ type: 'output_text', text: 'Sydney brunch: https://fixture.invalid/menu', annotations: [] }] }]);
   }, { text: 'Research Sydney brunch' });
   const result = await h.run();
-  assert.equal(searches, 1); assert.equal(modelTurns, 2, 'the separate goal check cannot replay actions'); assert.equal(memberTurns, 2);
-  assert.equal(result.normalizedReply.completion.outcome, evidence === 'read' ? 'completed' : 'partial');
-  assert.equal(result.normalizedReply.completion.goalState, evidence === 'read' ? 'supported' : 'unverified');
+  assert.equal(searches, 1); assert.equal(modelTurns, 2); assert.equal(memberTurns, 2);
+  assert.match(result.normalizedReply.content, /fixture.invalid\/menu/);
+  assert.equal(result.normalizedReply.completion.outcome, 'completed');
+  // Whether a page was read is a fact of the receipts. Whether its words fit the question is not matched by rules.
+  assert.equal(result.normalizedReply.completion.goalState, { read: 'supported', unrelated: 'supported', snippet: 'unverified', empty: 'unverified' }[evidence]);
   assert.equal(JSON.stringify(result.normalizedReply.completion).includes('breakfast dishes'), false);
 });
-test('tool ok and final prose are not goal verification', async t => {
+test('a recorded action completes the turn without a further request', async t => {
   const h = await harness(t, round => done(round === 1 ? [fn('effect', 'A')] : [message]));
   const result = await h.run();
-  assert.equal(h.executions.length, 1); assert.equal(h.requests.length, 3);
-  // Delivered, and the check gave no verdict: never "completed", and since 2026-11-10 "unverified" rather than "partial".
-  assert.equal(result.normalizedReply.completion.outcome, 'unverified');
-  assert.equal(result.normalizedReply.completion.reason, 'GOAL_CHECK_UNAVAILABLE');
+  assert.equal(h.executions.length, 1); assert.equal(h.requests.length, 2);
+  assert.equal(result.normalizedReply.completion.outcome, 'completed');
+  assert.equal(result.normalizedReply.completion.reason, 'ACTIONS_RECORDED');
 });
 
 for (const count of [9, 32]) {
   test(`main chat executes and pairs all ${count} accepted calls before requesting the final answer`, async t => {
     const queries = Array.from({ length: count }, (_, i) => `batch-${i}`);
-    const h = await harness(t, (round, body) => goalReviewBody(body) ? successfulReadReview(body) : done(round === 1
+    const h = await harness(t, round => done(round === 1
       ? queries.map((query, i) => fn(`batch-call-${i}`, query))
       : [message]));
     const result = await h.run();
     assert.equal(result.normalizedReply.content, '核对完成。');
     assert.deepEqual([...h.executions].sort(), [...queries].sort(), 'concurrent tools may execute out of order, but each call must execute exactly once');
     assert.equal(h.permissions.length, count);
-    assert.equal(h.requests.length, 3);
+    assert.equal(h.requests.length, 2);
     const outputs = h.requests[1].body.input.filter(item => item.type === 'function_call_output');
     assert.deepEqual(outputs.map(item => item.call_id), queries.map((_, i) => `batch-call-${i}`));
     assert.ok(outputs.every(item => JSON.parse(item.output).ok));
@@ -423,10 +396,6 @@ test('main chat rejects an oversized batch before any authorization or execution
   assert.equal(h.executions.length, 0);
 });
 
-const goalReviewBody = body => JSON.stringify(body).includes("You are Melo's task completion checker");
-const goalReport = (decision, evidenceIds = [], reasonType = 'lookup_missing') => JSON.stringify({ decision, reasonType, reason: decision === 'complete' ? '已回答演唱会当天天气' : '还缺场馆和天气', nextStep: '根据演出名称查询公开场馆，再查询演出当天天气', requirements: [{ text: '演唱会当天天气', kind: 'external_fact', status: decision === 'complete' ? 'met' : 'missing', evidenceIds }] });
-const textReply = text => done([{ ...message, content: [{ type: 'output_text', text, annotations: [] }] }]);
-
 test('calendar intermediate answer continues through venue and weather in one metered HTTP turn', async t => {
   const original = getTool('web_search'); let calendars = 0; const queries = [];
   registerTool({ id: 'calendar_list_events', name: 'Calendar fixture', description: 'Read the calendar fixture', readOnly: true, requiresPermission: false,
@@ -435,14 +404,8 @@ test('calendar intermediate answer continues through venue and weather in one me
   unregisterTool('web_search');
   registerTool({ ...webSearchTool, requiresPermission: false, run: async args => { queries.push(args.query); return { ok: true, output: queries.length === 1 ? 'Official event: Example Arena, Sydney, 31 October 2026.' : 'Weather at Example Arena on 31 October 2026: 18 C, rain probability 20%.', completionSources: [{ url: `https://fixture.invalid/${queries.length === 1 ? 'venue' : 'weather'}`, reading: 'extracted', content: queries.length === 1 ? 'Official event BigBang at Example Arena, Sydney, 31 October 2026.' : 'Forecast for Sydney Example Arena on 31 October 2026: 18 C, rain probability 20%.' }] }; } });
   t.after(() => { unregisterTool('calendar_list_events'); unregisterTool('web_search'); if (original) registerTool(original); });
-  let work = 0, checks = 0, memberTurns = 0, memberChecks = 0;
+  let work = 0, memberTurns = 0;
   const h = await harness(t, (_, body) => {
-    if (goalReviewBody(body)) {
-      assert.equal(body.tools, undefined);
-      // The member checks its own assignment; the lead checks the user's goal.
-      if (!String(checkerRequest(body).goal || '').includes('下周演唱会当天')) { memberChecks++; return textReply(goalReport('complete', [observedId(body, 'weather:source:0')].filter(Boolean), 'fulfilled')); }
-      checks++; return textReply(goalReport(checks === 1 ? 'continue' : 'complete', checks === 1 ? [] : [observedId(body, 'weather:source:0')], checks === 1 ? 'lookup_missing' : 'fulfilled'));
-    }
     if (!body.tools?.length) return textReply('factual');
     if (memberBody(body)) {
       memberTurns++;
@@ -451,66 +414,35 @@ test('calendar intermediate answer continues through venue and weather in one me
     }
     work++;
     if (work === 1) return done([fn('calendar', 'next concert', 'calendar_list_events')]);
-    if (work === 2) return textReply('找到了演唱会，请告诉我场馆地址。');
+    if (work === 2) return textReply('找到了演唱会。\n[UNCERTAIN: 场馆在哪里，当天天气如何]');
     if (work === 3) return done([routeCall('route-venue', 'Find the official venue of the BigBang concert on 31 October 2026, then the weather there that day.')]);
     return textReply('演唱会在 Example Arena，当天约 18 度，降雨概率 20%。');
   }, { text: '帮我看看日历，下周演唱会当天的天气怎么样？' });
   const result = await h.run();
-  assert.equal(calendars, 1); assert.equal(queries.length, 2); assert.equal(work, 4); assert.equal(checks, 2); assert.equal(memberTurns, 3);
-  assert.equal(h.requests.length, work + checks + memberTurns + memberChecks, 'lead, member and every check use the original metered request path');
+  assert.equal(calendars, 1); assert.equal(queries.length, 2); assert.equal(work, 4); assert.equal(memberTurns, 3);
+  assert.equal(h.requests.length, work + memberTurns, 'lead and member use the original metered request path');
   assert.equal(result.normalizedReply.completion.outcome, 'completed');
-  assert.equal(result.normalizedReply.completion.task.corrections, 1);
-  assert.match(result.normalizedReply.content, /18 度/); assert.doesNotMatch(result.normalizedReply.content, /告诉我场馆/);
+  assert.match(result.normalizedReply.content, /18 度/); assert.doesNotMatch(result.normalizedReply.content, /没能查实|UNCERTAIN/);
 });
 
-for (const mode of ['ambiguity', 'malformed', 'attempted-tool', 'repeated-missing', 'changing-missing']) test('goal review stops safely: ' + mode, async t => {
-  let work = 0, checks = 0;
-  const h = await harness(t, (_, body) => {
-    if (goalReviewBody(body)) {
-      checks++; assert.equal(body.tools, undefined);
-      if (mode === 'ambiguity') return textReply(goalReport('needs_user', [], 'ambiguity'));
-      if (mode === 'attempted-tool') return done([fn('forbidden-review-call', 'extra')]);
-      if (['repeated-missing','changing-missing'].includes(mode)) return textReply(goalReport('continue'));
-      return textReply('not valid JSON');
-    }
-    return ++work === 1 ? done([fn('initial', 'A')]) : textReply(mode === 'changing-missing' ? `已有内容保留。改写 ${work}` : '已有内容保留。');
+test('an open point that stays open is asked for once and then said, with the answer', async t => {
+  for (const [name, answers] of [['the same words', ['已有内容。\n[UNCERTAIN: 价格]', '已有内容。\n[UNCERTAIN: 价格]']], ['other words', ['已有内容。\n[UNCERTAIN: 价格]', '已有内容，改写。\n[UNCERTAIN: 价格]']]]) await t.test(name, async t => {
+    let work = 0;
+    const h = await harness(t, () => ++work === 1 ? done([fn('initial', 'A')]) : textReply(answers[work - 2]));
+    const result = await h.run();
+    assert.deepEqual(h.executions, ['A']);
+    assert.equal(h.requests.length, 3, 'the read, the answer, and one more round for the open point');
+    assert.match(result.normalizedReply.content, /^已有内容.*\n\n没能查实：价格$/s);
+    assert.equal(result.normalizedReply.completion.outcome, 'completed');
+    assert.equal(result.normalizedReply.completion.reason, 'OPEN_CLAIM');
   });
-  const result = await h.run();
-  assert.deepEqual(h.executions, ['A']); assert.equal(h.permissions.length, 1);
-  assert.doesNotMatch(result.normalizedReply.content, /已有内容保留/, 'a rejected candidate cannot remain as a certain answer');
-  assert.match(result.normalizedReply.content, mode === 'ambiguity' ? /确认|input/ : ['repeated-missing', 'changing-missing'].includes(mode) ? /尚未完成|incomplete/ : /核对|checked/);
-  // The same answer offered again after it was sent back gets that verdict again without a check request
-  // (goal.js, merged from codex/reply-latency-20261109); an answer whose wording changed is checked every time.
-  assert.equal(checks, mode === 'changing-missing' ? 3 : 1);
-  // A check that judged the answer keeps its verdict; one that gave none (unreadable, or it tried a tool) leaves the answer unverified.
-  assert.equal(result.normalizedReply.completion.outcome, mode === 'ambiguity' ? 'needs_user' : ['repeated-missing', 'changing-missing'].includes(mode) ? 'partial' : 'unverified');
-  if (['repeated-missing', 'changing-missing'].includes(mode)) assert.equal(result.normalizedReply.completion.reason, 'GOAL_CORRECTION_LIMIT');
-  // Four work requests either way: the correction allowance is the same. Three checks, or one.
-  if (mode === 'changing-missing') { assert.equal(h.requests.length, 7); assert.equal(work, 4); }
-  if (mode === 'repeated-missing') { assert.equal(h.requests.length, 5); assert.equal(work, 4); }
-  // Every verdict is shown in the task space, the two that were applied again without a request too.
-  if (['repeated-missing', 'changing-missing'].includes(mode)) {
-    const shown = h.events.filter(row => row.type === 'execution_event' && /^goal-check:/u.test(row.event?.id || '') && row.event.status === 'failed');
-    assert.equal(new Set(shown.map(row => row.event.id)).size, 3);
-    assert.ok(shown.every(row => row.event.goalReview), 'each with the requirements the check listed');
-  }
 });
 
-test('a provider failure during the tool-free check withholds the candidate and executes nothing else', async t => {
-  let work = 0;
-  const h = await harness(t, (_, body) => goalReviewBody(body) ? 'data: broken-json\n\n' : ++work === 1 ? done([fn('initial', 'A')]) : textReply('已经取得的结果。'));
-  const result = await h.run();
-  assert.doesNotMatch(result.normalizedReply.content, /已经取得的结果/);
-  assert.match(result.normalizedReply.content, /核对|checked/);
-  assert.equal(result.normalizedReply.completion.outcome, 'unverified');
-  assert.equal(h.executions.length, 1); assert.equal(h.requests.length, 3);
-});
-
-test('cancelling during a goal check cannot continue tools or publish a fabricated completion', async t => {
+test('cancelling while an open point is settled cannot continue tools or publish a completion', async t => {
   const controller = new AbortController(); let work = 0;
-  const h = await harness(t, (_, body) => {
-    if (goalReviewBody(body)) { controller.abort(new Error('stop goal check')); return textReply(goalReport('continue')); }
-    return ++work === 1 ? done([fn('initial', 'A')]) : textReply('candidate');
+  const h = await harness(t, () => {
+    if (++work === 3) { controller.abort(new Error('stop')); return done([fn('late', 'C')]); }
+    return work === 1 ? done([fn('initial', 'A')]) : textReply('candidate\n[UNCERTAIN: one point]');
   });
   await assert.rejects(h.run(controller.signal));
   assert.deepEqual(h.executions, ['A']); assert.equal(h.permissions.length, 1);
@@ -524,9 +456,6 @@ test('partial team member returns findings and the lead continues missing work t
   let memberWork = 0, leadWork = 0, deliveries = 0;
   const h = await harness(t, (_n, body) => {
     const member = body.model === 'research-model';
-    if (goalReviewBody(body)) return textReply(JSON.stringify(member
-      ? {decision:'partial',requirements:[{text:'Read C',kind:'external_fact',status:'missing',evidenceIds:[]}]}
-      : {decision:'complete',reasonType:'fulfilled',requirements:[{text:'Read A and C',kind:'external_fact',status:'met',evidenceIds:['member:0:member-read','lead-gap']}]}));
     if (JSON.stringify(body).includes('execution allowance is ending')) {deliveries++; return textReply('Found A. C remains unread.');}
     if (member) {memberWork++;return done([fn('member-read','A')]);}
     leadWork++;
@@ -536,7 +465,7 @@ test('partial team member returns findings and the lead continues missing work t
   const result = await h.run();
   assert.equal(memberWork,1);assert.equal(deliveries,1);assert.equal(leadWork,2);
   assert.deepEqual(h.executions,['A','C'],'the lead fills the gap without repeating the member read');
-  assert.equal(h.requests.length,6);assert.equal(result.normalizedReply.completion.outcome,'completed');
+  assert.equal(h.requests.length,4);assert.equal(result.normalizedReply.completion.outcome,'completed');
   assert.match(result.normalizedReply.content,/A and C/);
 });
 
@@ -567,8 +496,8 @@ test('a coding chat reads its rules, streams a real command and continues the sa
   assert.ok(h.events.some(({type, event}) => type === 'command_finished' && event.handle === started.handle));
   assert.equal(stopLiveCommand(started.chatId, started.handle), false);
   assert.match(JSON.stringify(h.requests[1].body.input), /STOPPED_BY_USER|stopped by the user/i);
-  assert.doesNotMatch(result.normalizedReply.content, /核对完成/);
-  assert.notEqual(result.normalizedReply.completion.outcome, 'completed');
+  assert.equal(result.normalizedReply.completion.outcome, 'partial');
+  assert.equal(result.normalizedReply.completion.reason, 'NO_TOOL_SUCCEEDED', 'a stopped command is no completed one');
 });
 
 test('a queued network ban reaches an explicit team before its first HTTP call',async t=>{

@@ -158,7 +158,6 @@ export async function runChatAgentExecutionGraph({
     apiKey: config.activeLlmProfileId ? config.apiKey : env.MELO_API_KEY || env.OPENAI_API_KEY || config.apiKey,
     baseUrl: config.activeLlmProfileId ? config.baseUrl : env.MELO_BASE_URL || env.OPENAI_BASE_URL || config.baseUrl,
     model: config.conversationModelSelected ? config.model : config.activeLlmProfileId ? '' : env.MELO_MODEL || '',
-    verifier: env.MELO_VERIFIER_MODEL || '',
   };
   const isRemoteChannel = background && Boolean(channelContext?.channelId);
 
@@ -203,7 +202,7 @@ export async function runChatAgentExecutionGraph({
    * @property {*} contextBudget resolved prompt / history token budget
    * @property {*} turnContextPlacement 'message' (default) or 'system'
    * @property {*} promptDebug MELO_PROMPT_DEBUG=1
-   * @property {*} modelOverrides { apiKey, baseUrl, model, verifier } after env / profile resolution
+   * @property {*} modelOverrides { apiKey, baseUrl, model } after env / profile resolution
    * @property {*} risk how serious the turn is now: `level`, raised by any node and never lowered (execution/turnRisk.js)
    * @type {TurnContext}
    */

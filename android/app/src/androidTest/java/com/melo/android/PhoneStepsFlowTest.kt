@@ -267,7 +267,6 @@ class PhoneStepsFlowTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val body = MeloJson.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
-                    if (PhoneLoopFixture.isReview(body)) return PhoneLoopFixture.review(answer, "c2")
                     offered += body.getValue("tools").jsonArray.map { it.jsonObject.getValue("function").jsonObject.text("name") }
                     val results = body.getValue("messages").jsonArray.map { it.jsonObject }.filter { it.text("role") == "tool" }
                     val content = results.lastOrNull()?.text("content") ?: return PhoneLoopFixture.call("c1", args("observe"))

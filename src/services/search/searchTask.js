@@ -196,6 +196,9 @@ const REASON_VOCABULARY = Object.freeze({
   // Input
   'invalid-url': ERROR_CODES.INVALID_INPUT,
   'invalid-query': ERROR_CODES.INVALID_INPUT,
+  // The engines were asked and gave no search: a robot check, or an error of theirs
+  'search-refused': ERROR_CODES.PROVIDER_DOWN,
+  'search-failed': ERROR_CODES.PROVIDER_DOWN,
   // Provider missing
   'cli-missing-or-no-content': ERROR_CODES.PROVIDER_DOWN,
   'no-reader-fn': ERROR_CODES.PROVIDER_DOWN,

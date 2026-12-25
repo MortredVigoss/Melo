@@ -10,11 +10,18 @@ export async function hostedConnectionFingerprint(config, { accountId } = {}) {
   return digest(connectionIdentity(captured));
 }
 
+/**
+ * 'verified': a search was seen to work on exactly this connection within a day. 'builtin': a ChatGPT login, whose
+ * service is known to have web search. Another endpoint that speaks the same protocol may reject the tool, so
+ * it stays 'unknown' until it was tested.
+ */
 export async function resolveHostedSearchCapability(config, options = {}) {
+  const untested = { status: config.authMode === 'codex' ? 'builtin' : 'unknown' };
   const capturedProof = config.llmProfiles?.[config.activeLlmProfileId]?.searchTest?.proof || config.searchTest?.proof;
-  if (!capturedProof) return { status: 'unknown' };
+  if (!capturedProof) return untested;
   const fingerprint = await hostedConnectionFingerprint(config, options);
-  return hostedCapability(capturedProof, fingerprint, options.now ?? Date.now());
+  const proven = hostedCapability(capturedProof, fingerprint, options.now ?? Date.now());
+  return proven.status === 'verified' ? proven : untested;
 }
 
 export async function probeHostedSearch(config, { reply, signal, accountId } = {}) {

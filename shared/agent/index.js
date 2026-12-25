@@ -104,7 +104,7 @@ export function evaluate(input) {
       case 'locale': value = localeOperation({ ...input, readLanguage: familyReading(input.interpretation, 'intent')?.replyLanguage }); break;
       case 'providerDefaults': value = PROVIDER_DEFAULTS; break;
       case 'modelCapabilities': value = modelCapabilityOperation(input); break;
-      case 'loopPolicy': value = AGENT_LOOP_CONTRACT.loop; break;
+      case 'loopPolicy': value = { ...AGENT_LOOP_CONTRACT.loop, finishingInstructions: AGENT_LOOP_CONTRACT.uncertainty.rules.join('\n') }; break;
       case 'delivery': value = deliveryOperation(input); break;
       case 'goal': value = goalOperation(input); break;
       case 'toolEffect': value = toolEffect(input.name, input.arguments, input.declaration); break;

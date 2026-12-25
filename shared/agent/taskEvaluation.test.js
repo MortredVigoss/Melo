@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { evaluate } from './index.js';
 import { taskEvaluationSummary, updateTaskEvaluation } from './taskEvaluation.js';
-import { startGoal, goalCandidate, reviewGoal, goalOperation, goalReviewRequest, GOAL_LIMITS } from './goal.js';
+import { startGoal, goalCandidate, goalOperation } from './goal.js';
 const fixtures=JSON.parse(readFileSync(new URL('./fixtures/task-evaluation.json',import.meta.url)));
 const context=vm.createContext({}, {codeGeneration:{strings:false,wasm:false}});
 vm.runInContext(readFileSync(new URL('./dist/agent-core.js',import.meta.url),'utf8'),context);
@@ -18,17 +18,6 @@ for(const fixture of fixtures)test('B shared policy: '+fixture.name,()=>{
  }
  for(const [key,value]of Object.entries(fixture.expected||{}))assert.deepEqual(taskEvaluationSummary(state)?.[key],value,key);
  if(fixture.expectedError)assert.ok(state.error?.includes(fixture.expectedError),state.error);else assert.equal(state.error,null);
-});
-
-test('independent checker cannot approve an unmet explicit quantity, even with valid evidence and a high score',()=>{
- const f=fixtures.find(f=>f.name.includes('exact 20 does not'));
- let state;for(const step of f.steps)state=updateTaskEvaluation(state,step.args,step.context);
- const obs=f.steps[1].context.observations;
- let goal={...startGoal(f.steps[0].context.goal),evaluation:state};
- goal=goalCandidate(goal,{reply:'Eight products found.',tools:['fetch_url'],observations:obs});
- const checked=reviewGoal(goal,JSON.stringify({decision:'complete',evaluationValid:true,reason:'done',requirements:[{text:'20 products',status:'met',kind:'external_fact',evidenceIds:['s1']}]}),obs);
- assert.equal(checked.decision,'continue');assert.ok(checked.feedback.includes('12 still missing'));
- goal=goalOperation({action:'amend',state:goal,amendment:'Also keep within a 100 AUD total budget.'});assert.equal(goal.evaluation.stale,true);
 });
 
 test('member allocation preserves lead and delivery reserves without granting extra root resources',()=>{
@@ -172,8 +161,8 @@ test('plan A: a cited adjustment lowers only a soft target, without waiting for 
  const explicitContract={action:'contract',data:JSON.stringify({category:'events',unit:'events',explicitCount:{value:20,quote:'20 products'}})};
  const explicit=updateTaskEvaluation(updateTaskEvaluation(null,explicitContract,contract.context),{action:'batch',data},first.context);
  assert.equal(explicit.summary.adjusted,false);assert.equal(explicit.summary.stop,'continue');
- const unsupported=updateTaskEvaluation(updateTaskEvaluation(null,contract.args,contract.context),{action:'batch',data:JSON.stringify({...JSON.parse(first.args.data),adjustment:{reason:'Only one exists.',evidence:[{id:obs.id,quote:'invented scarcity quote'}]}})},first.context);
- assert.equal(unsupported.summary.adjusted,false,'an adjustment needs a quote that the read page really contains');
+ const unsupported=updateTaskEvaluation(updateTaskEvaluation(null,contract.args,contract.context),{action:'batch',data:JSON.stringify({...JSON.parse(first.args.data),adjustment:{reason:'Only one exists.',evidence:[{id:'a-page-never-read',quote:obs.text}]}})},first.context);
+ assert.equal(unsupported.summary.adjusted,false,'an adjustment needs a page that was read');
 });
 
 test('plan A: only a count in the user words is frozen',()=>{
@@ -194,29 +183,13 @@ test('short exact currency references and compact row evidence count without rep
  const compact={...item,fields:Object.fromEntries(Object.entries(item.fields).map(([k,v])=>[k,v.value])),evidence:item.fields.name.evidence};
  updated=updateTaskEvaluation(state,{action:'batch',data:JSON.stringify({items:[compact],gaps:[]})},f.steps[1].context);
  assert.equal(updated.summary.verified,1);
- item.fields.currency.evidence[0].quote='A';updated=updateTaskEvaluation(state,{action:'batch',data:JSON.stringify({items:[item],gaps:[]})},f.steps[1].context);
- assert.equal(updated.summary.verified,0,'a short unrelated fragment cannot prove a currency');
+ item.fields.currency.evidence[0].id='a-page-never-read';updated=updateTaskEvaluation(state,{action:'batch',data:JSON.stringify({items:[item],gaps:[]})},f.steps[1].context);
+ assert.equal(updated.summary.verified,0,'every field needs a page that was read');
 });
 test('invalid coordinator updates are bounded independently of tool rounds',()=>{
  let state;for(let i=0;i<3;i++)state=updateTaskEvaluation(state,{action:'batch',data:'{}'},{revision:1});
  assert.equal(state.closed,true);assert.equal(state.invalidUpdates,3);
  state=updateTaskEvaluation(state,{action:'contract',data:'{"category":"events"}'},{revision:1});assert.equal(state.closed,true);assert.equal(state.contract,undefined);
-});
-
-test('final reviewer retains actual late-page candidate evidence beyond the generic 2000-character preview',()=>{
- const quote='Model F20 is available in AU for 119 AUD including delivery.';
- const body='Unrelated catalog preface. '.repeat(180)+quote+' End of complete catalog.';
- const observation={id:'catalog',type:'tool',name:'catalog_read',ok:true,executed:true,text:body};
- const goal={...startGoal('Find 20 products'),evaluation:{items:[{fields:{model:{evidence:[{id:'catalog',quote}]}}}]}};
- for(const limitDelivery of [false,true]) {
-  const request=JSON.parse(goalReviewRequest({...goal,limitDelivery},[observation]).messages[0].content);
-  assert.ok(request.observations[0].text.includes(quote));
-  assert.ok(request.observations.reduce((sum,row)=>sum+row.text.length,0)<=GOAL_LIMITS.evidenceChars);
-  assert.ok(request.observations[0].text.includes('End of complete catalog.'));
- }
- const malicious=structuredClone(goal);malicious.evaluation.items[0].fields.model.evidence[0].quote='Made up stock';
- const request=JSON.parse(goalReviewRequest(malicious,[observation]).messages[0].content);
- assert.ok(!request.observations.some(row=>row.text.includes('Made up stock')),'stored ledger text never manufactures host evidence');
 });
 
 test('C3: a member slice follows its round allowance plus the delivery reserve',async()=>{
@@ -246,30 +219,30 @@ test('a frozen user count still permits adding a missed constraint without relax
   assert.match(contract(revised, { constraints }).error, /frozen/);
 });
 
-test('a verified change of task can supersede an obsolete ledger, but the checker alone cannot drop it', () => {
+test('fewer than the user asked for sends the Agent on once; a ledger from before an amendment does not', () => {
   const question = 'Find 20 products in AU.';
   const evaluation = updateTaskEvaluation(null, { action: 'contract', data: { category: 'products', explicitCount: { value: 20, quote: '20 products' } } }, { goal: question, revision: 1 });
-  const initial = { ...startGoal(question), evaluation };
+  const initial = { ...startGoal(question), evaluation }, reply = 'A model number identifies the product variant.', candidate = state => goalCandidate(state, { reply, tools: ['task_progress'] });
+  const first = candidate(initial);
+  assert.equal(first.decision, 'continue'); assert.match(first.feedback, /asked for 20; your task_progress ledger holds 0 that fit/);
+  assert.equal(candidate(first).phase, 'finished');
   const changed = goalOperation({ action: 'amend', state: initial, amendment: 'Cancel that comparison. Just explain what a model number is.' });
-  const check = (state, needsEvaluation = false) => reviewGoal(goalCandidate(state, { reply: 'A model number identifies the product variant.', tools: ['task_progress'] }),
-    JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation, turnKind: 'answer', reasonType: 'self_contained',
-      requirements: [{ text: 'Explain the term', kind: 'response', status: 'met', evidenceIds: [] }] }));
-  assert.equal(check(initial).decision, 'continue');
-  assert.equal(check(changed, true).decision, 'continue');
-  const checked = check(changed);
-  assert.equal(checked.decision, 'deliver');
-  assert.equal(checked.evaluation, undefined);
-  assert.equal(changed.evaluation.stale, true);
+  assert.equal(changed.evaluation.stale, true); assert.equal(candidate(changed).phase, 'finished');
 });
 
-test('ledger excerpts leave evidence space for the newest gap-closing observation', () => {
-  const prior = Array.from({ length: 10 }, (_, i) => ({ id: 'page' + i, type: 'source', ok: true, executed: true,
-    reading: 'extracted', text: 'A'.repeat(900) + 'verified row ' + i + 'B'.repeat(900) }));
-  const newest = { id: 'latest', type: 'source', ok: true, executed: true, reading: 'extracted', text: 'The requested date and time are available.' };
-  const evaluation = { items: prior.map((row, i) => ({ fields: { name: { evidence: [{ id: row.id, quote: 'verified row ' + i }] } } })) };
-  const request = goalReviewRequest({ ...startGoal('Check the date'), evaluation }, [...prior, newest]);
-  const rows = JSON.parse(request.messages[0].content).observations;
-  assert.equal(rows.find(row => row.id === newest.id).text, newest.text);
-  assert.ok(rows.reduce((sum, row) => sum + row.text.length, 0) <= GOAL_LIMITS.evidenceChars);
-  prior.forEach((page, i) => assert.ok(rows.find(row => row.id === page.id).text.includes('verified row ' + i)));
+// 2026-12-26: a real question about events in Melbourne. The Agent cited each page by its address or by a
+// reference of the hosted search, and tidied its quotes; the ledger counted nothing as verified, three times.
+test('a page that was read is cited by its record or its address, whatever the quote looks like', () => {
+ const url='https://fixture.example/jazz/',page={id:'call-1:source:0',type:'source',ok:true,executed:true,reading:'partial',url,text:'| **Sun 27 Dec** | * 3pm - 11pm |'};
+ const fields={name:'Hartbeats Live Jazz',startsAt:'2026-12-27T15:00:00+11:00',place:'22 Whitehart Ln',participation:'public'};
+ const goal='Which open-air events are there on Sunday?',ledger=(id,observations,more={})=>{
+  const context={goal,revision:1,observations};
+  const state=updateTaskEvaluation(updateTaskEvaluation(null,{action:'contract',data:{category:'events'}},context),{action:'batch',data:{items:[{fields:{...fields,...more},evidence:[{id,quote:'Sun 27 Dec 15:00, free'}],match:40,diversity:9,reason:'Open air on Sunday.'}],gaps:[]}},context);
+  assert.equal(state.error,null);return [state.summary.verified,state.items[0].fields.name.evidence.map(ref=>ref.id)];};
+ assert.deepEqual(ledger(page.id,[page]),[1,[page.id]]);
+ assert.deepEqual(ledger('https://fixture.example/jazz?utm_source=x',[{...page,id:'call-0:source:0',ok:false},page]),[1,[page.id]],'the read that worked');
+ assert.deepEqual(ledger('turn752184view1',[page],{url}),[1,[page.id]],'a reference nobody knows: the address of the item says the page');
+ assert.deepEqual(ledger(url,[{...page,reading:'unread',opened:true,text:''}]),[1,[page.id]],'opened by the search of the connection');
+ for(const other of [{...page,reading:'snippet'},{...page,reading:'provider'},{...page,executed:false},{...page,url:'https://elsewhere.example/'}])assert.deepEqual(ledger(url,[other]),[0,[]]);
+ assert.deepEqual(ledger('turn752184view1',[page]),[0,[]]);
 });

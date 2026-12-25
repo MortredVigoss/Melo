@@ -25,7 +25,7 @@
     ],
     "graph": {
       "modules": 794,
-      "edges": 2822,
+      "edges": 2810,
       "roots": [
         "src",
         "desktop-ui",
@@ -767,8 +767,8 @@
       ],
       "modules": {
         "desktop-ui": 44,
-        "shared": 68,
-        "src": 83
+        "shared": 69,
+        "src": 81
       },
       "entryModules": [
         {
@@ -835,12 +835,6 @@
           ]
         },
         {
-          "module": "shared/agent/goal.js",
-          "importedBy": [
-            "platform"
-          ]
-        },
-        {
           "module": "shared/agent/goalReview.js",
           "importedBy": [
             "platform"
@@ -857,6 +851,12 @@
           "module": "shared/agent/imageLanguage.js",
           "importedBy": [
             "media"
+          ]
+        },
+        {
+          "module": "shared/agent/independentReview.js",
+          "importedBy": [
+            "platform"
           ]
         },
         {
@@ -1304,9 +1304,9 @@
         "memory": 28,
         "platform": 94,
         "projects": 10,
-        "settings": 13,
+        "settings": 12,
         "sync": 2,
-        "tools": 51,
+        "tools": 52,
         "voice": 8
       },
       "usedBy": {
@@ -1318,7 +1318,7 @@
         "knowledge": 1,
         "media": 22,
         "memory": 13,
-        "platform": 46,
+        "platform": 45,
         "projects": 1,
         "settings": 16,
         "sync": 4,
@@ -1476,10 +1476,9 @@
           "shared/agent/continuation.test.js",
           "shared/agent/coreFixes.test.js",
           "shared/agent/deliveryBudget.test.js",
+          "shared/agent/evidence.test.js",
           "shared/agent/execution.test.js",
           "shared/agent/goal.test.js",
-          "shared/agent/goalDelivery.test.js",
-          "shared/agent/goalEvidence.test.js",
           "shared/agent/goalReview.test.js",
           "shared/agent/internalRouting.test.js",
           "shared/agent/interpretation/authorizationFamily.test.js",
@@ -1490,7 +1489,6 @@
           "shared/agent/interpretation/neutral.test.js",
           "shared/agent/interpretation/restrictionsFamily.test.js",
           "shared/agent/interpretation/routingFamily.test.js",
-          "shared/agent/latencyPolicy.test.js",
           "shared/agent/limitDelivery.test.js",
           "shared/agent/loopLimits.test.js",
           "shared/agent/media/appLinks.test.js",
@@ -1528,7 +1526,6 @@
           "src/retrieval/intentRouter.test.js",
           "src/retrieval/naturalSearch.test.js",
           "src/retrieval/searchRouter.test.js",
-          "src/retrieval/selfVerification.test.js",
           "src/runtime/agentLoopContract.test.js",
           "src/runtime/liveRuns.test.js",
           "src/runtime/runBudget.test.js",
@@ -1589,6 +1586,7 @@
           "src/services/chat/turnLifecycle.test.js",
           "src/services/chat/turnScheduler.test.js",
           "src/services/chat/voiceTurn.graph.test.js",
+          "src/services/chat/writtenAnswer.graph.test.js",
           "src/shared/conversationTopics.test.js",
           "src/shared/sessionEvents.test.js"
         ],
@@ -2303,7 +2301,7 @@
         "agents": 3,
         "approvals": 8,
         "channels": 2,
-        "chat": 13,
+        "chat": 12,
         "desktop-shell": 18,
         "development": 1,
         "knowledge": 1,
@@ -2610,7 +2608,7 @@
       "modules": {
         "desktop-ui": 28,
         "shared": 1,
-        "src": 112
+        "src": 113
       },
       "entryModules": [
         {
@@ -2745,6 +2743,12 @@
           "importedBy": [
             "approvals",
             "platform"
+          ]
+        },
+        {
+          "module": "src/services/search/engineRefusals.js",
+          "importedBy": [
+            "chat"
           ]
         },
         {
@@ -2987,7 +2991,7 @@
       "usedBy": {
         "agents": 21,
         "approvals": 4,
-        "chat": 51,
+        "chat": 52,
         "desktop-shell": 13,
         "media": 5,
         "memory": 1,
@@ -5019,7 +5023,7 @@
         "agents": 32,
         "approvals": 18,
         "channels": 6,
-        "chat": 46,
+        "chat": 45,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -5945,11 +5949,10 @@
         "src/agents/skillExecutor.js",
         "src/agents/subAgent.js",
         "src/domain/agent/capabilityElevation.js",
-        "src/retrieval/selfVerification.js",
-        "src/retrieval/verificationEvidence.js",
         "src/services/chat/chatExecutionRunner.js",
         "src/services/chat/codingProject.js",
         "src/services/chat/supplements.js",
+        "src/services/chat/systemPrompt.js",
         "src/services/chat/toolTraceReplay.js",
         "src/tools/builtins/readHistoryTool.js",
         "src/tools/executor.js",

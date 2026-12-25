@@ -7,7 +7,6 @@ import { LIMIT_NAMES } from './schema.js';
 import { TURN_LIMITS, initialTurnPolicy, narrowTurnPolicy, hasNewLimits } from '../turnAccess.js';
 import { getRequestNetworkPolicy, hostedToolAllowed, requestAllowsTool, usesNetwork } from '../retrieval/requestPolicy.js';
 import { planRequest } from '../search.js';
-import { goalCandidate, startGoal } from '../goal.js';
 
 const text = 'bitte so, wie ich es beschrieben habe';
 const reading = (names, { mode = 'model', message = text } = {}) => ({ modes: { restrictions: mode }, ...parseInterpretation(JSON.stringify({ taskType: 'factual', risk: 'normal',
@@ -87,16 +86,13 @@ test('a reading that did not arrive leaves going online to the user; one that wa
   for (const [tool, args, expected] of [['web_search', {}, true], ['calculator', {}, false], [{ id: 'x', capability: 'network' }, {}, true], [{ id: 'x', capability: args => args.url ? ['readFiles', 'network'] : 'readFiles' }, { url: 'u' }, true], [{ id: 'x', capability: () => 'readFiles' }, {}, false], [{ id: 'image' }, { action: 'generate', engine: 'openai-api' }, true], [{ id: 'image' }, { action: 'generate' }, true], [{ id: 'image' }, { action: 'generate', engine: 'sdcpp' }, false], [{ id: 'image' }, { action: 'info' }, false]]) assert.equal(usesNetwork(tool, args), expected);
 });
 
-test('a plan and a goal respect limits that only the interpretation found', () => {
+test('a plan respects limits that only the interpretation found', () => {
   const names = ['web_search', 'fetch_url', 'phone_use'], request = { text: 'latest news today', config: { search: { backend: 'http', endpoint: 'https://search.invalid' } }, capabilities: { executors: names, grants: names } };
   assert.equal(planRequest(request).route, 'http-search');
   const limited = planRequest({ ...request, interpretation: reading(['noSearch']) });
   assert.deepEqual([limited.route, limited.tools, limited.research, limited.network, limited.availableTools], ['none', [], undefined, { searchForbidden: true, fetchForbidden: false }, ['fetch_url', 'phone_use']]);
   assert.deepEqual(planRequest({ ...request, text: 'Open Google Maps', interpretation: reading(['operate_device']) }).availableTools, ['fetch_url', 'web_search']);
   assert.deepEqual(planRequest({ ...request, interpretation: reading([]) }), planRequest(request));
-  const messages = [{ role: 'user', content: request.text }];
-  const required = interpretation => goalCandidate(startGoal(request.text, 'g', messages, interpretation), { reply: 'x', tools: ['web_search'], research: true, context: { messages } }).evidenceRequired;
-  assert.equal(required(null), true); assert.equal(required(reading(['noSearch'])), false);
 });
 
 test('the contract names cover every denial key', () => {

@@ -160,18 +160,9 @@ async function runSubAgentLoop({
   // Condense every earlier round's tool outputs after each round so a member's
   // context stays near the latest round instead of carrying every page read.
   condenseEachRound = false,
-  // The member's own completion check before it hands off. A read-only
-  // internal routing member turns it off: the lead's check covers the same
-  // observations again, and the member's check cost a model round of its own
-  // (11 s in the 2026-11-10 probes) before the lead saw anything. The iPhone
-  // loop already hands a member's report straight to the lead. Without the
-  // check the receipt comes from what was actually read, not from a verdict.
-  completionCheck = true,
-  // With the check off, what the receipt must rest on: 'research' needs a read
-  // source, 'answer' a reply. The caller knows the job; inferring it from the
-  // observations would turn a calculation into research because the member
-  // once tried a tool outside its job.
-  receiptKind = undefined,
+  // The member can only look things up. A call outside its role that was refused left nothing behind then, so
+  // one later success with a permitted tool settles it. In a member that changes things it stays a failure.
+  readOnly = false,
   background = '',
   config,
   workspacePath,
@@ -270,7 +261,7 @@ async function runSubAgentLoop({
   try { for (let iteration = 0; ; iteration++) {
     if (signal?.aborted) {
       terminalReason = 'CANCELLED';
-      finalOutput = hostEvidenceReply('Sub-agent aborted.', coreTurn.observations, config.replyLanguage);
+      finalOutput = hostEvidenceReply('Sub-agent aborted.', config.replyLanguage);
       break;
     }
 
@@ -278,20 +269,12 @@ async function runSubAgentLoop({
     if (budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
     if (coreTurn.update('request') !== 'running') break;
     iterations = coreTurn.routingProgress.rounds;
-    const checkingGoal = coreTurn.checking;
-    const toolFree = checkingGoal;
     const allowedTools = initialTools.filter(tool => requestAllowsTool(tool,currentRequestContext().requestToolPolicy));
     const functionSession = createFunctionCallingSession(providerConfig, allowedTools, callIdScope);
     const systemPrompt = instructionsFor(memberPrompt(allowedTools, functionSession));
-    const review = checkingGoal ? coreTurn.reviewRequest() : null;
     let request;
-    try { request = fitRequestContext({ sections: [{ id: 'instructions', text: review?.systemPrompt || systemPrompt, required: true }],
-      messages: review?.messages || loopMessages, toolDefinitions: toolFree ? [] : functionSession.definitions, ...contextBudget }); } catch (error) {
-      if (checkingGoal) {
-        coreTurn.stopReview('GOAL_CHECK_CONTEXT'); coreTurn.update('complete');
-        finalOutput = cleanReplyForParent(coreTurn.candidateReply);
-        break;
-      }
+    try { request = fitRequestContext({ sections: [{ id: 'instructions', text: systemPrompt, required: true }],
+      messages: loopMessages, toolDefinitions: functionSession.definitions, ...contextBudget }); } catch (error) {
       // The lead's recovery (audit C-8), which a member lacked. The fitter drops older messages by itself,
       // so what ends a member here is a result that does not fit a small model's context even alone: one
       // page window on an 8 000-token model. The member used to end as an error after its tool had run.
@@ -311,10 +294,10 @@ async function runSubAgentLoop({
       request = fitted;
     }
     let rawReply;
-    const hostedRequested = nativeWebSearch !== false && !toolFree && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled;
+    const hostedRequested = nativeWebSearch !== false && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled;
     try { rawReply = await measureStage('member.model.request', () => createReply({
-      ...(toolFree ? { maxTokens: 2048 } : functionSession.requestOptions()),
-      ...(toolFree ? { maxTokens: 2048 } : Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) > 0 ? { maxTokens: Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) } : {}),
+      ...functionSession.requestOptions(),
+      ...(Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) > 0 ? { maxTokens: Number(providerConfig.maxOutputTokens || providerConfig.maxTokens) } : {}),
       onProviderResponse,
       authMode: config.authMode,
       apiProtocol: config.apiProtocol,
@@ -322,10 +305,10 @@ async function runSubAgentLoop({
       baseUrl: providerConfig.baseUrl,
       model: providerConfig.model,
       modelCapabilities: resolvedModelCapabilities(connectionForModel(providerConfig), providerConfig.model),
-      systemPrompt: review?.systemPrompt || systemPrompt,
+      systemPrompt,
       messages: request.messages,
       nativeWebSearchEnabled: hostedRequested,
-      nativeImageGenerationEnabled: nativeImageGeneration !== false && !toolFree && !coreTurn.repairing && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeImageGenerationEnabled,
+      nativeImageGenerationEnabled: nativeImageGeneration !== false && !coreTurn.repairing && nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeImageGenerationEnabled,
       // Native events carry this round's prefix and reach the task space the
       // way the lead's do (2026-11-07 post-push review); the caller prefixes
       // a member's ids with its job.
@@ -336,16 +319,13 @@ async function runSubAgentLoop({
       },
       signal,
       // Native tools obey the same inherited capability snapshot as local tools.
-      workspacePath: toolFree ? null : workspacePath,
+      workspacePath,
       // No onDelta for sub-agents — output goes through tool result
     })); }
     catch (error) {
       if (signal?.aborted) throw error;
       if (error.code === 'BUDGET_EXHAUSTED' || budgetExhausted(runBudget)) { terminalReason = 'BUDGET_EXHAUSTED'; break; }
-      if (!checkingGoal) throw error;
-      coreTurn.stopReview(); coreTurn.update('complete');
-      finalOutput = cleanReplyForParent(coreTurn.candidateReply);
-      break;
+      throw error;
     }
 
 
@@ -362,30 +342,19 @@ async function runSubAgentLoop({
     const turn = functionSession.parse(rawReply);
     const { toolCalls } = turn;
 
-    if (checkingGoal) {
-      const decision = coreTurn.review(toolCalls.length ? '' : turn.text);
-      if (decision.decision === 'continue') {
-        coreTurn.update('feedback', { repair: true });
-        // Part of the same turn, not a new request (see the lead loop).
-        loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: decision.feedback, isSupplement: true, isLoopFeedback: true });
-        continue;
-      }
-      coreTurn.update('complete');
-      finalOutput = cleanReplyForParent(coreTurn.candidateReply);
-      break;
-    }
-
     if (!toolCalls.length) {
-      if (completionCheck !== false && coreTurn.candidate(turn.text, { research: true, nativeSearch: nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled })) { coreTurn.update('feedback'); continue; }
-      // The same answer again after it was sent back: the earlier verdict stands, without another check.
+      // The member that did the work says that it is finished. It goes on once when it left something open
+      // itself (goal.js); the lead judges what it hands over.
+      coreTurn.candidate(turn.text, { nativeSearch: nativeFeaturesForScope(currentRequestContext().capabilityScope,currentRequestContext().requestToolPolicy).nativeWebSearchEnabled });
       if (coreTurn.repairPending) {
         coreTurn.update('feedback', { repair: true });
+        // Part of the same turn, not a new request (see the lead loop).
         loopMessages.push({ role: 'assistant', content: coreTurn.candidateReply }, { role: 'user', content: coreTurn.repairFeedback, isSupplement: true, isLoopFeedback: true });
         continue;
       }
       coreTurn.update('complete');
       if (coreTurn.status !== 'completed') break;
-      finalOutput = cleanReplyForParent(turn.text);
+      finalOutput = cleanReplyForParent(coreTurn.goalReply(turn.text, config.replyLanguage));
       break;
     }
 
@@ -496,7 +465,7 @@ async function runSubAgentLoop({
     if (denied.length) {
       authorityDenied ||= denied.some(({result}) => result.error !== 'TOOL_NOT_WHITELISTED');
       wrongRole ||= denied.some(({result}) => result.error === 'TOOL_NOT_WHITELISTED');
-    } else if (wrongRole && completionCheck === false && allResults.some(({call,result}) =>
+    } else if (wrongRole && readOnly && allResults.some(({call,result}) =>
       allowSet.has(call.name) && !call.rejectedResult && result.ok === true && result.meta?.executionStarted !== false)) {
       wrongRole = false;
     }
@@ -511,18 +480,23 @@ async function runSubAgentLoop({
   }
 
   } catch (error) {
-    terminalReason = signal?.aborted ? 'CANCELLED' : 'ERROR';
-    coreTurn.stopReview(terminalReason);
-    finalOutput = hostEvidenceReply(String(error?.message || error), coreTurn.observations, config.replyLanguage);
+    const written = signal?.aborted ? '' : coreTurn.deliverWritten();
+    if (written) finalOutput = cleanReplyForParent(coreTurn.goalReply(written, config.replyLanguage));
+    else {
+      terminalReason = signal?.aborted ? 'CANCELLED' : 'ERROR';
+      coreTurn.stopReview();
+      finalOutput = hostEvidenceReply(String(error?.message || error), config.replyLanguage);
+    }
   }
 
   iterations = coreTurn.routingProgress.rounds;
+  const stopped = !finalOutput && coreTurn.status === 'blocked' ? coreTurn.stopReply(task) : '';
   terminalReason ||= coreTurn.reason;
   if (isDeliveryLimit(terminalReason)) {
     const delivery = await runLimitDelivery({ task: coreTurn.goalState, observations: coreTurn.observations, reason: terminalReason, candidate: coreTurn.pendingCandidate,
       fallback: finalOutput || coreTurn.reply(task), createReply, options: { ...providerConfig, onProviderResponse }, budget: runBudget, signal, locale: config.replyLanguage });
     coreTurn.acceptDelivery(delivery.task); finalOutput = delivery.reply; terminalReason = delivery.terminalReason;
-  } else if (coreTurn.status === 'blocked') finalOutput = coreTurn.reply(task);
+  } else if (stopped) finalOutput = cleanReplyForParent(coreTurn.goalReply(stopped, config.replyLanguage));
   if (!finalOutput) {
     // Iteration budget exhausted without a terminal prose reply. Use the last
     // assistant message but scrub tool-call XML and thinking blocks so the
@@ -535,14 +509,7 @@ async function runSubAgentLoop({
   // Recoverable tool errors remain in meta; the final delivery check decides
   // whether the member actually finished. Self-reported prose cannot promote
   // an incomplete receipt to a successful handoff.
-  // Without its own check a member's receipt rests on what it read: the host
-  // knows every source this run read successfully and names them, so a page in
-  // another language than the assignment still counts (the lexical relevance
-  // gate compares words and failed a Chinese assignment answered from an
-  // English page). A URL the assignment asked for and that was not read still
-  // leaves the receipt partial.
-  const readSources = completionCheck === false ? coreTurn.observations.filter(row => row.type === 'source' && row.ok === true && row.executed === true && typeof row.url === 'string').map(row => row.url) : [];
-  const completion = coreTurn.receipt(task, finalOutput, terminalReason, undefined, readSources, completionCheck === false ? receiptKind : undefined);
+  const completion = coreTurn.receipt(task, finalOutput, terminalReason);
   const exhausted = completion.outcome !== 'completed';
   return {
     ok: !exhausted && !authorityDenied && !wrongRole,

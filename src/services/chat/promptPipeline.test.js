@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AGENT_LOOP_CONTRACT } from '../../../shared/agent/loopContract.js';
 import { createReplyDelivery, receiveReplyDelivery } from '../../../desktop-ui/replyDelivery.js';
 
 const previousHome = process.env.MELO_HOME;
@@ -44,20 +45,6 @@ function fullPromptText(request) {
   return [request.systemPrompt, userText].join('\n\n');
 }
 
-function checkedAnswer(text) {
-  return JSON.stringify({ decision: 'complete', turnKind: 'answer', reasonType: 'self_contained', evaluationValid: true, needsEvaluation: false,
-    requirements: [{ text, kind: 'response', status: 'met', evidenceIds: [] }] });
-}
-
-function checkedReleaseRead(request, id) {
-  const input = JSON.parse(request.messages[0].content);
-  const source = input.observations.find(row => row.id === id && row.ok && row.executed);
-  assert.ok(source, 'the goal check must use the executed release-note read');
-  assert.match(source.text, /Release year: 2024\./);
-  return JSON.stringify({ decision: 'complete', turnKind: 'task', reasonType: 'fulfilled', evaluationValid: true, needsEvaluation: false,
-    requirements: [{ text: 'release year', kind: 'external_fact', status: 'met', evidenceIds: [id] }] });
-}
-
 test('retired Demon ignores legacy flags and strips new specs while file citations still work', async () => {
   const input = fixture('请整理这段文字（notes.txt 第 1 行）：已核对。');
   input.workspace.filePaths = ['notes.txt'];
@@ -66,7 +53,6 @@ test('retired Demon ignores legacy flags and strips new specs while file citatio
     ...input,
     demonMode: true, // Old clients and saved preferences cannot reactivate it.
     _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      if (request.systemPrompt.includes('task completion checker')) return checkedAnswer('整理用户提供的 notes.txt 第一行文字');
       prompt = request.systemPrompt;
       return '资料写道：<cite src="notes.txt" lines="1">已核对</cite>。\n<viz-spec>{"kind":"tree","nodes":[{"id":"root","label":"Legacy"}]}</viz-spec>';
     } },
@@ -87,19 +73,18 @@ test('retired Demon ignores legacy flags and strips new specs while file citatio
   assert.ok(specOnly.normalizedReply.content.trim());
 });
 
-test('real runner tool loop verifies fresh evidence before emitting the only final speech text', async () => {
+test('real runner: an open point sends the Agent back once, and the only final speech text is the settled answer', async () => {
   let calls = 0;
-  let verifierCalls = 0, goalChecks = 0;
-  const events = [];
+  const events = [], prompts = [];
   const delivery = createReplyDelivery();
-  const spoken = [], deltas = [];
+  const spoken = [];
   const input = fixture('When did the example ship?');
   input.config.activeLlmProfileId = 'test-connection';
   input.config.model = 'connection-default';
   input.state.agentProfiles.main.model = 'agent-pinned';
   const result = await runChatAgentExecutionGraph({
     ...input,
-    onDelta: chunk => deltas.push(chunk),
+    onDelta: () => {},
     sseEmitter: (event, payload) => {
       events.push({ event, payload });
       const next = receiveReplyDelivery(delivery, event, payload);
@@ -107,71 +92,37 @@ test('real runner tool loop verifies fresh evidence before emitting the only fin
       if (next.finalSpeechText) spoken.push(next.finalSpeechText);
     },
     _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      if (request.systemPrompt.startsWith("You are Melo's task completion checker")) { goalChecks++; assert.equal(request.tools, undefined); assert.equal(request.onDelta, undefined); return checkedReleaseRead(request, 'call1'); }
-      if (request.systemPrompt.startsWith('Review factual claims')) {
-        verifierCalls += 1;
-        assert.equal(request.model, 'agent-pinned');
-        assert.equal(events.some(event => event.event === 'reply_text'), false);
-        assert.match(request.messages.at(-1).content, /Release year: 2024/);
-        assert.match(request.messages.at(-1).content, /full-text/);
-        return JSON.stringify({ verdict: 'CORRECTED', evidenceId: 'tool:call1', evidenceQuote: 'Release year: 2024.', originalClaim: 'It shipped in 2025.', correction: 'It shipped in 2024.' });
-      }
-      calls += 1;
-      assert.equal(request.model, 'agent-pinned');
-      if (calls > 1) { assert.equal(typeof request.onDelta, 'function'); await request.onDelta({delta:'It shipped in 2025.',text:'It shipped in 2025.'}); }
-      assert.equal(request.cacheScope, 'main:test-chat');
-      if (calls === 1) return '<tool_call>{"id":"call1","name":"test_reference","arguments":{}}</tool_call>';
-      assert.match(request.messages.at(-1).content, /Release year: 2024/);
-      return 'It shipped in 2025. Keep the receipt.\n[UNCERTAIN: release year]';
+      calls += 1; prompts.push(request);
+      assert.equal(request.model, 'agent-pinned'); assert.equal(request.cacheScope, 'main:test-chat');
+      assert.equal(events.some(event => event.event === 'reply_text'), false, 'nothing final is published before the answer is settled');
+      const draft = [, 'It shipped in 2025. Keep the receipt.\n[UNCERTAIN: release year]', null, 'It shipped in 2024. Keep the receipt.'][calls];
+      if (!draft) return `<tool_call>{"id":"call${calls}","name":"test_reference","arguments":{}}</tool_call>`;
+      await request.onDelta?.({ delta: draft, text: draft });
+      return draft;
     } },
   });
-  assert.equal(calls, 2);
-  assert.equal(verifierCalls, 1);
-  assert.equal(deltas.length, 1, 'final answer after tools streams while the checker remains private');
+  assert.equal(calls, 3, 'the draft, the read it was sent back for, and the settled answer; no other request');
+  assert.match(prompts[1].messages.at(-1).content, /release year/);
+  assert.match(prompts[2].messages.at(-1).content, /Release year: 2024/);
   assert.equal(Object.hasOwn(result, 'answerConnection'), false, 'provider credentials remain in the private turn closure');
-  assert.equal(goalChecks, 1);
   assert.equal(result.normalizedReply.content, 'It shipped in 2024. Keep the receipt.');
   assert.deepEqual(spoken, [result.normalizedReply.content]);
   assert.equal(events.filter(event => event.event === 'reply_text').length, 1);
   assert.equal(result.toolResults[0].ok, true);
 });
 
-test('real runner: the completion check judges the flagged claim against fresh evidence and no separate verifier request is sent', async () => {
-  // 2026-11-10 latency audit L3: one request checks the goal and the claim the
-  // answer flagged as uncertain. The verifier request of the test above is
-  // only sent when the check did not judge the claim.
-  let calls = 0, verifierCalls = 0, goalChecks = 0;
-  const events = [];
-  const result = await runChatAgentExecutionGraph({
-    ...fixture('When did the example ship?'),
-    sseEmitter: (event, payload) => events.push({ event, payload }),
-    _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      if (request.systemPrompt.startsWith("You are Melo's task completion checker")) {
-        goalChecks++;
-        const input = JSON.parse(request.messages[0].content);
-        assert.equal(input.uncertainClaim, 'release year');
-        assert.match(request.systemPrompt, /uncertainClaim/);
-        assert.ok(input.observations.some(row => row.id === 'call1' && /Release year: 2024/.test(row.text)), 'the check holds the fresh tool evidence');
-        assert.equal(events.some(event => event.event === 'reply_text'), false, 'nothing final was published before the check');
-        return JSON.stringify({ decision: 'complete', evaluationValid: true, needsEvaluation: false, turnKind: 'task', reasonType: 'fulfilled', reason: 'checked', nextStep: '',
-          requirements: [{ text: 'release year', kind: 'external_fact', status: 'met', evidenceIds: ['call1'] }],
-          claim: { verdict: 'CORRECTED', evidenceId: 'call1', evidenceQuote: 'Release year: 2024.', originalClaim: 'It shipped in 2025.', correction: 'It shipped in 2024.' } });
-      }
-      if (request.systemPrompt.startsWith('Review factual claims')) { verifierCalls += 1; return JSON.stringify({ verdict: 'UNVERIFIED' }); }
-      calls += 1;
-      if (calls === 1) return '<tool_call>{"id":"call1","name":"test_reference","arguments":{}}</tool_call>';
-      return 'It shipped in 2025. Keep the receipt.\n[UNCERTAIN: release year]';
-    } },
-  });
-  assert.equal(calls, 2);
-  assert.equal(goalChecks, 1);
-  assert.equal(verifierCalls, 0, 'the check already judged the claim');
-  assert.equal(result.normalizedReply.content, 'It shipped in 2024. Keep the receipt.');
-  assert.deepEqual(result.verificationRecord, { verdict: 'CORRECTED', claim: 'release year', correction: 'It shipped in 2024.' });
-  assert.equal(events.filter(event => event.event === 'reply_text').length, 1);
+test('real runner: what stays open is said after the answer, which is delivered in full', async () => {
+  let calls = 0;
+  const result = await runChatAgentExecutionGraph({ ...fixture('When did the example ship?'), _dependencies: { getEmbedding: async () => null, createReply: async () => {
+    if (++calls === 1) return '<tool_call>{"id":"call1","name":"test_reference","arguments":{}}</tool_call>';
+    return 'It shipped in 2024.\n[UNCERTAIN: the month]';
+  } } });
+  assert.equal(calls, 3, 'one read, the answer, and one more round for the open point');
+  assert.match(result.normalizedReply.content, /^It shipped in 2024\.\n\n.*the month/s);
+  assert.equal(result.normalizedReply.completion.outcome, 'completed');
 });
 
-test('greetings avoid tool prompts and verification; high-risk writing retains both axes', async () => {
+test('greetings avoid tool prompts; high-risk writing retains both axes', async () => {
   let calls = 0;
   const greeting = await runChatAgentExecutionGraph({
     ...fixture('hi'), _dependencies: { getEmbedding: async () => null, createReply: async () => { calls += 1; return 'Hello.'; } },
@@ -181,7 +132,8 @@ test('greetings avoid tool prompts and verification; high-risk writing retains b
   assert.deepEqual(greeting.visibleToolIds, []);
   const writing = await runChatAgentExecutionGraph({
     ...fixture('帮我写一份药物剂量说明'), _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      assert.match(fullPromptText(request), /Uncertainty signaling/);
+      if (request.purpose === 'independent-review') return '{"decision":"pass","problems":[]}';
+      assert.ok(fullPromptText(request).includes(AGENT_LOOP_CONTRACT.uncertainty.rules[0]));
       return '需要更多已核实的信息。';
     } },
   });
@@ -217,25 +169,21 @@ test('a confirmation in an existing conversation keeps tools available', async (
   assert.ok(result.visibleToolIds.includes('test_reference'));
 });
 
-test('abort during verification emits no final text', async () => {
+test('abort while an open point is settled emits no final text', async () => {
   const controller = new AbortController();
   const events = [];
-  let work = 0, verifications = 0;
+  let work = 0;
   await assert.rejects(runChatAgentExecutionGraph({
     ...fixture('What is the release year?'), signal: controller.signal,
     sseEmitter: event => events.push(event),
-    _dependencies: { getEmbedding: async () => null, createReply: async request => {
-      if (request.systemPrompt.startsWith("You are Melo's task completion checker")) return checkedReleaseRead(request, 'abort-read');
-      if (request.systemPrompt.startsWith('Review factual claims')) {
-        verifications++;
-        controller.abort(new Error('user stopped'));
-        throw controller.signal.reason;
-      }
+    _dependencies: { getEmbedding: async () => null, createReply: async () => {
       if (++work === 1) return '<tool_call>{"id":"abort-read","name":"test_reference","arguments":{}}</tool_call>';
-      return 'It shipped in 2024.\n[UNCERTAIN: release year]';
+      if (work === 2) return 'It shipped in 2024.\n[UNCERTAIN: release year]';
+      controller.abort(new Error('user stopped'));
+      throw controller.signal.reason;
     } },
   }), /user stopped/);
-  assert.equal(work, 2); assert.equal(verifications, 1);
+  assert.equal(work, 3);
   assert.equal(events.includes('reply_text'), false);
 });
 
@@ -245,7 +193,6 @@ test('negative search reaches the model, with no approval or native search', asy
   const result = await runChatAgentExecutionGraph({
     ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
       assert.equal(request.nativeWebSearchEnabled, false);
-      if (request.systemPrompt.includes('task completion checker')) return checkedAnswer('回答标准大气压下水的沸点，遵守不搜索的要求');
       calls += 1;
       return '100°C。';
     } },
@@ -317,7 +264,7 @@ test('actual prompt gets a fact once, and only complete budget-surviving facts c
   metadata:{chatId,scope:'chat',audience:'local',category:'preference'},createdAt:'2026-01-01T00:00:00Z'});
  store.replaceMemories([make(text)]);
  let prompt='';
- const result=await runChatAgentExecutionGraph({...fixture('Please recall my nebula preference.'),_dependencies:{getEmbedding:async()=>null,createReply:async req=>{if (!req.systemPrompt.includes("task completion checker")) prompt=fullPromptText(req);return '已记住。';}}});
+ const result=await runChatAgentExecutionGraph({...fixture('Please recall my nebula preference.'),_dependencies:{getEmbedding:async()=>null,createReply:async req=>{prompt=fullPromptText(req);return '已记住。';}}});
  assert.equal(prompt.split(text).length-1,1,'one fact must have exactly one prompt representation');
  assert.equal(result.normalizedReply.memoryUsage.filter(r=>r.id===id).length,1);
  assert.equal(store.getMemoriesByIds([id])[0].metadata.useCount,1);
@@ -341,7 +288,6 @@ test('a calculation can execute a calculator and blanket tool refusal executes n
     for (const question of ['17*19', '不要使用工具，17*19']) {
       const start=executed; let requests=0;
       const result=await runChatAgentExecutionGraph({...fixture(question),_dependencies:{getEmbedding:async()=>null,createReply:async request=>{
-        if(request.systemPrompt.startsWith("You are Melo's task completion checker")) return '{"decision":"partial","reasonType":"unavailable","requirements":[{"text":"calculation","kind":"external_fact","status":"missing","evidenceIds":[]}]}';
         return ++requests===1 ? '<tool_call>{"id":"calc","name":"calculator","arguments":{}}</tool_call>' : '323';
       }}});
       assert.equal(executed-start,question.startsWith('不要')?0:1);
@@ -350,34 +296,25 @@ test('a calculation can execute a calculator and blanket tool refusal executes n
   } finally {unregisterTool('calculator');}
 });
 
-test('actual runner resumes a zero-tool task; reviews do not spend the configured execution rounds', async () => {
+test('actual runner: an answer that says what is missing goes on with the tools instead of ending the turn', async () => {
   const input = fixture('Inspect the project and report its release year.');
-  input.state.agentProfiles.main.collaboration = { maxTaskIterations: 3 };
-  let work = 0, checks = 0;
-  const result = await runChatAgentExecutionGraph({ ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
-    if (request.systemPrompt.includes('task completion checker')) {
-      checks++;
-      assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
-      const data = JSON.parse(request.messages[0].content);
-      const evidence = data.observations.filter(row => row.ok && row.executed).map(row => row.id);
-      return JSON.stringify({ decision: evidence.length ? 'complete' : 'continue', reasonType: evidence.length ? 'fulfilled' : 'lookup_missing', reason: 'Read the project release note.', nextStep: 'Use test_reference.', requirements: [{ text: 'project release year', kind: 'external_fact', status: evidence.length ? 'met' : 'missing', evidenceIds: evidence }] });
-    }
+  let work = 0;
+  const result = await runChatAgentExecutionGraph({ ...input, _dependencies: { getEmbedding: async () => null, createReply: async () => {
     work++;
-    if (work === 1) return 'Please tell me which directory.';
+    if (work === 1) return 'I have not opened the project yet.\n[UNCERTAIN: the release year]';
     if (work === 2) return '<tool_call>{"id":"inspect","name":"test_reference","arguments":{}}</tool_call>';
     return 'The project release year is 2024.';
   } } });
-  assert.equal(work, 3); assert.equal(checks, 2);
+  assert.equal(work, 3);
   assert.equal(result.normalizedReply.completion.outcome, 'completed');
-  assert.match(result.normalizedReply.content, /2024/);
+  assert.equal(result.normalizedReply.content, 'The project release year is 2024.');
 });
 
 test('actual runner uses one tool-free progress report after the task round limit', async () => {
   const input = fixture('Inspect every project record and report all findings.');
   input.state.agentProfiles.main.collaboration = { maxTaskIterations: 2 };
-  let work = 0, reports = 0, checks = 0;
+  let work = 0, reports = 0;
   const result = await runChatAgentExecutionGraph({ ...input, _dependencies: { getEmbedding: async () => null, createReply: async request => {
-    if (request.purpose === 'limit-check') { checks++; return JSON.stringify({ decision: 'partial', requirements: [{ text: 'Remaining records', kind: 'external_fact', status: 'missing', evidenceIds: [] }] }); }
     if (request.purpose === 'limit-delivery') {
       reports++;
       assert.equal(request.nativeWebSearchEnabled, false); assert.equal(request.nativeImageGenerationEnabled, false);
@@ -387,53 +324,23 @@ test('actual runner uses one tool-free progress report after the task round limi
     work++;
     return `<tool_call>{"id":"read-${work}","name":"test_reference","arguments":{}}</tool_call>`;
   } } });
-  assert.equal(work, 2); assert.equal(reports, 1); assert.equal(checks, 1);
+  assert.equal(work, 2); assert.equal(reports, 1);
   assert.equal(result.normalizedReply.completion.outcome, 'partial');
   assert.equal(result.normalizedReply.completion.reason, 'LIMIT_DELIVERED');
   assert.equal(result.normalizedReply.completion.limitReason, 'ROUND_LIMIT');
-  assert.match(result.normalizedReply.content, /The task is incomplete\./);
-  assert.match(result.normalizedReply.content, /Remaining records/);
-  assert.doesNotMatch(result.normalizedReply.content, /Read two records\./, 'an unchecked progress draft is not a verified finding');
+  assert.match(result.normalizedReply.content, /^Read two records\. More records remain; continue by checking the rest\./, 'the progress report reaches the user as it was written');
 });
 
-test('self-contained delivery records a completed check instead of a failure badge', async () => {
+test('an ordinary answer is delivered without a check of its own: one request, no check stage', async () => {
   const stages = [];
+  let requests = 0;
   const result = await runChatAgentExecutionGraph({ ...fixture('Explain how a tree grows.'), sseEmitter: (event, payload) => {
     if (event === 'execution_event' && payload.id?.startsWith('goal-check:')) stages.push(payload);
-  }, _dependencies: { getEmbedding: async () => null, createReply: async request => request.systemPrompt.includes('task completion checker')
-    ? JSON.stringify({ decision: 'complete', reasonType: 'self_contained', requirements: [{ text: 'Explain tree growth', kind: 'response', status: 'met', evidenceIds: [] }] })
-    : 'A tree grows by forming new cells.' } });
+  }, _dependencies: { getEmbedding: async () => null, createReply: async () => { requests++; return 'A tree grows by forming new cells.'; } } });
+  assert.equal(requests, 1);
+  assert.equal(result.normalizedReply.content, 'A tree grows by forming new cells.');
   assert.equal(result.normalizedReply.completion.outcome, 'completed');
-  // The check is a stage from the moment it starts (2026-11-10) and ends completed, under one id.
-  assert.deepEqual(stages.map(stage => stage.status), ['running', 'completed']); assert.equal(new Set(stages.map(stage => stage.id)).size, 1);
-});
-
-// 2026-11-10 agent audit: the check was reported only after its verdict, so while it ran the chat
-// said "正在回复" and the task space could never show "核验中".
-test('the delivery check is announced before its request is sent and is closed when that request fails', async () => {
-  const log = [];
-  const emitter = (event, payload) => { if (event === 'execution_event' && payload.id?.startsWith('goal-check:')) log.push('stage:' + payload.status + (payload.output ? ':' + payload.output : '')); };
-  const answer = 'A tree grows by forming new cells.';
-  const passed = await runChatAgentExecutionGraph({ ...fixture('Explain how a tree grows.'), sseEmitter: emitter, _dependencies: { getEmbedding: async () => null, createReply: async request => {
-    if (!request.systemPrompt.includes('task completion checker')) return answer;
-    log.push('check-request');
-    return JSON.stringify({ decision: 'complete', reasonType: 'self_contained', reason: 'Explained.', requirements: [{ text: 'Explain tree growth', kind: 'response', status: 'met', evidenceIds: [] }] });
-  } } });
-  assert.equal(passed.normalizedReply.completion.outcome, 'completed');
-  assert.deepEqual(log.map(entry => entry.split(':').slice(0, 2).join(':')), ['stage:running', 'check-request', 'stage:completed']);
-  // A failed check closes its stage and replaces the unchecked answer with its limitation.
-  log.length = 0;
-  const failed = await runChatAgentExecutionGraph({ ...fixture('Explain how a leaf grows.'), sseEmitter: emitter, _dependencies: { getEmbedding: async () => null, createReply: async request => {
-    if (!request.systemPrompt.includes('task completion checker')) return 'A leaf grows from a bud.';
-    log.push('check-request');
-    throw Object.assign(new Error('fixture provider failure'), { status: 503 });
-  } } });
-  assert.doesNotMatch(failed.normalizedReply.content, /A leaf grows from a bud\./);
-  assert.match(failed.normalizedReply.content, /could not be checked/);
-  assert.equal(failed.normalizedReply.completion.outcome, 'unverified');
-  assert.equal(log[0], 'stage:running'); assert.equal(log[1], 'check-request');
-  assert.match(log.at(-1), /^stage:failed:GOAL_CHECK_/, 'no check stage is left running');
-  assert.equal(log.filter(entry => entry.startsWith('stage:running')).length, 1);
+  assert.deepEqual(stages, []);
 });
 
 async function preparedTurn(question, { history = [], skills = [], connectors = [] } = {}) {
@@ -443,7 +350,6 @@ async function preparedTurn(question, { history = [], skills = [], connectors = 
   const result = await runChatAgentExecutionGraph({ ...input, skills, connectors, _dependencies: {
     getEmbedding: async () => null,
     createReply: async request => {
-      if (request.systemPrompt.includes('task completion checker')) return checkedAnswer(question);
       prompt ??= fullPromptText(request);
       return 'Done.';
     },

@@ -78,14 +78,14 @@ test('missing search capability is explicit, and is not permission to browse the
   assert.deepEqual(result.tools, []);
 });
 
-test('missing search backend or grant retains the goal check without hiding local capabilities', () => {
+test('a missing search backend or grant hides no local capability, and the answer that says so is delivered', () => {
   for (const extra of [{ config: {} }, { capabilities: { ...capabilities, grants: ['fetch_url', 'phone_use'] } }]) {
     const text = '搜索 Surry Hills 现在营业的饭店';
     const result = plan(text, extra);
     assert.equal(result.route, 'unavailable');
     assert.ok(result.research);
     assert.equal(result.availableTools.includes('web_search'), false);
-    assert.equal(goalCandidate(startGoal(text), { reply: '没有 Search Backend。', research: !!result.research, tools: ['todo_list'], roundsLeft: 2 }).phase, 'checking');
+    assert.equal(goalCandidate(startGoal(text), { reply: '没有 Search Backend。', tools: ['todo_list'] }).phase, 'finished');
   }
   assert.equal(plan('1+1', { config: { search: { backend: 'http', endpoint: 'invalid' } } }).availableTools.includes('web_search'), false);
 });

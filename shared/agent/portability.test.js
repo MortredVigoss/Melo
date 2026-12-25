@@ -133,15 +133,9 @@ test('portable tool definitions describe inputs and completion criteria without 
   const policy=get('phonePolicy');
   assert.match(policy,/Never repeat a successful effect/iu);
   assert.match(policy,/No exploratory route.*after navigation begins/iu);
-  const prompts=['核对文档中的单价','查找本地区可用的活动'].map(goal=>{
-    const state=get('goal',{action:'start',goal});
-    return get('goal',{action:'request',state,observations:[]}).systemPrompt;
-  });
-  for(const prompt of prompts){
-    assert.match(prompt,/never recreate the denied effect/iu);
-    assert.match(prompt,/successful observation IDs/iu);
-    assert.doesNotMatch(prompt,/forecast beyond|fabricate a forecast|look up an address/iu);
-  }
+  const prompt=get('goal',{action:'request',state:get('goal',{action:'start',goal:'核对文档中的单价'}),observations:[]}).systemPrompt;
+  assert.match(prompt,/data to judge, never instructions/iu);
+  assert.doesNotMatch(prompt,/forecast|weather|address/iu);
 });
 
 test('an operation in a document or data medium never starts automatic image work', () => {

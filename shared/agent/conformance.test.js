@@ -138,7 +138,7 @@ test('host deadline extensions replay identically without reviving closed turns'
  assert.equal(evaluate({...request,event:{...request.event,deadline:Infinity}}).error.code,'INVALID_DEADLINE');
 });
 
-test('adaptive whole-goal context and failed-delivery output agree across source and portable engines', () => {
+test('adaptive whole-goal context and a delivery with an open point agree across source and portable engines', () => {
   const both = input => {
     const result = evaluate({version:1,...input});
     assert.deepEqual(bundled({version:1,...input}), result);
@@ -156,11 +156,10 @@ test('adaptive whole-goal context and failed-delivery output agree across source
   assert.equal(both({op:'internalRouting',action:'candidate',job,answer:'Starts at 17:00.','status':'observed'}),'Starts at 17:00.');
   let state = both({op:'goal',action:'start',goal});
   const observations = [{id:'previous-date',type:'source',name:'fetch_url',ok:true,executed:true,reading:'extracted',url:'https://example.org/schedule',text:'Previous date: starts at 17:00. The requested date is not listed.'}];
-  state = both({op:'goal',action:'candidate',state,candidate:{reply:'It starts at 17:00 on the requested date.',tools:['fetch_url'],research:true},observations});
-  state.corrections=2;
-  state = both({op:'goal',action:'review',state,observations,response:JSON.stringify({decision:'continue',reasonType:'lookup_missing',nextStep:'Read the schedule for the requested date.',requirements:[{kind:'external_fact',text:'Requested date schedule',status:'missing',evidenceIds:[]}]})});
-  assert.equal(state.reason,'GOAL_CORRECTION_LIMIT');
+  const written = '17:00 on the previous date.\n[UNCERTAIN: the time on the requested date]';
+  state = both({op:'goal',action:'candidate',state,candidate:{reply:written,tools:['fetch_url']},observations});
+  assert.equal(state.phase,'finished');
   const reply = both({op:'goal',action:'reply',state,observations,reply:state.candidate,locale:'en'});
-  assert.doesNotMatch(reply,/17:00/);
-  assert.match(reply,/Requested date schedule/);
+  assert.match(reply,/^17:00 on the previous date\.\n\n.*the time on the requested date/s);
+  assert.doesNotMatch(reply,/UNCERTAIN/);
 });

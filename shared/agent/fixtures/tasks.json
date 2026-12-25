@@ -78,7 +78,7 @@
       "expected": {
         "route": "http-search",
         "outcome": "completed",
-        "reason": "RELEVANT_SOURCES_READ",
+        "reason": "SOURCES_READ",
         "executedTools": [
           "web_search",
           "fetch_url"
@@ -163,8 +163,8 @@
       ],
       "expected": {
         "route": "http-search",
-        "outcome": "partial",
-        "reason": "RELEVANT_READ_SOURCE_MISSING",
+        "outcome": "completed",
+        "reason": "ANSWER_DELIVERED",
         "executedTools": [
           "web_search"
         ],
@@ -266,7 +266,7 @@
       "expected": {
         "route": "http-search",
         "outcome": "completed",
-        "reason": "RELEVANT_SOURCES_READ",
+        "reason": "SOURCES_READ",
         "executedTools": [
           "web_search",
           "fetch_url"
@@ -521,8 +521,8 @@
       ],
       "expected": {
         "route": "http-search",
-        "outcome": "partial",
-        "reason": "RELEVANT_READ_SOURCE_MISSING",
+        "outcome": "completed",
+        "reason": "ANSWER_DELIVERED",
         "executedTools": [
           "web_search"
         ],
@@ -538,7 +538,7 @@
       }
     },
     {
-      "id": "tool-ok-is-not-terminal",
+      "id": "tool-success-is-recorded",
       "request": {
         "text": "打开手机设置",
         "capabilities": {
@@ -590,8 +590,8 @@
       ],
       "expected": {
         "route": "phone",
-        "outcome": "partial",
-        "reason": "GOAL_TERMINAL_EVIDENCE_MISSING",
+        "outcome": "completed",
+        "reason": "ACTIONS_RECORDED",
         "executedTools": [
           "phone_use"
         ],
