@@ -55,7 +55,7 @@ import kotlinx.coroutines.launch
             OutlinedTextField(goal, { goal = it }, label = { Text("希望手机帮你做什么？") }, placeholder = { Text("例如：打开设置，搜索蓝牙，停在搜索结果页面") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth().testTag("device-goal"), enabled = !runtime.running)
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text("向模型提供截图", Modifier.weight(1f)); Switch(screenshots, { screenshots = it }, enabled = !runtime.running) }
             FilterChip(forceProbe, { forceProbe = !forceProbe }, label = { Text("跳过工作流") }, enabled = !runtime.running)
-            Text("使用当前活跃对话的角色指令、最近对话摘要与模型配置；可随时点击悬浮「停止 Melo」。", color = MeloMuted)
+            Text("使用当前活跃对话的 Agent 指令、最近对话摘要与模型配置；可随时点击悬浮「停止 Melo」。", color = MeloMuted)
             Button(onClick = { if (runtime.running) agent.cancel() else agent.start(goal, displayId, screenshots, forceProbe = forceProbe) }, enabled = runtime.running || connected && goal.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 Text(if (runtime.running) "停止执行" else "开始执行")
             }

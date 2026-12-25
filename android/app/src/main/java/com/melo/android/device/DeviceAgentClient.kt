@@ -203,7 +203,7 @@ class DeviceAgentClient(private val debug: Boolean, private val http: OkHttpClie
         }
         fun payload(connection: Connection, history: List<JsonObject>, taskInstructions: String = "", chatTools: Boolean = false, toolSpecs: List<JsonObject>? = null, nativeWebSearch: Boolean = false, dynamicInstructions: String = ""): JsonObject = buildJsonObject {
             require(!nativeWebSearch || connection.protocol == "responses") { "当前 Adapter 尚未实现此协议的 Hosted Search。" }
-            require(chatTools || taskInstructions.length <= 32_000) { "角色或项目指令超过手机任务预算，请减少资料后重试。" }
+            require(chatTools || taskInstructions.length <= 32_000) { "Agent 或项目指令超过手机任务预算，请减少知识后重试。" }
             put("model", connection.model); put("stream", connection.stream)
             // A standalone device task is given the phone tools and their guide. It always ends through phone_finish.
             val staticInstructions = if (chatTools) taskInstructions else taskInstructions + "\n\nYou are Melo's Android device assistant.\n" + PhoneTools.GUIDE +

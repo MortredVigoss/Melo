@@ -5248,6 +5248,7 @@
           "npm run test:scripts"
         ],
         "js": [
+          "scripts/android-interface-copy.test.js",
           "scripts/android-pet-assets.test.js",
           "scripts/android-target.test.js",
           "scripts/android-task-report.test.js",

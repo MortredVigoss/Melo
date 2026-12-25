@@ -34,7 +34,7 @@ class NotificationFlowTest {
         ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java).putExtra("melo_chat_id", opened)).use { scenario ->
             waitUntil(20_000) { !posted(opened) }
             assertEquals(opened, app.chatOnScreen); assertTrue(posted(other))
-            compose.onAllNodesWithText("中枢").onFirst().performClick()
+            compose.onAllNodesWithText("总览").onFirst().performClick()
             compose.waitUntil(10_000) { app.chatOnScreen == null }
             // The intent the screen was opened with still names the conversation.
             scenario.recreate()
