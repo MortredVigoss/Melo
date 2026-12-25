@@ -58,8 +58,8 @@ enum MeloTheme {
 enum MeloType {
     static func micro(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(size: 7.0, weight: weight, design: design) }
     static func eyebrow(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(size: 8.0, weight: weight, design: design) }
-    static func meta(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(size: 9.0, weight: weight, design: design) }
-    static func caption(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(size: 10.0, weight: weight, design: design) }
+    static func meta(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(.caption2, design: design, weight: weight) }
+    static func caption(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(.caption2, design: design, weight: weight) }
     static func label(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(size: 11.0, weight: weight, design: design) }
     static func row(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(size: 15.0, weight: weight, design: design) }
     static func control(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font { .system(size: 18.0, weight: weight, design: design) }

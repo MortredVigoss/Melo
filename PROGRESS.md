@@ -1,3 +1,13 @@
+## 2026-12-25 — iPhone 按钮好点，删除和归档分开，小字跟随系统字号 · fix/ios-touch-and-headings
+
+用户看过界面扫描后说“六块都修”，这是 iPhone 那块。
+以前：通话的打断、静音、挂断等按钮只有 32 到 40pt，而且最小高度写在按钮外面，留了空白但点不到。“删除项目”紧贴在“归档项目”上方。最小的字固定 9、10pt。小标题全是英文。
+现在：这些按钮和同样写法的几处都有 44pt 的点击区，文字和图标大小不变，统一用 `MeloForm.swift:touchTarget`。“删除项目”移到归档下面，中间有分隔线，红字加图标，仍要再确认一次。9、10pt 改用系统的 caption2，默认 11pt，跟随系统字号。
+小标题改成上一级的名称（“工作空间”“项目”），用已有词条，五种语言都有。直接翻译会和下面的大标题重复。页脚写 “Melo · iPhone”。
+链路：样式和字号入口 `MeloForm.swift`、`ios/scripts/sync-theme.py` → `MeloTheme.swift`；小标题 `ContentView.swift:PageHeading`。没有改动任何数据或操作，删除仍走 `ChatStore.deleteProject`。
+验证（云端 Linux）：新增 `scripts/ios-interface-layout.test.js`，在旧代码上失败，现在通过。翻译、生成物和快查通过。
+未覆盖：没有 Swift，全部没编译。真机上的点击、最大字号和五种语言的排版没看。清单以外的小按钮没改。
+
 ## 2026-12-25 — iPhone 通知补全，开关合成一个 · fix/iphone-reply-notifications
 
 用户看过通知和后台的扫描后说“五块都修”，这是 iPhone 通知这一块，接在后台回复之后。

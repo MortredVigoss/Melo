@@ -35,7 +35,7 @@ struct TeamSheet: View {
                                     if let index = order.firstIndex(of: id) {
                                         Text("\(index + 1)").font(.caption.weight(.semibold)).foregroundStyle(MeloTheme.dialog).frame(width: 22, height: 22).background(meloGold, in: Circle())
                                     } else { Image(systemName: "circle").foregroundStyle(.secondary) }
-                                }.frame(minHeight: 36)
+                                }.touchTarget()
                             }.accessibilityLabel(order.firstIndex(of: id).map { "\(name(id))，第 \($0 + 1) 位" } ?? name(id))
                         }
                         if !order.isEmpty { (Text("执行顺序：") + Text(verbatim: order.map(name).joined(separator: " → "))).font(.caption).foregroundStyle(.secondary) }

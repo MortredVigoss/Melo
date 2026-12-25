@@ -77,6 +77,14 @@ struct SmokeControlStyle: ButtonStyle {
     }
 }
 
+extension View {
+    /// The 44 pt area a finger needs, around a label that keeps its drawn size.
+    /// Use it inside a button's label: a frame outside the button only adds empty space.
+    func touchTarget(alignment: Alignment = .center) -> some View {
+        frame(minWidth: 44, minHeight: 44, alignment: alignment).contentShape(Rectangle())
+    }
+}
+
 /// Keep native rows, pickers and keyboard handling.
 struct MeloForm<Content: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque

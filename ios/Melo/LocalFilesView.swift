@@ -128,7 +128,7 @@ struct FolderBrowserView: View {
                             Spacer()
                             if let size = entry.size, !entry.directory { Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)).font(.caption2).foregroundStyle(.secondary) }
                             Image(systemName: "chevron.right").font(.caption2)
-                        }.frame(minHeight: 36)
+                        }.touchTarget()
                     }.disabled(busy)
                 }
             }.scrollContentBackground(.hidden)

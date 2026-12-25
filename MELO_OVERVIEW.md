@@ -24,6 +24,8 @@
 
 - **iPhone 后台回复** 12-25 起，收到数据、步骤和工具有进展就向系统报进度。被系统停掉后，回到 Melo 自动接着写。几段回复共用一个系统任务和灵动岛，设置里可以关掉。入口 `ios/Melo/ReplyBackgroundLifetime.swift`、`ios/Melo/ChatStore.swift`，通知入口 `ios/Melo/ReplyNotices.swift`。没有编译，真机未试。[规则](docs/iphone-background-continuation-20261104.md)。
 
+- **iPhone 点击区和小字** 12-25 起，按钮要在标签里用 `ios/Melo/MeloForm.swift:touchTarget` 留出 44pt，写在按钮外面点不到。最小的两档字跟随系统字号，由 `ios/scripts/sync-theme.py` 生成。`scripts/ios-interface-layout.test.js` 会检查。没有编译，真机未试。记录见 [PROGRESS.md](PROGRESS.md)。
+
 - **iPhone 通知** 12-25 起，离开后回复完成、中断、失败或等确认都会通知，点开进那段对话，看过或回答后收走，文字跟界面语言走。Melo 的开关和系统权限合成一个。规则在 `ios/Melo/ReplyNotifier.swift`，开关是 `ios/Melo/LocalSettingsView.swift:ReplyNotificationSwitch`。没有编译，真机未试。记录见 [PROGRESS.md](PROGRESS.md)。
 
 - **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
