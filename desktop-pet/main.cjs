@@ -163,7 +163,7 @@ function signalHostTree(signal) {
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  client.stop();
+  client.disconnect();
   const stopped = hostProcess && hostProcess.exitCode === null && hostProcess.signalCode === null
     ? new Promise(resolve => {
       const timer = setTimeout(resolve, 2000);

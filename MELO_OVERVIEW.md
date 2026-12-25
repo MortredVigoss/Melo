@@ -22,6 +22,8 @@
 
 - **依赖漏洞** 12-24 起，改动 npm 锁文件的 PR 和每周一各扫一次已知漏洞，入口 `scripts/dependency-scan.js`，本地用 `npm run scan:dependencies`。上报方式见 [SECURITY.md](SECURITY.md)。12-25 已把当时报出的 28 个包全部升级，两份锁文件重扫为 0，Node 最低版本随之提高到 22.22.2，桌宠改用 Electron 45。macOS 上的桌宠未验，Android 依赖未覆盖，记录见 [PROGRESS.md](PROGRESS.md)。
 
+- **后台长任务** 12-25 任务由服务持有，窗口只显示。关窗口不停止，重新打开接着看，顶栏列出全部任务并可停止，完成或等确认时发 macOS 通知，最多同时 5 个。入口 `src/runtime/liveRuns.js`、`src/services/chat/liveChatRun.js`、`desktop-app/RunMonitor.swift`。macOS 的关窗口、通知和退出询问未在真机上试。[行为、链路、边界与真机步骤](docs/background-runs-20261225.md)。
+
 - **后台任务底座** 12-24 `reminders.json` 可以同时保存提醒和任务，旧提醒不用转换。`src/services/task/unattendedRun.js` 能在没人时运行任务，权限见 `src/safety/unattended.js`，12-25 起有了定时任务：对话里说一声，在卡片上同意后，到点自动运行，在自定义 → 定时任务里管理，触发器是 `src/services/task/scheduledTasks.js`。真实模型和 macOS 未验。[规则与边界](docs/unattended-tasks-20261224.md)。
 
 - **计算向量时退出** 服务端收到停止信号（#40）或遇到未捕获异常（#44）、命令行收到 Ctrl-C 或结束信号（#43）后，只等正在计算的一条，最多 5 秒，不再崩溃。已算完的保留，其余下次补算。入口 `src/index.js`、`src/server.js:shutdown` 与 `_emergencyExit`。macOS 未实测，记录见 [PROGRESS.md](PROGRESS.md)。
@@ -925,7 +927,7 @@ iPhone Swift UI → ChatStore → 独立 Codex OAuth / API 连接
 | 层 / 入口 | 代码定位 | 职责与约束 |
 | --- | --- | --- |
 | 桌面壳 / CLI | `desktop-app/main.swift`、`src/index.js` | 原生生命周期、安装启动和命令入口；核对实际 app / PID / home |
-| 桌面界面 | `desktop-ui/app.js`、`desktop-ui/features/{memory,projects,agents,chat}/`、`neural*.css`、`executionPanel*` | 暗色神经导航、聊天、设置、执行回看；局部更新保留焦点与草稿；功能模块约定见 `desktop-ui/features/README.md` |
+| 桌面界面 | `desktop-ui/app.js`、`desktop-ui/features/{memory,projects,agents,chat,runs}/`、`neural*.css`、`executionPanel*` | 暗色神经导航、聊天、设置、执行回看；局部更新保留焦点与草稿；功能模块约定见 `desktop-ui/features/README.md` |
 | 神经导航 / 场景 | `desktop-ui/neuralLayout.js`、`neuralMotion.js`、`neuralShell.js`、`neuralSatellite.js`、`neuralScene3D.js` / `neuralScene.js` | 同一空间模型驱动 DOM、GPU/Canvas 与拾取；10-27 修复首页透明入口的级联和顶部项目避让，保留五组拓扑与持续动画，见 UI 交接 |
 | 传输 / 路由 | `src/server.js`、`src/http/` | HTTP/SSE、来源检查、声明式路由与生命周期；不承载新增领域业务 |
 | 请求运行边界 | `src/runtime/requestContext.js`、`requestScope.js`、`processOwnership.js` | 入口捕获 home、环境、身份、路径和取消信号；异步执行不重读可变全局 home |

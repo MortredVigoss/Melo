@@ -82,10 +82,12 @@ test('a scheduled task is agreed to, runs at its time, leaves a record and is no
   assert.equal(await readFile(join(melo.home, 'workspaces/chats', ran.chatId, 'digest.md'), 'utf8'), 'Digest');
   await melo.openChat(ran.chatId);
   assert.match((await melo.bootstrap()).activeChat.messages.at(-1).content, /digest\.md/);
+  assert.deepEqual((await melo.get('/api/runs?notice=0')).notices.map(row => [row.kind, row.chatId]), [['done', ran.chatId]], 'the end is told once');
 
   // The next run is cut off by the end of the process.
   await startShortlyBefore(ran.nextRunAt);
   await until(() => scheduled === 2 && release, 'the second run');
+  assert.deepEqual((await melo.get('/api/runs')).runs.map(run => [run.kind, run.title, run.chatId]), [['task', 'Digest', ran.chatId]], 'the window lists it, and the app asks before it quits');
   process.kill(melo.pid(), 'SIGKILL');
   await until(() => melo.problems.splice(0).length, 'the end of the process');
   const before = model.turns().length;

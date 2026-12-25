@@ -24,7 +24,7 @@ const repoRoot = join(__dirname, '..', '..');
 const serverSrc = readFileSync(join(repoRoot, 'src', 'server.js'), 'utf8');
 const appSrc = readFileSync(join(repoRoot, 'desktop-ui', 'app.js'), 'utf8');
 // The send pipeline (SSE tool_permission handling) moved to the chat feature (P2c).
-const chatSrc = readFileSync(join(repoRoot, 'desktop-ui', 'features', 'chat', 'controller.js'), 'utf8');
+const chatSrc = readFileSync(join(repoRoot, 'desktop-ui', 'features', 'chat', 'turnReceiver.js'), 'utf8');
 // The Customize page (Safety section, domain cookies) moved out of app.js into
 // desktop-ui/features/customize/ (architecture B3); its renderers and action
 // table are checked there.

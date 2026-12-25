@@ -23,19 +23,18 @@ import { attachmentLimit, makeTransferCopy, uploadVideoFile, MB } from './transf
 import { supplementReceipt, settleSupplements, matchesRetry, isLiteralRecovery } from './turnDelivery.js';
 import { currentOwner, draftDestination, selectEditor, editorFor, forgetChatDraft, returnFailedDraft, recoverDraft, heldImageTasks, reconcileNotes, invalidateImageRetry, retireAttachmentReads, beginAttachmentRead, commandReceipt } from './drafts.js';
 import { imageTaskForSend, peekImageTask, resetImageDrafts, validateImageDraft } from '../../imageControls.js';
-import { streamingDisplayText } from './streamingText.js';
-import { createReplyDelivery, receiveReplyDelivery } from '../../replyDelivery.js';
 import { connectionAppearance, syncConversationPortrait } from './conversationPortrait.js';
-import { createTurnPresentation, receiveTurnPresentation, deliveryPhase } from './turnPresentation.js';
+import { createTurnPresentation, deliveryPhase } from './turnPresentation.js';
+import { createTurnReceiver, viewingChat } from './turnReceiver.js';
 import { createVoiceInput, voiceInputActive } from '../../voiceInput.js';
 import { createDirectVoiceCall, voiceCallActive, VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
 import { modelPanelPosition } from '../../modelPresentation.js';
 import { isRenderableViz } from '../../viz/vizRenderer.js';
 import { conversationAgents } from '../../modelPresentation.js';
 import { collectTeamPlan } from '../../teamPanel.js';
-import { streamApi } from './api.js';
+import { streamApi, joinRun } from './api.js';
 import { bindChatContext, chatApi, getBootstrap, setBootstrap, render, bgRender, notify, applyBootstrap, applyBootstrapPreservingDrafts, refreshBootstrap, activeChat, isOverview, leaveOverview, newChatSelection, selectNewChatAgent, activeChatAgentProfile, allChatAgentProfiles, closeModelPicker, toolPermissions, setToolPermissions, commandPaletteOpen, voiceLanguage, handleComposerCommand, handleSpeakMessage, handleDeleteChat, stopCurrentTts, _isTtsActive, _streamTtsStart, _streamTtsPushChunk, setStreamTtsBuffer, _streamTtsOnToolCall, _streamTtsReset, _streamTtsFlush, notifyLocalCompletion, shouldSendOnEnter, promoteTextUrlsToAttachments, receiveExecutionScene, cancelLiveScene, captureThreadAnchor, restoreThreadAnchor, truncate } from './context.js';
-import { slashPaletteMatches, replyRunsElsewhere, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
+import { slashPaletteMatches, replyRunsElsewhere, runCanBeLeft, VOICE_CALL_ENDPOINT_KEY } from './composerSelectors.js';
 export { slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint, isPdfAttachment, attachmentIcon, attachmentLabel } from './composerSelectors.js';
 import { chatState, resetChatState } from './state.js';
 
@@ -738,11 +737,6 @@ async function sendSupplement(chatId, text) {
   render();
 }
 
-function viewingChat(chatId) {
-  return getBootstrap()?.settings?.activeView === 'chat' &&
-    (isOverview() ? null : activeChat()?.id || null) === chatId;
-}
-
 function editorMatches(owner, epoch, form) {
   return owner === currentOwner() && owner === chatState.draftOwner &&
     epoch === chatState.editorEpoch && (isOverview() || (activeChat()?.id ?? null) === owner) &&
@@ -760,6 +754,12 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     return;
   }
   if (!prepared && replyRunsElsewhere()) {
+    // The other reply goes on in the background; this window turns to the chat it shows.
+    if ((chatState.composer.trim() || chatState.composerAttachments.length) && runCanBeLeft()) {
+      await leaveRun();
+      if (currentOwner() === composerOwner) await handleSendMessage(null, source);
+      return;
+    }
     // Pressing send here used to do nothing at all while the hint offered a follow-up.
     if (chatState.composer.trim() || chatState.composerAttachments.length) notify({ text: t('另一段对话正在回复，结束后才能在这里发送；可以先写好。') });
     return;
@@ -798,13 +798,6 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
   let sendError = '';
   let sendSucceeded = false;
   let receivedTerminal = false;
-  const replyDelivery = createReplyDelivery();
-  let incomingDraft = '';
-  function showReadingPose() {
-    if (chatState.portraitPoses[chatId] || !chatId) return;
-    chatState.portraitPoses[chatId] = 'work';
-    if (activeChat()?.id === chatId) syncConversationPortrait('work');
-  }
 
   // prepared.newChat: a voice call started without a chat; like a typed first message, it creates one.
   let chatId = source === 'team' ? composerOwner : prepared?.chatId || (prepared?.newChat ? null : composerOwner);
@@ -935,6 +928,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     // Start streaming TTS session
     if (_isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) await _streamTtsStart();
 
+    const onEvent = createTurnReceiver({ turn, chatId, callObserver, portraitKey: portraitConnection.key,
+      onImageTask: value => { resolvedImage = value; }, renderStreamingFast, patchLiveRunSteps });
     const result = await streamApi('/api/chat/send/stream', {
       deferDrain: true,
       method: 'POST',
@@ -955,173 +950,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
         mode,
       },
       signal: chatState.sendAbortController.signal,
-      onEvent: message => {
-        if (chatState.activeTurn !== turn || (message.event === 'delta' && replyDelivery.finalReceived)) return;
-        const visibleChat = viewingChat(chatId);
-        if (message.event === 'image_task_resolved' && ['analyze','generate','edit'].includes(message.payload?.action)) {
-          resolvedImage = {action:message.payload.action, count:message.payload.count};
-        }
-        callObserver?.onEvent(message.event, message.payload);
-        if (message.event === 'execution_scene') { receiveExecutionScene(message.payload?.scene); patchLiveRunSteps(message.payload?.scene?.chatId); }
-        const previousPhase = chatState.activeTurn?.phase;
-        const previousTier = chatState.activeTurn?.tier;
-        receiveTurnPresentation(chatState.activeTurn, message.event, message.payload);
-        if (message.event === 'reasoning_effort' && chatState.activeTurn?.requestId === turnRequestId && chatState.activeTurn.tier) {
-          chatState.portraitReports[chatId] = { key: portraitConnection.key, tier: chatState.activeTurn.tier };
-        }
-        const phaseChanged = previousPhase !== chatState.activeTurn?.phase;
-        if (phaseChanged && chatState.activeTurn?.phase === 'checking') incomingDraft = '';
-        // Paint text and its new status together; the first token used to rebuild the chat twice.
-        const paintsText = message.event === 'delta' || (message.event === 'reply_text' && message.payload?.final === true && typeof message.payload.text === 'string');
-        if ((phaseChanged || previousTier !== chatState.activeTurn?.tier) && !paintsText && (visibleChat || message.event === 'done')) render();
-        const delivery = receiveReplyDelivery(replyDelivery, message.event, message.payload);
-        if (delivery.speechDelta && !callObserver && !voiceCallActive(chatState.voiceCall)) _streamTtsPushChunk(delivery.speechDelta);
-        if (typeof delivery.finalSpeechText === 'string' && _isTtsActive() && !callObserver && !voiceCallActive(chatState.voiceCall)) {
-          setStreamTtsBuffer(delivery.finalSpeechText);
-        }
-        if (message.event === 'delta') {
-          chatState.streamingChatId = chatId;
-          incomingDraft = typeof message.payload?.text === 'string' ? message.payload.text : incomingDraft + (message.payload?.delta || '');
-          const visible = streamingDisplayText(incomingDraft);
-          // Keep the readable snapshot until the replacement catches up; a shorter final wins below.
-          if (visible.length < chatState.streamingAssistantText.length || visible === chatState.streamingAssistantText) {
-            if (phaseChanged && visibleChat) render();
-            return;
-          }
-          chatState.streamingAssistantText = visible;
-          if (visible.trim()) showReadingPose();
-          // Fast path: during a pure-delta stream frame, patch ONLY the
-          // streaming bubble instead of doing a full `app.innerHTML = ...`
-          // rebuild. Falls back to render() the first time through (DOM
-          // shell doesn't exist yet) or when the bubble node can't be
-          // found. This is what kills the 闪屏 the user reported.
-          if (visibleChat && (phaseChanged || !renderStreamingFast())) render();
-        } else if (message.event === 'tool_permission') {
-          // Tool permission request: show dialog. Two payload shapes:
-          //   tool-runner  → { requestId, toolId, args }
-          //   file-safety  → { requestId, kind: 'file_safety', operation, ...payload }
-          const payload = message.payload || {};
-          const { requestId } = payload;
-          if (!requestId) {
-            // Malformed event — ignore.
-          } else if (payload.kind === 'file_safety') {
-            const { operation, ...rest } = payload;
-            // De-dupe by requestId only — multiple distinct file ops can be
-            // pending in parallel (e.g. delete stage 1 + a separate write).
-            setToolPermissions(toolPermissions().filter(
-              p => p.requestId !== requestId,
-            ));
-            toolPermissions().push({
-              kind: 'file_safety',
-              requestId,
-              operation,
-              payload: rest,
-            });
-            render();
-          } else if (payload.kind === 'task_scope') {
-            // A member's task-scope card (A4-1): one entry per request, answered by app.js.
-            setToolPermissions(toolPermissions().filter(p => p.requestId !== requestId));
-            toolPermissions().push({ kind: 'task_scope', requestId, toolIds: Array.isArray(payload.toolIds) ? payload.toolIds : [], task: payload.task || '', label: payload.label || '', confirm: Array.isArray(payload.confirm) ? payload.confirm : null, address: payload.address || null, schedule: payload.schedule || null, agentId: payload.agentId });
-            render();
-          } else if (payload.toolId) {
-            const { toolId, args } = payload;
-            // Retransmissions replace only themselves; parallel calls need distinct decisions.
-            setToolPermissions(toolPermissions().filter(
-              p => p.requestId !== requestId,
-            ));
-            toolPermissions().push({
-              kind: 'tool',
-              requestId,
-              toolId,
-              args: args || {},
-            });
-            render();
-          }
-        } else if (message.event === 'capability_request') {
-          // Capability elevation (2026-10-20): the same queue as tool permissions;
-          // the approvals feature renders and answers entries of kind 'capability'.
-          const payload = message.payload || {};
-          if (payload.requestId) {
-            setToolPermissions(toolPermissions().filter(p => p.requestId !== payload.requestId));
-            toolPermissions().push({ ...payload, kind: 'capability' });
-            render();
-          }
-        } else if (message.event === 'capability_request_closed' || message.event === 'tool_permission_closed') {
-          // Timed out, cancelled, budget ended or answered: the card goes away. A tool, file or
-          // task-scope prompt the server stopped waiting for used to stay until the turn ended,
-          // ahead of every newer prompt, and answering it only returned "Unknown or expired request".
-          const requestId = message.payload?.requestId;
-          if (requestId && toolPermissions().some(p => p.requestId === requestId)) {
-            setToolPermissions(toolPermissions().filter(p => p.requestId !== requestId));
-            render();
-          }
-        } else if (message.event === 'reply_text') {
-          if (message.payload?.final === true && typeof message.payload.text === 'string') {
-            chatState.streamingAssistantText = streamingDisplayText(message.payload.text);
-            if (chatState.streamingAssistantText.trim()) showReadingPose();
-            if (visibleChat && (phaseChanged || !renderStreamingFast())) render();
-          }
-        } else if (message.event === 'tool_calls_start') {
-          incomingDraft = '';
-          // Discard intermediate TTS text ("我正在搜索...")
-          if (!callObserver && !voiceCallActive(chatState.voiceCall)) _streamTtsOnToolCall();
-          // Mark as running
-          const calls = message.payload?.calls || [];
-          for (const c of calls) {
-            const existing = chatState.activeToolCalls.find(t => t.id === c.id);
-            if (existing) {
-              existing.status = 'running';
-            } else {
-              chatState.activeToolCalls.push({ id: c.id, name: c.name, arguments: c.arguments, status: 'running' });
-            }
-          }
-          if (visibleChat) render();
-        } else if (['command_started', 'tool_output', 'command_finished'].includes(message.event)) {
-          const { chatId: owner, callId, handle, text } = message.payload || {};
-          if (owner !== chatId || !handle) return;
-          const call = chatState.activeToolCalls.find(item => item.id === callId && item.status === 'running');
-          if (!call) return;
-          if (message.event === 'command_started') {
-            Object.assign(call, { handle, liveText: '', commandActive: true, stopPending: false });
-            if (visibleChat) bgRender();
-          } else if (handle === call.handle && message.event === 'command_finished') {
-            call.commandActive = false;
-            if (visibleChat) bgRender();
-          } else if (handle === call.handle && call.commandActive && typeof text === 'string') {
-            call.liveText = text.slice(-4096);
-            const output = document.getElementById(`command-output-${handle}`);
-            if (output) { output.textContent = call.liveText; output.scrollTop = output.scrollHeight; }
-          }
-        } else if (message.event === 'tool_calls_done') {
-          // Tools finished: update status.  G-1d slice 1.5 (2026-05-11):
-          // capture `evidenceTrail` when present so devtools / a future
-          // debug overlay (G-1f) can show which fallback tiers a search
-          // tool walked through.  Field is optional — only the 3 search
-          // tools (fetch_url / social_link / web_search) populate it.
-          const results = message.payload?.results || [];
-          for (const r of results) {
-            const existing = chatState.activeToolCalls.find(t => t.id === r.id);
-            if (existing) {
-              existing.status = r.ok ? 'ok' : 'error';
-              existing.output = r.output;
-              if (Number.isFinite(r.durationMs)) existing.durationMs = r.durationMs;
-              // Why a call did not run (not permitted, already done, budget used up): the pill says so.
-              if (!r.ok && typeof r.errorCode === 'string') existing.errorCode = r.errorCode;
-              if (Array.isArray(r.evidenceTrail) && r.evidenceTrail.length > 0) {
-                existing.evidenceTrail = r.evidenceTrail;
-              }
-            }
-          }
-          // Clear completed calls after a short delay so user sees the checkmarks
-          setTimeout(() => {
-            if (chatState.activeTurn !== turn) return;
-            chatState.activeToolCalls = chatState.activeToolCalls.filter(t => t.status === 'running');
-            if (viewingChat(chatId)) bgRender();
-          }, 1800);
-          if (visibleChat) bgRender();
-        }
-      },
-    });
+      onEvent,
+    }).catch(error => rejoinRun(error, turn, chatId, onEvent));
 
     receivedTerminal = true;
     sendSucceeded = deliveryPhase(result) === 'complete';
@@ -1157,6 +987,8 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       notify({level:'error',text:t('请求已完成。请刷新对话查看结果，无需重发。')});
       return;
     }
+    // Another chat needed the window. The run goes on, and nothing about it is uncertain.
+    if (turn.left) return;
     sendError = error?.message || '';
     const stopped = chatState.sendAbortController?.signal.aborted === true;
     if (stopped || isAbortError(error)) {
@@ -1229,6 +1061,7 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
     if (!sendWasAborted && (!imageReplay || error.code !== 'STREAM_INTERRUPTED')) notify({level:'error',text:error.message});
   } finally {
     turn.delivered = sendSucceeded;
+    if (!turn.left) chatState.settledRuns.add(turnRequestId);
     turn.reservedImage = null;
     turn.followVoice = voiceTurn || voiceCall.activeFor(chatId);
     chatState.supplementsSent = [];
@@ -1261,8 +1094,93 @@ async function handleSendMessage(prepared = null, source = 'task', form = null) 
       scheduleFollowUp();
       render();
       callObserver?.onSettled({ ok: sendSucceeded, aborted: sendWasAborted, error: sendError });
+      turn.onReleased?.();
     }
   }
+}
+
+// The connection broke, not the run: read it again from the service. When the
+// service does not know the run, the first error stands and the draft comes back.
+async function rejoinRun(error, turn, chatId, onEvent) {
+  if (error?.code !== 'STREAM_INTERRUPTED' || !turn.runId || turn.replayOnly) throw error;
+  const signal = chatState.sendAbortController?.signal;
+  return joinRun({ chatId, requestId:turn.requestId }, { signal, onEvent }).catch(second => {
+    const unknown = ['STREAM_INTERRUPTED', 'RUN_NOT_FOUND'].includes(second?.code) && !signal?.aborted;
+    throw unknown ? error : second;
+  });
+}
+
+// Shows a run this window did not start, or left: the window was closed and
+// opened again, or the user came back to a chat whose run went on without it.
+async function attachRun({ chatId, requestId, startedAt }) {
+  const portrait = connectionAppearance(getBootstrap().settings.config, activeChat()?.modelSelection);
+  const turn = Object.assign(createTurnPresentation(requestId), { phase:'waiting', tier:portrait.tier, sendMode:activeChat()?.mode || 'chat',
+    supplements:[], continuationTarget:continuationTarget(chatId), revision:chatState.draftRevision });
+  const controller = new AbortController();
+  Object.assign(chatState, { sending:true, activeTurn:turn, sendAbortController:controller, thinkingSince:startedAt || Date.now() });
+  resetStreamingAssistant();
+  chatState.streamingChatId = chatId;
+  render();
+  try {
+    // The page data can be older than the question.
+    if (!activeChat()?.messages?.some(row => row.metadata?.turnRequestId === requestId)) await refreshBootstrap().catch(() => {});
+    const result = await joinRun({ chatId, requestId }, { signal:controller.signal,
+      onEvent:createTurnReceiver({ turn, chatId, speak:false, portraitKey:portrait.key, renderStreamingFast, patchLiveRunSteps }) });
+    turn.delivered = deliveryPhase(result) === 'complete';
+    // Notes sent by the window that is gone, and not used by the reply, come back here.
+    const known = new Set(turn.supplements.map(entry => entry.id));
+    (result.unusedSupplementIds || []).forEach((id, index) => {
+      if (!known.has(id)) turn.supplements.push({ id, text:result.unusedSupplements?.[index] || '', status:'accepted' });
+    });
+    turn.supplementReceipt = supplementReceipt(turn.supplements, result);
+    reconcileNotes(chatId, turn.supplementReceipt.usedSupplementIds);
+    if (turn.delivered) notifyLocalCompletion();
+    if (currentOwner() !== chatId) return;
+    if (result.bootstrap) applyBootstrap(result.bootstrap);
+    else await refreshBootstrap();
+  } catch (error) {
+    if (turn.left) return;
+    const stopped = isAbortError(error);
+    if (stopped) cancelLiveScene(turn.runId || null, { chatId });
+    // It ended before this window could join. The saved reply is in the page data.
+    else if (error.code !== 'RUN_NOT_FOUND') notify({level:'error',text:error.message});
+    if (currentOwner() === chatId) await refreshBootstrap().catch(() => {});
+  } finally {
+    if (!turn.left) chatState.settledRuns.add(requestId);
+    chatState.supplementsSent = [];
+    chatState.supplementsAfterTurn = [];
+    reconcileTurn(turn, chatId);
+    Object.assign(chatState, { activeTurn:null, sendAbortController:null, thinkingSince:0, activeToolCalls:[], sending:false });
+    setToolPermissions([]);
+    resetStreamingAssistant();
+    scheduleFollowUp();
+    render();
+    turn.onReleased?.();
+  }
+}
+
+function leaveRun() {
+  const turn = chatState.activeTurn;
+  turn.left = true;
+  const released = new Promise(resolve => { turn.onReleased = resolve; });
+  chatState.sendAbortController.abort();
+  return released;
+}
+
+/** This window received the end of this run, so an older list that still holds it is out of date. */
+const endedHere = requestId => chatState.settledRuns.has(requestId) && !chatState.stoppedRuns.has(requestId);
+const settledHere = requestId => chatState.settledRuns.has(requestId) || chatState.activeTurn?.requestId === requestId;
+
+/** The runs of the service, whenever they are read and whenever the page changes: the chat in view shows its own run. */
+function followRuns(runs) {
+  if (isOverview() || getBootstrap()?.settings?.activeView !== 'chat' || chatState.agentSelectionSaving || voiceCallActive(chatState.voiceCall)) return;
+  const chatId = activeChat()?.id;
+  // The list can be a few seconds old: a run that was stopped or ended here is over.
+  const run = chatId && runs.find(row => row.chatId === chatId && row.status !== 'stopping' &&
+    !chatState.stoppedRuns.has(row.requestId) && !chatState.settledRuns.has(row.requestId));
+  if (!run || chatState.streamingChatId === chatId) return;
+  if (!chatState.sending) void attachRun(run);
+  else if (runCanBeLeft()) void leaveRun().then(() => followRuns(runs));
 }
 
 function handleStopSending() {
@@ -1270,6 +1188,13 @@ function handleStopSending() {
     return;
   }
 
+  const { chatId, requestId } = { chatId:chatState.streamingChatId, requestId:chatState.activeTurn.requestId };
+  chatState.stoppedRuns.add(requestId);
+  // The run belongs to the service. Without this request it would go on unseen.
+  if (chatId) chatApi.stopRun({ chatId, requestId }).catch(error => {
+    chatState.stoppedRuns.delete(requestId);
+    notify({level:'error',text:t('没能停止任务：{reason}',{reason:error.message})});
+  });
   chatState.sendAbortController.abort();
 }
 
@@ -2065,4 +1990,4 @@ export function isSending() {
 // Tests and diagnostics.
 export const getState = () => chatState;
 
-export { prepareThreadNavigation, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };
+export { prepareThreadNavigation, stopVoiceCaptureIfNeeded, handleVoiceBridgeEvent, handleVoiceCallBridgeEvent, handleCreateChat, handleSendMessage, followRuns, settledHere, endedHere, _positionAgentDropdown, updateThreadAutoFollow, syncThreadViewport, retryMissingImages };

@@ -1,7 +1,7 @@
 // Shared, read-only composer selectors. Neither renderer imports the controller.
-import { getBootstrap, isOverview, activeChat, icon } from './context.js';
+import { getBootstrap, isOverview, activeChat, icon, toolPermissions } from './context.js';
 import { chatState } from './state.js';
-import { VOICE_CALL_ENDPOINTS } from '../../voiceCall.js';
+import { VOICE_CALL_ENDPOINTS, voiceCallActive } from '../../voiceCall.js';
 
 // Skills that match the current slash query, ranked: exact id match first,
 // then prefix matches on id, then prefix matches on name, then substring
@@ -66,6 +66,15 @@ export function voiceCallEndpoint() {
 // composer neither supplements nor stops a reply the user is not looking at.
 export function replyRunsElsewhere() {
   return chatState.sending && Boolean(chatState.streamingChatId) && (isOverview() || chatState.streamingChatId !== activeChat()?.id);
+}
+
+// Whether this window can stop watching its run without losing anything: no note
+// still waits for the receipt of the turn, no question is on screen, and no
+// voice call reads the reply. The run itself goes on in the background service.
+export function runCanBeLeft() {
+  const turn = chatState.activeTurn;
+  return Boolean(chatState.sending && turn?.runId && !turn.replayOnly && !turn.supplements?.length &&
+    !toolPermissions().length && !voiceCallActive(chatState.voiceCall) && !['finishing', 'complete'].includes(turn.phase));
 }
 
 export { slashPaletteMatches, isPdfAttachment, attachmentIcon, attachmentLabel, VOICE_CALL_ENDPOINT_KEY };

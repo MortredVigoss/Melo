@@ -39,9 +39,9 @@ test('tool-call blocks and the viz trailer are still removed, whole or partial',
 });
 
 test('drafts and finals are cleaned on arrival, both renderers consume that same value', async () => {
-  const controller = await readFile(new URL('./controller.js', import.meta.url), 'utf8');
-  assert.match(controller, /visible = streamingDisplayText\(incomingDraft\)/);
-  assert.match(controller, /streamingAssistantText = streamingDisplayText\(message.payload.text\)/);
+  const receiver = await readFile(new URL('./turnReceiver.js', import.meta.url), 'utf8');
+  assert.match(receiver, /visible = streamingDisplayText\(incomingDraft\)/);
+  assert.match(receiver, /streamingAssistantText = streamingDisplayText\(message.payload.text\)/);
   const source = await readFile(new URL('./viewThread.js', import.meta.url), 'utf8');
   assert.equal(source.match(/const displayText = chatState.streamingAssistantText;/g)?.length, 2);
   assert.doesNotMatch(source, /\.replace\(\/<tool_call>/, 'no second copy of the strip passes');

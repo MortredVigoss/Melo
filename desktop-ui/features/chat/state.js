@@ -14,6 +14,10 @@ function createChatState() {
     sending: false,
     inspectorOpen: false,
     sendAbortController: null,
+    // Requests the user stopped here: the service may still list them for a moment.
+    stoppedRuns: new Set(),
+    // Requests whose end this window received itself; the runs feature says nothing about them.
+    settledRuns: new Set(),
     activeTurn: null,
     portraitPoses: Object.create(null),
     portraitReports: Object.create(null),

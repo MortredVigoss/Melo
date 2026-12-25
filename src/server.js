@@ -25,6 +25,8 @@ import { createMediaRoutes } from './http/mediaRoutes.js';
 import { createCapabilityRoutes } from './http/capabilityRoutes.js';
 import { createScheduledTaskRoutes } from './http/scheduledTaskRoutes.js';
 import { handleChatRoutes } from './http/chatRoutes.js';
+import { handleRunRoutes } from './http/runRoutes.js';
+import { liveRunsFor } from './runtime/liveRuns.js';
 import { sendJson, startSse, writeSseEvent, readJsonBody } from './http/transport.js';
 import { createRequestContext } from './runtime/requestContext.js';
 import { childEnvironment } from './runtime/childEnvironment.js';
@@ -537,6 +539,8 @@ await finishChatDeletions(runtimePaths.home);
       sendJson(response, 200, await deleteChat(body.chatId,body));
       return;
     } },
+  { method: 'GET', paths: ["/api/runs","/api/runs/stream"], auth: 'local-read', handler: ({request,response,url}) => handleRunRoutes(request, response, url) },
+  { method: 'POST', paths: ["/api/runs/stop"], auth: 'local-write', handler: ({request,response,url}) => handleRunRoutes(request, response, url) },
   { method: 'POST', paths: ["/api/chat/send","/api/chat/send/stream","/api/chat/supplement","/api/chat/command/stop"], auth: 'local-write', handler: async ({request,response,url,requireLocalOrigin}) => {
       await handleChatRoutes(request, response, url);
       return;
@@ -1186,8 +1190,9 @@ function shutdown() {
     .then(m => m.getDiscordVoiceRuntime().shutdown())
     .catch(() => {});
   const indexingStopped = drainPostTurnTasks(runtimePaths.home, { timeoutMs: 2000 }).catch(() => {}).then(() => derivedIndexing.stop()).catch(() => {});
-  // Stops the runs and records them as cut off, so the next start does not repeat them.
-  const runsStopped = Promise.all([scheduledTasks.stop(), unattendedRunner.stop()]).catch(() => {});
+  // Stops every run, with a window or without, scheduled or not, and records it as cut off, so the next start
+  // does not repeat it. The windows that watch one are told, which lets their responses end.
+  const runsStopped = Promise.all([scheduledTasks.stop(), liveRunsFor(runtimePaths.home).close(), unattendedRunner.stop()]).catch(() => {});
   // The home stays locked while the index thread or a run may still write to it.
   const homeReleased = Promise.all([embeddingsClosed, indexingStopped]).then(() => { nativeWorkMayRun = false; return runsStopped; }).then(_releaseServerLock);
   Promise.allSettled([

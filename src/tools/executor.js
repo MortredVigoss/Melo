@@ -35,6 +35,7 @@ import { emitHook } from '../plugins/hooks.js';
 import { finalizeToolResult } from './toolResult.js';
 import { resolveRuntimePaths } from '../runtime/paths.js';
 import { budgetExhausted, recordUsage, workRemainingMs } from '../runtime/runBudget.js';
+import { setRunTimeout, waitedMs } from '../runtime/userWait.js';
 import { AGENT_LOOP_CONTRACT, fillTemplate } from '../runtime/agentLoopContract.js';
 
 const DEFAULT_TOOL_TIMEOUT_MS = AGENT_LOOP_CONTRACT.executionLimits.toolTimeoutMs;
@@ -296,16 +297,18 @@ async function runObservedTool(tool, args, options = {}) {
   // The tool's own ceiling, cut to whatever run time is left (C1). While a tool waits for the
   // user's answer to a question of its own, only the run's deadline keeps counting.
   const timeout = Math.max(1, Math.min(toolTimeoutCeiling(tool, config || requestContext?.config), workRemainingMs(budget)));
-  let timeoutId, clockLeft = timeout, clockStarted = null;
-  const arm = ms => { clearTimeout(timeoutId); timeoutId = setTimeout(expire, Math.max(1, Math.min(ms, workRemainingMs(budget), 2 ** 31 - 1))); };
+  // A question asked by a member inside this tool stops its clock as well (userWait.js).
+  const elapsedClock = () => Date.now() - waitedMs(budget);
+  let endTimeout = () => {}, clockLeft = timeout, clockStarted = null;
+  const arm = ms => { endTimeout(); endTimeout = setRunTimeout(budget, expire, Math.max(1, Math.min(ms, workRemainingMs(budget), 2 ** 31 - 1))); };
   function startClock() {
     if (clockStarted !== null) return;
-    clockStarted = Date.now();
+    clockStarted = elapsedClock();
     arm(clockLeft);
   }
   function pauseClock() {
     if (clockStarted === null) return;
-    clockLeft = Math.max(1, clockLeft - (Date.now() - clockStarted));
+    clockLeft = Math.max(1, clockLeft - (elapsedClock() - clockStarted));
     clockStarted = null;
     arm(Infinity);
   }
@@ -346,7 +349,7 @@ async function runObservedTool(tool, args, options = {}) {
     ]);
     unwatch?.();
     if (cancelError) throw cancelError;
-    clearTimeout(timeoutId);
+    endTimeout();
     // Normalise — ensure ok/output fields exist.  G-1d (2026-05-11):
     // preserve `evidenceTrail` (3 search tools' fallback diagnostic structure
     // from Phase G-1a/b/c) through normalization.  Without this preservation
@@ -386,7 +389,7 @@ async function runObservedTool(tool, args, options = {}) {
     await emitHook('tool:after', { toolId: tool.id, args, result }, { signal });
     return result;
   } catch (err) {
-    clearTimeout(timeoutId);
+    endTimeout();
     const byBudget = cancelError?.code === 'BUDGET_EXHAUSTED';
     const result = finalizeToolResult({
       ok: false,
@@ -401,7 +404,7 @@ async function runObservedTool(tool, args, options = {}) {
     if (!cancelError) await emitHook('tool:after', { toolId: tool.id, args, result }, { signal });
     return result;
   } finally {
-    clearTimeout(timeoutId);
+    endTimeout();
     unwatch?.();
     liveCommand?.close();
     signal?.removeEventListener('abort', onAbort);

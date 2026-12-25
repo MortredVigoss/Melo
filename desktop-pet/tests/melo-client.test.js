@@ -204,6 +204,18 @@ test('stop aborts the active request, clears pending approvals, and rejects a co
   await assert.rejects(f.client.respondPermission('pending', 'allow'), { code: 'PERMISSION_NOT_PENDING' });
   assert.equal(f.state.lastReply, undefined);
   assert.equal(f.client.busy, false);
+  const sent = f.requests.find(request => request.route === '/api/chat/send/stream').body;
+  assert.deepEqual([f.requests.at(-1).route, f.requests.at(-1).body], ['/api/runs/stop', { chatId: sent.chatId, requestId: sent.requestId }], 'the service that owns the run is told');
+});
+
+test('quitting the pet leaves the reply to the service', async () => {
+  let live;
+  const f = fixture({ stream: request => { live = liveStream(request); return live.response; } });
+  const sending = f.client.send('hello');
+  await tick();
+  f.client.disconnect();
+  await assert.rejects(sending, { name: 'AbortError' });
+  assert.equal(f.requests.some(request => request.route === '/api/runs/stop'), false);
 });
 
 test('stop during bootstrap aborts preparation and never creates or sends a message', async () => {

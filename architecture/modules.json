@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 762,
-      "edges": 2662,
+      "modules": 775,
+      "edges": 2714,
       "roots": [
         "src",
         "desktop-ui",
@@ -34,7 +34,7 @@
       ],
       "note": "静态 import/re-export，含 desktop-ui 对 /shared/*.js 的服务映射；不含动态 import 与外部包"
     },
-    "routes": 198,
+    "routes": 201,
     "unassignedRoutes": [],
     "unownedFiles": [],
     "sourceReadingTests": {
@@ -572,7 +572,7 @@
       "dependsOn": {
         "approvals": 3,
         "channels": 3,
-        "chat": 39,
+        "chat": 42,
         "desktop-shell": 10,
         "memory": 12,
         "platform": 56,
@@ -734,7 +734,11 @@
         "src/runtime/runBudget.js",
         "src/persistence/turnArchive.js",
         "src/shared/{executionMetadata,executionScene,replyDocument,sessionEvents,sessionEvents.test,conversationTopics,conversationTopics.test}.js",
-        "src/http/{chatRoutes,executionRoutes}.js",
+        "src/http/{chatRoutes,executionRoutes,runRoutes,runStream}.js",
+        "src/http/backgroundRun.http.test.js",
+        "src/runtime/{liveRuns,runReplay,userWait}.js",
+        "desktop-ui/features/runs/**",
+        "desktop-ui/e2e/backgroundRun.browser.test.js",
         "shared/replyDocument.js",
         "shared/conversationTopics.js",
         "shared/protocol/agent-loop.json",
@@ -762,9 +766,9 @@
         "ios/Tests/SharedAgentCoreTests.swift"
       ],
       "modules": {
-        "desktop-ui": 35,
+        "desktop-ui": 42,
         "shared": 66,
-        "src": 73
+        "src": 79
       },
       "entryModules": [
         {
@@ -788,6 +792,12 @@
         },
         {
           "module": "desktop-ui/features/chat/index.js",
+          "importedBy": [
+            "desktop-shell"
+          ]
+        },
+        {
+          "module": "desktop-ui/features/runs/index.js",
           "importedBy": [
             "desktop-shell"
           ]
@@ -1082,6 +1092,12 @@
           ]
         },
         {
+          "module": "src/http/runRoutes.js",
+          "importedBy": [
+            "platform"
+          ]
+        },
+        {
           "module": "src/openai.js",
           "importedBy": [
             "agents",
@@ -1131,6 +1147,13 @@
           ]
         },
         {
+          "module": "src/runtime/liveRuns.js",
+          "importedBy": [
+            "approvals",
+            "platform"
+          ]
+        },
+        {
           "module": "src/runtime/runBudget.js",
           "importedBy": [
             "agents",
@@ -1144,6 +1167,15 @@
           "module": "src/runtime/sharedAgentCore.js",
           "importedBy": [
             "agents"
+          ]
+        },
+        {
+          "module": "src/runtime/userWait.js",
+          "importedBy": [
+            "agents",
+            "approvals",
+            "platform",
+            "tools"
           ]
         },
         {
@@ -1247,31 +1279,31 @@
         "agents": 37,
         "approvals": 6,
         "channels": 2,
-        "desktop-shell": 23,
+        "desktop-shell": 27,
         "knowledge": 5,
         "media": 31,
         "memory": 28,
-        "platform": 83,
+        "platform": 89,
         "projects": 10,
         "settings": 13,
         "sync": 2,
         "tools": 51,
-        "voice": 7
+        "voice": 8
       },
       "usedBy": {
-        "agents": 39,
-        "approvals": 7,
+        "agents": 42,
+        "approvals": 9,
         "channels": 9,
-        "desktop-shell": 17,
+        "desktop-shell": 18,
         "development": 4,
         "knowledge": 1,
         "media": 22,
         "memory": 13,
-        "platform": 43,
+        "platform": 47,
         "projects": 1,
         "settings": 15,
         "sync": 4,
-        "tools": 34,
+        "tools": 36,
         "voice": 3
       },
       "httpRoutes": [
@@ -1282,7 +1314,10 @@
         "POST /api/chat/supplement ← src/server.js",
         "POST /api/chats ← src/server.js",
         "POST /api/chats/delete ← src/server.js",
-        "POST /api/chats/update ← src/server.js"
+        "POST /api/chats/update ← src/server.js",
+        "GET /api/runs ← src/server.js",
+        "POST /api/runs/stop ← src/server.js",
+        "GET /api/runs/stream ← src/server.js"
       ],
       "desktopUi": [
         "desktop-ui/executionDetails.js",
@@ -1315,9 +1350,17 @@
         "desktop-ui/features/chat/transferCopy.js",
         "desktop-ui/features/chat/turnDelivery.js",
         "desktop-ui/features/chat/turnPresentation.js",
+        "desktop-ui/features/chat/turnReceiver.js",
         "desktop-ui/features/chat/viewComposer.js",
         "desktop-ui/features/chat/viewMessage.js",
         "desktop-ui/features/chat/viewThread.js",
+        "desktop-ui/features/runs/api.js",
+        "desktop-ui/features/runs/context.js",
+        "desktop-ui/features/runs/controller.js",
+        "desktop-ui/features/runs/index.js",
+        "desktop-ui/features/runs/runs.css",
+        "desktop-ui/features/runs/state.js",
+        "desktop-ui/features/runs/view.js",
         "desktop-ui/linkActions.js",
         "desktop-ui/replyDelivery.js",
         "desktop-ui/replyDocument.js",
@@ -1372,6 +1415,7 @@
         ],
         "js": [
           "desktop-ui/chatDensity.browser.test.js",
+          "desktop-ui/e2e/backgroundRun.browser.test.js",
           "desktop-ui/e2e/firstChat.browser.test.js",
           "desktop-ui/executionPanel.test.js",
           "desktop-ui/executionTelemetry.browser.test.js",
@@ -1390,6 +1434,7 @@
           "desktop-ui/features/chat/threadWindow.test.js",
           "desktop-ui/features/chat/transferCopy.test.js",
           "desktop-ui/features/chat/turnPresentation.test.js",
+          "desktop-ui/features/runs/controller.test.js",
           "desktop-ui/linkActions.test.js",
           "desktop-ui/liveRun.browser.test.js",
           "desktop-ui/replyDelivery.test.js",
@@ -1440,6 +1485,7 @@
           "shared/agent/turnReplay.test.js",
           "shared/agent/usageBudget.test.js",
           "shared/agent/workflows.test.js",
+          "src/http/backgroundRun.http.test.js",
           "src/http/chatRoutes.test.js",
           "src/http/executionRoutes.test.js",
           "src/openai.codex-inline-image.test.js",
@@ -1456,8 +1502,10 @@
           "src/retrieval/searchRouter.test.js",
           "src/retrieval/selfVerification.test.js",
           "src/runtime/agentLoopContract.test.js",
+          "src/runtime/liveRuns.test.js",
           "src/runtime/runBudget.test.js",
           "src/runtime/sharedAgentCore.completion.test.js",
+          "src/runtime/userWait.test.js",
           "src/services/chat/agentLoopFixes.graph.test.js",
           "src/services/chat/attachmentExternalization.test.js",
           "src/services/chat/chatExecutionRunner.test.js",
@@ -1531,6 +1579,7 @@
       },
       "implicit": [
         "agent-core-bundle",
+        "bridge-run-monitor",
         "browser-tests-approval-journey",
         "browser-tests-connection-form",
         "gen-agent-core",
@@ -2877,7 +2926,7 @@
       "dependsOn": {
         "agents": 8,
         "approvals": 39,
-        "chat": 34,
+        "chat": 36,
         "desktop-shell": 17,
         "development": 1,
         "knowledge": 3,
@@ -3495,7 +3544,7 @@
       },
       "usedBy": {
         "channels": 5,
-        "chat": 7,
+        "chat": 8,
         "desktop-shell": 2,
         "media": 1,
         "platform": 1
@@ -3823,7 +3872,7 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 7,
+        "chat": 9,
         "desktop-shell": 14,
         "media": 1,
         "platform": 40,
@@ -4102,7 +4151,7 @@
         "agents": 13,
         "approvals": 6,
         "channels": 2,
-        "chat": 17,
+        "chat": 18,
         "development": 1,
         "knowledge": 1,
         "media": 5,
@@ -4117,7 +4166,7 @@
       "usedBy": {
         "agents": 10,
         "approvals": 14,
-        "chat": 23,
+        "chat": 27,
         "development": 1,
         "media": 6,
         "memory": 6,
@@ -4231,6 +4280,7 @@
         "desktop-ui/warRoomSpider.js",
         "desktop-app/NativeLocation.swift",
         "desktop-app/ProcessShutdown.swift",
+        "desktop-app/RunMonitor.swift",
         "desktop-app/StaleServer.swift",
         "desktop-app/main.swift"
       ],
@@ -4301,6 +4351,7 @@
         "bridge-desktop-owner-pipe",
         "bridge-desktop-pet",
         "bridge-process-shutdown",
+        "bridge-run-monitor",
         "bridge-stale-server",
         "browser-tests-connection-form",
         "gen-interface-catalog",
@@ -4865,7 +4916,7 @@
         "agents": 32,
         "approvals": 18,
         "channels": 6,
-        "chat": 43,
+        "chat": 47,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -4881,7 +4932,7 @@
         "agents": 56,
         "approvals": 40,
         "channels": 22,
-        "chat": 83,
+        "chat": 89,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -5202,6 +5253,7 @@
         "agent-core-bundle",
         "bridge-desktop-owner-pipe",
         "bridge-process-shutdown",
+        "bridge-run-monitor",
         "bridge-stale-server",
         "ci-workflow-selection",
         "gen-agent-core",
@@ -6079,6 +6131,29 @@
       ]
     },
     {
+      "id": "bridge-run-monitor",
+      "kind": "native-bridge",
+      "from": [
+        "desktop-app/RunMonitor.swift",
+        "desktop-app/main.swift"
+      ],
+      "to": [
+        "src/http/runRoutes.js",
+        "src/runtime/liveRuns.js",
+        "desktop-ui/app.js"
+      ],
+      "tests": [
+        "scripts/native-shutdown.test.js",
+        "src/http/backgroundRun.http.test.js"
+      ],
+      "note": "原生壳长轮询 GET /api/runs（after、notice、wait），据此决定关窗口和退出时怎么做、何时发 macOS 通知；点通知后以 melo-open-chat 事件让页面打开对话。改返回字段须同步 RunMonitor.swift 的 Decodable 结构",
+      "features": [
+        "chat",
+        "desktop-shell",
+        "tooling"
+      ]
+    },
+    {
       "id": "bridge-process-shutdown",
       "kind": "native-bridge",
       "from": [
@@ -6370,6 +6445,7 @@
       "kind": "source-reading-test",
       "reads": [
         "desktop-ui/features/chat/controller.js",
+        "desktop-ui/features/chat/turnReceiver.js",
         "desktop-ui/features/chat/api.js"
       ],
       "tests": [
@@ -6607,18 +6683,24 @@
       "kind": "source-reading-test",
       "pairs": {
         "desktop-ui/e2e/approval.browser.test.js": [
-          "desktop-ui/features/chat/controller.js",
+          "desktop-ui/features/chat/{controller,turnReceiver}.js",
           "desktop-ui/features/customize/{controller,view}.js",
           "src/tools/builtins/fileWriteTool.js"
+        ],
+        "desktop-ui/e2e/backgroundRun.browser.test.js": [
+          "desktop-ui/features/chat/{controller,turnReceiver}.js",
+          "desktop-ui/features/runs/{controller,view}.js"
         ]
       },
-      "note": "授权流程经真实服务操作聊天、安全设置和写文件工具，静态导入看不到；改这些文件要选中它",
+      "note": "授权与后台运行流程经真实服务操作聊天、安全设置和写文件工具，静态导入看不到；改这些文件要选中它",
       "tests": [
-        "desktop-ui/e2e/approval.browser.test.js"
+        "desktop-ui/e2e/approval.browser.test.js",
+        "desktop-ui/e2e/backgroundRun.browser.test.js"
       ],
       "reads": [
-        "desktop-ui/features/chat/controller.js",
+        "desktop-ui/features/chat/{controller,turnReceiver}.js",
         "desktop-ui/features/customize/{controller,view}.js",
+        "desktop-ui/features/runs/{controller,view}.js",
         "src/tools/builtins/fileWriteTool.js"
       ],
       "features": [
@@ -6945,7 +7027,7 @@
       "id": "source-tests-chat-wiring-20261110",
       "kind": "source-reading-test",
       "reads": [
-        "desktop-ui/features/chat/controller.js",
+        "desktop-ui/features/chat/turnReceiver.js",
         "desktop-ui/features/chat/viewThread.js",
         "desktop-ui/features/chat/viewComposer.js",
         "desktop-ui/features/chat/api.js"

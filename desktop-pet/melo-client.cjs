@@ -40,6 +40,7 @@ class MeloClient {
     this.emit = emit;
     this.fetch = fetchImpl;
     this.controller = null;
+    this.sent = null;
     this.pendingPermissions = new Map();
   }
 
@@ -99,6 +100,7 @@ class MeloClient {
       const chatId = await this.ensureChat(controller.signal);
       if (controller.signal.aborted) throw abortError();
       this.emit({ event: 'status', payload: { phase: 'sending', chatId, requestId } });
+      this.sent = { chatId, requestId };
       const response = await this.fetch(this.baseUrl + '/api/chat/send/stream', {
         method: 'POST', headers: this.headers({ 'content-type': 'application/json', accept: 'text/event-stream' }),
         // Keep content byte-for-byte: no weather, location, persona or hidden instructions.
@@ -158,7 +160,7 @@ class MeloClient {
       try { await reader?.cancel(); } catch {}
       try { reader?.releaseLock(); } catch {}
       this.pendingPermissions.clear();
-      if (this.controller === controller) this.controller = null;
+      if (this.controller === controller) { this.controller = null; this.sent = null; }
       this.emit({ event: 'status', payload: { phase: 'idle', requestId } });
     }
   }
@@ -191,7 +193,14 @@ class MeloClient {
     }
   }
 
+  /** The user stops the reply. Melo's service owns the run, so it is told; leaving the stream alone would not end it. */
   stop() {
+    if (this.sent) this.json('/api/runs/stop', this.sent).catch(() => {});
+    this.disconnect();
+  }
+
+  /** Stops reading only: the pet quits, and the reply goes on in Melo. */
+  disconnect() {
     this.controller?.abort();
     this.pendingPermissions.clear();
   }
