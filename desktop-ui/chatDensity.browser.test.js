@@ -258,8 +258,10 @@ test('chat composer grows from two to three visual lines and scrolls without los
     const options = page.locator('dialog.chat-file-dialog button');
     const colors = await options.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).color));
     assert.equal(colors.length, 3);
-    assert.equal(colors[1], colors[2]);
+    // Confirm, then cancel, then what goes further, with the focus on cancel.
+    assert.equal(colors[0], colors[2]);
     assert.notEqual(colors[0], colors[1]);
+    assert.equal(await options.nth(1).evaluate(node => node === document.activeElement), true);
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => window.pendingFileDecision), 'cancel');
     assert.deepEqual(errors, []);

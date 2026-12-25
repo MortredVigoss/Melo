@@ -46,9 +46,9 @@ body,html {background:var(--palette-ed6b05ea88);}
 .neural-dashboard .content-shell {flex:1;min-height:0;height:auto;}
 .neural-dashboard .page {padding:23px 24px 26px;}
 .neural-dashboard .page-title.compact {font-size:var(--font-size-26px);}
-.neural-dashboard .customize-layout {border:0;background:transparent;border-radius:0;grid-template-columns:160px minmax(0,1fr);}
+.neural-dashboard .customize-layout {grid-template-columns:160px minmax(0,1fr);}
 .neural-dashboard .customize-layout>.customize-pane:first-child {display:none;}
-.neural-dashboard .customize-layout>.page-advanced {grid-column:1/-1;padding:0;}
+.neural-dashboard .customize-layout>.page-advanced {grid-column:1/-1;}
 .neural-dashboard .customize-pane {padding:16px 13px;}
 .neural-dashboard .agent-detail-column {min-width:0;}
 .neural-dashboard .surface-card,.neural-dashboard .detail-card {background:var(--palette-83d3030644);border-color:var(--palette-63c62883ef);box-shadow:none;}

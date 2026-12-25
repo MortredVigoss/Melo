@@ -4357,6 +4357,7 @@
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
           "desktop-ui/e2e/menusAndNotices.browser.test.js",
+          "desktop-ui/e2e/pageLayout.browser.test.js",
           "desktop-ui/e2e/portraitTiers.browser.test.js",
           "desktop-ui/e2e/readingText.browser.test.js",
           "desktop-ui/e2e/reminderNotice.browser.test.js",
