@@ -72976,37 +72976,37 @@
         }
       }
     },
-    "网页访问本机或局域网前会先问你。如果打开普通网站也被询问，把代理软件分配的假地址段填在上面。": {
+    "网页访问本机或局域网前会先问你。如果打开普通网站也被询问，把代理软件分配的假地址段填在这一项里。": {
       "extractionState": "manual",
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "网页访问本机或局域网前会先问你。如果打开普通网站也被询问，把代理软件分配的假地址段填在上面。"
+            "value": "网页访问本机或局域网前会先问你。如果打开普通网站也被询问，把代理软件分配的假地址段填在这一项里。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Melo asks before a page read reaches this device or your local network. If ordinary websites also trigger the question, enter the placeholder address ranges of your proxy app above."
+            "value": "Melo asks before a page read reaches this device or your local network. If ordinary websites also trigger the question, enter the placeholder address ranges of your proxy app here."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ページの読み取りがこの端末やローカルネットワークに接続する前に確認します。通常のサイトでも確認が出る場合は、プロキシアプリの仮アドレス範囲を上に入力してください。"
+            "value": "ページの読み取りがこの端末やローカルネットワークに接続する前に確認します。通常のサイトでも確認が出る場合は、プロキシアプリの仮アドレス範囲をここに入力してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "페이지 읽기가 이 기기나 로컬 네트워크에 접속하기 전에 먼저 묻습니다. 일반 웹사이트에서도 묻는다면 프록시 앱의 가상 주소 범위를 위에 입력하세요."
+            "value": "페이지 읽기가 이 기기나 로컬 네트워크에 접속하기 전에 먼저 묻습니다. 일반 웹사이트에서도 묻는다면 프록시 앱의 가상 주소 범위를 여기에 입력하세요."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Melo pregunta antes de que la lectura de una página acceda a este equipo o a tu red local. Si también pregunta con sitios normales, escribe arriba los rangos ficticios de tu proxy."
+            "value": "Melo pregunta antes de que la lectura de una página acceda a este equipo o a tu red local. Si también pregunta con sitios normales, escribe aquí los rangos ficticios de tu proxy."
           }
         }
       }

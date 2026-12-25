@@ -31,6 +31,7 @@ const source = (await readFile(new URL('./localSettings.js', import.meta.url), '
   .replace("'../src/shared/userAgents.js'", realFile('../src/shared/userAgents.js'))
   .replace("'./agentAvatar.js'", realFile('./agentAvatar.js'))
   .replace("'./settingsEdit.js'", realFile('./settingsEdit.js'))
+  .replace("'./settingRow.js'", realFile('./settingRow.js'))
   .replace("'/shared/localPreferences.js'", realFile('../src/domain/settings/localPreferences.js'));
 
 test('choosing 开启 or 关闭 sends a boolean for launchAtLogin through the native bridge', async () => {

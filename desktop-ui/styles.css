@@ -3028,7 +3028,7 @@ select option {
 .image-task-fields > label:has([data-image-task=count],select) { flex:1 1 auto; white-space:nowrap; }
 .image-task-fields input[data-image-task=count] { flex:1 0 auto; width:225px; max-width:none; }
 .image-task-fields > label > select { flex:1 1 auto; min-width:0; max-width:100%; }
-.image-task-fields input[type=checkbox],.image-settings input[type=checkbox] { accent-color:var(--palette-256cef7a0c); }
+.image-task-fields input[type=checkbox] { accent-color:var(--palette-256cef7a0c); }
 .image-task-fields .list-row-meta { flex-basis:100%; margin:0; }
 .image-reference-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; flex-basis:100%; border-top:1px solid var(--palette-8dd0bb3d31); padding-top:7px; }
 .image-reference-row > span { flex:1; min-width:80px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -3036,16 +3036,7 @@ select option {
 .image-reference-row details[open] { display:flex; flex-wrap:wrap; gap:5px; }
 .image-reference-row details label { display:inline-flex; margin:5px 6px 0 0; }
 .image-reference-row details input { width:55px; }
-.image-settings { padding:22px; margin-bottom:20px; }
-.image-settings > .page-kicker { font-size:var(--font-size-13px); }
-.image-settings .config-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; max-width:760px; }
-.image-settings .config-form > :not(.label) { grid-column:1/-1; }
-.image-settings .config-select { width:100%; min-width:0; }
-.image-settings .config-select:focus-visible { outline:2px solid var(--palette-256cef7a0c); outline-offset:2px; }
-.image-settings .config-form > label:not(.label) { font-size:var(--font-size-12px); line-height:1.7; color:var(--text-muted); }
-.image-settings .config-form > button { justify-self:start; }
 .image-settings [role=status]:empty { display:none; }
-@media(max-width:700px) { .image-settings .config-form { grid-template-columns:minmax(0,1fr); } }
 .image-mask-dialog { max-width:min(760px,94vw); max-height:90vh; overflow:auto; color:var(--palette-c2e3b25e4f); background:var(--palette-449719b90e); border:1px solid var(--palette-bebd4222c4); border-radius:20px; padding:20px; box-shadow:0 25px 100px var(--palette-40d8cf5ce9); }
 .image-mask-dialog::backdrop { background:var(--palette-42098ec7a9); backdrop-filter:blur(10px); }
 .image-mask-surface { position:relative; width:fit-content; margin:15px auto; line-height:0; }

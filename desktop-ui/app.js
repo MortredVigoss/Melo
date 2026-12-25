@@ -4170,7 +4170,7 @@ function renderModelPage() {
       ${renderSearchSettings(config)}
       ${renderImageSettings(config)}
       <details class="model-prompt-settings"><summary>全局系统提示词</summary>
-        <section class="surface-card">
+        <section class="surface-card settings-card">
           <p>应用于模型请求的基础指令。保存这里不会更换模型连接。</p>
           <form id="model-config-form" class="config-form" data-form="model-config">
             <label class="label">系统提示词

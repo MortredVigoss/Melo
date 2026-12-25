@@ -61,7 +61,7 @@ test('every page keeps its padding, one set of controls and one lit sidebar row'
   await open('system', '[data-section=advanced]');
   await page.locator('.customize-layout h1').waitFor();
   await check('advanced');
-  const frame = await box('.customize-layout'), title = await box('.customize-layout h1');
+  const frame = await box('.page-customize'), title = await box('.customize-layout h1');
   assert.ok(title.x - frame.x >= 16 && title.y - frame.y >= 16, 'the tools page keeps room around its content');
   for (const section of ['safety', 'connectors', 'schedules']) { await open('system', `[data-section=${section}]`); await check(section); }
   for (const view of ['settings', 'model']) { await open('system', `[data-view=${view}]`); await check(view); }

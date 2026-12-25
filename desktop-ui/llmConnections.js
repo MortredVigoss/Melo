@@ -2,6 +2,7 @@ import { renderUsageBudget, editUsageBudget, usageBudgetPayload, renderUsageSumm
 import { escapeHtml } from './i18n.js';
 import { t, ui } from './i18n.js';
 import { EditSession, renderEditActions, paintEditActions } from './settingsEdit.js';
+import { nameAndNote, settingRow } from './settingRow.js';
 import { copyLinkText } from './linkActions.js';
 import { connectionModelOptions, modelLabel } from './modelPresentation.js';
 
@@ -115,7 +116,10 @@ export function renderLlmConnections(config) {
   const active = data.activeId || (data.profiles.some(p => p.id === 'existing') ? 'existing' : '');
   const locked = state.busy || editSession.editing ? 'disabled' : '';
   const methods = [['codex','ChatGPT 账号登录'],['api-key','API Key'],['local','本地模型']].filter(([mode])=>data.providers.some(p=>p.authMode===mode));
-  return ui`<section class="surface-card llm-connections" data-llm-connections>
+  const row = (key, text, control, ...notes) => { const words = nameAndNote(text); return settingRow({ id: 'llm-' + key, label: words.label, notes: [...words.notes, ...notes], control }); };
+  const field = (name, text, attributes, ...notes) => row(name, text, names => `<input class="config-input" name="${name}" ${names} ${attributes}>`, ...notes);
+  const savedKey = saved?.hasKey && { text: '✓ ' + t('API Key 已保存') + (!saved.model ? ' · ' + t('选择或填写模型后即可使用这条连接。') : ''), attributes: 'data-saved-key role="status"' };
+  return ui`<section class="surface-card settings-card llm-connections" data-llm-connections>
     <div class="header-row"><h2 class="pane-title">连接模型服务</h2></div>
     <div class="llm-connection-navigation">
       <div class="method-tabs" role="group" aria-label="连接方式">${methods.map(([mode,label])=>`<button type="button" data-rail-method="${mode}" aria-pressed="${provider.authMode===mode}" ${disabled}>${escapeHtml(t(label))}</button>`).join('')}</div>
@@ -125,25 +129,26 @@ export function renderLlmConnections(config) {
       ${provider.authMode === 'api-key' ? ui`<button type="button" class="small-button" data-action="llm-new" ${locked}>添加 API Key 连接</button>` : ''}
     </div>
     <div class="config-form llm-connection-body" data-neural-key="llm-${escapeHtml(draft.id)}-${escapeHtml(provider.id)}-${provider.authMode}" data-connection-method="${provider.authMode}">
-      ${creating ? ui`<label class="label">模型平台<select class="config-select" data-action="llm-new-provider">${data.providers.filter(p=>p.authMode==='api-key').map(p=>`<option value="${escapeHtml(p.id)}" ${p.id===draft.providerId?'selected':''}>${escapeHtml(t(p.name))}</option>`).join('')}</select></label>` : ui`<label class="label">选择连接<select class="config-select" data-action="llm-select" ${disabled}>${options.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === draft.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select></label>`}
+      ${creating ? row('provider', t('模型平台'), names => `<select class="config-select" data-action="llm-new-provider" ${names}>${data.providers.filter(p=>p.authMode==='api-key').map(p=>`<option value="${escapeHtml(p.id)}" ${p.id===draft.providerId?'selected':''}>${escapeHtml(t(p.name))}</option>`).join('')}</select>`) : row('connection', t('选择连接'), names => `<select class="config-select" data-action="llm-select" ${names} ${disabled}>${options.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === draft.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}</select>`)}
       ${provider.authMode === 'codex' ? ui`<div class="llm-auth-card"><strong>${config.codexAuth?.loggedIn ? t('ChatGPT 已登录') : t('使用 ChatGPT 账号连接')}</strong><p class="list-row-meta">使用账号授权，无需填写 API Key。</p><button type="button" class="small-button ${config.codexAuth?.loggedIn ? '' : 'is-primary'}" data-action="llm-oauth" ${locked}>${config.codexAuth?.loggedIn ? t('重新登录 ChatGPT') : t('登录 ChatGPT')}</button></div>` : ''}
       ${renderEditActions(editSession,{prefix:'llm',disabled:state.busy,saveDisabled:state.conflict})}
       ${state.conflict ? ui`<p role="alert">此连接已在其他位置更新，当前草稿仍保留。请先载入最新配置，再重新编辑。</p><button type="button" class="small-button" data-action="llm-reload">放弃此草稿并载入最新配置</button>` : ''}
-      ${editSession.editing ? '' : ui`<div class="connection-readout">
+      ${editSession.editing ? '' : ui`<div class="connection-readout setting-row">
         <span>模型</span><strong>${escapeHtml(modelLabel(draft.model) || t('未选择'))}</strong>
       </div>`}
       <fieldset class="settings-connection-fields" ${fieldsDisabled}>
-      ${provider.authMode !== 'codex' ? ui`<label class="label">连接名称<input class="config-input" name="name" maxlength="100" value="${escapeHtml(draft.name === provider.name ? t(draft.name) : draft.name || '')}"></label>` : ''}
-      ${provider.authMode !== 'codex' ? ui`${saved?.hasKey ? ui`<p class="list-row-meta" data-saved-key role="status">✓ ${t('API Key 已保存')}${!saved.model ? ' · '+t('选择或填写模型后即可使用这条连接。') : ''}</p>` : ''}${(!saved?.hasKey || editSession.editing) ? ui`<label class="label">API Key${provider.authMode === 'local' ? t('（可选）') : ''}<input class="config-input" name="apiKey" type="password" autocomplete="off" value="${escapeHtml(draft.apiKey)}" placeholder="${saved?.hasKey ? t('已保存；留空保留此连接的密钥') : t('只保存到本机')}" ${disabled}></label>` : ''}${saved?.hasKey && editSession.editing ? ui`<label class="list-row-meta"><input type="checkbox" name="clearKey" ${draft.clearKey ? 'checked' : ''} ${disabled}> 清除此连接保存的密钥</label>` : ''}` : ''}
-      ${provider.authMode !== 'codex' ? ui`<label class="label">服务地址<input class="config-input" name="baseUrl" value="${escapeHtml(draft.baseUrl)}" ${disabled}></label>` : ''}
-      ${provider.id === 'custom' ? ui`<label class="label">API 接口格式<select class="config-select" name="apiProtocol" ${disabled}><option value="chat-completions" ${!['anthropic','responses'].includes(draft.apiProtocol) ? 'selected' : ''}>OpenAI Chat Completions</option><option value="responses" ${draft.apiProtocol === 'responses' ? 'selected' : ''}>OpenAI Responses</option><option value="anthropic" ${draft.apiProtocol === 'anthropic' ? 'selected' : ''}>Anthropic Messages</option></select></label>` : ''}
-      <label class="label">选择模型<select class="config-select" data-action="llm-pick-model">${connectionModelOptions(config, draft).map(m => `<option value="${escapeHtml(m)}" ${m === draft.model ? 'selected' : ''}>${escapeHtml(modelLabel(m))} · ${escapeHtml(m)}</option>`).join('')}<option value="" ${!draft.model ? 'selected' : ''}>手动填写模型 ID</option></select></label>
+      ${provider.authMode !== 'codex' ? field('name', t('连接名称'), `maxlength="100" value="${escapeHtml(draft.name === provider.name ? t(draft.name) : draft.name || '')}"`) : ''}
+      ${provider.authMode === 'codex' ? '' : savedKey && !editSession.editing ? settingRow({ id: 'llm-apiKey', tag: 'div', label: 'API Key', notes: [savedKey] })
+        : field('apiKey', 'API Key' + (provider.authMode === 'local' ? t('（可选）') : ''), `type="password" autocomplete="off" value="${escapeHtml(draft.apiKey)}" placeholder="${escapeHtml(saved?.hasKey ? t('已保存；留空保留此连接的密钥') : t('只保存到本机'))}" ${disabled}`, savedKey)}
+      ${provider.authMode !== 'codex' && savedKey && editSession.editing ? row('clearKey', t('清除此连接保存的密钥'), names => `<input type="checkbox" name="clearKey" ${names} ${draft.clearKey ? 'checked' : ''} ${disabled}>`) : ''}
+      ${provider.authMode !== 'codex' ? field('baseUrl', t('服务地址'), `value="${escapeHtml(draft.baseUrl)}" ${disabled}`) : ''}
+      ${provider.id === 'custom' ? row('apiProtocol', t('API 接口格式'), names => `<select class="config-select" name="apiProtocol" ${names} ${disabled}><option value="chat-completions" ${!['anthropic','responses'].includes(draft.apiProtocol) ? 'selected' : ''}>OpenAI Chat Completions</option><option value="responses" ${draft.apiProtocol === 'responses' ? 'selected' : ''}>OpenAI Responses</option><option value="anthropic" ${draft.apiProtocol === 'anthropic' ? 'selected' : ''}>Anthropic Messages</option></select>`) : ''}
+      ${row('pick-model', t('选择模型'), names => ui`<select class="config-select" data-action="llm-pick-model" ${names}>${connectionModelOptions(config, draft).map(m => `<option value="${escapeHtml(m)}" ${m === draft.model ? 'selected' : ''}>${escapeHtml(modelLabel(m))} · ${escapeHtml(m)}</option>`).join('')}<option value="" ${!draft.model ? 'selected' : ''}>手动填写模型 ID</option></select>`)}
       <details class="model-id-disclosure" ${editSession.editing?'open':''}><summary>模型 ID</summary>
-      <label class="label">模型 ID（可手动填写）<input class="config-input" name="model" value="${escapeHtml(draft.model)}" placeholder="${escapeHtml(t(provider.modelHint) || t('填写模型 ID，或读取模型列表'))}" ${disabled}></label>
+      ${field('model', t('模型 ID（可手动填写）'), `value="${escapeHtml(draft.model)}" placeholder="${escapeHtml(t(provider.modelHint) || t('填写模型 ID，或读取模型列表'))}" ${disabled}`)}
       </details>
       <details class="list-row-meta"><summary>模型能力</summary><p class="list-row-meta">模型能力按当前连接保存；自动读取目录或实测结果，未知能力不按名字推断。</p>
-      ${[['vision','图片输入'],['reasoning','推理参数'],['imageGen','图片输出']].map(([key,label]) => `<label class="label">${escapeHtml(t(label))}<select class="config-select" data-model-capability="${key}">${[['',t('自动（目录或实测）')],['true',t('支持')],['false',t('不支持')]].map(([v,name])=>`<option value="${v}" ${String(draft.modelCapabilities?.[draft.model]?.[key] ?? '')===v?'selected':''}>${escapeHtml(name)}</option>`).join('')}</select></label>`).join('')}
-
+      ${[['vision','图片输入'],['reasoning','推理参数'],['imageGen','图片输出']].map(([key,label]) => row('capability-' + key, t(label), names => `<select class="config-select" data-model-capability="${key}" ${names}>${[['',t('自动（目录或实测）')],['true',t('支持')],['false',t('不支持')]].map(([v,name])=>`<option value="${v}" ${String(draft.modelCapabilities?.[draft.model]?.[key] ?? '')===v?'selected':''}>${escapeHtml(name)}</option>`).join('')}</select>`)).join('')}
       </details>${provider.authMode === 'api-key' ? renderUsageBudget(draft)+renderBilling(draft) : ''}</fieldset>${state.usage?.connectionId === draft.id ? renderUsageSummary(state.usage)+renderUsageReconcile(state.usage,actionDisabled,draft.usageCorrection || {}) : ''}<div class="inline-actions">
         ${provider.authMode === 'api-key' ? ui`<button type="button" class="small-button" data-action="llm-usage" ${actionDisabled}>查看用量</button>` : ''}
         <button type="button" class="small-button" data-action="llm-models" ${actionDisabled}>加载模型列表</button>

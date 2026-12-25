@@ -2,6 +2,7 @@ import { notify } from './feedback.js';
 import { PROVIDER_DEFAULTS } from '../shared/agent/providerDefaults.js';
 import { t, ui } from './i18n.js';
 import { EditSession, renderEditActions, paintEditActions } from './settingsEdit.js';
+import { nameAndNote, settingRow } from './settingRow.js';
 const settingsEdit = new EditSession();
 const esc = (value) =>
   String(value ?? '').replace(
@@ -103,9 +104,21 @@ const settingsFor = (config) => ({
 });
 export function renderImageSettings(config) {
   const value = settingsDraft || settingsFor(config);
-  return ui`<section class="surface-card image-settings"><h2 class="pane-title">图片能力</h2><p class="page-kicker">识图连接与图片生成服务独立选择。API 使用对应账户额度；没有权限或参数不支持时会报告失败。</p><div class="config-form">${renderEditActions(settingsEdit,{prefix:'image-settings'})}<fieldset class="settings-connection-fields" ${!settingsEdit.editing||busy?'disabled':''}>
-    <label class="label">视觉模型<select class="config-select" data-image-setting="visionProfileId">${opts([['', t("沿用当前对话模型")], ...profiles(config)], value.visionProfileId)}</select></label>
-    <label class="label">图片生成服务<select class="config-select" data-image-setting="engine">${opts(
+  const row = (key, text, notes, control) => {
+    const words = nameAndNote(text);
+    return settingRow({ id: 'image-' + key, label: words.label, notes: [...words.notes, ...notes], control });
+  };
+  const choice = (key, text, options, chosen, ...notes) =>
+    row(key, text, notes, (names) => `<select class="config-select" data-image-setting="${key}" ${names}>${opts(options, chosen)}</select>`);
+  const field = (key, text, content, placeholder = '') =>
+    row(key, text, [], (names) => `<input class="config-input" data-image-setting="${key}" ${names} value="${esc(content)}" placeholder="${esc(placeholder)}">`);
+  const toggle = (key, text) =>
+    row(key, text, [], (names) => `<input type="checkbox" data-image-setting="${key}" ${names} ${value[key] ? 'checked' : ''}>`);
+  return ui`<section class="surface-card settings-card image-settings"><h2 class="pane-title">图片能力</h2><p class="page-kicker">识图连接与图片生成服务独立选择。API 使用对应账户额度；没有权限或参数不支持时会报告失败。</p>${renderEditActions(settingsEdit,{prefix:'image-settings'})}<fieldset class="settings-connection-fields" ${!settingsEdit.editing||busy?'disabled':''}>
+    ${choice('visionProfileId', t('视觉模型'), [['', t("沿用当前对话模型")], ...profiles(config)], value.visionProfileId)}
+    ${choice(
+      'engine',
+      t('图片生成服务'),
       [
         ['codex-oauth', 'ChatGPT / Codex OAuth'],
         ['openai-api', t("OpenAI Images 兼容 API")],
@@ -113,8 +126,11 @@ export function renderImageSettings(config) {
         ['minimax', 'MiniMax API'],
       ],
       value.engine,
-    )}</select></label>
-    ${['codex-oauth', 'openai-api'].includes(value.engine) ? ui`<label class="label">质量<select class="config-select" data-image-setting="quality">${opts(
+      value.engine !== 'openai-api' && t('当前通道按实际返回展示预览。质量和尺寸按选择请求，最终以服务返回为准；局部遮罩需使用支持遮罩的图像 API。'),
+    )}
+    ${['codex-oauth', 'openai-api'].includes(value.engine) ? choice(
+            'quality',
+            t('质量'),
             [
               ['auto', t("自动")],
               ['low', t("低")],
@@ -122,7 +138,9 @@ export function renderImageSettings(config) {
               ['high', t("高")],
             ],
             value.quality,
-          )}</select></label><label class="label">尺寸<select class="config-select" data-image-setting="size">${opts(
+          ) + choice(
+            'size',
+            t('尺寸'),
             [
               ['auto', t("自动")],
               ['1024x1024', t("标准 · 正方形")],
@@ -136,16 +154,15 @@ export function renderImageSettings(config) {
               ['2144x3824', t("4K 实验 · 纵向")],
             ],
             value.size,
-          )}</select></label><p class="list-row-meta">${esc(t("2K、4K 更慢、用量更高；4K 为实验尺寸，效果可能不稳定。若通道不接受所选尺寸，会按服务默认尺寸生成并注明实际像素。"))}</p>` : ''}
-    ${value.engine === 'codex-oauth' ? ui`<label class="label">图片请求使用的语言模型<input class="config-input" data-image-setting="codexModel" value="${esc(value.codexModel)}" placeholder="${esc(PROVIDER_DEFAULTS.chat.codex)}"></label>` : ''}
-    ${
-      value.engine === 'openai-api'
-        ? ui`<label class="label">图像 API 连接<select class="config-select" data-image-setting="profileId">${opts([['', t("请选择已保存的 API 连接")], ...profiles(config, true)], value.profileId)}</select></label><label class="label">图像模型 ID<input class="config-input" data-image-setting="model" value="${esc(value.model)}"></label><label><input type="checkbox" data-image-setting="previews" ${value.previews ? 'checked' : ''}> 请求生成中的预览（可能增加用量；通道需支持流式图像）</label>`
-        : ui`<p class="list-row-meta">当前通道按实际返回展示预览。质量和尺寸按选择请求，最终以服务返回为准；局部遮罩需使用支持遮罩的图像 API。</p>`
-    }
-    <label><input type="checkbox" data-image-setting="inspectEdits" ${value.inspectEdits ? 'checked' : ''}> 改图后核对修改与保留项（每张额外一次视觉请求，不自动重生成）</label>
+            t("2K、4K 更慢、用量更高；4K 为实验尺寸，效果可能不稳定。若通道不接受所选尺寸，会按服务默认尺寸生成并注明实际像素。"),
+          ) : ''}
+    ${value.engine === 'codex-oauth' ? field('codexModel', t('图片请求使用的语言模型'), value.codexModel, PROVIDER_DEFAULTS.chat.codex) : ''}
+    ${value.engine === 'openai-api' ? choice('profileId', t('图像 API 连接'), [['', t("请选择已保存的 API 连接")], ...profiles(config, true)], value.profileId)
+      + field('model', t('图像模型 ID'), value.model)
+      + toggle('previews', t('请求生成中的预览（可能增加用量；通道需支持流式图像）')) : ''}
+    ${toggle('inspectEdits', t('改图后核对修改与保留项（每张额外一次视觉请求，不自动重生成）'))}
     </fieldset><p role="status" aria-live="polite">${esc(status)}</p>
-  </div></section>`;
+  </section>`;
 }
 // The popover belongs to the menu. Its inputs stay mounted so the next
 // explicit send can still validate a collapsed draft.
