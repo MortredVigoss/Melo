@@ -171,7 +171,7 @@ struct PageHeading: View {
     var onCreate: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(eyebrow).font(MeloType.caption(weight: .semibold)).tracking(3).foregroundStyle(meloAccent)
+            Text(LocalizedStringKey(eyebrow)).font(MeloType.caption(weight: .semibold)).tracking(3).foregroundStyle(meloAccent)
             HStack(spacing: 12) {
                 Text(LocalizedStringKey(title)).font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
@@ -319,7 +319,7 @@ struct AgentsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                PageHeading(eyebrow: "AGENTS", title: "Agent", detail: "为每一种工作，选择合适的思考方式。",
+                PageHeading(eyebrow: "工作空间", title: "Agent", detail: "为每一种工作，选择合适的思考方式。",
                             createLabel: "创建你的Agent", createID: "agents.create",
                             onCreate: { editing = AgentStarter.newAgent() })
                 ForEach(AgentProfile.userFacing(store.preferences.agents)) { agent in
@@ -472,7 +472,7 @@ struct ChatView: View {
                                     HStack {
                                         Link(destination: url) { Label(source.title, systemImage: "arrow.up.right").font(.caption).lineLimit(2) }
                                         Spacer(minLength: 6)
-                                        Button { UIPasteboard.general.url = url } label: { Image(systemName: "doc.on.doc").font(.caption).frame(width: 36, height: 36) }.accessibilityLabel("复制来源链接：\(source.title)")
+                                        Button { UIPasteboard.general.url = url } label: { Image(systemName: "doc.on.doc").font(.caption).touchTarget() }.accessibilityLabel("复制来源链接：\(source.title)")
                                     }
                                 }
                             }
@@ -716,9 +716,9 @@ struct ChatView: View {
                     Text(voiceCallTitle).font(.caption).foregroundStyle(meloGold).lineLimit(2)
                     Spacer()
                     if voiceCall.active {
-                        if call.phase == "speaking" { Button("打断") { voiceCall.interrupt() }.font(.caption).frame(minHeight: 32) }
-                        Button(call.muted ? InterfaceCopy.localized("取消静音") : InterfaceCopy.localized("静音")) { voiceCall.toggleMute() }.font(.caption).frame(minHeight: 32)
-                        Button("挂断") { voiceCall.end() }.font(.caption).frame(minHeight: 32)
+                        if call.phase == "speaking" { Button { voiceCall.interrupt() } label: { Text("打断").touchTarget() }.font(.caption) }
+                        Button { voiceCall.toggleMute() } label: { Text(call.muted ? InterfaceCopy.localized("取消静音") : InterfaceCopy.localized("静音")).touchTarget() }.font(.caption)
+                        Button { voiceCall.end() } label: { Text("挂断").touchTarget() }.font(.caption)
                     }
                 }
                 ForEach(voiceCall.lines.suffix(2)) { line in
@@ -726,8 +726,8 @@ struct ChatView: View {
                         .font(.caption).foregroundStyle(line.user ? .primary : .secondary).lineLimit(3)
                 }
                 if !voiceCall.error.isEmpty { Text(InterfaceCopy.localized(voiceCall.error)).font(.caption).foregroundStyle(meloGold) }
-                Button("配置语音 API") { voiceCall.end(clearTranscript: true); showVoiceSettings = true }
-                    .font(.caption).frame(minHeight: 32).accessibilityIdentifier("directVoice.configure")
+                Button { voiceCall.end(clearTranscript: true); showVoiceSettings = true } label: { Text("配置语音 API").touchTarget(alignment: .leading) }
+                    .font(.caption).accessibilityIdentifier("directVoice.configure")
                 if voiceCall.active && !call.echoCancellation { Text("没有回声消除：Melo 说话时不会被打断，可以点「打断」。").font(MeloType.caption()).foregroundStyle(.secondary) }
                 if voiceCall.active { Text("麦克风直接连接语音模型，字幕仅在本次通话中显示。").font(MeloType.caption()).foregroundStyle(.secondary) }
             }.padding(10).background(meloGold.opacity(0.045), in: RoundedRectangle(cornerRadius: 14))
@@ -751,7 +751,7 @@ struct ChatView: View {
                 HStack {
                     Text(state.status == "requesting" ? "等待麦克风授权…" : state.status == "stopping" ? "正在完成转写…" : state.recording ? "正在听写 · 点击麦克风停止" : "语音输入").font(.caption).foregroundStyle(meloGold)
                     Spacer()
-                    if state.active { Button("取消") { voiceInput.cancel() }.font(.caption).frame(minHeight: 32) }
+                    if state.active { Button { voiceInput.cancel() } label: { Text("取消").touchTarget() }.font(.caption) }
                 }
                 if !state.partial.isEmpty { ScrollView { Text(state.partial).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 78) }
                 if !state.error.isEmpty { Text(state.error).font(.caption).foregroundStyle(meloGold) }
@@ -771,7 +771,7 @@ struct TaskHandoffView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                PageHeading(eyebrow: "PROJECTS / HANDOFF", title: "任务接力", detail: "在手机接续查看，在执行设备完成工作。")
+                PageHeading(eyebrow: "项目", title: "任务接力", detail: "在手机接续查看，在执行设备完成工作。")
                 VStack(alignment: .leading, spacing: 12) {
                     Label(store.syncStatus, systemImage: "arrow.triangle.2.circlepath").font(.subheadline)
                     Text("检查点是最近一次同步的状态。接力请求送达同步服务后，仍需桌面确认继续；本机权限不会随记录转移。").font(.caption).foregroundStyle(MeloTheme.muted)

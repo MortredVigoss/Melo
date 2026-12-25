@@ -144,11 +144,11 @@ struct LocalPermissionsView: View {
             HStack { Label(LocalizedStringKey(title), systemImage: symbol).font(.headline); Spacer(); Text(LocalizedStringKey(state.title)).font(.caption.bold()).foregroundStyle(state.color) }
             detail.font(.caption).foregroundStyle(.secondary)
             if state == .notRequested {
-                Button { Task { await permissions.request(kind) } } label: { Text("允许\(Text(LocalizedStringKey(title)))") }.disabled(permissions.requesting).frame(minHeight: 40)
+                Button { Task { await permissions.request(kind) } } label: { Text("允许\(Text(LocalizedStringKey(title)))").touchTarget(alignment: .leading) }.disabled(permissions.requesting)
             } else if state == .restricted {
-                Button("查看系统限制") { permissions.openSettings() }.frame(minHeight: 40)
+                Button { permissions.openSettings() } label: { Text("查看系统限制").touchTarget(alignment: .leading) }
             } else if state != .unknown {
-                Button("在系统设置中管理") { permissions.openSettings() }.frame(minHeight: 40)
+                Button { permissions.openSettings() } label: { Text("在系统设置中管理").touchTarget(alignment: .leading) }
             }
         }.meloPanel()
     }

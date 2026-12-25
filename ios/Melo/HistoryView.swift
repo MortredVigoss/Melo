@@ -51,7 +51,7 @@ struct HistoryView: View {
             HStack {
                 Text("\(filtered.count) 段对话 · 按最近更新排序").font(.caption2).foregroundStyle(.secondary)
                 Spacer()
-                Button { searchFocused = false; Task { await store.sync() } } label: { Label(store.syncing ? "同步中" : "同步", systemImage: "arrow.triangle.2.circlepath").font(.caption).frame(minHeight: 40) }.disabled(store.syncing)
+                Button { searchFocused = false; Task { await store.sync() } } label: { Label(store.syncing ? "同步中" : "同步", systemImage: "arrow.triangle.2.circlepath").font(.caption).touchTarget() }.disabled(store.syncing)
             }
             Text(store.syncStatus).font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.horizontal, 16).padding(.bottom, 12)
@@ -72,7 +72,7 @@ struct HistoryView: View {
                     ConversationRow(chat: chat, agent: store.agent(for: chat.id), pinned: store.preferences.pinnedChats.contains(chat.id))
                 }.buttonStyle(.plain).accessibilityAddTraits(chat.id == selectedID ? .isSelected : [])
                     .accessibilityIdentifier("history.chat.\(chat.id)")
-                Menu { actions(chat) } label: { Image(systemName: "ellipsis").frame(width: 40, height: 44) }.accessibilityLabel("\(chat.title)的操作")
+                Menu { actions(chat) } label: { Image(systemName: "ellipsis").touchTarget() }.accessibilityLabel("\(chat.title)的操作")
             }
             HStack(spacing: 12) {
                 if chat.id == selectedID { Label("当前对话", systemImage: "checkmark.circle.fill").foregroundStyle(meloAccent) }

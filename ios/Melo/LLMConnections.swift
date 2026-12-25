@@ -262,10 +262,10 @@ struct LLMConnectionsView: View {
             }.disabled(!editing)
             }
             HStack(spacing: 16) {
-                Button(authMode == "api" && activeID == selected ? "当前默认连接" : "设为默认连接") { runSave(activate: true) }.disabled(editing || profiles.first { $0.id == selected } == nil)
-                Button("测试已保存连接") { Task { await test() } }.disabled(editing || profiles.first { $0.id == selected } == nil)
-            }.font(.subheadline).frame(minHeight: 44)
-            if editing { Button("读取模型列表") { Task { await loadModels() } }.font(.subheadline).frame(minHeight: 44) }
+                Button { runSave(activate: true) } label: { Text(authMode == "api" && activeID == selected ? "当前默认连接" : "设为默认连接").touchTarget(alignment: .leading) }.disabled(editing || profiles.first { $0.id == selected } == nil)
+                Button { Task { await test() } } label: { Text("测试已保存连接").touchTarget(alignment: .leading) }.disabled(editing || profiles.first { $0.id == selected } == nil)
+            }.font(.subheadline)
+            if editing { Button { Task { await loadModels() } } label: { Text("读取模型列表").touchTarget(alignment: .leading) }.font(.subheadline) }
             UsageBudgetEditor(json: Binding(get: { draft.usageBudgetJSON ?? "{}" }, set: { draft.usageBudgetJSON = $0 }), model:draft.model, connectionID:draft.id, editing:editing)
             if draft.platform == "openrouter" {
                 Button("登录 OpenRouter") { Task {

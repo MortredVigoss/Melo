@@ -5274,6 +5274,7 @@
           "scripts/installedApp/checkInstalledApp.browser.test.js",
           "scripts/installedApp/checkInstalledApp.test.js",
           "scripts/interface-terms.test.js",
+          "scripts/ios-interface-layout.test.js",
           "scripts/ios-test-selection.test.js",
           "scripts/native-shutdown.test.js",
           "scripts/native-translations.test.js",

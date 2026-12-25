@@ -11,7 +11,7 @@ struct ProjectsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                PageHeading(eyebrow: "PROJECTS", title: "项目", detail: "把同一个目标的对话放在一起，后续讨论继续沿用项目目标。",
+                PageHeading(eyebrow: "工作空间", title: "项目", detail: "把同一个目标的对话放在一起，后续讨论继续沿用项目目标。",
                             createLabel: "新建项目", createID: "projects.create",
                             onCreate: { editing = PersonalProject(name: "", goal: "") })
                 Toggle("查看已归档项目", isOn: $showArchived).font(.caption)
@@ -28,10 +28,11 @@ struct ProjectsView: View {
                         if project.deletedAt != nil {
                             Text("项目已删除；对话、知识、图片和原文件夹保留。").font(.caption)
                             Text("原项目记忆保留在旧范围，旧审批不会恢复。").font(.caption)
-                            Button("恢复为新项目") { store.restoreProject(project.id) }.font(.caption)
+                            Button { store.restoreProject(project.id) } label: { Text("恢复为新项目").touchTarget(alignment: .leading) }.font(.caption)
                         } else {
-                        Button("删除项目", role: .destructive) { deleting = project }.font(.caption)
-                        Button(LocalizedStringKey(project.archived == true ? "恢复项目" : "归档项目")) { store.updatePreferences { p in if let index = p.projects?.firstIndex(where: { $0.id == project.id }) { p.projects?[index].archived = project.archived != true } } }.font(.caption)
+                        Button { store.updatePreferences { p in if let index = p.projects?.firstIndex(where: { $0.id == project.id }) { p.projects?[index].archived = project.archived != true } } } label: { Text(LocalizedStringKey(project.archived == true ? "恢复项目" : "归档项目")).touchTarget(alignment: .leading) }.font(.caption)
+                        Divider()
+                        Button(role: .destructive) { deleting = project } label: { Label("删除项目", systemImage: "trash").touchTarget(alignment: .leading) }.font(.caption).foregroundStyle(.red)
                         }
                     }.meloPanel()
                 }
@@ -82,14 +83,14 @@ struct KnowledgeView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeading(eyebrow: "KNOWLEDGE", title: InterfaceTerm.knowledge.key, detail: "保存反复用到的背景、要求和参考文字，在对话里主动选用。",
+                PageHeading(eyebrow: "工作空间", title: InterfaceTerm.knowledge.key, detail: "保存反复用到的背景、要求和参考文字，在对话里主动选用。",
                             createLabel: tab == 0 ? "添加知识" : nil, createID: "knowledge.create",
                             onCreate: { editing = KnowledgeNote(title: "", content: "") })
                 Picker("知识分类", selection: $tab) { Text(LocalizedStringKey(InterfaceTerm.knowledge.key)).tag(0); Text("记忆").tag(1); Text(LocalizedStringKey(InterfaceTerm.artifacts.key)).tag(2) }.pickerStyle(.segmented).accessibilityIdentifier("knowledge.category")
                 if tab == 1 { MemoryFactsView() } else {
                 if tab == 0 {
-                    Button("导入文件", systemImage: "square.and.arrow.down") { importing = true }
-                        .font(.subheadline).frame(minHeight: 44)
+                    Button { importing = true } label: { Label("导入文件", systemImage: "square.and.arrow.down").touchTarget(alignment: .leading) }
+                        .font(.subheadline)
                 }
                 TextField(tab == 2 ? "搜索成果" : "搜索知识", text: $query).meloInput()
                 Toggle(tab == 2 ? "查看已删除成果" : "查看已删除知识", isOn: $showDeleted).font(.caption)

@@ -91,7 +91,12 @@ for star in ('ice', 'fire', 'storm'):
 lines.append('    ]')
 lines.append('}')
 lines += ['', 'enum MeloType {']
+# Small reading text follows the phone's text size, so it uses a system text style instead of a fixed size.
+scaled = {'meta': 'caption2', 'caption': 'caption2'}
 for name in ['micro', 'eyebrow', 'meta', 'caption', 'label', 'row', 'control', 'symbol', 'brand', 'title', 'chatTitle', 'loginCode']:
+    if name in scaled:
+        lines.append(f'    static func {name}(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {{ .system(.{scaled[name]}, design: design, weight: weight) }}')
+        continue
     size = float(palette['--phone-type-' + name].strip().removesuffix('px'))
     lines.append(f'    static func {name}(weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {{ .system(size: {size}, weight: weight, design: design) }}')
 lines.append('    static func avatarSymbol(size: CGFloat) -> Font { .system(size: size * '+palette['--phone-avatar-symbol-ratio'].strip()+') }')

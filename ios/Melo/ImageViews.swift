@@ -9,7 +9,7 @@ struct LocalImageThumbnail: View {
     var body: some View {
         Group {
             if let thumbnail { Image(uiImage:thumbnail).resizable().scaledToFit() }
-            else { Image(systemName:"photo").foregroundStyle(.secondary).overlay(alignment:.bottom) { Text("图片暂不可读").font(MeloType.meta()) } }
+            else { Image(systemName:"photo").foregroundStyle(.secondary).overlay(alignment:.bottom) { Text("图片暂不可读").font(MeloType.meta()).lineLimit(2).minimumScaleFactor(0.6) } }
         }
         .task(id:image.id) {
             guard let data = try? library.data(image) else { return }

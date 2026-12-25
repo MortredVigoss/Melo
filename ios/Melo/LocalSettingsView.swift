@@ -97,7 +97,7 @@ struct ReplyNotificationSwitch: View {
             }.disabled(notifier.asking)
             if notifier.blocked {
                 Text("iPhone 没有允许 Melo 发通知。请在系统设置里允许，回到这里会自动开启。").font(.caption).foregroundStyle(.orange)
-                Button("打开系统通知设置") { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) }.frame(minHeight: 40)
+                Button { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) } label: { Text("打开系统通知设置").touchTarget(alignment: .leading) }
             } else if notifier.askFailed {
                 Text("这次没能申请通知权限，请稍后再试。").font(.caption).foregroundStyle(.orange)
             }
