@@ -82,6 +82,25 @@ class OrganizerFlowTest {
         app.organizer.command("todo_delete", buildJsonObject { put("id", id) })
         waitFor { !shown() }
     }
+    @Test fun aReminderWhoseAlarmNeverRanIsDeliveredOnceAndSaysItsOwnTime() = runBlocking<Unit> {
+        // As after the phone was off: scheduled, its time gone by (the event is over too), nothing shown yet.
+        val fire = System.currentTimeMillis() - 3600000
+        val todo = TodoItem("late-todo", "Late todo", remindAt = fire)
+        val event = CalendarEvent("late-event", "Late event", startAt = fire, endAt = fire + 60000, remindAt = fire)
+        val planned = listOf(PlannedReminder("todo:${todo.id}", todo.id, title = todo.title, fireAt = fire, revision = 1, mode = "notification", kind = "todo"),
+            PlannedReminder("event:${event.id}:$fire", event.id, title = event.title, fireAt = fire, revision = 1, mode = "notification", kind = "calendar"))
+        app.organizer.update { OrganizerData(core = OrganizerCore(todos = listOf(todo), events = listOf(event)), planned = planned) }
+        app.organizer.reminders.reconcile()
+        waitFor { app.organizer.data.value.deliveries.count { it.status == "posted" } == 2 }
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val ids = planned.map { ReminderEngine.notificationId(it.key) }.toSet()
+        waitFor { manager.activeNotifications.count { it.id in ids } == 2 }
+        app.organizer.reminders.reconcile()
+        assertTrue(app.organizer.data.value.planned.isEmpty()); assertEquals(2, app.organizer.data.value.deliveries.size)
+        val shown = manager.activeNotifications.filter { it.id in ids }
+        assertEquals("both notices stay after the next reconciliation", 2, shown.size)
+        for (notice in shown) assertTrue(notice.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().contains(formatOrganizerTime(fire)))
+    }
     @Test fun strongAlarmRingsAndSnoozeChangesScheduleWithoutCompletingTodo() = runBlocking<Unit> {
         val id = todo("Alarm fixture", System.currentTimeMillis() + 4000, "alarm").text("id")
         val key = "todo:$id"

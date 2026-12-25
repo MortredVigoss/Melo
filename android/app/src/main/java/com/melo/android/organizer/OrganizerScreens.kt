@@ -62,7 +62,7 @@ private fun reminderStatus(todo: TodoItem, state: OrganizerData, capability: Rem
     if (todo.completed) return "已完成，提醒已取消"
     if (!capability.notifications || !(if (todo.reminderMode == "alarm") capability.alarmChannel else capability.normalChannel)) return "通知未开启"
     val delivery = state.deliveries.lastOrNull { it.key == "todo:${todo.id}" && it.revision == todo.revision }
-    return when (delivery?.status) { "posted" -> "通知已发出"; "ringing" -> "正在响铃"; "snoozed" -> "稍后提醒"; "acknowledged" -> "提醒已关闭"; "missed", "timed_out" -> "提醒已错过或超时"; "notifications_blocked" -> "通知被系统阻止"; else -> if (state.planned.any { it.ownerId == todo.id }) if (capability.exact) "已排程" else "已排程，可能延后" else if (todo.remindAt!! < System.currentTimeMillis()) "已过提醒时间" else "待排程（最多提前排程 64 项）" }
+    return when (delivery?.status) { "posted" -> "通知已发出"; "ringing" -> "正在响铃"; "snoozed" -> "稍后提醒"; "acknowledged" -> "提醒已关闭"; "missed", "timed_out" -> "提醒已错过或超时"; "notifications_blocked" -> "通知被系统阻止"; else -> if (state.planned.any { it.ownerId == todo.id }) if (capability.exact) "已排程" else "已排程，可能晚到" else if (todo.remindAt!! < System.currentTimeMillis()) "已过提醒时间" else "待排程（最多提前排程 64 项）" }
 }
 
 @Composable fun CalendarScreen(repository: OrganizerRepository) {

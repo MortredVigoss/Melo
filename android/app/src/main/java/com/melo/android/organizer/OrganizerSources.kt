@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.melo.android.ui.MeloMuted
 
+/** Android's own limit is an hour, and longer in battery saver or Doze. */
+internal const val INEXACT_ALARM_NOTE = "未开启精准闹钟，提醒可能晚到，通常在一小时内，手机省电时会更久。晚到的提醒照样会发，并写明原定时间。"
 @Composable internal fun ReminderPermissions(repository: OrganizerRepository) {
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
@@ -34,8 +36,8 @@ import com.melo.android.ui.MeloMuted
             if (Build.VERSION.SDK_INT >= 31) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.packageName))) }) { Text("精准闹钟") }
             if (Build.VERSION.SDK_INT >= 34) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + context.packageName))) }) { Text("全屏提醒") }
         }
-        if (!capability.exact) Text("未开启精准闹钟，提醒可能延后。", style = MaterialTheme.typography.bodySmall)
-        Text("强提醒最长响铃 2 分钟，遵从系统勿扰；设备关机或应用被强制停止时无法保证送达。", style = MaterialTheme.typography.bodySmall, color = MeloMuted)
+        if (!capability.exact) Text(INEXACT_ALARM_NOTE, style = MaterialTheme.typography.bodySmall)
+        Text("强提醒最长响铃 2 分钟，遵从系统勿扰；设备关机或应用被强制停止时，要等开机或重新打开 Melo 才会补发。", style = MaterialTheme.typography.bodySmall, color = MeloMuted)
     }
 }
 

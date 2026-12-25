@@ -159,16 +159,16 @@ class MeloAccessibilityService : AccessibilityService(), DeviceExecutor {
         super.onDestroy()
     }
     private var notifications = 4100
-    /** A notification the model posts (dsh-Go's notify): its own channel, title up to 100 and text up to 2000 characters; tapping it opens Melo. */
+    /** A notification the model posts (dsh-Go's notify): its own channel, title up to 100 and text up to 2000 characters; tapping it opens the conversation it came from. */
     private fun notify(arguments: JsonObject): DeviceToolResult {
         val manager = getSystemService(android.app.NotificationManager::class.java)
         manager.createNotificationChannel(android.app.NotificationChannel("phone-notify", "手机任务通知", android.app.NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Melo 操作手机时给你发的提醒" })
         if (!androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled() || manager.getNotificationChannel("phone-notify")?.importance == android.app.NotificationManager.IMPORTANCE_NONE)
             return DeviceToolResult.error("Melo 的通知被关掉了，发不出通知；请用户在系统设置里打开 Melo 的通知。", "notifications_off")
         val title = arguments.text("title").take(100); val body = arguments.text("text").take(2000)
-        val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, com.melo.android.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
-        manager.notify("phone-notify", notifications++, android.app.Notification.Builder(this, "phone-notify").setSmallIcon(com.melo.android.R.drawable.ic_melo)
+        val chatId = (application as MeloApplication).deviceAgent.runtime.value.takeIf { it.running }?.chatId
+        val open = PhoneResult.open(this, chatId)
+        manager.notify(PhoneResult.notifyTag(chatId), notifications++, android.app.Notification.Builder(this, "phone-notify").setSmallIcon(com.melo.android.R.drawable.ic_melo)
             .setContentTitle(title).setContentText(body.take(500)).setStyle(android.app.Notification.BigTextStyle().bigText(body)).setContentIntent(open).setAutoCancel(true).build())
         return DeviceToolResult(buildJsonObject { put("ok", true); put("action", "notify"); put("effect_state", "applied"); put("notified", title.take(30)) })
     }

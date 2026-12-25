@@ -23,6 +23,8 @@ class AlarmActivity : ComponentActivity() {
             LaunchedEffect(plan, state.deliveries) { if (plan == null || state.deliveries.any { it.key == key && it.status !in setOf("received", "ringing") }) finish() }
             Surface(Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Melo 提醒", style = MaterialTheme.typography.titleLarge); Spacer(Modifier.height(24.dp)); Text(plan?.title.orEmpty(), style = MaterialTheme.typography.headlineMedium)
+                val delivered = state.deliveries.find { it.key == key && it.revision == plan?.revision && it.fireAt == plan?.fireAt }
+                if (delivered != null && ReminderEngine.late(delivered.fireAt, delivered.at)) { Spacer(Modifier.height(12.dp)); Text(ReminderEngine.lateNote(delivered.fireAt)) }
                 Spacer(Modifier.height(32.dp))
                 listOf("稍后 5 分钟" to "snooze5", "稍后 10 分钟" to "snooze10", (if (plan?.kind == "todo") "完成" else "关闭") to (if (plan?.kind == "todo") "complete" else "dismiss"), "关闭提醒" to "dismiss").forEach { (label, action) ->
                     Button(onClick = { if (plan != null) repository.reminders.action(plan, action).send(); finish() }, modifier = Modifier.fillMaxWidth()) { Text(label) }

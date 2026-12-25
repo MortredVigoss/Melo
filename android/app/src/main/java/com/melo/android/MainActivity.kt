@@ -49,8 +49,17 @@ class MainActivity : ComponentActivity() {
     private var pageRequest by mutableStateOf<Pair<String, Int>?>(null)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge(statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        readChatRequest(intent)
-        setContent { MeloTheme { MeloApp(requestedChat = chatRequest, requestedPage = pageRequest) } }
+        // A screen that is built again (rotation, a return from Recents) keeps its own place. The intent it was first opened
+        // with is still there, and reading it again would jump back to that conversation. Only a request nobody acted on yet is kept.
+        if (savedInstanceState != null) {
+            chatRequest = savedInstanceState.getString("melo_chat_id")?.let { it to 1 }
+            pageRequest = savedInstanceState.getString("melo_page")?.let { it to 1 }
+        } else if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) readChatRequest(intent)
+        setContent { MeloTheme { MeloApp(requestedChat = chatRequest, requestedPage = pageRequest, onChatOpened = { chatRequest = null }, onPageOpened = { pageRequest = null }) } }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("melo_chat_id", chatRequest?.first); outState.putString("melo_page", pageRequest?.first)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); readChatRequest(intent) }
     override fun onResume() {
@@ -76,7 +85,7 @@ private val navigation = listOf(NavItem(Page.Home, "中枢", Icons.Outlined.Hub)
 private data class ChatTimelineItem(val id: String, val at: String, val message: Message? = null, val device: DeviceRun? = null, val run: RunRecord? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable fun MeloApp(vm: MeloViewModel = viewModel(), requestedChat: Pair<String, Int>? = null, requestedPage: Pair<String, Int>? = null) {
+@Composable fun MeloApp(vm: MeloViewModel = viewModel(), requestedChat: Pair<String, Int>? = null, requestedPage: Pair<String, Int>? = null, onChatOpened: () -> Unit = {}, onPageOpened: () -> Unit = {}) {
     val data by vm.repository.data.collectAsStateWithLifecycle()
     val runtime by vm.engine.runtime.collectAsStateWithLifecycle()
     val organizer = (LocalContext.current.applicationContext as MeloApplication).organizer
@@ -95,10 +104,24 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
     }
     LaunchedEffect(requestedChat, runtime.initialized) {
         val target = requestedChat?.first
-        if (runtime.initialized && target != null && data.chats.any { it.id == target }) { chatId = target; pageName = Page.Chats.name; showHistory = false; executionChat = null }
+        if (runtime.initialized && target != null) {
+            if (vm.repository.data.value.chats.any { it.id == target }) { chatId = target; pageName = Page.Chats.name; showHistory = false; executionChat = null }
+            onChatOpened()
+        }
     }
-    LaunchedEffect(requestedPage) { when (requestedPage?.first) { "pet" -> pageName = Page.Pet.name; "todo" -> pageName = Page.Todo.name; "calendar" -> pageName = Page.Calendar.name }; if (requestedPage != null) executionChat = null }
+    LaunchedEffect(requestedPage) { when (requestedPage?.first) { "pet" -> pageName = Page.Pet.name; "todo" -> pageName = Page.Todo.name; "calendar" -> pageName = Page.Calendar.name; "device" -> pageName = Page.Device.name }; if (requestedPage != null) { executionChat = null; onPageOpened() } }
     val context = LocalContext.current
+    // Opening a conversation takes back what was announced about it, whether it was opened from the notification or from
+    // Melo's icon. While it is in front, the engine does not announce its replies.
+    val chatOnScreen = if (!runtime.initialized) null else executionChat ?: chatId.takeIf { page == Page.Chats && !showHistory && data.chats.any { chat -> chat.id == it } }
+    val devicePage = runtime.initialized && executionChat == null && page == Page.Device
+    androidx.lifecycle.compose.LifecycleStartEffect(chatOnScreen, devicePage) {
+        val app = context.applicationContext as MeloApplication
+        app.chatOnScreen = chatOnScreen
+        if (chatOnScreen != null) PhoneResult.seen(app, chatOnScreen)
+        if (devicePage) PhoneResult.seen(app, null)
+        onStopOrDispose { if (app.chatOnScreen == chatOnScreen) app.chatOnScreen = null }
+    }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun newChat(agentId: String = "main", projectId: String? = null) { vm.engine.work { chatId = vm.repository.newChat(agentId, projectId); pageName = Page.Chats.name; showHistory = false } }
     BackHandler(enabled = page != Page.Home || executionChat != null || showHistory) {
@@ -139,7 +162,7 @@ private data class ChatTimelineItem(val id: String, val at: String, val message:
                     Page.Home -> HomeScreen(data, runtime, onNewChat = { newChat() }, onPage = { pageName = it.name })
                     Page.Chats -> {
                         val selected = data.chats.find { it.id == chatId }
-                        if (showHistory || selected == null) HistoryScreen(data, onSelect = { chatId = it; showHistory = false }, onNew = { newChat() }, onArchive = { id -> vm.engine.work { vm.repository.editChat(id) { it.copy(archived = !it.archived) } } }, onDelete = { id -> vm.engine.work { vm.repository.deleteChat(id) } })
+                        if (showHistory || selected == null) HistoryScreen(data, onSelect = { chatId = it; showHistory = false }, onNew = { newChat() }, onArchive = { id -> vm.engine.work { vm.repository.editChat(id) { it.copy(archived = !it.archived) } } }, onDelete = { id -> vm.engine.work { vm.repository.deleteChat(id); PhoneResult.seen(context, id) } })
                         else ChatScreen(selected, data, runtime, vm, onSend = { text, images ->
                             if (android.os.Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                             vm.engine.send(selected.id, text, images)

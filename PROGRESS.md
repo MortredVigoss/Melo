@@ -1,3 +1,15 @@
+## 2026-12-25 — 安卓：提醒晚到也发，回复做完会通知，通知看过就收走 · fix/android-reminders-notifications
+
+用户看过通知和切后台的 11 个 bug 后说“五块都修”，这里是安卓那块（第 3、8、10 个、第 7 个的安卓部分和常驻通知计数）。
+提醒：以前晚到超过 2 分钟就记成“已错过”，从不显示。现在排过的提醒一直留着，直到送达一次，晚到的写明原定时间，关机几天后开机也补发。关联事项改名照发，完成、删除、改时间就不发。创建时时间已过的不发。入口 `ReminderEngine.kt:schedule`、`unseen`，去重在 `OrganizerRepository.kt:claim`。
+几个晚到的闹钟式提醒同时响时，被接替的留成普通通知。日程结束后才送达的通知不再被随后的核对收走。没开精准闹钟时，设提醒的页面和提醒设置都写明可能晚到。
+回复：普通回复在后台完成或失败都通知，`ChatEngine.kt:announce` → `PhoneResult.kt:due`、`show`。正看着这段对话、桌宠自己会说、Melo 在前台已弹出失败对话框时不通知。系统到时停下的回复和超时，以前记成用户取消，现在记成没有完成并通知。
+收走：对话一到前台就收走它的通知，不管从哪里打开（`MainActivity.kt` → `PhoneResult.seen`）。待办和日程提醒不收，等用户处理。转屏和从最近任务返回时不再重读旧的打开请求。
+数字：Android 建好通知类别后就不许改角标设置，删掉再建同名的也会恢复原样，所以“正在回复”和“桌宠”换了新类别，沿用用户原来的重要程度，旧类别删除（`OngoingNotice.kt`）。
+边界：到时间的瞬间进程被杀，仍记为已错过。系统最多排 64 项，更早的先送。强制停止后要重新打开 Melo 才补发。
+验证（云端 Linux）：没有 Android SDK，不能构建。用 Gradle 自带的 Kotlin 2.0.21 加手写的 Android 替身，编译了提醒、回复和通知的主要文件，`MainActivity.kt` 只编译了改动的片段，14 项 JVM 测试通过。
+未覆盖：真正的 Android 构建、Lint、模拟器和真机。新写的模拟器测试 `NotificationFlowTest`、`OrganizerFlowTest` 的晚到用例没有运行过，桌面数字要在手机上看。
+
 ## 2026-12-25 — iPhone 切走后回复不断，灵动岛合成一个 · feat/iphone-background-replies
 
 用户看过通知和后台的扫描后说“五块都修”，这是 iPhone 后台这一块。
@@ -7,6 +19,7 @@
 链路：`Network.swift` / `ChatGPTAccount.swift` 读取循环 → `ReplyActivity` → `ReplyBackgroundLifetime.advance` → `SharedReplyBackground` → `IOSReplyBackground`；到期 → `ChatStore.pauseReply` → `becameActive` → `resumeOnReturn`。通知统一从 `ReplyNotices.post` 出去，内容由通知那一块接。
 验证（云端 Linux）：选中的 6 个 JS 测试文件、语法、链接、翻译、生成物检查全部通过。`ReplyBackgroundTests` 新增了共用、到期、拒绝和进度，状态机逐行改写成 Python 后，同一组断言全部通过。
 未覆盖：没有 Swift，全部 Swift 代码和测试都没编译、没运行。真机后台时长、灵动岛、锁屏、真实模型未试。图片接口等待时没有数据可报。细节见[记录](docs/iphone-background-continuation-20261104.md)。
+
 
 ## 2026-12-25 — 高风险的回答先经独立复核 · feat/high-risk-independent-review
 
