@@ -3,16 +3,17 @@ import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export function latestBaseline(paths) {
+  const path = paths.filter(path => /^docs\/audit\/inventory-\d{4}-\d{2}-\d{2}\.json$/.test(path)).sort().at(-1);
+  if (!path) throw new Error('Audit baseline is missing');
+  return path;
+}
+
 // Compare against the target revision as well as the checked-in baseline.
 // Updating a baseline in the same PR must not bless newly introduced findings.
 export async function checkAudit(root, eventName, event) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-  const latest = paths => {
-    const path = paths.filter(path => /^docs\/audit\/inventory-\d{4}-\d{2}-\d{2}\.json$/.test(path)).sort().at(-1);
-    if (!path) throw new Error('Audit baseline is missing');
-    return path;
-  };
-  const baseline = latest((await readdir(resolve(root, 'docs/audit'))).map(name => `docs/audit/${name}`));
+  const baseline = latestBaseline((await readdir(resolve(root, 'docs/audit'))).map(name => `docs/audit/${name}`));
   const output = resolve(root, '.tmp/ci/audit');
   await mkdir(output, { recursive: true });
   const compare = path => execFileSync(process.execPath,
@@ -23,7 +24,7 @@ export async function checkAudit(root, eventName, event) {
   const base = eventName === 'pull_request' ? event.pull_request?.base?.sha : event.before;
   if (!/^[a-f0-9]{40}$/i.test(base || '') || /^0+$/.test(base)) throw new Error('Audit requires an existing base revision');
   const revision = eventName === 'pull_request' ? git(['merge-base', base, 'HEAD']) : base;
-  const previousPath = latest(git(['ls-tree', '-r', '--name-only', revision, '--', 'docs/audit']).split('\n'));
+  const previousPath = latestBaseline(git(['ls-tree', '-r', '--name-only', revision, '--', 'docs/audit']).split('\n'));
   const previous = resolve(output, 'previous-baseline.json');
   await writeFile(previous, git(['show', `${revision}:${previousPath}`]) + '\n');
   compare(previous);

@@ -64,11 +64,12 @@ const evidence = !preview && tier==='integration' && !taskFiles
 const {files,excluded}=await discoverRunnableTests();
 let plan=taskFiles?{...planTests(taskFiles,files,null,options),base:'显式任务文件（不代表整个共享工作树）'}:currentTestPlan(root,files,base,null,options);
 if(all)plan.base='显式完整日常检查';
+plan.quickChecks=Boolean(taskFiles);
 const code=plan.changed.filter(path=>!isDocOnly(path));
 if(all||code.some(path=>!path.endsWith('.test.js'))||code.some(path=>!files.includes(path))) {
   let impact=null;
   try {impact=await buildTestImpact(root);} catch(error) {console.warn(`依赖分析不可用，保守扩大：${error.message}`);}
-  plan={...planTests(plan.changed,files,impact,options),base:plan.base};
+  plan={...planTests(plan.changed,files,impact,options),base:plan.base,quickChecks:plan.quickChecks};
 }
 const tierLabel=(plan.tier==='quick'?'快速档（只证明改动影响面）':'集成档（共享树规则）')+(plan.fullUnit?'，已扩大到全部':'');
 console.log(`日常回归 · ${tierLabel}：${plan.files.length}/${files.length} 个 JS 测试文件；${plan.base}；${plan.reason}`);
@@ -78,7 +79,7 @@ if(plan.integrationRequired)console.log('  ⚠ 快速档结果不代表共享树
 const {stages,skipped:platformSkipped}=platformStages(plan,platform);
 const planned=stages.map(stage=>stage.label);
 console.log('本平台选中 '+(planned.join('、')||'无执行阶段'));
-if(platformSkipped.length)console.log(`  ⚠ 本平台（${platform}）不执行：${platformSkipped.join('、')}；这些阶段由 Mac / CI 覆盖，本次结果不是原生验收`);
+if(platformSkipped.length)console.log(`  ⚠ 本平台（${platform}）不执行：${platformSkipped.join('、')}；在 PR 和汇报中列为未验，不阻挡合并，本次结果不是原生验收`);
 if(preview) {
   console.log(JSON.stringify({...plan,excluded,platform,platformSkipped,planned},null,2));
 } else {

@@ -226,6 +226,7 @@ for (const item of LEDGER) {
 
 // ─── Baseline diff ───────────────────────────────────────────────────────────
 let diff = null;
+const grown = [];
 if (baselinePath) {
   const baseline = JSON.parse(await readFile(resolve(root, baselinePath), 'utf8'));
   diff = { baseline: baseline.date, rules: {} };
@@ -245,6 +246,14 @@ if (baselinePath) {
     const after = counts(inventory.rules[id].hits);
     const added = [...after].reduce((n, [key, count]) => n + Math.max(0, count - (before.get(key) || 0)), 0);
     const closed = [...before].reduce((n, [key, count]) => n + Math.max(0, count - (after.get(key) || 0)), 0);
+    // The last `extra` copies of a line stand for the new ones, as in the count above.
+    const left = new Map([...after].map(([key, count]) => [key, Math.max(0, count - (before.get(key) || 0))]));
+    for (const hit of inventory.rules[id].hits.toReversed()) {
+      const key = `${hit.file}:${hit.text}`;
+      if (!left.get(key)) continue;
+      left.set(key, left.get(key) - 1);
+      grown.push(`new ${id} ${hit.file}:${hit.line} ${hit.text} — ${inventory.rules[id].title}${inventory.rules[id].note ? `；${inventory.rules[id].note}` : ''}`);
+    }
     diff.rules[id] = { new: added, closed, count: inventory.rules[id].count, baselineCount: baseline.rules[id].hits.length };
   }
 }
@@ -285,6 +294,7 @@ const summary = rows.map(([id, rule]) => `${id} ${rule.count}`).join(' · ');
 console.log(`audit-inventory: ${inventory.filesScanned} files · ${summary}`);
 console.log(`ledger: ${inventory.ledger.filter(i => i.status === 'open').length} open / ${inventory.ledger.length}`);
 console.log(`→ ${join(outDir, `inventory-${today}.json`)}${jsonOnly ? '' : ` · ${join(outDir, `report-${today}.md`)}`}`);
+if (check) for (const line of grown) console.log(line);
 if (diff) console.log(`diff vs ${diff.baseline}: ${Object.entries(diff.rules).map(([id, d]) => `${id} +${d.new}/-${d.closed}`).join(' ')}`);
 
 async function commit() {
