@@ -8,19 +8,33 @@ jobs:
   mac:
     runs-on: macos-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: Melo Project
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          path: Melo Project
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22.22.2'
           cache: npm
+          cache-dependency-path: Melo Project/package-lock.json
       - run: npm ci --ignore-scripts && npm run build:native
       - run: bash scripts/trial-bundle.sh
-      - run: npm run check:installed -- .tmp/trial/Melo.app
+      - run: time npm run check:installed -- .tmp/trial/Melo.app
       - if: always()
         run: |
           find .tmp/installed-check -type f -exec sh -c 'echo "== $1"; head -c 6000 "$1"' _ {} \; || true
           ls ~/Library/Logs/DiagnosticReports 2>/dev/null || true
-          ls -d "$TMPDIR"melo-check-* .tmp/melo-check-* 2>/dev/null || true
+          ls -d "$TMPDIR"melo-check-* .tmp/melo-check-* .tmp/must-not-exist 2>/dev/null || true
           pgrep -fl 'MeloDesktop|src/server.js' || echo "no process left"
           defaults read com.melo.desktop 2>&1 | head -20 || true
+      - if: always()
+        run: time npm run check:installed -- .tmp/trial-release/Melo.app
+      - if: always()
+        run: |
+          find .tmp/installed-check -type f -exec sh -c 'echo "== $1"; head -c 6000 "$1"' _ {} \; || true
+          pgrep -fl 'MeloDesktop|src/server.js' || echo "no process left"
+          ls -d .tmp/must-not-exist || true

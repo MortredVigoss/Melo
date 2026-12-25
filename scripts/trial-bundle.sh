@@ -6,3 +6,8 @@ sed -n "/<<'PLIST'/,/^PLIST/p" scripts/build-desktop-app.sh | sed '1d;$d' > "$A/
 plutil -insert MeloProjectDirectory -string "$P" "$A/Contents/Info.plist"
 node scripts/build-launch-screen.js "$A/Contents/Resources/Launch.html"
 codesign --force --sign - "$A"
+# The shape of a packaged release: the runtime and node inside the bundle.
+R="$P/.tmp/trial-release/Melo.app"; mkdir -p "$P/.tmp/trial-release"; cp -R "$A" "$R"
+plutil -insert MeloReleaseRevision -string "$(git rev-parse HEAD)" "$R/Contents/Info.plist"
+plutil -insert MeloDataHome -string "$P/.tmp/must-not-exist" "$R/Contents/Info.plist"
+ln -s "$P" "$R/Contents/Resources/runtime"; ln -s "$(which node)" "$P/node"
