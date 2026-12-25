@@ -11,7 +11,7 @@ const PICTURES = fileURLToPath(new URL('../../.tmp/e2e/scheduled-task-pages/', i
 // The run needs a command that nobody has approved for the task yet.
 function reply({ userText, toolResults }) {
   if (userText !== INSTRUCTIONS) return toolResults.length ? '已经安排好了。' : { toolCalls: [{ name: 'scheduled_task', arguments: CREATE }] };
-  return toolResults.length ? '清单已处理。' : { toolCalls: [{ name: 'bash', arguments: { command: COMMAND, timeout: null, cwd: null } }] };
+  return toolResults.length ? '清单已处理。' : { toolCalls: [{ name: 'bash', arguments: { command: COMMAND, timeout: null, cwd: null, outside_sandbox: null } }] };
 }
 
 test('the user agrees to a scheduled task on its card and manages it on its page', { timeout: 120_000 }, journey({
