@@ -18,10 +18,11 @@ test('without motion each thinking level shows its own number of stars, none of 
       return {
         stars: stars.length, clear: stars.every(box => Math.abs(box.left + box.width / 2 - centre) > frame.width * .2),
         apart: stars.every((box, i) => stars.every((other, k) => i === k || Math.hypot(box.left - other.left, box.top - other.top) > box.width)),
-        rises: still.height > 0 && frame.top - still.top > frame.height * .1,
+        // The largest tier is cut off at the lower edge and has the head where the other tiers have it.
+        settled: !still.height || (Math.abs(still.bottom - frame.bottom) < 2 && Math.abs(still.top - frame.top) < frame.height * .05),
       };
     }, tier);
-    assert.deepEqual(shown, { stars: count, clear: true, apart: true, rises: tier === 'max' }, tier);
+    assert.deepEqual(shown, { stars: count, clear: true, apart: true, settled: true }, tier);
   }
 }));
 

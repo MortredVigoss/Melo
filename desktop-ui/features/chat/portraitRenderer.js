@@ -107,14 +107,15 @@ const marks = {
   ],
   max: [
     [0.631, 0.15, 0.701, 0.38],
-    [0.651, 0.435, 0.741, 0.676],
+    [0.651, 0.346, 0.741, 0.625],
     [0.649, 0.329, 0.798, 0.586],
   ],
 };
 
 // Scale and offset of the artwork by pose, in portrait-height units.
-// The largest tier is a standing figure: it is cropped below the chest and may rise above the frame.
-const fits = {
+// The largest tier is drawn from further away. Its elbows rest on the lower edge, which leaves the head
+// as large and as high as in the other tiers. Only a raised sword may rise above the frame.
+export const fits = {
   layered: [
     [1, 1, -0.013, 0],
   ],
@@ -124,9 +125,9 @@ const fits = {
     [1.065, 1.065, 0, 0.001],
   ],
   standing: [
-    [1.4, 1.4, -0.017, -0.02],
-    [1.3, 1.3, 0, -0.07],
-    [1.35, 1.35, 0, -0.03],
+    [1.85, 1.85, -0.02, 0.388],
+    [1.468, 1.468, 0, -0.026],
+    [1.6, 1.6, 0, 0],
   ],
 };
 
@@ -273,13 +274,13 @@ export function createPortraitRenderer(canvas) {
         gl.viewport(0, 0, width, height);
       }
       const stars = [],
-        radius = min(tier === 3 ? 0.587 : 0.687, (0.388 * w) / unit);
+        radius = min(0.687, (0.388 * w) / unit);
       for (let i = 0; i < 3; i++) {
         let a = t * 0.34906585 - 0.11 + (i * tau) / 3,
           dx = radius * cos(a);
         stars.push(
           dx,
-          (tier === 3 && poseNo === 0 ? -0.088 : 0.037) +
+          0.037 +
             0.261 * sin(a) +
             (i === 2 ? 0.225 : -0.217) * dx +
             0.038 * Math.exp(-dx * dx * 24) * sin(a),
