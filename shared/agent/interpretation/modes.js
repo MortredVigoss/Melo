@@ -1,4 +1,5 @@
 import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
+import { PROVIDER_DEFAULTS } from '../providerDefaults.js';
 
 // Which reader decides each family: the lexical rules, the rules with the
 // interpretation recorded beside them, or the interpretation. Without a valid
@@ -6,6 +7,7 @@ import { AGENT_LOOP_CONTRACT } from '../loopContract.js';
 // default was earned by the readers that were evaluated; with any other one, or
 // for a host that does not name its reader, it stays with the rules.
 const POLICY = AGENT_LOOP_CONTRACT.interpretation;
+const MEASURED = PROVIDER_DEFAULTS.auxiliary.measuredInterpreters;
 export const INTERPRETATION_FAMILIES = POLICY.families;
 export const INTERPRETATION_MODES = POLICY.modes;
 // Decided on this device after or beside the turn, without the interpretation of
@@ -40,7 +42,7 @@ export function parseInterpretationOverride(text) {
 }
 
 /** Whether the live evaluation covered this model on this kind of connection. */
-export const measuredReader = reader => Object.hasOwn(POLICY.measuredReaders, reader?.authMode ?? '') && POLICY.measuredReaders[reader.authMode].includes(reader.model);
+export const measuredReader = reader => Object.hasOwn(MEASURED, reader?.authMode ?? '') && MEASURED[reader.authMode].includes(reader.model);
 
 const RULES = Object.freeze(Object.fromEntries(POLICY.families.map(family => [family, 'rules'])));
 const defaults = measured => measured ? POLICY.defaultModes : { ...POLICY.defaultModes, ...RULES };

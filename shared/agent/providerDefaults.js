@@ -28,6 +28,10 @@ export const PROVIDER_DEFAULTS = Object.freeze({
       "api-key": "gpt-4.1-mini",
       "codex": "gpt-6-luna"
     },
+    // What passed the live evaluation of bench/interpretation. Only these readers use the defaults of `interpretation.defaultModes`.
+    "measuredInterpreters": {
+      "codex": ["gpt-6-luna"]
+    },
     // Reading one message needs no thinking, which can outlast the time limit. Not every model accepts `none`.
     "interpreterReasoning": {
       "codex": "none"
