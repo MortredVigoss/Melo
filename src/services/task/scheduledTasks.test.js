@@ -13,17 +13,20 @@ const settled = async () => { for (let turn = 0; turn < 30; turn++) await new Pr
 function bench({ outcome = () => 'completed', hold = false, limits } = {}) {
   const file = { saved: [], fail: false }, runs = [], errors = [];
   let now = START, timer = null, tasks, held = [];
+  const chats = new Map();
   const open = () => {
     const store = new ReminderScheduler({ home: '/unused-test-home', now: () => now, setTimer: () => null, clearTimer: () => {},
       read: async () => JSON.stringify(file.saved), persist: async (path, records) => { if (file.fail) throw new Error('disk full'); file.saved = structuredClone(records); } });
     const runner = {
       async run(id, { signal, due, onStart }) {
+        if (chats.has(id)) throw Object.assign(new Error('busy'), { code: 'CHAT_BUSY' });
         let run;
         await store.changeTask(id, (record, at) => { run = (due ? claimDueRun : claimRun)(record, at); });
         runs.push(id); onStart?.();
         const cut = hold && await new Promise(done => { held.push(() => done(false)); signal.addEventListener('abort', () => done(true)); });
         await store.changeTask(id, (record, at) => settleRun(record, { requestId: run.requestId, tokens: 10, outcome: cut ? 'cancelled' : outcome(runs.length) }, at));
       },
+      busy: task => chats.get(task.id)?.free || null,
       pause: id => store.changeTask(id, pauseTask), resume: id => store.changeTask(id, resumeTask),
       approveCommand: (id, command) => store.changeTask(id, (task, at) => approveCommand(task, { command, inputs: [] }, at)),
     };
@@ -44,6 +47,8 @@ function bench({ outcome = () => 'completed', hold = false, limits } = {}) {
       await settled();
     },
     sleep(ms) { now += ms; },
+    /** The user's turn in the conversation of a task, which lasts until the returned function is called. */
+    occupy(id) { let end; chats.set(id, { free: new Promise(done => { end = done; }) }); return () => { chats.delete(id); end(); return settled(); }; },
   };
 }
 
@@ -153,6 +158,30 @@ test('two tasks run side by side and a third takes the next free place', async (
   await b.finish();
   assert.equal(b.runs.length, 3);
   await b.finish();
+});
+
+test('a task whose conversation is in use takes no place and makes up for the missed times once', async () => {
+  const b = bench();
+  await b.open();
+  const [first, second, third] = [await b.add({ kind: 'interval', everyMinutes: 30 }), await b.add({ kind: 'interval', everyMinutes: 30 }), await b.add({ kind: 'interval', everyMinutes: 30 })];
+  const waits = async () => (await b.tasks().list()).map(task => task.waitsForChat);
+  const free = [b.occupy(first.id), b.occupy(second.id)];
+  assert.deepEqual(await waits(), [false, false, false], 'nothing is due yet');
+  await b.pass(95 * MINUTE);
+  assert.deepEqual(b.runs, [third.id, third.id, third.id]);
+  assert.deepEqual(await waits(), [true, true, false]);
+  await assert.rejects(b.tasks().runNow(first.id), { code: 'CHAT_BUSY' });
+  await free[0]();
+  assert.deepEqual(b.runs.slice(3), [first.id], 'at once, without waiting for the clock');
+  assert.deepEqual(await waits(), [false, true, false]);
+  await b.pass(24 * MINUTE);
+  assert.equal(b.runs.length, 4, 'the missed times are made up once');
+  await b.pass(MINUTE);
+  assert.deepEqual(b.runs.slice(4).sort(), [first.id, third.id].sort());
+  await b.tasks().pause(second.id);
+  await free[1]();
+  assert.equal(b.runs.includes(second.id), false, 'a paused task does not start when its conversation is free');
+  assert.deepEqual(b.errors, []);
 });
 
 test('a run that cannot be recorded does not start, and is tried again later', async () => {

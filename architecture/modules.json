@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 781,
-      "edges": 2725,
+      "modules": 782,
+      "edges": 2727,
       "roots": [
         "src",
         "desktop-ui",
@@ -1271,6 +1271,12 @@
           ]
         },
         {
+          "module": "src/services/chat/turnScheduler.js",
+          "importedBy": [
+            "approvals"
+          ]
+        },
+        {
           "module": "src/services/chat/turnState.js",
           "importedBy": [
             "approvals",
@@ -1305,7 +1311,7 @@
       },
       "usedBy": {
         "agents": 42,
-        "approvals": 10,
+        "approvals": 11,
         "channels": 9,
         "desktop-shell": 18,
         "development": 4,
@@ -3665,7 +3671,7 @@
       ],
       "modules": {
         "desktop-ui": 12,
-        "src": 35
+        "src": 36
       },
       "entryModules": [
         {
@@ -3886,7 +3892,7 @@
       "dependsOn": {
         "agents": 2,
         "channels": 3,
-        "chat": 10,
+        "chat": 11,
         "desktop-shell": 14,
         "media": 1,
         "platform": 41,
@@ -3989,6 +3995,7 @@
           "src/safety/backup.test.js",
           "src/safety/bashRiskParser.test.js",
           "src/safety/chatScopedGrants.test.js",
+          "src/safety/commandInputs.test.js",
           "src/safety/commandSandbox.test.js",
           "src/safety/commitToken.test.js",
           "src/safety/dirfdOps.checked.test.js",

@@ -19,7 +19,7 @@ const visible = () => { const settings = getBootstrap()?.settings; return settin
 
 function plan() {
   clearTimeout(timer);
-  timer = setTimeout(() => { timer = null; if (visible()) load(); }, schedulesState.tasks.some(task => task.runningSince) ? RUNNING_MS : IDLE_MS);
+  timer = setTimeout(() => { timer = null; if (visible()) load(); }, schedulesState.tasks.some(task => task.runningSince || task.waitsForChat) ? RUNNING_MS : IDLE_MS);
   timer?.unref?.();
 }
 
@@ -47,6 +47,7 @@ const PROBLEMS = {
   TASK_NOT_FOUND: () => t('这个任务已经不在了。'),
   TASK_RUNNING: () => t('这个任务正在运行。'),
   TASK_NOT_READY: () => t('这个任务在等你处理，先点「继续」。'),
+  CHAT_BUSY: () => t('这个任务的对话还没结束，可能有卡片在等你回答。处理完再运行。'),
   TASK_DAY_LIMIT: () => t('今天的用量已用完，明天会照常运行。'),
   COMMAND_NOT_WAITING: () => t('这条命令已经不在等待中。'),
 };

@@ -102,3 +102,58 @@ test('a scheduled task is agreed to, runs at its time, leaves a record and is no
   await melo.restart();
   assert.deepEqual(await list(), []);
 }));
+
+// Opens a turn of the user that stops at a card, closes the window and returns the card.
+async function leaveCard(melo, chatId, content) {
+  const window = new AbortController();
+  const response = await fetch(`${melo.base}/api/chat/send/stream`, { signal: window.signal,
+    method: 'POST', headers: { 'content-type': 'application/json', [LOCAL_API_TOKEN_HEADER]: melo.token }, body: JSON.stringify({ chatId, mode: 'chat', content }),
+  });
+  let buffer = '';
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    const card = (buffer += chunk).match(/^event: tool_permission\ndata: (.*)\n/m);
+    if (card) { window.abort(); return JSON.parse(card[1]); }
+  }
+  throw new Error('The turn ended without a card.');
+}
+
+const ROUTINE = 'Say what the time is.', ASIDE = 'Write the note.';
+test('an open card holds only the run of its own task, which is made up once after the answer', { timeout: 120_000 }, journey({
+  entry: 'src/server.js',
+  env: { JOURNEY_CLOCK_FILE: clock, NODE_OPTIONS: `--import=${new URL('../../testSupport/e2e/movedClock.js', import.meta.url).href}` },
+  model: { internal: { check }, reply: request => {
+    if (request.userText === ROUTINE) return 'It is noon.';
+    if (request.toolResults.length) return 'Settled.';
+    return request.userText === ASIDE ? { toolCalls: [{ name: 'bash', arguments: { command: 'echo note > note.txt', timeout: null, cwd: null, outside_sandbox: null } }] }
+      : { toolCalls: [{ name: 'scheduled_task', arguments: { ...CREATE, title: request.userText, instructions: ROUTINE, commands: [] } }] };
+  } },
+}, async ({ melo }) => {
+  await writeFile(clock, '0');
+  await melo.restart();
+  const list = async () => (await melo.get('/api/scheduled-tasks')).tasks.sort((a, b) => a.title.localeCompare(b.title));
+  const chatId = await melo.openChat();
+  for (const title of ['A', 'B', 'C']) await send(melo, chatId, title, true);
+  // The first run makes the conversation of each task.
+  for (const { id } of await list()) {
+    await melo.post('/api/scheduled-tasks/action', { id, action: 'run' });
+    await until(async () => (await list()).find(task => task.id === id).runs.length === 1, 'the first run');
+  }
+  const planned = await list(), counts = async () => (await list()).map(task => task.runs.length);
+  await writeFile(clock, String(Math.min(...planned.map(task => task.nextRunAt)) - 10_000 - Date.now()));
+  await melo.restart();
+  const cards = [await leaveCard(melo, planned[0].chatId, ASIDE), await leaveCard(melo, planned[1].chatId, ASIDE)];
+
+  await until(async () => (await counts())[2] === 2, 'the task that nothing holds');
+  const held = await until(async () => { const tasks = await list(); return tasks[0].waitsForChat && tasks[1].waitsForChat && tasks; }, 'both others wait');
+  assert.deepEqual(held.map(task => [task.runs.length, task.runningSince, task.waitsForChat]), [[1, null, true], [1, null, true], [2, null, false]]);
+  await assert.rejects(melo.post('/api/scheduled-tasks/action', { id: held[0].id, action: 'run' }), /CHAT_BUSY/);
+  assert.deepEqual((await melo.get('/api/runs')).runs.map(run => [run.kind, run.status]), [['chat', 'waiting'], ['chat', 'waiting']], 'the cards stay open');
+
+  for (const { requestId, kind } of cards) await melo.post('/api/tools/permission-response', { requestId, granted: true, scope: 'once', kind });
+  await until(async () => (await counts()).join() === '2,2,2', 'the runs that waited');
+  await pause(1500);
+  for (const [index, task] of (await list()).entries()) {
+    assert.deepEqual([task.runs.length, task.runs[0].outcome, task.runs[0].dueAt, task.waitsForChat], [2, 'completed', planned[index].nextRunAt, false]);
+  }
+  for (const { chatId: own } of planned.slice(0, 2)) assert.equal(await readFile(join(melo.home, 'workspaces/chats', own, 'note.txt'), 'utf8'), 'note\n', 'the answer reached the card');
+}));

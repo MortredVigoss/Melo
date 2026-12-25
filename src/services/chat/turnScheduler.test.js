@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scheduleChatTurn } from './turnScheduler.js';
+import { chatBusy, holdChat, scheduleChatTurn } from './turnScheduler.js';
 
 const deferred = () => {
   let resolve;
@@ -45,4 +45,38 @@ test('cancelled running turn retains ownership until work settles; cancelled que
   gate.resolve();
   await next;
   assert.equal(nextRan, true);
+});
+
+test('a held chat goes to the turn it was held for, before turns that came meanwhile', async () => {
+  const chat = { home: '/tmp/scheduler-c', chatId: 'a' }, events = [], gate = deferred();
+  assert.equal(chatBusy(chat), null);
+  const hold = holdChat(chat);
+  assert.equal(holdChat(chat), null, 'only one can hold it');
+  const user = scheduleChatTurn(chat, () => events.push('user'));
+  const other = scheduleChatTurn({ ...chat, chatId: 'b', hold }, () => events.push('other chat'));
+  await other;
+  const held = scheduleChatTurn({ ...chat, hold }, async () => { events.push('held'); await gate.promise; });
+  hold.release();
+  const second = scheduleChatTurn({ ...chat, hold }, () => events.push('second use waits like any turn'));
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(events, ['other chat', 'held']);
+  gate.resolve();
+  await Promise.all([held, user, second]);
+  assert.deepEqual(events, ['other chat', 'held', 'user', 'second use waits like any turn']);
+  await chatBusy(chat);
+  assert.equal(chatBusy(chat), null);
+});
+
+test('a hold without a turn ends when it is released, and a busy chat cannot be held', async () => {
+  const chat = { home: '/tmp/scheduler-d', chatId: 'a' }, gate = deferred();
+  const hold = holdChat(chat), free = chatBusy(chat);
+  hold.release();
+  await free;
+  const turn = scheduleChatTurn(chat, async () => { await gate.promise; throw new Error('failed'); });
+  assert.equal(holdChat(chat), null);
+  const ended = chatBusy(chat);
+  gate.resolve();
+  await assert.rejects(turn, /failed/);
+  await ended;
+  assert.equal(chatBusy(chat), null);
 });

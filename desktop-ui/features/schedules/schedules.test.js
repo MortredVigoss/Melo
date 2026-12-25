@@ -41,6 +41,15 @@ test('each state offers what can be done in it', async () => {
   assert.match(await page([{ ...base, runs: [ran({ dueAt: NOW - HOUR })] }]).html(), /补跑，原定/);
 });
 
+test('a task that is due while its chat is in use says so and offers the chat', async () => {
+  const html = await page([{ ...base, nextRunAt: NOW - HOUR, waitsForChat: true }]).html();
+  assert.match(html, /等对话结束/);
+  assert.match(html, /data-schedule-chat-busy/);
+  assert.match(html, /data-action="open-chat"/);
+  assert.doesNotMatch(html, /data-task-action="run"|下次 \d/);
+  assert.doesNotMatch(await page([base]).html(), /data-schedule-chat-busy/);
+});
+
 test('only a command shown in full can be allowed, and deleting asks once more', async () => {
   const waiting = [{ operation: 'bash', target: 'make "digest"', exact: true }, { operation: 'bash', target: 'curl [redacted]' }, { operation: 'delete', target: 'old.md' }];
   const p = page([{ ...base, status: 'waiting', nextRunAt: null, runs: [ran({ outcome: 'needs_user', waiting })] }]);
