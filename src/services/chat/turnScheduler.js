@@ -9,12 +9,16 @@ function canonicalHome(home) {
   try { return realpathSync(home); } catch { return resolve(home); }
 }
 
-export function scheduleChatTurn({ home, chatId, signal }, execute) {
+// `onWork` receives the turn itself once it starts: a stopped turn answers its
+// caller at once, while it still ends the step in hand and saves how it ended.
+export function scheduleChatTurn({ home, chatId, signal, onWork }, execute) {
   const key = JSON.stringify([canonicalHome(home), chatId]);
   const prior = lanes.get(key) || Promise.resolve();
   const work = prior.catch(() => {}).then(() => {
     signal?.throwIfAborted();
-    return execute();
+    const turn = execute();
+    onWork?.(turn);
+    return turn;
   });
   lanes.set(key, work);
   const cleanup = () => { if (lanes.get(key) === work) lanes.delete(key); };

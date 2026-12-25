@@ -1,3 +1,14 @@
+## 2026-12-25 — 后台长任务：关窗口不停止 · feat/background-runs
+
+用户同意开始第二批（“四件都做”），这是 B2。此前窗口断开就中止任务，桌面版关窗口会直接退出 Melo。
+现在服务持有任务，窗口只显示。关窗口继续跑，重新打开接着看，顶栏列出全部任务并可停止，最多同时 5 个，完成或等确认时发 macOS 通知。
+链路：`chatRoutes.js` → `liveChatRun.js:startChatRun` → `liveRuns.js` 登记，窗口经 `runStream.js` 跟随；停止走 `/api/runs/stop`；Mac 壳由 `RunMonitor.swift` 长轮询，决定通知、关窗口和退出时怎么做。无人值守任务用同一份登记。
+等用户确认时不过期、不自己同意，`userWait.js` 暂停这一轮的时钟。没有登记的入口仍是 120 秒。
+退出先问，再停下全部任务并写完记录才放开数据目录，记为已中断，不自动重做。重启后继续留给 B3。
+跨端：桌宠的停止同步改为通知服务。iPhone、Android 有自己的对话执行，未改。`shared/agent/` 未改。
+测试（云端 Linux）：直接相关的服务、界面、脚本测试 1,403 项通过，5 项按平台跳过。其中端到端 `src/http/backgroundRun.http.test.js` 用真实服务验证关窗口、接回、等确认、停止和退出。浏览器端到端 `desktop-ui/e2e/backgroundRun.browser.test.js` 和 Swift 编译本机跑不了，由 PR 检查运行。
+未覆盖：macOS 上的关窗口、通知、退出询问和休眠，需要按文档在真机上试。[行为、链路、边界与步骤](docs/background-runs-20261225.md)。
+
 ## 2026-12-25 — 修好依赖里的已知漏洞 · fix/dependency-vulnerabilities
 
 承接 A4 扫描报出的 28 个包（主锁文件 25、桌宠 3，严重 2、高危 12）。升级后两份锁文件重扫都是 0，每周扫描应转绿。

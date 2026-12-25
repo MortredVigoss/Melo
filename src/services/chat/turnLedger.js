@@ -6,6 +6,7 @@ import {capabilityScopeFromState} from '../agent/capabilityContext.js';
 import { findArchivedRun } from '../../persistence/turnArchive.js';
 import { beginTaskRun, finishTaskRun } from '../task/taskRunLifecycle.js';
 import { updateStateAtomically } from '../../state/stateStore.js';
+import { MELO_CLOSING } from '../../runtime/liveRuns.js';
 import { chatRequestFingerprint, requestError } from './requestContract.js';
 
 export async function beginChatRun(input, context) {
@@ -58,8 +59,10 @@ export async function interruptChatRun(context, error, cancelled = context.signa
   let partialReply;
   await updateStateAtomically(state => {
     const record = findTurn(state, context);
-    const event = cancelled ? 'cancel' : 'fail';
-    if (!closeTurn(record, event, {errorCode:error?.code || error?.name || 'ERROR'})) return;
+    // Melo quit under the turn: nobody stopped it, so it is recorded like one a restart cut off, and never repeated.
+    const closing = cancelled && context.signal?.reason?.code === MELO_CLOSING;
+    const event = closing ? 'restart' : cancelled ? 'cancel' : 'fail';
+    if (!closeTurn(record, event, {errorCode:closing ? MELO_CLOSING : error?.code || error?.name || 'ERROR'})) return;
     partialReply = finishPartialImageReply(state, record);
     finishTaskRun(state, context, {error, cancelled});
   }, { home: context.home });

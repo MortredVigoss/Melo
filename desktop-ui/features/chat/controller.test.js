@@ -52,8 +52,8 @@ function server({ supplementOk = true, supplementStatus } = {}) {
   globalThis.fetch = async (url, init = {}) => {
     const body = init.body ? JSON.parse(init.body) : null;
     if (url === '/api/chat/supplement') { supplements.push(body); return new Response('{}', { status: supplementStatus ?? (supplementOk ? 200 : 409) }); }
-    assert.equal(url, '/api/chat/send/stream');
-    const stream = { body, headers:init.headers, controller: null };
+    assert.ok(url === '/api/chat/send/stream' || url.startsWith('/api/runs/stream?'), url);
+    const stream = { url, body, headers:init.headers, controller: null };
     streams.push(stream);
     const readable = new ReadableStream({
       start(controller) { stream.controller = controller; },
@@ -358,7 +358,8 @@ test('stop aborts the stream, finishes the live scene locally, reloads and silen
   await sending;
   assert.deepEqual(h.cancelled, [['run-9', { chatId: 'chat-a' }]]);
   assert.equal(h.refreshes(), 1);
-  assert.deepEqual(h.calls.map(([path]) => path), ['/api/tts/queue-clear', '/api/tts/speak-stop']);
+  assert.deepEqual(h.calls[0], ['/api/runs/stop', 'POST', { chatId: 'chat-a', requestId: sse.streams[0].body.requestId }], 'the service that owns the run is told');
+  assert.deepEqual(h.calls.slice(1).map(([path]) => path), ['/api/tts/queue-clear', '/api/tts/speak-stop']);
   assert.deepEqual(h.errors, [], 'a stop is not an error');
   assert.equal(h.chat().composer, '', 'a stopped send keeps the draft cleared');
   assert.equal(h.chat().sending, false);
@@ -928,6 +929,81 @@ test('a chat that is not the one being answered neither supplements nor stops it
   // Once the reply ends, B sends normally.
   h.view('chat-b');
   assert.doesNotMatch(app.innerHTML, /另一段对话正在回复/);
+});
+
+test('a reply that has started goes on in the background when another chat needs the window', async () => {
+  const sse = server();
+  const h = harness();
+  h.chat().composer = 'question for A';
+  const sending = h.send();
+  await flush();
+  const requestId = sse.streams[0].body.requestId;
+  sse.send('started', { requestId, runId: 'run-a' });
+  sse.send('delta', { delta: 'Half', text: 'Half' });
+  await flush();
+  h.view('chat-b');
+  assert.match(document.querySelector('#app').innerHTML, /另一段对话会在后台继续，可以在这里发送。/);
+  h.chat().composer = 'question for B';
+  const second = h.send();
+  await flush(20);
+  await sending;
+  assert.equal(sse.streams[0].body.content, 'question for A');
+  assert.deepEqual([sse.streams[1].body.chatId, sse.streams[1].body.content], ['chat-b', 'question for B']);
+  assert.deepEqual([h.errors, h.cancelled], [[], []], 'nothing about the first reply is stopped or uncertain');
+  assert.equal(h.calls.some(([path]) => path === '/api/runs/stop'), false);
+  sse.complete();
+  sse.close();
+  await second;
+  assert.deepEqual(h.chat().recoveredDrafts, []);
+
+  // Back in the first chat, its run is shown again from the service.
+  const run = { runId: 'run-a', chatId: 'chat-a', requestId, status: 'running', startedAt: 1 };
+  h.feature.followRuns([run]);
+  assert.equal(sse.streams.length, 2, 'the chat in view has no run');
+  h.view('chat-a');
+  h.feature.followRuns([run]);
+  await flush();
+  assert.equal(sse.streams[2].url, `/api/runs/stream?chatId=chat-a&requestId=${requestId}`);
+  sse.send('started', { requestId, runId: 'run-a' });
+  sse.send('tool_permission', { requestId: 'prompt-1', toolId: 'shell', args: {} });
+  sse.send('delta', { delta: '', text: 'Half and more' });
+  await flush();
+  assert.equal(h.chat().streamingAssistantText, 'Half and more');
+  assert.deepEqual(h.state.permissions.map(entry => entry.requestId), ['prompt-1'], 'the question that waited is asked again');
+  h.feature.followRuns([run]);
+  await flush();
+  assert.equal(sse.streams.length, 3, 'one window reads a run once');
+  sse.complete({ requestId, bootstrap: page({ marker: 'after' }), unusedSupplementIds: ['old-note'], unusedSupplements: ['a note of the closed window'], usedSupplementIds: [], supplementRequiresReview: true });
+  sse.close();
+  await flush(12);
+  assert.equal(h.state.bootstrap.marker, 'after');
+  assert.deepEqual([h.chat().sending, h.state.permissions], [false, []]);
+  assert.deepEqual(h.chat().recoveredDrafts.map(draft => draft.composer), ['a note of the closed window'], 'a note the reply did not use comes back');
+  h.feature.followRuns([run]);
+  assert.equal(sse.streams.length, 3, 'a list that is a little old does not bring it back');
+  assert.equal(h.feature.settledHere(requestId), true);
+});
+
+test('a broken connection is read again from the service and the reply arrives once', async () => {
+  const sse = server();
+  const h = harness();
+  h.chat().composer = 'long task';
+  const sending = h.send();
+  await flush();
+  const requestId = sse.streams[0].body.requestId;
+  sse.send('started', { requestId, runId: 'run-1' });
+  sse.send('tool_permission', { requestId: 'gone', toolId: 'shell', args: {} });
+  await flush();
+  sse.close();
+  await flush();
+  assert.equal(sse.streams[1].url, `/api/runs/stream?chatId=chat-a&requestId=${requestId}`);
+  sse.send('started', { requestId, runId: 'run-1' });
+  await flush();
+  assert.deepEqual(h.state.permissions, [], 'a question that was answered meanwhile is gone');
+  sse.complete({ requestId, bootstrap: page({ marker: 'arrived' }) });
+  sse.close();
+  await sending;
+  assert.deepEqual([h.state.bootstrap.marker, h.errors, h.chat().composer], ['arrived', [], '']);
 });
 
 test('an older native shell shows an update message without starting a legacy call', async t => {

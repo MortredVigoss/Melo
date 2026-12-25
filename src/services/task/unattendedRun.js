@@ -8,6 +8,7 @@ import { createChatRecord } from '../../state/conversation.js';
 import { updateStateAtomically } from '../../state/stateStore.js';
 import { sendChatMessage } from '../chat/sendChatMessage.js';
 import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
+import { closingError, liveRunsFor } from '../../runtime/liveRuns.js';
 
 /**
  * Runs stored tasks while nobody is there. A run is an ordinary chat turn in the
@@ -31,26 +32,37 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     }, { home });
   }
 
-  async function perform(taskId, signal) {
-    let run;
+  async function perform(taskId, signal, stop) {
+    let run, live = null;
     const task = await store.changeTask(taskId, (record, now) => { run = claimRun(record, now); });
     const budget = createRunBudget({ overrides: { maxTotalTokens: run.reserved, maxInputTokens: run.reserved, maxToolCalls: task.limits.toolCalls, deadlineMs: task.limits.runMs } });
-    let authority = null, receipt = null, failure = null;
+    let authority = null, receipt = null, failure = null, work = null;
     try {
       authority = createUnattendedAuthority({ root: await folder(task), commands: task.commands });
       await openConversation(task);
+      const base = createRequestContext({ home, chatId: task.chatId, requestId: run.requestId, signal, budget });
+      // In the list of everything that runs, with its stop button and its notification.
+      live = liveRunsFor(home).open({ kind: 'task', runId: base.runId, requestId: base.requestId, chatId: task.chatId, title: task.title, language: base.interfaceLanguage, stop });
       signal.throwIfAborted();
-      const context = Object.freeze({ ...createRequestContext({ home, chatId: task.chatId, requestId: run.requestId, signal, budget }),
+      const context = Object.freeze({ ...base, onWork: turn => { work = turn; },
         // Pictures cost money even where the provider makes them inside its own reply.
         unattended: authority, requestToolPolicy: Object.freeze({ mediaUnconfirmed: true }) });
-      receipt = await send({ chatId: task.chatId, content: task.prompt, agentId: task.agentId, background: true, preserveSelection: true, context, signal });
+      receipt = await send({ chatId: task.chatId, content: task.prompt, agentId: task.agentId, background: true, preserveSelection: true, context, signal,
+        // Only shows the steps. Nobody is asked anything: the authority above answers.
+        sseEmitter: live.emit });
     } catch (error) { failure = error; }
+    // A stopped turn may still be ending the step in hand; the run is over when that is.
+    await work?.catch(() => {});
     const metadata = receipt?.assistantMessage?.metadata;
     const outcome = failure ? signal.aborted ? stopping ? 'interrupted' : 'cancelled' : 'failed'
       : metadata?.executionError ? 'failed' : metadata?.completion?.outcome || receipt?.outcome || 'unverified';
     const { inputTokens, rawInputTokens = inputTokens, outputTokens = 0 } = budget.used;
-    await store.changeTask(taskId, (record, now) => settleRun(record, { requestId: run.requestId, outcome, tokens: rawInputTokens + outputTokens,
-      waiting: authority?.waiting() || [], error: failure?.message || metadata?.executionError || null }, now));
+    try {
+      await store.changeTask(taskId, (record, now) => settleRun(record, { requestId: run.requestId, outcome, tokens: rawInputTokens + outputTokens,
+        waiting: authority?.waiting() || [], error: failure?.message || metadata?.executionError || null }, now));
+    } finally {
+      live?.finish({ error: failure, result: receipt, failed: outcome === 'failed', needsUser: Boolean(authority?.waiting().length) });
+    }
     return { requestId: run.requestId, chatId: task.chatId, outcome, waiting: authority?.waiting() || [], assistantMessage: receipt?.assistantMessage || null };
   }
 
@@ -59,7 +71,7 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     async run(taskId, { signal } = {}) {
       if (stopping) throw taskError('RUNNER_STOPPED', 'Melo is closing.');
       const controller = new AbortController();
-      const work = perform(taskId, AbortSignal.any([controller.signal, signal].filter(Boolean)));
+      const work = perform(taskId, AbortSignal.any([controller.signal, signal].filter(Boolean)), reason => controller.abort(reason));
       const entry = { controller, work };
       active.add(entry);
       try { return await work; } finally { active.delete(entry); }
@@ -77,7 +89,7 @@ export function createUnattendedRunner({ home, store, send = sendChatMessage, up
     pause: taskId => store.changeTask(taskId, task => { task.status = 'paused'; }),
     async stop() {
       stopping = true;
-      for (const { controller } of active) controller.abort(new DOMException('Melo is closing.', 'AbortError'));
+      for (const { controller } of active) controller.abort(closingError());
       await Promise.allSettled([...active].map(({ work }) => work));
     },
   };

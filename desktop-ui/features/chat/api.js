@@ -5,7 +5,8 @@ import { currentLanguage, t } from '../../i18n.js';
 // go straight to fetch, as they always did: streamApi is the SSE client for
 // /api/chat/send/stream (`done` resolves; `error` or a missing `done` reject
 // with chatStreamError; `aborted` rejects with an AbortError), moved out of
-// desktop-ui/app.js byte-for-byte.
+// desktop-ui/app.js byte-for-byte. joinRun reads the same events of a run that
+// goes on in the background service (GET /api/runs/stream).
 import { chatStreamError, matchesTurnEvent } from './turnPresentation.js';
 
 export function createChatApi(api) {
@@ -23,6 +24,8 @@ export function createChatApi(api) {
     saveLiveExchange: (body, signal) => api('/api/voice-call/exchange', { method: 'POST', body, signal }),
     voiceCallSpeechPlan: (body, signal) => api('/api/voice-call/speech-plan', { method: 'POST', body, signal }),
     voiceCallSpeech: (body, signal) => api('/api/voice-call/speech', { method: 'POST', body, signal }),
+    // The service owns the run: leaving the stream does not end it, this does.
+    stopRun: ({ chatId, requestId }) => api('/api/runs/stop', { method: 'POST', body: { chatId, requestId } }),
     stopCommand: (chatId, handle) => api('/api/chat/command/stop', { method: 'POST', body: { chatId, handle } }),
     // A supplement for the running reply; the caller reads response.ok.
     postSupplement: (chatId, content, requestId, supplementId, afterId) => fetch('/api/chat/supplement', { method: 'POST', headers: { 'content-type': 'application/json', 'x-melo-interface-language': currentLanguage() }, signal: AbortSignal.timeout(15000), body: JSON.stringify({ chatId, content, requestId, supplementId, afterId }) }),
@@ -121,7 +124,7 @@ async function streamApi(path, options = {}) {
   const decoder = new TextDecoder();
   let buffer = '';
   let delivered = false;
-  const turn = {requestId:options.body?.requestId, chatId:options.body?.chatId};
+  const turn = options.turn ? {...options.turn} : {requestId:options.body?.requestId, chatId:options.body?.chatId};
 
   try {
     while (true) {
@@ -181,4 +184,9 @@ async function streamApi(path, options = {}) {
   }
 }
 
-export { parseEventStreamBlock, streamApi };
+/** Reads a run from its start: what happened so far, then what follows. Resolves and rejects like streamApi. */
+function joinRun({ chatId, requestId }, { signal, onEvent }) {
+  return streamApi(`/api/runs/stream?${new URLSearchParams({ chatId, requestId })}`, { deferDrain: true, turn: { chatId, requestId }, signal, onEvent });
+}
+
+export { parseEventStreamBlock, streamApi, joinRun };

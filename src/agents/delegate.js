@@ -14,6 +14,7 @@ import {summarizePricedUsage} from '../runtime/usage.js';
 import {withWorkspaceWriter} from './workspaceScheduling.js';
 import { createMemberHandoff } from './handoff.js';
 import {narrowBudget,remainingMs} from '../runtime/runBudget.js';
+import {setRunTimeout} from '../runtime/userWait.js';
 
 // Keep configured equipment available. Only tools actually offered to this
 // member can require a writer lease. A remote read-only hint is not authority.
@@ -58,7 +59,7 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
  // whatever it spends is charged to the parent as well.
  const budget=narrowBudget(parent.budget||null,{deadlineMs:settings.timeoutMs});
  const timeoutMs=Math.max(1,Math.min(settings.timeoutMs,remainingMs(budget)));
- const timer=setTimeout(()=>controller.abort(Object.assign(new Error('Member time budget exhausted'),{code:'MEMBER_TIMEOUT'})),timeoutMs);
+ const endTimer=setRunTimeout(budget,()=>controller.abort(Object.assign(new Error('Member time budget exhausted'),{code:'MEMBER_TIMEOUT'})),timeoutMs);
  const receipts=[], started=Date.now(), memberId=randomUUID();
  const emit=(type,event)=>sseEmitter?.(type,type==='execution_event'?{...event,id:`member:${memberId}:${event.id}`,actorName:profile.name}:{...event,agentId:profile.id});
  const invoke=()=>run({extraTools,task,instructions,background,agentProfile:profile,config:{...config,replyLanguage:language,model:profile.model || config.model,modelResolvedForTurn:true},workspacePath,signal:controller.signal,sseEmitter:emit,chatId,depth,allowedToolIds:toolIds,capabilities,roleId:profile.id,agentProfiles,collaboration:settings,ancestry:[...ancestry,profile.id],maxDepth,maxIterations:settings.maxIterations,maxTokens:settings.maxTokens,chatSource,projectId,onProviderResponse:r=>{if(!controller.signal.aborted)receipts.push(r);}});
@@ -77,7 +78,7 @@ export async function runConfiguredMember({concurrentReader=false,profile,parent
   outcome=await Promise.race([writer?withWorkspaceWriter(workspacePath,controller.signal,scoped):scoped(),cancelled]);
  }
  catch(error){outcome={ok:false,output:error.message,meta:{aborted:controller.signal.aborted}};}
- finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);controller.signal.removeEventListener('abort',stopWaiting);}
+ finally {endTimer();signal?.removeEventListener('abort',abort);controller.signal.removeEventListener('abort',stopWaiting);}
  // Reaching the member's own time limit is not a cancellation: nobody stopped it. It was reported as
  // cancelled ("已取消") although "超出预算" exists for exactly this (2026-11-10 audit).
  const timedOut=controller.signal.aborted&&controller.signal.reason?.code==='MEMBER_TIMEOUT'&&!signal?.aborted;

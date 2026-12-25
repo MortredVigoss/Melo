@@ -30,6 +30,7 @@ import { effectiveAgentProfile, normalizeAgentProfile, projectAgentOverrideFor }
 import { remainingMs } from '../../runtime/runBudget.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { runWithRequestContext } from '../../runtime/requestScope.js';
+import { waitedMs, waitForAnswer } from '../../runtime/userWait.js';
 
 let bootId = randomUUID();
 const ledgers = new Map();   // home → { grants }
@@ -108,7 +109,9 @@ export function releaseRunGrants(runId, { home, now = Date.now() } = {}) {
 // ── Requests ────────────────────────────────────────────────────────────────
 
 function clockOf(context) {
-  return typeof context?.budget?.now === 'function' ? context.budget.now : Date.now;
+  const budget = context?.budget;
+  // Grants last in real time, so the time the turn waited for the user counts here.
+  return typeof budget?.now === 'function' ? () => budget.now() + waitedMs(budget) : Date.now;
 }
 
 function promptTimeout(context) {
@@ -119,7 +122,7 @@ function promptTimeout(context) {
 function settle(request, outcome) {
   if (request.settled) return;
   request.settled = true;
-  clearTimeout(request.timer);
+  request.endWait?.();
   request.cleanup?.();
   pending.delete(request.id);
   if (collapsed.get(request.key) === request.id) collapsed.delete(request.key);
@@ -237,15 +240,16 @@ function awaitDecision({ scope, tool, context, signal, sseEmitter, home, clock, 
   };
   request.promise = new Promise(resolve => { request.resolve = resolve; });
   if (budgetLeft <= 0) { request.settled = true; request.resolve({ status: 'budget' }); return request.promise.then(o => ({ ...o, requestId: id })); }
-  const wait = Math.max(1, Math.min(promptTimeout(context), budgetLeft));
-  request.expiresAt = now + wait;
   // The run deadline still applies while waiting: when it is the nearer limit, expiry is a budget stop.
+  // A run kept for the user has neither limit here: its clock stands still until the answer.
+  const wait = Math.max(1, Math.min(promptTimeout(context), budgetLeft));
   const byBudget = budgetLeft <= promptTimeout(context);
-  request.timer = setTimeout(() => settle(request, { status: byBudget ? 'budget' : 'timeout' }), wait);
+  if (!context.waitsForUser) request.expiresAt = now + wait;
+  request.endWait = waitForAnswer(context, { requestId: id, ms: wait, expire: () => settle(request, { status: byBudget ? 'budget' : 'timeout' }) });
   const abortSignal = signal || context.signal;
   const onAbort = () => settle(request, { status: 'aborted' });
   if (abortSignal) {
-    if (abortSignal.aborted) { request.settled = true; request.resolve({ status: 'aborted' }); return request.promise.then(o => ({ ...o, requestId: id })); }
+    if (abortSignal.aborted) { request.settled = true; request.endWait(); request.resolve({ status: 'aborted' }); return request.promise.then(o => ({ ...o, requestId: id })); }
     abortSignal.addEventListener('abort', onAbort, { once: true });
     request.cleanup = () => abortSignal.removeEventListener('abort', onAbort);
   }

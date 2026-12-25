@@ -81,6 +81,48 @@ export const SERVER_TEXT = {
     "ko": "일부 기억에 의미 인덱스가 아직 없습니다.",
     "es": "Algunos recuerdos aún no tienen índice semántico."
   },
+  "runDone": {
+    "zh": "已完成",
+    "en": "Finished",
+    "ja": "完了しました",
+    "ko": "완료했습니다",
+    "es": "Terminado"
+  },
+  "runNeedsYou": {
+    "zh": "在等你确认",
+    "en": "Waiting for your answer",
+    "ja": "確認を待っています",
+    "ko": "확인을 기다리고 있습니다",
+    "es": "Espera tu respuesta"
+  },
+  "runProblem": {
+    "zh": "没有完成",
+    "en": "Did not finish",
+    "ja": "完了しませんでした",
+    "ko": "완료하지 못했습니다",
+    "es": "No terminó"
+  },
+  "runDoneNotification": {
+    "zh": "任务已完成，点开查看结果。",
+    "en": "A task has finished. Open to see the result.",
+    "ja": "タスクが完了しました。開いて結果を確認できます。",
+    "ko": "작업을 완료했습니다. 열어서 결과를 확인하세요.",
+    "es": "Una tarea ha terminado. Abre para ver el resultado."
+  },
+  "runNeedsYouNotification": {
+    "zh": "任务在等你确认，点开处理。",
+    "en": "A task is waiting for your answer. Open to reply.",
+    "ja": "タスクが確認を待っています。開いて回答してください。",
+    "ko": "작업이 확인을 기다리고 있습니다. 열어서 답해 주세요.",
+    "es": "Una tarea espera tu respuesta. Abre para responder."
+  },
+  "runProblemNotification": {
+    "zh": "任务没有完成，点开查看原因。",
+    "en": "A task did not finish. Open to see why.",
+    "ja": "タスクは完了しませんでした。開いて原因を確認できます。",
+    "ko": "작업을 완료하지 못했습니다. 열어서 원인을 확인하세요.",
+    "es": "Una tarea no terminó. Abre para ver por qué."
+  },
   "oauthNotSaved": {
     "zh": "授权未保存，连接可能已变更或授权服务不可用。请返回 Melo 重试。",
     "en": "Authorization was not saved. The connection may have changed or the authorization service may be unavailable. Return to Melo and retry.",

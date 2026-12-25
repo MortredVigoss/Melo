@@ -383,8 +383,8 @@ test('a pill names its tool and says why a call did not run', async () => {
   } finally { setLanguage('en'); }
 });
 
-test('the controller keeps the code of a call that did not run for its pill', async () => {
+test('the receiver keeps the code of a call that did not run for its pill', async () => {
   const { readFile } = await import('node:fs/promises');
-  const source = await readFile(new URL('./controller.js', import.meta.url), 'utf8');
+  const source = await readFile(new URL('./turnReceiver.js', import.meta.url), 'utf8');
   assert.match(source, /if \(!r\.ok && typeof r\.errorCode === 'string'\) existing\.errorCode = r\.errorCode;/);
 });

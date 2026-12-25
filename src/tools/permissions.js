@@ -4,6 +4,7 @@ import { permissionReceipt, rememberPermissionDecision } from '../safety/permiss
 import { currentRequestContext, runWithRequestContext } from '../runtime/requestScope.js';
 import { createRequestContext } from '../runtime/requestContext.js';
 import { resolveRuntimePaths } from '../runtime/paths.js';
+import { waitForAnswer } from '../runtime/userWait.js';
 /**
  * Tool permission manager.
  *
@@ -59,7 +60,8 @@ function chatHas(map, chatId, toolId) {
   return map.get(scopeKey(chatId))?.has(toolId) === true;
 }
 
-// How long (ms) to wait for user response before auto-denying
+// How long (ms) to wait for user response before auto-denying. A run that is kept
+// for the user (runtime/userWait.js) waits as long as it takes instead.
 const PERMISSION_TIMEOUT_MS = 120_000;
 
 
@@ -164,16 +166,16 @@ export async function requestPermission(toolId, args, sseEmitter, signal, chatId
   const requestId = randomUUID();
 
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const endWait = waitForAnswer(context, { requestId, ms: PERMISSION_TIMEOUT_MS, expire: () => {
       pendingRequests.delete(requestId);
       signal?.removeEventListener('abort', onAbort);
       announcePromptClosed(sseEmitter, requestId, 'timeout');
       reject(new Error(`Permission request for "${toolId}" timed out after ${PERMISSION_TIMEOUT_MS / 1000}s.`));
-    }, PERMISSION_TIMEOUT_MS);
+    } });
 
     // Handle external abort
     const onAbort = () => {
-      clearTimeout(timer);
+      endWait();
       pendingRequests.delete(requestId);
       announcePromptClosed(sseEmitter, requestId, 'cancelled');
       reject(new Error('Aborted.'));
@@ -188,13 +190,13 @@ export async function requestPermission(toolId, args, sseEmitter, signal, chatId
       context,
       toolId,
       resolve: () => {
-        clearTimeout(timer);
+        endWait();
         signal?.removeEventListener('abort', onAbort);
         pendingRequests.delete(requestId);
         resolve();
       },
       reject: (reason) => {
-        clearTimeout(timer);
+        endWait();
         signal?.removeEventListener('abort', onAbort);
         pendingRequests.delete(requestId);
         reject(new Error(reason || `Tool "${toolId}" was denied by the user.`));
@@ -329,13 +331,13 @@ export async function requestTaskScopeApproval({ toolIds = [], task = '', label 
     const finish = decision => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      endWait();
       signal?.removeEventListener('abort', onAbort);
       pendingRequests.delete(requestId);
       if (decision === 'timeout' || decision === 'cancelled') announcePromptClosed(sseEmitter, requestId, decision);
       resolve({ decision, toolIds: ids, requestId });
     };
-    const timer = setTimeout(() => finish('timeout'), PERMISSION_TIMEOUT_MS);
+    const endWait = waitForAnswer(context, { requestId, ms: PERMISSION_TIMEOUT_MS, expire: () => finish('timeout') });
     const onAbort = () => finish('cancelled');
     signal?.addEventListener('abort', onAbort, { once: true });
     pendingRequests.set(requestId, { kind: 'task_scope', chatId, context, toolId: '', toolIds: ids, task: String(task || ''), label: String(label || ''), confirm, address,

@@ -23,6 +23,7 @@ import { installProjectsFeature } from './features/projects/index.js';
 import { installAgentsFeature } from './features/agents/index.js';
 import { installChatFeature } from './features/chat/index.js';
 import { installApprovalsFeature } from './features/approvals/index.js';
+import { installRunsFeature } from './features/runs/index.js';
 import { renderLocalSettings, installLocalSettings, applyLocalAppearance, shouldSendOnEnter, notifyLocalCompletion, nativeSettings } from './localSettings.js';
 import { installImagePreview } from './imagePreview.js';
 import { renderSyncConflicts } from './syncConflicts.js';
@@ -378,6 +379,16 @@ const chatFeature = installChatFeature({
 });
 featureActions.register(chatFeature.actions, 'chat');
 featureForms.register(chatFeature.forms, 'chat');
+const runsFeature = installRunsFeature({
+  getBootstrap: () => uiState.bootstrap, api, render, bgRender, notify, escapeHtml,
+  refreshBootstrap: () => loadBootstrap(uiState.searchQuery, { quiet: true }),
+  chatInView: () => (!uiState.neuralOverview && uiState.bootstrap?.settings?.activeView === 'chat' && activeChat()?.id) || null,
+  followRuns: runs => chatFeature.followRuns(runs),
+  settledHere: requestId => chatFeature.settledHere(requestId),
+  sendingHere: () => chatFeature.isSending(),
+  pageIdle: () => pageSuspended || document.hidden || !uiState.bootstrap,
+});
+featureActions.register(runsFeature.actions, 'runs');
 // Customize page (architecture B3): skills, connectors, safety and Tools & Tasks sections.
 const customizeFeature = installCustomizeFeature({
   agentsFeature, approvalsFeature, memoryFeature, allChatAgentProfiles, api, applyBootstrap, applyBootstrapPreservingDrafts, bgRender, render, notify, escapeHtml,
@@ -1280,6 +1291,23 @@ function startSelectedFileEdit() {
   uiState.fileDraftPath = selectedFile.path;
   uiState.fileDraftContent = selectedFile.content;
   render();
+}
+
+async function openChat(chatId) {
+  chatFeature.prepareThreadNavigation({
+    highlightedMessageId: null,
+    autoFollow: true,
+  });
+  uiState.shouldFocusSearch = false;
+  const chat = uiState.bootstrap.chats.find(item => item.id === chatId);
+  await patchSettings({
+    selectedChatId: chatId,
+    activeView: 'chat',
+    activeMode: chat?.mode || 'chat',
+    selectedProjectId:
+      chat?.projectId || null,
+    selectedFilePath: null,
+  });
 }
 
 async function loadBootstrap(query = uiState.searchQuery, { quiet = false } = {}) {
@@ -4825,7 +4853,7 @@ function render({ background = false, changedSections = null } = {}) {
         ${renderSyncConflicts(uiState.bootstrap.agentSettingsConflicts,escapeHtml,true)}
         ${renderSyncConflicts(uiState.bootstrap.projectMemoryConflicts,escapeHtml,'project-memory')}
         ${uiState.bootstrap.agentPersonaRecoveries?.length ? ui`<details><summary>本机人设恢复副本</summary><p>冲突选择前保留的全文；可复制到 Agent 编辑器后明确保存。</p>${uiState.bootstrap.agentPersonaRecoveries.map(row=>`<details><summary>${escapeHtml(row.key)} · ${escapeHtml(row.createdAt)}</summary><pre tabindex="0">${escapeHtml(JSON.stringify(row.agents,null,2))}</pre></details>`).join('')}</details>` : ''}
-        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span><button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
+        <div class="reading-bar">${sidebarToggle()}${uiState.neuralOverview ? '<span data-home-title></span>' : '<span>'+escapeHtml(neuralGroups.find(g=>g.id===groupForSettings(uiState.bootstrap.settings))?.name||'')+'</span>'}${runsFeature.renderLiveRuns()}${uiState.neuralOverview ? '' : '<button type="button" data-action="neural-back">'+icon.backToBranch+t('返回总览')+'</button>'}</div>
         <div class="content-shell${_isChatView ? ' is-chat-view' : ''}">
           ${pageHtml}
           <div class="content-scrollbar" aria-hidden="true">
@@ -4911,6 +4939,8 @@ function render({ background = false, changedSections = null } = {}) {
   // Viz cards just grew: pin the viewport to the message the user was
   // reading (chat feature hook).
   chatFeature.restoreVizAnchorAfterRender(_savedThread);
+  // The chat that came into view may have a run of its own (runs hook).
+  runsFeature.followAfterRender();
 }
 
 function contentScrollElements() {
@@ -5188,6 +5218,7 @@ document.addEventListener('click', async event => {
   }
 
   chatFeature.closeAgentSelectorOnOutsideClick(event);
+  runsFeature.closeOnOutsideClick(event);
 
   if (
     uiState.ttsVoicePanelOpen &&
@@ -5402,20 +5433,7 @@ document.addEventListener('click', async event => {
         closeCommandPalette();
         break;
       case 'open-chat': {
-        chatFeature.prepareThreadNavigation({
-          highlightedMessageId: null,
-          autoFollow: true,
-        });
-        uiState.shouldFocusSearch = false;
-        const chat = uiState.bootstrap.chats.find(item => item.id === trigger.dataset.chatId);
-        await patchSettings({
-          selectedChatId: trigger.dataset.chatId,
-          activeView: 'chat',
-          activeMode: chat?.mode || 'chat',
-          selectedProjectId:
-            chat?.projectId || null,
-          selectedFilePath: null,
-        });
+        await openChat(trigger.dataset.chatId);
         break;
       }
       case 'focus-project':
@@ -6230,7 +6248,7 @@ installCitationDrawer({
     }),
 });
 
-loadBootstrap();
+loadBootstrap().then(() => runsFeature.refresh());
 initBrowserVoices();
 
 // Stop capture when the page leaves; reopening a chat never restarts listening.
@@ -6251,13 +6269,14 @@ window.addEventListener('pageshow', event => {
   pageSuspended = false;
   syncThinkingTimer();
   agentsFeature.syncRuntimeRefresh({ paused: document.hidden });
-  loadBootstrap(uiState.searchQuery, { quiet: true });
+  loadBootstrap(uiState.searchQuery, { quiet: true }).then(() => runsFeature.refresh());
 });
 document.addEventListener('visibilitychange', () => {
   syncThinkingTimer();
   agentsFeature.syncRuntimeRefresh({ paused: pageSuspended || document.hidden });
   chatFeature.syncConversationPortrait();
   if (document.hidden) chatFeature.stopVoiceCapture();
+  else runsFeature.refresh();
 });
 document.addEventListener('change', event => {
   if (event.target.matches?.('[data-voice-language]')) {
@@ -6271,6 +6290,14 @@ installLanguageControls({api,applyBootstrap,render});
 installLocalSettings({api,uiState,render,stopSpeech:stopCurrentTts,applyBootstrap,patchSettings,reload:()=>loadBootstrap(),openVoice:async()=>{await patchSettings({activeView:'chat'});uiState.ttsVoicePanelOpen=true;loadMacosVoices();render();}});
 installImagePreview({ saveNativeImage: window.webkit?.messageHandlers?.meloVoice ? payload => nativeSettings('saveImage', payload) : undefined });
 matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',()=>{if(uiState.bootstrap)render();});
+// A pressed macOS notification (desktop-app/RunMonitor.swift).
+window.addEventListener('melo-open-chat', event => {
+  const chatId = event.detail?.chatId;
+  if (!uiState.bootstrap?.chats?.some(item => item.id === chatId)) return;
+  uiState.neuralOverview = false;
+  uiState.neuralGroup = null;
+  openChat(chatId).catch(error => notify({level:'error',text:error.message}));
+});
 window.addEventListener('melo-open-settings',()=>patchSettings({activeView:'settings'}));
 
 // A silent provider must still advance the visible wait timer. There is

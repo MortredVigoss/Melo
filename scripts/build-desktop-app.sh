@@ -32,6 +32,7 @@ swiftc \
   "$PROJECT_DIR/desktop-app/StaleServer.swift" \
   "$PROJECT_DIR/desktop-app/NativeLocation.swift" \
   "$PROJECT_DIR/desktop-app/DesktopPet.swift" \
+  "$PROJECT_DIR/desktop-app/RunMonitor.swift" \
   "$PROJECT_DIR/ios/Melo/VoiceInput.swift" \
   "$PROJECT_DIR/ios/Melo/SystemSpeechInput.swift" \
   "$PROJECT_DIR/desktop-app/VoiceCallBridge.swift" \

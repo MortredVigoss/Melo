@@ -30,6 +30,8 @@ import {
   resetComposerForNewChatHome,
   handleCreateChat,
   handleSendMessage,
+  followRuns,
+  settledHere,
   takeComposerDraft,
   restoreComposerDraft,
   retryMissingImages,
@@ -102,6 +104,9 @@ export function installChatFeature(context) {
     // (tasks keep the user's draft around their run).
     createChat: handleCreateChat,
     sendMessage: handleSendMessage,
+    // The runs feature hands over what the service is running: the chat in view shows its own run.
+    followRuns,
+    settledHere,
     takeComposerDraft,
     restoreComposerDraft,
     // syncExecutionPanel's image retry.

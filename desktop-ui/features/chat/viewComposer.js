@@ -20,7 +20,7 @@ import { turnLabel } from './turnPresentation.js';
 import { getBootstrap, isOverview, newChatSelection, modelPicker, toolPermissions, voiceLanguage, activeChat, activeChatAgentProfile, allChatAgentProfiles, composerTeamPlan, truncate, escapeHtml, icon, modelOptionsForAuthMode, renderTtsVoicePanel, renderExecutionPanel } from './context.js';
 import { chatState } from './state.js';
 import { selectEditor, readingAttachments } from './drafts.js';
-import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, voiceCallEndpoint } from './composerSelectors.js';
+import { attachmentIcon, attachmentLabel, slashPaletteMatches, replyRunsElsewhere, runCanBeLeft, voiceCallEndpoint } from './composerSelectors.js';
 
 function thinkingLabel() {
   if (!chatState.sending) {
@@ -118,7 +118,7 @@ function composerHintText({ inline = false } = {}) {
     return t('正在上传视频「{name}」，完成后可发送。', { name: chatState.attachmentUploading });
   }
   if (chatState.sending) {
-    return replyRunsElsewhere() ? t('另一段对话正在回复，结束后才能在这里发送；可以先写好。')
+    return replyRunsElsewhere() ? runCanBeLeft() ? t('另一段对话会在后台继续，可以在这里发送。') : t('另一段对话正在回复，结束后才能在这里发送；可以先写好。')
       : t('正在回复。可以继续输入补充要求，会在下一步加入；更换 Agent、模型或项目从下一条消息生效。');
   }
   if (chatState.voice.recording) {
@@ -351,7 +351,7 @@ function renderComposerCard({ inline = false } = {}) {
                 id="composer"
                 class="composer-textarea"
                 rows="2"
-                placeholder="${escapeHtml(chatState.sending ? t("输入补充要求") : inline ? t("回复…") : composerPlaceholder())}"
+                placeholder="${escapeHtml(chatState.sending && !replyRunsElsewhere() ? t("输入补充要求") : inline ? t("回复…") : composerPlaceholder())}"
                 aria-label="消息输入框"
               >${escapeHtml(chatState.composer)}</textarea>
             </div>

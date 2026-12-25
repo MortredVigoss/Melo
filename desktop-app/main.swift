@@ -19,6 +19,16 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     manager.onUnexpectedExit = { [weak self] in self?.desktopPetExited() }
     return manager
   }()
+  // What the background service is running, with or without a window (RunMonitor.swift).
+  private lazy var runMonitor: RunMonitor = {
+    let monitor = RunMonitor()
+    monitor.windowInFront = { [weak self] in
+      guard let window = self?.window else { return false }
+      return NSApp.isActive && window.isVisible && !window.isMiniaturized
+    }
+    monitor.openChat = { [weak self] chatId in self?.showChat(chatId) }
+    return monitor
+  }()
   private lazy var projectDir: String = {
     if Bundle.main.object(forInfoDictionaryKey: "MeloReleaseRevision") != nil {
       return Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/runtime").path
@@ -161,6 +171,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     installMainMenu()
     buildWindow()
     window.isReleasedWhenClosed = false
+    runMonitor.receiveNotificationClicks()
     writeDebug("status=launching")
     loadPlaceholder()
     startServerIfNeeded()
@@ -168,7 +179,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-    UserDefaults.standard.string(forKey: "melo.closeBehavior") != "background"
+    UserDefaults.standard.string(forKey: "melo.closeBehavior") != "background" && runMonitor.runs.isEmpty
   }
 
   private var checkingUnsavedSettings = false
@@ -178,6 +189,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     guard !terminatingServer else { return }
     terminatingServer = true
     launchRequest?.cancel()
+    runMonitor.stop()
     // The pet first (its /quit returns at once), then the server; both completions arrive on the main run loop.
     desktopPet.stop { [self] in
       ProcessShutdown.stop(serverProcess) {
@@ -194,6 +206,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     guard !terminatingServer else { return }
     terminatingServer = true
     launchRequest?.cancel()
+    runMonitor.stop()
     desktopPet.stop { [self] in
       ProcessShutdown.stop(serverProcess) { [weak self] in
         self?.releaseNativeResources()
@@ -204,9 +217,47 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     // Background mode keeps this window and its drafts alive.
-    if UserDefaults.standard.string(forKey: "melo.closeBehavior") == "background" { return true }
+    if UserDefaults.standard.string(forKey: "melo.closeBehavior") == "background" {
+      if !runMonitor.runs.isEmpty { runMonitor.askToNotifyOnce() }
+      return true
+    }
+    // Closing the window ends the showing, not the work: with a task running,
+    // Melo stays in the Dock whatever the preference says.
+    if !runMonitor.runs.isEmpty { leaveRunning(); return false }
     NSApp.terminate(nil)
     return false
+  }
+
+  private func leaveRunning() {
+    runMonitor.askToNotifyOnce()
+    window.orderOut(nil)
+  }
+
+  /// Logging out, restarting and shutting down ask every app to quit. A question would hold them up.
+  private func quitComesFromSystem() -> Bool {
+    let quitReason = AEKeyword(0x7768_793F) // 'why?' (kAEQuitReason)
+    return NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: quitReason) != nil
+  }
+
+  /// The last question before Melo quits: the tasks that still run would be stopped.
+  private func finishUnlessTasksRun(_ sender: NSApplication, asked: Bool) {
+    let count = runMonitor.runs.count
+    guard asked, count > 0 else { finishTermination(sender); return }
+    let alert = NSAlert()
+    alert.messageText = "还有 \(count) 个任务没有完成"
+    alert.informativeText = "退出 Melo 会停止它们。已经做完的部分会保留，下次打开不会自动继续。也可以只关窗口，让任务在后台做完。"
+    alert.addButton(withTitle: "只关窗口，继续运行")
+    alert.addButton(withTitle: "停止任务并退出")
+    alert.addButton(withTitle: "取消")
+    switch alert.runModal() {
+    case .alertFirstButtonReturn:
+      sender.reply(toApplicationShouldTerminate: false)
+      leaveRunning()
+    case .alertSecondButtonReturn:
+      finishTermination(sender)
+    default:
+      sender.reply(toApplicationShouldTerminate: false)
+    }
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -215,6 +266,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
       DispatchQueue.main.async { self.finishTermination(sender) }
       return .terminateLater
     }
+    // Read now: the event is gone once the page has answered.
+    let asked = !quitComesFromSystem()
     checkingUnsavedSettings = true
     webView.evaluateJavaScript("Boolean(window.MeloHasUnsavedSettings?.())") { [weak self] value, _ in
       guard let self = self else { sender.reply(toApplicationShouldTerminate: true); return }
@@ -226,11 +279,11 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         alert.addButton(withTitle: "放弃未保存修改并退出")
         let discard = alert.runModal() == .alertSecondButtonReturn
         self.checkingUnsavedSettings = false
-        if discard { self.finishTermination(sender) }
+        if discard { self.finishUnlessTasksRun(sender, asked: asked) }
         else { sender.reply(toApplicationShouldTerminate: false) }
       } else {
         self.checkingUnsavedSettings = false
-        self.finishTermination(sender)
+        self.finishUnlessTasksRun(sender, asked: asked)
       }
     }
     return .terminateLater
@@ -639,6 +692,7 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         self.writeDebug("status=server-ready\nbundlePath=\(self.bundlePath)\nserverURL=\(origin.absoluteString)\nprojectDir=\(self.projectDir)")
         self.webView.load(URLRequest(url: self.authenticatedPageURL(origin: origin, token: apiToken)))
         self.startDesktopPetIfEnabled(origin: origin)
+        self.runMonitor.start(origin: origin, token: apiToken)
       }
     }
     launchRequest?.resume()
@@ -859,6 +913,15 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
     return true
   }
 
+  /// A pressed notification: the window comes back with the conversation it is about.
+  private func showChat(_ chatId: String?) {
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+    guard let chatId = chatId, let data = try? JSONSerialization.data(withJSONObject: ["chatId": chatId]),
+          let json = String(data: data, encoding: .utf8) else { return }
+    webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('melo-open-chat',{detail:\(json)}));")
+  }
+
   private func localSettingsReply(_ requestID: String, extra: [String: Any] = [:]) {
     UNUserNotificationCenter.current().getNotificationSettings { settings in
       DispatchQueue.main.async {
@@ -947,9 +1010,8 @@ final class MeloAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, 
         catch { self.localSettingsReply(requestID, extra: ["error": "图片保存失败：" + error.localizedDescription]) }
       }
     case "notifyReplyComplete":
-      guard UserDefaults.standard.bool(forKey: "melo.notifications"), !NSApp.isActive else { return }
-      let content = UNMutableNotificationContent(); content.title = "Melo 回复已完成"; content.body = "打开 Melo 查看结果。"; content.sound = .default
-      UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+      // The page still says it for shells built before RunMonitor, which tells about every run itself.
+      break
     default: break
     }
   }

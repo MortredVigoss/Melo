@@ -68,6 +68,8 @@ export const STREAM_ERRORS = Object.freeze({
   REQUEST_ID_CONFLICT: '这次提交与已有请求冲突，请先检查对话记录。',
   REQUEST_INTERRUPTED: '上次执行已中断。请先检查已完成的操作，再明确发起新请求。',
   REPLY_UNAVAILABLE: '这次请求已完成，但对应回复已被删除。',
+  RUN_LIMIT: '同时运行的任务已到上限。请等一个完成或先停止一个，再发送；内容已保留。',
+  RUN_NOT_FOUND: '这个任务已经结束。',
   STREAM_INTERRUPTED: '连接中断，尚未收到完成确认。请先检查对话记录，避免重复执行操作。',
 });
 export const STREAM_ERROR_FALLBACK = '请求未完成，请稍后重试。';

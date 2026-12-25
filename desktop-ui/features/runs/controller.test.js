@@ -1,0 +1,75 @@
+// This fixture asserts Chinese copy explicitly; production defaults follow the device.
+import { setLanguage } from '../../i18n.js';
+setLanguage('zh-CN');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { installRunsFeature } from './index.js';
+
+const row = (id, status = 'running') => ({ runId: `run-${id}`, requestId: `request-${id}`, chatId: `chat-${id}`, kind: 'chat', title: `<b>问题 ${id}</b>`, status, startedAt: 0 });
+
+function harness(t) {
+  const { document } = new JSDOM('<main></main>').window;
+  const state = { runs: [], notices: [], view: null, sending: false, idle: false, fail: null }, calls = [], toasts = [], followed = [];
+  let refreshes = 0;
+  const main = document.querySelector('main');
+  let feature;
+  const paint = () => { main.innerHTML = feature.renderLiveRuns(); };
+  feature = installRunsFeature({
+    getBootstrap: () => ({ chats: [{ id: 'chat-a', title: '周报' }, { id: 'chat-b', title: 'New chat' }] }),
+    api: async (path, options = {}) => {
+      calls.push([path, options.body]);
+      if (state.fail) throw state.fail;
+      return { runs: state.runs, notice: 7, notices: state.notices.splice(0) };
+    },
+    render: paint, bgRender: paint, notify: ({ text }) => toasts.push(text), refreshBootstrap: async () => { refreshes++; },
+    chatInView: () => state.view, followRuns: runs => followed.push(runs.map(run => run.runId)), settledHere: id => id === 'request-mine',
+    sendingHere: () => state.sending, pageIdle: () => state.idle,
+    escapeHtml: value => String(value ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`),
+  });
+  t.after(() => clearTimeout(feature.getState().timer));
+  paint();
+  return { feature, state, calls, toasts, followed, main, refreshes: () => refreshes,
+    press: selector => feature.actions[main.querySelector(selector).dataset.action]({ trigger: main.querySelector(selector) }) };
+}
+
+test('the bar names what runs and what waits; the list opens a chat and stops a run', async t => {
+  const h = harness(t);
+  assert.equal(h.main.innerHTML, '', 'nothing runs, nothing is shown');
+  h.state.runs = [row('a'), row('b', 'waiting')];
+  await h.feature.refresh();
+  assert.deepEqual(h.followed, [['run-a', 'run-b']]);
+  assert.match(h.main.textContent, /1 项在等你确认/);
+  await h.press('[data-action=toggle-live-runs]');
+  const rows = [...h.main.querySelectorAll('.live-run')];
+  assert.deepEqual(rows.map(item => item.querySelector('.live-run__title').textContent), ['周报', '<b>问题 b</b>'], 'the name of the chat, else the words of the user as text');
+  assert.match(rows[1].textContent, /在等你确认/);
+  assert.equal(rows[0].querySelector('[data-action=open-chat]').dataset.chatId, 'chat-a');
+  h.state.runs = [row('b', 'waiting')];
+  await h.press('[data-run-id=run-a]');
+  assert.deepEqual(h.calls.find(([path]) => path === '/api/runs/stop'), ['/api/runs/stop', { runId: 'run-a' }]);
+  assert.equal(h.main.querySelectorAll('.live-run').length, 1);
+  h.feature.closeOnOutsideClick({ target: h.main });
+  assert.equal(h.main.querySelector('.live-run'), null);
+});
+
+test('a run that ends out of sight is told once, and a failed read keeps the list', async t => {
+  const h = harness(t);
+  h.state.runs = [row('a'), row('mine')];
+  await h.feature.refresh();
+  h.state.fail = new Error('offline');
+  await h.feature.refresh();
+  assert.match(h.main.textContent, /正在运行 2 项/);
+  h.state.fail = null;
+  h.state.runs = [];
+  h.state.notices = [{ runId: 'run-a', chatId: 'chat-a', title: '问题 a', text: '已完成' }, { runId: 'run-mine', chatId: 'chat-mine', title: 'mine', text: '已完成' }];
+  await h.feature.refresh();
+  assert.deepEqual(h.toasts, ['「问题 a」已完成'], 'this window said the end of its own run already');
+  assert.equal(h.refreshes(), 1);
+  assert.equal(h.calls.at(-1)[0], '/api/runs?notice=7');
+  assert.equal(h.main.innerHTML, '');
+  h.state.idle = true;
+  const reads = h.calls.length;
+  await h.feature.refresh();
+  assert.equal(h.calls.length, reads, 'a hidden window does not ask');
+});

@@ -13,6 +13,7 @@ import { chatWorkspacePath } from '../workspace/toolWorkspace.js';
 import { persistSessionMemorySnapshot } from './derivedState.js';
 import { createRequestContext, requestIdentity } from '../../runtime/requestContext.js';
 import { runWithRequestContext } from '../../runtime/requestScope.js';
+import { MELO_CLOSING } from '../../runtime/liveRuns.js';
 import { validateChatRequest } from './requestContract.js';
 import { turnDelivery, turnLifecycle } from '../../../shared/agent/turnLifecycle.js';
 import { requireOpenTurn } from './turnState.js';
@@ -189,7 +190,7 @@ export function sendChatMessage(options) {
         // effort — the turn's own error is what the caller must see.
         await persistToolTrace(context, { status }).catch(traceError => recordFailure('chat:tool-trace', traceError));
         const completion = partialReply?.metadata?.completion ?? completionResult({ goal: options.content, reply: partialReply?.content || '', terminalReason: status === 'cancelled' ? 'CANCELLED' : error?.code === 'CONTEXT_BUDGET_EXCEEDED' ? error.code : 'REQUEST_FAILED' });
-        await executionRecorder.finish(status, { ...partialReply, metadata: { ...partialReply?.metadata, completion } });
+        await executionRecorder.finish(context.signal?.reason?.code === MELO_CLOSING ? 'interrupted' : status, { ...partialReply, metadata: { ...partialReply?.metadata, completion } });
         throw error;
       } finally {
         // Run-scoped capability grants end with the run, whatever its outcome;

@@ -1,12 +1,12 @@
-import { turnDelivery, turnLifecycle } from '../../shared/agent/turnLifecycle.js';
 import { serverText } from '../shared/serverText.js';
-import { createRequestContext, requestIdentity } from '../runtime/requestContext.js';
 import { validateChatRequest, errorPayload } from '../services/chat/requestContract.js';
-import { sendChatMessage } from '../services/chat/sendChatMessage.js';
-import { sendJson, startSse, writeSseEvent, readJsonBody } from './transport.js';
-import { beginSupplements, addSupplement, endSupplements } from '../services/chat/supplements.js';
+import { startChatRun } from '../services/chat/liveChatRun.js';
+import { sendJson, readJsonBody } from './transport.js';
+import { streamRun, whenClientLeaves } from './runStream.js';
+import { addSupplement } from '../services/chat/supplements.js';
 import { getDesktopBootstrap } from '../services/desktop/bootstrap.js';
 import { recordFailure } from '../runtime/failureCounters.js';
+import { liveRunsFor } from '../runtime/liveRuns.js';
 import { stopLiveCommand } from '../tools/liveCommand.js';
 
 // The command has already committed. A failed page refresh may be retried,
@@ -22,37 +22,18 @@ export async function chatResponse(receipt, { skipBootstrap } = {}, buildBootstr
 }
 
 export async function handleChatRoutes(request, response, url) {
+    // One answer in one response. Its caller cannot come back for the result, so the turn ends with the connection.
     if (url.pathname === '/api/chat/send' && request.method === 'POST') {
       const body = validateChatRequest(await readJsonBody(request));
-      const abortController = new AbortController();
-      const context = createRequestContext({ requestId: body.requestId, chatId: body.chatId, signal: abortController.signal });
-      response.setHeader('x-request-id', context.requestId);
-      response.setHeader('x-run-id', context.runId);
-      const abortRequest = () => abortController.abort();
-      request.once('aborted', abortRequest);
-      response.once('close', () => {
-        if (!response.writableFinished) {
-          abortRequest();
-        }
-      });
-
-      try {
-        const payload = await sendChatMessage({
-          ...body,
-          replayOnly:request.headers?.['x-melo-replay-only'] != null,
-          context,
-          signal: abortController.signal,
-        });
-        if (!response.writableEnded) {
-          sendJson(response, 200, await chatResponse(payload, body));
-        }
-      } catch (error) {
-        if (abortController.signal.aborted) {
-          response.destroy();
-          return;
-        }
-        sendJson(response, error?.statusCode || 500, errorPayload(error, context));
-      }
+      const run = startChatRun(body, { replayOnly: request.headers?.['x-melo-replay-only'] != null, interactive: false });
+      response.setHeader('x-request-id', run.requestId);
+      response.setHeader('x-run-id', run.runId);
+      const leave = whenClientLeaves(request, response, () => liveRunsFor().stop({ runId: run.runId }));
+      const { result, error, stopped } = await run.done;
+      leave();
+      if (error && stopped) response.destroy();
+      else if (error) sendJson(response, error?.statusCode || 500, errorPayload(error, run));
+      else if (!response.writableEnded) sendJson(response, 200, await chatResponse(result, body));
       return;
     }
 
@@ -80,81 +61,12 @@ export async function handleChatRoutes(request, response, url) {
       return;
     }
 
+    // The turn belongs to the service; this response only shows it (docs/background-runs-20261225.md).
+    // Sending the same request again, or GET /api/runs/stream, shows it from any other window.
     if (url.pathname === '/api/chat/send/stream' && request.method === 'POST') {
       const body = validateChatRequest(await readJsonBody(request));
-      const abortController = new AbortController();
-      const context = createRequestContext({ requestId: body.requestId, chatId: body.chatId, signal: abortController.signal });
-      response.setHeader('x-request-id', context.requestId);
-      response.setHeader('x-run-id', context.runId);
-      const abortRequest = () => abortController.abort();
-      request.once('aborted', abortRequest);
-      response.once('close', () => {
-        if (!response.writableFinished) {
-          abortRequest();
-        }
-      });
-
-      const supplementRun = beginSupplements(body.chatId, context, body.content);
-      const executionContext = supplementRun
-        ? Object.freeze({...context,requestToolPolicy:supplementRun.access.bind()})
-        : context;
-      startSse(response);
-      writeSseEvent(response, 'started', {
-        ...requestIdentity(context),
-        requestId: context.requestId,
-      });
-
-      try {
-        const payload = await sendChatMessage({
-          ...body,
-          replayOnly:request.headers?.['x-melo-replay-only'] != null,
-          context: executionContext,
-          signal: abortController.signal,
-          onDelta: async chunk => {
-            writeSseEvent(response, 'delta', { ...requestIdentity(context), ...chunk });
-          },
-          onReasoningDelta: async chunk => {
-            writeSseEvent(response, 'reasoning', { ...requestIdentity(context), ...chunk });
-          },
-          sseEmitter: (event, data) => {
-            writeSseEvent(response, event, data);
-          },
-        });
-
-        const unused = endSupplements(body.chatId, supplementRun);
-        const result = await chatResponse(payload, body);
-        const usedSupplementIds = result.assistantMessage?.metadata?.usedSupplementIds;
-        const {decision} = turnLifecycle({
-          action:'continuation', delivered:turnDelivery(result).delivered,
-          saved:result.messageSaved === true && Array.isArray(usedSupplementIds),
-          replayed:result.replayed === true, pending:false,
-          current:result.requestId === supplementRun.requestId && context.home === supplementRun.home,
-          requiresReview:result.assistantMessage?.metadata?.supplementRequiresReview !== false,
-        });
-        writeSseEvent(response, 'done', {
-          ...requestIdentity(context), ...result,
-          supplementRequiresReview: decision !== 'continue',
-          unusedSupplements: unused.map(entry => entry.text), // legacy clients
-          unusedSupplementIds: unused.map(entry => entry.id),
-          usedSupplementIds: usedSupplementIds ?? [],
-        });
-        response.end();
-      } catch (error) {
-        if (abortController.signal.aborted) {
-          writeSseEvent(response, 'aborted', {
-            ...requestIdentity(context),
-            ok: true,
-          });
-          response.end();
-          return;
-        }
-
-        writeSseEvent(response, 'error', errorPayload(error, context));
-        response.end();
-      } finally {
-        // A stopped or failed turn takes no supplements with it into the next one.
-        endSupplements(body.chatId, supplementRun);
-      }
+      const run = startChatRun(body, { replayOnly: request.headers?.['x-melo-replay-only'] != null });
+      await streamRun(run, { request, response, present: result => chatResponse(result, body) });
       return;
     }
 

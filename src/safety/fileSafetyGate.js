@@ -37,6 +37,7 @@ import { permissionReceipt, rememberPermissionDecision } from './permissionRecei
 import { currentRequestContext, runWithRequestContext } from '../runtime/requestScope.js';
 import { createRequestContext } from '../runtime/requestContext.js';
 import { resolveRuntimePaths } from '../runtime/paths.js';
+import { waitForAnswer } from '../runtime/userWait.js';
 import { hasApprovalSurface, announcePromptClosed } from './permissionContext.js';
 import { redactSecretsInText } from '../tools/secretRedaction.js';
 import { randomUUID } from 'node:crypto';
@@ -230,15 +231,15 @@ function _prompt({ payload, sseEmitter, signal, chatId, kind, expectedConfirmati
   return new Promise((resolveFn, rejectFn) => {
     const requestId = randomUUID();
 
-    const timer = setTimeout(() => {
+    const endWait = waitForAnswer(context, { requestId, ms: REQUEST_TIMEOUT_MS, expire: () => {
       signal?.removeEventListener('abort', onAbort);
       _pending.delete(requestId);
       announcePromptClosed(sseEmitter, requestId, 'timeout');
       rejectFn(denyError(`File safety prompt timed out after ${REQUEST_TIMEOUT_MS / 1000}s.`));
-    }, REQUEST_TIMEOUT_MS);
+    } });
 
     const onAbort = () => {
-      clearTimeout(timer);
+      endWait();
       signal?.removeEventListener('abort', onAbort);
       _pending.delete(requestId);
       announcePromptClosed(sseEmitter, requestId, 'cancelled');
@@ -253,13 +254,13 @@ function _prompt({ payload, sseEmitter, signal, chatId, kind, expectedConfirmati
       context, payload, canPersist, taskScope,
       resolve: (decision) => {
         recordPermission({operation:kind,decision:'allow',reason:decision.task ? '用户本次任务范围授权' : decision.persistent ? '用户长期授权' : '用户单次授权',path:payload.realPath || null},context);
-        clearTimeout(timer);
+        endWait();
         signal?.removeEventListener('abort', onAbort);
         _pending.delete(requestId);
         resolveFn(decision);
       },
       reject: (reason) => {
-        clearTimeout(timer);
+        endWait();
         signal?.removeEventListener('abort', onAbort);
         _pending.delete(requestId);
         rejectFn(denyError(reason || 'Denied by user.'));

@@ -14,6 +14,7 @@ import {createOpenAICompatibleReply} from '../openai.js';
 import {modelReplyText} from '../tools/functionCalling.js';
 import {getAllTools,getTool} from '../tools/registryCore.js';
 import {narrowBudget,extendBudget,remainingMs,budgetExhausted} from '../runtime/runBudget.js';
+import {setRunTimeout} from '../runtime/userWait.js';
 import {budgetedMemberReply} from '../runtime/memberReply.js';
 export const TEAM_TEMPLATES = Object.freeze([
  {id:'research-build-review',name:'调研 → 实施 → 复核',roleTags:['research','implementation','review'],mode:'sequential'},
@@ -142,7 +143,7 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
    budget:{planMinutes:plan.maxMinutes,planTokens:plan.maxTokens,remainingMs:remainingMs(teamBudget),maxInputTokens:teamBudget.maxInputTokens,extended:grown.extended}});
  }
  const teamTimeoutMs=Math.max(1,Math.min(plan.maxMinutes*60000,remainingMs(teamBudget)));
- const budgetTimer=setTimeout(()=>{budgetExceeded=true;teamController.abort(Object.assign(new Error('Team time budget exhausted'),{code:'TEAM_BUDGET'}));},teamTimeoutMs);
+ const endBudgetTimer=setRunTimeout(teamBudget,()=>{budgetExceeded=true;teamController.abort(Object.assign(new Error('Team time budget exhausted'),{code:'TEAM_BUDGET'}));},teamTimeoutMs);
  const inTeamBudget=work=>teamBudget&&teamContext?runWithRequestContext(Object.freeze({...teamContext,budget:teamBudget}),work):work();
  async function member(id,prior,round=1,concurrentReader=false) {
   if(!teamController.signal.aborted&&(usedTokens>=plan.maxTokens||budgetExhausted(teamBudget)))budgetExceeded=true;
@@ -199,5 +200,5 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
  if(team.cancelled||budgetExceeded){team.ok=false;team.summary=teamDigest(team);}
  team.summaryReceipts=summaryReceipts;
  return {...team,durationMs:Date.now()-started,usage};
- } finally {clearTimeout(budgetTimer);signal?.removeEventListener('abort',stop);}
+ } finally {endBudgetTimer();signal?.removeEventListener('abort',stop);}
 }

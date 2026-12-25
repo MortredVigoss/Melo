@@ -1,0 +1,14 @@
+/* The list of everything that is running: a button in the top bar and its panel. */
+#app .live-runs{position:relative;margin-left:auto;flex:none}
+#app .live-runs + [data-action=neural-back]{margin-left:0}
+#app .live-runs__toggle{display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border:1px solid var(--reading-edge);border-radius:999px;background:transparent;box-shadow:none;color:var(--text);font-size:13px;cursor:pointer}
+#app .live-runs__toggle i{width:7px;height:7px;border-radius:50%;background:var(--action-ink)}
+#app .live-runs.is-waiting .live-runs__toggle{border-color:var(--reading-gold)}
+#app .live-runs.is-waiting .live-runs__toggle i{background:var(--reading-gold)}
+#app .live-runs__list{position:absolute;z-index:30;top:calc(100% + 6px);right:0;width:min(360px,calc(100vw - 32px));max-height:min(420px,60vh);overflow:auto;margin:0;padding:6px;list-style:none;border:1px solid var(--reading-edge);border-radius:12px;background:var(--surface-elevated);box-shadow:0 12px 32px rgb(0 0 0 / .18)}
+#app .live-run{display:flex;align-items:center;gap:8px;padding:4px;border-radius:8px}
+#app .live-run__open{flex:1;min-width:0;display:grid;gap:2px;padding:6px 8px;border:none;border-radius:8px;background:transparent;box-shadow:none;color:var(--text);text-align:left;cursor:pointer}
+#app .live-run__open:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+#app .live-run__title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#app .live-run__open small{color:var(--text-muted);font-size:12px}
+#app .live-run.is-waiting small{color:var(--reading-gold)}
