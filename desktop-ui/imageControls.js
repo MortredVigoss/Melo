@@ -189,7 +189,7 @@ export function renderImageTaskControls(attachments = [], owner = draftOwner) {
     ${images
       .map((a) => {
         const ref = draft.references.find((r) => r.attachmentId === a.id) || { role: 'reference' };
-        return ui`<div class="image-reference-row"><span>${esc(a.title || t("参考图"))}</span><select form="image-task-settings" aria-label="参考图用途" data-image-reference="${esc(a.id)}">${opts(
+        return ui`<div class="image-reference-row"><span title="${esc(a.title || t("参考图"))}">${esc(a.title || t("参考图"))}</span><select form="image-task-settings" aria-label="参考图用途" data-image-reference="${esc(a.id)}">${opts(
           [
             ['reference', t("原图参考")],
             ['subject', t("主体与身份")],

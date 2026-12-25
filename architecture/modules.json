@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 786,
-      "edges": 2753,
+      "modules": 787,
+      "edges": 2755,
       "roots": [
         "src",
         "desktop-ui",
@@ -1298,13 +1298,13 @@
         "agents": 37,
         "approvals": 7,
         "channels": 2,
-        "desktop-shell": 27,
+        "desktop-shell": 29,
         "knowledge": 5,
         "media": 31,
         "memory": 28,
         "platform": 91,
         "projects": 10,
-        "settings": 13,
+        "settings": 12,
         "sync": 2,
         "tools": 51,
         "voice": 8
@@ -2288,7 +2288,7 @@
         "agents": 3,
         "approvals": 8,
         "channels": 2,
-        "chat": 13,
+        "chat": 12,
         "desktop-shell": 14,
         "development": 1,
         "knowledge": 1,
@@ -4063,7 +4063,7 @@
         "assets/**"
       ],
       "modules": {
-        "desktop-ui": 47,
+        "desktop-ui": 48,
         "src": 2
       },
       "entryModules": [
@@ -4147,6 +4147,12 @@
           ]
         },
         {
+          "module": "desktop-ui/popoverPlacement.js",
+          "importedBy": [
+            "chat"
+          ]
+        },
+        {
           "module": "desktop-ui/runtimePanel.js",
           "importedBy": [
             "tools"
@@ -4202,7 +4208,7 @@
       "usedBy": {
         "agents": 10,
         "approvals": 14,
-        "chat": 27,
+        "chat": 29,
         "development": 1,
         "media": 6,
         "memory": 6,
@@ -4289,6 +4295,7 @@
         "desktop-ui/opening/player.js",
         "desktop-ui/opening/scene.css",
         "desktop-ui/openingHost.js",
+        "desktop-ui/popoverPlacement.js",
         "desktop-ui/readingShell.css",
         "desktop-ui/readingShell.js",
         "desktop-ui/runtimePanel.js",
@@ -4349,6 +4356,7 @@
           "desktop-ui/developmentPatch.browser.test.js",
           "desktop-ui/e2e/commandSandbox.browser.test.js",
           "desktop-ui/e2e/localAddress.browser.test.js",
+          "desktop-ui/e2e/menusAndNotices.browser.test.js",
           "desktop-ui/e2e/readingText.browser.test.js",
           "desktop-ui/e2e/reminderNotice.browser.test.js",
           "desktop-ui/e2e/scheduledTask.browser.test.js",
@@ -4367,6 +4375,7 @@
           "desktop-ui/neuralSatellite.test.js",
           "desktop-ui/neuralScene.test.js",
           "desktop-ui/neuralWorkspace.test.js",
+          "desktop-ui/popoverPlacement.test.js",
           "desktop-ui/runtimeRefactor.test.js",
           "desktop-ui/searchSession.test.js",
           "desktop-ui/searchSettings.test.js",

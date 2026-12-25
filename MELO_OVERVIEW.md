@@ -30,6 +30,8 @@
 
 - **iPhone 通知** 12-25 起，离开后回复完成、中断、失败或等确认都会通知，点开进那段对话，看过或回答后收走，文字跟界面语言走。Melo 的开关和系统权限合成一个。规则在 `ios/Melo/ReplyNotifier.swift`，开关是 `ios/Melo/LocalSettingsView.swift:ReplyNotificationSwitch`。没有编译，真机未试。记录见 [PROGRESS.md](PROGRESS.md)。
 
+- **桌面菜单和提示** 12-25 起，浮层菜单都由 `desktop-ui/popoverPlacement.js:placePopover` 摆放：和按钮对齐，朝窗口中间展开，不出窗口，放得下就不盖侧栏。自己出现的提示都排在 `desktop-ui/feedback.js:noticeCorner` 右上角一列，运行列表打开时排在它左边。`desktop-ui/e2e/menusAndNotices.browser.test.js` 会量遮挡和被切的文字。真机 Mac 未看，记录见 [PROGRESS.md](PROGRESS.md)。
+
 - **批准卡片** 12-25 起，卡片显示要执行的完整命令和要写入的完整内容，写明长度，不截短。拒绝在同一次任务里对主 Agent 和所有成员有效，批准不共用，补充新的话或发新消息后可以再问。入口 `src/safety/fileSafetyGate.js`、`desktop-ui/app.js:_fileSafetyBody`、`desktop-pet/dialog/dialog.js`。
 - **安卓叫法和长标题** 12-25 起，安卓用和 Mac 相同的叫法（总览、Agent、项目与知识、知识），单行文字放不下时以省略号结尾，`scripts/android-interface-copy.test.js` 会检查。没有构建过，真机未试。记录见 [PROGRESS.md](PROGRESS.md)。
 

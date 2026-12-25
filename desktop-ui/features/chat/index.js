@@ -49,6 +49,7 @@ import {
   restorePendingVizAnchor,
   closeAgentSelector,
   closeAgentSelectorOnOutsideClick,
+  closeSlashPaletteOnOutsideClick,
   closeAttachmentMenu,
   closeAttachmentMenuOnOutsideClick,
   composerText,
@@ -74,6 +75,7 @@ export function installChatFeature(context) {
     // <summary> (true when handled).
     closeAttachmentMenuOnOutsideClick,
     closeAgentSelectorOnOutsideClick,
+    closeSlashPaletteOnOutsideClick,
     handleChatFilesToggle,
     // 'input': the composer textarea. Returns true when handled.
     handleComposerInput,

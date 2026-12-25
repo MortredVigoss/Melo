@@ -168,7 +168,7 @@
 
 .ui-notice{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border-strong);border-radius:10px;background:var(--surface-elevated);color:var(--text);font-size:var(--type-body);line-height:1.5;pointer-events:auto}
 .ui-notice>span{flex:1;overflow-wrap:anywhere}.ui-notice[data-level=error]{border-color:var(--state-error);color:var(--state-error)}
-.ui-notice[data-page-notice]{flex-shrink:0;margin:8px 12px}.ui-notice.flash-toast{border-radius:12px;max-width:min(600px,90vw)}
+.ui-notice[data-page-notice]{flex-shrink:0;margin:8px 12px}.ui-notice.flash-toast{border-radius:12px;background:var(--surface-elevated),var(--reading-panel)}
 
 /* Action roles are shared by the shell, settings and transient surfaces.
    Reserve a fill for the primary command. Secondary actions use ink, a
@@ -292,6 +292,8 @@ body .composer-overlay[popover] {
  box-shadow:var(--space-shadow-raised); backdrop-filter:blur(var(--space-blur));
 }
 body .composer-overlay::backdrop { background:transparent; }
+body .composer-overlay[popover]:not(:popover-open) { display:none; }
+body .slash-palette.composer-overlay[popover] { overflow:hidden; }
 @media (max-height:660px) {
  .neural-shell.is-working .neural-navigation { transform:none; }
  .neural-shell:not([data-neural-stage=overview]) .neural-cluster {

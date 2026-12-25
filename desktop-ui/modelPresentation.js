@@ -37,14 +37,6 @@ export function renderDefaultModelSettings(config, escape) {
   </section>`;
 }
 
-export function modelPanelPosition(anchor, panel, viewport) {
-  const above = anchor.top - panel.height - 12;
-  return {
-    left: Math.max(16, Math.min(viewport.width - panel.width - 16, anchor.right - panel.width)),
-    top: Math.max(16, Math.min(viewport.height - panel.height - 16, above >= 16 ? above : anchor.bottom + 12)),
-  };
-}
-
 export function conversationAgents(data, { overview = false, newProjectId = null, keepId = '' } = {}) {
   const projectId = overview ? newProjectId : data.activeChat?.projectId;
   // Project data may contain only overrides. Keep the default and custom

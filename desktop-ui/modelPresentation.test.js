@@ -4,7 +4,7 @@ setFixtureLanguage('zh-CN');
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { modelLabel, modelPanelPosition, conversationAgents, conversationAgent, conversationConnectionReady, renderModelPicker, renderModelReceipt, connectionModelOptions, renderDefaultModelSettings } from './modelPresentation.js';
+import { modelLabel, conversationAgents, conversationAgent, conversationConnectionReady, renderModelPicker, renderModelReceipt, connectionModelOptions, renderDefaultModelSettings } from './modelPresentation.js';
 
 test('conversation role resolution ignores editor scope and follows existing or draft project',()=>{
  const global=[{id:'main',name:'Global',model:'global-model'}],project=[{id:'main',name:'Project',model:'project-model'}];
@@ -32,17 +32,6 @@ test('model names are concise without substituting custom IDs', () => {
   assert.equal(modelLabel('gpt-6.1-sol'), 'Sol 6.1');
   assert.equal(modelLabel('gpt-6-astra'), 'Astra 6');
   assert.equal(modelLabel('local/my-model:v2'), 'local/my-model:v2');
-});
-
-test('model popup stays inside narrow and short windows at either screen edge', () => {
-  for (const viewport of [{ width: 390, height: 844 }, { width: 700, height: 320 }]) {
-    const panel = { width: Math.min(320, viewport.width - 32), height: Math.min(460, viewport.height - 40) };
-    for (const anchor of [{ top: 10, bottom: 40, right: 110 }, { top: viewport.height - 50, bottom: viewport.height - 15, right: viewport.width - 12 }]) {
-      const position = modelPanelPosition(anchor, panel, viewport);
-      assert.ok(position.left >= 16 && position.left + panel.width <= viewport.width - 16);
-      assert.ok(position.top >= 16 && position.top + panel.height <= viewport.height - 16);
-    }
-  }
 });
 
 test('chat agent comes from the conversation, not the settings editor selection', () => {

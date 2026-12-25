@@ -50,7 +50,7 @@ function renderAttachmentPreviewList(attachments = []) {
           attachment => ui`
             <div class="composer-attachment-chip">
               <span class="chip-icon">${attachmentIcon(attachment.kind, attachment)}</span>
-              <span class="composer-attachment-label">${escapeHtml(attachmentLabel(attachment))}</span>
+              <span class="composer-attachment-label" title="${escapeHtml(attachmentLabel(attachment))}">${escapeHtml(attachmentLabel(attachment))}</span>
               ${
                 attachment.sizeLabel
                   ? ui`<span class="meta-label">${escapeHtml(attachment.sizeLabel)}</span>`
@@ -170,7 +170,8 @@ function renderSlashPalette() {
     matches.length - 1,
   );
   return ui`
-    <div class="slash-palette" role="listbox">
+    <div class="slash-palette">
+      <div class="slash-palette-list" role="listbox">
       ${matches
         .map((skill, i) => ui`
           <button
@@ -188,6 +189,7 @@ function renderSlashPalette() {
           </button>
         `)
         .join('')}
+      </div>
       <div class="slash-palette-hint">↑↓ to move · Enter to pick · Esc to close</div>
     </div>
   `;
