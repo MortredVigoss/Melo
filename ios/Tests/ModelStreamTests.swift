@@ -15,6 +15,8 @@ func decode(_ input: String, anthropic: Bool = false) throws -> [String: Any] {
 func message(_ receipt: [String: Any]) -> [String: Any] { (receipt["choices"] as! [[String: Any]])[0]["message"] as! [String: Any] }
 func rejected(_ input: String, anthropic: Bool = false) -> Bool { (try? decode(input, anthropic: anthropic)) == nil }
 
+@MainActor final class ReceivedCounter { var count = 0 }
+
 /// Sends the first text, then holds the rest of the response until the test says it has seen that text
 /// as a draft. The order "draft first, end of response after" is then a fact, not a timing.
 final class HeldModelProtocol: URLProtocol, @unchecked Sendable {
@@ -151,7 +153,17 @@ final class PlainModelProtocol: URLProtocol, @unchecked Sendable {
         assert(HeldModelProtocol.releasedByDraft, "the first text must be shown before the response has ended")
         assert(firstRound.text == "你好 🌌" && drafts.last == firstRound.text && receivingBeforeFinished)
         HeldModelProtocol.gate = DispatchSemaphore(value: 0)
-        _ = try await transport.round(request)
+        // Arriving events, and nothing else, tell the background allowance that the reply moves.
+        let arrivals = ReceivedCounter()
+        await ReplyActivity.$received.withValue({ arrivals.count += 1 }) {
+            var events = ReceivedEvents()
+            await events.arrived(at: 10); await events.arrived(at: 10.5); await events.arrived(at: 11)
+        }
+        let spaced = arrivals.count
+        assert(spaced == 2, "events are reported at most once a second")
+        _ = try await ReplyActivity.$received.withValue({ arrivals.count += 1 }) { try await transport.round(request) }
+        let reported = arrivals.count
+        assert(reported > spaced, "a streamed request reports the data it receives")
         let modelRows=rows.filter { $0.id.hasPrefix("model:") }
         assert(Set(modelRows.map(\.id)).count == 2, "Each request must retain its own timing")
         let completed=modelRows.filter { $0.status == "completed" }

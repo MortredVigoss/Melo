@@ -263,6 +263,7 @@ struct ImageSizeRejected: Error {}
     nonisolated static func readStream(_ bytes: URLSession.AsyncBytes, maxBytes: Int, acceptImageCompletion: Bool, requestStarted: TimeInterval, requestKey: String = "", updates: StreamUpdates) async throws -> ChatGPTStream {
         var parser = ChatGPTSSE(maxBytes: maxBytes, acceptImageCompletion: acceptImageCompletion, requestStarted: requestStarted, requestKey: requestKey)
         var revision = -1, receivedText = false, status = "正在思考…", lastSent = Date.distantPast, lastText = ""
+        var events = 0, received = ReceivedEvents()
         func publish(force: Bool) async {
             let now = Date()
             guard force || now.timeIntervalSince(lastSent) >= 0.15 else { return }
@@ -287,6 +288,7 @@ struct ImageSizeRejected: Error {}
             try Task.checkCancellation()
             do { try parser.accept(byte) }
             catch { let observation = parser.stream.observation; await MainActor.run { updates.onObservation?(observation) }; throw error }
+            if events != parser.events { events = parser.events; await received.arrived() }
             if byte == 10 && parser.stream.observation.revision > 0 { LoopTrace.received(text: false) }
             if !receivedText && !parser.stream.text.isEmpty { receivedText = true; LoopTrace.received(text: true); await MainActor.run { updates.onReceiving?() }; await publish(force: true) }
             if parser.stream.completed { await publish(force: true); return parser.stream }

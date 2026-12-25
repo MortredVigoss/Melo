@@ -42,6 +42,7 @@ struct SettingsContent: View {
                 LocalProfileSettings()
                 LocalPermissionsCard()
                 LocalGeneralSettings()
+                ReplyActivitySettings()
                 LocalVoiceSettings()
                 DeviceDataSettings()
                 LocalDataSettings()

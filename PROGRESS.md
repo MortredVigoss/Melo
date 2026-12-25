@@ -1,3 +1,13 @@
+## 2026-12-25 — iPhone 切走后回复不断，灵动岛合成一个 · feat/iphone-background-replies
+
+用户看过通知和后台的扫描后说“五块都修”，这是 iPhone 后台这一块。
+以前：长回复在后台很少报进度，容易被系统停掉，回来要手动点“继续任务”。几段回复各有一个灵动岛。
+现在：收到模型数据、步骤和工具有进展就报进度，不用定时器。被停后回到 Melo 自动接着写，沿用原 runID，已完成的工具不重做。几段回复共用一个系统任务，设置里可以关掉灵动岛。
+决定：iOS 不区分“用户在灵动岛停止”和“系统到期”，两种都当暂停，回来自动续行，因为不丢进度，回来后也能马上停止。同一段回复最多自动续行 3 次。等确认时被停的写操作没有执行过，续行后重新问。
+链路：`Network.swift` / `ChatGPTAccount.swift` 读取循环 → `ReplyActivity` → `ReplyBackgroundLifetime.advance` → `SharedReplyBackground` → `IOSReplyBackground`；到期 → `ChatStore.pauseReply` → `becameActive` → `resumeOnReturn`。通知统一从 `ReplyNotices.post` 出去，内容由通知那一块接。
+验证（云端 Linux）：选中的 6 个 JS 测试文件、语法、链接、翻译、生成物检查全部通过。`ReplyBackgroundTests` 新增了共用、到期、拒绝和进度，状态机逐行改写成 Python 后，同一组断言全部通过。
+未覆盖：没有 Swift，全部 Swift 代码和测试都没编译、没运行。真机后台时长、灵动岛、锁屏、真实模型未试。图片接口等待时没有数据可报。细节见[记录](docs/iphone-background-continuation-20261104.md)。
+
 ## 2026-12-25 — 高风险的回答先经独立复核 · feat/high-risk-independent-review
 
 用户要求“加上这个升级机制”的第二部分：风险高时，回答前多派一个子 Agent 独立复核，紧急时先提醒求助再复核。
