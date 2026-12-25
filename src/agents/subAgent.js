@@ -1,7 +1,7 @@
 import { measureStage } from '../runtime/performanceTrace.js';
 import { connectionForModel, resolvedModelCapabilities } from '../../shared/agent/modelCapabilities.js';
 
-import { runLimitDelivery } from '../runtime/limitDelivery.js';
+import { endedBy, runLimitDelivery } from '../runtime/limitDelivery.js';
 import { budgetedMemberReply } from '../runtime/memberReply.js';
 import { isDeliveryLimit, hostEvidenceReply } from '../../shared/agent/limitDelivery.js';
 import { withLoopTrace, traceEvent } from '../runtime/loopTrace.js';
@@ -260,7 +260,7 @@ async function runSubAgentLoop({
 
   try { for (let iteration = 0; ; iteration++) {
     if (signal?.aborted) {
-      terminalReason = 'CANCELLED';
+      terminalReason = endedBy(signal);
       finalOutput = hostEvidenceReply('Sub-agent aborted.', config.replyLanguage);
       break;
     }
@@ -482,7 +482,7 @@ async function runSubAgentLoop({
   } catch (error) {
     finalOutput = signal?.aborted ? '' : coreTurn.deliverWritten();
     if (!finalOutput) {
-      terminalReason = signal?.aborted ? 'CANCELLED' : 'ERROR';
+      terminalReason = signal?.aborted ? endedBy(signal) : 'ERROR';
       coreTurn.stopReview();
       finalOutput = hostEvidenceReply(String(error?.message || error), config.replyLanguage);
     }
@@ -515,7 +515,7 @@ async function runSubAgentLoop({
     ok: !exhausted && !authorityDenied && !wrongRole,
     ...(completion.outcome !== 'completed' ? { error: terminalReason === 'BUDGET_EXHAUSTED' ? 'BUDGET_EXHAUSTED' : 'GOAL_INCOMPLETE' } : {}),
     output: finalOutput,
-    meta: { ...(signal?.aborted ? { aborted: true } : {}), depth, iterations, toolCalls: totalToolCalls, failedTools, deniedTools, exhausted, ...(completion.outcome === 'budget_exhausted' ? { budgetExceeded: true } : {}), stopReason: terminalReason, effects: coreTurn.effects, toolResults, observations: memberEvidence(coreTurn.observations), completion },
+    meta: { ...(signal?.aborted && endedBy(signal) === 'CANCELLED' ? { aborted: true } : {}), depth, iterations, toolCalls: totalToolCalls, failedTools, deniedTools, exhausted, ...(completion.outcome === 'budget_exhausted' ? { budgetExceeded: true } : {}), stopReason: terminalReason, effects: coreTurn.effects, toolResults, observations: memberEvidence(coreTurn.observations), completion },
   };
 }
 

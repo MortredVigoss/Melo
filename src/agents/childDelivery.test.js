@@ -9,7 +9,7 @@ import { createHandoff } from './handoff.js';
 const config = { authMode: 'unset', model: 'fixture', replyLanguage: 'zh' };
 const confirmed = 'Sydney Harbour Halloween starts at 18:00.';
 const open = 'Whether tickets are left could not be settled.';
-for (const member of [true, false]) for (const limit of ['rounds', 'calls', 'time', 'tokens', 'cancel']) test(`${member ? 'member' : 'skill'} delivers findings once at ${limit}; no forbidden effects`, async t => {
+for (const member of [true, false]) for (const limit of ['rounds', 'calls', 'time', 'tokens', 'hard-deadline', 'cancel']) test(`${member ? 'member' : 'skill'} delivers findings once at ${limit}; no forbidden effects`, async t => {
   let effects = 0, work = 0, deliveries = 0, now = 1000;
   const controller = new AbortController();
   const budget = reserveDelivery(createRunBudget({ now: () => now }));
@@ -33,7 +33,7 @@ for (const member of [true, false]) for (const limit of ['rounds', 'calls', 'tim
     }
     work++; return `<tool_call>${JSON.stringify({id:'read-'+work,name:tool.id,arguments:{}})}</tool_call>`;
   };
-  const options = { config, replyFn, sseEmitter: kind => { if (limit === 'cancel' && kind === 'tool_calls_done') controller.abort(new Error('user stop')); }, signal: controller.signal, allowedToolIds: [tool.id], task: 'Find the concert city and same-day activities and verify tickets.' };
+  const options = { config, replyFn, sseEmitter: kind => { if (limit === 'cancel' && kind === 'tool_calls_done') controller.abort(new Error('user stop')); if (limit === 'hard-deadline' && kind === 'tool_calls_done') controller.abort(new DOMException('Member time budget exhausted', 'TimeoutError')); }, signal: controller.signal, allowedToolIds: [tool.id], task: 'Find the concert city and same-day activities and verify tickets.' };
   const context = createRequestContext({ config, signal:controller.signal });
   const invoke = () => member ? runSubAgent({ ...options, maxTokens: 200000, maxIterations: limit === 'rounds' ? 1 : 20 })
     : runSkill({ ...options, skill:{id:'delivery-fixture',name:'fixture',type:'executable',systemPrompt:'Read and verify activities',maxIterations:limit === 'rounds' ? 1 : 12,toolWhitelist:[tool.id]} });
@@ -44,6 +44,12 @@ for (const member of [true, false]) for (const limit of ['rounds', 'calls', 'tim
     assert.equal(result.meta.completion.outcome, 'cancelled'); assert.equal(result.meta.completion.completedSteps, 1);
     assert.doesNotMatch(result.output, /Harbour Halloween|ticket availability/, 'cancellation does not dump raw tool evidence into the reply');
     assert.equal(createHandoff(options.task, result, {}).status, 'cancelled');
+    return;
+  }
+  if (limit === 'hard-deadline') {
+    // No time for another request; the pages it read are handed over, and nobody is told that it was cancelled.
+    assert.equal(deliveries, 0); assert.equal(result.meta.completion.outcome, 'budget_exhausted'); assert.notEqual(result.meta.aborted, true);
+    if (member) assert.ok(JSON.stringify(result.meta.observations).includes('Harbour Halloween'));
     return;
   }
   assert.equal(deliveries, 1); assert.equal(result.error, 'GOAL_INCOMPLETE');

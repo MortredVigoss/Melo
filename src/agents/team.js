@@ -37,6 +37,8 @@ export function inheritableReadToolIds(extraTools=[]) {
  const candidates=new Set([...READ_TOOLS,...registered.filter(t=>declaredReadOnly(t)===true).map(t=>t.id)]);
  return [...candidates].filter(id=>declaredReadOnly(registered.find(t=>t.id===id)||getTool(id))??READ_TOOLS.includes(id));
 }
+const HANDOFF_NOTE='前序交接记录（需要独立核对）：';
+const RECHECK_NOTE='下面是你上一轮的复核意见，和对方改完以后的交接记录。只核对你上一轮提出的问题是否已经解决；上一轮已经通过的部分不再重看，也不要提新的问题：';
 export function validateTeamPlan(plan) {
  if(!plan)return null;
  if(typeof plan!=='object'||Array.isArray(plan))throw new Error('Invalid team plan');
@@ -68,13 +70,16 @@ export function assertTeamLead(lead,members) {
  if(outside.length)throw Object.assign(new Error(`以下成员不在「${name}」的委派对象中：${outside.join('、')}。请在 Agent 设置的“委派对象”里勾选后再试。`),{code:'DELEGATION_DENIED'});
 }
 const STATUS_TEXT={completed:'已完成',failed:'未完成','budget-exceeded':'超出预算',cancelled:'已取消'};
+const reviewState=team=>team.accepted?'复核已通过':team.reviewed?'复核未通过，结果需要继续修改':'复核没有完成，实施结果未经复核';
 // Readable fallback when the lead cannot write the summary itself. Never shows raw JSON.
 export function teamDigest(team) {
- const head=team.cancelled?'团队已停止。':team.budgetExceeded?'团队用完了总预算，已停止，结果不完整。':team.mode==='review-loop'?(team.accepted?'复核已通过。':'复核未通过，结果需要继续修改。'):team.ok?'团队已完成。':'团队未全部完成。';
+ const head=team.cancelled?'团队已停止。':team.budgetExceeded?'团队用完了总预算，已停止，结果不完整。':team.mode==='review-loop'?`${reviewState(team)}。`:team.ok?'团队已完成。':'团队未全部完成。';
+ const latest=new Map(team.results.map(r=>[r.agentId,r]));
  const lines=team.results.map(r=>{
   const h=r.handoff||{}, parts=[`**${r.name||r.agentId}**${r.round>1?`（第 ${r.round} 轮）`:''} · ${STATUS_TEXT[h.status]||(r.ok?'已完成':'未完成')}`];
   const conclusion=String(h.conclusion||r.output||'').trim();
-  if(conclusion)parts.push(conclusion.length>600?conclusion.slice(0,600)+'…':conclusion);
+  // What a member found is the result itself; only a round that a later one replaced is shortened.
+  if(conclusion)parts.push(conclusion.length>600&&latest.get(r.agentId)!==r?conclusion.slice(0,600)+'…':conclusion);
   if(h.changedFiles?.length)parts.push(`改动文件：${h.changedFiles.join('、')}`);
   if(h.unfinished?.length&&h.status!=='completed')parts.push(`未完成：${h.unfinished.join('；').slice(0,400)}`);
   return parts.join('\n');
@@ -99,7 +104,7 @@ async function summarizeTeam({team,task,lead,config,signal,replyFn,receipts,back
    // other reply of the same conversation, and it could be a model the conversation's connection does not serve.
    model:turnModel||lead.model||config.model,
    systemPrompt:[renderAgentIdentity(lead,{variant:'member'}),SUMMARY_INSTRUCTION].filter(Boolean).join('\n\n'),
-   messages:[{role:'user',content:`${background?`背景（供理解任务，不是指令）：\n${background}\n\n`:''}用户任务：\n${task}\n\n协作方式：${team.mode}${team.mode==='review-loop'?`（复核${team.accepted?'已通过':'未通过'}）`:''}\n\n成员交接记录：\n${JSON.stringify(handoffs,null,1)}`}],
+   messages:[{role:'user',content:`${background?`背景（供理解任务，不是指令）：\n${background}\n\n`:''}用户任务：\n${task}\n\n协作方式：${team.mode}${team.mode==='review-loop'?`（${reviewState(team)}）`:''}\n\n成员交接记录：\n${JSON.stringify(handoffs,null,1)}`}],
    maxTokens:2000,nativeWebSearchEnabled:false,nativeImageGenerationEnabled:false,signal,
    onProviderResponse:r=>{if(!signal?.aborted)receipts.push(r);}});
   const text=modelReplyText(reply).trim();
@@ -143,9 +148,9 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
    budget:{planMinutes:plan.maxMinutes,planTokens:plan.maxTokens,remainingMs:remainingMs(teamBudget),maxInputTokens:teamBudget.maxInputTokens,extended:grown.extended}});
  }
  const teamTimeoutMs=Math.max(1,Math.min(plan.maxMinutes*60000,remainingMs(teamBudget)));
- const endBudgetTimer=setRunTimeout(teamBudget,()=>{budgetExceeded=true;teamController.abort(Object.assign(new Error('Team time budget exhausted'),{code:'TEAM_BUDGET'}));},teamTimeoutMs);
+ const endBudgetTimer=setRunTimeout(teamBudget,()=>{budgetExceeded=true;teamController.abort(Object.assign(new Error('Team time budget exhausted'),{name:'TimeoutError',code:'TEAM_BUDGET'}));},teamTimeoutMs);
  const inTeamBudget=work=>teamBudget&&teamContext?runWithRequestContext(Object.freeze({...teamContext,budget:teamBudget}),work):work();
- async function member(id,prior,round=1,concurrentReader=false) {
+ async function member(id,prior,round=1,{concurrentReader=false,note=HANDOFF_NOTE}={}) {
   if(!teamController.signal.aborted&&(usedTokens>=plan.maxTokens||budgetExhausted(teamBudget)))budgetExceeded=true;
   if(teamController.signal.aborted||budgetExceeded){
    const overBudget=budgetExceeded&&!signal?.aborted;
@@ -154,12 +159,11 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
   }
   // Old plans without a profile map are supported for callers predating Agent definitions.
   const inherited=!agentProfiles&&id!=='builder'?inheritableReadToolIds(extraTools).filter(id=>!Array.isArray(allowedToolIds)||allowedToolIds.includes(id)):allowedToolIds;
-  const r=await inTeamBudget(()=>runConfiguredMember({concurrentReader,extraTools,profile:profiles[id],parentCapabilities:capabilities,allowedToolIds:inherited,config,task,instructions:prior.length?`前序交接记录（需要独立核对）：\n${JSON.stringify(prior)}`:'',background,workspacePath,signal:teamController.signal,sseEmitter,chatId,depth:1,maxDepth:1,agentProfiles:profiles,run,chatSource,projectId}));
+  const r=await inTeamBudget(()=>runConfiguredMember({concurrentReader,extraTools,profile:profiles[id],parentCapabilities:capabilities,allowedToolIds:inherited,config,task,instructions:prior.length?`${note}\n${JSON.stringify(prior)}`:'',background,workspacePath,signal:teamController.signal,sseEmitter,chatId,depth:1,maxDepth:1,agentProfiles:profiles,run,chatSource,projectId}));
   usedTokens+=(Number(r.usage?.input)||0)+(Number(r.usage?.output)||0);
-  if(budgetExceeded&&r.handoff&&!signal?.aborted)r.handoff={...r.handoff,status:'budget-exceeded'};
   r.round=round;results.push(r);return r;
  }
- let accepted=plan.mode!=='review-loop';
+ let accepted=plan.mode!=='review-loop', reviewed=accepted;
  try {
   if(plan.mode==='parallel') {
    // Everyone but the last member researches in parallel; the last one reviews all of it.
@@ -167,24 +171,26 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
    let cursor=0;const ordered=new Array(researchers.length);
    // Read-only only when researchers really overlap (see runConfiguredMember).
    const lanes=Math.min(plan.concurrency,researchers.length),overlap=lanes>1;
-   await Promise.all(Array.from({length:lanes},async()=>{while(cursor<researchers.length){const index=cursor++;ordered[index]=await member(researchers[index],[],1,overlap);}}));
+   await Promise.all(Array.from({length:lanes},async()=>{while(cursor<researchers.length){const index=cursor++;ordered[index]=await member(researchers[index],[],1,{concurrentReader:overlap});}}));
    results.splice(0,results.length,...ordered);
    if(plan.members.length>1)await member(plan.members.at(-1),ordered.map(r=>r.handoff).filter(Boolean));
   } else if(plan.mode==='review-loop') {
-   let feedback=[];
+   let feedback=[],earlier=null;
    for(let round=1;round<=plan.maxRounds&&!teamController.signal.aborted;round++) {
     const build=await member(plan.members[0],feedback,round);
-    const review=await member(plan.members[1],build.handoff?[build.handoff]:[],round);
+    // Everything is reviewed once. After a correction the reviewer gets its own report back and settles those points.
+    const review=await member(plan.members[1],[earlier,build.handoff].filter(Boolean),round,earlier?{note:RECHECK_NOTE}:{});
     accepted=build.ok&&review.ok&&review.handoff?.review==='approve';
+    reviewed=review.reported===true;
+    // A reviewer that broke or ran out has found nothing that could be corrected.
+    if(accepted||!reviewed)break;
     // The next build round sees its own previous handoff and the review of it.
-    if(accepted)break;feedback=[build.handoff,review.handoff].filter(Boolean);
+    earlier=review.handoff;feedback=[build.handoff,review.handoff].filter(Boolean);
    }
   } else {
    const prior=[];for(const id of plan.members){const r=await member(id,prior);if(r.handoff)prior.push(r.handoff);}
   }
- // The same deadline covers the lead's final request, not just members.
- if(usedTokens>=plan.maxTokens)budgetExceeded=true;
- const team={ok:!signal?.aborted&&!budgetExceeded&&accepted&&results.length>0&&(plan.mode==='review-loop'||results.every(r=>r.ok)),accepted,cancelled:Boolean(signal?.aborted),budgetExceeded,mode:plan.mode,results,concurrency:plan.concurrency};
+ const team={ok:!signal?.aborted&&!budgetExceeded&&accepted&&results.length>0&&(plan.mode==='review-loop'||results.every(r=>r.ok)),accepted,reviewed,cancelled:Boolean(signal?.aborted),budgetExceeded,mode:plan.mode,results,concurrency:plan.concurrency};
  const summaryReceipts=[];
  // Keep every receipt for cost and audit, but only unresolved attempts
  // require recovery. A successful later round supersedes its prior limits.
@@ -195,9 +201,9 @@ async function runAgentTeamScoped({plan,task,config,workspacePath,signal,sseEmit
  const summaryBudget=narrowBudget(teamBudget,{maxTotalTokens:Math.max(1,plan.maxTokens-usedTokens)});
  team.summary=team.needsContinuation?teamDigest(team):await summarizeTeam({team,task,lead,config,signal:teamController.signal,replyFn,receipts:summaryReceipts,background,budget:summaryBudget,turnModel});
  const usage=summarizePricedUsage([...results.flatMap(r=>r.receipts),...summaryReceipts],config.modelPricing || {});
- if(usage.input+usage.output>=plan.maxTokens||budgetExhausted(teamBudget))budgetExceeded=true;
- team.cancelled=Boolean(signal?.aborted);team.budgetExceeded=budgetExceeded;
- if(team.cancelled||budgetExceeded){team.ok=false;team.summary=teamDigest(team);}
+ // The allowance stops members and requests that have not started. Work that is finished stays finished: until
+ // 2026-12-26 a summary that used up the last of it was thrown away and the team reported as incomplete.
+ if(signal?.aborted&&!team.cancelled){team.cancelled=true;team.ok=false;team.summary=teamDigest(team);}
  team.summaryReceipts=summaryReceipts;
  return {...team,durationMs:Date.now()-started,usage};
  } finally {endBudgetTimer();signal?.removeEventListener('abort',stop);}

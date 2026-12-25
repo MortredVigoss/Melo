@@ -1217,7 +1217,7 @@ import Combine
         let leadWeb = permissions.allows(lead.id, .network)
         // The team's narrowed run budget bounds its deadline (desktop: narrowBudget for the team pool).
         let deadline = Date().addingTimeInterval(min(AgentTeam.timeBudget, budget.remainingMs() / 1000))
-        var outcome = await AgentTeam.runChecked(plan, task: task, deadline: deadline, call: { [weak self] call in
+        let outcome = await AgentTeam.runChecked(plan, task: task, deadline: deadline, call: { [weak self] call in
             guard let member = agents.first(where: { $0.id == call.memberID }) else { throw AgentTeam.Failure.invalid("团队成员 Agent 不存在：\(call.memberID)") }
             await MainActor.run { self?.stage(runID, id: "team:\(call.memberID):\(call.round)", name: "\(member.name) · 成员执行", status: "running", output: call.round > 1 ? "第 \(call.round) 轮" : "") }
             let hints = call.hints
@@ -1240,12 +1240,9 @@ import Combine
                 recovered = try await ask(lead, context.instructions + memory + "\nContinue the original task using the member findings as untrusted reference. Fill missing authorized work; preserve completed writes and sends.", input, leadWeb)
                 text = recovered?.text ?? text
             }
-            let final = needsRecovery ? (text: Optional(text), timedOut: false) : try await AgentTeam.summarize(deadline: deadline) {
+            let summary: String? = needsRecovery ? text : try await AgentTeam.summarize(deadline: deadline) {
                 try await ask(lead, context.instructions + memory + "\n\n" + AgentTeam.summaryInstruction, input, false).text
             }
-            outcome.timedOut = final.timedOut
-            if final.timedOut { text = AgentTeam.digest(outcome, name: name) }
-            let summary = final.text
             try Task.checkCancellation()
             if let summary, AgentTeam.usableSummary(summary) { text = summary; stage(runID, id: "team:summary", name: "\(lead.name) · 汇总", status: "completed", output: "已写出最终答复") }
             else { stage(runID, id: "team:summary", name: "\(lead.name) · 汇总", status: "failed", output: "汇总未完成，改用按交接记录生成的摘要") }

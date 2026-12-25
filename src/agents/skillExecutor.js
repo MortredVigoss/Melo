@@ -1,4 +1,4 @@
-import { runLimitDelivery } from '../runtime/limitDelivery.js';
+import { endedBy, runLimitDelivery } from '../runtime/limitDelivery.js';
 import { budgetedMemberReply } from '../runtime/memberReply.js';
 import { isDeliveryLimit, hostEvidenceReply } from '../../shared/agent/limitDelivery.js';
 import { AGENT_LOOP_CONTRACT } from '../runtime/agentLoopContract.js';
@@ -247,6 +247,7 @@ async function runSkillLoop({
   let terminalReason = '';
 
   try { for (let iteration = 0; ; iteration++) {
+    if (signal?.aborted && endedBy(signal) === 'DEADLINE_EXCEEDED') { terminalReason = 'DEADLINE_EXCEEDED'; break; }
     if (signal?.aborted) {
       const aborted = { ok: false, output: hostEvidenceReply('Skill aborted.', config.replyLanguage), error: 'ABORTED', meta: { aborted: true, iteration, completion: coreTurn.receipt(task, '', 'CANCELLED') } };
       recordTelemetry(false, aborted);

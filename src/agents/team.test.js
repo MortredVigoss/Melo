@@ -107,7 +107,16 @@ test('each review-loop build round sees its own previous handoff and the review 
  }});
  assert.deepEqual(seen.map(([id])=>id),['builder','critic','builder','critic']);
  assert.equal(seen[0][1],'');assert.match(seen[2][1],/build 1/);assert.match(seen[2][1],/needs fix/);
+ // The second review settles the points of the first; nothing that had passed is reviewed again.
+ assert.match(seen[1][1],/^前序交接记录/);assert.match(seen[3][1],/^下面是你上一轮的复核意见[^\n]*不再重看/);assert.match(seen[3][1],/needs fix/);assert.match(seen[3][1],/build 2/);
  assert.equal(team.accepted,true);assert.equal(team.ok,true);
+});
+test('a reviewer that breaks costs the team a note: the work is delivered and not done again',async()=>{
+ const ran=[], long='完整结果。'.repeat(300);
+ const team=await runAgentTeam({plan:{members:['builder','critic'],mode:'review-loop',maxRounds:3},task:'t',config:{},run:async({roleId})=>{
+  ran.push(roleId);if(roleId==='critic')throw new Error('connection lost');return {ok:true,output:handoffOutput(long)};}});
+ assert.deepEqual(ran,['builder','critic']);assert.equal(team.accepted,false);assert.equal(team.ok,false);
+ assert.match(team.summary,/^复核没有完成，实施结果未经复核。/);assert.ok(team.summary.includes(long),'the result is not shortened');
 });
 test('the team token budget stops later members from starting',async()=>{
  let started=0;
@@ -141,8 +150,10 @@ test('the original team deadline covers summary and ignores late text and receip
  await until(()=>summaries>0);
  assert.equal(summaries,1);t.mock.timers.tick(60001);
  const team=await pending;
- assert.equal(summarySignal.aborted,true);assert.equal(team.budgetExceeded,true);assert.equal(team.ok,false);assert.equal(team.cancelled,false);
- assert.match(team.summary,/总预算/);assert.match(team.summary,/verified finding/);
+ assert.equal(summarySignal.aborted,true);assert.equal(team.cancelled,false);
+ // Every member had finished: only the lead's own wording is missing. This used to be reported as an incomplete team.
+ assert.equal(team.budgetExceeded,false);assert.equal(team.ok,true);
+ assert.match(team.summary,/^团队已完成。/);assert.match(team.summary,/verified finding/);
  release();await new Promise(r=>setImmediate(r));
  assert.equal(team.summaryReceipts.length,0);assert.doesNotMatch(team.summary,/Late success/);
 });
@@ -160,7 +171,7 @@ test('the final member exhausting the token budget also prevents a summary reque
  const team=await runAgentTeam({plan:{members:['scout'],maxTokens:10000},task:'t',lead,config:{},
   run:async({onProviderResponse})=>{onProviderResponse({usage:{input:10000,output:1}});return {ok:true,output:'finding'};},
   replyFn:async()=>{summaries++;return 'summary';}});
- assert.equal(summaries,0);assert.equal(team.budgetExceeded,true);assert.equal(team.ok,false);
+ assert.equal(summaries,0);assert.equal(team.budgetExceeded,false);assert.equal(team.ok,true);assert.match(team.summary,/^团队已完成。[\s\S]*finding/);
 });
 // Bug audit 2026-10-18 T8: a plan's maxMinutes/maxTokens used to be silently
 // capped by the parent turn's 20 min / 400k defaults. A top-level turn now
@@ -215,9 +226,9 @@ test('a retired built-in lane cannot join a team, even when an old plan lists it
 test('team summary reserves the remaining plan allowance and reconciles input and output', async () => {
   const {currentRequestContext} = await import('../runtime/requestScope.js');
   const {recordUsage, chargedInputTokens} = await import('../runtime/runBudget.js');
-  for (const [before,input,output,expectedCalls,over,cached=0] of [
-    [29999,500,100,0,false], [30000,500,100,0,true], [10000,500,100,1,false],
-    [20000,9990,120,1,true], [20000,9990,120,1,true,9000],
+  for (const [before,input,output,expectedCalls,cached=0] of [
+    [29999,500,100,0], [30000,500,100,0], [10000,500,100,1],
+    [20000,9990,120,1], [20000,9990,120,1,9000],
   ]) {
     let pool, calls=0;
     const result=await runAgentTeam({plan:{members:['scout'],maxTokens:30000},task:'compare',lead,config:{model:'fixture'},
@@ -239,9 +250,10 @@ test('team summary reserves the remaining plan allowance and reconciles input an
     assert.equal(pool.used.inputTokens+pool.used.outputTokens,before+calls*(charged+output));
     assert.equal(pool.pendingInput||0,0);
     assert.equal(pool.pendingOutput||0,0);
-    assert.equal(result.budgetExceeded,over);
-    assert.equal(result.ok,!over);
-    if (!calls||over) assert.match(result.summary,/member finding/);
+    // The member had finished. A summary that used up the rest of the allowance, or one that no longer fitted, takes nothing back.
+    assert.equal(result.budgetExceeded,false);
+    assert.equal(result.ok,true);
+    assert.match(result.summary,calls?/^Lead summary$/:/member finding/);
   }
 });
 
