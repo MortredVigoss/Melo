@@ -5234,7 +5234,6 @@
           "scripts/review-evidence.test.js",
           "scripts/review-policy.test.js",
           "scripts/run-focused-tests.test.js",
-          "scripts/run-monitor.test.js",
           "scripts/run-unit-tests.test.js",
           "scripts/scope.test.js",
           "scripts/settings-catalog.test.js",
@@ -6144,7 +6143,7 @@
         "desktop-ui/app.js"
       ],
       "tests": [
-        "scripts/run-monitor.test.js",
+        "scripts/native-shutdown.test.js",
         "src/http/backgroundRun.http.test.js"
       ],
       "note": "原生壳长轮询 GET /api/runs（after、notice、wait），据此决定关窗口和退出时怎么做、何时发 macOS 通知；点通知后以 melo-open-chat 事件让页面打开对话。改返回字段须同步 RunMonitor.swift 的 Decodable 结构",
