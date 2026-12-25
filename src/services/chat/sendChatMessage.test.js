@@ -100,6 +100,8 @@ writeFileSync(
 );
 
 process.env.MELO_HOME = TEST_HOME;
+// The mocked reply answers a reading too, and is none. Tests of the reading choose it themselves.
+process.env.MELO_INTERPRETATION = 'rules';
 const { sendChatMessage } = await import('./sendChatMessage.js');
 
 after(async () => {
@@ -228,7 +230,7 @@ test('comparing the rules with an interpretation changes nothing about the turn'
   process.env.MELO_MOCK_RESPONSE = 'fixture response';
   const turn = async (id, modes) => {
     await updateStateAtomically(state => { state.chats.push({ id, title: id, mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
-    if (modes) process.env.MELO_INTERPRETATION = modes; else delete process.env.MELO_INTERPRETATION;
+    process.env.MELO_INTERPRETATION = modes || 'rules';
     const events = [];
     const result = await sendChatMessage({ chatId: id, content: 'explain how tides work', mode: 'chat', skipBootstrap: true, onDelta: async delta => { events.push(delta); } });
     await drainPostTurnTasks(TEST_HOME); await flushPerformanceLogs();
@@ -254,7 +256,7 @@ test('a family in model mode reads the message before the turn, and after a fail
   const turn = async (id, content, mock, modes) => {
     await updateStateAtomically(state => { state.chats.push({ id, title: id, mode: 'chat', projectId: null, agentId: 'main', source: 'desktop', messages: [], sessionMemory: [] }); return state; });
     process.env.MELO_MOCK_RESPONSE = mock;
-    if (modes) process.env.MELO_INTERPRETATION = modes; else delete process.env.MELO_INTERPRETATION;
+    process.env.MELO_INTERPRETATION = modes || 'rules';
     const policies = [];
     const { assistantMessage } = await sendChatMessage({ chatId: id, content, mode: 'chat', skipBootstrap: true, onDelta: async () => {}, sseEmitter: (type, data) => { if (type === 'speech_policy') policies.push(data.allowLiveSpeech); } });
     return { policies, purposes: (assistantMessage.metadata?.modelResponses || []).map(row => row.purpose || '').filter(purpose => purpose === 'interpretation') };

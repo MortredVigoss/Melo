@@ -96,7 +96,7 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
     /** The answer that is written and still waits for its check; empty once a check has judged it. */
     get pendingCandidate() { return task?.phase === 'checking' ? candidateReply : ''; },
     get task() { return goalSnapshot(task); },
-    amend(text) { if (task) task = amendGoal(task, text); traceEvent('goal.updated', {}, goalSnapshot(task)); },
+    amend(text, reading) { if (task) task = amendGoal(task, text, reading); traceEvent('goal.updated', {}, goalSnapshot(task)); },
     candidate(reply, { research = false, nativeSearch = false, context = {}, offeredTools = [], uncertainClaim = '', excludedTools = [] } = {}) {
       candidateReply = reply;
       if (!task) return false;

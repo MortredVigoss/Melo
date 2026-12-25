@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 751,
-      "edges": 2622,
+      "modules": 752,
+      "edges": 2634,
       "roots": [
         "src",
         "desktop-ui",
@@ -764,7 +764,7 @@
       "modules": {
         "desktop-ui": 35,
         "shared": 66,
-        "src": 72
+        "src": 73
       },
       "entryModules": [
         {
@@ -1186,6 +1186,12 @@
           ]
         },
         {
+          "module": "src/services/chat/interpretation/turnInterpretation.js",
+          "importedBy": [
+            "desktop-shell"
+          ]
+        },
+        {
           "module": "src/services/chat/messageBuilder.js",
           "importedBy": [
             "media",
@@ -1248,14 +1254,14 @@
         "projects": 10,
         "settings": 13,
         "sync": 2,
-        "tools": 50,
+        "tools": 51,
         "voice": 7
       },
       "usedBy": {
         "agents": 39,
         "approvals": 6,
         "channels": 9,
-        "desktop-shell": 16,
+        "desktop-shell": 17,
         "development": 4,
         "knowledge": 1,
         "media": 22,
@@ -1473,6 +1479,7 @@
           "src/services/chat/executionTelemetry.test.js",
           "src/services/chat/functionCalling.integration.test.js",
           "src/services/chat/headlessApproval.test.js",
+          "src/services/chat/interpretation/modelDefault.http.test.js",
           "src/services/chat/interpretation/modelJudgement.http.test.js",
           "src/services/chat/interpretation/pictureTask.test.js",
           "src/services/chat/interpretation/turnInterpretation.test.js",
@@ -2882,7 +2889,7 @@
       "usedBy": {
         "agents": 21,
         "approvals": 4,
-        "chat": 50,
+        "chat": 51,
         "desktop-shell": 13,
         "media": 5,
         "memory": 1,
@@ -4063,7 +4070,7 @@
         "agents": 13,
         "approvals": 5,
         "channels": 2,
-        "chat": 16,
+        "chat": 17,
         "development": 1,
         "knowledge": 1,
         "media": 5,

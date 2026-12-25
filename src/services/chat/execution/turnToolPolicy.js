@@ -1,4 +1,6 @@
 import { hasNewLimits, narrowTurnPolicy } from '../../../../shared/agent/turnAccess.js';
+import { amendmentLimits } from '../../../../shared/agent/interpretation/limits.js';
+import { readFlag } from '../../../../shared/agent/interpretation/reading.js';
 import { restrictTurn } from '../../../runtime/turnAccess.js';
 import { currentRequestContext } from '../../../runtime/requestScope.js';
 import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.js';
@@ -98,11 +100,11 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     for (const entry of supplements) {
       const amendment = getRequestNetworkPolicy(entry.text);
       const previous = policy;
-      policy = narrowTurnPolicy(policy, amendment);
+      policy = narrowTurnPolicy(policy, amendment, amendmentLimits(entry.reading));
       applyRestrictions(declaredTools, previous);
       if (amendment.localSearch) guidance = '';
       // Revoking an app route need not waive research over a permitted route.
-      research = !policy.searchForbidden && (research || publicLookupRequest(entry.text));
+      research = !policy.searchForbidden && (research || (readFlag(entry.reading, 'routing', 'needsCurrentData') ?? publicLookupRequest(entry.text)));
       catalog = amendInternalCatalog(catalog, entry.text, revoked);
     }
     const loader = deferral?.restrict(revoked);

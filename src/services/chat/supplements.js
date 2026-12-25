@@ -3,6 +3,7 @@ import { TURN_LIMITS } from '../../../shared/agent/turnAccess.js';
 // arrive after another turn has started, even in the same chat.
 import { startGoal, amendGoal, remainingAmendmentChars } from '../../../shared/agent/goal.js';
 import { turnAccessBinding, createTurnAccess, restrictTurn } from '../../runtime/turnAccess.js';
+import { amendmentLimits } from '../../../shared/agent/interpretation/limits.js';
 import { randomUUID } from 'node:crypto';
 import { getRequestNetworkPolicy } from '../../../shared/agent/retrieval/requestPolicy.js';
 import { AGENT_LOOP_CONTRACT } from '../../runtime/agentLoopContract.js';
@@ -40,12 +41,31 @@ export function supplementPolicy(chatId, policy, context = currentRequestContext
 export function beginSupplements(chatId, { home, requestId } = {}, content = '') {
   if (!chatId) return null;
   const access = createTurnAccess(getRequestNetworkPolicy(content));
-  const run = { home, requestId, queued: [], used: [], byId: new Map(), access,
+  const run = { home, requestId, queued: [], used: [], byId: new Map(), readings: new Map(), access,
     get restrictions() { return access.restrictions; } };
   run.review = startGoal(content, '', [{ role:'user', content }]);
   runs.set(chatId, [...(runs.get(chatId) || []), run]);
   return run;
 }
+
+function startReading(run, entry) {
+  if (!run.read || run.readings.has(entry.id)) return;
+  const earlier = [...run.byId.values()];
+  const reading = run.read(entry.text, earlier.slice(0, earlier.indexOf(entry)));
+  // A limit holds from the moment it is known, also for a tool that is running.
+  run.readings.set(entry.id, reading.then(value => { run.access.restrict(amendmentLimits(value)); return value; }));
+}
+
+/** Have every supplement of this turn read as well as matched by the rules. `read(text, earlier)` never rejects. */
+export function readSupplements(chatId, context, read) {
+  const run = current(chatId, context);
+  if (!run) return;
+  run.read = read;
+  for (const entry of run.queued) startReading(run, entry);
+}
+
+/** The readings of these entries, in their order. Undefined where the rules alone decide. */
+export const supplementReadings = (chatId, entries, context) => Promise.all(entries.map(entry => current(chatId, context)?.readings.get(entry.id)));
 
 export function addSupplement(chatId, text, { requestId, supplementId, afterId, home = currentRequestContext()?.home } = {}) {
   // Only unbound in-process turns may omit both IDs.
@@ -81,6 +101,7 @@ export function addSupplement(chatId, text, { requestId, supplementId, afterId, 
   run.access.restrict(getRequestNetworkPolicy(clean));
   run.byId.set(id, entry);
   run.queued.push(entry);
+  startReading(run, entry);
   return entry;
 }
 
@@ -117,7 +138,8 @@ export function sealSupplements(chatId, context) {
   const limits = run?.restrictions ?? context.requestToolPolicy;
   return {
     used: [...(run?.used || [])],
-    requiresReview: !!run?.requiresReview || TURN_LIMITS.some(key => limits?.[key] === true),
+    // A question about media is no limit the user set: any message that asks for none carries it.
+    requiresReview: !!run?.requiresReview || TURN_LIMITS.some(key => key !== 'mediaUnconfirmed' && limits?.[key] === true),
   };
 }
 
