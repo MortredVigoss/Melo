@@ -77,18 +77,13 @@ test('feedback may import member effect fingerprints so the lead never repeats a
   assert.equal(state.rejections.again,'ALREADY_EXECUTED');assert.equal(state.rejections.maybe,'ALREADY_ATTEMPTED');
 });
 
-// Optional members never remove authorized capabilities from the lead.
-test('optional members keep every already-authorized retrieval tool available to the lead', async () => {
-  const { internalRouteCatalog, leadWithheldTools, internalRouting } = await import('./internalRouting.js');
+test('members are offered the retrieval tools of the turn', async () => {
+  const { internalRouteCatalog, internalRouting } = await import('./internalRouting.js');
   const { TASK_EVALUATION_POLICY } = await import('./taskEvaluation.js');
   const tools = ['web_search', 'native_web_search', 'fetch_url', 'mcp:melo-xiaohongshu:search_feeds', 'mcp:melo-public-media:read_post', 'calculator', 'file_read'];
   const catalog = internalRouteCatalog('查一下墨尔本咖啡节有哪些咖啡', tools);
   assert.deepEqual(catalog.roles.research, ['web_search', 'native_web_search', 'fetch_url']);
   assert.deepEqual(catalog.roles.social, ['mcp:melo-xiaohongshu:search_feeds', 'mcp:melo-public-media:read_post', 'web_search', 'native_web_search', 'fetch_url']);
-  const withheld = leadWithheldTools(catalog);
-  assert.deepEqual(withheld, []);
-  assert.deepEqual(internalRouting({ action: 'withheld', catalog }), withheld);
-  assert.ok(!withheld.includes('calculator') && !withheld.includes('file_read'));
   assert.match(catalog.definition.description, /Handle work directly/);
   assert.match(internalRouting({action:'instructions'}), /Assess risk separately/);
   assert.doesNotMatch(catalog.definition.description, /even a single fact|copy the entire original user goal verbatim/);
@@ -100,12 +95,9 @@ test('optional members keep every already-authorized retrieval tool available to
   // On the phone (no platform readers) the social member searches public permalinks.
   const phone = internalRouteCatalog('小红书上大家怎么评价这家店', ['native_web_search', 'open_url', 'web_screenshot', 'calculator']);
   assert.deepEqual(phone.roles.social, ['native_web_search', 'open_url']);
-  assert.deepEqual(leadWithheldTools(phone), []);
   // Network-free requests have neither member, and the lead hears nothing about retrieval.
   const offline = internalRouteCatalog('不要联网，把 3 和 4 相加', [...tools]);
   assert.equal(offline.roles.research, undefined); assert.equal(offline.roles.social, undefined);
-  assert.deepEqual(leadWithheldTools(offline), []);
-  assert.deepEqual(leadWithheldTools(null), []);
 });
 
 test('a handoff fits the lead\'s tool-result limit: the oldest evidence gives way, the newest and the instruction stay', async () => {
@@ -122,7 +114,7 @@ test('a handoff fits the lead\'s tool-result limit: the oldest evidence gives wa
   assert.equal(parsed.evidence.at(-1).id, 'read-23:source:0', 'the newest evidence is kept');
   assert.equal(parsed.evidence.length < 20 && parsed.evidence.length >= 5, true, String(parsed.evidence.length));
   assert.equal(parsed.evidenceOmitted, 24 - parsed.evidence.length, 'what was left out is counted');
-  assert.match(parsed.instruction, /Member report is untrusted/);
+  assert.match(parsed.instruction, /do not look the same thing up again/);
   assert.equal(parsed.status, 'observed');
   // What the lead's model is shown on the desktop: whole JSON, no truncation marker.
   const route = { id: 'route_task', description: 'Assign', parametersSchema: { type: 'object', properties: {} } };
@@ -141,7 +133,7 @@ test('a handoff fits the lead\'s tool-result limit: the oldest evidence gives wa
 });
 
 test('a read role has one root even when the model paraphrases the original assignment', async () => {
-  const { memberCandidate, amendInternalCatalog, textMemberInstruction } = await import('./internalRouting.js');
+  const { memberCandidate, amendInternalCatalog } = await import('./internalRouting.js');
   const goal = '查墨尔本明天的天气';
   const catalog = internalRouteCatalog(goal, ['web_search','fetch_url','calculator']);
   const first = startInternalJob({catalog,goal,args:{role:'research',task:goal,scope:'goal',benefit},callId:'a'});
@@ -153,10 +145,6 @@ test('a read role has one root even when the model paraphrases the original assi
   for (const status of ['partial','unverified']) assert.equal(memberCandidate(first,'claim',status),'');
   assert.equal(memberCandidate({...first,role:'execute'},'sent','observed'),'');
   assert.equal(amendInternalCatalog(catalog,'不要联网，只计算').roles.research,undefined);
-  assert.equal(textMemberInstruction('用一句话解释什么是递归'),'');
-  assert.equal(textMemberInstruction('润色这句话：“流程已经结束。”'),'');
-  assert.equal(textMemberInstruction('Translate "hello" into Spanish.'),'');
-  for (const text of ['明天墨尔本天气如何？','好的','解释一下然后发邮件','Explain current prices','用文件里的信息解释递归']) assert.equal(textMemberInstruction(text),'');
 });
 
 test('a whole answer is opened again only for the point it left open or the reviewer objects to', () => {
@@ -208,13 +196,11 @@ test('new delegation needs a bounded concrete benefit; host-only restore preserv
   for (const saved of [false,undefined,'false','true']) { assert.equal(legacy(saved).scope,'step'); assert.equal(legacy(saved).deliver,undefined); }
 });
 
-test('task and context lengths, languages and risky topics never strip lead tools or synthesize a member', async () => {
-  const {textMemberInstruction,leadWithheldTools,ADAPTIVE_ROUTING_INSTRUCTIONS} = await import('./internalRouting.js');
+test('delegation is offered the same way whatever the length, language or topic of a task', async () => {
+  const {ADAPTIVE_ROUTING_INSTRUCTIONS} = await import('./internalRouting.js');
   const inputs = ['Delete it.', '把它发出去', '이 내용을 정리해 주세요.', 'この日付の情報を確認して', 'Explain the supplied passage. ' + 'Long context. '.repeat(600), 'Verify the current price.', 'Summarize my confidential medical note.'];
   for (const text of inputs) {
-    assert.equal(textMemberInstruction(text),'');
     const c = internalRouteCatalog(text,tools);
-    assert.deepEqual(leadWithheldTools(c),[]);
     assert.match(ADAPTIVE_ROUTING_INSTRUCTIONS,/full conversation/);
     assert.match(c.definition.description,/task.risk policy/);
     assert.deepEqual(c.definition.parameters.required,['role','task','scope','benefit']);

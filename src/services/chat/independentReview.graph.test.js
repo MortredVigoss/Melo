@@ -19,7 +19,7 @@ await test('independent review stays inside its fixture home', async t => {
   const { saveState } = await import('../../state/stateStore.js');
   const { bootstrapBuiltinTools } = await import('../../tools/registry.js');
   const { runtimeMessage } = await import('../../../shared/agent/runtimeMessages.js');
-  const { URGENT_MARKER, INDEPENDENT_REVIEW_RULES } = await import('../../../shared/agent/independentReview.js');
+  const { URGENT_MARKER } = await import('../../../shared/agent/independentReview.js');
   bootstrapBuiltinTools();
   const urgentHelp = runtimeMessage('urgentHelp', 'en'), notReviewed = runtimeMessage('answerNotReviewed', 'en'), doubts = runtimeMessage('reviewDoubts', 'en');
   const PASS = JSON.stringify({ decision: 'pass', problems: [] }), OBJECTION = 'A notice period applies. Correct the statement.';
@@ -42,7 +42,7 @@ await test('independent review stays inside its fixture home', async t => {
       onUrgentNotice: async text => { order.push('notice'); notices.push(text); await onUrgentNotice?.(text); },
       sseEmitter: (type, event) => events.push({ type, ...event }),
       _dependencies: { getEmbedding: async () => null, createReply: async request => {
-        const kind = request.systemPrompt.includes(INDEPENDENT_REVIEW_RULES.trim()) ? 'review' : 'lead';
+        const kind = request.purpose === 'independent-review' ? 'review' : 'lead';
         counts[kind] = (counts[kind] || 0) + 1; calls.push({ kind, request }); order.push(kind);
         const reply = await script(kind, counts[kind], request);
         if (stream && kind === 'lead') for (let end = 4; end < reply.length + 4; end += 4) await request.onDelta?.({ text: reply.slice(0, end), delta: reply.slice(end - 4, end) });
@@ -69,9 +69,11 @@ await test('independent review stays inside its fixture home', async t => {
     assert.equal(r.events.filter(event => event.goalReview).at(-1).goalReview.independent, true);
   });
 
-  await t.test('a named problem sends the answer back once; the corrected answer is reviewed and delivered', async () => {
-    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? (n === 1 ? 'You can always leave at once.' : 'You normally need to give notice.') : n === 1 ? revise() : PASS });
+  await t.test('a named problem sends the answer back once; only that problem is looked at again, and the corrected answer is delivered', async () => {
+    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? (n === 1 ? 'You can always leave at once.' : 'You normally need to give notice.') : n === 1 ? revise() : '{"open":[]}' });
     assert.deepEqual(r.counts, { lead: 2, review: 2 });
+    const second = r.calls.filter(call => call.kind === 'review')[1].request;
+    assert.deepEqual(Object.keys(JSON.parse(second.messages[0].content.slice(second.messages[0].content.indexOf('{')))), ['request', 'points', 'answer'], 'the point and the corrected answer, nothing to review from the start');
     assert.ok(JSON.stringify(r.calls[2].request.messages).includes(OBJECTION), 'the lead reads what the reviewer objects to');
     assert.match(r.reply, /normally need to give notice/); assert.ok(!r.reply.includes('always leave at once') && !r.reply.includes(doubts));
     const views = r.events.filter(event => /^goal-check:/.test(event.id) && event.goalReview).map(event => event.goalReview);
@@ -80,7 +82,7 @@ await test('independent review stays inside its fixture home', async t => {
   });
 
   await t.test('a reviewer that goes on objecting never withholds the answer: it is delivered with the objection', async () => {
-    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? `Answer number ${n}.` : revise() });
+    const r = await run({ goal: RISKY, script: (kind, n) => kind === 'lead' ? `Answer number ${n}.` : n === 1 ? revise() : '{"open":[1]}' });
     assert.deepEqual(r.counts, { lead: 2, review: 2 });
     assert.ok(r.reply.startsWith('Answer number 2.') && r.reply.includes(doubts) && r.reply.includes(OBJECTION), r.reply);
     assert.equal(r.completion.outcome, 'completed');

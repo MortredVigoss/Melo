@@ -158,7 +158,9 @@ export function taskEvaluationSummary(state) {
   const gaps = [...(state.gaps || []), ...uncovered.map(tag => 'Coverage: ' + tag)];
   const recommendable = primary.length > 0 || adjusted && alternatives.length > 0;
   const sufficient = !state.stale && (!missingCount || adjusted) && recommendable && (!gaps.length || exhausted && adjusted);
-  return { version: p.version, discovered: rows.length, read: rows.filter(row => row.status !== 'discovered').length,
+  // One that was found counts although a detail of it could not be verified: three concerts were delivered and
+  // the turn read "0/3 verified" for a price behind a login (2026-12-26). What is missing is listed with the item.
+  return { version: p.version, discovered: rows.length, found: rows.filter(row => row.status !== 'excluded').length, read: rows.filter(row => row.status !== 'discovered').length,
     verified: qualified.length, recommended: primary.length, alternatives: alternatives.length,
     explicitTarget: state.contract.explicitCount?.value || null, target: state.contract.target,
     primary: primary.map(row => row.key), alternativeKeys: alternatives.map(row => row.key),
@@ -384,7 +386,7 @@ export function taskProgressPresentation(result, locale = 'en') {
   const lang = String(locale).split(/[-_]/)[0];
   const words = ({ zh:['任务评估','发现','已核实','主推','备选','待补充','评分','缺少'], en:['Task evaluation','Discovered','Verified','Recommended','Alternatives','Gaps','Score','Missing'], ja:['タスク評価','発見','確認済み','おすすめ','候補','未解決','評価','不足'], ko:['작업 평가','발견','확인','추천','대안','미해결','점수','누락'], es:['Evaluación','Encontrados','Verificados','Recomendados','Alternativas','Pendiente','Puntuación','Falta'] })[lang] || ['Task evaluation','Discovered','Verified','Recommended','Alternatives','Gaps','Score','Missing'];
   const s = result?.summary;
-  const count = s ? `${words[1]} ${s.discovered} · ${words[2]} ${s.verified}${s.explicitTarget ? '/' + s.explicitTarget : ''} · ${words[3]} ${s.recommended} · ${words[4]} ${s.alternatives}` : '';
+  const count = s ? `${words[1]} ${s.found}${s.explicitTarget ? '/' + s.explicitTarget : ''} · ${words[2]} ${s.verified} · ${words[3]} ${s.recommended} · ${words[4]} ${s.alternatives}` : '';
   const rows = list(result?.candidates).slice(0,30).map(row => `${row.name}: ${words[6]} ${row.score.total}/100 · ${row.score.reason || ''}${row.missing.length ? ' · ' + words[7] + ': ' + row.missing.join(', ') : ''}${row.failed.length || row.conflicts.length || row.excludeReason ? ' · ' + [...row.failed,...row.conflicts,row.excludeReason].filter(Boolean).join('; ') : ''}`);
   return { name: words[0], output: [count,result?.error,...rows,...(s?.gaps?.length ? [words[5] + ': ' + s.gaps.join('; ')] : [])].filter(Boolean).join('\n') };
 }

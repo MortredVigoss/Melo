@@ -355,7 +355,7 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
         do {
             let log = Log(); var h = hooks(log); h.internalRouting = true
             let transport = ScriptedTransport { request in
-                assert(request.internalJob == nil && request.textMemberInstruction == nil && request.leadWithheld.isEmpty)
+                assert(request.internalJob == nil && request.leadWithheld.isEmpty)
                 return AgentRound(text: "The source lists opening at 09:00.", sources: [WebSource(title: "Opening times", url: "https://fixture.invalid/times")], searched: true)
             }
             let loop = AgentLoop(transport: transport, tools: loopTools(log), budget: PhoneRunBudget(), latestUserMessage: "What time does it open?", hooks: h)
@@ -368,7 +368,6 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
             let log = Log(); var h = hooks(log); h.internalRouting = true
             let report = "递归是函数在更小的问题上调用自身，直到满足终止条件。"
             let transport = ScriptedTransport { request in
-                assert(request.textMemberInstruction == nil)
                 let scoped = request.scopedBody(["instructions":"Persona","input":"question","tools":[["type":"web_search"]]],responses:true)
                 assert((scoped["tools"] as? [[String:Any]])?.contains { $0["type"] as? String == "web_search" } == true && (scoped["instructions"] as? String)?.contains("Persona") == true && scoped["input"] as? String == "question")
                 assert((scoped["instructions"] as? String)?.contains(routingInstructions) == true)
@@ -592,7 +591,9 @@ func pageFixture(_ call: ResponsesFunctionCall, text: String) -> PhoneToolResult
                     if mode == "failure" { throw URLError(.cannotConnectToHost) }
                     if mode == "tool-attempt" { return calls([fc("forbidden")]) }
                     if mode == "unreadable" { return answer("I think it is fine.") }
-                    return answer(mode == "doubts" || mode == "fixed" && reviews == 1 ? revise : #"{"decision":"pass","problems":[],"urgent":false}"#)
+                    // The second time only the point that was raised is asked about.
+                    if reviews == 2 { assert((sent["points"] as? [Any])?.count == 1 && sent["evidence"] == nil); return answer(mode == "doubts" ? #"{"open":[1]}"# : #"{"open":[]}"#) }
+                    return answer(["fixed", "doubts"].contains(mode) ? revise : #"{"decision":"pass","problems":[],"urgent":false}"#)
                 }
                 answers += 1
                 return answer(answers == 1 ? first : second)

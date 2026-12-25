@@ -265,7 +265,7 @@ enum RunProgress {
         "CAPABILITY_DENIED": "当前没有这项权限", "PERMISSION_DENIED": "已被拒绝", "UNKNOWN_TOOL": "没有这个工具", "ROUTE_DENIED": "现在不能派单",
         "ALREADY_EXECUTED": "同样的操作已经完成", "ALREADY_ATTEMPTED": "同样的操作已经尝试过", "REPEATED_FAILURE": "同样的调用已连续失败",
         "BUDGET_EXHAUSTED": "运行预算已用完", "ABORTED": "已停止", "INVALID_TOOL_ARGUMENTS": "参数不符合要求", "INVALID_ARGS": "参数不符合要求",
-        "PREREQUISITE_MISSING": "前置步骤尚未完成", "ROUTING_REQUIRES_STRONG": "需要先切换到更强的模型", "TOOL_NOT_PERMITTED": "本轮不允许",
+        "ROUTING_REQUIRES_STRONG": "需要先切换到更强的模型", "TOOL_NOT_PERMITTED": "本轮不允许",
         "TOO_MANY_SCREENSHOTS": "本次回复的截图次数已用完",
     ]
     /// A call the loop answered or refused itself, without reaching a tool, as one row of the record.

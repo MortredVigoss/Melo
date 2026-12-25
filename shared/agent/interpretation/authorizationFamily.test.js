@@ -42,7 +42,7 @@ test('what the rules read as forbidden stays forbidden', () => {
 test('guidance to a place that must be looked up waits for a source', () => {
   const both = { routing: 'model', authorization: 'model' };
   const looked = plan(text, reading([['navigate']], { modes: both, needsCurrentData: true }));
-  assert.deepEqual([looked.route, looked.research, looked.suggestedDependencies], ['http-search', { depth: 'standard', navigate: true }, { phone_use: ['web_search'] }]);
+  assert.deepEqual([looked.route, looked.research, looked.suggestedDependencies], ['http-search', { navigate: true }, { phone_use: ['web_search'] }]);
   assert.equal(actionEvidence(looked).code, 'DESTINATION_UNVERIFIED'); assert.equal(actionEvidence(looked, ['https://example.com/a']).ok, true);
   assert.equal(plan(text, reading([['navigate']], { modes: both })).route, 'phone');
   const known = '推荐一家附近评分高的餐厅，然后导航', rules = plan(known, null);

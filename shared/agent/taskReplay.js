@@ -34,7 +34,7 @@ function replay(task) {
   const observations = [], verifiedActions = [], executedTools = [], rejected = [], protocolErrors = [], repeats = {};
   let modelCalls = 0, inputTokens = 0, outputTokens = 0, attemptedCalls = 0;
   const at = () => new Date(1700000000000 + now).toISOString();
-  state = startTurn({ runId, turnId: runId, now, allowedTools: plan.tools, requiredTools: plan.requiredTools, toolDependencies: plan.toolDependencies, limits: task.limits });
+  state = startTurn({ runId, turnId: runId, now, allowedTools: plan.tools, limits: task.limits });
   const policy = (action, fields = {}) => JSON.parse(JSON.stringify(budgetOperation({ action, budget, now, ...fields })));
   budget = policy('create', { options: task.budget || {} });
   scene = executionScene({ action: 'create', runId, chatId: task.id, query: task.request.text, at: at() });

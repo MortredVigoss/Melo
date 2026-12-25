@@ -39,15 +39,12 @@ test('a pasted link is read with fetch_url; a social link takes the social route
   assert.deepEqual(social.exposedNetworkTools, ['fetch_url']);
 });
 
-test('deep research is marked as such on either backend', () => {
+test('a research request uses either backend', () => {
   const hosted = productSearchPlan('帮我做一个多来源深度调研，比较这几个产品');
   assert.equal(hosted.route, 'codex-native');
-  assert.equal(hosted.sharedPlan.research.depth, 'deep');
-  assert.match(hosted.sharedPlan.instructions, /deep research/);
 
   const http = productSearchPlan('帮我做一个多来源深度调研，比较这几个产品', { search: 'http' });
   assert.equal(http.route, 'melo-web');
-  assert.equal(http.sharedPlan.research.depth, 'deep');
   assert.deepEqual(http.exposedNetworkTools, ['web_search', 'fetch_url']);
 });
 

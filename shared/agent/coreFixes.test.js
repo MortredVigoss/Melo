@@ -113,15 +113,13 @@ test('late batch keeps all already issued effects and cannot authorize new work'
 });
 
 test('a successful host response with no execution cannot certify a tool or a write', () => {
-  let state=startTurn({runId:'r',turnId:'t',allowedTools:['file_write'],requiredTools:['file_write'],now:0,hostToolSchemas:true});
+  let state=startTurn({runId:'r',turnId:'t',allowedTools:['file_write'],now:0,hostToolSchemas:true});
   const step=(type,fields={})=>{state=advanceTurn(state,{type,runId:'r',turnId:'t',...fields},1);};
   step('request'); step('calls',{calls:[{name:'file_write',id:'a',arguments:{path:'a'}}]});
   step('result',{callId:'a',ok:true,executionStarted:false,progressKey:'catalog'});
   assert.deepEqual(state.successfulEffects,[]);
   assert.deepEqual(state.successfulTools,[]);
   assert.deepEqual(state.progressKeys,['catalog']);
-  step('request'); step('complete');
-  assert.equal(state.reason,'MISSING_TOOL_EVIDENCE');
 });
 
 test('declared writes are not replayed on direct turns, observations and repeated swipes still work', () => {

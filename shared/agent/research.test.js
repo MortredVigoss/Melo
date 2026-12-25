@@ -34,7 +34,6 @@ test('checking supplied text is not a web lookup, while real lookup verbs remain
   }
   for (const text of ['不要调用工具，今天的天气', '不用任何工具，打开 https://example.com', 'No tools. Current weather.']) {
     assert.equal(plan(text).route, 'none', text);
-    assert.deepEqual(plan(text).requiredTools, [], text);
   }
 });
 
@@ -43,7 +42,6 @@ test('brunch recommendation plus navigation exposes research then an explicitly 
   assert.equal(result.route, 'http-search');
   assert.deepEqual(result.tools, ['web_search', 'fetch_url', 'phone_use']);
   assert.deepEqual(result.suggestedRequiredTools, ['phone_use']);
-  assert.equal(result.research.depth, 'standard');
   assert.match(result.instructions, /before.*phone_use/is);
 });
 
@@ -52,9 +50,9 @@ test('recommendations read sources without claiming that every recommendation ne
     const result = plan(text);
     assert.equal(result.route, 'http-search', text);
     assert.deepEqual(result.tools, ['web_search', 'fetch_url']);
-    assert.deepEqual(result.requiredTools, []);
   }
-  assert.equal(plan('深入调研比较 Surry Hills 的 brunch，多来源核对菜单').research.depth, 'deep');
+  // How deep to look is in the user's words, which the model reads; no word list sets a level (2026-12-26).
+  assert.equal(plan('深入调研比较 Surry Hills 的 brunch，多来源核对菜单').instructions, plan('推荐一家咖啡馆').instructions);
 });
 
 test('asking why an earlier action did not run never executes that action again', () => {

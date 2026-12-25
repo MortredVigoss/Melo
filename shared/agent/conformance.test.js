@@ -147,7 +147,6 @@ test('adaptive whole-goal context and a delivery with an open point agree across
   };
   const goal = 'Check the time for the event we discussed.';
   const catalog = both({op:'internalRouting',action:'catalog',goal,tools:['fetch_url']});
-  assert.deepEqual(both({op:'internalRouting',action:'withheld',catalog}),[]);
   const job = both({op:'internalRouting',action:'start',catalog,goal,callId:'contextual',args:{
     role:'research',task:'Read the event schedule for the resolved local date.',scope:'goal',context:'Earlier context identifies the venue and date.',
     benefit:{kind:'specialized_context',reason:'The assigned reader owns the event document while the lead preserves the broader conversation.'}

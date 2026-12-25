@@ -5,7 +5,6 @@ import { readFlag } from '../interpretation/reading.js';
 
 // The adapter owns only backend eligibility and custom trigger configuration.
 // Public intent and contextual follow-ups come from the same planner as HTTP.
-const DEEP_RESEARCH_PATTERN = /(?:\b(?:deep research|research deeply|compare sources|multiple sources|source pack|citations?)\b|深度|详细调研|多来源|多个来源|横向对比|资料包|引用来源|来源对比)/iu;
 const EXPLICIT_LOCAL_SEARCH_PATTERN = /(?:\b(?:local browser|melo search|browser search|use browser)\b|本地浏览器|用浏览器|用melo搜|用 melo 搜)/iu;
 function normalizeMessageContent(content = '') {
   if (typeof content === 'string') return content.trim();
@@ -53,7 +52,7 @@ export function createSearchRouter({ currentRequestContext }) {
     const needed = context?.interpretation?.text === text ? readFlag(context.interpretation, 'routing', 'needsCurrentData') : null;
     if (needed !== null) return needed && !(context.requestToolPolicy || getRequestNetworkPolicy(text)).searchForbidden;
     const policy = getRequestNetworkPolicy(text);
-    if (DEEP_RESEARCH_PATTERN.test(policy.instruction) || EXPLICIT_LOCAL_SEARCH_PATTERN.test(policy.instruction)) return false;
+    if (EXPLICIT_LOCAL_SEARCH_PATTERN.test(policy.instruction)) return false;
     const triggers = context ? context.config?.webSearchTriggers : extraWebSearchTriggers;
     return publicLookupRequest(text, messages.slice(0, last + 1), triggers, { minimumWeight: 3 });
   }

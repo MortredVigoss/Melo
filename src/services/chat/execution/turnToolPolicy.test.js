@@ -61,7 +61,6 @@ test('supplements narrow the same snapshot for visibility, execution and evidenc
   const owner = createTurnToolPolicy(fixture());
   const start = owner.round();
   owner.amend([{text: '不要在 App 里搜索'}]);
-  assert.ok(owner.round().research);
   assert.ok(owner.round().leadNativeSearch);
   owner.amend([{text:'不要联网'}, {text:'价格用澳元'}]);
   const next = owner.round();
@@ -69,7 +68,7 @@ test('supplements narrow the same snapshot for visibility, execution and evidenc
   assert.equal(next.isVisible('web_search'), false);
   assert.ok(next.excludedTools.includes('mcp:sample:quotes'));
   assert.equal(next.dispatchContext.requestToolPolicy, next.policy);
-  assert.ok(next.policy.fetchForbidden && !next.leadNativeSearch && !next.research);
+  assert.ok(next.policy.fetchForbidden && !next.leadNativeSearch);
   assert.deepEqual(next.extraTools, []);
   assert.ok(start.isVisible('web_search'));
   assert.ok(!JSON.stringify(next.sections).includes('Look up prices'));

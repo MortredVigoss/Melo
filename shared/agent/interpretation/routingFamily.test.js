@@ -14,7 +14,7 @@ test('a lookup is planned because the interpretation says so, in any language, a
   const text = 'Ist die Bäckerei am Hafen gerade geöffnet';
   assert.equal(plan(text).route, 'none');
   const wanted = plan(text, { needsCurrentData: true });
-  assert.deepEqual([wanted.route, wanted.tools, wanted.research], ['http-search', ['web_search', 'fetch_url'], { depth: 'standard', navigate: false }]);
+  assert.deepEqual([wanted.route, wanted.tools, wanted.research], ['http-search', ['web_search', 'fetch_url'], { navigate: false }]);
   assert.equal(plan('latest news today', { needsCurrentData: false }).route, 'none');
   const open = plan('latest news today', { needsCurrentData: null });
   assert.deepEqual([open.route, open.tools, open.availableTools.includes('web_search')], ['none', [], true], 'an open field suggests nothing and leaves the choice to the model');

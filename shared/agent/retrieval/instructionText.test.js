@@ -38,7 +38,6 @@ test('negating an unrelated action or forgetting is not a search prohibition', (
     assert.equal(policy(text).searchForbidden,false,text);
     assert.equal(publicLookupRequest(text),true,text);
     assert.equal(plan(text).route,'hosted-search',text);
-    assert.deepEqual(plan(text).requiredTools,[],text);
   }
   for (const text of ['search the workspace for "weather"','请在仓库搜索天气模块']) {
     assert.equal(policy(text).localSearch,true,text);

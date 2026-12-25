@@ -9,12 +9,6 @@ import { getRequestNetworkPolicy, requestUrls } from './retrieval/requestPolicy.
 
 const reviewed = (goal, rows) => JSON.parse(goalReviewRequest(startGoal(goal), rows).messages[0].content).evidence[0].text;
 
-test('routing suggestions never require executing a device action for feedback', () => {
-  const plan = planRequest({ text: '明明已经开始了导航，你这里还在一直找', capabilities: { grants: ['phone_use'], executors: ['phone_use'] } });
-  assert.deepEqual(plan.requiredTools, []);
-  assert.deepEqual(plan.toolDependencies, {});
-});
-
 test('atomic phone capability advertises the actual tool and has portable effect semantics', () => {
   const plan = planRequest({ text: '打开音乐', capabilities: { grants: ['phone_action'], executors: ['phone_action'] } });
   assert.ok(plan.availableTools.includes('phone_action'));

@@ -137,9 +137,9 @@ function unfinished(state, record) {
   // not be verified: sent back for two prices behind a login, it dropped two of three concerts from its answer
   // (2026-12-26). Any other target of the ledger is a proposal of the host, which the Agent has seen with every
   // update: how many are enough is then for the Agent to say.
-  const ledger = state.evaluation?.stale ? null : taskEvaluationSummary(state.evaluation), found = ledger ? state.evaluation.items.filter(row => row.status !== 'excluded').length : 0;
-  if (ledger?.explicitTarget > found && !asked.ledger) return { asked: 'ledger', explanation: ledger.gaps.join('; ').slice(0, 600),
-    feedback: `The user asked for ${ledger.explicitTarget}; your task_progress ledger holds ${found} that fit. Look for the missing ones, or say plainly how many are missing and why.` };
+  const ledger = state.evaluation?.stale ? null : taskEvaluationSummary(state.evaluation);
+  if (ledger?.explicitTarget > ledger?.found && !asked.ledger) return { asked: 'ledger', explanation: ledger.gaps.join('; ').slice(0, 600),
+    feedback: `The user asked for ${ledger.explicitTarget}; your task_progress ledger holds ${ledger.found} that fit. Look for the missing ones, or say plainly how many are missing and why.` };
   return null;
 }
 

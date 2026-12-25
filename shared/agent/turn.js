@@ -18,7 +18,7 @@ function identity(value) {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
 }
 
-export function startTurn({ runId, turnId, allowedTools = [], requiredTools = [], toolDependencies = {}, now, limits = {}, hostToolSchemas = false }) {
+export function startTurn({ runId, turnId, allowedTools = [], now, limits = {}, hostToolSchemas = false }) {
   if (!identity(runId) || !identity(turnId) || !Number.isFinite(now)) fail('INVALID_TURN', 'Invalid turn identity or clock.');
   const bounded = (key, fallback, max) => Number.isInteger(limits[key]) && limits[key] > 0 && limits[key] <= max ? limits[key] : fallback;
   const guardCount = (key, fallback, max) => Number.isSafeInteger(limits[key]) && limits[key] > 0 ? Math.min(limits[key], max) : fallback;
@@ -26,19 +26,10 @@ export function startTurn({ runId, turnId, allowedTools = [], requiredTools = []
     version: CORE_VERSION, runId, turnId, status: 'running', startedAt: now, lastNow: now, successfulEffects: [], repairing: false,
     deadline: now + bounded('timeoutMs', AGENT_LOOP_CONTRACT.budget.deadlineMs, Number.MAX_SAFE_INTEGER - now),
     limits: { ...(limits.finalReport === true ? { finalReport: true } : {}), rounds: Number.isFinite(limits.rounds) ? Math.max(0, Math.min(AGENT_LOOP_CONTRACT.guardLimits.maxRounds, Math.floor(limits.rounds))) : AGENT_LOOP_CONTRACT.loop.maxIterations, callsPerRound: bounded('callsPerRound', AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse, AGENT_LOOP_CONTRACT.loop.maxCallsPerResponse), errors: guardCount('errors', AGENT_LOOP_CONTRACT.guardLimits.consecutiveErrors, AGENT_LOOP_CONTRACT.guardLimits.maxConsecutiveErrors), stagnant: guardCount('stagnant', AGENT_LOOP_CONTRACT.guardLimits.stagnantRounds, AGENT_LOOP_CONTRACT.guardLimits.maxStagnantRounds) },
-    allowedTools: [...new Set(allowedTools.filter(identity))], requiredTools: [...new Set(requiredTools.filter(identity))], toolDependencies: Object.fromEntries(Object.entries(toolDependencies).filter(([name, needs]) => identity(name) && Array.isArray(needs)).map(([name, needs]) => [name, needs.filter(identity).slice(0, AGENT_LOOP_CONTRACT.guardLimits.dependencyTools)])), successfulTools: [], pendingTools: {}, rounds: 0, awaitingModel: false,
+    allowedTools: [...new Set(allowedTools.filter(identity))], successfulTools: [], pendingTools: {}, rounds: 0, awaitingModel: false,
     hostToolSchemas: hostToolSchemas === true, failures: [], pendingFingerprints: {}, rejectionResults: {},
     callIds: [], pending: [], permitted: [], phoneTasks: [], rejections: {}, errors: 0, roundSucceeded: false, stagnant: 0, progressKeys: [], reason: null,
   };
-}
-
-// phone_use, phone_workflow and run_workflow are executors for the same granted phone
-// capability. This aliases evidence/prerequisites, never grants or goal success.
-function toolSucceeded(state, name) {
-  return state.successfulTools.includes(name) || name === 'phone_use' && ['phone_workflow','run_workflow'].some(id => state.allowedTools.includes(id) && state.successfulTools.includes(id));
-}
-function prerequisites(state, name) {
-  return [...new Set([...(state.toolDependencies?.[name] || []), ...(['phone_workflow','run_workflow'].includes(name) ? state.toolDependencies?.phone_use || [] : [])])];
 }
 
 // Offer one chance to change course before the configured limit. The
@@ -125,7 +116,6 @@ export function advanceTurn(previous, event, now) {
       const guard = createRepeatGuard({ entries: state.failures, fingerprint: (_name, key) => key });
       state.permitted = calls.filter(call => {
         if (!state.allowedTools.includes(call.name)) { state.rejections[call.id] = 'UNKNOWN_TOOL'; return false; }
-        if (prerequisites(state, call.name).some(name => !toolSucceeded(state, name))) { state.rejections[call.id] = 'PREREQUISITE_MISSING'; return false; }
         if (!state.hostToolSchemas && COMMON_TOOLS.some(tool => tool.name === call.name)) {
           try { validateCommonTool(call.name, call.arguments); }
           catch { state.rejections[call.id] = 'INVALID_TOOL_ARGUMENTS'; return false; }
@@ -259,7 +249,6 @@ export function advanceTurn(previous, event, now) {
       // On a phone a member hands its finished answer over between two requests of the lead (`member`).
       if (!state.awaitingModel && !(event.member === true && state.internalRouting) || state.pending.length) fail('PENDING_EFFECT', 'A final answer cannot drop pending tools.');
       if (state.requestMode === 'report') return stop('ROUND_LIMIT');
-      if ((state.requiredTools || []).some(name => !toolSucceeded(state, name))) return stop('MISSING_TOOL_EVIDENCE');
       return { ...state, status: 'completed', awaitingModel: false };
     default: fail('UNKNOWN_EVENT', 'Unknown turn event.');
   }

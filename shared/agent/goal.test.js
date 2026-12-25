@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { startGoal, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalSnapshot, amendGoal, goalDelivery, goalOperation, goalReply, goalText } from './goal.js';
 import { completionObservation, completionResult, teamCompletion } from './completion.js';
 import { deliveryCandidate } from './limitDelivery.js';
+import { taskProgressPresentation, taskProgressResult } from './taskEvaluation.js';
 import { createCoreTurn } from '../../src/runtime/sharedAgentCore.js';
 
 const page = (id, text, url = 'https://fixture.invalid/' + id) => completionObservation({ id, name: 'fetch_url', ok: true, executed: true, output: text, data: { url, text } });
@@ -81,7 +82,13 @@ test('fewer than the number the user named sends the Agent on once; a target of 
   const item = name => ({ fields: { name, startsAt: '2027-01-16T19:30:00+11:00', place: 'Bowl', participation: 'public' }, evidence: [{ id: 'never-read' }], match: 30, diversity: 5, reason: 'Fits' });
   const batch = names => goalOperation({ action: 'progress', state: ledger('Find three open-air events', { explicitCount: { value: 3, quote: 'three' } }), progress: { action: 'batch', data: { items: names.map(item) } }, observations: [] });
   assert.equal(batch(['a', 'b', 'c']).evaluation.summary.verified, 0);
-  assert.equal(answer(batch(['a', 'b', 'c']), 'Three events; the price of one is not public.').phase, 'finished');
+  const three = answer(batch(['a', 'b', 'c']), 'Three events; the price of one is not public.');
+  assert.equal(three.phase, 'finished');
+  // The turn is not labelled as unfinished, "0/3 verified", for it either.
+  assert.equal(completionResult({ goal: goalText(three), reply: three.candidate, task: goalSnapshot(three) }).outcome, 'completed');
+  assert.match(taskProgressPresentation(taskProgressResult(three.evaluation), 'zh').output, /^发现 3\/3 · 已核实 0 /);
+  const two = answer(answer(batch(['a', 'b']), 'Two events.'), 'Two events; there is no third.');
+  assert.deepEqual([completionResult({ goal: goalText(two), reply: two.candidate, task: goalSnapshot(two) })].map(row => [row.outcome, row.reason])[0], ['partial', 'COUNT_NOT_REACHED']);
   assert.match(answer(batch(['a', 'b']), 'Two events.').feedback, /holds 2 that fit/);
   state = ledger('Which open-air events are there?', {});
   assert.equal(state.evaluation.summary.target.minimum, 3);

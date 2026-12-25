@@ -434,7 +434,7 @@ final class CodexResponsesTransport: AgentModelTransport, @unchecked Sendable {
         var meter = try PhoneModelMeter(estimate: requestEstimate, outputLimit: allowance); defer { meter.finish() }
         var result: (ChatGPTStream, Int)
         do { result = try await stream(body, timeout: input.timeout, observe: input.goalReview == nil, iteration: input.iteration, continuation: input.continuation, onDraft: input.onDraft) }
-        catch is ImageSizeRejected where input.goalReview == nil && input.internalJob == nil && input.textMemberInstruction == nil && !input.repairing {
+        catch is ImageSizeRejected where input.goalReview == nil && input.internalJob == nil && !input.repairing {
             // Retry once at the service's default size; the reply says so.
             base["tools"] = ((base["tools"] as? [[String: Any]]) ?? []).map { var tool = $0; if tool["type"] as? String == "image_generation" { tool["size"] = nil }; return tool }
             body["tools"] = (body["tools"] as? [[String:Any]] ?? []).map { spec in

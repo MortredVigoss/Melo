@@ -222,7 +222,7 @@ export function createInvokeModelNode(turn) {
     const mcpToolsByName = indexMcpTools(graphState.mcpTools || []);
     const coreTurn = createCoreTurn({ budget, workspacePath:workspace?.rootPath, runId: String(context.requestId), turnId: chat.id,
       goal: graphState.searchPlan.sharedPlan?.resolvedGoal || latestUserMessage, messages: planningMessages(graphState.modelMessages), interpretation: context.interpretation, tools: declaredTools,
-      allowedTools: turnTools.initialToolIds, requiredTools: graphState.searchPlan.sharedPlan?.requiredTools, toolDependencies: graphState.searchPlan.sharedPlan?.toolDependencies, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
+      allowedTools: turnTools.initialToolIds, limits: { rounds: MAX_TOOL_ITERATIONS, timeoutMs: Math.max(1, Math.ceil(remainingMs(budget))) } });
     if (continuationTeam) coreTurn.observations.push(...continuationTeam.results.flatMap((member,index)=>(member.meta?.observations || []).map(row=>({...row,id:`member:${index}:${row.id}`}))));
     if (continuationTeam) coreTurn.update('inherit-effects', { successfulEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.successful || []), uncertainEffects: continuationTeam.results.flatMap(member => member.meta?.effects?.uncertain || []) });
     // Advice to get help first (shared/agent/independentReview.js). Whoever notices the danger, the lead in its
@@ -298,7 +298,7 @@ export function createInvokeModelNode(turn) {
       if (supplements.length) await joinSupplements(supplements);
 
       const { roundSession, sections: preparedSections, isRestricted, isVisible, excludedTools, catalog, routeGoal, leadNativeSearch, policy,
-        ledgerOffered, research, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
+        ledgerOffered, dispatchContext, extraTools, allowedToolIdList } = turnTools.round();
       const riskyRound = highRisk() && !coreTurn.checking;
       const sections = riskyRound ? [...preparedSections, { id: 'urgent-help', text: URGENT_RULES, required: true, placement: 'turn' }] : preparedSections;
       let request;

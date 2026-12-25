@@ -23,8 +23,8 @@ export function completionReceipt({ goal = '', kind = 'answer', reply = '', obse
   const base = { version: 1, kind, outcome: 'blocked', goalState: 'unverified', reason: '', evidenceIds: [], completedSteps: new Set(record.succeeded.map(row => String(row.id).split(':source:')[0])).size, ...(task ? { task } : {}) };
   const written = !!String(reply).trim(), some = record.succeeded.length || record.partly ? 'partial' : 'blocked';
   const undone = record.unperformed || record.tried && !record.succeeded.length;
-  // The user named a number, and the ledger of what was found holds fewer.
-  const ledger = task?.evaluation?.stale ? null : task?.evaluation?.summary, short = ledger?.explicitTarget > ledger?.verified;
+  // The user named a number, and fewer were found.
+  const ledger = task?.evaluation?.stale ? null : task?.evaluation?.summary, short = ledger?.explicitTarget > ledger?.found;
   if (terminalReason === 'LIMIT_DELIVERED' && written) return { ...base, outcome: task?.answerWritten && !undone && !short ? 'completed' : 'partial', reason: 'LIMIT_DELIVERED', limitReason: task?.limitReason || 'ROUND_LIMIT', evidenceIds: ids(record.reads) };
   if (terminalReason === 'CANCELLED') return { ...base, outcome: 'cancelled', reason: terminalReason };
   if (/BUDGET|DEADLINE|ROUND_LIMIT|TOKEN_LIMIT/u.test(terminalReason)) return { ...base, outcome: 'budget_exhausted', reason: terminalReason };

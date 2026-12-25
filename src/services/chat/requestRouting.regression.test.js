@@ -129,7 +129,6 @@ test('a short confirmation after a link request executes nothing automatically a
     { role: 'assistant', content: '要继续吗？' },
     { role: 'user', content: '好' },
   ] });
-  assert.deepEqual(result.sharedPlan.requiredTools, [], 'nothing is executed automatically');
   assert.ok(result.sharedPlan.availableTools.includes('fetch_url'), 'the link can still be read');
 });
 

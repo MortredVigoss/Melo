@@ -1345,59 +1345,6 @@
     }
   },
   {
-    "name": "required search cannot complete with model text alone",
-    "ok": true,
-    "input": {
-      "version": 1,
-      "op": "advance",
-      "state": {
-        "version": 1,
-        "runId": "search-evidence",
-        "turnId": "chat",
-        "status": "running",
-        "startedAt": 1000,
-        "lastNow": 1000,
-        "deadline": 601000,
-        "limits": {
-          "rounds": 10,
-          "callsPerRound": 8,
-          "errors": 3,
-          "stagnant": 5
-        },
-        "allowedTools": [
-          "web_search"
-        ],
-        "requiredTools": [
-          "web_search"
-        ],
-        "successfulTools": [],
-        "pendingTools": {},
-        "rounds": 1,
-        "awaitingModel": true,
-        "callIds": [],
-        "pending": [],
-        "permitted": [],
-        "phoneTasks": [],
-        "rejections": {},
-        "errors": 0,
-        "roundSucceeded": false,
-        "stagnant": 0,
-        "progressKeys": [],
-        "reason": null
-      },
-      "event": {
-        "runId": "search-evidence",
-        "turnId": "chat",
-        "type": "complete"
-      },
-      "now": 1000
-    },
-    "expected": {
-      "status": "blocked",
-      "reason": "MISSING_TOOL_EVIDENCE"
-    }
-  },
-  {
     "name": "successful permitted search allows final completion",
     "ok": true,
     "input": {
@@ -1418,9 +1365,6 @@
           "stagnant": 5
         },
         "allowedTools": [
-          "web_search"
-        ],
-        "requiredTools": [
           "web_search"
         ],
         "successfulTools": [
@@ -1494,7 +1438,6 @@
         "fetch_url",
         "phone_use"
       ],
-      "requiredTools": [],
       "suggestedRequiredTools": [
         "phone_use"
       ]
@@ -1786,8 +1729,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -1845,8 +1786,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2195,8 +2134,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2485,8 +2422,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2553,8 +2488,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2619,8 +2552,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -2689,8 +2620,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 3,
@@ -2770,8 +2699,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {
           "third": "read"
@@ -2859,8 +2786,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "read"
         ],
@@ -2939,8 +2864,6 @@
           "write",
           "web_search"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "read"
         ],
@@ -3055,8 +2978,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "android_device"
         ],
@@ -3158,8 +3079,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "android_device"
         ],
@@ -3235,8 +3154,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "android_device"
         ],
@@ -3335,8 +3252,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -3421,8 +3336,6 @@
         "allowedTools": [
           "android_device"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 1,
@@ -5574,8 +5487,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5634,8 +5545,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5694,8 +5603,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5754,8 +5661,6 @@
         "allowedTools": [
           "read"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5866,8 +5771,6 @@
         "allowedTools": [
           "fetch_url"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [],
         "pendingTools": {},
         "rounds": 0,
@@ -5925,8 +5828,6 @@
         "allowedTools": [
           "fetch_url"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "web_search"
         ],
@@ -5997,8 +5898,6 @@
         "allowedTools": [
           "fetch_url"
         ],
-        "requiredTools": [],
-        "toolDependencies": {},
         "successfulTools": [
           "web_search"
         ],

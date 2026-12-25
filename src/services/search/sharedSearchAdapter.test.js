@@ -98,7 +98,6 @@ test('a backend returning too many sources cannot exceed the configured result c
 test('backend availability is independent of classifier hints and does not impose a required search', () => {
  const result=buildSharedSearchPlan({latestUserMessage:'17*19',capabilities:{hostedSearch:'verified',grants:['web_search'],executors:['web_search']}});
  assert.equal(result.sharedPlan.route,'none');
- assert.deepEqual(result.sharedPlan.requiredTools,[]);
  assert.equal(result.nativeWebSearchEnabled,true);
  const denied=buildSharedSearchPlan({latestUserMessage:'不要联网，17*19',capabilities:{hostedSearch:'verified',grants:['web_search']}});
  assert.equal(denied.nativeWebSearchEnabled,false);

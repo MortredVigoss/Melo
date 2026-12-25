@@ -246,7 +246,6 @@ internal fun citedObservations(state: JsonElement?): Set<String> {
  * again (2026-11-10 audit, Android 5). `note` is the Core's own text for a call that keeps failing.
  */
 internal fun refusedCall(code: String, note: String = ""): String = when (code) {
-    "PREREQUISITE_MISSING" -> "本步未执行：PREREQUISITE_MISSING；请先完成前置检索。"
     "ALREADY_EXECUTED" -> "Not run: this exact call already succeeded earlier in this reply (ALREADY_EXECUTED). Use that result; do not repeat it."
     "ALREADY_ATTEMPTED" -> "Not run: this exact action was already attempted and its outcome is unknown (ALREADY_ATTEMPTED). Check the current state before acting again; never repeat it blindly."
     "REPEATED_FAILURE" -> note.ifBlank { "Not run: this exact call already failed the same way more than once (REPEATED_FAILURE). Change the arguments or the approach, or tell the user what is blocking you." }
@@ -341,9 +340,6 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
         private lateinit var transport: DeviceAgentClient
         private lateinit var history: MutableList<JsonObject>
         private var internalCatalog: JsonObject? = null
-        // The retrieval members' tools (research and social), which the lead does
-        // not hold while routing is open (shared leadWithheldTools, 2026-11-07 review P1-2).
-        private var leadWithheld: Set<String> = emptySet()
         private var internalJob: JsonObject? = null
         // Why the last route_task could not start; told to the lead instead of a generic refusal.
         private var routeRefusal: String? = null
@@ -399,7 +395,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             plan = JsonObject(plan + buildJsonObject {
                 put("availableTools", JsonArray(available.filter(requestGrants::contains).map(::JsonPrimitive)))
                 put("nativeSearchAvailable", plan["nativeSearchAvailable"] == JsonPrimitive(true) && "native_web_search" in requestGrants)
-                for (field in listOf("tools", "requiredTools", "suggestedRequiredTools")) {
+                for (field in listOf("tools", "suggestedRequiredTools")) {
                     put(field, JsonArray(plan.strings(field).filter(requestGrants::contains).map(::JsonPrimitive)))
                 }
             })
@@ -516,14 +512,13 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     put("action","catalog"); put("goal",plan.text("resolvedGoal").ifBlank { goal }); put("tools",JsonArray(tools.map(::JsonPrimitive)))
                 }) as? JsonObject
             }
-            leadWithheld = internalCatalog?.let { catalog -> runtime.value("internalRouting", buildJsonObject { put("action","withheld"); put("catalog", catalog) }).jsonArray.map { it.jsonPrimitive.content }.toSet() }.orEmpty()
             if (internalCatalog != null) {
                 if ("calculator" in requestGrants) names = (names + "calculator").distinct()
                 val limits = runtime.value("internalRouting", buildJsonObject { put("action","limits") }).jsonObject
                 assignmentLimit = limits.getValue("assignments").jsonPrimitive.int
             }
             journal.event("tools", "本轮工具目录", output = "registeredTools=" + (names + (if (plan["nativeSearchAvailable"]?.jsonPrimitive?.booleanOrNull == true) listOf("native_web_search") else emptyList())).joinToString(", "), status = "completed")
-            return SharedCoreTurn.open(context, runId, chatId, names, budget = budget, rounds = loopLimits.getValue("maxIterations").jsonPrimitive.int, finalReport = true, timeoutMs = budget.remaining().coerceAtLeast(1).toInt(), requiredTools = plan.strings("requiredTools"), toolDependencies = plan["toolDependencies"]?.jsonObject ?: buildJsonObject {}).use { turn ->
+            return SharedCoreTurn.open(context, runId, chatId, names, budget = budget, rounds = loopLimits.getValue("maxIterations").jsonPrimitive.int, finalReport = true, timeoutMs = budget.remaining().coerceAtLeast(1).toInt()).use { turn ->
                 try { execute(turn) } finally { memberTurn?.close(); memberTurn = null }
             }
         } catch (caught: Throwable) {
@@ -686,7 +681,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
             val goalSkills = if (names.any { it in setOf("run_workflow", "phone_workflow") }) workflowCatalog() else emptyList()
             goalState = runtime.value("goal", buildJsonObject {
                 put("action", "candidate"); put("state", goalState!!); put("observations", JsonArray(observations))
-                put("candidate", buildJsonObject { put("context", buildJsonObject { put("messages", JsonArray(messages.takeLast(8).map { buildJsonObject { put("role", it.role); put("content", it.content) } })); put("capabilities", JsonArray(names.map(::JsonPrimitive))); put("skills", JsonArray(goalSkills)) }); put("reply", reply.text); put("roundsLeft", turn.roundsLeft); put("research", plan["research"] != null); put("tools", JsonArray((names + (if (plan["nativeSearchAvailable"]?.jsonPrimitive?.booleanOrNull == true) listOf("native_web_search") else emptyList()) + (if (internalCatalog != null && internalJob == null) listOf("task_progress") else emptyList())).map { JsonPrimitive(it) })) })
+                put("candidate", buildJsonObject { put("context", buildJsonObject { put("messages", JsonArray(messages.takeLast(8).map { buildJsonObject { put("role", it.role); put("content", it.content) } })); put("capabilities", JsonArray(names.map(::JsonPrimitive))); put("skills", JsonArray(goalSkills)) }); put("reply", reply.text); put("tools", JsonArray((names + (if (plan["nativeSearchAvailable"]?.jsonPrimitive?.booleanOrNull == true) listOf("native_web_search") else emptyList()) + (if (internalCatalog != null && internalJob == null) listOf("task_progress") else emptyList())).map { JsonPrimitive(it) })) })
             }).jsonObject
             // The Agent that did the work says that it is finished (shared goal.js). Only what it left open
             // itself, or an action that no tool tried, sends it on, once; no other model reads its answer.
@@ -839,9 +834,9 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     val job = internalJob
                     val tools = job?.strings("tools")
                     val roundSpecs = if (tools != null) specs.filter { it.text("name") in tools && it.text("name") in requestGrants }
-                        else specs.filter { it.text("name") !in leadWithheld } + (if (internalCatalog != null) listOf(runtime.value("taskEvaluation", buildJsonObject { put("action","definition") }).jsonObject) else emptyList()) + listOfNotNull(internalCatalog?.get("definition") as? JsonObject).takeIf { assignments.size < assignmentLimit }.orEmpty()
+                        else specs + (if (internalCatalog != null) listOf(runtime.value("taskEvaluation", buildJsonObject { put("action","definition") }).jsonObject) else emptyList()) + listOfNotNull(internalCatalog?.get("definition") as? JsonObject).takeIf { assignments.size < assignmentLimit }.orEmpty()
                     // Direct lead and scoped members retain only their granted hosted search capability.
-                    val hosted = nativeSearch && connection.protocol == "responses" && (if (tools == null) leadWithheld.isEmpty() else "native_web_search" in tools) && requestPermits("native_web_search")
+                    val hosted = nativeSearch && connection.protocol == "responses" && (tools == null || "native_web_search" in tools) && requestPermits("native_web_search")
                     val reply = try { next(turn, roundSpecs, hosted) } catch (failure: Exception) {
                         currentCoroutineContext().ensureActive()
                         if (job == null || failure is CancellationException || failure is SharedTurnStopped || failure is SharedBudgetExhausted ||
@@ -909,7 +904,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                     val readJob = SupervisorJob(currentCoroutineContext()[Job])
                     val batchUrls = requestedUrls.toList()
                     val pageReads = PageReads(CoroutineScope(currentCoroutineContext() + readJob), scopedCalls,
-                        enabled = scopedCalls.size > 1 && scopedCalls.all { it.name == "fetch_url" && turn.permits(it.id) && (tools == null || it.name in tools) && !(job == null && it.name in leadWithheld) },
+                        enabled = scopedCalls.size > 1 && scopedCalls.all { it.name == "fetch_url" && turn.permits(it.id) && (tools == null || it.name in tools) },
                         valid = { call -> requestPermits(call.name) && runtime.evaluate(buildJsonObject { put("version", 1); put("op", "validateTool"); put("name", call.name); put("arguments", call.arguments) })["ok"]?.jsonPrimitive?.booleanOrNull == true },
                         admit = { turn.budget.admitEffect() }, load = { call -> validateOwner(); search.load(call.arguments, batchUrls) })
                     try {
@@ -926,7 +921,7 @@ class SharedChatAgent(private val context: Context, private val client: ModelCli
                         val batchDecision = phoneBatch.prepare(call)
                         val effectiveArgs = (batchDecision as? PhoneBatchGuard.Decision.Ready)?.arguments ?: call.arguments
                         val organizerKey = call.name + ":" + effectiveArgs.toSortedMap().toString()
-                        val result = if ((job == null && call.name in leadWithheld) || !requestPermits(call.name))
+                        val result = if (!requestPermits(call.name))
                             DeviceToolResult.error("The current user constraints prohibit this tool.", "CAPABILITY_DENIED") else if (tools != null && call.name !in tools)
                             DeviceToolResult.error("Tool outside the internal job scope.", "CAPABILITY_DENIED") else if (batchDecision is PhoneBatchGuard.Decision.Skipped)
                             DeviceToolResult.error(batchDecision.message, batchDecision.code) else if (call.name in organizerNames && organizerWrites.containsKey(organizerKey)) DeviceToolResult(JsonObject(organizerWrites.getValue(organizerKey).data + ("replayed" to JsonPrimitive(true)))) else if (job == null && call.name in setOf("route_task", "task_progress")) DeviceToolResult.error(

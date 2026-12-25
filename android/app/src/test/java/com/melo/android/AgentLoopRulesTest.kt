@@ -21,7 +21,6 @@ import org.junit.Test
 class AgentLoopRulesTest {
     // Every refusal of one call used to end with "请先完成前置检索" (finish the prerequisite lookup first).
     @Test fun aRefusedCallIsToldWhatToDoNextForItsOwnReason() {
-        assertTrue(refusedCall("PREREQUISITE_MISSING").contains("前置检索"))
         val executed = refusedCall("ALREADY_EXECUTED")
         assertFalse("a call that already succeeded is not sent to search again", executed.contains("前置检索"))
         assertTrue(executed.contains("ALREADY_EXECUTED") && executed.contains("do not repeat"))

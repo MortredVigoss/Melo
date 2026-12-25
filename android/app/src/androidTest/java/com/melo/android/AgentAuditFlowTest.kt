@@ -56,7 +56,7 @@ class AgentAuditFlowTest {
     private inner class Roles(private val answer: (role: String, round: Int, body: String) -> MockResponse) : Dispatcher() {
         val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
         fun role(body: String) = when {
-            body.contains("You are the independent reviewer") -> "review"
+            body.contains("You are the independent reviewer") || body.contains("answer to a high-risk matter was reviewed") -> "review"
             body.contains("The execution allowance is ending") -> "delivery"
             body.contains("internal research specialist") -> "member"
             else -> "lead"
@@ -131,7 +131,9 @@ class AgentAuditFlowTest {
                 when {
                     mode == "failure" -> MockResponse().setResponseCode(500)
                     mode == "unreadable" -> say("I think it is fine.")
-                    mode == "doubts" || mode == "fixed" && round == 1 -> say(revise)
+                    // The second time only the point that was raised is asked about.
+                    round == 2 -> say(if (mode == "doubts") """{"open":[1]}""" else """{"open":[]}""")
+                    mode in listOf("doubts", "fixed") -> say(revise)
                     else -> say(pass)
                 }
             } }

@@ -575,7 +575,7 @@
         "chat": 42,
         "desktop-shell": 13,
         "memory": 12,
-        "platform": 56,
+        "platform": 57,
         "settings": 3,
         "tools": 21
       },
@@ -5036,7 +5036,7 @@
         "voice": 1
       },
       "usedBy": {
-        "agents": 56,
+        "agents": 57,
         "approvals": 41,
         "channels": 22,
         "chat": 94,

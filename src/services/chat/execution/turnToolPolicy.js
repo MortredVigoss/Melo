@@ -7,7 +7,6 @@ import { currentRequestContext } from '../../../runtime/requestScope.js';
 import { summarizeAgentPrompt, TOOLS_PROHIBITED_PROMPT } from '../systemPrompt.js';
 import { getRequestNetworkPolicy, requestAllowsTool } from '../../../../shared/agent/retrieval/requestPolicy.js';
 import { denialKey } from '../../../../shared/agent/retrieval/toolNeeds.js';
-import { publicLookupRequest } from '../../../../shared/agent/retrieval/publicLookupIntent.js';
 import { TASK_PROGRESS_DEFINITION, TASK_PROGRESS_NAME } from '../../../../shared/agent/taskEvaluation.js';
 import { internalRouteCatalog, amendInternalCatalog, ADAPTIVE_ROUTING_INSTRUCTIONS, MAX_ASSIGNMENTS, ROUTE_NAME } from '../../../../shared/agent/internalRouting.js';
 import { internalRoleSuggestions } from './internalRoles.js';
@@ -41,7 +40,6 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
   const prepared = context.requestToolPolicy || getRequestNetworkPolicy(latestUserMessage);
   let policy = narrowTurnPolicy(prepared, ambient.requestToolPolicy);
   let routeGoal = searchPlan.sharedPlan?.resolvedGoal || latestUserMessage;
-  let research = !policy.searchForbidden && !!searchPlan.sharedPlan?.research;
   let guidance = buildSearchRoutingPrompt(searchPlan);
   const extras = [...(graphState.skillTools || []), ...(graphState.mcpTools || [])];
   const revoked = new Set();
@@ -113,8 +111,6 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
       policy = narrowTurnPolicy(policy, amendment, amendmentLimits(entry.reading));
       applyRestrictions(declaredTools, previous);
       if (amendment.localSearch) guidance = '';
-      // Revoking an app route need not waive research over a permitted route.
-      research = !policy.searchForbidden && (research || (readFlag(entry.reading, 'routing', 'needsCurrentData') ?? publicLookupRequest(entry.text)));
       catalog = amendInternalCatalog(catalog, entry.text, revoked);
     }
     const loader = deferral?.restrict(revoked);
@@ -139,7 +135,6 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
       const previous = policy;
       policy = narrowTurnPolicy(policy, current);
       applyRestrictions(declaredTools, previous);
-      if (policy.searchForbidden) research = false;
       if (routingClosed(policy)) closeRouting();
       cached = null;
     }
@@ -151,7 +146,7 @@ export function createTurnToolPolicy({ livePolicy = value => value, graphState, 
     const roundSession = createFunctionCallingSession(sessionConfig, offered, callIdScope);
     const sections = present(promptSections, activeAgentProfile, policy, offered, roundSession, guidance, !!catalog);
     cached = Object.freeze({
-      roundSession, sections, catalog, routeGoal, policy: current, research,
+      roundSession, sections, catalog, routeGoal, policy: current,
       leadNativeSearch,
       ledgerOffered: offered.some(t => t.id === TASK_PROGRESS_NAME),
       dispatchContext: Object.freeze({ ...ambient, requestToolPolicy: current }),

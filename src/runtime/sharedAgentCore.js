@@ -34,8 +34,8 @@ function fileResults(name, meta, workspacePath) {
 }
 
 /** Node Host for the same reducer packaged for Android / iOS. */
-export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, workspacePath, goal, messages = [], interpretation = null, tools = [], hostToolSchemas = true, clock = reducerClock(budget || currentRequestContext()?.budget) }) {
-  const initial = tracedStart({ runId, turnId, allowedTools, requiredTools, toolDependencies, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
+export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, limits, budget, workspacePath, goal, messages = [], interpretation = null, tools = [], hostToolSchemas = true, clock = reducerClock(budget || currentRequestContext()?.budget) }) {
+  const initial = tracedStart({ runId, turnId, allowedTools, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
   let state = initial.state;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
   observe(initial.events);
@@ -72,7 +72,6 @@ export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || ra
   const refusal = code => ({
     ALREADY_EXECUTED: 'This exact operation already succeeded earlier in this turn and was not run again. Use its earlier result.',
     ALREADY_ATTEMPTED: 'This exact operation was already attempted in this turn and its outcome is not known. It was not run again: inspect what it did before deciding.',
-    PREREQUISITE_MISSING: 'A step this tool depends on has not succeeded yet. Nothing was run.',
     INVALID_TOOL_ARGUMENTS: 'The arguments do not match the parameters of this tool. Nothing was run.',
   })[code] || '';
   return {

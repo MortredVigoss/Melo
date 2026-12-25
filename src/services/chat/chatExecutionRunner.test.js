@@ -396,7 +396,6 @@ test('search routing — codex-native: hosted search with optional source readin
   assert.equal(result.searchPlan?.route, 'codex-native');
   assert.equal(result.searchPlan?.nativeWebSearchEnabled, true);
   assert.deepEqual(result.searchPlan?.exposedNetworkTools, ['fetch_url']);
-  assert.deepEqual(result.searchPlan?.sharedPlan.requiredTools, []);
   // visibleToolIds is the FINAL whitelist consulted by invoke-model when
   // resolving tool calls (chatExecutionRunner.js:499). Codex Responses
   // owns web_search server-side on this route; pushing a local web_search
