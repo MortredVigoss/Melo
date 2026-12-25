@@ -30,7 +30,7 @@ import { effectiveAgentProfile, normalizeAgentProfile, projectAgentOverrideFor }
 import { remainingMs } from '../../runtime/runBudget.js';
 import { createRequestContext } from '../../runtime/requestContext.js';
 import { runWithRequestContext } from '../../runtime/requestScope.js';
-import { waitedMs, waitForAnswer } from '../../runtime/userWait.js';
+import { dateOf, waitForAnswer } from '../../runtime/userWait.js';
 
 let bootId = randomUUID();
 const ledgers = new Map();   // home → { grants }
@@ -109,9 +109,8 @@ export function releaseRunGrants(runId, { home, now = Date.now() } = {}) {
 // ── Requests ────────────────────────────────────────────────────────────────
 
 function clockOf(context) {
-  const budget = context?.budget;
-  // Grants last in real time, so the time the turn waited for the user counts here.
-  return typeof budget?.now === 'function' ? () => budget.now() + waitedMs(budget) : Date.now;
+  // Grants last in real time, so the time the turn stood still counts here.
+  return () => dateOf(context?.budget);
 }
 
 function promptTimeout(context) {

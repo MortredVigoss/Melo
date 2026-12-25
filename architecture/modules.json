@@ -24,8 +24,8 @@
       "tooling"
     ],
     "graph": {
-      "modules": 776,
-      "edges": 2716,
+      "modules": 779,
+      "edges": 2719,
       "roots": [
         "src",
         "desktop-ui",
@@ -1283,7 +1283,7 @@
         "knowledge": 5,
         "media": 31,
         "memory": 28,
-        "platform": 89,
+        "platform": 90,
         "projects": 10,
         "settings": 13,
         "sync": 2,
@@ -1299,7 +1299,7 @@
         "knowledge": 1,
         "media": 22,
         "memory": 13,
-        "platform": 47,
+        "platform": 46,
         "projects": 1,
         "settings": 15,
         "sync": 4,
@@ -2932,7 +2932,7 @@
         "knowledge": 3,
         "media": 2,
         "memory": 7,
-        "platform": 80,
+        "platform": 81,
         "projects": 5,
         "settings": 11
       },
@@ -4504,7 +4504,7 @@
         "src/**"
       ],
       "modules": {
-        "src": 78
+        "src": 81
       },
       "entryModules": [
         {
@@ -4698,6 +4698,13 @@
             "desktop-shell",
             "media",
             "memory",
+            "tools"
+          ]
+        },
+        {
+          "module": "src/runtime/sleepWatch.js",
+          "importedBy": [
+            "chat",
             "tools"
           ]
         },
@@ -4916,7 +4923,7 @@
         "agents": 32,
         "approvals": 18,
         "channels": 6,
-        "chat": 47,
+        "chat": 46,
         "desktop-shell": 2,
         "development": 2,
         "knowledge": 2,
@@ -4932,7 +4939,7 @@
         "agents": 56,
         "approvals": 40,
         "channels": 22,
-        "chat": 89,
+        "chat": 90,
         "desktop-shell": 21,
         "development": 11,
         "knowledge": 2,
@@ -4941,7 +4948,7 @@
         "projects": 25,
         "settings": 29,
         "sync": 7,
-        "tools": 80,
+        "tools": 81,
         "voice": 9
       },
       "httpRoutes": [],
@@ -5002,10 +5009,12 @@
           "src/runtime/providerPayloadText.test.js",
           "src/runtime/reconcileDerivedFacts.test.js",
           "src/runtime/routingDeadline.test.js",
+          "src/runtime/runClock.http.test.js",
           "src/runtime/runDeadline.test.js",
           "src/runtime/runtimeBehavior.test.js",
           "src/runtime/searchCacheEvidence.test.js",
           "src/runtime/serverLock.test.js",
+          "src/runtime/sleepWatch.test.js",
           "src/runtime/storageInventory.test.js",
           "src/runtime/testIsolation.test.js",
           "src/runtime/turnEffects.test.js",

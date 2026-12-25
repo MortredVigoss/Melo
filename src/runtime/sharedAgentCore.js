@@ -7,11 +7,8 @@ import { traceEvent, currentLoopTrace } from './loopTrace.js';
 import { completionObservation, completionResult } from '../../shared/agent/completion.js';
 import { startGoal, amendGoal, goalText, goalSnapshot, goalCandidate, goalReviewRequest, reviewGoal, stopGoal, goalOperation } from '../../shared/agent/goal.js';
 import { interruptionCode, toolEffect } from '../../shared/agent/toolEffects.js';
-import { waitedMs } from './userWait.js';
+import { reducerClock } from './userWait.js';
 import { currentRequestContext } from './requestScope.js';
-
-// The time limits of the reducer leave out what the turn waited for the user (userWait.js).
-const turnClock = budget => () => performance.timeOrigin + performance.now() - waitedMs(budget);
 
 // File receipts use absolute paths. Keep the full original identity and
 // add a workspace-relative identity only for paths inside this workspace.
@@ -36,7 +33,7 @@ function fileResults(name, meta, workspacePath) {
 }
 
 /** Node Host for the same reducer packaged for Android / iOS. */
-export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, workspacePath, goal, messages = [], interpretation = null, tools = [], hostToolSchemas = true, clock = turnClock(budget || currentRequestContext()?.budget) }) {
+export function createCoreTurn({ runId = currentLoopTrace()?.context.runId || randomUUID(), turnId = randomUUID(), allowedTools, requiredTools, toolDependencies, limits, budget, workspacePath, goal, messages = [], interpretation = null, tools = [], hostToolSchemas = true, clock = reducerClock(budget || currentRequestContext()?.budget) }) {
   const initial = tracedStart({ runId, turnId, allowedTools, requiredTools, toolDependencies, limits: { ...limits, finalReport: typeof goal === 'string' }, hostToolSchemas, now: clock() });
   let state = initial.state;
   const observe = events => { for (const event of events) traceEvent(event.type, event.data, event.payload, { round: event.round, ...(event.spanId ? { spanId: runId + ':' + event.spanId, parentSpanId: runId } : {}) }); };
