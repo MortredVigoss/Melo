@@ -5226,6 +5226,8 @@
           "scripts/eval-loop-traces.test.js",
           "scripts/generate-interface-languages.test.js",
           "scripts/generate-module-map.test.js",
+          "scripts/installedApp/checkInstalledApp.browser.test.js",
+          "scripts/installedApp/checkInstalledApp.test.js",
           "scripts/interface-terms.test.js",
           "scripts/ios-test-selection.test.js",
           "scripts/native-shutdown.test.js",

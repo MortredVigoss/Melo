@@ -116,7 +116,7 @@ static void perform(NSDictionary *request) {
   }
 }
 
-static void listen(void) {
+static void hear(void) {
   FILE *channel = fdopen(dup(CHANNEL), "r");
   if (!channel) return;
   char *line = NULL;
@@ -135,5 +135,5 @@ __attribute__((constructor)) static void begin(void) {
   // Nothing that Melo starts may load this library.
   unsetenv("DYLD_INSERT_LIBRARIES");
   fcntl(CHANNEL, F_SETFD, FD_CLOEXEC);
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ listen(); });
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ hear(); });
 }

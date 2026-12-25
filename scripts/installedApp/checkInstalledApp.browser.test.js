@@ -49,7 +49,7 @@ test('the sandbox steps of the installed-app check pass on the real server and p
   timeout: 120_000, skip: support.kind ? false : `no sandbox on this machine (${support.reason})`,
 }, async t => {
   await mkdir(join(REPOSITORY, '.tmp'), { recursive: true });
-  const outside = await realpath(await mkdtemp(join(REPOSITORY, '.tmp', 'melo-check-')));
+  const outside = await realpath(await mkdtemp(join(REPOSITORY, '.tmp', 'melo check-')));
   t.after(() => rm(outside, { recursive: true, force: true }));
   await journey({ entry: 'src/server.js', locale: 'zh-CN', model: sandboxModel().answers }, async ({ melo, openPage }) => {
     await passes(sandboxSteps({ start: browserShell({ melo, openPage }), target: join(outside, 'result.txt') }));
